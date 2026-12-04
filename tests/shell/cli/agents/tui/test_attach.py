@@ -79,7 +79,7 @@ def test_follow_only_new_terminal_after_pending(requests, monkeypatch):
     from mobe.cli.commands.agent import tui
 
     monkeypatch.setattr(tui, "operator_tty", lambda json_output: nullcontext(42))
-    monkeypatch.setattr(tui, "_POLL_INTERVAL", 0)
+    monkeypatch.setattr("mobe.cli.runtime.terminal._POLL_INTERVAL", 0)
     calls = requests(
         [
             {"state": "pending"},
@@ -144,7 +144,7 @@ def test_pending_is_bounded(requests, monkeypatch):
     from mobe.cli.commands.agent import tui
 
     monkeypatch.setattr(tui, "operator_tty", lambda json_output: nullcontext(42))
-    monkeypatch.setattr(tui, "_POLL_INTERVAL", 0)
+    monkeypatch.setattr("mobe.cli.runtime.terminal._POLL_INTERVAL", 0)
     calls = requests([{"state": "pending"}] * 100)
     result = CliRunner().invoke(app, ["agent", "tui", "attach", "worker"])
     assert result.exit_code == 0, result.output
