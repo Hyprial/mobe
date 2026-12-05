@@ -147,11 +147,22 @@ def test_replayed_commit_closes_projection_after_lost_authority_response(tmp_pat
         daemon_epoch="next", inbox=member_inbox, drain_member_turns=lambda: None,
     ).reports
     recovered.hello({**IDENTITY, **HANDSHAKE})
+    assert recovered.open_turns() == (IDENTITY['producerEpoch'], False, frozenset())
+    assert not recovered.turn_refresh({
+        **IDENTITY, 'daemonEpoch': 'epoch', 'seq': 9, 'capabilities': CAPS, 'openRuns': [],
+    })['applied']
+    assert not recovered.open_turns()[1]
     assert recovered.turn_refresh({
         **IDENTITY, "daemonEpoch": "next", "seq": 1, "capabilities": CAPS,
         "openRuns": [{"reportId": "r1", "phase": "executing"}, {"reportId": "r2", "phase": "executing"}],
     })["applied"]
     assert recovered.snapshot().open_count == 1
+    assert recovered.open_turns() == (IDENTITY['producerEpoch'], True, frozenset({'r2'}))
+    assert recovered.turn_refresh({
+        **IDENTITY, 'daemonEpoch': 'next', 'seq': 2,
+        'capabilities': {**CAPS, 'wholeSessionTurns': False}, 'openRuns': [],
+    })['applied']
+    assert not recovered.open_turns()[1]
 
 
 def test_private_relay_checks_live_binding_and_orders_reports(tmp_path, member_inbox):
