@@ -40,7 +40,7 @@ def run_states(view, interactive, blocks, *, now_ms, monotonic_ms, cell_actors=N
         view._coordinator.read_run_operations()
         if not actor_source and view._coordinator is not None else ()
     )
-    observations = MemberObservations(view._harnesses, completed_stops)
+    observations = MemberObservations(view._harnesses, completed_stops, view._agents)
     inputs = {}
     entities = tuple(view._agents.read_agents())
     for entity in entities:

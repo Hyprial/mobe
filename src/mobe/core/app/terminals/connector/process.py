@@ -75,7 +75,12 @@ class MemberProcess:
         return not self._closed and self.relay.reports.ready
 
     def read_run_facts(self):
-        return self.relay.reports.snapshot()
+        with self._lock:
+            facts = self.relay.reports.snapshot()
+            status = None if self._closed else self.supervisor.member_status(self.observed)
+            state, kind, since = status or (None, None, None)
+            return replace(facts, terminal_observed=True, terminal_status=state,
+                           terminal_status_kind=kind, terminal_status_since_ms=since)
 
     def liveness(self):
         with self._lock:

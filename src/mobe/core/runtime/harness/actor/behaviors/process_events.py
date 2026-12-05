@@ -78,8 +78,12 @@ class _ProcessEventsBehavior:
             try:
                 token = self._agent_identity.entity_token(record.spec.name)
                 revision, harness, runtime, _session = self._agent_identity.binding_key(record.spec.name)
-                if (token is not None and harness == record.spec.harness and runtime == "headless"
-                        and self._agent_identity.entity_token(record.spec.name) == token):
+                if record.spec.headless:
+                    eligible = harness == record.spec.harness and runtime == "headless"
+                else:
+                    named = record.spec.member not in (None, record.spec.name)
+                    eligible = named or runtime is None or (runtime == "interactive" and harness == record.spec.harness)
+                if token is not None and eligible and self._agent_identity.entity_token(record.spec.name) == token:
                     record.observation_entity_token = token
                     record.observation_binding_revision = revision
             except Exception:
