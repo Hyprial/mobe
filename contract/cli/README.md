@@ -113,10 +113,12 @@ The attach command queries `agent.tui.attach` through local operator IPC. It doe
 not implicitly start a daemon. With redirected I/O or `--json` it reports the
 current `terminalState` and `attachCommand` without opening a viewer. On a TTY,
 the viewer uses the local terminal until it exits or the operator detaches with
-`Ctrl+\\`. The next query carries the previous opaque terminal reference. The
+`Ctrl+\`. The member continues running. The next query carries the previous opaque terminal reference. The
 same reference finishes the command. A new reference opens its viewer. A run
 of 20 pending replies (250 ms between polls) returns `terminalState: pending`
-with the reconnection command. An ended member requires explicit start.
+with the reconnection command. After Claude exits, explicitly resume its saved
+`sessionRef` with `mobe agent start claude --name AGENT --resume SESSION_REF`,
+adding `--member MEMBER` for a named member.
 
 ## PAC launch validation
 
