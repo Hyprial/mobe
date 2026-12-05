@@ -23,6 +23,13 @@ class Supervisor:
         self.rows = ()
         self.launches = []
         self.removed = []
+        self.status = {}
+
+    def member_status(self, observed):
+        return self.status.get(observed.launch_id)
+
+    def observe_existing_member(self, observed):
+        assert observed in self.rows
 
     def ensure_running(self):
         return self
@@ -98,8 +105,13 @@ def test_fresh_adopt_then_fenced_exit(rig):
     durable = replace(rig.spec, session_ref=process.session_ref)
     assert rig.desired.confirm_harness_lifecycle(request.attempt_token, provenance.resource_token, durable)
     assert process.running and relay.exists() and process._current() == process.binding
-    assert process.read_run_facts().known is False
+    facts = process.read_run_facts()
+    assert facts.known is False and facts.terminal_observed and facts.terminal_status is None
+    rig.host.status[process.observed.launch_id] = ('blocked', 'auth', 74)
+    facts = process.read_run_facts()
+    assert (facts.terminal_status, facts.terminal_status_kind, facts.terminal_status_since_ms) == ('blocked', 'auth', 74)
     connector.close()
+    assert process.read_run_facts().terminal_status is None
     assert cfg.exists() and not relay.exists() and not rig.host.removed
     next_connector, restarted = rig.boot()
     adopted = restarted.start(durable)

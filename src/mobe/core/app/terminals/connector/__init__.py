@@ -90,6 +90,7 @@ class ClaudeMemberConnector:
             retained, _ = read_private_file(directory / 'session-ref', max_bytes=64)
             if retained.decode() != session_ref:
                 raise RuntimeError('Live member terminal belongs to a different session')
+            supervisor.observe_existing_member(observed)
         else:
             if decision.action == 'retain-stopped' and row is not None and row.status == 'running':
                 self.desired.shelve_terminal_launch(row, token)

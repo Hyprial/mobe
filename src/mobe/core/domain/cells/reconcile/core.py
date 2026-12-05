@@ -98,6 +98,7 @@ class ReconcileMemberSnapshot:
     in_flight_work_id: str | None = None
     last_error: str | None = None
     policy_digest: str | None = None
+    waiting_for_restart_turn: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,6 +169,7 @@ class _MemberSlot:
             active_digest=self.active_digest,
             in_flight_work_id=self.in_flight_work_id,
             last_error=self.last_error,
+            waiting_for_restart_turn=self.pending_restart_spec is not None and self.in_flight_work_id is not None,
             policy_digest=(
                 self.effective_spec.policy_digest
                 if self.effective_spec is not None and self.active_digest is not None
