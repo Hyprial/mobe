@@ -118,6 +118,7 @@ class ClaudeMemberConnector:
                 spec, agent_id=key.agent_id, actor=channel.actor, member=key.member,
                 session_ref=native_ref, mode='resume' if session_ref else 'fresh',
                 config_digest=digest, carrier_endpoint=endpoint, executable=Path(executable), cwd=cwd,
+                mcp_module='mobe.core.edge.api.mcp.entry', turn_pulse_module='mobe.core.app.turn_pulse',
                 mobe_home=channel.mobe_home, state_dir=channel.state_dir, launch_id=launch_id,
                 allowed_tools=channel.allowed_tools, disallowed_tools=channel.disallowed_tools,
                 plugin_dirs=plugins, plugin_mcp_configs=configs,

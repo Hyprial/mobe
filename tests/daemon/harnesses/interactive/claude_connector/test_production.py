@@ -33,7 +33,7 @@ class Supervisor:
         self.launches.append((argv, kwargs))
         key = MemberTerminalKey(kwargs['agent_id'], kwargs['member'], kwargs['role'])
         row = ObservedTerminal(key, str(len(self.launches)), TerminalEvidence.LIVE,
-                               kwargs['spec_digest'], 'core', kwargs['launch_id'].hex, 'fixture', os.getpid())
+                               kwargs['spec_digest'], 'core', kwargs['launch_id'].hex, process_pid=os.getpid())
         self.rows = (*self.rows, row)
         return SimpleNamespace(address=row.ref)
 
