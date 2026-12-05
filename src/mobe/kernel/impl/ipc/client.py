@@ -60,6 +60,7 @@ _RESTORE_WAIT_MAX_SECONDS = 900.0
 
 
 _DAEMON_IPC_ROUNDTRIP_SECONDS = 15.0
+_TTY_VIEWER_MAX_SECONDS = 8 * 60 * 60
 
 
 #: Upper bound for ``MOBE_IPC_ROUNDTRIP_SECONDS``.  The daemon's own
@@ -169,6 +170,8 @@ def daemon_request(
     state root between attempts.  The restore budget's deadline stays
     anchored to the clock resolved at the first attempt. ``timeout_allowance``
     extends the resolved per-attempt timeout once, without changing restore wait.
+    A TTY viewer has its own eight-hour deadline from the started frame. Expiry
+    closes the connection and raises IPC_TIMEOUT. A fresh attach can reconnect.
     """
 
     resolve_clock = clock if callable(clock) else (lambda: clock)
@@ -226,6 +229,7 @@ def daemon_request_once(
         frame["ttyHandoff"] = True
     tty_context = ExitStack()
     handoff_phase = "requested" if tty_fd is not None else None
+    viewer_deadline = None
     if params is not None:
         frame["params"] = params
     client: "LocalIpcStream | None" = None
@@ -267,6 +271,11 @@ def daemon_request_once(
             raise
         buffer = bytearray()
         while len(buffer) <= 8 * 1024 * 1024:
+            if viewer_deadline is not None:
+                remaining = viewer_deadline - clock.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError
+                client.settimeout(remaining)
             try:
                 chunk = client.recv(64 * 1024)
             except OSError as error:
@@ -320,7 +329,7 @@ def daemon_request_once(
                             raise RequestPortError(ipc_errors.INVALID_ARGUMENT, "cannot hand over local terminal") from error
                         handoff_phase = "sent"
                     elif phase == "started" and handoff_phase == "sent":
-                        client.settimeout(None)
+                        viewer_deadline = clock.monotonic() + _TTY_VIEWER_MAX_SECONDS
                         handoff_phase = "started"
                     else:
                         raise RequestPortError("INVALID_RESPONSE", "unexpected terminal handoff phase")
@@ -344,6 +353,10 @@ def daemon_request_once(
             "IPC_RESPONSE_TOO_LARGE", "daemon IPC response exceeded 8 MiB"
         )
     except TimeoutError as error:
+        if viewer_deadline is not None:
+            raise ipc_errors.IpcTimeoutError(
+                f"terminal viewer exceeded its {_TTY_VIEWER_MAX_SECONDS:g}s session limit"
+            ) from error
         raise ipc_errors.IpcTimeoutError(
             f"timed out after {timeout:g}s waiting for the Harness daemon at "
             f"{socket_path} to answer method {method!r}",
