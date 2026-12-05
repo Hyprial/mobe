@@ -139,9 +139,7 @@ class RunLedger:
         self.authoritative = True
         return True, cleared
 
-    def snapshot(self, epoch):
-        if epoch != self.epoch:
-            return RunFacts(source_epoch=str(epoch))
+    def open_runs(self):
         opens = {
             report: (row[1], row[2])
             for report, row in self.rows.items()
@@ -158,6 +156,12 @@ class RunLedger:
                 opens[report] = (at_ms, monotonic_ms) if monotonic_ms is not None else known
             elif monotonic_ms is not None:
                 opens[report] = (min(known[0], at_ms), min(known[1], monotonic_ms))
+        return opens
+
+    def snapshot(self, epoch):
+        if epoch != self.epoch:
+            return RunFacts(source_epoch=str(epoch))
+        opens = self.open_runs()
         if not self.rows and not self.authoritative:
             return RunFacts(source_epoch=str(epoch))
         timed = [row for row in opens.values() if row[1] is not None]

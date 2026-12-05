@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 from mobe.core.app.composition.cells.member_rows.rows import live_member_digest
 from mobe.core.app.composition.cells.reconcile import AppLocalMemberFacts, launch_member_name
 from mobe.core.app.plugins import claude_plan, load_manifest, materialize_claude_skill_plugin
+from mobe.core.domain.cells.ports import MemberTurnSet
 from mobe.core.edge.adapters.harness.claude.interface import prepare_claude_terminal
 from mobe.core.runtime.harness import reconcile_snapshot
 from mobe.core.runtime.ports import MemberTerminalKey, TerminalEvidence
@@ -166,6 +167,28 @@ class ClaudeMemberConnector:
                 supervisor.stop_member_terminal(observed)
                 prepared.cleanup()
             raise
+
+    def open_turns(self, agent_id, member):
+        key = MemberTerminalKey(agent_id, member, 'tui')
+        rows = self.supervisor_for(self.app).member_snapshot(key)
+        decision = reconcile_snapshot(key, 'running', rows)
+        if decision.action in ('retain-stopped', 'relaunch'):
+            ended = next((r.launch_id for r in rows if r.ref == decision.observed_ref), None)
+            return MemberTurnSet(launch_id=ended, complete=True)
+        if decision.action != 'adopt':
+            return MemberTurnSet()
+        live = next(r for r in rows if r.key == key and r.ref == decision.observed_ref)
+        with self._guard:
+            processes = [p for p in self._processes if p.observed == live]
+        if len(processes) == 1:
+            process = processes[0]
+            turns = process.relay.open_turns()
+            if (turns.launch_id == live.launch_id and turns.source_version[0] == self.app.epoch
+                    and process._current() == process.binding
+                    and process_birth_identity(process.pid) == process.binding.process_identity
+                    and process.relay.open_turns() == turns):
+                return turns
+        return MemberTurnSet(launch_id=live.launch_id)
 
     def owns_peer(self, pid: int) -> bool:
         with self._guard:

@@ -130,6 +130,9 @@ class _MemberSlot:
     last_error: str | None = None
     pending_intent: MemberEffectIntent | None = None
     pending_restart_spec: DesiredMemberSpec | None = None
+    restart_reason: str | None = None
+    waiting_for_carrier: bool = False
+    turn_source_revision: int = 0
     removing: bool = False
     removed_reason: str | None = None
     stop_failed: bool = False
@@ -169,7 +172,9 @@ class _MemberSlot:
             active_digest=self.active_digest,
             in_flight_work_id=self.in_flight_work_id,
             last_error=self.last_error,
-            waiting_for_restart_turn=self.pending_restart_spec is not None and self.in_flight_work_id is not None,
+            waiting_for_restart_turn=self.pending_restart_spec is not None and (
+                self.in_flight_work_id is not None or self.waiting_for_carrier
+            ),
             policy_digest=(
                 self.effective_spec.policy_digest
                 if self.effective_spec is not None and self.active_digest is not None
@@ -445,10 +450,10 @@ class _CellReconcileCore:
             )
             return True
         if slot.pending_restart_spec is not None:
-            self._issue_stop(
+            self._drain_or_issue_stop(
                 slot,
                 self.effective_revision or self.observed_revision,
-                reason="config-digest-changed",
+                reason=slot.restart_reason,
             )
             return True
         if slot.missing_facts_error is not None:
@@ -692,13 +697,38 @@ class _CellReconcileCore:
     def _drain_or_issue_stop(
         self, slot: _MemberSlot, revision: int, *, reason: str | None
     ) -> None:
-        if slot.in_flight_work_id is not None or (
-            slot.pending_intent is not None
-            and slot.pending_intent.action is MemberEffectAction.STOP
-        ):
+        if slot.pending_intent is not None and slot.pending_intent.action is MemberEffectAction.STOP:
+            return
+        slot.restart_reason = reason
+        slot.waiting_for_carrier = (
+            slot.pending_restart_spec is not None and slot.in_flight_work_id is None
+            and self._carrier_blocks_restart(slot, slot.effective_spec or slot.pending_restart_spec)
+        )
+        if slot.in_flight_work_id is not None or slot.waiting_for_carrier:
             slot.phase = ReconcileMemberPhase.STOPPING
         else:
             self._issue_stop(slot, revision, reason=reason)
+
+    def _carrier_blocks_restart(self, slot: _MemberSlot, spec: DesiredMemberSpec) -> bool:
+        read = getattr(self.facts_port, "turns_for", None)
+        try:
+            turns = read(spec) if read is not None else None
+        except Exception:
+            return True
+        if turns is None:
+            return spec.harness == "claude" and not spec.headless
+        if turns.source_version is not None:
+            revision = turns.source_version[2]
+            if revision < slot.turn_source_revision:
+                return True
+            slot.turn_source_revision = revision
+        return not turns.complete or bool(turns.open_report_ids)
+
+    def recheck_turns(self) -> CellReconcileSnapshot:
+        for slot in self.members.values():
+            if slot.waiting_for_carrier and slot.pending_restart_spec is not None:
+                self._drain_or_issue_stop(slot, self.effective_revision, reason=slot.restart_reason)
+        return self.snapshot()
 
     @staticmethod
     def _member_active_or_pending(slot: _MemberSlot) -> bool:

@@ -1,11 +1,15 @@
 """Drive a real private member relay during a configuration-driven restart."""
 
 import json
+import multiprocessing
 import os
 from dataclasses import replace
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 from uuid import uuid4
+
+import pytest
 
 from mobe.core.app.composition.cells.reconcile import CellReconcileStartBarrier
 from mobe.core.app.hooks.service import DaemonHookService
@@ -35,15 +39,36 @@ from tests.daemon.inbox.authority.full_writer.support import authority as author
 
 
 class _TerminalHost(Supervisor):
+    def __init__(self, program_pid):
+        super().__init__()
+        self.program_pid = program_pid
+
     def ensure_running_and_run_terminal(self, argv, **kwargs):
         terminal = super().ensure_running_and_run_terminal(argv, **kwargs)
-        self.rows = (*self.rows[:-1], replace(self.rows[-1], process_pid=os.getppid()))
+        self.rows = (*self.rows[:-1], replace(self.rows[-1], process_pid=self.program_pid))
         return terminal
 
 
-def test_config_drift_waits_for_last_reported_turn_before_restarting(
-    tmp_path_factory, authority
-):
+def _reporter(config_path, actor, session_ref):
+    config = json.loads(config_path.read_bytes())["mcpServers"]["mobe"]
+    args = config["args"]
+    client = UnixDaemonConnection(Path(args[args.index("--member-relay") + 1]))
+    identity = {
+        "actor": actor,
+        "member": args[args.index("--member") + 1],
+        "sessionRef": session_ref,
+        "producerEpoch": "reporter",
+        "reportToken": config["env"]["MOBE_MEMBER_REPORT_TOKEN"],
+    }
+
+    def report(method, **fields):
+        return client._request_sync(method, {**identity, **fields}, None)
+
+    return report
+
+
+@pytest.fixture
+def member_launch(tmp_path_factory, authority, request):
     home = tmp_path_factory.mktemp("d")
     world = _World(
         home,
@@ -59,7 +84,8 @@ def test_config_drift_waits_for_last_reported_turn_before_restarting(
     app._agent_session_domains = SimpleNamespace(
         agent=SimpleNamespace(resolve_workspace_path=lambda _: home)
     )
-    host = _TerminalHost()
+    child_reporter = getattr(request, "param", None) == "child-reporter"
+    host = _TerminalHost(os.getpid() if child_reporter else os.getppid())
     app._member_terminal_supervisor = host
     bus = HookBus(actor_host=world.actor_hosts.host_for("hooks"))
     hooks = DaemonHookService(
@@ -76,6 +102,7 @@ def test_config_drift_waits_for_last_reported_turn_before_restarting(
         observe=hooks.observe_carrier_turn,
         drain_member_turns=hooks.drain_member_turns,
     )
+    app._claude_member_connector = connector
     launcher = HarnessLauncher(
         interactive_connectors={"claude": connector},
         worker_channel_factory=lambda spec: build_worker_channel(
@@ -100,57 +127,213 @@ def test_config_drift_waits_for_last_reported_turn_before_restarting(
         )
         assert world.member_phase(ReconcileMemberPhase.READY), world.member().last_error
         argv, _ = host.launches[0]
-        config = json.loads(Path(argv[argv.index("--mcp-config") + 1]).read_bytes())[
-            "mcpServers"
-        ]["mobe"]
-        args = config["args"]
-        client = UnixDaemonConnection(Path(args[args.index("--member-relay") + 1]))
-        identity = {
-            "actor": world.worker.uri,
-            "member": args[args.index("--member") + 1],
-            "sessionRef": world.spec.session_ref,
-            "producerEpoch": "reporter",
-            "reportToken": config["env"]["MOBE_MEMBER_REPORT_TOKEN"],
-        }
-
-        def report(method, **fields):
-            return client._request_sync(method, {**identity, **fields}, None)
-
-        epoch = {"daemonEpoch": report(HELLO, **HANDSHAKE)["daemonEpoch"]}
-        assert report(
-            REFRESH, **epoch, schemaVersion=1, seq=1, openRuns=[], capabilities=CAPS
-        )["applied"]
-        for run in ("one", "two"):
-            assert report(START, **epoch, reportId=run)["ok"]
-        (process,) = connector._processes
-        assert process.read_run_facts().open_count == 2
-        world.declare_member({"model": "opus"})
-        revision = world.runtime.lookup(world.worker.cell_id).revision
-        wait_until(
-            lambda: (
-                world.coordinator.snapshot(world.worker.cell_id).effective_revision
-                == revision
-            )
-        )
-        wait_until(
-            lambda: bool(host.removed) or world.member().waiting_for_restart_turn
-        )
-        assert not host.removed, (
-            "configuration drift stopped the live launch with two acknowledged open reports"
-        )
-        assert world.member().waiting_for_restart_turn
-        report(END, **epoch, reportIds=["one"])
-        assert world.member().waiting_for_restart_turn and not host.removed
-        report(END, **epoch, reportIds=["two"])
-        wait_until(
-            lambda: (
-                len(host.launches) == 2
-                and world.member_phase(ReconcileMemberPhase.READY)
-            )
-        )
-        assert len(host.removed) == 1 and world.persisted_row().model == "opus"
-        assert world.persisted_row().session_ref == world.spec.session_ref
+        report = _reporter(Path(argv[argv.index("--mcp-config") + 1]), world.worker.uri, world.spec.session_ref)
+        yield world, host, connector, report
     finally:
         connector.close()
         bus.close()
         world.close()
+
+
+def _drift(world, host):
+    world.declare_member({"model": "opus"})
+    revision = world.runtime.lookup(world.worker.cell_id).revision
+    wait_until(lambda: world.coordinator.snapshot(world.worker.cell_id).effective_revision == revision)
+    wait_until(lambda: bool(host.removed) or world.member().waiting_for_restart_turn)
+    assert not host.removed, "configuration drift stopped the live launch before drain"
+    assert world.member().waiting_for_restart_turn
+
+
+def _restarted(world, host):
+    wait_until(lambda: len(host.launches) == 2 and world.member_phase(ReconcileMemberPhase.READY))
+    assert len(host.removed) == 1 and world.persisted_row().model == "opus"
+    assert world.persisted_row().session_ref == world.spec.session_ref
+
+
+def _refresh(report, epoch, seq, *runs, **identity):
+    return report(REFRESH, **epoch, **identity, seq=seq, schemaVersion=1, capabilities=CAPS,
+                  openRuns=[{"reportId": r, "phase": "executing"} for r in runs])["applied"]
+
+
+def test_config_drift_waits_for_last_reported_turn_before_restarting(member_launch, monkeypatch):
+    world, host, connector, report = member_launch
+    epoch = {"daemonEpoch": report(HELLO, **HANDSHAKE)["daemonEpoch"]}
+    assert _refresh(report, epoch, 1)
+    for run in ("one", "two"):
+        assert report(START, **epoch, reportId=run)["ok"]
+    (process,) = connector._processes
+    assert process.read_run_facts().open_count == 2
+    _drift(world, host)
+    last_turn_seen = Event()
+    read = connector.open_turns
+
+    def observe(*args):
+        turns = read(*args)
+        if turns.open_report_ids == {"two"}:
+            last_turn_seen.set()
+        return turns
+
+    monkeypatch.setattr(connector, "open_turns", observe)
+    report(END, **epoch, reportIds=["one"])
+    assert last_turn_seen.wait(5)
+    snap = world.coordinator.reconcile_cell(world.runtime.lookup(world.worker.cell_id))
+    assert snap.members[0].waiting_for_restart_turn and not host.removed
+    report(END, **epoch, reportIds=["two"])
+    _restarted(world, host)
+
+
+def test_finishing_single_admission_slot_still_waits_for_carrier(member_launch):
+    world, host, _, report = member_launch
+    epoch = {"daemonEpoch": report(HELLO, **HANDSHAKE)["daemonEpoch"]}
+    assert _refresh(report, epoch, 1, "external")
+    key = world.worker.cell_id, world.worker.uri
+    assert world.member().in_flight_work_id is None and world.coordinator.can_admit_work(*key)
+    assert world.coordinator.begin_work(*key, "admitted")
+    assert not world.coordinator.can_admit_work(*key)
+    assert not world.coordinator.begin_work(*key, "second")
+    _drift(world, host)
+    assert not world.coordinator.finish_work(*key, "wrong")
+    assert world.coordinator.finish_work(*key, "admitted")
+    assert world.member().in_flight_work_id is None and world.member().waiting_for_restart_turn
+    assert not world.coordinator.can_admit_work(*key)
+    assert _refresh(report, epoch, 2)
+    _restarted(world, host)
+
+
+def test_rebuild_requires_current_producer_refresh_and_rejects_stale_empty(member_launch):
+    world, host, connector, report = member_launch
+    epoch = {"daemonEpoch": report(HELLO, **HANDSHAKE)["daemonEpoch"]}
+    assert _refresh(report, epoch, 4, "one")
+    _drift(world, host)
+    old_epoch = world.coordinator.snapshot(world.worker.cell_id).epoch
+    world.coordinator.restart_cell_actor(world.worker.cell_id)
+    wait_until(lambda: world.member() and world.member().waiting_for_restart_turn)
+    assert world.coordinator.snapshot(world.worker.cell_id).epoch != old_epoch
+    assert not _refresh(report, epoch, 3) and not _refresh(report, epoch, 4)
+    newer = {"producerEpoch": "new-reporter"}
+    assert report(HELLO, **HANDSHAKE, **newer)["refreshRequired"]
+    def read():
+        return connector.open_turns(world.worker.agent_id, "worker")
+
+    assert not read().complete
+    assert not _refresh(report, {"daemonEpoch": "old-daemon"}, 1, **newer)
+    assert _refresh(report, epoch, 1, "two", **newer)
+    turns = read()
+    assert turns.complete and turns.open_report_ids == {"two"}
+    assert turns.source_version[:2] == (world.app.epoch, "new-reporter")
+    assert not _refresh(report, epoch, 1, **newer)
+    assert world.member().waiting_for_restart_turn and not host.removed
+    assert _refresh(report, epoch, 2, **newer)
+    _restarted(world, host)
+
+
+@pytest.mark.parametrize("transition", ["start", "replace-producer"])
+def test_empty_set_changing_during_launch_check_defers_restart(member_launch, monkeypatch, transition):
+    world, host, connector, report = member_launch
+    epoch = {"daemonEpoch": report(HELLO, **HANDSHAKE)["daemonEpoch"]}
+    assert _refresh(report, epoch, 1)
+    (process,) = connector._processes
+    current = process._current
+    changed = []
+    producer = {"producerEpoch": "replacement"} if transition == "replace-producer" else {}
+
+    def change_during_check():
+        if not changed:
+            changed.append(True)
+            if producer:
+                assert report(HELLO, **HANDSHAKE, **producer)["refreshRequired"]
+            else:
+                assert report(START, **epoch, reportId="new-turn")["ok"]
+        return current()
+
+    monkeypatch.setattr(process, "_current", change_during_check)
+    turns = connector.open_turns(world.worker.agent_id, "worker")
+    assert changed and (not turns.complete or turns.open_report_ids)
+    _drift(world, host)
+    assert _refresh(report, epoch, 2, **producer)
+    _restarted(world, host)
+
+
+def test_late_empty_source_version_cannot_release_observed_work(member_launch, monkeypatch):
+    world, host, connector, report = member_launch
+    epoch = {"daemonEpoch": report(HELLO, **HANDSHAKE)["daemonEpoch"]}
+    assert _refresh(report, epoch, 1)
+    before_start = connector.open_turns(world.worker.agent_id, "worker")
+    assert before_start.complete and not before_start.open_report_ids
+    assert report(START, **epoch, reportId="one")["ok"]
+    _drift(world, host)
+    reads = []
+
+    def delayed_read(*_args):
+        reads.append(True)
+        return before_start
+
+    with monkeypatch.context() as patch:
+        patch.setattr(connector, "open_turns", delayed_read)
+        wait_until(lambda: bool(reads))
+        snap = world.coordinator.reconcile_cell(world.runtime.lookup(world.worker.cell_id))
+        assert snap.members[0].waiting_for_restart_turn and not host.removed
+    report(END, **epoch, reportIds=["one"])
+    _restarted(world, host)
+
+
+def test_terminal_loss_releases_drift_but_missing_observation_does_not(member_launch):
+    world, host, connector, report = member_launch
+    epoch = {"daemonEpoch": report(HELLO, **HANDSHAKE)["daemonEpoch"]}
+    assert _refresh(report, epoch, 1, "abandoned")
+    _drift(world, host)
+    original = host.rows
+    host.rows = None
+    assert not connector.open_turns(world.worker.agent_id, "worker").complete
+    host.rows = (replace(original[0], launch_id=uuid4().hex),)
+    replacement = connector.open_turns(world.worker.agent_id, "worker")
+    assert replacement.launch_id == host.rows[0].launch_id and not replacement.complete
+    assert world.member().waiting_for_restart_turn and not host.removed
+    host.rows = ()
+    wait_until(lambda: len(host.launches) == 2 and world.member_phase(ReconcileMemberPhase.READY))
+    assert world.persisted_row().model == "opus"
+    assert world.persisted_row().session_ref == world.spec.session_ref
+
+
+def _hold_open_report(config_path, actor, session_ref, ready, release):
+    report = _reporter(config_path, actor, session_ref)
+    epoch = {"daemonEpoch": report(HELLO, **HANDSHAKE)["daemonEpoch"]}
+    assert _refresh(report, epoch, 1)
+    assert report(START, **epoch, reportId="abandoned")["ok"]
+    ready.set()
+    assert release.wait(20)
+
+
+@pytest.mark.parametrize("member_launch", ["child-reporter"], indirect=True)
+def test_confirmed_peer_loss_releases_drift_after_unknown(member_launch, monkeypatch):
+    from mobe.core.app.terminals import carrier
+
+    world, host, _, _ = member_launch
+    ctx = multiprocessing.get_context("spawn")
+    ready, release = ctx.Event(), ctx.Event()
+    argv, _ = host.launches[0]
+    child = ctx.Process(target=_hold_open_report, args=(
+        Path(argv[argv.index("--mcp-config") + 1]), world.worker.uri, world.spec.session_ref, ready, release,
+    ))
+    child.start()
+    try:
+        assert ready.wait(10)
+        _drift(world, host)
+        checks = []
+
+        def unknown_peer(*_args):
+            checks.append(True)
+            return None
+
+        with monkeypatch.context() as patch:
+            patch.setattr(carrier, "_peer_has_exited", unknown_peer)
+            wait_until(lambda: bool(checks))
+            assert world.member().waiting_for_restart_turn and not host.removed
+    finally:
+        release.set()
+        child.join(5)
+        if child.is_alive():
+            child.terminate()
+            child.join(5)
+    assert child.exitcode == 0
+    _restarted(world, host)
