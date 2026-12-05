@@ -207,6 +207,47 @@ def test_previous_terminal_finishes_without_a_second_viewer(ipc_root, pty):
     assert not host.launches
 
 
+def test_cli_pty_handoff_waits_for_viewer_and_restores_terminal(ipc_root, pty):
+    import termios
+
+    endpoint = ipc_root / "daemon.sock"
+    host = Host("attach")
+    host.program = "import time, tty; tty.setraw(0); print('viewer ready', flush=True); time.sleep(.4); raise SystemExit(7)"
+    master, slave = pty
+    initial = termios.tcgetattr(slave)
+    env = {
+        "HOME": str(ipc_root),
+        "MOBE_HOME": str(ipc_root),
+        "HARNESS_STATE_DIR": str(ipc_root),
+        "MOBE_IPC_ROUNDTRIP_SECONDS": "0.2",
+        "MOBE_DAEMON_AUTOSTART": "0",
+        "PATH": os.defpath,
+    }
+    with serving(endpoint, host, count=2):
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-m",
+                "mobe.cli",
+                "agent",
+                "tui",
+                "attach",
+                "worker",
+            ],
+            env=env,
+            stdin=slave,
+            stdout=slave,
+            stderr=slave,
+            timeout=8,
+        )
+    os.set_blocking(master, False)
+    output = os.read(master, 4096)
+    assert proc.returncode == 0, output
+    assert b"viewer ready" in output and len(host.launches) == 1
+    assert termios.tcgetattr(slave) == initial
+
+
 def test_capacity_still_serves_queries_while_waiting_for_tty(
     ipc_root, pty, monkeypatch
 ):
