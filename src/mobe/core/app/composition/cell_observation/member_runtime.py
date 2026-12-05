@@ -9,6 +9,11 @@ from mobe.core.domain.cells.ports import CellActorState, CellMemberPhase, RunFac
 from .cell_states import facts_for
 
 
+def _cell_run_facts(current, snapshot, entity):
+    return replace(current, source_epoch=f"{snapshot.epoch}:{current.source_epoch}",
+                   provider_block=current.provider_block or entity.block is not None)
+
+
 class MemberObservations:
     """One request cut. Shared owner reads are taken at most once for the fleet."""
 
@@ -91,8 +96,7 @@ class MemberObservations:
                 active = snapshot.active_work
                 if active is not None and active.member == entry.name and not terminal.open_count:
                     terminal = replace(terminal, open_count=1, since_ms=active.started_at_ms)
-                return replace(terminal, source_epoch=f"{snapshot.epoch}:{terminal.source_epoch}",
-                               provider_block=terminal.provider_block or entity.block is not None)
+                return _cell_run_facts(terminal, snapshot, entity)
         member = next((m for m in snapshot.members if m.name == actor and m.role == "harness"), None)
         if member is None or member.phase is not CellMemberPhase.MISSING:
             return facts
@@ -111,5 +115,4 @@ class MemberObservations:
         current = self.managed.get(key)
         if current is None:
             return facts
-        return replace(current, source_epoch=f"{snapshot.epoch}:{current.source_epoch}",
-                       provider_block=current.provider_block or entity.block is not None)
+        return _cell_run_facts(current, snapshot, entity)
