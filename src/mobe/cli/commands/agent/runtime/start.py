@@ -223,14 +223,25 @@ def start(
             )
         except ModelProviderError as error:
             raise services.CliError(codes.INVALID_ARGUMENT, str(error)) from error
-        interactive_claude = not headless and harness_kind == "claude"
-        if interactive_claude:
-            from mobe.cli.commands.agent.runtime.claude import _reject_claude_session_identity_args
+        attach_mechanism = None
+        if not headless:
+            from mobe.daemon import declare
+            from mobe.kernel import Capability, SupportLevel
 
+            attach = declare(harness_kind, headless=False).get(Capability.INTERACTIVE_ATTACH)
+            if attach is not None and attach.level is SupportLevel.NATIVE:
+                attach_mechanism = attach.mechanism
+        daemon_interactive = attach_mechanism == "channel"
+        if daemon_interactive:
+            from mobe.cli.commands.agent.runtime.claude import (
+                _interactive_claude_plugin_plan,
+                _reject_claude_session_identity_args,
+            )
             from mobe.cli.commands.agent.runtime.interactive import _interactive_actor_name
 
             _interactive_actor_name(name)
             _reject_claude_session_identity_args(runtime_args)
+            _interactive_claude_plugin_plan()
         elif not headless:
             runtime_args = encoded_args
         for option, explicit in (("--provider", model_provider), ("--model", model)):
@@ -257,24 +268,10 @@ def start(
                 )
             if harness_kind in {"pi", "codex"} and not headless:
                 resolved_cwd = _resolved_interactive_resume_cwd(name, cwd)
-        if not headless and not interactive_claude:
+        if not headless and not daemon_interactive:
             if member not in (None, name):
                 raise services.CliError(codes.UNSUPPORTED_CAPABILITY, "The interactive CLI connector cannot select a separate member yet.")
-            from mobe.daemon import (
-                declare,
-            )
-            from mobe.kernel import SupportLevel
-            from mobe.kernel import Capability
-
-            attach = declare(harness_kind, headless=False).get(
-                Capability.INTERACTIVE_ATTACH
-            )
-            if (
-                attach is not None
-                and attach.level is SupportLevel.NATIVE
-                and attach.mechanism == "extension"
-                and harness_kind == "pi"
-            ):
+            if attach_mechanism == "extension" and harness_kind == "pi":
                 return services._start_interactive_pi(
                     name=name,
                     nickname=nickname,
@@ -285,12 +282,7 @@ def start(
                     model=model,
                     json_output=json_output,
                 )
-            if (
-                attach is not None
-                and attach.level is SupportLevel.NATIVE
-                and attach.mechanism == "app_server"
-                and harness_kind == "codex"
-            ):
+            if attach_mechanism == "app_server" and harness_kind == "codex":
                 return services._start_interactive_codex(
                     name=name,
                     nickname=nickname,
@@ -306,8 +298,11 @@ def start(
                 f"{harness_kind} does not support interactive_attach; "
                 "use --headless or start an interactive claude session instead",
             )
-        params: JsonObject = {"name": name, "harness": harness_kind,
-                              "mode": "interactive" if interactive_claude else "headless"}
+        params: JsonObject = {
+            "name": name,
+            "harness": harness_kind,
+            "mode": "interactive" if daemon_interactive else "headless",
+        }
         for key, value in (("member", member), ("nickname", nickname), ("provider", model_provider),
                            ("model", model), ("effort", effort)):
             if value is not None:
@@ -326,7 +321,7 @@ def start(
             for warning in started.get("warnings", ()):
                 if isinstance(warning, str):
                     warn(warning, json_output=json_output)
-        if interactive_claude:
+        if daemon_interactive:
             from mobe.cli.commands.agent.tui import member_terminal
 
             if not isinstance(started, dict):

@@ -67,6 +67,24 @@ def test_interactive_start_without_terminal_returns_reconnect(requests, tmp_path
     )
 
 
+def test_interactive_start_requires_declared_attach_capability(requests, monkeypatch):
+    import mobe.daemon
+
+    calls = requests([{"ok": True}])
+    monkeypatch.setattr(mobe.daemon, "declare", lambda *args, **kwargs: {})
+    result = CliRunner().invoke(app, ["agent", "start", "claude", "--name", "worker", "--json"])
+    assert result.exit_code == 1 and json.loads(result.stdout)["code"] == "UNSUPPORTED_CAPABILITY"
+    assert not calls
+
+
+@pytest.mark.parametrize("args", [["--effort", "high"], ["--permission-mode", "plan"]])
+def test_interactive_start_transmits_explicit_harness_args(requests, args):
+    calls = requests([{"ok": True}])
+    result = CliRunner().invoke(app, ["agent", "start", "claude", "--name", "worker", "--json", "--", *args])
+    assert result.exit_code == 0, result.output
+    assert calls[0][0] == "agent.start" and calls[0][1]["args"] == args
+
+
 def test_explicit_non_tty_reports_query_and_reconnect(requests):
     calls = requests([{"state": "attach", "terminal": "first"}])
     result = CliRunner().invoke(app, ["agent", "tui", "attach", "worker", "--json"])
