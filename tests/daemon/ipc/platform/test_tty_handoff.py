@@ -149,6 +149,49 @@ def test_operator_handoff_on_admitted_connection(ipc_root, state, pty):
         assert not host.launches
 
 
+@pytest.mark.parametrize("atomic", [True, False], ids=["atomic-receive", "fallback"])
+def test_received_tty_has_cloexec(pty, monkeypatch, atomic):
+    import fcntl
+
+    if atomic and not hasattr(socket, "MSG_CMSG_CLOEXEC"):
+        pytest.skip("kernel atomic descriptor receipt unavailable")
+    if not atomic:
+        monkeypatch.delattr(socket, "MSG_CMSG_CLOEXEC", raising=False)
+    observed = []
+
+    class ReceivingSocket(socket.socket):
+        def recvmsg(self, size, space, flags=0):
+            result = super().recvmsg(size, space, flags)
+            rights = array("i", result[1][0][2])
+            observed.append((flags, os.get_inheritable(rights[0])))
+            return result
+
+    sender, receiver = socket.socketpair()
+    with sender, receiver, LocalIpcStream(ReceivingSocket(fileno=receiver.detach())) as stream:
+        sender.sendmsg([b"T"], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array("i", [pty[1]]))])
+        with stream.receive_tty() as fd:
+            assert fcntl.fcntl(fd, fcntl.F_GETFD) & fcntl.FD_CLOEXEC
+    assert len(observed) == 1
+    flags, initially_inheritable = observed[0]
+    assert flags == getattr(socket, "MSG_CMSG_CLOEXEC", 0)
+    if atomic:
+        assert not initially_inheritable
+
+
+def test_started_viewer_timeout_releases_connection(ipc_root, pty, monkeypatch):
+    from mobe.kernel.impl.ipc import client
+
+    monkeypatch.setattr(client, "_TTY_VIEWER_MAX_SECONDS", 0.2)
+    host = Host("attach")
+    host.program = "import time; time.sleep(10)"
+    with serving(ipc_root / "s", host):
+        with pytest.raises(server.ipc_errors.IpcTimeoutError, match="viewer") as caught:
+            daemon_request("agent.tui.attach", socket_path=ipc_root / "s", tty_fd=pty[1], timeout=3)
+        assert caught.value.code == "IPC_TIMEOUT"
+        assert host.viewer.wait(timeout=3) != 0
+    assert len(host.launches) == 1
+
+
 def test_previous_terminal_finishes_without_a_second_viewer(ipc_root, pty):
     endpoint = ipc_root / "sock"
     host = Host("attach")

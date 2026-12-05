@@ -1,3 +1,10 @@
+# S5 decision: use atomic MSG_CMSG_CLOEXEC on Linux. macOS may receive an
+# inheritable fd briefly before the receiver applies FD_CLOEXEC. In the
+# audited src/mobe daemon paths, subprocesses close unrelated descriptors.
+# The sole pass_fds allowlist is core/edge/adapters/platform/lark/worker/
+# process.py:691–709: it passes its own ready pipe writer and control socket.
+# Reassess this window for any new pass_fds, close_fds=False, direct fork or
+# posix_spawn. The viewer receives the validated TTY as standard I/O.
 """One non-inheritable, read/write TTY on an already admitted local IPC connection."""
 
 from array import array
@@ -53,17 +60,18 @@ def receive_tty(transport) -> Iterator[int]:
     import termios
 
     fds = array("i")
-    data, anc, flags, _ = transport.recvmsg(
-        1, socket.CMSG_SPACE(fds.itemsize), getattr(socket, "MSG_CMSG_CLOEXEC", 0)
-    )
+    cloexec = getattr(socket, "MSG_CMSG_CLOEXEC", 0)
+    data, anc, flags, _ = transport.recvmsg(1, socket.CMSG_SPACE(fds.itemsize), cloexec)
     try:
         for level, kind, payload in anc:
             if level == socket.SOL_SOCKET and kind == socket.SCM_RIGHTS:
                 fds.frombytes(payload[: len(payload) // fds.itemsize * fds.itemsize])
+        if not cloexec:
+            for received_fd in fds:
+                os.set_inheritable(received_fd, False)
         if data != b"T" or flags & socket.MSG_CTRUNC or len(fds) != 1:
             raise ValueError("expected exactly one terminal descriptor")
         fd = fds[0]
-        os.set_inheritable(fd, False)
         _validate(fd)
         mode = termios.tcgetattr(fd)
         try:
