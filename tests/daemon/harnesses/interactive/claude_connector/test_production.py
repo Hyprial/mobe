@@ -110,6 +110,42 @@ def test_fresh_adopt_then_fenced_exit(rig):
     assert [r.evidence for r in rig.host.removed] == [TerminalEvidence.PROGRAM_ENDED]
 
 
+def test_completion_scope_follows_adopted_launch_and_changes_on_relaunch(rig):
+    from mobe import __version__
+    from mobe.kernel import CHANNEL_PROTOCOL_VERSION
+
+    def finish(process, *reports):
+        binding = process.binding
+        params = dict(actor=binding.actor, member=binding.member, sessionRef=binding.session_ref,
+                      producerEpoch='reporter')
+        carrier = process.relay.reports
+        hello = carrier.hello(dict(params, channelBuildVersion=__version__,
+                                   channelProtocolVersion=CHANNEL_PROTOCOL_VERSION))
+        assert hello['ready']
+        return carrier.turn_ended(dict(params, daemonEpoch=hello['daemonEpoch'], reportIds=list(reports)))
+
+    spec = replace(rig.spec, session_ref=str(uuid4()))
+    rig.desired.upsert_harness(spec)
+    connector, launcher = rig.boot()
+    first = launcher.start(spec)
+    original = finish(first, 'one', 'two')
+    assert original['turnCount'] == 2
+    connector.close()
+
+    _, resumed = rig.boot()
+    adopted = resumed.start(spec)
+    assert adopted.binding.launch_id == first.binding.launch_id
+    assert finish(adopted, 'one') == original
+
+    live, = rig.host.rows
+    rig.host.rows = (replace(live, evidence=TerminalEvidence.HOST_LOST),)
+    assert not adopted.running
+    replacement = resumed.start(spec)
+    assert replacement.session_ref == first.session_ref
+    assert replacement.binding.launch_id != first.binding.launch_id
+    assert finish(replacement, 'one')['turnCount'] == 1
+
+
 def test_resume_host_loss_and_stale_exit(rig):
     spec = replace(rig.spec, session_ref=str(uuid4()))
     rig.desired.upsert_harness(spec)
