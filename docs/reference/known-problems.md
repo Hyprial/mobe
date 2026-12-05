@@ -2151,6 +2151,14 @@
 - 状态：已修。#294（`281dafc403`）在第一次 `third.fs.join` 前用 `owner.sync` 等待 owner 的处理器就绪，保留重启和后续写入断言。延后异步注册时旧测试复现失败，同一受控时序下修正版通过；无强制调度 50/50 PASS，托管 Gate `47539034925` 通过。
 - 负责人：core-restructure。
 
+## KP-233 签名打包中断测试在发送 SIGINT 后等待脚本退出超时
+
+- 测试 ID：`tests/tooling/release/shell/candidate/signed/test_signed_collect.py::test_an_interrupt_during_a_smoke_leaves_the_signed_work_marked_unfinished`。
+- 现象与影响：#297 的两个提交在 pytest (4) 的该节点超时，等待脚本退出超过 30 秒。作业分别为 `47541606046/145740880319` 和 `47543863256/145755322242`（attempt 2）。旧日志只记录了测试发出 SIGINT，没有记录模拟 smoke 是否收到。
+- 依据：旧夹具先创建就绪文件，再执行 `sleep 60`。在隔离测试中暂缓执行真正的 sleep，可以观察到就绪文件已存在。相同时序下，修正后的夹具等到子进程实际进入睡眠才公布就绪，随后记录一次 SIGINT。历史 CI 失败时的进程状态未知。
+- 修复与排查：模拟 smoke 安装 SIGINT 处理器，核对 sleep 子进程的状态后才通知测试。超时信息记录打包进程、同组子进程的状态、已发送信号和模拟 smoke 实收的信号。复发时保留这些信息及作业编号，用本条测试 ID 单独复验。原有 30 秒退出期限和签名产物断言保留。
+- 负责人：hc-next。
+
 ## KP-240 无限重试预算测试在固定时间窗内可能只观察到两次重启
 
 - 现象：#162 的 CI run `47381690974` attempt 1 pytest (2) 中，`test_budget_zero_keeps_the_infinite_retry_opt_in` 在时间窗内只观察到 2 次重启，而断言要求至少 4 次，出现 `assert 2 >= 4`。
