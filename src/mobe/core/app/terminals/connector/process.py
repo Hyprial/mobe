@@ -5,7 +5,7 @@ from shutil import rmtree
 from threading import RLock
 
 from mobe.core.runtime.ports import TerminalEvidence
-from mobe.kernel import ProcessLiveness, ProcessLivenessState, process_birth_identity
+from mobe.kernel import ProcessLiveness, ProcessLivenessState, process_birth_identity, read_private_file
 
 from ..carrier import MemberCarrierBinding, MemberCarrierRelay
 from ..members import launch_resource_token
@@ -30,7 +30,8 @@ class MemberProcess:
             raise RuntimeError("Member terminal has no verifiable process identity")
         self.binding = MemberCarrierBinding(channel.actor, observed.key.member, observed.launch_id,
                                             self.session_ref, self.pid, marker)
-        self.relay = MemberCarrierRelay(endpoint, self.binding, current=self._current,
+        verifier, _ = read_private_file(directory / 'member-report.sha256', max_bytes=32)
+        self.relay = MemberCarrierRelay(endpoint, self.binding, current=self._current, token_digest=verifier,
                                        daemon_epoch=connector.app.epoch, observe=connector.observe)
 
     def _observed(self):
