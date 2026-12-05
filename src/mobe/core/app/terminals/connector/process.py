@@ -31,8 +31,11 @@ class MemberProcess:
         self.binding = MemberCarrierBinding(channel.actor, observed.key.member, observed.launch_id,
                                             self.session_ref, self.pid, marker)
         verifier, _ = read_private_file(directory / 'member-report.sha256', max_bytes=32)
-        self.relay = MemberCarrierRelay(endpoint, self.binding, current=self._current, token_digest=verifier,
-                                       daemon_epoch=connector.app.epoch, observe=connector.observe)
+        self.relay = MemberCarrierRelay(
+            endpoint, self.binding, current=self._current, token_digest=verifier,
+            daemon_epoch=connector.app.epoch, observe=connector.observe,
+            inbox=connector.inbox, drain_member_turns=connector.drain_member_turns,
+        )
 
     def _observed(self):
         rows = self.supervisor.member_snapshot(self.observed.key)

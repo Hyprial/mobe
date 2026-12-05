@@ -36,8 +36,10 @@ def _launch_digest(app, agent, spec, channel):
 
 
 class ClaudeMemberConnector:
-    def __init__(self, app, *, supervisor_for=member_supervisor, observe=None):
+    def __init__(self, app, *, inbox, drain_member_turns, supervisor_for=member_supervisor, observe=None):
         self.app = app
+        self.inbox = inbox
+        self.drain_member_turns = drain_member_turns
         self.desired = app.desired_state
         self.supervisor_for = supervisor_for
         self.observe = observe

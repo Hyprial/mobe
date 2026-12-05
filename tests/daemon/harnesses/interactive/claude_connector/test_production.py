@@ -15,6 +15,7 @@ from mobe.core.runtime.harness import HarnessLauncher
 from mobe.core.runtime.harness.worker_channel import build_worker_channel
 from mobe.core.runtime.ports import MemberTerminalKey, ObservedTerminal, TerminalEvidence
 from mobe.kernel import HarnessLaunchSpec
+from tests.daemon.inbox.authority.full_writer.support import authority as authority
 
 
 class Supervisor:
@@ -46,7 +47,7 @@ class Supervisor:
 
 
 @pytest.fixture
-def rig(tmp_path_factory):
+def rig(tmp_path_factory, authority):
     from mobe.core.app.terminals.connector import ClaudeMemberConnector
 
     tmp_path = tmp_path_factory.mktemp('hc')
@@ -63,7 +64,8 @@ def rig(tmp_path_factory):
     connectors = []
 
     def boot():
-        connector = ClaudeMemberConnector(app, supervisor_for=lambda _: supervisor)
+        connector = ClaudeMemberConnector(app, inbox=authority[0], drain_member_turns=lambda: None,
+                                         supervisor_for=lambda _: supervisor)
         connectors.append(connector)
         def channel(spec):
             return build_worker_channel(actor='agent:owner:node:worker', session_ref=spec.session_ref or str(uuid4()),

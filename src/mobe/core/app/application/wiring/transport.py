@@ -655,7 +655,10 @@ class _WiringTransportMixin:
 
         from mobe.core.app.terminals.connector import ClaudeMemberConnector
 
-        connector = ClaudeMemberConnector(self, observe=daemon_hooks.observe_carrier_turn)
+        connector = ClaudeMemberConnector(
+            self, inbox=inbox, drain_member_turns=daemon_hooks.drain_member_turns,
+            observe=daemon_hooks.observe_carrier_turn,
+        )
         self._claude_member_connector = connector
 
         def worker_channel(spec: HarnessLaunchSpec) -> WorkerChannel:
