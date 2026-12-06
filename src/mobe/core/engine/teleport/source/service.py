@@ -166,6 +166,9 @@ class AgentTeleportService:
         try:
             self._link.prepare(to, request)
         except TeleportError as error:
+            if error.code == "TELEPORT_ROUTINE_CONFLICT" and request.routines:
+                raise TeleportRunError(error.code, "Target routine name conflict. Check these routines: "
+                                       + ", ".join(request.routines)) from error
             raise _run_error(error) from error
         result = _result(
             agent, self._host.node_id, to, operation_id, migrating, dry_run
