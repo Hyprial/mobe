@@ -412,4 +412,6 @@ NATIVE_ORIGINS_PART = {
     "core/edge/adapters/harness/codex/launch/gateway.py": ("resident", ("new-module: project the private Codex catalog and gateway configuration (#281)",)),
     "core/edge/adapters/harness/pi/interface/gateway.py": ("resident", ("new-module: prepare private Pi settings for the selected logical model (#281)",)),
     "core/runtime/ports/model_projection.py": ("resident", ("new-module: scope private harness configuration to the bound member and model (#281)",)),
+    "core/app/application/model_binding/diagnostics.py": ("resident", ("new-module: read committed member model selections",)),
+    "core/edge/api/request_catalog/maintenance/model_gateway.py": ("resident", ("new-module: declare the read-only model directory diagnostic",)),
 }

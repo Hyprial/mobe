@@ -62,6 +62,34 @@ def test_catalog_and_execution_share_the_exact_logical_id(gateway, tmp_path):
     assert not list(tmp_path.glob("**/admin.json"))
 
 
+def test_doctor_reads_only_public_directory(gateway, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+    from mobe.kernel import DaemonRequestError
+
+    state, _ = gateway
+    provider = composition.build_model_provider(tmp_path)
+    app = SimpleNamespace(owner="local", agents=SimpleNamespace(list=lambda: ()),
+                          desired_state=SimpleNamespace(load=lambda: SimpleNamespace(model_bindings=())),
+                          model_provider=provider)
+    monkeypatch.setattr(service, "command", lambda *_args: pytest.fail("diagnosis invoked service management"))
+    before = set(tmp_path.rglob("*"))
+    with pytest.raises(DaemonRequestError) as refused:
+        METHOD_REGISTRY.invoke(app, "doctor.model-gateway", {}, trusted_message_origin="agent")
+    assert refused.value.code == "CALLER_NOT_AUTHORIZED"
+    assert state["calls"] == []
+    assert METHOD_REGISTRY.invoke(app, "doctor.model-gateway", {}, trusted_message_origin="ipc") == {
+        "gateway": "available", "members": [],
+    }
+    assert state["calls"] == ["/", "/v1/models"]
+    state["name"] = "untrusted fixture response"
+    assert METHOD_REGISTRY.invoke(app, "doctor.model-gateway", {}, trusted_message_origin="ipc") == {
+        "gateway": "unavailable", "members": [],
+    }
+    assert state["calls"] == ["/", "/v1/models", "/"]
+    assert set(tmp_path.rglob("*")) == before
+
+
 def test_discovery_pid_must_match(gateway, tmp_path, monkeypatch):
     from mobe.core.runtime.ports import ModelProviderError
 

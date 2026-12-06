@@ -14,7 +14,7 @@ from mobe.kernel import DaemonRequestError, validate_method_specs
 def test_read_contracts_do_not_admit_upgrade_execution():
     specs = tuple(spec for spec, _ in MAINTENANCE_BINDINGS)
     validate_method_specs(specs)
-    assert {s.name for s in specs} == {'autoupdate.status', 'upgrade.steps.status', 'daemon.status', 'log.page'}
+    assert {s.name for s in specs} == {'autoupdate.status', 'upgrade.steps.status', 'daemon.status', 'doctor.model-gateway', 'log.page'}
     for spec in specs:
         assert not spec.mutates
         assert spec.retry == 'safe'

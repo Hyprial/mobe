@@ -29,6 +29,8 @@ def doctor(
             return {"agents": []}
         if method == "adapter.list":
             return {"adapters": []}
+        if method == "doctor.model-gateway":
+            return {"gateway": "available", "members": []}
         return ps_result
 
     monkeypatch.setattr(_cli_support, "_daemon_request", request)

@@ -38430,6 +38430,260 @@
         "x-mobe-retry": "safe"
       }
     },
+    "/daemon/request/doctor.model-gateway": {
+      "post": {
+        "operationId": "doctor.model-gateway",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "empty": {
+                  "description": "Reachable directory.",
+                  "summary": "empty",
+                  "value": {}
+                },
+                "missing": {
+                  "description": "A saved selection is absent from the directory.",
+                  "summary": "missing",
+                  "value": {}
+                },
+                "unavailable": {
+                  "description": "The member inventory cannot be read.",
+                  "summary": "unavailable",
+                  "value": {}
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {},
+                  {},
+                  {}
+                ],
+                "properties": {},
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "gateway": "available",
+                      "members": []
+                    },
+                    {
+                      "gateway": "available",
+                      "members": [
+                        {
+                          "agentId": "a.example",
+                          "member": "worker",
+                          "reason": "model-not-found"
+                        }
+                      ]
+                    }
+                  ],
+                  "properties": {
+                    "gateway": {
+                      "enum": [
+                        "available",
+                        "unavailable"
+                      ]
+                    },
+                    "members": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "agentId": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "member": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "reason": {
+                            "enum": [
+                              "available",
+                              "unbound",
+                              "model-not-found",
+                              "gateway-unavailable"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "agentId",
+                          "member",
+                          "reason"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "gateway",
+                    "members"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "doctor.model-gateway result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "CALLER_NOT_AUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SERVICE_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_ERROR"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.status: doctor.model-gateway",
+        "tags": [
+          "daemon.status"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-examples": [
+          {
+            "description": "Reachable directory.",
+            "kind": "empty",
+            "name": "empty",
+            "params": {},
+            "reason": "No owned harness members.",
+            "result": {
+              "gateway": "available",
+              "members": []
+            }
+          },
+          {
+            "description": "A saved selection is absent from the directory.",
+            "kind": "success",
+            "name": "missing",
+            "params": {},
+            "result": {
+              "gateway": "available",
+              "members": [
+                {
+                  "agentId": "a.example",
+                  "member": "worker",
+                  "reason": "model-not-found"
+                }
+              ]
+            }
+          },
+          {
+            "description": "This check accepts no parameters.",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "Unexpected parameter."
+            },
+            "kind": "invalid-params",
+            "name": "extra",
+            "params": {
+              "extra": true
+            }
+          },
+          {
+            "description": "The member inventory cannot be read.",
+            "error": {
+              "code": "SERVICE_UNAVAILABLE",
+              "message": "Member inventory unavailable."
+            },
+            "kind": "domain-error",
+            "name": "unavailable",
+            "params": {}
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": false,
+        "x-mobe-retry": "safe"
+      }
+    },
     "/daemon/request/hosts": {
       "post": {
         "operationId": "hosts",
@@ -117073,6 +117327,154 @@
             "running": true,
             "version": "0.5.5.3"
           }
+        }
+      ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SERVICE_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": ""
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "safe",
+        "scope": "read-only-query"
+      },
+      "mode": "unary",
+      "mutates": false,
+      "name": "doctor.model-gateway",
+      "owner": "daemon.status",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "gateway": {
+            "enum": [
+              "available",
+              "unavailable"
+            ]
+          },
+          "members": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "agentId": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "member": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "reason": {
+                  "enum": [
+                    "available",
+                    "unbound",
+                    "model-not-found",
+                    "gateway-unavailable"
+                  ]
+                }
+              },
+              "required": [
+                "agentId",
+                "member",
+                "reason"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "gateway",
+          "members"
+        ],
+        "type": "object"
+      },
+      "retry": "safe",
+      "x-mobe-examples": [
+        {
+          "description": "Reachable directory.",
+          "kind": "empty",
+          "name": "empty",
+          "params": {},
+          "reason": "No owned harness members.",
+          "result": {
+            "gateway": "available",
+            "members": []
+          }
+        },
+        {
+          "description": "A saved selection is absent from the directory.",
+          "kind": "success",
+          "name": "missing",
+          "params": {},
+          "result": {
+            "gateway": "available",
+            "members": [
+              {
+                "agentId": "a.example",
+                "member": "worker",
+                "reason": "model-not-found"
+              }
+            ]
+          }
+        },
+        {
+          "description": "This check accepts no parameters.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Unexpected parameter."
+          },
+          "kind": "invalid-params",
+          "name": "extra",
+          "params": {
+            "extra": true
+          }
+        },
+        {
+          "description": "The member inventory cannot be read.",
+          "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "message": "Member inventory unavailable."
+          },
+          "kind": "domain-error",
+          "name": "unavailable",
+          "params": {}
         }
       ]
     },

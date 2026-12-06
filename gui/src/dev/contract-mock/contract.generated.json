@@ -8565,6 +8565,74 @@
         }
       ]
     },
+    "doctor.model-gateway": {
+      "path": "/daemon/request/doctor.model-gateway",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {},
+          {},
+          {}
+        ],
+        "properties": {},
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {},
+      "examples": [
+        {
+          "description": "Reachable directory.",
+          "kind": "empty",
+          "name": "empty",
+          "params": {},
+          "reason": "No owned harness members.",
+          "result": {
+            "gateway": "available",
+            "members": []
+          }
+        },
+        {
+          "description": "A saved selection is absent from the directory.",
+          "kind": "success",
+          "name": "missing",
+          "params": {},
+          "result": {
+            "gateway": "available",
+            "members": [
+              {
+                "agentId": "a.example",
+                "member": "worker",
+                "reason": "model-not-found"
+              }
+            ]
+          }
+        },
+        {
+          "description": "This check accepts no parameters.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Unexpected parameter."
+          },
+          "kind": "invalid-params",
+          "name": "extra",
+          "params": {
+            "extra": true
+          }
+        },
+        {
+          "description": "The member inventory cannot be read.",
+          "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "message": "Member inventory unavailable."
+          },
+          "kind": "domain-error",
+          "name": "unavailable",
+          "params": {}
+        }
+      ]
+    },
     "hosts": {
       "path": "/daemon/request/hosts",
       "paramsSchema": {

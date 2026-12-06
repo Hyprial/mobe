@@ -441,6 +441,10 @@
    "covered": false,
    "reason": "Dispatch matrix resolution; not touched by S2-S7."
   },
+  "doctor.model-gateway": {
+   "covered": false,
+   "reason": "Directory reachability and saved logical selections require a model directory fixture. Covered by tests/daemon/application/actors/model_configuration/test_gateway.py."
+  },
   "down": {
    "covered": false,
    "reason": "Daemon/harness shutdown control; not touched by S2-S7."
