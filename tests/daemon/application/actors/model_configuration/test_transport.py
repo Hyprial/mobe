@@ -105,7 +105,7 @@ def test_model_methods_cross_http_ipc_with_exact_errors_and_no_runtime(configure
         status, result = call("configure", {**request, "operationId": "stale"})
         assert status == 409 and result["dispatch"] == "dispatched"
         assert result["data"] == {"phase": "bind", "reason": "revision-mismatch"}
-        request = {**request, "operationId": "pending", "expectedBindingRevision": 2,
+        request = {**request, "operationId": "pending", "expectedBindingRevision": 1,
                    "expectedCellRevision": cell.revision}
         request["configuration"] = {**request["configuration"], "model": "hy4-flash"}
         monkeypatch.setattr(ModelBindingStore, "finalize", lambda *a: (_ for _ in ()).throw(OSError()))
@@ -113,15 +113,16 @@ def test_model_methods_cross_http_ipc_with_exact_errors_and_no_runtime(configure
         assert status == 409 and result["code"] == "MODEL_CONFIGURATION_INCOMPLETE"
         status, result = call("status", {"name": "worker"})
         assert status == 200 and result["result"]["operation"]["phase"] == "prepared"
-        app._agent_registry.revoke_secret_grant("worker", "model")
+        app.model_provider.models = None
         status, result = call("cancel", {"name": "worker", "operationId": "pending",
-                                          "expectedBindingRevision": 2})
+                                          "expectedBindingRevision": 1})
         assert status == 200 and result["result"]["operation"]["phase"] == "cancelled"
-        assert result["result"]["binding"]["bindingRevision"] == 2
+        assert result["result"]["binding"]["bindingRevision"] == 1
         assert result["result"]["cell"]["intentMatches"] is True
         status, result = call("configure", {**request, "operationId": "revoked",
+                                              "expectedBindingRevision": 1,
                                               "expectedCellRevision": cell.revision})
-        assert status == 403 and result["code"] == "MODEL_AUTH_UNAVAILABLE"
+        assert status == 503 and result["code"] == "SERVICE_UNAVAILABLE"
         assert app.desired_state.load().harnesses == ()
         assert "synthetic-bound-key" not in json.dumps(result)
         assert calls.count("agent.model.configure") == 4

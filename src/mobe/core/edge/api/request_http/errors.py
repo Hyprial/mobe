@@ -34,6 +34,8 @@ STATUS_BY_CODE: Mapping[str, int] = {
     ipc_errors.AGENT_NOT_FOUND: 404,
     "AGENT_ALREADY_RUNNING": 409,
     ipc_errors.MODEL_AUTH_UNAVAILABLE: 403,
+    ipc_errors.SERVICE_UNAVAILABLE: 503,
+    ipc_errors.TARGET_NOT_FOUND: 404,
     ipc_errors.MODEL_SESSION_BUSY: 409,
     ipc_errors.MODEL_RESUME_MISMATCH: 409,
     ipc_errors.MODEL_COMBINATION_UNSUPPORTED: 400,
