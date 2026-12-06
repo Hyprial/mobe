@@ -31,16 +31,19 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from mobe.core.domain.cells.interface import (
+    is_user_agent_cell as _is_user_agent_cell,
+    require_agent_cell as _require_agent_cell,
+)
 from mobe.core.domain.cells.codec import decode, encode
-from mobe.core.domain.cells.model import Cell, CellBinding, CellError, CellMember, thaw_json
+from mobe.core.domain.cells.model import Cell, CellError, CellMember, thaw_json
 from mobe.core.domain.cells.structure import ADAPTER_ROLE, USER_LABEL, parse_structure
 from mobe.core.domain.cells.user_agent.naming import (
     USER_AGENT_NAME,
     USER_AGENT_TEMPLATE,
-    is_user_agent,
 )
 from mobe.identity import AgentError
-from mobe.kernel import DaemonRequestError, ipc_errors, subject_cell_id
+from mobe.kernel import DaemonRequestError, ipc_errors
 
 ALLOWED_UPDATE_PARAMS = frozenset({"name", "expectedRevision", "cellName", "members", "params"})
 FORBIDDEN_CELL_FIELDS = frozenset(
@@ -266,60 +269,9 @@ def _effective_state(app: Any, cell_id: str) -> tuple[int, str]:
     return 0, "unknown"
 
 
-def _require_agent_cell(runtime: Any, agent: Any) -> Cell:
-    if runtime is None:
-        raise DaemonRequestError(
-            ipc_errors.DAEMON_ERROR, "cell runtime is unavailable"
-        )
-    cell = runtime.lookup(agent.cell_id)
-    if cell is None:
-        raise DaemonRequestError(
-            ipc_errors.DAEMON_ERROR, f"cell {agent.cell_id} is not loaded"
-        )
-    if cell.kind != "agent":
-        raise DaemonRequestError(
-            ipc_errors.INVALID_ARGUMENT,
-            f"cell {cell.cell_id} has kind {cell.kind!r}; expected 'agent'",
-        )
-    if cell.retired:
-        raise DaemonRequestError(
-            ipc_errors.INVALID_ARGUMENT,
-            f"cell {cell.cell_id} is retired and cannot be accessed",
-        )
-    agent_id = getattr(agent, "agent_id", None)
-    if not isinstance(agent_id, str) or not agent_id:
-        raise DaemonRequestError(
-            ipc_errors.INVALID_ARGUMENT,
-            f"agent {getattr(agent, 'actor', '')!r} is missing a valid agent_id",
-        )
-    expected_cell_id = subject_cell_id("agent", agent_id)
-    if cell.cell_id != expected_cell_id:
-        raise DaemonRequestError(
-            ipc_errors.INVALID_ARGUMENT,
-            f"cell {cell.cell_id} does not match subject cell {expected_cell_id} for agent {agent_id!r}",
-        )
-    expected_binding = CellBinding.subject(agent_id)
-    if cell.binding != expected_binding:
-        raise DaemonRequestError(
-            ipc_errors.INVALID_ARGUMENT,
-            f"cell {cell.cell_id} binding does not match subject({agent_id!r})",
-        )
-    local_authority = getattr(getattr(runtime, "identity", None), "authority", None)
-    if isinstance(local_authority, str) and local_authority and cell.authority != local_authority:
-        raise DaemonRequestError(
-            ipc_errors.INVALID_ARGUMENT,
-            f"cell {cell.cell_id} has authority {cell.authority!r}; expected {local_authority!r}",
-        )
-    return cell
-
-
 _USER_CELL_PARAMS = frozenset({"cell.members", "cell.connections"})
 _USER_CONNECTION_KEYS = frozenset({"from", "on", "to", "route"})
 _ABSENT = object()
-
-
-def _is_user_agent_cell(agent: Any, cell: Cell) -> bool:
-    return is_user_agent(agent) or cell.param("agent.template") == USER_AGENT_TEMPLATE
 
 
 def _not_user_cell(detail: str) -> DaemonRequestError:

@@ -69,7 +69,7 @@ def test_doctor_reads_only_public_directory(gateway, tmp_path, monkeypatch):
 
     state, _ = gateway
     provider = composition.build_model_provider(tmp_path)
-    app = SimpleNamespace(owner="local", agents=SimpleNamespace(list=lambda: ()),
+    app = SimpleNamespace(owner="local", _cell_runtime=None, agents=SimpleNamespace(list=lambda: ()),
                           desired_state=SimpleNamespace(load=lambda: SimpleNamespace(model_bindings=())),
                           model_provider=provider)
     from mobe.core.app.application import DaemonApplication

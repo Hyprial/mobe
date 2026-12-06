@@ -199,6 +199,39 @@ def test_doctor_checks_saved_binding_before_first_launch(setup, gateway, catalog
     assert app.desired_state.load() == saved
 
 
+def test_doctor_excludes_user_cell_and_foreign_owner(setup, gateway):
+    from types import SimpleNamespace
+    from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+
+    app, agent, *_ = setup
+    coordinator, *_ = gateway
+    current, _ = coordinator.cell.read()
+    app._cell_runtime.update(current.cell_id, params={**current.params, "agent.template": "user"},
+                             expect_revision=current.revision)
+    app.agents.list = lambda: (SimpleNamespace(owner="other"), agent)
+    assert METHOD_REGISTRY.invoke(app, "doctor.model-gateway", {}, trusted_message_origin="ipc") == {
+        "gateway": "available", "members": [],
+    }
+
+
+def test_doctor_redacts_directory_timeout(setup, gateway, monkeypatch):
+    from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+
+    app, agent, *_ = setup
+    coordinator, _, directory, selection = gateway
+    coordinator.configure("create", 0, 1, selection)
+    app.agents.list = lambda: (agent,)
+
+    def timed_out():
+        raise TimeoutError("private endpoint detail")
+
+    monkeypatch.setattr(directory, "list_models", timed_out)
+    assert METHOD_REGISTRY.invoke(app, "doctor.model-gateway", {}, trusted_message_origin="ipc") == {
+        "gateway": "unavailable",
+        "members": [{"agentId": agent.agent_id, "member": "member", "reason": "gateway-unavailable"}],
+    }
+
+
 def test_doctor_redacts_unavailable_member_inventory(setup, gateway, monkeypatch):
     import sqlite3
     from mobe.core.edge.api.request_catalog import METHOD_REGISTRY

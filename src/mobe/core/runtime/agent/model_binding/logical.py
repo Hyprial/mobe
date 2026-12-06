@@ -35,7 +35,7 @@ def logical_configuration(member, selection):
 def inspect_directory(list_models, selections):
     try:
         models = frozenset(list_models())
-    except ModelProviderError:
+    except (ModelProviderError, OSError):
         models = None
     members = []
     for agent_id, member, model in selections:
