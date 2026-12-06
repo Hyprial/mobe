@@ -45,6 +45,8 @@ S1 adds a closed configuration record to the same SQLite tables and operation lo
 
 S2 can resolve an owned agent and member with `gateway_binding(app, params, supports=...)`. The daemon supplies the harness/mode capability predicate. Pass the closed selection to the returned coordinator's `configure_selection` method. Use `status` or `cancel` for the same member. New operations and prepared retries check the live directory. A terminal replay reads the original receipt while the gateway is offline. Before launch, `GatewayModels.prepare_launch` checks the pinned binding, pending and cleanup markers, and Cell intent on both sides of provider I/O. For session recovery, pass the session's saved logical model ID. A change to the resolved group member preserves that ID. A renamed or missing ID requires explicit reconfiguration.
 
+A saved session uses its original member, harness, session reference and logical model ID. Reconfiguring that same ID on the same binding preserves the private transcript root. Restore pins the current revision for the new launch and checks it before and after gateway preparation.
+
 ### Operator cutover
 
 At the S2 public cutover, create a new private home using `mobe init`, log in to that home, configure the provider in Magpie and explicitly select the harness, mode and current logical model. Keep the previous home intact. S1 exposes the new format internally for isolated fresh homes. The existing public configure and launch methods continue to use stage 4b until their coordinated switch. No automatic recovery step converts old connection or native references into a gateway selection.

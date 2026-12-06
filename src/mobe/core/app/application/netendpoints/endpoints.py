@@ -142,7 +142,6 @@ def compose_daemon_worker_launch(
                                            resume_model=saved)
         launch = compose_worker_child_launch(registry=registry, mobe_home=mobe_home, channel=channel,
                                              environ=environ, agent_name=spec.name, harness=spec.harness,
-                                             worker_proxy=launch_worker_proxy_route(mobe_home, spec),
                                              model_execution=execution)
         select(app, spec)
         return launch

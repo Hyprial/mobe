@@ -12,8 +12,10 @@ from mobe.core.app.terminals.supervisor.environment import (
 from mobe.core.app.terminals.supervisor.naming import parse_member_terminal_labels
 
 
-def requires_secret(app, agent, harness):
+def requires_secret(app, agent, harness, *, logical=False):
     registry = app._agent_registry
+    if logical:
+        return any(grant.logical_launch_purpose() == 'service' for grant in registry.secret_inventory(agent.actor))
     if agent is None:
         default = registry.default_claude_credential() if harness == "claude" else None
         return default is not None and default["kind"] != "native"
@@ -86,8 +88,8 @@ def matches_member(row, name, member):
     return target == name
 
 
-def check_member(app, agent, spec, previous_rows):
-    if not spec.headless and requires_secret(app, agent, spec.harness):
+def check_member(app, agent, spec, previous_rows, *, logical=False):
+    if not spec.headless and requires_secret(app, agent, spec.harness, logical=logical):
         raise DaemonRequestError(
             ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED,
             "Interactive launches require native authentication without injected credentials.",

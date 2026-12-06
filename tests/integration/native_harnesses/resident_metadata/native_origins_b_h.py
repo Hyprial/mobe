@@ -408,4 +408,8 @@ NATIVE_ORIGINS_PART = {
     "core/edge/adapters/harness/codex/interface/member.py": ("resident", ("new-module: connect to the member app-server and confirm its native thread",)),
     "core/edge/adapters/harness/codex/observation/member.py": ("resident", ("new-module: report native turns for a bound Codex member",)),
     "core/edge/adapters/harness/codex/observation/submissions.py": ("resident", ("new-module: submit bound Codex member deliveries using daemon inbox reservations",)),
+    "core/edge/adapters/harness/claude/gateway.py": ("resident", ("new-module: project the bound model into private Claude settings (#281)",)),
+    "core/edge/adapters/harness/codex/launch/gateway.py": ("resident", ("new-module: project the private Codex catalog and gateway configuration (#281)",)),
+    "core/edge/adapters/harness/pi/interface/gateway.py": ("resident", ("new-module: prepare private Pi settings for the selected logical model (#281)",)),
+    "core/runtime/ports/model_projection.py": ("resident", ("new-module: scope private harness configuration to the bound member and model (#281)",)),
 }

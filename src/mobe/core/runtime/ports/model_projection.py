@@ -28,7 +28,7 @@ def binding_directory(spec, agent_home):
     agent_home = secure_private_directory(agent_home)
     if spec.model_binding is None:
         raise ValueError('Model execution requires a pinned binding')
-    identity = [spec.member or spec.name, spec.harness, spec.model, dict(spec.model_binding)]
+    identity = [spec.member or spec.name, spec.harness, spec.model, spec.model_binding['bindingRef']]
     digest = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
     directory = agent_home / 'model-launch' / digest
     if directory.resolve() != directory:

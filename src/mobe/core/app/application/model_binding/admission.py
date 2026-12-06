@@ -135,7 +135,8 @@ def saved_session_model(rows, spec):
         return None
     matches = [row for row in rows if row.name == spec.name and row.harness == spec.harness
                and (row.member or row.name) == (spec.member or spec.name) and row.session_ref == spec.session_ref]
-    if len(matches) != 1 or matches[0].model_binding != spec.model_binding or not matches[0].model:
+    if (len(matches) != 1 or matches[0].model_binding is None or spec.model_binding is None
+            or matches[0].model_binding['bindingRef'] != spec.model_binding['bindingRef'] or not matches[0].model):
         refuse(codes.MODEL_RESUME_MISMATCH, 'admission', 'model-mismatch')
     return matches[0].model
 
