@@ -318,6 +318,7 @@ class DesiredStateStore(
             current = harnesses.get(MemberLaunchKey(member, harness))
             resources = _resource_map(state)
             resource = resources.get(("harness", key))
+            already_tracked = resource is not None and resource.active
             row_active = current is not None
             if resource is None or (
                 resource.active != row_active and not harness_receipt_in_flight(state, resource)
@@ -344,6 +345,8 @@ class DesiredStateStore(
                 # status="running") is written by confirm_harness_lifecycle
                 # when the start actually succeeds; a start that never
                 # succeeds leaves no trace, by design.
+            elif payload.only_if_untracked and already_tracked:
+                changed, created = False, False
             else:
                 changed, created, resource = _apply_delete_resource(
                     resource,

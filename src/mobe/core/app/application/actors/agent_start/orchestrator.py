@@ -19,6 +19,7 @@ Decision record (S4 unified start, 2026-12-02; A8 merge 2026-12-03)
   ``neutral_codes/test_start_failure_harness_rollback.py``).
 """
 
+from dataclasses import replace
 from threading import Lock
 from uuid import uuid4
 from weakref import WeakValueDictionary
@@ -37,20 +38,40 @@ _member_gate_lock = Lock()
 _member_gates = WeakValueDictionary()
 
 
-def start_member(app, agent, launch, create, spec, *, retained, exclude_stored_pi_approval):
-    key = MemberLaunchKey(spec.member or spec.name, spec.harness)
+def member_start_gate(app, member):
     with _member_gate_lock:
-        gate = _member_gates.get((app, key))
+        gate = _member_gates.get((app, member))
         if gate is None:
             gate = Lock()
-            _member_gates[(app, key)] = gate
-    with gate:
-        try:
-            check_harness_member_owner(app.desired_state.load(), key, spec.name)
-        except HarnessMemberOwnerConflict as error:
-            raise DaemonRequestError(AgentAlreadyRunning.code, str(error)) from error
-        return _start_claimed_member(app, agent, launch, create, spec,
-                                     retained=retained, exclude_stored_pi_approval=exclude_stored_pi_approval)
+            _member_gates[(app, member)] = gate
+        return gate
+
+
+def start_member(app, agent, launch, create, spec, *, retained, exclude_stored_pi_approval):
+    key = MemberLaunchKey(spec.member or spec.name, spec.harness)
+    before = app.desired_state.load()
+    try:
+        check_harness_member_owner(before, key, spec.name)
+    except HarnessMemberOwnerConflict as error:
+        raise DaemonRequestError(AgentAlreadyRunning.code, str(error)) from error
+    result = _start_claimed_member(app, agent, launch, create, spec,
+                                   retained=retained, exclude_stored_pi_approval=exclude_stored_pi_approval)
+    if agent is not None and result['running']:
+        _retire_superseded_harnesses(app, before, agent, key)
+    return result
+
+
+def _retire_superseded_harnesses(app, before, agent, key):
+    from mobe.core.app.lifecycle_manager import LifecycleOperation
+    from mobe.core.app.terminals.members import launch_resource_token
+
+    for row in before.harnesses:
+        if row.name != agent.actor or (row.member or row.name) != key.member or row.harness == key.harness:
+            continue
+        token = launch_resource_token(before, row)
+        target = replace(app._lifecycle_spec(row), expected_entity_token=agent.entity_token,
+                         deactivate_fences=(("harness", token),))
+        app._run_lifecycle_operation(LifecycleOperation.deactivate(f"member-handover:{uuid4().hex}", target))
 
 
 def _start_claimed_member(app, agent, launch, create, spec, *, retained, exclude_stored_pi_approval):

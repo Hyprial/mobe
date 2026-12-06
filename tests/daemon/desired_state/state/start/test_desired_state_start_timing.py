@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +42,7 @@ from mobe.core.runtime.harness.runtime.ports import (
     EnsureHarnessCommand,
     HarnessLaunchProjection,
     HarnessRestoreProjection,
+    RemoveHarnessCommand,
 )
 from mobe.kernel import LifecycleMutationCompleted
 
@@ -112,6 +114,21 @@ def test_start_leaves_no_desired_row_while_the_process_is_starting(
     assert settled.harnesses[0].status == "running"
     assert settled.lifecycle_receipts[0].completed
     assert actor.close_runtime(2.0)
+
+
+@pytest.mark.parametrize('claimed_during_handover', [False, True])
+def test_handover_of_a_legacy_row_respects_new_ownership(tmp_path, claimed_during_handover):
+    store = DesiredStateStore(tmp_path / 'desired-state.json')
+    old = HarnessLaunchSpec('pi', 'worker', headless=True)
+    store.save(replace(store.load(), harnesses=(old,)))
+    assert store.load().lifecycle_resources == ()
+    if claimed_during_handover:
+        store.upsert_harness(old)
+
+    request = _request('handover', 0, RemoveHarnessCommand('remove', 'pi', 'worker', only_if_untracked=True))
+    provenance, _ = store.apply_harness_lifecycle(request)
+    assert provenance.changed is (not claimed_during_handover)
+    assert store.load().harnesses == ((old,) if claimed_during_handover else ())
 
 
 def test_applied_ensure_without_a_settlement_writes_no_row(tmp_path: Path) -> None:

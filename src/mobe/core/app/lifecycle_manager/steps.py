@@ -228,6 +228,7 @@ def _command(
             keep_intent=spec.keep_intent,
             restore_stopped=spec.retained_stopped,
             expected_launch_attempt=spec.expected_launch_attempt,
+            only_if_untracked=("harness", None) in spec.deactivate_fences,
         )
     if step.domain == "session":
         session = spec.session

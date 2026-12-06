@@ -261,12 +261,10 @@ def test_switch_compensation_releases_the_managed_agent_binding(app, pinned_bina
     assert app.desired_state.load().harnesses == ()
 
 
-def test_headless_target_goes_offline_on_process_exit(app, pinned_binary, lifecycle_host, tmp_path):
-    from tests.daemon.harnesses.actors.authority.support import WAIT_TIMEOUT_SECONDS, _Launcher, _wait_for
+def _change_harness_after_exit(app, launcher, tmp_path):
+    from tests.daemon.harnesses.actors.authority.support import WAIT_TIMEOUT_SECONDS, _wait_for
     from tests.identity.agents.registry.entity.support import StubPresence
 
-    launcher = _Launcher()
-    lifecycle_host(launcher.start, automatic_restore_allowed=lambda _: False)
     result = app.handle('agent.start', {'name': 'foo', 'harness': 'pi', 'mode': 'headless', 'cwd': str(tmp_path)})
     assert result['running']
     app._presence = StubPresence()
@@ -283,6 +281,48 @@ def test_headless_target_goes_offline_on_process_exit(app, pinned_binary, lifecy
     app._harnesses.reconcile()
     _wait_for(lambda: target_status() == 'offline', WAIT_TIMEOUT_SECONDS)
     assert launcher.processes == [process]
+
+    restarted = app.handle('agent.start', {'name': 'foo', 'harness': 'claude', 'mode': 'headless', 'cwd': str(tmp_path)})
+    assert restarted['ok'] and restarted['running']
+    assert app.agents.require('foo').uri == uri
+    assert app._agent_liveness.binding(uri).harness == 'claude'
+    _wait_for(lambda: target_status() == 'online', WAIT_TIMEOUT_SECONDS)
+    assert len(launcher.processes) == 2 and launcher.processes[1].running
+    assert not process.running
+
+
+def test_headless_target_goes_offline_and_can_change_harness_after_exit(app, pinned_binary, lifecycle_host, tmp_path):
+    from tests.daemon.harnesses.actors.authority.support import _Launcher
+
+    launcher = _Launcher()
+    lifecycle_host(launcher.start, automatic_restore_allowed=lambda _: False)
+    _change_harness_after_exit(app, launcher, tmp_path)
+    assert [spec.harness for spec in app.desired_state.load().harnesses] == ['claude']
+
+
+def test_daemon_restart_restores_only_the_replacement_harness(pinned_binary, managed_lifecycle, tmp_path):
+    from tests.daemon.harnesses.actors.authority.support import _Launcher, _Process
+    from .enumeration import _application
+
+    home = tmp_path / 'home'
+    cwd = tmp_path / 'work'
+    home.mkdir(mode=0o700)
+    cwd.mkdir()
+    launcher = _Launcher()
+    with managed_lifecycle(_application(home), launcher.start, automatic_restore_allowed=lambda _: False) as app:
+        _change_harness_after_exit(app, launcher, cwd)
+        incarnation = app.agents.require('foo').entity_token
+
+    restored = []
+
+    def launch(spec):
+        restored.append((spec.harness, spec.name))
+        return _Process()
+
+    with managed_lifecycle(_application(home), launch) as reopened:
+        assert reopened.agents.require('foo').entity_token == incarnation
+        reopened._restore_harnesses()
+        assert restored == [('claude', 'foo')]
 
 
 def test_inventory_covers_the_start_declaration_exactly() -> None:

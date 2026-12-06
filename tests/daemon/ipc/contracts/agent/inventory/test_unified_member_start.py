@@ -653,12 +653,13 @@ def test_member_slot_has_one_owner_during_start_and_after_delayed_release(
     unblock = Event()
     other_entered = Event()
     processes = []
-    original_start = agent_start.start_member
+    member_gate = agent_start.member_start_gate
 
-    def enter(application, agent, launch, create, spec, **kwargs):
-        if spec.name == other_name:
+    def observe_gate(application, member):
+        gate = member_gate(application, member)
+        if member == "editor" and gate.locked():
             other_entered.set()
-        return original_start(application, agent, launch, create, spec, **kwargs)
+        return gate
 
     def launch(spec):
         process = _Process()
@@ -677,7 +678,7 @@ def test_member_slot_has_one_owner_during_start_and_after_delayed_release(
         return next(item for item in app.desired_state.load().lifecycle_resources
                     if item.resource_key == "harness:pi:editor")
 
-    monkeypatch.setattr(agent_start, "start_member", enter)
+    monkeypatch.setattr(agent_start, "member_start_gate", observe_gate)
     lifecycle_host(launch)
     with ThreadPoolExecutor(max_workers=2) as pool:
         first = pool.submit(start, owner.actor)

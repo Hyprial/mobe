@@ -60,7 +60,7 @@ class LifecycleSpec:
     expected_entity_token: str | None = None
     keep_intent: bool = False
     retained_stopped: HarnessLaunchSpec | None = None
-    deactivate_fences: tuple[tuple[str, str], ...] = ()
+    deactivate_fences: tuple[tuple[str, str | None], ...] = ()
     expected_launch_attempt: str | None = None
 
     def __post_init__(self) -> None:
