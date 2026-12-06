@@ -31,7 +31,10 @@ class Provider:
 
 @pytest.fixture
 def gateway(setup):
+    from mobe.core.app.application import DaemonApplication
+
     app, agent, _, _, _ = setup
+    app.model_gateway_report = lambda: DaemonApplication.model_gateway_report(app)
     app.owner = agent.owner = "alice"
     agent.uri = "member"
     app.model_provider = Provider()

@@ -127,6 +127,14 @@ def _device_key_doctor_check() -> JsonObject:
     }
 
 
+def _model_gateway_doctor_check(services) -> JsonObject:
+    try:
+        report = services.runtime.request("doctor.model-gateway", {}, timeout=7.0, restore_wait=0.0)
+    except (services.CliError, ipc_errors.TransientDaemonError):
+        report = None
+    return model_gateway_check(report)
+
+
 def _doctor_result(*, fix: bool = False) -> JsonObject:
     services = get_services()
     checks: list[JsonObject] = []
@@ -171,11 +179,7 @@ def _doctor_result(*, fix: bool = False) -> JsonObject:
             checks.append(
                 {"name": "daemon", "status": "ok", "detail": "daemon IPC is available"}
             )
-            try:
-                report = services.runtime.request("doctor.model-gateway", {}, timeout=7.0, restore_wait=0.0)
-            except (services.CliError, ipc_errors.TransientDaemonError):
-                report = None
-            checks.append(model_gateway_check(report))
+            checks.append(_model_gateway_doctor_check(services))
             checks.append(_zenoh_doctor_check(result))
             route_session_check = _route_session_doctor_check()
             if route_session_check is not None:

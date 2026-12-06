@@ -32,9 +32,9 @@ def logical_configuration(member, selection):
     )
 
 
-def inspect_directory(provider: ModelProviderPort, selections):
+def inspect_directory(list_models, selections):
     try:
-        models = frozenset(provider.list_models())
+        models = frozenset(list_models())
     except ModelProviderError:
         models = None
     members = []

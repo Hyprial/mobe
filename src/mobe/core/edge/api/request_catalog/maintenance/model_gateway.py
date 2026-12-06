@@ -39,8 +39,7 @@ EXAMPLES = MethodExampleSet(method=SPEC.name, cases=(
 
 
 def inspect_gateway(app, params, *, trusted_message_origin=None):
-    from mobe.core.app.interface import model_gateway_report
     from ..model import admit
 
     admit(app, params, trusted_message_origin=trusted_message_origin)
-    return model_gateway_report(app)
+    return app.model_gateway_report()

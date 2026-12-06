@@ -8,7 +8,7 @@ from mobe.error import codes
 from mobe.kernel import DaemonRequestError
 
 
-def model_gateway_report(app):
+def model_gateway_report(app, list_models):
     try:
         selected = {
             (binding.agent_id, binding.member_id): binding.configuration.model
@@ -28,4 +28,4 @@ def model_gateway_report(app):
                     members.append((*key, selected.get(key)))
     except (OSError, ValueError, RuntimeError, sqlite3.Error, DaemonRequestError):
         raise DaemonRequestError(codes.SERVICE_UNAVAILABLE, "Member inventory unavailable.") from None
-    return inspect_directory(app.model_provider, sorted(members))
+    return inspect_directory(list_models, sorted(members))

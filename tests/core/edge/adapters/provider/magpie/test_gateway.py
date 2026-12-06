@@ -72,6 +72,8 @@ def test_doctor_reads_only_public_directory(gateway, tmp_path, monkeypatch):
     app = SimpleNamespace(owner="local", agents=SimpleNamespace(list=lambda: ()),
                           desired_state=SimpleNamespace(load=lambda: SimpleNamespace(model_bindings=())),
                           model_provider=provider)
+    from mobe.core.app.application import DaemonApplication
+    app.model_gateway_report = lambda: DaemonApplication.model_gateway_report(app)
     monkeypatch.setattr(service, "command", lambda *_args: pytest.fail("diagnosis invoked service management"))
     before = set(tmp_path.rglob("*"))
     with pytest.raises(DaemonRequestError) as refused:
