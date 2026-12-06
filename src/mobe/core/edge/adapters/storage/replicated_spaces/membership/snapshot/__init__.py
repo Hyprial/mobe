@@ -1,6 +1,6 @@
 """Persistence and evaluation of the local, explicitly installed admission description."""
 
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from hashlib import sha256
 import json
 from typing import Protocol, runtime_checkable
@@ -19,6 +19,28 @@ class AdmissionState(Protocol):
     def load_admission(self) -> bytes | None: ...
 
     def replace_admission(self, value: bytes) -> None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class RemoteCandidate:
+    space_id: str
+    doc_id: str
+    update: bytes
+    expected_vector: bytes
+    supplier: str
+    policy_version: int
+    policy_digest: str
+
+
+class RemoteWriterVerifier(Protocol):
+    """Resolve an independently verified writer for the entire exact candidate.
+
+    This must be a bounded local lookup, not a network call or a lookup of a
+    frame's claimed author. A merged update without single-writer evidence is
+    unresolved. The legacy transport does not supply this capability.
+    """
+
+    def __call__(self, candidate: RemoteCandidate) -> str | None: ...
 
 
 def _canonical(value: object) -> bytes:
@@ -52,3 +74,11 @@ def load_snapshot(store: object, space_id: str) -> SpaceAdmissionSnapshot | None
     if snapshot.space_id != space_id or snapshot.digest != data["digest"]:
         raise ValueError("local admission record does not match the space or digest")
     return snapshot
+
+
+def write_refusal(snapshot: SpaceAdmissionSnapshot, members: SpaceMembersSnapshot, author: str) -> str | None:
+    if snapshot.owner != members.owner or snapshot.member_revision != members.revision:
+        return "unavailable"
+    if dict(snapshot.members).get(author) != "rw":
+        return "not-a-member"
+    return None
