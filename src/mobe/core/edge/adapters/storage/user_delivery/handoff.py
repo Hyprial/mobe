@@ -66,19 +66,17 @@ class HandoffJournal:
                     "device has already approved a different initial selection"
                 )
 
-    def initialize(self, policy: dict) -> None:
-        with self._write() as db:
-            current = db.execute(
-                "SELECT policy, successor FROM receiver WHERE slot=1"
-            ).fetchone()
-            if current == (_wire(policy), None):
-                return
-            if current is not None or policy["epoch"] != 1:
-                raise HandoffError("receiver already initialized or needs a handoff")
-            db.execute("INSERT INTO receiver VALUES (1, ?, NULL)", (_wire(policy),))
+    @staticmethod
+    def _observe_committed_policy(db: sqlite3.Connection, policy: dict) -> None:
+        """Seed epoch one from the committed Cell without reopening a fenced receiver."""
+        if policy["epoch"] == 1:
+            db.execute(
+                "INSERT OR IGNORE INTO receiver VALUES (1, ?, NULL)", (_wire(policy),)
+            )
 
     def admit(self, policy: dict, operation: str, fingerprint: str) -> bool:
         with self._write() as db:
+            self._observe_committed_policy(db, policy)
             row = db.execute(
                 "SELECT fingerprint FROM receipts WHERE operation=?", (operation,)
             ).fetchone()
@@ -123,6 +121,7 @@ class HandoffJournal:
 
     def release(self, policy: dict, successor: dict) -> list[list[str]]:
         with self._write() as db:
+            self._observe_committed_policy(db, policy)
             row = db.execute(
                 "SELECT policy, successor FROM receiver WHERE slot=1"
             ).fetchone()

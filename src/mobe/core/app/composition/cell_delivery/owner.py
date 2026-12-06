@@ -23,6 +23,24 @@ from mobe.identity import read_device_record
 from mobe.kernel import subject_cell_id
 
 
+def local_signing_identity(app):
+    device = read_device_record(app.mobe_home)
+    record = signer_for(app).store.load_for_signing()
+    if (
+        device is None
+        or device.owner != app.owner
+        or device.device_uid != record.device_uid
+        or record.subject != app.user_id
+        or not record.private_key
+    ):
+        raise HandoffError("local signing identity mismatch")
+    return "d." + record.device_uid, (
+        record.key_id,
+        record.public_key,
+        record.private_key,
+    )
+
+
 class OwnerDeviceDelivery:
     """Internal daemon operations; membership records come from the owner's admitted device registry."""
 
@@ -80,14 +98,10 @@ class OwnerDeviceDelivery:
         return cell
 
     def _key(self):
-        record = signer_for(self.app).store.load_for_signing()
-        if (
-            "d." + record.device_uid != self.device
-            or record.subject != self.app.user_id
-            or not record.private_key
-        ):
+        device, keys = local_signing_identity(self.app)
+        if device != self.device:
             raise HandoffError("local signing identity mismatch")
-        return record.key_id, record.public_key, record.private_key
+        return keys
 
     def approve_initial(self, policy: ReceivingDevice, *, expect_revision: int) -> dict:
         return self.receiver.approve_initial(
@@ -101,7 +115,7 @@ class OwnerDeviceDelivery:
         self, policy: ReceivingDevice, approvals: dict, *, expect_revision: int
     ):
         cell = self._cell()
-        self.receiver.initialize(
+        self.receiver.check_initial(
             cell, policy, expect_revision=expect_revision, approvals=approvals
         )
         return self.runtime.update(

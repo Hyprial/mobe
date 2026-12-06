@@ -63,7 +63,12 @@ The first selection uses a revision of the admitted owner roster. The
 selected device checks its route and signs the choice. Each registered
 device can durably approve one first choice. A majority of the same roster,
 including the selected device, prevents two competing first choices from
-both being installed. Subsequent transfers need the current receiver and
+both being installed. A vote pins the device and route. After a concurrent
+Cell update, the device can sign the same choice against the new revision
+and roster. Each signature covers that exact revision and roster. The Cell
+revision check commits the selection before the journal admits any work.
+The journal can reconstruct the initial admission fence from the committed
+selection after a restart. Subsequent transfers need the current receiver and
 the new receiver. The destination signs its readiness for the proposed
 revision and target. The old device durably fences admission and signs its
 settled operation receipts for that successor. An unresolved native outcome
@@ -71,6 +76,14 @@ keeps the fence in place. The destination verifies the proof, updates the
 Cell with its expected revision and installs the receipts before accepting
 work. Replaying the same handoff restores an interrupted installation.
 Receipt snapshots travel between the owner's devices outside the Cell document.
+
+The internal hop to the receiving device accepts requests from active
+members of the recipient's User Cell. The forwarding daemon signs both
+pushes and receipt queries with its local registered device key. The proof
+covers the owner, issuer, Cell, action, destination and request. The receiver
+checks the signature and current membership before consulting receipts or
+pushing to the configured adapter. An external message origin is a separate
+principal from the owner device forwarding its admitted message.
 
 The sender records the operation and original device before the first push.
 Retries query that device or a successor holding its transferred receipts.
