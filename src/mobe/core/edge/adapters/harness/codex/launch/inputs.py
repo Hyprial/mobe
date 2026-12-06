@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,7 +10,7 @@ from pathlib import Path
 from mobe.core.runtime.harness.model_provider import (
     codex_provider_configuration,
 )
-from mobe.kernel import HarnessLaunchSpec
+from mobe.kernel import HarnessLaunchSpec, parse_codex_config_args
 
 MOBE_MCP_SERVER_NAME = "mobe"
 
@@ -34,14 +33,7 @@ class CodexLaunchInputs:
 
 
 def parse_session_flags(argv: tuple[str, ...]) -> dict[str, object]:
-    if not argv:
-        return {}
-    if len(argv) % 2 or argv[::2] != ("-c",) * (len(argv) // 2):
-        raise ValueError("Codex provider configuration must contain -c pairs")
-    try:
-        return tomllib.loads("\n".join(argv[1::2]))
-    except tomllib.TOMLDecodeError as error:
-        raise ValueError("Codex provider configuration is invalid TOML") from error
+    return parse_codex_config_args(argv, label="Codex provider configuration")
 
 
 def _toml_key(value: str) -> str:

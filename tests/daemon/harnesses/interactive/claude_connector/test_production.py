@@ -35,7 +35,12 @@ class Supervisor:
         return self
 
     def member_snapshot(self, key):
-        return self.rows
+        return self.member_roles_snapshot((key,))
+
+    def member_roles_snapshot(self, keys):
+        if self.rows is None:
+            return None
+        return tuple(row for row in self.rows if row.key in keys)
 
     def ensure_running_and_run_terminal(self, argv, **kwargs):
         self.launches.append((argv, kwargs))

@@ -746,7 +746,11 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             )
         if resume_ref is not None:
             self._require_resumable_session(spec, resume_ref)
-        self._prepare_managed_agent_home(registered_agent)
+        home_receipt = self._prepare_managed_agent_home(registered_agent)
+        if not spec.headless and spec.harness == "codex":
+            from .agent_start.preflight import check_codex_launch
+
+            check_codex_launch(self, spec, registered_agent, home_receipt)
         self._create_record_before_start(
             spec, fenced=expected_entity_token is not None
         )

@@ -223,6 +223,7 @@ class _GenerationOpsMixin:
                         harness=str(durable["harness"]),
                         runtime=str(durable["runtime"]),
                         session_id=None if session_id is None else str(session_id),
+                        operation_id=request.operation_id,
                     )
                     self.liveness.touch(binding_uri)
         elif operation == "release":
@@ -562,7 +563,7 @@ class _GenerationOpsMixin:
             agent, actor = self.registry.binding_target(command.actor)
         except AgentNotFoundError:
             agent, actor = None, command.actor
-        binding = self.liveness.release(actor)
+        binding = self.liveness.release(actor, expected_revision=command.expected_revision)
         changed = binding is not None
         if changed and agent is not None:
             self.registry.record_external_binding(
