@@ -424,6 +424,18 @@ class _ForwardingOpsMixin:
     def _org_leave_clear_redemption(self, tailnet_id: str) -> None:
         ForwardingSidecarSupervisor.org_leave_clear_redemption(self.mobe_home, tailnet_id)
 
+    def _org_leave_notice(self, tailnet_id: str, space_id: str) -> None:
+        supervisor = self._forwarding_supervisor
+        if supervisor is None:
+            return
+        try:
+            supervisor.membership_request("org-leave-notice", {"tailnetId": tailnet_id, "spaceId": space_id})
+        except ForwardingSidecarError as error:
+            category = "not-admitted" if error.code in {
+                "MEMBER_REVOKED", "AUTHORITY_REQUIRED", "MEMBERSHIP_NOT_INITIALIZED",
+            } else "unavailable"
+            self._log("debug", "org", "org.leave.notice_skipped", category=category)
+
     def _retry_degraded_redemption_throttled(self) -> None:
         """Finish a degraded pending invite redemption once its backoff allows.
 

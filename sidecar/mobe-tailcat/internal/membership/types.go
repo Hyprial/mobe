@@ -52,6 +52,11 @@ func Code(err error) string {
 	return "INTERNAL"
 }
 
+type LeaveNoticeParams struct {
+	TailnetID string `json:"tailnetId"`
+	SpaceID   string `json:"spaceId"`
+}
+
 type Sender struct {
 	Owner        string `json:"owner"`
 	DeviceID     string `json:"deviceId"`
