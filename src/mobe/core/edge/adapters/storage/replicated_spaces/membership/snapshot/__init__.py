@@ -9,7 +9,7 @@ from pycrdt import Doc
 
 from mobe.core.edge.adapters.storage.replicated_spaces.membership.policy import read_member_rows
 from mobe.core.edge.adapters.storage.replicated_spaces.membership.staged import decode_vector
-from mobe.core.runtime.ports import SpaceAdmissionSnapshot, SpaceMember, SpaceMembersSnapshot
+from mobe.core.runtime.ports import SpaceAdmissionSnapshot, SpaceMember, SpaceMembersSnapshot, SpaceProtectedDocument
 
 
 @runtime_checkable
@@ -58,7 +58,10 @@ def member_snapshot(space_id: str, owner: str, meta: Doc) -> SpaceMembersSnapsho
 
 
 def encode_snapshot(value: SpaceAdmissionSnapshot) -> bytes:
-    return _canonical({"schema": 1, "snapshot": asdict(value), "digest": value.digest})
+    payload = asdict(value)
+    if not value.documents:
+        del payload["documents"]
+    return _canonical({"schema": 1, "snapshot": payload, "digest": value.digest})
 
 
 def load_snapshot(store: object, space_id: str) -> SpaceAdmissionSnapshot | None:
@@ -70,7 +73,15 @@ def load_snapshot(store: object, space_id: str) -> SpaceAdmissionSnapshot | None
     data = json.loads(raw)
     if not isinstance(data, dict) or set(data) != {"schema", "snapshot", "digest"} or data["schema"] != 1:
         raise ValueError("invalid local admission record")
-    snapshot = SpaceAdmissionSnapshot(**data["snapshot"])
+    payload = data["snapshot"]
+    if not isinstance(payload, dict):
+        raise ValueError("invalid admission snapshot payload")
+    documents = payload.get("documents", [])
+    if not isinstance(documents, list):
+        raise ValueError("invalid protected document table")
+    snapshot = SpaceAdmissionSnapshot(**{
+        **payload, "documents": tuple(SpaceProtectedDocument(**rule) for rule in documents),
+    })
     if snapshot.space_id != space_id or snapshot.digest != data["digest"]:
         raise ValueError("local admission record does not match the space or digest")
     return snapshot

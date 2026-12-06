@@ -43,6 +43,7 @@ from pycrdt import Doc, Map
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.membership.contract import AdmissionView
 from mobe.core.edge.adapters.storage.replicated_spaces.membership.staged import DocKind
+from mobe.core.runtime.ports import SpaceProtectedDocument
 from mobe.identity import (
     org_from_space_name,
     parse_protected_directory_doc_id,
@@ -242,7 +243,13 @@ class ProtectedRule:
 class ProtectionPolicy:
     """Protected-directory rules of one space, delegated to identity."""
 
-    def __init__(self, *, space_id: str, space_name: str | None, owner: str) -> None:
+    def __init__(
+        self, *, space_id: str, space_name: str | None, owner: str,
+        documents: tuple[SpaceProtectedDocument, ...] = (),
+    ) -> None:
+        self._declared_authors = {
+            key: document.authors for document in documents for key in (document.path, document.doc_id)
+        }
         self.space_id = space_id
         self.space_name = space_name
         self.owner = owner
@@ -251,13 +258,17 @@ class ProtectionPolicy:
         )
 
     @classmethod
-    def from_view(cls, view: AdmissionView, *, owner: str | None = None) -> "ProtectionPolicy":
+    def from_view(
+        cls, view: AdmissionView, *, owner: str | None = None,
+        documents: tuple[SpaceProtectedDocument, ...] = (),
+    ) -> "ProtectionPolicy":
         """The policy of the space described by ``view``."""
 
         return cls(
             space_id=view.space_id,
             space_name=view.space_name,
             owner=view.owner if owner is None else owner,
+            documents=documents,
         )
 
     def _invalid(self, where: str) -> ProtectedRule:
@@ -343,6 +354,9 @@ class ProtectionPolicy:
         """Whether ``author`` may write under ``rule``."""
 
         if not rule.valid or rule.space_id != self.space_id or not author:
+            return False
+        authors = self._declared_authors.get(rule.where)
+        if authors is not None and author not in authors:
             return False
         try:
             return protected_directory_author_allowed(

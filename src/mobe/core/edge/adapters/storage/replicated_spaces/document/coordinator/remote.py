@@ -139,12 +139,13 @@ class StateRemote:
         else:
             staged = registry.stage_content(doc_id)
         view = AdmissionViewOf(self, space)
-        if verified_writer is None:
+        if installed is None:
             outcome = self._admission.admit(doc_id, update, expected_vector, staged, view)
         else:
             before = staged.vector()
             outcome = self._admission.admit(
                 doc_id, update, expected_vector, staged, view, verified_writer=verified_writer,
+                documents=installed.documents,
             )
             if isinstance(outcome, Accepted):
                 update = staged.export(before)

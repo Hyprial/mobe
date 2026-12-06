@@ -5,7 +5,12 @@ from typing import Protocol
 
 from .model_projection import binding_directory, execution_directory, write_settings
 from .member_terminal import MemberTerminalKey, ObservedTerminal, TerminalEvidence
-from .storage import SpaceAdmissionSnapshot, SpaceMember, SpaceMembersSnapshot
+from .storage import (
+    SpaceAdmissionSnapshot,
+    SpaceMember,
+    SpaceMembersSnapshot,
+    SpaceProtectedDocument,
+)
 from .user_delivery import (
     FencedBeforeAdmission,
     HandoffError,
@@ -67,6 +72,7 @@ __all__ = [
     "SpaceAdmissionSnapshot",
     "SpaceMember",
     "SpaceMembersSnapshot",
+    "SpaceProtectedDocument",
     "FencedBeforeAdmission",
     "HandoffError",
     "ReceivingJournal",

@@ -8,7 +8,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator import LocalOrgFs, MemoryStores
 from mobe.core.edge.adapters.storage.replicated_spaces.membership import Accepted, Pending, Rejected
 from mobe.core.edge.adapters.storage.replicated_spaces.membership.snapshot import RemoteCandidate
-from mobe.core.runtime.ports import SpaceAdmissionSnapshot
+from mobe.core.runtime.ports import SpaceAdmissionSnapshot, SpaceProtectedDocument
 from mobe.core.edge.adapters.storage.replicated_spaces.state.fileops import FileOps
 from mobe.core.edge.adapters.storage.replicated_spaces.state.files import FileStateStore
 
@@ -290,6 +290,46 @@ def test_remote_control_updates_can_catch_up_a_stale_snapshot(replica):
         origin.close_effects()
 
 
+def test_controller_can_install_a_rule_bound_to_a_committed_protected_document(replica):
+    owner = replica()
+    space_id = owner.create_space("group-acme").space_id
+    owner.invite(space_id, MEMBER)
+    owner.mkdir(space_id, "directory")
+    owner.mkdir(space_id, "directory/devices")
+    owner.mkdir(space_id, "directory/devices/space-owner")
+    path = "directory/devices/space-owner/laptop.json"
+    node = owner.write_text(space_id, path, "{}")
+    rule = SpaceProtectedDocument(path, node.node_id, node.doc_id, ())
+    first = replace(_policy(owner, space_id, 1, ((OWNER, "rw"), (MEMBER, "rw"))), documents=(rule,))
+    for bad in (
+        replace(rule, node_id="some-other-node"),
+        replace(rule, authors=(MEMBER,)),
+    ):
+        with pytest.raises(OrgFsError, match="protected-path"):
+            owner.install_admission_snapshot(space_id, replace(first, documents=(bad,)), expected_version=None)
+    assert owner.read_admission_snapshot(space_id) is None
+    owner.install_admission_snapshot(space_id, first, expected_version=None)
+    with pytest.raises(OrgFsError, match="protected-path"):
+        owner.write_text(space_id, path, "refused")
+    assert owner.read_text(space_id, path)[0] == "{}"
+    owner.close_effects()
+
+    member = replica(MEMBER)
+    member.load_space(space_id)
+    assert member.read_admission_snapshot(space_id) == first
+    assert member.read_admission_snapshot(space_id).digest == first.digest
+    with pytest.raises(OrgFsError, match="not-owner"):
+        member.install_admission_snapshot(space_id, replace(first, version=2, documents=()), expected_version=1)
+    member.close_effects()
+
+    owner = replica()
+    owner.load_space(space_id)
+    second = replace(first, version=2, documents=(replace(rule, authors=(OWNER,)),))
+    owner.install_admission_snapshot(space_id, second, expected_version=1)
+    owner.write_text(space_id, path, '{"deviceId":"laptop"}')
+    assert owner.read_text(space_id, path)[0] == '{"deviceId":"laptop"}'
+
+
 def test_protected_content_checks_independent_writer_even_with_no_new_author(replica):
     proofs = {}
     fs = replica(remote_writer_verifier=proofs.get)
@@ -299,7 +339,8 @@ def test_protected_content_checks_independent_writer_even_with_no_new_author(rep
     fs.mkdir(space_id, "directory/devices")
     path = "directory/devices/space-owner/laptop.json"
     fs.mkdir(space_id, "directory/devices/space-owner")
-    doc = fs.write_text(space_id, path, "{}").doc_id
+    node = fs.write_text(space_id, path, "{}")
+    doc = node.doc_id
     first = _policy(fs, space_id, 1, ((OWNER, "rw"), (MEMBER, "rw")))
     fs.install_admission_snapshot(space_id, first, expected_version=None)
     source = fs.sync_host(space_id)
@@ -318,7 +359,14 @@ def test_protected_content_checks_independent_writer_even_with_no_new_author(rep
         proofs[key] = MEMBER
         assert source.apply_remote(doc, update, vector, "relay").code == "protected-path"
         assert fs.read_text(space_id, path)[0] == "{}"
-        proofs[key] = OWNER
+        second = replace(first, version=2, documents=(SpaceProtectedDocument(path, node.node_id, doc, ()),))
+        fs.install_admission_snapshot(space_id, second, expected_version=1)
+        proofs[replace(key, policy_version=2, policy_digest=second.digest)] = OWNER
+        assert source.apply_remote(doc, update, vector, "relay").code == "protected-path"
+        assert fs.read_text(space_id, path)[0] == "{}"
+        third = replace(first, version=3)
+        fs.install_admission_snapshot(space_id, third, expected_version=2)
+        proofs[replace(key, policy_version=3, policy_digest=third.digest)] = OWNER
         assert source.apply_remote(doc, update, vector, "relay") == Accepted()
         assert fs.read_text(space_id, path)[0] == '{"deviceId":"laptop"}'
     finally:
