@@ -342,7 +342,7 @@ def _scheduled_routine(
 
 def add_bound_routine(app: DaemonApplication, name: str, agent: str) -> str:
     text = _scheduled_routine(name, address(app, agent))
-    return app.handle("routine.add", {"yaml": text, "actor": f"user:{OWNER}"})["name"]
+    return app.handle("routine.add", {"yaml": text, "actor": f"user:{app.owner}"})["name"]
 
 
 def legacy_home_template(agent: Any) -> tuple[str, str]:
