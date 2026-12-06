@@ -1,6 +1,6 @@
 # 模型绑定与 GUI 的 Magpie 替代设计及实施台账
 
-- 日期：2026-12-03；状态：WIP，初稿固定 `d3c541a` 独立设计评审 PASS；S1 已由 Magpie 线 #268 交付，S2/S3 尚未实施（见第 7、10 节）。
+- 日期：2026-12-03；状态：WIP，初稿固定 `d3c541a` 独立设计评审 PASS；S1 已由 Magpie 线 #268 交付，S2 已完成本地实现并送本线复评，S3 尚未实施（见第 7、10 节）。
 - 开发：codex-gui-orgs-review；独立评审：cc-gui-orgs。
 - 基线：`dev@4996472318ea17210040022247edb9c9e76e0220`；仓库：[Hyprial/mobe](https://github.com/Hyprial/mobe)。
 - 责任交还：负责人 2026-12-03 指示将 #84/#85/#86 的模型绑定与 GUI 后续交还原开发位；Magpie provider 管理和模型网关服务授权适配仍由 #97 线负责。
@@ -154,7 +154,7 @@ S1 只交可独立测试的新格式与端口实现，不切换现行公开配�
 | 顺序 | 计划 PR / 范围 | 合入前置 | 核心验收 | 当前状态 |
 |---|---|---|---|---|
 | S1 | daemon Agent Runtime：无凭据绑定格式、存储和恢复、Cell 协调端口、销毁与启动准入 | 设计对齐；主会话第 7 步后模型绑定工作的承接边界；所需最小骨架/Provider Port；人工格式切换方案 | CAS/回执/取消/并发销毁红绿；未知格式拒绝；不读旧凭据；架构负例 | 已由 Magpie 线 #268 合入 dev（`63cf17322761b76448c5be3ed4e479dfce591dd0`）；本线消费其固定接口和证据 |
-| S2 | daemon request + CLI：三 model 方法、显式 create/start/stop、公共 schema/errors/例子/生成物/命令清单 | S1；#233 的 `user.provider.*` 公开契约与 #97 Provider Port/adapter 装配 | 真实 IPC→同 handler 与 HTTP 对等；A8；部分创建恢复；CLI 只包装；真实隔离启动 | 待本线开工：S1、#233 已合入；从当前 dev 建固定分支，预计 30–49 文件 |
+| S2 | daemon request + CLI：三 model 方法、显式 create/start/stop、公共 schema/errors/例子/生成物/命令清单 | S1；#233 的 `user.provider.*` 公开契约与 #97 Provider Port/adapter 装配 | 真实 IPC→同 handler 与 HTTP 对等；A8；部分创建恢复；CLI 只包装；真实隔离启动 | 实现固定 `c700dd7020c48a5ba44c23f5f0cd056e49ef5552`，tree `aa8199a21bfc8f4a80ab9f6e5cddc5fde7f5fbe7`，base `8ddde25b5f1b6a8a74d620210f4d8442cb25cfe6`，13 文件；本地焦点通过，native/真实 Pi BLOCKED，待本线复评与后续 CI |
 | S3 | GUI：模型配置/恢复/启动；连接页改接 provider 管理；首启与预览能力修正 | S2；#97 provider 管理公开契约；#281 的内置 membership gateway 删除 | 完整用户旅程、共享页面/能力差异、真实浏览器与错误矩阵 | 待 S2 后开工：保留 #281 的四处删除，预计 25–45 文件 |
 | 收口 | 旧 PR 处置及本设计台账；#71 单独在新方案确定后关闭 | S1–S3 合入或明确替代；实际发布依赖完成 | merge SHA、剩余缺口、人工指南和真实验收逐项对照 | 待实施；不要求 #71 等到全部实现完成 |
 
@@ -177,7 +177,15 @@ S1 只交可独立测试的新格式与端口实现，不切换现行公开配�
 
 真实测试必须隔离 home、IPC、端口与 Magpie 的 `XDG_CONFIG_HOME`、`MAGPIE_ADDR`、`MAGPIE_NO_ACCOUNTS=1`，不使用日常生产配置。实际账号用凭据测试另列授权与脱敏；成功和失败截图、日志均遮蔽 Key/Authorization。浏览器通过点击/填写完成旅程，不能用 URL 跳转或接口脚本替代操作证据。
 
-本轮只核对固定源码、已合入设计与前序 PR 处置，并提交本设计和索引。产品实现、真实 Magpie/浏览器旅程及替代实现 CI 均为 **NOT_RUN/UNKNOWN**。文档检查的命令和实测结果记录在本 PR 正文，后续每片在此表补实际 PR、提交与结论，不提交重复全量日志。
+本轮 S2 固定树 `c700dd7020c48a5ba44c23f5f0cd056e49ef5552` 的本地证据如下，native/真实 Pi、浏览器和正式 CI 仍单独记三态，不跨树继承：
+
+- `MOBE_ACTOR_BACKEND=reference-abi uv run --no-sync pytest -q tests/daemon/application/actors/model_configuration tests/daemon/ipc/contracts/agent/test_lifecycle_specs.py tests/daemon/ipc/contracts/test_method_specs.py tests/daemon/contract_mock/test_mock_contract.py`：`128 passed`。
+- `uv run ruff check src/mobe/core/edge/api/request_catalog/agent/lifecycle.py tests/daemon/application/actors/model_configuration/test_service.py`：通过。
+- OpenAPI dump、`npm --prefix gui run client:reference`、`client:reference:check`：通过；结构门通过。
+- module-boundary 命令仍受 dev 既有 stale/target-drift baseline 影响而非零，未新增 changed-file bypass，按 BLOCKED/UNKNOWN 记录。
+- native Rust 1.93.1 不可用，`mobe._core.actors` 无法构建；native/真实 Pi = BLOCKED。真实 Magpie、真实浏览器与正式 CI = NOT_RUN/UNKNOWN。
+
+本线 cc 首轮对 `8e8bf8d2` 与 `e226afb7` 的独立复评通过逻辑绑定、部分创建、operationId、生成物和 scope；指出的 failed-operation replay 已在 `c700dd70` 修复并送固定 SHA 复评。HTTP/IPC create 错误矩阵、旧 v1/未知格式负例、`agent.model` 返回细节和遗留 `MODEL_AUTH_UNAVAILABLE` 清理保留为 P2 记录，不用开发位报告冒充独立 PASS。后续每片在此表补实际 PR、提交与结论，不提交重复全量日志。
 
 ## 9. 独立设计评审与实施前检查
 
@@ -187,12 +195,12 @@ cc-gui-orgs 于 2026-12-03 15:59 UTC 对 `d3c541a3568e4c6a950ac9c4cf649ae4d8cc22
 
 | 评审检查项 | 完成时点与可核验材料 | 状态 |
 |---|---|---|
-| S2 文件预算接近 50 | 开工及提交前按产品/测试/契约/生成物/文档列文件清单和合计；OpenAPI/client/mock/CLI 超额则先拆片，保留原子切换 | 待 S2 |
-| 部分创建的公开结果 | S2 固定 agentId、operationId、配置状态的封闭 schema；给出 GUI 续办例子、失败与结果未知负例 | 待 S2，S3 消费 |
+| S2 文件预算接近 50 | 开工及提交前按产品/测试/契约/生成物/文档列文件清单和合计；OpenAPI/client/mock/CLI 超额则先拆片，保留原子切换 | 已完成：固定树相对 base 为 13 文件，未拆片 |
+| 部分创建的公开结果 | S2 固定 agentId、operationId、配置状态的封闭 schema；给出 GUI 续办例子、失败与结果未知负例 | 已完成并由本线首轮复评通过；failed/cancelled 重放已在 `c700dd70` 补齐，待复评确认 |
 | 旧 home 与旧格式拒绝 | S1/S2 的 preflight、操作员指南和负例必须覆盖；改名/新 home 切换前不向旧 home 部署 S2 | 待 S1/S2 |
 | group 实际后端变化 | S2/S3 验证 thinking 与会话兼容；#97 未交付或未实测时记 BLOCKED | 待 S2/S3 |
 | S1/S3 文件预算 | 同样列完整文件清单，包含生成物；每片 <50，不能只统计源码 | 待 S1/S3 |
-| 错误与 A8 | S2 固定 code/phase/reason/HTTP status/harness 字段及负例；不留到 GUI 片补定 | 待 S2 |
+| 错误与 A8 | S2 固定 code/phase/reason/HTTP status/harness 字段及负例；不留到 GUI 片补定 | 代码与生成物已同步；A8/旧 v1 拒绝的独立负例仍待补充，列为 P2，不把开发位报告写成独立 PASS |
 
 上述检查是实施验收焦点，不要求设计阶段虚构代码文件计数或运行证据。S1–S3 的依赖和分工按第 6、7、10 节对齐；#154 保持 WIP/Draft，旧 PR 本轮不改代码或状态。
 
