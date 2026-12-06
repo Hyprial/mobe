@@ -48,6 +48,10 @@
 import { ClientError, DomainError, MethodRefusedError } from '../../../../client';
 import type { DispatchState, RequestDiagnostics } from '../../../../client';
 import type { AgentDirectoryRow } from './index';
+import type {
+  AgentModelConfigurationInput,
+  AgentModelConfigurationReceipt,
+} from '../AgentMutationGateway';
 
 export interface AgentStartOptions {
   readonly harness?: string | null;
@@ -56,6 +60,11 @@ export interface AgentStartOptions {
   readonly cwd?: string | null;
   readonly approve?: boolean;
 }
+
+export type { AgentModelConfigurationInput } from '../AgentMutationGateway';
+export type { AgentModelConfigurationReceipt } from '../AgentMutationGateway';
+export type AgentModelHarness = AgentModelConfigurationInput['harness'];
+export type AgentModelMode = AgentModelConfigurationInput['mode'];
 
 /** One write attempt that did not end in a contract success result. */
 export class AgentRequestError extends Error {
@@ -119,10 +128,13 @@ export interface AgentCreateInput {
   readonly name: string;
   readonly org?: string | null;
   readonly cwd?: string | null;
-  readonly provider: string | null;
-  readonly model: string | null;
-  readonly preferredHarness: string | null;
+  readonly provider?: string | null;
+  readonly model?: string | null;
+  readonly preferredHarness?: string | null;
+  readonly modelConfiguration?: AgentModelConfigurationInput;
 }
+
+export type AgentModelConfigurationOutcome = AgentModelConfigurationReceipt;
 
 export interface AgentCreateOutcome {
   readonly created: boolean;
@@ -133,6 +145,7 @@ export interface AgentCreateOutcome {
     readonly captured: boolean;
     readonly provider: string | null;
   };
+  readonly modelConfiguration?: AgentModelConfigurationOutcome;
 }
 
 export interface AgentStopOutcome {

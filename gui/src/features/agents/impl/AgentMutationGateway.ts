@@ -28,6 +28,33 @@ export type AgentCredentialPlan =
       readonly files: readonly { readonly filename: string; readonly contentBase64: string }[];
     };
 
+export type AgentModelHarness = 'claude' | 'codex' | 'pi';
+export type AgentModelMode = 'headless' | 'interactive';
+
+export interface AgentModelConfigurationInput {
+  readonly harness: AgentModelHarness;
+  readonly mode: AgentModelMode;
+  readonly model: string;
+  readonly operationId?: string;
+}
+
+export interface AgentModelConfigurationReceipt {
+  readonly operationId: string;
+  readonly state: 'configured' | 'failed' | 'pending';
+  readonly binding: {
+    readonly bindingRef: string;
+    readonly bindingRevision: number;
+    readonly configuration: {
+      readonly harness: AgentModelHarness;
+      readonly intentDigest: string;
+      readonly mode: AgentModelMode;
+      readonly model: string;
+      readonly schemaVersion: 2;
+    };
+  } | null;
+  readonly error: { readonly code: string; readonly phase: string; readonly reason: string } | null;
+}
+
 export interface AgentDraft {
   readonly displayName: string;
   readonly role: string;
@@ -37,6 +64,7 @@ export interface AgentDraft {
   readonly provider?: string | null;
   readonly model?: string | null;
   readonly preferredHarness?: string | null;
+  readonly modelConfiguration?: AgentModelConfigurationInput;
   readonly cwd?: string | null;
   /** Creating a live Agent may apply one credential after the create returns. */
   readonly credential?: AgentCredentialPlan;
@@ -50,6 +78,7 @@ export type AgentMutationResult =
       readonly actorUri?: string;
       /** False when the daemon reused an existing Agent by the same name. */
       readonly created?: boolean;
+      readonly modelConfiguration?: AgentModelConfigurationReceipt;
       /** Optional page notice; the default wording stays with the page. */
       readonly notice?: string;
     }

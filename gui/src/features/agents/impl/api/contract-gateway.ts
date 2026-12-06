@@ -63,9 +63,13 @@ export function createContractAgentGateway(
         outcome = await createAgent({
           name: draft.displayName,
           ...(draft.cwd ? { cwd: draft.cwd } : {}),
-          provider: draft.provider ?? null,
-          model: draft.model ?? null,
-          preferredHarness: draft.preferredHarness ?? null,
+          ...(draft.modelConfiguration
+            ? { modelConfiguration: draft.modelConfiguration }
+            : {
+              provider: draft.provider ?? null,
+              model: draft.model ?? null,
+              preferredHarness: draft.preferredHarness ?? null,
+            }),
         });
       } catch (error) {
         const refusal = methodRefusal(error);
@@ -87,6 +91,7 @@ export function createContractAgentGateway(
         agent: directoryRowToView(outcome.entity),
         actorUri: outcome.entity.uri,
         created: outcome.created,
+        modelConfiguration: outcome.modelConfiguration,
         notice: outcome.orgMembership?.state === 'pending'
           ? 'Agent 已创建，组织关联结果未知，请在组织详情核对；本机启动不受影响。'
           : outcome.orgMembership?.state === 'unassigned'

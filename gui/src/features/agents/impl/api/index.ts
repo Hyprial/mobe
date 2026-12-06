@@ -48,6 +48,7 @@ import {
   toAgentRequestError,
   type AgentCreateInput,
   type AgentCreateOutcome,
+  type AgentModelConfigurationOutcome,
   type AgentStartOptions,
   type AgentStartOutcome,
   type AgentStopOutcome,
@@ -76,6 +77,11 @@ export {
 export type {
   AgentCreateInput,
   AgentCreateOutcome,
+  AgentModelConfigurationInput,
+  AgentModelConfigurationOutcome,
+  AgentModelConfigurationReceipt,
+  AgentModelHarness,
+  AgentModelMode,
   AgentStartOptions,
   AgentStartOutcome,
   AgentStopOutcome,
@@ -595,6 +601,73 @@ function providerDefaultOf(value: unknown): AgentCreateOutcome['providerDefault'
   );
 }
 
+function modelConfigurationOf(value: unknown): AgentModelConfigurationOutcome | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || typeof value !== 'object') {
+    throw new AgentRequestError('AGENT_RESPONSE_INVALID', 'modelConfiguration 格式不正确', 'dispatched');
+  }
+  const row = value as Record<string, unknown>;
+  const operationId = asString(row.operationId, '');
+  const state = row.state;
+  if (!operationId || state !== 'configured' && state !== 'failed' && state !== 'pending') {
+    throw new AgentRequestError('AGENT_RESPONSE_INVALID', 'modelConfiguration 状态不正确', 'dispatched');
+  }
+  const error = row.error;
+  let parsedError: AgentModelConfigurationOutcome['error'] = null;
+  if (error !== null && error !== undefined) {
+    if (typeof error !== 'object') {
+      throw new AgentRequestError('AGENT_RESPONSE_INVALID', 'modelConfiguration 错误格式不正确', 'dispatched');
+    }
+    const errorRow = error as Record<string, unknown>;
+    const code = asString(errorRow.code, '');
+    const phase = asString(errorRow.phase, '');
+    const reason = asString(errorRow.reason, '');
+    if (!code || !phase || !reason) {
+      throw new AgentRequestError('AGENT_RESPONSE_INVALID', 'modelConfiguration 错误字段不完整', 'dispatched');
+    }
+    parsedError = { code, phase, reason };
+  }
+  const binding = row.binding;
+  let parsedBinding: AgentModelConfigurationOutcome['binding'] = null;
+  if (binding !== null && binding !== undefined) {
+    if (typeof binding !== 'object') {
+      throw new AgentRequestError('AGENT_RESPONSE_INVALID', 'modelConfiguration 绑定格式不正确', 'dispatched');
+    }
+    const bindingRow = binding as Record<string, unknown>;
+    const configuration = bindingRow.configuration;
+    if (typeof configuration !== 'object' || configuration === null) {
+      throw new AgentRequestError('AGENT_RESPONSE_INVALID', 'modelConfiguration 配置格式不正确', 'dispatched');
+    }
+    const configRow = configuration as Record<string, unknown>;
+    const harness = configRow.harness;
+    const mode = configRow.mode;
+    const model = asString(configRow.model, '');
+    if ((harness !== 'claude' && harness !== 'codex' && harness !== 'pi')
+      || (mode !== 'headless' && mode !== 'interactive')
+      || !model || configRow.schemaVersion !== 2) {
+      throw new AgentRequestError('AGENT_RESPONSE_INVALID', 'modelConfiguration 配置字段不正确', 'dispatched');
+    }
+    const bindingRef = asString(bindingRow.bindingRef, '');
+    const intentDigest = asString(configRow.intentDigest, '');
+    const bindingRevision = bindingRow.bindingRevision;
+    if (!bindingRef || !intentDigest || typeof bindingRevision !== 'number' || !Number.isInteger(bindingRevision)) {
+      throw new AgentRequestError('AGENT_RESPONSE_INVALID', 'modelConfiguration 绑定字段不完整', 'dispatched');
+    }
+    parsedBinding = {
+      bindingRef,
+      bindingRevision,
+      configuration: {
+        harness,
+        intentDigest,
+        mode,
+        model,
+        schemaVersion: 2,
+      },
+    };
+  }
+  return { operationId, state, binding: parsedBinding, error: parsedError };
+}
+
 function nativeFileOf(raw: unknown): AgentNativeFileWrite {
   const row = raw as Record<string, unknown>;
   const path = asString(row.path, '');
@@ -653,12 +726,17 @@ export function createAgentsApi(client?: AgentsClient, access?: MethodAccess): A
     },
     async create(input: AgentCreateInput) {
       try {
+        const modelConfiguration = input.modelConfiguration;
         const result = await callAgentMethod('agent.create', client?.agent?.create, {
           name: input.name,
           ...(input.cwd ? { cwd: input.cwd } : {}),
-          provider: input.provider,
-          model: input.model,
-          preferredHarness: input.preferredHarness,
+          ...(modelConfiguration
+            ? { modelConfiguration }
+            : {
+              provider: input.provider ?? null,
+              model: input.model ?? null,
+              preferredHarness: input.preferredHarness ?? null,
+            }),
         }, access);
         const entity = rowOfAgentEntity(result.agent);
         return {
@@ -666,6 +744,7 @@ export function createAgentsApi(client?: AgentsClient, access?: MethodAccess): A
           actor: entity.actor,
           entity,
           providerDefault: providerDefaultOf(result.providerDefault),
+          modelConfiguration: modelConfigurationOf(result.modelConfiguration),
         } satisfies AgentCreateOutcome;
       } catch (error) {
         throw toAgentRequestError(error);

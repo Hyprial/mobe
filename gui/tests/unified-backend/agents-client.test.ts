@@ -55,6 +55,84 @@ describe('agent adapters consume an injected generated client', () => {
     ]);
   });
 
+  it('sends logical model configuration and preserves the create receipt', async () => {
+    const modelConfiguration = {
+      operationId: 'op-model-1',
+      state: 'configured',
+      binding: {
+        bindingRef: 'binding-1',
+        bindingRevision: 2,
+        configuration: {
+          harness: 'pi',
+          intentDigest: 'sha256:intent',
+          mode: 'headless',
+          model: 'deepseek-flash',
+          schemaVersion: 2,
+        },
+      },
+      error: null,
+    } as const;
+    const results = {
+      'agent.create': {
+        ok: true,
+        created: true,
+        agent: agentEntity,
+        providerDefault: null,
+        modelConfiguration,
+      } satisfies AgentCreateResult,
+    };
+    const { client, calls } = agentsTestClient(async method => results[method as keyof typeof results]);
+    const outcome = await createAgentsApi(client).create({
+      name: 'worker',
+      provider: 'legacy-provider',
+      model: 'legacy-model',
+      preferredHarness: 'claude',
+      modelConfiguration: { harness: 'pi', mode: 'headless', model: 'deepseek-flash', operationId: 'op-model-1' },
+    });
+
+    expect(calls[0]).toMatchObject({
+      method: 'agent.create',
+      params: {
+        name: 'worker',
+        modelConfiguration: { harness: 'pi', mode: 'headless', model: 'deepseek-flash', operationId: 'op-model-1' },
+      },
+    });
+    expect(calls[0].params).not.toHaveProperty('provider');
+    expect(calls[0].params).not.toHaveProperty('model');
+    expect(calls[0].params).not.toHaveProperty('preferredHarness');
+    expect(outcome.modelConfiguration).toEqual(modelConfiguration);
+  });
+
+  it('rejects malformed logical model receipts instead of exposing partial state', async () => {
+    const { client } = agentsTestClient(async () => ({
+      ok: true,
+      created: true,
+      agent: agentEntity,
+      providerDefault: null,
+      modelConfiguration: {
+        operationId: 'op-model-invalid',
+        state: 'configured',
+        binding: {
+          bindingRef: 'binding-1',
+          bindingRevision: 1,
+          configuration: {
+            harness: 'pi',
+            intentDigest: 'sha256:intent',
+            mode: 'headless',
+            model: 'deepseek-flash',
+            schemaVersion: 1,
+          },
+        },
+        error: null,
+      },
+    } as never));
+
+    await expect(createAgentsApi(client).create({ name: 'worker' })).rejects.toMatchObject({
+      code: 'AGENT_RESPONSE_INVALID',
+      dispatch: 'dispatched',
+    });
+  });
+
   it.each(['create', 'start', 'stop'] as const)('preserves owner mismatch for %s without retry or success', async operation => {
     const original = new DomainError('PRINCIPAL_MISMATCH', 'owner mismatch', { owner: 'other' }, diagnostics(`agent.${operation}`, 'not-dispatched'));
     const { client, calls } = agentsTestClient(async () => { throw original; });
@@ -105,6 +183,32 @@ describe('agent adapters consume an injected generated client', () => {
     expect(await api.defaultProvider()).toEqual({ ready: true, provider: null });
     expect(await api.listGrants('worker')).toEqual([]);
     expect(directoryRowToView((await api.list())[0]).availability).toBe('unknown');
+  });
+
+  it('forwards logical model configuration through the contract gateway', async () => {
+    const { client, calls } = agentsTestClient(async () => ({
+      ok: true,
+      created: true,
+      agent: agentEntity,
+      providerDefault: null,
+      modelConfiguration: {
+        operationId: 'op-model-2',
+        state: 'pending',
+        binding: null,
+        error: null,
+      },
+    } satisfies AgentCreateResult));
+    const gateway = createContractAgentGateway({ api: createAgentsApi(client) });
+    const result = await gateway!.create({
+      ...draft,
+      modelConfiguration: { harness: 'codex', mode: 'interactive', model: 'gpt-5', operationId: 'op-model-2' },
+    });
+
+    expect(calls[0].params).toEqual({
+      name: 'worker',
+      modelConfiguration: { harness: 'codex', mode: 'interactive', model: 'gpt-5', operationId: 'op-model-2' },
+    });
+    expect(result).toMatchObject({ kind: 'created', modelConfiguration: { operationId: 'op-model-2', state: 'pending' } });
   });
 
   it('does not expose listLinks on the agent adapter', () => {
