@@ -88,10 +88,13 @@ Allen 在 #147（评论 `7400586808`）确认 #163 已合入。#167 调整了 `c
 | UC06 #256 | `80cf1237`。已于 12 月 6 日 02:50 UTC 合入 dev，合并提交 [ceefb763](https://github.com/Hyprial/mobe/commit/ceefb763c5106a1bc3e775dda6ebc9dbc199bc61)。设备登记共 5 个文件。独审通过，本机焦点 133 项通过，标准 gate 和架构检查通过。 [最新交接](https://github.com/Hyprial/mobe/pull/256#issuecomment-7450124415) · [该提交 CI](https://github.com/Hyprial/mobe/actions/runs/47539669634) |
 | UC07 #291 | `aeb1a55a`。已于 12 月 6 日 02:51 UTC 合入 dev，合并提交 [05a21171](https://github.com/Hyprial/mobe/commit/05a2117113fd6f8559251d343886da1206bbaad8)。按 uid 入本机队列共 7 个文件。独审通过，修复的 6 个 IPC 用例通过，标准 gate 和架构检查通过。 [最新交接](https://github.com/Hyprial/mobe/pull/291#issuecomment-7450125330) · [该提交 CI](https://github.com/Hyprial/mobe/actions/runs/47535598080/attempts/2) |
 | UC08 #293 | `e1ad2296`。设备请求签名、首次选择的并发重试和围栏已复核。两台实机，隔离 IM 旧机 2 次、新机 1 次，两笔原回执均已查回。 已接收但外部结果未知的请求继续等原回执。已被原设备拒收的新操作可取回签名的未发送结果。 进行固定提交独审和云端检查。 [GitHub CI](https://github.com/Hyprial/mobe/actions/runs/47606762049) · [架构评估](https://github.com/Hyprial/mobe/actions/runs/47606766421) |
-| UC09 #298 | `28827baf`。相对 #293 的 8 文件补丁逐字一致。包括设备交接在内的 8 项备份、恢复和回退演练通过。 进行固定提交独审和云端检查。 [GitHub CI](https://github.com/Hyprial/mobe/actions/runs/47606809798) |
+| UC09 #298 → #322 | #298 合入旧 UC08 分支；#322 于 12 月 6 日 14:59 UTC 把 8 文件差异合入 `dev`，实际提交 [`749c6173`](https://github.com/Hyprial/mobe/commit/749c61736bc9f30f1458a2e94ee8712d6959be2a)。`ddb9ec3e` 同提交独审与托管 CI 通过；实际合入树的 78 项焦点通过，含 8 项隔离迁移演练。真实旧安装、IM、双物理机及 UC11 生产入口不在验收范围。GitHub 未记录正式 Approve。卡已 4/4 归档。[独审与 CI](https://github.com/Hyprial/mobe/pull/322#issuecomment-7459345439) · [合入复验](https://github.com/Hyprial/mobe/pull/322#issuecomment-7459507918) |
+| UC10 #325 | 固定 `f50d3fd4`，增量 5 文件，独审和 CI 通过，待 yaosh 手动合并。已在实际 UC09 合入树试合并验证；不改变生产发送。[交接](https://github.com/Hyprial/mobe/pull/325#issuecomment-7458490080) |
+| UC11 | 已领卡；同版切换 Routine 发送与 UID 收件，核对旧入口、未知回执和回退。开工不等待 UC12。[基线](https://github.com/Hyprial/mobe/pull/147#issuecomment-7459248090) |
+| UC12 #328 / UC13 | #328 独立面向 `dev`，两位 owner、三个隔离 home 的测试不代替真实多机和 Org writer 验收。UC13 待 UC12 与 D4 的撤销或快照新鲜度证明。[测试范围](https://github.com/Hyprial/mobe/pull/328#issuecomment-7458944043) |
 
 
-12 月 6 日在 `dev@0cba31eb` 按三种顺序试合四项，最终文件树均为 `ddd701ee`。组合提交 `5309b541` 的静态检查与四个测试分片通过。JUnit 共 34,135 项，失败 0、错误 0、跳过 74。本机 498 项焦点测试及 1 项跨切片入队测试通过。UC06 与 UC07 已合入 dev 并归档。当前顺序为 #293 → #298，进入 dev 需按保护规则取得一次 GitHub 批准。[组合 CI](https://github.com/Hyprial/mobe/actions/runs/47597166669) 在两项父 PR 合入前的 `3497f69b` 按三种顺序试合，以及在实际合入后的 `05a21171` 上依序试合剩余两项，最终树均为 `50c10047`。与受测组合相比，只有 #127 的 4 份文档发生变化。
+12 月 6 日在 `dev@0cba31eb` 按三种顺序试合四项，最终文件树均为 `ddd701ee`。组合提交 `5309b541` 的静态检查与四个测试分片通过。JUnit 共 34,135 项，失败 0、错误 0、跳过 74。本机 498 项焦点测试及 1 项跨切片入队测试通过。UC06 与 UC07 已合入 dev 并归档。当时的计划顺序是 #293 → #298；实际 dev 落地为 #293 → #322，见上表。[组合 CI](https://github.com/Hyprial/mobe/actions/runs/47597166669) 在两项父 PR 合入前的 `3497f69b` 按三种顺序试合，以及在实际合入后的 `05a21171` 上依序试合剩余两项，最终树均为 `50c10047`。与受测组合相比，只有 #127 的 4 份文档发生变化。
 
 ### 产品改名后的复验
 
@@ -117,7 +120,7 @@ Allen 在 #147（评论 `7400586808`）确认 #163 已合入。#167 调整了 `c
 
 ## 开发、评审与最后合并
 
-1. 按依赖顺序领卡，每张卡开 Draft/WIP PR。每条线最多同时推进两张实施卡。前片独审通过、去掉 WIP 等 CI 时可以开下一片。如果两片都还占用名额，先处理已有的 CI、独审或返工。开发、独审、CI 和返工均占一个名额，同一 head 的独审、本 PR 检查及 GitHub 提交总判定（statusCheckRollup）均通过并登记「待合并」后释放名额。负责人统一处理合并，实际合入 dev 后归档。CI 失败且需要改代码时，对新 head 重新独审并核实 CI。每个 PR 列出直接前置、增量评审 base、head 和合并顺序。实现 PR 以 dev 为合并目标以触发 GitHub gate、pr-hygiene 与 Windows 工作流。需要前片代码时固定前片已独审的 head；前片返工或合入后按需更新后片，复核差异、评审和 CI。#147 在所有相关实施 PR 之后合入。
+1. 按依赖顺序领卡，每张卡开 Draft/WIP PR。默认每条线最多同时推进两张实施卡。yaosh 于 12 月 6 日对 UC10–UC13 暂时解除两张限制；有真实代码依赖时优先建立 GitHub 原生 Stack，独立变更分别面向 `dev`。逐 PR 独审、CI 和手动合并要求不变。[负责人安排](https://github.com/Hyprial/mobe/pull/147#issuecomment-7459348416)前片独审通过、去掉 WIP 等 CI 时可以开下一片。如果两片都还占用名额，先处理已有的 CI、独审或返工。开发、独审、CI 和返工均占一个名额，同一 head 的独审、本 PR 检查及 GitHub 提交总判定（statusCheckRollup）均通过并登记「待合并」后释放名额。负责人统一处理合并，实际合入 dev 后归档。CI 失败且需要改代码时，对新 head 重新独审并核实 CI。每个 PR 列出直接前置、增量评审 base、head 和合并顺序。实现 PR 以 dev 为合并目标以触发 GitHub gate、pr-hygiene 与 Windows 工作流。需要前片代码时固定前片已独审的 head；前片返工或合入后按需更新后片，复核差异、评审和 CI。#147 在所有相关实施 PR 之后合入。
 2. 每个实施 PR 在开发自测后固定 base、head、tree、实际 diff 和证据。审核负责人在独立 checkout 给出具体结论和未测范围。修正文档或代码后记录新 SHA，受影响部分重新审核；本地实测、独立审核、GitHub CI 和真实环境验收分别记账。
 3. 每次搬动领域代码，同一子 PR 将对应的 M1–M7 依赖规则加入边界检查器，提交会触发该规则的反例，并验证合法调用通过。首次及后续改变 Daemon Request 公开面时，同片按 M8/A8 检查 MethodSpec、生成契约、错误和示例。检查覆盖原生路径、凭据位置、启动环境变量、内部执行类型，以及以具体 Harness 或 Provider 命名的错误码；复用 #146 的契约门，补齐本片新暴露面的反例。UC15 重跑各片规则和全量契约。
 4. 产品/测试结构变化前先跑两项结构门。行为变更先红后绿，焦点入口见设计 §6；修改 src/mobe 后跑全量 pytest 与 Ruff。wire 变化同步契约并跑隔离跨实现套件；请求、GUI 变化同步生成物与共享界面的浏览器旅程。测试隔离账号、home、端口和缓存。真实 issuer、双 host、两 owner 三设备逐项贴 PASS/FAIL/BLOCKED，尚未运行记 UNKNOWN。
