@@ -178,6 +178,7 @@
 | KP-195 | 旧名门仍把 GitHub 组织路径的部分出现计入旧产品名额度 | 延后（本轮只放行公共仓库作为 `npx skills add` 的仓库参数） |
 | KP-196 | PAC 迁移测试读取活跃日志时可能读到半行 JSONL | 待修（重跑失败分片，core-restructure 跟进） |
 | KP-197 | 显式加入已写目录但 ACL 加入失败时，同一邀请链接无法补齐 | 已修（#304，`fe8ebd35b3`） |
+| KP-198 | 状态 IPC 投影测试偶发超过 0.5 秒门限 | 观察（同一 SHA 重跑通过，原因 UNKNOWN） |
 | KP-202 | 转发的 `workflow.complete` 拒绝结果缺少结构化诊断 | 延后（D8 的准入归位保留现有结果格式） |
 | KP-203 | listener-free `request_http` 启动用例在无关 dev 提交上偶发失败 | 修复候选，本机通过，待托管 Gate |
 | KP-204 | 失败进程的 stop 保留与后续 full drain 用例偶发失败 | 修复候选，本机通过，待托管 Gate |
@@ -2090,6 +2091,15 @@
 - 规避：修复前已消费且缺少续跑记录的链接，或已过期的链接，由邀请者重发。保留第一次失败及重试的错误码，便于确认目录与 ACL 的实际状态。
 - 已修：2026-12-06 合入 PR #304，dev 合并提交 `fe8ebd35b351b1c389026198245e0fa3d3ccdc95`。显式加入在开始 ACL 空间加入前持久记录原邀请、设备与目录成员记录的绑定。ACL 加入失败后，同一设备可用仍有效的原邀请续跑；ACL 加入完成后，该 token 仍按已消费处理。`tests/daemon/org_membership/invites/test_join_late_bodies.py::test_partial_join_survives_actor_reclamation` 覆盖 actor 与 service 重建、再次遇到 ACL 故障、补完与重放拒绝。
 - 负责人：core-restructure。
+
+## KP-198 状态 IPC 投影测试偶发超过 0.5 秒门限
+
+- 现象：2026-12-06，#284 的 `pytest (3)` 首次运行 `tests/daemon/status/test_projection_only_status.py::test_black_holed_transport_cannot_delay_or_enter_status_ipc_owner` 时，断言计时区间约为 `0.769125127s`，超过 `<0.5s` 门限。分片执行完 8191 个用例后退出 1。
+- 影响：单次时序断言失败会阻断合入。首次失败发生在后续断言之前，尚无证据表明产品出现相同时延、daemon 挂死或状态 IPC 进入传输 owner。
+- 规避：仅当候选与对照之间的状态 IPC 实现、测试及夹具均无变化时，在同一 SHA 对失败作业重跑一次，并保留两次结果。再失败时采集计时区间及线程和调度证据。
+- 决定：登记一次偶发，保留首次失败的结果。暂不调整产品实现、测试门限或 CI 判定，实际原因 UNKNOWN。
+- 依据：#284 的 Gate `47620715471` attempt 1，分片 3 job `145990941105`，JUnit `15976160393`。同一 head `21b708781a3e11412ff4b546fb2ae20daccf41bb` 的 attempt 2 仅重跑失败分片及汇总，分片 3 job `145998353785` 通过，JUnit `15976981688` 记录该用例总时长 `0.185s`。基线 `a088c17b0608d2a02e34dbb550cd6ad024cffeb0` 的 Gate `47618380536`，job `145983623354`，该用例通过，总时长 `0.124s`。两份通过记录的 JUnit 时长涵盖整条用例，首次失败的断言仅计其中一个区间。
+- 负责人：发布线（release-0555）。有复现或稳定证据时，与 daemon 状态投影维护者一起排查。
 
 ## KP-202 转发的 `workflow.complete` 拒绝结果缺少结构化诊断
 
