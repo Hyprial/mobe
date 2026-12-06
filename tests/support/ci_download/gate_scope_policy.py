@@ -250,11 +250,14 @@ def release_grant_allowed(document: dict[str, Any], name: str, job_name: str, jo
         ("release-tag.yml", "releases"): {("contents", "write")},
         ("release-tag.yml", "dispatch"): {("actions", "write")},
         ("wheel-release.yml", "admit"): {("actions", "read")},
+        ("pypi-publish.yml", "candidate"): {("actions", "read")},
         ("wheel-release.yml", "publish"): {("actions", "read"), ("contents", "write")},
     }
     if (scope, level) not in grants.get((name, job_name), set()):
         return False
     guard = "github.ref == 'refs/heads/dev'"
+    if (name, job_name) == ("pypi-publish.yml", "candidate"):
+        guard += " && inputs.target == 'candidate'"
     if job_name in {"releases", "dispatch", "publish"}:
         guard += " && !inputs.dry_run"
     return trigger_names(document) == {"workflow_dispatch"} and job.get("if") == guard
