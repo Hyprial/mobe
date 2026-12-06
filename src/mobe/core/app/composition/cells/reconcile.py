@@ -127,6 +127,7 @@ from mobe.core.domain.cells.reconcile import (
     MemberEffectIntent,
     MemberEffectPort,
 )
+from mobe.core.domain.cells.ports import MemberTurnSet
 from mobe.core.domain.cells.reconcile.policy import (
     LaunchPolicy,
     MemberLaunchPolicies,
@@ -283,6 +284,17 @@ class AppLocalMemberFacts(LocalMemberFactsPort):
 
     def __init__(self, app: Any) -> None:
         self._app = app
+
+    def turns_for(self, spec: DesiredMemberSpec) -> MemberTurnSet | None:
+        row = _desired_row(self._app, spec.key.agent_id, spec.key.member)
+        interactive = any(item is not None and item.harness == 'claude' and not item.headless
+                          for item in (spec, row))
+        if not interactive:
+            return None
+        connector = getattr(self._app, '_claude_member_connector', None)
+        if connector is None:
+            return MemberTurnSet()
+        return connector.open_turns(spec.key.agent_id, spec.launch_member_name)
 
     def facts_for(self, agent_id: str, member: str) -> LocalMemberLaunchFacts | None:
         agent = _agent_for_id(self._app, agent_id)

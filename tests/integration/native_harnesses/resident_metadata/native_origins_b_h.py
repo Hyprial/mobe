@@ -385,5 +385,7 @@ NATIVE_ORIGINS_PART = {
     "core/edge/api/request_catalog/agent/member/__init__.py": ("resident", ("new-module: member report request handlers (ce78649a3a)",)),
     "core/edge/api/request_catalog/agent/tui/__init__.py": ("resident", ("new-module: local operator attach request (ce78649a3a)",)),
     "core/runtime/harness/terminal/carrier.py": ("resident", ("new-module: generation-bound member turn reports (ce78649a3a)",)),
+    "core/app/terminals/connector/__init__.py": ("resident", ("new-module: production Claude member connector (1627dbdce1)",)),
+    "core/app/terminals/connector/process.py": ("resident", ("new-module: member process observation and relay (1627dbdce1)",)),
     "core/domain/cells/kinds/user/identity_mode.py": ("resident", ("new-module: shared OIDC identity mode vocabulary (#166)",)),
 }

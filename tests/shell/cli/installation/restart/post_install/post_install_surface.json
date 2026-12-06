@@ -162,7 +162,7 @@
     "mobe.kernel.impl.contracts.daemon.daemon_launch",
     "mobe.kernel.impl.contracts.ports"
   ],
-  "primedModuleCount": 454,
+  "primedModuleCount": 456,
   "primedModules": [
     "mobe",
     "mobe.biz",
@@ -200,6 +200,7 @@
     "mobe.cli.commands.agent.runtime.tiers",
     "mobe.cli.commands.agent.secret",
     "mobe.cli.commands.agent.teleport",
+    "mobe.cli.commands.agent.tui",
     "mobe.cli.commands.common",
     "mobe.cli.commands.common.daemon_start",
     "mobe.cli.commands.common.daemon_stop",
@@ -324,6 +325,7 @@
     "mobe.cli.runtime.machine_argv",
     "mobe.cli.runtime.registration",
     "mobe.cli.runtime.services",
+    "mobe.cli.runtime.terminal",
     "mobe.core",
     "mobe.core.app",
     "mobe.core.app.actor_custody",

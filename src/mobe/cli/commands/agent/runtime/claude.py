@@ -101,6 +101,18 @@ def _legacy_pty_admission(
         _log_credential_source(state_dir, name=name, source=source, runtime_mode="legacy")
 
 
+def _interactive_claude_plugin_plan():
+    from mobe.core.app.plugins import PluginManifestError, claude_plan, load_manifest
+
+    services = get_services()
+    try:
+        return claude_plan(load_manifest(services._mobe_home()))
+    except PluginManifestError as error:
+        raise services.CliError(codes.INVALID_ARGUMENT, str(error)) from error
+    except FileNotFoundError as error:
+        raise services.CliError(codes.HARNESS_START_FAILED, str(error)) from error
+
+
 def _start_interactive_claude(
     *,
     name: str,
@@ -119,21 +131,9 @@ def _start_interactive_claude(
     # Argument validation stays ahead of every daemon call: a rejected launch
     # must not have touched the daemon at all.
     _reject_claude_session_identity_args(runtime_args)
-    from mobe.core.app.plugins import (
-        PluginManifestError,
-        claude_plan,
-        load_manifest,
-        materialize_claude_skill_plugin,
-    )
+    from mobe.core.app.plugins import materialize_claude_skill_plugin
 
-    try:
-        manifest = load_manifest(services._mobe_home())
-    except PluginManifestError as error:
-        raise services.CliError(codes.INVALID_ARGUMENT, str(error)) from error
-    try:
-        plugin_plan = claude_plan(manifest)
-    except FileNotFoundError as error:
-        raise services.CliError(codes.HARNESS_START_FAILED, str(error)) from error
+    plugin_plan = _interactive_claude_plugin_plan()
 
     # The persisted identity is the operator's input (the bare name); the
     # daemon mints the canonical URI per call. Never freeze a minted

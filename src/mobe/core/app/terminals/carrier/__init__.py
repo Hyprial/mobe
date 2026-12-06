@@ -6,9 +6,11 @@ import json
 import stat
 import threading
 import time
+from itertools import count
 from pathlib import Path
 
 from mobe.core.domain.cells import new_run_ledger
+from mobe.core.domain.cells.ports import MemberTurnSet
 from mobe.core.edge.api import invoke_member_report
 from mobe.core.runtime.harness import MemberCarrierBinding, MemberCarrierReports
 from mobe.kernel import (
@@ -22,6 +24,9 @@ from mobe.kernel import (
     process_parent_pid,
     secure_private_directory,
 )
+
+
+_report_revisions = count(1)
 
 
 def _read_report(client):
@@ -52,8 +57,8 @@ def _peer_has_exited(pid, identity):
     except ProcessLookupError:
         return True
     except OSError:
-        return False
-    return False
+        return None
+    return None
 
 
 class MemberCarrierRelay:
@@ -76,6 +81,9 @@ class MemberCarrierRelay:
             raise ValueError("Invalid member report verifier")
         self._token_digest = token_digest
         self._report_peer = None
+        self._refreshed_peer = None
+        self._report_lock = threading.RLock()
+        self._report_revision = next(_report_revisions)
         self.reports = MemberCarrierReports(
             binding, daemon_epoch, new_run_ledger(), inbox=inbox,
             drain_member_turns=drain_member_turns, observe=observe,
@@ -174,8 +182,14 @@ class MemberCarrierRelay:
             replacing_peer = self._report_peer is not None and self._report_peer != peer
             if replacing_peer and not _peer_has_exited(*self._report_peer):
                 raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "Member peer already bound")
-            result = invoke_member_report(self.reports, method, params, require_handshake=replacing_peer)
-            self._report_peer = peer
+            with self._report_lock:
+                result = invoke_member_report(self.reports, method, params, require_handshake=replacing_peer)
+                self._report_revision = next(_report_revisions)
+                self._report_peer = peer
+                if replacing_peer and result.get("ready"):
+                    result["refreshRequired"] = True
+                if result.get("applied"):
+                    self._refreshed_peer = peer
             return {"version": 1, "id": request_id, "result": result}
         except DaemonRequestError as error:
             code = error.code
@@ -188,6 +202,17 @@ class MemberCarrierRelay:
             "id": request_id,
             "error": {"code": code, "message": "Member report refused"},
         }
+
+    def open_turns(self):
+        with self._report_lock:
+            producer, complete, reports = self.reports.open_turns()
+            peer = self._report_peer
+            exited = _peer_has_exited(*peer) if peer else None
+            version = (self.reports.daemon_epoch, producer, self._report_revision)
+            if exited is True:
+                return MemberTurnSet(self.binding.launch_id, version, complete=True)
+            verified = complete and peer == self._refreshed_peer and exited is False
+            return MemberTurnSet(self.binding.launch_id, version, verified, reports)
 
     def close(self):
         self._closed.set()

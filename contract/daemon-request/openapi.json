@@ -7341,6 +7341,46 @@
                                   "running": {
                                     "type": "boolean"
                                   },
+                                  "terminal": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "status": {
+                                        "enum": [
+                                          "idle",
+                                          "working",
+                                          "done",
+                                          "blocked",
+                                          "error",
+                                          null
+                                        ]
+                                      },
+                                      "statusKind": {
+                                        "enum": [
+                                          "permission",
+                                          "question",
+                                          "auth",
+                                          null
+                                        ]
+                                      },
+                                      "statusSinceMs": {
+                                        "minimum": 0,
+                                        "type": [
+                                          "integer",
+                                          "null"
+                                        ]
+                                      },
+                                      "waitingForTurnEnd": {
+                                        "type": "boolean"
+                                      }
+                                    },
+                                    "required": [
+                                      "status",
+                                      "statusKind",
+                                      "statusSinceMs",
+                                      "waitingForTurnEnd"
+                                    ],
+                                    "type": "object"
+                                  },
                                   "workId": {
                                     "minLength": 1,
                                     "type": [
@@ -92528,6 +92568,46 @@
                         },
                         "running": {
                           "type": "boolean"
+                        },
+                        "terminal": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "status": {
+                              "enum": [
+                                "idle",
+                                "working",
+                                "done",
+                                "blocked",
+                                "error",
+                                null
+                              ]
+                            },
+                            "statusKind": {
+                              "enum": [
+                                "permission",
+                                "question",
+                                "auth",
+                                null
+                              ]
+                            },
+                            "statusSinceMs": {
+                              "minimum": 0,
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
+                            },
+                            "waitingForTurnEnd": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "status",
+                            "statusKind",
+                            "statusSinceMs",
+                            "waitingForTurnEnd"
+                          ],
+                          "type": "object"
                         },
                         "workId": {
                           "minLength": 1,

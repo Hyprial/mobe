@@ -56,6 +56,13 @@ class MemberCarrierReports:
         with self._lock:
             return self.ledger.snapshot(self.binding)
 
+    def open_turns(self):
+        with self._lock:
+            complete = (self.ready and self.ledger.authoritative and not self.ledger.gap
+                        and self.ledger.producer_epoch == self.producer
+                        and self.ledger.capabilities.get("wholeSessionTurns") is True)
+            return self.producer, complete, frozenset(self.ledger.open_runs())
+
     def _bound_producer(self, params):
         binding = self.binding
         if (params["actor"], params["member"], params["sessionRef"]) != (
