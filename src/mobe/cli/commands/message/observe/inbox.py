@@ -42,8 +42,8 @@ def retry_member_delivery(
     recipient: str = typer.Argument(..., help="Exact local actor URI from message inbox."),
     member: str = typer.Argument(..., help="Original member from the delivery row."),
     delivery_id: str = typer.Argument(..., help="Original deliveryId from that row."),
-    expected_attempt: int = typer.Option(..., "--expected-attempt", min=1),
-    accept_possible_duplicate: bool = typer.Option(False, "--accept-possible-duplicate"),
+    expected_attempt: int = typer.Option(..., "--expected-attempt", min=1, help="Attempt number shown for this delivery in message inbox."),
+    accept_possible_duplicate: bool = typer.Option(False, "--accept-possible-duplicate", help="Confirm that the member may receive the same delivery twice."),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
     """Authorize one retry of an unknown delivery. Native injection may happen twice."""
