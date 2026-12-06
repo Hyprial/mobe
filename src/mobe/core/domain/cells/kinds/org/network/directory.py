@@ -37,6 +37,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import time
 from threading import Lock
 from typing import Any, Callable, Iterable
@@ -54,11 +55,15 @@ from mobe.identity import (
     org_from_space_name,
     org_space_name,
     protected_directory_doc_id,
+    protected_directory_node_id,
 )
 from mobe.kernel import ORGFS_CONTENT_PENDING, canonical_user_uri
 
 from .grant_docs import SERVICE_GRANTS_DIR, ServiceGrantDocuments
+from .join.seat_records import invite_redemption_fields, read_invite_seats
+from .join.seats import InviteSeatRedemption, OrgInviteSeatBinding, OrgInviteSeatRejected, OrgInviteSeats
 
+_INVITE_FILE = re.compile(r"([0-9a-f]{64})\.json")
 _LOG = logging.getLogger(__name__)
 _OWNER_CREATED_DIRS = (
     "directory",
@@ -117,6 +122,58 @@ def network_directory_projection(
             continue
         directory[org] = [device_view(device) for device in devices]
     return directory, pending
+
+
+class OrgFsInviteSeatRecords:
+    """Read current-format invite reservations in the authority-bound directory."""
+
+    def __init__(self, fs: OrgFs, binding: OrgInviteSeatBinding) -> None:
+        self._fs = fs
+        self._binding = binding
+
+    def _record(self, invite_id: str) -> tuple[OrgInviteSeats | None, dict, str, str]:
+        directory, owner = self._binding.directory_space, self._binding.owner
+        path = f"{INVITES_DIR}/{invite_id}.json"
+        snapshot = self._fs.read_text_snapshot(directory, path, include_recorded_authors=True)
+        if (
+            snapshot.node.path != path or snapshot.node.name_conflict or snapshot.node.deleted
+            or snapshot.node.node_id != protected_directory_node_id(directory, path, space_owner=owner)
+            or snapshot.node.doc_id != protected_directory_doc_id(directory, path, space_owner=owner)
+            or snapshot.recorded_authors != (owner,)
+        ):
+            raise OrgInviteSeatRejected()
+        try:
+            record = json.loads(snapshot.content)
+            if not isinstance(record, dict):
+                raise ValueError
+            invite = read_invite_seats(invite_id, record, directory)
+        except (KeyError, OverflowError, RecursionError, TypeError, ValueError):
+            raise OrgInviteSeatRejected() from None
+        return invite, record, snapshot.node.node_id, snapshot.version
+
+    def list_invitations(self) -> tuple[OrgInviteSeats, ...]:
+        entries = self._fs.listdir(self._binding.directory_space, INVITES_DIR)
+        invites = []
+        for entry in entries:
+            match = _INVITE_FILE.fullmatch(entry.name)
+            if match is None:
+                continue
+            invite, _, _, _ = self._record(match.group(1))
+            if invite is not None:
+                invites.append(invite)
+        return tuple(invites)
+
+    def bind(self, invite: OrgInviteSeats, redemption: InviteSeatRedemption) -> None:
+        if _INVITE_FILE.fullmatch(f"{invite.invite_id}.json") is None or invite.binding != self._binding:
+            raise OrgInviteSeatRejected()
+        current, record, node_id, version = self._record(invite.invite_id)
+        if current != invite or invite.redemption is not None:
+            raise OrgInviteSeatRejected()
+        record["redemption"] = invite_redemption_fields(redemption)
+        self._fs.write_text(
+            self._binding.directory_space, f"id:{node_id}",
+            json.dumps(record, sort_keys=True, separators=(",", ":")), expect_version=version,
+        )
 
 
 class OrgFsDirectoryStore(ServiceGrantDocuments):
