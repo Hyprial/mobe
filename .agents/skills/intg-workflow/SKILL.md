@@ -12,6 +12,8 @@ only the container's owner talks to `dev`.
 The architecture review budget in [AGENTS.md](../../../AGENTS.md) also applies to the
 container's eventual diff against `dev`. If that handwritten diff exceeds the budget,
 use stacked PRs with each layer targeting the previous branch and landing bottom-up.
+Pin each mechanical replay manifest to that layer's actual base SHA. See the
+[PR declaration](../../../docs/design/ast-migration-toolchain-2026-12-03.md#在-pr-中提交机械重放声明).
 
 ## The five rules
 
