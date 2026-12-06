@@ -147,6 +147,28 @@ def test_handover_of_a_legacy_row_respects_new_ownership(tmp_path, claim):
         assert store.load().harnesses == ()
 
 
+@pytest.mark.parametrize('legacy_row', [False, True])
+def test_delayed_handover_cannot_recreate_collected_resource(tmp_path, legacy_row):
+    path = tmp_path / 'desired-state.json'
+    store = DesiredStateStore(path)
+    old = HarnessLaunchSpec('pi', 'worker', headless=True)
+    resource, = store.upsert_harness(old).lifecycle_resources
+    store.remove_harness('pi', 'worker')
+    assert store.collect_retired_lifecycle_resources(margin=0) == 1
+    if legacy_row:
+        store.save(replace(store.load(), harnesses=(old,)))
+    before = store.load()
+    removal = RemoveHarnessCommand('remove', 'pi', 'worker', retire_observed_harness=True)
+    request = _request('late', 0, removal, expected=resource.resource_token)
+    outcome, replayed = store.apply_harness_lifecycle(request)
+    assert not outcome.changed and not replayed
+    assert store.complete_harness_lifecycle(request.attempt_token, outcome.resource_token)
+    reopened = DesiredStateStore(path)
+    assert reopened.apply_harness_lifecycle(request) == (outcome, True)
+    assert reopened.load().lifecycle_resources == before.lifecycle_resources == ()
+    assert reopened.load().harnesses == before.harnesses
+
+
 def test_applied_ensure_without_a_settlement_writes_no_row(tmp_path: Path) -> None:
     """The store-level half of ①: apply alone (crash before any settlement)
     leaves the fence and receipt but no harnesses row."""

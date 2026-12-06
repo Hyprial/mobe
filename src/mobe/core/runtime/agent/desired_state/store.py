@@ -322,9 +322,9 @@ class DesiredStateStore(
             stored_token = resource.resource_token if resource is not None else None
             superseded = handover and stored_token != request.expected_resource_token
             row_active = current is not None
-            if resource is None or (
-                not superseded and resource.active != row_active and not harness_receipt_in_flight(state, resource)
-            ):
+            if not superseded and (resource is None or (
+                resource.active != row_active and not harness_receipt_in_flight(state, resource)
+            )):
                 resource = _reconcile_resource(
                     resource, "harness", key, row_active,
                     {} if current is None else current.to_json(),
@@ -369,8 +369,11 @@ class DesiredStateStore(
                     changed, created = True, False
                 elif changed and not payload.keep_intent:
                     harnesses.pop(launch_key, None)
-            resources[("harness", key)] = resource
-            provenance = MutationProvenance(created, changed, resource.resource_token)
+            if resource is not None:
+                resources[("harness", key)] = resource
+            receipt_token = resource.resource_token if resource is not None else request.expected_resource_token
+            assert receipt_token is not None
+            provenance = MutationProvenance(created, changed, receipt_token)
             receipt = _new_stored_receipt(
                 "harness",
                 request,
@@ -394,7 +397,7 @@ class DesiredStateStore(
                 and payload.restore_stopped is None
                 else None
             )
-            if not restored_stopped and self._sqlite_shadow.upsert_lifecycle_rows(
+            if resource is not None and not restored_stopped and self._sqlite_shadow.upsert_lifecycle_rows(
                 resource.to_json(), receipt.to_json(), removed_harness
             ):
                 self._publish_incremental(updated)
