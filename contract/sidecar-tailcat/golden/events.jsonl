@@ -25,6 +25,7 @@
 {"v":7,"event":"error","requestId":"redeem-exhausted","op":"invite-redeem","code":"AUTHORITY_UNREACHABLE","message":"derp unreachable: proxy-rejected (proxy configured). blocked.invalid:443: proxy-rejected. hung.invalid:443: deadline-exceeded (diagnostic probe).","data":{"stage":"derp","cause":"proxy-rejected","proxy":"configured","attempts":[{"node":"blocked.invalid:443","cause":"proxy-rejected"},{"node":"hung.invalid:443","cause":"deadline-exceeded","source":"diagnostic-probe"}]}}
 {"v":7,"event":"membership-result","requestId":"init","op":"membership-init","data":{"tailnetId":"org-space","revision":1,"initialized":true}}
 {"v":7,"event":"membership-result","requestId":"members","op":"membership-status","data":{"readiness":{"sidecar":true,"control":true,"member":false},"tailnets":[]}}
+{"v":7,"event":"membership-result","requestId":"description","op":"org-admission-fetch","data":{"tailnetId":"org-space","spaceId":"org-space","authorityDeviceId":"owner-device","description":{"digest":"658a635a9a72a1dd90dbce103b958a246663fe23d8404512f74e6869eb33ae06","schema":1,"snapshot":{"member_revision":"fixture-roster-revision","members":[["user:owner","rw"]],"owner":"user:owner","space_id":"org-space","version":1}}}}
 {"v":7,"event":"membership-changed","tailnetId":"org-space","revision":1,"code":null}
 {"v":7,"event":"membership-changed","tailnetId":"org-space","revision":1,"code":"MEMBERSHIP_LEASE_EXPIRED"}
 {"v":7,"event":"readiness","readiness":{"sidecar":true,"control":true,"member":false}}
