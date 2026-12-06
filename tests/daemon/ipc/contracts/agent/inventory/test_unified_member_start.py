@@ -203,6 +203,68 @@ def test_interactive_start_refreshes_capabilities_for_same_agent(app, pinned_bin
     assert updated.capabilities["updated_at_ms"] >= caps["updated_at_ms"]
 
 
+@pytest.mark.parametrize('ending', ['stop', 'program-ended'])
+def test_default_interactive_member_handover(app, pinned_binary, lifecycle_host, tmp_path, monkeypatch, ending):
+    from dataclasses import replace
+    from uuid import uuid4
+
+    from mobe.core.app.terminals.connector import MemberTerminalConnector
+    from mobe.core.runtime.harness import HarnessLauncher
+    from mobe.core.runtime.harness.worker_channel import build_worker_channel
+    from mobe.core.runtime.ports import TerminalEvidence
+    from mobe.kernel import DaemonRequestError
+    from tests.daemon.harnesses.actors.authority.support import _wait_for
+    from tests.daemon.harnesses.interactive.claude_connector.test_production import Supervisor
+
+    supervisor = Supervisor()
+    from mobe.core.app.terminals import members
+
+    monkeypatch.setattr(members, 'member_supervisor', lambda _: supervisor)
+    connector = MemberTerminalConnector(app, inbox=None, drain_member_turns=lambda: None,
+                                        supervisor_for=members.member_supervisor)
+
+    def channel(spec):
+        return build_worker_channel(actor=app.agents.require(spec.name).uri, session_ref=str(uuid4()),
+                                    mobe_home=app.mobe_home, state_dir=app.state_dir)
+
+    launcher = HarnessLauncher(interactive_connectors={'claude': connector}, worker_channel_factory=channel)
+    lifecycle_host(launcher.start, automatic_restore_allowed=connector.automatic_restore_allowed)
+    try:
+        started = app.handle('agent.start', {'name': 'worker', 'harness': 'claude', 'mode': 'interactive', 'cwd': str(tmp_path)})
+        argv, _ = supervisor.launches[0]
+        native = argv[argv.index('--session-id') + 1]
+        agent = app.agents.require('worker')
+        row, = app.desired_state.load().harnesses
+        assert started['running'] and started['sessionRef'] == row.session_ref == native
+        reuse = dict(name='worker', existing='reuse', harness='pi', runtime='headless')
+        with pytest.raises(DaemonRequestError) as failure:
+            app.handle('agent.create', reuse)
+        assert failure.value.code == 'AGENT_ALREADY_RUNNING'
+        assert len(supervisor.launches) == len(supervisor.rows) == 1
+
+        if ending == 'stop':
+            assert app.handle('agent.stop', {'name': 'worker'})['ok']
+            assert not app.desired_state.load().harnesses
+        else:
+            observed, = supervisor.rows
+            supervisor.rows = (replace(observed, evidence=TerminalEvidence.PROGRAM_ENDED),)
+
+            def stopped():
+                app._harnesses.reconcile()
+                return app.desired_state.load().harnesses == (replace(row, status='stopped'),)
+
+            _wait_for(stopped)
+        reused = app.handle('agent.create', reuse)
+        assert not supervisor.rows and len(supervisor.launches) == 1
+        assert reused['created'] is False and reused['agent']['agentId'] == agent.agent_id
+        notice = reused['harnessHandover']
+        assert notice['previousHarness'] == 'claude' and notice['previousSessionId'] == native
+        assert notice['contextCarriedOver'] is False
+        assert (agent.last_harness, agent.last_session_id) == ('claude', native)
+    finally:
+        connector.close()
+
+
 @pytest.mark.parametrize("target", ["worker", "editor"])
 def test_stopped_member_is_confirmed_running_then_explicitly_stopped(app, lifecycle_host, tmp_path, target):
     from mobe.kernel import HarnessLaunchSpec
@@ -891,7 +953,7 @@ def test_immediate_codex_resume_after_fresh_launch(app, pinned_binary, tmp_path,
     def launch(spec):
         state = app.desired_state.load()
         token = members.launch_resource_token(state, spec)
-        binding = members.codex_launch_binding(app, state, spec, token)
+        binding = members.member_launch_binding(app, state, spec, token)
         process = _Process()
         process.session_ref = ref
         launched.append((process, token, binding))

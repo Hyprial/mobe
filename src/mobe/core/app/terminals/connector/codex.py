@@ -19,7 +19,7 @@ from mobe.kernel import (
     secure_private_directory, write_private_file_atomic,
 )
 
-from ..members import codex_launch_binding, shelve_member_launch
+from ..members import member_launch_binding, shelve_member_launch
 from ..supervisor.pair import launch_pair, observe_pair
 from .process import MemberProcess
 
@@ -158,9 +158,6 @@ class CodexMemberProcess(MemberProcess):
             raise RuntimeError('Cannot verify Codex app-server process identity')
         super().__init__(owner, supervisor, pair.tui, spec, token, channel, directory, client)
 
-    def _shelve(self):
-        return shelve_member_launch(self.connector.app, self.spec, self.token, launch_binding=self.launch_binding)
-
     def _make_relay(self, client):
         return _DaemonCarrier(self, client)
 
@@ -222,7 +219,7 @@ def start_codex_member(owner, supervisor, key, spec, row, token, channel, launch
     context = getattr(launch, 'runtime_context', None) or channel.runtime_context
     cwd = Path(spec.cwd or app._agent_session_domains.agent.resolve_workspace_path(spec.name))
     adopted = pair.action == 'adopt'
-    binding = None if adopted else codex_launch_binding(app, owner.desired.load(), spec, token)
+    binding = None if adopted else member_launch_binding(app, owner.desired.load(), spec, token)
     generation = UUID(hex=pair.tui.launch_id) if adopted else uuid4()
     if any(not part or Path(part).name != part or part == '..' for part in (key.agent_id, key.member)):
         raise ValueError('Codex member requires a valid agent and member directory name')

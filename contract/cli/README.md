@@ -110,6 +110,14 @@ attach operation as `mobe agent tui attach AGENT [--member MEMBER]`. Redirected
 I/O and `--json` return the start receipt with `attachCommand` for reconnection.
 Headless start continues to use `mode: headless`.
 
+When the default member confirms startup and reports its native session ref,
+`agent.start` records the harness and ref in that agent incarnation's history.
+While the member is live, a harness-bound reuse returns `AGENT_ALREADY_RUNNING`.
+After `agent.stop`, or after reconciliation observes that the program ended,
+the same agent can move to another harness. Its `harnessHandover` includes
+`previousHarness`, `previousSessionId` and `contextCarriedOver: false`.
+A released named member starts fresh.
+
 The attach command queries `agent.tui.attach` through local operator IPC. It does
 not implicitly start a daemon. With redirected I/O or `--json` it reports the
 current `terminalState` and `attachCommand` without opening a viewer. On a TTY,
