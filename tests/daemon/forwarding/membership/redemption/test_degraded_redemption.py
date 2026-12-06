@@ -8,6 +8,7 @@ resume failure stays fatal.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import tempfile
@@ -176,6 +177,118 @@ def test_retry_completes_redemption_once_authority_is_reachable(node):
     assert read_degraded_redemption(node.home) is None
     completed = app.named('membership.redemption.completed')
     assert completed and completed[0]['tailnetId'] == 'space'
+
+
+def _publish_detach(node, invite):
+    from mobe.core.edge.services.forwarding.membership.detach import authority_fingerprint
+    from mobe.kernel import atomic_json_write
+
+    tailnet = invite['tailnetId']
+    directory = node.home / 'tailnet' / 'membership.json.detach'
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = directory / (hashlib.sha256(tailnet.encode()).hexdigest() + '.json')
+    atomic_json_write(path, {
+        'tailnetId': tailnet, 'operationId': 'confirmed-leave', 'owner': OWNER,
+        'deviceId': LOCAL_DEVICE, 'authorityDeviceId': invite['authority']['deviceId'],
+        'authorityFingerprint': authority_fingerprint(invite['authority']),
+    })
+    return path
+
+
+def test_local_detach_authority_fingerprint_and_private_record(node):
+    from mobe.core.edge.services.forwarding.membership.detach import (
+        authority_fingerprint, local_detach_path, prepare_local_detach,
+    )
+    from mobe.core.edge.services.forwarding.membership.settings import pin_authority
+
+    pin = dict(owner='mémber:alpha', deviceId='d:42', masterPublic='master:\x00key',
+               serverPublic='server:key', address='tcp://lab.invalid:1#synthetic', controlPort=7448)
+    expected = 'b39c285031a880c8e5c5e3c7bf1102fdc839f429874e854a04d437403060f2b1'
+    assert authority_fingerprint(pin) == expected
+    for field, value in pin.items():
+        changed = value + 1 if field == 'controlPort' else value + 'x'
+        assert authority_fingerprint({**pin, field: changed}) != expected
+    pin_authority(node.home, 'space', pin)
+    prepare_local_detach(node.home, 'space', 'leave-1', OWNER, LOCAL_DEVICE, 'd:42')
+    path = local_detach_path(node.home, 'space')
+    assert json.loads(path.read_text()) == {
+        'tailnetId': 'space', 'operationId': 'leave-1', 'owner': OWNER, 'deviceId': LOCAL_DEVICE,
+        'authorityDeviceId': 'd:42', 'authorityFingerprint': expected,
+    }
+    assert pin['address'] not in path.read_text()
+
+
+@pytest.mark.parametrize('outcome', ['consumed', 'pending', 'missing', 'older-operation'])
+def test_local_detach_timeout_needs_exact_durable_acknowledgement(node, outcome):
+    from mobe.core.edge.services.forwarding.membership.detach import settle_local_detach
+    from mobe.kernel import atomic_json_write, ipc_errors
+
+    path = _publish_detach(node, INVITE)
+    binding = json.loads(path.read_text())
+
+    def timed_out(op, params):
+        assert op == 'tailnet-detach-local'
+        assert params == {'tailnetId': 'space', 'operationId': 'confirmed-leave'}
+        if outcome == 'missing':
+            path.unlink()
+        if outcome in {'consumed', 'older-operation'}:
+            ack = {**binding, 'consumed': True}
+            if outcome == 'older-operation':
+                ack['operationId'] = 'older'
+            atomic_json_write(path, ack)
+        raise ForwardingSidecarError('Timed out.', code=ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT)
+
+    if outcome == 'consumed':
+        assert settle_local_detach(node.home, 'space', timed_out, operation_id='confirmed-leave')
+    else:
+        with pytest.raises(ForwardingSidecarError) as error:
+            settle_local_detach(node.home, 'space', timed_out, operation_id='confirmed-leave')
+        assert error.value.code == ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT
+
+
+def test_cold_start_does_not_plan_or_replay_detaching_tailnet(node):
+    from mobe.core.edge.services.forwarding.membership.migration import start_before_transport
+
+    space = node.seed_org('group-one', [legacy_row(OWNER, LOCAL_DEVICE)])
+    invite = {**INVITE, 'tailnetId': space}
+    _publish_detach(node, invite)
+    start_before_transport(node.app(), listen=LISTEN, connect=())
+    seed_pending_redemption(node, space, invite)
+    start_before_transport(node.app(), listen=LISTEN, connect=())
+    assert node.supervisor_starts == 2
+    assert [op for op, _ in node.sidecar.calls] == ['membership-status', 'membership-status']
+
+
+@pytest.mark.parametrize('succeeded', [False, True])
+def test_late_redemption_cannot_recreate_detached_receipts(node, succeeded):
+    from mobe.core.edge.services.forwarding.membership.migration import (
+        clear_degraded_redemption, record_degraded_redemption, receipt_path,
+    )
+
+    seed_pending_redemption(node, 'space', INVITE)
+    record_degraded_redemption(node.home, tailnet_id='space', invite_id='i1',
+                               code='AUTHORITY_UNREACHABLE', error='offline')
+    force_retry_due(node)
+    app = _RetryApp(node)
+    called = []
+
+    def send(op, params):
+        called.append(op)
+        receipt_path(node.home, 'space').unlink()
+        clear_degraded_redemption(node.home, tailnet_id='space')
+        _publish_detach(node, INVITE)
+        if not succeeded:
+            raise ForwardingSidecarError('Offline.', code='AUTHORITY_UNREACHABLE')
+        return {}
+
+    app._forwarding_supervisor.membership_request = send
+    app.retry()
+    app.retry()
+    assert called == ['invite-redeem']
+    assert not receipt_path(node.home, 'space').exists()
+    assert app.projection() is None
+    assert not app.named('membership.redemption.completed')
+    assert not app.named('membership.redemption.retry-failed')
 
 
 def test_retry_holds_the_bounded_backoff_window(node):

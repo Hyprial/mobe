@@ -258,6 +258,8 @@ func (e *Engine) startMembership(cfg UpConfig) error {
 	e.membership = member
 	e.controlPairs = map[net.Conn]struct{}{}
 	e.mu.Unlock()
+	member.SetAdmissionDescriptionProvider(e.AdmissionDescription)
+	member.SetOrgInviteProvider(e.OrgInviteProvider)
 	member.SetHooks(func(id string, rev uint64, code string) { e.membershipChanged(id, rev, code) }, func() bool {
 		e.mu.Lock()
 		defer e.mu.Unlock()
@@ -301,7 +303,9 @@ func (e *Engine) startMembership(cfg UpConfig) error {
 			e.mu.Unlock()
 			go func() {
 				defer e.wg.Done()
-				member.ServeControl(conn, pub.String())
+				if spaceID := member.ServeControl(conn, pub.String()); spaceID != "" && e.OrgLeaveNotice != nil {
+					e.OrgLeaveNotice(spaceID)
+				}
 				e.mu.Lock()
 				delete(e.controlPairs, conn)
 				e.mu.Unlock()

@@ -54,6 +54,7 @@ from .hardening.authority import select_authority
 from .hardening.rows import dedupe_rows, parse_updated_at, validate_row
 from .hardening.spaces import SKIP_NO_ROWS, SKIP_SPACE_MISSING, log_skip, space_skip_reason
 from .hardening.store import store_tailnets
+from .detach import local_detach_path, redemption_files_lock, redemption_retry_lock
 from .settings import durable_json_write as atomic_json_write, pin_authority, tailnet_settings
 
 
@@ -99,39 +100,52 @@ EXPIRED_REDEMPTION_TEXT = ('The recorded invite expired (stage=invite-redemption
                            'retry with a fresh invite from the same authority.')
 
 
-def initialize_once(home: Path, params: dict, rpc, *, initialized: bool, diagnostics=None) -> None:
-    path = receipt_path(home, params['tailnetId'])
-    try:
-        receipt = json.loads(path.read_text())
-    except FileNotFoundError:
-        receipt = None
-    if receipt and receipt['state'] == 'complete':
-        if not initialized:
-            raise ForwardingSidecarError('Membership store is missing after completed migration; restore its backup.', code='MEMBERSHIP_NOT_INITIALIZED')
-        return
-    if receipt and receipt['state'] == 'skipped':
-        return  # plan_migrations rewrites it to pending first when the space becomes a candidate
-    if receipt is None:
-        receipt = {'state': 'pending', 'params': params, 'diagnostics': diagnostics or {}}
-        atomic_json_write(path, receipt)
-    # Lost replies replay the exact original normalized request, not new rows.
-    pin_authority(home, params['tailnetId'], receipt['params']['authority'])
+def initialize_once(
+    home: Path, params: dict, rpc, *, initialized: bool, diagnostics=None, expected_redemption: dict | None = None,
+) -> None:
+    tailnet_id = params['tailnetId']
+    path = receipt_path(home, tailnet_id)
+    detach = local_detach_path(home, tailnet_id)
+    with redemption_files_lock:
+        if detach.exists():
+            return
+        try:
+            receipt = json.loads(path.read_text())
+        except FileNotFoundError:
+            receipt = None
+        if expected_redemption is not None and (receipt is None or receipt.get('redemption') != expected_redemption):
+            return
+        if receipt and receipt['state'] == 'complete':
+            if not initialized:
+                raise ForwardingSidecarError('Membership store is missing after completed migration; restore its backup.', code='MEMBERSHIP_NOT_INITIALIZED')
+            return
+        if receipt and receipt['state'] == 'skipped':
+            return
+        if receipt is None:
+            receipt = {'state': 'pending', 'params': params, 'diagnostics': diagnostics or {}}
+            atomic_json_write(path, receipt)
+        pin_authority(home, tailnet_id, receipt['params']['authority'])
     try:
         if 'redemption' in receipt:
             rpc('invite-redeem', receipt['redemption'])
         else:
             rpc('membership-init', receipt['params'])
     except ForwardingSidecarError as error:
-        receipt['lastError'] = {'code': error.code, 'at': datetime.now(UTC).isoformat(timespec='seconds')}
-        atomic_json_write(path, receipt)
+        with redemption_files_lock:
+            if detach.exists() or not path.exists():
+                return
+            receipt['lastError'] = {'code': error.code, 'at': datetime.now(UTC).isoformat(timespec='seconds')}
+            atomic_json_write(path, receipt)
         if 'redemption' in receipt and error.code == 'INVITE_EXPIRED':
             raise ForwardingSidecarError(
                 EXPIRED_REDEMPTION_TEXT, code=error.code, details=error.details,
             ) from error
         raise
-    receipt.pop('lastError', None)
-    receipt['state'] = 'complete'
-    atomic_json_write(path, receipt)
+    with redemption_files_lock:
+        if not detach.exists() and path.exists():
+            receipt.pop('lastError', None)
+            receipt['state'] = 'complete'
+            atomic_json_write(path, receipt)
 
 
 PERMANENT_REDEMPTION_CODES = frozenset({
@@ -251,6 +265,8 @@ def plan_migrations(app: Any) -> list[dict]:
             continue
         tailnet_id = space.space_id
         receipt = advisory.pop(tailnet_id, None)
+        if local_detach_path(app.mobe_home, tailnet_id).exists():
+            continue
         if tailnet_id in initialized or (receipt is None and receipt_path(app.mobe_home, tailnet_id).exists()):
             # An existing sidecar table is authoritative (a pending receipt is
             # then replayed against it); a complete receipt resumes on its own.
@@ -276,6 +292,8 @@ def plan_migrations(app: Any) -> list[dict]:
             recompute_receipt(app.mobe_home, tailnet_id, receipt, params, diagnostics)
         plans.append({'tailnetId': tailnet_id, 'params': params, 'diagnostics': diagnostics})
     for tailnet_id, receipt in advisory.items():
+        if local_detach_path(app.mobe_home, tailnet_id).exists():
+            continue
         # The org space is gone from the local store: nothing left to import.
         if receipt.get('state') != 'skipped':
             skip_receipt(app.mobe_home, tailnet_id, receipt, SKIP_SPACE_MISSING)
@@ -381,11 +399,15 @@ def hold_stale_redemption(app: Any, tailnet_id: str, receipt: dict, code: str) -
     """Startup skip of a stale pending redemption: no RPC, the degraded record stays observable."""
     invite = receipt.get('redemption', {}).get('invite', {})
     invite_id = invite.get('inviteId') if isinstance(invite, dict) else None
-    record = read_degraded_redemption(app.mobe_home)
-    if (record is None or record['tailnetId'] != tailnet_id or record.get('inviteId') != invite_id
-            or record.get('retryable') is not False):
-        record = record_degraded_redemption(app.mobe_home, tailnet_id=tailnet_id, invite_id=invite_id,
-                                            code=code, error=stale_redemption_error(code))
+    home = app.mobe_home
+    with redemption_files_lock:
+        if local_detach_path(home, tailnet_id).exists() or not receipt_path(home, tailnet_id).exists():
+            return
+        record = read_degraded_redemption(home)
+        if (record is None or record['tailnetId'] != tailnet_id or record.get('inviteId') != invite_id
+                or record.get('retryable') is not False):
+            record = record_degraded_redemption(home, tailnet_id=tailnet_id, invite_id=invite_id,
+                                                code=code, error=stale_redemption_error(code))
     log = getattr(app, '_log', None)
     if log is not None:
         log('warn', 'zenoh', 'membership.redemption.degraded', tailnetId=tailnet_id, code=code,
@@ -409,8 +431,14 @@ def retry_degraded_redemption(app: Any) -> None:
     .completed`` so status and doctor go quiet without a restart.
     """
     home = getattr(app, 'mobe_home', None)
-    if home is None:
-        return
+    if home is not None and redemption_retry_lock.acquire(blocking=False):
+        try:
+            _retry_degraded_redemption(app, home)
+        finally:
+            redemption_retry_lock.release()
+
+
+def _retry_degraded_redemption(app: Any, home: Path) -> None:
     record = read_degraded_redemption(home)
     if record is None or record.get('retryable') is False:
         return
@@ -420,9 +448,14 @@ def retry_degraded_redemption(app: Any) -> None:
     if supervisor is None:
         return
     tailnet_id = record['tailnetId']
-    receipt = read_receipts(home).get(tailnet_id)
+    detach = local_detach_path(home, tailnet_id)
+    with redemption_files_lock:
+        if detach.exists():
+            return
+        receipt = read_receipts(home).get(tailnet_id)
+        if receipt is None or receipt.get('state') == 'complete' or 'redemption' not in receipt:
+            clear_degraded_redemption(home, tailnet_id=tailnet_id)
     if receipt is None or receipt.get('state') == 'complete' or 'redemption' not in receipt:
-        clear_degraded_redemption(home)
         hold_stale_redemptions(app, read_receipts(home))
         return
     stale_code = stale_redemption_code(receipt)
@@ -432,28 +465,25 @@ def retry_degraded_redemption(app: Any) -> None:
     log = getattr(app, '_log', None)
     started_ms = time.time_ns() // 1_000_000
     try:
-        initialize_once(home, receipt['params'], supervisor.membership_request, initialized=False)
-    except ForwardingSidecarError as error:
-        updated = record_degraded_redemption(home, tailnet_id=tailnet_id,
-                                             invite_id=record.get('inviteId'),
-                                             code=error.code, error=str(error))
-        if log is not None:
-            log('warn', 'zenoh', 'membership.redemption.retry-failed', tailnetId=tailnet_id,
-                code=error.code, error=str(error)[:300], attempts=updated['attempts'],
-                nextRetryAtMs=updated['nextAttemptAtMs'], retryable=updated['retryable'])
-        return
+        initialize_once(home, receipt['params'], supervisor.membership_request, initialized=False,
+                        expected_redemption=receipt['redemption'])
     except Exception as error:  # noqa: BLE001 - the retry must never kill the tick
-        # An unexpected failure is still a failed attempt: arm the same bounded
-        # backoff so the tick never hot-loops on a due record.
-        updated = record_degraded_redemption(home, tailnet_id=tailnet_id,
-                                             invite_id=record.get('inviteId'),
-                                             code=type(error).__name__, error=str(error))
+        with redemption_files_lock:
+            if detach.exists() or not receipt_path(home, tailnet_id).exists():
+                return
+            code = error.code if isinstance(error, ForwardingSidecarError) else type(error).__name__
+            updated = record_degraded_redemption(home, tailnet_id=tailnet_id,
+                                                 invite_id=record.get('inviteId'), code=code, error=str(error))
         if log is not None:
+            fields = ({'code': code, 'retryable': updated['retryable']}
+                      if isinstance(error, ForwardingSidecarError) else {'errorType': code})
             log('warn', 'zenoh', 'membership.redemption.retry-failed', tailnetId=tailnet_id,
-                errorType=type(error).__name__, error=str(error)[:300],
-                attempts=updated['attempts'], nextRetryAtMs=updated['nextAttemptAtMs'])
+                error=str(error)[:300], attempts=updated['attempts'], nextRetryAtMs=updated['nextAttemptAtMs'], **fields)
         return
-    previous = clear_degraded_redemption(home)
+    with redemption_files_lock:
+        if detach.exists() or not receipt_path(home, tailnet_id).exists():
+            return
+        previous = clear_degraded_redemption(home, tailnet_id=tailnet_id)
     if log is not None:
         log('info', 'zenoh', 'membership.redemption.completed', tailnetId=tailnet_id,
             attempts=previous['attempts'] if previous else None,
@@ -505,6 +535,8 @@ def migrate_for_app(app: Any, plans: list[dict] | None = None) -> None:
     # directory imports without a table were recomputed into `plans`.
     receipts = read_receipts(app.mobe_home)
     for tailnet_id, receipt in sorted(receipts.items()):
+        if local_detach_path(app.mobe_home, tailnet_id).exists():
+            continue
         if receipt.get('state') == 'skipped' or stale_redemption_code(receipt) is not None:
             continue
         pending_redemption = receipt.get('state') != 'complete' and 'redemption' in receipt

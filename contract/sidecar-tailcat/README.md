@@ -274,6 +274,10 @@ v4 引入固定槽位池（design-stable-zenoh-session-slots-2026-10-08 §4）�
   内核分配的端口并组装 connect set。
 - `allow` 不变：入站准入与出站槽位是两件事。
 
+## OrgFS admission description（协议 v7）
+
+`org-admission-fetch` 通过固定 Tailcat authority 读取已提交的整空间准入描述。请求、应答、私有 provider 回调以及成员副本的安装条件见 [固定 authority 取描述](../tailcat-admission/README.md#固定-authority-取整空间准入描述)。
+
 ## expose key-set admission（协议 v7）
 
 v7 要求每条 `expose` 命令**显式提供** `admission`（`"allow"` 或 `"keys"`；缺省直接拒绝并返回 `BAD_REQUEST`，不再默认 `"allow"`），并在 `admission: "keys"` 时新增 `keys` 数组：

@@ -2,7 +2,10 @@ package membership
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -27,7 +30,7 @@ func Open(path string, self Sender, derive Derive, dial Dial) (*Manager, error) 
 	if err != nil {
 		return nil, fail("MEMBERSHIP_STORE_INVALID")
 	}
-	m := &Manager{path: path, unlock: unlock, self: self, derive: derive, dial: dial, leases: map[string]time.Time{}, codes: map[string]string{}, expanded: map[string]AnnounceParams{}, suspended: map[string]bool{}, timers: map[string]*time.Timer{}, store: Store{SchemaVersion: 1, Tailnets: map[string]*Tailnet{}, Operations: map[string]Receipt{}}}
+	m := &Manager{path: path, unlock: unlock, self: self, derive: derive, dial: dial, leases: map[string]time.Time{}, codes: map[string]string{}, expanded: map[string]AnnounceParams{}, suspended: map[string]bool{}, timers: map[string]*time.Timer{}, detachGeneration: map[string]uint64{}, store: Store{SchemaVersion: 1, Tailnets: map[string]*Tailnet{}, Operations: map[string]Receipt{}}}
 	if _, err := os.Lstat(path); err == nil {
 		if privatefs.File(path) != nil {
 			unlock()
@@ -63,8 +66,195 @@ func Open(path string, self Sender, derive Derive, dial Dial) (*Manager, error) 
 		unlock()
 		return nil, fail("MEMBERSHIP_STORE_INVALID")
 	}
+	if err := m.resumeLocalDetaches(); err != nil {
+		unlock()
+		return nil, err
+	}
 	return m, nil
 }
+
+func detachFilename(id string) string {
+	return fmt.Sprintf("%x.json", sha256.Sum256([]byte(id)))
+}
+
+func authorityFingerprint(pin Authority) string {
+	hash := sha256.New()
+	for _, field := range []string{pin.Owner, pin.DeviceID, pin.MasterPublic, pin.ServerPublic, pin.Address, fmt.Sprint(pin.ControlPort)} {
+		fmt.Fprintf(hash, "%d:%s", len(field), field)
+	}
+	return hex.EncodeToString(hash.Sum(nil))
+}
+
+func (m *Manager) readLocalDetach(filename string) (*localDetachIntent, error) {
+	dir := m.path + ".detach"
+	path := filepath.Join(dir, filename)
+	if _, err := os.Lstat(path); os.IsNotExist(err) {
+		return nil, nil
+	} else if err != nil || privatefs.Directory(dir) != nil || privatefs.File(path) != nil {
+		return nil, fail("MEMBERSHIP_STORE_INVALID")
+	}
+	data, err := os.ReadFile(path)
+	var intent localDetachIntent
+	if err != nil || decodeParams(data, &intent) != nil || !ID(intent.TailnetID, 1024) ||
+		!ID(intent.OperationID, 128) || !ID(intent.AuthorityDeviceID, 1024) || filename != detachFilename(intent.TailnetID) {
+		return nil, fail("MEMBERSHIP_STORE_INVALID")
+	}
+	fingerprint, err := hex.DecodeString(intent.AuthorityFingerprint)
+	if err != nil || len(fingerprint) != sha256.Size {
+		return nil, fail("MEMBERSHIP_STORE_INVALID")
+	}
+	return &intent, nil
+}
+
+func (m *Manager) resumeLocalDetaches() error {
+	dir := m.path + ".detach"
+	if _, err := os.Lstat(dir); os.IsNotExist(err) {
+		return nil
+	} else if err != nil || privatefs.Directory(dir) != nil {
+		return fail("MEMBERSHIP_STORE_INVALID")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fail("MEMBERSHIP_STORE_INVALID")
+	}
+	for _, entry := range entries {
+		if filepath.Ext(entry.Name()) != ".json" {
+			continue
+		}
+		if err := m.consumeLocalDetach(entry.Name(), ""); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m *Manager) pollLocalDetaches() {
+	m.mu.Lock()
+	ids := make([]string, 0, len(m.store.Tailnets))
+	for id, tn := range m.store.Tailnets {
+		if !isAuthority(tn.Authority, m.self) {
+			ids = append(ids, id)
+		}
+	}
+	m.mu.Unlock()
+	for _, id := range ids {
+		_ = m.consumeLocalDetach(detachFilename(id), "")
+	}
+}
+
+func (m *Manager) consumeLocalDetach(filename, operation string) error {
+	m.localDetachMu.Lock()
+	defer m.localDetachMu.Unlock()
+	intent, err := m.readLocalDetach(filename)
+	if err != nil {
+		return err
+	}
+	if operation != "" && (intent == nil || intent.OperationID != operation) {
+		return fail("CONFIRMATION_REQUIRED")
+	}
+	if intent == nil {
+		return nil
+	}
+	m.mu.Lock()
+	if m.closed || m.poisoned {
+		m.mu.Unlock()
+		return fail("MEMBERSHIP_STORE_INVALID")
+	}
+	changed, err := m.detachLocalLocked(*intent)
+	hook := m.changed
+	m.mu.Unlock()
+	if changed && hook != nil {
+		code := ""
+		if err != nil {
+			code = Code(err)
+		}
+		hook(intent.TailnetID, 0, code)
+	}
+	if err != nil || intent.Consumed {
+		return err
+	}
+	return m.markLocalDetachConsumed(*intent)
+}
+
+func (m *Manager) detachLocalLocked(intent localDetachIntent) (bool, error) {
+	if intent.Owner != m.self.Owner || intent.DeviceID != m.self.DeviceID {
+		return false, fail("MEMBER_CONFLICT")
+	}
+	if intent.AuthorityDeviceID == m.self.DeviceID {
+		return false, fail("LAST_AUTHORITY_REFUSED")
+	}
+	id := intent.TailnetID
+	tn := m.store.Tailnets[id]
+	if tn == nil {
+		if intent.Consumed {
+			return false, nil
+		}
+		m.detachGeneration[id]++
+		return false, nil
+	}
+	if intent.Consumed {
+		return false, fail("MEMBERSHIP_STORE_INVALID")
+	}
+	if isAuthority(tn.Authority, m.self) || tn.Authority.DeviceID == m.self.DeviceID {
+		return false, fail("LAST_AUTHORITY_REFUSED")
+	}
+	if tn.Authority.DeviceID != intent.AuthorityDeviceID || authorityFingerprint(tn.Authority) != intent.AuthorityFingerprint {
+		return false, fail("AUTHORITY_PIN_MISMATCH")
+	}
+	if local, ok := tn.Members[m.self.DeviceID]; !ok || !sameIdentity(local, m.self) {
+		return false, fail("MEMBER_CONFLICT")
+	}
+	m.detachGeneration[id]++
+	m.suspended[id] = true
+	if err := m.clearLocalAnnouncementsLocked(id); err != nil {
+		return true, err
+	}
+	next := cloneStore(m.store)
+	delete(next.Tailnets, id)
+	for operation, receipt := range next.Operations {
+		if receipt.TailnetID == id {
+			delete(next.Operations, operation)
+		}
+	}
+	if err := m.commit(next); err != nil {
+		return true, err
+	}
+	if timer := m.timers[id]; timer != nil {
+		timer.Stop()
+	}
+	delete(m.timers, id)
+	delete(m.leases, id)
+	delete(m.codes, id)
+	delete(m.suspended, id)
+	return true, nil
+}
+
+func (m *Manager) markLocalDetachConsumed(intent localDetachIntent) error {
+	intent.Consumed = true
+	path := filepath.Join(m.path+".detach", detachFilename(intent.TailnetID))
+	if err := privatefs.Write(path, marshal(intent)); err != nil {
+		return fail("MEMBERSHIP_STORE_INVALID")
+	}
+	return nil
+}
+
+func (m *Manager) clearLocalAnnouncementsLocked(id string) error {
+	next := make(map[string]AnnounceParams, len(m.expanded))
+	for operation, p := range m.expanded {
+		if p.TailnetID != id {
+			next[operation] = p
+		}
+	}
+	if len(next) == len(m.expanded) {
+		return nil
+	}
+	if err := privatefs.Write(m.path+".announcements", marshal(next)); err != nil {
+		return fail("MEMBERSHIP_STORE_INVALID")
+	}
+	m.expanded = next
+	return nil
+}
+
 func decodeStore(data []byte, s any) error {
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.UseNumber()
@@ -228,6 +418,40 @@ func (m *Manager) applyRosterLocked(r Roster, start time.Time) error {
 	if old == nil {
 		return fail("MEMBERSHIP_NOT_INITIALIZED")
 	}
+	return m.installRosterLocked(r, start, old)
+}
+
+func newPinnedTailnet(id string, pin Authority) *Tailnet {
+	return &Tailnet{TailnetID: id, Authority: pin, Members: map[string]Member{}, Migration: Migration{Source: "new", Completed: true}, Invites: map[string]Invite{}}
+}
+
+func (m *Manager) applyUIDRosterLocked(r Roster, start time.Time, pin Authority, self Sender) error {
+	if r.Authority != pin {
+		return fail("AUTHORITY_PIN_MISMATCH")
+	}
+	if r.Closed {
+		return fail("MEMBER_REVOKED")
+	}
+	for _, row := range r.Members {
+		if row.DeviceID != self.DeviceID {
+			continue
+		}
+		if row.State != "active" {
+			return fail("MEMBER_REVOKED")
+		}
+		if !sameIdentity(row, self) {
+			return fail("MEMBER_CONFLICT")
+		}
+		old := m.store.Tailnets[r.TailnetID]
+		if old == nil {
+			old = newPinnedTailnet(r.TailnetID, pin)
+		}
+		return m.installRosterLocked(r, start, old)
+	}
+	return fail("MEMBER_UNKNOWN")
+}
+
+func (m *Manager) installRosterLocked(r Roster, start time.Time, old *Tailnet) error {
 	if old.Authority != r.Authority {
 		return fail("AUTHORITY_PIN_MISMATCH")
 	}
@@ -239,6 +463,10 @@ func (m *Manager) applyRosterLocked(r Roster, start time.Time) error {
 	}
 	next := cloneStore(m.store)
 	tn := next.Tailnets[r.TailnetID]
+	if tn == nil {
+		tn = newPinnedTailnet(r.TailnetID, old.Authority)
+		next.Tailnets[r.TailnetID] = tn
+	}
 	tn.Revision = r.Revision
 	tn.Members = map[string]Member{}
 	for _, row := range r.Members {

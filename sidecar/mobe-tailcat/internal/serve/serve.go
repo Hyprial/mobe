@@ -47,12 +47,28 @@ func Run(ctx context.Context, input io.Reader, output io.Writer, diag io.Writer)
 		}
 	}
 
+	eng.OrgLeaveNotice = func(spaceID string) {
+		logf("org-leave-notice received space=%q", spaceID)
+	}
+
+	descriptions := &admissionDescriptionBroker{writer: writer, pending: make(map[string]chan json.RawMessage)}
+	eng.AdmissionDescription = descriptions.read
+	callbackCtx, cancelCallbacks := context.WithCancel(ctx)
+	defer cancelCallbacks()
+	invites := &orgInviteBroker{ctx: callbackCtx, writer: writer, pending: make(map[string]chan *json.RawMessage)}
+	eng.OrgInviteProvider = invites.request
 	lines := make(chan []byte)
 	scanErr := make(chan error, 1)
-	go scanLines(input, lines, scanErr)
+	go scanLines(input, lines, scanErr, func(line []byte) bool {
+		return invites.consume(line) || descriptions.consume(line)
+	})
 
-	shutdown := func() error {
+	stop := func() {
+		cancelCallbacks()
 		eng.Down()
+	}
+	shutdown := func() error {
+		stop()
 		return writer.Write(proto.Exited())
 	}
 
@@ -65,7 +81,7 @@ func Run(ctx context.Context, input io.Reader, output io.Writer, diag io.Writer)
 				return shutdown()
 			}
 			if werr := writer.Write(proto.Error(proto.CodeBadRequest, "invalid JSON-lines input")); werr != nil {
-				eng.Down()
+				stop()
 				return werr
 			}
 			return shutdown()
@@ -86,7 +102,7 @@ func Run(ctx context.Context, input io.Reader, output io.Writer, diag io.Writer)
 					}
 				}
 				if err := writer.Write(event); err != nil {
-					eng.Down()
+					stop()
 					return err
 				}
 				continue
@@ -95,7 +111,7 @@ func Run(ctx context.Context, input io.Reader, output io.Writer, diag io.Writer)
 				return shutdown()
 			}
 			if err := handle(ctx, eng, command, writer); err != nil {
-				eng.Down()
+				stop()
 				return err
 			}
 		}
@@ -313,12 +329,12 @@ func writeResponse(writer *proto.Writer, event proto.Event, requestID string) er
 	return writer.Write(event)
 }
 
-func scanLines(input io.Reader, lines chan<- []byte, scanErr chan<- error) {
+func scanLines(input io.Reader, lines chan<- []byte, scanErr chan<- error, consume func([]byte) bool) {
 	scanner := bufio.NewScanner(input)
 	scanner.Buffer(make([]byte, 64*1024), maxRequestLine)
 	for scanner.Scan() {
 		line := scanner.Bytes()
-		if len(line) == 0 {
+		if len(line) == 0 || consume(line) {
 			continue
 		}
 		lines <- append([]byte(nil), line...)

@@ -46,6 +46,23 @@ def test_plan_ignores_tailnets_the_sidecar_store_already_holds(node):
     assert node.events == []
 
 
+def test_start_with_only_inherited_child_does_not_migrate_a_second_tailnet(node):
+    from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
+
+    node.seed_org('group-child', [legacy_row(OWNER, LOCAL_DEVICE), legacy_row(OWNER, 'alice-old')])
+    OrgFsDirectoryStore(node.fs).put_org_meta('group-child', {
+        'state': 'active', 'parent': 'group-root',
+        'parentSpaceId': 'root-directory', 'tailnetId': 'root-directory',
+    })
+    node.reopen()
+    start_before_transport(node.app(), listen=LISTEN, connect=())
+
+    assert node.supervisor_starts == 1
+    assert all(op != 'membership-init' for op, _ in node.sidecar.calls)
+    assert any(event == 'membership.migration.skipped' and fields['reason'] == 'inherited-tailnet'
+               for _, event, fields in node.events)
+
+
 def test_plan_is_executed_once_even_when_passed_explicitly(node):
     space = node.seed_org('group-one', [legacy_row(OWNER, LOCAL_DEVICE)])
     app = node.app()

@@ -35,6 +35,8 @@ from mobe.core.domain.cells.kinds.org.network.ipc import (
 from mobe.core.domain.cells.kinds.org.membership.context import for_app
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
+from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
+from mobe.core.edge.services.forwarding.membership.migration import receipt_path
 from mobe.core.edge.api.request_catalog.org import ORG_LIST_SPEC
 from mobe.identity import ORG_META_DOC
 from mobe.core.domain.cells.kinds.org.org_directory import decode_invite
@@ -381,7 +383,7 @@ def test_parent_removal_and_leave_converge_without_auto_pruning_or_revoking_on_s
         device_uid=ALICE_DEVICE_UID,
         sidecar=sidecar,
     )
-    bob_runtime = SimpleNamespace(facade=LocalOrgFs(author=f"user:{BOB_OWNER}"))
+    bob_runtime = OrgFsRuntime(tmp_path / "home-node-b" / "state", node_id="node-b", author=f"user:{BOB_OWNER}")
     bob_sidecar = sidecar.for_device(BOB_OWNER, "node-b")
     app_b = _OrgApp(
         tmp_path,
@@ -444,8 +446,11 @@ def test_parent_removal_and_leave_converge_without_auto_pruning_or_revoking_on_s
         assert not child_cell.has_member(f"u.{BOB_UID}")
 
         if self_leave:
+            redemption = receipt_path(app_b.mobe_home, root_space)
+            before_leave = redemption.read_bytes()
             left = confirm_ipc_removal(ipc_org_leave, app_b, {"org": "group-root"})
             assert left["phase"] == "complete"
+            assert redemption.read_bytes() == before_leave
             replica_dept = org_cell_actors(app_b).for_org("group-dept")
             assert replica_dept.snapshot().parent_missing is True
             assert replica_dept.roster().parent_missing is True
@@ -501,8 +506,13 @@ def test_parent_removal_and_leave_converge_without_auto_pruning_or_revoking_on_s
         with pytest.raises(DaemonRequestError) as nested_blocked:
             ipc_org_create(app, {"org": "group-team", "parent": "group-dept"})
         assert nested_blocked.value.code == "ORG_ACTION_NOT_AUTHORIZED"
+        if self_leave:
+            last_left = confirm_ipc_removal(ipc_org_leave, app_b, {"org": "group-dept"})
+            assert last_left["phase"] == "complete"
+            assert not redemption.exists()
     finally:
         app_b.close()
+        bob_runtime.close()
         app.close()
 
 
@@ -517,7 +527,7 @@ def test_sub_org_leave_and_repair_preserve_inherited_tailnet(tmp_path: Path) -> 
         device_uid=ALICE_DEVICE_UID,
         sidecar=sidecar,
     )
-    bob_runtime = SimpleNamespace(facade=LocalOrgFs(author=f"user:{BOB_OWNER}"))
+    bob_runtime = OrgFsRuntime(tmp_path / "home-node-b" / "state", node_id="node-b", author=f"user:{BOB_OWNER}")
     app_b = _OrgApp(
         tmp_path,
         owner=BOB_OWNER,
@@ -540,11 +550,13 @@ def test_sub_org_leave_and_repair_preserve_inherited_tailnet(tmp_path: Path) -> 
         ipc_org_join(app_b, {"link": dept_inv["link"]})
         _confirm_in_org(app_a, "group-dept", BOB_OWNER, BOB_UID, BOB_DEVICE_UID)
 
+        saved = receipt_path(app_b.mobe_home, root_space)
+        root_credentials = saved.read_bytes()
         left = confirm_ipc_removal(ipc_org_leave, app_b, {"org": "group-dept"})
         assert left["phase"] == "complete"
         assert left["tailnetUnchanged"] is True
-        processed = process_leave_requests_for_app(app_a)
-        assert any(item["org"] == "group-dept" for item in processed["processed"])
+        assert saved.read_bytes() == root_credentials
+        assert process_leave_requests_for_app(app_a)["processed"] == []
         assert "group-root" in _network_orgs(app_b)
         assert "group-dept" not in _network_orgs(app_b)
 
@@ -584,6 +596,7 @@ def test_sub_org_leave_and_repair_preserve_inherited_tailnet(tmp_path: Path) -> 
         assert net["tailnetId"] == root_space
     finally:
         app_b.close()
+        bob_runtime.close()
         app_a.close()
 
 

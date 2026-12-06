@@ -17,5 +17,7 @@
 {"v":7,"event":"state","state":"Running","serverPublic":"nodekey:a","clientPublic":"nodekey:b","peers":[{"peer":"dev-alice-laptop","localPort":51023}]}
 {"v":7,"event":"peer-mapped","requestId":"request-map-peer","peer":"dev-alice-laptop","localPort":51023}
 {"v":7,"event":"membership-result","op":"roster-fetch","data":{}}
+{"v":7,"event":"membership-result","requestId":"uid-invite","op":"invite-create","data":{"invite":{"version":2,"tailnetId":"org-space","authority":{"owner":"alice","deviceId":"laptop","masterPublic":"nodekey:1111111111111111111111111111111111111111111111111111111111111111","serverPublic":"nodekey:2222222222222222222222222222222222222222222222222222222222222222","address":"tcomFwWCAiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiImFpAQ","controlPort":7448},"inviteId":"tailnet-invite","token":"synthetic-invite-token","owner":"bob","expiresAtMs":1793076000000,"authorityKeyFingerprint":"sha256:9f72ea0cf49536e3c66c787f705186df9a4378083753ae9536d65b3ad7fcddc4"}}}
+{"v":7,"event":"membership-result","requestId":"description","op":"org-admission-fetch","data":{"tailnetId":"org-space","spaceId":"org-space","authorityDeviceId":"owner-device","description":null}}
 {"v":7,"event":"readiness","readiness":{"sidecar":true,"control":true}}
 {"v":7,"event":"membership-changed","requestId":"not-an-event","tailnetId":"space","revision":1,"code":null}

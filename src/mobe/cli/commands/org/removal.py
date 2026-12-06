@@ -1,4 +1,4 @@
-"""Explicit operator confirmation for persistent tailnet removal operations.
+"""Explicit operator confirmation for organization departures and removals.
 
 Decision notes:
 - ``org.remove``, ``org.leave`` and ``org.delete`` share this one preview ->
@@ -27,6 +27,7 @@ class ConfirmationPrompt:
     describe: Callable[[dict], str] | None = None
     bind_devices: bool = True
     interactive: bool = True
+    incomplete: tuple[str, str] | None = None
 
 
 _REMOVAL_PROMPT = ConfirmationPrompt(
@@ -82,6 +83,8 @@ def confirmed_removal(services, method, params, *, yes: bool, prompt: Confirmati
     if not isinstance(result, dict):
         raise services.CliError('INVALID_RESPONSE', 'Removal must return an object.')
     if result.get('phase') != 'complete':
+        if prompt.incomplete is not None:
+            raise services.CliError(*prompt.incomplete)
         code = 'AUTHORITY_REQUIRED' if result.get('phase') == 'pending-authority' else 'AUTHORITY_UNREACHABLE'
         raise services.CliError(code, 'Removal is pending; execute/retry on the pinned authority.')
     return result

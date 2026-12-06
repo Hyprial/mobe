@@ -52,6 +52,44 @@ func Code(err error) string {
 	return "INTERNAL"
 }
 
+type LeaveNoticeParams struct {
+	TailnetID string `json:"tailnetId"`
+	SpaceID   string `json:"spaceId"`
+}
+
+const localDetachOp = "tailnet-detach-local"
+
+type localDetachRequest struct {
+	TailnetID   string `json:"tailnetId"`
+	OperationID string `json:"operationId"`
+}
+
+type localDetachIntent struct {
+	TailnetID            string `json:"tailnetId"`
+	OperationID          string `json:"operationId"`
+	Owner                string `json:"owner"`
+	DeviceID             string `json:"deviceId"`
+	AuthorityDeviceID    string `json:"authorityDeviceId"`
+	AuthorityFingerprint string `json:"authorityFingerprint"`
+	Consumed             bool   `json:"consumed,omitempty"`
+}
+
+const admissionFetchOp = "org-admission-fetch"
+
+type AdmissionFetchParams struct {
+	TailnetID string `json:"tailnetId"`
+	SpaceID   string `json:"spaceId"`
+}
+
+type AdmissionFetchResult struct {
+	TailnetID         string          `json:"tailnetId"`
+	SpaceID           string          `json:"spaceId"`
+	AuthorityDeviceID string          `json:"authorityDeviceId"`
+	Description       json.RawMessage `json:"description"`
+}
+
+type AdmissionDescriptionProvider func(context.Context, AdmissionFetchParams, Sender) (json.RawMessage, error)
+
 type Sender struct {
 	Owner        string `json:"owner"`
 	DeviceID     string `json:"deviceId"`
@@ -82,22 +120,57 @@ type Migration struct {
 	SourceDigest string `json:"sourceDigest"`
 	Completed    bool   `json:"completed"`
 }
+type OrgBinding struct {
+	Org      string `json:"org"`
+	InviteID string `json:"inviteId"`
+}
+
+type OrgInviteSubject struct {
+	Issuer string `json:"issuer"`
+	UID    string `json:"uid"`
+}
+
+type OrgInviteCallback struct {
+	Phase           string     `json:"phase"`
+	TailnetID       string     `json:"tailnetId"`
+	TailnetInviteID string     `json:"tailnetInviteId"`
+	OrgBinding      OrgBinding `json:"orgBinding"`
+	Authority       Authority  `json:"authority"`
+	Sender          Sender     `json:"sender"`
+	Peer            string     `json:"peer"`
+	IDToken         string     `json:"idToken,omitempty"`
+	Issuer          string     `json:"issuer,omitempty"`
+	UID             string     `json:"uid,omitempty"`
+}
+
+type OrgInviteCallbackResult struct {
+	Subject   OrgInviteSubject
+	Committed bool
+}
+
+type OrgInviteProvider func(context.Context, OrgInviteCallback) (OrgInviteCallbackResult, error)
+
 type Invite struct {
-	InviteID    string `json:"inviteId"`
-	Token       string `json:"token"`
-	Owner       string `json:"owner"`
-	ExpiresAtMs int64  `json:"expiresAtMs"`
-	State       string `json:"state"`
-	DeviceID    string `json:"deviceId"`
+	InviteID    string            `json:"inviteId"`
+	Token       string            `json:"token"`
+	Owner       string            `json:"owner"`
+	ExpiresAtMs int64             `json:"expiresAtMs"`
+	State       string            `json:"state"`
+	DeviceID    string            `json:"deviceId"`
+	OrgBinding  *OrgBinding       `json:"orgBinding,omitempty"`
+	Authority   *Authority        `json:"authority,omitempty"`
+	Subject     *OrgInviteSubject `json:"subject,omitempty"`
 }
 type InviteV2 struct {
-	Version     int       `json:"version"`
-	TailnetID   string    `json:"tailnetId"`
-	Authority   Authority `json:"authority"`
-	InviteID    string    `json:"inviteId"`
-	Token       string    `json:"token"`
-	Owner       string    `json:"owner"`
-	ExpiresAtMs int64     `json:"expiresAtMs"`
+	Version                 int         `json:"version"`
+	TailnetID               string      `json:"tailnetId"`
+	Authority               Authority   `json:"authority"`
+	InviteID                string      `json:"inviteId"`
+	Token                   string      `json:"token"`
+	Owner                   string      `json:"owner"`
+	ExpiresAtMs             int64       `json:"expiresAtMs"`
+	OrgBinding              *OrgBinding `json:"orgBinding,omitempty"`
+	AuthorityKeyFingerprint string      `json:"authorityKeyFingerprint,omitempty"`
 }
 type Tailnet struct {
 	TailnetID  string            `json:"tailnetId"`
@@ -162,15 +235,30 @@ type RevokeParams struct {
 	Reason           string   `json:"reason"`
 }
 type CreateParams struct {
-	OperationID string `json:"operationId"`
-	TailnetID   string `json:"tailnetId"`
-	Owner       string `json:"owner"`
-	ExpiresAtMs int64  `json:"expiresAtMs"`
+	OperationID string      `json:"operationId"`
+	TailnetID   string      `json:"tailnetId"`
+	Owner       string      `json:"owner"`
+	ExpiresAtMs int64       `json:"expiresAtMs"`
+	OrgBinding  *OrgBinding `json:"orgBinding,omitempty"`
 }
 type RedeemParams struct {
 	OperationID          string            `json:"operationId"`
 	Invite               InviteV2          `json:"invite"`
 	ClientPublicByServer map[string]string `json:"clientPublicByServer,omitempty"`
+	IDToken              string            `json:"idToken,omitempty"`
+}
+
+type inviteIdentify struct {
+	V         int         `json:"v"`
+	Op        string      `json:"op"`
+	RequestID string      `json:"requestId"`
+	Phase     string      `json:"phase"`
+	Params    FetchParams `json:"params"`
+}
+
+type invitePeer struct {
+	TailnetID         string `json:"tailnetId"`
+	AuthorityDeviceID string `json:"authorityDeviceId"`
 }
 type RepinParams struct {
 	OperationID      string    `json:"operationId"`
@@ -238,23 +326,27 @@ type Derive func(string) (string, error)
 // business streams that no longer pass admission before returning.
 type Changed func(string, uint64, string)
 type Manager struct {
-	mu        sync.Mutex
-	refreshMu sync.Mutex
-	path      string
-	unlock    func() error
-	store     Store
-	self      Sender
-	derive    Derive
-	dial      Dial
-	changed   Changed
-	leases    map[string]time.Time
-	codes     map[string]string
-	expanded  map[string]AnnounceParams
-	quiescent func() bool
-	closed    bool
-	poisoned  bool
-	suspended map[string]bool
-	timers    map[string]*time.Timer
+	mu                   sync.Mutex
+	refreshMu            sync.Mutex
+	localDetachMu        sync.Mutex
+	path                 string
+	unlock               func() error
+	store                Store
+	self                 Sender
+	derive               Derive
+	dial                 Dial
+	changed              Changed
+	leases               map[string]time.Time
+	codes                map[string]string
+	expanded             map[string]AnnounceParams
+	quiescent            func() bool
+	admissionDescription AdmissionDescriptionProvider
+	orgInviteProvider    OrgInviteProvider
+	closed               bool
+	poisoned             bool
+	suspended            map[string]bool
+	timers               map[string]*time.Timer
+	detachGeneration     map[string]uint64
 }
 
 func marshal(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
@@ -264,7 +356,21 @@ func (m *Manager) SetHooks(changed Changed, quiescent func() bool) {
 	m.changed = changed
 	m.quiescent = quiescent
 }
+func (m *Manager) SetAdmissionDescriptionProvider(provider AdmissionDescriptionProvider) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.admissionDescription = provider
+}
+
+func (m *Manager) SetOrgInviteProvider(provider OrgInviteProvider) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.orgInviteProvider = provider
+}
+
 func (m *Manager) Close() {
+	m.localDetachMu.Lock()
+	defer m.localDetachMu.Unlock()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !m.closed {

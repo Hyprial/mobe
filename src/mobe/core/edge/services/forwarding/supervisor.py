@@ -24,7 +24,7 @@ from mobe.kernel import (
     PROCESS_LIFECYCLE,
     SupervisionPolicy,
 )
-from mobe.kernel import ActorSpec, AdmissionResult
+from mobe.kernel import ActorSpec, AdmissionResult, fsync_directory
 from mobe.core.app.bootstrap.discovery import ForwardingEndpoints, ForwardingExposureControl
 
 from .authority import ExposureControl
@@ -297,6 +297,7 @@ class ForwardingSidecarSupervisor:
         on_slots_reported: Callable[[tuple[str, ...]], None] | None = None,
         up_slots: Callable[[], tuple[str, ...]] | None = None,
         on_installed: Callable[[], object] | None = None,
+        admission_provider: Callable[[str, str, str], dict[str, object] | None] | None = None,
     ) -> None:
         self._environ = dict(environ)
         self._event_log = event_log
@@ -326,6 +327,7 @@ class ForwardingSidecarSupervisor:
         self._on_slots_reported = on_slots_reported
         self._up_slots = up_slots
         self._on_installed = on_installed
+        self._admission_provider = admission_provider
         self._lock = threading.Lock()
         self._endpoints: ForwardingEndpoints | None = None
         self._failures: deque[float] = deque()
@@ -430,6 +432,39 @@ class ForwardingSidecarSupervisor:
         if backend is None:
             raise ForwardingSidecarError("forwarding sidecar is not running")
         return backend.controller.peer_key(address)
+
+    @staticmethod
+    def org_leave_authority_pin(home, tailnet_id: str) -> str | None:
+        from .membership.settings import tailnet_settings
+
+        pin = tailnet_settings(home)["authorities"].get(tailnet_id)
+        if isinstance(pin, dict) and isinstance(pin.get("deviceId"), str):
+            return pin["deviceId"]
+        return None
+
+    @staticmethod
+    def org_leave_clear_redemption(home, tailnet_id: str) -> None:
+        from .membership.migration import clear_degraded_redemption, receipt_path
+
+        path = receipt_path(home, tailnet_id)
+        if path.exists():
+            path.unlink()
+            fsync_directory(path.parent)
+        clear_degraded_redemption(home, tailnet_id=tailnet_id)
+
+    @staticmethod
+    def org_leave_prepare_detach(
+        home, tailnet_id: str, operation_id: str, owner: str, device_id: str, authority_device_id: str,
+    ) -> None:
+        from .membership.detach import prepare_local_detach
+
+        prepare_local_detach(home, tailnet_id, operation_id, owner, device_id, authority_device_id)
+
+    @staticmethod
+    def org_leave_settle_detach(home, tailnet_id: str, rpc, operation_id: str | None) -> bool:
+        from .membership.detach import settle_local_detach
+
+        return settle_local_detach(home, tailnet_id, rpc, operation_id=operation_id)
 
     def membership_request(
         self, op: str, params: Mapping[str, Any], *, timeout: float | None = None
@@ -780,6 +815,8 @@ class ForwardingSidecarSupervisor:
         controller: Any | None = None
         try:
             controller = self._controller_factory(self._launch_environ(), _exit)
+            if self._admission_provider is not None:
+                controller.set_admission_description_provider(self._admission_provider)
             exposure_control = ExposureControl(controller)
             self._report_slots(controller)
             for exposure in self._desired_exposures():
