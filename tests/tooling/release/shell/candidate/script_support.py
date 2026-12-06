@@ -29,8 +29,9 @@ tool does) and for ``scripts/ci/wheel_source_remote.py``
 ``hdiutil <verb>`` fails with key ``hdiutil_<verb>``; the fake Tauri build
 touches ``FAKE_HANG_BUILD`` and sleeps when it is set, and with
 ``FAKE_SOURCE_CHANGE`` ``dirty`` (an untracked file) or ``head`` (a new
-commit) changes the checkout during the build; the fake smokes touch
-``FAKE_HANG_SMOKE`` and sleep when it is set; key ``signed_build_info``
+commit) changes the checkout during the build. A hanging fake smoke publishes
+``FAKE_HANG_SMOKE`` after observing its sleeping child and records SIGINT
+before terminating by that signal. The key ``signed_build_info``
 makes the fake signing write no ``BUILD-INFO.txt``; key ``build_info_readonly``
 makes the fake wheel remote check replace ``dist/shell-macos/BUILD-INFO.txt``
 with a directory (an append that fails for every user, root included).
@@ -48,7 +49,7 @@ from tests.tooling.release.shell.support import ROOT
 SCRIPT = ROOT / "scripts" / "build" / "package-macos-shell.sh"
 SIGNED_COLLECT = ROOT / "scripts" / "build" / "macos-package" / "signed-collect.sh"
 BASH = shutil.which("bash")
-REAL_TOOLS = ("basename", "cat", "chmod", "cp", "dirname", "find", "git", "grep", "ls", "mkdir", "mktemp", "rm", "rmdir", "sed", "sleep", "touch", "tr", "wc", "bash")
+REAL_TOOLS = ("basename", "cat", "chmod", "cp", "dirname", "find", "git", "grep", "ls", "mkdir", "mktemp", "ps", "rm", "rmdir", "sed", "sleep", "touch", "tr", "wc", "bash")
 GIT_ENV = {
     "GIT_AUTHOR_NAME": "t",
     "GIT_AUTHOR_EMAIL": "t@example.test",
@@ -107,7 +108,26 @@ case "${script}" in
     echo '{}' > "${evidence}"
     ;;
   smoke_bundle.py)
-    if [ -n "${FAKE_HANG_SMOKE:-}" ]; then touch "${FAKE_HANG_SMOKE}"; sleep 60; fi
+    if [ -n "${FAKE_HANG_SMOKE:-}" ]; then
+      interrupt_smoke() {
+        printf 'SIGINT\n' >> "${FAKE_HANG_SMOKE}.signals"
+        kill -TERM "${sleeper}" 2>/dev/null || true
+        wait "${sleeper}" 2>/dev/null || true
+        trap - INT
+        kill -INT "$$"
+      }
+      sleep 60 &
+      sleeper=$!
+      trap interrupt_smoke INT
+      while read -r state command < <(ps -p "${sleeper}" -o stat= -o comm=); do
+        if [[ "${state}" == S* && "${command##*/}" == sleep ]]; then
+          printf 'smoke=%s sleep=%s state=%s\n' "$$" "${sleeper}" "${state}" > "${FAKE_HANG_SMOKE}"
+          break
+        fi
+        sleep 0.01
+      done
+      wait "${sleeper}"
+    fi
     fail "smoke_${stop}"
     echo '{}' > "${evidence}"
     ;;

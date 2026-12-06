@@ -29,17 +29,17 @@
     "workflow"
   ],
   "counts": {
-    "nodes": 260,
-    "rootInclusiveNodes": 261,
-    "leaves": 208,
-    "groups": 52,
-    "groupsIncludingRoot": 53,
+    "nodes": 262,
+    "rootInclusiveNodes": 263,
+    "leaves": 209,
+    "groups": 53,
+    "groupsIncludingRoot": 54,
     "executableGroups": 4,
-    "entries": 212,
+    "entries": 213,
     "hiddenNodes": 6,
     "directHiddenNodes": 3,
     "hiddenEntries": 4,
-    "visibleEntries": 208,
+    "visibleEntries": 209,
     "rootParams": 0
   },
   "commands": [
@@ -8602,6 +8602,83 @@
           "hidden": false,
           "type": "boolean",
           "help": "Emit one machine-readable JSON result.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "agent tui",
+      "family": "agent",
+      "kind": "group",
+      "hidden": false,
+      "directHidden": false,
+      "executable": false,
+      "callbackModule": null,
+      "help": "Access a member terminal on this machine.",
+      "params": []
+    },
+    {
+      "path": "agent tui attach",
+      "family": "agent",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.agent.tui",
+      "help": "Attach to a running member terminal on this machine.",
+      "params": [
+        {
+          "opts": [
+            "name"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Agent name or URI.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--member"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Select the harness member.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Report terminal state without opening a viewer.",
           "nargs": 1,
           "metavar": null,
           "default": false,

@@ -508,6 +508,10 @@ class _ShutdownMixin:
             stop_recipient_wake_observer = self._stop_recipient_wake_observer
             self._stop_recipient_wake_observer = None
             attempt(stop_recipient_wake_observer, "recipient-wake-observer")
+        if self._member_turn_cadence is not None:
+            if not self._member_turn_cadence.close(5.0):
+                raise RuntimeError("member turn recovery did not drain before inbox teardown")
+            self._member_turn_cadence = None
         if self._dispatch_cadence is not None:
             cadence = self._dispatch_cadence
             if not cadence.close(5.0):
@@ -823,6 +827,13 @@ class _ShutdownMixin:
             if getattr(harnesses, "drain_complete", True) is False:
                 raise RuntimeError("harness domain did not drain before deadline")
             self._harnesses = None
+        supervisor = getattr(self, "_member_terminal_supervisor", None)
+        if supervisor is not None:
+            supervisor.close_for_daemon_shutdown()
+        connector = getattr(self, "_claude_member_connector", None)
+        if connector is not None:
+            connector.close()
+            self._claude_member_connector = None
         provider_auth = getattr(self, "_provider_auth", None)
         if provider_auth is not None:
             if not provider_auth.close(5.0):

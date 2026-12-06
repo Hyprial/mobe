@@ -7,7 +7,7 @@
   "properties": {
     "state": {"type":"string", "enum":["starting","idle","in-turn","blocked","suspected-stuck","stopping","not-running","unknown"]},
     "baseState": {"type":"string", "enum":["starting","idle","in-turn","stopping","not-running","unknown"]},
-    "reason": {"type":"string", "enum":["source-unavailable","process-exited","start-pending","stop-pending","carrier-stale","conflicting-facts","observation-gap","partial-turn-coverage","permission-wait","provider-block","turn-over-budget","producer-quiet","turn-open","no-open-turn"]},
+    "reason": {"type":"string", "enum":["source-unavailable","process-exited","start-pending","stop-pending","carrier-stale","conflicting-facts","observation-gap","partial-turn-coverage","permission-wait","question-wait","auth-wait","terminal-blocked","provider-block","turn-over-budget","producer-quiet","turn-open","no-open-turn"]},
     "certainty": {"type":"string", "enum":["observed","inferred","unknown"]},
     "scope": {"type":"string", "enum":["whole-session","carrier-deliveries"]},
     "sinceMs": {"type":["integer","null"]},

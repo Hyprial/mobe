@@ -74,6 +74,17 @@ _SNAPSHOT_MEMBER = {
         "lastError": {"type": ["string", "null"]},
         "policyRevision": {"type": ["integer", "null"], "minimum": 0},
         "policyDigest": {"type": ["string", "null"]},
+        "terminal": {
+            "type": "object",
+            "properties": {
+                "status": {"enum": ["idle", "working", "done", "blocked", "error", None]},
+                "statusKind": {"enum": ["permission", "question", "auth", None]},
+                "statusSinceMs": {"type": ["integer", "null"], "minimum": 0},
+                "waitingForTurnEnd": {"type": "boolean"},
+            },
+            "required": ["status", "statusKind", "statusSinceMs", "waitingForTurnEnd"],
+            "additionalProperties": False,
+        },
     },
     "required": [
         "name",
