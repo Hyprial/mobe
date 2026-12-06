@@ -19,7 +19,9 @@ def launch_row(app, agent, member, row):
     from .admission import refuse
 
     if isinstance(config, LogicalConfiguration):
-        if row is not None and row.session_ref and (row.model_binding != snapshot(binding) or row.model != config.model):
+        if row is None:
+            return None
+        if row.session_ref and (row.model_binding != snapshot(binding) or row.model != config.model):
             refuse(codes.MODEL_RESUME_MISMATCH, 'admission', 'model-mismatch')
     elif (
         config.auth_kind != "connection"

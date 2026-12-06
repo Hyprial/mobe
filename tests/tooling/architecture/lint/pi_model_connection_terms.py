@@ -8,7 +8,6 @@ entry; this is not an allowance for the directory or future source lines.
 
 PI_MODEL_CONNECTION_LINES = (
     ('core/app/application/model_binding/admission.py', '        if config.harness != spec.harness or spec.model_provider is not None:'),
-    ('core/edge/adapters/harness/gateway/interface.py', '    if execution.model_id != spec.model or spec.model_provider is not None:'),
     ('core/runtime/harness/runtime/launcher.py', '                and launch.model_execution.model_id == spec.model and spec.model_provider is None):'),
     ('core/runtime/harness/runtime/launcher.py', '        if spec.model_binding is not None and (spec.model_provider is not None or spec.model is None):'),
     ('core/edge/adapters/harness/codex/interface/__init__.py', "                       model_provider='magpie', gateway_execution=gateway_launch.model_execution)"),

@@ -238,7 +238,7 @@ def start_codex_member(owner, supervisor, key, spec, row, token, channel, launch
             supervisor.observe_existing_member(pair.tui)
             native = context.roots.native_root
             if getattr(launch, 'model_execution', None) is not None:
-                from mobe.core.edge.adapters.harness.gateway.interface import execution_directory
+                from mobe.core.runtime.ports.interface import execution_directory
                 if pair.tui.spec_digest != digest or pair.server.spec_digest != digest:
                     raise RuntimeError('Codex member binding differs from the live pair')
                 native = execution_directory(spec, launch)

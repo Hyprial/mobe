@@ -2,7 +2,7 @@
 
 import json
 
-from mobe.core.edge.adapters.harness.gateway.interface import execution_directory, write_settings
+from mobe.core.runtime.ports.interface import execution_directory, write_settings
 from mobe.kernel import write_private_file_atomic
 
 

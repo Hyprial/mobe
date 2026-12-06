@@ -43,7 +43,7 @@ class _ResumeSupportMixin:
         if spec.model_binding is not None:
             from mobe.core.app.application.model_binding.admission import saved_session_model, select, refuse
             from mobe.core.runtime.agent.interface import LogicalConfiguration
-            from mobe.core.edge.adapters.harness.gateway.interface import binding_directory
+            from mobe.core.runtime.ports.interface import binding_directory
             binding = select(self, spec)
             if isinstance(binding.configuration, LogicalConfiguration):
                 saved = saved_session_model(self.desired_state.load().harnesses, spec)

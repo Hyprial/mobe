@@ -103,6 +103,31 @@ def test_worker_composition_prepares_exact_logical_model(setup, gateway, tmp_pat
     assert launch.native_auth_launch is None
 
 
+def test_saved_logical_binding_alone_has_no_worker_launch_intent(setup, gateway, tmp_path):
+    from mobe.core.app.application.model_binding.facts import launch_row
+
+    app, agent, *_ = setup
+    runtime, _, _, selection = gateway
+    runtime.configure("create", 0, 1, selection)
+    agent.cwd = str(tmp_path)
+    assert launch_row(app, agent, agent.uri, None) is None
+
+
+def test_pinned_spec_survives_state_command_snapshot(setup, gateway):
+    from mobe.core.app.application.model_binding.admission import pin
+    from mobe.core.app.state_persistence.commands import _snapshot_payload
+    from mobe.kernel import HarnessLaunchSpec
+
+    app, agent, *_ = setup
+    runtime, _, _, selection = gateway
+    runtime.configure("create", 0, 1, selection)
+    spec = pin(app, HarnessLaunchSpec("pi", agent.actor, True))
+    saved = _snapshot_payload(spec)
+    assert saved == spec
+    with pytest.raises(TypeError):
+        saved.model_binding["bindingRevision"] = 2
+
+
 def test_directory_checked_before_prepare_and_final_receipt_replays_offline(gateway):
     runtime, models, provider, selection = gateway
     provider.models = ()

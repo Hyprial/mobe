@@ -1,6 +1,6 @@
 """Pi's private model registry and settings for one pinned logical binding."""
 
-from mobe.core.edge.adapters.harness.gateway.interface import execution_directory, write_settings
+from mobe.core.runtime.ports.interface import execution_directory, write_settings
 from mobe.kernel import secure_private_directory
 
 

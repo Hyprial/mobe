@@ -138,7 +138,7 @@ class AgyAcpClient:
         self._gateway_launch = execution is not None
         global_args = ()
         if execution is not None:
-            from mobe.core.edge.adapters.harness.gateway.interface import execution_directory, write_settings
+            from mobe.core.runtime.ports.interface import execution_directory, write_settings
             from mobe.kernel import secure_private_directory
 
             root = execution_directory(spec, complete_launch)

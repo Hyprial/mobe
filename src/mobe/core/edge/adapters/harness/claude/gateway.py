@@ -1,6 +1,6 @@
 """Project a pinned logical model for a managed Claude process."""
 
-from mobe.core.edge.adapters.harness.gateway.interface import execution_directory, write_settings
+from mobe.core.runtime.ports.interface import execution_directory, write_settings
 from mobe.kernel import secure_private_directory
 
 
