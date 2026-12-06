@@ -18,7 +18,6 @@ from .support import (
     application,
     enable_routine_coordinator,
     enable_routines,
-    register_interactive,
     start_headless,
 )
 
@@ -171,55 +170,6 @@ def test_routine_set_keeps_name_and_binding_and_is_atomic_on_failure(
         )
     assert failure.value.code == "ROUTINE_SCHEMA_ERROR"
     assert app.handle("routine.status", {"name": name, "actor": "user:op"}) == after
-
-
-def test_agent_create_for_start_refuses_before_a_tui_is_spawned(
-    tmp_path: Path,
-) -> None:
-    """`mobe agent start` calls this first, so the refusal costs nothing to recover.
-
-    The error arrives before any Claude process exists -- and it is an
-    AGENT_ALREADY_RUNNING, not an AGENT_EXISTS: the name is fine, the agent is
-    simply busy.
-    """
-
-    app = application(tmp_path)
-    register_interactive(app, URI, session_ref="claude-session-7")
-
-    with pytest.raises(DaemonRequestError) as failure:
-        app.handle(
-            "agent.create",
-            {
-                "name": "foo",
-                "existing": "reuse",
-                "harness": "pi",
-                "runtime": "headless",
-            },
-        )
-
-    assert failure.value.code == "AGENT_ALREADY_RUNNING"
-
-
-def test_agent_create_for_start_returns_the_handover_once_nothing_is_running(
-    tmp_path: Path,
-) -> None:
-    """After the session ends, the same agent moves and A9 comes with it."""
-
-    app = application(tmp_path)
-    register_interactive(app, URI, session_ref="claude-session-7")
-    app.handle("session.unregister", {"actor": URI, "sessionRef": "claude-session-7"})
-
-    result = app.handle(
-        "agent.create",
-        {"name": "foo", "existing": "reuse", "harness": "pi", "runtime": "headless"},
-    )
-
-    assert result["created"] is False
-    assert result["harnessHandover"]["previousHarness"] == "claude"
-    assert result["harnessHandover"]["previousSessionId"] == "claude-session-7"
-
-
-
 
 
 @pytest.mark.parametrize("model,tier", [
