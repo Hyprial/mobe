@@ -143,7 +143,7 @@ Owner 于 2026-12-04 确认：用户暂停 routine 后立即停止新派单；�
 
 ## 7. 2026 年 11 月现场的证据索引
 
-11 月 30 日原稿引用了两份 checkout。下列行号采自旧 Forgejo 提交 `3e9b4adf7f`，仅在保留该对象的 checkout 中可用 `git ls-tree --name-only 3e9b4adf7f:src` 定位当时的包根。同期 GitHub 仓库名为 `Hyprial/hyprial`，11 月 29 日的 dev 提交为 `d1209dda`。产品路径相对于包根，测试路径相对于仓库根。[GitHub 历史源码](https://github.com/Hyprial/mobe/tree/d1209dda8b50c8bbccef6b3c0cdbb4e9351f67d0/src/hyprial)
+11 月 30 日原稿引用了两份 checkout。下列行号采自旧 Forgejo 提交 `3e9b4adf7f`，仅在保留该对象的 checkout 中可用 `git ls-tree --name-only 3e9b4adf7f:src` 定位当时的包根。同期 GitHub 仓库 11 月 29 日的 dev 提交为 `d1209dda`。产品路径相对于包根，测试路径相对于仓库根。[GitHub 历史源码](/../d1209dda8b50c8bbccef6b3c0cdbb4e9351f67d0/src)
 
 - `daemon/impl/application/actors/routines.py:267-312,340-378`
 - `daemon/impl/application/actors/agents_admin/registry_ops.py:410,552-570`
