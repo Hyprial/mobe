@@ -38,7 +38,7 @@ from .conftest import (
     staging_entries,
     teleport,
     tree_digest,
-    wait_running,
+    running,
 )
 
 PAYLOAD = 3 * CHUNK + 4096
@@ -77,11 +77,9 @@ def _assert_moved(pair: Pair, worker: Worker, before: dict[str, str],
         source_relative
     ]
 
-    assert wait_running(pair.target, worker.name), connector(pair.target, worker.name)
-    item = connector(pair.target, worker.name)
-    assert item is not None and item.get("running") is True, item
+    assert not running(pair.target, worker.name), connector(pair.target, worker.name)
     desired = desired_harness(pair.target, worker.name)
-    assert desired is not None, desired
+    assert desired is not None and desired["status"] == "stopped", desired
     assert desired["session_ref"] == worker.session_ref, desired
     assert desired["cwd"] == str(landed / "workspace"), desired
 

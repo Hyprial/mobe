@@ -164,7 +164,7 @@ class AgentTeleportService:
             dry_run=dry_run,
         )
         try:
-            prepared = self._link.prepare(to, request)
+            self._link.prepare(to, request)
         except TeleportError as error:
             raise _run_error(error) from error
         result = _result(
@@ -178,7 +178,6 @@ class AgentTeleportService:
                 agent,
                 to,
                 operation_id,
-                prepared.recipient_public_key,
                 workdir,
                 result,
                 migrating,
@@ -191,7 +190,6 @@ class AgentTeleportService:
         agent: SourceAgent,
         to: str,
         operation_id: str,
-        recipient_public_key: bytes,
         workdir: Path,
         result: dict[str, Any],
         migrating: tuple[RoutineRef, ...],
@@ -199,7 +197,7 @@ class AgentTeleportService:
         plan = self._quiet_routines(to, operation_id, migrating)
         self._stop(agent, to, operation_id, plan)
         exported = self._export(
-            agent, to, operation_id, recipient_public_key, workdir, plan
+            agent, to, operation_id, workdir, plan
         )
         sent = self._send(agent, to, operation_id, exported, plan)
         landed = self._receive(agent, to, operation_id, exported, sent, plan)
@@ -313,13 +311,12 @@ class AgentTeleportService:
         agent: SourceAgent,
         to: str,
         operation_id: str,
-        recipient_public_key: bytes,
         workdir: Path,
         plan: _Plan,
     ) -> ExportedStream:
         try:
             return self._host.export_stream(
-                agent, recipient_public_key=recipient_public_key, workdir=workdir
+                agent, workdir=workdir
             )
         except Exception as error:
             self._restored(
@@ -383,13 +380,15 @@ class AgentTeleportService:
             manifest_digest=exported.manifest_digest,
             stream_sha256=exported.sha256,
             harness=agent.harness,
-            session_ref=agent.session_ref,
+            session_ref=exported.session_ref,
             routines=plan.payloads,
-            args=tuple(agent.args),
             strict_timeout_seconds=STRICT_TIMEOUT_SECONDS,
         )
         try:
-            return self._link.receive(to, request)
+            reply = self._link.receive(to, request)
+            if reply.operation_id != operation_id or reply.session_ref != exported.session_ref:
+                raise TeleportError("TELEPORT_UNRESOLVED", "Receive reply does not identify the exported session")
+            return reply
         except TeleportError as error:
             if error.code != "TELEPORT_UNRESOLVED":
                 self._restored(
@@ -428,7 +427,7 @@ class AgentTeleportService:
             cause = str(error) or type(error).__name__
             raise TeleportRunError(
                 "TELEPORT_SOURCE_CLEANUP_FAILED",
-                f"agent {agent.name!r} now runs on {to!r} as {landed.agent_uri}, "
+                f"agent {agent.name!r} landed stopped on {to!r} as {landed.agent_uri}, "
                 f"but removing {what} failed: {cause}; the target routines "
                 "stay paused",
                 {

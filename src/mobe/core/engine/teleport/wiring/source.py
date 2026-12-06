@@ -156,22 +156,17 @@ class AppSourceHost:
         self._stopped.pop(agent.name, None)
 
     def export_stream(
-        self, agent: SourceAgent, *, recipient_public_key: bytes, workdir: Path
+        self, agent: SourceAgent, *, workdir: Path
     ) -> ExportedStream:
         from mobe.core.engine.teleport.wiring.source_export import (
             export_agent_stream,
         )
 
-        spec = self._stopped.get(agent.name)
-        if spec is None:
+        if agent.name not in self._stopped:
             raise RuntimeError("the agent was not stopped before its export")
-        return export_agent_stream(
-            self._app,
-            agent,
-            spec,
-            recipient_public_key=recipient_public_key,
-            workdir=workdir,
-        )
+        spec = HarnessLaunchSpec.from_json(self._stopped[agent.name], "stopped")
+        binding = self._app._teleport_source_binding(spec)
+        return export_agent_stream(self._app, agent, spec=spec, binding=binding, workdir=workdir)
 
     def remove(self, agent: SourceAgent) -> None:
         from mobe.core.app.lifecycle_manager import LifecycleOperation

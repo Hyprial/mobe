@@ -68,7 +68,6 @@ from .conftest import (
     staging_entries,
     teleport,
     tree_digest,
-    wait_running,
 )
 
 PAYLOAD = 2 * CHUNK + 4096
@@ -184,7 +183,8 @@ def test_enabled_and_disabled_routines_move_with_the_agent(pair: Pair) -> None:
     assert result["commit"] == {"ok": True, "pausedRoutines": []}, result
     target_uri = agent_rows(pair.target)[worker.name]
     assert result["to"]["uri"] == target_uri, result
-    assert wait_running(pair.target, worker.name), connector(pair.target, worker.name)
+    assert not running(pair.target, worker.name), connector(pair.target, worker.name)
+    assert desired_harness(pair.target, worker.name)["status"] == "stopped"
 
     target_principal = operator(pair.target)
     landed = routines(pair.target, target_principal)

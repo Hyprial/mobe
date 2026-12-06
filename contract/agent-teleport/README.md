@@ -70,16 +70,16 @@ mobe/v1/agent-teleport/<targetNode>/<op>/<operationId>
 
 ### prepare
 
-请求头：`v op operationId sourceNode targetNode owner agent sourceAgentUri harness routines dryRun`。
+请求头：`v op operationId sourceNode targetNode owner agent sourceAgentUri harness routines dryRun landingMode`。
 
 | 字段 | 类型 |
 |---|---|
 | `sourceNode` `targetNode` `owner` `agent` `sourceAgentUri` `harness` | 非空字符串 |
 | `routines` | 非空字符串数组（可为空数组） |
 | `dryRun` | 布尔，缺省 `false` |
+| `landingMode` | 请求和成功应答都必须是 `stopped`。缺少该值时在停止源 agent 前拒绝迁移。 |
 
-应答头：`v op operationId ok targetNode recipientPublicKey dryRun`；`recipientPublicKey` 是 32 字节
-X25519 公钥的标准带填充 base64（解码后必须恰为 32 字节且为规范编码），`dryRun` 必填布尔。
+应答头包含 `v op operationId ok targetNode dryRun landingMode`，其中 `dryRun` 是必填布尔值。目标端在准备迁移时不创建接收密钥。
 
 ### receive
 
@@ -89,13 +89,15 @@ X25519 公钥的标准带填充 base64（解码后必须恰为 32 字节且为�
 |---|---|
 | `manifestDigest` `streamSha256` | 64 位小写 hex |
 | `harness` | 非空字符串 |
-| `args` | 字符串数组，缺省 `[]` |
+| `args` | 兼容字段。源端发送 `[]`，目标端从本机启动配置解析参数。 |
 | `sessionRef` | 非空字符串或 `null`（必填） |
 | `strictTimeoutSeconds` | 正的有限 JSON 数（非布尔），缺省 60 |
 | `routines` | `{name 非空字符串, yaml 字符串, enabled 布尔}` 数组（必填） |
 
 应答头：`v op operationId ok agentUri sessionRef routines`；`agentUri` 非空字符串，`sessionRef` 非空字符串或
 `null`，`routines` 为 `{name, restoreEnabled 布尔}` 数组。
+
+已提交的逻辑选择放在 `identity.selection` 中，含 `model`、`harness` 和 `transcript`，具名成员另含 `member`。自己的成员在目标端映射为新 agent URI。源端从停止时的绑定目录提取选定的 transcript。Claude 以目标 workspace 定位项目，Codex 保留 rollout 的日期目录，Pi 核对原生会话 ID 并更新目标副本的 `cwd`。目标在本地 Cell 和 binding 修订检查后生成新的 `bindingRef`，保存 `stopped` 启动记录才应答。接收期间本机 Magpie 可以离线，随后首次显式启动或唤醒走普通模型校验。
 
 ### commit
 
@@ -216,7 +218,7 @@ agent）。只有两个码带 `data`（封闭对象）：
 | 0 | 预检：agent 存在且有 home、headless、harness ∈ {claude, codex, pi}、无 pinned adapter、cwd 为未设置或恰为 `<home>/workspace`、会话可恢复、目标不是本机；列出执行主体为该 agent 的 routine | 未发出任何请求；无 home、非 headless、harness 不支持、pin、外部 cwd、会话不可恢复为 `RUNTIME_UNSUPPORTED`；目标是本机 `WRONG_TARGET`；无此 agent `AGENT_NOT_FOUND` |
 | 1 | prepare（`dryRun` 到此为止） | 报目标的错误码，源未改动；无应答为 `WRONG_TARGET` |
 | 2 | quiesce | 重启源 agent、发 abort、`SOURCE_NOT_QUIESCED` |
-| 3 | 封装凭据、导出 bundle、打成 tar | 同上 |
+| 3 | 导出 bundle 并打成 tar。源端跳过环境凭据解析，归档排除 agent 私有 `secrets/` 与 `state/credential-backups/`，不声明凭据信封。 | 同上 |
 | 4 | 逐块发送（每块 15 s ×3，同一 offset） | 重启源、发 abort、报发送器给出的码（耗尽为 `INCOMPLETE`） |
 | 5 | receive（`strictTimeoutSeconds + 60` s ×1，从不重试） | `ok:false`：重启源、不发 abort、报其码。无应答或应答不可读或意外异常：**不重启源**，`UNRESOLVED` |
 | 6 | 源清理：移除源 agent 及其 home | 不发 commit，`SOURCE_CLEANUP_FAILED` |
@@ -249,9 +251,9 @@ agent）。只有两个码带 `data`（封闭对象）：
 |---|---|
 | prepare | 按序检查：key/头的 `targetNode` 不是本节点 `WRONG_TARGET`；owner 不符 `OWNER_MISMATCH`；harness 不在 `claude`/`codex`/`pi` 或本机不可用 `RUNTIME_UNSUPPORTED`；agent 名已存在 `AGENT_EXISTS`；routine 列表非空而本节点没有 routine 运行时 `RUNTIME_UNSUPPORTED`；任一 routine 名已存在 `ROUTINE_CONFLICT`；operationId 已登记 `OPERATION_CONFLICT`。`dryRun:true` 跑完全部检查，不建 staging、不登记。operationId 含路径字符 `BAD_FRAME`。 |
 | chunk | 未知 operation `UNKNOWN_OPERATION`；`received`/`committed` 或 receive 进行中 `OPERATION_CONFLICT`（状态不变）；其余按上文 chunk 语义，首块被接受后进入 `staging`。 |
-| receive | 未知 `UNKNOWN_OPERATION`；已 `received`/`committed` 原样返回首次成功应答、不再调用端口（幂等）；另一 receive 正在运行 `OPERATION_CONFLICT`（立即返回，不影响本 operation）；`harness` 与 prepare 不同、或 `routines` 的名字集合与 prepare 的不完全相同（缺、多、重复）`BAD_FRAME`（任何端口调用之前）。步骤：`existing` 复查（名字被占 `ROUTINE_CONFLICT`，尚未落地）→ `finalize` → 解包 → `validate_bundle` 与 `manifestDigest` 比对（任何不符 `DIGEST_MISMATCH`）→ 落地 → 激活 → 逐个 `create_paused`（按请求顺序）→ 启动并 strict resume。`create_paused` 的 `TeleportError` 保留其码，其他异常为 `LANDING_FAILED`。落地端口的 `TeleportError` 保留其码，其他异常为 `LANDING_FAILED`；启动的其他异常为 `STRICT_RESUME_FAILED`；非空 `sessionRef` 与启动结果不符 `STRICT_RESUME_FAILED`，`sessionRef` 为 `null` 时不核对、回显启动结果。任一步失败：按相反顺序撤销已进入的步骤（启动失败为 `stop`、按创建的相反顺序删除已创建的 routine、`deactivate`、`undo_landing`；激活失败为 `deactivate`、`undo_landing`；落地失败不撤销，落地自身原子），某撤销步骤抛错不影响其余步骤与应答码，随后删除 staging 并遗忘 operation。 |
+| receive | 目标验证已宣布的 harness、routine 名、完整流和 manifest 摘要，再落地并激活配置、创建暂停的 routine、保存停止态会话。`sessionRef` 必须与归档一致。仅相同请求可重放成功回执，冲突返回 `TELEPORT_OPERATION_CONFLICT`。落地或持久化失败按相反顺序撤销 routine、配置激活及本次 incarnation，源端保留恢复责任。 |
 | commit | 未知 `UNKNOWN_OPERATION`；`prepared`/`staging` `OPERATION_CONFLICT`（状态不变）；`received` 时删除 staging，按应答顺序恢复 `restoreEnabled` 为 true 的 routine（`resume` 抛错只记 `resumed:false`，其余照常恢复），进入 `committed`；重复 commit 返回同一应答且不再恢复。 |
-| abort | 未知幂等成功；`prepared`/`staging` 删除 staging 并遗忘；`received`/`committed`（或 receive 进行中）`OPERATION_CONFLICT`，不撤销已启动的 agent。 |
+| abort | 未知幂等成功；`prepared`/`staging` 删除 staging 并遗忘；`received`/`committed`（或 receive 进行中）`OPERATION_CONFLICT`，保留已落地的 agent。 |
 
 - receive 与 commit 在目标 service 的工作线程执行，不占 query 回调线程。receive 最长等待
   `strictTimeoutSeconds + 60` 秒、commit 最长 15 秒；超时则不应答（源侧记 `UNRESOLVED`），工作线程继续，

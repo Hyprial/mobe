@@ -13,7 +13,7 @@ Decision record:
   fake_claude_sdk.py``, injected through the daemon-side SDK bootstrap seam
   ``MOBE_BUNDLED_SDK_BOOTSTRAP`` exactly like the P2 two-daemon chain; the
   auth gate is satisfied by an operator env grant (``ANTHROPIC_AUTH_TOKEN``,
-  a dummy value), which the teleport export seals for the target.
+  a dummy value) used only by the source worker.
 - The real ``claude`` CLI writes the session transcript; the double does not.
   The test therefore writes the transcript the vendor binary would own at
   ``<home>/state/sessions/claude/<encoded cwd>/<session>.jsonl`` and starts

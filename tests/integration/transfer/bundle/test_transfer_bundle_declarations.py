@@ -8,7 +8,6 @@ missing instead of degrading into "this bundle simply has no credentials".
 
 from __future__ import annotations
 
-import json
 
 from dataclasses import replace
 from pathlib import Path
@@ -22,10 +21,6 @@ from mobe.core.engine.transfer.archive.bundle import (
     load_manifest,
     validate_bundle,
     write_manifest)
-from mobe.core.engine.transfer.archive.envelope import (
-    generate_keypair,
-    seal_envelope,
-)
 from mobe.core.engine.transfer.landing.receive import receive_bundle
 
 OWNER = "owner@example.com"
@@ -116,72 +111,24 @@ def test_a_declared_dependency_the_bundle_lacks_refuses_validation(
     assert "cwd/notes.md" in str(refused.value)
 
 
-def test_a_credential_envelope_has_to_be_where_the_manifest_says(
-    tmp_path: Path,
-) -> None:
-    # A home with no platform binary: this case is about the declarations the
-    # operator adds, not the one the export adds for a binary it skips.
+def test_manifest_rejects_legacy_credential_envelope(tmp_path: Path) -> None:
+    home = tmp_path / "source"
+    home.mkdir()
+    manifest = export_bundle(home, tmp_path / "bundle", owner=OWNER, actor=ACTOR,
+                             source_machine="source", created_at=CREATED_AT)
+    body = manifest.as_dict()
+    body["credential_envelope"] = "secrets/transfer/envelope.json"
+    with pytest.raises(BundleError, match="Credential envelopes"):
+        type(manifest).from_dict(body)
+
+
+@pytest.mark.parametrize("path", ["secrets/entry", "state/credential-backups/codex/auth.json", "config/agent.json"])
+def test_extra_file_collision_refuses_the_export(tmp_path, path):
     home = tmp_path / "source"
     (home / "config").mkdir(parents=True)
-    (home / "config" / "agent.json").write_text('{"model": "x"}\n')
-    # A declared credential envelope has to be one the exporter can bind: the
-    # signature covers the envelope's authenticated header digest, so a
-    # declaration that names something which is not a sealed envelope refuses
-    # at export instead of shipping a box nobody can attest to (slice 2c).
-    _sender_private, recipient_public = generate_keypair()
-    (home / "config" / "envelope.json").write_text(
-        json.dumps(
-            seal_envelope(
-                {"github": "secret-that-stays-sealed"},
-                recipient_public_key=recipient_public,
-                actor=ACTOR,
-                owner=OWNER,
-                created_at="2026-09-30T22:05:00+08:00",
-            )
-        )
-        + "\n"
-    )
-    bundle_dir = tmp_path / "bundle"
-
-    exported = export_bundle(
-        home,
-        bundle_dir,
-        owner=OWNER,
-        actor=ACTOR,
-        source_machine="laptop",
-        created_at=CREATED_AT,
-        credential_envelope="config/envelope.json",
-        dependencies=[
-            {"kind": "external-config", "present": True, "path": "config/agent.json"},
-            {"kind": "binary", "present": False, "note": "ripgrep"},
-        ],
-    )
-    assert exported.credential_envelope == "config/envelope.json"
-    assert [item["kind"] for item in exported.target_must_provide()] == ["binary"]
-
-    # Declaring an envelope the bundle cannot honour refuses the export ...
-    with pytest.raises(BundleError) as refused:
-        export_bundle(
-            home,
-            tmp_path / "bundle-2",
-            owner=OWNER,
-            actor=ACTOR,
-            source_machine="laptop",
-            created_at=CREATED_AT,
-            credential_envelope="config/missing.json",
-        )
-    assert "credential envelope" in str(refused.value)
-    assert "config/missing.json" in str(refused.value)
-
-    # ... and a bundle that loses the file after export is refused on receipt.
-    manifest = load_manifest(bundle_dir)
-    write_manifest(
-        bundle_dir,
-        replace(manifest, credential_envelope="credentials/envelope.json"),
-    )
-    with pytest.raises(BundleDeclarationMissing) as unregistered:
-        validate_bundle(bundle_dir)
-
-    # A bundle-root path is not a registered payload entry: nothing hashed it,
-    # so a declaration may not point at one.
-    assert "not a registered payload entry" in str(unregistered.value)
+    (home / "config/agent.json").write_text("{}")
+    destination = tmp_path / "bundle"
+    with pytest.raises(BundleError):
+        export_bundle(home, destination, owner=OWNER, actor=ACTOR, source_machine="source",
+                      created_at=CREATED_AT, extra_files={path: (b"fixture", 0o600)})
+    assert not destination.exists()
