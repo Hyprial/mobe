@@ -2194,6 +2194,13 @@
 
 由 core-restructure 和 OrgFS 维护者跟进锁顺序、回归测试及修复。发布执行人保留 #265 两次 FAIL，并对正式候选单独记录 CI。负责人的本次发版裁定允许候选 CI 红，正式发布仍须遵守静态门禁和审批。
 
+### 2026-12-06 dev push 的 shard 2 超时
+
+- Gate `47667016251` 的 job `146137210881` 在 99% 后约 40 分 32 秒无输出，超过 3,179 秒预算并以 124 退出。提交 `6db1b5c5904ae1008b4ab179b2ab9b8107003aa6` 和直接父提交的 PASS Gate `47664071964` 使用相同的 630 个分片文件、9,603 个执行 ID 和相同的 collection digest。事故 JUnit `15997102559` 有 9,593 个完成 teardown（含 22 个 skip）和一个中断记录。对照 JUnit 另有一个模块级 collection skip，不计入执行 ID。
+- 缺失的十个执行 ID 全部是 `tests/daemon/orgfs/presence/test_orgfs_rebuild_catchup.py` 的末尾。`--dist=loadfile` 按文件分配，前十项均完成。首个未完成用例为 `test_four_member_sequential_join_earliest_joiner_converges_without_restart[0]`。没有托管阶段日志或线程栈可确定实际阻塞点。
+- #265 第一轮的缺失集合与本次逐 ID 一致。#265 第二轮完成了三个四成员参数，首个未完成用例为 `test_concurrent_joiners_converge_on_each_other_by_anti_entropy[0]`。在本次 dev 的隔离重放中，把 CPython 线程切换间隔调为 10 微秒，第二轮首个未完成用例出现空间锁与 supplier 锁反向等待。#257 缺失的是不同的四成员用例和三个 PAC 用例，旧四成员用例在本次 shard 1 通过。三个托管现场均缺少线程栈，具体阻塞点仍为 UNKNOWN。
+- 修复候选移除 supplier 索引缓存安装 meta watch 的反向加锁边。索引继续按目录的 meta/tree vectors 失效，扫描在缓存锁外完成。新增回归在原 dev 的 `watch_meta` 路径触发锁顺序断言，修复后通过，并验证新增设备行使索引刷新。
+
 ## KP-230 OrgFS 加入失败后查询偶发返回 `no-holder-online`
 
 - 测试 ID：`tests/daemon/orgfs/runtime_state/join_crash/test_join_tail.py::test_a_failed_join_leaves_no_sync_registered`。
