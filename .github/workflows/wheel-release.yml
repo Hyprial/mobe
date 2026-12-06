@@ -155,11 +155,15 @@ jobs:
           cd "$RUNNER_TEMP"
           uv venv --python 3.12 wheel-smoke
           bin=wheel-smoke/bin
-          if [[ "$RUNNER_OS" == Windows ]]; then bin=wheel-smoke/Scripts; fi
+          venv_python="$bin/python"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            bin=wheel-smoke/Scripts
+            venv_python="$bin/python.exe"
+          fi
           wheels=(wheels/*.whl)
           test "${#wheels[@]}" = 1
-          uv pip install --python "$bin/python" "${wheels[0]}"
-          "$bin/python" -I -c 'import os; from importlib.metadata import version; from mobe._core import actors; assert actors.ENGINE_ABI_VERSION == 1; assert version("mobe") == os.environ["EXPECTED_VERSION"]'
+          uv pip install --python "$venv_python" "${wheels[0]}"
+          "$venv_python" -I -c 'import os; from importlib.metadata import version; from mobe._core import actors; assert actors.ENGINE_ABI_VERSION == 1; assert version("mobe") == os.environ["EXPECTED_VERSION"]'
           MOBE_HOME="$RUNNER_TEMP/smoke-home" "$bin/mobe" version --json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
