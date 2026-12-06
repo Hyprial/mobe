@@ -109,7 +109,9 @@ from mobe.core.edge.adapters.storage.replicated_spaces.membership import (
     vector_covers,
     write_space,
 )
+from mobe.core.edge.adapters.storage.replicated_spaces.membership.snapshot import member_snapshot
 from mobe.core.edge.adapters.storage.replicated_spaces.state import MemoryBacking, MemoryStateStore, StateStore
+from mobe.core.runtime.ports import SpaceMembersSnapshot
 
 
 def timestamp() -> str:
@@ -485,6 +487,14 @@ class StateSpaces:
     @_facade_locked
     def members(self, space_id: str) -> tuple[MemberInfo, ...]:
         return tuple(sorted(self._space(space_id).members.values(), key=lambda member: member.user))
+
+    @_facade_locked
+    def read_space_members(self, space_id: str) -> SpaceMembersSnapshot:
+        space = self._space(space_id)
+        self._registry(space_id)
+        if space_id in self._joining:
+            raise OrgFsError("unavailable", {"reason": "joining", "spaceId": space_id})
+        return member_snapshot(space_id, space.info.owner, space.meta)
 
     @_facade_locked
     def document_authors(self, space_id: str, node: NodeRef) -> tuple[str, ...]:
