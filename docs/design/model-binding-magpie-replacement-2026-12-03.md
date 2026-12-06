@@ -155,7 +155,7 @@ S1 只交可独立测试的新格式与端口实现，不切换现行公开配�
 |---|---|---|---|---|
 | S1 | daemon Agent Runtime：无凭据绑定格式、存储和恢复、Cell 协调端口、销毁与启动准入 | 设计对齐；主会话第 7 步后模型绑定工作的承接边界；所需最小骨架/Provider Port；人工格式切换方案 | CAS/回执/取消/并发销毁红绿；未知格式拒绝；不读旧凭据；架构负例 | 已由 Magpie 线 #268 合入 dev（`63cf17322761b76448c5be3ed4e479dfce591dd0`）；本线消费其固定接口和证据 |
 | S2 | daemon request + CLI：三 model 方法、显式 create/start/stop、公共 schema/errors/例子/生成物/命令清单 | S1；#233 的 `user.provider.*` 公开契约与 #97 Provider Port/adapter 装配 | 真实 IPC→同 handler 与 HTTP 对等；A8；部分创建恢复；CLI 只包装；真实隔离启动 | 实现 [#347](https://github.com/Hyprial/mobe/pull/347) 固定 `c700dd7020c48a5ba44c23f5f0cd056e49ef5552`，tree `aa8199a21bfc8f4a80ab9f6e5cddc5fde7f5fbe7`，base `8ddde25b5f1b6a8a74d620210f4d8442cb25cfe6`，13 文件；本地焦点与本线复评 PASS，native/真实 Pi BLOCKED，正式 CI/e2e 待后续 |
-| S3 | GUI：模型配置/恢复/启动；连接页改接 provider 管理；首启与预览能力修正 | #347 S2 合入；#233/#257 provider 契约；#281 的内置 membership gateway 删除；#341 目录诊断 | 完整用户旅程、共享页面/能力差异、真实浏览器与错误矩阵 | #281 已合入 `af76c6d9bc70b25e0b9f5a8fc9b573ff889c7a18`，#341 已合入 `f4fffee3c59436e0fca2f46ed6a68053139b6cb9`；S3 尚未开工，待 #347 合入 dev 后固定新 base |
+| S3 | GUI：模型配置/恢复/启动；连接页改接 provider 管理；首启与预览能力修正 | #347 S2 合入；#233/#257 provider 契约；#281 的内置 membership gateway 删除；#341 目录诊断 | 完整用户旅程、共享页面/能力差异、真实浏览器与错误矩阵 | #281 已合入 `af76c6d9bc70b25e0b9f5a8fc9b573ff889c7a18`，#341 已合入 `f4fffee3c59436e0fca2f46ed6a68053139b6cb9`；本地已在最新 dev 上重放 S2 并开始 S3 API 接线，远端仍待 #347 合入 dev 后重定基线 |
 | 收口 | 旧 PR 处置及本设计台账；#71 单独在新方案确定后关闭 | S1–S3 合入或明确替代；实际发布依赖完成 | merge SHA、剩余缺口、人工指南和真实验收逐项对照 | 待实施；不要求 #71 等到全部实现完成 |
 
 若 S2 的三 harness 接入或生成物超额，先在本表拆成独立可验证的片，不用“全部 UI 已完成”掩盖未接线的 harness。文件预算是计划，不是已统计 diff。
@@ -184,6 +184,8 @@ S1 只交可独立测试的新格式与端口实现，不切换现行公开配�
 - OpenAPI dump、`npm --prefix gui run client:reference`、`client:reference:check`：通过；结构门通过。
 - module-boundary 命令仍受 dev 既有 stale/target-drift baseline 影响而非零，未新增 changed-file bypass，按 BLOCKED/UNKNOWN 记录。
 - native Rust 1.93.1 不可用，`mobe._core.actors` 无法构建；native/真实 Pi = BLOCKED。真实 Magpie、真实浏览器与正式 CI = NOT_RUN/UNKNOWN。
+
+S3 第一小片固定树 `20248513627223cb6dc618aca95ffef4153792ed`（tree `d1e5288d349832692e11b3a555cf5d04cca432b2`，base `71f1f52ae205f4d6849ffc2e263e0ea80bfb88d2`，5 files）只把逻辑 `modelConfiguration` 接入 agents API 和契约网关，保留旧 provider/model/preferredHarness 兼容分支；新增 payload 不混发旧字段，并把 configured/pending/failed 回执投影到共享 mutation 结果。`npm run typecheck`、两组 agents API 测试 `60 passed`、`npm run client:reference:check`、模块边界和 `npm run build` 均通过。该 base 是最新 dev 上的本地 S2 重放，不是 #347 已合入 dev 的远端 head；S3 的独立评审、真实浏览器/daemon、CI 与 Magpie 仍 UNKNOWN，native/真实 Pi 仍 BLOCKED。
 
 本线 cc 对 `8e8bf8d2`、`e226afb7` 和 `c700dd70` 的固定 SHA 复评确认逻辑绑定、部分创建、operationId、failed/cancelled 重放、生成物和 S2 scope 在声明范围内 PASS。HTTP/IPC create 错误矩阵、旧 v1/未知格式负例、`agent.model` 返回细节和遗留 `MODEL_AUTH_UNAVAILABLE` 清理保留为 P2 记录，不用开发位报告冒充独立 PASS。native/真实 Pi 因 Rust 1.93.1 环境缺失 BLOCKED；正式 CI、浏览器和真实 Magpie 仍 UNKNOWN。后续每片在此表补实际 PR、提交与结论，不提交重复全量日志。
 
