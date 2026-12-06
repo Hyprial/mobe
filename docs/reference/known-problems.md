@@ -2152,6 +2152,14 @@
 - 依据：GitHub Actions run `47497578945`（#273）。真实恢复入队先于受理回执的对照使原测试在 `idle != stopping` 失败；候选在相同调度中原测试 20 次通过。reference ABI 和 Linux 原生各通过 123 项焦点，覆盖回复超时、摘要冲突、旧代补偿，以及迟到回执时保留原实例 fence。
 - 负责人：core-restructure。
 
+## KP-206 restore gate 的 shutdown 响应测试偶发读超时
+
+- 现象：dev push Gate `47667016251` 的 shard 4 job `146137210568` 中，`tests/daemon/application/restore/test_daemon_restore_gate.py::test_shutdown_is_served_while_restore_is_blocked` 连接并写入 shutdown 请求后，在 `readline()` 的 socket read 达到 0.5 秒限时，后续关闭断言未执行。相邻 Gate `47664071964` 和后续 Gate `47672615249` 的该用例均通过。
+- 影响：该次分片唯一失败。原夹具在超时退出时可能留下 daemon 和 restore 线程。隔离环境人为把 shutdown handler 延迟 0.7 秒，复现同样的读取超时，并观察到用例退出时 daemon 仍活着、restore 未完成。此验证只说明夹具清理缺口，托管实际延迟分布和产品影响仍为 UNKNOWN。`SQLITE_CANTOPEN` 夹具警告也出现在本地通过的用例中。
+- 决定：在 `finally` 收回尚未退出的 daemon；超时先记录 daemon 与 IPC 线程栈、stop 和 restore 状态，再保留原失败。保留原 0.5 秒限时、shutdown 成功响应及 restore 和 daemon 退出断言。
+- 依据：失败产物 `15995712428`。后续通过 job `146154996720`，产物 `15998456342` 中该用例总时长 0.358 秒。
+- 负责人：core-restructure。
+
 ## KP-210 第二节点显式加入后，双节点会话读取测试偶发返回空列表
 
 - 用例 `tests/daemon/conversations/two_node/test_two_node_conversation_reads.py::test_second_node_reads_first_nodes_conversation_only_after_an_explicit_join`。
