@@ -708,6 +708,7 @@ class DaemonApplication(
         # state remains the authority and is never edited here: the operator
         # needs both conflicting records intact to decide which one to stop.
         self._agent_recovery_failures: dict[str, JsonObject] = {}
+        self._codex_terminal_bindings = {}
         # A persisted session is removed only when its PID plus birth identity
         # proves that exact carrier process is gone.  Keep the startup decision
         # visible in ps after the row itself has been retired.

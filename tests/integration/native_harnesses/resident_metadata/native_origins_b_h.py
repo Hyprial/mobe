@@ -395,6 +395,7 @@ NATIVE_ORIGINS_PART = {
     "core/domain/messaging/inbox/actor/internal/member_deliveries.py": ("resident", ("new-module: inbox reservation and fenced confirmation of member deliveries",)),
     "core/app/application/messaging/inbox_surface/recovery.py": ("resident", ("new-module: operator projection and explicit authorization for member delivery retry",)),
     "core/edge/api/request_catalog/message/recovery/__init__.py": ("resident", ("new-module: IPC-only operator member delivery retry declaration",)),
+    "core/app/terminals/connector/codex.py": ("resident", ("new-module: bind the Codex member carrier to its terminal pair",)),
     "core/app/terminals/supervisor/pair.py": ("resident", ("new-module: observe and launch both Codex member roles",)),
     "core/edge/adapters/harness/codex/interface/__init__.py": ("resident", ("new-module: prepare the two native Codex member programs",)),
     "core/edge/adapters/harness/codex/interface/member.py": ("resident", ("new-module: connect to the member app-server and confirm its native thread",)),

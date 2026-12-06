@@ -18,6 +18,23 @@ THREAD_ID = "thread-11111111-2222-3333-4444-555555555555"
 ACTOR = "agent:op:node-1:codex-tui"
 
 
+def run_legacy_launcher(cwd: Path, *, resume=None, runtime_args=()):
+    """Exercise the retained foreground connector rather than the public member start command."""
+    from click import command
+    from click.testing import CliRunner
+
+    services = _cli_get_services()
+
+    @command()
+    def launch():
+        services.runtime.execute(lambda: services._start_interactive_codex(
+            name="codex-tui", nickname=None, cwd=cwd, resume=resume, runtime_args=runtime_args,
+            model_provider=None, model=None, json_output=True,
+        ), json_output=True)
+
+    return CliRunner().invoke(launch)
+
+
 def _prompt(message: dict[str, object], sender: str | None = None) -> str:
     """The fake daemon's rendered batch text for one pending row.
 

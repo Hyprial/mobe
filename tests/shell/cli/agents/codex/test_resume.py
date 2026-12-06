@@ -14,7 +14,7 @@ from mobe.cli.commands.agent.runtime.sessions import (
     _codex_resume_tui_args,
 )
 
-from .support import THREAD_ID, candidate
+from .support import THREAD_ID, candidate, run_legacy_launcher
 from mobe.cli.commands.common import support as _cli_support
 from mobe.cli.commands.common.root import app as _cli_root_app
 from mobe.cli.commands.common.services import get_services as _cli_get_services
@@ -110,29 +110,19 @@ def test_codex_resume_confirmation_waits_for_input_and_rejects_wrong_identity(
     assert raised.value.code == "CODEX_RESUME_TUI_ATTACH_FAILED"
 
 
-def test_start_routes_interactive_codex_resume_and_uses_registered_cwd(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    captured: dict[str, object] = {}
+def test_start_leaves_omitted_resume_cwd_to_daemon(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = []
 
-    def daemon_request(method: str, params=None, **_kwargs):  # type: ignore[no-untyped-def]
-        if method == "agent.get":
-            return {"agent": {"cwd": str(tmp_path)}}
-        raise AssertionError(method)
+    def request(method, params, **kwargs):
+        calls.append((method, params))
+        return {"ok": True, "sessionRef": THREAD_ID}
 
-    def start_codex(**kwargs: object) -> dict[str, object]:
-        captured.update(kwargs)
-        return {"ok": True}
-
-    monkeypatch.setattr(_cli_support, "_daemon_request", daemon_request)
-    monkeypatch.setattr(_cli_get_services(), "_start_interactive_codex", start_codex)
-    result = CliRunner().invoke(
-        _cli_root_app,
-        ["agent", "start", "codex", "--name", "codex-tui", "--resume", THREAD_ID, "--json"],
-    )
+    monkeypatch.setattr(_cli_support, "_daemon_request", request)
+    result = CliRunner().invoke(_cli_root_app, [
+        "agent", "start", "codex", "--name", "codex-tui", "--resume", THREAD_ID, "--json",
+    ])
     assert result.exit_code == 0, result.output
-    assert captured["resume"] == THREAD_ID
-    assert captured["cwd"] == tmp_path.resolve()
+    assert calls == [("agent.start", {"name": "codex-tui", "harness": "codex", "mode": "interactive", "sessionRef": THREAD_ID})]
 
 
 def test_start_rejects_invalid_interactive_codex_resume_cwd_before_launcher(
@@ -266,21 +256,7 @@ def test_interactive_codex_resume_uses_guarded_commit_without_plain_fallback(
     monkeypatch.setattr("mobe.daemon.CodexInteractiveAppServer", Server)
     monkeypatch.setattr("mobe.daemon.CodexInteractiveCarrier", Carrier)
     monkeypatch.setattr(_cli_subprocess, "Popen", Process)
-    result = CliRunner().invoke(
-        _cli_root_app,
-        [
-            "agent",
-            "start",
-            "codex",
-            "--name",
-            "codex-tui",
-            "--resume",
-            THREAD_ID,
-            "--cwd",
-            str(tmp_path),
-            "--json",
-        ],
-    )
+    result = run_legacy_launcher(tmp_path, resume=THREAD_ID)
     if guard_result != "confirmed":
         assert result.exit_code == 1
         expected = (
@@ -329,21 +305,7 @@ def test_interactive_codex_resume_requires_guard_before_spawn(
 
     monkeypatch.setattr(_cli_support, "_daemon_request", daemon_request)
     monkeypatch.setattr(_cli_subprocess, "Popen", popen)
-    result = CliRunner().invoke(
-        _cli_root_app,
-        [
-            "agent",
-            "start",
-            "codex",
-            "--name",
-            "codex-tui",
-            "--resume",
-            THREAD_ID,
-            "--cwd",
-            str(tmp_path),
-            "--json",
-        ],
-    )
+    result = run_legacy_launcher(tmp_path, resume=THREAD_ID)
     assert result.exit_code == 1
     assert json.loads(result.stdout)["code"] == "CODEX_RESUME_GUARD_UNSUPPORTED"
     assert spawned is False

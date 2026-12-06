@@ -267,15 +267,14 @@ def test_golden_codex_interactive_has_the_harness_mcp_surface(
     assert entry.mechanism == "app_server"
 
 
-def test_golden_codex_interactive_session_lifecycle_supports_exact_resume() -> None:
+def test_golden_codex_interactive_session_lifecycle_survives_daemon_restart() -> None:
     entry = support(
         "codex", headless=False, capability=Capability.SESSION_LIFECYCLE
     )
     assert entry is not None
-    assert entry.level is SupportLevel.DEGRADED
+    assert entry.level is SupportLevel.NATIVE
     assert entry.mechanism == "app_server"
-    assert "exact thread resume" in (entry.note or "")
-    assert "daemon-restart recovery" in (entry.note or "")
+    assert entry.note is None
 
 
 @pytest.mark.parametrize(
