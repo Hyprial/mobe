@@ -1,4 +1,4 @@
-"""A private local IPC listener for reports from one live member's MCP child."""
+"""A private local IPC listener for the reporter bound to a live member launch."""
 
 import hashlib
 import hmac
@@ -73,7 +73,9 @@ class MemberCarrierRelay:
         inbox,
         drain_member_turns,
         observe=None,
+        in_process=False,
     ):
+        self._in_process = in_process
         self.path = Path(path)
         self.binding = binding
         self.current = current
@@ -169,7 +171,7 @@ class MemberCarrierRelay:
             self._check_current()
             if (
                 not peer_identity or process_birth_identity(peer_pid) != peer_identity
-                or process_parent_pid(peer_pid) != self.binding.process_pid
+                or (peer_pid if self._in_process else process_parent_pid(peer_pid)) != self.binding.process_pid
                 or process_birth_identity(self.binding.process_pid)
                 != self.binding.process_identity
             ):

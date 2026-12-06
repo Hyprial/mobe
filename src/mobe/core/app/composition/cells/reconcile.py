@@ -287,11 +287,11 @@ class AppLocalMemberFacts(LocalMemberFactsPort):
 
     def turns_for(self, spec: DesiredMemberSpec) -> MemberTurnSet | None:
         row = _desired_row(self._app, spec.key.agent_id, spec.key.member)
-        interactive = any(item is not None and item.harness == 'claude' and not item.headless
+        interactive = any(item is not None and item.harness in {'claude', 'pi'} and not item.headless
                           for item in (spec, row))
         if not interactive:
             return None
-        connector = getattr(self._app, '_claude_member_connector', None)
+        connector = getattr(self._app, '_member_terminal_connector', None)
         if connector is None:
             return MemberTurnSet()
         return connector.open_turns(spec.key.agent_id, spec.launch_member_name)
@@ -722,7 +722,7 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
         live_spec: Any,
         policy_digest: str | None,
     ) -> str | None:
-        if not live_spec.headless and live_spec.harness == "claude":
+        if not live_spec.headless and live_spec.harness in {"claude", "pi"}:
             from mobe.core.app.terminals.members import live_terminal_digest
 
             return live_terminal_digest(self._app, intent.agent_id, live_spec.member or live_spec.name)

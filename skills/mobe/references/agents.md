@@ -40,8 +40,9 @@ Run `mobe agent cell show AGENT --json` to check which member needs attention. I
 
 Run `mobe agent tui attach AGENT` on the same machine as the running member. For a named member, add `--member MEMBER`. The viewer needs a local TTY for both input and output. With redirected input or output, or with `--json`, the command returns `terminalState` and `attachCommand`. Run the returned `attachCommand` in a terminal on that machine to open the viewer.
 
-Press `Ctrl+\` to detach the viewer. The Claude session keeps running and you can attach again later. If Claude itself exits, the session stays stopped until you explicitly resume it. Use the saved `sessionRef` as `SESSION_REF` below, adding the same `--member MEMBER` if applicable.
+Press `Ctrl+\` to detach the viewer. The Claude or Pi session keeps running and you can attach again later. If the program exits, the session stays stopped until you explicitly resume it. Run the command for the original harness with its saved `sessionRef`, adding the same `--member MEMBER` if applicable. For Pi, confirm the working directory and its approval before resuming.
 
 ```text
 mobe agent start claude --name AGENT --resume SESSION_REF
+mobe agent start pi --name AGENT --resume SESSION_REF --cwd APPROVED_DIRECTORY -- --approve
 ```

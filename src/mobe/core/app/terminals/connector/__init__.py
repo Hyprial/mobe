@@ -1,25 +1,23 @@
-"""Production Claude member terminal launch, adoption, and daemon observation."""
+"""Production member terminal launch, adoption, and daemon observation."""
 
 from contextlib import nullcontext
 from dataclasses import replace
-import json
 from pathlib import Path
 from threading import Lock
 from uuid import UUID, uuid4
 
 from mobe.core.app.composition.cells.member_rows.rows import live_member_digest
 from mobe.core.app.composition.cells.reconcile import AppLocalMemberFacts, launch_member_name
-from mobe.core.app.plugins import claude_plan, load_manifest, materialize_claude_skill_plugin
 from mobe.core.domain.cells.ports import MemberTurnSet
-from mobe.core.edge.adapters.harness.claude.interface import prepare_claude_terminal
 from mobe.core.runtime.harness import reconcile_snapshot
 from mobe.core.runtime.ports import MemberTerminalKey, TerminalEvidence
 from mobe.kernel import (
     DaemonRequestError, hc_core_socket_path, ipc_errors, process_birth_identity,
-    process_parent_pid, read_private_file, write_private_file_atomic,
+    process_parent_pid, read_private_file,
 )
 
 from ..members import launch_resource_token, member_supervisor
+from .prepare import prepare_launch
 from .process import MemberProcess
 
 
@@ -36,7 +34,7 @@ def _launch_digest(app, agent, spec, channel):
                               env_ref=facts.env_ref if facts else None, policy_digest=policy)
 
 
-class ClaudeMemberConnector:
+class MemberTerminalConnector:
     def __init__(self, app, *, inbox, drain_member_turns, supervisor_for=member_supervisor, observe=None):
         self.app = app
         self.inbox = inbox
@@ -49,7 +47,7 @@ class ClaudeMemberConnector:
         self._closed = False
 
     def automatic_restore_allowed(self, spec):
-        if spec.headless or spec.harness != 'claude':
+        if spec.headless or spec.harness not in {'claude', 'pi'}:
             return True
         try:
             row = _row(self.desired.load(), spec)
@@ -59,10 +57,10 @@ class ClaudeMemberConnector:
 
     def __call__(self, spec, channel, launch, gateway):
         if channel is None:
-            raise RuntimeError('Claude member terminal requires a worker channel')
+            raise RuntimeError('Member terminal requires a worker channel')
         with self._guard:
             if self._closed:
-                raise RuntimeError('Claude member connector is closed')
+                raise RuntimeError('Member terminal connector is closed')
         app = self.app
         agent = app.agents.require(spec.name)
         key = MemberTerminalKey(agent.agent_id, spec.member, 'tui')
@@ -87,9 +85,10 @@ class ClaudeMemberConnector:
             if not session_ref or not observed.launch_id or not observed.core_id:
                 raise RuntimeError('Member terminal has no verified session or generation')
             launch_id = UUID(hex=observed.launch_id)
-            directory = app.state_dir / f'claude-member-{launch_id.hex}'
-            retained, _ = read_private_file(directory / 'session-ref', max_bytes=64)
-            if retained.decode() != session_ref:
+            directory = app.state_dir / f'{spec.harness}-member-{launch_id.hex}'
+            expected = session_ref.encode()
+            retained, _ = read_private_file(directory / 'session-ref', max_bytes=len(expected))
+            if retained != expected:
                 raise RuntimeError('Live member terminal belongs to a different session')
             supervisor.observe_existing_member(observed)
         else:
@@ -97,42 +96,21 @@ class ClaudeMemberConnector:
                 self.desired.shelve_terminal_launch(row, token)
                 raise RuntimeError('Member program ended and requires explicit resume')
             launch_id = uuid4()
-            directory = app.state_dir / f'claude-member-{launch_id.hex}'
+            directory = app.state_dir / f'{spec.harness}-member-{launch_id.hex}'
         endpoint = hc_core_socket_path(app.mobe_home).with_name('m-' + launch_id.hex[:20])
         native_ref = session_ref or channel.session_ref
         running_spec = replace(spec, session_ref=native_ref, status='running')
         if observed is None:
-            command = spec.command or ()
             environment = dict(gateway if launch is None else launch.environment.for_exec())
-            executable = command[0] if command else environment.get('MOBE_CLAUDE_EXECUTABLE')
-            if not executable:
-                resolved = spec.resolved_command(('claude',))
-                executable = resolved[0]
-            if len(command) > 1:
-                raise ValueError('A Claude member terminal requires a pinned executable without command arguments')
             cwd = Path(spec.cwd or app._agent_session_domains.agent.resolve_workspace_path(spec.name))
             digest = _launch_digest(app, agent, spec, channel)
-            plan = claude_plan(load_manifest(app.mobe_home))
-            if any(server.get('env') for server in plan.mcp_servers.values()):
-                raise ValueError('Interactive plugin MCP configuration cannot carry environment values')
-            skills = directory / 'skills-plugin'
-            plugins = (skills, *plan.plugin_dirs) if plan.skill_dirs else plan.plugin_dirs
-            configs = (directory / 'plugins.json',) if plan.mcp_servers else ()
-            prepared = prepare_claude_terminal(
-                spec, agent_id=key.agent_id, actor=channel.actor, member=key.member,
-                session_ref=native_ref, mode='resume' if session_ref else 'fresh',
-                config_digest=digest, carrier_endpoint=endpoint, executable=Path(executable), cwd=cwd,
-                mcp_module='mobe.core.edge.api.mcp.entry', turn_pulse_module='mobe.core.app.turn_pulse',
-                mobe_home=channel.mobe_home, state_dir=channel.state_dir, launch_id=launch_id,
-                allowed_tools=channel.allowed_tools, disallowed_tools=channel.disallowed_tools,
-                plugin_dirs=plugins, plugin_mcp_configs=configs,
+            context = getattr(launch, 'runtime_context', None)
+            prepared = prepare_launch(
+                spec, key=key, channel=channel, context=context or channel.runtime_context, environment=environment,
+                cwd=cwd, session_ref=native_ref, mode='resume' if session_ref else 'fresh', digest=digest,
+                endpoint=endpoint, launch_id=launch_id, directory=directory,
             )
             try:
-                if plan.skill_dirs:
-                    materialize_claude_skill_plugin(plan.skill_dirs, skills)
-                if configs:
-                    write_private_file_atomic(configs[0], json.dumps({'mcpServers': plan.mcp_servers}).encode(), exclusive=True)
-                context = getattr(launch, 'runtime_context', None)
                 custody = nullcontext() if context is None else app._agent_runtime_launch_custody(context)
                 with custody:
                     terminal = supervisor.ensure_running_and_run_terminal(
@@ -157,7 +135,7 @@ class ClaudeMemberConnector:
             process.bind_if_confirmed()
             with self._guard:
                 if self._closed:
-                    raise RuntimeError('Claude member connector is closed')
+                    raise RuntimeError('Member terminal connector is closed')
                 self._processes.add(process)
             return process
         except BaseException:

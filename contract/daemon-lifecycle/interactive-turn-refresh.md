@@ -12,9 +12,11 @@ lifecycle runner): 12 open-set/producer-fence cases and 4 contact-gap acknowledg
 Owner-path regressions, including real application reconstruction, are in
 `tests/daemon/harnesses/carrier/turns/test_fence_resets.py`.
 
-## Daemon-managed Claude members
+## Daemon-managed Claude and Pi members
 
 Each managed member has a private local relay bound to one terminal launch. The daemon verifies the peer and current launch binding before dispatch. `actor`, `member` and `sessionRef` must match that binding. `sessionRef` identifies the model session, which can span multiple launches.
+
+The daemon chooses the expected reporter at launch. Claude runs its carrier in an MCP child of the terminal program. Pi loads its carrier into the terminal program itself. The relay checks the corresponding process relationship, process birth identity and per-launch credential on each request. Pi uses the existing `worker.channel.request` envelope for inbox reads, tools and settlement. A surviving Pi extension repeats its handshake and refreshes its open turns when the daemon epoch changes.
 
 The private relay registry defines and validates the parameters and results for the four reports below. Only the carrier bound to the launch can submit them. The closed schemas exclude `channelLeaseToken`.
 

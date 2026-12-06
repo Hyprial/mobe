@@ -231,8 +231,9 @@ def start(
             attach = declare(harness_kind, headless=False).get(Capability.INTERACTIVE_ATTACH)
             if attach is not None and attach.level is SupportLevel.NATIVE:
                 attach_mechanism = attach.mechanism
-        daemon_interactive = attach_mechanism == "channel"
-        if daemon_interactive:
+        daemon_interactive = attach_mechanism in {"channel", "extension"}
+        plugin_warnings = []
+        if attach_mechanism == "channel":
             from mobe.cli.commands.agent.runtime.claude import (
                 _interactive_claude_plugin_plan,
                 _reject_claude_session_identity_args,
@@ -242,6 +243,13 @@ def start(
             _interactive_actor_name(name)
             _reject_claude_session_identity_args(runtime_args)
             _interactive_claude_plugin_plan()
+        elif attach_mechanism == "extension":
+            from mobe.cli.commands.agent.runtime.interactive import _announce_plugin_skips, _plugin_skip_warnings
+            from mobe.cli.commands.agent.runtime.sessions import _interactive_pi_plugin_plan, _reject_pi_session_identity_args
+
+            _reject_pi_session_identity_args(runtime_args)
+            plugin_warnings = _plugin_skip_warnings(_interactive_pi_plugin_plan().skipped)
+            _announce_plugin_skips(plugin_warnings)
         elif not headless:
             runtime_args = encoded_args
         for option, explicit in (("--provider", model_provider), ("--model", model)):
@@ -266,22 +274,11 @@ def start(
                 raise services.CliError(
                     codes.INVALID_ARGUMENT, "--resume requires a session id"
                 )
-            if harness_kind in {"pi", "codex"} and not headless:
+            if attach_mechanism == "app_server":
                 resolved_cwd = _resolved_interactive_resume_cwd(name, cwd)
         if not headless and not daemon_interactive:
             if member not in (None, name):
                 raise services.CliError(codes.UNSUPPORTED_CAPABILITY, "The interactive CLI connector cannot select a separate member yet.")
-            if attach_mechanism == "extension" and harness_kind == "pi":
-                return services._start_interactive_pi(
-                    name=name,
-                    nickname=nickname,
-                    cwd=resolved_cwd,
-                    resume=resume,
-                    runtime_args=runtime_args,
-                    model_provider=model_provider,
-                    model=model,
-                    json_output=json_output,
-                )
             if attach_mechanism == "app_server" and harness_kind == "codex":
                 return services._start_interactive_codex(
                     name=name,
@@ -326,6 +323,10 @@ def start(
 
             if not isinstance(started, dict):
                 raise services.CliError(codes.INVALID_RESPONSE, "Invalid agent start receipt.")
+            if plugin_warnings:
+                from mobe.cli.commands.agent.runtime.interactive import _with_plugin_warnings
+
+                started = _with_plugin_warnings(dict(started), plugin_warnings)
             return member_terminal(name, member, json_output=json_output, started=started)
         return started
 
