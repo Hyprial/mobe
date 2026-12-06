@@ -232,6 +232,15 @@ def test_retired_link_and_thread_methods_are_not_exposed(http_server) -> None:
         assert (status, body["code"]) == (404, "METHOD_NOT_FOUND"), name
 
 
+def test_member_delivery_recovery_is_not_available_over_http(http_server) -> None:
+    status, _, body = http_server.request("POST", "/daemon/request/message.query", body={"view": "inbox", "from": TARGET})
+    assert status == 200 and "memberDeliveries" not in body["result"]
+    status, _, body = http_server.request("POST", "/daemon/request/message.query", body={"view": "inbox", "deliveryAfter": 0})
+    assert (status, body["code"], body["dispatch"]) == (400, "INVALID_ARGUMENT", "not-dispatched")
+    status, _, body = http_server.request("POST", "/daemon/request/message.member_delivery.retry", body={})
+    assert (status, body["code"], body["dispatch"]) == (404, "METHOD_NOT_FOUND", "not-dispatched")
+
+
 def test_rejection_matrix_distinguishes_local_and_daemon_sources(http_server) -> None:
     status, _, body = http_server.request("POST", "/daemon/request/conversations.list", body={}, token="wrong")
     assert (status, body["code"], body["dispatch"]) == (401, "HTTP_UNAUTHORIZED", "not-dispatched")

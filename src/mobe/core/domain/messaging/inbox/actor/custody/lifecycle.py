@@ -13,6 +13,10 @@ from mobe.core.domain.messaging.inbox.contracts.ports  import (
     AcceptCustodyCommand,
     AckMemberTurnCommand,
     CompleteMemberTurnsCommand,
+    ConfirmMemberDelivery,
+    MemberDeliveryResult,
+    ReserveMemberDelivery,
+    RetryMemberDelivery,
     CompleteReplyReminderCommand,
     MemberTurnsCompleted,
     AcknowledgeCompleted,
@@ -76,7 +80,8 @@ from ..internal import (
     _PendingDispatch,
     _ProjectionState,
 )
-from ..internal import member_turns
+from ..internal import member_deliveries, member_turns
+from mobe.core.domain.messaging.inbox.batch.cursor import cursor_key
 from ..worker import DeliveryIoWorker
 
 class DeliveryCustodyLifecycleMixin:
@@ -325,6 +330,24 @@ class DeliveryCustodyLifecycleMixin:
                 "retire_outbox_receipt",
                 retired,
             )
+            return
+        if isinstance(command, (ReserveMemberDelivery, RetryMemberDelivery)):
+            db = self._service._db
+            now = self._service._now_ms()
+            if isinstance(command, ReserveMemberDelivery):
+                result = member_deliveries.reserve(db, command, now, cursor_key(self._service.database, ""))
+                changed = result["reserved"]
+            else:
+                result = member_deliveries.retry(db, command, now)
+                changed = result["authorized"]
+            version = self._committed_version() if changed else self._version
+            self._publish(MemberDeliveryResult(command.correlation_id, self._generation, version, result))
+            return
+        if isinstance(command, ConfirmMemberDelivery):
+            confirmed, changed = member_deliveries.confirm(self._service._db, command)
+            if changed:
+                self._committed_version()
+            self._publish_bool(command.correlation_id, "confirm_member_delivery", confirmed)
             return
         if isinstance(command, CompleteMemberTurnsCommand):
             ended, count, added = member_turns.complete(self._service._db, command)

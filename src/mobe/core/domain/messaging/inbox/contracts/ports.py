@@ -273,6 +273,47 @@ class EmitAlarmCommand:
 
 
 @dataclass(frozen=True, slots=True)
+class ReserveMemberDelivery:
+    correlation_id: str
+    actor: str
+    member: str
+    launch_id: str
+    delivery_id: str
+    message_ids: tuple[str, ...]
+    recipient_keys: tuple[str, ...]
+    batch_cursor: str | None
+    expected_attempt: int
+
+
+@dataclass(frozen=True, slots=True)
+class ConfirmMemberDelivery:
+    correlation_id: str
+    actor: str
+    member: str
+    launch_id: str
+    delivery_id: str
+    attempt: int
+    turn_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class RetryMemberDelivery:
+    correlation_id: str
+    actor: str
+    member: str
+    delivery_id: str
+    expected_attempt: int
+
+
+@dataclass(frozen=True, slots=True)
+class MemberDeliveryResult:
+    correlation_id: str
+    generation: int
+    version: int
+    result: dict[str, object]
+
+
+@dataclass(frozen=True, slots=True)
 class CompleteMemberTurnsCommand:
     correlation_id: str
     actor: str
@@ -298,7 +339,10 @@ class CompleteReplyReminderCommand:
 
 
 InboxCommand: TypeAlias = (
-    CompleteMemberTurnsCommand
+    ReserveMemberDelivery
+    | ConfirmMemberDelivery
+    | RetryMemberDelivery
+    | CompleteMemberTurnsCommand
     | AckMemberTurnCommand
     | CompleteReplyReminderCommand
     | SubmitMessageCommand
@@ -503,7 +547,8 @@ class MemberTurnsCompleted:
 
 
 InboxEvent: TypeAlias = (
-    MemberTurnsCompleted
+    MemberDeliveryResult
+    | MemberTurnsCompleted
     | SubmissionCompleted
     | ReceiveCompleted
     | AcknowledgeCompleted
