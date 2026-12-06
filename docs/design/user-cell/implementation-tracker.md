@@ -55,7 +55,7 @@
 | D1 | 首版单一受信 issuer，以受信原始 sub 派生 uid。 | jjkysy 与身份接口负责人定案后冻结 UC03 的 wire；多 issuer 方案须同时解决地址碰撞。 |
 | D2 | 用人工指南完成配置、队列、历史和回执核对后，退役每 host 隐藏用户 Agent。 | jjkysy 与 Messaging 接口负责人在 UC09/11 前定案，记录取代旧约定和停收/回退条件。 |
 | D3 | 首版显式指定一台远端接收设备；交接未知暂停跨 owner 推送。 | 2026-12-05 jjkysy 确认沿用既有 PR 决议。交接未确认或旧机仍有未知回执时，本机继续入队，暂停跨设备推送。重试只查询原操作；旧机停收并结清或完成交接后，按期望修订启用新机。[#143 负责人意见](https://github.com/Hyprial/mobe/pull/143#issuecomment-7378962537) · [#147 投递设计](architecture-and-implementation.md) |
-| D4 | 离线端按最后验证的状态和时效限制准入。清理后重放需要可验证的撤销证明或可信快照。 | User、Org、Storage 共同确定机制、保留期和重连条件，并在 UC13 共同验收清理后重放旧快照的结果。 |
+| D4 | yaosh 于 12 月 6 日确认：长期离线设备重连后，只要不能证实当前授权有效且成员资格仍有效，就仅暂停受影响的授权，即使权威方暂时不可达。联网、旧快照和本机 CAS 回执都不能单独恢复准入。 | 产品取舍已定。User、Org、Storage 仍须对齐可信来源、新鲜度证据与两份修订的配对，在 UC13 验证七天清理后重放旧快照仍不恢复权限，且不影响其他有效授权。[决定记录](https://github.com/Hyprial/mobe/pull/144#issuecomment-7459783201) |
 
 按 Allen 的交接 #147（评论 `7380078055`），D1–D3 由 jjkysy 与上述接口负责人定案。已合入的 #142 确定包名 `core`、user kind 薄声明、Engine 承载和 M1–M8。按 #145 的 AST 搬迁设计 拆分机械搬迁和行为变更。UC03/04 同时对齐 cells 和 Storage Port 的公共类型、空间和 writer 校验。#144 对齐组织准入、授权段与空间；#70 和 #60 核对方法覆盖、旧入口及生成物。按实际受影响的接口协调合入顺序。#127 承接普通 Agent 生命周期和 PAC routine。模型绑定归 core/runtime/agent，User Cell 不消费模型 Key 或原生凭据。Teleport 的 User Cell 验收只核对目标侧代表用户的设备及授权。
 
