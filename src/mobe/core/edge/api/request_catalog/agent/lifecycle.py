@@ -185,18 +185,21 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any
+from uuid import uuid4
 
 from mobe.identity import AgentAlreadyRunning, AgentError
 from mobe.kernel import (
     HttpBinding,
     IdempotencySpec,
     IdentityBinding,
+    DaemonRequestError,
     MethodError,
     MethodSpec,
     ipc_errors,
 )
 
 from .entity import AGENT_IDENTITY_SNAPSHOT, agent_status_row
+from ..model.schemas import SAVED_CONFIGURATION
 
 AGENT_CREATE = "agent.create"
 AGENT_STOP = "agent.stop"
@@ -292,6 +295,21 @@ _CREATE_PARAMS = {
             "description": (
                 "Per-harness launch arguments as {harness: [arg, ...]}; the "
                 "handler normalizes the value domain."
+            ),
+        },
+        "modelConfiguration": {
+            "type": "object",
+            "properties": {
+                "model": _STRING,
+                "harness": {"enum": ["pi", "claude", "codex"]},
+                "mode": {"enum": ["headless", "interactive"]},
+                "operationId": _STRING,
+            },
+            "required": ["model", "harness", "mode"],
+            "additionalProperties": False,
+            "description": (
+                "Optional logical model selection. Creation keeps the agent "
+                "identity when this configuration cannot be completed."
             ),
         },
     },
@@ -411,6 +429,49 @@ _CREATE_RESULT = {
             "description": "The Agent record after the harness-bound create.",
         },
         "harnessHandover": _HANDOVER,
+        "modelConfiguration": {
+            "type": "object",
+            "properties": {
+                "operationId": _STRING,
+                "state": {"enum": ["configured", "pending", "failed"]},
+                "binding": {
+                    "oneOf": [
+                        {"type": "null"},
+                        {
+                            "type": "object",
+                            "properties": {
+                                "bindingRef": _STRING,
+                                "bindingRevision": {"type": "integer", "minimum": 1},
+                                "configuration": SAVED_CONFIGURATION,
+                            },
+                            "required": ["bindingRef", "bindingRevision", "configuration"],
+                            "additionalProperties": False,
+                        },
+                    ]
+                },
+                "error": {
+                    "oneOf": [
+                        {"type": "null"},
+                        {
+                            "type": "object",
+                            "properties": {
+                                "code": _STRING,
+                                "phase": _STRING,
+                                "reason": _STRING,
+                            },
+                            "required": ["code", "phase", "reason"],
+                            "additionalProperties": False,
+                        },
+                    ]
+                },
+            },
+            "required": ["operationId", "state", "binding", "error"],
+            "additionalProperties": False,
+            "description": (
+                "Model configuration is a separate step from identity creation. "
+                "A failed step leaves the agent and operation id available for retry."
+            ),
+        },
     },
     "required": ["ok", "created", "agent", "providerDefault"],
     "additionalProperties": False,
@@ -697,9 +758,97 @@ def agent_create(
 ) -> Any:
     from .entity import call_with_legacy_agent_errors
 
-    return call_with_legacy_agent_errors(
+    result = call_with_legacy_agent_errors(
         lambda: app._handle_agent_create_with_default(dict(params))
     )
+    selection = params.get("modelConfiguration")
+    if selection is None:
+        return result
+    return _configure_created_agent(
+        app,
+        params,
+        result,
+        selection,
+        trusted_message_origin=trusted_message_origin,
+    )
+
+
+def _configuration_error(error: Any) -> dict[str, str]:
+    data = getattr(error, "data", None)
+    return {
+        "code": str(getattr(error, "code", ipc_errors.DAEMON_ERROR)),
+        "phase": str(data.get("phase", "bind")) if isinstance(data, Mapping) else "bind",
+        "reason": str(data.get("reason", "configuration-failed"))
+        if isinstance(data, Mapping)
+        else "configuration-failed",
+    }
+
+
+def _configure_created_agent(
+    app: Any,
+    params: Mapping[str, Any],
+    result: Mapping[str, Any],
+    selection: Mapping[str, Any],
+    *,
+    trusted_message_origin: str | None,
+) -> dict[str, Any]:
+    """Complete logical model selection after identity creation.
+
+    Identity creation remains durable when model admission or binding fails.
+    The operation id is returned in every branch so the caller can retry or
+    inspect the partial result without creating another agent.
+    """
+
+    operation_id = selection.get("operationId") or f"agent-create:model:{uuid4().hex}"
+    configuration = {
+        "model": selection["model"],
+        "harness": selection["harness"],
+        "mode": selection["mode"],
+    }
+    status = {
+        "operationId": operation_id,
+        "state": "failed",
+        "binding": None,
+        "error": {
+            "code": ipc_errors.MODEL_CONFIGURATION_INCOMPLETE,
+            "phase": "bind",
+            "reason": "coordination-unavailable",
+        },
+    }
+    try:
+        agent = app.agents.require(params["name"])
+        runtime = getattr(app, "_cell_runtime", None)
+        cell = None if runtime is None else runtime.lookup(agent.cell_id)
+        if cell is None:
+            return {**result, "modelConfiguration": status}
+        state = app.desired_state.model_binding_store.status(agent.agent_id, agent.uri)
+        from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+
+        model_result = METHOD_REGISTRY.invoke(
+            app,
+            "agent.model.configure",
+            {
+                "name": params["name"],
+                "operationId": operation_id,
+                "expectedBindingRevision": (
+                    state.binding.binding_revision if state.binding is not None else 0
+                ),
+                "expectedCellRevision": cell.revision,
+                "configuration": configuration,
+            },
+            trusted_message_origin=trusted_message_origin,
+        )
+        operation = model_result.get("operation")
+        phase = operation.get("phase") if isinstance(operation, Mapping) else None
+        status = {
+            "operationId": operation_id,
+            "state": "configured" if phase == "finalized" else "pending",
+            "binding": model_result.get("binding"),
+            "error": None,
+        }
+    except DaemonRequestError as error:
+        status["error"] = _configuration_error(error)
+    return {**result, "modelConfiguration": status}
 
 
 def agent_stop(

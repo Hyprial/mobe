@@ -48,6 +48,8 @@ Decision record (M-03, 2026-10-31)
 
 from __future__ import annotations
 
+from hashlib import sha256
+
 from mobe.identity import AgentAlreadyRunning, AgentError
 from mobe.kernel import (
     MethodExample,
@@ -104,6 +106,24 @@ _CREATE_AGENT_ROW = {
     key: value
     for key, value in _AGENT_ROW.items()
     if key not in {"activityHints", "lastActiveAtMs"}
+}
+
+_MODEL_INTENT_DIGEST = sha256(SYNTHETIC_CREDENTIAL.encode()).hexdigest()
+_MODEL_CONFIGURATION_RESULT = {
+    "operationId": "agent-create:model:example",
+    "state": "configured",
+    "binding": {
+        "bindingRef": "mb.example",
+        "bindingRevision": 1,
+        "configuration": {
+            "schemaVersion": 2,
+            "model": "hy4-flash",
+            "harness": "pi",
+            "mode": "headless",
+            "intentDigest": _MODEL_INTENT_DIGEST,
+        },
+    },
+    "error": None,
 }
 
 _DEFAULT_CREDENTIAL = {
@@ -430,6 +450,30 @@ _AGENT_CREATE = MethodExampleSet(
                     "credentialSource": "setup-token",
                     "defaultCredential": _DEFAULT_CREDENTIAL,
                 },
+            },
+        ),
+        MethodExample(
+            name="new-agent-with-model-selection",
+            kind="success",
+            description=(
+                "identity creation and logical model binding return one durable "
+                "operation status"
+            ),
+            params={
+                "name": _AGENT,
+                "modelConfiguration": {
+                    "model": "hy4-flash",
+                    "harness": "pi",
+                    "mode": "headless",
+                    "operationId": "agent-create:model:example",
+                },
+            },
+            result={
+                "ok": True,
+                "created": True,
+                "agent": _CREATE_AGENT_ROW,
+                "providerDefault": None,
+                "modelConfiguration": _MODEL_CONFIGURATION_RESULT,
             },
         ),
         MethodExample(

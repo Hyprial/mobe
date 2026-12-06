@@ -8108,6 +8108,19 @@
                     "name": "worker"
                   }
                 },
+                "new-agent-with-model-selection": {
+                  "description": "identity creation and logical model binding return one durable operation status",
+                  "summary": "new-agent-with-model-selection",
+                  "value": {
+                    "modelConfiguration": {
+                      "harness": "pi",
+                      "mode": "headless",
+                      "model": "hy4-flash",
+                      "operationId": "agent-create:model:example"
+                    },
+                    "name": "worker"
+                  }
+                },
                 "reused-existing": {
                   "description": "existing=\"reuse\" hands back the registered agent",
                   "summary": "reused-existing",
@@ -8135,6 +8148,15 @@
                   },
                   {
                     "existing": "reuse",
+                    "name": "worker"
+                  },
+                  {
+                    "modelConfiguration": {
+                      "harness": "pi",
+                      "mode": "headless",
+                      "model": "hy4-flash",
+                      "operationId": "agent-create:model:example"
+                    },
                     "name": "worker"
                   },
                   {
@@ -8238,6 +8260,39 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "modelConfiguration": {
+                    "additionalProperties": false,
+                    "description": "Optional logical model selection. Creation keeps the agent identity when this configuration cannot be completed.",
+                    "properties": {
+                      "harness": {
+                        "enum": [
+                          "pi",
+                          "claude",
+                          "codex"
+                        ]
+                      },
+                      "mode": {
+                        "enum": [
+                          "headless",
+                          "interactive"
+                        ]
+                      },
+                      "model": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "operationId": {
+                        "minLength": 1,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "model",
+                      "harness",
+                      "mode"
+                    ],
+                    "type": "object"
                   },
                   "name": {
                     "description": "Agent name, unique on this machine; required first.",
@@ -8351,6 +8406,50 @@
                         },
                         "provider": "claude"
                       }
+                    },
+                    {
+                      "agent": {
+                        "actor": "worker",
+                        "capabilities": {},
+                        "config": null,
+                        "createdAtMs": 1760000000000,
+                        "cwd": "/work/worker",
+                        "harness": "claude",
+                        "harnessArgs": {},
+                        "heartbeatAgeSeconds": null,
+                        "hosted": false,
+                        "hostedBy": null,
+                        "lastHarness": "claude",
+                        "lastSessionId": null,
+                        "machine": "node-1",
+                        "model": null,
+                        "owner": "acme",
+                        "preferredHarness": "claude",
+                        "provider": "claude",
+                        "runtime": null,
+                        "sessionId": null,
+                        "status": "ready",
+                        "uri": "agent:acme:node-1:worker"
+                      },
+                      "created": true,
+                      "modelConfiguration": {
+                        "binding": {
+                          "bindingRef": "mb.example",
+                          "bindingRevision": 1,
+                          "configuration": {
+                            "harness": "pi",
+                            "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+                            "mode": "headless",
+                            "model": "hy4-flash",
+                            "schemaVersion": 2
+                          }
+                        },
+                        "error": null,
+                        "operationId": "agent-create:model:example",
+                        "state": "configured"
+                      },
+                      "ok": true,
+                      "providerDefault": null
                     },
                     {
                       "agent": {
@@ -9040,6 +9139,124 @@
                         "nextHarness",
                         "contextCarriedOver",
                         "notice"
+                      ],
+                      "type": "object"
+                    },
+                    "modelConfiguration": {
+                      "additionalProperties": false,
+                      "description": "Model configuration is a separate step from identity creation. A failed step leaves the agent and operation id available for retry.",
+                      "properties": {
+                        "binding": {
+                          "oneOf": [
+                            {
+                              "type": "null"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "bindingRef": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "bindingRevision": {
+                                  "minimum": 1,
+                                  "type": "integer"
+                                },
+                                "configuration": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "harness": {
+                                      "enum": [
+                                        "pi",
+                                        "claude",
+                                        "codex"
+                                      ]
+                                    },
+                                    "intentDigest": {
+                                      "pattern": "^[0-9a-f]{64}$",
+                                      "type": "string"
+                                    },
+                                    "mode": {
+                                      "enum": [
+                                        "headless",
+                                        "interactive"
+                                      ]
+                                    },
+                                    "model": {
+                                      "maxLength": 512,
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "schemaVersion": {
+                                      "const": 2
+                                    }
+                                  },
+                                  "required": [
+                                    "schemaVersion",
+                                    "model",
+                                    "harness",
+                                    "mode",
+                                    "intentDigest"
+                                  ],
+                                  "type": "object"
+                                }
+                              },
+                              "required": [
+                                "bindingRef",
+                                "bindingRevision",
+                                "configuration"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "error": {
+                          "oneOf": [
+                            {
+                              "type": "null"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "code": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "phase": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "reason": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "code",
+                                "phase",
+                                "reason"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "operationId": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "state": {
+                          "enum": [
+                            "configured",
+                            "pending",
+                            "failed"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "operationId",
+                        "state",
+                        "binding",
+                        "error"
                       ],
                       "type": "object"
                     },
@@ -10062,6 +10279,64 @@
                 },
                 "provider": "claude"
               }
+            }
+          },
+          {
+            "description": "identity creation and logical model binding return one durable operation status",
+            "kind": "success",
+            "name": "new-agent-with-model-selection",
+            "params": {
+              "modelConfiguration": {
+                "harness": "pi",
+                "mode": "headless",
+                "model": "hy4-flash",
+                "operationId": "agent-create:model:example"
+              },
+              "name": "worker"
+            },
+            "result": {
+              "agent": {
+                "actor": "worker",
+                "capabilities": {},
+                "config": null,
+                "createdAtMs": 1760000000000,
+                "cwd": "/work/worker",
+                "harness": "claude",
+                "harnessArgs": {},
+                "heartbeatAgeSeconds": null,
+                "hosted": false,
+                "hostedBy": null,
+                "lastHarness": "claude",
+                "lastSessionId": null,
+                "machine": "node-1",
+                "model": null,
+                "owner": "acme",
+                "preferredHarness": "claude",
+                "provider": "claude",
+                "runtime": null,
+                "sessionId": null,
+                "status": "ready",
+                "uri": "agent:acme:node-1:worker"
+              },
+              "created": true,
+              "modelConfiguration": {
+                "binding": {
+                  "bindingRef": "mb.example",
+                  "bindingRevision": 1,
+                  "configuration": {
+                    "harness": "pi",
+                    "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+                    "mode": "headless",
+                    "model": "hy4-flash",
+                    "schemaVersion": 2
+                  }
+                },
+                "error": null,
+                "operationId": "agent-create:model:example",
+                "state": "configured"
+              },
+              "ok": true,
+              "providerDefault": null
             }
           },
           {
@@ -12987,19 +13262,6 @@
                             "configuration": {
                               "additionalProperties": false,
                               "properties": {
-                                "authKind": {
-                                  "const": "connection"
-                                },
-                                "configRevision": {
-                                  "maximum": 9007199254740991,
-                                  "minimum": 1,
-                                  "type": "integer"
-                                },
-                                "connectionRef": {
-                                  "maxLength": 512,
-                                  "minLength": 1,
-                                  "type": "string"
-                                },
                                 "harness": {
                                   "enum": [
                                     "pi",
@@ -13021,15 +13283,16 @@
                                   "maxLength": 512,
                                   "minLength": 1,
                                   "type": "string"
+                                },
+                                "schemaVersion": {
+                                  "const": 2
                                 }
                               },
                               "required": [
-                                "authKind",
+                                "schemaVersion",
                                 "model",
                                 "harness",
                                 "mode",
-                                "connectionRef",
-                                "configRevision",
                                 "intentDigest"
                               ],
                               "type": "object"
@@ -13313,7 +13576,8 @@
                             },
                             "reason": {
                               "enum": [
-                                "invalid-connection",
+                                "invalid-selection",
+                                "binding-format",
                                 "operation-limit-setting"
                               ]
                             }
@@ -13452,6 +13716,74 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
+                          "const": "SERVICE_UNAVAILABLE"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "phase": {
+                              "const": "validate"
+                            },
+                            "reason": {
+                              "enum": [
+                                "gateway-unavailable"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "phase",
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "TARGET_NOT_FOUND"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "phase": {
+                              "const": "validate"
+                            },
+                            "reason": {
+                              "enum": [
+                                "model-not-found"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "phase",
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
                           "const": "MODEL_COMBINATION_UNSUPPORTED"
                         },
                         "data": {
@@ -13463,7 +13795,8 @@
                             "reason": {
                               "enum": [
                                 "runtime-option",
-                                "mode"
+                                "mode",
+                                "harness"
                               ]
                             }
                           },
@@ -13636,9 +13969,6 @@
                   "summary": "foreign-caller",
                   "value": {
                     "configuration": {
-                      "authKind": "connection",
-                      "configRevision": 1,
-                      "connectionRef": "example-connection",
                       "harness": "pi",
                       "mode": "headless",
                       "model": "hy4-flash"
@@ -13654,9 +13984,6 @@
                   "summary": "read-back",
                   "value": {
                     "configuration": {
-                      "authKind": "connection",
-                      "configRevision": 1,
-                      "connectionRef": "example-connection",
                       "harness": "pi",
                       "mode": "headless",
                       "model": "hy4-flash"
@@ -13672,9 +13999,6 @@
                   "summary": "unreadable-binding",
                   "value": {
                     "configuration": {
-                      "authKind": "connection",
-                      "configRevision": 1,
-                      "connectionRef": "example-connection",
                       "harness": "pi",
                       "mode": "headless",
                       "model": "hy4-flash"
@@ -13691,9 +14015,6 @@
                 "examples": [
                   {
                     "configuration": {
-                      "authKind": "connection",
-                      "configRevision": 1,
-                      "connectionRef": "example-connection",
                       "harness": "pi",
                       "mode": "headless",
                       "model": "hy4-flash"
@@ -13705,9 +14026,6 @@
                   },
                   {
                     "configuration": {
-                      "authKind": "connection",
-                      "configRevision": 1,
-                      "connectionRef": "example-connection",
                       "harness": "pi",
                       "mode": "headless",
                       "model": "hy4-flash"
@@ -13719,9 +14037,6 @@
                   },
                   {
                     "configuration": {
-                      "authKind": "connection",
-                      "configRevision": 1,
-                      "connectionRef": "example-connection",
                       "harness": "pi",
                       "mode": "headless",
                       "model": "hy4-flash"
@@ -13736,19 +14051,6 @@
                   "configuration": {
                     "additionalProperties": false,
                     "properties": {
-                      "authKind": {
-                        "const": "connection"
-                      },
-                      "configRevision": {
-                        "maximum": 9007199254740991,
-                        "minimum": 1,
-                        "type": "integer"
-                      },
-                      "connectionRef": {
-                        "maxLength": 512,
-                        "minLength": 1,
-                        "type": "string"
-                      },
                       "harness": {
                         "enum": [
                           "pi",
@@ -13769,12 +14071,9 @@
                       }
                     },
                     "required": [
-                      "authKind",
                       "model",
                       "harness",
-                      "mode",
-                      "connectionRef",
-                      "configRevision"
+                      "mode"
                     ],
                     "type": "object"
                   },
@@ -13830,13 +14129,11 @@
                         "bindingRef": "mb.example",
                         "bindingRevision": 1,
                         "configuration": {
-                          "authKind": "connection",
-                          "configRevision": 1,
-                          "connectionRef": "example-connection",
                           "harness": "pi",
                           "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
                           "mode": "headless",
-                          "model": "hy4-flash"
+                          "model": "hy4-flash",
+                          "schemaVersion": 2
                         }
                       },
                       "cell": {
@@ -13887,19 +14184,6 @@
                             "configuration": {
                               "additionalProperties": false,
                               "properties": {
-                                "authKind": {
-                                  "const": "connection"
-                                },
-                                "configRevision": {
-                                  "maximum": 9007199254740991,
-                                  "minimum": 1,
-                                  "type": "integer"
-                                },
-                                "connectionRef": {
-                                  "maxLength": 512,
-                                  "minLength": 1,
-                                  "type": "string"
-                                },
                                 "harness": {
                                   "enum": [
                                     "pi",
@@ -13921,15 +14205,16 @@
                                   "maxLength": 512,
                                   "minLength": 1,
                                   "type": "string"
+                                },
+                                "schemaVersion": {
+                                  "const": 2
                                 }
                               },
                               "required": [
-                                "authKind",
+                                "schemaVersion",
                                 "model",
                                 "harness",
                                 "mode",
-                                "connectionRef",
-                                "configRevision",
                                 "intentDigest"
                               ],
                               "type": "object"
@@ -14213,7 +14498,8 @@
                             },
                             "reason": {
                               "enum": [
-                                "invalid-connection",
+                                "invalid-selection",
+                                "binding-format",
                                 "operation-limit-setting"
                               ]
                             }
@@ -14352,6 +14638,74 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
+                          "const": "SERVICE_UNAVAILABLE"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "phase": {
+                              "const": "validate"
+                            },
+                            "reason": {
+                              "enum": [
+                                "gateway-unavailable"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "phase",
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "TARGET_NOT_FOUND"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "phase": {
+                              "const": "validate"
+                            },
+                            "reason": {
+                              "enum": [
+                                "model-not-found"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "phase",
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
                           "const": "MODEL_COMBINATION_UNSUPPORTED"
                         },
                         "data": {
@@ -14363,7 +14717,8 @@
                             "reason": {
                               "enum": [
                                 "runtime-option",
-                                "mode"
+                                "mode",
+                                "harness"
                               ]
                             }
                           },
@@ -14442,9 +14797,6 @@
             "name": "read-back",
             "params": {
               "configuration": {
-                "authKind": "connection",
-                "configRevision": 1,
-                "connectionRef": "example-connection",
                 "harness": "pi",
                 "mode": "headless",
                 "model": "hy4-flash"
@@ -14460,13 +14812,11 @@
                 "bindingRef": "mb.example",
                 "bindingRevision": 1,
                 "configuration": {
-                  "authKind": "connection",
-                  "configRevision": 1,
-                  "connectionRef": "example-connection",
                   "harness": "pi",
                   "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
                   "mode": "headless",
-                  "model": "hy4-flash"
+                  "model": "hy4-flash",
+                  "schemaVersion": 2
                 }
               },
               "cell": {
@@ -14510,9 +14860,6 @@
             "name": "foreign-caller",
             "params": {
               "configuration": {
-                "authKind": "connection",
-                "configRevision": 1,
-                "connectionRef": "example-connection",
                 "harness": "pi",
                 "mode": "headless",
                 "model": "hy4-flash"
@@ -14537,9 +14884,6 @@
             "name": "unreadable-binding",
             "params": {
               "configuration": {
-                "authKind": "connection",
-                "configRevision": 1,
-                "connectionRef": "example-connection",
                 "harness": "pi",
                 "mode": "headless",
                 "model": "hy4-flash"
@@ -14668,13 +15012,11 @@
                         "bindingRef": "mb.example",
                         "bindingRevision": 1,
                         "configuration": {
-                          "authKind": "connection",
-                          "configRevision": 1,
-                          "connectionRef": "example-connection",
                           "harness": "pi",
                           "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
                           "mode": "headless",
-                          "model": "hy4-flash"
+                          "model": "hy4-flash",
+                          "schemaVersion": 2
                         }
                       },
                       "cell": {
@@ -14725,19 +15067,6 @@
                             "configuration": {
                               "additionalProperties": false,
                               "properties": {
-                                "authKind": {
-                                  "const": "connection"
-                                },
-                                "configRevision": {
-                                  "maximum": 9007199254740991,
-                                  "minimum": 1,
-                                  "type": "integer"
-                                },
-                                "connectionRef": {
-                                  "maxLength": 512,
-                                  "minLength": 1,
-                                  "type": "string"
-                                },
                                 "harness": {
                                   "enum": [
                                     "pi",
@@ -14759,15 +15088,16 @@
                                   "maxLength": 512,
                                   "minLength": 1,
                                   "type": "string"
+                                },
+                                "schemaVersion": {
+                                  "const": 2
                                 }
                               },
                               "required": [
-                                "authKind",
+                                "schemaVersion",
                                 "model",
                                 "harness",
                                 "mode",
-                                "connectionRef",
-                                "configRevision",
                                 "intentDigest"
                               ],
                               "type": "object"
@@ -15051,7 +15381,8 @@
                             },
                             "reason": {
                               "enum": [
-                                "invalid-connection",
+                                "invalid-selection",
+                                "binding-format",
                                 "operation-limit-setting"
                               ]
                             }
@@ -15190,6 +15521,74 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
+                          "const": "SERVICE_UNAVAILABLE"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "phase": {
+                              "const": "validate"
+                            },
+                            "reason": {
+                              "enum": [
+                                "gateway-unavailable"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "phase",
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "TARGET_NOT_FOUND"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "phase": {
+                              "const": "validate"
+                            },
+                            "reason": {
+                              "enum": [
+                                "model-not-found"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "phase",
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
                           "const": "MODEL_COMBINATION_UNSUPPORTED"
                         },
                         "data": {
@@ -15201,7 +15600,8 @@
                             "reason": {
                               "enum": [
                                 "runtime-option",
-                                "mode"
+                                "mode",
+                                "harness"
                               ]
                             }
                           },
@@ -15345,13 +15745,11 @@
                 "bindingRef": "mb.example",
                 "bindingRevision": 1,
                 "configuration": {
-                  "authKind": "connection",
-                  "configRevision": 1,
-                  "connectionRef": "example-connection",
                   "harness": "pi",
                   "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
                   "mode": "headless",
-                  "model": "hy4-flash"
+                  "model": "hy4-flash",
+                  "schemaVersion": 2
                 }
               },
               "cell": {
@@ -93466,6 +93864,39 @@
               "null"
             ]
           },
+          "modelConfiguration": {
+            "additionalProperties": false,
+            "description": "Optional logical model selection. Creation keeps the agent identity when this configuration cannot be completed.",
+            "properties": {
+              "harness": {
+                "enum": [
+                  "pi",
+                  "claude",
+                  "codex"
+                ]
+              },
+              "mode": {
+                "enum": [
+                  "headless",
+                  "interactive"
+                ]
+              },
+              "model": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "operationId": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "model",
+              "harness",
+              "mode"
+            ],
+            "type": "object"
+          },
           "name": {
             "description": "Agent name, unique on this machine; required first.",
             "minLength": 1,
@@ -94166,6 +94597,124 @@
             ],
             "type": "object"
           },
+          "modelConfiguration": {
+            "additionalProperties": false,
+            "description": "Model configuration is a separate step from identity creation. A failed step leaves the agent and operation id available for retry.",
+            "properties": {
+              "binding": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "bindingRef": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "bindingRevision": {
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "configuration": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "harness": {
+                            "enum": [
+                              "pi",
+                              "claude",
+                              "codex"
+                            ]
+                          },
+                          "intentDigest": {
+                            "pattern": "^[0-9a-f]{64}$",
+                            "type": "string"
+                          },
+                          "mode": {
+                            "enum": [
+                              "headless",
+                              "interactive"
+                            ]
+                          },
+                          "model": {
+                            "maxLength": 512,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "schemaVersion": {
+                            "const": 2
+                          }
+                        },
+                        "required": [
+                          "schemaVersion",
+                          "model",
+                          "harness",
+                          "mode",
+                          "intentDigest"
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "bindingRef",
+                      "bindingRevision",
+                      "configuration"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "error": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "code": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "phase": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "reason": {
+                        "minLength": 1,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "code",
+                      "phase",
+                      "reason"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "operationId": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "configured",
+                  "pending",
+                  "failed"
+                ]
+              }
+            },
+            "required": [
+              "operationId",
+              "state",
+              "binding",
+              "error"
+            ],
+            "type": "object"
+          },
           "ok": {
             "const": true
           },
@@ -94701,6 +95250,64 @@
               },
               "provider": "claude"
             }
+          }
+        },
+        {
+          "description": "identity creation and logical model binding return one durable operation status",
+          "kind": "success",
+          "name": "new-agent-with-model-selection",
+          "params": {
+            "modelConfiguration": {
+              "harness": "pi",
+              "mode": "headless",
+              "model": "hy4-flash",
+              "operationId": "agent-create:model:example"
+            },
+            "name": "worker"
+          },
+          "result": {
+            "agent": {
+              "actor": "worker",
+              "capabilities": {},
+              "config": null,
+              "createdAtMs": 1760000000000,
+              "cwd": "/work/worker",
+              "harness": "claude",
+              "harnessArgs": {},
+              "heartbeatAgeSeconds": null,
+              "hosted": false,
+              "hostedBy": null,
+              "lastHarness": "claude",
+              "lastSessionId": null,
+              "machine": "node-1",
+              "model": null,
+              "owner": "acme",
+              "preferredHarness": "claude",
+              "provider": "claude",
+              "runtime": null,
+              "sessionId": null,
+              "status": "ready",
+              "uri": "agent:acme:node-1:worker"
+            },
+            "created": true,
+            "modelConfiguration": {
+              "binding": {
+                "bindingRef": "mb.example",
+                "bindingRevision": 1,
+                "configuration": {
+                  "harness": "pi",
+                  "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+                  "mode": "headless",
+                  "model": "hy4-flash",
+                  "schemaVersion": 2
+                }
+              },
+              "error": null,
+              "operationId": "agent-create:model:example",
+              "state": "configured"
+            },
+            "ok": true,
+            "providerDefault": null
           }
         },
         {
@@ -99981,7 +100588,8 @@
               },
               "reason": {
                 "enum": [
-                  "invalid-connection",
+                  "invalid-selection",
+                  "binding-format",
                   "operation-limit-setting"
                 ]
               }
@@ -100073,6 +100681,50 @@
           "description": ""
         },
         {
+          "code": "SERVICE_UNAVAILABLE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "phase": {
+                "const": "validate"
+              },
+              "reason": {
+                "enum": [
+                  "gateway-unavailable"
+                ]
+              }
+            },
+            "required": [
+              "phase",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "TARGET_NOT_FOUND",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "phase": {
+                "const": "validate"
+              },
+              "reason": {
+                "enum": [
+                  "model-not-found"
+                ]
+              }
+            },
+            "required": [
+              "phase",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
           "code": "MODEL_COMBINATION_UNSUPPORTED",
           "dataSchema": {
             "additionalProperties": false,
@@ -100083,7 +100735,8 @@
               "reason": {
                 "enum": [
                   "runtime-option",
-                  "mode"
+                  "mode",
+                  "harness"
                 ]
               }
             },
@@ -100195,19 +100848,6 @@
                   "configuration": {
                     "additionalProperties": false,
                     "properties": {
-                      "authKind": {
-                        "const": "connection"
-                      },
-                      "configRevision": {
-                        "maximum": 9007199254740991,
-                        "minimum": 1,
-                        "type": "integer"
-                      },
-                      "connectionRef": {
-                        "maxLength": 512,
-                        "minLength": 1,
-                        "type": "string"
-                      },
                       "harness": {
                         "enum": [
                           "pi",
@@ -100229,15 +100869,16 @@
                         "maxLength": 512,
                         "minLength": 1,
                         "type": "string"
+                      },
+                      "schemaVersion": {
+                        "const": 2
                       }
                     },
                     "required": [
-                      "authKind",
+                      "schemaVersion",
                       "model",
                       "harness",
                       "mode",
-                      "connectionRef",
-                      "configRevision",
                       "intentDigest"
                     ],
                     "type": "object"
@@ -100519,7 +101160,8 @@
               },
               "reason": {
                 "enum": [
-                  "invalid-connection",
+                  "invalid-selection",
+                  "binding-format",
                   "operation-limit-setting"
                 ]
               }
@@ -100611,6 +101253,50 @@
           "description": ""
         },
         {
+          "code": "SERVICE_UNAVAILABLE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "phase": {
+                "const": "validate"
+              },
+              "reason": {
+                "enum": [
+                  "gateway-unavailable"
+                ]
+              }
+            },
+            "required": [
+              "phase",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "TARGET_NOT_FOUND",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "phase": {
+                "const": "validate"
+              },
+              "reason": {
+                "enum": [
+                  "model-not-found"
+                ]
+              }
+            },
+            "required": [
+              "phase",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
           "code": "MODEL_COMBINATION_UNSUPPORTED",
           "dataSchema": {
             "additionalProperties": false,
@@ -100621,7 +101307,8 @@
               "reason": {
                 "enum": [
                   "runtime-option",
-                  "mode"
+                  "mode",
+                  "harness"
                 ]
               }
             },
@@ -100679,19 +101366,6 @@
           "configuration": {
             "additionalProperties": false,
             "properties": {
-              "authKind": {
-                "const": "connection"
-              },
-              "configRevision": {
-                "maximum": 9007199254740991,
-                "minimum": 1,
-                "type": "integer"
-              },
-              "connectionRef": {
-                "maxLength": 512,
-                "minLength": 1,
-                "type": "string"
-              },
               "harness": {
                 "enum": [
                   "pi",
@@ -100712,12 +101386,9 @@
               }
             },
             "required": [
-              "authKind",
               "model",
               "harness",
-              "mode",
-              "connectionRef",
-              "configRevision"
+              "mode"
             ],
             "type": "object"
           },
@@ -100785,19 +101456,6 @@
                   "configuration": {
                     "additionalProperties": false,
                     "properties": {
-                      "authKind": {
-                        "const": "connection"
-                      },
-                      "configRevision": {
-                        "maximum": 9007199254740991,
-                        "minimum": 1,
-                        "type": "integer"
-                      },
-                      "connectionRef": {
-                        "maxLength": 512,
-                        "minLength": 1,
-                        "type": "string"
-                      },
                       "harness": {
                         "enum": [
                           "pi",
@@ -100819,15 +101477,16 @@
                         "maxLength": 512,
                         "minLength": 1,
                         "type": "string"
+                      },
+                      "schemaVersion": {
+                        "const": 2
                       }
                     },
                     "required": [
-                      "authKind",
+                      "schemaVersion",
                       "model",
                       "harness",
                       "mode",
-                      "connectionRef",
-                      "configRevision",
                       "intentDigest"
                     ],
                     "type": "object"
@@ -100987,9 +101646,6 @@
           "name": "read-back",
           "params": {
             "configuration": {
-              "authKind": "connection",
-              "configRevision": 1,
-              "connectionRef": "example-connection",
               "harness": "pi",
               "mode": "headless",
               "model": "hy4-flash"
@@ -101005,13 +101661,11 @@
               "bindingRef": "mb.example",
               "bindingRevision": 1,
               "configuration": {
-                "authKind": "connection",
-                "configRevision": 1,
-                "connectionRef": "example-connection",
                 "harness": "pi",
                 "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
                 "mode": "headless",
-                "model": "hy4-flash"
+                "model": "hy4-flash",
+                "schemaVersion": 2
               }
             },
             "cell": {
@@ -101055,9 +101709,6 @@
           "name": "foreign-caller",
           "params": {
             "configuration": {
-              "authKind": "connection",
-              "configRevision": 1,
-              "connectionRef": "example-connection",
               "harness": "pi",
               "mode": "headless",
               "model": "hy4-flash"
@@ -101082,9 +101733,6 @@
           "name": "unreadable-binding",
           "params": {
             "configuration": {
-              "authKind": "connection",
-              "configRevision": 1,
-              "connectionRef": "example-connection",
               "harness": "pi",
               "mode": "headless",
               "model": "hy4-flash"
@@ -101148,7 +101796,8 @@
               },
               "reason": {
                 "enum": [
-                  "invalid-connection",
+                  "invalid-selection",
+                  "binding-format",
                   "operation-limit-setting"
                 ]
               }
@@ -101240,6 +101889,50 @@
           "description": ""
         },
         {
+          "code": "SERVICE_UNAVAILABLE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "phase": {
+                "const": "validate"
+              },
+              "reason": {
+                "enum": [
+                  "gateway-unavailable"
+                ]
+              }
+            },
+            "required": [
+              "phase",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "TARGET_NOT_FOUND",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "phase": {
+                "const": "validate"
+              },
+              "reason": {
+                "enum": [
+                  "model-not-found"
+                ]
+              }
+            },
+            "required": [
+              "phase",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
           "code": "MODEL_COMBINATION_UNSUPPORTED",
           "dataSchema": {
             "additionalProperties": false,
@@ -101250,7 +101943,8 @@
               "reason": {
                 "enum": [
                   "runtime-option",
-                  "mode"
+                  "mode",
+                  "harness"
                 ]
               }
             },
@@ -101355,19 +102049,6 @@
                   "configuration": {
                     "additionalProperties": false,
                     "properties": {
-                      "authKind": {
-                        "const": "connection"
-                      },
-                      "configRevision": {
-                        "maximum": 9007199254740991,
-                        "minimum": 1,
-                        "type": "integer"
-                      },
-                      "connectionRef": {
-                        "maxLength": 512,
-                        "minLength": 1,
-                        "type": "string"
-                      },
                       "harness": {
                         "enum": [
                           "pi",
@@ -101389,15 +102070,16 @@
                         "maxLength": 512,
                         "minLength": 1,
                         "type": "string"
+                      },
+                      "schemaVersion": {
+                        "const": 2
                       }
                     },
                     "required": [
-                      "authKind",
+                      "schemaVersion",
                       "model",
                       "harness",
                       "mode",
-                      "connectionRef",
-                      "configRevision",
                       "intentDigest"
                     ],
                     "type": "object"
@@ -101622,13 +102304,11 @@
               "bindingRef": "mb.example",
               "bindingRevision": 1,
               "configuration": {
-                "authKind": "connection",
-                "configRevision": 1,
-                "connectionRef": "example-connection",
                 "harness": "pi",
                 "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
                 "mode": "headless",
-                "model": "hy4-flash"
+                "model": "hy4-flash",
+                "schemaVersion": 2
               }
             },
             "cell": {

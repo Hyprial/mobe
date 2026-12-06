@@ -16,13 +16,12 @@ def obj(properties, required=None):
 
 
 CONFIGURATION = obj({
-    "authKind": {"const": "connection"}, "model": TEXT,
+    "model": TEXT,
     "harness": {"enum": ["pi", "claude", "codex"]},
     "mode": {"enum": ["headless", "interactive"]},
-    "connectionRef": TEXT, "configRevision": POSITIVE,
 })
 SAVED_CONFIGURATION = obj({
-    **CONFIGURATION["properties"],
+    "schemaVersion": {"const": 2}, **CONFIGURATION["properties"],
     "intentDigest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
 })
 TARGET = {"name": TEXT, "member": TEXT, "operationId": TEXT}
@@ -54,13 +53,15 @@ ERRORS = tuple(MethodError(code) for code in (
     codes.DAEMON_ERROR,
 )) + tuple(MethodError(code, obj({"phase": {"const": phase}, "reason": {"enum": reasons}}))
     for code, phase, reasons in (
-        (codes.MODEL_CONFIGURATION_INVALID, "validate", ["invalid-connection", "operation-limit-setting"]),
+        (codes.MODEL_CONFIGURATION_INVALID, "validate", ["invalid-selection", "binding-format", "operation-limit-setting"]),
         (codes.MODEL_CONFIGURATION_CONFLICT, "bind", ["revision-mismatch", "cell-revision-mismatch",
             "cell-intent-mismatch", "operation-digest-mismatch", "operation-already-completed",
             "agent-incarnation-changed"]),
         (codes.MODEL_CONFIGURATION_INCOMPLETE, "bind", ["state-unreadable", "destroy-cleanup-pending",
             "operation-in-progress", "cell-outcome-unknown", "coordination-unavailable"]),
         (codes.MODEL_AUTH_UNAVAILABLE, "authorize", ["missing", "revoked", "unreadable", "ambiguous"]),
-        (codes.MODEL_COMBINATION_UNSUPPORTED, "admission", ["runtime-option", "mode"]),
+        (codes.SERVICE_UNAVAILABLE, "validate", ["gateway-unavailable"]),
+        (codes.TARGET_NOT_FOUND, "validate", ["model-not-found"]),
+        (codes.MODEL_COMBINATION_UNSUPPORTED, "admission", ["runtime-option", "mode", "harness"]),
         (codes.MODEL_OPERATION_CAPACITY_EXCEEDED, "bind", ["operation-capacity"]),
     ))

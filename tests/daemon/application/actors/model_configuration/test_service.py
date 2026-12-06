@@ -7,19 +7,59 @@ import pytest
 
 from mobe.kernel import DaemonRequestError
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
-from tests.daemon.application.actors.model_binding.test_connection import configured as configured
 from tests.daemon.application.actors.model_binding.test_destroy import app as app
-from tests.identity.agents.home.roots.lifecycle.support import _isolated_environment as _isolated_environment
+from mobe.core.domain.cells.model import Cell, CellBinding, CellMember, CellScope
+from tests.daemon.cells.runtime.cell_runtime_support import authority_for
+from tests.identity.agents.home.roots.lifecycle.support import (
+    _OPEN_APPLICATIONS,
+    _close_application,
+    _isolated_environment as _isolated_environment,
+)
+
+
+class Provider:
+    def __init__(self):
+        self.models = ("qwen3.7-flash", "hy4-flash")
+
+    def list_models(self):
+        if self.models is None:
+            from mobe.core.runtime.ports import ModelProviderError
+
+            raise ModelProviderError("gateway_offline")
+        return self.models
+
+
+@pytest.fixture
+def configured(app, request):
+    from mobe.core.app.composition.cells import close_cell_runtime
+
+    agent = app.agents.require("worker")
+    close_cell_runtime(app)
+    cell = Cell(
+        agent.cell_id,
+        "agent",
+        authority_for("user:owner"),
+        CellScope.owner(),
+        CellBinding.subject(agent.agent_id),
+        members=(CellMember(agent.uri, "harness"),),
+        params={"cell.members": {agent.uri: {"kind": "pi", "model": "hy4-flash"}}},
+    )
+    app._cell_runtime = SimpleNamespace(
+        lookup=lambda _id: cell,
+        identity=SimpleNamespace(authority=cell.authority),
+    )
+    app.model_provider = Provider()
+    request.addfinalizer(
+        lambda: _close_application(app) if app in _OPEN_APPLICATIONS else None
+    )
+    return app, None, None, None, cell
 
 
 def params(configured):
     app, _, _, _, cell = configured
-    agent = app.agents.require("worker")
-    current = app.desired_state.model_binding_store.status(agent.agent_id, agent.uri).binding
-    config = current.configuration.to_json()
-    config.pop("intentDigest")
-    config["model"] = "qwen3.7-flash"
-    return {"name": "worker", "operationId": "configure-next", "expectedBindingRevision": 1,
+    app.model_provider = Provider()
+    config = {"model": "qwen3.7-flash", "harness": "pi", "mode": "headless"}
+    return {"name": "worker", "operationId": "configure-next", "expectedBindingRevision": 0,
             "expectedCellRevision": cell.revision, "configuration": config}
 
 
@@ -46,7 +86,7 @@ def test_operator_configure_and_status_return_metadata_without_key(configured):
     request = params(configured)
     result = invoke(app, "configure", request)
     assert result["operation"]["phase"] == "finalized"
-    assert result["binding"]["bindingRevision"] == 2
+    assert result["binding"]["bindingRevision"] == 1
     assert result["binding"]["configuration"]["model"] == "qwen3.7-flash"
     assert "synthetic-bound-key" not in str(result)
     assert len(calls) == 1
@@ -78,15 +118,19 @@ def test_foreign_agent_refused_before_secret_reads(configured, monkeypatch):
     assert error.value.code == "TARGET_NOT_AUTHORIZED"
 
 
-def test_revoked_connection_is_not_saved_and_unsupported_combo_is_explicit(configured):
+def test_unavailable_gateway_is_not_saved_and_unsupported_combo_is_explicit(configured):
     app = configured[0]
     request = params(configured)
-    app._agent_registry.revoke_secret_grant("worker", "model")
+    app.model_provider.models = None
     with pytest.raises(DaemonRequestError) as error:
         invoke(app, "configure", request)
-    assert error.value.code == "MODEL_AUTH_UNAVAILABLE"
+    assert error.value.code == "SERVICE_UNAVAILABLE"
     agent = app.agents.require("worker")
     assert app.desired_state.model_binding_store.status(agent.agent_id, agent.uri).pending is None
+    app.model_provider.models = ("other",)
+    with pytest.raises(DaemonRequestError) as error:
+        invoke(app, "configure", request)
+    assert error.value.code == "TARGET_NOT_FOUND"
     request["configuration"]["harness"] = "claude"
     with pytest.raises(DaemonRequestError) as error:
         invoke(app, "configure", request)
@@ -94,22 +138,20 @@ def test_revoked_connection_is_not_saved_and_unsupported_combo_is_explicit(confi
 
 
 def test_status_observes_pending_without_reading_secrets_or_changing_state(configured, monkeypatch):
-    from mobe.core.app.application.model_binding.configure import service
-
     app, _, _, _, cell = configured
     agent = app.agents.require("worker")
     store = app.desired_state.model_binding_store
-    config = store.status(agent.agent_id, agent.uri).binding.configuration.to_json()
-    store.prepare(agent.agent_id, agent.uri, "pending", 1, config, coordination={
+    config = {"schemaVersion": 2, "model": "hy4-flash", "harness": "pi",
+              "mode": "headless", "intentDigest": "0" * 64}
+    store.prepare(agent.agent_id, agent.uri, "pending", 0, config, coordination={
         "schemaVersion": 1, "cellId": cell.cell_id, "expectedRevision": cell.revision,
         "previousIntent": {"kind": "pi", "model": "hy4-flash"}, "phase": "planned",
         "observedRevision": None,
     })
     before = app.desired_state.load()
-    monkeypatch.setattr(service, "resolve_agent_secrets", lambda **_: pytest.fail("status must not read Keys"))
     result = invoke(app, "status", {"name": "worker"})
     assert result["operation"]["phase"] == "prepared"
-    assert result["binding"]["bindingRevision"] == 1
+    assert result["binding"] is None
     assert app.desired_state.load() == before
 
 
@@ -117,9 +159,60 @@ def test_historical_receipt_and_current_binding_are_distinct(configured):
     app = configured[0]
     agent = app.agents.require("worker")
     store = app.desired_state.model_binding_store
-    config = store.status(agent.agent_id, agent.uri).binding.configuration.to_json()
-    op = store.prepare(agent.agent_id, agent.uri, "next", 1, config)
-    store.finalize(agent.agent_id, agent.uri, "next", op.request_digest, 1)
-    result = invoke(app, "status", {"name": "worker", "operationId": "configure"})
+    config = {"schemaVersion": 2, "model": "hy4-flash", "harness": "pi",
+              "mode": "headless", "intentDigest": "0" * 64}
+    op = store.prepare(agent.agent_id, agent.uri, "next", 0, config)
+    store.finalize(agent.agent_id, agent.uri, "next", op.request_digest, 0)
+    result = invoke(app, "status", {"name": "worker", "operationId": "next"})
     assert result["operation"]["resultBindingRevision"] == 1
-    assert result["binding"]["bindingRevision"] == 2
+    assert result["binding"]["bindingRevision"] == 1
+
+
+def test_agent_create_reports_model_configuration_without_rolling_back_identity(configured):
+    app = configured[0]
+    cell = configured[4]
+
+    def update(_cell_id, **kwargs):
+        nonlocal cell
+        cell = replace(cell, params=kwargs["params"], revision=cell.revision + 1)
+        app._cell_runtime.lookup = lambda _id: cell
+        return cell
+
+    app._cell_runtime.update = update
+    app._cell_runtime.health = lambda: SimpleNamespace(source_stale=False)
+    result = METHOD_REGISTRY.invoke(
+        app,
+        "agent.create",
+        {
+            "name": "worker",
+            "existing": "reuse",
+            "modelConfiguration": {
+                "model": "qwen3.7-flash",
+                "harness": "pi",
+                "mode": "headless",
+                "operationId": "agent-create:model:configured",
+            },
+        },
+        trusted_message_origin="ipc",
+    )
+    assert result["created"] is False
+    assert result["modelConfiguration"]["state"] == "configured"
+    assert result["modelConfiguration"]["operationId"] == "agent-create:model:configured"
+    assert result["modelConfiguration"]["binding"]["configuration"]["model"] == "qwen3.7-flash"
+
+    partial = METHOD_REGISTRY.invoke(
+        app,
+        "agent.create",
+        {
+            "name": "new-without-cell",
+            "modelConfiguration": {
+                "model": "qwen3.7-flash",
+                "harness": "pi",
+                "mode": "headless",
+            },
+        },
+        trusted_message_origin="ipc",
+    )
+    assert partial["created"] is True
+    assert partial["modelConfiguration"]["state"] == "failed"
+    assert app.agents.require("new-without-cell") is not None

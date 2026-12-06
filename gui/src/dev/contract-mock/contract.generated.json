@@ -2173,6 +2173,15 @@
             "name": "worker"
           },
           {
+            "modelConfiguration": {
+              "harness": "pi",
+              "mode": "headless",
+              "model": "hy4-flash",
+              "operationId": "agent-create:model:example"
+            },
+            "name": "worker"
+          },
+          {
             "name": "worker"
           },
           {
@@ -2274,6 +2283,39 @@
               "null"
             ]
           },
+          "modelConfiguration": {
+            "additionalProperties": false,
+            "description": "Optional logical model selection. Creation keeps the agent identity when this configuration cannot be completed.",
+            "properties": {
+              "harness": {
+                "enum": [
+                  "pi",
+                  "claude",
+                  "codex"
+                ]
+              },
+              "mode": {
+                "enum": [
+                  "headless",
+                  "interactive"
+                ]
+              },
+              "model": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "operationId": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "model",
+              "harness",
+              "mode"
+            ],
+            "type": "object"
+          },
           "name": {
             "description": "Agent name, unique on this machine; required first.",
             "minLength": 1,
@@ -2317,6 +2359,7 @@
         "harness",
         "harnessArgs",
         "model",
+        "modelConfiguration",
         "preferredHarness",
         "provider",
         "runtime"
@@ -2408,6 +2451,64 @@
               },
               "provider": "claude"
             }
+          }
+        },
+        {
+          "description": "identity creation and logical model binding return one durable operation status",
+          "kind": "success",
+          "name": "new-agent-with-model-selection",
+          "params": {
+            "modelConfiguration": {
+              "harness": "pi",
+              "mode": "headless",
+              "model": "hy4-flash",
+              "operationId": "agent-create:model:example"
+            },
+            "name": "worker"
+          },
+          "result": {
+            "agent": {
+              "actor": "worker",
+              "capabilities": {},
+              "config": null,
+              "createdAtMs": 1760000000000,
+              "cwd": "/work/worker",
+              "harness": "claude",
+              "harnessArgs": {},
+              "heartbeatAgeSeconds": null,
+              "hosted": false,
+              "hostedBy": null,
+              "lastHarness": "claude",
+              "lastSessionId": null,
+              "machine": "node-1",
+              "model": null,
+              "owner": "acme",
+              "preferredHarness": "claude",
+              "provider": "claude",
+              "runtime": null,
+              "sessionId": null,
+              "status": "ready",
+              "uri": "agent:acme:node-1:worker"
+            },
+            "created": true,
+            "modelConfiguration": {
+              "binding": {
+                "bindingRef": "mb.example",
+                "bindingRevision": 1,
+                "configuration": {
+                  "harness": "pi",
+                  "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+                  "mode": "headless",
+                  "model": "hy4-flash",
+                  "schemaVersion": 2
+                }
+              },
+              "error": null,
+              "operationId": "agent-create:model:example",
+              "state": "configured"
+            },
+            "ok": true,
+            "providerDefault": null
           }
         },
         {
@@ -3134,9 +3235,6 @@
         "examples": [
           {
             "configuration": {
-              "authKind": "connection",
-              "configRevision": 1,
-              "connectionRef": "example-connection",
               "harness": "pi",
               "mode": "headless",
               "model": "hy4-flash"
@@ -3148,9 +3246,6 @@
           },
           {
             "configuration": {
-              "authKind": "connection",
-              "configRevision": 1,
-              "connectionRef": "example-connection",
               "harness": "pi",
               "mode": "headless",
               "model": "hy4-flash"
@@ -3162,9 +3257,6 @@
           },
           {
             "configuration": {
-              "authKind": "connection",
-              "configRevision": 1,
-              "connectionRef": "example-connection",
               "harness": "pi",
               "mode": "headless",
               "model": "hy4-flash"
@@ -3179,19 +3271,6 @@
           "configuration": {
             "additionalProperties": false,
             "properties": {
-              "authKind": {
-                "const": "connection"
-              },
-              "configRevision": {
-                "maximum": 9007199254740991,
-                "minimum": 1,
-                "type": "integer"
-              },
-              "connectionRef": {
-                "maxLength": 512,
-                "minLength": 1,
-                "type": "string"
-              },
               "harness": {
                 "enum": [
                   "pi",
@@ -3212,12 +3291,9 @@
               }
             },
             "required": [
-              "authKind",
               "model",
               "harness",
-              "mode",
-              "connectionRef",
-              "configRevision"
+              "mode"
             ],
             "type": "object"
           },
@@ -3275,9 +3351,6 @@
           "name": "read-back",
           "params": {
             "configuration": {
-              "authKind": "connection",
-              "configRevision": 1,
-              "connectionRef": "example-connection",
               "harness": "pi",
               "mode": "headless",
               "model": "hy4-flash"
@@ -3293,13 +3366,11 @@
               "bindingRef": "mb.example",
               "bindingRevision": 1,
               "configuration": {
-                "authKind": "connection",
-                "configRevision": 1,
-                "connectionRef": "example-connection",
                 "harness": "pi",
                 "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
                 "mode": "headless",
-                "model": "hy4-flash"
+                "model": "hy4-flash",
+                "schemaVersion": 2
               }
             },
             "cell": {
@@ -3343,9 +3414,6 @@
           "name": "foreign-caller",
           "params": {
             "configuration": {
-              "authKind": "connection",
-              "configRevision": 1,
-              "connectionRef": "example-connection",
               "harness": "pi",
               "mode": "headless",
               "model": "hy4-flash"
@@ -3370,9 +3438,6 @@
           "name": "unreadable-binding",
           "params": {
             "configuration": {
-              "authKind": "connection",
-              "configRevision": 1,
-              "connectionRef": "example-connection",
               "harness": "pi",
               "mode": "headless",
               "model": "hy4-flash"
@@ -3507,13 +3572,11 @@
               "bindingRef": "mb.example",
               "bindingRevision": 1,
               "configuration": {
-                "authKind": "connection",
-                "configRevision": 1,
-                "connectionRef": "example-connection",
                 "harness": "pi",
                 "intentDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
                 "mode": "headless",
-                "model": "hy4-flash"
+                "model": "hy4-flash",
+                "schemaVersion": 2
               }
             },
             "cell": {

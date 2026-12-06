@@ -5,16 +5,12 @@ authorization is rechecked by the common launch authority on every launch.
 """
 
 from mobe.error import codes
-from mobe.identity import AgentError, SecretResolutionError, resolve_agent_secrets
+from mobe.identity import AgentError
 from mobe.kernel import DaemonRequestError
 from mobe.core.app.application.actors.cell_admin.service import _resolve_agent
-from mobe.core.runtime.agent.desired_state.bindings.models import Configuration, ModelBindingError, text
-from mobe.core.runtime.agent.model_routes.connection import select_secret
-from mobe.core.edge.adapters.harness.pi.bindings.errors import PiModelBindingError
-from mobe.core.edge.adapters.provider.provider_key_management.launch import launch_resolver
+from mobe.core.runtime.agent.desired_state.bindings.models import ModelBindingError, text
 from ..admission import intent_digest
 from .cell import refuse
-from .coordinator import Coordinator
 from .settings import operation_limit
 
 
@@ -22,7 +18,7 @@ def integer(value):
     if isinstance(value, float) and value.is_integer():
         value = int(value)
     if type(value) is not int or not 0 <= value <= 2**53 - 1:
-        refuse(codes.MODEL_CONFIGURATION_INVALID, "invalid-connection", "validate")
+        refuse(codes.MODEL_CONFIGURATION_INVALID, "invalid-selection", "validate")
     return value
 
 
@@ -51,33 +47,6 @@ def gateway_binding(app, params, *, supports):
         configuration_type=LogicalConfiguration,
     )
     return coordinator, gateway
-
-
-def authorize(app, agent, config):
-    try:
-        secrets = resolve_agent_secrets(
-            registry=app._agent_registry, mobe_home=app.mobe_home,
-            agent_name=agent.actor,
-            owner_secrets=launch_resolver(app, registry=app._agent_registry),
-        )
-        select_secret(config, secrets)
-    except PiModelBindingError as error:
-        refuse(error.code, error.data["reason"], error.data["phase"])
-    except SecretResolutionError as error:
-        reason = "revoked" if error.category in {"revoked", "grant-revoked"} else "unreadable"
-        refuse(codes.MODEL_AUTH_UNAVAILABLE, reason, "authorize")
-
-
-def configuration(raw, member):
-    data = dict(raw)
-    data["configRevision"] = integer(data["configRevision"])
-    data["intentDigest"] = intent_digest(member, data["harness"], data["model"])
-    config = Configuration.from_json(data)
-    if config.auth_kind != "connection" or config.harness != "pi":
-        refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "runtime-option", "admission")
-    if config.mode != "headless":
-        refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "mode", "admission")
-    return config
 
 
 def operation_json(operation):
@@ -129,8 +98,9 @@ def report(coordinator, operation_id=None, result=None):
 
 def handle(app, method, params):
     try:
-        agent, member = target(app, params)
-        coordinator = Coordinator(app, agent, member, authorize=lambda c: authorize(app, agent, c))
+        coordinator, _gateway = gateway_binding(
+            app, params, supports=lambda harness, mode: harness == "pi" and mode == "headless"
+        )
         operation_id = params.get("operationId")
         if operation_id is not None:
             text(operation_id)
@@ -140,9 +110,8 @@ def handle(app, method, params):
         if method == "cancel":
             result = coordinator.cancel(operation_id, expected)
         else:
-            config = configuration(params["configuration"], member)
-            result = coordinator.configure(
-                operation_id, expected, integer(params["expectedCellRevision"]), config,
+            result = coordinator.configure_selection(
+                operation_id, expected, integer(params["expectedCellRevision"]), params["configuration"],
                 operation_limit=operation_limit(app.mobe_home),
             )
         return report(coordinator, result=result)
