@@ -39,7 +39,8 @@ def test_member_reports_belong_only_to_the_private_relay() -> None:
         methods = {entry["name"]: entry for entry in declarations}
         assert private.isdisjoint(methods)
         assert methods["agent.tui.attach"]["httpExposed"] is False
-    for name in private | {"agent.tui.attach"}:
+        assert methods["message.member_delivery.retry"]["httpExposed"] is False
+    for name in private | {"agent.tui.attach", "message.member_delivery.retry"}:
         assert f"/daemon/request/{name}" not in document["paths"]
 
 

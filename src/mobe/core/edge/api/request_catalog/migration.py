@@ -108,6 +108,7 @@ MIGRATED_METHODS = frozenset(
         'identity.users.list',
         'log.page',
         'message.history',
+        'message.member_delivery.retry',
         'message.pending.batch',
         'message.query',
         'message.send',
