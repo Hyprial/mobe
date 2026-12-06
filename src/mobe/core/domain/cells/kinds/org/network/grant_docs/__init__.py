@@ -26,11 +26,21 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from typing import Any
+from dataclasses import dataclass, replace
+from typing import Any, Literal, Protocol
 
+from mobe.core.domain.cells.model import Cell
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFs, OrgFsError
-from mobe.identity import SealedEnvelope, directory_owner_principal, protected_directory_doc_id
-from mobe.kernel import parse_user_uri
+from mobe.core.runtime.ports import SpaceMember, SpaceMembersSnapshot
+from mobe.identity import (
+    SealedEnvelope,
+    directory_owner_principal,
+    normalize_issuer,
+    org_space_name,
+    protected_directory_doc_id,
+    protected_directory_node_id,
+)
+from mobe.kernel import canonical_user_uri, is_user_id_segment, parse_user_uri
 
 SERVICE_GRANTS_DIR = "directory/service-grants"
 SERVICE_GRANT_MAX_BYTES = 64 * 1024
@@ -81,7 +91,7 @@ class ServiceGrantDocuments:
         )
 
     def read_service_grant(self, org: str, owner: str, grant_id: str) -> dict[str, Any] | None:
-        """Read one verified service-grant document, or ``None`` when absent."""
+        """Read a grant whose document ID and recorded author match its protected path."""
 
         bare, path = self._service_grant_path(owner, grant_id)
         space_id = self._space_id(org)
@@ -110,7 +120,7 @@ class ServiceGrantDocuments:
     def list_service_grants(
         self, org: str, *, owner: str | None = None
     ) -> list[tuple[str, str, dict[str, Any]]]:
-        """List verified ``(bare_owner, grant_id, record)`` tuples for one org."""
+        """List grants whose document IDs and recorded authors match their protected paths."""
 
         space_id = self._space_id(org)
         if owner is not None:
@@ -178,15 +188,18 @@ class ServiceGrantDocuments:
             if doc_id != expected:
                 self._warn_doc_id_mismatch(path, expected=expected, actual=doc_id)
                 return None
-            text, _version = self._fs.read_text(space_id, f"id:{node_id}")
-            if len(text.encode("utf-8", "surrogatepass")) > SERVICE_GRANT_MAX_BYTES:
+            snapshot = self._fs.read_text_snapshot(
+                space_id, f"id:{node_id}", include_recorded_authors=True
+            )
+            if snapshot.node.doc_id != expected or snapshot.node.path != path:
                 return None
-            record = json.loads(text)
+            if len(snapshot.content.encode("utf-8", "surrogatepass")) > SERVICE_GRANT_MAX_BYTES:
+                return None
+            record = json.loads(snapshot.content)
             if not isinstance(record, dict):
                 return None
             authors = {
-                directory_owner_principal(author)
-                for author in self._fs.document_authors(space_id, f"id:{node_id}")
+                directory_owner_principal(author) for author in snapshot.recorded_authors
             }
         except OrgFsError as error:
             if error.code == "unknown-doc":
@@ -197,4 +210,207 @@ class ServiceGrantDocuments:
         return record if authors == {path_principal} else None
 
 
-__all__ = ["SERVICE_GRANTS_DIR", "SERVICE_GRANT_MAX_BYTES", "ServiceGrantDocuments"]
+EvidenceStatus = Literal['member', 'absent', 'revoked', 'unavailable', 'ambiguous', 'unverified-writer', 'invalid-object']
+
+
+class _GrantDirectory(OrgFs, Protocol):
+    @property
+    def author(self) -> str: ...
+
+    def read_space_members(self, space_id: str) -> SpaceMembersSnapshot: ...
+
+
+@dataclass(frozen=True, slots=True)
+class OrgGrantObjectEvidence:
+    """The expected grant object and, when present, one local document observation."""
+
+    path: str
+    node_id: str
+    doc_id: str
+    state: Literal['absent', 'present'] = 'absent'
+    version: str | None = None
+    content_revision: str | None = None
+    recorded_authors: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class OrgGrantEvidence:
+    """An Org decision about evidence, not a write permit, CAS token or freshness proof."""
+
+    status: EvidenceStatus
+    space_id: str | None = None
+    member_revision: str | None = None
+    mode: Literal['ro', 'rw'] | None = None
+    added_at: str | None = None
+    writer: str | None = None
+    owner_segment: str | None = None
+    grant: OrgGrantObjectEvidence | None = None
+    issuer: str | None = None
+    uid: str | None = None
+
+    @property
+    def writable(self) -> bool:
+        """Whether this observation supplies the membership and writer evidence for a write."""
+
+        return self.status == 'member' and self.mode == 'rw'
+
+
+def _bound_space(cell: Cell, org: str) -> str | None:
+    if cell.retired or cell.kind != 'org':
+        return None
+    space_id = cell.binding.value
+    if (
+        cell.scope.kind != 'org' or cell.scope.org != org or cell.binding.type != 'keyed'
+        or not space_id or cell.param('org.name') != org or cell.param('org.directorySpace') != space_id
+    ):
+        return None
+    return space_id
+
+
+def _unreadable(error: OrgFsError) -> EvidenceStatus:
+    if error.code in {'ambiguous-path', 'ambiguous-space'}:
+        return 'ambiguous'
+    return 'unavailable'
+
+
+def _matching_rows(snapshot: SpaceMembersSnapshot, writer: str) -> tuple[SpaceMember, ...]:
+    return tuple(row for row in snapshot.rows if directory_owner_principal(row.principal) == writer)
+
+
+def _has_unmapped_seat(snapshot: SpaceMembersSnapshot) -> bool:
+    return any(
+        row.principal != snapshot.owner and not is_user_id_segment(parse_user_uri(row.principal) or '')
+        for row in snapshot.rows
+    )
+
+
+def _read_object(
+    fs: _GrantDirectory, roster: SpaceMembersSnapshot, segment: str, writer: str, grant_id: str,
+) -> tuple[EvidenceStatus, OrgGrantObjectEvidence | None]:
+    if not SealedEnvelope.service_grant_path_segment(grant_id):
+        return 'invalid-object', None
+    path = f'{SERVICE_GRANTS_DIR}/{segment}/{grant_id}.json'
+    try:
+        node_id = protected_directory_node_id(roster.space_id, path, space_owner=roster.owner)
+        doc_id = protected_directory_doc_id(roster.space_id, path, space_owner=roster.owner)
+    except ValueError:
+        return 'invalid-object', None
+    if node_id is None or doc_id is None:
+        return 'invalid-object', None
+    expected = OrgGrantObjectEvidence(path, node_id, doc_id)
+    try:
+        doc = fs.read_text_snapshot(roster.space_id, path, include_recorded_authors=True)
+    except OrgFsError as error:
+        return ('member', expected) if error.code == 'unknown-doc' else (_unreadable(error), None)
+    node = doc.node
+    if node.name_conflict:
+        return 'ambiguous', None
+    if (
+        node.space_id != roster.space_id or node.path != path or node.kind != 'doc' or node.deleted
+        or node.node_id != node_id or node.doc_id != doc_id or not doc.version or doc.version != node.version
+        or not doc.content_revision
+    ):
+        return 'invalid-object', None
+    try:
+        authors = {directory_owner_principal(author) for author in doc.recorded_authors}
+    except ValueError:
+        return 'unverified-writer', None
+    if authors != {writer}:
+        return 'unverified-writer', None
+    return 'member', replace(
+        expected, state='present', version=doc.version, content_revision=doc.content_revision,
+        recorded_authors=doc.recorded_authors,
+    )
+
+
+def read_org_grant_evidence(
+    fs: _GrantDirectory, *, org: str, org_cell: Cell | None, issuer: str, uid: str | None,
+    writer: str | None, grant_id: str | None = None,
+) -> OrgGrantEvidence:
+    """Observe a trusted bound Org Cell and the current local writer's committed seat.
+
+    Daemon composition supplies the loaded Org Cell, this serving generation's verified
+    issuer and UID, and its authenticated writer. Request fields and display rosters do
+    not supply these arguments. A writer with a stable UID principal must have that exact
+    row. A differently spelled owner writer is bound by the verified Org Cell authority
+    and the committed directory owner together. Other legacy mappings are not inferred.
+    Without an exact row, an unresolved old seat outside that owner binding prevents
+    concluding that this UID is absent.
+    When a grant ID is given, the object is checked in the same bound space; a second
+    roster read rejects changes across the object observation. This is not an atomic
+    write fence, a remotely current snapshot, or a cryptographic author verification.
+    """
+
+    if org_cell is None or (space_id := _bound_space(org_cell, org)) is None:
+        return OrgGrantEvidence('unavailable')
+    denied = OrgGrantEvidence('unavailable', space_id)
+    if uid is None or not is_user_id_segment(uid) or writer is None:
+        return replace(denied, status='unverified-writer')
+    try:
+        bound_issuer = org_cell.param('org.issuer')
+        if not isinstance(bound_issuer, str):
+            return denied
+        uid_principal = canonical_user_uri(uid)
+        writer = directory_owner_principal(writer)
+        issuer = normalize_issuer(issuer)
+        if issuer != normalize_issuer(bound_issuer) or writer != fs.author:
+            return replace(denied, status='unverified-writer')
+    except ValueError:
+        return replace(denied, status='unverified-writer')
+    segment = parse_user_uri(writer)
+    if segment is None or not SealedEnvelope.service_grant_path_segment(segment):
+        return replace(denied, status='unverified-writer')
+    try:
+        spaces = [space for space in fs.spaces() if space.space_id == space_id]
+        if len(spaces) > 1:
+            return replace(denied, status='ambiguous')
+        if not spaces or spaces[0].name != org_space_name(org):
+            return denied
+        roster = fs.read_space_members(space_id)
+        if roster.space_id != space_id or roster.owner != spaces[0].owner or not roster.revision:
+            return denied
+        owner_segment = parse_user_uri(roster.owner)
+        if owner_segment is not None and is_user_id_segment(owner_segment) and roster.owner != org_cell.authority:
+            return denied
+        is_owner = org_cell.authority == uid_principal
+        if (is_owner and writer != roster.owner) or (not is_owner and writer != uid_principal):
+            return replace(denied, status='unverified-writer')
+        if is_owner and writer != uid_principal and _matching_rows(roster, uid_principal):
+            return replace(denied, status='ambiguous')
+        matches = _matching_rows(roster, writer)
+        if len(matches) > 1:
+            return replace(denied, status='ambiguous')
+        if not matches:
+            if is_owner or _has_unmapped_seat(roster):
+                return replace(denied, status='unverified-writer')
+            return OrgGrantEvidence('absent', space_id, roster.revision)
+        row, = matches
+        if row.principal != writer:
+            return replace(denied, status='unverified-writer')
+        if row.removed_at is not None:
+            return OrgGrantEvidence('revoked', space_id, roster.revision, added_at=row.added_at)
+        grant = None
+        if grant_id is not None:
+            status, grant = _read_object(fs, roster, segment, writer, grant_id)
+            if status != 'member':
+                return replace(denied, status=status)
+            if fs.read_space_members(space_id) != roster:
+                return denied
+    except OrgFsError as error:
+        return replace(denied, status=_unreadable(error))
+    except (OSError, ValueError):
+        return denied
+    return OrgGrantEvidence(
+        status='member', space_id=space_id, member_revision=roster.revision, mode=row.mode,
+        added_at=row.added_at, writer=writer, owner_segment=segment, grant=grant, issuer=issuer, uid=uid,
+    )
+
+
+__all__ = [
+    "OrgGrantEvidence",
+    "OrgGrantObjectEvidence",
+    "SERVICE_GRANTS_DIR",
+    "SERVICE_GRANT_MAX_BYTES",
+    "ServiceGrantDocuments",
+    "read_org_grant_evidence",
+]

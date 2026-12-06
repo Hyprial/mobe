@@ -21,6 +21,7 @@ import pytest
 
 from mobe.core.app.application import DaemonApplication
 from mobe.core.app.application.messaging.orgfs_bridge import TailnetDeviceOwners
+from mobe.core.app.configuration.identity import bound_user_uid
 from mobe.core.edge.services.forwarding import slots
 from mobe.core.domain.cells.kinds.org.cell_actor import ensure_org_cell_actors
 from mobe.core.domain.cells.kinds.org.network import ipc
@@ -31,7 +32,13 @@ from mobe.core.domain.cells.kinds.org.network.directory import (
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, OrgNetworkService
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
-from mobe.identity import DeviceRecord, read_device_record, write_device_record
+from mobe.identity import (
+    DeviceRecord,
+    HomeBinding,
+    read_device_record,
+    write_device_record,
+    write_settings_identity,
+)
 from mobe.kernel import ActorCell, ActorState, AdmissionResult, DaemonRequestError, secure_private_directory
 from mobe.core.app.daemon_wiring import daemon_dependencies
 from tests.support.tailnet_membership import FakeMembershipSidecar, key
@@ -196,6 +203,12 @@ def test_first_join_through_two_daemon_applications(
     _assert_first_join(tmp_path, monkeypatch, own_daemon_application)
 
 
+def test_owner_grant_evidence_after_normal_join_excludes_the_joined_member(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, own_daemon_application,
+) -> None:
+    _assert_first_join(tmp_path, monkeypatch, own_daemon_application, check_grant_evidence=True)
+
+
 def test_join_replay_survives_reconciliation_during_actor_dispatch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, own_daemon_application,
 ) -> None:
@@ -205,20 +218,32 @@ def test_join_replay_survives_reconciliation_during_actor_dispatch(
 
 def _assert_first_join(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, own_daemon_application,
-    *, reconcile_during_replay: bool = False,
+    *, reconcile_during_replay: bool = False, check_grant_evidence: bool = False,
 ) -> None:
     bus = _Bus()
     authority = FakeMembershipSidecar(owner=OWNER, device_id="node-owner", now_ms=None)
     member = authority.for_device(INVITEE, "node-x")
     monkeypatch.setattr(slots, "bind_peer_slot", lambda *_args, **_kwargs: 41000)
+    if check_grant_evidence:
+        monkeypatch.delenv("MOBE_OWNER", raising=False)
+        monkeypatch.delenv("MOBE_USER_ID", raising=False)
 
-    def assemble(sidecar: FakeMembershipSidecar) -> DaemonApplication:
+    issuer = "https://id.example.test"
+    owner_sub = "ou_" + "a" * 32
+    member_sub = "ou_" + "b" * 32
+
+    def assemble(sidecar: FakeMembershipSidecar, subject: str) -> DaemonApplication:
         node_id, owner = sidecar.local["deviceId"], sidecar.local["owner"]
         home = _home(tmp_path / node_id, owner, node_id)
+        if check_grant_evidence:
+            write_settings_identity(
+                owner, mode="oidc", issuer=issuer, user_id=subject, username="Display name",
+                home_account=HomeBinding(issuer=issuer, user_id=subject, owner=owner), mobe_home=home,
+            )
         ipc.address_path(home).write_text(sidecar.local["address"], encoding="utf-8")
         app = own_daemon_application(DaemonApplication(
-            state_dir=home / "state", socket_path=home / "daemon.sock",
-            mobe_home=home, node_id=node_id, owner=owner, **daemon_dependencies(),
+            state_dir=home / "state", socket_path=home / "daemon.sock", mobe_home=home,
+            node_id=node_id, owner=None if check_grant_evidence else owner, **daemon_dependencies(),
         ))
         monkeypatch.setattr(app, "_forwarding_supervisor", SimpleNamespace(
             membership_request=sidecar.membership_request, endpoints=lambda: None,
@@ -232,7 +257,7 @@ def _assert_first_join(
         )
         return app
 
-    inviter, invitee = assemble(authority), assemble(member)
+    inviter, invitee = assemble(authority, owner_sub), assemble(member, member_sub)
     inviter_runtime = inviter._require_orgfs_runtime()
     invitee_fs = invitee._require_orgfs_runtime().facade
     assert not invitee_fs.spaces()
@@ -284,6 +309,45 @@ def _assert_first_join(
         METHOD_REGISTRY.invoke(invitee, "org.join", params)
     assert (replayed.value.code, replayed.value.data) == ("INVITE_CONSUMED", None)
     assert [op for op, _params in member.calls].count("invite-redeem") == 1
+
+    if check_grant_evidence:
+        roster = invitee_fs.read_space_members(created["spaceId"])
+        member_uid = f"u.{member_sub}"
+        assert bound_user_uid(invitee.mobe_home, invitee.owner, invitee.user_id, invitee.user_issuer) == member_uid
+        assert invitee_fs.author == f"user:{INVITEE}"
+        assert {row.principal for row in roster.rows} == {f"user:{OWNER}", f"user:{INVITEE}"}
+        _assert_local_grant_evidence(inviter, invitee, created["spaceId"], owner_sub, issuer)
+
+
+def _assert_local_grant_evidence(inviter, invitee, space_id: str, owner_sub: str, issuer: str) -> None:
+    from mobe.core.app.composition.org_grant_evidence import read_local_owner_org_grant_evidence
+
+    owner_fs = inviter._require_orgfs_runtime().facade
+    grant_id = "sg." + "a" * 26
+    create = read_local_owner_org_grant_evidence(inviter, org=ORG, grant_id=grant_id)
+    assert create.writable and create.space_id == space_id
+    assert (create.issuer, create.uid, create.writer, create.owner_segment) == (
+        issuer, f"u.{owner_sub}", f"user:{OWNER}", OWNER,
+    )
+    assert create.member_revision == owner_fs.read_space_members(space_id).revision
+    assert create.grant.state == "absent"
+
+    OrgFsDirectoryStore(owner_fs).put_service_grant(ORG, OWNER, grant_id, {})
+    existing = read_local_owner_org_grant_evidence(inviter, org=ORG, grant_id=grant_id)
+    assert existing.writable and existing.grant.state == "present"
+    assert existing.grant.recorded_authors == (f"user:{OWNER}",)
+
+    joined = read_local_owner_org_grant_evidence(invitee, org=ORG, grant_id=grant_id)
+    assert joined.status == "unavailable" and not joined.writable
+
+    different_sub = "ou_" + "c" * 32
+    write_settings_identity(
+        OWNER, mode="oidc", issuer=issuer, user_id=different_sub,
+        home_account=HomeBinding(issuer=issuer, user_id=different_sub, owner=OWNER),
+        mobe_home=inviter.mobe_home,
+    )
+    stale = read_local_owner_org_grant_evidence(inviter, org=ORG, grant_id=grant_id)
+    assert stale.status == "unverified-writer" and not stale.writable
 
 
 def _assert_replay_during_reconcile(invitee, params, monkeypatch: pytest.MonkeyPatch) -> None:
