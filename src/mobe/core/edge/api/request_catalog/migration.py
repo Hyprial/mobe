@@ -56,6 +56,7 @@ MIGRATED_METHODS = frozenset(
         'adapter.status',
         'adapter.stop',
         'agent.attach',
+        'agent.tui.attach',
         'agent.cell.get',
         'agent.cell.update',
         'agent.create',
@@ -138,8 +139,6 @@ MIGRATED_METHODS = frozenset(
         'org.execute',
         'org.fetch',
         'org.invite',
-        'org.invites.accept',
-        'org.invites.list',
         'org.join',
         'org.leave',
         'org.list',
@@ -213,7 +212,6 @@ MIGRATED_FAMILIES = frozenset({"daemon", "identity", "orgfs", "user", "userKey"}
 ROUTER_ONLY_METHODS = frozenset(
     {
         'agent.config.rebind',
-        'agent.ensure-home',
         'agent.get',
         'agent.grant',
         'agent.grants',
@@ -225,7 +223,6 @@ ROUTER_ONLY_METHODS = frozenset(
         'agent.restore-threshold',
         'agent.resume.restore',
         'agent.revoke',
-        'agent.runtime-context',
         'agent.runtime-launch.acquire',
         'agent.runtime-launch.custody',
         'agent.runtime-launch.release',
