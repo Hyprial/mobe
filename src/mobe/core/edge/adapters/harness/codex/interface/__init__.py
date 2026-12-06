@@ -1,4 +1,4 @@
-"""Daemon-facing Codex member launch and adoption entry points."""
+"""Daemon-facing Codex member launch, adoption and carrier entry points."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from mobe.kernel import HarnessLaunchSpec, validate_harness_launch_args
 from ..app_server import THREAD_START_TIMEOUT_SECONDS_DEFAULT, CodexInteractiveResumePending, _thread_execution_params
+from ..carrier import create_member_carrier
 from ..launch import build_codex_launch_inputs, interactive_codex_runtime_args
 from ..native_env import preflight_member_credential as preflight_member_credential
 from ..launch.inputs import _config_argv, parse_session_flags
@@ -18,7 +19,7 @@ if TYPE_CHECKING:
     from mobe.identity import AgentRuntimeContext
 
 __all__ = ['THREAD_START_TIMEOUT_SECONDS_DEFAULT', 'CodexInteractiveResumePending', 'CodexTerminalPair', 'connect_codex_member',
-           'interactive_codex_runtime_args', 'preflight_member_credential',
+           'create_member_carrier', 'interactive_codex_runtime_args', 'preflight_member_credential',
            'prepare_codex_terminals', 'validate_codex_member_plugins']
 
 

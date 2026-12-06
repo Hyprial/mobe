@@ -341,14 +341,17 @@ class CodexInteractiveAppServer:
                 member_policy=member_policy,
             )
 
-    def request(self, method: str, params: object = None) -> dict[str, object]:
+    def request(self, method: str, params: object = None, *, request_id: str | None = None) -> dict[str, object]:
         with self._rpc_lock:
             client = self._socket
             if client is None:
                 raise ConnectionError("Codex interactive app-server is not connected")
-            request_id = self._next_request_id
-            self._next_request_id += 1
-            response = client.request(method, params or {}, request_id)
+            if request_id is None:
+                identifier = self._next_request_id
+                self._next_request_id += 1
+            else:
+                identifier = request_id
+            response = client.request(method, params or {}, identifier)
         if "error" in response:
             error = response["error"]
             if isinstance(error, dict):
@@ -647,7 +650,7 @@ class CodexInteractiveAppServer:
             f"Codex could not resume requested thread {thread_id!r}: {detail}",
         )
 
-    def start_turn(self, prompt: str) -> str:
+    def start_turn(self, prompt: str, *, request_id: str | None = None) -> str:
         thread_id = self._discovered_thread_id
         if thread_id is None:
             raise ConnectionError("Codex interactive thread is not discovered")
@@ -657,6 +660,7 @@ class CodexInteractiveAppServer:
                 "threadId": thread_id,
                 "input": [{"type": "text", "text": prompt}],
             },
+            **({'request_id': request_id} if request_id is not None else {}),
         )
         turn = result.get("turn")
         turn_id = turn.get("id") if isinstance(turn, dict) else None

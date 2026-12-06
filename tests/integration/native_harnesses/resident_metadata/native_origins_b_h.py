@@ -397,4 +397,6 @@ NATIVE_ORIGINS_PART = {
     "core/edge/api/request_catalog/message/recovery/__init__.py": ("resident", ("new-module: IPC-only operator member delivery retry declaration",)),
     "core/edge/adapters/harness/codex/interface/__init__.py": ("resident", ("new-module: prepare the two native Codex member programs",)),
     "core/edge/adapters/harness/codex/interface/member.py": ("resident", ("new-module: connect to the member app-server and confirm its native thread",)),
+    "core/edge/adapters/harness/codex/observation/member.py": ("resident", ("new-module: report native turns for a bound Codex member",)),
+    "core/edge/adapters/harness/codex/observation/submissions.py": ("resident", ("new-module: submit bound Codex member deliveries using daemon inbox reservations",)),
 }
