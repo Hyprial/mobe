@@ -136,11 +136,11 @@ CLI 保留 `agent model configure/status/cancel`；删除 `--connection` 与 `--
 
 | 依赖 | 需要的可审查交付 | 未到位时的边界 |
 |---|---|---|
-| #97 Provider Port | 模型 ID 存在性查询；就绪检查/服务启动结果；只含网关地址与占位符的执行配置；中性错误；固定版本实测 | S1 可用端口假实现测试状态机；真实启动及 S2 组合验收 BLOCKED |
-| #97 provider 管理 | user.provider 三方法的封闭 schema、准入、登录进度/账号列表、取消/失败语义及生成例子 | S3 可先完成 Agent 页面；连接页真实旅程等该契约，不能自己直连 Magpie |
+| #97 Provider Port | 模型 ID 存在性查询；就绪检查/服务启动结果；只含网关地址与占位符的执行配置；中性错误；固定版本实测 | #233、#257、#341 已分别提供账号管理、首次 Key 导入和只读目录诊断；Provider Port/adapter 的完整实现与 owner 仍未由单一实施 PR 固定，真实启动及 S2 组合验收保持 BLOCKED |
+| #97 provider 管理 | user.provider 三方法的封闭 schema、准入、登录进度/账号列表、取消/失败语义及生成例子 | #233、#257 的公开契约已在 dev；S3 连接页仍需核对当前生成物与失败语义，不能自己直连 Magpie |
 | #97 服务授权适配 | 授权方网关 Key 管理、接收方登记、撤销/到期删除的真实证据 | 只把得到的模型 ID 当目录输入；不在绑定复制 grant/Key；单机手动配置验收不等于跨主机授权验收 |
 | #142 架构迁移 | Runtime/ports/app 最小骨架与边界检查；Agent/Cell 公开协调接口 | 固定目标提交后落位；不复制旧私有导入或把目录计划声称为已迁移 |
-| #142 GUI host 问题 Q2 | 现有进程内 request_http 与 M1 的最终边界裁决 | 本线不改 host 进程模型；如实施触及该入口，先取得该线已批准的接缝 |
+| #142 GUI host 问题 Q2 | 现有进程内 request_http 与 M1 的最终边界裁决 | 已由 D9 解除；本线不改 host 进程模型 |
 | 产品改名 | 新 home、命令/包/契约命名及人工全新安装流程 | 不写本线迁移代码，不部署到旧 home；重新固定实施基线 |
 
 Provider Port 的具体 Python 名称由 #97/#142 的端口 PR 定义，本表是消费需求，不冒充已经存在的接口。上游仍需实测的分组 thinking、Codex Responses 回退、服务启动形态等沿用 #97 的待核实项；本线在对应 harness 验收时引用固定证据，不据设计文字判 PASS。Windows 模型执行按 #97 的范围明确不可用，不实现替代 Magpie 服务。
@@ -155,7 +155,7 @@ S1 只交可独立测试的新格式与端口实现，不切换现行公开配�
 |---|---|---|---|---|
 | S1 | daemon Agent Runtime：无凭据绑定格式、存储和恢复、Cell 协调端口、销毁与启动准入 | 设计对齐；主会话第 7 步后模型绑定工作的承接边界；所需最小骨架/Provider Port；人工格式切换方案 | CAS/回执/取消/并发销毁红绿；未知格式拒绝；不读旧凭据；架构负例 | 已由 Magpie 线 #268 合入 dev（`63cf17322761b76448c5be3ed4e479dfce591dd0`）；本线消费其固定接口和证据 |
 | S2 | daemon request + CLI：三 model 方法、显式 create/start/stop、公共 schema/errors/例子/生成物/命令清单 | S1；#233 的 `user.provider.*` 公开契约与 #97 Provider Port/adapter 装配 | 真实 IPC→同 handler 与 HTTP 对等；A8；部分创建恢复；CLI 只包装；真实隔离启动 | 实现 [#347](https://github.com/Hyprial/mobe/pull/347) 固定 `c700dd7020c48a5ba44c23f5f0cd056e49ef5552`，tree `aa8199a21bfc8f4a80ab9f6e5cddc5fde7f5fbe7`，base `8ddde25b5f1b6a8a74d620210f4d8442cb25cfe6`，13 文件；本地焦点与本线复评 PASS，native/真实 Pi BLOCKED，正式 CI/e2e 待后续 |
-| S3 | GUI：模型配置/恢复/启动；连接页改接 provider 管理；首启与预览能力修正 | S2；#97 provider 管理公开契约；#281 的内置 membership gateway 删除 | 完整用户旅程、共享页面/能力差异、真实浏览器与错误矩阵 | 待 S2 后开工：保留 #281 的四处删除，预计 25–45 文件 |
+| S3 | GUI：模型配置/恢复/启动；连接页改接 provider 管理；首启与预览能力修正 | #347 S2 合入；#233/#257 provider 契约；#281 的内置 membership gateway 删除；#341 目录诊断 | 完整用户旅程、共享页面/能力差异、真实浏览器与错误矩阵 | #281 已合入 `af76c6d9bc70b25e0b9f5a8fc9b573ff889c7a18`，#341 已合入 `f4fffee3c59436e0fca2f46ed6a68053139b6cb9`；S3 尚未开工，待 #347 合入 dev 后固定新 base |
 | 收口 | 旧 PR 处置及本设计台账；#71 单独在新方案确定后关闭 | S1–S3 合入或明确替代；实际发布依赖完成 | merge SHA、剩余缺口、人工指南和真实验收逐项对照 | 待实施；不要求 #71 等到全部实现完成 |
 
 若 S2 的三 harness 接入或生成物超额，先在本表拆成独立可验证的片，不用“全部 UI 已完成”掩盖未接线的 harness。文件预算是计划，不是已统计 diff。
@@ -186,6 +186,8 @@ S1 只交可独立测试的新格式与端口实现，不切换现行公开配�
 - native Rust 1.93.1 不可用，`mobe._core.actors` 无法构建；native/真实 Pi = BLOCKED。真实 Magpie、真实浏览器与正式 CI = NOT_RUN/UNKNOWN。
 
 本线 cc 对 `8e8bf8d2`、`e226afb7` 和 `c700dd70` 的固定 SHA 复评确认逻辑绑定、部分创建、operationId、failed/cancelled 重放、生成物和 S2 scope 在声明范围内 PASS。HTTP/IPC create 错误矩阵、旧 v1/未知格式负例、`agent.model` 返回细节和遗留 `MODEL_AUTH_UNAVAILABLE` 清理保留为 P2 记录，不用开发位报告冒充独立 PASS。native/真实 Pi 因 Rust 1.93.1 环境缺失 BLOCKED；正式 CI、浏览器和真实 Magpie 仍 UNKNOWN。后续每片在此表补实际 PR、提交与结论，不提交重复全量日志。
+
+依赖核对（2026-12-07）：#233、#257、#268、#281、#341 均已合入；#281 的四处内置 membership gateway 删除和 #341 的 `doctor.model-catalog` 生成客户端由 S3 复用。#97/#142 本身仍是设计 PR，完整 Provider Port/adapter 的单一实施 head、owner 和 ETA 未固定；不把这些设计合入记录当作实现交付。
 
 ## 9. 独立设计评审与实施前检查
 
