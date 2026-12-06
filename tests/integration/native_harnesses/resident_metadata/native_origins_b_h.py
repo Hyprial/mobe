@@ -414,4 +414,6 @@ NATIVE_ORIGINS_PART = {
     "core/runtime/ports/model_projection.py": ("resident", ("new-module: scope private harness configuration to the bound member and model (#281)",)),
     "core/app/application/model_binding/diagnostics.py": ("resident", ("new-module: read committed member model selections",)),
     "core/edge/api/request_catalog/maintenance/model_catalog.py": ("resident", ("new-module: declare the read-only model directory diagnostic",)),
+    "core/edge/adapters/storage/replicated_spaces/membership/snapshot/__init__.py": ("resident", ("new-module: compute committed OrgFS member rows and revision (db853e4cac)",)),
+    "core/runtime/ports/storage.py": ("resident", ("new-module: committed OrgFS member snapshot types (db853e4cac)",)),
 }
