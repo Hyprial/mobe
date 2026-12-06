@@ -34,6 +34,39 @@ def pair(tmp_path_factory, own_daemon_application, monkeypatch):
                               params={'name': row.name, 'member': row.member})
 
 
+def test_viewer_requires_matching_pair_and_only_selects_tui(pair):
+    from mobe.core.app.terminals.members import _resolve_attach
+
+    pair.launch('app-server')
+    assert _resolve_attach(pair.app, pair.params) == ({'state': 'pending'}, None)
+    tui = pair.launch('tui')
+    receipt, observed = _resolve_attach(pair.app, pair.params)
+    assert receipt['state'] == 'attach' and receipt['terminal'] != tui.address
+    assert observed.ref == tui.address and observed.key.role == 'tui'
+
+
+@pytest.mark.parametrize('ended', ['app-server', 'tui'])
+def test_either_program_exit_shelves_one_row_and_cleans_pair(pair, ended):
+    records = {role: pair.launch(role) for role in ('app-server', 'tui')}
+    pair.server.finish_terminal(records[ended].address, exit_code=1, reason='exited')
+    pair.app._restore_harnesses()
+    pair.app._restore_harnesses()
+    assert pair.app._harnesses.calls == 0
+    retained, = pair.app.desired_state.load().harnesses
+    assert (retained.status, retained.session_ref) == ('stopped', pair.row.session_ref)
+    assert not pair.client.terminal_list(all=True)
+
+
+def test_mismatched_live_generations_defer_without_stopping_either(pair):
+    pair.launch('app-server')
+    pair.launch('tui', uuid4().hex)
+    pair.app._restore_harnesses()
+    assert pair.app._harnesses.calls == 0
+    assert pair.app._ipc_agent_tui_attach(pair.params) == {'state': 'pending'}
+    assert len(pair.client.terminal_list(all=False)) == 2
+    assert pair.app.desired_state.load().harnesses == (pair.row,)
+
+
 @pytest.mark.parametrize('failed_role', ['connect', 'tui'])
 def test_second_role_failure_removes_only_this_generation(pair, failed_role):
     from mobe.core.app.terminals.supervisor.pair import launch_pair

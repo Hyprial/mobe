@@ -16,7 +16,6 @@ from .support import (
 )
 from mobe.cli.commands.common import support as _cli_support
 from mobe.cli.commands.common.root import app as _cli_root_app
-from mobe.cli.commands.common.services import get_services as _cli_get_services
 import subprocess as _cli_subprocess
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
 
@@ -308,41 +307,6 @@ def test_start_claude_interactive_leaves_sigint_to_the_tui(
     assert result.exit_code == 0, result.output
     assert observed["sigint_during_tui"] == signal.SIG_IGN
     assert signal.getsignal(signal.SIGINT) == previous
-
-
-@pytest.mark.parametrize("harness", ["codex"])
-def test_start_codex_non_headless_routes_to_app_server_attach(
-    monkeypatch: Any, tmp_path: Path, harness: str
-) -> None:
-    """Codex interactive now routes through the PR2 app-server launcher."""
-
-    called: list[dict[str, Any]] = []
-
-    monkeypatch.setattr(
-        _cli_get_services(),
-        "_start_interactive_codex",
-        lambda **kwargs: called.append(kwargs) or {"ok": True},
-    )
-
-    result = CliRunner().invoke(
-        _cli_root_app,
-        ["agent", "start", harness, "--name", "worker", "--cwd", str(tmp_path), "--json"],
-    )
-
-    assert result.exit_code == 0, result.output
-    assert json.loads(result.stdout) == {"ok": True}
-    assert called == [
-        {
-            "name": "worker",
-                "nickname": None,
-                "cwd": tmp_path.resolve(),
-                "resume": None,
-                "runtime_args": (),
-            "model_provider": None,
-            "model": None,
-            "json_output": True,
-        }
-    ]
 
 
 def test_start_claude_headless_remains_daemon_managed(

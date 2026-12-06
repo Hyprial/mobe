@@ -419,6 +419,7 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         """
 
         from mobe.identity import option_value
+        from mobe.core.app.terminals.members import launch_resource_token, remember_codex_binding
 
         state = self.desired_state.load()
         self._agent_recovery_failures.clear()
@@ -432,12 +433,14 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
                 )
             if not running:
                 continue
-            self._agent_liveness.bind(
+            binding = self._agent_liveness.bind(
                 self._canonical_harness_uri(spec.name, spec),
                 harness=spec.harness,
                 runtime=RUNTIME_HEADLESS if spec.headless else RUNTIME_INTERACTIVE,
                 session_id=spec.session_ref,
             )
+            if spec.harness == 'codex' and not spec.headless:
+                remember_codex_binding(self, spec, launch_resource_token(state, spec), binding)
         for session in state.interactive_sessions:
             if self.agents.is_session_ref_retired(
                 session.actor, session.session_ref

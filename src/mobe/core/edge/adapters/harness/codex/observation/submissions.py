@@ -28,8 +28,6 @@ class MemberSubmissions:
         keys = {entry.delivery.delivery_id for entry in cached}
         by_key = {}
         for row in self._records():
-            if row['state'] == 'occupied':
-                continue
             if row['state'] == 'confirmed' and row['launchId'] == self.launch and row['turnId']:
                 ownership.commit_start(row['turnId'])
             if row['deliveryId'] in keys:
@@ -72,7 +70,7 @@ class MemberSubmissions:
             if not isinstance(page, (list, tuple)) or len(page) > 100:
                 raise ValueError('Invalid member submission page')
             for row in page:
-                if row['state'] not in ('unknown', 'confirmed', 'retry_authorized', 'occupied'):
+                if row['state'] not in ('unknown', 'confirmed', 'retry_authorized'):
                     raise ValueError('Invalid member submission state')
                 if row['seq'] <= after:
                     raise ValueError('Member submission page did not advance')
@@ -81,21 +79,12 @@ class MemberSubmissions:
             if len(page) < 100:
                 return
 
-    def pending(self, listed):
-        """Find intersecting records and the newest successor cursor, across all pages."""
-        rows, cursor = [], None
-        for row in self._records():
-            cursor = row['batchCursor'] or cursor
-            if listed.intersection(row['messageIds']):
-                rows.append(row)
-        return rows, cursor
-
     def capture(self, carrier, listed, known):
         if not listed:
             return
         unknown = [s for s in carrier._carrier_runtime.snapshots() if s.stage == 'STATUS_UNKNOWN' and not s.turn_id]
-        records, cursor = self.pending(listed)
-        own_keys = {r['deliveryId'] for r in records if r['state'] != 'occupied'}
+        records = [row for row in self._records() if listed.intersection(row['messageIds'])]
+        own_keys = {r['deliveryId'] for r in records}
         for state in unknown:
             if listed.intersection(state.delivery.message_ids) and state.delivery.delivery_id not in own_keys:
                 carrier._forget_member_projection(state)
@@ -103,8 +92,6 @@ class MemberSubmissions:
         for row in records:
             members = tuple(row['messageIds'])
             owned.update(members)
-            if row['state'] == 'occupied':
-                continue
             key = row['deliveryId']
             retry = row['state'] == 'retry_authorized'
             confirmed = (row['state'] == 'confirmed' and row['launchId'] == self.launch
@@ -118,7 +105,7 @@ class MemberSubmissions:
             if key not in known:
                 self._capture(carrier, {'cursor': row['batchCursor']}, members=members, row=row)
         if listed - known - owned:
-            self._capture(carrier, {'afterCursor': cursor} if cursor else {}, exclude=known | owned)
+            self._capture(carrier, {}, exclude=known | owned)
 
     @staticmethod
     def _capture(carrier, params, *, members=(), row=None, exclude=()):

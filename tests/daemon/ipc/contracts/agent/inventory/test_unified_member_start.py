@@ -28,12 +28,13 @@ def lifecycle_host(app):
 
     actors = []
 
-    def install(start, *, register_actor=None):
+    def install(start, *, register_actor=None, automatic_restore_allowed=None):
         def registration(*args):
             return SimpleNamespace(close=lambda: None)
 
         events = CorrelatedDomainEvents()
         actor = HarnessRuntimeActor(SimpleNamespace(start=start), event_sink=events, desired_state=app.desired_state,
+                                   automatic_restore_allowed=automatic_restore_allowed,
                                    agent_identity=AgentIdentityProjectionView(app._agent_session_domains))
         app._harnesses = HarnessPortClient(actor, events)
         app._inbox = SimpleNamespace(receive=lambda _: None, has_received=lambda _: False, has_fetched=lambda _: False)
@@ -774,3 +775,98 @@ def test_two_active_members_survive_selective_release_and_generation_replay(
     assert observed("author") == sibling
     assert app.agents.current(agent.actor).last_session_id == "parent-history"
     assert [item.entity_token for item in app.agents.list()] == [agent.entity_token]
+
+
+@pytest.mark.parametrize('incumbent', ['seeded', 'live', 'other-thread', 'new-revision', 'unknown-launch'])
+def test_immediate_codex_resume_after_member_exit(app, pinned_binary, tmp_path, monkeypatch, lifecycle_host, incumbent):
+    from types import SimpleNamespace
+    from mobe.core.app.terminals import members
+    from mobe.kernel import HarnessLaunchSpec
+    from tests.daemon.harnesses.actors.authority.support import _Process
+
+    monkeypatch.setattr(app, '_clock', lambda: 100.0)
+    monkeypatch.setenv('HOME', str(tmp_path))
+    agent = app.agents.create('writer')
+    ref = 'a1767222-6c0d-48ca-8a52-9a20e27bf478'
+    history = tmp_path / '.codex' / 'sessions'
+    history.mkdir(parents=True)
+    (history / f'rollout-{ref}.jsonl').write_text('{}\n')
+    row = HarnessLaunchSpec('codex', agent.actor, False, member='editor', cwd=str(tmp_path), session_ref=ref)
+    app.desired_state.upsert_harness(row)
+    app._seed_agent_bindings()
+    uri = app._lifecycle_spec(row).actor
+    liveness = app._agent_liveness
+    original = liveness.live_binding(uri)
+    assert original is not None and original.session_id == ref
+    if incumbent in {'new-revision', 'other-thread'}:
+        liveness.release(uri)
+        liveness.bind(uri, harness='codex', runtime='interactive', session_id=ref if incumbent == 'new-revision' else 'other')
+    if incumbent == 'unknown-launch':
+        app.desired_state.remove_harness(row.harness, row.name, row.member)
+        app.desired_state.upsert_harness(row)
+    before = liveness.binding(uri)
+    pair = SimpleNamespace(action='adopt' if incumbent == 'live' else 'retain-stopped', tui=None, remove=lambda _: None)
+    monkeypatch.setattr(members, 'observe_pair', lambda *_: pair)
+    assert members.restore_member(app, app.desired_state.load(), row) == (incumbent == 'live')
+
+    launches = []
+
+    def launch(spec):
+        process = _Process()
+        process.session_ref = spec.session_ref
+        launches.append(spec)
+        return process
+
+    lifecycle_host(launch)
+    response = _wire_af_unix(app, 'agent.start', {'name': row.name, 'member': row.member, 'harness': row.harness,
+        'mode': 'interactive', 'cwd': row.cwd, 'sessionRef': ref})
+    if incumbent == 'seeded':
+        assert response.get('result', {}).get('sessionRef') == ref, response
+        assert [spec.session_ref for spec in launches] == [ref]
+    else:
+        assert response.get('error', {}).get('code') == 'AGENT_ALREADY_RUNNING', response
+        assert liveness.binding(uri) == before and not launches
+
+
+def test_immediate_codex_resume_after_fresh_launch(app, pinned_binary, tmp_path, monkeypatch, lifecycle_host):
+    from types import SimpleNamespace
+    from mobe.core.app.terminals import members
+    from mobe.core.app.terminals.connector.codex import CodexMemberProcess
+    from tests.daemon.harnesses.actors.authority.support import _Process
+
+    monkeypatch.setattr(app, '_clock', lambda: 100.0)
+    monkeypatch.setenv('HOME', str(tmp_path))
+    agent = app.agents.create('writer')
+    ref = '87d14307-89eb-4bcf-80d2-79a87ca63055'
+    history = tmp_path / '.codex' / 'sessions'
+    history.mkdir(parents=True)
+    (history / f'rollout-{ref}.jsonl').write_text('{}\n')
+    launched = []
+
+    def launch(spec):
+        state = app.desired_state.load()
+        token = members.launch_resource_token(state, spec)
+        binding = members.codex_launch_binding(app, state, spec, token)
+        process = _Process()
+        process.session_ref = ref
+        launched.append((process, token, binding))
+        return process
+
+    from mobe.core.app.terminals.connector import MemberTerminalConnector
+
+    connector = MemberTerminalConnector(app, inbox=None, drain_member_turns=lambda: None)
+    lifecycle_host(launch, automatic_restore_allowed=connector.automatic_restore_allowed)
+    params = {'name': agent.actor, 'member': 'editor', 'harness': 'codex', 'cwd': str(tmp_path), 'mode': 'interactive'}
+    first = _wire_af_unix(app, 'agent.start', params)
+    assert first.get('result', {}).get('sessionRef') == ref, first
+    process, token, binding = launched[0]
+    assert binding is not None and binding.session_id is None
+    row, = app.desired_state.load().harnesses
+    assert app._agent_liveness.live_binding(binding.actor) == binding
+    process.running = False
+    ended = SimpleNamespace(spec=row, token=token, connector=SimpleNamespace(app=app), launch_binding=binding)
+    assert CodexMemberProcess._shelve(ended)
+    app._harnesses.reconcile()
+    resumed = _wire_af_unix(app, 'agent.start', {**params, 'sessionRef': ref})
+    assert resumed.get('result', {}).get('sessionRef') == ref, resumed
+    assert len(launched) == 2
