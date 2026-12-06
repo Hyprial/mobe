@@ -31,7 +31,11 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { methodRefusal } from '../../../client';
 import type { AgentOrganization, ManagedAgentView } from '../../../state/agent-selectors';
-import type { AgentCredentialPlan, AgentDraft } from './AgentMutationGateway';
+import type {
+  AgentCredentialPlan,
+  AgentDraft,
+  AgentModelConfigurationInput,
+} from './AgentMutationGateway';
 import { SECRET_PROVIDER_ENVIRONMENTS, type CredentialEntry, type SharedCredentialsApi } from '../../connections';
 import { providerLoginFileNames, providerLoginFileLocation, providerLoginFileMessage, type ProviderLoginFile } from '../../agent-provider';
 import { AgentAvatar } from '../../../components/AgentAvatar';
@@ -99,6 +103,23 @@ export function keyCompatibleWithHarness(harness: string, provider: string, endp
   if (endpoint) return harness === 'pi' && provider === 'deepseek' && protocol === 'openai-completions';
   const allowed = KEY_PROVIDERS_BY_HARNESS[harness];
   return allowed?.includes(provider) === true;
+}
+
+const LOGICAL_MODEL_HARNESSES = ['claude', 'codex', 'pi'] as const;
+
+export function logicalModelConfigurationOf(
+  harness: string,
+  model: string,
+): AgentModelConfigurationInput | undefined {
+  const modelId = model.trim();
+  if (!modelId || !(LOGICAL_MODEL_HARNESSES as readonly string[]).includes(harness)) {
+    return undefined;
+  }
+  return {
+    harness: harness as AgentModelConfigurationInput['harness'],
+    mode: 'headless',
+    model: modelId,
+  };
 }
 
 
@@ -310,6 +331,9 @@ export function AgentForm({
       : credential?.kind === 'key'
         ? credential.provider
         : null;
+    const modelConfiguration = !previewMode && mode === 'create'
+      ? logicalModelConfigurationOf(preferredHarness, model)
+      : undefined;
     onSubmit({
       displayName: name,
       role: previewMode ? roleText : initial.role,
@@ -323,6 +347,7 @@ export function AgentForm({
           ? initial.model ?? null
           : (model.trim() === '' ? null : model.trim()),
       preferredHarness: preferredHarness === '' ? null : preferredHarness,
+      ...(modelConfiguration ? { modelConfiguration } : {}),
       ...(!previewMode && mode === 'create' ? { cwd: cwd.trim() || null } : {}),
       ...(credential ? { credential } : {}),
     });

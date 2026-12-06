@@ -243,6 +243,36 @@ describe('Agent 创建时的凭据组合', () => {
     expect(calls.some(call => call.method === 'agent.secret.grant')).toBe(true);
     expect(calls.some(call => call.method === 'agent.start')).toBe(false);
   });
+
+  it('sends explicit model selection as logical model configuration', async () => {
+    const { calls, user } = renderCreate({
+      entries: [{
+        keyId: 'deepseek:DEEPSEEK_API_KEY',
+        provider: 'deepseek',
+        label: 'DeepSeek Key',
+        state: 'active',
+        createdAt: 1,
+        lastUsedAt: null,
+        grants: [],
+      }],
+    });
+
+    await user.type(screen.getByLabelText('名称'), 'logical-model-worker');
+    await choose(user, 'harness', 'pi');
+    await choose(user, '凭据', 'Key');
+    await choose(user, 'Key', 'DeepSeek Key · deepseek');
+    await user.click(screen.getByRole('button', { name: '创建 Agent' }));
+
+    const createCall = calls.find((call) => call.method === 'agent.create');
+    expect(createCall?.params).toMatchObject({
+      name: 'logical-model-worker',
+      modelConfiguration: { harness: 'pi', mode: 'headless', model: 'deepseek-flash' },
+    });
+    expect(createCall?.params).not.toHaveProperty('provider');
+    expect(createCall?.params).not.toHaveProperty('model');
+    expect(createCall?.params).not.toHaveProperty('preferredHarness');
+  });
+
   it('选择 Key 后创建 Agent，并把 Key 授权到新 actor', async () => {
     const { calls, user } = renderCreate();
 
