@@ -452,6 +452,20 @@ class ForwardingSidecarSupervisor:
             fsync_directory(path.parent)
         clear_degraded_redemption(home, tailnet_id=tailnet_id)
 
+    @staticmethod
+    def org_leave_prepare_detach(
+        home, tailnet_id: str, operation_id: str, owner: str, device_id: str, authority_device_id: str,
+    ) -> None:
+        from .membership.detach import prepare_local_detach
+
+        prepare_local_detach(home, tailnet_id, operation_id, owner, device_id, authority_device_id)
+
+    @staticmethod
+    def org_leave_settle_detach(home, tailnet_id: str, rpc, operation_id: str | None) -> bool:
+        from .membership.detach import settle_local_detach
+
+        return settle_local_detach(home, tailnet_id, rpc, operation_id=operation_id)
+
     def membership_request(
         self, op: str, params: Mapping[str, Any], *, timeout: float | None = None
     ) -> dict[str, Any]:

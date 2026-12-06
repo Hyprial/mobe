@@ -124,6 +124,19 @@ def _build_service(
     def membership_request(op: str, params: dict) -> dict:
         return bounded_membership_request(op, params, membership_timeout)
 
+    def leave_detach_port(name: str):
+        port = getattr(app, name, None)
+        if port is None:
+            return None
+
+        def call(*args: str | None) -> None:
+            try:
+                port(*args)
+            except ForwardingSidecarError as error:
+                raise OrgNetworkError(error.code, str(error), error.details) from error
+
+        return call
+
     def network_status_probe() -> dict:
         bound = NETWORK_STATUS_PROBE_SECONDS
         if membership_timeout is not None:
@@ -270,8 +283,8 @@ def _build_service(
         leave_authority_pin=getattr(app, "_org_leave_authority_pin", None),
         leave_clear_redemption=getattr(app, "_org_leave_clear_redemption", None),
         leave_notice=getattr(app, "_org_leave_notice", None),
-        leave_prepare_detach=getattr(app, "_org_leave_prepare_detach", None),
-        leave_settle_detach=getattr(app, "_org_leave_settle_detach", None),
+        leave_prepare_detach=leave_detach_port("_org_leave_prepare_detach"),
+        leave_settle_detach=leave_detach_port("_org_leave_settle_detach"),
         network_isolated=bool(getattr(app, "network_isolated", False)),
         logger=lambda level, domain, event, **fields: app._log(
             level, domain, event, **fields
