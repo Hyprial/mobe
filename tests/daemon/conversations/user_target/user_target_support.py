@@ -22,6 +22,7 @@ TEST_ISSUER = "https://issuer.test"
 
 __all__ = [
     "BOUND_TARGET",
+    "boot_with_bound_owner",
     "boot_with_user_agent",
     "pin_owner",
     "operator_send",
@@ -39,6 +40,12 @@ def pin_owner(app: Any, monkeypatch: pytest.MonkeyPatch, owner: str = OWNER) -> 
                 homeAccount={"issuer": TEST_ISSUER, "owner": owner, "userId": OWNER_UID})
     settings.write_text(json.dumps(data))
     return settings
+
+
+def boot_with_bound_owner(golden_daemon: Any, monkeypatch: pytest.MonkeyPatch) -> Booted:
+    booted = boot(golden_daemon, monkeypatch)
+    pin_owner(booted.app, monkeypatch)
+    return booted
 
 
 def boot_with_user_agent(golden_daemon: Any, monkeypatch: pytest.MonkeyPatch) -> Booted:
@@ -62,13 +69,15 @@ def user_agent_id_address(app: Any, machine: str | None = None) -> str:
     return canonical_agent_uri(app.owner, machine or app.node_id, agent.agent_id)
 
 
-def operator_send(app: Any, to: str, key: str, *, text: str = "from the owner") -> dict[str, Any]:
-    """One ``message.send`` from the operator principal ``user:op``."""
+def operator_send(
+    app: Any, to: str, key: str, *, text: str = "from the owner", sender: str = "user:op",
+) -> dict[str, Any]:
+    """One ``message.send`` from the specified operator principal."""
 
     return app.handle(
         "message.send",
         {
-            "from": "user:op",
+            "from": sender,
             "to": [to],
             "summary": f"summary {key}",
             "message": text,

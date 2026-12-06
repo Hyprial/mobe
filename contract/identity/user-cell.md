@@ -166,6 +166,13 @@ uses this same queue and receipt path. Repeating the operation with the same
 idempotency key and targets returns the original receipt. A missing trusted
 account binding does not redirect this local send to a remote owner.
 
+When an agent replies to a question from the bound UID, `message.reply` delivers
+its reply to that same local inbox in the original conversation before it
+acknowledges the question. If the trusted binding is missing, or a historical
+sender resolves to the retired `user:<owner>` address, the reply fails with
+`TARGET_UNRESOLVED`. It neither creates a reply row nor acknowledges the
+question. It does not guess a UID from the old sender.
+
 An old `user:<owner>` wire target causes a request-level `TARGET_UNRESOLVED`
 with `data.target` naming the rejected target. This applies even when a valid
 recipient precedes it in the same request: no recipient receives a message.
