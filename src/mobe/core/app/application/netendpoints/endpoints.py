@@ -134,8 +134,7 @@ def compose_daemon_worker_launch(
 
         runtime, gateway = gateway_binding(
             app, {"name": spec.name, "member": binding.member_id},
-            supports=lambda harness, mode: harness in ("pi", "claude", "codex")
-            or (harness, mode) == ("agy", "headless"),
+            supports=lambda harness, mode: harness in ("pi", "claude", "codex"),
         )
         from mobe.core.app.application.model_binding.admission import saved_session_model
         saved = saved_session_model(app.desired_state.load().harnesses, spec) if spec.session_ref else None

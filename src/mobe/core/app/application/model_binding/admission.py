@@ -99,6 +99,8 @@ def select(app, spec, *, allow_unpinned=False):
         refuse(codes.MODEL_CONFIGURATION_CONFLICT, "bind", "revision-mismatch")
     config = binding.configuration
     if isinstance(config, LogicalConfiguration):
+        if config.harness == "agy":
+            refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "admission", "runtime-option")
         if config.mode != ("headless" if spec.headless else "interactive"):
             refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "admission", "mode")
         if config.harness != spec.harness or spec.model_provider is not None:

@@ -59,6 +59,43 @@ def test_invalid_or_unsupported_selection_precedes_directory_io(gateway, change,
     assert not runtime.status().operations
 
 
+@pytest.mark.parametrize("mode", ["headless", "interactive"])
+def test_agy_refuses_logical_selection_before_catalog_or_cell_write(setup, gateway, mode):
+    app, agent, *_ = setup
+    runtime, _ = gateway_binding(app, {"name": agent.actor}, supports=lambda *_: True)
+    before = runtime.cell.read()
+    selection = {"harness": "agy", "mode": mode, "model": "group/work"}
+    with pytest.raises(DaemonRequestError) as exc:
+        runtime.configure_selection("create", 0, before[0].revision, selection)
+    assert exc.value.code == "MODEL_COMBINATION_UNSUPPORTED"
+    assert exc.value.data == {"phase": "admission", "reason": "runtime-option"}
+    assert app.model_provider.lookups == 0
+    assert not runtime.status().operations
+    assert runtime.cell.read() == before
+
+
+def test_saved_agy_logical_binding_refused_before_worker_start_or_restore(setup, gateway):
+    from dataclasses import replace
+    from mobe.core.app.application.model_binding.admission import pin, select
+    from mobe.kernel import HarnessLaunchSpec
+
+    app, agent, *_ = setup
+    runtime, *_ = gateway
+    spec = HarnessLaunchSpec("agy", agent.actor, True)
+    assert pin(app, spec) is spec
+    runtime.authorize = lambda _: None
+    receipt = runtime.configure_selection("saved", 0, 1, {"harness": "agy", "mode": "headless", "model": "group/work"})
+    saved = replace(spec, model="group/work", session_ref="previous", model_binding={
+        "bindingRef": receipt.binding_ref, "bindingRevision": receipt.result_revision,
+    })
+    for check, launch in ((pin, spec), (select, saved)):
+        with pytest.raises(DaemonRequestError) as exc:
+            check(app, launch)
+        assert exc.value.code == "MODEL_COMBINATION_UNSUPPORTED"
+        assert exc.value.data == {"phase": "admission", "reason": "runtime-option"}
+    assert app.model_provider.lookups == 0
+
+
 def test_daemon_pins_logical_model_before_worker_composition(setup, gateway):
     from mobe.core.app.application.model_binding.admission import pin
     from mobe.kernel import HarnessLaunchSpec

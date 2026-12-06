@@ -117,6 +117,15 @@ the preview. Failed destroy and idempotent replay preserve
 MODEL_CONFIGURATION_INCOMPLETE / bind / destroy-cleanup-pending and entityDeleted
 (true, false, or null when registry outcome is unknown). No Key enters that result.
 
+## Agy and schemaVersion 2 logical model bindings
+
+Selecting an Agy logical model in headless or interactive mode returns
+`MODEL_COMBINATION_UNSUPPORTED` with `phase=admission` and `reason=runtime-option`
+before provider lookup, binding preparation or a Cell write. Starting or restoring
+an existing Agy logical binding returns the same error before worker launch. The
+result carries no gateway address or credentials. Native Agy launches without a
+logical binding continue to use the existing harness configuration.
+
 ## Public configuration (stage 4b)
 
 `agent.model.configure`, `agent.model.status` and `agent.model.cancel` require the
