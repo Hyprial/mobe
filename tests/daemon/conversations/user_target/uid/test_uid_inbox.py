@@ -1,4 +1,4 @@
-"""UC07 exercises the internal recipient selection and durable Messaging path."""
+"""Internal selection and public delivery to the bound user's durable inbox."""
 
 import json
 
@@ -9,7 +9,7 @@ from mobe.core.app.identity.impl.alias_resolver import (
 )
 from mobe.identity import OIDC_IDENTITY_MODE
 from mobe.kernel import DaemonRequestError, ipc_errors
-from tests.daemon.conversations.bypass.bypass_support import boot, settle, stored
+from tests.daemon.conversations.bypass.bypass_support import QUEUE_TABLES, boot, queue_rows, settle, stored
 from tests.support.golden.app import ADAPTER, ALPHA, OWNER, OWNER_UID, golden_daemon as golden_daemon
 
 ISSUER = "https://issuer.test"
@@ -105,10 +105,43 @@ def test_pinned_identity_mismatch_refuses_even_an_exact_uid(golden_daemon, monke
     assert not app._inbox.pending_messages(TARGET)
 
 
-def test_public_send_cannot_select_the_internal_uid_path(golden_daemon, monkeypatch):
+def test_public_uid_send_records_once_and_replays_the_original_receipt(golden_daemon, monkeypatch):
     booted = boot(golden_daemon, monkeypatch)
-    _pin(booted.app, monkeypatch)
-    answer = booted.app.handle("message.send", {**_params("public"), "to": [TARGET]})
-    assert answer["deliveries"][0]["target"] == TARGET
-    assert booted.daemon.user_delivery.requests or not answer["ok"]
-    assert not booted.app._inbox.pending_messages(TARGET)
+    app = booted.app
+    _pin(app, monkeypatch)
+    params = {**_params("public"), "to": [TARGET]}
+    first = app.handle("message.send", params)
+    entry, = first["deliveries"]
+    assert entry["target"] == TARGET and entry["accepted"] and not entry["queued"]
+    assert stored(app, entry["messageId"])["inbox"]["recipient"] == TARGET
+    assert settle(booted).sources(entry["messageId"]) == ["inbox", "sender_copies"]
+    assert app.handle("message.send", params)["deliveries"] == first["deliveries"]
+    assert not booted.daemon.user_delivery.requests
+
+
+@pytest.mark.parametrize("legacy", ["user:" + OWNER, "user:former-owner"])
+def test_public_send_rejects_legacy_recipient_before_writing_any_target(golden_daemon, monkeypatch, legacy):
+    booted = boot(golden_daemon, monkeypatch)
+    app = booted.app
+    _pin(app, monkeypatch)
+    before = {table: queue_rows(app, table) for table in QUEUE_TABLES}
+    with pytest.raises(DaemonRequestError) as error:
+        app.handle("message.send", {**_params("mixed"), "to": [TARGET, legacy]})
+    assert error.value.code == ipc_errors.TARGET_UNRESOLVED
+    assert error.value.data == {"target": legacy}
+    assert {table: queue_rows(app, table) for table in QUEUE_TABLES} == before
+    assert not booted.daemon.user_delivery.requests
+
+
+def test_public_uid_send_refuses_lost_binding_without_remote_fallback(golden_daemon, monkeypatch):
+    booted = boot(golden_daemon, monkeypatch)
+    app = booted.app
+    settings = _pin(app, monkeypatch)
+    data = json.loads(settings.read_text())
+    del data["homeAccount"]
+    settings.write_text(json.dumps(data))
+    with pytest.raises(DaemonRequestError) as error:
+        app.handle("message.send", {**_params("lost"), "to": [TARGET]})
+    assert error.value.code == ipc_errors.TARGET_UNRESOLVED
+    assert not booted.daemon.user_delivery.requests
+    assert not app._inbox.pending_messages(TARGET)

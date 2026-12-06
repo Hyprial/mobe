@@ -147,8 +147,14 @@ derived from the committed account subject. A local send registers that URI
 with the daemon's local inbox and records the queue row, conversation and
 per-target receipt without requiring a legacy per-host user Agent or an
 external push target. The stable URI keeps the default conversation key when a
-display name changes. Public target selection and rejection of the legacy
-`user:<owner>` wire remain part of UC11.
+display name changes. Public `message.send` delivery to the local bound UID
+uses this same queue and receipt path. Repeating the operation with the same
+idempotency key and targets returns the original receipt. A missing trusted
+account binding does not redirect this local send to a remote owner.
+
+An old `user:<owner>` wire target causes a request-level `TARGET_UNRESOLVED`
+with `data.target` naming the rejected target. This applies even when a valid
+recipient precedes it in the same request: no recipient receives a message.
 
 Routine can prepare the canonical owner notification target only when the
 serving identity, current OIDC login and pinned home account agree on owner,

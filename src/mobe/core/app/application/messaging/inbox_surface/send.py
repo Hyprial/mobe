@@ -84,7 +84,9 @@ from mobe.core.app.configuration.identity import (
 )
 from mobe.kernel import (
     TARGET_KIND_AGENT,
+    is_user_id_segment,
     parse_agent_uri,
+    parse_user_uri,
 )
 from mobe.core.edge.adapters.transport.network.route_delivery  import (
     RouteDeliveryError,
@@ -156,7 +158,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
         return bound_user_uid(self.mobe_home, self.owner, self.user_id, self.user_issuer)
 
     def _send_local_user_message(self, selection: str, params: JsonObject) -> JsonObject:
-        """Daemon-only selection for the local User Cell. Public send switches in UC11."""
+        """Resolve a local selection before issuing a canonical user send."""
         uid = self._bound_inbox_uid()
         if uid is None or self._local_delivery is None:
             raise DaemonRequestError(ipc_errors.TARGET_UNRESOLVED, "local user inbox is unavailable")
@@ -169,11 +171,9 @@ class _MessageSendMixin(_SendReceiptsMixin):
         if "to" in params or is_group_id_segment(str(params.get("conversationId") or "")):
             raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "local user send requires a single selection")
         target = canonical_user_uri(uid)
-        return self._ipc_message_send("message.send", {**params, "to": [target]}, "daemon", local_uid=target)
+        return self._ipc_message_send("message.send", {**params, "to": [target]}, "daemon")
 
-    def _ipc_message_send(
-        self, method, params, _trusted_message_origin: str | None = None, *, local_uid: str | None = None,
-    ) -> Any:
+    def _ipc_message_send(self, method, params, _trusted_message_origin: str | None = None) -> Any:
         caller = self._authenticated_message_caller(
             params,
             method=method,
@@ -217,7 +217,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
             raise DaemonRequestError(
                 ipc_errors.INVALID_ARGUMENT, "to must be a non-empty array"
             )
-        requested_targets = (local_uid,) if local_uid else tuple(
+        requested_targets = tuple(
             canonical_user_end(
                 self._resolve_and_validate_input_alias(
                     normalize_agent_recipient(_required_string(target, "to item")),
@@ -229,6 +229,20 @@ class _MessageSendMixin(_SendReceiptsMixin):
         )
         for target in requested_targets:
             _require_deliverable_send_target(target)
+        user_targets = tuple(target for target in requested_targets if is_user_target(target))
+        for target in user_targets:
+            if not is_user_id_segment(parse_user_uri(target) or ""):
+                raise DaemonRequestError(
+                    ipc_errors.TARGET_UNRESOLVED, "a user recipient requires a stable uid", {"target": target}
+                )
+        local_target = None
+        if user_targets:
+            uid = self._bound_inbox_uid()
+            if uid is None:
+                raise DaemonRequestError(ipc_errors.TARGET_UNRESOLVED, "no trusted user binding")
+            local_target = canonical_user_uri(uid)
+            if local_target in requested_targets and self._local_delivery is None:
+                raise DaemonRequestError(ipc_errors.TARGET_UNRESOLVED, "local user inbox is unavailable")
         if caller.via == "session":
             # The authenticated caller carries session-fence evidence.
             # Authorize the same frozen canonical targets that delivery
@@ -365,8 +379,9 @@ class _MessageSendMixin(_SendReceiptsMixin):
             _require_deliverable_send_target(target)
             conversation = conversations[index]
             spans.append((len(deliveries), conversation))
-            push_to_owner = local_uid is None and is_user_target(target) and local_user_target(self, target)
-            user_queued = local_uid is not None or push_to_owner
+            bound_recipient = target == local_target
+            push_to_owner = not bound_recipient and is_user_target(target) and local_user_target(self, target)
+            user_queued = bound_recipient or push_to_owner
             if is_user_target(target) and not user_queued:
                 send_to_user_target(
                     self,
@@ -416,7 +431,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
                     ))
                 deliveries.append(replay)
                 continue
-            if local_uid:
+            if bound_recipient:
                 capabilities = USER_TARGET_FACTS
             elif push_to_owner:
                 capabilities = user_target_capabilities(self)
@@ -486,8 +501,8 @@ class _MessageSendMixin(_SendReceiptsMixin):
                     else {}
                 ),
             )
-            if local_uid:
-                registration = self._local_delivery.register_actor(local_uid)
+            if bound_recipient:
+                registration = self._local_delivery.register_actor(target)
                 try:
                     result = self._inbox.submit(message)
                 finally:
