@@ -292,3 +292,35 @@ def test_agent_create_keeps_partial_result_for_unexpected_model_failure(configur
         },
     }
     assert app.agents.require("unexpected-failure") is not None
+
+
+def test_agent_create_reports_cancelled_model_operation_as_failed(configured, monkeypatch):
+    from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+
+    original = METHOD_REGISTRY.invoke
+
+    def cancelled_model(app, method, params, **kwargs):
+        if method == "agent.model.configure":
+            return {
+                "operation": {"phase": "cancelled"},
+                "binding": None,
+            }
+        return original(app, method, params, **kwargs)
+
+    monkeypatch.setattr(METHOD_REGISTRY, "invoke", cancelled_model)
+    result = METHOD_REGISTRY.invoke(
+        configured[0],
+        "agent.create",
+        {
+            "name": "cancelled-operation",
+            "modelConfiguration": {
+                "model": "qwen3.7-flash",
+                "harness": "pi",
+                "mode": "headless",
+                "operationId": "agent-create:model:cancelled",
+            },
+        },
+        trusted_message_origin="ipc",
+    )
+    assert result["modelConfiguration"]["state"] == "failed"
+    assert result["modelConfiguration"]["error"]["reason"] == "operation-already-completed"
