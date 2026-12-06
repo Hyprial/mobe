@@ -83,23 +83,11 @@ def installed_grants(home: Path) -> list[str]:
                     "revokedAtMs": revoked,
                 },
             )
-        return effective_ids(directory)
-    finally:
-        runtime.close()
-
-
-def effective_ids(directory: OrgFsDirectoryStore) -> list[str]:
-    stored = load_org_service_grants(directory, ORG)
-    assert len(stored) == 2
-    active = effective_grants_for_service(
-        stored, owner=OWNER_USER, device_id=NODE, port=8447, now_ms=30
-    )
-    return [item.grant.grant_id for item in active]
-
-
-def read_installed_grants(home: Path) -> list[str]:
-    runtime = OrgFsRuntime(home / "baseline-orgfs", node_id=NODE, author=OWNER_USER)
-    try:
-        return effective_ids(OrgFsDirectoryStore(runtime.facade))
+        stored = load_org_service_grants(directory, ORG)
+        assert len(stored) == 2
+        active = effective_grants_for_service(
+            stored, owner=OWNER_USER, device_id=NODE, port=8447, now_ms=30
+        )
+        return [item.grant.grant_id for item in active]
     finally:
         runtime.close()
