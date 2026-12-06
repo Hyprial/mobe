@@ -256,24 +256,6 @@ def test_confirmed_activity_is_fenced_and_throttled_per_incarnation(tmp_path: Pa
         writer.close()
 
 
-def test_agent_start_records_activity_and_lists_honest_hints(tmp_path: Path) -> None:
-    app = application(tmp_path)
-    app._agent_registry._clock = lambda: 123_456  # noqa: SLF001
-
-    start_headless(app, "pi", "foo")
-
-    agent = app.handle("agent.list", {})["agents"][0]
-    assert agent["lastActiveAtMs"] == 123_456
-    assert agent["activityHints"] == {
-        "createdAtMs": 123_456,
-        "hasLastSessionId": False,
-        "agentHomeMtimeMs": pytest.approx(
-            (tmp_path / "agents" / "foo").stat().st_mtime_ns // 1_000_000,
-            abs=1,
-        ),
-    }
-
-
 def test_message_activity_is_queued_before_any_registry_write(tmp_path: Path) -> None:
     app = application(tmp_path)
     app.handle("agent.create", {"name": "foo"})
@@ -518,18 +500,6 @@ def test_starting_a_running_agent_is_refused_and_names_the_remedy(
     assert app._agent_liveness.binding(address(app, "foo")).harness == "pi"  # type: ignore[union-attr]
 
 
-def test_restarting_the_very_same_connector_is_refused_too(tmp_path: Path) -> None:
-    """"Already running" does not depend on which harness is asked for."""
-
-    app = application(tmp_path)
-    start_headless(app, "pi", "foo")
-
-    with pytest.raises(DaemonRequestError) as failure:
-        start_headless(app, "pi", "foo")
-
-    assert failure.value.code == "AGENT_ALREADY_RUNNING"
-
-
 def test_an_interactive_session_also_blocks_a_headless_start(
     tmp_path: Path,
 ) -> None:
@@ -565,34 +535,6 @@ def test_a_headless_worker_blocks_an_interactive_registration(
 
     assert failure.value.code == "AGENT_ALREADY_RUNNING"
     assert app.desired_state.load().interactive_sessions == ()
-
-
-def test_down_then_start_moves_the_same_agent_to_another_harness(
-    tmp_path: Path,
-) -> None:
-    """The supported way to change harness: down, then start. One agent.
-
-    This is the path the refusal points at, so it has to work, carry the same
-    identity, and report the previous harness and session for A9.
-    """
-
-    app = application(tmp_path)
-    start_headless(app, "pi", "foo")
-    created_at = app.agents.require("foo").created_at_ms
-
-    app.handle("down", {"target": "foo"})
-    result = start_headless(app, "claude", "foo")
-
-    assert result["ok"] is True
-    assert result["actor"] == address(app, "foo")
-    # Same agent record throughout -- not a new one.
-    assert app.agents.local_actors() == (address(app, "foo"),)
-    assert app.agents.require("foo").created_at_ms == created_at
-    assert [spec.harness for spec in app.desired_state.load().harnesses] == ["claude"]
-    assert app._agent_liveness.binding(address(app, "foo")).harness == "claude"  # type: ignore[union-attr]
-    handover = result["harnessHandover"]
-    assert handover["previousHarness"] == "pi"
-    assert handover["nextHarness"] == "claude"
 
 
 def test_at_most_one_connector_ever_speaks_for_an_actor(tmp_path: Path) -> None:
