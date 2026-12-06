@@ -83,7 +83,7 @@ class OwnerDeviceDelivery:
         record = signer_for(self.app).store.load_for_signing()
         if (
             "d." + record.device_uid != self.device
-            or record.casdoor_sub != self.app.user_id
+            or record.subject != self.app.user_id
             or not record.private_key
         ):
             raise HandoffError("local signing identity mismatch")
