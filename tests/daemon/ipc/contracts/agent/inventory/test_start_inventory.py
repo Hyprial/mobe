@@ -145,6 +145,38 @@ def test_final_routine_removal_keeps_borrowed_agent_and_other_work(
         assert app.handle('routine.status', {'actor': operator, 'name': 'first'})['actor'] == other.uri
 
 
+@pytest.mark.parametrize('incumbent_mode,requested_mode', [
+    ('headless', 'headless'), ('headless', 'interactive'), ('interactive', 'headless'),
+])
+def test_running_member_reports_the_incumbent_remedy(
+    app, pinned_binary, lifecycle_host, tmp_path, incumbent_mode, requested_mode,
+):
+    from mobe.kernel import DaemonRequestError
+    from tests.daemon.harnesses.actors.authority.support import _Launcher
+
+    launcher = _Launcher()
+    lifecycle_host(launcher.start)
+    params = {'name': 'foo', 'cwd': str(tmp_path)}
+    assert app.handle('agent.start', {**params, 'harness': 'pi', 'mode': incumbent_mode})['running']
+    uri = app.agents.require('foo').uri
+    incumbent, = launcher.processes
+    with pytest.raises(DaemonRequestError) as refused:
+        app.handle('agent.start', {**params, 'harness': 'claude', 'mode': requested_mode})
+    assert refused.value.code == 'AGENT_ALREADY_RUNNING'
+    assert launcher.processes == [incumbent] and incumbent.running
+    assert [row.harness for row in app.desired_state.load().harnesses] == ['pi']
+    assert app._agent_liveness.binding(uri).harness == 'pi'
+    message = str(refused.value)
+    if incumbent_mode == 'interactive':
+        assert 'mobe agent tui attach' in message
+    else:
+        assert 'pi' in message
+        assert 'mobe agent stop foo' in message
+        assert 'not a name conflict' in message
+        assert 'one connector' in message
+        assert 'tui attach' not in message
+
+
 def test_headless_member_refuses_duplicate_then_hands_over_after_stop(
     app, pinned_binary, lifecycle_host, tmp_path,
 ):

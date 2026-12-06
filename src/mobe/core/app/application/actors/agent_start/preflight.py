@@ -88,6 +88,23 @@ def matches_member(row, name, member):
     return target == name
 
 
+def _running_member_message(harnesses, row, previous_rows):
+    actor = getattr(harnesses, "actor", None)
+    if actor is not None:
+        incumbent = actor.projection.read_launch_spec(row["id"])
+    else:
+        incumbent = next((spec for spec in previous_rows if spec.harness == row.get("runtime")), None)
+    if incumbent is None or not matches_member(row, incumbent.name, incumbent.member):
+        return "Member already running."
+    if not incumbent.headless:
+        return "Member already running. Use 'mobe agent tui attach' for an interactive member."
+    return (
+        f"Member {incumbent.member or incumbent.name} is already running on {incumbent.harness} (headless). "
+        f"Run 'mobe agent stop {incumbent.name}' before starting it again. "
+        "This is not a name conflict. Only one connector can run for this member identity at a time."
+    )
+
+
 def check_member(app, agent, spec, previous_rows, *, logical=False):
     if not spec.headless and requires_secret(app, agent, spec.harness, logical=logical):
         raise DaemonRequestError(
@@ -106,7 +123,7 @@ def check_member(app, agent, spec, previous_rows, *, logical=False):
             if row.get("running") is True or row.get("state") == "running":
                 raise DaemonRequestError(
                     AgentAlreadyRunning.code,
-                    "Member already running. Use 'mobe agent tui attach' for an interactive member.",
+                    _running_member_message(app._harnesses, row, previous_rows),
                 )
     if not spec.headless:
         with terminal_errors():
