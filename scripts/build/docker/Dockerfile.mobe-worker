@@ -18,7 +18,7 @@ FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv
 # go.sum are the checkout of the pinned engine: the tailcat commit lives in
 # the module version, and the verify step below refuses a binary that does not
 # embed the commit this daemon's protocol-v3 client is built for.
-FROM --platform=$BUILDPLATFORM golang:1.27.1 AS tailcat
+FROM --platform=$BUILDPLATFORM golang:1.27.4 AS tailcat
 ARG TARGETARCH
 # Optional Go module proxy for this build ONLY.  Default is empty, which leaves
 # the toolchain's own default (https://proxy.golang.org) untouched: an empty
