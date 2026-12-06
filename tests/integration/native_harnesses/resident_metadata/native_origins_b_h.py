@@ -391,6 +391,7 @@ NATIVE_ORIGINS_PART = {
     "core/domain/cells/kinds/user/identity_mode.py": ("resident", ("new-module: shared OIDC identity mode vocabulary (#166)",)),
     "core/app/terminals/connector/prepare.py": ("resident", ("new-module: prepare daemon-managed member terminal launches",)),
     "core/edge/adapters/harness/pi/interface/__init__.py": ("resident", ("new-module: prepare an interactive Pi SDK launch",)),
+    "core/domain/cells/kinds/org/network/join/__init__.py": ("resident", ("new-module: explicit organization ACL join recovery (KP-197)",)),
     "core/edge/adapters/harness/codex/interface/__init__.py": ("resident", ("new-module: prepare the two native Codex member programs",)),
     "core/edge/adapters/harness/codex/interface/member.py": ("resident", ("new-module: connect to the member app-server and confirm its native thread",)),
     "core/edge/adapters/harness/codex/observation/member.py": ("resident", ("new-module: report native turns for a bound Codex member",)),
