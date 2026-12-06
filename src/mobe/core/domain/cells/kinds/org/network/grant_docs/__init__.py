@@ -277,6 +277,13 @@ def _matching_rows(snapshot: SpaceMembersSnapshot, writer: str) -> tuple[SpaceMe
     return tuple(row for row in snapshot.rows if directory_owner_principal(row.principal) == writer)
 
 
+def _has_unmapped_seat(snapshot: SpaceMembersSnapshot) -> bool:
+    return any(
+        row.principal != snapshot.owner and not is_user_id_segment(parse_user_uri(row.principal) or '')
+        for row in snapshot.rows
+    )
+
+
 def _read_object(
     fs: _GrantDirectory, roster: SpaceMembersSnapshot, segment: str, writer: str, grant_id: str,
 ) -> tuple[EvidenceStatus, OrgGrantObjectEvidence | None]:
@@ -327,6 +334,8 @@ def read_org_grant_evidence(
     not supply these arguments. A writer with a stable UID principal must have that exact
     row. A differently spelled owner writer is bound by the verified Org Cell authority
     and the committed directory owner together. Other legacy mappings are not inferred.
+    Without an exact row, an unresolved old seat outside that owner binding prevents
+    concluding that this UID is absent.
     When a grant ID is given, the object is checked in the same bound space; a second
     roster read rejects changes across the object observation. This is not an atomic
     write fence, a remotely current snapshot, or a cryptographic author verification.
@@ -363,8 +372,8 @@ def read_org_grant_evidence(
         owner_segment = parse_user_uri(roster.owner)
         if owner_segment is not None and is_user_id_segment(owner_segment) and roster.owner != org_cell.authority:
             return denied
-        is_owner = roster.owner == writer and org_cell.authority == uid_principal
-        if writer != uid_principal and not is_owner:
+        is_owner = org_cell.authority == uid_principal
+        if (is_owner and writer != roster.owner) or (not is_owner and writer != uid_principal):
             return replace(denied, status='unverified-writer')
         if is_owner and writer != uid_principal and _matching_rows(roster, uid_principal):
             return replace(denied, status='ambiguous')
@@ -372,6 +381,8 @@ def read_org_grant_evidence(
         if len(matches) > 1:
             return replace(denied, status='ambiguous')
         if not matches:
+            if is_owner or _has_unmapped_seat(roster):
+                return replace(denied, status='unverified-writer')
             return OrgGrantEvidence('absent', space_id, roster.revision)
         row, = matches
         if row.principal != writer:

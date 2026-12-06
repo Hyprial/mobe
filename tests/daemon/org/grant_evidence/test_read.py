@@ -121,6 +121,25 @@ def test_stable_local_member_modes_absence_revocation_and_rejoin(directory):
     assert len({r.member_revision for r in (absent, reader, writer, revoked, joined)}) == 5
 
 
+@pytest.mark.parametrize('legacy_removed', [False, True], ids=['live-legacy-row', 'removed-legacy-row'])
+def test_unmapped_legacy_rows_do_not_prove_uid_absence(directory, legacy_removed):
+    fs, cell = directory
+    space_id = cell.binding.value
+    fs.invite(space_id, 'user:old-seat', 'rw')
+    if legacy_removed:
+        fs.remove_member(space_id, 'user:old-seat')
+    fs.author = BOB_WRITER
+    result = _read(directory, uid=BOB, writer=BOB_WRITER)
+    assert result.status == 'unverified-writer' and not result.writable
+
+
+def test_bound_owner_cannot_switch_to_an_unmapped_writer(directory):
+    fs, _cell = directory
+    fs.author = canonical_user_uri(ALICE)
+    result = _read(directory, writer=fs.author)
+    assert result.status == 'unverified-writer' and not result.writable
+
+
 @pytest.mark.parametrize('case', ['legacy-only', 'wrong-issuer', 'same-name-other-uid', 'wrong-writer', 'no-uid'])
 def test_missing_binding_does_not_become_absent_or_writable(directory, case):
     fs, cell = directory
