@@ -177,7 +177,7 @@
 | KP-194 | 旧模型网关与新 OIDC issuer 的验收范围 | 已裁定（网关由 magpie-next D3 删除，OIDC 验收改走 UserInfo） |
 | KP-195 | 旧名门仍把 GitHub 组织路径的部分出现计入旧产品名额度 | 延后（本轮只放行公共仓库作为 `npx skills add` 的仓库参数） |
 | KP-196 | PAC 迁移测试读取活跃日志时可能读到半行 JSONL | 待修（重跑失败分片，core-restructure 跟进） |
-| KP-197 | 显式加入已写目录但 ACL 写入失败时，同一邀请链接无法补齐 | 待修（另发邀请，core-restructure 跟进） |
+| KP-197 | 显式加入已写目录但 ACL 加入失败时，同一邀请链接无法补齐 | 已修（[#304](https://github.com/Hyprial/mobe/pull/304)，`fe8ebd35b3`） |
 | KP-202 | 转发的 `workflow.complete` 拒绝结果缺少结构化诊断 | 延后（D8 的准入归位保留现有结果格式） |
 | KP-203 | listener-free `request_http` 启动用例在无关 dev 提交上偶发失败 | 修复候选，本机通过，待托管 Gate |
 | KP-204 | 失败进程的 stop 保留与后续 full drain 用例偶发失败 | 修复候选，本机通过，待托管 Gate |
@@ -2088,7 +2088,7 @@
 - 现象：显式 `org.join` 会在执行前持久消费一次性 token。目录空间已加入、ACL 空间加入失败时，本机保留目录成员记录，重放原链接返回 `INVITE_CONSUMED`。这是 KP-171 在目录与 ACL 分步加入场景中的具体表现。
 - 影响：留下部分成员状态。`org.repair` 只处理未完成的组织创建；`publish_self` 可补登记设备，但不会补加入 ACL 空间。
 - 规避：修复前已消费且缺少续跑记录的链接，或已过期的链接，由邀请者重发。保留第一次失败及重试的错误码，便于确认目录与 ACL 的实际状态。
-- 决定：显式加入在开始 ACL 空间加入前持久记录原邀请、设备与目录成员记录的绑定。ACL 加入失败后，同一设备可用仍有效的原邀请续跑；ACL 加入完成后，该 token 仍按已消费处理。`tests/daemon/org_membership/invites/test_join_late_bodies.py::test_partial_join_survives_actor_reclamation` 覆盖 actor 与 service 重建、再次遇到 ACL 故障、补完与重放拒绝。
+- 已修：2026-12-06 合入 [#304](https://github.com/Hyprial/mobe/pull/304)，dev 合并提交 [`fe8ebd35b351b1c389026198245e0fa3d3ccdc95`](https://github.com/Hyprial/mobe/commit/fe8ebd35b351b1c389026198245e0fa3d3ccdc95)。显式加入在开始 ACL 空间加入前持久记录原邀请、设备与目录成员记录的绑定。ACL 加入失败后，同一设备可用仍有效的原邀请续跑；ACL 加入完成后，该 token 仍按已消费处理。`tests/daemon/org_membership/invites/test_join_late_bodies.py::test_partial_join_survives_actor_reclamation` 覆盖 actor 与 service 重建、再次遇到 ACL 故障、补完与重放拒绝。
 - 负责人：core-restructure。
 
 ## KP-202 转发的 `workflow.complete` 拒绝结果缺少结构化诊断
@@ -2133,8 +2133,10 @@
 - 现象与影响：第二节点显式加入后，`content_arrived` 已返回，冻结时钟下的列表检查通过。推进 `SWEEP_S` 后，第 129 行期望 `conversations.list` 包含第一节点创建的会话，实际取到的 ID 集合为 `set()`，导致 CI 分片失败。第 130 行读取历史的断言尚未执行，历史内容及实际用户影响均为 UNKNOWN。
 - 依据：2026-12-03 的 #112（run `47187028029`，job `144541732531`）与 2026-12-04 的 #244 第二轮（gate `47360794586`，分片 1）均在同一行观察到空集合。同期 dev `5814dfbb07` 的 gate `47356062148` 中此用例通过。
 - 本地对照：在 #244 第二轮合成树 `fcc5980be3` 和同期 dev 上分别以四个 xdist worker 单跑原用例，各 10/10 通过。单用例运行未覆盖 CI 整个分片的调度与负载。
-- 规避与决定：尚无可靠复现或规避方法。按 #244 之前已出现的间歇性失败登记，根因 UNKNOWN，暂不修，保留原断言。下次自然复现时保留该轮分片日志、扫描到的 segment 路径及列表筛选前后的会话 ID，供定位。
+- 规避与决定：托管自然触发条件尚未确认，也没有已验证的规避方法。按 #244 之前已出现的间歇性失败登记，根因 UNKNOWN，暂不修，保留原断言。下次自然复现时保留该轮分片日志、时钟起点与计算间隔、扫描到的 segment 路径及列表筛选前后的会话 ID，供定位。
 - 负责人：org-cell 线。
+- 2026-12-06 取证：[#304 首轮 Gate](https://github.com/Hyprial/mobe/actions/runs/47605955867) 的 [shard 3](https://github.com/Hyprial/mobe/actions/runs/47605955867/job/145944483358) 再次在第 129 行取到空集合。原 dev 的受控时钟对照中，起点 `120.00000000000001` 使计算间隔为 `29.999999999999986`，原断言失败；起点 `120.0` 的精确间隔为 `30.0`，用例通过。托管运行未记录实际时钟值，不能确认这就是该次触发机制。
+- 同一 PR 的独立 CI 偶发记录（不归因于 KP-210）：[Gate 47619488670 的 shard 4](https://github.com/Hyprial/mobe/actions/runs/47619488670/job/145987098936) 中，`test_closed_actor_backlog_cannot_starve_an_open_graph` 的 `reconciled_open.wait(0.5)` 超时。精确 dev 通过，候选和 dev 的本地隔离重复各 30 PASS；同一 head 的[失败作业单次重跑](https://github.com/Hyprial/mobe/actions/runs/47619488670/job/145993154797) 也通过。#304 未改 PAC 时钟路径；根因 UNKNOWN。
 
 ## KP-211 只改 `HOME` 跑 pytest，服务单元保护检查仍会枚举宿主账号的服务目录
 
