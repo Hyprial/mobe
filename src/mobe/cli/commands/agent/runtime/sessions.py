@@ -381,7 +381,7 @@ _CODEX_UPDATE_CONFIG = "check_for_update_on_startup=false"
 
 
 def _interactive_codex_runtime_args(runtime_args: tuple[str, ...]) -> tuple[str, ...]:
-    from mobe.core.edge.adapters.harness.codex.interface import interactive_codex_runtime_args
+    from mobe.kernel import interactive_codex_runtime_args
 
     try:
         return interactive_codex_runtime_args(runtime_args)
@@ -391,7 +391,7 @@ def _interactive_codex_runtime_args(runtime_args: tuple[str, ...]) -> tuple[str,
 
 def _interactive_codex_plugin_plan(*, member_terminal: bool = False):
     from mobe.core.app.plugins import codex_plan, load_manifest
-    from mobe.core.edge.adapters.harness.codex.interface import validate_codex_member_plugins
+    from mobe.kernel import validate_codex_member_plugins
 
     services = get_services()
     try:

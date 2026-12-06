@@ -5,7 +5,8 @@ from .inputs import (
     CodexLaunchInputs,
     build_codex_launch_inputs,
 )
-from .validation import CodexNativeLoadEvidence, _validate_codex_native_load, interactive_codex_runtime_args
+from mobe.kernel import interactive_codex_runtime_args
+from .validation import CodexNativeLoadEvidence, _validate_codex_native_load
 
 __all__ = [
     "MOBE_MCP_SERVER_NAME",
