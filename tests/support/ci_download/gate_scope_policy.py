@@ -246,13 +246,16 @@ def commit_status_grant_allowed(name: str, job_name: str, scope: str, level: Any
 
 def release_grant_allowed(document: dict[str, Any], name: str, job_name: str, job: dict[str, Any], scope: str, level: Any) -> bool:
     grants = {
+        ("release-tag.yml", "candidate"): {("actions", "read")},
+        ("release-tag.yml", "releases"): {("contents", "write")},
+        ("release-tag.yml", "dispatch"): {("actions", "write")},
         ("wheel-release.yml", "admit"): {("actions", "read")},
         ("wheel-release.yml", "publish"): {("actions", "read"), ("contents", "write")},
     }
     if (scope, level) not in grants.get((name, job_name), set()):
         return False
     guard = "github.ref == 'refs/heads/dev'"
-    if job_name == "publish":
+    if job_name in {"releases", "dispatch", "publish"}:
         guard += " && !inputs.dry_run"
     return trigger_names(document) == {"workflow_dispatch"} and job.get("if") == guard
 
