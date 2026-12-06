@@ -17,8 +17,9 @@ SERVICE_FIELDS = {
 
 
 def logical_launch_purpose(grant: SecretGrant) -> Literal['model', 'service', 'unknown']:
-    if (grant.route_required or grant.entry_id.lower() in _MODEL_SERVICES or grant.field_name in _MODEL_FIELDS
-            or _MODEL_FIELDS.intersection(grant.environment_names)):
+    if grant.route_required or grant.field_name in _MODEL_FIELDS or _MODEL_FIELDS.intersection(grant.environment_names):
+        return 'model'
+    if grant.entry_id.lower() in _MODEL_SERVICES and (grant.field_name or '').lower() in {'key', 'apikey', 'api_key'}:
         return 'model'
     if grant.source is SecretSource.USER_PROVIDER:
         fields = SERVICE_FIELDS.get(grant.entry_id, ())

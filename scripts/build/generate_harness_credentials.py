@@ -61,9 +61,7 @@ def declared_catalog():
     for provider, aliases in NATIVE_COMPATIBILITY.items():
         credentials[provider] = sorted(set(credentials.get(provider, ())).union(aliases))
     tiers = run_path(str(ROOT / 'src/mobe/kernel/impl/facts/tier_vocab.py'))['TIERS']
-    fields = set().union(*credentials.values())
-    services = set(credentials) | set(presets) | {c.provider for tier in tiers.values() for c in tier if c.provider}
-    services.update(f.removesuffix('_API_KEY').lower().replace('_', '-') for f in fields if f.endswith('_API_KEY'))
+    services = set(presets) | {c.provider for tier in tiers.values() for c in tier if c.provider}
     return {'harnesses': credentials, 'services': sorted(services)}
 
 

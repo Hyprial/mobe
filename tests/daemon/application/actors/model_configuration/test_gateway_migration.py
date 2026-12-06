@@ -104,7 +104,8 @@ def test_every_declared_harness_credential_is_a_model_grant():
     catalog = declared_catalog()
     assert json.loads(OUTPUT.read_bytes()) == catalog
     fields = set().union(*catalog['harnesses'].values())
-    assert {'MISTRAL_API_KEY', 'OPENROUTER_API_KEY'} <= fields
+    assert {'MISTRAL_API_KEY', 'OPENROUTER_API_KEY', 'CLOUDFLARE_API_KEY'} <= fields
+    assert 'cloudflare' not in catalog['services']
     missed = []
     for source in SecretSource:
         owner = ('other', 'owner-incarnation') if source is SecretSource.AGENT_SHARED else (None, None)
@@ -117,7 +118,24 @@ def test_every_declared_harness_credential_is_a_model_grant():
                 missed.append((source, 'env', field))
         for provider in catalog['services']:
             assert replace(grant, entry_id=provider).logical_launch_purpose() == 'model'
+            assert replace(grant, entry_id=provider, field_name=None).logical_launch_purpose() != 'model'
     assert not missed, missed
+
+
+@pytest.mark.parametrize('entry', ['cloudflare', 'cloudflare-routes', 'openai'])
+def test_route_management_token_and_model_key_on_the_same_entry(case, entry):
+    app, agent, _, registry, _, _, _, launch = case
+    store = AgentSecretStore(registry.home_receipt(agent.actor).path)
+    token, key = 'CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_API_KEY'
+    store.set(service=entry, field=token, value='synthetic-route', actor=agent.actor, via='daemon', at_ms=1)
+    for grant_id, field in [('routes', token), ('model', key)]:
+        registry.grant_secret(agent.actor, grant_id=grant_id, source=SecretSource.AGENT_PRIVATE, entry_id=entry,
+                              field_name=field, environment_names=(field,), revision=1)
+    result = launch()
+    assert result.grants == (('routes', 1),)
+    assert result.environment.for_exec()[token] == 'synthetic-route'
+    assert key not in result.environment.for_exec()
+    assert requires_secret(app, agent, 'codex', logical=True)
 
 
 def test_private_service_grant_reaches_logical_worker_and_requires_interactive_secret(case):
