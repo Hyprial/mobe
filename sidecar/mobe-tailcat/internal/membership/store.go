@@ -418,6 +418,40 @@ func (m *Manager) applyRosterLocked(r Roster, start time.Time) error {
 	if old == nil {
 		return fail("MEMBERSHIP_NOT_INITIALIZED")
 	}
+	return m.installRosterLocked(r, start, old)
+}
+
+func newPinnedTailnet(id string, pin Authority) *Tailnet {
+	return &Tailnet{TailnetID: id, Authority: pin, Members: map[string]Member{}, Migration: Migration{Source: "new", Completed: true}, Invites: map[string]Invite{}}
+}
+
+func (m *Manager) applyUIDRosterLocked(r Roster, start time.Time, pin Authority, self Sender) error {
+	if r.Authority != pin {
+		return fail("AUTHORITY_PIN_MISMATCH")
+	}
+	if r.Closed {
+		return fail("MEMBER_REVOKED")
+	}
+	for _, row := range r.Members {
+		if row.DeviceID != self.DeviceID {
+			continue
+		}
+		if row.State != "active" {
+			return fail("MEMBER_REVOKED")
+		}
+		if !sameIdentity(row, self) {
+			return fail("MEMBER_CONFLICT")
+		}
+		old := m.store.Tailnets[r.TailnetID]
+		if old == nil {
+			old = newPinnedTailnet(r.TailnetID, pin)
+		}
+		return m.installRosterLocked(r, start, old)
+	}
+	return fail("MEMBER_UNKNOWN")
+}
+
+func (m *Manager) installRosterLocked(r Roster, start time.Time, old *Tailnet) error {
 	if old.Authority != r.Authority {
 		return fail("AUTHORITY_PIN_MISMATCH")
 	}
@@ -429,6 +463,10 @@ func (m *Manager) applyRosterLocked(r Roster, start time.Time) error {
 	}
 	next := cloneStore(m.store)
 	tn := next.Tailnets[r.TailnetID]
+	if tn == nil {
+		tn = newPinnedTailnet(r.TailnetID, old.Authority)
+		next.Tailnets[r.TailnetID] = tn
+	}
 	tn.Revision = r.Revision
 	tn.Members = map[string]Member{}
 	for _, row := range r.Members {

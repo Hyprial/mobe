@@ -2,7 +2,10 @@ package membership
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"reflect"
 	"strconv"
@@ -149,6 +152,41 @@ func address(s, server string, empty bool) bool {
 func validAuthority(a Authority) bool {
 	return ID(a.Owner, 1024) && ID(a.DeviceID, 1024) && public(a.MasterPublic) && public(a.ServerPublic) && a.MasterPublic != a.ServerPublic && address(a.Address, a.ServerPublic, false) && a.ControlPort > 0 && a.ControlPort <= 65535
 }
+func validOrgBinding(binding OrgBinding) bool {
+	return ID(binding.Org, 1024) && lowerSHA256(binding.InviteID)
+}
+
+func lowerSHA256(encoded string) bool {
+	if len(encoded) != 2*sha256.Size || strings.ToLower(encoded) != encoded {
+		return false
+	}
+	_, err := hex.DecodeString(encoded)
+	return err == nil
+}
+
+func serverKeyFingerprint(serverPublic string) string {
+	raw, _ := hex.DecodeString(strings.TrimPrefix(serverPublic, "nodekey:"))
+	return fmt.Sprintf("sha256:%x", sha256.Sum256(raw))
+}
+
+func validOrgInviteSubject(subject OrgInviteSubject) bool {
+	uid, ok := strings.CutPrefix(subject.UID, "u.")
+	return ok && ID(uid, 1022) && ID(subject.Issuer, 1024)
+}
+
+func validStoredOrgInvite(invite Invite) bool {
+	if invite.OrgBinding == nil {
+		return invite.Authority == nil && invite.Subject == nil
+	}
+	if !validOrgBinding(*invite.OrgBinding) || invite.Authority == nil || !validAuthority(*invite.Authority) {
+		return false
+	}
+	if invite.Subject == nil {
+		return invite.State != "redeemed"
+	}
+	return invite.State != "issued" && validOrgInviteSubject(*invite.Subject) && ID(invite.DeviceID, 1024)
+}
+
 func validSender(s Sender) bool {
 	return ID(s.Owner, 1024) && ID(s.DeviceID, 1024) && public(s.MasterPublic) && public(s.ServerPublic) && s.MasterPublic != s.ServerPublic && address(s.Address, s.ServerPublic, true)
 }
@@ -200,7 +238,7 @@ func validateStore(s Store) error {
 			}
 		}
 		for inviteID, invite := range tn.Invites {
-			if inviteID != invite.InviteID || !ID(inviteID, 128) || !ID(invite.Owner, 1024) || invite.Token == "" || invite.ExpiresAtMs < 0 || invite.ExpiresAtMs > MaxNumber || (invite.State != "issued" && invite.State != "redeemed" && invite.State != "revoked") || (invite.State == "redeemed" && !ID(invite.DeviceID, 1024)) {
+			if inviteID != invite.InviteID || !ID(inviteID, 128) || !ID(invite.Owner, 1024) || invite.Token == "" || invite.ExpiresAtMs < 0 || invite.ExpiresAtMs > MaxNumber || (invite.State != "issued" && invite.State != "redeemed" && invite.State != "revoked") || (invite.State == "redeemed" && !ID(invite.DeviceID, 1024)) || !validStoredOrgInvite(invite) {
 				return fail("MEMBERSHIP_STORE_INVALID")
 			}
 		}
@@ -277,9 +315,22 @@ func ValidateResult(op string, data []byte) error {
 		}
 		return nil
 	case "invite-create":
-		value = &struct {
+		var result struct {
 			Invite InviteV2 `json:"invite"`
-		}{}
+		}
+		if err := decodeParams(data, &result); err != nil {
+			return err
+		}
+		var fields map[string]json.RawMessage
+		_ = json.Unmarshal(data, &fields)
+		if err := validateInviteBinding(result.Invite, fields["invite"]); err != nil {
+			return err
+		}
+		if result.Invite.OrgBinding != nil && (result.Invite.Version != 2 || !validAuthority(result.Invite.Authority) ||
+			result.Invite.AuthorityKeyFingerprint != serverKeyFingerprint(result.Invite.Authority.ServerPublic)) {
+			return fail("BAD_REQUEST")
+		}
+		return nil
 	case "authority-repin":
 		value = &struct {
 			TailnetID       string `json:"tailnetId"`
@@ -322,6 +373,10 @@ func IsOp(op string) bool {
 	return false
 }
 func Parse(data []byte, remote bool) (Request, error) {
+	return parseRequest(data, remote, false)
+}
+
+func parseRequest(data []byte, remote, uidProof bool) (Request, error) {
 	var r Request
 	if err := Decode(data, &r); err != nil {
 		return r, err
@@ -419,11 +474,41 @@ func Parse(data []byte, remote bool) (Request, error) {
 			return r, fail("BAD_REQUEST")
 		}
 	}
-	if r.Op == "invite-redeem" {
-		_, has := fields["clientPublicByServer"]
-		if has != remote {
+	if create, ok := p.(*CreateParams); ok && fields["orgBinding"] != nil &&
+		(create.OrgBinding == nil || !validOrgBinding(*create.OrgBinding)) {
+		return r, fail("BAD_REQUEST")
+	}
+	if redeem, ok := p.(*RedeemParams); ok {
+		_, hasDerived := fields["clientPublicByServer"]
+		if hasDerived != remote {
 			return r, fail("BAD_REQUEST")
 		}
+		if err := validateInviteBinding(redeem.Invite, fields["invite"]); err != nil {
+			return r, err
+		}
+		uid := redeem.Invite.OrgBinding != nil
+		_, hasToken := fields["idToken"]
+		if hasToken != uid || (uid && !ID(redeem.IDToken, 64<<10)) || (remote && uid != uidProof) {
+			return r, fail("INVITE_INVALID")
+		}
+	} else if uidProof {
+		return r, fail("BAD_REQUEST")
 	}
 	return r, nil
+}
+
+func validateInviteBinding(invite InviteV2, raw json.RawMessage) error {
+	fingerprint, tagged := strings.CutPrefix(invite.AuthorityKeyFingerprint, "sha256:")
+	if invite.OrgBinding == nil {
+		var fields map[string]json.RawMessage
+		_ = json.Unmarshal(raw, &fields)
+		if fields["orgBinding"] != nil || fields["authorityKeyFingerprint"] != nil {
+			return fail("INVITE_INVALID")
+		}
+		return nil
+	}
+	if !validOrgBinding(*invite.OrgBinding) || !tagged || !lowerSHA256(fingerprint) {
+		return fail("INVITE_INVALID")
+	}
+	return nil
 }

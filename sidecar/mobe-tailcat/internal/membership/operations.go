@@ -1,8 +1,11 @@
+// The authority announces its derived key in the redemption roster so it can
+// reach the joining device before the next periodic refresh.
 package membership
 
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"reflect"
@@ -165,9 +168,11 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 			return nil, err
 		}
 	}
+	uidRedeem := false
 	if r.Op == "invite-redeem" {
 		var p RedeemParams
 		json.Unmarshal(r.Params, &p)
+		uidRedeem = p.Invite.OrgBinding != nil
 		if p.Invite.Authority != pin {
 			m.mu.Unlock()
 			return nil, fail("AUTHORITY_PIN_MISMATCH")
@@ -196,6 +201,12 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 	if err != nil {
 		m.noteFailure(id, generation, Code(err))
 		return nil, err
+	}
+	if uidRedeem {
+		var receipt Roster
+		if Decode(data, &receipt) != nil || receipt.TailnetID != id || receipt.DeviceID != self.DeviceID || receipt.Authority != pin || receipt.Closed {
+			return nil, fail("AUTHORITY_PIN_MISMATCH")
+		}
 	}
 	if r.Op == "roster-fetch" || r.Op == "invite-redeem" {
 		snapshot := data
@@ -231,11 +242,15 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 				}
 				return nil, fail("MEMBERSHIP_NOT_INITIALIZED")
 			}
-			next := cloneStore(m.store)
-			next.Tailnets[id] = &Tailnet{TailnetID: id, Authority: pin, Members: map[string]Member{}, Migration: Migration{Source: "new", SourceDigest: "", Completed: true}, Invites: map[string]Invite{}}
-			err = m.commit(next)
+			if !uidRedeem {
+				next := cloneStore(m.store)
+				next.Tailnets[id] = newPinnedTailnet(id, pin)
+				err = m.commit(next)
+			}
 		}
-		if err == nil {
+		if uidRedeem {
+			err = m.applyUIDRosterLocked(roster, start, pin, self)
+		} else if err == nil {
 			err = m.applyRosterLocked(roster, start)
 		}
 		hook := m.changed
@@ -366,11 +381,18 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 			}
 		}
 	}
-	if r.Op == "invite-redeem" && tn != nil {
+	if r.Op == "invite-redeem" {
 		var p RedeemParams
 		json.Unmarshal(r.Params, &p)
-		if invite, ok := tn.Invites[p.Invite.InviteID]; ok && invite.State == "redeemed" && invite.DeviceID == s.DeviceID {
-			if row, ok := tn.Members[s.DeviceID]; ok && row.State == "tombstone" {
+		if p.IDToken != "" || p.Invite.OrgBinding != nil {
+			return nil, fail("INVITE_INVALID")
+		}
+		if tn != nil {
+			invite := tn.Invites[p.Invite.InviteID]
+			if invite.OrgBinding != nil {
+				return nil, fail("INVITE_INVALID")
+			}
+			if invite.State == "redeemed" && invite.DeviceID == s.DeviceID && tn.Members[s.DeviceID].State == "tombstone" {
 				return nil, fail("MEMBER_REVOKED")
 			}
 		}
@@ -518,9 +540,16 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 		if !ID(p.Owner, 1024) || p.ExpiresAtMs <= now || p.ExpiresAtMs > now+3600000 {
 			return nil, fail("BAD_REQUEST")
 		}
-		invite := Invite{InviteID: randomToken(), Token: randomToken(), Owner: p.Owner, ExpiresAtMs: p.ExpiresAtMs, State: "issued", DeviceID: ""}
+		invite := Invite{InviteID: randomToken(), Token: randomToken(), Owner: p.Owner, ExpiresAtMs: p.ExpiresAtMs, State: "issued", OrgBinding: p.OrgBinding}
+		link := InviteV2{Version: 2, TailnetID: id, Authority: current.Authority, InviteID: invite.InviteID,
+			Token: invite.Token, Owner: invite.Owner, ExpiresAtMs: invite.ExpiresAtMs, OrgBinding: p.OrgBinding}
+		if p.OrgBinding != nil {
+			pin := current.Authority
+			invite.Authority = &pin
+			link.AuthorityKeyFingerprint = serverKeyFingerprint(pin.ServerPublic)
+		}
 		current.Invites[invite.InviteID] = invite
-		result = map[string]any{"invite": InviteV2{2, id, current.Authority, invite.InviteID, invite.Token, invite.Owner, invite.ExpiresAtMs}}
+		result = map[string]any{"invite": link}
 	case "invite-redeem":
 		var p RedeemParams
 		json.Unmarshal(r.Params, &p)
@@ -575,27 +604,10 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 		if old, ok := current.Members[s.DeviceID]; ok && !sameIdentity(old, s) {
 			return nil, fail("MEMBER_CONFLICT")
 		}
-		// Include our announcement for the new server in the same roster.
-		// Otherwise an authority that wins dial ordering cannot reach the
-		// joiner until both sides' next 60-second refresh, after join timeout.
-		if m.derive == nil {
-			return nil, fail("BAD_REQUEST")
-		}
-		derived, err := m.derive(s.ServerPublic)
+		rr, err := m.recordRedeemedDevice(current, invite, s, p.ClientPublicByServer)
 		if err != nil {
 			return nil, err
 		}
-		current.Revision++
-		local := current.Members[m.self.DeviceID]
-		local.ClientPublicByServer[s.ServerPublic] = derived
-		local.Revision = current.Revision
-		current.Members[m.self.DeviceID] = local
-		current.Members[s.DeviceID] = Member{s.Owner, s.DeviceID, s.MasterPublic, s.ServerPublic, p.ClientPublicByServer, s.Address, "active", current.Revision}
-		invite.State = "redeemed"
-		invite.DeviceID = s.DeviceID
-		current.Invites[invite.InviteID] = invite
-		rr := roster(current)
-		rr.DeviceID = s.DeviceID
 		result = rr
 	case "authority-repin":
 		var p RepinParams
@@ -715,6 +727,219 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 	}
 	return data, nil
 }
+func (m *Manager) recordRedeemedDevice(tn *Tailnet, invite Invite, sender Sender, derivedKeys map[string]string) (Roster, error) {
+	if m.derive == nil {
+		return Roster{}, fail("BAD_REQUEST")
+	}
+	derived, err := m.derive(sender.ServerPublic)
+	if err != nil {
+		return Roster{}, err
+	}
+	tn.Revision++
+	local := tn.Members[m.self.DeviceID]
+	local.ClientPublicByServer[sender.ServerPublic] = derived
+	local.Revision = tn.Revision
+	tn.Members[m.self.DeviceID] = local
+	tn.Members[sender.DeviceID] = Member{sender.Owner, sender.DeviceID, sender.MasterPublic, sender.ServerPublic, derivedKeys, sender.Address, "active", tn.Revision}
+	invite.State = "redeemed"
+	invite.DeviceID = sender.DeviceID
+	tn.Invites[invite.InviteID] = invite
+	result := roster(tn)
+	result.DeviceID = sender.DeviceID
+	return result, nil
+}
+
+func (m *Manager) uidInviteAuthorityLocked(id string) (*Tailnet, error) {
+	if m.closed || m.poisoned {
+		return nil, fail("MEMBERSHIP_STORE_INVALID")
+	}
+	tn := m.store.Tailnets[id]
+	if tn == nil {
+		return nil, fail("MEMBERSHIP_NOT_INITIALIZED")
+	}
+	if tn.Closed {
+		return nil, fail("MEMBER_REVOKED")
+	}
+	if !isAuthority(tn.Authority, m.self) || !m.valid(tn, time.Now()) {
+		return nil, fail("AUTHORITY_REQUIRED")
+	}
+	return tn, nil
+}
+
+func (m *Manager) checkUIDInviteLocked(pin Authority, p RedeemParams, sender Sender, peer string) (Invite, error) {
+	tn, err := m.uidInviteAuthorityLocked(p.Invite.TailnetID)
+	if err != nil {
+		return Invite{}, err
+	}
+	if p.Invite.Version != 2 {
+		return Invite{}, fail("INVITE_VERSION_UNSUPPORTED")
+	}
+	if pin != tn.Authority || p.Invite.Authority != pin || p.Invite.AuthorityKeyFingerprint != serverKeyFingerprint(pin.ServerPublic) {
+		return Invite{}, fail("AUTHORITY_PIN_MISMATCH")
+	}
+	invite, ok := tn.Invites[p.Invite.InviteID]
+	if !ok || invite.OrgBinding == nil || p.Invite.OrgBinding == nil || *invite.OrgBinding != *p.Invite.OrgBinding ||
+		invite.Authority == nil || *invite.Authority != pin || subtle.ConstantTimeCompare([]byte(p.Invite.Token), []byte(invite.Token)) != 1 ||
+		p.Invite.Owner != invite.Owner || p.Invite.ExpiresAtMs != invite.ExpiresAtMs || invite.State == "revoked" {
+		return Invite{}, fail("INVITE_INVALID")
+	}
+	if time.Now().UnixMilli() >= invite.ExpiresAtMs {
+		return Invite{}, fail("INVITE_EXPIRED")
+	}
+	if !public(peer) || peer == sender.MasterPublic || peer == sender.ServerPublic ||
+		len(p.ClientPublicByServer) != 1 || p.ClientPublicByServer[pin.ServerPublic] != peer ||
+		sender.DeviceID == m.self.DeviceID || !address(sender.Address, sender.ServerPublic, false) {
+		return Invite{}, fail("MEMBER_CONFLICT")
+	}
+	if invite.State == "redeemed" && invite.DeviceID != sender.DeviceID {
+		return Invite{}, fail("INVITE_CONSUMED")
+	}
+	row, exists := tn.Members[sender.DeviceID]
+	if (exists && row.State != "active") || (!exists && invite.State == "redeemed") {
+		return Invite{}, fail("MEMBER_REVOKED")
+	}
+	knownPeer := row.ClientPublicByServer[pin.ServerPublic]
+	if exists && (!sameIdentity(row, sender) || ((knownPeer != "" || invite.State == "redeemed") && knownPeer != peer)) {
+		return Invite{}, fail("MEMBER_CONFLICT")
+	}
+	return invite, nil
+}
+
+func (m *Manager) redeemUIDInvite(ctx context.Context, pin Authority, r Request, peer string) (json.RawMessage, error) {
+	var p RedeemParams
+	_ = json.Unmarshal(r.Params, &p)
+	sender := *r.Sender
+	m.mu.Lock()
+	invite, err := m.checkUIDInviteLocked(pin, p, sender, peer)
+	provider := m.orgInviteProvider
+	m.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	if provider == nil || ctx.Err() != nil {
+		return nil, fail("AUTHORITY_UNREACHABLE")
+	}
+	call := OrgInviteCallback{Phase: "authorize", TailnetID: p.Invite.TailnetID, TailnetInviteID: invite.InviteID,
+		OrgBinding: *invite.OrgBinding, Authority: pin, Sender: sender, Peer: peer, IDToken: p.IDToken}
+	answer, err := provider(ctx, call)
+	if ctx.Err() != nil {
+		return nil, fail("AUTHORITY_UNREACHABLE")
+	}
+	if err != nil || !validOrgInviteSubject(answer.Subject) || answer.Committed {
+		return nil, fail("INVITE_INVALID")
+	}
+	data, err := m.commitUIDDevice(ctx, pin, p, sender, peer, answer.Subject)
+	if err != nil {
+		return nil, err
+	}
+	if err := m.checkUIDCommit(ctx, pin, p, sender, peer, answer.Subject); err != nil {
+		return nil, err
+	}
+	call.Phase, call.IDToken = "commit", ""
+	call.Issuer, call.UID = answer.Subject.Issuer, answer.Subject.UID
+	committed, err := provider(ctx, call)
+	if err != nil || !committed.Committed || committed.Subject != (OrgInviteSubject{}) {
+		return nil, fail("AUTHORITY_UNREACHABLE")
+	}
+	if err := m.checkUIDCommit(ctx, pin, p, sender, peer, answer.Subject); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+func (m *Manager) checkUIDCommit(ctx context.Context, pin Authority, p RedeemParams, sender Sender, peer string, subject OrgInviteSubject) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ctx.Err() != nil {
+		return fail("AUTHORITY_UNREACHABLE")
+	}
+	invite, err := m.checkUIDInviteLocked(pin, p, sender, peer)
+	if err != nil {
+		return err
+	}
+	if invite.Subject == nil || *invite.Subject != subject {
+		return fail("INVITE_INVALID")
+	}
+	return nil
+}
+
+func (m *Manager) commitUIDDevice(ctx context.Context, pin Authority, p RedeemParams, sender Sender, peer string, subject OrgInviteSubject) (json.RawMessage, error) {
+	m.mu.Lock()
+	data, revision, err := m.recordUIDDeviceLocked(ctx, pin, p, sender, peer, subject)
+	hook := m.changed
+	m.mu.Unlock()
+	if hook != nil {
+		if err == nil && revision != 0 {
+			hook(p.Invite.TailnetID, revision, "")
+		} else if Code(err) == "MEMBERSHIP_STORE_INVALID" {
+			hook(p.Invite.TailnetID, revision, Code(err))
+		}
+	}
+	return data, err
+}
+
+func (m *Manager) recordUIDDeviceLocked(ctx context.Context, pin Authority, p RedeemParams, sender Sender, peer string, subject OrgInviteSubject) (json.RawMessage, uint64, error) {
+	if ctx.Err() != nil {
+		return nil, 0, fail("AUTHORITY_UNREACHABLE")
+	}
+	invite, err := m.checkUIDInviteLocked(pin, p, sender, peer)
+	if err != nil {
+		return nil, 0, err
+	}
+	if invite.Subject != nil && *invite.Subject != subject {
+		return nil, 0, fail("INVITE_INVALID")
+	}
+	normal := marshal(struct {
+		TailnetID       string           `json:"tailnetId"`
+		TailnetInviteID string           `json:"tailnetInviteId"`
+		OrgBinding      OrgBinding       `json:"orgBinding"`
+		Authority       Authority        `json:"authority"`
+		Sender          Sender           `json:"sender"`
+		Peer            string           `json:"peer"`
+		Subject         OrgInviteSubject `json:"subject"`
+	}{p.Invite.TailnetID, invite.InviteID, *invite.OrgBinding, pin,
+		Sender{Owner: sender.Owner, DeviceID: sender.DeviceID, MasterPublic: sender.MasterPublic, ServerPublic: sender.ServerPublic}, peer, subject})
+	if receipt, ok := m.store.Operations[p.OperationID]; ok {
+		if receipt.Op != "invite-redeem" || string(receipt.Request) != string(normal) {
+			return nil, 0, fail("OPERATION_CONFLICT")
+		}
+		return receipt.Result, 0, nil
+	}
+	next := cloneStore(m.store)
+	tn := next.Tailnets[p.Invite.TailnetID]
+	var result Roster
+	var revision uint64
+	if invite.Subject == nil {
+		invite.Subject = &subject
+		keys := tn.Members[sender.DeviceID].ClientPublicByServer
+		if keys == nil {
+			keys = p.ClientPublicByServer
+		} else {
+			keys[pin.ServerPublic] = peer
+		}
+		result, err = m.recordRedeemedDevice(tn, invite, sender, keys)
+		if err != nil {
+			return nil, 0, err
+		}
+		revision = tn.Revision
+	} else {
+		result = roster(tn)
+		result.DeviceID = sender.DeviceID
+	}
+	if _, err := bounded(roster(tn)); err != nil {
+		return nil, 0, err
+	}
+	data, err := bounded(result)
+	if err != nil {
+		return nil, 0, err
+	}
+	next.Operations[p.OperationID] = Receipt{p.OperationID, "invite-redeem", tn.TailnetID, normal, data}
+	if err := m.commit(next); err != nil {
+		return nil, m.store.Tailnets[tn.TailnetID].Revision, err
+	}
+	return data, revision, nil
+}
+
 func bounded(v any) (json.RawMessage, error) {
 	b := marshal(v)
 	if len(b) > MaxFrame-1024 {

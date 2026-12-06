@@ -16,6 +16,7 @@ import (
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/exposuregate"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/keys"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/labrelay"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/proto"
 )
 
@@ -97,6 +98,96 @@ func sendMap(t *testing.T, s *session, p map[string]any) {
 	b, _ := json.Marshal(p)
 	s.send(t, string(b))
 }
+func TestOrgInviteBrokerCorrelatesPrivateStages(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	out, writer := io.Pipe()
+	defer writer.Close()
+	defer out.Close()
+	broker := orgInviteBroker{ctx: ctx, writer: proto.NewWriter(writer), pending: make(map[string]chan *json.RawMessage)}
+	input, replies := io.Pipe()
+	defer replies.Close()
+	defer input.Close()
+	stop := context.AfterFunc(ctx, func() {
+		out.CloseWithError(ctx.Err())
+		replies.CloseWithError(ctx.Err())
+	})
+	defer stop()
+	commands, scanErr := make(chan []byte, 1), make(chan error, 1)
+	go scanLines(input, commands, scanErr, broker.consume)
+	decoder := json.NewDecoder(out)
+	reply := json.NewEncoder(replies)
+	var priorID string
+	call := membership.OrgInviteCallback{TailnetID: "test-tailnet", TailnetInviteID: "test-invite",
+		OrgBinding: membership.OrgBinding{Org: "test-org", InviteID: strings.Repeat("c", 64)}}
+	for _, phase := range []string{"authorize", "commit", "denied"} {
+		const token = "synthetic-private-test-proof"
+		stageReply := json.RawMessage(`{"issuer":"https://issuer.invalid","uid":"u.example"}`)
+		call.Phase, call.IDToken = "authorize", token
+		if phase == "commit" {
+			call.Phase, call.IDToken, call.Issuer, call.UID = "commit", "", "https://issuer.invalid", "u.example"
+			stageReply = json.RawMessage(`{"committed":true}`)
+		} else {
+			call.Issuer, call.UID = "", ""
+		}
+		if phase == "denied" {
+			stageReply = json.RawMessage(`{"committed":true}`)
+		}
+		type outcome struct {
+			result membership.OrgInviteCallbackResult
+			err    error
+		}
+		done := make(chan outcome, 1)
+		go func(call membership.OrgInviteCallback) {
+			result, err := broker.request(ctx, call)
+			done <- outcome{result, err}
+		}(call)
+		var event proto.Event
+		if err := decoder.Decode(&event); err != nil {
+			t.Fatal(err)
+		}
+		var data membership.OrgInviteCallback
+		if event.V != 7 || event.Event != "org-invite-redeem" || event.RequestID == "" || event.RequestID == priorID ||
+			json.Unmarshal(event.Data, &data) != nil || data != call {
+			t.Fatal("private callback event lost stage or binding")
+		}
+		if phase == "commit" && bytes.Contains(event.Data, []byte(`"idToken"`)) {
+			t.Fatal("commit callback contains the proof field")
+		}
+		if err := reply.Encode(orgInviteReply{V: 7, Op: "org-invite-redeem-result", RequestID: priorID, Result: nil}); err != nil {
+			t.Fatal(err)
+		}
+		if err := reply.Encode(orgInviteReply{V: 7, Op: "org-invite-redeem-result", RequestID: event.RequestID, Result: &stageReply}); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case got := <-done:
+			switch phase {
+			case "authorize":
+				if got.err != nil || got.result.Committed || got.result.Subject.UID != "u.example" {
+					t.Fatal("authorize did not return the verified subject")
+				}
+			case "commit":
+				if got.err != nil || !got.result.Committed || got.result.Subject != (membership.OrgInviteSubject{}) {
+					t.Fatal("commit did not return its own acknowledgment")
+				}
+			case "denied":
+				if got.err == nil || got.result.Committed {
+					t.Fatal("commit reply was accepted for authorize")
+				}
+			}
+		case <-ctx.Done():
+			t.Fatal("callback timed out")
+		}
+		priorID = event.RequestID
+	}
+	select {
+	case <-commands:
+		t.Fatal("private reply reached normal command dispatch")
+	default:
+	}
+}
+
 func TestLifecycle(t *testing.T) {
 	relay := labrelay.Start(t)
 	dir := t.TempDir()

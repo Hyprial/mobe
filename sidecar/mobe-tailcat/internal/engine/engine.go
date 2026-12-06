@@ -169,6 +169,7 @@ type Engine struct {
 	MembershipChanged    membership.Changed
 	OrgLeaveNotice       func(spaceID string)
 	AdmissionDescription membership.AdmissionDescriptionProvider
+	OrgInviteProvider    membership.OrgInviteProvider
 
 	serviceDialStartedForTest func(string)
 }

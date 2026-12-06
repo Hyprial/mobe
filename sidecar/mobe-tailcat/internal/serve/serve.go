@@ -53,12 +53,22 @@ func Run(ctx context.Context, input io.Reader, output io.Writer, diag io.Writer)
 
 	descriptions := &admissionDescriptionBroker{writer: writer, pending: make(map[string]chan json.RawMessage)}
 	eng.AdmissionDescription = descriptions.read
+	callbackCtx, cancelCallbacks := context.WithCancel(ctx)
+	defer cancelCallbacks()
+	invites := &orgInviteBroker{ctx: callbackCtx, writer: writer, pending: make(map[string]chan *json.RawMessage)}
+	eng.OrgInviteProvider = invites.request
 	lines := make(chan []byte)
 	scanErr := make(chan error, 1)
-	go scanLines(input, lines, scanErr, descriptions.consume)
+	go scanLines(input, lines, scanErr, func(line []byte) bool {
+		return invites.consume(line) || descriptions.consume(line)
+	})
 
-	shutdown := func() error {
+	stop := func() {
+		cancelCallbacks()
 		eng.Down()
+	}
+	shutdown := func() error {
+		stop()
 		return writer.Write(proto.Exited())
 	}
 
@@ -71,7 +81,7 @@ func Run(ctx context.Context, input io.Reader, output io.Writer, diag io.Writer)
 				return shutdown()
 			}
 			if werr := writer.Write(proto.Error(proto.CodeBadRequest, "invalid JSON-lines input")); werr != nil {
-				eng.Down()
+				stop()
 				return werr
 			}
 			return shutdown()
@@ -92,7 +102,7 @@ func Run(ctx context.Context, input io.Reader, output io.Writer, diag io.Writer)
 					}
 				}
 				if err := writer.Write(event); err != nil {
-					eng.Down()
+					stop()
 					return err
 				}
 				continue
@@ -101,7 +111,7 @@ func Run(ctx context.Context, input io.Reader, output io.Writer, diag io.Writer)
 				return shutdown()
 			}
 			if err := handle(ctx, eng, command, writer); err != nil {
-				eng.Down()
+				stop()
 				return err
 			}
 		}
