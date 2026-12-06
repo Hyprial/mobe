@@ -413,10 +413,10 @@ class StagedDoc:
 
         return materialize_doc(self.kind, self._doc)
 
-    def export(self) -> bytes:
-        """The copy's full state as one update."""
+    def export(self, since: bytes | None = None) -> bytes:
+        """The copy's integrated state as one update, optionally since a vector."""
 
-        return self._doc.get_update()
+        return self._doc.get_update(since)
 
     def reset(self, state: bytes | None) -> None:
         """Rebuild the copy from the authoritative full state."""

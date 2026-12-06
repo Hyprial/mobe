@@ -68,6 +68,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.membership import (
     policy_generation,
     vector_covers,
 )
+from mobe.core.edge.adapters.storage.replicated_spaces.membership.snapshot import RemoteCandidate, RemoteWriterVerifier
 from mobe.core.edge.adapters.storage.replicated_spaces.state import Batch
 
 
@@ -84,6 +85,7 @@ class StateRemote:
     """``apply_remote`` and its tree, content and frontier consequences."""
 
     _admission: ResultStateAdmission
+    _remote_writer_verifier: RemoteWriterVerifier | None
 
     @state_command
     def apply_remote(
@@ -94,28 +96,62 @@ class StateRemote:
         expected_vector: bytes,
         peer: str,
     ) -> Accepted | Pending | Rejected:
-        """Admit, apply and commit one remote update (design §3.6)."""
+        """Commit a staged update under the space's current admission policy.
+
+        With an installed snapshot, verify the candidate in this command and
+        integrate only the staged delta. A later policy or proof can change
+        the verdict, so the legacy rejection cache applies only before install.
+        """
 
         space = self._space(space_id)
         registry = self._registry(space_id)
         update = bytes(update)
-        generation = policy_generation(space.meta.get_state())
-        if registry.rejections.seen(doc_id, update, generation):
+        installed = registry.admission_snapshot
+        generation = None if installed is not None else policy_generation(space.meta.get_state())
+        if generation is not None and registry.rejections.seen(doc_id, update, generation):
             return Rejected("invalid-argument", {"docId": doc_id, "reason": "remembered"})
         kind = doc_kind(doc_id)
         if kind == "content" and self._doc_node(space, doc_id) is None:
             return Pending("unknown-doc")
+        verified_writer = None
+        if installed is not None:
+            verifier = self._remote_writer_verifier
+            if verifier is None or installed.owner != space.info.owner:
+                return Pending("authority")
+            verified_writer = verifier(RemoteCandidate(
+                space_id, doc_id, update, expected_vector, peer, installed.version, installed.digest,
+            ))
+            if not verified_writer:
+                return Pending("authority")
+            if kind == "meta":
+                refusal = None if verified_writer == installed.owner else "not-owner"
+            else:
+                refusal = self._admission_write_refusal(space, verified_writer)
+            if refusal == "unavailable":
+                return Pending("authority")
+            if refusal is not None:
+                return Rejected(refusal, {"docId": doc_id, "reason": "installed-admission"})
+            self._restage(registry, doc_id)
         if kind == "meta":
             staged: StagedDoc = registry.staged_meta
         elif kind == "tree":
             staged = registry.staged_tree
         else:
             staged = registry.stage_content(doc_id)
-        outcome = self._admission.admit(
-            doc_id, update, bytes(expected_vector), staged, AdmissionViewOf(self, space)
-        )
+        view = AdmissionViewOf(self, space)
+        if verified_writer is None:
+            outcome = self._admission.admit(doc_id, update, expected_vector, staged, view)
+        else:
+            before = staged.vector()
+            outcome = self._admission.admit(
+                doc_id, update, expected_vector, staged, view, verified_writer=verified_writer,
+            )
+            if isinstance(outcome, Accepted):
+                update = staged.export(before)
+                self._restage(registry, doc_id)
         if isinstance(outcome, Rejected):
-            registry.rejections.remember(doc_id, update, generation)
+            if generation is not None:
+                registry.rejections.remember(doc_id, update, generation)
             registry.rejected_updates += 1
             self._log(
                 "warn",
@@ -313,6 +349,9 @@ class StateRemote:
         member = space.members.get(self.author)
         if not doc_ids or member is None or member.mode != "rw":
             return
+        installed = registry.admission_snapshot
+        if installed is not None and self._admission_write_refusal(space, self.author) is not None:
+            return
         targets = []
         for doc_id in doc_ids:
             node = self._doc_node(space, doc_id)
@@ -322,6 +361,11 @@ class StateRemote:
             local = document.doc.get_state()
             if vector_covers(node.required_content_frontier, local):
                 continue
+            if installed is not None:
+                try:
+                    self._check_row_write(space, node)
+                except OrgFsError:
+                    continue
             targets.append((node, document, union_vector(node.required_content_frontier, local), local))
         if not targets:
             return

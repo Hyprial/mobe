@@ -114,6 +114,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.membership.snapshot impor
     encode_snapshot,
     load_snapshot,
     member_snapshot,
+    write_refusal,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.state import MemoryBacking, MemoryStateStore, StateStore
 from mobe.core.runtime.ports import SpaceAdmissionSnapshot, SpaceMembersSnapshot
@@ -542,6 +543,12 @@ class StateSpaces:
         self._notify_meta_watchers(space)
         return snapshot
 
+    def _admission_write_refusal(self, space: _Space, author: str) -> str | None:
+        installed = self._registry(space.info.space_id).admission_snapshot
+        if installed is None:
+            return None
+        return write_refusal(installed, member_snapshot(space.info.space_id, space.info.owner, space.meta), author)
+
     @_facade_locked
     def document_authors(self, space_id: str, node: NodeRef) -> tuple[str, ...]:
         """The document's author set ``__orgfs_authors__`` (design §3.3)."""
@@ -613,6 +620,9 @@ class StateSpaces:
         member = space.members.get(self.author)
         if member is None or member.mode != "rw":
             raise OrgFsError("not-a-member", {"spaceId": space.info.space_id})
+        refusal = self._admission_write_refusal(space, self.author)
+        if refusal is not None:
+            raise OrgFsError(refusal, {"spaceId": space.info.space_id, "reason": "installed-admission"})
 
     def _write_view(self, space: _Space) -> tuple[AdmissionViewOf, ProtectionPolicy]:
         view = AdmissionViewOf(self, space)
