@@ -428,25 +428,21 @@ class _ForwardingOpsMixin:
     def _org_leave_prepare_detach(
         self, tailnet_id: str, operation_id: str, owner: str, device_id: str, authority_device_id: str,
     ) -> None:
-        from mobe.core.domain.cells.kinds.org.network import OrgNetworkError
-        from mobe.core.edge.services.forwarding.membership.detach import prepare_local_detach
-
         try:
-            prepare_local_detach(self.mobe_home, tailnet_id, operation_id, owner, device_id, authority_device_id)
+            ForwardingSidecarSupervisor.org_leave_prepare_detach(
+                self.mobe_home, tailnet_id, operation_id, owner, device_id, authority_device_id,
+            )
         except (OSError, ValueError, PrivateAccessUnsupported, ForwardingSidecarError) as error:
-            raise OrgNetworkError("unavailable", "Local Tailnet departure could not be recorded.") from error
+            raise ForwardingSidecarError("Local Tailnet departure could not be recorded.", code="unavailable") from error
 
     def _org_leave_settle_detach(self, tailnet_id: str, operation_id: str | None) -> None:
-        from mobe.core.domain.cells.kinds.org.network import OrgNetworkError
-        from mobe.core.edge.services.forwarding.membership.detach import settle_local_detach
-
         supervisor = self._forwarding_supervisor
         backend = supervisor.endpoints() if supervisor is not None else None
         rpc = backend.controller.membership_request if backend is not None else None
         try:
-            settled = settle_local_detach(self.mobe_home, tailnet_id, rpc, operation_id=operation_id)
+            settled = ForwardingSidecarSupervisor.org_leave_settle_detach(self.mobe_home, tailnet_id, rpc, operation_id)
         except (OSError, ValueError, PrivateAccessUnsupported, ForwardingSidecarError) as error:
-            raise OrgNetworkError("unavailable", "Local Tailnet departure has not settled.") from error
+            raise ForwardingSidecarError("Local Tailnet departure has not settled.", code="unavailable") from error
         if settled and operation_id is not None and supervisor is not None:
             try:
                 supervisor.membership_request("membership-status", {}, timeout=1.0)
