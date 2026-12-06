@@ -81,6 +81,33 @@ def test_interactive_launcher_failure_survives_real_io_and_wire(app, pinned_bina
     assert not app.desired_state.load().harnesses
 
 
+@pytest.mark.parametrize('invalid', ['stored-approval', 'manifest', 'credential'])
+def test_interactive_codex_admission_through_agent_start(app, pinned_binary, tmp_path, invalid):
+    from mobe.core.app.plugins import manifest_path
+
+    work = tmp_path / 'work'
+    work.mkdir()
+    config = None
+    if invalid == 'credential':
+        source = tmp_path / 'source'
+        source.mkdir()
+        config = {'sources': [{'path': str(source), 'required': True}], 'discovery': 'explicit-only'}
+    agent = app.agents.create('worker', harness_args={'codex': ['-a', 'never']} if invalid == 'stored-approval' else {}, config=config)
+    if invalid == 'manifest':
+        manifest = manifest_path(app.mobe_home)
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        manifest.write_text('not JSON')
+    response = _wire_af_unix(app, 'agent.start', {'name': agent.actor, 'harness': 'codex', 'mode': 'interactive', 'cwd': str(work)})
+    error = response['error']
+    assert error['code'] == {'stored-approval': 'HARNESS_ARGS_INVALID', 'manifest': 'INVALID_ARGUMENT',
+                             'credential': 'HARNESS_CREDENTIAL_MISSING'}[invalid], response
+    if invalid == 'credential':
+        assert error['data'] == {'harness': 'codex', 'lastError': 'missing'}
+        assert 'provider login codex --actor worker' in error['message']
+        assert str(app.mobe_home) not in str(error)
+    assert not app.desired_state.load().harnesses
+
+
 @pytest.mark.parametrize(("harness", "effort", "expected_args"), [
     ("codex", "max", ("-c", 'model_reasoning_effort="max"')),
     ("claude", "low", ("--effort", "low")),

@@ -7,10 +7,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from mobe.kernel import HarnessLaunchSpec, validate_harness_launch_args
+from mobe.kernel import HarnessLaunchSpec, interactive_codex_runtime_args, validate_codex_member_plugins, validate_harness_launch_args
 from ..app_server import THREAD_START_TIMEOUT_SECONDS_DEFAULT, CodexInteractiveResumePending, _thread_execution_params
 from ..carrier import create_member_carrier
-from ..launch import build_codex_launch_inputs, interactive_codex_runtime_args
+from ..launch import build_codex_launch_inputs
 from ..native_env import preflight_member_credential as preflight_member_credential
 from ..launch.inputs import _config_argv, parse_session_flags
 from .member import CodexMemberClient, connect_codex_member, generation_socket
@@ -29,21 +29,6 @@ class CodexTerminalPair:
     tui_argv: tuple[str, ...]
     environment: dict[str, str] = field(repr=False)
     client: CodexMemberClient = field(repr=False)
-
-
-def validate_codex_member_plugins(args):
-    parsed = parse_session_flags(args)
-    if set(parsed) - {'mcp_servers'}:
-        raise ValueError('Only MCP plugin configuration can be added to Codex member argv')
-    servers = parsed.get('mcp_servers', {})
-    if not isinstance(servers, dict) or 'mobe' in servers:
-        raise ValueError('Codex member MCP bridge is reserved')
-    for server in servers.values():
-        if (not isinstance(server, dict) or set(server) != {'command', 'args'}
-                or not isinstance(server['command'], str) or not isinstance(server['args'], list)
-                or not all(isinstance(arg, str) for arg in server['args'])):
-            raise ValueError('Codex plugin requires command and args without environment values')
-    return frozenset(servers)
 
 
 def prepare_codex_terminals(

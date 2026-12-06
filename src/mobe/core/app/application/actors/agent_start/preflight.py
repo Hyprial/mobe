@@ -38,6 +38,37 @@ def requires_secret(app, agent, harness):
     )
 
 
+def check_codex_launch(app, spec, agent, receipt):
+    """Refuse unusable merged inputs before handing a member to the terminal host."""
+    from mobe.core.app.plugins import codex_plan, load_manifest
+    from mobe.core.edge.adapters.harness.codex.interface import interactive_codex_runtime_args, preflight_member_credential, validate_codex_member_plugins
+    from mobe.identity import AgentRuntimeError
+    from ..harness_args import harness_args_invalid
+
+    try:
+        interactive_codex_runtime_args(spec.args)
+    except ValueError as error:
+        raise harness_args_invalid(spec.harness, error) from error
+    try:
+        validate_codex_member_plugins(codex_plan(load_manifest(app.mobe_home)).config_args)
+    except ValueError as error:
+        raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, 'Invalid plugin manifest for this member launch.') from error
+    try:
+        preflight_member_credential(spec, agent, receipt)
+    except AgentRuntimeError as error:
+        reason = error.data['reason']
+        if reason in {'missing', 'empty'}:
+            guidance = error.data['remediation']['command']
+        elif reason == 'shared-target':
+            guidance = 'Repair the configured shared credential target before retrying.'
+        elif reason == 'permissions':
+            guidance = 'Restore owner-only read/write permissions on the native credential before retrying.'
+        else:
+            guidance = 'Repair the native credential manually before retrying.'
+        raise DaemonRequestError(ipc_errors.HARNESS_CREDENTIAL_MISSING, f'Native credential is unusable ({reason}). {guidance}',
+                                 {'lastError': reason, 'harness': spec.harness}) from error
+
+
 def matches_member(row, name, member):
     if row.get("name") != name:
         return False
