@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from mobe.core.runtime.ports.interface import HandoffError
+from mobe.core.runtime.ports.interface import FencedBeforeAdmission, HandoffError
 
 
 def _wire(value: object) -> str:
@@ -87,6 +87,8 @@ class HandoffJournal:
             current = db.execute(
                 "SELECT policy, successor FROM receiver WHERE slot=1"
             ).fetchone()
+            if current and current[0] == _wire(policy) and current[1] is not None:
+                raise FencedBeforeAdmission("original receiver fenced before admission")
             if current != (_wire(policy), None):
                 raise HandoffError("device is not accepting new operations")
             db.execute(
@@ -107,12 +109,24 @@ class HandoffJournal:
                 "UPDATE receipts SET reply=? WHERE operation=?", (encoded, operation)
             )
 
-    def receipt(self, operation: str, fingerprint: str) -> dict | None:
+    def receipt(
+        self, operation: str, fingerprint: str, *, original: dict | None = None
+    ) -> dict | None:
         with closing(sqlite3.connect(self.path)) as db:
+            db.execute("BEGIN")
             row = db.execute(
                 "SELECT fingerprint, reply FROM receipts WHERE operation=?",
                 (operation,),
             ).fetchone()
+            if (
+                row is None
+                and original is not None
+                and db.execute(
+                    "SELECT 1 FROM receiver WHERE slot=1 AND policy=? AND successor IS NOT NULL",
+                    (_wire(original),),
+                ).fetchone()
+            ):
+                raise FencedBeforeAdmission("original receiver fenced before admission")
         if row is None:
             raise HandoffError("unknown operation")
         if row[0] != fingerprint:

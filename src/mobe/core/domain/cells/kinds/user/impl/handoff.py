@@ -7,6 +7,7 @@ from dataclasses import asdict, replace
 
 from mobe.core.domain.cells.model import Cell
 from mobe.core.runtime.ports.interface import (
+    FencedBeforeAdmission,
     HandoffError,
     ReceivingJournal,
     UserDeliveryRequest,
@@ -148,9 +149,23 @@ class DeviceReceiver:
             self.journal.settle(operation, fingerprint, asdict(result))
         return result
 
-    def receipt(self, request: UserDeliveryRequest) -> UserDeliveryResult:
+    @staticmethod
+    def _not_admitted(request):
+        return UserDeliveryResult(
+            request.message_id,
+            False,
+            code=ipc_errors.USER_DELIVERY_UNAVAILABLE,
+            definitely_not_sent=True,
+        )
+
+    def receipt(
+        self, request: UserDeliveryRequest, *, original=None
+    ) -> UserDeliveryResult:
         operation, fingerprint = self._operation(request)
-        stored = self.journal.receipt(operation, fingerprint)
+        try:
+            stored = self.journal.receipt(operation, fingerprint, original=original)
+        except FencedBeforeAdmission:
+            return self._not_admitted(request)
         if stored is None:
             return UserDeliveryResult(
                 request.message_id, False, code=ipc_errors.SUBMIT_OUTCOME_UNKNOWN
@@ -171,7 +186,11 @@ class DeviceReceiver:
             raise HandoffError("no selected receiver")
         self._local(cell, policy)
         operation, fingerprint = self._operation(request)
-        if not self.journal.admit(policy.document(), operation, fingerprint):
+        try:
+            admitted = self.journal.admit(policy.document(), operation, fingerprint)
+        except FencedBeforeAdmission:
+            return self._not_admitted(request)
+        if not admitted:
             return self.receipt(request)
         try:
             result = self.push(policy, request)

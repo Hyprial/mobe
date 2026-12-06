@@ -75,8 +75,14 @@ def test_lost_reply_only_queries_the_original_operation(tmp_path):
         node(A).release(
             cell, new_policy, ready, expect_revision=cell.revision, signing_key=keys[A]
         )
-    with pytest.raises(HandoffError):
-        node(A).deliver(cell, replace(request, idempotency_key="another"))
+    refused = replace(request, idempotency_key="another")
+    assert node(A).deliver(cell, refused).definitely_not_sent
+    assert node(A).receipt(refused, original=old_policy.document()).definitely_not_sent
+    assert (
+        not node(A).receipt(request, original=old_policy.document()).definitely_not_sent
+    )
+    with pytest.raises(HandoffError, match="unknown operation"):
+        node(A).receipt(refused)
     with pytest.raises(HandoffError):
         node(B).deliver(cell, request)
     final = UserDeliveryResult(request.message_id, True, native_message_id="native-1")

@@ -81,7 +81,16 @@ def scenario(old, new):
     assert not pending["result"]["accepted"] and old.call("count") == 2
     ready = new.call("offer")
     assert "original operation" in old.call("release", ok=False, ready=ready)
-    assert not new.call("send", key="fenced")["result"]["accepted"]
+    refused = new.call("send", key="fenced", drop=True)
+    assert (
+        not refused["result"]["accepted"]
+        and not refused["result"]["definitely_not_sent"]
+    )
+    original = new.call("send", key="fenced")
+    assert (
+        original["result"]["definitely_not_sent"]
+        and original["actions"][-1] == "receipt"
+    )
     assert old.call("count") == 2 and new.call("count") == 0
     assert old.call("recover", key="pending")["accepted"]
     transfer = old.call("release", ready=ready)

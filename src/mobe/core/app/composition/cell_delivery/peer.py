@@ -27,17 +27,17 @@ def _key(keys, owner, device):
     return f"{keys.prefix}/user-device/{keys.encode_identity(owner)}/{keys.encode_identity(device)}"
 
 
-def _header(owner, device, fingerprint, reply):
+def _header(owner, device, request_proof, reply):
     return {
         "purpose": _PURPOSE,
         "authority": owner,
         "device": device,
-        "fingerprint": fingerprint,
+        "requestProof": request_proof,
         "result": reply,
     }
 
 
-def _request_header(cell, action, destination, request):
+def _request_header(cell, action, destination, original, request):
     return {
         "purpose": "mobe-user-delivery-request-v1",
         "cell": cell.cell_id,
@@ -45,6 +45,7 @@ def _request_header(cell, action, destination, request):
         "issuer": cell.params["user.issuer"],
         "action": action,
         "destination": destination,
+        "original": original,
         "request": asdict(request),
     }
 
@@ -56,6 +57,7 @@ def _verify_request(cell, registry, device, frame, request):
     if (
         destination["device"] != device
         or request.owner != cell.authority
+        or registry.state(signer) != "active"
         or not cell.has_member(signer)
     ):
         raise HandoffError("request does not match the admitted devices or owner")
@@ -63,7 +65,7 @@ def _verify_request(cell, registry, device, frame, request):
         registry,
         signer,
         proof,
-        _request_header(cell, frame["action"], destination, request),
+        _request_header(cell, frame["action"], destination, frame["original"], request),
     )
 
 
@@ -86,16 +88,24 @@ class SelectedDeviceEndpoint:
             _verify_request(cell, receiver.registry, receiver.device, frame, request)
             if action == "push":
                 policy = ReceivingDevice.from_cell(cell)
-                if policy is None or policy.document() != frame["destination"]:
+                if (
+                    policy is None
+                    or policy.document() != frame["destination"]
+                    or frame["original"] != frame["destination"]
+                ):
                     return
                 result = receiver.deliver(cell, request)
             elif action == "receipt":
-                result = self.service.receipt(request)
+                original = (
+                    frame["original"]
+                    if frame["original"] == frame["destination"]
+                    else None
+                )
+                result = self.service.receipt(request, original=original)
             else:
                 return
             reply = asdict(result)
-            _, fingerprint = operation_identity(request)
-            header = _header(request.owner, receiver.device, fingerprint, reply)
+            header = _header(request.owner, receiver.device, frame["proof"], reply)
             proof = sign(
                 receiver.registry, receiver.device, self.service._key(), header
             )
@@ -133,6 +143,7 @@ class SelectedDeviceSender:
         device, signing_key = self.signing_identity(registry)
         if (
             not cell.has_member(device)
+            or registry.state(device) != "active"
             or registry.signing_key(device, signing_key[0]) != signing_key[1]
         ):
             raise HandoffError("request signer is not an active owner device")
@@ -149,10 +160,10 @@ class SelectedDeviceSender:
                 registry,
                 device,
                 signing_key,
-                _request_header(cell, action, destination, request),
+                _request_header(cell, action, destination, original, request),
             )
             result = self._query(
-                action, destination, registry, request, fingerprint, proof
+                action, destination, original, registry, request, proof
             )
             if result is not None and (result.accepted or result.definitely_not_sent):
                 return UserDeliveryResult(
@@ -162,12 +173,13 @@ class SelectedDeviceSender:
             request.message_id, False, code=ipc_errors.SUBMIT_OUTCOME_UNKNOWN
         )
 
-    def _query(self, action, destination, registry, request, fingerprint, proof):
+    def _query(self, action, destination, original, registry, request, proof):
         key = _key(self.keys, request.owner, destination["device"])
         body = {
             "action": action,
             "request": asdict(request),
             "destination": destination,
+            "original": original,
             "proof": proof,
         }
         try:
@@ -184,7 +196,7 @@ class SelectedDeviceSender:
                     registry,
                     destination["device"],
                     frame["proof"],
-                    _header(request.owner, destination["device"], fingerprint, reply),
+                    _header(request.owner, destination["device"], proof, reply),
                 )
                 result = UserDeliveryResult(**reply)
                 if result.message_id == request.message_id:

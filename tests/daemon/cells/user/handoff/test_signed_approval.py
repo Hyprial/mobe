@@ -68,9 +68,14 @@ def test_push_and_receipt_require_a_scoped_device_signature(tmp_path, monkeypatc
         destination = policy(A, 1).document()
         request = peer.request("signed-operation")
         for action in ("push", "receipt"):
-            header = _request_header(cell, action, destination, request)
+            header = _request_header(cell, action, destination, destination, request)
             proof = sign_device_proof(peer.registry, A, peer.service._key(), header)
-            frame = {"action": action, "destination": destination, "proof": proof}
+            frame = {
+                "action": action,
+                "destination": destination,
+                "original": destination,
+                "proof": proof,
+            }
             _verify_request(cell, peer.registry, A, frame, request)
             with pytest.raises(HandoffError):
                 _verify_request(cell, peer.registry, A, frame, peer.request("other"))

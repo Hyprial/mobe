@@ -175,8 +175,8 @@ class OwnerDeviceDelivery:
     def deliver(self, request):
         return self.receiver.deliver(self._cell(), request)
 
-    def receipt(self, request):
-        return self.receiver.receipt(request)
+    def receipt(self, request, *, original=None):
+        return self.receiver.receipt(request, original=original)
 
     def listen(self, session, keys):
         from .peer import SelectedDeviceEndpoint
