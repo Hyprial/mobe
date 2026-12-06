@@ -75,6 +75,17 @@ whitespace and other separators remain invalid. `org.join` declares the
 join error vocabulary, including the typed legacy OrgFS details map.
 No undeclared error is accepted.
 
+### Interrupted explicit organization join
+
+If `org.join` or its alias `org.execute` joins the directory space and is
+interrupted during the ACL space join, retry the same unexpired invitation
+on the same device. The daemon checks the invitation payload and device
+against the saved attempt and verifies that the original directory membership
+is still present and the ACL space is missing. It then continues with the ACL
+join and the remaining workflow steps. Once the ACL space has joined, the
+consumed invitation returns `INVITE_CONSUMED` on replay. A previously consumed
+invitation requires a saved matching attempt to be eligible for this retry.
+
 ### Organization actor wait timeout
 
 `org.create`, `org.delete`, `org.execute`, `org.invite`, `org.join`,

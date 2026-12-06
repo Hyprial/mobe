@@ -878,10 +878,10 @@ def test_a_join_clears_the_leave_even_when_a_later_step_fails(home: Path) -> Non
     service = _service(fs, home, recorder=Recorder())
     run_step = service._execute_step
 
-    def failing_after_join(link, kind):
+    def failing_after_join(link, kind, *, attempt):
         if kind not in {"connect-inviter", "join-org"}:
             raise RuntimeError(f"{kind} failed")
-        return run_step(link, kind)
+        return run_step(link, kind, attempt=attempt)
 
     service._execute_step = failing_after_join  # type: ignore[method-assign]
 
