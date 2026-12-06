@@ -35,7 +35,7 @@ from mobe.kernel import (
 )
 
 from mobe.core.edge.adapters.harness.codex.launch.inputs import (
-    _provider_flags,
+    parse_session_flags,
     build_codex_launch_inputs,
 )
 from mobe.core.edge.adapters.harness.codex.transport import (
@@ -215,10 +215,10 @@ class CodexInteractiveAppServer:
                     "-c",
                     "allow_login_shell=false",
                 )
-            self._expected_session_flags = _provider_flags(self.config_args)
+            self._expected_session_flags = parse_session_flags(self.config_args)
         else:
             self._expected_session_flags = dict(expected_session_flags)
-            if _provider_flags(self.config_args) != self._expected_session_flags:
+            if parse_session_flags(self.config_args) != self._expected_session_flags:
                 raise ValueError(
                     "interactive Codex argv and expected session flags disagree"
                 )
@@ -235,6 +235,7 @@ class CodexInteractiveAppServer:
         # The app-server socket is a single request/response stream, so keep
         # those operations serialized or responses can cross-wire.
         self._rpc_lock = threading.RLock()
+        self._listener_lock = threading.Lock()
         self._notification_listeners: dict[
             Callable[[dict[str, object]], None], Callable[[], None]
         ] = {}
@@ -242,6 +243,13 @@ class CodexInteractiveAppServer:
         self._next_request_id = 1
         self._discovered_thread_id: str | None = None
         self._native_load_evidence: CodexNativeLoadEvidence | None = None
+
+    @classmethod
+    def from_runtime_context(cls, address: Path, *, context, spec, **options):
+        """Use the daemon's selected launch and its complete authoritative native root set."""
+        return cls(address, native_root=context.roots.native_root, session_root=context.roots.session_root,
+                   projection_root=context.roots.projection_root, shared_credential=context.shared_credential,
+                   authority_prepared=context.authority_prepared, model_provider=spec.model_provider, **options)
 
     @property
     def pid(self) -> int | None:
@@ -299,27 +307,7 @@ class CodexInteractiveAppServer:
                             },
                         )
                         self.notify("initialized", {})
-                        if self._native_root is not None:
-                            config_read = self.request(
-                                "config/read",
-                                {"cwd": str(self.cwd), "includeLayers": True},
-                            )
-                            account_read = self.request("account/read", {})
-                            skills_list = self.request(
-                                "skills/list",
-                                {"cwds": [str(self.cwd)], "forceReload": True},
-                            )
-                            self._native_load_evidence = _validate_codex_native_load(
-                                initialize=initialize,
-                                config_read=config_read,
-                                account_read=account_read,
-                                skills_list=skills_list,
-                                native_root=self._native_root,
-                                cwd=self.cwd,
-                                model_provider=self.model_provider,
-                                expected_session_flags=self._expected_session_flags,
-                                shared_credential=self._shared_credential,
-                            )
+                        self._validate_connected_load(initialize)
                         return
                     except (
                         OSError,
@@ -335,6 +323,23 @@ class CodexInteractiveAppServer:
         except BaseException:
             self.stop()
             raise
+
+    def _validate_connected_load(self, initialize: dict[str, object], *, member_plugin_names: frozenset[str] = frozenset(),
+                                 member_policy: Mapping[str, object] | None = None) -> None:
+        if self._native_root is not None:
+            self._native_load_evidence = _validate_codex_native_load(
+                initialize=initialize,
+                config_read=self.request('config/read', {'cwd': str(self.cwd), 'includeLayers': True}),
+                account_read=self.request('account/read', {}),
+                skills_list=self.request('skills/list', {'cwds': [str(self.cwd)], 'forceReload': True}),
+                native_root=self._native_root,
+                cwd=self.cwd,
+                model_provider=self.model_provider,
+                expected_session_flags=self._expected_session_flags,
+                shared_credential=self._shared_credential,
+                member_plugin_names=member_plugin_names,
+                member_policy=member_policy,
+            )
 
     def request(self, method: str, params: object = None) -> dict[str, object]:
         with self._rpc_lock:
@@ -378,15 +383,22 @@ class CodexInteractiveAppServer:
             client = self._socket
             if client is None:
                 raise ConnectionError("Codex interactive app-server is not connected")
-            self._notification_listeners[listener] = client.add_notification_listener(listener)
+            with self._listener_lock:
+                self._notification_listeners[listener] = client.add_notification_listener(listener)
 
         def remove() -> None:
-            with self._rpc_lock:
+            with self._listener_lock:
                 detach = self._notification_listeners.pop(listener, None)
                 if detach is not None:
                     detach()
 
         return remove
+
+    def _open_connection(self) -> CodexRpcConnection:
+        return open_app_server_connection(self.socket_path, timeout=self.request_timeout_seconds)
+
+    def _on_reconnect(self, initialize: dict[str, object]) -> None:
+        pass
 
     def _reconnect_observation(self) -> None:
         """Replace only a lost client connection, never restart the app-server."""
@@ -399,21 +411,23 @@ class CodexInteractiveAppServer:
                 return
             if previous is not None:
                 previous.close()
-            client = open_app_server_connection(
-                self.socket_path, timeout=self.request_timeout_seconds
-            )
+            client = self._open_connection()
             self._socket = client
             try:
-                for listener, detach in tuple(self._notification_listeners.items()):
-                    detach()
-                    self._notification_listeners[listener] = client.add_notification_listener(listener)
-                self.request("initialize", {
+                if self._stopped:
+                    raise ConnectionError('Codex interactive app-server is stopped')
+                with self._listener_lock:
+                    for listener, detach in tuple(self._notification_listeners.items()):
+                        detach()
+                        self._notification_listeners[listener] = client.add_notification_listener(listener)
+                initialize = self.request("initialize", {
                     "clientInfo": {
                         "name": "mobe-codex-interactive", "version": __version__,
                     },
                     "capabilities": {"experimentalApi": True},
                 })
                 self.notify("initialized", {})
+                self._on_reconnect(initialize)
             except BaseException:
                 client.close()
                 raise
