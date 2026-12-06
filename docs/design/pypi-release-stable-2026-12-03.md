@@ -1,6 +1,6 @@
 # PyPI 正式发版：只发 stable（2026-12-03）
 
-状态：负责人已同意第 6 节的 D1–D3（Allen，2026-12-03）；负责人于 2026-12-04 确定 O4/Q3 为 `0.5.5.5`。实现交给后续 session，见第 8 节。
+状态：负责人于 2026-12-03 同意第 6 节的 D1–D3，于 2026-12-04 确定 O4/Q3 为 `0.5.5.5`。实现交给后续 session，见第 8 节。
 前置：PR #150 加入了 `pypi-publish.yml` 与占位包 `mobe 0.0.0`；
 [改名设计](product-rename-mobe-2026-12-03.md) 合入并完成改名后，本文的实现才开始。
 
@@ -15,19 +15,18 @@
 
 | 现有轨道语义 | PyPI 的能力 | 结果 |
 | --- | --- | --- |
-| 轨道是可移动指针（`internal` 随 dev 前进，`nightly` 有 stable 保底） | 只有不可变版本号；没有 npm dist-tag 那样的通道，删除后同名文件不可再传 | 指针语义无法表达 |
-| 构建版本带来源戳 `X.Y.Z+g<sha7>` | 拒绝 PEP 440 local version（`+` 段） | 必须换版本号方案 |
-| 安装器按轨道选择（`MOBE_TRACK=nightly`） | 只能用 `--pre` 区分正式版与预发布，无法区分 nightly 与 internal | 用户无法选轨 |
-| 每次发布 5 个平台 wheel，实测每个约 20 MB（R2 `nightly` 0.5.5.3.4，2026-12-03） | 项目总容量默认 10 GB | 每天一版 nightly 约 3 个月用尽；internal 随 dev push 更快 |
+| 轨道是可移动指针（`internal` 随 dev 前进，`nightly` 有 stable 保底） | 按版本分发，没有 npm dist-tag 那样的通道 | 指针语义无法表达 |
+| 构建版本带来源戳 `<VERSION>+g<sha7>` | 拒绝 PEP 440 local version（`+` 段） | 必须换版本号方案 |
+| 安装器按轨道选择（`MOBE_TRACK=nightly`） | `--pre` 允许预发布版参与解析 | 用户无法区分 nightly 与 internal |
+| 每次发布 5 个平台 wheel，实测每个约 20 MB（R2 `nightly` 0.5.5.3.4，2026-12-03） | 个人拥有的项目默认 10 GB，组织拥有的项目默认 20 GB | 每天保留一版 nightly 分别约 100 天和 200 天用尽，internal 随 dev push 累积更快 |
 
-nightly 可以勉强映射为 `X.Y.Z.devN`，但它会和 stable 共用同一个项目容量；用户一旦带 `--pre` 就会装到它；
-已发布的 dev 版本也无法撤回。代价大于收益。
+nightly 可以映射为 `<VERSION>.devN`，与 stable 共用项目配额。`--pre` 启用后，解析器仍按版本约束与兼容性选择。项目可申请调额。
 
 因此：
 
 ```text
                        ┌─ v<VERSION> tag ─→ GitHub Release (stable) ─→ R2 wheel/stable
-dev ─→ 固定候选 SHA ───┤                  └─→ pypi-publish(target=release) ─→ PyPI mobe==X.Y.Z
+dev ─→ 固定候选 SHA ───┤                  └─→ pypi-publish(target=release) ─→ PyPI mobe==<VERSION>
                        ├─ nightly 指针 ───→ GitHub Release (nightly) ─→ R2 wheel/nightly
                        └─ internal 指针 ──→ GitHub Release (internal) ─→ R2 wheel/internal
 ```
@@ -37,16 +36,18 @@ dev ─→ 固定候选 SHA ───┤                  └─→ pypi-publish
 
 ## 3. 版本与构建
 
-- PyPI 版本号等于 `v<VERSION>` 的 `X.Y.Z`，不带 `+g<sha7>`。按 D1，stable 的 GitHub Release 与 R2 wheel
-  同样不带 `+g`，三处是同一批文件。来源 SHA 写进 wheel 内置的 `_gui/release.json`（`sourceCommit`），
-  并记录在发布记录里。nightly 与 internal 仍带 `+g<sha7>`。
-- 只上传 wheel，不上传 sdist。完整构建需要 Rust、Go 和 Node，用户机器上从 sdist 构建会失败，
-  而且错误信息难以理解。没有对应 wheel 的平台应该得到“no matching distribution”。
+- 从标签 `v<VERSION>` 去掉开头的 `v`，得到完整的 PEP 440 发布版本 `<VERSION>`，例如 `0.5.5.5`。
+  按 D1，PyPI、stable 的 GitHub Release 与 R2 使用同一批不带 `+g<sha7>` 的 wheel。来源 SHA 写进
+  wheel 内置的 `_gui/release.json`（`sourceCommit`）和发布记录。nightly 与 internal 仍带 `+g<sha7>`。
+- 正式版本只上传 wheel。完整构建需要 Rust、Go 和 Node，用户机器上从 sdist 构建会失败。
+  锁定 `mobe==0.5.5.5` 时，缺少兼容 wheel 就会因没有匹配的分发而失败。
+  无版本约束时，解析器可能回退到仍可选的占位包 `0.0.0`。此时安装可以成功，运行 `mobe` 会提示安装方式并以状态码 1 退出。
 - 平台闭集与 R2 相同：`macosx_13_0_arm64`、`macosx_13_0_x86_64`、
   `manylinux_2_17_x86_64.manylinux2014_x86_64`、`manylinux_2_17_aarch64.manylinux2014_aarch64`、
   `win_amd64`。Linux 原生模块须在 manylinux2014 镜像中构建（`native_engine.py` 已有该门）。
   PyPI 不接受 `linux_*` 标签，所以这个门也是上传的前提。
-- 单个文件上限 100 MB，目前约 20 MB；原生引擎进入 wheel 后需要重新测量。
+- 单个文件的默认上限为个人项目 100 MB、组织项目 200 MB。目前每个 wheel 约 20 MB，原生引擎进入 wheel 后需要重新测量。
+  [PyPI 配额](https://github.com/pypi/warehouse/blob/4d99e054e39045420a6d35fb9b1da19bc706fa9b/docs/user/project-management/storage-limits.md)
 
 ## 4. 工作流设计
 
@@ -56,11 +57,12 @@ dev ─→ 固定候选 SHA ───┤                  └─→ pypi-publish
    GitHub 上 stable 轨道的 Release 必须已经指向该提交。PyPI 不会抢在 stable 之前发布。
 2. 不重新构建：从 stable 的 GitHub Release 下载 5 个 wheel 和 `SHA256SUMS`，逐个校验摘要。
    按 D1，这批文件就是 R2 上的 stable 文件，PyPI 与 R2 字节一致。
-3. 检查：恰好 5 个文件，平台标签属于上述闭集，METADATA 版本等于 `X.Y.Z`，
-   `release.json` 的 `sourceCommit` 等于 tag 的提交，不存在 sdist。
-4. 冒烟：每个平台在原生 runner 上新建 venv，安装 wheel，运行 `mobe --version`。
-   stable 发布链已对同一批文件做过完整验收，这里只确认下载到的文件可安装。
-   测试 home 指向临时目录，不读取任何用户配置。
+3. 检查恰好有 5 个 wheel，上述五种平台标签各恰好出现一次。每个 wheel 的 `METADATA` 中的 `Version`
+   必须等于 tag 去掉开头 `v` 后的完整 `<VERSION>`，`release.json` 的 `sourceCommit` 必须等于 tag 指向的提交。
+   文件清单中不得有 sdist。
+4. 每个平台在原生 runner 上新建 venv，安装 wheel 并运行 `mobe version --json`。命令须成功，返回的
+   `packageVersion` 必须等于 tag 去掉开头 `v` 后的完整 `<VERSION>`。测试 home 指向临时目录。
+   stable 发布链负责对同一批文件做完整验收。
 5. 上传 job 使用 GitHub environment `pypi`，需要负责人审批，权限为 `id-token: write`，
    用 `uv publish --trusted-publishing always` 上传。
 
@@ -68,10 +70,12 @@ dev ─→ 固定候选 SHA ───┤                  └─→ pypi-publish
 
 - `release-rules.md` 第 3 节要求 Forgejo、GitHub 与 R2 三方 wheel 一致。Forgejo 已归档。
   按 D1，stable 改为 GitHub Release、R2 与 PyPI 三方一致：5 个 wheel 的 SHA-256 完全相同。
-- PyPI 版本不可覆盖。上传失败可以重试同一批文件，内容有误只能 yank 并发布新的补丁版本。
+- PyPI 上传失败可重试同一批文件中尚未上传的部分。yank 后，解析器通常跳过该版本，精确锁定时仍可能选中。
+  分发文件名一经上传即不可覆盖或复用，删除后同样如此。内容有误时可 yank，并发布新的补丁版本。
+  [PyPI yank 规则](https://github.com/pypi/warehouse/blob/4d99e054e39045420a6d35fb9b1da19bc706fa9b/docs/user/project-management/yanking.md)
 - 发布记录增加 PyPI 一行：版本、来源 SHA、workflow run ID、5 个文件的 SHA-256。
 
-## 6. 决定（Allen，2026-12-03）
+## 6. 负责人决定（2026-12-03）
 
 - **D1** stable 的 GitHub Release、R2 与 PyPI 使用同一批不带 `+g<sha7>` 的 wheel，三处字节一致。
   stable 的来源已由 `v*` tag 唯一确定，`+g` 只对 nightly 和 internal 有区分作用。
@@ -95,12 +99,12 @@ dev ─→ 固定候选 SHA ───┤                  └─→ pypi-publish
 - [ ] 升级逻辑识别 PyPI 安装并只提示 `uv tool upgrade mobe`，并有测试（D3）。
 - [x] D2：GitHub environment `pypi`、PyPI publisher 替换（负责人，2026-12-03）；工作流声明见 #153。
 - [ ] `release-rules.md` 与 `wheel-distribution.md` 写入 PyPI 入口与一致性规则。
-- [ ] 第一个正式版本：先 dry-run，再审批上传，并按第 5 节记录。
+- [ ] 第一个正式版本先 dry-run，再审批上传，并按第 5 节记录。首发不包含 yank 占位包 `0.0.0`。
 
 ## 8. 交接给后续 session
 
 - 本文 D1–D3 已定，实现前不必再问。O4 已定为 `0.5.5.5`。
 - 产品改名已合入，见 PR #152。
-- D2 已完成。session 的 `gh api` 不能读写 environments；需要改 environment 时交给负责人。
+- D2 已完成。GitHub environment 的读取权限取决于当前会话，配置变更由负责人执行。
 - 占位包 `mobe 0.0.0` 已于 2026-12-03 上传（run `47131650153`，记录见 `release-rules.md` 的 PyPI 小节），
   `target: placeholder` 保留以备复查，不再上传。

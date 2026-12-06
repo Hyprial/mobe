@@ -76,8 +76,13 @@ PR edited 产生的轻量绿也不是完整候选证据，不用自报 PASS 字�
 `dry_run` 默认开启，只构建和检查，不上传。上传 job 运行在 GitHub environment `pypi` 中，
 须经负责人审批；PyPI 端的 publisher 只信任该 environment（负责人 2026-12-03）。目前唯一的发布目标是
 `packaging/pypi-placeholder` 中的占位包 `mobe 0.0.0`：它不含产品代码，`mobe` 命令只提示安装方式
-并以状态码 1 退出（负责人 2026-12-03）。正式产品 wheel 在 GitHub 上的五平台构建补齐后，再作为新的发布目标加入该工作流。PyPI 只发布 stable，nightly 与 internal 不上 PyPI，设计与决定见
-[PyPI 正式发版：只发 stable](../design/pypi-release-stable-2026-12-03.md)。PyPI 上的版本不可覆盖，已上传的版本号不能复用。
+并以状态码 1 退出（负责人 2026-12-03）。正式产品 wheel 在 GitHub 上的五平台构建补齐后，再作为新的发布目标加入该工作流。
+PyPI 的正式分发只发布 stable wheel，以标签 `v<VERSION>` 去掉开头 `v` 后的完整 PEP 440 `<VERSION>` 为版本。
+首发为 `0.5.5.5`。锁定 `mobe==0.5.5.5` 时，缺少兼容 wheel 就会因没有匹配的分发而失败。
+无版本约束时，解析器可能回退到仍可选的占位包 `0.0.0`。首发不包含 yank 占位包。
+
+yank 后，解析器通常跳过该版本，精确锁定时仍可能选中。已上传的分发文件名即使删除也不能复用。
+更正已发布内容时须发布新的补丁版本。详见 [PyPI 正式发版：只发 stable](../design/pypi-release-stable-2026-12-03.md)。
 
 发布记录：
 
