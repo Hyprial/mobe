@@ -194,8 +194,8 @@ export function readMemberConfig(): MemberConfig | null {
     if (!path || !isAbsolute(path) || !lstatSync(path).isFile()) throw new Error();
     descriptor = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     const info = fstatSync(descriptor);
-    if (!info.isFile() || info.size > 8192 || (process.platform !== "win32" &&
-        ((info.mode & 0o077) !== 0 || info.uid !== process.geteuid?.()))) throw new Error();
+    if (!info.isFile() || info.size > 8192) throw new Error();
+    if (process.platform !== "win32" && info.uid !== process.geteuid?.()) throw new Error();
     const config = JSON.parse(readFileSync(descriptor, "utf8"));
     if (!config || typeof config.member !== "string" || !config.member ||
         typeof config.relay !== "string" || !isAbsolute(config.relay) ||
