@@ -443,6 +443,7 @@ class DaemonApplication(
         self._runtime: DaemonEventBridge | None = None
         self._cell_delivery: Any | None = None
         self._dispatch_cadence: BoundedCadence[ReconcileSummary] | None = None
+        self._member_turn_cadence: BoundedCadence[None] | None = None
         self._forwarding_cadence: BoundedCadence[None] | None = None
         self._forwarding_reconcile_requests = self._new_forwarding_reconcile_requests()
         self._session_route_coordinator: SessionRouteCoordinator | None = None
@@ -744,8 +745,6 @@ class DaemonApplication(
         self._agent_runtime_notice_log = (threading.Lock(), set[tuple[str, str, str]]())
         self._orgfs_runtime: OrgFsRuntime | None = None
         self._org_directory_quarantine = InvalidDeviceQuarantine()
-        self._casdoor_membership_sync: Any | None = None
-        self._casdoor_webhook: Any | None = None
         self._org_context_bridge: Any | None = None
         # A3 dispatch gate (design-dispatch-always-pac-2026-09-03 §三②): the
         # live numerator of the PAC bypass rate, surfaced on ps/top.  The

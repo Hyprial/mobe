@@ -25,7 +25,7 @@ from mobe.daemon import (
     launch_daemon_lifecycle,
     leave_interpreter_after_loop as _leave_interpreter_after_loop,
 )
-from mobe.identity import node_owner_or_none
+from mobe.identity import node_owner_or_none, read_identity_snapshot
 
 __all__ = [
     "BootstrapLaunchError",
@@ -62,7 +62,10 @@ def build_daemon_application(state_dir: Path, socket_path: Path) -> Any:
 def home_owner_or_none(environ: Mapping[str, str], home: Path) -> str | None:
     """The owner the daemon itself would resolve: ``MOBE_OWNER``, then settings."""
 
-    return node_owner_or_none(environ, mobe_home=home)
+    snapshot = read_identity_snapshot(home)
+    if environ.get("MOBE_OWNER", "").strip():
+        return node_owner_or_none(environ, mobe_home=home)
+    return snapshot.owner
 
 
 class OwnerlessLaunchError(BootstrapLaunchError):

@@ -101,11 +101,6 @@ _CLOSE_UNBUDGETED_STEPS = (
     ("inbox-store", "closes that handle"),
     ("usage-cache", "stops a daemon thread"),
     (
-        "org-casdoor-sync",
-        "closes the loopback webhook listener (2s join) and drains the membership "
-        "actor (2s); one in-flight Casdoor read is bounded by its 15s request timeout",
-    ),
-    (
         "org-peer-access",
         "closes its OrgFS watches and drains the peer-access actor (2s default); "
         "an in-flight rebuild is one directory read plus one sidecar allow call",
@@ -508,6 +503,10 @@ class _ShutdownMixin:
             stop_recipient_wake_observer = self._stop_recipient_wake_observer
             self._stop_recipient_wake_observer = None
             attempt(stop_recipient_wake_observer, "recipient-wake-observer")
+        if self._member_turn_cadence is not None:
+            if not self._member_turn_cadence.close(5.0):
+                raise RuntimeError("member turn recovery did not drain before inbox teardown")
+            self._member_turn_cadence = None
         if self._dispatch_cadence is not None:
             cadence = self._dispatch_cadence
             if not cadence.close(5.0):
@@ -721,10 +720,6 @@ class _ShutdownMixin:
             self._usage_cache = None
             if usage_cache.stop(timeout=2.0) is False:
                 errors.append(RuntimeError("usage authority did not drain"))
-        if getattr(self, "_casdoor_membership_sync", None) is not None:
-            from mobe.core.domain.cells.kinds.org.network import stop_casdoor_membership_sync
-
-            attempt(lambda: stop_casdoor_membership_sync(self), "org-casdoor-sync")
         if self._orgfs_runtime is not None:
             orgfs_runtime = self._orgfs_runtime
             self._orgfs_runtime = None
@@ -823,6 +818,13 @@ class _ShutdownMixin:
             if getattr(harnesses, "drain_complete", True) is False:
                 raise RuntimeError("harness domain did not drain before deadline")
             self._harnesses = None
+        supervisor = getattr(self, "_member_terminal_supervisor", None)
+        if supervisor is not None:
+            supervisor.close_for_daemon_shutdown()
+        connector = getattr(self, "_claude_member_connector", None)
+        if connector is not None:
+            connector.close()
+            self._claude_member_connector = None
         provider_auth = getattr(self, "_provider_auth", None)
         if provider_auth is not None:
             if not provider_auth.close(5.0):

@@ -34,7 +34,9 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
+from uuid import UUID, uuid4
 
+from mobe.core.runtime.ports import MemberTerminalKey, ObservedTerminal
 from mobe.kernel import cleanup_private_hc_runtime_dirs
 from mobe.kernel import hc_bin_root
 from mobe.kernel import hc_core_socket_path
@@ -46,7 +48,6 @@ from ..acquisition import remove_hc_version_dir
 from ..client import HcClient
 from ..client import HcEventSubscription
 from ..client import HcHeartbeatTimeout
-from ..client import HcStreamClosed
 from ..client import HcStreamEvent
 from ..client import HcTransportError
 from ..client import TerminalRecord
@@ -56,6 +57,7 @@ from .environment import write_private_hc_config
 from .naming import member_terminal_labels
 from .naming import member_terminal_name
 from .naming import reconcile_orphan_terminals
+from .observations import member_observations
 
 
 class HcGenerationIncompatibleError(RuntimeError):
@@ -132,6 +134,7 @@ class PrivateCoreSupervisor:
         self._subscription_thread: threading.Thread | None = None
         self._state_lock = threading.RLock()
         self._lifecycle_lock = threading.RLock()
+        self._status_core_id: str | None = None
         self._tracked: dict[str, TerminalRecord] = {}
         self._pending_events: dict[str, set[str]] = {}
         self._pending_launches = 0
@@ -155,6 +158,54 @@ class PrivateCoreSupervisor:
                 runtime_cleanup_warnings=self._runtime_cleanup_warnings,
                 tracked_terminals=tuple(sorted(self._tracked)),
             )
+
+    def member_snapshot(
+        self, key: MemberTerminalKey,
+    ) -> tuple[ObservedTerminal, ...] | None:
+        """Read one member from this home's compatible core without starting it."""
+        client = self._client_factory(self._socket)
+        try:
+            hello = client.hello()
+            if hello.generation != self.lock.generation or not hello.core.id:
+                return None
+            records = client.terminal_list(all=True)
+            after = client.hello()
+            if (after.core.id, after.generation) != (hello.core.id, hello.generation):
+                return None
+        except HcTransportError:
+            return None
+        return member_observations(records, key, hello.core.id)
+
+    def member_status(self, observed: ObservedTerminal) -> tuple[str, str | None, int] | None:
+        """Read a current launch's self-report from the supervisor's stream cache."""
+        with self._state_lock:
+            if (self._closed or not self._running or self._generation_incompatible
+                    or not observed.core_id or self._status_core_id != observed.core_id):
+                return None
+            record = self._tracked.get(observed.ref)
+            if record is None or record.state != 'live' or not observed.launch_id or not observed.process_pid:
+                return None
+            if member_observations((record,), observed.key, observed.core_id) != (observed,):
+                return None
+            status, since = record.status, record.status_ms
+            if status is None or type(since) is not int or since < 0:
+                return None
+            if status.state not in {'working', 'idle', 'done', 'error', 'blocked'}:
+                return None
+            kind = status.kind if status.state == 'blocked' and status.kind in {'permission', 'question', 'auth'} else None
+            return status.state, kind, since
+
+    def observe_existing_member(self, observed: ObservedTerminal) -> None:
+        """Subscribe on adoption without starting a missing core."""
+        with self._lifecycle_lock:
+            with self._state_lock:
+                if self._closed or (self._subscription is not None and self._status_core_id == observed.core_id):
+                    return
+            client = self._client_factory(self._socket)
+            hello = client.hello()
+            if hello.core.id != observed.core_id or hello.generation != self.lock.generation:
+                raise HcTransportError('member core changed during adoption')
+            self._adopt_connected(client, hello)
 
     def probe_on_restore(self) -> SupervisorSnapshot:
         """Adopt a live socket without starting hc when no work is requested."""
@@ -203,6 +254,7 @@ class PrivateCoreSupervisor:
         member: str,
         role: str,
         spec_digest: str,
+        launch_id: UUID | None = None,
         cwd: str | None = None,
         env: Mapping[str, str] | None = None,
         keep: bool = False,
@@ -218,11 +270,14 @@ class PrivateCoreSupervisor:
                         raise HcGenerationIncompatibleError(
                             "new terminals are refused while hc generation is incompatible"
                         )
+                labels = member_terminal_labels(agent_id, member, role, spec_digest)
+                labels["mobe.launch_id"] = (launch_id or uuid4()).hex
+                labels["mobe.hc_version"] = self._core_version
                 terminal = client.terminal_run(
                     argv,
                     cwd=cwd,
                     env=env,
-                    labels=member_terminal_labels(agent_id, member, role, spec_digest),
+                    labels=labels,
                     name=member_terminal_name(agent_id, member, role),
                     keep=keep,
                     no_parent=True,
@@ -238,6 +293,35 @@ class PrivateCoreSupervisor:
         finally:
             with self._state_lock:
                 self._pending_launches -= 1
+
+    def viewer_executable(self) -> Path:
+        return self._acquire().result(timeout=self._acquire_timeout)
+
+    def start_viewer(self, executable: Path, address: str, tty_fd: int) -> subprocess.Popen:
+        return subprocess.Popen(
+            [str(executable), "attach", address], env=self._environment,
+            stdin=tty_fd, stdout=tty_fd, stderr=tty_fd, close_fds=True,
+        )
+
+    def stop_member_terminal(self, observed: ObservedTerminal, *, ended_only: bool = False) -> None:
+        """Stop and remove only the identified terminal on the observed core connection."""
+        with self._lifecycle_lock:
+            client = self._client_factory(self._socket)
+            hello = client.hello()
+            if hello.generation != self.lock.generation or hello.core.id != observed.core_id:
+                raise RuntimeError("Cannot stop a terminal after the core identity changed")
+            record = client.terminal_get(observed.ref)
+            matches = member_observations((record,), observed.key, hello.core.id)
+            if not matches or not observed.launch_id or matches[0].launch_id != observed.launch_id:
+                raise RuntimeError("Cannot stop a different member launch")
+            if ended_only and record.state != "finished":
+                return
+            if record.state == "live":
+                client.terminal_kill(record.address)
+            client.terminal_rm(record.address)
+            with self._state_lock:
+                self._tracked.pop(record.address, None)
+            self._maybe_stop_when_idle()
 
     def remove_terminal(self, terminal: str) -> Mapping[str, Any]:
         with self._lifecycle_lock:
@@ -370,62 +454,77 @@ class PrivateCoreSupervisor:
         with self._state_lock:
             old = self._subscription
             self._subscription = None
+            self._status_core_id = None
         if old is not None:
             old.close()
-        subscription = HcEventSubscription(
-            client, read_timeout=self._subscription_timeout
-        )
+        subscription, core_id = self._open_subscription(client)
         with self._state_lock:
             self._subscription = subscription
+            self._status_core_id = core_id
             self._tracked = {item.address: item for item in subscription.snapshot.terminals}
         thread = threading.Thread(
             target=self._follow_events,
-            args=(client,),
+            args=(client, subscription),
             name="hc-events-follower",
             daemon=True,
         )
         self._subscription_thread = thread
         thread.start()
 
-    def _follow_events(self, client: HcClient) -> None:
+    def _open_subscription(self, client: HcClient) -> tuple[HcEventSubscription, str | None]:
+        before = client.hello()
+        subscription = HcEventSubscription(client, read_timeout=self._subscription_timeout)
+        try:
+            after = client.hello()
+            if (before.core.id, before.generation) != (after.core.id, after.generation):
+                raise HcTransportError('core changed during subscription')
+        except Exception:
+            subscription.close()
+            raise
+        return subscription, before.core.id if before.generation == self.lock.generation else None
+
+    def _follow_events(self, client: HcClient, subscription: HcEventSubscription) -> None:
         delay = 0.05
         while True:
             with self._state_lock:
-                subscription = self._subscription
-                closed = self._closed
-            if closed or subscription is None:
-                return
+                if self._closed or self._subscription is not subscription:
+                    return
             try:
                 event = subscription.next_event()
             except HcHeartbeatTimeout:
                 continue
-            except HcStreamClosed:
-                if closed:
-                    return
+            except HcTransportError:
+                with self._state_lock:
+                    if self._closed or self._subscription is not subscription:
+                        return
+                    self._status_core_id = None
+                subscription.close()
                 try:
-                    fresh = HcEventSubscription(
-                        client, read_timeout=self._subscription_timeout
-                    )
+                    fresh, core_id = self._open_subscription(client)
                 except HcTransportError:
                     time.sleep(delay)
                     delay = min(delay * 2, 0.5)
                     continue
                 with self._state_lock:
-                    if self._closed:
+                    if self._closed or self._subscription is not subscription:
                         fresh.close()
                         return
-                    self._subscription = fresh
+                    self._subscription = subscription = fresh
+                    self._status_core_id = core_id
                     self._tracked = {item.address: item for item in fresh.snapshot.terminals}
                 delay = 0.05
                 continue
-            except HcTransportError:
-                return
-            delay = 0.05
-            self._apply_event(event)
+            self._apply_event(event, subscription)
 
-    def _apply_event(self, event: HcStreamEvent) -> None:
+    def _apply_event(self, event: HcStreamEvent, subscription: HcEventSubscription) -> None:
+        if event.type == 'status' and event.terminal:
+            with self._lifecycle_lock:
+                self._refresh_status(subscription, event.terminal)
+            return
         if event.type == "missed" and event.snapshot is not None:
             with self._state_lock:
+                if self._subscription is not subscription:
+                    return
                 self._tracked = {
                     item.address: item for item in event.snapshot.terminals
                 }
@@ -436,6 +535,8 @@ class PrivateCoreSupervisor:
         if terminal is None:
             return
         with self._state_lock:
+            if self._subscription is not subscription:
+                return
             current = self._tracked.get(terminal)
             if event.type == "removed":
                 self._tracked.pop(terminal, None)
@@ -448,6 +549,31 @@ class PrivateCoreSupervisor:
                     self._tracked[terminal] = replace(current, state=event.type)
         if event.type == "removed":
             self._maybe_stop_when_idle()
+
+    def _refresh_status(self, subscription: HcEventSubscription, terminal: str) -> None:
+        """The pinned core puts status_ms on terminal.get, outside the status event."""
+        with self._state_lock:
+            client = self._client
+            core_id = self._status_core_id
+            if self._subscription is not subscription or client is None or core_id is None:
+                return
+        try:
+            record = client.terminal_get(terminal)
+            if client.hello().core.id != core_id:
+                record = None
+        except (HcTransportError, KeyError, TypeError, ValueError, OverflowError):
+            record = None
+        with self._state_lock:
+            if self._subscription is not subscription:
+                return
+            current = self._tracked.get(terminal)
+            if current is None:
+                return
+            if (record is None or record.state != 'live' or record.pid != current.pid
+                    or record.labels != current.labels or record.name != current.name):
+                self._tracked[terminal] = replace(current, status=None, status_ms=None)
+            else:
+                self._tracked[terminal] = replace(current, status=record.status, status_ms=record.status_ms)
 
     def _maybe_stop_when_idle(self) -> None:
         with self._lifecycle_lock:

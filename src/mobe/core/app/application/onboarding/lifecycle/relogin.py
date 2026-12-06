@@ -23,16 +23,21 @@ from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import secrets
+import sqlite3
 import time
 from typing import Any
 
+from mobe.core.domain.cells.interface import CellRuntimeUnavailable
+from mobe.core.domain.cells.model import CellError
 from mobe.core.edge.api.request_catalog.onboarding.state import (
     AUTH_OPERATION_CONFLICT,
     AUTH_OPERATION_NOT_FOUND,
     CancelOutcome,
     OperationRecord,
 )
+import mobe.identity as identity_api
 from mobe.identity import (
+    OIDC_IDENTITY_MODE,
     AuthProfile,
     CommitPermit,
     DIFFERENT_ACCOUNT_REASON,
@@ -130,7 +135,6 @@ def _cancel_result(outcome: CancelOutcome) -> dict[str, Any]:
         "reason": outcome.reason,
     }
 
-_ACCOUNT_IDENTITY_MODES = frozenset({"casdoor"})
 _CONFLICT_IDENTITY_CODES = frozenset(
     {
         "OWNER_MISMATCH",
@@ -159,7 +163,8 @@ def _translated_identity_error(error: IdentityError) -> OnboardingGatewayError:
             str(error),
             dict(error.data) if error.data else None,
         )
-    return OnboardingGatewayError(ipc_errors.IDENTITY_SOURCE_UNAVAILABLE, str(error))
+    data = error.data if error.code == ipc_errors.IDENTITY_SOURCE_UNAVAILABLE else None
+    return OnboardingGatewayError(ipc_errors.IDENTITY_SOURCE_UNAVAILABLE, str(error), data)
 
 
 def _translated_worker_error(error: BaseException) -> OnboardingGatewayError:
@@ -181,7 +186,7 @@ def _close_quietly(resource: Any | None) -> None:
 
 
 def _require_same_identity(expected: IdentitySnapshot, profile: AuthProfile) -> None:
-    if expected.mode is not None and expected.mode not in _ACCOUNT_IDENTITY_MODES:
+    if expected.mode is not None and expected.mode != OIDC_IDENTITY_MODE:
         raise OnboardingGatewayError(
             ipc_errors.IDENTITY_CONFLICT,
             f"the local identity mode is {expected.mode!r}; reauthentication "
@@ -207,6 +212,7 @@ class ServingRelogin:
         self,
         *,
         home: Path,
+        state_dir: Path,
         profile_resolver: Callable[[Path], AuthProfile] | None = None,
         identity_factory: Callable[[], IdentityCredentialPort] | None = None,
         identity_reader: Callable[[Path], IdentitySnapshot] = read_identity_snapshot,
@@ -217,6 +223,7 @@ class ServingRelogin:
         if type(permit_seconds) is not int or permit_seconds <= 0:
             raise ValueError("the serving permit lifetime must be a positive integer")
         self._home = Path(home)
+        self._state_dir = Path(state_dir)
         self._profile_resolver = profile_resolver
         self._identity_factory = identity_factory
         self._identity_reader = identity_reader
@@ -227,6 +234,7 @@ class ServingRelogin:
         self._lock: Any | None = None
         self._operation_id: str | None = None
         self._profile: AuthProfile | None = None
+        self._previous_login_generation = 0
 
     @property
     def live_operation_id(self) -> str | None:
@@ -271,6 +279,10 @@ class ServingRelogin:
                 ipc_errors.INVALID_ARGUMENT,
                 "a public identity snapshot is required for reauthentication",
             )
+        try:
+            expected.require_supported_mode()
+        except IdentityRecordError as error:
+            raise _translated_identity_error(error) from error
         if expected.owner is None:
             raise OnboardingGatewayError(
                 ipc_errors.IDENTITY_UNBOUND,
@@ -278,9 +290,16 @@ class ServingRelogin:
             )
         profile = self._resolve_profile()
         _require_same_identity(expected, profile)
+        self._require_current_identity(expected)
+        return profile
+
+    def _require_current_identity(self, expected: IdentitySnapshot) -> IdentitySnapshot:
         try:
             observed = self._identity_reader(self._home)
+            observed.require_supported_mode()
         except Exception as error:
+            if isinstance(error, IdentityRecordError) and error.code == ipc_errors.IDENTITY_SOURCE_UNAVAILABLE:
+                raise _translated_identity_error(error) from error
             raise OnboardingGatewayError(
                 ipc_errors.IDENTITY_SOURCE_UNAVAILABLE,
                 "the local identity snapshot is unreadable",
@@ -290,7 +309,7 @@ class ServingRelogin:
                 ipc_errors.IDENTITY_CONFLICT,
                 "the local identity changed before the reauthentication permit",
             )
-        return profile
+        return observed
 
     def begin(
         self,
@@ -310,7 +329,7 @@ class ServingRelogin:
                 "a reauthentication operation id is required",
             )
         profile = self.precheck(expected)
-        observed = self._identity_reader(self._home)
+        observed = self._require_current_identity(expected)
         try:
             home_binding = read_home_binding(self._home)
         except IdentityRecordError as error:
@@ -338,6 +357,7 @@ class ServingRelogin:
         self._lock = lock
         identity: IdentityCredentialPort | None = None
         try:
+            self._previous_login_generation = identity_api.read_login_generation(self._home) or 0
             factory = self._identity_factory or IdentityCredentialService
             identity = factory()
             begin = identity.begin(
@@ -386,11 +406,16 @@ class ServingRelogin:
     def cancel(self, operation_id: str) -> IdentityPublicState:
         identity = self._require_live(operation_id)
         try:
-            return identity.cancel(operation_id)
+            state = identity.cancel(operation_id)
         except Exception as error:
-            raise _translated_worker_error(error) from error
-        finally:
             self._release_lock()
+            raise _translated_worker_error(error) from error
+        except BaseException:
+            self._release_lock()
+            raise
+        if state.state != "committed":
+            self._release_lock()
+        return state
 
     def verify_commit(
         self,
@@ -440,6 +465,25 @@ class ServingRelogin:
                         "expectedIssuer": profile.issuer,
                     },
                 )
+            if expected.user_id is not None:
+                from mobe.core.app.onboarding.lifecycle.user_cell import ensure_login_cell
+
+                if state.operation_id != self._operation_id or self._lock is None:
+                    raise OnboardingGatewayError(ipc_errors.IDENTITY_CONFLICT, "stale login operation")
+                generation = identity_api.read_login_generation(self._home)
+                if (state.receipt.get("credentialCommitted") is not True
+                        or state.receipt.get("settingsCommitted") is not True
+                        or generation is None or generation <= self._previous_login_generation):
+                    raise OnboardingGatewayError(ipc_errors.IDENTITY_CONFLICT, "unconfirmed login generation")
+                ensure_login_cell(self._home, self._state_dir, expected)
+        except CellRuntimeUnavailable as error:
+            self._release_lock()
+            if error.reason == "cache-unreadable":
+                raise OnboardingGatewayError(ipc_errors.DAEMON_ERROR, "user cell storage is unavailable") from error
+            raise OnboardingGatewayError(ipc_errors.IDENTITY_CONFLICT, "user cell identity does not match the login") from error
+        except (CellError, OSError, sqlite3.Error) as error:
+            self._release_lock()
+            raise OnboardingGatewayError(ipc_errors.DAEMON_ERROR, "could not commit the user cell") from error
         except BaseException:
             self._release_lock()
             raise

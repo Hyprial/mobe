@@ -62,6 +62,16 @@ from mobe.core.domain.cells.observability.model import RunFacts
 SpaceRole = Literal["org", "owner-home"]
 
 
+@dataclass(frozen=True, slots=True)
+class MemberTurnSet:
+    """One in-process observation of a member launch at a restart decision."""
+
+    launch_id: str | None = None
+    source_version: tuple[str, str | None, int] | None = None
+    complete: bool = False
+    open_report_ids: frozenset[str] = frozenset()
+
+
 class CellActorState(StrEnum):
     """The runtime projection of one cell (plan §A.1)."""
 
@@ -229,6 +239,7 @@ __all__ = [
     "CellSpec",
     "HealthHook",
     "IndexHook",
+    "MemberTurnSet",
     "RunFacts",
     "SpaceRef",
     "SpaceRole",

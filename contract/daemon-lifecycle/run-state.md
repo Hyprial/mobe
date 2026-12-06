@@ -122,6 +122,24 @@ or recover short turns that existed only during the gap. E1 current-state
 refresh remains the daemon's authoritative recovery path. No threshold or
 reconnect changes delivery, starts a model turn, or restarts the app-server.
 
+## Interactive member terminal reports
+
+For a daemon-managed interactive member, `agent.cell.get` can include a `terminal`
+object on its `snapshot.members[]` row. `status` is the program's OSC 7501 status,
+`statusKind` is the reported prompt kind, and `statusSinceMs` is the beginning of
+that observed state in Unix milliseconds. Missing reports give null values.
+`waitingForTurnEnd` is true while that same member has work in flight and a
+pending restart in the current cell reconcile revision. Reading these facts
+has no effect on work admission, completion or restart.
+
+The entry member's `runState` reports `blocked` for a current blocked terminal.
+The reasons are `permission-wait`, `question-wait`, `auth-wait`, and
+`terminal-blocked` when no recognized kind was reported. `sinceMs` refers to
+the blocked interval. `turnAgeMs` and `coverage.turnBoundaries` still come from
+turn observations. Status alone cannot complete a turn. With no report and no
+other positive evidence the state is `unknown`. Verified exit, pending lifecycle
+operations and stale or conflicting observations retain precedence.
+
 ## CLI display (slice D)
 
 The current grouped CLI uses `mobe agent list [--json]` and

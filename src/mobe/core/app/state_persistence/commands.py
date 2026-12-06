@@ -41,6 +41,7 @@ class JournalQuery(StrEnum):
     RUNTIME_RECEIPTS = "read_runtime_receipts"
     START_FAILURES = "read_start_failures"
     LOAD = "load"
+    LOAD_RESERVATION = "load_reservation"
     STATE = "state"
     EFFECT_DONE = "effect_done"
     EFFECT_RECEIPT = "effect_receipt"
@@ -218,6 +219,13 @@ class MarkHarnessFailed:
     harness: str
     name: str
     member: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ShelveTerminalLaunch:
+    correlation_id: str
+    spec: HarnessLaunchSpec
+    resource_token: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -402,6 +410,7 @@ StateCommand = (
     | RollbackHarnessLifecycle
     | FailHarnessRemoval
     | MarkHarnessFailed
+    | ShelveTerminalLaunch
     | UpsertHarness
     | RemoveHarness
     | ExpireInterruptedReceipts

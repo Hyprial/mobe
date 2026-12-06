@@ -28,6 +28,23 @@ and [admission cases](../../tests/daemon/cells/user/fixtures/cases.json) are
 executable examples. Login orchestration, device registration and delivery
 configuration are tracked in implementation plan #147.
 
+## Device membership records
+
+UC06 stores one signed record per `(uid, deviceUid)` with the exact fields
+`authority`, `issuer`, `device`, `generation`, `state`, `keyId`, `publicKey`,
+`purpose` and `signature`. `purpose` is the fixed value
+`mobe-user-device-membership-v1` and is included in the domain-separated
+signature input. A record is accepted only for the bound authority and issuer,
+an active device id, a positive generation, and the `active` or `revoked`
+states. Private keys are never part of the record.
+
+The UC06 registry merges verified records by device. A higher generation
+replaces a lower one, a same-generation revocation wins, and a same-generation
+public-key disagreement is a conflict with no active member. A later verified
+generation repairs that conflict. This slice provides the merge core. The
+onboarding and messaging callers that persist or project the registry are
+tracked by the later User Cell slices.
+
 ## Owner storage and replication
 
 Reading owner storage never creates a space. Writers choose the lowest ID among
@@ -44,3 +61,38 @@ bound to the exact encoded Cell and survives a restart. When a revision has
 no such receipt, replication remains pending, including while the device is
 offline. A later change starts a fresh confirmation. A receipt records a
 past observation of that revision on the named holder.
+
+## Login and restart
+
+Both login completion modes commit the same zero-member User Cell after the
+identity transaction has committed a trusted issuer, subject and login generation.
+A device, organization, Agent or model connection is unnecessary. The daemon replays
+the local commit on startup after an interruption, before starting the actor runtime.
+Recovery is fail-closed: an inconsistent pinned home binding or an unreadable,
+incompatible or unwritable cache stops startup with `daemon.start.failed`. The
+diagnostic code is `USER_CELL_AUTHORITY_UNBOUND` for a missing or inconsistent
+binding, `USER_CELL_CACHE_UNREADABLE` for an unreadable cache, and
+`USER_CELL_RECOVERY_FAILED` for another recovery failure. The daemon never ignores
+the failure or replaces the existing cache. After the operator restores the matching
+binding or repairs the cache, the next startup replays the commit and starts normally.
+Reauthentication for the same issuer and subject preserves the existing Cell ID, revision and members, including
+when the display name changes. Logout leaves the permanent account binding in
+place. A retired login cannot create a cell or report its storage status.
+
+For an authenticated, bound account, `onboarding.status` can include `userCell`
+with `cellId`, `localRevision` and `replication`. The value `pending` means that
+the daemon has committed the revision locally. The value `confirmed` requires
+a stored receipt for that same document from another admitted holder. Device
+readiness remains in `deviceReady`. When evidence for the current account is
+unavailable, the response omits `userCell`. Reading status never creates a Cell
+or contacts a peer.
+
+## Messaging delivery identity
+
+Messaging's internal User Cell recipient is the canonical `user:u.<sub>` URI
+derived from the committed account subject. A local send registers that URI
+with the daemon's local inbox and records the queue row, conversation and
+per-target receipt without requiring a legacy per-host user Agent or an
+external push target. The stable URI keeps the default conversation key when a
+display name changes. Public target selection and rejection of the legacy
+`user:<owner>` wire remain part of UC11.
