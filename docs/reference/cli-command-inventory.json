@@ -29,17 +29,17 @@
     "workflow"
   ],
   "counts": {
-    "nodes": 261,
-    "rootInclusiveNodes": 262,
-    "leaves": 208,
+    "nodes": 262,
+    "rootInclusiveNodes": 263,
+    "leaves": 209,
     "groups": 53,
     "groupsIncludingRoot": 54,
     "executableGroups": 4,
-    "entries": 212,
+    "entries": 213,
     "hiddenNodes": 6,
     "directHiddenNodes": 3,
     "hiddenEntries": 4,
-    "visibleEntries": 208,
+    "visibleEntries": 209,
     "rootParams": 0
   },
   "commands": [
@@ -3425,7 +3425,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.message.observe.inbox",
-      "help": "Read one local actor's inbox, changing nothing.\n\nLists the messages and system notices still waiting for the actor, with\ntheir text.  Read-only: nothing is fetched, acknowledged or drained, so the\nagent still receives exactly what it would have.  (``message.pending.list``\nwould drain the actor's system notices, which is why this reads the\nnon-draining ``message.query`` view instead.)",
+      "help": "Read pending messages and notices without fetching or acknowledging them.\n\nThe local operator can also inspect this actor's native member delivery attempts.",
       "params": [
         {
           "opts": [
@@ -3441,6 +3441,144 @@
           "nargs": 1,
           "metavar": null,
           "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--delivery-after"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "int range",
+          "help": "Continue from nextDeliveryAfter in the previous member delivery page.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": 0,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "message retry-member-delivery",
+      "family": "message",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.message.observe.inbox",
+      "help": "Authorize one retry of an unknown delivery. Native injection may happen twice.",
+      "params": [
+        {
+          "opts": [
+            "recipient"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Exact local actor URI from message inbox.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "member"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Original member from the delivery row.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "delivery_id"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Original deliveryId from that row.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--expected-attempt"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "int range",
+          "help": "Attempt number shown for this delivery in message inbox.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": 1,
+          "max": null
+        },
+        {
+          "opts": [
+            "--accept-possible-duplicate"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Confirm that the member may receive the same delivery twice.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
           "choices": [],
           "min": null,
           "max": null
