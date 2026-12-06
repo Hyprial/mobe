@@ -830,8 +830,10 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 ) from resume_error
         readiness_confirmed = self._observe_start_readiness(spec.harness, name, member=spec.member)
         nudge_member_reconcile(self, spec.name)
-        if readiness_confirmed and not named_member:
-            self._record_native_session(spec, actor_uri, prior_agent)
+        if readiness_confirmed and prior_agent is not None:
+            if not named_member:
+                self._record_native_session(spec, actor_uri, prior_agent)
+            self.agents.record_activity(prior_agent.uri, expected_entity_token=prior_agent.entity_token)
         handover = (
             HandoverNotice(
                 actor=prior_agent.actor,

@@ -236,6 +236,26 @@ def test_activity_timestamp_is_throttled_to_one_write_per_minute(
         registry.close()
 
 
+def test_confirmed_activity_is_fenced_and_throttled_per_incarnation(tmp_path: Path) -> None:
+    database = tmp_path / "agents.sqlite3"
+    writer = AgentRegistry(database, owner=OWNER, machine=NODE, clock=lambda: 123_456)
+    peer = AgentRegistry(database, owner=OWNER, machine=NODE)
+    try:
+        first = peer.create("foo")
+        assert writer.record_activity("foo")
+        assert peer.destroy("foo")
+        successor = peer.create("foo")
+        assert successor.entity_token != first.entity_token
+        assert not peer.record_activity("foo", expected_entity_token=first.entity_token)
+        assert peer.require("foo").last_active_at_ms is None
+        assert writer.record_activity("foo", expected_entity_token=successor.entity_token)
+        assert peer.require("foo").last_active_at_ms == 123_456
+        assert not writer.record_activity("foo", expected_entity_token=successor.entity_token)
+    finally:
+        peer.close()
+        writer.close()
+
+
 def test_agent_start_records_activity_and_lists_honest_hints(tmp_path: Path) -> None:
     app = application(tmp_path)
     app._agent_registry._clock = lambda: 123_456  # noqa: SLF001

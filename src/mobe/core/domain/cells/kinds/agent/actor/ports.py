@@ -202,6 +202,7 @@ class ReleaseAgentCommand:
 class RecordAgentActivityCommand:
     correlation_id: str
     actor: str
+    expected_entity_token: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

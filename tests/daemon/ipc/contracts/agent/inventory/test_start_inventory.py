@@ -86,6 +86,57 @@ def test_member_start_preserves_name_independently_of_harness(app, pinned_binary
     assert failure.value.code == 'AGENT_EXISTS'
 
 
+def test_headless_start_lists_activity_and_home_hints(app, pinned_binary, lifecycle_host, tmp_path, monkeypatch):
+    from tests.daemon.harnesses.actors.authority.support import _Launcher
+
+    monkeypatch.setattr(app._agent_registry, '_clock', lambda: 123_456)
+    lifecycle_host(_Launcher().start)
+    result = app.handle('agent.start', {'name': 'foo', 'harness': 'pi', 'mode': 'headless', 'cwd': str(tmp_path)})
+    assert result['running']
+    agent, = app.handle('agent.list', {})['agents']
+    assert agent['lastActiveAtMs'] == 123_456
+    assert agent['activityHints'] == {
+        'createdAtMs': 123_456,
+        'hasLastSessionId': False,
+        'agentHomeMtimeMs': pytest.approx((app.state_dir / 'agents' / 'foo').stat().st_mtime_ns // 1_000_000, abs=1),
+    }
+
+
+def test_late_readiness_preserves_replacement_agent_activity(app, pinned_binary, lifecycle_host, tmp_path, monkeypatch):
+    from tests.daemon.harnesses.actors.authority.support import _Launcher
+
+    lifecycle_host(_Launcher().start)
+    wait_ready = app._harnesses.wait_ready
+
+    def replace_before_confirmation(*args, **kwargs):
+        assert wait_ready(*args, **kwargs)
+        original = app.agents.require('foo')
+        assert app.agents.destroy('foo', expected_entity_token=original.entity_token)
+        replacement = app.agents.create('foo')
+        assert replacement.entity_token != original.entity_token
+        return True
+
+    monkeypatch.setattr(app._harnesses, 'wait_ready', replace_before_confirmation)
+    result = app.handle('agent.start', {'name': 'foo', 'harness': 'pi', 'mode': 'headless', 'cwd': str(tmp_path)})
+    assert result['running']
+    agent, = app.handle('agent.list', {})['agents']
+    assert agent['lastActiveAtMs'] is None
+
+
+def test_unconfirmed_start_leaves_activity_unknown(app, pinned_binary, lifecycle_host, tmp_path):
+    from tests.daemon.harnesses.actors.authority.support import _Process
+
+    class StartingProcess(_Process):
+        def wait_ready(self, *, timeout):
+            return False
+
+    lifecycle_host(lambda spec: StartingProcess())
+    result = app.handle('agent.start', {'name': 'foo', 'harness': 'pi', 'mode': 'headless', 'cwd': str(tmp_path)})
+    assert result['accepted'] and not result['running']
+    agent, = app.handle('agent.list', {})['agents']
+    assert agent['lastActiveAtMs'] is None
+
+
 def test_headless_target_goes_offline_on_process_exit(app, pinned_binary, lifecycle_host, tmp_path):
     from tests.daemon.harnesses.actors.authority.support import WAIT_TIMEOUT_SECONDS, _Launcher, _wait_for
     from tests.identity.agents.registry.entity.support import StubPresence
