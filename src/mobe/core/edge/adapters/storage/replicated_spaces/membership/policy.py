@@ -43,7 +43,7 @@ from pycrdt import Doc, Map
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.membership.contract import AdmissionView
 from mobe.core.edge.adapters.storage.replicated_spaces.membership.staged import DocKind
-from mobe.core.runtime.ports import SpaceProtectedDocument
+from mobe.core.runtime.ports import SpaceProtectedDocument, SpaceProtectedSection
 from mobe.identity import (
     org_from_space_name,
     parse_protected_directory_doc_id,
@@ -240,15 +240,23 @@ class ProtectedRule:
     valid: bool = True
 
 
+_DECLARABLE_SECTION_ROOTS = {"directory/service-grants": "service-grants"}
+
+
 class ProtectionPolicy:
     """Protected-directory rules of one space, delegated to identity."""
 
     def __init__(
         self, *, space_id: str, space_name: str | None, owner: str,
         documents: tuple[SpaceProtectedDocument, ...] = (),
+        sections: tuple[SpaceProtectedSection, ...] = (),
     ) -> None:
         self._declared_authors = {
             key: document.authors for document in documents for key in (document.path, document.doc_id)
+        }
+        self._root_declarations = {rule.root_path: rule for rule in sections}
+        self._section_authors = {
+            _DECLARABLE_SECTION_ROOTS[rule.root_path]: rule.authors for rule in sections
         }
         self.space_id = space_id
         self.space_name = space_name
@@ -261,6 +269,7 @@ class ProtectionPolicy:
     def from_view(
         cls, view: AdmissionView, *, owner: str | None = None,
         documents: tuple[SpaceProtectedDocument, ...] = (),
+        sections: tuple[SpaceProtectedSection, ...] = (),
     ) -> "ProtectionPolicy":
         """The policy of the space described by ``view``."""
 
@@ -269,6 +278,7 @@ class ProtectionPolicy:
             space_name=view.space_name,
             owner=view.owner if owner is None else owner,
             documents=documents,
+            sections=sections,
         )
 
     def _invalid(self, where: str) -> ProtectedRule:
@@ -319,6 +329,21 @@ class ProtectionPolicy:
         space_id, section, principal, _leaf = identity
         return ProtectedRule(section, principal, space_id, doc_id)
 
+    def valid_section(self, section: SpaceProtectedSection) -> bool:
+        rule = self.rule_for_path(section.root_path)
+        return (
+            section.root_path in _DECLARABLE_SECTION_ROOTS
+            and section.root_author == self.owner
+            and rule is not None
+            and self.allows(rule, section.root_author)
+            and self.identity_error(section.root_node_id, section.root_path, {"kind": "dir"}) is None
+        )
+
+    def section_root_error(self, path: str | None, kind: str) -> str | None:
+        if path in self._root_declarations and kind != "dir":
+            return "section-root-kind"
+        return None
+
     def identity_error(self, node_id: str, path: str | None, row: Mapping[str, Any]) -> str | None:
         """Why a placed row breaks the deterministic-id rules, or ``None``.
 
@@ -328,6 +353,9 @@ class ProtectionPolicy:
         the row sits at.
         """
 
+        root_error = self.section_root_error(path, row.get("kind"))
+        if root_error is not None:
+            return root_error
         if not self.enabled:
             return None
         try:
@@ -357,6 +385,12 @@ class ProtectionPolicy:
             return False
         authors = self._declared_authors.get(rule.where)
         if authors is not None and author not in authors:
+            return False
+        root = self._root_declarations.get(rule.where)
+        if root is not None and author != root.root_author:
+            return False
+        section_authors = self._section_authors.get(rule.section)
+        if section_authors is not None and author not in section_authors:
             return False
         try:
             return protected_directory_author_allowed(

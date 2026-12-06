@@ -145,7 +145,7 @@ class StateRemote:
             before = staged.vector()
             outcome = self._admission.admit(
                 doc_id, update, expected_vector, staged, view, verified_writer=verified_writer,
-                documents=installed.documents,
+                documents=installed.documents, sections=installed.sections,
             )
             if isinstance(outcome, Accepted):
                 update = staged.export(before)

@@ -9,6 +9,7 @@ from .storage import (
     SpaceMember,
     SpaceMembersSnapshot,
     SpaceProtectedDocument,
+    SpaceProtectedSection,
     StorageAdmissionPort,
 )
 from .user_delivery import (
@@ -66,6 +67,7 @@ __all__ = [
     "SpaceMember",
     "SpaceMembersSnapshot",
     "SpaceProtectedDocument",
+    "SpaceProtectedSection",
     "StorageAdmissionPort",
     "FencedBeforeAdmission",
     "HandoffError",
