@@ -192,6 +192,7 @@
 | KP-251 | PyPI 索引安装跳过定时 Lark 凭据检查 | 已知差异（显式手动检查，后续评估解耦） |
 | KP-252 | 发布工作流的协调与中断恢复需加固 | 待修（首次发布后加固） |
 | KP-253 | PyPI 手动升级与安装来源及版本约束有关 | 待修（明确版本约束，补调度与回执验证） |
+| KP-254 | 正式 PyPI 发布在成功冒烟后跳过上传和公网验证 | 修复候选，本机红绿通过，待正式发布验证 |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -2281,3 +2282,12 @@
 - 决定：不阻断首发，先补发行说明。后续核对 daemon 的调度权威及端到端回执覆盖。
 - 依据：#284 的 D2、D3、X2 静态评审核对了提前返回分支、管理器的版本约束及 smoke 入口。完整调度行为未实测。
 - 负责人：发布线（release-0555），与升级功能维护者协作。
+
+## KP-254 正式 PyPI 发布在成功冒烟后跳过上传和公网验证
+
+- 现象：正式 `target=release` 运行中，`candidate` 按条件跳过，`release` 和五个 `smoke` 成功。`publish` 的隐式 `success()` 受已跳过的祖先作业影响，导致上传及后续 `public-digests`、`public-install` 均跳过，整轮仍显示成功。
+- 影响：`pypi` 环境没有待审批部署或批准记录，PyPI 的 `mobe==0.5.5.5` 版本端点返回 HTTP 404。默认 R2 stable 安装不受影响。
+- 规避与恢复：可继续从默认 R2 stable 安装。发布负责人核对 `v0.5.5.5`、`stable`、GitHub Release 与 R2 的原始五个 wheel 及清单均绑定源码 `5a4a15dd5031d5c88d6c11c02142878058b7b09e` 后，按裁定从包含修复的 `dev` 新派发 PyPI 发布并完成原有环境审批。旧运行仍使用旧工作流。恢复仅限 PyPI，保留现有 tag、轨道、安装器和已发布字节。
+- 决定：三个作业显式检查工作流未取消和所需直接依赖成功。`publish` 继续要求 `dev` 上的正式非 dry run、`pypi` 环境审批及 OIDC 权限。待托管 Actions 验证审批、上传与公网校验。
+- 依据：维护方核对了正式 [run `47662787633`](https://github.com/Hyprial/mobe/actions/runs/47662787633) 及跳过的 [`publish` job `146125138728`](https://github.com/Hyprial/mobe/actions/runs/47662787633/job/146125138728)。原工作流源码为 `9e0f4f09b1bc5df47897da41619d4ba6af0ed0b1`。本机静态回归由红转绿，覆盖 `candidate` 跳过、取消及上游失败。
+- 负责人：发布线（release-0555）。
