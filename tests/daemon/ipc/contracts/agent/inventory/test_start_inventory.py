@@ -86,6 +86,30 @@ def test_member_start_preserves_name_independently_of_harness(app, pinned_binary
     assert failure.value.code == 'AGENT_EXISTS'
 
 
+def test_headless_target_goes_offline_on_process_exit(app, pinned_binary, lifecycle_host, tmp_path):
+    from tests.daemon.harnesses.actors.authority.support import WAIT_TIMEOUT_SECONDS, _Launcher, _wait_for
+    from tests.identity.agents.registry.entity.support import StubPresence
+
+    launcher = _Launcher()
+    lifecycle_host(launcher.start, automatic_restore_allowed=lambda _: False)
+    result = app.handle('agent.start', {'name': 'foo', 'harness': 'pi', 'mode': 'headless', 'cwd': str(tmp_path)})
+    assert result['running']
+    app._presence = StubPresence()
+    uri = app.agents.require('foo').uri
+
+    def target_status():
+        target, = app.handle('targets', {'kind': 'agent'})['targets']
+        assert target['actor'] == uri
+        return target['status']
+
+    assert target_status() == 'online'
+    process, = launcher.processes
+    process.running = False
+    app._harnesses.reconcile()
+    _wait_for(lambda: target_status() == 'offline', WAIT_TIMEOUT_SECONDS)
+    assert launcher.processes == [process]
+
+
 def test_inventory_covers_the_start_declaration_exactly() -> None:
     declared = _declared_codes(_START_METHOD)
     reachable = _inventory_reachable()
