@@ -181,6 +181,18 @@ class ConfirmHarnessLifecycle:
     spec: HarnessLaunchSpec
     generation: int | None = None
     version: int | None = None
+    defer_handover: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ConfirmMemberHandover:
+    correlation_id: str
+    name: str
+    member: str
+    harness: str
+    attempt_token: str
+    resource_token: str
+    sources: tuple[tuple[str, str | None], ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -405,6 +417,7 @@ StateCommand = (
     | RecordSessionAgentEffects
     | CompleteSessionAgentEffect
     | ConfirmHarnessLifecycle
+    | ConfirmMemberHandover
     | CompleteHarnessLifecycle
     | RecordHarnessLifecycleFailure
     | RollbackHarnessLifecycle

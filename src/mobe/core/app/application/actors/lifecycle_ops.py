@@ -614,6 +614,8 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         self, method, params, *, expected_entity_token: str | None = None,
         retained_stopped_launch: HarnessLaunchSpec | None = None,
         exclude_stored_pi_approval: bool = False,
+        handover_sources: tuple[tuple[str, str | None], ...] = (),
+        handover_entity_token: str | None = None,
     ) -> Any:
         resume_preflight = method == "lifecycle.resume.preflight"
         if not resume_preflight and params.get("executionRuntime") is not None:
@@ -795,7 +797,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         try:
             target = replace(
                 self._lifecycle_spec(spec), expected_entity_token=expected_entity_token,
-                retained_stopped=retained_stopped_launch,
+                retained_stopped=retained_stopped_launch, defer_handover=bool(handover_sources),
             )
             if expected_entity_token is None:
                 operation = LifecycleOperation.create(operation_id, target)
@@ -829,6 +831,9 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                     spec, resume_error, last_error=last_error
                 ) from resume_error
         readiness_confirmed = self._observe_start_readiness(spec.harness, name, member=spec.member)
+        if readiness_confirmed and handover_sources:
+            from .agent_start.orchestrator import confirm_member_handover
+            confirm_member_handover(self, spec, operation_id, handover_entity_token, handover_sources)
         nudge_member_reconcile(self, spec.name)
         if readiness_confirmed and prior_agent is not None:
             if not named_member:
@@ -933,7 +938,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 for adapter in state.adapters:
                     self._lark_client.stop(adapter.name)
                     removed.append(f"{adapter.provider}:{adapter.name}")
-            for spec in state.harnesses:
+            for spec in state.harnesses_to_stop():
                 operation_id = f"lifecycle-down:{uuid4().hex}"
                 self._run_lifecycle_operation(
                     LifecycleOperation.deactivate(operation_id, self._lifecycle_spec(spec))
@@ -962,7 +967,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                     lookup.append(self._agent_name_for(target))
                 return lookup[0]
 
-            for spec in state.harnesses:
+            for spec in state.harnesses_to_stop():
                 named = target == spec.name or resolved_name() == spec.name
                 if (
                     harness is None

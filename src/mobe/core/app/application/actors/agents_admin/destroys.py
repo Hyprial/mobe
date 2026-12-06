@@ -214,7 +214,7 @@ class _AgentDestroyMixin:
             self._terminate_interactive_carrier(interactive)
         state = self.desired_state.load()
         stopped: list[str] = []
-        for spec in state.harnesses:
+        for spec in state.harnesses_to_stop():
             if self._canonical_harness_uri(spec.name, spec) != actor:
                 continue
             if keep == (spec.harness, RUNTIME_HEADLESS):

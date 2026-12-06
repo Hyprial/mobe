@@ -101,6 +101,7 @@ class EnsureHarnessCommand:
     correlation_id: str
     spec: HarnessLaunchProjection
     retained_stopped: HarnessLaunchSpec | None = None
+    defer_handover: bool = False
 
 
 @dataclass(frozen=True, slots=True)

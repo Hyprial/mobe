@@ -54,27 +54,37 @@ def start_member(app, agent, launch, create, spec, *, retained, exclude_stored_p
         check_harness_member_owner(before, key, spec.name)
     except HarnessMemberOwnerConflict as error:
         raise DaemonRequestError(AgentAlreadyRunning.code, str(error)) from error
-    result = _start_claimed_member(app, agent, launch, create, spec,
+    tokens = {r.resource_key: r.resource_token for r in before.lifecycle_resources if r.domain == 'harness'}
+    sources = tuple((row, tokens.get(f'harness:{row.harness}:{key.member}')) for row in before.harnesses
+                    if agent is not None and row.name == agent.actor and (row.member or row.name) == key.member
+                    and row.harness != key.harness)
+    result = _start_claimed_member(app, agent, launch, create, spec, sources=sources,
                                    retained=retained, exclude_stored_pi_approval=exclude_stored_pi_approval)
-    if agent is not None and result['running']:
-        _retire_superseded_harnesses(app, before, agent, key)
+    if sources and result['running']:
+        _retire_superseded_harnesses(app, sources, agent)
     return result
 
 
-def _retire_superseded_harnesses(app, before, agent, key):
+def confirm_member_handover(app, spec, operation_id, entity_token, sources):
+    receipt = app._state_persistence.settled_journal.completed_receipt(operation_id, 'harness.ensure', 'forward')
+    current = app.agents.get(spec.name)
+    if current is None or current.entity_token != entity_token:
+        raise DaemonRequestError(ipc_errors.AGENT_INCARNATION_MISMATCH, 'Agent changed before handover confirmation.')
+    if not app.desired_state.confirm_member_handover(spec.name, spec.member or spec.name, spec.harness,
+                                                     receipt.attempt_token, receipt.resource_token, sources):
+        raise DaemonRequestError(ipc_errors.LIFECYCLE_ATTEMPT_SETTLED, 'Member changed before handover confirmation.')
+
+
+def _retire_superseded_harnesses(app, sources, agent):
     from mobe.core.app.lifecycle_manager import LifecycleOperation
 
-    tokens = {r.resource_key: r.resource_token for r in before.lifecycle_resources if r.domain == 'harness'}
-    for row in before.harnesses:
-        if row.name != agent.actor or (row.member or row.name) != key.member or row.harness == key.harness:
-            continue
-        token = tokens.get(f'harness:{row.harness}:{key.member}')
+    for row, token in sources:
         target = replace(app._lifecycle_spec(row), expected_entity_token=agent.entity_token,
                          deactivate_fences=(("harness", token),), retire_observed_harness=True)
         app._run_lifecycle_operation(LifecycleOperation.deactivate(f"member-handover:{uuid4().hex}", target))
 
 
-def _start_claimed_member(app, agent, launch, create, spec, *, retained, exclude_stored_pi_approval):
+def _start_claimed_member(app, agent, launch, create, spec, *, sources, retained, exclude_stored_pi_approval):
     from mobe.core.edge.api import invoke_registered_request
     from . import _with_harness
 
@@ -112,6 +122,9 @@ def _start_claimed_member(app, agent, launch, create, spec, *, retained, exclude
             if snapshots is not None
             else {}
         )
+        if sources:
+            fence['handover_sources'] = tuple((row.harness, token) for row, token in sources)
+            fence['handover_entity_token'] = agent.entity_token
         if retained is not None:
             fence["retained_stopped_launch"] = retained
         if exclude_stored_pi_approval:

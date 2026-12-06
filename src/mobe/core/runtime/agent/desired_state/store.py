@@ -43,6 +43,7 @@ from .sessions import _DesiredStateSessionsMixin
 from .store_io import _DesiredStateStoreIoMixin
 from .services import ServiceConnection, ServiceGrantOrigin, ServiceRegistry
 from .settlements import _HarnessSettlementStoreMixin
+from .settlements.handover import _MemberHandoverStoreMixin, expire_staged_handovers
 from .bindings.store import ModelBindingStore
 from .bindings.schema import migrate_launch_reference
 
@@ -97,6 +98,7 @@ def _register_store(store: "DesiredStateStore") -> None:
 
 
 class DesiredStateStore(
+    _MemberHandoverStoreMixin,
     _HarnessSettlementStoreMixin,
     _DesiredStateSessionsMixin,
     _DesiredStateStoreIoMixin,
@@ -410,19 +412,15 @@ class DesiredStateStore(
         attempt_token: str,
         resource_token: str,
         spec: HarnessLaunchSpec,
+        defer_handover: bool = False,
         *,
         generation: int | None = None,
         version: int | None = None,
     ) -> bool:
-        """Complete an Ensure receipt AND write its desired-state row.
+        """Complete an ensure receipt and persist the launch that obtained it.
 
-        This is the U0b commit point: called only from the start-success
-        event, it lands the harnesses row (status "running" -- the process
-        is up) and the completed receipt in ONE save.  If a row already
-        exists (re-ensure of a running or previously failed harness) it is
-        rewritten from ``spec`` with status "running": the spec that just
-        started IS the user's latest intent, and an explicit start is the
-        documented way out of ``failed``.
+        A cross-harness start stages its launch spec on its fenced resource
+        until readiness. Ordinary starts commit their running intent here.
         """
 
         with self._lock:
@@ -446,8 +444,13 @@ class DesiredStateStore(
                     or resource.payload.get("name") != spec.name
                     or (current is not None and current.name != spec.name)):
                 return False
-            harnesses[key] = running = replace(spec, status="running")
-            resources[resource_key] = replace(resource, payload=running.to_json())
+            running = replace(spec, status="running")
+            payload = running.to_json()
+            if defer_handover:
+                payload['handoverAttempt'] = attempt_token
+            else:
+                harnesses[key] = running
+            resources[resource_key] = replace(resource, payload=payload)
             updated_receipt = replace(
                 found,
                 completed=True,
@@ -789,8 +792,9 @@ class DesiredStateStore(
                     rolled_back += 1
             state = self.load()
             deleted = len(state.lifecycle_receipts)
-            if deleted:
-                self.save(replace(state, lifecycle_receipts=()))
+            expired = expire_staged_handovers(state)
+            if deleted or expired is not state:
+                self.save(replace(expired, lifecycle_receipts=()))
         return rolled_back, deleted
 
     def retire_lifecycle_receipt(
