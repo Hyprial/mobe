@@ -13,7 +13,7 @@ import pytest
 
 from mobe.core.app.composition.cells.reconcile import CellReconcileStartBarrier
 from mobe.core.app.hooks.service import DaemonHookService
-from mobe.core.app.terminals.connector import ClaudeMemberConnector
+from mobe.core.app.terminals.connector import MemberTerminalConnector
 from mobe.core.domain.cells.reconcile import ReconcileMemberPhase
 from mobe.core.edge.api.mcp.unix import UnixDaemonConnection
 from mobe.core.runtime.harness import HarnessLauncher
@@ -95,14 +95,14 @@ def member_launch(tmp_path_factory, authority, request):
         handler_notifier=lambda *_args, **_kw: None,
         member_turn_inbox=authority[0],
     )
-    connector = ClaudeMemberConnector(
+    connector = MemberTerminalConnector(
         app,
         inbox=authority[0],
         supervisor_for=lambda _: host,
         observe=hooks.observe_carrier_turn,
         drain_member_turns=hooks.drain_member_turns,
     )
-    app._claude_member_connector = connector
+    app._member_terminal_connector = connector
     launcher = HarnessLauncher(
         interactive_connectors={"claude": connector},
         worker_channel_factory=lambda spec: build_worker_channel(

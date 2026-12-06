@@ -31,14 +31,15 @@ def requests(monkeypatch):
     return bind
 
 
-def test_interactive_start_without_terminal_returns_reconnect(requests, tmp_path):
+@pytest.mark.parametrize('harness', ['claude', 'pi'])
+def test_interactive_start_without_terminal_returns_reconnect(requests, tmp_path, harness):
     calls = requests([{"ok": True, "launchId": "launch"}])
     result = CliRunner().invoke(
         app,
         [
             "agent",
             "start",
-            "claude",
+            harness,
             "--name",
             "worker",
             "--member",
@@ -56,7 +57,7 @@ def test_interactive_start_without_terminal_returns_reconnect(requests, tmp_path
         "name": "worker",
         "member": "reviewer",
         "mode": "interactive",
-        "harness": "claude",
+        "harness": harness,
         "cwd": str(tmp_path),
         "sessionRef": "session",
     }
@@ -83,6 +84,17 @@ def test_interactive_start_transmits_explicit_harness_args(requests, args):
     result = CliRunner().invoke(app, ["agent", "start", "claude", "--name", "worker", "--json", "--", *args])
     assert result.exit_code == 0, result.output
     assert calls[0][0] == "agent.start" and calls[0][1]["args"] == args
+
+
+def test_pi_resume_forwards_approval_and_session_ref_to_daemon(requests):
+    calls = requests([{'ok': True, 'sessionRef': 'retained'}])
+    result = CliRunner().invoke(app, ['agent', 'start', 'pi', '--name', 'worker', '--resume', 'retained',
+                                      '--provider', 'openai', '--model', 'gpt-4o-mini', '--json', '--', '--approve'])
+    assert result.exit_code == 0, result.output
+    assert [(method, params) for method, params, _ in calls] == [('agent.start', {
+        'name': 'worker', 'harness': 'pi', 'mode': 'interactive', 'sessionRef': 'retained',
+        'provider': 'openai', 'model': 'gpt-4o-mini', 'args': ['--approve'],
+    })]
 
 
 def test_explicit_non_tty_reports_query_and_reconnect(requests):
@@ -119,8 +131,9 @@ def test_follow_only_new_terminal_after_pending(requests, monkeypatch):
     assert all(p["member"] == "m" and kw["tty_fd"] == 42 for _, p, kw in calls)
 
 
+@pytest.mark.parametrize('harness', ['claude', 'pi'])
 def test_interactive_start_enters_attach_and_stops_on_ended(
-    requests, tmp_path, monkeypatch
+    requests, tmp_path, monkeypatch, harness
 ):
     from mobe.cli.commands.agent import tui
 
@@ -133,7 +146,7 @@ def test_interactive_start_enters_attach_and_stops_on_ended(
         ]
     )
     result = CliRunner().invoke(
-        app, ["agent", "start", "claude", "--name", "worker", "--cwd", str(tmp_path)]
+        app, ["agent", "start", harness, "--name", "worker", "--cwd", str(tmp_path)]
     )
     assert result.exit_code == 0, result.output
     assert [m for m, _, _ in calls] == [

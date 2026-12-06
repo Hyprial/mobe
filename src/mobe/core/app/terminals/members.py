@@ -50,7 +50,7 @@ def launch_resource_token(state, row):
 
 
 def restore_member(app, state, row):
-    if row.headless or row.harness != "claude":
+    if row.headless or row.harness not in {"claude", "pi"}:
         return True
     agent = app.agents.get(row.name)
     token = launch_resource_token(state, row)
@@ -90,7 +90,7 @@ def _resolve_attach(app, params):
     member = params.get("member", agent.actor)
     state = app.desired_state.load()
     rows = [row for row in state.harnesses if row.name == agent.actor and (row.member or row.name) == member
-            and not row.headless and row.harness == "claude" and row.status == "running"]
+            and not row.headless and row.harness in {"claude", "pi"} and row.status == "running"]
     if not rows:
         return {"state": "ended"}, None
     if len(rows) != 1:
@@ -114,7 +114,7 @@ def _resolve_attach(app, params):
 
 
 def _check_operator_peer(app, peer_pid):
-    connector = getattr(app, "_claude_member_connector", None)
+    connector = getattr(app, "_member_terminal_connector", None)
     if app._interactive_identity_binding_peer(peer_pid) or (
         connector is not None and peer_pid is not None and connector.owns_peer(peer_pid)
     ):

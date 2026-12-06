@@ -55,7 +55,7 @@ class Supervisor:
 
 @pytest.fixture
 def rig(tmp_path_factory, authority):
-    from mobe.core.app.terminals.connector import ClaudeMemberConnector
+    from mobe.core.app.terminals.connector import MemberTerminalConnector
 
     tmp_path = tmp_path_factory.mktemp('hc')
     desired = DesiredStateStore(tmp_path / 'state' / 'desired.json')
@@ -70,14 +70,14 @@ def rig(tmp_path_factory, authority):
     desired.upsert_harness(spec)
     connectors = []
 
-    def boot():
-        connector = ClaudeMemberConnector(app, inbox=authority[0], drain_member_turns=lambda: None,
+    def boot(harness='claude', context=None):
+        connector = MemberTerminalConnector(app, inbox=authority[0], drain_member_turns=lambda: None,
                                          supervisor_for=lambda _: supervisor)
         connectors.append(connector)
         def channel(spec):
             return build_worker_channel(actor='agent:owner:node:worker', session_ref=spec.session_ref or str(uuid4()),
-                                        mobe_home=tmp_path, state_dir=app.state_dir)
-        return connector, HarnessLauncher(interactive_connectors={'claude': connector}, worker_channel_factory=channel)
+                                        mobe_home=tmp_path, state_dir=app.state_dir, runtime_context=context)
+        return connector, HarnessLauncher(interactive_connectors={harness: connector}, worker_channel_factory=channel)
 
     yield SimpleNamespace(boot=boot, spec=spec, desired=desired, host=supervisor)
     for connector in connectors:
@@ -122,6 +122,62 @@ def test_fresh_adopt_then_fenced_exit(rig):
     assert rig.desired.load().harnesses == (replace(durable, status='stopped'),)
     assert not next_connector.automatic_restore_allowed(durable)
     assert [r.evidence for r in rig.host.removed] == [TerminalEvidence.PROGRAM_ENDED]
+
+
+def _pi_launch_inputs(rig, tmp_path):
+    import subprocess
+
+    home, workspace, native, sessions, projection, sdk = (
+        tmp_path / name for name in ('home', 'workspace', 'native', 'sessions', 'projection', 'sdk')
+    )
+    for path in (home, workspace, native, sessions, projection, sdk):
+        path.mkdir(mode=0o700)
+    subprocess.run(['git', 'init', '-q', str(workspace)], check=True)
+    (sdk / 'package.json').write_text('{"name":"@earendil-works/pi-coding-agent"}')
+    binary = sdk / 'pi'
+    binary.touch()
+    context = SimpleNamespace(harness='pi', roots=SimpleNamespace(
+        workspace_root=workspace, native_root=native, projection_root=projection,
+        session_root=sessions, agent_home=home,
+    ), environment=lambda: {'HOME': str(home), 'PI_CODING_AGENT_DIR': str(native)})
+    spec = replace(rig.spec, harness='pi', cwd=str(workspace), command=(str(binary),),
+                   args=('--approve', '--offline'))
+    return spec, context
+
+
+def test_pi_member_launch_reports_over_private_ipc_and_survives_adoption(rig, tmp_path):
+    from mobe.core.edge.api.mcp.unix import UnixDaemonConnection
+    from tests.daemon.harnesses.interactive.member_channel.test_reports import CAPS, END, HELLO, START
+
+    spec, context = _pi_launch_inputs(rig, tmp_path)
+    spec = replace(spec, session_ref='pi-session-' + uuid4().hex * 2)
+    rig.desired.upsert_harness(spec)
+    connector, launcher = rig.boot('pi', context)
+    process = launcher.start(spec)
+    argv, launch = rig.host.launches[0]
+    assert argv[2] == 'run-tui' and json.loads(argv[-1])['requireExistingSession']
+    config_file = Path(launch['env']['MOBE_PI_MEMBER_CONFIG'])
+    config = json.loads(config_file.read_bytes())
+    assert config['reportToken'] not in repr((argv, launch))
+    assert launch['env']['MOBE_WORKER_SESSION_REF'] == spec.session_ref
+    assert launch['env']['PI_CODING_AGENT_DIR'] == str(context.roots.native_root)
+    identity = {k: config[k] for k in ('reportToken', 'member')}
+    identity.update(actor=process.worker_channel.actor, sessionRef=spec.session_ref, producerEpoch='pi-one')
+    hello = {k: config[k] for k in ('channelBuildVersion', 'channelProtocolVersion')}
+    hello['capabilities'] = CAPS
+    request = UnixDaemonConnection(Path(config['relay']))._request_sync
+    epoch = {'daemonEpoch': request(HELLO, dict(identity, **hello), None)['daemonEpoch']}
+    assert request(START, dict(identity, **epoch, reportId='one'), None)['ok']
+    connector.close()
+    assert config_file.exists()
+    replacement, launcher = rig.boot('pi', context)
+    adopted = launcher.start(spec)
+    assert adopted.binding == process.binding and len(rig.host.launches) == 1
+    request(HELLO, dict(identity, **hello), None)
+    assert request(END, dict(identity, **epoch, reportIds=['one']), None)['turnCount'] == 1
+    rig.host.rows = (replace(adopted.observed, evidence=TerminalEvidence.PROGRAM_ENDED),)
+    assert not adopted.running and not replacement.automatic_restore_allowed(spec)
+    assert not config_file.exists()
 
 
 def test_completion_scope_follows_adopted_launch_and_changes_on_relaunch(rig):
@@ -219,7 +275,8 @@ def test_member_peer_ancestry_requires_live_generation_and_birth(rig, monkeypatc
     assert not connector.owns_peer(543201)
 
 
-def test_actor_confirmed_session_stays_stopped_across_ticks(rig):
+@pytest.mark.parametrize('harness', ['claude', 'pi'])
+def test_actor_confirmed_session_stays_stopped_across_ticks(rig, tmp_path, harness):
     from mobe.core.runtime.harness.actor.actor import HarnessRuntimeActor
     from mobe.core.runtime.harness.actor.facade import HarnessRuntimeFacade
     from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, HarnessLaunchProjection
@@ -227,19 +284,21 @@ def test_actor_confirmed_session_stays_stopped_across_ticks(rig):
     from tests.daemon.lifecycle.lifecycle.ports.support import _Events, _request
 
     rig.desired.remove_harness('claude', 'worker', 'editor')
-    connector, launcher = rig.boot()
+    spec, context = _pi_launch_inputs(rig, tmp_path) if harness == 'pi' else (rig.spec, None)
+    connector, launcher = rig.boot(harness, context)
     events = _Events()
     actor = HarnessRuntimeActor(launcher, event_sink=events, desired_state=rig.desired,
                                 automatic_restore_allowed=connector.automatic_restore_allowed)
     facade = HarnessRuntimeFacade(actor)
     request = _request('actor-start', 0, EnsureHarnessCommand('start', HarnessLaunchProjection(
-        'claude', 'worker', False, member='editor', cwd=rig.spec.cwd, command=rig.spec.command)))
+        harness, 'worker', False, member='editor', cwd=spec.cwd, command=spec.command, args=spec.args)))
     try:
         assert actor.submit(request) is PortAdmission.ACCEPTED
         assert isinstance(events.wait(request.correlation_id), LifecycleMutationCompleted)
         row, = rig.desired.load().harnesses
         argv, _ = rig.host.launches[0]
-        assert row.session_ref == argv[argv.index('--session-id') + 1]
+        native_ref = json.loads(argv[-1])['sessionId'] if harness == 'pi' else argv[argv.index('--session-id') + 1]
+        assert row.session_ref == native_ref
         rig.host.rows = (replace(rig.host.rows[0], evidence=TerminalEvidence.PROGRAM_ENDED),)
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline and rig.desired.load().harnesses[0].status == 'running':

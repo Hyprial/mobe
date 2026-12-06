@@ -14,10 +14,10 @@ from tests.daemon.application.restore.test_daemon_harness_recovery import _appli
 from tests.daemon.terminals.fake_hc.server import FakeHcServer
 
 
-@pytest.fixture
-def member(tmp_path_factory, own_daemon_application, monkeypatch):
+@pytest.fixture(params=("claude", "pi"))
+def member(request, tmp_path_factory, own_daemon_application, monkeypatch):
     app = own_daemon_application(_application(tmp_path_factory.mktemp("hc")))
-    row = HarnessLaunchSpec("claude", "writer", False, member="editor", session_ref=uuid4().hex)
+    row = HarnessLaunchSpec(request.param, "writer", False, member="editor", session_ref=uuid4().hex)
     app.desired_state.upsert_harness(row)
     agent = SimpleNamespace(agent_id="local-agent", actor="writer")
     monkeypatch.setattr(app.agents, "get", lambda name: agent if name == "writer" else None)
@@ -29,7 +29,7 @@ def member(tmp_path_factory, own_daemon_application, monkeypatch):
         def launch():
             labels = member_terminal_labels(*parts, "config")
             labels["mobe.launch_id"] = uuid4().hex
-            return HcClient(endpoint).terminal_run(["claude"], labels=labels, name=member_terminal_name(*parts))
+            return HcClient(endpoint).terminal_run([row.harness], labels=labels, name=member_terminal_name(*parts))
         yield app, row, launch, server
 
 
@@ -80,7 +80,7 @@ def test_member_process_cannot_query_or_open_an_operator_viewer(member):
     launch()
     params = {"name": row.name, "member": row.member}
     ref = app._ipc_agent_tui_attach(params)["terminal"]
-    app._claude_member_connector = SimpleNamespace(owns_peer=lambda pid: pid == 27, close=lambda: None)
+    app._member_terminal_connector = SimpleNamespace(owns_peer=lambda pid: pid == 27, close=lambda: None)
     app._ipc_peer.pid = 27
     with pytest.raises(DaemonRequestError, match="operator"):
         app._ipc_agent_tui_attach(params)

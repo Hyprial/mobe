@@ -821,10 +821,10 @@ class _ShutdownMixin:
         supervisor = getattr(self, "_member_terminal_supervisor", None)
         if supervisor is not None:
             supervisor.close_for_daemon_shutdown()
-        connector = getattr(self, "_claude_member_connector", None)
+        connector = getattr(self, "_member_terminal_connector", None)
         if connector is not None:
             connector.close()
-            self._claude_member_connector = None
+            self._member_terminal_connector = None
         provider_auth = getattr(self, "_provider_auth", None)
         if provider_auth is not None:
             if not provider_auth.close(5.0):

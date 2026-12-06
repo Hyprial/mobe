@@ -23,7 +23,7 @@ from typing import Self, cast
 from uuid import uuid4
 
 from .bindings import KEY_ENV, PiModelBinding
-from .bindings.launch import p2_rpc_launch, start_failure
+from .bindings.launch import start_failure
 from mobe.kernel import ipc_errors
 from mobe.kernel import HarnessLaunchSpec
 from mobe.core.engine.transfer.execution.container import CONTAINER_PI_EXTENSION, wrap_worker_launch
@@ -41,6 +41,7 @@ from mobe.identity import AgentRuntimeContext
 from mobe.core.runtime.harness.model_provider  import pi_model_args
 from mobe.core.edge.adapters.harness.pi.loader  import (
     PiProjectTrustReceipt,
+    pi_sdk_launch_from_spec,
     without_pi_reserved_arguments,
 )
 from mobe.core.edge.adapters.harness.pi.messages import (
@@ -106,11 +107,10 @@ class PiRpcClient:
                     raise ValueError("Pi P2 channel and environment contexts differ")
                 if spec.containerized:
                     raise ValueError("Pi P2 SDK bridge is not supported in containers")
-                sdk_launch = p2_rpc_launch(
-                    context=runtime_context, spec=spec, command=command,
-                    environment=complete_environment,
-                    provider_environment=self._provider_environment,
-                    trust_receipt=trust_receipt, extension_path=PI_MOBE_EXTENSION,
+                sdk_launch = pi_sdk_launch_from_spec(
+                    runtime_context, spec, mode="rpc", command=command, environment=complete_environment,
+                    model_environment={**complete_environment, **self._provider_environment},
+                    trust=trust_receipt, additional_extension_paths=(PI_MOBE_EXTENSION,),
                     session_id=_pi_session_id(session_ref),
                     model_binding=model_binding, require_existing_session=require_existing_session,
                 )
