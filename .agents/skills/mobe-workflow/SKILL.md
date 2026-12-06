@@ -41,8 +41,10 @@ execute requires a headless actor; interactive actors may plan, dispatch or
 review. State the branch/worktree and the first verifiable output checkpoint.
 Metadata is not an executable approval gate: an approval must be a graph node.
 
-For repository work, declare `dev` as the feature PR base and integrate changes
-there first. This replaces the former release-first flow. Release and stable
+For repository work, land into `dev` first. If the handwritten diff exceeds
+the architecture review budget, branch each stacked PR from the preceding
+layer and land from the bottom up. Record the generator or LibCST replay
+inputs for generated and mechanical changes in the PR. Release and stable
 tags select reviewed commit heads; a cleanup or integration task does not
 authorize publishing a version. Check the current release hold and workflow
 policy before a separately authorized release. Changes under

@@ -47,9 +47,9 @@ def test_workflow_never_executes_the_pr_or_uses_its_workflow_artifacts():
     workflow = yaml.safe_load((ROOT / '.github/workflows/architecture-review.yml').read_text())
     events = workflow.get('on', workflow.get(True))
     assert set(events) == {'workflow_run', 'issue_comment', 'workflow_dispatch'}
-    assert events['workflow_run'] == {'workflows': ['gate'], 'types': ['requested']}
+    assert events['workflow_run'] == {'workflows': ['gate'], 'types': ['completed']}
     job = workflow['jobs']['evaluate']
-    assert job['permissions'] == {'contents': 'read', 'pull-requests': 'read', 'statuses': 'write'}
+    assert job['permissions'] == {'actions': 'read', 'contents': 'read', 'pull-requests': 'read', 'statuses': 'write'}
     checkout, setup, execute = job['steps']
     assert checkout['with'] == {'ref': '${{ github.sha }}', 'persist-credentials': False}
     assert setup['with']['enable-cache'] is False
@@ -130,8 +130,9 @@ def test_pr_without_product_change_passes_without_calling_the_model(monkeypatch,
         raise AssertionError('model must not be called')
 
     monkeypatch.setattr(review, 'api', api)
-    monkeypatch.setattr(review, 'changed_files', lambda _: [{'filename': 'tests/a/test_b.py'}])
-    monkeypatch.setattr(review, 'report_for', no_model)
+    monkeypatch.setattr(review, 'changed_files', lambda _: [dict(filename='tests/a/test_b.py', status='modified',
+                                                                 additions=1, deletions=0, patch='+new')])
+    monkeypatch.setattr(review, 'ask', no_model)
     assert review.main() == 0
     assert [p['state'] for p in posted] == ['success']
     assert 'review not needed' in posted[0]['description']
@@ -142,13 +143,13 @@ def test_incomplete_diff_publishes_an_actionable_unwaivable_result(monkeypatch, 
     import json
 
     product = dict(filename='src/mobe/core/app/a.py', status='modified', additions=1, deletions=1)
-    generated = product | {'filename': 'contract/daemon-request/openapi.json'}
+    contract = product | {'filename': 'contract/identity/a.md'}
     patch = '@@ -1 +1 @@\n-old\n+' + 'x' * 160
     if problem == 'missing':
-        files = [product, generated | {'patch': None},
-                 generated | {'filename': 'gui/types.ts', 'additions': 2, 'patch': patch}]
+        files = [product, contract | {'patch': None},
+                 contract | {'filename': 'gui/types.ts', 'additions': 2, 'patch': patch}]
     else:
-        files = [product | {'patch': patch}, generated | {'patch': patch}]
+        files = [product | {'patch': patch}, contract | {'patch': patch}]
         monkeypatch.setattr(review, 'LIMIT', 150 if problem == 'oversized-file' else 340)
     pull = {'state': 'open', 'base': {'ref': 'dev', 'sha': 'b' * 40}, 'head': {'sha': SHA},
             'number': 1, 'changed_files': len(files), 'title': 'example', 'body': ''}
@@ -175,15 +176,16 @@ def test_incomplete_diff_publishes_an_actionable_unwaivable_result(monkeypatch, 
 
     assert review.main() == 1
     assert [entry['state'] for entry in posted] == ['pending', 'failure']
-    assert posted[-1]['description'] == 'incomplete'
+    verdict = 'incomplete' if problem == 'missing' else 'split-required'
+    assert posted[-1]['description'] == verdict
     summary = (tmp_path / 'summary').read_text()
     assert summary in capsys.readouterr().out
     report = json.loads('\n'.join(line[4:] for line in summary.splitlines() if line.startswith('    ')))
-    assert report['status'] == 'incomplete'
+    assert report['status'] == verdict
     if problem == 'missing':
         assert report['findings'] == [
             'Missing text diff: src/mobe/core/app/a.py',
-            'Missing text diff: contract/daemon-request/openapi.json',
+            'Missing text diff: contract/identity/a.md',
             'Incomplete diff: gui/types.ts',
         ]
         assert 'manual review' in report['summary']
@@ -219,9 +221,141 @@ def test_complete_diff_at_budget_reaches_the_model(monkeypatch):
         assert content == expected
         return aligned
 
-    monkeypatch.setattr(review, 'LIMIT', len(expected))
+    monkeypatch.setattr(review, 'LIMIT', len(json.dumps([change], ensure_ascii=False)))
     monkeypatch.setattr(review, 'api', api)
     monkeypatch.setattr(review, 'ask', ask)
+    assert review.report_for(pull, [file]) == aligned
+
+
+@pytest.mark.parametrize('verified', [True, False])
+def test_declared_generated_patch_uses_reproduction_evidence(monkeypatch, verified):
+    import json
+
+    base = 'b' * 40
+    pull = {'base': {'ref': 'dev', 'sha': base}, 'head': {'sha': SHA}, 'number': 1,
+            'title': 'Contract change', 'body': ''}
+    source = dict(filename='src/mobe/core/edge/api/request_catalog/example.py', status='modified',
+                  additions=1, deletions=0, patch='@@ -0,0 +1 @@\n+new')
+    generated = dict(filename='contract/daemon-request/openapi.json', status='modified', additions=1000, deletions=500)
+    aligned = {'status': 'aligned', 'summary': 'Source reviewed.', 'findings': []}
+
+    def model(_policy, content):
+        assert verified
+        assert [json.loads(change)[1] for change in json.loads(content)['changes']] == [source['filename']]
+        return aligned
+
+    monkeypatch.setattr(review, 'LIMIT', 200)
+    monkeypatch.setattr(review, 'verified_generated', lambda _: verified, raising=False)
+    monkeypatch.setattr(review, 'api', lambda *_, **__: 'policy')
+    monkeypatch.setattr(review, 'ask', model)
+    report = review.report_for(pull, [source, generated])
+    if verified:
+        assert report == aligned
+    else:
+        assert report['status'] == 'incomplete'
+        assert any(generated['filename'] in finding for finding in report['findings'])
+        assert 'reproduc' in report['summary'].lower()
+
+
+@pytest.mark.parametrize('matches', [True, False])
+def test_gate_regenerates_and_compares_output_bytes(monkeypatch, tmp_path, matches):
+    output = tmp_path / 'generated.json'
+    output.write_bytes(b'{"candidate": 1}\n')
+    registry = {'openapi': {'outputs': [output.name], 'sources': ['source.py']}}
+
+    def regenerate(command, *, cwd, check):
+        assert command == review.REGENERATE['openapi'] and cwd == tmp_path and check
+        assert not output.exists()
+        output.write_bytes(b'{"candidate": 1}\n' if matches else b'{"candidate": 1}\r\n')
+
+    monkeypatch.setattr(review, 'ROOT', tmp_path)
+    monkeypatch.setattr(review, 'generated_registry', lambda: registry)
+    def git_output(command, *, cwd):
+        assert cwd == tmp_path
+        if command[1] == 'cat-file':
+            assert command == ['git', 'cat-file', 'blob', 'HEAD:generated.json']
+            return b'{"candidate": 1}\n'
+        return b'generated.json\0source.py\0'
+
+    monkeypatch.setattr(review.subprocess, 'check_output', git_output)
+    monkeypatch.setattr(review.subprocess, 'run', regenerate)
+    if matches:
+        assert review.verify_generated_worktree(SHA) == 0
+    else:
+        with pytest.raises(ValueError, match='Generated files do not reproduce: generated.json'):
+            review.verify_generated_worktree(SHA)
+
+
+@pytest.mark.parametrize('problem', [None, 'different-base', 'different-merge', 'untrusted-check', 'skipped-step'])
+def test_generated_gate_evidence_is_bound_to_the_reviewed_pair(monkeypatch, problem):
+    base, merge = 'b' * 40, 'c' * 40
+    pull = {'number': 8, 'base': {'ref': 'feat/stack-1', 'sha': base}, 'head': {'sha': SHA}, 'merge_commit_sha': merge}
+    associated = pull if problem != 'different-base' else pull | {'base': pull['base'] | {'sha': 'd' * 40}}
+    gate = {'id': 55, 'event': 'pull_request', 'head_sha': SHA, 'pull_requests': [associated]}
+    checked_merge = 'e' * 40 if problem == 'different-merge' else merge
+    step = {'name': f'Verify generated architecture review inputs ({checked_merge})',
+            'conclusion': 'skipped' if problem == 'skipped-step' else 'success'}
+
+    def api(path):
+        if path.startswith('actions/workflows/gate.yml/runs?'):
+            return {'workflow_runs': [gate]}
+        if path == 'git/commits/' + merge:
+            return {'parents': [{'sha': base}, {'sha': SHA}]}
+        assert path == 'actions/runs/55/jobs'
+        return {'jobs': [{'name': 'static', 'head_sha': SHA, 'steps': [step]}]}
+
+    monkeypatch.setattr(review, 'api', api)
+    monkeypatch.setattr(review, 'trusted_reproduction_inputs', lambda candidate: candidate == merge and problem != 'untrusted-check')
+    assert review.verified_generated(pull) is (problem is None)
+
+
+def test_stack_review_uses_current_pr_base_and_refuses_retarget(monkeypatch):
+    pull = {'number': 1, 'state': 'open', 'base': {'ref': 'feat/stack-1', 'sha': 'b' * 40},
+            'head': {'sha': SHA, 'repo': {'id': 9}}}
+    current = pull
+    posted = []
+
+    def api(path, **kwargs):
+        if path == 'pulls/1':
+            return current
+        if path.startswith('pulls?'):
+            assert 'base=dev' not in path
+            return [current]
+        assert path == 'statuses/' + SHA
+        posted.append(kwargs['data'])
+
+    monkeypatch.setattr(review, 'api', api)
+    run = {'event': 'pull_request', 'head_repository': {'id': 9, 'owner': {'login': 'example'}},
+           'head_branch': 'feat/stack-2', 'head_sha': SHA}
+    assert review.resolve({'workflow_run': run}) == pull
+    assert review.resolve({'inputs': {'pr': '1'}}) == pull
+    review.publish(pull, 'success', 'aligned', 'https://example.invalid')
+    assert len(posted) == 1
+    current = pull | {'base': pull['base'] | {'ref': 'feat/retargeted'}}
+    with pytest.raises(ValueError, match='PR changed'):
+        review.publish(pull, 'success', 'aligned', 'https://example.invalid')
+    assert len(posted) == 1
+
+
+def test_documentation_diff_also_has_a_handwritten_budget(monkeypatch):
+    pull = {'title': 'Docs', 'body': 'description' * 30}
+    file = dict(filename='docs/a.md', status='modified', additions=1, deletions=0, patch='+small')
+    monkeypatch.setattr(review, 'LIMIT', 100)
+    assert review.report_for(pull, [file]) is None
+    assert review.report_for(pull, [file | {'patch': '+' + 'x' * 100}])['status'] == 'split-required'
+
+
+def test_stack_policy_is_from_the_trusted_checkout(monkeypatch):
+    pull = {'title': 'Upper layer', 'body': '', 'base': {'ref': 'feat/stack-1', 'sha': 'b' * 40}}
+    file = dict(filename='src/mobe/core/app/a.py', status='modified', additions=1, deletions=0, patch='+new')
+    aligned = {'status': 'aligned', 'summary': 'Reviewed.', 'findings': []}
+
+    def ask(policy, _content):
+        assert policy == '\n'.join(path + '\n' + (ROOT / path).read_text(encoding='utf-8') for path in review.DOCS)
+        return aligned
+
+    monkeypatch.setattr(review, 'ask', ask)
+    monkeypatch.setattr(review, 'api', lambda *_args, **_kwargs: pytest.fail('Stack policy must come from trusted checkout'))
     assert review.report_for(pull, [file]) == aligned
 
 

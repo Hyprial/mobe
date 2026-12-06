@@ -9,6 +9,10 @@ A feature is one **container**, not a set of unrelated PRs. The container is a b
 WIP pull request that points it at `dev`. Everyone working on the feature targets the container;
 only the container's owner talks to `dev`.
 
+The architecture review budget in [AGENTS.md](../../../AGENTS.md) also applies to the
+container's eventual diff against `dev`. If that handwritten diff exceeds the budget,
+use stacked PRs with each layer targeting the previous branch and landing bottom-up.
+
 ## The five rules
 
 1. **Open the container when the plan is agreed, not when the code is written.**

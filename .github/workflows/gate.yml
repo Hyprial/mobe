@@ -85,7 +85,6 @@ name: gate
 on:
   pull_request:
     types: [opened, synchronize, reopened]
-    branches: [dev, main]
   push:
     branches: [dev, main]
 
@@ -166,6 +165,16 @@ jobs:
           fi
       - name: Install the locked environment
         run: uv sync --locked --python "${PYTHON_VERSION}" --extra test
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        if: github.event_name == 'pull_request'
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Verify generated architecture review inputs (${{ github.sha }})
+        if: github.event_name == 'pull_request'
+        env:
+          REVIEW_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: uv run --locked --no-sync python -I scripts/ci/architecture_review.py --check-generated "${REVIEW_BASE_SHA}"
       - name: Ruff
         run: uv run --locked --no-sync ruff check .
       - name: Compile every Python file

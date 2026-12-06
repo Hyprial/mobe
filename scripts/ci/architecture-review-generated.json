@@ -1,0 +1,24 @@
+{
+  "openapi": {
+    "outputs": ["contract/daemon-request/openapi.json"],
+    "sources": ["src/mobe/", "scripts/verify/dump_daemon_openapi.py"]
+  },
+  "gui": {
+    "outputs": [
+      "gui/src/client/generated/index.ts",
+      "gui/src/client/generated/types.ts",
+      "gui/src/dev/contract-mock/contract.generated.json"
+    ],
+    "sources": [
+      "contract/daemon-request/openapi.json",
+      "contract/daemon-request/http-envelope.schema.json",
+      "gui/contract-mock/",
+      "gui/scripts/generate-client.mjs",
+      "gui/scripts/generate-reference-client.mjs"
+    ]
+  },
+  "cli": {
+    "outputs": ["docs/reference/cli-command-inventory.json"],
+    "sources": ["src/mobe/cli/", "scripts/verify/check_cli_help_inventory.py"]
+  }
+}

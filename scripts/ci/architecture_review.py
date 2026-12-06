@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -21,6 +22,16 @@ LIMIT = 110_000
 MAX_TOKENS = 64_000
 REQUEST_TIMEOUT = 240
 ATTEMPTS = 2
+ROOT = Path(__file__).resolve().parents[2]
+GENERATED_REGISTRY = 'scripts/ci/architecture-review-generated.json'
+GENERATED_STEP = 'Verify generated architecture review inputs'
+GATE_WORKFLOW = '.github/workflows/gate.yml'
+REPRODUCTION_INPUTS = (GATE_WORKFLOW, GENERATED_REGISTRY, 'scripts/ci/architecture_review.py')
+REGENERATE = {
+    'openapi': ('uv', 'run', '--locked', '--no-sync', 'python', 'scripts/verify/dump_daemon_openapi.py', '--write'),
+    'gui': ('node', 'gui/scripts/generate-reference-client.mjs'),
+    'cli': ('uv', 'run', '--locked', '--no-sync', 'python', 'scripts/verify/check_cli_help_inventory.py', '--write'),
+}
 PROMPT = '''Review this PR in Chinese against the trusted base-branch policy, in order:
 1. What problem is solved? Is a new mechanism necessary? Could existing capability be reused?
    Identify implicit assumptions in security/compatibility code; cite evidence rather than inventing threats.
@@ -54,6 +65,78 @@ def api(path, *, data=None, pages=False, raw=False) -> Any:
         return result.stdout
     value = json.loads(result.stdout)
     return [item for page in value for item in page] if pages else value
+
+
+def generated_registry():
+    return json.loads((ROOT / GENERATED_REGISTRY).read_text(encoding='utf-8'))
+
+
+def generated_groups(paths, registry):
+    return {group: sorted(paths.intersection(spec['outputs'])) for group, spec in registry.items()
+            if paths.intersection(spec['outputs'])}
+
+
+def has_changed_input(paths, sources):
+    return any(path == source or (source.endswith('/') and path.startswith(source))
+               for path in paths for source in sources)
+
+
+def verify_generated_worktree(base):
+    """Run the existing generators in the read-only-token PR gate."""
+    if not re.fullmatch(r'[0-9a-f]{40}', base):
+        raise ValueError('Generated check requires the exact PR base SHA')
+    diff = ['git', 'diff', '--no-renames', '--name-only', '-z']
+    paths = set(subprocess.check_output([*diff, base, 'HEAD'], cwd=ROOT).decode().split('\0')) - {''}
+    candidates = set(subprocess.check_output([*diff, '--diff-filter=AM', base, 'HEAD'], cwd=ROOT).decode().split('\0')) - {''}
+    registry = generated_registry()
+    for group, outputs in generated_groups(candidates, registry).items():
+        if not has_changed_input(paths, registry[group]['sources']):
+            raise ValueError(f'{group}: generated changes require a generator or source change in this PR')
+        original = {path: subprocess.check_output(['git', 'cat-file', 'blob', 'HEAD:' + path], cwd=ROOT) for path in outputs}
+        for path in outputs:
+            (ROOT / path).unlink(missing_ok=True)
+        subprocess.run(REGENERATE[group], cwd=ROOT, check=True)
+        if stale := [path for path, before in original.items()
+                     if not (ROOT / path).is_file() or (ROOT / path).read_bytes() != before]:
+            raise ValueError('Generated files do not reproduce: ' + ', '.join(stale))
+        print(f'{group}: reproduced {", ".join(outputs)}', flush=True)
+    return 0
+
+
+def run_matches_pull(run, pull):
+    return (run['event'] == 'pull_request' and run['head_sha'] == pull['head']['sha'] and
+            any(candidate['number'] == pull['number'] and identity(candidate) == identity(pull)
+                for candidate in run['pull_requests']))
+
+
+def trusted_reproduction_inputs(merge):
+    for path in REPRODUCTION_INPUTS:
+        blob = (ROOT / path).read_bytes()
+        oid = hashlib.sha1(f'blob {len(blob)}\0'.encode() + blob, usedforsecurity=False).hexdigest()
+        if api(f'contents/{path}?ref={merge}')['sha'] != oid:
+            return False
+    return True
+
+
+def verified_generated(pull):
+    """Consume GitHub-owned gate status for an exact pair of commits."""
+    query = urlencode({'event': 'pull_request', 'head_sha': pull['head']['sha'], 'status': 'completed'})
+    runs = api('actions/workflows/gate.yml/runs?' + query)['workflow_runs']
+    run = next((run for run in runs if run_matches_pull(run, pull)), None)
+    if not run:
+        return False
+    merge = pull.get('merge_commit_sha')
+    if not merge:
+        return False
+    parents = api('git/commits/' + merge)['parents']
+    if [parent['sha'] for parent in parents] != [pull['base']['sha'], pull['head']['sha']]:
+        return False
+    if not trusted_reproduction_inputs(merge):
+        return False
+    jobs = api(f'actions/runs/{run["id"]}/jobs')['jobs']
+    return any(job['name'] == 'static' and job['head_sha'] == pull['head']['sha'] and
+               any(step['name'] == f'{GENERATED_STEP} ({merge})' and step['conclusion'] == 'success' for step in job['steps'])
+               for job in jobs)
 
 
 class IncompletePatch(ValueError):
@@ -142,7 +225,7 @@ def resolve(event):
         if run['event'] != 'pull_request' or not run.get('head_repository'):
             return None
         repo = run['head_repository']
-        query = urlencode({'state': 'open', 'base': 'dev', 'head': repo['owner']['login'] + ':' + run['head_branch']})
+        query = urlencode({'state': 'open', 'head': repo['owner']['login'] + ':' + run['head_branch']})
         pulls = api('pulls?' + query)
         matches = [pr for pr in pulls if pr['head']['sha'] == run['head_sha'] and pr['head']['repo']['id'] == repo['id']]
         if not matches:
@@ -150,19 +233,19 @@ def resolve(event):
         if len(matches) != 1:
             raise ValueError('Ambiguous PR')
         current = api(f'pulls/{matches[0]["number"]}')
-        return current if current['state'] == 'open' and current['base']['ref'] == 'dev' and current['head']['sha'] == run['head_sha'] else None
+        return current if current['state'] == 'open' and identity(current) == identity(matches[0]) else None
     number = event['issue']['number'] if 'issue' in event else int(event['inputs']['pr'])
     pull = api(f'pulls/{number}')
-    return pull if pull['state'] == 'open' and pull['base']['ref'] == 'dev' else None
+    return pull if pull['state'] == 'open' else None
 
 
 def identity(pull):
-    return pull['head']['sha'], pull['base']['sha']
+    return pull['head']['sha'], pull['base']['sha'], pull['base']['ref']
 
 
 def publish(pull, state, description, url):
     current = api(f'pulls/{pull["number"]}')
-    if current['state'] != 'open' or current['base']['ref'] != 'dev' or identity(current) != identity(pull):
+    if current['state'] != 'open' or identity(current) != identity(pull):
         raise ValueError('PR changed; rerun for its current head and base')
     api('statuses/' + pull['head']['sha'], data={'context': CONTEXT, 'state': state,
         'description': description, 'target_url': url})
@@ -180,10 +263,18 @@ def touches_product(files):
                for path in (f['filename'], f.get('previous_filename') or ''))
 
 
+def needs_model(files):
+    return touches_product(files) or any(GENERATED_REGISTRY in (file['filename'], file.get('previous_filename')) for file in files)
+
+
 def report_for(pull, files):
+    registry = generated_registry()
+    generated = generated_groups({file['filename'] for file in files if file['status'] in {'added', 'modified'}}, registry)
+    outputs = {path for paths in generated.values() for path in paths}
+    handwritten = [file for file in files if file['filename'] not in outputs]
     changes = []
     findings = []
-    for file in files:
+    for file in handwritten:
         try:
             changes.append(checked_patch(file))
         except IncompletePatch as error:
@@ -192,17 +283,32 @@ def report_for(pull, files):
         return {'status': 'incomplete', 'summary': 'GitHub did not provide a complete text diff. Arrange a manual review of the full diff.',
                 'findings': findings}
 
-    content = json.dumps({'title': pull['title'], 'body': pull['body'], 'changes': changes}, ensure_ascii=False)
-    if len(content) > LIMIT:
-        for file, change in zip(files, changes, strict=True):
-            size = len(json.dumps(change, ensure_ascii=False))
-            label = 'Patch exceeds budget' if size > LIMIT else 'Patch contribution'
-            findings.append(f'{label}: {file["filename"]} ({size} serialized characters)')
-        return {'status': 'incomplete',
-                'summary': f'Review input is {len(content)} characters (budget {LIMIT}); split the PR or arrange a manual review.',
+    size = len(json.dumps(changes, ensure_ascii=False))
+    if size > LIMIT:
+        for file, change in zip(handwritten, changes, strict=True):
+            contribution = len(json.dumps(change, ensure_ascii=False))
+            label = 'Patch exceeds budget' if contribution > LIMIT else 'Patch contribution'
+            findings.append(f'{label}: {file["filename"]} ({contribution} serialized characters)')
+        return {'status': 'split-required',
+                'summary': f'Handwritten diff is {size} characters (budget {LIMIT}); split the PR into a stack. Base each layer on the previous branch and merge from the bottom up.',
                 'findings': findings}
-    base = pull['base']['sha']
-    policy = '\n'.join(path + '\n' + api(f'contents/{path}?ref={base}', raw=True) for path in DOCS)
+    if generated:
+        paths = {file['filename'] for file in files}
+        for group, group_outputs in generated.items():
+            if not has_changed_input(paths, registry[group]['sources']):
+                findings.extend(f'{path}: no generator or source change in this PR' for path in group_outputs)
+        if findings or not verified_generated(pull):
+            return {'status': 'incomplete',
+                    'summary': 'Generated files require a source change and exact reproduction in the PR gate.',
+                    'findings': findings or [f'{path}: reproduction not verified for this head and base' for path in sorted(outputs)]}
+    if not generated and not needs_model(handwritten):
+        return None
+    base = pull['base']
+    if base.get('ref', 'dev') == 'dev':
+        policy = '\n'.join(path + '\n' + api(f'contents/{path}?ref={base["sha"]}', raw=True) for path in DOCS)
+    else:
+        policy = '\n'.join(path + '\n' + (ROOT / path).read_text(encoding='utf-8') for path in DOCS)
+    content = json.dumps({'title': pull['title'][:512], 'body': (pull['body'] or '')[:4096], 'changes': changes}, ensure_ascii=False)
     return ask(policy, content)
 
 
@@ -210,11 +316,12 @@ def main():
     event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
     pull = resolve(event)
     if pull is None:
-        print('No current dev PR for this event')
+        print('No current open PR for this event')
         return 0
-    sha, base = identity(pull)
+    sha, base, base_ref = identity(pull)
     number = pull['number']
-    marker = f'PR {number} base {base}: explanation requested'
+    ref_digest = hashlib.sha256(base_ref.encode()).hexdigest()[:12]
+    marker = f'PR {number} base {base}/{ref_digest}: explanation requested'
     repo = os.environ['GITHUB_REPOSITORY']
     run_url = f'https://github.com/{repo}/actions/runs/{os.environ["GITHUB_RUN_ID"]}'
     if 'comment' in event:
@@ -230,12 +337,13 @@ def main():
     except Exception:
         publish(pull, 'error', 'Architecture review incomplete; see run and retry', run_url)
         raise
-    if not touches_product(files):
-        publish(pull, 'success', f'PR {number}: no change under {PRODUCT_ROOT}; review not needed', run_url)
-        return 0
-    publish(pull, 'pending', f'PR {number}: reading architecture and PR diff', run_url)
+    if needs_model(files):
+        publish(pull, 'pending', f'PR {number}: reading architecture and PR diff', run_url)
     try:
         report = report_for(pull, files)
+        if report is None:
+            publish(pull, 'success', f'PR {number}: within budget; model review not needed', run_url)
+            return 0
         rendered = json.dumps(report, ensure_ascii=False, indent=2)
         text = f'### PR #{number} · `{sha}`\n\n' + '\n'.join('    ' + line for line in rendered.splitlines()) + '\n'
         if report['status'] in WAIVABLE:
@@ -252,4 +360,6 @@ def main():
 
 
 if __name__ == '__main__':
+    if len(sys.argv) == 3 and sys.argv[1] == '--check-generated':
+        sys.exit(verify_generated_worktree(sys.argv[2]))
     sys.exit(main())
