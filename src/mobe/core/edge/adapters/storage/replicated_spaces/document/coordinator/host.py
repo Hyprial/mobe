@@ -39,7 +39,7 @@ from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError, NodeRef
 from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _Space, _SpaceStateCommand, _SpaceStateOutcome
 from mobe.core.edge.adapters.storage.replicated_spaces.membership import Pending
-from mobe.core.runtime.ports import SpaceAdmissionSnapshot
+from mobe.core.runtime.ports import SpaceAdmissionSnapshot, SpaceMember
 
 if TYPE_CHECKING:
     from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator import LocalOrgFs
@@ -70,6 +70,15 @@ class _RepairFrontiers:
 
 
 @dataclass(frozen=True, slots=True)
+class _InviteIfMemberRow:
+    space_id: str
+    user: str
+    mode: str
+    expected: SpaceMember | None
+    added_at: str
+
+
+@dataclass(frozen=True, slots=True)
 class _UpdateSpaceMeta:
     space_id: str
     values: Mapping[str, object]
@@ -89,6 +98,7 @@ class _InstallAdmissionSnapshot:
 
 
 _STATE_METHODS = frozenset({
+    "invite_if_member_row",
     "apply_remote", "blob_arrived", "install_admission_snapshot", "remove", "repair_frontiers", "update_space_meta",
 })
 
@@ -128,6 +138,14 @@ class StateDispatch:
             )
         if name == "remove":
             return _StateRemove(values["space_id"], values["node"], bool(values["permanent"]))
+        if name == "invite_if_member_row":
+            expected = values["expected"]
+            user, mode, added_at = values["user"], values["mode"], values["added_at"]
+            if any(type(value) is not str for value in (user, mode, added_at)) or (
+                expected is not None and type(expected) is not SpaceMember
+            ):
+                raise OrgFsError("invalid-argument")
+            return _InviteIfMemberRow(values["space_id"], user, mode, expected, added_at)
         if name == "update_space_meta":
             raw = values["values"]
             frozen = MappingProxyType(dict(raw)) if isinstance(raw, Mapping) else raw
@@ -158,6 +176,11 @@ class StateDispatch:
             )
         if isinstance(operation, _RepairFrontiers):
             return type(self).repair_frontiers.__wrapped__(self, operation.space_id, operation.doc_ids)
+        if isinstance(operation, _InviteIfMemberRow):
+            return type(self).invite_if_member_row.__wrapped__(
+                self, operation.space_id, operation.user, operation.mode,
+                expected=operation.expected, added_at=operation.added_at,
+            )
         if isinstance(operation, _UpdateSpaceMeta):
             return type(self).update_space_meta.__wrapped__(self, operation.space_id, operation.values)
         if isinstance(operation, _InstallAdmissionSnapshot):

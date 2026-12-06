@@ -23,6 +23,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Callable, Literal, Mapping, Protocol
 
+from mobe.core.runtime.ports import SpaceMember, SpaceMembersSnapshot
 from mobe.kernel import ipc_errors
 
 NodeRef = str
@@ -187,9 +188,17 @@ class OrgFs(Protocol):
         self, space_id: str, user: str, mode: MemberMode = "rw"
     ) -> MemberInfo: ...
 
+    def invite_if_member_row(
+        self, space_id: str, user: str, mode: MemberMode, *, expected: SpaceMember | None, added_at: str,
+    ) -> SpaceMember:
+        """Create an exact new generation if the committed row is absent or matches a tombstone."""
+        ...
+
     def remove_member(self, space_id: str, user: str) -> None: ...
 
     def members(self, space_id: str) -> tuple[MemberInfo, ...]: ...
+
+    def read_space_members(self, space_id: str) -> SpaceMembersSnapshot: ...
 
     def join(self, space_id: str, *, timeout: float | None = None) -> SpaceInfo: ...
 
