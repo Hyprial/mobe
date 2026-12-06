@@ -382,9 +382,12 @@ class _DeliveryBehavior(_DeliveryGateMixin):
                 )
                 record.explicit_correlation_id = None
             if record.process is not None:
-                self._stop_retry_processes.setdefault(
-                    harness_id, (record.process, record.identity)
-                )
+                if record.spec.headless:
+                    self._stop_retry_processes.setdefault(
+                        harness_id, (record.process, record.identity)
+                    )
+                else:
+                    self._release_unclaimed_for(harness_id)
                 record.process = None
                 record.identity = None
             if record.liveness_binding is not None:
@@ -806,7 +809,10 @@ class _DeliveryBehavior(_DeliveryGateMixin):
                     drain_complete=(
                         not outcome.errors
                         and not remaining
-                        and (self._io is None or self._io.in_flight <= 1)
+                        and (
+                            self._io is None
+                            or not self._io.has_other_unprocessed(event.processed_receipt)
+                        )
                     ),
                 )
             )

@@ -33,3 +33,15 @@ mobe agent stop NAME --json
 ```
 
 Run `stop` only when asked; it is not part of verifying a start. For a new start with a different provider or model, check `mobe agent start --help` and confirm the configuration change first. Verify that the chosen harness is available to mobe. For Pi workspace trust, use the installed command's help and get permission for the exact working directory before approving it. Report the actual run state from the list. If the user wants to verify the model end to end, send one authorized test request as the user using [Messages](messages.md) and look for an actual reply; registration, credential import, and startup alone do not prove model access.
+
+## Reattach to an interactive session
+
+Run `mobe agent cell show AGENT --json` to check which member needs attention. In `snapshot.members`, find the member by name. When its `terminal.status` is `blocked`, `statusKind` can identify a permission prompt, question, or authentication prompt. `statusSinceMs` gives the start of the reported state in Unix milliseconds. A missing or null status means the terminal state is unknown.
+
+Run `mobe agent tui attach AGENT` on the same machine as the running member. For a named member, add `--member MEMBER`. The viewer needs a local TTY for both input and output. With redirected input or output, or with `--json`, the command returns `terminalState` and `attachCommand`. Run the returned `attachCommand` in a terminal on that machine to open the viewer.
+
+Press `Ctrl+\` to detach the viewer. The Claude session keeps running and you can attach again later. If Claude itself exits, the session stays stopped until you explicitly resume it. Use the saved `sessionRef` as `SESSION_REF` below, adding the same `--member MEMBER` if applicable.
+
+```text
+mobe agent start claude --name AGENT --resume SESSION_REF
+```

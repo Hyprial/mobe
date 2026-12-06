@@ -165,8 +165,10 @@ class FakeHcServer:
     def emit_status(self, terminal: str, status: Mapping[str, Any] | None) -> int:
         with self._lock:
             record = self._require_terminal(terminal)
+            before = (record.status or {}).get('state')
             record.status = dict(status) if status is not None else None
-            record.status_ms = _now_ms()
+            if before != (record.status or {}).get('state'):
+                record.status_ms = _now_ms()
         return self.emit_event("status", terminal, {"status": status})
 
     def emit_missed(self, terminals: Sequence[Any], *, seq: int) -> None:
