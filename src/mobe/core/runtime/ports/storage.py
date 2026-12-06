@@ -34,6 +34,25 @@ class SpaceMembersSnapshot:
 
 
 @dataclass(frozen=True, slots=True)
+class SpaceProtectedDocument:
+    """Additional author restriction on one existing protected text document."""
+
+    path: str
+    node_id: str
+    doc_id: str
+    authors: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        if any(not isinstance(value, str) or not value for value in (self.path, self.node_id, self.doc_id)):
+            raise ValueError("invalid protected document binding")
+        if not isinstance(self.authors, (tuple, list)) or any(
+            not isinstance(author, str) or not author for author in self.authors
+        ) or len(set(self.authors)) != len(self.authors):
+            raise ValueError("invalid protected document authors")
+        object.__setattr__(self, "authors", tuple(sorted(self.authors)))
+
+
+@dataclass(frozen=True, slots=True)
 class SpaceAdmissionSnapshot:
     """One complete replacement of the local space's member access modes.
 
@@ -47,6 +66,7 @@ class SpaceAdmissionSnapshot:
     version: int
     member_revision: str
     members: tuple[tuple[str, AccessMode], ...]
+    documents: tuple[SpaceProtectedDocument, ...] = ()
 
     def __post_init__(self) -> None:
         if any(not isinstance(value, str) or not value for value in (
@@ -61,14 +81,21 @@ class SpaceAdmissionSnapshot:
                 raise ValueError("invalid admission mode")
             modes[principal] = mode
         object.__setattr__(self, "members", tuple(sorted(modes.items())))
+        documents = tuple(self.documents)
+        if any(type(rule) is not SpaceProtectedDocument for rule in documents) or any(
+            len({getattr(rule, key) for rule in documents}) != len(documents)
+            for key in ("path", "node_id", "doc_id")
+        ):
+            raise ValueError("invalid or duplicated protected document binding")
+        object.__setattr__(self, "documents", tuple(sorted(documents, key=lambda rule: rule.path)))
 
     @property
     def digest(self) -> str:
         """Identify the locally installed description after a lost reply."""
-        encoded = json.dumps(
-            (self.space_id, self.owner, self.version, self.member_revision, self.members),
-            separators=(",", ":"),
-        ).encode("ascii")
+        fields = (self.space_id, self.owner, self.version, self.member_revision, self.members)
+        if self.documents:
+            fields += (tuple((rule.path, rule.node_id, rule.doc_id, rule.authors) for rule in self.documents),)
+        encoded = json.dumps(fields, separators=(",", ":")).encode("ascii")
         return sha256(encoded).hexdigest()
 
 

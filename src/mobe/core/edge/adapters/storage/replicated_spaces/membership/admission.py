@@ -77,6 +77,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.membership.staged import 
     vector_advanced,
     vector_covers,
 )
+from mobe.core.runtime.ports import SpaceProtectedDocument
 
 ORGFS_TEXT_MAX = 4 * 1024 * 1024
 IMMUTABLE_SPACE_KEYS = ("owner", "kind", "spaceId", "createdAt")
@@ -124,6 +125,7 @@ class ResultStateAdmission:
         view: AdmissionView,
         *,
         verified_writer: str | None = None,
+        documents: tuple[SpaceProtectedDocument, ...] = (),
     ) -> AdmissionResult:
         """Judge ``update`` on ``staged``; the caller rebuilds ``staged`` unless accepted."""
 
@@ -146,7 +148,7 @@ class ResultStateAdmission:
             return Pending("dependency")
         after = staged.materialize()
         advanced = vector_advanced(before_vector, staged.vector())
-        policy = ProtectionPolicy.from_view(view, owner=self._owner(view, before))
+        policy = ProtectionPolicy.from_view(view, owner=self._owner(view, before), documents=documents)
         if isinstance(before, MetaValue) and isinstance(after, MetaValue):
             verdict = self._meta(doc_id, before, after, view)
         elif isinstance(before, TreeValue) and isinstance(after, TreeValue):
