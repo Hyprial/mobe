@@ -63,14 +63,14 @@ def start_member(app, agent, launch, create, spec, *, retained, exclude_stored_p
 
 def _retire_superseded_harnesses(app, before, agent, key):
     from mobe.core.app.lifecycle_manager import LifecycleOperation
-    from mobe.core.app.terminals.members import launch_resource_token
 
+    tokens = {r.resource_key: r.resource_token for r in before.lifecycle_resources if r.domain == 'harness'}
     for row in before.harnesses:
         if row.name != agent.actor or (row.member or row.name) != key.member or row.harness == key.harness:
             continue
-        token = launch_resource_token(before, row)
+        token = tokens.get(f'harness:{row.harness}:{key.member}')
         target = replace(app._lifecycle_spec(row), expected_entity_token=agent.entity_token,
-                         deactivate_fences=(("harness", token),))
+                         deactivate_fences=(("harness", token),), retire_observed_harness=True)
         app._run_lifecycle_operation(LifecycleOperation.deactivate(f"member-handover:{uuid4().hex}", target))
 
 

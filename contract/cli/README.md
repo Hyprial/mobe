@@ -121,8 +121,6 @@ While the member is live, a harness-bound reuse returns `AGENT_ALREADY_RUNNING`.
 After `agent.stop`, or after reconciliation observes that the program ended,
 the same agent can move to another harness. Its `harnessHandover` includes
 `previousHarness`, `previousSessionId` and `contextCarriedOver: false`.
-Once the replacement confirms readiness, the daemon retires the previous harness's
-launch intent for that member. Restarting the daemon restores only the replacement.
 A released named member starts fresh.
 
 The attach command queries `agent.tui.attach` through local operator IPC. It does

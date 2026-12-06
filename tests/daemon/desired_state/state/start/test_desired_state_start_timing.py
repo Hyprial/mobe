@@ -116,19 +116,35 @@ def test_start_leaves_no_desired_row_while_the_process_is_starting(
     assert actor.close_runtime(2.0)
 
 
-@pytest.mark.parametrize('claimed_during_handover', [False, True])
-def test_handover_of_a_legacy_row_respects_new_ownership(tmp_path, claimed_during_handover):
+@pytest.mark.parametrize('claim', ['absent', 'active', 'inactive'])
+def test_handover_of_a_legacy_row_respects_new_ownership(tmp_path, claim):
     store = DesiredStateStore(tmp_path / 'desired-state.json')
     old = HarnessLaunchSpec('pi', 'worker', headless=True)
     store.save(replace(store.load(), harnesses=(old,)))
     assert store.load().lifecycle_resources == ()
-    if claimed_during_handover:
+    if claim != 'absent':
         store.upsert_harness(old)
-
-    request = _request('handover', 0, RemoveHarnessCommand('remove', 'pi', 'worker', only_if_untracked=True))
+    if claim == 'inactive':
+        stop = _request('stop', 0, RemoveHarnessCommand('stop', 'pi', 'worker', keep_intent=True))
+        stopped, _ = store.apply_harness_lifecycle(stop)
+        store.complete_harness_lifecycle(stop.attempt_token, stopped.resource_token)
+        assert not store.load().lifecycle_resources[0].active
+    observed = store.load()
+    removal = RemoveHarnessCommand('remove', 'pi', 'worker', retire_observed_harness=True)
+    request = _request('handover', 0, removal)
     provenance, _ = store.apply_harness_lifecycle(request)
-    assert provenance.changed is (not claimed_during_handover)
-    assert store.load().harnesses == ((old,) if claimed_during_handover else ())
+    assert provenance.changed is (claim == 'absent')
+    if claim == 'absent':
+        assert store.load().harnesses == ()
+    else:
+        assert store.load().harnesses == observed.harnesses == (old,)
+        assert store.load().lifecycle_resources == observed.lifecycle_resources
+        store.complete_harness_lifecycle(request.attempt_token, provenance.resource_token)
+        token = observed.lifecycle_resources[0].resource_token
+        current = _request('next-handover', 0, removal, expected=token)
+        retired, _ = store.apply_harness_lifecycle(current)
+        assert retired.changed
+        assert store.load().harnesses == ()
 
 
 def test_applied_ensure_without_a_settlement_writes_no_row(tmp_path: Path) -> None:

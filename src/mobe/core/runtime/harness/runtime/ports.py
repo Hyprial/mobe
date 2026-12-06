@@ -114,7 +114,7 @@ class RemoveHarnessCommand:
     restore_stopped: HarnessLaunchSpec | None = None
     expected_launch_attempt: str | None = None
     stop_owned_runtime: bool = False
-    only_if_untracked: bool = False
+    retire_observed_harness: bool = False
 
 
 @dataclass(frozen=True, slots=True)

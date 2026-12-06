@@ -62,6 +62,7 @@ class LifecycleSpec:
     retained_stopped: HarnessLaunchSpec | None = None
     deactivate_fences: tuple[tuple[str, str | None], ...] = ()
     expected_launch_attempt: str | None = None
+    retire_observed_harness: bool = False
 
     def __post_init__(self) -> None:
         if self.expected_entity_token is not None and (

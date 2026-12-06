@@ -228,7 +228,7 @@ def _command(
             keep_intent=spec.keep_intent,
             restore_stopped=spec.retained_stopped,
             expected_launch_attempt=spec.expected_launch_attempt,
-            only_if_untracked=("harness", None) in spec.deactivate_fences,
+            retire_observed_harness=spec.retire_observed_harness,
         )
     if step.domain == "session":
         session = spec.session
@@ -319,6 +319,7 @@ def _spec_payload(spec: LifecycleSpec) -> dict[str, object]:
         **({"keepIntent": True} if spec.keep_intent else {}),
         **({"retainedStopped": spec.retained_stopped.to_json()} if spec.retained_stopped is not None else {}),
         **({"deactivateFences": spec.deactivate_fences} if spec.deactivate_fences else {}),
+        **({"retireObservedHarness": True} if spec.retire_observed_harness else {}),
         **({"expectedLaunchAttempt": spec.expected_launch_attempt} if spec.expected_launch_attempt is not None else {}),
     }
 
@@ -413,6 +414,7 @@ def _spec_from_payload(raw: dict[str, object]) -> LifecycleSpec:
             if "retainedStopped" in raw else None
         ),
         deactivate_fences=tuple((name, token) for name, token in raw.get("deactivateFences", ())),
+        retire_observed_harness=raw.get("retireObservedHarness") is True,
         expected_launch_attempt=_optional_str(raw.get("expectedLaunchAttempt")),
     )
 

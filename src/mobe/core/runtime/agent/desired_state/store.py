@@ -318,10 +318,12 @@ class DesiredStateStore(
             current = harnesses.get(MemberLaunchKey(member, harness))
             resources = _resource_map(state)
             resource = resources.get(("harness", key))
-            already_tracked = resource is not None and resource.active
+            handover = isinstance(payload, RemoveHarnessCommand) and payload.retire_observed_harness
+            stored_token = resource.resource_token if resource is not None else None
+            superseded = handover and stored_token != request.expected_resource_token
             row_active = current is not None
             if resource is None or (
-                resource.active != row_active and not harness_receipt_in_flight(state, resource)
+                not superseded and resource.active != row_active and not harness_receipt_in_flight(state, resource)
             ):
                 resource = _reconcile_resource(
                     resource, "harness", key, row_active,
@@ -345,12 +347,12 @@ class DesiredStateStore(
                 # status="running") is written by confirm_harness_lifecycle
                 # when the start actually succeeds; a start that never
                 # succeeds leaves no trace, by design.
-            elif payload.only_if_untracked and already_tracked:
+            elif superseded:
                 changed, created = False, False
             else:
                 changed, created, resource = _apply_delete_resource(
                     resource,
-                    request.expected_resource_token,
+                    resource.resource_token if handover else request.expected_resource_token,
                     {} if current is None else current.to_json(),
                 )
                 if payload.restore_stopped is not None:
