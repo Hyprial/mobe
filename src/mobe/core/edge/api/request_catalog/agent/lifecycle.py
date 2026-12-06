@@ -208,6 +208,7 @@ AGENT_START = "agent.start"
 AGENT_LIFECYCLE_METHODS = frozenset({AGENT_CREATE, AGENT_STOP, AGENT_START})
 
 _STRING = {"type": "string", "minLength": 1}
+_MODEL_ID = {"type": "string", "minLength": 1, "maxLength": 512}
 _COMPAT_VALUE = {
     "description": (
         "Legacy value domain: the existing handler owns the real coercion, "
@@ -300,7 +301,7 @@ _CREATE_PARAMS = {
         "modelConfiguration": {
             "type": "object",
             "properties": {
-                "model": _STRING,
+                "model": _MODEL_ID,
                 "harness": {"enum": ["pi", "claude", "codex"]},
                 "mode": {"enum": ["headless", "interactive"]},
                 "operationId": _STRING,
@@ -856,11 +857,21 @@ def _configure_created_agent(
         )
         operation = model_result.get("operation")
         phase = operation.get("phase") if isinstance(operation, Mapping) else None
+        if phase == "cancelled":
+            state = "failed"
+            error = {
+                "code": ipc_errors.MODEL_CONFIGURATION_CONFLICT,
+                "phase": "bind",
+                "reason": "operation-already-completed",
+            }
+        else:
+            state = "configured" if phase == "finalized" else "pending"
+            error = None
         status = {
             "operationId": operation_id,
-            "state": "configured" if phase == "finalized" else "pending",
+            "state": state,
             "binding": model_result.get("binding"),
-            "error": None,
+            "error": error,
         }
     except DaemonRequestError as error:
         status["error"] = _configuration_error(error)
