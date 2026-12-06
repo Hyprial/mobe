@@ -857,7 +857,7 @@ def _configure_created_agent(
         )
         operation = model_result.get("operation")
         phase = operation.get("phase") if isinstance(operation, Mapping) else None
-        if phase == "cancelled":
+        if phase in {"cancelled", "failed"}:
             state = "failed"
             error = {
                 "code": ipc_errors.MODEL_CONFIGURATION_CONFLICT,
