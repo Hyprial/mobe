@@ -245,6 +245,22 @@ def test_unconfirmed_start_leaves_activity_unknown(app, pinned_binary, lifecycle
     assert agent['lastActiveAtMs'] is None
 
 
+def test_switch_compensation_releases_the_managed_agent_binding(app, pinned_binary, lifecycle_host, tmp_path):
+    from tests.daemon.harnesses.actors.authority.support import _Launcher
+
+    lifecycle_host(_Launcher().start)
+    started = app.handle('agent.start', {'name': 'foo', 'harness': 'pi', 'mode': 'headless', 'cwd': str(tmp_path)})
+    assert started['running']
+    uri = app.agents.require('foo').uri
+    spec, = app.desired_state.load().harnesses
+    assert app._agent_liveness.binding(uri).harness == spec.harness == 'pi'
+
+    app._compensate_replace(uri, spec)
+
+    assert app._agent_liveness.binding(uri) is None
+    assert app.desired_state.load().harnesses == ()
+
+
 def test_headless_target_goes_offline_on_process_exit(app, pinned_binary, lifecycle_host, tmp_path):
     from tests.daemon.harnesses.actors.authority.support import WAIT_TIMEOUT_SECONDS, _Launcher, _wait_for
     from tests.identity.agents.registry.entity.support import StubPresence

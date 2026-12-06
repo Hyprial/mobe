@@ -11,7 +11,6 @@ from mobe.core.domain.cells.kinds.agent import (
     AgentRegistry,
 )
 from mobe.core.app.application import DaemonRequestError
-from mobe.kernel import HarnessLaunchSpec
 from mobe.core.app.configuration.identity import normalize_agent_recipient
 from mobe.core.domain.messaging.inbox import (
     InboxService,
@@ -428,12 +427,6 @@ def test_a_remote_peer_is_still_judged_by_presence(tmp_path: Path) -> None:
             "deliverable": True,
         }
     ]
-
-def test_compensation_releases_the_binding_exactly(tmp_path: Path) -> None:
-    app = application(tmp_path)
-    start_headless(app, "pi", "foo")
-    app._compensate_replace(URI, HarnessLaunchSpec("pi", "foo", True))
-    assert app._agent_liveness.binding(URI) is None
 
 
 def test_initial_unknown_carrier_state_is_refused(
