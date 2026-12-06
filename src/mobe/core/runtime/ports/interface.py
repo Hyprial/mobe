@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from .member_terminal import MemberTerminalKey, ObservedTerminal, TerminalEvidence
-from .storage import SpaceMember, SpaceMembersSnapshot
+from .storage import SpaceAdmissionSnapshot, SpaceMember, SpaceMembersSnapshot, StorageAdmissionPort
 from .user_delivery import (
     FencedBeforeAdmission,
     HandoffError,
@@ -56,8 +56,10 @@ __all__ = [
     "ModelProviderError",
     "ModelProviderPort",
     "PI_CONNECTION_KEY_ENV",
+    "SpaceAdmissionSnapshot",
     "SpaceMember",
     "SpaceMembersSnapshot",
+    "StorageAdmissionPort",
     "FencedBeforeAdmission",
     "HandoffError",
     "ReceivingJournal",

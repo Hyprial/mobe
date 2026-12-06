@@ -109,9 +109,14 @@ from mobe.core.edge.adapters.storage.replicated_spaces.membership import (
     vector_covers,
     write_space,
 )
-from mobe.core.edge.adapters.storage.replicated_spaces.membership.snapshot import member_snapshot
+from mobe.core.edge.adapters.storage.replicated_spaces.membership.snapshot import (
+    AdmissionState,
+    encode_snapshot,
+    load_snapshot,
+    member_snapshot,
+)
 from mobe.core.edge.adapters.storage.replicated_spaces.state import MemoryBacking, MemoryStateStore, StateStore
-from mobe.core.runtime.ports import SpaceMembersSnapshot
+from mobe.core.runtime.ports import SpaceAdmissionSnapshot, SpaceMembersSnapshot
 
 
 def timestamp() -> str:
@@ -495,6 +500,47 @@ class StateSpaces:
         if space_id in self._joining:
             raise OrgFsError("unavailable", {"reason": "joining", "spaceId": space_id})
         return member_snapshot(space_id, space.info.owner, space.meta)
+
+    @_facade_locked
+    def read_admission_snapshot(self, space_id: str) -> SpaceAdmissionSnapshot | None:
+        return self._registry(space_id).admission_snapshot
+
+    @state_command
+    def install_admission_snapshot(
+        self, space_id: str, snapshot: SpaceAdmissionSnapshot, *, expected_version: int | None
+    ) -> SpaceAdmissionSnapshot:
+        space = self._space(space_id)
+        registry = self._registry(space_id)
+        members = self.read_space_members(space_id)
+        current = registry.admission_snapshot
+        require_space_owner(self.author, space.info)
+        if snapshot.space_id != space_id:
+            raise OrgFsError("invalid-argument", {"reason": "admission-space-mismatch"})
+        if snapshot.owner != space.info.owner or (current is not None and current.owner != self.author):
+            raise OrgFsError("not-owner", {"spaceId": space_id})
+        version = current.version if current is not None else None
+        if version != expected_version or snapshot.member_revision != members.revision:
+            raise OrgFsError("stale-write", {"spaceId": space_id, "actualVersion": version})
+        if snapshot.version <= (version or 0):
+            raise OrgFsError("stale-write", {"spaceId": space_id, "actualVersion": version})
+        active = {row.principal: row.mode for row in members.rows if row.removed_at is None}
+        if any(principal not in active or (mode == "rw" and active[principal] != "rw")
+               for principal, mode in snapshot.members):
+            raise OrgFsError("not-a-member", {"spaceId": space_id})
+        store = registry.store
+        if not isinstance(store, AdmissionState):
+            raise OrgFsError("unavailable", {"reason": "admission-store-unavailable"})
+        try:
+            store.replace_admission(encode_snapshot(snapshot))
+        except OSError as error:
+            try:
+                registry.admission_snapshot = load_snapshot(store, space_id)
+            except (OSError, TypeError, ValueError):
+                registry.broken = True
+            raise OrgFsError("unavailable", {"reason": "admission-commit-unknown"}) from error
+        registry.admission_snapshot = snapshot
+        self._notify_meta_watchers(space)
+        return snapshot
 
     @_facade_locked
     def document_authors(self, space_id: str, node: NodeRef) -> tuple[str, ...]:
