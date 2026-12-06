@@ -113,12 +113,14 @@ class Peer:
             ),
         )
         (root / "settings.json").write_text(
-            json.dumps({
-                "userId": SUB,
-                "owner": self.app.owner,
-                "identityMode": OIDC_IDENTITY_MODE,
-                "identityIssuer": IDENTITY.issuer,
-            })
+            json.dumps(
+                {
+                    "userId": SUB,
+                    "owner": self.app.owner,
+                    "identityMode": OIDC_IDENTITY_MODE,
+                    "identityIssuer": IDENTITY.issuer,
+                }
+            )
         )
         store = signer_for(self.app).store
         store.ensure()

@@ -34,7 +34,7 @@ class _WiringServicesMixin:
     def _selected_user_sender(self, session, keys):
         from mobe.core.app.composition.cell_delivery.peer import compose_selected_sender
 
-        return compose_selected_sender(self.state_dir, session, keys)
+        return compose_selected_sender(self, session, keys)
 
     def _startup_adopt_domain_services(self, graph: _StartupGraph) -> None:
         """Start lifecycle/PAC/workflow/routine services with degradation paths."""

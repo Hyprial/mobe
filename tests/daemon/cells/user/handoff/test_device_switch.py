@@ -63,7 +63,7 @@ def test_lost_reply_only_queries_the_original_operation(tmp_path):
         )
         for d in keys
     }
-    node(A).initialize(
+    node(A).check_initial(
         before, old_policy, expect_revision=before.revision, approvals=approvals
     )
     assert not node(A).deliver(cell, request).accepted
@@ -136,7 +136,7 @@ def test_conflicting_first_votes_cannot_activate_two_receivers(tmp_path):
         before, first, expect_revision=1, signing_key=keys[A]
     )
     with pytest.raises(HandoffError, match="majority"):
-        nodes[A].initialize(before, first, expect_revision=1, approvals={A: vote})
+        nodes[A].check_initial(before, first, expect_revision=1, approvals={A: vote})
     alternate = replace(first, device=B)
     with pytest.raises(HandoffError, match="different initial selection"):
         nodes[A].approve_initial(
@@ -145,6 +145,6 @@ def test_conflicting_first_votes_cannot_activate_two_receivers(tmp_path):
     with pytest.raises(HandoffError, match="expected unconfigured"):
         nodes[B].approve_initial(before, first, expect_revision=2, signing_key=keys[B])
     with pytest.raises(HandoffError, match="invalid device proof"):
-        nodes[B].initialize(
+        nodes[B].check_initial(
             before, alternate, expect_revision=1, approvals={A: vote, B: vote}
         )

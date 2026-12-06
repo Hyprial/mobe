@@ -3,6 +3,7 @@
 import json
 from dataclasses import asdict, replace
 
+from mobe.core.app.composition.cells import cell_runtime
 from mobe.core.domain.cells.kinds.user.interface import (
     ReceivingDevice,
     operation_identity,
@@ -16,6 +17,8 @@ from mobe.core.runtime.ports.interface import (
     UserDeliveryResult,
 )
 from mobe.kernel import ipc_errors
+
+from .owner import local_signing_identity
 
 _PURPOSE = "mobe-user-delivery-receipt-v1"
 
@@ -34,6 +37,36 @@ def _header(owner, device, fingerprint, reply):
     }
 
 
+def _request_header(cell, action, destination, request):
+    return {
+        "purpose": "mobe-user-delivery-request-v1",
+        "cell": cell.cell_id,
+        "authority": cell.authority,
+        "issuer": cell.params["user.issuer"],
+        "action": action,
+        "destination": destination,
+        "request": asdict(request),
+    }
+
+
+def _verify_request(cell, registry, device, frame, request):
+    proof = frame["proof"]
+    signer = proof["device"]
+    destination = frame["destination"]
+    if (
+        destination["device"] != device
+        or request.owner != cell.authority
+        or not cell.has_member(signer)
+    ):
+        raise HandoffError("request does not match the admitted devices or owner")
+    verify(
+        registry,
+        signer,
+        proof,
+        _request_header(cell, frame["action"], destination, request),
+    )
+
+
 class SelectedDeviceEndpoint:
     def __init__(self, session, keys, service):
         self.service = service
@@ -48,18 +81,19 @@ class SelectedDeviceEndpoint:
             frame = json.loads(payload)
             request = UserDeliveryRequest(**frame["request"])
             action = frame["action"]
+            receiver = self.service.receiver
+            cell = self.service._cell()
+            _verify_request(cell, receiver.registry, receiver.device, frame, request)
             if action == "push":
-                cell = self.service._cell()
                 policy = ReceivingDevice.from_cell(cell)
                 if policy is None or policy.document() != frame["destination"]:
                     return
-                result = self.service.receiver.deliver(cell, request)
+                result = receiver.deliver(cell, request)
             elif action == "receipt":
                 result = self.service.receipt(request)
             else:
                 return
             reply = asdict(result)
-            receiver = self.service.receiver
             _, fingerprint = operation_identity(request)
             header = _header(request.owner, receiver.device, fingerprint, reply)
             proof = sign(
@@ -74,10 +108,11 @@ class SelectedDeviceEndpoint:
 
 
 class SelectedDeviceSender:
-    def __init__(self, session, keys, attempts, *, timeout=3.0):
+    def __init__(self, session, keys, attempts, signing_identity, *, timeout=3.0):
         self.session = session
         self.keys = keys
         self.attempts = attempts
+        self.signing_identity = signing_identity
         self.timeout = timeout
 
     def deliver(
@@ -95,6 +130,12 @@ class SelectedDeviceSender:
         ):
             raise HandoffError("no admitted receiving device for this owner")
         operation, fingerprint = operation_identity(request)
+        device, signing_key = self.signing_identity(registry)
+        if (
+            not cell.has_member(device)
+            or registry.signing_key(device, signing_key[0]) != signing_key[1]
+        ):
+            raise HandoffError("request signer is not an active owner device")
         first, original, stored = self.attempts.reserve(
             operation, fingerprint, policy.document()
         )
@@ -104,7 +145,15 @@ class SelectedDeviceSender:
         if not first and original["device"] != policy.device:
             destinations.append(("receipt", policy.document()))
         for action, destination in destinations:
-            result = self._query(action, destination, registry, request, fingerprint)
+            proof = sign(
+                registry,
+                device,
+                signing_key,
+                _request_header(cell, action, destination, request),
+            )
+            result = self._query(
+                action, destination, registry, request, fingerprint, proof
+            )
             if result is not None and (result.accepted or result.definitely_not_sent):
                 return UserDeliveryResult(
                     **self.attempts.settle(operation, fingerprint, asdict(result))
@@ -113,12 +162,13 @@ class SelectedDeviceSender:
             request.message_id, False, code=ipc_errors.SUBMIT_OUTCOME_UNKNOWN
         )
 
-    def _query(self, action, destination, registry, request, fingerprint):
+    def _query(self, action, destination, registry, request, fingerprint, proof):
         key = _key(self.keys, request.owner, destination["device"])
         body = {
             "action": action,
             "request": asdict(request),
             "destination": destination,
+            "proof": proof,
         }
         try:
             samples = self.session.query(
@@ -144,7 +194,16 @@ class SelectedDeviceSender:
         return None
 
 
-def compose_selected_sender(state_dir, session, keys):
+def compose_selected_sender(app, session, keys):
+    def signing_identity(registry):
+        runtime = cell_runtime(app)
+        if runtime is None or runtime.identity != registry.identity:
+            raise HandoffError("sender does not serve this User Cell")
+        return local_signing_identity(app)
+
     return SelectedDeviceSender(
-        session, keys, OutboundAttempts(state_dir / "user-push-attempts.sqlite3")
+        session,
+        keys,
+        OutboundAttempts(app.state_dir / "user-push-attempts.sqlite3"),
+        signing_identity,
     )

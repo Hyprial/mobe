@@ -100,10 +100,10 @@ class DeviceReceiver:
         if first.device == self.device:
             self._local(cell, first)
         proof = sign(self.registry, self.device, signing_key, header)
-        self.journal.vote(digest(header))
+        self.journal.vote(digest(first.document()))
         return proof
 
-    def initialize(
+    def check_initial(
         self,
         cell: Cell,
         first: ReceivingDevice,
@@ -121,7 +121,6 @@ class DeviceReceiver:
             raise HandoffError("waiting for a majority of the initial device roster")
         for device, proof in approvals.items():
             verify(self.registry, device, proof, header)
-        self.journal.initialize(first.document())
 
     def _operation(self, request: UserDeliveryRequest) -> tuple[str, str]:
         if request.owner != self.registry.identity.authority or not all(
