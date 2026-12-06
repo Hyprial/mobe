@@ -57,6 +57,22 @@ type LeaveNoticeParams struct {
 	SpaceID   string `json:"spaceId"`
 }
 
+const admissionFetchOp = "org-admission-fetch"
+
+type AdmissionFetchParams struct {
+	TailnetID string `json:"tailnetId"`
+	SpaceID   string `json:"spaceId"`
+}
+
+type AdmissionFetchResult struct {
+	TailnetID         string          `json:"tailnetId"`
+	SpaceID           string          `json:"spaceId"`
+	AuthorityDeviceID string          `json:"authorityDeviceId"`
+	Description       json.RawMessage `json:"description"`
+}
+
+type AdmissionDescriptionProvider func(context.Context, AdmissionFetchParams, Sender) (json.RawMessage, error)
+
 type Sender struct {
 	Owner        string `json:"owner"`
 	DeviceID     string `json:"deviceId"`
@@ -243,23 +259,24 @@ type Derive func(string) (string, error)
 // business streams that no longer pass admission before returning.
 type Changed func(string, uint64, string)
 type Manager struct {
-	mu        sync.Mutex
-	refreshMu sync.Mutex
-	path      string
-	unlock    func() error
-	store     Store
-	self      Sender
-	derive    Derive
-	dial      Dial
-	changed   Changed
-	leases    map[string]time.Time
-	codes     map[string]string
-	expanded  map[string]AnnounceParams
-	quiescent func() bool
-	closed    bool
-	poisoned  bool
-	suspended map[string]bool
-	timers    map[string]*time.Timer
+	mu                   sync.Mutex
+	refreshMu            sync.Mutex
+	path                 string
+	unlock               func() error
+	store                Store
+	self                 Sender
+	derive               Derive
+	dial                 Dial
+	changed              Changed
+	leases               map[string]time.Time
+	codes                map[string]string
+	expanded             map[string]AnnounceParams
+	quiescent            func() bool
+	admissionDescription AdmissionDescriptionProvider
+	closed               bool
+	poisoned             bool
+	suspended            map[string]bool
+	timers               map[string]*time.Timer
 }
 
 func marshal(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
@@ -269,6 +286,12 @@ func (m *Manager) SetHooks(changed Changed, quiescent func() bool) {
 	m.changed = changed
 	m.quiescent = quiescent
 }
+func (m *Manager) SetAdmissionDescriptionProvider(provider AdmissionDescriptionProvider) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.admissionDescription = provider
+}
+
 func (m *Manager) Close() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
