@@ -272,6 +272,62 @@ class DesiredState:
         if any(not isinstance(spec, AdapterSpec) for spec in self.adapters):
             raise DesiredStateError("desired adapters must contain AdapterSpec records")
 
+    def harnesses_to_stop(self) -> tuple[HarnessLaunchSpec, ...]:
+        """Include launched handover candidates that have not yet earned recovery."""
+        rows = {MemberLaunchKey(row.member or row.name, row.harness): row for row in self.harnesses}
+        for resource in self.lifecycle_resources:
+            if resource.domain == 'harness' and resource.active and resource.payload.get('handoverAttempt'):
+                candidate = HarnessLaunchSpec.from_json(resource.payload, 'handover.harness')
+                rows[MemberLaunchKey(candidate.member or candidate.name, candidate.harness)] = candidate
+        return tuple(rows.values())
+
+    def expire_staged_handovers(self) -> Self:
+        staged = [resource for resource in self.lifecycle_resources
+                  if resource.domain == "harness" and "handoverAttempt" in resource.payload]
+        if not staged:
+            return self
+        rows = {f"harness:{row.harness}:{row.member or row.name}": row for row in self.harnesses}
+        resources = _resource_map(self)
+        for resource in staged:
+            row = rows.get(resource.resource_key)
+            resources[("harness", resource.resource_key)] = replace(
+                resource, active=resource.active and row is not None,
+                payload={} if row is None else row.to_json(),
+            )
+        return replace(self, lifecycle_resources=tuple(resources[key] for key in sorted(resources)))
+
+    def confirmed_member_handover(
+        self, name: str, member: str, harness: str, attempt_token: str,
+        resource_token: str, sources: tuple[tuple[str, str | None], ...],
+    ) -> Self | None:
+        resources = _resource_map(self)
+        target_key = ("harness", f"harness:{harness}:{member}")
+        target = resources.get(target_key)
+        if (target is None or not target.active or target.resource_token != resource_token
+                or target.payload.get("handoverAttempt") != attempt_token):
+            return None
+        winner = HarnessLaunchSpec.from_json(target.payload, "handover.harness")
+        if (winner.name, winner.member or winner.name, winner.harness) != (name, member, harness):
+            return None
+        rows = {MemberLaunchKey(row.member or row.name, row.harness): row for row in self.harnesses}
+        observed = dict(sources)
+        for key, row in rows.items():
+            if key.member != member or key.harness == harness or row.name != name:
+                continue
+            resource_key = ("harness", f"harness:{key.harness}:{member}")
+            resource = resources.get(resource_key)
+            token = resource.resource_token if resource is not None else None
+            if key.harness not in observed or token != observed[key.harness]:
+                return None
+            stopped = replace(row, status="stopped")
+            rows[key] = stopped
+            if resource is not None:
+                resources[resource_key] = replace(resource, payload=stopped.to_json())
+        rows[MemberLaunchKey(member, harness)] = winner
+        resources[target_key] = replace(target, payload=winner.to_json())
+        return replace(self, harnesses=tuple(rows[key] for key in sorted(rows)),
+                       lifecycle_resources=tuple(resources[key] for key in sorted(resources)))
+
     @classmethod
     def from_json(cls, value: object) -> Self:
         record = _record(value, "desired state")
@@ -569,6 +625,8 @@ def check_harness_member_owner(state: DesiredState, key: MemberLaunchKey, name: 
 
 
 def harness_receipt_in_flight(state: DesiredState, resource: StoredLifecycleResource) -> bool:
+    if resource.active and resource.payload.get("handoverAttempt"):
+        return True
     return any(
         item.domain == "harness" and item.resource_key == resource.resource_key
         and item.provenance.resource_token == resource.resource_token and not item.completed

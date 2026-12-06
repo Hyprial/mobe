@@ -261,12 +261,10 @@ def test_switch_compensation_releases_the_managed_agent_binding(app, pinned_bina
     assert app.desired_state.load().harnesses == ()
 
 
-def test_headless_target_goes_offline_on_process_exit(app, pinned_binary, lifecycle_host, tmp_path):
-    from tests.daemon.harnesses.actors.authority.support import WAIT_TIMEOUT_SECONDS, _Launcher, _wait_for
+def _change_harness_after_exit(app, launcher, tmp_path, *, replacement_ready=True):
+    from tests.daemon.harnesses.actors.authority.support import WAIT_TIMEOUT_SECONDS, _wait_for
     from tests.identity.agents.registry.entity.support import StubPresence
 
-    launcher = _Launcher()
-    lifecycle_host(launcher.start, automatic_restore_allowed=lambda _: False)
     result = app.handle('agent.start', {'name': 'foo', 'harness': 'pi', 'mode': 'headless', 'cwd': str(tmp_path)})
     assert result['running']
     app._presence = StubPresence()
@@ -283,6 +281,139 @@ def test_headless_target_goes_offline_on_process_exit(app, pinned_binary, lifecy
     app._harnesses.reconcile()
     _wait_for(lambda: target_status() == 'offline', WAIT_TIMEOUT_SECONDS)
     assert launcher.processes == [process]
+
+    restarted = app.handle('agent.start', {'name': 'foo', 'harness': 'claude', 'mode': 'headless', 'cwd': str(tmp_path)})
+    assert restarted['ok'] and restarted['running'] is replacement_ready
+    if not replacement_ready:
+        return
+    assert app.agents.require('foo').uri == uri
+    assert app._agent_liveness.binding(uri).harness == 'claude'
+    _wait_for(lambda: target_status() == 'online', WAIT_TIMEOUT_SECONDS)
+    assert len(launcher.processes) == 2 and launcher.processes[1].running
+    assert not process.running
+
+
+def test_headless_target_goes_offline_and_can_change_harness_after_exit(app, pinned_binary, lifecycle_host, tmp_path):
+    from tests.daemon.harnesses.actors.authority.support import _Launcher
+
+    launcher = _Launcher()
+    lifecycle_host(launcher.start, automatic_restore_allowed=lambda _: False)
+    _change_harness_after_exit(app, launcher, tmp_path)
+    assert [spec.harness for spec in app.desired_state.load().harnesses] == ['claude']
+
+
+def test_stop_cancels_an_unconfirmed_harness_handover(app, pinned_binary, lifecycle_host, tmp_path):
+    from tests.daemon.harnesses.actors.authority.support import _Launcher, _Process
+
+    class Unready(_Process):
+        def wait_ready(self, *, timeout):
+            return False
+
+    launcher = _Launcher()
+
+    def launch(spec):
+        if spec.harness == 'pi':
+            return launcher.start(spec)
+        process = Unready()
+        launcher.processes.append(process)
+        return process
+
+    lifecycle_host(launch, automatic_restore_allowed=lambda _: False)
+    _change_harness_after_exit(app, launcher, tmp_path, replacement_ready=False)
+    candidate = launcher.processes[-1]
+    assert candidate.running
+    assert [row.harness for row in app.desired_state.load().harnesses if row.status == 'running'] == ['pi']
+    assert app.handle('agent.stop', {'name': 'foo'})['ok']
+    assert not candidate.running
+    assert app.desired_state.load().harnesses == ()
+
+
+def test_daemon_restart_restores_only_the_replacement_harness(pinned_binary, managed_lifecycle, tmp_path):
+    from tests.daemon.harnesses.actors.authority.support import _Launcher, _Process
+    from .enumeration import _application
+
+    home = tmp_path / 'home'
+    cwd = tmp_path / 'work'
+    home.mkdir(mode=0o700)
+    cwd.mkdir()
+    launcher = _Launcher()
+    with managed_lifecycle(_application(home), launcher.start, automatic_restore_allowed=lambda _: False) as app:
+        _change_harness_after_exit(app, launcher, cwd)
+        incarnation = app.agents.require('foo').entity_token
+
+    restored = []
+
+    def launch(spec):
+        restored.append((spec.harness, spec.name))
+        return _Process()
+
+    with managed_lifecycle(_application(home), launch) as reopened:
+        assert reopened.agents.require('foo').entity_token == incarnation
+        reopened._restore_harnesses()
+        assert restored == [('claude', 'foo')]
+
+
+@pytest.mark.parametrize('boundary,expected', [('before_readiness', 'pi'), ('before_retirement', 'claude')])
+def test_restart_during_harness_handover(pinned_binary, managed_lifecycle, tmp_path, monkeypatch, boundary, expected):
+    from tests.daemon.harnesses.actors.authority.support import _Launcher, _Process
+    from .enumeration import _application
+
+    class Interrupted(BaseException):
+        pass
+
+    home = tmp_path / 'home'
+    cwd = tmp_path / 'work'
+    home.mkdir(mode=0o700)
+    cwd.mkdir()
+    launcher = _Launcher()
+    with managed_lifecycle(_application(home), launcher.start, automatic_restore_allowed=lambda _: False) as app:
+        observe = app._observe_start_readiness
+        run = app._run_lifecycle_operation
+
+        def observe_readiness(harness, *args, **kwargs):
+            if harness == 'claude' and boundary == 'before_readiness':
+                raise Interrupted
+            return observe(harness, *args, **kwargs)
+
+        def run_operation(operation):
+            if operation.target.retire_observed_harness and boundary == 'before_retirement':
+                raise Interrupted
+            return run(operation)
+
+        monkeypatch.setattr(app, '_observe_start_readiness', observe_readiness)
+        monkeypatch.setattr(app, '_run_lifecycle_operation', run_operation)
+        with pytest.raises(Interrupted):
+            _change_harness_after_exit(app, launcher, cwd)
+        incarnation = app.agents.require('foo').entity_token
+        assert len(launcher.processes) == 2
+
+    restored = []
+
+    def launch(spec):
+        restored.append((spec.harness, spec.member or spec.name))
+        return _Process()
+
+    reopened = _application(home)
+    reopened._expire_previous_generation_lifecycle_state()
+    with managed_lifecycle(reopened, launch):
+        assert reopened.agents.require('foo').entity_token == incarnation
+        reopened._restore_harnesses()
+        reopened._harnesses.reconcile()
+        assert restored == [(expected, 'foo')]
+        state = reopened.desired_state.load()
+        assert [(row.harness, row.name) for row in state.harnesses if row.status == 'running'] == restored
+        resources = {r.resource_key: r for r in state.lifecycle_resources if r.domain == 'harness'}
+        if boundary == 'before_readiness':
+            candidate = resources['harness:claude:foo']
+            assert not candidate.active and 'handoverAttempt' not in candidate.payload
+            assert reopened.handle('agent.stop', {'name': 'foo'})['ok']
+            retry = reopened.handle('agent.start', {'name': 'foo', 'harness': 'claude', 'cwd': str(cwd)})
+            assert retry['running'] and restored == [('pi', 'foo'), ('claude', 'foo')]
+            assert [row.harness for row in reopened.desired_state.load().harnesses] == ['claude']
+        else:
+            source = resources['harness:pi:foo']
+            assert source.payload['status'] == 'stopped'
+            assert not reopened._harness_resource_is_live(source.resource_key, source.resource_token)
 
 
 def test_inventory_covers_the_start_declaration_exactly() -> None:

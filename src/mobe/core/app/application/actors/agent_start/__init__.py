@@ -72,7 +72,7 @@ from mobe.core.edge.api.ipc.params import (
     _required_string,
 )
 from .preflight import check_member
-from .orchestrator import start_member
+from .orchestrator import member_start_gate, start_member
 from mobe.identity import RUNTIME_HEADLESS, RUNTIME_INTERACTIVE
 from mobe.kernel import DECLARED_HARNESSES, DaemonRequestError, HarnessLaunchSpec, ipc_errors
 
@@ -107,10 +107,15 @@ class _AgentStartMixin:
         plain_name = _required_string(params.get("name"), "name")
         agent = self.agents.get(plain_name)
         name = agent.actor if agent is not None else self.agents.native_actor(plain_name)
+        requested_member = _optional_string_param(params.get("member"), "member")
+        with member_start_gate(self, requested_member or name):
+            return self._start_agent_member(params, name, requested_member)
+
+    def _start_agent_member(self, params, name, requested_member):
+        agent = self.agents.get(name)
         requested_harness = _optional_string_param(params.get("harness"), "harness")
         requested_provider = _optional_string_param(params.get("provider"), "provider")
         requested_model = _optional_string_param(params.get("model"), "model")
-        requested_member = _optional_string_param(params.get("member"), "member")
         requested_cwd = _optional_string_param(params.get("cwd"), "cwd")
         session_ref = _optional_string_param(params.get("sessionRef"), "sessionRef")
         if session_ref is not None and agent is None:
