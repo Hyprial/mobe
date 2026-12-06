@@ -245,8 +245,12 @@ func (m *Manager) exchange(ctx context.Context, pin Authority, r Request, self S
 	}
 	return result.Data, nil
 }
-func (m *Manager) noteFailure(id, code string) {
+func (m *Manager) noteFailure(id string, generation uint64, code string) {
 	m.mu.Lock()
+	if m.detachGeneration[id] != generation {
+		m.mu.Unlock()
+		return
+	}
 	m.codes[id] = code
 	// A definitive revocation or invalid snapshot cannot keep stale admission.
 	if code == "MEMBERSHIP_STORE_INVALID" || code == "MEMBER_REVOKED" || code == "MEMBER_UNKNOWN" || code == "ROSTER_ROLLBACK" || code == "AUTHORITY_PIN_MISMATCH" {
@@ -319,6 +323,7 @@ func (m *Manager) Expire() {
 			hook(id, rev, "MEMBERSHIP_LEASE_EXPIRED")
 		}
 	}
+	m.pollLocalDetaches()
 }
 func (m *Manager) Refresh(ctx context.Context) {
 	m.refreshMu.Lock()

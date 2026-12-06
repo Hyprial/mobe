@@ -270,6 +270,8 @@ def _build_service(
         leave_authority_pin=getattr(app, "_org_leave_authority_pin", None),
         leave_clear_redemption=getattr(app, "_org_leave_clear_redemption", None),
         leave_notice=getattr(app, "_org_leave_notice", None),
+        leave_prepare_detach=getattr(app, "_org_leave_prepare_detach", None),
+        leave_settle_detach=getattr(app, "_org_leave_settle_detach", None),
         network_isolated=bool(getattr(app, "network_isolated", False)),
         logger=lambda level, domain, event, **fields: app._log(
             level, domain, event, **fields

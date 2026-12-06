@@ -47,6 +47,13 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 		return nil, err
 	}
 	r = parsed
+	id, operation := paramsIdentity(r)
+	if r.Op == localDetachOp {
+		if err := m.consumeLocalDetach(detachFilename(id), operation); err != nil {
+			return nil, err
+		}
+		return json.RawMessage(`{}`), nil
+	}
 	if r.Op == "authority-repin" {
 		m.mu.Lock()
 		q := m.quiescent
@@ -60,7 +67,16 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 		m.mu.Unlock()
 		return nil, fail("MEMBERSHIP_STORE_INVALID")
 	}
-	id, _ := paramsIdentity(r)
+	if r.Op == "membership-init" || r.Op == "invite-redeem" {
+		intent, err := m.readLocalDetach(detachFilename(id))
+		if err != nil || intent != nil {
+			m.mu.Unlock()
+			if err != nil {
+				return nil, err
+			}
+			return nil, fail("CONFIRMATION_REQUIRED")
+		}
+	}
 	tn := m.store.Tailnets[id]
 	if tn != nil && tn.Closed {
 		switch r.Op {
@@ -173,11 +189,12 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 		r.Params = marshal(p)
 	}
 	self := m.self
+	generation := m.detachGeneration[id]
 	m.mu.Unlock()
 	start := time.Now()
 	data, err := m.exchange(ctx, pin, r, self)
 	if err != nil {
-		m.noteFailure(id, Code(err))
+		m.noteFailure(id, generation, Code(err))
 		return nil, err
 	}
 	if r.Op == "roster-fetch" || r.Op == "invite-redeem" {
@@ -188,31 +205,54 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 			start = time.Now()
 			snapshot, err = m.exchange(ctx, pin, Request{V: ProtocolVersion, Op: "roster-fetch", RequestID: randomToken(), Params: marshal(FetchParams{id})}, self)
 			if err != nil {
-				m.noteFailure(id, Code(err))
+				m.noteFailure(id, generation, Code(err))
 				return nil, err
 			}
 		}
 		var roster Roster
-		if Decode(snapshot, &roster) != nil {
+		if Decode(snapshot, &roster) != nil || roster.TailnetID != id {
 			return nil, fail("BAD_REQUEST")
 		}
 		m.mu.Lock()
+		if m.detachGeneration[id] != generation {
+			m.mu.Unlock()
+			return nil, fail("MEMBERSHIP_NOT_INITIALIZED")
+		}
+		if m.closed || m.poisoned {
+			m.mu.Unlock()
+			return nil, fail("MEMBERSHIP_STORE_INVALID")
+		}
 		if m.store.Tailnets[id] == nil && r.Op == "invite-redeem" {
+			intent, readErr := m.readLocalDetach(detachFilename(id))
+			if readErr != nil || intent != nil {
+				m.mu.Unlock()
+				if readErr != nil {
+					return nil, readErr
+				}
+				return nil, fail("MEMBERSHIP_NOT_INITIALIZED")
+			}
 			next := cloneStore(m.store)
 			next.Tailnets[id] = &Tailnet{TailnetID: id, Authority: pin, Members: map[string]Member{}, Migration: Migration{Source: "new", SourceDigest: "", Completed: true}, Invites: map[string]Invite{}}
 			err = m.commit(next)
 		}
-		m.mu.Unlock()
 		if err == nil {
-			err = m.ApplyRoster(roster, start)
-			if err != nil {
-				m.noteFailure(id, Code(err))
-			}
+			err = m.applyRosterLocked(roster, start)
+		}
+		hook := m.changed
+		m.mu.Unlock()
+		if err != nil {
+			m.noteFailure(id, generation, Code(err))
+		} else if hook != nil {
+			hook(id, roster.Revision, "")
 		}
 	} else if r.Op == "member-revoke" {
 		// The committed remote receipt closes local gates immediately, without
 		// inventing a full roster at the authority's new revision.
 		m.mu.Lock()
+		if m.detachGeneration[id] != generation {
+			m.mu.Unlock()
+			return nil, fail("MEMBERSHIP_NOT_INITIALIZED")
+		}
 		delete(m.leases, id)
 		m.codes[id] = "MEMBER_REVOKED"
 		hook := m.changed

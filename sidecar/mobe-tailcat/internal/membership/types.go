@@ -57,6 +57,23 @@ type LeaveNoticeParams struct {
 	SpaceID   string `json:"spaceId"`
 }
 
+const localDetachOp = "tailnet-detach-local"
+
+type localDetachRequest struct {
+	TailnetID   string `json:"tailnetId"`
+	OperationID string `json:"operationId"`
+}
+
+type localDetachIntent struct {
+	TailnetID            string `json:"tailnetId"`
+	OperationID          string `json:"operationId"`
+	Owner                string `json:"owner"`
+	DeviceID             string `json:"deviceId"`
+	AuthorityDeviceID    string `json:"authorityDeviceId"`
+	AuthorityFingerprint string `json:"authorityFingerprint"`
+	Consumed             bool   `json:"consumed,omitempty"`
+}
+
 const admissionFetchOp = "org-admission-fetch"
 
 type AdmissionFetchParams struct {
@@ -261,6 +278,7 @@ type Changed func(string, uint64, string)
 type Manager struct {
 	mu                   sync.Mutex
 	refreshMu            sync.Mutex
+	localDetachMu        sync.Mutex
 	path                 string
 	unlock               func() error
 	store                Store
@@ -277,6 +295,7 @@ type Manager struct {
 	poisoned             bool
 	suspended            map[string]bool
 	timers               map[string]*time.Timer
+	detachGeneration     map[string]uint64
 }
 
 func marshal(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
@@ -293,6 +312,8 @@ func (m *Manager) SetAdmissionDescriptionProvider(provider AdmissionDescriptionP
 }
 
 func (m *Manager) Close() {
+	m.localDetachMu.Lock()
+	defer m.localDetachMu.Unlock()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !m.closed {

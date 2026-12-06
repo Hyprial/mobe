@@ -11,8 +11,10 @@ operations, and is still safely deletable.
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
+from threading import Event
 
 import pytest
 
@@ -529,6 +531,90 @@ def test_ipc_self_leave_offline_completes_without_a_replicating_request(
     finally:
         bob.close()
         runtime.close()
+        owner.close()
+
+
+@pytest.mark.parametrize('competitor', ['rejoin', 'create-child'])
+def test_final_tailnet_departure_orders_local_org_changes(tmp_path, monkeypatch, competitor):
+    from mobe.core.domain.cells.kinds.org.network import service as service_module
+
+    owner = _OrgApp(tmp_path, owner=ALICE_OWNER, user_id=ALICE_UID, node_id='node-a', device_uid=ALICE_DEVICE_UID)
+    member_runtime = OrgFsRuntime(tmp_path / 'home-node-b' / 'state', node_id='node-b', author=f'user:{BOB_OWNER}')
+    member_app = _OrgApp(tmp_path, owner=BOB_OWNER, user_id=BOB_UID, node_id='node-b', device_uid=BOB_DEVICE_UID,
+                         runtime=member_runtime, sidecar=owner._forwarding_supervisor.for_device(BOB_OWNER, 'node-b'))
+    ready, proceed, competing, entered = Event(), Event(), Event(), Event()
+    try:
+        org = 'group-acme'
+        tailnet = ipc_org_create(owner, {'org': org})['spaceId']
+        link_replicas(owner, member_app)
+        ipc_org_join(member_app, {'link': ipc_org_invite(owner, {'org': org, 'user': f'user:{BOB_OWNER}'})['link']})
+        member_service = _build_service(member_app)
+        preview = member_service.leave(org)
+        invitation = ipc_org_invite(owner, {'org': org, 'user': f'user:{BOB_OWNER}'})
+        completed = []
+
+        def prepare(target, *_):
+            assert target == tailnet
+            ready.set()
+            assert proceed.wait(5)
+
+        def settle(target, operation_id):
+            assert target == tailnet
+            completed.append(operation_id)
+
+        monkeypatch.setattr(member_service, '_leave_prepare_detach', prepare)
+        monkeypatch.setattr(member_service, '_leave_settle_detach', settle)
+        if competitor == 'rejoin':
+            original = member_service._validate_join
+
+            def enter(parsed):
+                entered.set()
+                return original(parsed)
+
+            monkeypatch.setattr(member_service, '_validate_join', enter)
+
+            def other():
+                return member_service.execute(invitation['link'])
+        else:
+            original = service_module.resolve_sub_org_context
+
+            def enter(*args, **kwargs):
+                entered.set()
+                return original(*args, **kwargs)
+
+            monkeypatch.setattr(service_module, 'resolve_sub_org_context', enter)
+
+            def other():
+                return member_service.create('group-child', parent=org)
+
+        def compete():
+            competing.set()
+            return other()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            departure = pool.submit(member_service.leave, org, confirmed=True,
+                                    operation_id=preview['operationId'], device_ids=preview['deviceIds'])
+            try:
+                assert ready.wait(5)
+                mutation = pool.submit(compete)
+                assert competing.wait(5)
+                assert not entered.wait(0.15)
+            finally:
+                proceed.set()
+            assert departure.result(5)['phase'] == 'complete'
+            if competitor == 'rejoin':
+                assert mutation.result(5)['spaceId'] == tailnet
+                assert completed == [preview['operationId'], None]
+            else:
+                with pytest.raises(OrgNetworkError) as failure:
+                    mutation.result(5)
+                assert failure.value.code == 'ORG_ACTION_NOT_AUTHORIZED'
+                assert org in str(failure.value)
+                assert completed == [preview['operationId']]
+            assert entered.is_set()
+    finally:
+        member_app.close()
+        member_runtime.close()
         owner.close()
 
 

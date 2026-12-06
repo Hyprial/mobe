@@ -148,6 +148,71 @@ func TestRevokeGuards(t *testing.T) {
 		}
 	}
 }
+func TestLocalDetachRestartsBetweenRosterCommitAndAcknowledgement(t *testing.T) {
+	a, b := identity("a"), identity("b")
+	m := openTest(t, b)
+	initStore(t, m, a)
+	snapshot := Roster{TailnetID: "tn", Authority: authority(a), Revision: 1, Members: []Member{row(a), row(b)}, LeaseSeconds: 300}
+	if err := m.ApplyRoster(snapshot, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	path := writeTestDetach(t, m, "tn", "leave", b, authority(a))
+	intent, err := m.readLocalDetach(filepath.Base(path))
+	if err != nil || intent == nil {
+		t.Fatal("intent fixture missing", err)
+	}
+	invoke(t, m, localDetachOp, localDetachRequest{"tn", "leave"})
+	if err := os.WriteFile(path, marshal(intent), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m.Close()
+	again, err := Open(m.path, b, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Close()
+	ack, err := again.readLocalDetach(filepath.Base(path))
+	if err != nil || ack == nil || !ack.Consumed || ack.OperationID != intent.OperationID || again.store.Tailnets["tn"] != nil {
+		t.Fatal("restart failed to acknowledge the same committed detach", err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	initStore(t, again, a)
+	if err := again.ApplyRoster(snapshot, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, marshal(ack), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = again.Execute(context.Background(), request(localDetachOp, localDetachRequest{"tn", "leave"}))
+	if Code(err) != "MEMBERSHIP_STORE_INVALID" || !again.Readiness().Member {
+		t.Fatal("an old acknowledgement affected the replacement binding", err)
+	}
+}
+
+func TestAuthorityFingerprintBindsEveryPinField(t *testing.T) {
+	pin := Authority{"mémber:alpha", "d:42", "master:\x00key", "server:key", "tcp://lab.invalid:1#synthetic", 7448}
+	const expected = "b39c285031a880c8e5c5e3c7bf1102fdc839f429874e854a04d437403060f2b1"
+	if got := authorityFingerprint(pin); got != expected {
+		t.Fatalf("fingerprint vector = %s", got)
+	}
+	for _, mutate := range []func(*Authority){
+		func(p *Authority) { p.Owner += "x" },
+		func(p *Authority) { p.DeviceID += "x" },
+		func(p *Authority) { p.MasterPublic += "x" },
+		func(p *Authority) { p.ServerPublic += "x" },
+		func(p *Authority) { p.Address += "x" },
+		func(p *Authority) { p.ControlPort++ },
+	} {
+		changed := pin
+		mutate(&changed)
+		if authorityFingerprint(changed) == expected {
+			t.Fatal("pin field did not affect the fingerprint")
+		}
+	}
+}
+
 func TestStrictWire(t *testing.T) {
 	for _, data := range []string{`{"v":7,"op":"roster-fetch","params":{"tailnetId":"tn"}}`, `{"v":7,"op":"roster-fetch","requestId":"r","params":{"tailnetId":"tn","tailnetId":"other"}}`, `{"v":7,"op":"roster-fetch","requestId":"r","params":{"tailnetId":"tn","extra":1}}`} {
 		if _, err := Parse([]byte(data), false); err == nil {

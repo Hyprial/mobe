@@ -174,6 +174,8 @@ class OrgNetworkService(TailnetLifecycle):
         leave_authority_pin: Callable[[str], str | None] | None = None,
         leave_clear_redemption: Callable[[str], None] | None = None,
         leave_notice: Callable[[str, str], None] | None = None,
+        leave_prepare_detach: Callable[[str, str, str, str, str], None] | None = None,
+        leave_settle_detach: Callable[[str, str | None], None] | None = None,
     ) -> None:
         self._fs = fs
         self._home = Path(home)
@@ -222,6 +224,8 @@ class OrgNetworkService(TailnetLifecycle):
         self._leave_authority_pin = leave_authority_pin
         self._leave_clear_redemption = leave_clear_redemption
         self._leave_notice = leave_notice
+        self._leave_prepare_detach = leave_prepare_detach
+        self._leave_settle_detach = leave_settle_detach
         self._join_tokens = JoinTokenLedger(self._home / "org" / "join-consumed.json")
 
     @serialized_create
@@ -457,6 +461,7 @@ class OrgNetworkService(TailnetLifecycle):
             },
         }
 
+    @serialized_create
     def execute(self, link: str) -> dict[str, Any]:
         """Decode a link and run its declarative join workflow (§2.5)."""
         return execute_join(self, decode_invite(link))
@@ -466,7 +471,6 @@ class OrgNetworkService(TailnetLifecycle):
         return self.execute(link)
 
     def _validate_join(self, parsed: InviteLink) -> tuple[tuple[BootstrapStep, ...], DeviceRecord]:
-        require_settled_departure(self, parsed.org)
         try:
             record = self._require_device_record()
         except (OSError, ValueError) as error:
@@ -479,13 +483,18 @@ class OrgNetworkService(TailnetLifecycle):
             )
         if not parsed.tailnet or parsed.tailnet["owner"] != self._owner:
             raise OrgNetworkError("INVITE_INVALID", "invitation is addressed to another user")
+        tailnet_id = link_tailnet_id(parsed)
+        require_settled_departure(self, parsed.org, tailnet_id)
         verify_sub_org_join_link(self, parsed)
         try:
             steps = parse_bootstrap_yaml(parsed.workflow_yaml)
         except ValueError as error:
             raise OrgNetworkError(ipc_errors.INVALID_ARGUMENT, "invitation workflow is invalid") from error
+        if self._leave_settle_detach is not None:
+            self._leave_settle_detach(tailnet_id, None)
         return steps, record
 
+    @serialized_create
     def leave(self, org: str, *, confirmed: bool = False,
               operation_id: str | None = None, device_ids: list[str] | None = None) -> dict[str, Any]:
         """Preview or confirm the member's local departure from ``org``."""

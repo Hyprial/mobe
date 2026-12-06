@@ -264,7 +264,7 @@ func ValidateResult(op string, data []byte) error {
 		value = &RevokeResult{}
 	case "membership-status":
 		value = &Status{}
-	case "org-leave-notice":
+	case "org-leave-notice", localDetachOp:
 		value = &struct{}{}
 	case admissionFetchOp:
 		var result AdmissionFetchResult
@@ -316,7 +316,7 @@ func ValidateResult(op string, data []byte) error {
 }
 func IsOp(op string) bool {
 	switch op {
-	case "membership-init", "roster-fetch", "member-announce", "member-revoke", "membership-status", "invite-create", "invite-redeem", "authority-repin", "tailnet-shutdown", "tailnet-forget", "org-leave-notice", admissionFetchOp:
+	case "membership-init", "roster-fetch", "member-announce", "member-revoke", "membership-status", "invite-create", "invite-redeem", "authority-repin", "tailnet-shutdown", "tailnet-forget", "org-leave-notice", admissionFetchOp, localDetachOp:
 		return true
 	}
 	return false
@@ -389,6 +389,8 @@ func Parse(data []byte, remote bool) (Request, error) {
 		p = &ForgetParams{}
 	case "org-leave-notice":
 		p = &LeaveNoticeParams{}
+	case localDetachOp:
+		p = &localDetachRequest{}
 	case admissionFetchOp:
 		p = &AdmissionFetchParams{}
 	}

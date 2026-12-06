@@ -44,12 +44,17 @@ def _stale() -> None:
     raise OrgNetworkError("REMOVAL_CONFIRMATION_STALE", "Preview this departure and confirm its exact operation.")
 
 
-def require_settled_departure(service: Any, org: str) -> None:
+def require_settled_departure(service: Any, org: str, tailnet_id: str) -> None:
     from ..service import OrgNetworkError
 
-    operation = _load(_path(service._home, org))
-    if operation is not None and operation["receipt"]["phase"] == "orgfs-pending":
-        raise OrgNetworkError("unavailable", "Finish the local org departure before rejoining.")
+    path = _path(service._home, org)
+    for candidate in path.parent.glob("*.json"):
+        operation = _load(candidate)
+        if operation is None or operation["receipt"]["phase"] != "orgfs-pending":
+            continue
+        receipt = operation["receipt"]
+        if candidate == path or receipt["tailnetId"] == tailnet_id:
+            raise OrgNetworkError("unavailable", "Finish the local org departure before rejoining.")
 
 
 def _binding(service: Any, org: str, space: Any) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -96,26 +101,34 @@ def _finish(service: Any, path: Path, operation: dict[str, Any]) -> dict[str, An
     receipt = operation["receipt"]
     if service._discard_member_replicas is None:
         raise OrgNetworkError("unavailable", "Local organization replica cleanup is unavailable.")
+    exclusive = not _has_other_tailnet_reference(service, receipt)
+    prepare = service._leave_prepare_detach
+    if exclusive and prepare is not None:
+        prepare(receipt["tailnetId"], receipt["operationId"], receipt["owner"],
+                operation["binding"]["nodeId"], receipt["authorityDeviceId"])
     service._discard_member_replicas(
         receipt["org"], receipt["spaceId"], operation["binding"]["aclId"],
         expected_owner=operation["binding"]["spaceOwner"], operation_id=receipt["operationId"],
     )
     add_left_org(service._home, receipt["org"])
-    _clear_exclusive_redemption(service, receipt)
+    if exclusive:
+        if service._leave_settle_detach is not None:
+            service._leave_settle_detach(receipt["tailnetId"], receipt["operationId"])
+        elif service._leave_clear_redemption is not None:
+            service._leave_clear_redemption(receipt["tailnetId"])
     receipt = {**receipt, "phase": "complete"}
     _save(path, {**operation, "receipt": receipt})
     return receipt
 
 
-def _clear_exclusive_redemption(service: Any, receipt: dict[str, Any]) -> None:
-    if service._leave_clear_redemption is None:
-        return
-    tailnet_id = receipt["tailnetId"]
+def _has_other_tailnet_reference(service: Any, receipt: dict[str, Any]) -> bool:
     for org in service._orgs():
         space = service._require_space(org)
-        if effective_tailnet_id(service._fs, service._home, org, space_id=space.space_id) == tailnet_id:
-            return
-    service._leave_clear_redemption(tailnet_id)
+        if space.space_id == receipt["spaceId"]:
+            continue
+        if effective_tailnet_id(service._fs, service._home, org, space_id=space.space_id) == receipt["tailnetId"]:
+            return True
+    return False
 
 
 def leave_org(

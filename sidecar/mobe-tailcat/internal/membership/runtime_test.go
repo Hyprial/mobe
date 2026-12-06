@@ -3,7 +3,9 @@ package membership
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -434,6 +436,266 @@ func TestMultiTailnetAdmissionAndExpiry(t *testing.T) {
 	if again.Readiness().Member || again.Admits(d) {
 		t.Fatal("restart restored lease")
 	}
+}
+
+func TestLocalTailnetDetachConsumesOnlyConfirmedBinding(t *testing.T) {
+	a, b, c := identity("a"), identity("b"), identity("c")
+	for _, mode := range []string{"live", "offline-start", "revoked"} {
+		t.Run(mode, func(t *testing.T) {
+			m := openTest(t, b)
+			initStore(t, m, a)
+			invoke(t, m, "membership-init", InitParams{"second", "other", authority(c), Migration{"new", "", true}, []Member{}})
+			peer, otherPeer := key.NewNode().Public().String(), key.NewNode().Public().String()
+			remote, unrelated, local := row(a), row(c), row(b)
+			remote.ClientPublicByServer[b.ServerPublic] = peer
+			unrelated.ClientPublicByServer[b.ServerPublic] = otherPeer
+			if mode == "revoked" {
+				local.State, local.Address = "tombstone", ""
+			}
+			for _, snapshot := range []Roster{
+				{TailnetID: "tn", Authority: authority(a), Revision: 1, Members: []Member{remote, local}, LeaseSeconds: 300},
+				{TailnetID: "other", Authority: authority(c), Revision: 1, Members: []Member{unrelated, row(b)}, LeaseSeconds: 300},
+			} {
+				if err := m.ApplyRoster(snapshot, time.Now()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if m.Admits(peer) == (mode == "revoked") || !m.Admits(otherPeer) {
+				t.Fatal("fixture admission mismatch")
+			}
+			p := map[string]string{"tailnetId": "tn", "operationId": "leave"}
+			ctx := context.Background()
+			for id, op := range map[string]string{"tn": "departing", "other": "preserved"} {
+				_, err := m.Execute(ctx, request("member-announce", AnnounceParams{op, id, b.Address, map[string]string{}}))
+				if Code(err) != "AUTHORITY_UNREACHABLE" || m.expanded[op].TailnetID != id {
+					t.Fatal("fixture failed to freeze an announcement", err)
+				}
+			}
+			if _, err := m.Execute(ctx, request("tailnet-detach-local", p)); Code(err) != "CONFIRMATION_REQUIRED" {
+				t.Fatal("detach without a confirmed intent", err)
+			}
+			path := writeTestDetach(t, m, "tn", "leave", b, authority(c))
+			if _, err := m.Execute(ctx, request("tailnet-detach-local", p)); Code(err) != "AUTHORITY_PIN_MISMATCH" {
+				t.Fatal("detach accepted a different pin", err)
+			}
+			writeTestDetach(t, m, "tn", "leave", b, authority(a))
+			changed := 0
+			m.SetHooks(func(id string, _ uint64, _ string) {
+				if id != "tn" || m.Admits(peer) || m.AllowsAddress(a.Address) || !m.Admits(otherPeer) {
+					t.Error("detach hook observed stale or unrelated admission change")
+				}
+				changed++
+			}, nil)
+			if mode != "offline-start" {
+				invoke(t, m, "tailnet-detach-local", p)
+				invoke(t, m, "tailnet-detach-local", p)
+				if changed != 1 {
+					t.Fatal("detach must signal the live admission change once", changed)
+				}
+			}
+			storePath := m.path
+			m.Close()
+			for range 2 {
+				again, err := Open(storePath, b, nil, func(_ context.Context, pin Authority) (net.Conn, error) {
+					if pin != authority(c) {
+						t.Error("startup refresh dialed the detached authority")
+					}
+					return nil, fail("AUTHORITY_UNREACHABLE")
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				again.Refresh(ctx)
+				if len(again.store.Tailnets) != 1 || again.store.Tailnets["other"] == nil || again.Admits(peer) {
+					t.Fatal("startup retained detached admission or lost unrelated roster")
+				}
+				for _, receipt := range again.store.Operations {
+					if receipt.TailnetID == "tn" {
+						t.Fatal("startup retained detached operation")
+					}
+				}
+				if len(again.expanded) != 1 || again.expanded["preserved"].TailnetID != "other" {
+					t.Fatal("startup retained detached announcements or dropped unrelated ones")
+				}
+				intent, err := again.readLocalDetach(filepath.Base(path))
+				if err != nil || intent == nil || !intent.Consumed {
+					t.Fatal("startup did not persist detach completion", err)
+				}
+				again.Close()
+			}
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestLocalTailnetDetachRefusesAuthorityAndWrongIdentity(t *testing.T) {
+	a, b := identity("a"), identity("b")
+	m := openTest(t, a)
+	initStore(t, m, a, a, b)
+	ctx := context.Background()
+	p := map[string]string{"tailnetId": "tn", "operationId": "leave"}
+	writeTestDetach(t, m, "tn", "leave", b, authority(a))
+	if _, err := m.Execute(ctx, request("tailnet-detach-local", p)); Code(err) != "MEMBER_CONFLICT" {
+		t.Fatal("detached for a different local identity", err)
+	}
+	writeTestDetach(t, m, "tn", "leave", a, authority(a))
+	if _, err := m.Execute(ctx, request("tailnet-detach-local", p)); Code(err) != "LAST_AUTHORITY_REFUSED" {
+		t.Fatal("detached the fixed authority", err)
+	}
+	r := request("tailnet-detach-local", p)
+	r.V, r.Sender = 1, &a
+	if _, err := Parse(marshal(r), true); Code(err) != "AUTHORITY_REQUIRED" {
+		t.Fatal("accepted detach on remote control", err)
+	}
+	if m.store.Tailnets["tn"] == nil {
+		t.Fatal("refused detach modified the roster")
+	}
+}
+
+func TestLocalTailnetDetachFencesInFlightRosterResults(t *testing.T) {
+	a, b := identity("a"), identity("b")
+	for _, remoteCode := range []string{"", "MEMBER_REVOKED"} {
+		t.Run("remote-"+remoteCode, func(t *testing.T) {
+			m := openTest(t, b)
+			initStore(t, m, a)
+			remote, local := row(a), row(b)
+			peer := key.NewNode().Public().String()
+			remote.ClientPublicByServer[b.ServerPublic] = peer
+			snapshot := Roster{TailnetID: "tn", Authority: authority(a), Revision: 1, Members: []Member{remote, local}, LeaseSeconds: 300}
+			if err := m.ApplyRoster(snapshot, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			client, server := net.Pipe()
+			defer server.Close()
+			m.dial = func(context.Context, Authority) (net.Conn, error) { return client, nil }
+			executed := make(chan error, 1)
+			go func() {
+				_, err := m.Execute(ctx, request("roster-fetch", FetchParams{"tn"}))
+				executed <- err
+			}()
+			server.SetDeadline(time.Now().Add(5 * time.Second))
+			var old Request
+			if err := json.NewDecoder(server).Decode(&old); err != nil {
+				t.Fatal(err)
+			}
+			path := writeTestDetach(t, m, "tn", "leave", b, authority(a))
+			invoke(t, m, "tailnet-detach-local", map[string]string{"tailnetId": "tn", "operationId": "leave"})
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			initStore(t, m, a)
+			if err := m.ApplyRoster(snapshot, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			changed := 0
+			m.SetHooks(func(string, uint64, string) { changed++ }, nil)
+			oldLease := m.leases["tn"]
+			var remoteErr error
+			if remoteCode != "" {
+				remoteErr = fail(remoteCode)
+			}
+			if err := json.NewEncoder(server).Encode(response(old, marshal(snapshot), remoteErr)); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-executed; err == nil {
+				t.Fatal("old response completed as the new binding")
+			}
+			if !m.Admits(peer) || m.leases["tn"] != oldLease || m.codes["tn"] != "" || changed != 0 {
+				t.Fatal("old response changed the new binding")
+			}
+		})
+	}
+}
+
+func TestLocalTailnetDetachFencesInFlightRedemption(t *testing.T) {
+	a, b := identity("a"), identity("b")
+	m := openTest(t, b)
+	initStore(t, m, a)
+	snapshot := Roster{TailnetID: "tn", Authority: authority(a), Revision: 1, Members: []Member{row(a), row(b)}, LeaseSeconds: 300}
+	if err := m.ApplyRoster(snapshot, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	servers := make(chan net.Conn)
+	m.dial = func(ctx context.Context, _ Authority) (net.Conn, error) {
+		client, server := net.Pipe()
+		select {
+		case servers <- server:
+			return client, nil
+		case <-ctx.Done():
+			client.Close()
+			server.Close()
+			return nil, ctx.Err()
+		}
+	}
+	invitation := RedeemParams{OperationID: "old-join", Invite: InviteV2{2, "tn", authority(a), "id", "token", b.Owner, time.Now().Add(time.Minute).UnixMilli()}}
+	done := make(chan error, 1)
+	go func() {
+		_, err := m.Execute(ctx, request("invite-redeem", invitation))
+		done <- err
+	}()
+	accept := func(op string) (net.Conn, Request) {
+		t.Helper()
+		select {
+		case server := <-servers:
+			t.Cleanup(func() { server.Close() })
+			server.SetDeadline(time.Now().Add(5 * time.Second))
+			var r Request
+			if err := json.NewDecoder(server).Decode(&r); err != nil || r.Op != op {
+				t.Fatalf("expected %s: %v", op, err)
+			}
+			return server, r
+		case <-ctx.Done():
+			t.Fatal("request never reached the authority", op)
+			return nil, Request{}
+		}
+	}
+	server, r := accept("invite-redeem")
+	redeemed := snapshot
+	redeemed.DeviceID = b.DeviceID
+	if err := json.NewEncoder(server).Encode(response(r, marshal(redeemed), nil)); err != nil {
+		t.Fatal(err)
+	}
+	server, r = accept("roster-fetch")
+	path := writeTestDetach(t, m, "tn", "leave", b, authority(a))
+	m.SetHooks(func(string, uint64, string) {
+		intent, err := m.readLocalDetach(filepath.Base(path))
+		if err != nil || intent == nil || intent.Consumed || m.Readiness().Member {
+			t.Fatal("durable acknowledgement preceded live admission cleanup", err)
+		}
+	}, nil)
+	m.Expire()
+	intent, err := m.readLocalDetach(filepath.Base(path))
+	if err != nil || intent == nil || !intent.Consumed || m.store.Tailnets["tn"] != nil {
+		t.Fatal("expiration tick did not consume detach while the request was in flight", err)
+	}
+	if err := json.NewEncoder(server).Encode(response(r, marshal(snapshot), nil)); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; Code(err) != "MEMBERSHIP_NOT_INITIALIZED" || m.store.Tailnets["tn"] != nil {
+		t.Fatal("late redemption recreated the detached roster", err)
+	}
+}
+
+func writeTestDetach(t *testing.T, m *Manager, id, op string, self Sender, pin Authority) string {
+	t.Helper()
+	dir := m.path + ".detach"
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, fmt.Sprintf("%x.json", sha256.Sum256([]byte(id))))
+	if err := os.WriteFile(path, marshal(map[string]any{
+		"tailnetId": id, "operationId": op, "owner": self.Owner, "deviceId": self.DeviceID,
+		"authorityDeviceId": pin.DeviceID, "authorityFingerprint": authorityFingerprint(pin),
+	}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 func TestTailnetShutdownIsConfirmedAuthorityTerminalAndRevokesMembers(t *testing.T) {
