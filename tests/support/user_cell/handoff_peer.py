@@ -11,7 +11,7 @@ from dataclasses import asdict
 from pathlib import Path
 from types import SimpleNamespace
 
-from mobe.core.app.application.wiring.transport import _WiringTransportMixin
+from mobe.core.app.application import DaemonApplication
 from mobe.core.app.composition.cells.spaces import CellSpaces
 from mobe.core.app.user_key.ipc import signer_for
 from mobe.core.domain.cells.codec import decode, encode
@@ -134,7 +134,7 @@ class Peer:
         )
         self.observed = ObservedTransport(self.net)
         self.keys = KeySpace()
-        self.sender = _WiringTransportMixin._selected_user_sender(
+        self.sender = DaemonApplication._selected_user_sender(
             self.app, self.observed, self.keys
         )
         self.listener = None
@@ -166,7 +166,7 @@ class Peer:
                 params={"user.issuer": IDENTITY.issuer},
             )
         )
-        self.service = _WiringTransportMixin._user_device_delivery(
+        self.service = DaemonApplication._user_device_delivery(
             self.app, lambda: self.registry
         )
         self.listener = self.service.listen(self.net, self.keys)
