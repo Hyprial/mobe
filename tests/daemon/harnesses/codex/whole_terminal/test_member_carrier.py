@@ -50,7 +50,15 @@ class SubmissionPort:
 
     def deliveries(self, *, after=0, limit=100):
         with self.lock:
-            return [dict(row) for row in self.rows.values() if row['seq'] > after][:limit]
+            return [dict(r) for r in self.rows.values() if r.get('member', 'primary') == 'primary' and r['seq'] > after][:limit]
+
+    def worker_params(self, method, params):
+        if method == 'message.pending.batch':
+            assert not params or set(params) == {'cursor'}
+            with self.lock:
+                if not params and self.rows:
+                    return {'afterCursor': next(reversed(self.rows.values()))['batchCursor']}
+        return params
 
 
 @pytest.mark.parametrize('ticket', [{'reserved': False, 'attempt': 1}, {'reserved': True, 'attempt': 2}, None])
@@ -77,7 +85,8 @@ def test_incomplete_inbox_history_never_invalidates_a_cached_attempt(tmp_path):
         visited.append(after)
         if after:
             raise ConnectionError('second page unavailable')
-        return [dict(seq=i, state='occupied', batchCursor='occupied', messageIds=[f'k{i}']) for i in range(1, limit + 1)]
+        return [dict(seq=i, state='unknown', launchId=port.launch, deliveryId=f'k{i}', batchCursor=f'c{i}',
+                     messageIds=[f'k{i}'], attempt=1, turnId=None) for i in range(1, limit + 1)]
 
     port.deliveries = page
     cache = tmp_path / 'launch' / 'carrier.db'
@@ -110,7 +119,7 @@ def test_new_work_never_hidden_by_local_or_neighboring_record(tmp_path, socket_r
     binding = MemberCarrierBinding(ACTOR, 'primary', 'launch-a', THREAD_ID, 4242, 'birth')
     worker.add_pending({'messageId': 'new'})
     if other_member:
-        port.rows['other'] = dict(seq=1, messageIds=['other'], state='occupied', batchCursor='their-cursor')
+        port.rows['other'] = dict(seq=1, member='neighbor', messageIds=['other'], state='unknown', batchCursor='their-cursor')
         worker.add_pending({'messageId': 'other'})
     else:
         store = adapter.CodexCarrierStore(cache)
@@ -122,7 +131,10 @@ def test_new_work_never_hidden_by_local_or_neighboring_record(tmp_path, socket_r
             store.close()
 
     def scoped(method, params):
+        params = port.worker_params(method, params)
         result = worker.request(method, params)
+        if method == 'message.pending.list':
+            result['messages'] = [r for r in result['messages'] if r['messageId'] != 'other']
         if method == 'message.pending.batch' and (params.get('afterCursor') == 'their-cursor' or params.get('cursor') == 'fresh'):
             rows = [r for r in result['items'] if r['messageId'] == 'new']
             result.update(items=rows, itemCount=len(rows), cursor='fresh', delivery={'text': 'new'})
@@ -244,6 +256,7 @@ def test_member_rebind_keeps_receipts_and_refreshes_live_native_turns(tmp_path, 
         calls.append((method, dict(params)))
         assert method in {"message.pending.list", "message.pending.batch", "message.settle_hint", "message.ack"}
         assert not {"actor", "sessionRef", "member"}.intersection(params)
+        params = submissions.worker_params(method, params)
         result = worker.request(method, params)
         if method == "message.settle_hint" and params["messageId"] == "kept":
             result.update(hint="keep", pending=True)
@@ -413,6 +426,7 @@ def test_explicit_retry_restores_original_batch_only(tmp_path, socket_root, befo
     worker.add_pending({'messageId': 'original'}, {'messageId': 'sibling'})
 
     def scoped(method, params):
+        params = submissions.worker_params(method, params)
         result = worker.request(method, params)
         if method == 'message.pending.batch':
             cursor = params.get('cursor') or ('younger' if params.get('afterCursor') == 'frozen' else 'frozen')

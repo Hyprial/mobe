@@ -274,7 +274,14 @@ def test_golden_codex_interactive_session_lifecycle_survives_daemon_restart() ->
     assert entry is not None
     assert entry.level is SupportLevel.NATIVE
     assert entry.mechanism == "app_server"
-    assert entry.note is None
+    assert entry.note is not None
+    assert "Linux verified" in entry.note
+    assert "same thread" in entry.note
+    assert "viewer detach/reconnect" in entry.note
+    assert "macOS UNKNOWN" in entry.note
+    assert "macOS PTY" in entry.note
+    assert "Windows UNKNOWN" in entry.note
+    assert "Windows console" in entry.note
 
 
 @pytest.mark.parametrize(

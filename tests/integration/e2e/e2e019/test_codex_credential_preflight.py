@@ -53,7 +53,12 @@ class IsolatedCodexNode:
         executable = installed_hc_executable(load_bundled_hc_lock().version, self.home)
         executable.parent.mkdir(mode=0o700, parents=True)
         self.host_attempt = self.root / "host-attempt"
-        executable.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" > {shlex.quote(str(self.host_attempt))}\nexit 17\n")
+        executable.write_text(
+            "#!/bin/sh\n"
+            f"printf '%s\\n' \"$@\" > {shlex.quote(str(self.host_attempt))}\n"
+            "exit 17\n",
+            encoding="utf-8",
+        )
         executable.chmod(0o700)
         codex_probe = self.root / "codex"
         codex_probe.write_text("#!/bin/sh\nexit 18\n")
@@ -181,6 +186,7 @@ class IsolatedCodexNode:
     def start_codex(
         self, name: str
     ) -> tuple[subprocess.CompletedProcess[str], dict[str, Any]]:
+        assert not self.host_attempt.exists()
         result = subprocess.run(
             [
                 sys.executable,
@@ -202,7 +208,12 @@ class IsolatedCodexNode:
             timeout=30,
             check=False,
         )
-        return result, json.loads(result.stdout)
+        payload = json.loads(result.stdout)
+        if payload.get("code") == "TERMINAL_HOST_UNAVAILABLE":
+            assert self.host_attempt.read_text().splitlines() == ["server", "start"]
+        else:
+            assert not self.host_attempt.exists()
+        return result, payload
 
 
 @pytest.fixture
@@ -224,11 +235,32 @@ def _assert_preflight_error(payload: dict[str, Any], *, reason: str, path: Path)
     return payload["error"]
 
 
-def _assert_start_advanced(node: IsolatedCodexNode, name: str) -> None:
-    assert not node.host_attempt.exists()
-    result, payload = node.start_codex(name)
+def _assert_command_error(
+    payload: dict[str, Any], *, reason: str, path: Path
+) -> str:
+    message = _assert_preflight_error(payload, reason=reason, path=path)
+    command = message.partition(". ")[2]
+    expected = f"mobe agent provider login codex --actor canonical-{reason}"
+    if reason == "empty":
+        expected += " --force"
+    assert command == expected
+    return command
+
+
+def _assert_manual_error(
+    payload: dict[str, Any], *, reason: str, path: Path
+) -> str:
+    instruction = _assert_preflight_error(payload, reason=reason, path=path)
+    assert "mobe agent provider login" not in json.dumps(payload)
+    if reason in {"not-regular", "inaccessible"}:
+        assert "repair the native credential manually" in instruction.lower()
+    return instruction
+
+
+def _assert_start_advanced(
+    result: subprocess.CompletedProcess[str], payload: dict[str, Any]
+) -> None:
     assert result.returncode == 1 and payload["code"] == "TERMINAL_HOST_UNAVAILABLE", payload
-    assert node.host_attempt.read_text().splitlines() == ["server", "start"]
 
 
 def _repair_with_credential(path: Path) -> None:
@@ -245,12 +277,10 @@ def test_real_start_classifies_missing_canonical_and_login_advances(
     first, payload = node.start_codex("canonical-missing")
 
     assert first.returncode == 1
-    message = _assert_preflight_error(payload, reason="missing", path=credential)
-    command = "mobe agent provider login codex --actor canonical-missing"
-    assert command in message
+    command = _assert_command_error(payload, reason="missing", path=credential)
     assert node.apply_command(command)["ok"] is True
 
-    _assert_start_advanced(node, "canonical-missing")
+    _assert_start_advanced(*node.start_codex("canonical-missing"))
 
 
 def test_real_start_classifies_empty_canonical_and_forced_login_advances(
@@ -264,12 +294,11 @@ def test_real_start_classifies_empty_canonical_and_forced_login_advances(
     first, payload = node.start_codex("canonical-empty")
 
     assert first.returncode == 1
-    message = _assert_preflight_error(payload, reason="empty", path=credential)
-    command = "mobe agent provider login codex --actor canonical-empty --force"
-    assert command in message
+    command = _assert_command_error(payload, reason="empty", path=credential)
+    assert "--force" in shlex.split(command)
     assert node.apply_command(command)["ok"] is True
 
-    _assert_start_advanced(node, "canonical-empty")
+    _assert_start_advanced(*node.start_codex("canonical-empty"))
 
 
 def test_real_start_classifies_permissions_and_chmod_advances(
@@ -282,11 +311,11 @@ def test_real_start_classifies_permissions_and_chmod_advances(
     first, payload = node.start_codex("canonical-permissions")
 
     assert first.returncode == 1
-    message = _assert_preflight_error(payload, reason="permissions", path=credential)
+    message = _assert_manual_error(payload, reason="permissions", path=credential)
     assert "owner-only" in message
     credential.chmod(0o600)
 
-    _assert_start_advanced(node, "canonical-permissions")
+    _assert_start_advanced(*node.start_codex("canonical-permissions"))
 
 
 def test_real_start_classifies_not_regular_and_manual_repair_advances(
@@ -298,11 +327,11 @@ def test_real_start_classifies_not_regular_and_manual_repair_advances(
     first, payload = node.start_codex("canonical-not-regular")
 
     assert first.returncode == 1
-    _assert_preflight_error(payload, reason="not-regular", path=credential)
+    _assert_manual_error(payload, reason="not-regular", path=credential)
     credential.rmdir()
     _repair_with_credential(credential)
 
-    _assert_start_advanced(node, "canonical-not-regular")
+    _assert_start_advanced(*node.start_codex("canonical-not-regular"))
 
 
 @pytest.mark.parametrize("initial", ["missing", "empty"])
@@ -319,13 +348,13 @@ def test_real_start_classifies_shared_target_and_manual_repair_advances(
     first, payload = node.start_codex(f"shared-{initial}")
 
     assert first.returncode == 1
-    instruction = _assert_preflight_error(
+    instruction = _assert_manual_error(
         payload, reason="shared-target", path=target
     )
     assert "shared credential target" in instruction
     _repair_with_credential(target)
 
-    _assert_start_advanced(node, f"shared-{initial}")
+    _assert_start_advanced(*node.start_codex(f"shared-{initial}"))
 
 
 def test_real_start_classifies_inaccessible_and_manual_repair_advances(
@@ -344,8 +373,8 @@ def test_real_start_classifies_inaccessible_and_manual_repair_advances(
         parent.chmod(0o700)
 
     assert first.returncode == 1
-    _assert_preflight_error(payload, reason="inaccessible", path=canonical)
+    _assert_manual_error(payload, reason="inaccessible", path=canonical)
     _repair_with_credential(credential)
 
-    _assert_start_advanced(node, "canonical-inaccessible")
+    _assert_start_advanced(*node.start_codex("canonical-inaccessible"))
     assert stat.S_IMODE(parent.stat().st_mode) == 0o700

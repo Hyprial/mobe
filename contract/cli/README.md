@@ -127,11 +127,20 @@ transcript may have a retained `sessionRef` with no native history to resume.
 Codex attaches only to the TUI; the daemon owns the companion app-server.
 Resume an existing Agent with `mobe agent start codex --name AGENT --resume THREAD_ID`
 (and `--member MEMBER` when applicable). The requested thread is not replaced
-with a fresh one. After an orderly daemon restart, the new daemon adopts the live
-TUI and app-server and keeps the same thread. This is the native `app_server`
-`SESSION_LIFECYCLE` capability; Linux adoption and local viewer detach/reconnect
-have been verified. It does not attest to Windows viewer support or a successful
-authenticated model turn. The CLI does not choose the remote endpoint or disable approvals.
+with a fresh one. Interactive Codex declares `SESSION_LIFECYCLE` as `NATIVE`
+through `app_server`.
+
+- **Linux verified.** After an orderly daemon restart, the new daemon adopted
+  the live TUI and app-server on the same thread. The local PTY viewer detached,
+  restored terminal settings, and reconnected to the same pair.
+- **macOS UNKNOWN.** Verification requires the same restart, thread identity,
+  and viewer detach/reconnect checks on a native macOS PTY.
+- **Windows UNKNOWN.** Verification requires working local IPC for hc and Codex,
+  terminal handoff to a native Windows console, and the same restart, thread
+  identity, and viewer detach/reconnect checks there.
+
+The Linux verification ran offline. Authenticated model turns remain unverified.
+The CLI does not choose the remote endpoint or disable approvals.
 
 ## PAC launch validation
 

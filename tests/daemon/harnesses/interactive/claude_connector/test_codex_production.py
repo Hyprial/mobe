@@ -41,7 +41,8 @@ def adopted_pair(rig, monkeypatch, tmp_path):
 
     def create_carrier(server, *, binding, state_path, **kwargs):
         assert binding.session_ref == session and Path(state_path).parent.is_dir()
-        item = SimpleNamespace(started=False, stopped=False, submission_port=kwargs.get('submission_port'))
+        item = SimpleNamespace(started=False, stopped=False, submission_port=kwargs['submission_port'],
+                               worker_request=kwargs['worker_request'])
         item.start = lambda: setattr(item, 'started', True)
         def stop(*, disconnect):
             item.stopped = True
@@ -118,13 +119,9 @@ def test_submission_port_binds_attempts_to_the_current_member(adopted_pair, monk
     assert port.confirm('original', 3, 'turn') is inbox.confirm_member_delivery.return_value
     inbox.confirm_member_delivery.assert_called_once_with(*args, 3, 'turn')
     own = {'seq': 11, 'member': binding.member, 'state': 'retry_authorized', 'attempt': 2}
-    other = dict(own, seq=12, member='other', deliveryId='first', messageIds=['first', 'next'],
-                 batchCursor='signed-next', turnId='other-turn', launchId='other-launch')
-    inbox.member_deliveries.return_value = [own, other]
-    assert port.deliveries(after=10, limit=2) == [own, {
-        'seq': 12, 'state': 'occupied', 'messageIds': ['first', 'next'], 'batchCursor': 'signed-next',
-    }]
-    inbox.member_deliveries.assert_called_once_with(binding.actor, after=10, limit=2)
+    inbox.member_deliveries.return_value = [own]
+    assert port.deliveries(after=10, limit=2) == [own]
+    inbox.member_deliveries.assert_called_once_with(binding.actor, binding.member, after=10, limit=2)
     monkeypatch.setattr(process, '_current', lambda: None)
     with pytest.raises(DaemonRequestError):
         port.reserve('original', ('original',), 'signed-cursor')
@@ -145,8 +142,32 @@ def test_bound_port_uses_the_real_inbox_key_and_retry_attempt(adopted_pair, monk
     keys = (binding.actor,)
     port = process.relay.carrier.submission_port
     monkeypatch.setattr(owner.app, '_consumer_read_keys', lambda actor: (actor,), raising=False)
-    assert inbox.receive(replace(_message('original'), recipient=binding.actor)).accepted
-    batch = capture_batch(inbox, binding.actor, keys=keys)
+    actor = binding.actor
+    foreign = 'foreign-original-key'
+    assert inbox.receive(replace(_message(foreign), recipient=actor)).accepted
+    first = capture_batch(inbox, actor, keys=keys)
+    assert inbox.reserve_member_delivery(actor, 'other', 'launch-a', foreign, (foreign,), batch_cursor=first.cursor,
+                                         recipient_keys=keys)['reserved']
+    assert inbox.retry_member_delivery(actor, 'other', foreign, 1)['authorized']
+    assert inbox.receive(replace(_message('original'), recipient=actor)).accepted
+
+    def worker(method, params):
+        if method == 'message.pending.list':
+            return {'ok': True, 'messages': [{'messageId': key} for key in (foreign, 'original')]}
+        return capture_batch(inbox, actor, keys=keys, after_token=params.get('afterCursor'),
+                             cursor_token=params.get('cursor')).response
+
+    monkeypatch.setattr(process.relay, 'worker', worker)
+    assert port.deliveries() == []
+    request = process.relay.carrier.worker_request
+    assert request('message.pending.list', {})['messages'] == [{'messageId': 'original'}]
+    response = request('message.pending.batch', {})
+    assert [row['messageId'] for row in response['items']] == ['original']
+    assert foreign not in str(response) and first.cursor not in str(response)
+    assert not request('message.pending.batch', {'cursor': first.cursor}).get('items')
+    assert not port.reserve(foreign, (foreign,), first.cursor, expected_attempt=1)['reserved']
+    batch = capture_batch(inbox, actor, keys=keys, cursor_token=response['cursor'])
+    assert batch.cursor == response['cursor'] and batch.message_ids == ('original',)
     assert port.reserve('original', ('original',), batch.cursor) == {'reserved': True, 'attempt': 1}
     row, = port.deliveries()
     assert (row['member'], row['state'], row['deliveryId']) == (binding.member, 'unknown', 'original')

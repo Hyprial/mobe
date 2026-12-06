@@ -49,10 +49,45 @@ class _BoundSubmissionPort:
 
     def deliveries(self, *, after=0, limit=100):
         owner, binding = self._bound()
-        rows = owner.inbox.member_deliveries(binding.actor, after=after, limit=limit)
-        return [row if row['member'] == binding.member else {
-            'seq': row['seq'], 'messageIds': row['messageIds'], 'batchCursor': row['batchCursor'], 'state': 'occupied',
-        } for row in rows]
+        return owner.inbox.member_deliveries(binding.actor, binding.member, after=after, limit=limit)
+
+    def _occupancy(self):
+        owner, binding = self._bound()
+        foreign_ids, foreign_cursors = set(), set()
+        after, successor = 0, None
+        while True:
+            rows = owner.inbox.member_deliveries(binding.actor, after=after, limit=100)
+            for row in rows:
+                successor = row['batchCursor'] or successor
+                if row['member'] != binding.member:
+                    foreign_ids.update(row['messageIds'])
+                    foreign_cursors.add(row['batchCursor'])
+            if len(rows) < 100:
+                return foreign_ids, foreign_cursors, successor
+            after = rows[-1]['seq']
+
+    def request(self, method, params):
+        if method == 'message.pending.list' and not params:
+            result = self._relay.worker(method, {})
+            if result.get('ok'):
+                foreign, _, _ = self._occupancy()
+                return {**result, 'messages': [m for m in result['messages'] if m['messageId'] not in foreign]}
+            return result
+        foreign, cursors, successor = self._occupancy()
+        if method in ('message.ack', 'message.settle_hint') and set(params) == {'messageId'}:
+            if params['messageId'] not in foreign:
+                return self._relay.worker(method, params)
+        if method == 'message.pending.batch' and (not params or set(params) == {'cursor'}):
+            if params and params['cursor'] in cursors:
+                return {'ok': False}
+            selection = params or ({'afterCursor': successor} if successor else {})
+            result = self._relay.worker(method, selection)
+            if result.get('ok'):
+                foreign, cursors, _ = self._occupancy()
+                if result.get('cursor') in cursors or any(m['messageId'] in foreign for m in result['items']):
+                    return {'ok': False}
+            return result
+        return {'ok': False}
 
 
 class _DaemonCarrier:
@@ -95,10 +130,11 @@ class _DaemonCarrier:
         from mobe.core.edge.adapters.harness.codex.interface import create_member_carrier
 
         process = self.process
+        port = _BoundSubmissionPort(self)
         carrier = create_member_carrier(
-            self.client, binding=process.binding, report_request=self.report, worker_request=self.worker,
+            self.client, binding=process.binding, report_request=self.report, worker_request=port.request,
             state_path=process.directory / 'carrier.sqlite3', actor_host=process.connector.actor_host,
-            logger=process.connector.app._logger.bind(component='codex-carrier'), submission_port=_BoundSubmissionPort(self),
+            logger=process.connector.app._logger.bind(component='codex-carrier'), submission_port=port,
         )
         try:
             carrier.start()
