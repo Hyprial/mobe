@@ -12,6 +12,7 @@
 | [actions.md](actions.md) | N2 稳定动作表：每个动作对应的契约方法或「无」 |
 | [provider-settings.md](provider-settings.md) | 模型 provider 页的实施细节：状态、方法、错误码文案、秘密处理、代码去留、待对齐问题 |
 | [gaps.md](gaps.md) | 除 provider 页外的功能缺口清单（G-xx），以及每项如何核对代码、出方案、与开发者确认、交设计师讨论 |
+| [decisions-2026-12-06.md](decisions-2026-12-06.md) | 2026-12-06 已确认的界面决定：recap 归属、动态卡片、mobé 头像、对象面板、创建与编辑 Agent、子组织 |
 | `prototype/mobe-prototype-v4*.html` | 设计师原件，未改一个字节 |
 | `prototype/provider-settings-v4.1.html` | 研发补齐的 provider 页细化稿（DEV-UI-001，待产品规范设计） |
 
