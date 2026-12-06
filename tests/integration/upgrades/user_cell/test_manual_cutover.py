@@ -12,10 +12,11 @@ from types import SimpleNamespace
 
 import pytest
 
+from mobe.core.domain.cells.kinds.user.interface import OutboundAttempts
 from mobe.core.domain.cells.user_agent.naming import is_user_agent
 from mobe.core.edge.adapters.platform.lark.credentials import identities
 from mobe.core.edge.adapters.storage.user_delivery.interface import (
-    OutboundAttempts,
+    SqliteDeliveryRows,
     UserDeliveryLedger,
 )
 from mobe.identity import read_device_record, read_home_binding
@@ -210,7 +211,7 @@ def test_cold_cutover_and_rollback(case, tmp_path, monkeypatch):
             "device": "d." + sample["inventory"]["device"]["deviceUid"],
             "epoch": 1,
         }
-        attempts = OutboundAttempts(working / journal)
+        attempts = OutboundAttempts(SqliteDeliveryRows(working / journal, OutboundAttempts.tables))
         assert attempts.reserve(
             "uc09-after-freeze", "fixture-content", destination
         ) == (True, destination, None)
