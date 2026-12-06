@@ -80,7 +80,7 @@ def handle_query(
     except _NoReply:
         return []
     except TeleportError as error:
-        body = encode_error_reply(key.op, key.operation_id, error)
+        body = encode_error_reply(key.op, key.operation_id, TeleportError(error.code, f"Target refused {key.op}"))
     return [(concrete, body)]
 
 

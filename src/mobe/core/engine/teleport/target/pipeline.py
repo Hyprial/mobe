@@ -20,9 +20,8 @@ BUNDLE_DIRNAME = "bundle"
 
 
 def _port_error(error: Exception, fallback: str, what: str) -> TeleportError:
-    if isinstance(error, TeleportError):
-        return error
-    return TeleportError(fallback, f"{what} failed: {type(error).__name__}: {error}")
+    code = error.code if isinstance(error, TeleportError) else fallback
+    return TeleportError(code, f"{what} failed")
 
 
 def unpack_and_verify(
@@ -36,12 +35,12 @@ def unpack_and_verify(
             stream,
             bundle_dir,
             total=receiver.persisted(operation_id),
-            invalid_stream=lambda message: TeleportError("TELEPORT_DIGEST_MISMATCH", message),
+            invalid_stream=lambda _: TeleportError("TELEPORT_DIGEST_MISMATCH", "Invalid bundle stream"),
         )
         try:
             manifest = validate_bundle(bundle_dir)
         except BundleError as error:
-            raise TeleportError("TELEPORT_DIGEST_MISMATCH", f"bundle refused: {error}") from error
+            raise TeleportError("TELEPORT_DIGEST_MISMATCH", "Bundle verification failed") from error
         sealed = manifest.as_dict().get("manifest_digest")
         if sealed != request.manifest_digest:
             raise TeleportError(

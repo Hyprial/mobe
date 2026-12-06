@@ -141,9 +141,17 @@ def pair() -> Iterator[Pair]:
     source = _daemon(root, "src", SOURCE_NODE, stubs, listen=endpoint)
     target = _daemon(root, "tgt", TARGET_NODE, stubs, connect=endpoint)
     try:
-        source.start()
-        target.start()
-        yield Pair(root, source, target, calls_log)
+        with socket.socket() as offline:
+            offline.bind(('127.0.0.1', 0))
+            addr = f'127.0.0.1:{offline.getsockname()[1]}'
+            for daemon in (source, target):
+                daemon.env['MAGPIE_ADDR'] = addr
+            magpie = stubs / 'magpie'
+            magpie.write_text(f'#!/bin/sh\necho "magpie $*" >> "{calls_log}"\nexit 1\n')
+            magpie.chmod(0o755)
+            source.start()
+            target.start()
+            yield Pair(root, source, target, calls_log)
     finally:
         _stop(source)
         _stop(target)

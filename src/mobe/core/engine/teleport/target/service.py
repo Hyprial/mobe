@@ -325,7 +325,7 @@ class TeleportTargetService:
             raise
         except Exception as error:
             raise TeleportError(
-                "TELEPORT_LANDING_FAILED", f"receive failed: {type(error).__name__}: {error}"
+                "TELEPORT_LANDING_FAILED", "The target could not receive this session"
             ) from error
 
     def _recheck_routines(self, names: list[str]) -> None:

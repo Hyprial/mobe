@@ -38,7 +38,7 @@ mobe/v1/agent-teleport/<targetNode>/<op>/<operationId>
 - 规范 JSON：键排序、分隔符 `,` `:` 无空白、`ensure_ascii=false`；同一头必得同一字节。
 - 体是原始字节，不使用 base64；只有 `chunk` 请求体非空。
 - 公共头字段：`v`（整数 1，布尔与 `1.0` 不算）、`op`、`operationId`（非空字符串）。
-- 应答头另有 `ok`（布尔）；`ok:false` 时有 `error: {code, message}`（均为字符串）。
+- 应答头另有 `ok`（布尔）；`ok:false` 时有 `error: {code, message}`（均为字符串）。目标只返回失败步骤与协议错误码。源端公开报错保留操作指引，不转发对端错误正文、私有路径或底层异常。
 - 业务失败用 `ok:false` 应答表达，不用传输层 reply error。
 - 任何畸形帧（长度前缀截断、头长度为 0 或越界、非 UTF-8/JSON、头非对象、缺公共字段、
   `v` 不为 1、`op` 未知、字段类型错误）都是 `TELEPORT_BAD_FRAME`。

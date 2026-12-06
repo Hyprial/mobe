@@ -1,13 +1,7 @@
 # Decision record (file header; no inline comments by repository rule):
 # - ``RegistryTargetHost`` adapts the teleport ``TargetHost`` port to this
-#   daemon's agent registry, activation and lifecycle.  ``land`` and
-#   ``activate`` reuse the P2 landing and ``RuntimeContextActivation`` exactly
-#   as the P2 target does; ``start`` and ``stop`` go through the daemon's own
-#   ``lifecycle.start`` and ``down`` entries, whose resume path already runs
-#   ``require_resumable_session``, the lifecycle create saga and
-#   ``strict_resume``.  They arrive as plain callables (``launch``, ``down``)
-#   so the adapter can be built without a daemon; a missing one raises
-#   ``TELEPORT_RUNTIME_UNSUPPORTED`` instead of pretending success.
+#   daemon's agent registry, activation and desired-state store. Receive
+#   acknowledges only after the local stopped launch record is durable.
 # - ``registry`` is the agent domain's own registry port (the same view the
 #   P2 landing uses), so a landed row is observed by the domain projection
 #   that ``lifecycle.start`` reads; ``activation_registry`` is the raw
@@ -153,10 +147,10 @@ class RegistryTargetHost:
                 harness=harness,
             )
         except LandingNameTaken as error:
-            raise TeleportError("TELEPORT_AGENT_EXISTS", str(error)) from error
+            raise TeleportError("TELEPORT_AGENT_EXISTS", "Agent already exists") from error
         except Exception as error:
             raise TeleportError(
-                "TELEPORT_LANDING_FAILED", f"{type(error).__name__}: {error}"
+                "TELEPORT_LANDING_FAILED", "Agent home could not be landed"
             ) from error
         row = self.registry.require(name)
         return Landed(

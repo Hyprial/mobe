@@ -10,9 +10,8 @@ Decision record:
   packed tar needs at least four ``TELEPORT_CHUNK_BYTES`` chunks.
 - Success is read from the daemons' own witnesses, never only from the
   teleport result: the target's identity row and ``ps`` connector, the landed
-  home's bytes, the target's ``lifecycle.start`` having resumed the original
-  session ref (the source's transcript must have landed under the target's
-  session root), the source's identity row and home directory being gone,
+  home's bytes, the target's stopped launch record and original session
+  ref (the transcript lands under the target's session root), the source's identity row and home directory being gone,
   and the stub log proving no ``ssh``/``rsync``/``scp`` (or the ``claude``
   stub) was ever invoked.
 - On failure every assertion message carries the full daemon reply so the

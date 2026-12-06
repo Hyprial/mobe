@@ -91,7 +91,7 @@ class AppSourceHost:
         except source_ops.AdmissionRefusal as error:
             raise _unsupported(
                 f"agent {record.actor!r} runs no managed headless worker on this "
-                f"node ({error}); start it first"
+                "node; start it first"
             ) from error
         spec = target.spec
         if spec is not None and spec.containerized:
@@ -124,7 +124,7 @@ class AppSourceHost:
         except AgentHomeError as error:
             if error.category == "not-provisioned":
                 return None
-            raise _unsupported(f"the home of {actor!r} is unusable: {error}") from error
+            raise _unsupported(f"the home of {actor!r} is unusable") from error
         return Path(receipt.path)
 
     def require_resumable(self, agent: SourceAgent) -> None:
@@ -135,7 +135,7 @@ class AppSourceHost:
             spec = source_ops.desired_spec(app, agent.name, agent.harness)
             app._require_resumable_session(spec, agent.session_ref)
         except DaemonRequestError as error:
-            raise _unsupported(str(error)) from error
+            raise _unsupported("The saved session could not be resumed") from error
 
     def quiesce(self, agent: SourceAgent) -> bool:
         app = self._app
