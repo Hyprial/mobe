@@ -112,6 +112,7 @@ class _ForwardingOpsMixin:
             on_slots_reported=lambda ids: record_tcp_slot_ports(self, ids),
             up_slots=lambda: slot_store_for_app(self).specs(),
             on_installed=getattr(self, "_service_admission_installed", None),
+            admission_provider=getattr(self, "_serve_org_admission", None),
         )
         self._forwarding_supervisor = supervisor
         supervisor.ensure_started()

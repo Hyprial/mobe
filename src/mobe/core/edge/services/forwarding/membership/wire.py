@@ -12,7 +12,7 @@ import json
 import re
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from mobe.kernel import ipc_errors
@@ -21,7 +21,7 @@ from ..policy import FORWARD_PROTOCOL_VERSION, ForwardingSidecarError, membershi
 
 OPERATIONS = frozenset({
     "membership-init", "roster-fetch", "member-announce", "member-revoke",
-    "membership-status", "invite-create", "invite-redeem", "authority-repin", "org-leave-notice",
+    "membership-status", "invite-create", "invite-redeem", "authority-repin", "org-leave-notice", "org-admission-fetch",
 })
 CAPABILITIES = frozenset({"tailnet-membership-v1", "tailnet-control-v1", "unix-inbound-v1"})
 CONTROL_FRAME_MAX_BYTES = 1 << 20
@@ -110,6 +110,47 @@ class MembershipWireMixin:
                 code='SIDECAR_PROTOCOL_MISMATCH',
             )
         self.readiness = dict(readiness)
+
+    def set_admission_description_provider(
+        self, provider: Callable[[str, str, str], dict[str, object] | None],
+    ) -> None:
+        self._admission_provider = provider
+
+    def _reply_to_admission_read(self, raw: bytes) -> bool:
+        if b'"org-admission-read"' not in raw or len(raw) > 1024 * 1024:
+            return False
+        try:
+            event = json.loads(raw, object_pairs_hook=unique_object)
+        except (UnicodeDecodeError, ValueError):
+            return False
+        if not isinstance(event, dict) or event.get("event") != "org-admission-read":
+            return False
+        request_id, data = event.get("requestId"), event.get("data")
+        if (
+            set(event) != {"v", "event", "requestId", "data"}
+            or event["v"] != FORWARD_PROTOCOL_VERSION
+            or not isinstance(request_id, str) or not request_id or len(request_id) > 128
+            or not isinstance(data, dict) or set(data) != {"tailnetId", "spaceId", "requester"}
+            or any(not isinstance(value, str) or not value or len(value) > 1024 for value in data.values())
+        ):
+            return True
+        provider = self._admission_provider
+        description = None
+        if provider is not None:
+            try:
+                description = provider(data["tailnetId"], data["spaceId"], data["requester"])
+            except Exception:
+                description = None
+        response = {"v": FORWARD_PROTOCOL_VERSION, "op": "org-admission-description",
+                    "requestId": request_id, "description": description}
+        if len(json.dumps(response).encode()) > 1024 * 1024 - 1024:
+            response["description"] = None
+        try:
+            with self._write_lock:
+                self._send(response)
+        except ForwardingSidecarError:
+            pass
+        return True
 
     def membership_request(
         self, op: str, params: Mapping[str, Any], *, timeout: float | None = None

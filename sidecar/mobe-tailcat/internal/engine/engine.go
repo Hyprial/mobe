@@ -163,11 +163,12 @@ type Engine struct {
 	disconnected atomic.Int64
 	wg           sync.WaitGroup
 
-	membership        *membership.Manager
-	control           net.Listener
-	controlPairs      map[net.Conn]struct{}
-	MembershipChanged membership.Changed
-	OrgLeaveNotice    func(spaceID string)
+	membership           *membership.Manager
+	control              net.Listener
+	controlPairs         map[net.Conn]struct{}
+	MembershipChanged    membership.Changed
+	OrgLeaveNotice       func(spaceID string)
+	AdmissionDescription membership.AdmissionDescriptionProvider
 
 	serviceDialStartedForTest func(string)
 }
