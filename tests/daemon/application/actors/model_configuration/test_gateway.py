@@ -122,10 +122,18 @@ def test_pinned_spec_survives_state_command_snapshot(setup, gateway):
     runtime, _, _, selection = gateway
     runtime.configure("create", 0, 1, selection)
     spec = pin(app, HarnessLaunchSpec("pi", agent.actor, True))
-    saved = _snapshot_payload(spec)
-    assert saved == spec
-    with pytest.raises(TypeError):
-        saved.model_binding["bindingRevision"] = 2
+    from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, HarnessLaunchProjection
+
+    projection = HarnessLaunchProjection(spec.harness, spec.name, spec.headless, model_binding=spec.model_binding)
+    command = EnsureHarnessCommand("first", projection, retained_stopped=spec)
+    from mobe.core.app.state_persistence.impl.desired_state_io import _assert_immutable
+
+    _assert_immutable(command)
+    saved = _snapshot_payload(command)
+    assert saved == command
+    for snapshot in (saved.spec, saved.retained_stopped):
+        with pytest.raises(TypeError):
+            snapshot.model_binding["bindingRevision"] = 2
 
 
 def test_directory_checked_before_prepare_and_final_receipt_replays_offline(gateway):

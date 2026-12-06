@@ -9,10 +9,8 @@ from __future__ import annotations
 
 import os
 import shutil
-from types import MappingProxyType
-from collections.abc import Mapping
-from copy import deepcopy
-from dataclasses import dataclass, fields, replace
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, replace
 from typing import Any, Self
 
 from .args import _HARNESS_ARG_OPTIONS
@@ -147,6 +145,25 @@ def _optional_string(value: object, label: str) -> str | None:
     return _string(value, label)
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class _BindingSnapshot(Mapping[str, object]):
+    reference: str
+    revision: int
+
+    def __getitem__(self, key: str) -> object:
+        if key == "bindingRef":
+            return self.reference
+        if key == "bindingRevision":
+            return self.revision
+        raise KeyError(key)
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(("bindingRef", "bindingRevision"))
+
+    def __len__(self) -> int:
+        return 2
+
+
 @dataclass(frozen=True, slots=True)
 class HarnessLaunchSpec:
     harness: str
@@ -227,15 +244,7 @@ class HarnessLaunchSpec:
             ref, revision = value["bindingRef"], value["bindingRevision"]
             if not isinstance(ref, str) or not ref or len(ref) > 512 or ref != ref.strip() or any(ord(c) < 32 or ord(c) == 127 for c in ref) or type(revision) is not int or not 0 < revision < 2**63:
                 raise DesiredStateError("invalid modelBinding snapshot reference")
-            object.__setattr__(self, "model_binding", MappingProxyType(dict(value)))
-
-    def __deepcopy__(self, memo: dict[int, Any]) -> Self:
-        """Rebuild the validated read-only binding when snapshotting a state command."""
-        changes = {
-            field.name: deepcopy(getattr(self, field.name), memo)
-            for field in fields(self) if field.name != "model_binding"
-        }
-        return replace(self, **changes)
+            object.__setattr__(self, "model_binding", _BindingSnapshot(ref, revision))
 
     def with_default_args(self, stored: tuple[str, ...]) -> Self:
         """Apply stored defaults while retaining explicit launch precedence."""
