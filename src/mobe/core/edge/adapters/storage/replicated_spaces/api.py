@@ -135,12 +135,13 @@ class NodeInfo:
 
 @dataclass(frozen=True, slots=True)
 class TextReadSnapshot:
-    """One immutable text and node-identity observation from the facade owner."""
+    """One immutable observation. Recorded authors are unsigned storage metadata."""
 
     content: str
     version: str
     node: NodeInfo
     content_revision: str | None = None
+    recorded_authors: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -205,7 +206,9 @@ class OrgFs(Protocol):
 
     def read_text(self, space_id: str, node: NodeRef) -> tuple[str, str]: ...
 
-    def read_text_snapshot(self, space_id: str, node: NodeRef) -> TextReadSnapshot: ...
+    def read_text_snapshot(
+        self, space_id: str, node: NodeRef, *, include_recorded_authors: bool = False
+    ) -> TextReadSnapshot: ...
 
     def document_authors(self, space_id: str, node: NodeRef) -> tuple[str, ...]: ...
 

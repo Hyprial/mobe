@@ -69,12 +69,19 @@ class _Directory(_GrantDocumentFacade):
         assert space_id in self._spaces
         return (SimpleNamespace(user="user:bob"),)
 
-    def read_text(self, space_id, node):
+    def _record_read(self, space_id, node):
         path = self.stat(space_id, node).path
         self.reads.append(path)
         if path in self.pending:
             raise OrgFsError(ORGFS_CONTENT_PENDING, {"path": path})
+
+    def read_text(self, space_id, node):
+        self._record_read(space_id, node)
         return super().read_text(space_id, node)
+
+    def read_text_snapshot(self, space_id, node, *, include_recorded_authors=False):
+        self._record_read(space_id, node)
+        return super().read_text_snapshot(space_id, node, include_recorded_authors=include_recorded_authors)
 
     def forget(self, space_id, path):
         entry = self._nodes[space_id].pop(path)
