@@ -200,6 +200,7 @@ class ServiceGrantService:
         owner: str,
         local_device_id: str,
         exposed_ports: Callable[[], AbstractSet[int]],
+        bound_grantor: Callable[[str], tuple[str, str] | None] | None = None,
         now_ms: Callable[[], int] | None = None,
         logger: Callable[..., None] | None = None,
         status: Callable[[], Mapping[ServiceGrantOrigin, Mapping[str, Any]]] | None = None,
@@ -207,6 +208,7 @@ class ServiceGrantService:
         self._store = store
         self._home = Path(home)
         self._owner = normalize_bare_owner(owner)
+        self._bound_grantor = bound_grantor
         if not isinstance(local_device_id, str) or not local_device_id:
             raise ValueError("local_device_id must be a non-empty string")
         self._local_device_id = local_device_id
@@ -214,6 +216,12 @@ class ServiceGrantService:
         self._now_ms = now_ms or _now_ms
         self._logger = logger
         self._status = status
+
+    def _require_bound_grantor(self, expected: tuple[str, str] | None = None) -> tuple[str, str]:
+        current = self._bound_grantor(self._owner) if self._bound_grantor is not None else None
+        if current is None or (expected is not None and current != expected):
+            raise DaemonRequestError(ipc_errors.SERVICE_NOT_AUTHORIZED, "grantor has no matching login binding")
+        return current
 
     def _received_view(
         self, item: StoredServiceGrant, now: int, statuses: Mapping[ServiceGrantOrigin, Mapping[str, Any]]
@@ -347,8 +355,9 @@ class ServiceGrantService:
                         "recipient device encryption public key is invalid",
                     ) from None
 
-        current = self._current(org, port=port, recipient=recipient, now=now)
-        self._clean(org, now)
+        grantor = self._require_bound_grantor()
+        current = self._current(org, port=port, recipient=recipient, now=now, grantor=grantor)
+        self._clean(org, now, grantor=grantor)
         if current is None:
             self._check_room(org)
             grant_id = generate_grant_id()
@@ -364,6 +373,7 @@ class ServiceGrantService:
             assert isinstance(recipient, GrantRecipient)
             assert recipient_public_bytes is not None
             entry_id, field_name = cred_ref
+            self._require_bound_grantor(grantor)
             secret_bytes = _read_secret(self._home, entry_id, field_name)
             try:
                 sealed_credential = SealedEnvelope.seal_service_grant(
@@ -391,6 +401,7 @@ class ServiceGrantService:
             credential=sealed_credential,
             updated_at_ms=updated_at_ms,
         )
+        self._require_bound_grantor(grantor)
         try:
             self._store.put_service_grant(org, self._owner, grant_id, grant.as_record())
         except OrgFsError as error:
@@ -419,7 +430,7 @@ class ServiceGrantService:
         }
 
     def _current(
-        self, org: str, *, port: int, recipient: GrantRecipient | str, now: int
+        self, org: str, *, port: int, recipient: GrantRecipient | str, now: int, grantor: tuple[str, str]
     ) -> ServiceGrant | None:
         """The effective grant to rewrite for this target; extra ones a race left are revoked."""
 
@@ -432,7 +443,7 @@ class ServiceGrantService:
             key=lambda grant: (grant.granted_at_ms or 0, grant.grant_id),
         )
         for extra in matches[1:]:
-            self._revoke(org, extra.grant_id)
+            self._revoke(org, extra.grant_id, grantor=grantor)
         return matches[0] if matches else None
 
     def _check_room(self, org: str) -> None:
@@ -450,8 +461,8 @@ class ServiceGrantService:
                 "revoke grants you no longer use; they are deleted 7 days later",
             )
 
-    def _clean(self, org: str, now: int) -> None:
-        """Delete the caller's documents in ``org`` dead for more than CLEANUP_AFTER_MS; never raises."""
+    def _clean(self, org: str, now: int, *, grantor: tuple[str, str] | None = None) -> None:
+        """Delete long-dead documents; an implicit cleanup must still match the initiating grantor."""
 
         try:
             loaded = load_org_service_grants(self._store, org, owner=self._owner)
@@ -463,6 +474,8 @@ class ServiceGrantService:
             died_at = _died_at(item.grant)
             if died_at is None or now - died_at <= CLEANUP_AFTER_MS:
                 continue
+            if grantor is not None:
+                self._require_bound_grantor(grantor)
             try:
                 if self._store.remove_service_grant(org, self._owner, item.grant.grant_id):
                     removed.append(item.grant.grant_id)
@@ -502,7 +515,7 @@ class ServiceGrantService:
         self._clean(org, self._now_ms())
         return result
 
-    def _revoke(self, org: str, grant_id: str) -> dict[str, Any]:
+    def _revoke(self, org: str, grant_id: str, *, grantor: tuple[str, str] | None = None) -> dict[str, Any]:
         try:
             raw_doc = self._store.read_service_grant(org, self._owner, grant_id)
             exists = raw_doc is not None or self._store.service_grant_exists(
@@ -542,6 +555,8 @@ class ServiceGrantService:
             if existing is None
             else dataclasses.replace(existing, revoked_at_ms=now, credential=None)
         )
+        if grantor is not None:
+            self._require_bound_grantor(grantor)
         try:
             self._store.put_service_grant(
                 org, self._owner, grant_id, revoked_grant.as_record()

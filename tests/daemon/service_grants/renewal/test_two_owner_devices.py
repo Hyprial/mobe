@@ -13,6 +13,7 @@ from mobe.core.domain.cells.service_grants.consumer import GrantConsumer, entry_
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.identity import read_user_provider_value
 from mobe.kernel import DaemonRequestError, ipc_errors
+from tests.daemon.service_grants.binding import bound_grantor
 from tests.daemon.service_grants.consumer.support import (
     KEY_FIELD,
     ORG,
@@ -56,6 +57,7 @@ def test_registration_and_grant_lifecycle_are_specific_to_each_device(tmp_path: 
         write_user_provider(homes["device-a"], "cache", {"TOKEN": SECRET})
         service = ServiceGrantService(
             store=store, home=homes["device-a"], owner="alice", local_device_id="device-a",
+            bound_grantor=bound_grantor(homes["device-a"], "alice"),
             exposed_ports=lambda: {PORT}, now_ms=clock,
         )
 

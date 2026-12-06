@@ -36,6 +36,7 @@ from mobe.core.domain.cells.service_grants import (
 )
 from mobe.identity import DirectoryDevice, EncryptionKey, SealedEnvelope
 from mobe.kernel import DaemonRequestError, ipc_errors, write_private_file_atomic
+from tests.daemon.service_grants.binding import bound_grantor, pin_account
 
 SYNTHETIC_SECRET = "SYNTHETIC-SERVICE-GRANT-TEST-KEY-9876543210"
 ORG = "group-acme"
@@ -105,6 +106,7 @@ class _Clock:
 def harness(tmp_path: Path) -> Iterator[dict[str, Any]]:
     home = tmp_path / "alice-home"
     home.mkdir(mode=0o700)
+    pin_account(home, "alice")
     bob_state = tmp_path / "bob-state"
     bob_state.mkdir(mode=0o700)
 
@@ -148,6 +150,7 @@ def harness(tmp_path: Path) -> Iterator[dict[str, Any]]:
         store=store,
         home=home,
         owner="user:alice",
+        bound_grantor=bound_grantor(home, "alice"),
         local_device_id="device-a",
         exposed_ports=lambda: frozenset(int(item["port"]) for item in exposures.list()),
         now_ms=clock,

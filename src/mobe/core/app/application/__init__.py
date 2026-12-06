@@ -129,6 +129,7 @@ from mobe.core.app.route_registration  import (
     RouteRegistrationIo,
 )
 from mobe.core.app.configuration.identity import (
+    bound_user_uid,
     read_settings_identity_metadata,
     resolve_node_owner,
     resolve_user_identity,
@@ -873,6 +874,14 @@ class DaemonApplication(
             actor_host=self._agent_session_domains.actor_hosts.host_for("autoupdate"),
             scheduler=self._maintenance_scheduler,
         ))
+
+    def _bound_grantor(self, owner: str) -> tuple[str, str] | None:
+        """Identify this grantor from the serving daemon and the committed login only."""
+        if self.owner != owner:
+            return None
+        issuer = self.user_issuer
+        uid = bound_user_uid(self.mobe_home, owner, self.user_id, issuer)
+        return (issuer, uid) if uid is not None else None
 
     @classmethod
     def from_environment(
