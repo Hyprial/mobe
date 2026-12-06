@@ -2285,7 +2285,7 @@
           },
           "modelConfiguration": {
             "additionalProperties": false,
-            "description": "Optional logical model selection. Creation keeps the agent identity when this configuration cannot be completed.",
+            "description": "Optional logical model selection. Creation keeps the agent identity when this configuration cannot be completed. The current S2 runtime admits pi/headless; other declared combinations return a failed partial result until their runtime support is delivered.",
             "properties": {
               "harness": {
                 "enum": [
