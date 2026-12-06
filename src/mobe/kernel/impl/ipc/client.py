@@ -22,6 +22,7 @@ disconnect or timeout is reported to the caller, which owns the
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import ExitStack
 import errno
 import json
 import math
@@ -59,6 +60,7 @@ _RESTORE_WAIT_MAX_SECONDS = 900.0
 
 
 _DAEMON_IPC_ROUNDTRIP_SECONDS = 15.0
+_TTY_VIEWER_MAX_SECONDS = 8 * 60 * 60
 
 
 #: Upper bound for ``MOBE_IPC_ROUNDTRIP_SECONDS``.  The daemon's own
@@ -158,6 +160,7 @@ def daemon_request(
     restore_wait: float | None = None,
     clock: object | Callable[[], object] | None = None,
     uuid4: Callable[[], Any] | None = None,
+    tty_fd: int | None = None,
 ) -> Any:
     """Call the daemon's version-1 newline-delimited JSON IPC protocol.
 
@@ -167,6 +170,8 @@ def daemon_request(
     state root between attempts.  The restore budget's deadline stays
     anchored to the clock resolved at the first attempt. ``timeout_allowance``
     extends the resolved per-attempt timeout once, without changing restore wait.
+    A TTY viewer has its own eight-hour deadline from the started frame. Expiry
+    closes the connection and raises IPC_TIMEOUT. A fresh attach can reconnect.
     """
 
     resolve_clock = clock if callable(clock) else (lambda: clock)
@@ -188,6 +193,7 @@ def daemon_request(
                 timeout=timeout,
                 clock=resolve_clock(),
                 uuid4=uuid4,
+                **({"tty_fd": tty_fd} if tty_fd is not None else {}),
             )
         except ipc_errors.DaemonRestoringError:
             if active.monotonic() >= deadline:
@@ -203,6 +209,7 @@ def daemon_request_once(
     timeout: float | None = None,
     clock: object | None = None,
     uuid4: Callable[[], Any] | None = None,
+    tty_fd: int | None = None,
 ) -> Any:
     """Call the daemon once over its version-one IPC protocol.
 
@@ -216,6 +223,13 @@ def daemon_request_once(
         timeout = _daemon_ipc_roundtrip_seconds()
     request_id = str((uuid4 or _stdlib_uuid4)())
     frame: JsonObject = {"version": 1, "id": request_id, "method": method}
+    if tty_fd is not None:
+        if method != "agent.tui.attach":
+            raise ValueError("only agent.tui.attach accepts a terminal")
+        frame["ttyHandoff"] = True
+    tty_context = ExitStack()
+    handoff_phase = "requested" if tty_fd is not None else None
+    viewer_deadline = None
     if params is not None:
         frame["params"] = params
     client: "LocalIpcStream | None" = None
@@ -257,6 +271,11 @@ def daemon_request_once(
             raise
         buffer = bytearray()
         while len(buffer) <= 8 * 1024 * 1024:
+            if viewer_deadline is not None:
+                remaining = viewer_deadline - clock.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError
+                client.settimeout(remaining)
             try:
                 chunk = client.recv(64 * 1024)
             except OSError as error:
@@ -298,18 +317,46 @@ def daemon_request_once(
                     transient = ipc_errors.transient_error_from_code(
                         code, message, failure.get("data")
                     )
-                    if transient is not None:
+                    if transient is not None and handoff_phase not in {"sent", "started"}:
                         raise transient
                     raise RequestPortError(code, message, failure.get("data"))
+                if "ttyHandoff" in response:
+                    phase = response["ttyHandoff"]
+                    if phase == "ready" and handoff_phase == "requested" and tty_fd is not None:
+                        try:
+                            tty_context.enter_context(client.send_tty(tty_fd))
+                        except (ValueError, NotImplementedError, OSError) as error:
+                            raise RequestPortError(ipc_errors.INVALID_ARGUMENT, "cannot hand over local terminal") from error
+                        handoff_phase = "sent"
+                    elif phase == "started" and handoff_phase == "sent":
+                        viewer_deadline = clock.monotonic() + _TTY_VIEWER_MAX_SECONDS
+                        handoff_phase = "started"
+                    else:
+                        raise RequestPortError("INVALID_RESPONSE", "unexpected terminal handoff phase")
+                    continue
                 if "result" not in response:
                     raise RequestPortError(
                         "INVALID_RESPONSE", "daemon response is missing result"
                     )
-                return response["result"]
+                result = response["result"]
+                if tty_fd is not None:
+                    state = result.get("state") if isinstance(result, dict) else None
+                    previous = (params or {}).get("previousTerminal")
+                    same_terminal = (state == "attach" and isinstance(previous, str) and previous
+                                     and result.get("terminal") == previous)
+                    if handoff_phase == "requested" and (state in ("pending", "ended") or same_terminal):
+                        return result
+                    if handoff_phase != "started" or state != "attach" or same_terminal:
+                        raise RequestPortError("INVALID_RESPONSE", "incomplete terminal handoff")
+                return result
         raise RequestPortError(
             "IPC_RESPONSE_TOO_LARGE", "daemon IPC response exceeded 8 MiB"
         )
     except TimeoutError as error:
+        if viewer_deadline is not None:
+            raise ipc_errors.IpcTimeoutError(
+                f"terminal viewer exceeded its {_TTY_VIEWER_MAX_SECONDS:g}s session limit"
+            ) from error
         raise ipc_errors.IpcTimeoutError(
             f"timed out after {timeout:g}s waiting for the Harness daemon at "
             f"{socket_path} to answer method {method!r}",
@@ -317,5 +364,8 @@ def daemon_request_once(
     finally:
         if unsubscribe is not None:
             unsubscribe()
-        if client is not None:
-            client.close()
+        try:
+            if client is not None:
+                client.close()
+        finally:
+            tty_context.close()

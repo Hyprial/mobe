@@ -26,6 +26,23 @@ def test_the_committed_snapshot_is_the_deterministic_export() -> None:
     assert _dump(daemon_openapi()) == _dump(daemon_openapi())
 
 
+def test_member_reports_belong_only_to_the_private_relay() -> None:
+    from mobe.core.edge.api.request_catalog.agent.member import REPORT_REGISTRY
+
+    private = set(REPORT_REGISTRY.names)
+    assert private == {
+        "agent.member.carrier.hello", "agent.member.turn.started",
+        "agent.member.turn.ended", "agent.member.turn.refresh",
+    }
+    document = daemon_openapi()
+    for declarations in (document["x-mobe-methods"], daemon_catalog()["methods"]):
+        methods = {entry["name"]: entry for entry in declarations}
+        assert private.isdisjoint(methods)
+        assert methods["agent.tui.attach"]["httpExposed"] is False
+    for name in private | {"agent.tui.attach"}:
+        assert f"/daemon/request/{name}" not in document["paths"]
+
+
 def test_export_is_independent_of_declaration_order() -> None:
     forward = export_openapi(METHOD_REGISTRY.specs)
     reverse = export_openapi(tuple(reversed(METHOD_REGISTRY.specs)))
@@ -91,7 +108,6 @@ def test_paths_are_the_explicit_http_projection_only() -> None:
         "/daemon/request/org.invite",
         "/daemon/request/org.join",
         "/daemon/request/org.list",
-        "/daemon/request/org.invites.list",
         "/daemon/request/orgfs.spaces",
         "/daemon/request/orgfs.read",
         "/daemon/request/orgfs.status",

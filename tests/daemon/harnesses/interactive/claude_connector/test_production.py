@@ -1,0 +1,330 @@
+"""Production Claude connector lifecycle through the HarnessLauncher dispatch table."""
+
+import json
+import os
+import time
+from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+
+from mobe.core.runtime.agent.desired_state import DesiredStateStore
+from mobe.core.runtime.harness import HarnessLauncher
+from mobe.core.runtime.harness.worker_channel import build_worker_channel
+from mobe.core.runtime.ports import MemberTerminalKey, ObservedTerminal, TerminalEvidence
+from mobe.kernel import HarnessLaunchSpec
+from tests.daemon.inbox.authority.full_writer.support import authority as authority
+
+
+class Supervisor:
+    def __init__(self):
+        self.rows = ()
+        self.launches = []
+        self.removed = []
+        self.status = {}
+
+    def member_status(self, observed):
+        return self.status.get(observed.launch_id)
+
+    def observe_existing_member(self, observed):
+        assert observed in self.rows
+
+    def ensure_running(self):
+        return self
+
+    def member_snapshot(self, key):
+        return self.rows
+
+    def ensure_running_and_run_terminal(self, argv, **kwargs):
+        self.launches.append((argv, kwargs))
+        key = MemberTerminalKey(kwargs['agent_id'], kwargs['member'], kwargs['role'])
+        row = ObservedTerminal(key, str(len(self.launches)), TerminalEvidence.LIVE,
+                               kwargs['spec_digest'], 'core', kwargs['launch_id'].hex, process_pid=os.getpid())
+        self.rows = (*self.rows, row)
+        return SimpleNamespace(address=row.ref)
+
+    def stop_member_terminal(self, row, *, ended_only=False):
+        current = next(r for r in self.rows if r.ref == row.ref and r.launch_id == row.launch_id)
+        if ended_only:
+            assert current.evidence is TerminalEvidence.PROGRAM_ENDED
+        self.removed.append(current)
+        self.rows = tuple(r for r in self.rows if r != current)
+
+
+@pytest.fixture
+def rig(tmp_path_factory, authority):
+    from mobe.core.app.terminals.connector import MemberTerminalConnector
+
+    tmp_path = tmp_path_factory.mktemp('hc')
+    desired = DesiredStateStore(tmp_path / 'state' / 'desired.json')
+    app = SimpleNamespace(
+        agents=SimpleNamespace(require=lambda _: SimpleNamespace(agent_id='durable-id')),
+        desired_state=desired, state_dir=tmp_path / 'state', mobe_home=tmp_path, epoch='epoch',
+        _agent_session_domains=SimpleNamespace(agent=SimpleNamespace(resolve_workspace_path=lambda _: tmp_path)),
+    )
+    supervisor = Supervisor()
+    spec = HarnessLaunchSpec('claude', 'worker', False, member='editor', cwd=str(tmp_path),
+                             command=(str(tmp_path / 'claude'),))
+    desired.upsert_harness(spec)
+    connectors = []
+
+    def boot(harness='claude', context=None):
+        connector = MemberTerminalConnector(app, inbox=authority[0], drain_member_turns=lambda: None,
+                                         supervisor_for=lambda _: supervisor)
+        connectors.append(connector)
+        def channel(spec):
+            return build_worker_channel(actor='agent:owner:node:worker', session_ref=spec.session_ref or str(uuid4()),
+                                        mobe_home=tmp_path, state_dir=app.state_dir, runtime_context=context)
+        return connector, HarnessLauncher(interactive_connectors={harness: connector}, worker_channel_factory=channel)
+
+    yield SimpleNamespace(boot=boot, spec=spec, desired=desired, host=supervisor)
+    for connector in connectors:
+        connector.close()
+
+
+def test_fresh_adopt_then_fenced_exit(rig):
+    from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, HarnessLaunchProjection
+    from tests.daemon.lifecycle.lifecycle.ports.support import _request
+
+    rig.desired.remove_harness('claude', 'worker', 'editor')
+    request = _request('fresh', 0, EnsureHarnessCommand('member-start', HarnessLaunchProjection(
+        'claude', 'worker', False, member='editor', cwd=rig.spec.cwd, command=rig.spec.command)))
+    provenance, _ = rig.desired.apply_harness_lifecycle(request)
+    connector, launcher = rig.boot()
+    process = launcher.start(rig.spec)
+    argv, kwargs = rig.host.launches[0]
+    assert kwargs['agent_id'] == 'durable-id' and kwargs['member'] == 'editor' and kwargs['keep']
+    assert argv[argv.index('--session-id') + 1] == process.session_ref
+    assert kwargs['env']['MOBE_WORKER_ACTOR'] == 'agent:owner:node:worker'
+    cfg = Path(argv[argv.index('--mcp-config') + 1])
+    args = json.loads(cfg.read_bytes())['mcpServers']['mobe']['args']
+    relay = Path(args[args.index('--member-relay') + 1])
+    assert not relay.exists() and process._current() is None
+    durable = replace(rig.spec, session_ref=process.session_ref)
+    assert rig.desired.confirm_harness_lifecycle(request.attempt_token, provenance.resource_token, durable)
+    assert process.running and relay.exists() and process._current() == process.binding
+    facts = process.read_run_facts()
+    assert facts.known is False and facts.terminal_observed and facts.terminal_status is None
+    rig.host.status[process.observed.launch_id] = ('blocked', 'auth', 74)
+    facts = process.read_run_facts()
+    assert (facts.terminal_status, facts.terminal_status_kind, facts.terminal_status_since_ms) == ('blocked', 'auth', 74)
+    connector.close()
+    assert process.read_run_facts().terminal_status is None
+    assert cfg.exists() and not relay.exists() and not rig.host.removed
+    next_connector, restarted = rig.boot()
+    adopted = restarted.start(durable)
+    assert len(rig.host.launches) == 1 and relay.exists() and adopted.session_ref == process.session_ref
+    rig.host.rows = (replace(rig.host.rows[0], evidence=TerminalEvidence.PROGRAM_ENDED),)
+    assert not adopted.running
+    assert not cfg.exists() and not relay.exists()
+    assert rig.desired.load().harnesses == (replace(durable, status='stopped'),)
+    assert not next_connector.automatic_restore_allowed(durable)
+    assert [r.evidence for r in rig.host.removed] == [TerminalEvidence.PROGRAM_ENDED]
+
+
+def _pi_launch_inputs(rig, tmp_path):
+    import subprocess
+
+    home, workspace, native, sessions, projection, sdk = (
+        tmp_path / name for name in ('home', 'workspace', 'native', 'sessions', 'projection', 'sdk')
+    )
+    for path in (home, workspace, native, sessions, projection, sdk):
+        path.mkdir(mode=0o700)
+    subprocess.run(['git', 'init', '-q', str(workspace)], check=True)
+    (sdk / 'package.json').write_text('{"name":"@earendil-works/pi-coding-agent"}')
+    binary = sdk / 'pi'
+    binary.touch()
+    context = SimpleNamespace(harness='pi', roots=SimpleNamespace(
+        workspace_root=workspace, native_root=native, projection_root=projection,
+        session_root=sessions, agent_home=home,
+    ), environment=lambda: {'HOME': str(home), 'PI_CODING_AGENT_DIR': str(native)})
+    spec = replace(rig.spec, harness='pi', cwd=str(workspace), command=(str(binary),),
+                   args=('--approve', '--offline'))
+    return spec, context
+
+
+def test_pi_member_launch_reports_over_private_ipc_and_survives_adoption(rig, tmp_path):
+    from mobe.core.edge.api.mcp.unix import UnixDaemonConnection
+    from tests.daemon.harnesses.interactive.member_channel.test_reports import CAPS, END, HELLO, START
+
+    spec, context = _pi_launch_inputs(rig, tmp_path)
+    spec = replace(spec, session_ref='pi-session-' + uuid4().hex * 2)
+    rig.desired.upsert_harness(spec)
+    connector, launcher = rig.boot('pi', context)
+    process = launcher.start(spec)
+    argv, launch = rig.host.launches[0]
+    assert argv[2] == 'run-tui' and json.loads(argv[-1])['requireExistingSession']
+    config_file = Path(launch['env']['MOBE_PI_MEMBER_CONFIG'])
+    config = json.loads(config_file.read_bytes())
+    assert config['reportToken'] not in repr((argv, launch))
+    assert launch['env']['MOBE_WORKER_SESSION_REF'] == spec.session_ref
+    assert launch['env']['PI_CODING_AGENT_DIR'] == str(context.roots.native_root)
+    identity = {k: config[k] for k in ('reportToken', 'member')}
+    identity.update(actor=process.worker_channel.actor, sessionRef=spec.session_ref, producerEpoch='pi-one')
+    hello = {k: config[k] for k in ('channelBuildVersion', 'channelProtocolVersion')}
+    hello['capabilities'] = CAPS
+    request = UnixDaemonConnection(Path(config['relay']))._request_sync
+    epoch = {'daemonEpoch': request(HELLO, dict(identity, **hello), None)['daemonEpoch']}
+    assert request(START, dict(identity, **epoch, reportId='one'), None)['ok']
+    connector.close()
+    assert config_file.exists()
+    replacement, launcher = rig.boot('pi', context)
+    adopted = launcher.start(spec)
+    assert adopted.binding == process.binding and len(rig.host.launches) == 1
+    request(HELLO, dict(identity, **hello), None)
+    assert request(END, dict(identity, **epoch, reportIds=['one']), None)['turnCount'] == 1
+    rig.host.rows = (replace(adopted.observed, evidence=TerminalEvidence.PROGRAM_ENDED),)
+    assert not adopted.running and not replacement.automatic_restore_allowed(spec)
+    assert not config_file.exists()
+
+
+def test_completion_scope_follows_adopted_launch_and_changes_on_relaunch(rig):
+    from mobe import __version__
+    from mobe.kernel import CHANNEL_PROTOCOL_VERSION
+
+    def finish(process, *reports):
+        binding = process.binding
+        params = dict(actor=binding.actor, member=binding.member, sessionRef=binding.session_ref,
+                      producerEpoch='reporter')
+        carrier = process.relay.reports
+        hello = carrier.hello(dict(params, channelBuildVersion=__version__,
+                                   channelProtocolVersion=CHANNEL_PROTOCOL_VERSION))
+        assert hello['ready']
+        return carrier.turn_ended(dict(params, daemonEpoch=hello['daemonEpoch'], reportIds=list(reports)))
+
+    spec = replace(rig.spec, session_ref=str(uuid4()))
+    rig.desired.upsert_harness(spec)
+    connector, launcher = rig.boot()
+    first = launcher.start(spec)
+    original = finish(first, 'one', 'two')
+    assert original['turnCount'] == 2
+    connector.close()
+
+    _, resumed = rig.boot()
+    adopted = resumed.start(spec)
+    assert adopted.binding.launch_id == first.binding.launch_id
+    assert finish(adopted, 'one') == original
+
+    live, = rig.host.rows
+    rig.host.rows = (replace(live, evidence=TerminalEvidence.HOST_LOST),)
+    assert not adopted.running
+    replacement = resumed.start(spec)
+    assert replacement.session_ref == first.session_ref
+    assert replacement.binding.launch_id != first.binding.launch_id
+    assert finish(replacement, 'one')['turnCount'] == 1
+
+
+def test_resume_host_loss_and_stale_exit(rig):
+    spec = replace(rig.spec, session_ref=str(uuid4()))
+    rig.desired.upsert_harness(spec)
+    connector, launcher = rig.boot()
+    process = launcher.start(spec)
+    argv, _ = rig.host.launches[0]
+    assert argv[argv.index('--resume') + 1] == spec.session_ref
+    live = rig.host.rows[0]
+    rig.host.rows = None
+    assert process.running and process.liveness().state == 'unknown'
+    rig.host.rows = (replace(live, evidence=TerminalEvidence.HOST_LOST),)
+    assert not process.running and connector.automatic_restore_allowed(spec)
+    replacement = launcher.start(spec)
+    second = rig.host.rows[-1]
+    rig.desired.remove_harness('claude', 'worker', 'editor')
+    rig.desired.upsert_harness(spec)
+    rig.host.rows = (replace(second, evidence=TerminalEvidence.PROGRAM_ENDED),)
+    assert not replacement.running
+    assert rig.desired.load().harnesses == (spec,)
+
+
+def test_own_member_digest_uses_cell_name_env_and_launched_policy(rig, monkeypatch):
+    import mobe.core.app.terminals.connector as module
+    from mobe.core.app.composition.cells.member_rows.rows import live_member_digest
+    from mobe.core.runtime.harness.worker_channel import WorkerAuthorityPolicy
+
+    connector, _ = rig.boot()
+    agent = SimpleNamespace(agent_id='durable-id', actor='worker', uri='agent:owner:node:worker')
+    connector.app.agents.require = lambda _: agent
+    spec = replace(rig.spec, member='worker')
+    rig.desired.upsert_harness(spec)
+    monkeypatch.setattr(module.AppLocalMemberFacts, 'facts_for', lambda *args: SimpleNamespace(env_ref='env-a'))
+    channel = build_worker_channel(actor=agent.uri, session_ref=str(uuid4()), mobe_home=connector.app.mobe_home,
+                                   state_dir=connector.app.state_dir, authority=WorkerAuthorityPolicy(
+                                       {'allowedTools': ['Read']}, 2, 'granted-policy'))
+    connector(spec, channel, None, {})
+    _, kwargs = rig.host.launches[0]
+    assert kwargs['member'] == 'worker'
+    assert kwargs['spec_digest'] == live_member_digest(connector.app, agent_id=agent.agent_id,
+        member=agent.uri, env_ref='env-a', policy_digest='granted-policy', live_spec=spec)
+
+
+def test_member_peer_ancestry_requires_live_generation_and_birth(rig, monkeypatch):
+    import mobe.core.app.terminals.connector as module
+
+    spec = replace(rig.spec, session_ref=str(uuid4()))
+    rig.desired.upsert_harness(spec)
+    connector, launcher = rig.boot()
+    process = launcher.start(spec)
+    parents = {543201: 543202, 543202: process.pid, 543203: 1, process.pid: 1}
+    monkeypatch.setattr(module, 'process_parent_pid', parents.get)
+    assert connector.owns_peer(543201) and connector.owns_peer(process.pid)
+    assert not connector.owns_peer(543203)
+    with pytest.raises(module.DaemonRequestError):
+        connector.owns_peer(543204)
+    monkeypatch.setattr(module, 'process_birth_identity', lambda _: 'other-generation')
+    assert not connector.owns_peer(543201)
+
+
+@pytest.mark.parametrize('harness', ['claude', 'pi'])
+def test_actor_confirmed_session_stays_stopped_across_ticks(rig, tmp_path, harness):
+    from mobe.core.runtime.harness.actor.actor import HarnessRuntimeActor
+    from mobe.core.runtime.harness.actor.facade import HarnessRuntimeFacade
+    from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, HarnessLaunchProjection
+    from mobe.kernel import LifecycleMutationCompleted, PortAdmission
+    from tests.daemon.lifecycle.lifecycle.ports.support import _Events, _request
+
+    rig.desired.remove_harness('claude', 'worker', 'editor')
+    spec, context = _pi_launch_inputs(rig, tmp_path) if harness == 'pi' else (rig.spec, None)
+    connector, launcher = rig.boot(harness, context)
+    events = _Events()
+    actor = HarnessRuntimeActor(launcher, event_sink=events, desired_state=rig.desired,
+                                automatic_restore_allowed=connector.automatic_restore_allowed)
+    facade = HarnessRuntimeFacade(actor)
+    request = _request('actor-start', 0, EnsureHarnessCommand('start', HarnessLaunchProjection(
+        harness, 'worker', False, member='editor', cwd=spec.cwd, command=spec.command, args=spec.args)))
+    try:
+        assert actor.submit(request) is PortAdmission.ACCEPTED
+        assert isinstance(events.wait(request.correlation_id), LifecycleMutationCompleted)
+        row, = rig.desired.load().harnesses
+        argv, _ = rig.host.launches[0]
+        native_ref = json.loads(argv[-1])['sessionId'] if harness == 'pi' else argv[argv.index('--session-id') + 1]
+        assert row.session_ref == native_ref
+        rig.host.rows = (replace(rig.host.rows[0], evidence=TerminalEvidence.PROGRAM_ENDED),)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and rig.desired.load().harnesses[0].status == 'running':
+            facade.reconcile()
+            time.sleep(0.01)
+        for _ in range(3):
+            facade.reconcile()
+        assert rig.desired.load().harnesses == (replace(row, status='stopped'),)
+        assert len(rig.host.launches) == 1
+    finally:
+        assert actor.close_runtime(3)
+
+
+def test_explicit_stop_only_addresses_its_own_live_generation(rig):
+    _, launcher = rig.boot()
+    process = launcher.start(rig.spec)
+    live = rig.host.rows[0]
+    rig.host.rows = (replace(live, launch_id=uuid4().hex),)
+    process.stop()
+    assert not rig.host.removed
+
+
+def test_explicit_stop_removes_its_terminal_and_ends_relay(rig):
+    _, launcher = rig.boot()
+    process = launcher.start(rig.spec)
+    live = rig.host.rows[0]
+    process.stop()
+    process.stop()
+    assert rig.host.removed == [live] and not process.running

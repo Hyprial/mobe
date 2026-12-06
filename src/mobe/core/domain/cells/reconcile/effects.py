@@ -49,6 +49,7 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Protocol
 
+from mobe.core.domain.cells.ports import MemberTurnSet
 from mobe.core.domain.cells.structure import StructureMember
 from mobe.core.app.lifecycle_manager.steps import (
     CELL_MEMBER_EFFECT_NAMES,
@@ -116,8 +117,11 @@ class LocalMemberFactsPort(Protocol):
 
     def facts_for(self, agent_id: str, member: str) -> LocalMemberLaunchFacts | None: ...
 
+    def turns_for(self, spec: DesiredMemberSpec) -> MemberTurnSet | None:
+        return MemberTurnSet() if spec.harness == "claude" and not spec.headless else None
 
-class DictLocalMemberFacts:
+
+class DictLocalMemberFacts(LocalMemberFactsPort):
     """In-memory ``LocalMemberFactsPort`` keyed by ``(agent_id, member)``."""
 
     def __init__(self, facts: Mapping[tuple[str, str], LocalMemberLaunchFacts]) -> None:

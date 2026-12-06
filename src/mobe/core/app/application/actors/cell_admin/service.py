@@ -438,11 +438,21 @@ def get_agent_cell(
         if actor_registry is not None and callable(getattr(actor_registry, "snapshot", None))
         else None
     )
-    return {
-        "ok": True,
-        "cell": _cell_snippet(cell),
-        "snapshot": _snapshot_json(snapshot),
-    }
+    payload = _snapshot_json(snapshot)
+    harnesses = getattr(app, "_harnesses", None)
+    projection = getattr(getattr(harnesses, "actor", None), "projection", None)
+    if payload is not None and projection is not None:
+        from mobe.core.app.composition.cell_observation.member_runtime import MemberObservations
+
+        reconcile = getattr(app, "_cell_reconcile_coordinator", None)
+        pending = reconcile.snapshot(cell.cell_id) if reconcile is not None else None
+        identities = getattr(getattr(app, "_agent_session_domains", None), "agent", None)
+        terminals = MemberObservations(projection, None, identities).terminal_rows(snapshot, agent, pending)
+        if actor_registry.snapshot(cell.cell_id) == snapshot:
+            for member in payload["members"]:
+                if member["name"] in terminals:
+                    member["terminal"] = terminals[member["name"]]
+    return {"ok": True, "cell": _cell_snippet(cell), "snapshot": payload}
 
 
 def update_agent_cell(

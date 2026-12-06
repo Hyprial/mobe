@@ -31,15 +31,15 @@
   "counts": {
     "nodes": 261,
     "rootInclusiveNodes": 262,
-    "leaves": 209,
-    "groups": 52,
-    "groupsIncludingRoot": 53,
+    "leaves": 208,
+    "groups": 53,
+    "groupsIncludingRoot": 54,
     "executableGroups": 4,
-    "entries": 213,
+    "entries": 212,
     "hiddenNodes": 6,
     "directHiddenNodes": 3,
     "hiddenEntries": 4,
-    "visibleEntries": 209,
+    "visibleEntries": 208,
     "rootParams": 0
   },
   "commands": [
@@ -51,7 +51,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.login.commands",
-      "help": "Log in this home's user identity and provision the device key.\n\nThe daemon owns the login flow end to end. On a home with no account yet,\nlogin starts the bootstrap daemon when none runs, shows the verification\nURL and user code, opens the browser (not with --no-open), and waits for\nthat one daemon operation until it reaches serving. On a home that already\nhas an owner, login starts the serving daemon if needed and runs one\ndaemon-driven reauthentication until serving; logging in with a different\naccount when local business data exists is refused. A device that cannot be\nregistered never rolls the identity back: login still succeeds and reports\n``device.ready: false`` with ``retry: serving-start``.\n\nAfter a new login, confirm organization invitations one at a time on a\nTTY. Non-TTY and --json runs only report pending invitations. To accept\nall invitations explicitly, use org pending --accept-all.",
+      "help": "Log in this home's user identity and provision the device key.\n\nThe daemon owns the login flow end to end. On a home with no account yet,\nlogin starts the bootstrap daemon when none runs, shows the verification\nURL and user code, opens the browser (not with --no-open), and waits for\nthat one daemon operation until it reaches serving. On a home that already\nhas an owner, login starts the serving daemon if needed and runs one\ndaemon-driven reauthentication until serving; logging in with a different\naccount when local business data exists is refused. A device that cannot be\nregistered never rolls the identity back: login still succeeds and reports\n``device.ready: false`` with ``retry: serving-start``.\n\nTo join an organization, use ``mobe org join`` with an invite link.",
       "params": [
         {
           "opts": [
@@ -117,7 +117,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.login.commands",
-      "help": "Remove this home's user login without removing machine or agent keys.\n\nLogout is one daemon request: the daemon removes secrets/login.json plus\nthe Casdoor identity fields that login wrote in settings.json. It never\nremoves agent credentials, Tailcat device keys, or unrelated settings. The\ncommand starts the daemon when none runs; a serving daemon then returns to\nthe no-account phase in the same process, and the command does not wait for\nthat. A home with no user login reports not-logged-in.\n\nIt does not revoke already-issued access tokens at the issuer.\nSuch tokens can remain valid until expiry.",
+      "help": "Remove this home's user login without removing machine or agent keys.\n\nLogout is one daemon request: the daemon removes secrets/login.json plus\nthe OIDC identity fields that login wrote in settings.json. It never\nremoves agent credentials, Tailcat device keys, or unrelated settings. The\ncommand starts the daemon when none runs; a serving daemon then returns to\nthe no-account phase in the same process, and the command does not wait for\nthat. A home with no user login reports not-logged-in.\n\nIt does not revoke already-issued access tokens at the issuer.\nSuch tokens can remain valid until expiry.",
       "params": [
         {
           "opts": [
@@ -4911,144 +4911,6 @@
       ]
     },
     {
-      "path": "agent ensure-home",
-      "family": "agent",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.agent.home",
-      "help": "Provision the official P2 agent home for existing (legacy) agents.\n\nWalks the registry's two-phase provision (0700 home tree, 0600 receipt\nmirror, durable lifecycle row) -- the same path a fresh ``agent create``\ntakes, not a direct database write. Idempotent per agent: an already\nprovisioned home is validated and reported as skipped.",
-      "params": [
-        {
-          "opts": [
-            "names"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "One or more registered agent names. Omit with --all-legacy to select from the census instead.",
-          "nargs": -1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--all-legacy"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Select every registered agent whose home row is missing (homeProvisioned=false), excluding wf-* workers unless --include-wf is given.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--include-wf"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Let --all-legacy select wf-* workflow workers too.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--include-running"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Also provision agents with a live binding. By default only offline agents are provisioned and running ones are listed as deferred.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--limit"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "int range",
-          "help": "Provision at most N agents in this run.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": 1,
-          "max": null
-        },
-        {
-          "opts": [
-            "--dry-run"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Show the selection without changing anything.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
       "path": "agent teleport",
       "family": "agent",
       "kind": "leaf",
@@ -8750,6 +8612,83 @@
       ]
     },
     {
+      "path": "agent tui",
+      "family": "agent",
+      "kind": "group",
+      "hidden": false,
+      "directHidden": false,
+      "executable": false,
+      "callbackModule": null,
+      "help": "Access a member terminal on this machine.",
+      "params": []
+    },
+    {
+      "path": "agent tui attach",
+      "family": "agent",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.agent.tui",
+      "help": "Attach to a running member terminal on this machine.",
+      "params": [
+        {
+          "opts": [
+            "name"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Agent name or URI.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--member"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Select the harness member.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Report terminal state without opening a viewer.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
       "path": "agent args",
       "family": "agent",
       "kind": "group",
@@ -9643,7 +9582,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.org.member.commands",
-      "help": "Remove OrgFS membership, then revoke fixed sidecar devices (owner/admin).\n\nRemoving someone from the org also removes them from the org's Casdoor\ngroup, and with it from anything else that relies on that group.\nUse --device to retain those memberships while removing selected devices.",
+      "help": "Remove OrgFS membership, then revoke fixed sidecar devices (owner/admin).\n\nUse --device to keep membership while revoking selected devices.",
       "params": [
         {
           "opts": [
@@ -9879,54 +9818,6 @@
       "callbackModule": "mobe.cli.commands.org.commands",
       "help": "List organizations with kind, role, current selection, and state.",
       "params": [
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "org pending",
-      "family": "org",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.org.member.commands",
-      "help": "Pick up invites bound to this account and join them (§5.3).\n\nA TTY without ``--accept-all`` asks per invite; a non-TTY (or\n``--json``) invocation without ``--accept-all`` only lists what is\npending and joins nothing.",
-      "params": [
-        {
-          "opts": [
-            "--accept-all"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Join every pending invite without asking.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
         {
           "opts": [
             "--json"

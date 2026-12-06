@@ -35,7 +35,7 @@ KEY = "logout-key-0000001"
 
 _LOGIN_FIELDS = {
     "identityIssuer": ISSUER,
-    "identityMode": "casdoor",
+    "identityMode": "oidc",
     "owner": "alice",
     "userId": "subject-1",
     "username": "alice",
@@ -212,7 +212,7 @@ def test_preinstalled_promoted_gateway_gets_reply_service_without_reopening_jour
     _seed_login(home)
     app = _AssemblyApp(home)
     operations = OperationService.open(tmp_path / "bootstrap-onboarding")
-    gateway = ServingOnboardingGateway(operations=operations, home=home)
+    gateway = ServingOnboardingGateway(operations=operations, home=home, state_dir=tmp_path)
     app.install_onboarding(gateway)
     app._onboarding_serving = True
 

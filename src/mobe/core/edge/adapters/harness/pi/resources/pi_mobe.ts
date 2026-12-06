@@ -70,7 +70,7 @@ export interface BridgeObserver {
   rejection(message: string): void;
 }
 
-export default function (pi: ExtensionAPI, observer?: BridgeObserver) {
+export default function (pi: ExtensionAPI, observer?: BridgeObserver, request = callDaemon) {
   /** Shared call path: identity check, daemon call, error mapping. */
   async function invoke(
     method: string,
@@ -80,7 +80,7 @@ export default function (pi: ExtensionAPI, observer?: BridgeObserver) {
     const identity = identityFromEnv();
     if (identity === null) return errorResult(UNMANAGED);
     try {
-      const result = await callDaemon(
+      const result = await request(
         method,
         { actor: identity.actor, sessionRef: identity.sessionRef, ...params },
         mutation,

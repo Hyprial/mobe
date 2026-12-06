@@ -257,6 +257,40 @@ def test_get_returns_cell_snippet_and_actor_snapshot_with_zero_orgfs_io() -> Non
     assert result["snapshot"]["members"][0]["running"] is True
 
 
+def test_get_observes_only_the_blocked_members_pending_restart():
+    from dataclasses import replace
+    from mobe.core.domain.cells.observability.model import RunFacts
+
+    snap = _make_snapshot()
+    second = replace(snap.members[0], name="editor")
+    snap = replace(snap, members=(*snap.members, second))
+    app, _ = _make_app(snapshot=snap)
+    app.agents.get("worker").entity_token = "current"
+    facts = RunFacts(terminal_observed=True, terminal_status="blocked", terminal_status_kind="auth",
+                     terminal_status_since_ms=240)
+    rows = {("claude:editor", "current", 3): facts, ("claude:worker", "retired", 3): facts}
+    app._harnesses = SimpleNamespace(actor=SimpleNamespace(projection=SimpleNamespace(read_run_facts=lambda: rows)))
+    agent = app.agents.get("worker")
+    identity = SimpleNamespace(read_agent=lambda _: agent, read_binding_key=lambda _: (3, None, None, None))
+    app._agent_session_domains = SimpleNamespace(agent=identity)
+    pending = SimpleNamespace(name="editor", waiting_for_restart_turn=True)
+    app._cell_reconcile_coordinator = SimpleNamespace(snapshot=lambda _: SimpleNamespace(
+        cell_id=CELL_ID, agent_id=AGENT_ID, revision=7, effective_revision=7, members=(pending,)))
+    own, editor = get_agent_cell(app, {"name": "worker"})["snapshot"]["members"]
+    assert "terminal" not in own
+    assert editor["terminal"] == {"status": "blocked", "statusKind": "auth", "statusSinceMs": 240,
+                                  "waitingForTurnEnd": True}
+    pending.waiting_for_restart_turn = False
+    assert not get_agent_cell(app, {"name": "worker"})["snapshot"]["members"][1]["terminal"]["waitingForTurnEnd"]
+    rows["claude:editor", "current", 2] = replace(facts, terminal_status_kind="question")
+    assert get_agent_cell(app, {"name": "worker"})["snapshot"]["members"][1]["terminal"]["statusKind"] == "auth"
+    del rows["claude:editor", "current", 3]
+    assert "terminal" not in get_agent_cell(app, {"name": "worker"})["snapshot"]["members"][1]
+    revisions = iter((2, 3))
+    identity.read_binding_key = lambda _: (next(revisions), None, None, None)
+    assert "terminal" not in get_agent_cell(app, {"name": "worker"})["snapshot"]["members"][1]
+
+
 def test_get_handles_missing_actor_snapshot_and_unknown_agent() -> None:
     app, _ = _make_app(snapshot=None)
     app._cell_actor_registry = None

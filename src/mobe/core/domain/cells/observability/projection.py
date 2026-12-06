@@ -66,6 +66,16 @@ class RunLedger:
             self.rows.popitem(last=False)
             self.gap = True
 
+    def confirm_completed(self, epoch, reports, recorded, monotonic_ms):
+        """Close current observations using an acknowledged batch of durable receipts."""
+        if epoch != self.epoch:
+            self.advance_mount(epoch)
+        for report in reports:
+            if report in recorded:
+                self.record(epoch, report, "end", at_ms=recorded[report], monotonic_ms=monotonic_ms)
+            elif report in self.refreshed or self.rows.get(report, (None,))[0] == "start":
+                self.record(epoch, report, "end", at_ms=None, monotonic_ms=None)
+
     def refresh(self, epoch, *, producer_epoch, seq, runs, capabilities, at_ms, monotonic_ms):
         """Apply one authoritative current open-run set.
 
@@ -129,9 +139,7 @@ class RunLedger:
         self.authoritative = True
         return True, cleared
 
-    def snapshot(self, epoch):
-        if epoch != self.epoch:
-            return RunFacts(source_epoch=str(epoch))
+    def open_runs(self):
         opens = {
             report: (row[1], row[2])
             for report, row in self.rows.items()
@@ -148,6 +156,12 @@ class RunLedger:
                 opens[report] = (at_ms, monotonic_ms) if monotonic_ms is not None else known
             elif monotonic_ms is not None:
                 opens[report] = (min(known[0], at_ms), min(known[1], monotonic_ms))
+        return opens
+
+    def snapshot(self, epoch):
+        if epoch != self.epoch:
+            return RunFacts(source_epoch=str(epoch))
+        opens = self.open_runs()
         if not self.rows and not self.authoritative:
             return RunFacts(source_epoch=str(epoch))
         timed = [row for row in opens.values() if row[1] is not None]

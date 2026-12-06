@@ -1,11 +1,14 @@
 ---
 name: mobe-ops
-description: mobe(mobe)完整能力面索引与运维操作:adapter 生命周期(创建App/add/pin/路由)、daemon 诊断与恢复、PAC workflow 派单、agent/worker 管理、消息排障。凡是要对 mobe 做任何操作、或要回答"mobe 能不能做 X"时使用——先查本索引和 --help,再下结论。
+description: 显式选用的 mobe 运维参考。涵盖 daemon、adapter、组织网络、GUI、PAC 和 agent 管理，也保留消息 CLI 排障命令。
 ---
 
-# mobe-ops:能力面索引与运维
+# mobe-ops 能力面索引与运维
 
-## 第零条纪律(本 skill 存在的原因)
+此路径保留给显式选择 `mobe-ops` 的配置。操作员可在现有 harness 选用公开 `mobe` 技能。
+受管会话的消息结算、PAC 请求和 OrgFS 交接见 [mobe-agent](../mobe-agent/SKILL.md)。
+
+## 查询当前命令
 
 **凭记忆断言"mobe 没有这个能力"之前,必须先枚举命令面**:
 
@@ -142,11 +145,9 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
   （https 主形式，另附可复制的 `mobe org join '<链接>'`；登录态下会附
   `https://hyprial.ai/j` 短链，`--json` 的 `short` 失败为 null；短链同样是凭据，
   私发勿贴群，短链失败只给长链；链接含连接凭据，只发给被邀请人）；
-  对方用 `mobe org join <链接|->` 加入，或在网页上接受后由设备执行 `mobe org pending`
-  拾取（`mobe login` 成功后会自动拾取一次）。`org list`、`org network [<org>]` 查看；
-  `org pending` 只读 Casdoor，不写 `consumedBy`；本机 `org.list` 的 `spaceId` 和
-  `leftOrgs` 决定是否已处理。同一 space 不重复加入，主动退出的组织不被旧邀请拉回；
-  要重新加入须显式 `org join`，成功后清除本机退出记录。不要为拾取配置 Casdoor 写权限。
+  把邀请链接私发给对方，由对方用 `mobe org join <链接|->` 加入。
+  用 `org list`、`org network [<org>]` 查看状态。退出后要重新加入时使用显式邀请链接，
+  `org join` 成功后清除本机退出记录。
   `org leave <org> --yes` / `org remove <org> <u> --yes` 显式确认退出或移除；
   不带 `--yes` 时交互确认，非交互调用拒绝。预览列出设备、tailnet、authority 和断连影响。
   确认绑定预览的 operationId 和原始 deviceIds，CLI 自动携带这两个字段；直接 IPC 不能只传 confirmed=true。
@@ -158,7 +159,7 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
   再显式确认。操作 ID 和原始目标不变，不重做 OrgFS；新增设备不会自动纳入。
   已被其他操作移除的目标跳过；目标换了身份 incarnation 时拒绝，须独立新操作。
   未知结果/丢回包仍精确重放原请求，禁止改回执或删 journal 强制重做。
-  Casdoor 自动发现只登记待办，不代替操作员确认。`org delete` 拒绝隐式删除最后 authority。
+  `org delete` 拒绝隐式删除最后 authority。
   设备 key 在 `mobe login` 时生成；
   `mobe doctor` 的 `tailcat-sidecar`、`device-key` 两项缺失时为 warn，存在但无效时为 fail。
 - Tailnet 升级：daemon 与边车须同时升级到 stdio v7（跨机器的边车间控制协议仍为 v1，同机 daemon 与边车须同批升级），维护窗口先升级固定 authority；
@@ -428,7 +429,7 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
   — 经 daemon 网络把本机 agent 连同 home 与会话迁到另一个节点：本机停止并导出，目标恢复同一会话，
   成功后本机的 agent 与 home 被移除。`--to` 是目标的 node id（对方 daemon 的 `MOBE_NODE_ID`，未设置时为对方 home 里 `node-id` 文件的值），
   不是 SSH 主机名，也没有 host 解析。只允许在同一用户 owner 的主机之间迁移。只迁已有 agent home、headless、harness 为 claude/codex/pi、无 pinned adapter、
-  cwd 未设置或为 `<home>/workspace` 的 agent；缺少 home 时，源端预检和 readiness 会给出 `mobe agent start <harness> --name <agent> --headless`。用该命令按原身份准备 home，再重试检查。以该 agent 为执行主体的 routine（含已停用的）随 agent 迁移：本机先暂停原本启用的 routine 并等在途任务
+  cwd 未设置或为 `<home>/workspace` 的 agent；缺少 home 时，源端预检和 readiness 会给出 `mobe agent start <harness> --name <agent> --headless`。daemon 在该次受管启动中按原身份准备 home。启动完成后重试检查。以该 agent 为执行主体的 routine（含已停用的）随 agent 迁移：本机先暂停原本启用的 routine 并等在途任务
   结束（上限 120 s，超时为 `TELEPORT_IN_FLIGHT_TIMEOUT`，agent 与 routine 原样恢复），目标先以暂停状态创建（YAML 里指向源 agent 的 URI 改写为目标 agent），
   commit 后只恢复原本启用的；成功后本机的 routine 与 agent 一并删除。先用 `--dry-run` 看预检与目标检查结果（不改动任何一侧）；正式执行须 `--yes`，
   交互终端可改为确认提示，`--json` 或非终端无 `--yes` 返回 `CONFIRMATION_REQUIRED`。这是唯一的迁移命令；旧的 SSH 迁移链路已移除。
@@ -497,7 +498,7 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
     撤:`mobe agent provider logout <p> --actor <name>`(运行中的 agent 重启后生效;作废 token 本身
     还需厂商 CLI 登出)。
   - Codex 的 native home 按模型厂商投影凭据策略:`openai` 使用 `cli_auth_credentials_store = "file"`
-    并保留/链接 agent 自己的 `auth.json`;DeepSeek、Hyprial 等非 OpenAI 模型厂商使用
+    并保留/链接 agent 自己的 `auth.json`;DeepSeek 等非 OpenAI 模型厂商使用
     `cli_auth_credentials_store = "ephemeral"`,只接收本次进程的 secret grant,active native home 中不得
     留 `auth.json`。创建、修复、升级迁移和交互启动都执行同一规则。
     旧的非 OpenAI home 若已有 `auth.json`,系统不会删除:它会移到该 agent 的私有 state 路径
@@ -514,7 +515,7 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
     seeded/refused/not-configured，后两者在 stderr 给出修法。
     `mobe agent provider default [--clear]` 查/清默认。
     ⛔ 不回溯已有 agent;`--preferred-harness` 与默认不同 ⇒ skipped;只有 operator shell 能改默认;
-    不给非本机 owner 的 agent 种入。`--provider mobe`(#1407)走 `MOBE_API_KEY` 的 secret grant,不经此路。
+    不给非本机 owner 的 agent 种入。
 - `mobe agent start claude|codex|pi|jev --name ... [--headless] --cwd ... -- <harness args>`
   `jev` is a packaged, headless TypeSafe worker: it accepts no script or model-vendor selector,
   model, or positional runtime arguments. It finds `TYPESAFE_API_KEY` the same
@@ -594,10 +595,8 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
 - `mobe message inbox <actor> [--json]` — 人查看某个本机 actor 的收件箱(待处理消息 +
   系统通知,含正文)。发件箱看 `mobe message outbox list --actor <actor> [--json]`(它发出、仍在
   排队的消息)。**只读**:不取走、不 ack、不清通知,
-  agent 之后照样收到。⛔ 不要拿 MCP 的 harness_read 或 daemon 的 message.pending.list 来"看一眼":
-  后者每次调用都会清掉该 actor 的系统通知。
-- MCP 会话内:harness_whoami/read/reply/ack/send/targets;
-  **回入站消息用 harness_reply(回复+消费一步),新话题才用 mobe message send;新话题不是回复**
+  agent 之后照样收到。MCP 的 `harness_read` 和 daemon 的 `message.pending.list` 会记录投递已读，
+  运维排查使用上面的只读 inbox 命令。会话内处理投递参见 [mobe-agent](../mobe-agent/SKILL.md)。
 - **发消息:summary、回复**(2026-10-15 硬切后;2026-11-21 起发送不再经 link 闸门):
   0. 给飞书里的人发文字或文件:发 `--to user:<owner>`,由你所在 cell 的 `on: "user"` 连接选 chat。
      `route:<adapter>:<route>` 地址已退役,发给它报 `UNSUPPORTED_TARGET`(见
@@ -624,8 +623,8 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
          看某个 agent 的视角加 `--on-behalf-of <agent>`。`message send --conversation` 仍是旧
          `conversationId`,不是 `c.` id。
      - `mobe agent top`:显示进程指标与待投递队列计数 `Q`。
-  3. 收到的消息:上下文里只有发送者、意图、messageId、summary、正文字节数;正文用 `mobe message read`
-     或 `harness_read_body` 取。
+  3. 单条投递只显示摘要时，用 `mobe message read` 或 `harness_read_body` 取正文。批次处理按
+     [受管会话指南](../mobe-agent/SKILL.md) 中的 inline 和 spill 说明。
   4. 回复规则:只有带 reply-to 的消息才是回复(`mobe message reply`、`harness_reply`)。对请求方再 `message send`
      一条新消息不是回复:原请求仍未闭合;`message send` 返回 `openRequestsFrom`
      时 CLI 会在 stderr 提示。载体(pi、codex、claude、headless)不会在轮末替你回复(不承诺自动回复)
@@ -634,12 +633,8 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
      (不可读或不存在);`MESSAGE_REPLY_UNAVAILABLE`(reply 的原请求已闭合或不存在:用 message ack 结算你这侧的行,
      若仍要对话另发新消息);保留名 `dispatch-coordinator`、`_turn-hooks` 不能注册为 agent
      (`INVALID_AGENT_NAME`)。
-  6. MCP:`harness_send(to, summary, message)`,`to` 可为数组;`harness_reply(messageId, summary,
-     message)`;`harness_read` 返回 summary 与 bodyBytes;`harness_read_body(messageId)` 取正文。
-     读一个会话的历史(尤其是群:没被唤醒的成员靠它补看错过的消息):
-     `harness_read(conversationId=<g.… 或 c.…>, mode=tail|older|after, cursor, limit)`,
-     往前翻用上一页的 `nextOlderCursor`,配 `mode=older`;它只读不结算任何消息。
-     只有群的当前成员能读群历史,其他人(含已被移出的)报 `CONVERSATION_NOT_MEMBER`。
+  6. 通过会话历史补看未获唤醒的群消息时，向前翻页用 `mode=older` 和上一页的 `nextOlderCursor`。
+     只有群的当前成员能读群历史，其他人（含已被移出的）报 `CONVERSATION_NOT_MEMBER`。
   7. 群聊（`g.…`）唤醒与 @（mention）规则（2026-11-21 裁定）:
      - 一条群消息**只唤醒 `mentions` 里列出的 agent 成员**，不论作者是人还是 agent；没有 `@` 任何人的消息照常写入群历史但不唤醒任何人。
      - **群内 `reply` 默认 `@` 被回复消息的作者**：经 `mobe message reply` 或 `harness_reply` 在群内回复时，daemon 会默认把被回复消息的作者记入 `mentions`（仅当该作者仍是当前 `agent` 成员且不是自己时；回复人类 owner、回复自己或原发件人已移出群时不加）。可再用 `--mention <成员名或a.id>`（`harness_reply` 为 `mentions`）追加其他成员，或用 `--no-mention`（`harness_reply` 为 `noMention=true`）取消默认的 `@`；两个 agent 互相用 `reply` 回复会持续互相唤醒（无跳数上限），需要停止追问时请传 `--no-mention` / `noMention=true`：
@@ -663,14 +658,10 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
   报 `reason: caller-not-authenticated` 说明这次调用没带会话凭证(不是由 `mobe claude`
   或 daemon 启动的会话),与路径无关:任何文件都不能附带。
   ⚠️ MCP 的 harness_send / harness_reply 只能发文字,**不能**据此认为飞书只能收文字;要发文件就用上面的 CLI。
-- **orgfs 导入/导出本地文件**(`orgfs_import`/`orgfs_export`、`mobe org fs import/export`)守同一条
-  **路径规则**:源文件和导出目标都必须是 workspace 或会话工作目录下的**绝对路径**,
-  mobe home 与 daemon 状态目录一律拒绝(`ATTACHMENT_PATH_REFUSED`)。导出不会覆盖已存在的文件,
-  要覆盖显式传 `overwrite=true`(CLI `--overwrite`),否则报 `reason: exists`。
-- **注入只含 summary;每条收到的消息都带 `from` 与 `to`**(harness_read 行、headless worker
-  注入首行 `[Harness Network message from <from> to <to> …]`、pi 附着注入都一样;首行格式不变,
-  正文用 `mobe message read` 取)。经 adapter 来的消息(任何种类的 adapter 都一样)`from`
-  是 adapter 地址(如 `adapter:lark:<名>`,回复走它),说话的平台账号在 `origin.sender`:
+- OrgFS 本地文件导入和导出见 [OrgFS 交接](../mobe-agent/references/orgfs.md)。导出遇到已有文件会返回
+  `reason: exists`。
+- 每条收到的消息都带 `from` 与 `to`。经 adapter 来的消息的 `from` 是 adapter 地址
+  （如 `adapter:lark:<名>`，回复走它），说话的平台账号在 `origin.sender`：
   `platformId`(平台账号 id)、`displayName`(adapter 自己观测到的显示名,可能为空);
   `origin.chatKind` 是 `dm` 或 `group`,另有 `platformMessageId`、`platformCreatedAt`。
   提示行写作 `<显示名或账号 id> (via <adapter 地址>, account <账号 id>)`。
@@ -682,10 +673,10 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
   `user list --json` 输出 `{"rows": [...]}`,每行是一个人(`userKey`、`kind`、`owner`、名字)。
   mobe 不记录谁拥有哪个 IM 账号:没有 `user bind|unbind|whois|bindings`,
   人员登记也不影响入站消息的说话人呈现。
-- 会话的 mobe MCP/技能面由 `mobe agent start` 启动时从 MOBE_HOME 统一注入,
-  不依赖启动目录的本地注册;额外 MCP server / skill / 扩展在
-  `$MOBE_HOME/plugins/plugins.json` 声明,按 harness 能力注入
-  (claude: --mcp-config/--plugin-dir;codex: -c mcp_servers.*;pi: --skill/-e)。
+- 受管会话按 harness 能力装配 mobe MCP 和技能。现有 Claude 和 Pi 技能计划默认装配
+  `mobe-agent`。额外 MCP server、skill 和扩展仍由 `$MOBE_HOME/plugins/plugins.json` 声明，
+  按 harness 能力注入（Claude `--mcp-config` / `--plugin-dir`，Codex `-c mcp_servers.*`，
+  Pi `--skill` / `-e`）。
 
 ## 深挖入口
 
