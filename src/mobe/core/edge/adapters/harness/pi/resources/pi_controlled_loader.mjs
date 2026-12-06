@@ -379,8 +379,10 @@ export async function createControlledPiResourceLoader(rawOptions) {
   return { loader, receipt, receiptForSystemPrompt, settingsManager, sdk, options };
 }
 
-async function openOrCreateSession(sdk, cwd, sessionRoot, sessionId, requireExisting, claim) {
-  const existing = (await sdk.SessionManager.list(cwd, sessionRoot)).find((session) => session.id === sessionId);
+async function openOrCreateSession(sdk, cwd, sessionRoot, sessionId, requireExisting, claim, requireUnique) {
+  const matches = (await sdk.SessionManager.list(cwd, sessionRoot)).filter((session) => session.id === sessionId);
+  if (requireUnique && matches.length > 1) fail(`Ambiguous Pi session: ${sessionId}`);
+  const [existing] = matches;
   claim?.checkExisting(existing !== undefined);
   if (existing) return sdk.SessionManager.open(existing.path, sessionRoot);
   if (requireExisting) fail(`Pi session not found: ${sessionId}`);
@@ -455,7 +457,7 @@ function warnSessionProviderRebound(sessionId, recorded, configuredProvider, con
   );
 }
 
-async function createControlledRuntime(rawOptions, claim) {
+async function createControlledRuntime(rawOptions, claim, command) {
   const sessionRoot = canonicalDirectory(rawOptions.sessionRoot, "sessionRoot");
   const sessionId = requireString(rawOptions.sessionId, "sessionId");
   const requireExistingSession = rawOptions.requireExistingSession === true;
@@ -568,6 +570,7 @@ async function createControlledRuntime(rawOptions, claim) {
     sessionId,
     requireExistingSession,
     claim,
+    command === 'run-tui' && requireExistingSession,
   );
   return sdk.createAgentSessionRuntime(createRuntime, {
     cwd: options.cwd,
@@ -581,7 +584,7 @@ async function runControlledMode(command, options) {
   const lifetime = guardModelSession(claim);
   let runtime;
   try {
-    runtime = await createControlledRuntime(options, claim);
+    runtime = await createControlledRuntime(options, claim, command);
     await lifetime.attach(runtime);
     const sdk = await import(pathToFileURL(join(canonicalDirectory(options.piPackageRoot, "piPackageRoot"), "dist", "index.js")).href);
     if (command === "run-rpc") await sdk.runRpcMode(runtime);

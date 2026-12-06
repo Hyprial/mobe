@@ -145,9 +145,7 @@ _DECLARATIONS: dict[tuple[str, bool], dict[Capability, CapabilitySupport]] = {
         ),
     },
     ("pi", False): {
-        Capability.INTERACTIVE_ATTACH: _native(
-            "extension"
-        ),  # pi_harness_attach.ts registers the TUI session
+        Capability.INTERACTIVE_ATTACH: _native("extension"),
         Capability.WAKE_PUSH: _native(
             "extension"
         ),  # carrier polls and injects sendUserMessage(followUp)

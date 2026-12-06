@@ -7,6 +7,7 @@ ledger recovers the state without any inbox traffic or extra model turn.
 """
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 from typing import Any
@@ -53,6 +54,97 @@ def _wait_until(predicate, timeout: float = 10.0) -> None:
 def _wait_refreshes(carrier: Carrier, count: int) -> list[dict[str, Any]]:
     _wait_until(lambda: len(carrier.daemon.frames_for(TURN_REFRESH)) >= count)
     return [frame["params"] for frame in carrier.daemon.frames_for(TURN_REFRESH)]
+
+
+@pytest.mark.parametrize('failure', ['unset', 'missing', 'malformed'])
+def test_invalid_member_config_cannot_fall_back_to_daemon(tmp_path: Path, failure: str):
+    extra_env = {'MOBE_MANAGED_WORKER': '1'}
+    if failure != 'unset':
+        path = tmp_path / 'member.json'
+        extra_env['MOBE_PI_MEMBER_CONFIG'] = str(path)
+        if failure == 'malformed':
+            path.write_text('{', encoding='utf8')
+            path.chmod(0o600)
+    rig = Carrier(tmp_path, extra_env=extra_env)
+    try:
+        assert rig.process.wait(timeout=5) != 0
+        assert 'Invalid Pi member launch configuration' in rig.process.stderr.read()
+        assert rig.daemon.methods() == []
+    finally:
+        rig.stop()
+
+
+def test_member_reconnect_refreshes_live_turn_and_settles_once(tmp_path: Path):
+    from mobe import __version__
+    from mobe.kernel import CHANNEL_PROTOCOL_VERSION, WorkerBinding, bound_request
+    from tests.daemon.harnesses.pi.extension._pi_attach_support import ACTOR, SESSION_REF, FakeDaemon
+
+    token = 'ab' * 32
+
+    class ReportRelay(FakeDaemon):
+        def _respond(self, frame):
+            params = frame['params']
+            if (params['actor'], params['sessionRef'], params['member'], params['reportToken']) != (
+                ACTOR, SESSION_REF, 'editor', token,
+            ):
+                return {'version': 1, 'id': frame['id'], 'error': {'code': 'CALLER_NOT_AUTHORIZED'}}
+            if frame['method'] == 'agent.member.carrier.hello':
+                ready = (params['channelBuildVersion'], params['channelProtocolVersion']) == (
+                    __version__, CHANNEL_PROTOCOL_VERSION,
+                )
+                return {'version': 1, 'id': frame['id'], 'result': {
+                    'ready': ready, 'daemonEpoch': self.epoch, 'refreshRequired': False,
+                }}
+            if params['daemonEpoch'] != self.epoch:
+                return {'version': 1, 'id': frame['id'], 'error': {'code': 'STALE_SESSION'}}
+            return super()._respond({**frame, 'method': frame['method'].replace('agent.member.', 'session.')})
+
+    class WorkerDaemon(FakeDaemon):
+        def _respond(self, frame):
+            binding = WorkerBinding(ACTOR, SESSION_REF, self.epoch)
+            if frame['method'] != 'worker.channel.request':
+                return {'version': 1, 'id': frame['id'], 'error': {'code': 'METHOD_NOT_FOUND'}}
+            inner = frame['params']['request']
+            if frame['params'] != binding.envelope(inner):
+                return {'version': 1, 'id': frame['id'], 'error': {'code': 'STALE_SESSION'}}
+            method, params = bound_request(inner, binding)
+            return super()._respond({**inner, 'method': method, 'params': params})
+
+    relay = ReportRelay(tmp_path / 'relay')
+    worker = WorkerDaemon(tmp_path / 'worker')
+    config = tmp_path / 'member.json'
+    config.write_text(json.dumps({'member': 'editor', 'relay': str(relay.socket_path), 'reportToken': token,
+                                 'channelBuildVersion': __version__, 'channelProtocolVersion': CHANNEL_PROTOCOL_VERSION}))
+    config.chmod(0o600)
+    rig = Carrier(tmp_path, daemon=worker, extra_env={'MOBE_PI_MEMBER_CONFIG': str(config)})
+    try:
+        worker.pending.append(request_message('m-1', 'status?'))
+        rig.command({'cmd': 'start'})
+        _wait_until(lambda: bool(relay.accepted_turns), timeout=3)
+        first, = relay.accepted_turns
+        assert first[0] == 'started'
+        _wait_until(lambda: bool(rig.command({'cmd': 'noop'})['sent']))
+        rig.command({'cmd': 'consumed'})
+        rig.command({'cmd': 'agent_start'})
+        worker.epoch = relay.epoch = 'epoch-2'
+        _wait_until(lambda: any(r['daemonEpoch'] == 'epoch-2' for r in relay.accepted_refreshes))
+        current = next(r for r in relay.accepted_refreshes if r['daemonEpoch'] == 'epoch-2')
+        run, = current['openRuns']
+        assert (run['reportId'], run['phase']) == (first[1], 'executing')
+        assert current['producerEpoch'] == relay.accepted_refreshes[0]['producerEpoch']
+        rig.command({'cmd': 'settled'})
+        assert len(rig.command({'cmd': 'settled'})['sent']) == 1
+        assert relay.accepted_turns == [first, ('ended', first[1], 'completed')]
+        rig.command({'cmd': 'shutdown'})
+        assert set(worker.methods()) == {'worker.channel.request'}
+        inners = [frame['params']['request']['method'] for frame in worker.frames]
+        assert inners.count('message.pending.batch') == inners.count('message.ack') == 1
+        assert token not in json.dumps(worker.frames)
+        assert all(method.startswith('agent.member.') for method in relay.methods())
+    finally:
+        rig.stop()
+        relay.close()
+        worker.close()
 
 
 def test_registration_reports_an_empty_current_run_set(carrier: Carrier) -> None:

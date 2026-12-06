@@ -649,13 +649,13 @@ class _WiringTransportMixin:
         from mobe.core.runtime.harness.worker_channel import WorkerAuthorityPolicy, WorkerChannel, build_worker_channel
         from mobe.core.app.composition.cells.reconcile import member_launch_policy
 
-        from mobe.core.app.terminals.connector import ClaudeMemberConnector
+        from mobe.core.app.terminals.connector import MemberTerminalConnector
 
-        connector = ClaudeMemberConnector(
+        connector = MemberTerminalConnector(
             self, inbox=inbox, drain_member_turns=daemon_hooks.drain_member_turns,
             observe=daemon_hooks.observe_carrier_turn,
         )
-        self._claude_member_connector = connector
+        self._member_terminal_connector = connector
 
         def worker_channel(spec: HarnessLaunchSpec) -> WorkerChannel:
             # Mint the worker's own canonical identity from the SAME source the
@@ -664,8 +664,11 @@ class _WiringTransportMixin:
             actor = self._canonical_harness_uri(spec.name, spec)
             session_ref = (spec.session_ref or str(uuid4())) if not spec.headless else uuid4().hex
 
+            home_actor = actor
+            if spec.harness == "pi" and not spec.headless and spec.member != spec.name:
+                home_actor = self._agent_address(spec.name, spec.pinned_owner)
             runtime_context = self._agent_session_domains.agent.prepare_runtime_context(
-                actor,
+                home_actor,
                 spec.harness,
                 spec.cwd,
                 None,
@@ -717,7 +720,7 @@ class _WiringTransportMixin:
             HarnessLauncher(
                 last_session_id_reader=lambda spec: self.agents.require(spec.name).last_session_id,
                 worker_channel_factory=worker_channel,
-                interactive_connectors={"claude": connector},
+                interactive_connectors={"claude": connector, "pi": connector},
                 daemon_epoch=self.epoch,
                 child_environment_factory=child_environment,
                 runtime_launch_custody=self._agent_runtime_launch_custody,

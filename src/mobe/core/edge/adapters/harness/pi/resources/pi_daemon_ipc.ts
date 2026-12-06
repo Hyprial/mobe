@@ -31,6 +31,7 @@ import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
+import { isAbsolute } from "node:path";
 
 import { connectLocalIpc } from "./pi_local_ipc.ts";
 
@@ -177,19 +178,53 @@ export function daemonSocketPath(): string {
   return `${homedir()}/.mobe/state/daemon.sock`;
 }
 
+export interface MemberConfig {
+  member: string;
+  relay: string;
+  reportToken: string;
+  channelBuildVersion: string;
+  channelProtocolVersion: number;
+}
+
+export function readMemberConfig(): MemberConfig | null {
+  const path = process.env.MOBE_PI_MEMBER_CONFIG;
+  if (path === undefined && process.env.MOBE_MANAGED_WORKER !== "1") return null;
+  let descriptor: number | undefined;
+  try {
+    if (!path || !isAbsolute(path) || !lstatSync(path).isFile()) throw new Error();
+    descriptor = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    const info = fstatSync(descriptor);
+    if (!info.isFile() || info.size > 8192 || (process.platform !== "win32" &&
+        ((info.mode & 0o077) !== 0 || info.uid !== process.geteuid?.()))) throw new Error();
+    const config = JSON.parse(readFileSync(descriptor, "utf8"));
+    if (!config || typeof config.member !== "string" || !config.member ||
+        typeof config.relay !== "string" || !isAbsolute(config.relay) ||
+        typeof config.reportToken !== "string" || !/^[a-f0-9]{64}$/.test(config.reportToken) ||
+        typeof config.channelBuildVersion !== "string" || !config.channelBuildVersion ||
+        !Number.isInteger(config.channelProtocolVersion) || config.channelProtocolVersion < 0) throw new Error();
+    return config;
+  } catch {
+    throw new Error("Invalid Pi member launch configuration");
+  } finally {
+    if (descriptor !== undefined) closeSync(descriptor);
+  }
+}
+
 export function callDaemon(
   method: string,
   params: Record<string, unknown>,
   mutation: boolean,
+  endpoint = daemonSocketPath(),
+  requestId = mutation ? randomUUID() : null,
 ): Promise<DaemonResult> {
   return new Promise((resolve, reject) => {
     const frame = {
       version: IPC_VERSION,
-      id: mutation ? randomUUID() : null,
+      id: requestId,
       method,
       params,
     };
-    const socket = connectLocalIpc(daemonSocketPath());
+    const socket = connectLocalIpc(endpoint);
     let buffer = Buffer.alloc(0);
     let settled = false;
     const timer = setTimeout(() => {

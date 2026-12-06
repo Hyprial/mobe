@@ -389,4 +389,6 @@ NATIVE_ORIGINS_PART = {
     "core/app/terminals/connector/__init__.py": ("resident", ("new-module: production Claude member connector (1627dbdce1)",)),
     "core/app/terminals/connector/process.py": ("resident", ("new-module: member process observation and relay (1627dbdce1)",)),
     "core/domain/cells/kinds/user/identity_mode.py": ("resident", ("new-module: shared OIDC identity mode vocabulary (#166)",)),
+    "core/app/terminals/connector/prepare.py": ("resident", ("new-module: prepare daemon-managed member terminal launches",)),
+    "core/edge/adapters/harness/pi/interface/__init__.py": ("resident", ("new-module: prepare an interactive Pi SDK launch",)),
 }
