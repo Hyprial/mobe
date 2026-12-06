@@ -217,11 +217,11 @@ def _break(daemon: Daemon, failure: str) -> Any:
         return lambda: delattr(facade, "listdir")
     if failure == "content":
 
-        def pending(space_id: str, node: str) -> Any:
+        def pending(space_id: str, node: str, **_options: Any) -> Any:
             raise OrgFsError("content-pending", {"spaceId": space_id, "nodeId": node})
 
-        facade.read_text = pending
-        return lambda: delattr(facade, "read_text")
+        facade.read_text_snapshot = pending
+        return lambda: delattr(facade, "read_text_snapshot")
     facade.create_space(ORG)
     return lambda: None
 
