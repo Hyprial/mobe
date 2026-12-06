@@ -102,6 +102,49 @@ def test_headless_start_lists_activity_and_home_hints(app, pinned_binary, lifecy
     }
 
 
+@pytest.mark.parametrize('with_coordinator', [False, True])
+def test_final_routine_removal_keeps_borrowed_agent_and_other_work(
+    app, pinned_binary, lifecycle_host, tmp_path, with_coordinator,
+):
+    from tests.daemon.harnesses.actors.authority.support import _Launcher
+    from tests.identity.agents.registry.entity.support import (
+        add_bound_routine, enable_routine_coordinator, enable_routines,
+    )
+
+    launcher = _Launcher()
+    lifecycle_host(launcher.start)
+    enable_routines(app, app.state_dir)
+    agent = app.agents.create('foo')
+    other = app.agents.create('other')
+    add_bound_routine(app, 'first', agent.actor)
+    add_bound_routine(app, 'other-duty', other.actor)
+    if with_coordinator:
+        enable_routine_coordinator(app, app.state_dir)
+    operator = f'user:{app.owner}'
+    params = {'name': 'first', 'actor': operator, 'operationId': 'remove-first'}
+    result = app.handle('routine.remove', params)
+    assert result['removed'] is True
+    if with_coordinator:
+        assert app.handle('routine.remove', params) == result
+    assert app.agents.require(agent.actor).entity_token == agent.entity_token
+    assert app.handle('agent.list', {})['agentsWithoutRoutine'] == [agent.uri]
+    remaining = app.handle('routine.list', {'actor': operator})['routines']
+    assert [(row['name'], row['enabled']) for row in remaining] == [('other-duty', True)]
+
+    started = app.handle('agent.start', {
+        'name': agent.actor, 'harness': 'pi', 'mode': 'headless', 'cwd': str(tmp_path),
+    })
+    assert started['ok'] and started['running']
+    process, = launcher.processes
+    assert process.running
+    assert app.agents.require(agent.actor).entity_token == agent.entity_token
+    assert app._agent_liveness.binding(agent.uri).harness == 'pi'
+    if with_coordinator:
+        add_bound_routine(app, 'first', other.actor)
+        assert app.handle('routine.remove', params) == result
+        assert app.handle('routine.status', {'actor': operator, 'name': 'first'})['actor'] == other.uri
+
+
 def test_headless_member_refuses_duplicate_then_hands_over_after_stop(
     app, pinned_binary, lifecycle_host, tmp_path,
 ):
