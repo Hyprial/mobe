@@ -84,6 +84,9 @@ describe('agent adapters consume an injected generated client', () => {
     const { client, calls } = agentsTestClient(async method => results[method as keyof typeof results]);
     const outcome = await createAgentsApi(client).create({
       name: 'worker',
+      provider: 'legacy-provider',
+      model: 'legacy-model',
+      preferredHarness: 'claude',
       modelConfiguration: { harness: 'pi', mode: 'headless', model: 'deepseek-flash', operationId: 'op-model-1' },
     });
 
@@ -98,6 +101,36 @@ describe('agent adapters consume an injected generated client', () => {
     expect(calls[0].params).not.toHaveProperty('model');
     expect(calls[0].params).not.toHaveProperty('preferredHarness');
     expect(outcome.modelConfiguration).toEqual(modelConfiguration);
+  });
+
+  it('rejects malformed logical model receipts instead of exposing partial state', async () => {
+    const { client } = agentsTestClient(async () => ({
+      ok: true,
+      created: true,
+      agent: agentEntity,
+      providerDefault: null,
+      modelConfiguration: {
+        operationId: 'op-model-invalid',
+        state: 'configured',
+        binding: {
+          bindingRef: 'binding-1',
+          bindingRevision: 1,
+          configuration: {
+            harness: 'pi',
+            intentDigest: 'sha256:intent',
+            mode: 'headless',
+            model: 'deepseek-flash',
+            schemaVersion: 1,
+          },
+        },
+        error: null,
+      },
+    } as never));
+
+    await expect(createAgentsApi(client).create({ name: 'worker' })).rejects.toMatchObject({
+      code: 'AGENT_RESPONSE_INVALID',
+      dispatch: 'dispatched',
+    });
   });
 
   it.each(['create', 'start', 'stop'] as const)('preserves owner mismatch for %s without retry or success', async operation => {

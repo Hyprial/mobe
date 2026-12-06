@@ -21,6 +21,10 @@ export {
   createLocalAgentGateway,
   type AgentDraft,
   type AgentCredentialPlan,
+  type AgentModelConfigurationInput,
+  type AgentModelConfigurationReceipt,
+  type AgentModelHarness,
+  type AgentModelMode,
   type AgentMutationGateway,
   type AgentMutationResult,
 } from './impl/AgentMutationGateway';
@@ -33,6 +37,7 @@ export {
   grantRowsToProviderGrants,
   type AgentDirectoryRow,
   type AgentsApi,
+  type AgentModelConfigurationOutcome,
 } from './impl/api';
 export { useAgentDirectory } from './impl/api/use-agent-directory';
 export { mergeOrganizationAgents } from './impl/org-directory';
