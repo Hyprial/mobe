@@ -144,14 +144,6 @@ class CodexCarrierStore:
         )
         self._db.commit()
 
-    def latest_batch_cursor(self, actor: str, session_ref: str) -> str | None:
-        with self._lock:
-            row = self._db.execute(
-                "SELECT batch_cursor FROM codex_interactive_delivery WHERE actor=? AND session_ref=? "
-                "AND batch_cursor IS NOT NULL ORDER BY rowid DESC LIMIT 1", (actor, session_ref),
-            ).fetchone()
-            return row[0] if row else None
-
     def open_native_turns(self, actor: str, session_ref: str) -> tuple[str, ...]:
         with self._lock:
             rows = self._db.execute("SELECT report_id FROM codex_open_native_turn WHERE actor=? AND session_ref=?",
@@ -266,15 +258,6 @@ class CodexCarrierStore:
                 raise RuntimeError(
                     "carrier delivery already has durable turn/final correlation"
                 )
-
-    def reserve_native_start(self, actor: str, message_id: str) -> bool:
-        """Without a returned native id an interrupted start is not safe to replay."""
-        with self._lock, self._db:
-            return self._db.execute(
-                "UPDATE codex_interactive_delivery SET state='STATUS_UNKNOWN' "
-                "WHERE actor=? AND message_id=? AND state='FETCHED'",
-                (actor, message_id),
-            ).rowcount == 1
 
     def record_turn_started(self, actor: str, message_id: str, turn_id: str) -> None:
         with self._lock, self._db:

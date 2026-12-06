@@ -48,6 +48,7 @@ from mobe.core.edge.adapters.harness.codex.app_server import (
     CodexInteractiveAppServer,
 )
 from mobe.core.edge.adapters.harness.codex.observation.member import MemberTurnChannel
+from mobe.core.edge.adapters.harness.codex.observation.submissions import MemberSubmissions
 from mobe.core.edge.adapters.harness.codex.observation.whole_session import (
     CarrierTurnOwnership,
     WholeTerminalTurns,
@@ -95,8 +96,10 @@ class CodexInteractiveTurnClient:
         *,
         ownership: CarrierTurnOwnership | None = None,
         detach: threading.Event | None = None,
+        member_submissions: MemberSubmissions | None = None,
         start_uncertain: Callable[[HarnessDelivery], None] | None = None,
     ) -> None:
+        self._submissions = member_submissions
         self._start_uncertain = start_uncertain
         self._detach = detach
         self.server = server
@@ -157,7 +160,10 @@ class CodexInteractiveTurnClient:
                 return
             delivery = prepared
         try:
-            await self.query(delivery.model_prompt())
+            if self._submissions is None:
+                await self.query(delivery.model_prompt())
+            else:
+                await self._start(lambda: self._submissions.start(self.server, delivery, self._detach.is_set))
         except Exception:
             if self._start_uncertain is None:
                 raise
@@ -165,20 +171,18 @@ class CodexInteractiveTurnClient:
             self.delivery_skipped = True
 
     async def query(self, prompt: str) -> None:
-        """Start one carrier-injected turn and claim it before the RPC.
+        if self._submissions is not None:
+            raise RuntimeError('A member turn requires an inbox delivery')
+        await self._start(lambda: self.server.start_turn(prompt))
 
-        The whole-terminal observer can be handed this turn's native
-        notification before the response arrives, so the claim must already be
-        held; the settlement path stays the only reporter of this turn.
-        """
-
+    async def _start(self, start: Callable[[], str]) -> None:
         if self._turn_id is not None:
             raise ConnectionError("Codex interactive app-server turn is busy")
         ownership = self._ownership
         if ownership is not None:
             ownership.begin_start()
         try:
-            turn_id = await asyncio.to_thread(self.server.start_turn, prompt)
+            turn_id = await asyncio.to_thread(start)
         except BaseException:
             if ownership is not None:
                 ownership.abort_start()
@@ -253,13 +257,14 @@ class CodexInteractiveTurnClient:
             await asyncio.to_thread(self.server.interrupt_turn, turn_id)
 
 
-def create_member_carrier(server, *, binding, report_request, worker_request, state_path,
+def create_member_carrier(server, *, binding, report_request, worker_request, submission_port, state_path,
                           logger=None, actor_host=None, poll_seconds=0.5):
     """Attach a daemon-side producer; its caller owns the verified server connection."""
     channel = MemberTurnChannel(binding, report_request, server)
     return CodexInteractiveCarrier(
         server, actor=binding.actor, session_ref=binding.session_ref, cwd=server.cwd, command=[],
         daemon_request=worker_request, state_path=state_path, member_channel=channel,
+        member_submissions=MemberSubmissions(submission_port, binding),
         logger=logger, actor_host=actor_host, poll_seconds=poll_seconds,
     )
 
@@ -285,7 +290,11 @@ class CodexInteractiveCarrier(_CarrierSettlementMixin):
             clock: Callable[[], float] = time.monotonic,
             actor_host: ActorHost | None = None,
             member_channel: MemberTurnChannel | None = None,
+            member_submissions: MemberSubmissions | None = None,
         ) -> None:
+            if (member_channel is None) != (member_submissions is None):
+                raise ValueError('Codex member reporting and submission authorities must be bound together')
+            self._submissions = member_submissions
             self._member = member_channel
             from mobe.core.runtime.harness.streaming.process  import StreamingTurnProcess
     
@@ -336,10 +345,12 @@ class CodexInteractiveCarrier(_CarrierSettlementMixin):
             # re-adding a row the daemon already confirmed.
             self._carrier_reported_ended: set[str] = set()
             self._turn_ownership = CarrierTurnOwnership()
-            if self._member is not None:
-                for row in self._store.load(actor, session_ref):
-                    if row.turn_id:
-                        self._turn_ownership.commit_start(row.turn_id)
+            if member_submissions is not None:
+                try:
+                    member_submissions.recover(self._store, actor, session_ref, self._turn_ownership)
+                except BaseException:
+                    self._store.close()
+                    raise
             self._whole_terminal: WholeTerminalTurns | None = None
             self._whole_terminal_detach: Callable[[], None] | None = None
             self._declared_turn_coverage = "carrier-deliveries"
@@ -360,7 +371,7 @@ class CodexInteractiveCarrier(_CarrierSettlementMixin):
                 label="Codex interactive app-server",
                 client_factory=lambda: CodexInteractiveTurnClient(
                     server, self._prepare_dequeued_delivery, ownership=self._turn_ownership,
-                    detach=self._stop if member_channel is not None else None,
+                    detach=self._stop if member_channel is not None else None, member_submissions=member_submissions,
                     start_uncertain=self._member_start_uncertain if member_channel is not None else None,
                 ),
                 thread_name=f"mobe-codex-interactive-pump-{session_ref[:8]}",
@@ -736,16 +747,8 @@ class CodexInteractiveCarrier(_CarrierSettlementMixin):
         def _known_ids(self) -> set[str]:
             """Ids the carrier already owns: live deliveries plus KEPT ones."""
 
-            known = {
-                state.delivery.delivery_id
-                for state in self._carrier_runtime.snapshots()
-            }
-            # A batch claims every member, so a younger member must not look
-            # "new" on the next poll just because only the head is the turn key.
-            # The durable store is the truth here: a failed/removed delivery
-            # drops its row, which is exactly when a re-capture may happen.
-            for state in self._carrier_runtime.snapshots():
-                known |= set(state.delivery.message_ids)
+            known = {key for state in self._carrier_runtime.snapshots()
+                     for key in (state.delivery.delivery_id, *state.delivery.message_ids)}
             if self._store is not None:
                 known |= self._store.kept_ids(self.actor)
                 known |= {
@@ -810,12 +813,10 @@ class CodexInteractiveCarrier(_CarrierSettlementMixin):
                 for item in (rows if isinstance(rows, list) else ())
                 if isinstance(item, Mapping) and isinstance(item.get("messageId"), str)
             }
-            if listed_ids - known:
-                # One daemon-rendered batch per injection edge.  The list above
-                # was the doorbell; this is the sole consuming read, and its
-                # delivery.text is injected byte for byte (no local renderer).
-                after = self._store.latest_batch_cursor(self.actor, self.session_ref) if self._member and known else None
-                batch = self.daemon_request("message.pending.batch", self._signed({"afterCursor": after} if after else {}))
+            if self._member is not None:
+                self._submissions.capture(self, listed_ids, known)
+            elif listed_ids - known:
+                batch = self.daemon_request("message.pending.batch", self._signed())
                 items = batch.get("items")
                 delivery_block = batch.get("delivery")
                 cursor = batch.get("cursor")
@@ -830,8 +831,7 @@ class CodexInteractiveCarrier(_CarrierSettlementMixin):
                     if isinstance(item, Mapping)
                     and isinstance(item.get("messageId"), str)
                 )
-                if (isinstance(text, str) and text and isinstance(cursor, str) and members
-                        and not (self._member and known.intersection(members))):
+                if isinstance(text, str) and text and isinstance(cursor, str) and members:
                     fresh = [member for member in members if member not in known]
                     first = next(
                         (

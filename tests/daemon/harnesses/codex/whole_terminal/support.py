@@ -33,6 +33,7 @@ class FakeAppServer:
         self.open_turn: str | None = None
         self.turns: list[dict[str, object]] = []
         self.requests: list[tuple[str, dict[str, object]]] = []
+        self.start_request_ids: list[object] = []
         self.clients: set[object] = set()
         self._lock = threading.Lock()
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -109,6 +110,8 @@ class FakeAppServer:
         with self._lock:
             if isinstance(method, str):
                 self.requests.append((method, params))
+                if method == 'turn/start':
+                    self.start_request_ids.append(identifier)
         if identifier is None:
             return
         result = self._result(method, params)
