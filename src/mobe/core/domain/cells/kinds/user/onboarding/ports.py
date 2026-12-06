@@ -136,6 +136,10 @@ class IdentitySnapshot:
     issuer: str | None = None
     user_id: str | None = None
 
+    @property
+    def is_oidc(self) -> bool:
+        return self.mode == OIDC_IDENTITY_MODE
+
     def require_supported_mode(self) -> None:
         require_supported_identity_mode(self.mode)
 

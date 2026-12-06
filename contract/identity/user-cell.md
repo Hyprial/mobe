@@ -28,6 +28,23 @@ and [admission cases](../../tests/daemon/cells/user/fixtures/cases.json) are
 executable examples. Login orchestration, device registration and delivery
 configuration are tracked in implementation plan #147.
 
+## Device membership records
+
+UC06 stores one signed record per `(uid, deviceUid)` with the exact fields
+`authority`, `issuer`, `device`, `generation`, `state`, `keyId`, `publicKey`,
+`purpose` and `signature`. `purpose` is the fixed value
+`mobe-user-device-membership-v1` and is included in the domain-separated
+signature input. A record is accepted only for the bound authority and issuer,
+an active device id, a positive generation, and the `active` or `revoked`
+states. Private keys are never part of the record.
+
+The UC06 registry merges verified records by device. A higher generation
+replaces a lower one, a same-generation revocation wins, and a same-generation
+public-key disagreement is a conflict with no active member. A later verified
+generation repairs that conflict. This slice provides the merge core. The
+onboarding and messaging callers that persist or project the registry are
+tracked by the later User Cell slices.
+
 ## Owner storage and replication
 
 Reading owner storage never creates a space. Writers choose the lowest ID among
@@ -69,3 +86,13 @@ a stored receipt for that same document from another admitted holder. Device
 readiness remains in `deviceReady`. When evidence for the current account is
 unavailable, the response omits `userCell`. Reading status never creates a Cell
 or contacts a peer.
+
+## Messaging delivery identity
+
+Messaging's internal User Cell recipient is the canonical `user:u.<sub>` URI
+derived from the committed account subject. A local send registers that URI
+with the daemon's local inbox and records the queue row, conversation and
+per-target receipt without requiring a legacy per-host user Agent or an
+external push target. The stable URI keeps the default conversation key when a
+display name changes. Public target selection and rejection of the legacy
+`user:<owner>` wire remain part of UC11.
