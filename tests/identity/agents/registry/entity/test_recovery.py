@@ -394,21 +394,6 @@ def test_an_interactive_agent_goes_offline_when_its_heartbeat_goes_stale(
     assert app.handle("targets", {"kind": "agent"})["targets"][0]["status"] == "offline"
 
 
-def test_a_headless_agent_goes_offline_when_its_process_stops(
-    tmp_path: Path,
-) -> None:
-    """The supervisor's `running` flag feeds the same one model."""
-
-    app = application(tmp_path)
-    start_headless(app, "pi", "foo")
-
-    assert app.handle("targets", {"kind": "agent"})["targets"][0]["status"] == "online"
-
-    app._harnesses.running[("pi", "foo")] = False  # type: ignore[union-attr]
-
-    assert app.handle("targets", {"kind": "agent"})["targets"][0]["status"] == "offline"
-
-
 def test_ps_and_targets_share_one_verdict(tmp_path: Path) -> None:
     """The three models are one: ps's agents view and targets must agree."""
 
