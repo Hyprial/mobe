@@ -259,6 +259,11 @@ class DaemonApplication(
 ):
     """Own the real runtime graph and expose it through newline-delimited IPC."""
 
+    def model_catalog_report(self):
+        from .model_binding.diagnostics import model_catalog_report
+
+        return model_catalog_report(self, self.model_provider.list_models)
+
     def __init__(
         self,
         *,

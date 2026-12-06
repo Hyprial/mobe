@@ -145,15 +145,6 @@
             "公司 Hyprial": 1
           }
         },
-        "company_model_service": {
-          "files": 3,
-          "spans": 3,
-          "spellings": {
-            "DeepSeek、Hyprial 等非 OpenAI 模型厂商": 1,
-            "Hyprial": 1,
-            "label: 'Hyprial'": 1
-          }
-        },
         "glossary_company_entry": {
           "files": 1,
           "spans": 1,
@@ -166,7 +157,6 @@
         "company_byline",
         "company_mention",
         "company_brand",
-        "company_model_service",
         "glossary_company_entry"
       ],
       "kind": "human_judgement",
@@ -287,8 +277,8 @@
       "id": "company_identifiers",
       "kept": {
         "company_domain": {
-          "files": 112,
-          "spans": 330,
+          "files": 107,
+          "spans": 318,
           "spellings": {
             "agents.hyprial.com": 15,
             "api.hyprial.ai": 20,
@@ -300,7 +290,6 @@
             "head.hyprial.ai": 3,
             "hyprial.ai": 98,
             "hyprial.com": 13,
-            "model.hyprial.ai": 12,
             "users.noreply.code.hyprial.com": 6,
             "www.hyprial.com": 12
           }
@@ -589,9 +578,6 @@
       "pattern": "auth\\.hyprial\\.com",
       "replacement": "auth.hyprial.ai",
       "scope": [
-        "edge/model-gateway/test/core.test.ts",
-        "edge/model-gateway/test/handler.test.ts",
-        "edge/model-gateway/wrangler.toml",
         "gui/tests/auth-client.test.ts",
         "gui/tests/native-host.test.tsx",
         "src/mobe/daemon/impl/configuration/network_profile.py",
@@ -669,14 +655,6 @@
       "pattern": "不是 Hyprial（公司品牌）"
     },
     {
-      "category": "company_model_service",
-      "pattern": "Hyprial(?=\\s*`https://model\\.hyprial\\.ai)"
-    },
-    {
-      "category": "company_model_service",
-      "pattern": "DeepSeek、Hyprial 等非 OpenAI 模型厂商"
-    },
-    {
       "category": "retired_installation",
       "file": "CHANGELOG.md",
       "pattern": "`~/\\.hyprial`|`com\\.hyprial\\.hyprial\\.daemon`|`hyprial(?:-<id>)?\\.service`"
@@ -690,11 +668,6 @@
       "category": "deployed_infrastructure",
       "file": "edge/mobe-dl/wrangler.toml",
       "pattern": "(?m)^(name\\s*=\\s*\"hyprial-dl\"|bucket_name\\s*=\\s*\"hyprial-releases\")$"
-    },
-    {
-      "category": "company_model_service",
-      "file": "gui/src/features/connections/credentials-view-model.ts",
-      "pattern": "label: 'Hyprial'"
     },
     {
       "category": "organisation_name",

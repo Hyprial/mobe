@@ -506,7 +506,9 @@ async function createControlledRuntime(rawOptions, claim, command) {
       configuredProvider !== undefined &&
       configuredModel !== undefined &&
       (recorded.provider !== configuredProvider || recorded.modelId !== configuredModel);
-    if (rebound && claim?.snapshot) throw modelFailure("MODEL_RESUME_MISMATCH", "resume", "binding-changed");
+    if (rebound && (claim?.snapshot || rawOptions.logicalModelBinding === true)) {
+      throw modelFailure("MODEL_RESUME_MISMATCH", "resume", "binding-changed");
+    }
     if (rebound) {
       warnSessionProviderRebound(sessionId, recorded, configuredProvider, configuredModel);
     }

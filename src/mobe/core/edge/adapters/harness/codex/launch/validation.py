@@ -144,6 +144,7 @@ def _validate_codex_native_load(
     cwd: Path,
     model_provider: str | None,
     expected_session_flags: Mapping[str, object] | None = None,
+    gateway_execution=None,
     require_tool_profile: bool = False,
     shared_credential: SharedCredentialBinding | None = None,
     logger: Logger | None = None,
@@ -399,7 +400,12 @@ def _validate_codex_native_load(
                     "Codex custom provider must disable OpenAI authentication"
                 )
             env_key = provider_config.get("env_key")
-            if not isinstance(env_key, str) or not env_key:
+            if gateway_execution is not None:
+                if (model_provider != 'magpie' or config.get('model') != gateway_execution.model_id
+                        or provider_config.get('base_url') != gateway_execution.gateway_url + '/v1'
+                        or provider_config.get('wire_api') != 'responses' or env_key):
+                    raise CodexAgentHomeError('Codex loaded a different model gateway configuration')
+            elif not isinstance(env_key, str) or not env_key:
                 raise CodexAgentHomeError(
                     "Codex custom provider must name an environment key"
                 )

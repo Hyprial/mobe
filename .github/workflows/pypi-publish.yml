@@ -180,7 +180,7 @@ jobs:
 
   publish:
     needs: [release, smoke]
-    if: github.ref == 'refs/heads/dev' && inputs.target == 'release' && !inputs.dry_run
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.smoke.result == 'success' && github.ref == 'refs/heads/dev' && inputs.target == 'release' && !inputs.dry_run }}
     runs-on: ubuntu-24.04
     environment:
       name: pypi
@@ -207,6 +207,7 @@ jobs:
 
   public-digests:
     needs: [release, publish]
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.publish.result == 'success' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -226,6 +227,7 @@ jobs:
 
   public-install:
     needs: public-digests
+    if: ${{ !cancelled() && needs.public-digests.result == 'success' }}
     strategy: *platforms
     runs-on: ${{ matrix.os }}
     steps:

@@ -12,7 +12,7 @@ def test_image_builds_current_linux_sidecar_and_labrelay():
     runner = load_runner()
     text = (runner.ROOT / "contract/e2e/docker/Dockerfile").read_text()
     assert "COPY sidecar/mobe-tailcat" in text
-    assert "golang:1.27.1" in text
+    assert "golang:1.27.4" in text
     assert "./cmd/mobe-tailcat-labrelay" in text
     assert "./cmd/mobe-tailcat" in text
     assert "CGO_ENABLED=0" in text

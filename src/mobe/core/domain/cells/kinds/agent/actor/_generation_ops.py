@@ -500,9 +500,11 @@ class _GenerationOpsMixin:
 
     def _record_activity(self, command: RecordAgentActivityCommand) -> None:
         projected = self.projection.read_agent(command.actor)
-        if projected is not None:
+        if projected is not None and (
+            command.expected_entity_token is None or projected.entity_token == command.expected_entity_token
+        ):
             self.liveness.touch(projected.uri)
-        self._complete_activity(command, operation="activity")
+        self._complete_activity(command, operation="activity", expected_entity_token=command.expected_entity_token)
 
     def _record_activity_if_binding(
         self, command: RecordAgentActivityIfBindingCommand
@@ -540,8 +542,9 @@ class _GenerationOpsMixin:
         command: RecordAgentActivityCommand | RecordAgentActivityIfBindingCommand,
         *,
         operation: str,
+        expected_entity_token: str | None = None,
     ) -> None:
-        changed = self.registry.record_activity(command.actor)
+        changed = self.registry.record_activity(command.actor, expected_entity_token=expected_entity_token)
         agent = self.registry.get(command.actor) if changed else None
         version = self.version.bump() if changed else self.version.read()
         if changed and agent is not None:

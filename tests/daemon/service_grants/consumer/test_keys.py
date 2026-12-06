@@ -19,7 +19,7 @@ from typing import Any
 
 import pytest
 
-from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
+from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError, TextReadSnapshot
 from mobe.core.domain.cells.service_grants.consumer import LEDGER_RELPATH, GrantConsumer, entry_id_for_grant
 from mobe.core.domain.cells.service_grants.consumer import keys as keys_module
 from mobe.identity import SecretResolver, read_user_provider_value
@@ -182,22 +182,22 @@ def test_content_pending_keeps_the_previous_key_until_the_body_arrives(
         )
     facade = world["runtime"].facade
     space_id = world["store"]._space_id(ORG)
-    original = facade.read_text
+    original = facade.read_text_snapshot
     path = f"directory/service-grants/alice/{grant_id}.json"
     grant_node = facade.stat(space_id, path).node_id
     calls: list[str] = []
 
-    def pending(space: str, node: str) -> tuple[str, str]:
+    def pending(space: str, node: str, *, include_recorded_authors: bool = False) -> TextReadSnapshot:
         if node == f"id:{grant_node}":
             calls.append(node)
             raise OrgFsError("content-pending")
-        return original(space, node)
+        return original(space, node, include_recorded_authors=include_recorded_authors)
 
-    object.__setattr__(facade, "read_text", pending)
+    object.__setattr__(facade, "read_text_snapshot", pending)
     try:
         source.refresh()
     finally:
-        object.__setattr__(facade, "read_text", original)
+        object.__setattr__(facade, "read_text_snapshot", original)
 
     assert calls
     assert provider_ids(world["bob_home"]) == [entry_id]

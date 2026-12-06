@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from typing import Protocol
 
+from .model_projection import binding_directory, execution_directory, write_settings
 from .member_terminal import MemberTerminalKey, ObservedTerminal, TerminalEvidence
 from .storage import (
     SpaceAdmissionSnapshot,
@@ -47,7 +48,11 @@ class ModelExecution:
 
 class ModelProviderPort(Protocol):
     def list_models(self) -> tuple[str, ...]:
-        """Read the exact logical IDs at the local gateway without starting it."""
+        """Read exact logical IDs without starting the gateway.
+
+        Adapters signal directory failures with ModelProviderError. A local I/O
+        failure can also surface as OSError, including TimeoutError.
+        """
         ...
 
     def prepare_model(self, model_id: str) -> ModelExecution:
@@ -60,6 +65,9 @@ __all__ = [
     "ObservedTerminal",
     "TerminalEvidence",
     "ModelExecution",
+    "binding_directory",
+    "execution_directory",
+    "write_settings",
     "ModelProviderError",
     "ModelProviderPort",
     "PI_CONNECTION_KEY_ENV",

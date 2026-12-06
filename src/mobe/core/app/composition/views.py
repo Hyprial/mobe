@@ -363,11 +363,12 @@ class AgentDirectoryFacade:
         )
         return notice
 
-    def record_activity(self, actor: str) -> bool:
+    def record_activity(self, actor: str, *, expected_entity_token: str | None = None) -> bool:
         event = self._domains.call_agent(
             RecordAgentActivityCommand(
                 correlation_id=f"agent-command:activity:{uuid.uuid4().hex}",
                 actor=actor,
+                expected_entity_token=expected_entity_token,
             ),
             AgentMutationCompleted,
         )

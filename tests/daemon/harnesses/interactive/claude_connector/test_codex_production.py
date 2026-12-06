@@ -9,13 +9,14 @@ import pytest
 from mobe.core.edge.adapters.harness.codex import interface
 from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, HarnessLaunchProjection
 from mobe.core.runtime.ports import TerminalEvidence
+from tests.daemon.application.actors.model_configuration.test_coordinator import setup as setup
 from tests.daemon.inbox.authority.full_writer.support import authority as authority
 from tests.daemon.lifecycle.lifecycle.ports.support import _request
 from tests.daemon.harnesses.interactive.claude_connector.test_production import rig as rig
 
 
 @pytest.fixture
-def adopted_pair(rig, monkeypatch, tmp_path):
+def codex_host(monkeypatch, tmp_path):
     ctx = SimpleNamespace(roots=SimpleNamespace(native_root=tmp_path))
     clients = []
     carriers = []
@@ -54,6 +55,12 @@ def adopted_pair(rig, monkeypatch, tmp_path):
     monkeypatch.setattr(interface, 'prepare_codex_terminals', prepare)
     monkeypatch.setattr(interface, 'connect_codex_member', lambda *a, **kw: client())
     monkeypatch.setattr(interface, 'create_member_carrier', create_carrier)
+    return ctx, clients, carriers, session
+
+
+@pytest.fixture
+def adopted_pair(rig, codex_host, tmp_path):
+    ctx, clients, carriers, session = codex_host
     spec = replace(rig.spec, harness='codex', command=(str(tmp_path / 'codex'),))
     request = _request('codex-fresh', 0, EnsureHarnessCommand('start', HarnessLaunchProjection(
         spec.harness, spec.name, False, member=spec.member, cwd=spec.cwd, command=spec.command)))
@@ -78,6 +85,76 @@ def adopted_pair(rig, monkeypatch, tmp_path):
     assert clients[1].expectations == [session] and carriers[1].started and len(rig.host.launches) == 2
     assert adopted.binding == process.binding
     return adopted, replacement, durable
+
+
+@pytest.mark.parametrize(('change', 'refusal'), [
+    ('same', None), ('revision', None), ('policy', 'binding differs'), ('model', 'configuration differs'),
+    ('stale', 'revision-mismatch'), ('saved-row', 'configuration differs'), ('member', 'lifecycle resource'),
+    ('both-digests', 'binding differs'), ('server-digest', 'Cannot verify'), ('tui-digest', 'Cannot verify'),
+])
+def test_logical_pair_adoption(rig, codex_host, setup, tmp_path, change, refusal):
+    from contextlib import nullcontext
+    from mobe.core.app.application.model_binding.admission import pin
+    from mobe.core.app.application.model_binding.configure.service import gateway_binding
+    from tests.daemon.application.actors.model_configuration.test_gateway import Provider
+    from mobe.core.runtime.harness.worker_channel import WorkerAuthorityPolicy, build_worker_channel
+    from mobe.core.runtime.ports import ModelExecution
+    from mobe.kernel import DaemonRequestError
+
+    context, clients, carriers, session = codex_host
+    cell_app, agent, *_ = setup
+    cell_app.desired_state = rig.desired
+    cell_app.owner = agent.owner = 'owner'
+    agent.uri = 'member'
+    cell_app.model_provider = Provider()
+    spec = replace(rig.spec, harness='codex', member='member')
+    coordinator, _ = gateway_binding(cell_app, {'name': agent.actor}, supports=lambda *_: True)
+    config = {'model': 'group/work', 'harness': 'codex', 'mode': 'interactive'}
+    coordinator.configure_selection('first', 0, 1, config)
+    connector, _ = rig.boot('codex', context)
+    app = connector.app
+    app.agents = SimpleNamespace(require=lambda _: agent, get=lambda _: agent)
+    app._cell_runtime = cell_app._cell_runtime
+    app._logger = SimpleNamespace(bind=lambda **fields: fields)
+    app._agent_runtime_launch_custody = lambda _: nullcontext()
+    spec = pin(app, spec)
+    request = _request('codex-logical', 0, EnsureHarnessCommand('start', HarnessLaunchProjection(
+        spec.harness, spec.name, False, member=spec.member, cwd=spec.cwd, command=spec.command,
+        model=spec.model, model_binding=spec.model_binding)))
+    provenance, _ = rig.desired.apply_harness_lifecycle(request)
+    channel = build_worker_channel(actor='agent:owner:node:worker', session_ref=session, mobe_home=app.mobe_home,
+                                   state_dir=app.state_dir, runtime_context=context)
+    launch = SimpleNamespace(model_execution=ModelExecution(spec.model, 'http://127.0.0.1:9876'),
+                             environment=SimpleNamespace(for_exec=lambda: {'MOBE_AGENT_DIR': str(tmp_path)}))
+    process = connector(spec, channel, launch, {})
+    durable = replace(spec, session_ref=process.session_ref)
+    assert rig.desired.confirm_harness_lifecycle(request.attempt_token, provenance.resource_token, durable)
+    connector.close()
+    owner, _ = rig.boot('codex', context)
+    if change != 'same':
+        desired = config | {'model': 'group/other'} if change == 'model' else config
+        coordinator.configure_selection('second', 1, cell_app._cell_runtime.lookup(agent.cell_id).revision, desired)
+    current = durable if change == 'stale' else pin(app, replace(durable, model=None, model_binding=None))
+    if change == 'policy':
+        channel = replace(channel, authority=WorkerAuthorityPolicy({'allowedTools': ['Read']}, 2, 'changed-policy'))
+    elif change == 'saved-row':
+        rig.desired.upsert_harness(replace(durable, args=('--different',)))
+    elif change == 'member':
+        rig.desired.remove_harness('codex', spec.name, spec.member)
+        rig.desired.upsert_harness(replace(durable, member='other'))
+    elif change in ('both-digests', 'server-digest', 'tui-digest'):
+        roles = {'server-digest': {'app-server'}, 'tui-digest': {'tui'}, 'both-digests': {'app-server', 'tui'}}
+        rig.host.rows = tuple(replace(row, spec_digest='mismatched') if row.key.role in roles[change] else row
+                              for row in rig.host.rows)
+    if refusal is None:
+        adopted = owner(current, channel, launch, {})
+        assert adopted.binding == process.binding and clients[-1].expectations == [session]
+        assert carriers[-1].started
+    else:
+        with pytest.raises((DaemonRequestError, RuntimeError), match=refusal):
+            owner(current, channel, launch, {})
+        assert len(clients) == 1
+    assert len(rig.host.launches) == 2 and not rig.host.removed
 
 
 @pytest.mark.parametrize('ended', ['tui', 'app-server'])

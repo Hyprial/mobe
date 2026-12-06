@@ -218,20 +218,6 @@
         "count": 2
       }
     },
-    "contract/daemon-request/credential-probe.md": {
-      "Hyprial": {
-        "categories": [
-          "company_model_service"
-        ],
-        "count": 1
-      },
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 1
-      }
-    },
     "contract/daemon-request/http-envelope.schema.json": {
       "hyprial": {
         "categories": [
@@ -1696,46 +1682,6 @@
         "count": 4
       }
     },
-    "edge/model-gateway/README.md": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 2
-      }
-    },
-    "edge/model-gateway/probe.sh": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 1
-      }
-    },
-    "edge/model-gateway/test/core.test.ts": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 3
-      }
-    },
-    "edge/model-gateway/test/handler.test.ts": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 3
-      }
-    },
-    "edge/model-gateway/wrangler.toml": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 4
-      }
-    },
     "gui/docs/org/interaction-design.zh-CN.md": {
       "hyprial": {
         "categories": [
@@ -1778,14 +1724,6 @@
       "harness-bridge": {
         "categories": [
           "forgejo_history"
-        ],
-        "count": 1
-      }
-    },
-    "gui/src/features/connections/credentials-view-model.ts": {
-      "Hyprial": {
-        "categories": [
-          "company_model_service"
         ],
         "count": 1
       }
@@ -2507,22 +2445,6 @@
         "count": 1
       }
     },
-    "src/mobe/core/runtime/agent/model_probe/request.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 1
-      }
-    },
-    "src/mobe/core/runtime/harness/model_provider.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 2
-      }
-    },
     "src/mobe/gui/install/resources.py": {
       "Hyprial": {
         "categories": [
@@ -2622,14 +2544,6 @@
           "reverse_dns"
         ],
         "count": 1
-      }
-    },
-    "tests/daemon/harnesses/providers/configuration/test_mobe_provider.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 3
       }
     },
     "tests/daemon/ipc/contracts/org/test_org_write_specs.py": {

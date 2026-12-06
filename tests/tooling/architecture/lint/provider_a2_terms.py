@@ -40,6 +40,7 @@ _ACCOUNT_REQUESTS = f"{_CATALOG}/provider_accounts/__init__.py"
 _ACCOUNT_EXAMPLES = f"{_CATALOG}/provider_accounts/examples.py"
 _ACCOUNT_TERMS = {
     APP_APPLICATION: (
+        'return model_catalog_report(self, self.model_provider.list_models)',
         'build_provider_accounts,',
         'self.provider_accounts = build_provider_accounts(self.state_dir)',
     ),

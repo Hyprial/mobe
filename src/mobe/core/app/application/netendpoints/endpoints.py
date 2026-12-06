@@ -127,6 +127,24 @@ def compose_daemon_worker_launch(
     if app is None and spec.model_binding is not None:
         raise PiModelBindingError(codes.MODEL_AUTH_UNAVAILABLE, "authorize", "unreadable")
     binding = None if app is None else select(app, spec)
+    from mobe.core.runtime.agent.interface import LogicalConfiguration
+
+    if binding is not None and isinstance(binding.configuration, LogicalConfiguration):
+        from mobe.core.app.application.model_binding.configure.service import gateway_binding
+
+        runtime, gateway = gateway_binding(
+            app, {"name": spec.name, "member": binding.member_id},
+            supports=lambda harness, mode: harness in ("pi", "claude", "codex"),
+        )
+        from mobe.core.app.application.model_binding.admission import saved_session_model
+        saved = saved_session_model(app.desired_state.load().harnesses, spec) if spec.session_ref else None
+        execution = gateway.prepare_launch(runtime, binding.binding_ref, binding.binding_revision,
+                                           resume_model=saved)
+        launch = compose_worker_child_launch(registry=registry, mobe_home=mobe_home, channel=channel,
+                                             environ=environ, agent_name=spec.name, harness=spec.harness,
+                                             model_execution=execution)
+        select(app, spec)
+        return launch
     resolved_binding = None
 
     def admit(secrets):

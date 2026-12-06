@@ -2,4 +2,6 @@
 
 from .terminal import PreparedClaudeTerminal, prepare_claude_terminal
 
-__all__ = ["PreparedClaudeTerminal", "prepare_claude_terminal"]
+from .gateway import gateway_environment
+
+__all__ = ["gateway_environment","PreparedClaudeTerminal", "prepare_claude_terminal"]

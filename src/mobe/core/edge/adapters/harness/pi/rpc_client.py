@@ -113,7 +113,10 @@ class PiRpcClient:
                     trust=trust_receipt, additional_extension_paths=(PI_MOBE_EXTENSION,),
                     session_id=_pi_session_id(session_ref),
                     model_binding=model_binding, require_existing_session=require_existing_session,
+                    gateway_launch=complete_launch if complete_launch.model_execution is not None else None,
                 )
+                if complete_launch.model_execution is not None:
+                    self._provider_environment['PI_CODING_AGENT_DIR'] = str(sdk_launch.native_root)
                 self.command = sdk_launch.argv
             else:
                 launch = [

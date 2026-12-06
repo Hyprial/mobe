@@ -426,6 +426,7 @@ def test_strict_resume_failure_preserves_stopped_member_intent(
     response = _wire_af_unix(app, "agent.start", params)
     assert response.get("error", {}).get("code") == ipc_errors.STRICT_RESUME_FAILED, response
     assert response["error"]["data"]["established"] == (None if failure == "unready" else "wrong")
+    assert app.agents.require(owner.actor).last_active_at_ms is None
     if failure == "later-generation":
         assert len(replacement) == 1 and len(apps) == 2
         observed, binding = replacement[0]
@@ -442,6 +443,7 @@ def test_strict_resume_failure_preserves_stopped_member_intent(
     retrying = True
     response = _wire_af_unix(app, "agent.start", params)
     assert response.get("result", {}).get("sessionRef") == prior.session_ref, response
+    assert app.agents.require(owner.actor).last_active_at_ms is not None
     assert apps[-1][0].args == expected.args
     assert apps[-1][0].cwd == prior.cwd
     assert app.desired_state.load().harnesses[0].status == "running"

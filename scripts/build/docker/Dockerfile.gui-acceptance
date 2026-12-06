@@ -1,4 +1,4 @@
-FROM --platform=$BUILDPLATFORM golang:1.27.1 AS tailcat
+FROM --platform=$BUILDPLATFORM golang:1.27.4 AS tailcat
 ARG TARGETARCH
 ARG GOPROXY=""
 WORKDIR /src
