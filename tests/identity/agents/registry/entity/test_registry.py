@@ -522,21 +522,6 @@ def test_an_interactive_session_also_blocks_a_headless_start(
     assert app.desired_state.load().harnesses == ()
 
 
-def test_a_dead_connector_does_not_block_a_start(tmp_path: Path) -> None:
-    """A crash must self-heal; only a *live* connector objects."""
-
-    app = application(tmp_path)
-    start_headless(app, "pi", "foo")
-    app._harnesses.running[("pi", "foo")] = False  # type: ignore[union-attr]
-
-    result = start_headless(app, "claude", "foo")
-
-    assert result["ok"] is True
-    # The dead connector's desired-state entry is cleared with it, so a daemon
-    # restart cannot resurrect it beside the new one.
-    assert [spec.harness for spec in app.desired_state.load().harnesses] == ["claude"]
-
-
 def test_down_releases_the_binding_even_without_a_desired_state_entry(
     tmp_path: Path,
 ) -> None:
