@@ -145,7 +145,7 @@ class ReplyReminderPort(Protocol):
     ) -> tuple[str, ...]: ...
 
     def post_reply_reminder(
-        self, actor: str, request_ids: Sequence[str], text: str
+        self, actor: str, request_ids: Sequence[str], text: str, *, event_id: str | None = None
     ) -> bool: ...
 
     def log(self, level: str, event: str, **fields: Any) -> None: ...
@@ -272,7 +272,6 @@ class RoutineTextLoader(Protocol):
     def __call__(self, text: str, *, label: str = "routine") -> RoutineSpecPort: ...
 
 
-RoutineTemplateRenderer = Callable[..., str]
 """Renders a routine template by name with keyword substitutions."""
 
 

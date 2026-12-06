@@ -135,6 +135,29 @@ def test_a_job_token_outside_the_whitelist_is_reported(permissions):
     assert scope.job_permission_offenders(document, "wf.yml")
 
 
+def test_architecture_review_evaluate_can_publish_a_commit_status():
+    name = "architecture-review.yml"
+    job = TREE[name]["jobs"]["evaluate"]
+    assert job["permissions"]["statuses"] == "write"
+    assert scope.job_permission_offenders({"jobs": {"evaluate": job}}, name) == []
+
+
+@pytest.mark.parametrize(
+    "name,job,scope_name,level",
+    [
+        ("other.yml", "evaluate", "statuses", "write"),
+        ("architecture-review.yml", "other", "statuses", "write"),
+        ("architecture-review.yml", "evaluate", "contents", "write"),
+        ("architecture-review.yml", "evaluate", "checks", "write"),
+        ("architecture-review.yml", "evaluate", "statuses", "read"),
+    ],
+)
+def test_commit_status_exception_does_not_apply_to_other_grants(name, job, scope_name, level):
+    document = {"jobs": {job: {"permissions": {scope_name: level}}}}
+    found = scope.job_permission_offenders(document, name)
+    assert len(found) == 1 and f"job {job} permissions grants {scope_name}: {level}" in found[0].message, found
+
+
 def test_every_job_token_in_the_tree_is_on_the_whitelist():
     for name, document in TREE.items():
         assert scope.job_permission_offenders(document, name) == []
@@ -347,3 +370,26 @@ def test_an_oidc_token_outside_the_pypi_publish_job_and_environment_is_reported(
 def test_the_pypi_publish_job_gets_no_other_write_scope():
     job = {"environment": "pypi", "permissions": {"contents": "write", "id-token": "write"}}
     assert scope.job_permission_offenders({"jobs": {"publish": job}}, "pypi-publish.yml")
+
+
+def test_release_dispatch_grant_requires_manual_dev_publication():
+    job = {"if": "github.ref == 'refs/heads/dev' && !inputs.dry_run", "permissions": {"actions": "write"}}
+    document = {"on": {"workflow_dispatch": {}}, "jobs": {"dispatch": job}}
+    assert not scope.job_permission_offenders(document, "release-tag.yml")
+    assert scope.job_permission_offenders(document, "gate.yml")
+    document["on"]["push"] = {}
+    assert scope.job_permission_offenders(document, "release-tag.yml")
+    del document["on"]["push"]
+    job["if"] = "github.ref == 'refs/heads/dev'"
+    assert scope.job_permission_offenders(document, "release-tag.yml")
+
+
+def test_tag_job_may_read_actions_only_for_manual_dev_publication():
+    job = {"if": "github.ref == 'refs/heads/dev' && !inputs.dry_run", "permissions": {"actions": "read"}}
+    document = {"on": {"workflow_dispatch": {}}, "jobs": {"tags": job}}
+    assert not scope.job_permission_offenders(document, "release-tag.yml")
+    job["permissions"]["actions"] = "write"
+    assert scope.job_permission_offenders(document, "release-tag.yml")
+    job["permissions"]["actions"] = "read"
+    job["if"] = "github.ref == 'refs/heads/dev'"
+    assert scope.job_permission_offenders(document, "release-tag.yml")

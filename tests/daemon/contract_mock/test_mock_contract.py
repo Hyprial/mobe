@@ -15,7 +15,7 @@ from contract_mock.sensitive import SENTINEL, SensitiveMaterialError
 
 PROVIDER_KEY_METHODS = (
     "agent.provider.allow", "agent.provider.revoke", "agent.provider.status",
-    "user.provider.list", "user.provider.login", "user.provider.logout", "user.provider.rotate",
+    "user.provider.list", "user.provider.login", "user.provider.logout", "user.provider.login.status", "user.provider.login.cancel", "user.provider.login.callback",
 )
 
 
@@ -220,7 +220,6 @@ def test_the_real_registered_method_projection_loads_and_passes_the_checks(
         "org.invite",
         "org.join",
         "org.list",
-        "org.invites.list",
         "hosts",
         "autoupdate.status",
         "daemon.status",

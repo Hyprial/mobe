@@ -67,11 +67,11 @@ A-6 and A-7, approved 2026-11-23):
 
 from __future__ import annotations
 
+import unicodedata
 from dataclasses import dataclass
 from typing import Any
 
 from mobe.core.edge.adapters.platform.lark.outbound.sdk_base import LarkApiError
-from mobe.core.domain.messaging.user_delivery import display_sender
 from mobe.core.edge.api.ipc.params import JsonObject
 from mobe.core.edge.adapters.transport.network.route_delivery import (
     RouteDeliveryError,
@@ -81,6 +81,36 @@ from mobe.core.edge.adapters.transport.network.route_delivery import (
     resolve_gateway_routes,
 )
 from mobe.kernel import ipc_errors
+
+
+_SENDER_DISPLAY_MAX_CHARS = 80
+
+
+def display_sender(sender: str) -> str:
+    """Render an attribution sender for a human-facing message line.
+
+    ``sender`` arrives in an unauthenticated user-delivery frame, so it must
+    not be able to fake message structure: control/format characters and
+    line breaks are removed, whitespace collapsed and the length capped.  A
+    well-formed identity is shown as is; anything that was changed or holds
+    whitespace is quoted, so it cannot pass for the line around it.
+    """
+
+    cleaned = "".join(
+        " " if unicodedata.category(char) in {"Zl", "Zp"} or char in "\r\n\t"
+        else char
+        for char in sender
+        if unicodedata.category(char) not in {"Cc", "Cf", "Cs", "Co", "Cn"}
+        or char in "\r\n\t"
+    )
+    cleaned = " ".join(cleaned.replace("「", "'").replace("」", "'").split())
+    if len(cleaned) > _SENDER_DISPLAY_MAX_CHARS:
+        cleaned = cleaned[: _SENDER_DISPLAY_MAX_CHARS - 1] + "…"
+    if not cleaned:
+        return "「未知发送方」"
+    if cleaned != sender or " " in cleaned:
+        return f"「{cleaned}」"
+    return cleaned
 
 SENT = "sent"
 NOT_SENT = "not-sent"
@@ -436,3 +466,32 @@ __all__ = [
     "push_to_route_name",
     "push_user_copy",
 ]
+
+
+def selected_route_available(app, adapter: str, route: str) -> bool:
+    """Resolve a receiving device's configured route on that device."""
+    configuration = app.load_persistent_configuration()
+    try:
+        gateway = find_gateway(configuration.channels, adapter)
+        return bool(resolve_gateway_routes(gateway, route))
+    except RouteDeliveryError:
+        return False
+
+
+def push_selected_route(app, adapter, route, request):
+    from mobe.core.runtime.ports.interface import UserDeliveryResult
+
+    try:
+        posted = push_to_adapter_route(
+            app, adapter=adapter, route=route, text=request.message, sender=request.sender,
+            idempotency_key=request.operation_key,
+        )
+    except PushFailure as error:
+        definite = error.state == NOT_SENT and not error.posts
+        return UserDeliveryResult(
+            request.message_id, False, code=ipc_errors.USER_DELIVERY_FAILED if definite else ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
+            definitely_not_sent=definite,
+        )
+    if not posted.posts:
+        return UserDeliveryResult(request.message_id, False, code=ipc_errors.TARGET_UNRESOLVED, definitely_not_sent=True)
+    return UserDeliveryResult(request.message_id, True, native_message_id=posted.posts[0].native_message_id)

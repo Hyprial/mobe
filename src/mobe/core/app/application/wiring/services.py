@@ -25,6 +25,17 @@ from mobe.core.app.application.wiring.graph import (
 class _WiringServicesMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
 
+    def _user_device_delivery(self, registry_for):
+        """Compose the owner-bound receiving-device port for internal UID delivery."""
+        from mobe.core.app.composition.cell_delivery.owner import OwnerDeviceDelivery
+
+        return OwnerDeviceDelivery(self, registry_for)
+
+    def _selected_user_sender(self, session, keys):
+        from mobe.core.app.composition.cell_delivery.peer import compose_selected_sender
+
+        return compose_selected_sender(self, session, keys)
+
     def _startup_adopt_domain_services(self, graph: _StartupGraph) -> None:
         """Start lifecycle/PAC/workflow/routine services with degradation paths."""
         from mobe.core.domain.pac.actors.daemon  import (
@@ -313,6 +324,7 @@ class _WiringServicesMixin:
                     state_dir=self.state_dir, owner=self.owner, machine=self.node_id,
                     sender=DaemonPacNotificationSender(self),
                     admit=self._workflow_admit, logger=self._log,
+                    load_authored=self._load_authored_workflow,
                     delivery_receipt=self._pac_graph_authority,
                     graph_authority=self._pac_graph_authority,
                     hook_publisher=pac_hook_publisher,
@@ -483,6 +495,8 @@ class _WiringServicesMixin:
         )
 
         try:
+            from mobe.core.edge.adapters.storage.bundle_stream.interface import unpack_stream
+
             host = RegistryTargetHost(
                 node_id=self.node_id,
                 owner=self.owner,
@@ -498,6 +512,7 @@ class _WiringServicesMixin:
             self._teleport_target = start_teleport_target(
                 transport,
                 host=host,
+                unpack_stream=unpack_stream,
                 mobe_home=self.mobe_home,
                 state_dir=self.state_dir,
                 routines=AppTargetRoutines(self),

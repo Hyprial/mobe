@@ -43,6 +43,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from enum import StrEnum
 from types import MappingProxyType
 from typing import Any, Literal, Protocol
 
@@ -56,8 +57,41 @@ from mobe.core.domain.cells.model import (
     CellScope,
     default_scope,
 )
+from mobe.core.domain.cells.observability.model import RunFacts
 
 SpaceRole = Literal["org", "owner-home"]
+
+
+@dataclass(frozen=True, slots=True)
+class MemberTurnSet:
+    """One in-process observation of a member launch at a restart decision."""
+
+    launch_id: str | None = None
+    source_version: tuple[str, str | None, int] | None = None
+    complete: bool = False
+    open_report_ids: frozenset[str] = frozenset()
+
+
+class CellActorState(StrEnum):
+    """The runtime projection of one cell (plan §A.1)."""
+
+    EMPTY = "empty"
+    ACTIVE = "active"
+    DEGRADED = "degraded"
+    RETIRING = "retiring"
+    RETIRED = "retired"
+
+
+class CellMemberPhase(StrEnum):
+    """One member's process-side phase; never mixed into the cell state."""
+
+    MISSING = "missing"
+    STARTING = "starting"
+    READY = "ready"
+    IN_TURN = "in-turn"
+    STOPPING = "stopping"
+    STOPPED = "stopped"
+    FAILED = "failed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,9 +162,16 @@ class CellIdentity:
     authority: str
     issuer: str
     writer: str
+    home_bound: bool = False
 
 
 WriterBindings = Callable[[], Mapping[str, str]]
+
+
+@dataclass(frozen=True, slots=True)
+class UserCellStorageStatus:
+    local_revision: int
+    replica_node: str | None
 
 
 class CellRuntimePort(Protocol):
@@ -153,6 +194,8 @@ class CellRuntimePort(Protocol):
         params: Mapping[str, Any] | None = None,
         expect_revision: int | None = None,
     ) -> Cell: ...
+
+    def storage_status(self, cell_id: str) -> UserCellStorageStatus | None: ...
 
     def retire(self, cell_id: str, *, expect_revision: int | None = None) -> Cell: ...
 
@@ -178,21 +221,28 @@ class SpaceRef:
 
 
 class CellSpacesPort(Protocol):
+    def document_replica(self, space_id: str, node_id: str, version: str, content: str) -> str | None: ...
+
     def read_spaces(self) -> tuple[SpaceRef, ...]: ...
 
     def write_spaces(self, scope: CellScope, writer: str) -> tuple[SpaceRef, ...]: ...
 
 
 __all__ = [
+    "CellActorState",
     "CellIdentity",
     "CellIndex",
+    "CellMemberPhase",
     "CellRuntimeHealth",
     "CellRuntimePort",
     "CellSpacesPort",
     "CellSpec",
     "HealthHook",
     "IndexHook",
+    "MemberTurnSet",
+    "RunFacts",
     "SpaceRef",
     "SpaceRole",
+    "UserCellStorageStatus",
     "WriterBindings",
 ]

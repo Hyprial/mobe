@@ -11,7 +11,7 @@ from typer.testing import CliRunner
 
 from mobe.core.edge.adapters.harness import codex
 
-from ..support import ACTOR, THREAD_ID
+from ..support import ACTOR, THREAD_ID, run_legacy_launcher
 from mobe.cli.commands.common import support as _cli_support
 from mobe.cli.commands.common.root import app as _cli_root_app
 from mobe.cli.commands.common.services import get_services as _cli_get_services
@@ -68,8 +68,8 @@ class StatefulResumeDaemon:
                     else {}
                 ),
             }
-        if method == "agent.runtime-context":
-            return {"ok": True, "mode": "legacy", "environment": {}}
+        if method == "agent.runtime-launch.acquire" and "launch" in (params or {}):
+            return {"projection": {"ok": True, "mode": "legacy", "environment": {}}}
         if method == "ps":
             return {"daemon": {"owner": "op", "nodeId": "node-1"}}
         if method == "session.register_guarded":
@@ -491,21 +491,7 @@ def test_interactive_codex_resume_requires_existing_agent_without_creation_or_sp
             raise AssertionError("missing Agent must be rejected before server construction")
 
     processes = _launch(monkeypatch, daemon, ForbiddenServer)
-    result = CliRunner().invoke(
-        _cli_root_app,
-        [
-            "agent",
-            "start",
-            "codex",
-            "--name",
-            "codex-tui",
-            "--resume",
-            THREAD_ID,
-            "--cwd",
-            str(tmp_path),
-            "--json",
-        ],
-    )
+    result = run_legacy_launcher(tmp_path, resume=THREAD_ID)
 
     assert result.exit_code == 1
     assert json.loads(result.stdout)["code"] == "AGENT_NOT_FOUND"

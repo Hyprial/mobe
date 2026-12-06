@@ -359,6 +359,7 @@ def _build_registry() -> MethodRegistry:
     from .adapter.routes import BINDINGS as ADAPTER_ROUTE_BINDINGS
     from .agent import AGENT_BINDINGS
     from .agent.attach import AGENT_ATTACH_BINDINGS
+    from .agent.tui import BINDING as TUI_ATTACH_BINDING
     from .agent.grant_simulation import BINDINGS as GRANT_SIMULATION_BINDINGS
     from .agent.lifecycle import AGENT_LIFECYCLE_BINDINGS
     from .agent.provider import AGENT_PROVIDER_BINDINGS
@@ -374,6 +375,7 @@ def _build_registry() -> MethodRegistry:
     from .identity.binding import BINDINGS as IDENTITY_BINDING_METHODS
     from .message import MESSAGE_STATUS_BINDING, MESSAGE_HISTORY_BINDING, MESSAGE_QUERY_BINDING, PENDING_BATCH_BINDING
     from .message.query import OUTBOX_LIST_BINDING
+    from .message.recovery import BINDING as MEMBER_DELIVERY_RETRY_BINDING
     from .message.directory import CHAT_DIRECTORY_BINDINGS
     from .message.progress import CHAT_PROGRESS_BINDINGS
     from .message.send import MESSAGE_SEND_BINDINGS, MESSAGE_SEND_KEY_LOOKUP_BINDINGS
@@ -406,9 +408,11 @@ def _build_registry() -> MethodRegistry:
         BoundMethod(spec, handler, preauthorize=partial(preauthorize, spec.name))
         for spec, handler in USER_KEY_BINDINGS
     )
+    from .provider_accounts import BINDINGS as account_bindings
+
     owner_keys = (
         BoundMethod(spec, handler, preauthorize=partial(pk_preauthorize, spec.name))
-        for spec, handler in PROVIDER_KEY_BINDINGS
+        for spec, handler in (*PROVIDER_KEY_BINDINGS, *account_bindings)
     )
     registry = MethodRegistry.from_bindings((
         *CATALOG_BINDINGS, *ADAPTER_BINDINGS, *ADAPTER_LIFECYCLE_BINDINGS,
@@ -419,10 +423,10 @@ def _build_registry() -> MethodRegistry:
         *NETWORK_BINDINGS, *MESSAGE_LOOKUP_BINDINGS,
         *MAINTENANCE_BINDINGS, *IDENTITY_PRODUCTION_READ_BINDINGS,
         MESSAGE_STATUS_BINDING, MESSAGE_HISTORY_BINDING, MESSAGE_QUERY_BINDING,
-        OUTBOX_LIST_BINDING,
+        OUTBOX_LIST_BINDING, MEMBER_DELIVERY_RETRY_BINDING,
         PENDING_BATCH_BINDING, *CHAT_DIRECTORY_BINDINGS, *CHAT_PROGRESS_BINDINGS,
         *MESSAGE_SEND_BINDINGS, *MESSAGE_SEND_KEY_LOOKUP_BINDINGS,
-        *SESSION_BINDINGS, *AGENT_BINDINGS, *AGENT_LIFECYCLE_BINDINGS,
+        TUI_ATTACH_BINDING, *SESSION_BINDINGS, *AGENT_BINDINGS, *AGENT_LIFECYCLE_BINDINGS,
         *AGENT_PROVIDER_BINDINGS, *NATIVE_AUTH_BINDINGS, *AGENT_ATTACH_BINDINGS, *AGENT_RENAME_BINDINGS,
         *(BoundMethod(spec, handler, preauthorize=destroy_admit) for spec, handler in AGENT_DESTROY_BINDINGS),
         *RELATIONS_BINDINGS, *WORKFLOW_HISTORY_BINDINGS, *GRANT_SIMULATION_BINDINGS,
@@ -492,6 +496,7 @@ def daemon_openapi() -> JsonObject:
     from .adapter.identities import ADAPTER_IDENTITY_EXAMPLES
     from .adapter.registration import ADAPTER_REGISTRATION_EXAMPLES
     from .adapter.removal.examples import EXAMPLES as ADAPTER_REMOVAL_EXAMPLES
+    from .provider_accounts.examples import EXAMPLES as ACCOUNT_EXAMPLES
     from .adapter.authorization import ADAPTER_AUTHORIZATION_EXAMPLES
     from .adapter.routes.examples import EXAMPLES as ADAPTER_ROUTE_EXAMPLES
     from .agent.grant_simulation.examples import EXAMPLES as GRANT_SIMULATION_EXAMPLES
@@ -505,7 +510,6 @@ def daemon_openapi() -> JsonObject:
     from .message.progress import PROGRESS_LIST_EXAMPLES
     from .message.send import MESSAGE_SEND_EXAMPLES, MESSAGE_SEND_KEY_LOOKUP_EXAMPLES
     from .org.examples import ORG_REQUEST_EXAMPLES
-    from .org.membership.examples import MEMBERSHIP_EXAMPLES
     from .org.management_examples import ORG_MANAGEMENT_EXAMPLES
     from .org.management_examples.examples import TOP_INSPECT_EXAMPLES
     from .org.orgfs.read_examples import ORGFS_READ_EXAMPLES
@@ -534,11 +538,10 @@ def daemon_openapi() -> JsonObject:
             *IDENTITY_EXAMPLES, *IDENTITY_BINDING_EXAMPLES, *MAINTENANCE_EXAMPLES,
             MESSAGE_SEND_KEY_LOOKUP_EXAMPLES, TARGETS_EXAMPLES,
             PROGRESS_LIST_EXAMPLES, *IDENTITY_WRITE_EXAMPLES, *SETUP_EXAMPLES, *ROUTE_EXAMPLES, PROBE_EXAMPLES,
-            *ORG_REQUEST_EXAMPLES, *MEMBERSHIP_EXAMPLES,
-            *ORG_MANAGEMENT_EXAMPLES, *TOP_INSPECT_EXAMPLES, *ORGFS_READ_EXAMPLES, *ORGFS_WRITE_EXAMPLES,
+            *ORG_REQUEST_EXAMPLES, *ORG_MANAGEMENT_EXAMPLES, *TOP_INSPECT_EXAMPLES, *ORGFS_READ_EXAMPLES, *ORGFS_WRITE_EXAMPLES,
             *ONBOARDING_EXAMPLES, *SERVICE_EXAMPLES, *ROUTINE_EXAMPLES, *ROUTINE_PLAN_EXAMPLES, *WORKFLOW_CONTEXT_EXAMPLES,
             *PAC_GC_EXAMPLES, *WORKFLOW_HISTORY_EXAMPLES,
-            *CONVERSATION_EXAMPLES, *PROVIDER_KEY_EXAMPLES,
+            *CONVERSATION_EXAMPLES, *PROVIDER_KEY_EXAMPLES, *ACCOUNT_EXAMPLES,
             *MODEL_EXAMPLES,
         ),
     )

@@ -19,65 +19,47 @@ Allen 于 2026-11-08 确认改为 dev-first：所有完成的修改先经 PR 进
 - 发布候选必须是受保护 dev 历史中的完整 40 位 SHA，可以落后于持续前进的 dev tip。
   证据绑定该 SHA；后续修改产生新候选，不能沿用旧 SHA 的通过结论。
 - `v<VERSION>` 是不可变版本锚点，`stable` 是正式分发轨道；不新增名为 `release` 或
-  `releases/v<VERSION>` 的发布 tag。源仓 main 不再触发正式发布；公网 GitHub main
-  仍由发布器维护快照，两者不是同一提交历史。
+  `releases/v<VERSION>` 的发布 tag。GitHub 是候选提交与标签的权威来源，`main` 保留历史角色。
 
-## 2. 轨道与发布链
+## 2. 从候选到正式发布
 
-### internal
+在 GitHub 默认分支 `dev` 手动派发。记录工具所在的 workflow SHA、候选 SHA 和每次的 run ID。以下命令中的 `SHA` 为已评估的完整提交，`TAG` 为候选的 `v<VERSION>`。每次 dispatch 后到 Actions 读取对应 run，等待它结束再继续。
 
-正常启用时，只有 dev push 的 `gate-python.yml::unit` 汇总门通过才能推进 internal。
-候选必须在当前 dev 祖先链中，并且是原 internal 的后代；旧运行不得覆盖新指针。
-使用 lease 原位移动，随后显式 dispatch `wheel-release.yml` 与 `github-publish.yml`。
-PR、main、release push、手动测试 dispatch 均不推进 internal。
+1. 运行 `gh workflow run release-tag.yml --ref dev -f tag="$TAG" -f sha="$SHA" -f dry_run=true`。没有 stage 产物时也可运行。静态门从候选对象读取 VERSION、CHANGELOG，检查 dev 祖先、版本 tag 唯一性和 stable 前进方向。另行记录该 SHA 在 push 事件上的 CI 结果，包括失败、取消及未运行的检查。
+2. 运行 `gh workflow run wheel-release.yml --ref dev -f track=stable -f sha="$SHA" -f dry_run=true`。要求五个平台全部通过。从 stage 摘要记录 `WHEEL_RUN_ID`、`WHEEL_RUN_ATTEMPT`、聚合 artifact ID、五行 `SHA256SUMS` 和原文件的 SHA-256（`WHEEL_MANIFEST_SHA256`）。产物过期或该 run 的 attempt 变更时，tag 创建前须重新完成候选实装演练，并记录新绑定。
+3. 用 `dry_run=true` 派发 `release-install-scripts.yml`，检查四个待上传对象。再运行 `gh workflow run pypi-publish.yml --ref dev -f target=candidate -f tag="$TAG" -f sha="$SHA" -f staged_run_id="$WHEEL_RUN_ID" -f staged_run_attempt="$WHEEL_RUN_ATTEMPT" -f staged_manifest_sha256="$WHEEL_MANIFEST_SHA256" -f dry_run=true`。确认候选演练摘要中的 run、attempt、artifact ID 和摘要与第二步一致，并记录五台宿主的实装结果。
+4. 确认上述四个工作流的演练均成功后，以 `dry_run=false` 派发 `release-install-scripts.yml`，等上传与公网字节检查成功。
+5. 运行 `gh workflow run release-tag.yml --ref dev -f tag="$TAG" -f sha="$SHA" -f staged_run_id="$WHEEL_RUN_ID" -f staged_run_attempt="$WHEEL_RUN_ATTEMPT" -f staged_manifest_sha256="$WHEEL_MANIFEST_SHA256" -f dry_run=false`。写 tag 前检查指定 run 属于 dev 上成功的 stable wheel 演练、源码与 attempt 匹配，以及固定 artifact 未过期且清单和五个 wheel 的字节吻合。通过后用 release App 在一个带 lease 的 Git push 中创建版本 tag、推进 stable 并为 nightly 保底。已领先的 nightly 保留。版本 Release 提供发布说明，五个 wheel 与清单位于 stable Release。
+6. 从正式入口的摘要记录验证过的绑定和显式派发的 wheel publish run ID。发布任务按同一 artifact ID 下载，在 R2 写入和 GitHub 附件写入前各自复核清单摘要与五个 wheel 的内容。等待该 run 成功，再开始 PyPI 演练。
+7. 运行 `gh workflow run pypi-publish.yml --ref dev -f target=release -f tag="$TAG" -f dry_run=true`。它从 stable Release 下载产物、对照 R2，并在五个宿主隔离安装。通过后以 `dry_run=false` 派发，负责人在 `pypi` environment 审批。上传步骤会核对该环境已配置 Required reviewers，且本次 run 的批准记录指向同一个环境 ID。两项都通过后使用 OIDC 上传这五个 wheel。批准后继续跟踪公网摘要和安装两个 job。
+8. 任一服务部分写入时记录 FAIL 和已成功的对象。清单提升作业失败后停止自动续跑。人工确认版本 tag、stable 和发生失败的目标轨道仍指向原候选（以适用的 ref 为准），核对待提升清单引用的对象齐全且逐个摘要相符，并确认原绑定产物仍可取得，再批准续跑。tag 创建后，在原 run 上使用 **Re-run failed jobs**（`gh run rerun <RUN_ID> --failed`），保留原候选和产物绑定。禁止重跑整个流程、重建 wheel 或删除重建版本 tag。PyPI 已发布文件不能替换，修订字节需要新版本。
 
-**0.5.5.4 收敛期间冻结 internal**：`gate-python.yml::unit` 的
-`INTERNAL_PUBLICATION_ENABLED` 固定为字符串 `"false"`；移动和 dispatch 两步都只接受
-精确 `"true"`。缺失值同样不发布。测试继续执行，安装脚本的独立发布路径保持原规则。
-解除冻结必须是经过审查的单独修改，并以候选验收和升级准备为依据。
-这不是仓库变量开关；发布分支不能仅因合并成功就宣称冻结已在线生效。
+`internal` 的自动推进及 `nightly` 的 isolated/credentialed 双 E2E 自动晋升留待后续迁移。手动构建这两个轨道使用 `+g<sha7>`，发布时使用各自 stage 摘要中的 run、attempt 和清单摘要。首发的 nightly 保底只说明 Git 指针状态。
 
-### nightly
+### 0.5.5.5 短时安装器维护窗口
 
-`release-nightly-promote.yml` 沿用两份定时 E2E marker：isolated 与 credentialed
-必须同 SHA、均通过且在四小时内。候选固定为 marker SHA，不重新解析移动中的
-internal/dev。无新双绿时应用 stable 保底，已领先的 nightly 不回滚。
+负责人于 2026-12-06 批准使用短时安装器维护窗口，但实际生产发布仍须另行批准。本节只规定获批窗口内的操作与证据；当前集成不执行也不授权任何生产写入。新旧包名严格隔离，旧包名与新 `mobe` 的 wheel、清单和备份不得改名混入另一套分发。
 
-本轮只清理 PR 和代码，`release-nightly-promote.yml` 的
-`NIGHTLY_PUBLICATION_ENABLED: "false"` 同时阻止 nightly writer 和发布派发；
-定时验收标记仍可读取。解除这一临时冻结须单独审查，不随代码合入自动解除。
+1. 上述四个工作流演练与五平台构建全部通过后，在任何生产写入前，下载并备份当前公网 `install.sh`、`install.ps1` 及各自 `.sha256` companion，以及旧 stable 的完整 wheel 集和 `SHA256SUMS`。两脚本及 companion 均须匿名公网 HTTP 200，并与备份逐字节核对；逐文件记录来源、字节数与 SHA-256，核验旧清单引用的文件齐全且摘要相符。恢复材料不完整、任一对象不可读或校验不符即停止。
+2. 先发布新安装器，匿名回读并逐字节核对脚本和校验文件。随后才能按已记录的固定完整候选 SHA 执行正式 tag 与 wheel 流程。新脚本已公开而新 stable wheel/清单尚未同时就绪时，shell 与 PowerShell 安装入口预期失败并停止，不得回退到旧包、旧清单或其他轨道。
+3. 2026-12-06 的只读核对确认 stable、nightly、internal 三轨均仍使用旧包名。切 stable 后，在 nightly/internal 各自的 R2 清单完成独立更新前，新脚本仍会拒绝安装这两轨。Git nightly 保底只移动 Git 指针，不更新 R2；不得承诺这两轨在 stable 维护窗口结束时即恢复，须分别记录其实际清单与实装状态。
+4. 记录维护窗口的 UTC 起止、每次公网字节核对，以及 shell 和 PowerShell 的实装命令、平台、版本与 PASS/FAIL/BLOCKED；未执行写 UNKNOWN，不以本地夹具代替公网实装。
+5. 不可变版本 tag 创建前若须中止，可用已核验备份恢复旧安装器与旧 stable 状态，并再次公开核对。tag 创建后保留现场，按第 2 节的人工核对和失败作业续跑规则处理，禁止自行回滚 stable 或删除、重建 tag。
 
-### 正式版本与 stable
+### PyPI stable 与占位包
 
-`release-main-dispatch.yml` 已退为仅可手动查看的无写入诊断，不再监听 main push。
-正式入口为 `release-tag.yml`，显式输入 `tag=v<VERSION>`、完整 `sha`、`dry_run`。
-默认 dry-run；从 dev 获取工具和祖先边界，目标 VERSION 与 CHANGELOG 从候选对象读取。
-创建不可变 tag 后，显式启动该 tag 的 `github-publish.yml`；正式发布成功路径是
-stable 的唯一 writer，并应用 nightly stable 保底。不能另行手动移动 stable。
+公网 PyPI 项目 `mobe` 通过 OpenID Connect 信任本仓库的 `.github/workflows/pypi-publish.yml`，不保存 API token；上传由 `pypi` environment 的负责人审批控制。正式分发只发布 stable wheel，以标签 `v<VERSION>` 去掉开头 `v` 后的完整 PEP 440 `<VERSION>` 为版本，首发为 `0.5.5.5`。锁定 `mobe==0.5.5.5` 时，缺少兼容 wheel 就会因没有匹配的分发而失败；无版本约束时，解析器可能回退到仍可选的占位包 `0.0.0`。首发不 yank 占位包。
 
-**本次仅准备发布，正式写入保持关闭**：`release-tag.yml` 的
-`FORMAL_PUBLICATION_ENABLED` 为字符串 `"false"`。dry-run 可验证静态门；真实 tag
-写入必须在候选验收、五平台构建和发布决定完成后单独解除此 hold。
-当前静态门（tag 未存在、VERSION、dev 祖先、CHANGELOG）不自动证明测试通过；
-PR edited 产生的轻量绿也不是完整候选证据，不用自报 PASS 字段代替真实记录。
+yank 后，解析器通常跳过该版本，精确锁定时仍可能选中。已上传的分发文件名即使删除也不能复用；更正已发布内容须发布新的补丁版本。详见 [PyPI 正式发版：只发 stable](../design/pypi-release-stable-2026-12-03.md)。
 
-```text
-完成的 PR → dev → 精确 SHA 的集成验证
-  ├─ internal（仅在解除冻结后）→ wheel / registry / R2 / GitHub
-  └─ 固定发布候选 → 完整验证和发布决定 → release-tag(v<VERSION>, SHA)
-       → github-publish 正式发布 → stable + nightly
-       → wheel-release 与对应 GitHub track 发布
-```
+PyPI 索引安装时，如未自动执行 Lark 用户授权检查，手动运行 `mobe adapter user-auth check`。精确锁定安装版本后，升级时显式改为目标版本的约束。uv 工具安装用 `uv tool install --upgrade "mobe==<目标版本>"`，pip 安装在原环境中用 `pip install --upgrade "mobe==<目标版本>"`。
 
-### PyPI
+### PyPI 占位包发布记录
 
-公网 PyPI 项目 `mobe` 通过 OpenID Connect 信任 `Hyprial/mobe` 仓库的
-`.github/workflows/pypi-publish.yml`，不保存任何 API token。该工作流只能在 `dev` 上手动触发，
-`dry_run` 默认开启，只构建和检查，不上传。上传 job 运行在 GitHub environment `pypi` 中，
-须经负责人审批；PyPI 端的 publisher 只信任该 environment（负责人 2026-12-03）。目前唯一的发布目标是
-`packaging/pypi-placeholder` 中的占位包 `mobe 0.0.0`：它不含产品代码，`mobe` 命令只提示安装方式
-并以状态码 1 退出（负责人 2026-12-03）。正式产品 wheel 在 mobe → mobe 改名合入、GitHub 上的
-分平台构建补齐后，再作为新的发布目标加入该工作流。PyPI 上的版本不可覆盖，已上传的版本号不能复用。
+| 版本 | 来源 SHA | workflow run | UTC 时间 | 结果 |
+| --- | --- | --- | --- | --- |
+| `0.0.0` 占位包（dry run） | `04540630f0a34f487af9ef632dd2b01ca62b7871` | `47131465340` | 2026-12-03T14:51Z | PASS |
+| `0.0.0` 占位包（上传） | `04540630f0a34f487af9ef632dd2b01ca62b7871` | `47131650153` | 2026-12-03T14:52Z | PASS：`pypi.org/pypi/mobe/json` 列出 `mobe-0.0.0-py3-none-any.whl` 与 `mobe-0.0.0.tar.gz`；从公网安装后 `mobe` 退出码 1 |
 
 ## 3. 不变量与分发一致性
 
@@ -89,11 +71,8 @@ PR edited 产生的轻量绿也不是完整候选证据，不用自报 PASS 字�
   发布串行、`cancel-in-progress: false`；不取消自动发布，除非 Allen 明确批准。
 - Actions token 推 tag 不触发下一条 workflow，因此显式 dispatch 及启动回读必须保留。
   HTTP 204 不代表任务启动，任务启动不代表完成。
-- Forgejo registry、GitHub Release、R2 三方的五平台 wheel 和 SHA256SUMS 必须一致。
-  正式 v* 为源码锚点，wheel 附件仍归对应 track Release；没有新建 v* wheel 通道。
-  三方不是跨服务原子事务，部分完成是 FAIL，不能称为发布成功。
-- `<VERSION>+g<source short7>` 标识构建来源，不用于比较提交新旧。
-  公网快照与源仓 commit 不同，分别记录，不能直接比较两者 SHA。
+- stable 使用无本地版本段的五个 `cp312-abi3` wheel；GitHub Release、R2 与 PyPI 逐文件计算的 SHA-256 必须相同。wheel 内 `release.json` 中的 `sourceCommit` 与不可变版本 tag 指向同一提交，`sourceRemote` 为公开仓库。
+- 临时轨道的 `+g<sha7>` 标识来源。提交的新旧使用 Git 祖先关系判断。
 
 ## 4. 0.5.5.4 发布前的边界
 
@@ -112,20 +91,11 @@ UUID P4 寻址和 PAC schema 迁移为单向升级。`daemon upgrade`/自动升�
 每次记录版本、源仓完整 SHA、track、workflow run ID、UTC 时间和 PASS/FAIL/BLOCKED。
 以下检查均为只读；未测项写 UNKNOWN/BLOCKED，不用 skip 代替结论。
 
-1. 在源仓执行 `uv run python scripts/ci/check-release-tracks.py <VERSION>`：
-   stable 等于 v* 所指提交，nightly 等于它或为其后代。另核对 internal 的 unit 证据。
-2. GitHub `Hyprial/mobe`：检查正式 v* Release 与对应 track Release、快照来源；
-   对每个待验 track 下载五个 `.whl` 和 `SHA256SUMS`，验证文件名、版本和全部摘要。
-   可用 `gh release view <track> --repo Hyprial/mobe` 查看附件清单；查询成功不等于下载校验成功。
-3. Forgejo registry：在 `https://code.hyprial.com/api/packages/HyprialOS/pypi`
-   的 simple index / 包文件接口下载同一 `<VERSION>+g<sha7>` 的五个 wheel，
-   与 GitHub 的 `SHA256SUMS` 逐项比较。凭据只走受控环境或 stdin，不写 URL/日志。
-4. R2 公网：匿名下载 `https://dl.hyprial.com/wheel/<track>/SHA256SUMS`，
-   再按清单请求 `/wheel/<track>/<wheel filename>`；**五个 wheel 均须 HTTP 200**，
-   且五个摘要与 GitHub/Forgejo 完全相同。不要只检查 manifest 的 200。
-5. 五平台闭集为 darwin/arm64、darwin/amd64、linux/amd64、linux/arm64、windows/amd64。
-   缺一个、混入旧版本或摘要不同均为 FAIL。移动轨道期间先固定清单和来源 SHA，
-   验收结束再确认指针未变化；变化则重新取样，不拼接两次发布的结果。
+1. 执行 `uv run --no-project --python 3.12 python scripts/ci/check-release-tracks.py <VERSION>`，核对 stable 等于版本 tag，nightly 等于它或领先。
+2. 记录 GitHub 与 R2 两份相同的 SHA256SUMS，并确认文件的 SHA-256 等于候选演练绑定中的摘要。用 PyPI 版本 JSON 获取文件下载地址，匿名下载三处共 15 份文件，逐文件名计算并比对五个摘要。把候选与 stage 绑定、各 workflow SHA、run ID/attempt、五行清单及验证结果写入本页发布记录。
+3. 分别记录五台原生宿主的 R2 和 PyPI 公网安装结果，核对 `mobe version --json` 的 `packageVersion`。R2 入口应写安装回执。PyPI 入口的 `mobe daemon upgrade` 应提示 `uv tool upgrade mobe`。已精确锁定的工具按上节显式改约束。
+4. 验收结束后再次核对指针。候选变化或公网文件缺失时重新采样，如实记 FAIL/BLOCKED。
 
-安装与修复细节见 [wheel 分发](wheel-distribution.md)；发布前的 E2E 义务见
-[发布检查模板](release-checklist-template.md) 和仓库 `ROADMAP.md`。
+## 0.5.5.5 发布记录
+
+当前为发布准备阶段。正式候选 SHA、Actions run、五个 wheel 摘要与公网验收结果待实测。开发与门禁记录见[阶段记录](release-0.5.5.5-preparation.md)。本版本按负责人决定接受候选 CI 红；发布记录须保留失败检查及其来源，五平台实装和三方一致性仍逐项验收。

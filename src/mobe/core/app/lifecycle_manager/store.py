@@ -35,6 +35,17 @@ from .vocabulary import (
 )
 
 
+@dataclass(frozen=True, slots=True)
+class _LifecycleReservation:
+    operation: LifecycleOperation
+    state: LifecycleState
+    request_digest: str
+
+
+def _reservation_digest(payload: str) -> str:
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
 class _InjectedManagerCrash(BaseException):
     pass
 
@@ -213,7 +224,7 @@ class _LifecycleStore:
 
     def reserve(self, operation: LifecycleOperation) -> tuple[bool, LifecycleState]:
         payload = _operation_json(operation)
-        digest = hashlib.sha256(payload.encode()).hexdigest()
+        digest = _reservation_digest(payload)
         with self._state_db.transaction() as db:
             row = db.execute(
                 "SELECT request_digest, state FROM lifecycle_operations WHERE operation_id = ?",
@@ -323,6 +334,18 @@ class _LifecycleStore:
         if row is None:
             raise KeyError(operation_id)
         return _operation_from_json(str(row[0]))
+
+    def load_reservation(self, operation_id: str) -> _LifecycleReservation:
+        with self._state_db.read() as db:
+            row = db.execute(
+                "SELECT request_json, state, request_digest FROM lifecycle_operations WHERE operation_id = ?",
+                (operation_id,),
+            ).fetchone()
+        if row is None:
+            raise KeyError(operation_id)
+        return _LifecycleReservation(
+            _operation_from_json(str(row[0])), LifecycleState(str(row[1])), str(row[2]),
+        )
 
     def state(self, operation_id: str) -> LifecycleState:
         with self._state_db.read() as db:
@@ -543,18 +566,24 @@ class _LifecycleStore:
         return tuple(str(row[0]) for row in rows)
 
     def read_start_failures(self):
-        """Project the latest reserved operation per actor; never retry from reads."""
+        failures, _ = self.read_runtime_receipts()
+        return failures
+
+    def read_runtime_receipts(self):
+        """Latest reservation per actor, so a subsequent start invalidates a stop."""
         with self._state_db.read() as db:
             rows = db.execute(
-                "SELECT request_json, error, updated_at FROM ("
+                "SELECT request_json, error, updated_at, state FROM ("
                 "SELECT *, ROW_NUMBER() OVER (PARTITION BY "
                 "json_extract(request_json, '$.target.actor') ORDER BY rowid DESC) AS position "
                 "FROM lifecycle_operations WHERE json_valid(request_json) = 1) WHERE position = 1 "
-                "AND state = 'compensated' AND error_code = 'HARNESS_START_FAILED' "
-                "AND json_extract(request_json, '$.kind') IN ('create', 'resume')"
+                "AND ((state = 'completed' AND json_extract(request_json, '$.kind') = 'deactivate') "
+                "OR (state = 'compensated' AND error_code = 'HARNESS_START_FAILED' "
+                "AND json_extract(request_json, '$.kind') IN ('create', 'resume')))"
             ).fetchall()
             result = {}
-            for payload, error, updated_at in rows:
+            stops = {}
+            for payload, error, updated_at, state in rows:
                 try:
                     operation = _operation_from_json(payload)
                 except LegacyLifecycleOperationError as legacy_error:
@@ -564,11 +593,13 @@ class _LifecycleStore:
                         legacy_error,
                     )
                     continue
-                if operation.observed_entity_token is not None:
+                if state == "completed":
+                    stops[operation.target.actor] = operation.operation_id
+                elif operation.observed_entity_token is not None:
                     result[operation.target.actor] = (
                         operation, str(error or ""), int(updated_at * 1000),
                     )
-            return result
+            return result, stops
 
     def result(self, operation_id: str) -> LifecycleResult:
         with self._state_db.read() as db:

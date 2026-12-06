@@ -45,7 +45,7 @@ Decision record (org lifecycle batch 2, 2026-11-02)
 - Result shapes were read back from a real isolated daemon over AF_UNIX, not
   from a fixture: create returns the two spaces (``space``/``aclSpace`` with
   ``spaceId``/``name``/``owner``/``createdAt``), the idempotency flags
-  ``existed``/``aclExisted``, ``casdoorGroup`` and both publish flags;
+  ``existed``/``aclExisted`` and both publish flags;
   invite returns the three link forms plus ``member``/``aclMember`` modes;
   join returns the executed bootstrap steps (``kind``/``ok``/``detail``).
 - Errors were audited along the handler call graph.  A missing org on
@@ -64,16 +64,14 @@ Decision record (org lifecycle batch 2, 2026-11-02)
   ``projection-behind``, ``too-large``, ``resource-exhausted``) are not
   declared; if one is ever raised the registry's documented fallback is
   ``DAEMON_ERROR`` rather than a mis-mapped code.
-- Tailnet/Casdoor failures keep their own uppercase codes with no data:
+- Tailnet failures keep their own uppercase codes with no data:
   create exposes ``DEVICE_RECORD_MISSING``, ``AUTHORITY_UNREACHABLE``,
   ``MEMBERSHIP_NOT_INITIALIZED``, ``MEMBERSHIP_STORE_INVALID``,
-  ``MEMBERSHIP_SIDECAR_TIMEOUT``, ``BAD_REQUEST``,
-  ``CASDOOR_GROUP_UNAVAILABLE`` and ``CASDOOR_ORG_QUOTA_EXCEEDED``; create
+  ``MEMBERSHIP_SIDECAR_TIMEOUT`` and ``BAD_REQUEST``; create
   also exposes the real lowercase ``invalid-argument`` raised when
   ``directory/org.json`` cannot be resumed, with an empty-object data schema
   (OrgFsError consumes its internal message key before the IPC boundary);
   invite exposes ``DEVICE_RECORD_MISSING``, ``DEVICE_ADDRESS_UNAVAILABLE``,
-  ``CASDOOR_USER_NOT_FOUND``, ``CASDOOR_GROUP_WRITE_FAILED``,
   ``AUTHORITY_REQUIRED``, ``MEMBERSHIP_NOT_INITIALIZED``,
   ``MEMBERSHIP_STORE_INVALID`` and ``MEMBERSHIP_SIDECAR_TIMEOUT``; join
   exposes the invite decode/redemption codes ``INVITE_MALFORMED``,
@@ -144,6 +142,7 @@ from .wire import (
     AMBIGUOUS_SPACE_DATA as _AMBIGUOUS_SPACE_DATA,
     CREATE_ERRORS as _ORG_CREATE_ERRORS,
     EMPTY_PARAMS as _EMPTY_PARAMS,
+    ORG_ACTOR_TIMEOUT_ERROR,
     UNAVAILABLE_DATA as _UNAVAILABLE_DATA,
     UNKNOWN_SPACE_DATA as _UNKNOWN_SPACE_DATA,
 )
@@ -295,7 +294,6 @@ _ORG_CREATE_RESULT = {
         "aclSpace": _SPACE_JSON,
         "existed": {"type": "boolean"},
         "aclExisted": {"type": "boolean"},
-        "casdoorGroup": {"type": "string", "enum": ["not-configured", "verified"]},
         "tailnetInitialized": {"type": "boolean"},
         "published": {"type": ["boolean", "null"]},
         "devicePublished": {"type": ["boolean", "null"]},
@@ -311,7 +309,6 @@ _ORG_CREATE_RESULT = {
         "aclSpace",
         "existed",
         "aclExisted",
-        "casdoorGroup",
         "tailnetInitialized",
         "published",
         "devicePublished",
@@ -503,7 +500,10 @@ _ORG_LIST_ERRORS = (
     MethodError(
         "unavailable",
         _UNAVAILABLE_DATA,
-        description="orgfs is closing or a space authority is not available",
+        description=(
+            "the directory membership table could not be read, orgfs is closing, "
+            "or a space authority is not available"
+        ),
     ),
 )
 
@@ -621,14 +621,6 @@ _ORG_INVITE_ERRORS = (
     MethodError(
         "DEVICE_ADDRESS_UNAVAILABLE",
         description="the sidecar has not written this device's Tailcat address",
-    ),
-    MethodError(
-        "CASDOOR_USER_NOT_FOUND",
-        description="Casdoor has no user with the invited login identity",
-    ),
-    MethodError(
-        "CASDOOR_GROUP_WRITE_FAILED",
-        description="adding the invited user to the Casdoor group failed",
     ),
     MethodError(
         "AUTHORITY_REQUIRED",
@@ -767,7 +759,7 @@ ORG_INVITE_SPEC = MethodSpec(
     owner="daemon.org",
     params_schema=_INVITE_PARAMS,
     result_schema=_ORG_INVITE_RESULT,
-    errors=_ORG_INVITE_ERRORS,
+    errors=_ORG_INVITE_ERRORS + (ORG_ACTOR_TIMEOUT_ERROR,),
     mode="unary",
     mutates=True,
     retry="never",
@@ -783,7 +775,7 @@ ORG_JOIN_SPEC = MethodSpec(
     owner="daemon.org",
     params_schema=_JOIN_PARAMS,
     result_schema=_ORG_JOIN_RESULT,
-    errors=_ORG_JOIN_ERRORS,
+    errors=_ORG_JOIN_ERRORS + (ORG_ACTOR_TIMEOUT_ERROR,),
     mode="unary",
     mutates=True,
     retry="never",

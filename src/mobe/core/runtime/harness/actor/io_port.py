@@ -92,7 +92,7 @@ class ProcessIoPort:
         self._closed = False
         self._lock = threading.Lock()
         self._condition = threading.Condition(self._lock)
-        self._in_flight = 0
+        self._in_flight: set[_CompletionReceipt] = set()
         self._process_owners: set[object] = set()
         self._slots = threading.BoundedSemaphore(max(1, max_workers) * 4)
 
@@ -145,14 +145,18 @@ class ProcessIoPort:
             try:
                 from mobe.core.app.processes.process_owner  import own_process, ProcessFactsObserved
 
-                raw_process = self._launcher.start(validated_spec)
+                if validated_spec.headless:
+                    raw_process = self._launcher.start(validated_spec)
+                else:
+                    from mobe.core.app.interface import terminal_errors
+
+                    with terminal_errors():
+                        raw_process = self._launcher.start(validated_spec)
                 identity = self._capture_identity(raw_process)
-                self._orphan_processes.observe_start(
-                    harness_id,
-                    raw_process,
-                    pid=identity.pid,
-                    marker=identity.marker,
-                )
+                if validated_spec.headless:
+                    self._orphan_processes.observe_start(
+                        harness_id, raw_process, pid=identity.pid, marker=identity.marker
+                    )
                 try:
                     process = own_process(
                         raw_process,
@@ -164,9 +168,10 @@ class ProcessIoPort:
                 except BaseException:
                     self._stop_checked(raw_process, identity, harness_id=harness_id)
                     raise
-                self._orphan_processes.observe_start(
-                    harness_id, process, pid=identity.pid, marker=identity.marker
-                )
+                if validated_spec.headless:
+                    self._orphan_processes.observe_start(
+                        harness_id, process, pid=identity.pid, marker=identity.marker
+                    )
                 with self._lock:
                     self._process_owners.add(process)
             except BaseException as error:  # completion carries failures to actor
@@ -289,7 +294,19 @@ class ProcessIoPort:
     @property
     def in_flight(self) -> int:
         with self._lock:
-            return self._in_flight
+            return len(self._in_flight)
+
+    def has_other_unprocessed(self, current_receipt: object) -> bool:
+        """Check actor-visible work without releasing physical I/O custody.
+
+        The actor is processing the current receipt. It has already handled
+        acknowledged completions, but close still joins all their workers.
+        """
+        with self._lock:
+            return any(
+                receipt is not current_receipt and not receipt.processed
+                for receipt in self._in_flight
+            )
 
     def _submit(
         self,
@@ -313,7 +330,8 @@ class ProcessIoPort:
                 self._slots.release()
                 self._delivery_failed(overload, error)
                 return
-            self._in_flight += 1
+            receipt = _CompletionReceipt()
+            self._in_flight.add(receipt)
 
         def settle() -> None:
             try:
@@ -325,7 +343,6 @@ class ProcessIoPort:
                 )
             except BaseException as error:
                 completion = _failed_completion(overload, error)
-            receipt = _CompletionReceipt()
             completion = replace(completion, processed_receipt=receipt)
             try:
                 processed = self._handoff(completion, receipt)
@@ -343,7 +360,7 @@ class ProcessIoPort:
             finally:
                 self._slots.release()
                 with self._condition:
-                    self._in_flight -= 1
+                    self._in_flight.remove(receipt)
                     self._condition.notify_all()
 
         def schedule_settlement(_future: object) -> None:

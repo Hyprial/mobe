@@ -37,6 +37,79 @@ _NEUTRAL_HARNESS_CODES = frozenset(
 )
 
 
+@pytest.mark.parametrize(('harness', 'mode'), [('pi', 'headless'), ('claude', 'interactive')])
+def test_member_start_creates_and_routes_the_agent_identity(app, pinned_binary, lifecycle_host, tmp_path, harness, mode):
+    from contextlib import ExitStack
+
+    from mobe.kernel import canonical_agent_uri
+    from tests.daemon.harnesses.actors.authority.support import _Launcher
+
+    routes = []
+
+    def register_actor(uri):
+        routes.append(uri)
+        return ExitStack()
+
+    launcher = _Launcher()
+    lifecycle_host(launcher.start, register_actor=register_actor)
+    assert app.agents.get('foo') is None
+    started = app.handle('agent.start', {'name': 'foo', 'harness': harness, 'mode': mode, 'cwd': str(tmp_path)})
+    assert started['running'] and len(launcher.processes) == 1
+    agent = app.agents.require('foo')
+    assert routes == [agent.uri] == [canonical_agent_uri(app.owner, app.node_id, agent.agent_id)]
+    assert agent.cwd == str(tmp_path) and agent.preferred_harness == harness
+    assert (app.state_dir / 'agents.sqlite3').is_file()
+
+
+def test_member_start_preserves_name_independently_of_harness(app, pinned_binary, lifecycle_host, tmp_path):
+    from mobe.kernel import DaemonRequestError, canonical_agent_uri
+    from tests.daemon.harnesses.actors.authority.support import _Launcher
+
+    launcher = _Launcher()
+    lifecycle_host(launcher.start)
+    app.handle('agent.create', {'name': 'pi-ds4'})
+    original = app.agents.require('pi-ds4')
+    assert original.uri == canonical_agent_uri(app.owner, app.node_id, original.agent_id)
+    assert not hasattr(original, 'harness')
+    for name, harness in [('pi-ds4', 'claude'), ('bar', 'pi')]:
+        result = app.handle('agent.start', {'name': name, 'harness': harness, 'mode': 'headless', 'cwd': str(tmp_path)})
+        assert result['running']
+        binding = app._agent_liveness.binding(app.agents.require(name).uri)
+        assert binding.harness == harness
+    assert app.agents.require('pi-ds4').uri == original.uri
+    other = app.agents.require('bar')
+    assert other.agent_id != original.agent_id
+    assert sorted(app.agents.local_actors()) == sorted([original.uri, canonical_agent_uri(app.owner, app.node_id, other.agent_id)])
+    assert len(launcher.processes) == 2 and all(process.running for process in launcher.processes)
+    with pytest.raises(DaemonRequestError) as failure:
+        app.handle('agent.create', {'name': 'pi-ds4'})
+    assert failure.value.code == 'AGENT_EXISTS'
+
+
+def test_headless_target_goes_offline_on_process_exit(app, pinned_binary, lifecycle_host, tmp_path):
+    from tests.daemon.harnesses.actors.authority.support import WAIT_TIMEOUT_SECONDS, _Launcher, _wait_for
+    from tests.identity.agents.registry.entity.support import StubPresence
+
+    launcher = _Launcher()
+    lifecycle_host(launcher.start, automatic_restore_allowed=lambda _: False)
+    result = app.handle('agent.start', {'name': 'foo', 'harness': 'pi', 'mode': 'headless', 'cwd': str(tmp_path)})
+    assert result['running']
+    app._presence = StubPresence()
+    uri = app.agents.require('foo').uri
+
+    def target_status():
+        target, = app.handle('targets', {'kind': 'agent'})['targets']
+        assert target['actor'] == uri
+        return target['status']
+
+    assert target_status() == 'online'
+    process, = launcher.processes
+    process.running = False
+    app._harnesses.reconcile()
+    _wait_for(lambda: target_status() == 'offline', WAIT_TIMEOUT_SECONDS)
+    assert launcher.processes == [process]
+
+
 def test_inventory_covers_the_start_declaration_exactly() -> None:
     declared = _declared_codes(_START_METHOD)
     reachable = _inventory_reachable()
@@ -46,8 +119,6 @@ def test_inventory_covers_the_start_declaration_exactly() -> None:
         "CALLER_NOT_AUTHORIZED",
         "TARGET_NOT_AUTHORIZED",
         "DAEMON_ERROR",
-        "AGENT_DEFAULT_ROUTINE_PENDING",
-        "AGENT_DEFAULT_ROUTINE_FAILED",
         "USER_AGENT_IMMUTABLE",
     }
     assert not undeclared_only, (
@@ -71,13 +142,6 @@ def test_inventory_covers_the_start_declaration_exactly() -> None:
 
 
 # --- implB3: the forward launch set survives legacy, registry and AF_UNIX ----
-
-
-@pytest.fixture
-def pinned_binary(monkeypatch):
-    import shutil as shutil_module
-
-    monkeypatch.setattr(shutil_module, "which", lambda name: f"/fake/bin/{name}")
 
 
 def _assert_start_survives(app, error_code: str) -> None:

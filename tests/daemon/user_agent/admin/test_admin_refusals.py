@@ -58,14 +58,15 @@ REFUSED_CATALOG = frozenset({
     "agent.start", "agent.stop",
 })
 REFUSED_LEGACY = frozenset({
-    "agent.config.rebind", "agent.ensure-home", "agent.grant", "agent.migrate.execute",
+    "agent.config.rebind", "agent.grant", "agent.migrate.execute",
     "agent.migrate.preflight", "agent.migrate.rollback", "agent.restore-policy",
-    "agent.resume.restore", "agent.runtime-context", "agent.unblock",
+    "agent.resume.restore", "agent.unblock",
 })
 REVOKES = frozenset({"agent.provider.revoke", "agent.revoke", "agent.secret.revoke"})
 """Allowed on purpose: revocation only removes (``test_revoke_allowed``)."""
 NAME_GATED = frozenset({"agent.create", "agent.start.preflight"})
 ALLOWED = REVOKES | frozenset({
+    "agent.tui.attach",
     "agent.model.status",
     "agent.destroy",
     "agent.get", "agent.grant.check", "agent.grant.visibility", "agent.grants",
@@ -107,7 +108,7 @@ OTHER_NOT_A_TARGET = frozenset({
     "adapter.start", "adapter.status", "adapter.stop",
     "conversations.history", "conversations.list", "identity.users.add",
     "identity.whoami", "management.adapter.remove.preview",
-    "message.history", "message.pending.batch", "message.query",
+    "message.history", "message.member_delivery.retry", "message.pending.batch", "message.query",
     "message.send", "message.send.key_lookup", "message.send.lookup", "message.status",
     "network.expose", "org.acl.ls", "org.acl.revoke", "orgfs.checkout", "orgfs.create", "orgfs.export",
     "orgfs.import", "orgfs.invite", "orgfs.join", "orgfs.ls",
@@ -134,6 +135,7 @@ OTHER_NOT_A_TARGET = frozenset({
     "workflow.worker.restart", "workflow.worker.stop",
 }) | frozenset(GROUP_NOT_A_TARGET)
 ALLOWED_TARGETS = {
+    "message.member_delivery.retry": "requires an original pending native delivery; it does not create a member for the user agent",
     "org.acl.revoke": "removes a grant (an older build may have written one for the user "
     "agent); grants nothing",
 }
@@ -333,7 +335,6 @@ def _attempts(target: str) -> dict[str, dict[str, object]]:
         "agent.start": {"name": target, "harness": "codex"},
         "agent.stop": {"name": target},
         "agent.config.rebind": {"name": target, "source": "elsewhere"},
-        "agent.ensure-home": {"name": target},
         "agent.grant": {"actor": target, "grantId": "g-1", "capability": "c", "scope": "s",
                         "revision": 1},
         "agent.migrate.execute": {"agent": target, "migrationId": "m-1"},
@@ -342,7 +343,6 @@ def _attempts(target: str) -> dict[str, dict[str, object]]:
                                    "authorizationWindow": {}},
         "agent.restore-policy": {"name": target, "policy": "always"},
         "agent.resume.restore": {"name": target, "expected": {}, "replacement": {}},
-        "agent.runtime-context": {"name": target, "harness": "codex"},
         "agent.unblock": {"name": target},
     }
 

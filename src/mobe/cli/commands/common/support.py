@@ -9,12 +9,12 @@ from mobe.cli.commands.common.services import get_services
 from mobe.cli.commands.common.ensure import JSON_OUTPUT, OFF, ON, SCOPE, ensure_listening, with_next_step
 from mobe.cli.output import emit_error, emit_value, json_failure, run_command, tables
 
-from typing import Any, NoReturn
+from typing import Any, NamedTuple, NoReturn
 from collections.abc import Callable
 from mobe.kernel import RequestPortError, daemon_request, daemon_socket_absent, daemon_socket_path
 from pathlib import Path
 from datetime import UTC, datetime
-from mobe.kernel import canonical_user_uri, parse_agent_uri
+from mobe.kernel import canonical_user_uri, parse_agent_uri, read_worker_session_claim
 from mobe.error import codes
 from mobe.kernel import ipc_errors
 import json
@@ -189,6 +189,7 @@ def _daemon_request(
     timeout: float | None = None,
     timeout_allowance: float = 0.0,
     restore_wait: float | None = None,
+    tty_fd: int | None = None,
 ) -> Any:
     """Call the kernel client through the CLI's request port.
 
@@ -221,6 +222,7 @@ def _daemon_request(
             restore_wait=restore_wait,
             clock=_service_clock,
             uuid4=_service_uuid4,
+            **({"tty_fd": tty_fd} if tty_fd is not None else {}),
             **({"timeout_allowance": timeout_allowance} if timeout_allowance else {}),
         )
     except RequestPortError as error:
@@ -469,24 +471,6 @@ def _probe_reports_running(probe: JsonObject) -> bool:
     return isinstance(daemon, dict) and daemon.get("running") is True
 
 
-def device_sign_in_hint(issuer: str) -> str:
-    """The device-flow hint, including where a person without an account goes.
-
-    The device flow's sign-in page has no sign-up entry of its own, so a new
-    user has nowhere to go and the device code simply expires.  Shown by
-    ``login`` next to the device hint (infra-ops, 2026-10-20).  The signup
-    page shares the login issuer's origin; the caller passes the issuer it
-    already resolved, so the auth domain stays declared exactly once (T9).
-    """
-
-    signup_url = f"{issuer}/signup/app-mobe"
-    return (
-        "on the sign-in page choose \"sign in with Feishu\" "
-        "(使用飞书登录); that sign-in now approves this device. "
-        f"No account yet? Create one first: {signup_url}"
-    )
-
-
 def _overview_duration(milliseconds: int) -> str:
     return tables.duration(milliseconds)
 
@@ -521,6 +505,23 @@ def _overview_table(
     return tables.render_table(title, headers, cells, truncate_column=truncate_column)
 
 
+class _WorkerSessionClaim(NamedTuple):
+    actor: str
+    session_ref: str
+
+
+def _unverified_worker_principal(message: str, data: JsonObject | None = None) -> Exception:
+    from mobe.identity import PAC_PRINCIPAL_UNVERIFIED, PacError
+
+    return PacError(PAC_PRINCIPAL_UNVERIFIED, message, data)
+
+
+def worker_session_binding() -> _WorkerSessionClaim | None:
+    """Resolve the CLI's carrier claim using its existing PAC error vocabulary."""
+
+    return read_worker_session_claim(_WorkerSessionClaim, _unverified_worker_principal)
+
+
 _UNRESOLVED_BINDING = object()
 
 
@@ -548,14 +549,11 @@ def _message_claim_params(
         and (source == worker_actor or (parsed is not None and source == parsed[2]))
     )
     if binding is not None and not same_actor:
-        from mobe.identity import PAC_PRINCIPAL_UNVERIFIED, PacError
-
         message = (
             f"--from {source!r} disagrees with the verified acting principal "
             f"{worker_actor!r}"
         )
-        raise PacError(
-            PAC_PRINCIPAL_UNVERIFIED,
+        raise _unverified_worker_principal(
             message,
             {"claimed": source, "verified": worker_actor},
         )

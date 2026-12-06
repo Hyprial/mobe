@@ -1,21 +1,21 @@
 """cli_claude_interactive: launch scenarios."""
 
 from __future__ import annotations
+
 import json
 import os
 import sys
 from pathlib import Path
 from typing import Any
-from typer.testing import CliRunner
 
 from .support import (
     _initialized_command_home as _initialized_command_home,
     _legacy_runtime_context as _legacy_runtime_context,
 )
 from mobe.cli.commands.common import support as _cli_support
-from mobe.cli.commands.common.root import app as _cli_root_app
 from mobe.cli.commands.common.services import get_services as _cli_get_services
 import subprocess as _cli_subprocess
+from .support import run_legacy_launcher
 import pytest
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
 
@@ -67,12 +67,7 @@ def test_interactive_claude_uses_current_stored_args(
     monkeypatch.setenv("HARNESS_STATE_DIR", str(tmp_path / "state"))
     monkeypatch.setattr(_cli_support, "_daemon_request", request)
     monkeypatch.setattr(_cli_subprocess, "Popen", Process)
-    start_args = [
-        "agent", "start", "claude", "--name", "worker", "--cwd", str(tmp_path),
-        *(["--ignore-stored-args"] if ignore_stored else []),
-        "--json", "--", *explicit,
-    ]
-    result = CliRunner().invoke(_cli_root_app, start_args)
+    result = run_legacy_launcher("worker", tmp_path, runtime_args=tuple(explicit), ignore_stored_args=ignore_stored)
     assert result.exit_code == 0, result.output
     assert observed["permission_mode"] == expected
     expected_notice = (
@@ -98,7 +93,7 @@ def test_interactive_claude_rejects_invalid_stored_permission_mode(monkeypatch: 
     monkeypatch.setattr(_cli_support, "_daemon_request", request)
     monkeypatch.setattr(channel_ownership, "_read_process_identity", lambda _pid: "isolated-birth")
     monkeypatch.setattr(_cli_subprocess, "Popen", forbidden_spawn)
-    result = CliRunner().invoke(_cli_root_app, ["agent", "start", "claude", "--name", "worker", "--cwd", str(tmp_path), "--json"])
+    result = run_legacy_launcher("worker", tmp_path)
     assert result.exit_code == 1, result.output
     payload = json.loads(result.stdout)
     assert payload["code"] == "INVALID_ARGUMENT"
@@ -178,24 +173,7 @@ def test_start_claude_interactive_golden_byte_exact(
     monkeypatch.setattr(_cli_support, "_daemon_request", daemon_request)
     monkeypatch.setattr(_cli_subprocess, "Popen", Process)
 
-    result = CliRunner().invoke(
-        _cli_root_app,
-        [
-            "agent",
-            "start",
-            "claude",
-            "--name",
-            "worker-node",
-            "--nickname",
-            "night-shift",
-            "--cwd",
-            str(tmp_path),
-            "--json",
-            "--",
-            "--model",
-            "sonnet",
-        ],
-    )
+    result = run_legacy_launcher("worker-node", tmp_path, nickname="night-shift", runtime_args=("--model", "sonnet",))
 
     assert result.exit_code == 0, result.output
 
@@ -373,8 +351,7 @@ def test_start_claude_interactive_golden_byte_exact(
             ),
         },
     )
-    assert observed["kwargs"]["stdout"] is not None
-    assert observed["kwargs"]["stdout"].name == "<stderr>"
+    assert observed["kwargs"]["stdout"] is result.stderr_stream
 
     # 4. Registration polling parameters: agent create first (decision A5 --
     # `mobe agent start` creates the agent through the same command `mobe agent
@@ -463,24 +440,7 @@ def test_start_claude_interactive_injects_channel_mcp_and_settings(
     monkeypatch.setattr(_cli_support, "_daemon_request", daemon_request)
     monkeypatch.setattr(_cli_subprocess, "Popen", Process)
 
-    result = CliRunner().invoke(
-        _cli_root_app,
-        [
-            "agent",
-            "start",
-            "claude",
-            "--name",
-            "worker-node",
-            "--nickname",
-            "night-shift",
-            "--cwd",
-            str(tmp_path),
-            "--json",
-            "--",
-            "--model",
-            "sonnet",
-        ],
-    )
+    result = run_legacy_launcher("worker-node", tmp_path, nickname="night-shift", runtime_args=("--model", "sonnet",))
 
     assert result.exit_code == 0, result.output
     payload = json.loads(result.stdout)
@@ -651,10 +611,7 @@ def test_start_claude_interactive_uri_name_confirms_at_the_id_address(
     monkeypatch.setattr(_cli_subprocess, "Popen", Process)
     monkeypatch.setattr(_cli_get_services(), "time", Clock())
 
-    result = CliRunner().invoke(
-        _cli_root_app,
-        ["agent", "start", "claude", "--name", _NAME_URI, "--cwd", str(tmp_path), "--json"],
-    )
+    result = run_legacy_launcher(_NAME_URI, tmp_path)
 
     assert result.exit_code == 0, result.output
     payload = json.loads(result.stdout)
@@ -705,7 +662,7 @@ def test_runtime_context_notice_is_warned_not_crashed(
         ],
     }
     monkeypatch.setattr(
-        _cli_support, "_daemon_request", lambda *_args, **_kwargs: projection
+        _cli_support, "_daemon_request", lambda method, params, **kw: {"projection": projection}
     )
 
     environment = _runtime_context_environment(
@@ -759,8 +716,8 @@ def test_start_claude_interactive_passes_json_output_to_runtime_notices(
         response: dict[str, Any] = {
             "daemon": {"running": True, "nodeId": "node-1", "owner": "op"}
         }
-        if method == "agent.runtime-context":
-            return {
+        if method == "agent.runtime-launch.acquire" and "launch" in (params or {}):
+            projection = {
                 "ok": True,
                 "mode": "agent-home-p2",
                 "environment": {
@@ -779,6 +736,7 @@ def test_start_claude_interactive_passes_json_output_to_runtime_notices(
                     }
                 ],
             }
+            return {"projection": projection}
         if "session_ref" in observed:
             response["interactiveSessions"] = [
                 {

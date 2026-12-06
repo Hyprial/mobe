@@ -12,7 +12,28 @@ lifecycle runner): 12 open-set/producer-fence cases and 4 contact-gap acknowledg
 Owner-path regressions, including real application reconstruction, are in
 `tests/daemon/harnesses/carrier/turns/test_fence_resets.py`.
 
-## Declaration
+## Daemon-managed interactive members
+
+Each managed member reports against one terminal launch. The daemon verifies the current launch binding before dispatch. `actor`, `member` and `sessionRef` must match that binding. `sessionRef` identifies the model session, which can span multiple launches.
+
+The daemon chooses the expected reporter at launch. Claude runs its carrier in an MCP child of the terminal program. Pi loads its carrier into the terminal program itself. The relay checks the corresponding process relationship, process birth identity and per-launch credential on each request. Pi uses the existing `worker.channel.request` envelope for inbox reads, tools and settlement. A surviving Pi extension repeats its handshake and refreshes its open turns when the daemon epoch changes.
+
+Codex runs its app-server and TUI in two terminals of the same launch. Its carrier runs inside the daemon and uses the private report registry after verifying both terminal identities and the native thread. On adoption the new producer connects to the existing server, verifies the thread, sends hello and refreshes the open set. A verified idle thread can establish an empty open set when there are no outstanding receipts. Settling an outstanding delivery requires evidence for its native turn ID. Business requests from the carrier use the existing `worker.channel.request` envelope.
+
+The private relay registry defines and validates the parameters and results for the four reports below. Only the carrier bound to the launch can submit them. The closed schemas exclude `channelLeaseToken`.
+
+| Report | Effect |
+| --- | --- |
+| `agent.member.carrier.hello` | The carrier identifies its process generation with `producerEpoch` and reports its build, protocol version and capabilities. The daemon returns its own `daemonEpoch`, `ready` and `refreshRequired`. |
+| `agent.member.turn.started` | Records one start per `reportId` for the member. A duplicate returns the recorded time. |
+| `agent.member.turn.ended` | Records one end per ID in `reportIds`. Replaying an end leaves the turn count unchanged. |
+| `agent.member.turn.refresh` | A surviving carrier repeats hello after daemon replacement and reports its current `openRuns` against the confirmed epoch. Duplicate or older `seq` returns `applied: false` and `stale_sequence`. A superseded producer cannot update the ledger. |
+
+Public Daemon Request dispatch, including bootstrap, returns `METHOD_NOT_FOUND` for these four names. S5 defines `agent.tui.attach` as a System API method for the local operator over IPC. `session.turn.refresh` remains in the public catalog with its existing lease semantics.
+
+Receipt identity is scoped to the member and terminal launch. After a daemon restart, replaying a completed report for the same launch must preserve the recorded time and turn count and must not emit a second completion. A new launch has its own receipt scope even if it resumes the same `sessionRef`.
+
+## Legacy session declaration
 
 The method is declared once as a `MethodSpec` and bound to its handler in
 `src/mobe/core/edge/api/request_catalog/session.py`. The registry validates the

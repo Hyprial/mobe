@@ -55,12 +55,12 @@ import subprocess
 from hashlib import sha256
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Mapping
+from typing import TYPE_CHECKING, Any, Iterator, Literal, Mapping
 
 from mobe.core.runtime.harness.model_provider import pi_model_definitions
 from .bindings import PiModelBinding, validated_snapshot
 from .bindings.launch import bind_launch
-from mobe.kernel import git_subprocess_environment
+from mobe.kernel import HarnessLaunchSpec, git_subprocess_environment
 from mobe.kernel import ipc_errors
 from mobe.kernel import path_is_reparse
 from mobe.kernel import private_tree_violation
@@ -634,6 +634,20 @@ def _pi_recovery_command(
     return shlex.join([*argv, "--", *pi_args])
 
 
+def _pi_runtime_options(args: tuple[str, ...]) -> Iterator[tuple[str, str | None]]:
+    tokens = iter(args)
+    for token in tokens:
+        name, equals, value = token.partition("=")
+        if name in {"--provider", "--model"}:
+            if not equals:
+                value = next(tokens, None)
+                if value is None:
+                    raise ValueError(f"{name} requires a value")
+            yield name, value
+        else:
+            yield token, None
+
+
 def resolve_approved_pi_project(
     *,
     cwd: str | None,
@@ -671,26 +685,14 @@ def resolve_approved_pi_project(
         )
 
     approved = False
-    index = 0
-    while index < len(runtime_args):
-        value = runtime_args[index]
-        if value in {"--provider", "--model"}:
-            if index + 1 >= len(runtime_args):
-                raise ValueError(f"{value} requires a value")
-            index += 2
+    for option, value in _pi_runtime_options(runtime_args):
+        if value is not None or option == "--offline":
             continue
-        if value.startswith("--provider=") or value.startswith("--model="):
-            index += 1
-            continue
-        if value == "--approve":
+        if option == "--approve":
             approved = True
-            index += 1
-            continue
-        if value == "--offline":
-            index += 1
             continue
         raise PiStartPreconditionError(
-            f"Pi P2 SDK bridge does not support argument {value!r}. "
+            f"Pi P2 SDK bridge does not support argument {option!r}. "
             "Arguments after '--' go to Pi; mobe options such as --json "
             f"belong before '--'. Run: `{recovery_command()}`."
         )
@@ -739,6 +741,42 @@ def resolve_approved_pi_project(
         "Pi P2 cwd is not inside an approved Git repository. A qualifying "
         "cwd is a directory inside a Git working tree. "
         f"Run: `{recovery_command(git_cwd=True)}`."
+    )
+
+
+def _tui_model_option(options: Mapping[str, str | None], option: str, explicit: str | None) -> str | None:
+    value = options.get(option)
+    if value is not None and explicit is not None:
+        raise ValueError(f"{option} was supplied both as a mobe option and after --")
+    return explicit if value is None else value
+
+
+def pi_sdk_launch_from_spec(
+    context: AgentRuntimeContext, spec: HarnessLaunchSpec, *, mode: Literal["rpc", "tui"],
+    session_id: str, require_existing_session: bool, command: tuple[str, ...],
+    environment: Mapping[str, str], additional_extension_paths: tuple[Path, ...],
+    trust: PiProjectTrustReceipt | None = None, model_environment: Mapping[str, str] | None = None,
+    model_binding: PiModelBinding | None = None, additional_skill_paths: tuple[Path, ...] = (),
+    append_system_prompt: tuple[str, ...] = (), session_name: str | None = None,
+) -> PiSdkLaunch:
+    """Prepare a controlled P2 launch from the admitted spec and its original approval inputs."""
+    model_provider, model = spec.model_provider, spec.model
+    if mode == "tui":
+        options = dict(_pi_runtime_options(spec.args))
+        model_provider = _tui_model_option(options, "--provider", model_provider)
+        model = _tui_model_option(options, "--model", model)
+    if trust is None:
+        trust = resolve_approved_pi_project(
+            cwd=spec.cwd, runtime_args=spec.args, own_workspace=context.roots.workspace_root,
+            command_name=spec.name, command_headless=mode == "rpc", command_model_provider=spec.model_provider,
+            command_model=spec.model, command_session_ref=spec.session_ref,
+        )
+    return pi_sdk_launch_from_runtime_context(
+        context, trust=trust, mode=mode, session_id=session_id, require_existing_session=require_existing_session,
+        pi_package_root=find_pi_package_root(command, environment), model_provider=model_provider, model=model,
+        model_environment=model_environment, model_binding=model_binding, additional_extension_paths=additional_extension_paths,
+        additional_skill_paths=additional_skill_paths, append_system_prompt=append_system_prompt,
+        session_name=session_name, containerized=spec.containerized,
     )
 
 

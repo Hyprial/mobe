@@ -31,15 +31,15 @@
   "counts": {
     "nodes": 262,
     "rootInclusiveNodes": 263,
-    "leaves": 210,
-    "groups": 52,
-    "groupsIncludingRoot": 53,
+    "leaves": 209,
+    "groups": 53,
+    "groupsIncludingRoot": 54,
     "executableGroups": 4,
-    "entries": 214,
+    "entries": 213,
     "hiddenNodes": 6,
     "directHiddenNodes": 3,
     "hiddenEntries": 4,
-    "visibleEntries": 210,
+    "visibleEntries": 209,
     "rootParams": 0
   },
   "commands": [
@@ -51,7 +51,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.login.commands",
-      "help": "Log in this home's user identity and provision the device key.\n\nThe daemon owns the login flow end to end. On a home with no account yet,\nlogin starts the bootstrap daemon when none runs, shows the verification\nURL and user code, opens the browser (not with --no-open), and waits for\nthat one daemon operation until it reaches serving. On a home that already\nhas an owner, login starts the serving daemon if needed and runs one\ndaemon-driven reauthentication until serving; logging in with a different\naccount when local business data exists is refused. A device that cannot be\nregistered never rolls the identity back: login still succeeds and reports\n``device.ready: false`` with ``retry: serving-start``.\n\nAfter a new login, confirm organization invitations one at a time on a\nTTY. Non-TTY and --json runs only report pending invitations. To accept\nall invitations explicitly, use org pending --accept-all.",
+      "help": "Log in this home's user identity and provision the device key.\n\nThe daemon owns the login flow end to end. On a home with no account yet,\nlogin starts the bootstrap daemon when none runs, shows the verification\nURL and user code, opens the browser (not with --no-open), and waits for\nthat one daemon operation until it reaches serving. On a home that already\nhas an owner, login starts the serving daemon if needed and runs one\ndaemon-driven reauthentication until serving; logging in with a different\naccount when local business data exists is refused. A device that cannot be\nregistered never rolls the identity back: login still succeeds and reports\n``device.ready: false`` with ``retry: serving-start``.\n\nTo join an organization, use ``mobe org join`` with an invite link.",
       "params": [
         {
           "opts": [
@@ -117,7 +117,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.login.commands",
-      "help": "Remove this home's user login without removing machine or agent keys.\n\nLogout is one daemon request: the daemon removes secrets/login.json plus\nthe Casdoor identity fields that login wrote in settings.json. It never\nremoves agent credentials, Tailcat device keys, or unrelated settings. The\ncommand starts the daemon when none runs; a serving daemon then returns to\nthe no-account phase in the same process, and the command does not wait for\nthat. A home with no user login reports not-logged-in.\n\nIt does not revoke already-issued access tokens at the issuer.\nSuch tokens can remain valid until expiry.",
+      "help": "Remove this home's user login without removing machine or agent keys.\n\nLogout is one daemon request: the daemon removes secrets/login.json plus\nthe OIDC identity fields that login wrote in settings.json. It never\nremoves agent credentials, Tailcat device keys, or unrelated settings. The\ncommand starts the daemon when none runs; a serving daemon then returns to\nthe no-account phase in the same process, and the command does not wait for\nthat. A home with no user login reports not-logged-in.\n\nIt does not revoke already-issued access tokens at the issuer.\nSuch tokens can remain valid until expiry.",
       "params": [
         {
           "opts": [
@@ -3425,7 +3425,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.message.observe.inbox",
-      "help": "Read one local actor's inbox, changing nothing.\n\nLists the messages and system notices still waiting for the actor, with\ntheir text.  Read-only: nothing is fetched, acknowledged or drained, so the\nagent still receives exactly what it would have.  (``message.pending.list``\nwould drain the actor's system notices, which is why this reads the\nnon-draining ``message.query`` view instead.)",
+      "help": "Read pending messages and notices without fetching or acknowledging them.\n\nThe local operator can also inspect this actor's native member delivery attempts.",
       "params": [
         {
           "opts": [
@@ -3441,6 +3441,144 @@
           "nargs": 1,
           "metavar": null,
           "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--delivery-after"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "int range",
+          "help": "Continue from nextDeliveryAfter in the previous member delivery page.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": 0,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "message retry-member-delivery",
+      "family": "message",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.message.observe.inbox",
+      "help": "Authorize one retry of an unknown delivery. Native injection may happen twice.",
+      "params": [
+        {
+          "opts": [
+            "recipient"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Exact local actor URI from message inbox.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "member"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Original member from the delivery row.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "delivery_id"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Original deliveryId from that row.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--expected-attempt"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "int range",
+          "help": "Attempt number shown for this delivery in message inbox.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": 1,
+          "max": null
+        },
+        {
+          "opts": [
+            "--accept-possible-duplicate"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Confirm that the member may receive the same delivery twice.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
           "choices": [],
           "min": null,
           "max": null
@@ -4911,144 +5049,6 @@
       ]
     },
     {
-      "path": "agent ensure-home",
-      "family": "agent",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.agent.home",
-      "help": "Provision the official P2 agent home for existing (legacy) agents.\n\nWalks the registry's two-phase provision (0700 home tree, 0600 receipt\nmirror, durable lifecycle row) -- the same path a fresh ``agent create``\ntakes, not a direct database write. Idempotent per agent: an already\nprovisioned home is validated and reported as skipped.",
-      "params": [
-        {
-          "opts": [
-            "names"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "One or more registered agent names. Omit with --all-legacy to select from the census instead.",
-          "nargs": -1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--all-legacy"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Select every registered agent whose home row is missing (homeProvisioned=false), excluding wf-* workers unless --include-wf is given.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--include-wf"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Let --all-legacy select wf-* workflow workers too.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--include-running"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Also provision agents with a live binding. By default only offline agents are provisioned and running ones are listed as deferred.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--limit"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "int range",
-          "help": "Provision at most N agents in this run.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": 1,
-          "max": null
-        },
-        {
-          "opts": [
-            "--dry-run"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Show the selection without changing anything.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
       "path": "agent teleport",
       "family": "agent",
       "kind": "leaf",
@@ -5948,18 +5948,18 @@
         },
         {
           "opts": [
-            "--replace-interactive"
+            "--member"
           ],
           "secondaryOpts": [],
           "required": false,
-          "isFlag": true,
+          "isFlag": false,
           "multiple": false,
           "hidden": false,
-          "type": "boolean",
-          "help": "With --headless, explicitly stop the same actor's interactive connector before starting, then keep its --resume session id. No process is killed by the caller.",
+          "type": "str",
+          "help": "Select the harness member to start.",
           "nargs": 1,
           "metavar": null,
-          "default": false,
+          "default": null,
           "choices": [],
           "min": null,
           "max": null
@@ -8750,6 +8750,83 @@
       ]
     },
     {
+      "path": "agent tui",
+      "family": "agent",
+      "kind": "group",
+      "hidden": false,
+      "directHidden": false,
+      "executable": false,
+      "callbackModule": null,
+      "help": "Access a member terminal on this machine.",
+      "params": []
+    },
+    {
+      "path": "agent tui attach",
+      "family": "agent",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.agent.tui",
+      "help": "Attach to a running member terminal on this machine.",
+      "params": [
+        {
+          "opts": [
+            "name"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Agent name or URI.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--member"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Select the harness member.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Report terminal state without opening a viewer.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
       "path": "agent args",
       "family": "agent",
       "kind": "group",
@@ -9643,7 +9720,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.org.member.commands",
-      "help": "Remove OrgFS membership, then revoke fixed sidecar devices (owner/admin).\n\nRemoving someone from the org also removes them from the org's Casdoor\ngroup, and with it from anything else that relies on that group.\nUse --device to retain those memberships while removing selected devices.",
+      "help": "Remove OrgFS membership, then revoke fixed sidecar devices (owner/admin).\n\nUse --device to keep membership while revoking selected devices.",
       "params": [
         {
           "opts": [
@@ -9691,7 +9768,7 @@
           "multiple": true,
           "hidden": false,
           "type": "str",
-          "help": "Only revoke these active device IDs (repeatable); retain user memberships. Requires --yes. Refuses the last active device. Without this option, remove the user and all their devices.",
+          "help": "Only revoke these active device IDs (repeatable); retain user memberships. Requires --yes. Selecting the last active device also retains membership. Without this option, remove the user and all their devices.",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -9879,54 +9956,6 @@
       "callbackModule": "mobe.cli.commands.org.commands",
       "help": "List organizations with kind, role, current selection, and state.",
       "params": [
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "org pending",
-      "family": "org",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.org.member.commands",
-      "help": "Pick up invites bound to this account and join them (§5.3).\n\nA TTY without ``--accept-all`` asks per invite; a non-TTY (or\n``--json``) invocation without ``--accept-all`` only lists what is\npending and joins nothing.",
-      "params": [
-        {
-          "opts": [
-            "--accept-all"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Join every pending invite without asking.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
         {
           "opts": [
             "--json"
@@ -16162,7 +16191,7 @@
       "directHidden": false,
       "executable": false,
       "callbackModule": null,
-      "help": "Manage your own model-vendor API keys, sealed to your devices.",
+      "help": "Manage model service accounts.",
       "params": []
     },
     {
@@ -16173,7 +16202,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.user.provider",
-      "help": "List your stored keys and the agents granted each; never any key value.",
+      "help": "List configured providers and the references available for logout.",
       "params": [
         {
           "opts": [
@@ -16185,28 +16214,10 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "Only keys of this model vendor.",
+          "help": "Show only this provider ID.",
           "nargs": 1,
           "metavar": null,
           "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--all"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Include logged-out (deleted) keys.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
           "choices": [],
           "min": null,
           "max": null
@@ -16221,73 +16232,7 @@
           "multiple": false,
           "hidden": false,
           "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "user provider logout",
-      "family": "user",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.user.provider",
-      "help": "Delete a key and revoke every agent grant that uses it.\n\nWithout --yes the affected agents are listed on stderr and you are asked to\nconfirm; non-interactive and --json callers must pass --yes.",
-      "params": [
-        {
-          "opts": [
-            "key_id"
-          ],
-          "secondaryOpts": [],
-          "required": true,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Key id (pk.…) to log out.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--yes"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Skip the confirmation listing affected agents.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
+          "help": "Print the result as JSON.",
           "nargs": 1,
           "metavar": null,
           "default": false,
@@ -16305,7 +16250,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.user.provider",
-      "help": "Store a new API key for a model vendor, sealed to this device.\n\nThe key is read only from stdin (--api-key-stdin) and never printed. Every\ncall creates a new key; agents use it only after 'mobe agent provider allow'.",
+      "help": "Import one API key from non-TTY stdin, creating its preset on first use.",
       "params": [
         {
           "opts": [
@@ -16317,7 +16262,7 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "Model vendor name, e.g. openai or deepseek.",
+          "help": "Gateway preset ID or configured provider ID.",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -16335,46 +16280,10 @@
           "multiple": false,
           "hidden": false,
           "type": "boolean",
-          "help": "Read the API key as one line from non-TTY stdin (required).",
+          "help": "Read one API key from non-interactive stdin.",
           "nargs": 1,
           "metavar": null,
           "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--label"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Optional display label for this key.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--env"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": true,
-          "hidden": false,
-          "type": "str",
-          "help": "Environment variable name the key is injected as; repeatable.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
           "choices": [],
           "min": null,
           "max": null
@@ -16389,7 +16298,7 @@
           "multiple": false,
           "hidden": false,
           "type": "boolean",
-          "help": "Emit JSON only.",
+          "help": "Print the result as JSON.",
           "nargs": 1,
           "metavar": null,
           "default": false,
@@ -16400,18 +16309,18 @@
       ]
     },
     {
-      "path": "user provider rotate",
+      "path": "user provider logout",
       "family": "user",
       "kind": "leaf",
       "hidden": false,
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.user.provider",
-      "help": "Rotate a key's data-encryption key and reissue its agent grants.\n\nWith --replace-stdin the API key itself is replaced too; the new value is\nread only from stdin and never printed.",
+      "help": "Remove a single key or subscription account from a provider.",
       "params": [
         {
           "opts": [
-            "key_id"
+            "provider"
           ],
           "secondaryOpts": [],
           "required": true,
@@ -16419,7 +16328,7 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "Key id (pk.…) to rotate.",
+          "help": "Configured provider ID from provider list.",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -16429,7 +16338,43 @@
         },
         {
           "opts": [
-            "--replace-stdin"
+            "--key-id"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Remove this key reference from provider list.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--account-id"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Remove this subscription account reference from provider list.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--yes"
           ],
           "secondaryOpts": [],
           "required": false,
@@ -16437,7 +16382,7 @@
           "multiple": false,
           "hidden": false,
           "type": "boolean",
-          "help": "Also replace the API key with one line read from non-TTY stdin.",
+          "help": "Confirm removal without prompting.",
           "nargs": 1,
           "metavar": null,
           "default": false,
@@ -16455,7 +16400,7 @@
           "multiple": false,
           "hidden": false,
           "type": "boolean",
-          "help": "Emit JSON only.",
+          "help": "Print the result as JSON.",
           "nargs": 1,
           "metavar": null,
           "default": false,

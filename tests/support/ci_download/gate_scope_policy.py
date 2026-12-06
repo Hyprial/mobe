@@ -4,10 +4,11 @@ This module imports common workflow readers from github_gate_policy.py in one
 direction.  Keeping these rules together prevents required-check ownership,
 selector behavior, and the scheduled backstop from drifting apart.
 
-The job token whitelist has one exception (owner 2026-12-03, D2 in
-docs/design/pypi-release-stable-2026-12-03.md): the publish job of
-pypi-publish.yml may hold id-token: write to exchange an OpenID Connect token
-with PyPI, and only while it runs in the approval-gated environment pypi.
+The publish job of pypi-publish.yml may hold id-token: write to exchange an
+OpenID Connect token with PyPI in the approval-gated environment pypi
+(owner 2026-12-03, D2 in docs/design/pypi-release-stable-2026-12-03.md).
+The evaluate job of architecture-review.yml may hold statuses: write to
+publish a commit status (owner approval for #222).
 """
 
 from __future__ import annotations
@@ -36,7 +37,7 @@ PR_HYGIENE_PR_TYPES = GATE_PR_TYPES | {"edited"}
 BACKSTOP_BRANCHES = frozenset({"dev", "main"})
 TRIGGER_FILTERS = ("paths", "paths-ignore", "branches-ignore")
 NIGHTLY_TRIGGER_FILTERS = ("paths", "paths-ignore", "branches", "branches-ignore", "tags", "tags-ignore")
-PR_ONLY_CANCEL = "${{ github.event_name == 'pull_request' }}"
+GATE_CANCEL_IN_PROGRESS = "${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}"
 REQUIRED_CONCURRENCY_GROUPS = {
     GATE_FILE: "gate-${{ github.event.pull_request.number || github.ref }}",
     PR_HYGIENE_FILE: "pr-hygiene-${{ github.event.pull_request.number }}",
@@ -217,7 +218,7 @@ def cancel_policy_offenders(documents: dict[str, dict[str, Any]]) -> list[Findin
     gate = documents.get(GATE_FILE) or {}
     block = gate.get("concurrency")
     cancel = block.get("cancel-in-progress") if isinstance(block, dict) else None
-    return [] if cancel == PR_ONLY_CANCEL else [Finding(GATE_FILE, 0, f"concurrency.cancel-in-progress is {cancel!r}, must be {PR_ONLY_CANCEL!r}")]
+    return [] if cancel == GATE_CANCEL_IN_PROGRESS else [Finding(GATE_FILE, 0, f"concurrency.cancel-in-progress is {cancel!r}, must be {GATE_CANCEL_IN_PROGRESS!r}")]
 
 
 def environment_name(job: dict[str, Any]) -> str | None:
@@ -236,6 +237,31 @@ def oidc_grant_allowed(name: str, job_name: str, job: dict[str, Any], scope: str
     return scope == "id-token" and level == "write" and expected is not None and environment_name(job) == expected
 
 
+def commit_status_grant_allowed(name: str, job_name: str, scope: str, level: Any) -> bool:
+    """Return whether a grant is the architecture review commit status exception."""
+
+    return (name, job_name, scope, level) == ("architecture-review.yml", "evaluate", "statuses", "write")
+
+
+def release_grant_allowed(document: dict[str, Any], name: str, job_name: str, job: dict[str, Any], scope: str, level: Any) -> bool:
+    grants = {
+        ("release-tag.yml", "tags"): {("actions", "read")},
+        ("release-tag.yml", "releases"): {("contents", "write")},
+        ("release-tag.yml", "dispatch"): {("actions", "write")},
+        ("wheel-release.yml", "admit"): {("actions", "read")},
+        ("pypi-publish.yml", "candidate"): {("actions", "read")},
+        ("wheel-release.yml", "publish"): {("actions", "read"), ("contents", "write")},
+    }
+    if (scope, level) not in grants.get((name, job_name), set()):
+        return False
+    guard = "github.ref == 'refs/heads/dev'"
+    if (name, job_name) == ("pypi-publish.yml", "candidate"):
+        guard += " && inputs.target == 'candidate'"
+    if job_name in {"tags", "releases", "dispatch", "publish"}:
+        guard += " && !inputs.dry_run"
+    return trigger_names(document) == {"workflow_dispatch"} and job.get("if") == guard
+
+
 def job_permission_offenders(document: dict[str, Any], name: str) -> list[Finding]:
     found: list[Finding] = []
     for job_name, job in jobs_of(document).items():
@@ -246,7 +272,11 @@ def job_permission_offenders(document: dict[str, Any], name: str) -> list[Findin
             found.append(Finding(name, 0, f"job {job_name} permissions {declared!r} is not a scope mapping"))
             continue
         for scope, level in declared.items():
-            if oidc_grant_allowed(name, job_name, job, scope, level):
+            if release_grant_allowed(document, name, job_name, job, scope, level):
+                continue
+            if oidc_grant_allowed(name, job_name, job, scope, level) or commit_status_grant_allowed(
+                name, job_name, scope, level
+            ):
                 continue
             if scope not in JOB_TOKEN_SCOPES or level != "read":
                 found.append(Finding(name, 0, f"job {job_name} permissions grants {scope}: {level}; only contents and pull-requests may be read"))

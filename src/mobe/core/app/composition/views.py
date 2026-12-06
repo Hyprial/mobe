@@ -685,6 +685,15 @@ class AgentIdentityProjectionView(AgentIdentityProjectionPort):
         self._agent = domains.agent
 
     def entity_token(self, actor: str) -> str | None:
+        from mobe.kernel import member_actor_parts, parse_agent_uri
+
+        address = parse_agent_uri(actor)
+        member = None if address is None else member_actor_parts(address[2])
+        if address is not None and member is not None:
+            owner = self._agent.read_agent(member[0])
+            if owner is None or (owner.owner, owner.machine, owner.actor) != (*address[:2], member[0]):
+                return None
+            return owner.entity_token
         projection = self._agent.read_agent(actor)
         return None if projection is None else projection.entity_token
 
@@ -749,15 +758,13 @@ class AgentLivenessProjectionFacade:
         assert event.binding is not None
         return _binding(event.binding)
 
-    def release(self, actor: str) -> AgentBinding | None:
+    def release(self, actor: str, *, expected_revision: int | None = None) -> AgentBinding | None:
         previous = self.binding(actor)
-        self._domains.call_agent(
-            ReleaseAgentCommand(
-                f"agent-command:release:{uuid.uuid4().hex}", actor
-            ),
+        event = self._domains.call_agent(
+            ReleaseAgentCommand(f"agent-command:release:{uuid.uuid4().hex}", actor, expected_revision),
             AgentMutationCompleted,
         )
-        return previous
+        return previous if event.changed else None
 
     def touch(self, actor: str) -> None:
         binding = self.binding(actor)
@@ -823,6 +830,7 @@ def _binding(value: object) -> AgentBinding:
         session_id=getattr(value, "session_id"),
         bound_at_ms=int(getattr(value, "bound_at_ms")),
         revision=int(getattr(value, "revision")),
+        operation_id=getattr(value, "operation_id", None),
     )
 
 

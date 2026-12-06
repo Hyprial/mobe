@@ -1,6 +1,7 @@
 """P22: resolved roots/tool profiles through the final environment boundary."""
 
 from __future__ import annotations
+
 from tests.support.runtime._owned_applications import owned_applications as owned_applications
 
 import json
@@ -13,7 +14,7 @@ from pathlib import Path
 import pytest
 from urllib.parse import urlsplit
 
-from mobe.core.app.updates import DEFAULT_GIT_URL as _DEFAULT_GIT_URL
+from mobe.core.app.updates import FORGEJO_GIT_URL as _FORGEJO_GIT_URL
 
 from mobe.core.domain.cells.kinds.agent import AgentRegistry
 from mobe.core.runtime.agent.home.environment import (
@@ -33,7 +34,7 @@ from mobe.cli.commands.common.services import get_services as _cli_get_services
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
 from tests.support.identity.tool_profile import TEST_TOOL_PROFILE
 
-_FORGEJO_HOST = urlsplit(_DEFAULT_GIT_URL).hostname
+_FORGEJO_HOST = urlsplit(_FORGEJO_GIT_URL).hostname
 
 
 def test_cli_runtime_context_environment_preserves_validated_projection_mode(
@@ -47,7 +48,7 @@ def test_cli_runtime_context_environment_preserves_validated_projection_mode(
         "nativeRoot": str(tmp_path / "native"),
         "sessionRoot": str(tmp_path / "sessions"),
     }
-    monkeypatch.setattr(_cli_support, "_daemon_request", lambda *_args, **_kwargs: projection)
+    monkeypatch.setattr(_cli_support, "_daemon_request", lambda method, params, **kw: {"projection": projection})
 
     environment = _cli_get_services()._runtime_context_environment(
         name="worker", harness="pi", cwd=tmp_path, json_output=False
@@ -76,7 +77,7 @@ def test_cli_runtime_context_environment_rejects_relative_projection_roots(
         "nativeRoot": str(tmp_path / "native"),
         "sessionRoot": str(tmp_path / "sessions"),
     }
-    monkeypatch.setattr(_cli_support, "_daemon_request", lambda *_args, **_kwargs: projection)
+    monkeypatch.setattr(_cli_support, "_daemon_request", lambda method, params, **kw: {"projection": projection})
 
     with pytest.raises(_cli_get_services().CliError, match="invalid agent runtime projectionRoot"):
         _cli_get_services()._runtime_context_environment(
@@ -410,13 +411,15 @@ def test_t16_daemon_runtime_context_rpc_is_nonsecret_and_legacy_is_explicit(
             },
         )
         configured = app.handle(
-            "agent.runtime-context",
+            "agent.runtime-launch.acquire",
             {
-                "name": "configured",
-                "harness": "codex",
-                "cwd": str(tmp_path / "work"),
+                "launch": {
+                    "name": "configured",
+                    "harness": "codex",
+                    "cwd": str(tmp_path / "work"),
+                }
             },
-        )
+        )["projection"]
         assert configured["mode"] == "agent-home-p2"
         serialized = json.dumps(configured, sort_keys=True)
         assert "entityToken" not in serialized
@@ -424,13 +427,15 @@ def test_t16_daemon_runtime_context_rpc_is_nonsecret_and_legacy_is_explicit(
         assert "privateEnv" not in serialized
 
         claude = app.handle(
-            "agent.runtime-context",
+            "agent.runtime-launch.acquire",
             {
-                "name": "configured",
-                "harness": "claude",
-                "cwd": str(tmp_path / "work"),
+                "launch": {
+                    "name": "configured",
+                    "harness": "claude",
+                    "cwd": str(tmp_path / "work"),
+                }
             },
-        )
+        )["projection"]
         native_root = Path(str(claude["nativeRoot"]))
         session_root = Path(str(claude["sessionRoot"]))
         assert (native_root / "settings.json").read_text(encoding="utf-8") == "{}\n"
@@ -439,9 +444,14 @@ def test_t16_daemon_runtime_context_rpc_is_nonsecret_and_legacy_is_explicit(
 
         app.agents.create("legacy")
         legacy = app.handle(
-            "agent.runtime-context",
-            {"name": "legacy", "harness": "codex"},
-        )
-        assert legacy == {"ok": True, "mode": "legacy", "environment": {}}
+            "agent.runtime-launch.acquire",
+            {"launch": {"name": "legacy", "harness": "codex"}},
+        )["projection"]
+        assert legacy == {
+            "ok": True,
+            "mode": "legacy",
+            "environment": {},
+            "agentHome": str(tmp_path / "daemon-home" / "agents" / "legacy"),
+        }
     finally:
         app.agents.close()

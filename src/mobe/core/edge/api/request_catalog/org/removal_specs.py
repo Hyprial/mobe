@@ -22,6 +22,8 @@ from mobe.kernel import (
     ipc_errors,
 )
 
+from .wire import ORG_ACTOR_TIMEOUT_ERROR
+
 JsonObject = dict[str, Any]
 
 _ORG = {"type": "string", "minLength": 1}
@@ -214,7 +216,6 @@ _REMOVAL_RESULT = {
         "org": _ORG,
         "spaceId": _ORG,
         "user": _STRING,
-        "casdoorGroup": _STRING,
         "operationId": _STRING,
         "tailnetId": _STRING,
         "owner": _STRING,
@@ -252,6 +253,16 @@ _REMOVAL_RESULT = {
     },
     "required": ["org", "spaceId"],
     "additionalProperties": False,
+}
+
+_REMOVE_RESULT = {
+    **_REMOVAL_RESULT,
+    "properties": {
+        **_REMOVAL_RESULT["properties"],
+        "selectedDeviceIds": {"type": "array", "items": _ORG, "minItems": 1},
+        "remainingDeviceIds": {"type": "array", "items": _ORG},
+        "membershipAction": {"const": "preserved"},
+    },
 }
 
 _DELETE_RESULT = {
@@ -307,6 +318,7 @@ def _error(code: str, data: Mapping[str, Any] | None = None, description: str = 
 
 _INVITE_ERRORS = (
     _error(ipc_errors.INVALID_ARGUMENT, description="no data"),
+    ORG_ACTOR_TIMEOUT_ERROR,
     _error("INVITE_MALFORMED", description="not an accepted invite form"),
     _error("INVITE_VERSION_UNSUPPORTED", description="the link carries a v1 invitation"),
     _error("INVITE_DIGEST_MISMATCH", description="the embedded workflow digest does not match"),
@@ -337,6 +349,7 @@ _INVITE_ERRORS = (
 
 _REMOVAL_ERRORS = (
     _error(ipc_errors.INVALID_ARGUMENT, description="no data"),
+    ORG_ACTOR_TIMEOUT_ERROR,
     _error("ORG_ACTION_NOT_AUTHORIZED", description="the owner policy denies this removal"),
     _error("ambiguous-space", _AMBIGUOUS_SPACE_DATA, "more than one space carries the org name"),
     _error("unknown-space", _UNKNOWN_SPACE_DATA, "the org space disappeared"),
@@ -363,10 +376,6 @@ _REMOVAL_ERRORS = (
     _error(
         "SIDECAR_PROTOCOL_MISMATCH",
         description="the sidecar speaks an unsupported protocol version",
-    ),
-    _error(
-        "CASDOOR_GROUP_WRITE_FAILED",
-        description="removing the member from the Casdoor group failed",
     ),
     _error("not-owner", _SPACE_ONLY_DATA, "the daemon author does not own the space"),
     _error(
@@ -459,7 +468,7 @@ ORG_REMOVE_SPEC = MethodSpec(
     name="org.remove",
     owner="daemon.org",
     params_schema=_REMOVE_PARAMS,
-    result_schema=_REMOVAL_RESULT,
+    result_schema=_REMOVE_RESULT,
     errors=_REMOVAL_ERRORS,
     mode="unary",
     mutates=True,
@@ -478,6 +487,7 @@ ORG_DELETE_SPEC = MethodSpec(
     result_schema=_DELETE_RESULT,
     errors=(
         _error(ipc_errors.INVALID_ARGUMENT, description="no data"),
+        ORG_ACTOR_TIMEOUT_ERROR,
         _error("ORG_ACTION_NOT_AUTHORIZED", description="only the owner may delete"),
         _error(ipc_errors.ORG_ALREADY_DELETED, description="the org is already deleted on this home"),
         _error("REMOVAL_CONFIRMATION_STALE", description="the preview changed; confirm again"),

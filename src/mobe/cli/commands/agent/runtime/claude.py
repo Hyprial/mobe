@@ -66,6 +66,7 @@ def _legacy_pty_admission(
     name: str,
     state_dir: Path,
     runtime_error: type[Exception],
+    managed_home: str | None,
 ) -> None:
     """No new secret transport: admit only this launch's existing auth sources.
 
@@ -81,8 +82,9 @@ def _legacy_pty_admission(
     try:
         if managed:
             # Only daemon-verified ownership/home metadata, never a guessed path.
-            receipt = services.runtime.request("agent.ensure-home", {"name": name})
-            home = Path(receipt["home"]["path"])
+            if not isinstance(managed_home, str) or not Path(managed_home).is_absolute():
+                raise services.CliError(codes.INVALID_ARGUMENT, "daemon did not confirm the managed Agent home")
+            home = Path(managed_home)
             environment["MOBE_AGENT_DIR"] = str(home)
             native = home / "secrets/native/claude"
             if native.is_dir():
@@ -97,6 +99,18 @@ def _legacy_pty_admission(
             environment.update(candidate)
     finally:
         _log_credential_source(state_dir, name=name, source=source, runtime_mode="legacy")
+
+
+def _interactive_claude_plugin_plan():
+    from mobe.core.app.plugins import PluginManifestError, claude_plan, load_manifest
+
+    services = get_services()
+    try:
+        return claude_plan(load_manifest(services._mobe_home()))
+    except PluginManifestError as error:
+        raise services.CliError(codes.INVALID_ARGUMENT, str(error)) from error
+    except FileNotFoundError as error:
+        raise services.CliError(codes.HARNESS_START_FAILED, str(error)) from error
 
 
 def _start_interactive_claude(
@@ -117,6 +131,10 @@ def _start_interactive_claude(
     # Argument validation stays ahead of every daemon call: a rejected launch
     # must not have touched the daemon at all.
     _reject_claude_session_identity_args(runtime_args)
+    from mobe.core.app.plugins import materialize_claude_skill_plugin
+
+    plugin_plan = _interactive_claude_plugin_plan()
+
     # The persisted identity is the operator's input (the bare name); the
     # daemon mints the canonical URI per call. Never freeze a minted
     # address into the config or argv that outlives this launch (#352).
@@ -139,13 +157,30 @@ def _start_interactive_claude(
         if model is not None and model_provider in {None, "anthropic"}
         else ()
     )
+    def create_for_start():
+        return services._create_agent_for_start(
+            name=name,
+            harness="claude",
+            runtime="interactive",
+            cwd=cwd,
+            provider=model_provider,
+            model=model,
+        )
+
+    if resume is None:
+        creation = create_for_start()
     runtime_payload = services._runtime_context_environment(
         name=name,
         harness="claude",
         cwd=cwd,
         json_output=json_output,
         include_projection=True,
+        include_legacy_home=True,
     )
+    legacy_home = None
+    if runtime_payload is not None and runtime_payload.get("mode") == "legacy":
+        legacy_home = runtime_payload.get("agentHome")
+        runtime_payload = None
     runtime_projection = (
         runtime_payload
         if runtime_payload is not None
@@ -180,14 +215,8 @@ def _start_interactive_claude(
                 f"cannot resume Claude session {resume!r}: {error}; "
                 "no Agent was changed and nothing was started",
             ) from error
-    creation = services._create_agent_for_start(
-        name=name,
-        harness="claude",
-        runtime="interactive",
-        cwd=cwd,
-        provider=model_provider,
-        model=model,
-    )
+    if resume is not None:
+        creation = create_for_start()
     available_stored_args = tuple(
         creation.get("agent", {}).get("harnessArgs", {}).get("claude", ())
     )
@@ -286,17 +315,6 @@ def _start_interactive_claude(
             }
         }
     }
-    from mobe.core.app.plugins import (
-        PluginManifestError,
-        claude_plan,
-        load_manifest,
-        materialize_claude_skill_plugin,
-    )
-
-    try:
-        plugin_plan = claude_plan(load_manifest(services._mobe_home()))
-    except PluginManifestError as error:
-        raise services.CliError(codes.INVALID_ARGUMENT, str(error)) from error
     plugin_warnings = _plugin_skip_warnings(plugin_plan.skipped)
     _announce_plugin_skips(plugin_warnings)
     # MOBE_HOME-declared MCP servers ride the same per-launch --mcp-config file
@@ -490,6 +508,7 @@ def _start_interactive_claude(
                 name=name,
                 state_dir=state_dir,
                 runtime_error=ClaudeRuntimeError,
+                managed_home=legacy_home,
             )
         # M2: the attached TUI (and every shell it runs) carries the carrier's
         # daemon-bound identity. Build a child-only map; never mutate os.environ.

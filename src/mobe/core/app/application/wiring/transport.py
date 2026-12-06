@@ -29,12 +29,6 @@ from mobe.core.domain.messaging.inbox import (
 )
 from mobe.core.domain.messaging.inbox.tracking.fetch_receipts import FetchReceiptPublisher
 from mobe.core.domain.cells.kinds.org import OrgContextMesh, OrgContextStore
-from mobe.core.domain.messaging.user_delivery import (
-    ReceiverUserDelivery,
-    UserDeliveryLedger,
-    ZenohUserDeliveryEndpoint,
-    ZenohUserDeliveryTransport,
-)
 from mobe.core.app.correlation.deprecations  import deprecation_notices
 from mobe.core.app.bootstrap.discovery import merge_endpoints
 from mobe.core.edge.adapters.transport.transport import (
@@ -520,11 +514,6 @@ class _WiringTransportMixin:
             ),
             DaemonStartupPhase.ACTOR_RUNTIME_ORGFS_TRANSPORT,
         )
-        from mobe.core.domain.cells.kinds.org.network import start_casdoor_membership_sync
-        self._startup_step(
-            lambda: start_casdoor_membership_sync(self),
-            DaemonStartupPhase.ACTOR_RUNTIME_CASDOOR_SYNC,
-        )
         network_delivery = stamped_network_transport(
             transport, presence, origin_node=self.node_id
         )
@@ -626,6 +615,7 @@ class _WiringTransportMixin:
             ),
             consumers=hook_consumers,
             handler_notifier=hook_invoker.notify,
+            member_turn_inbox=inbox,
             logger=self._log,
         )
         delivery_hooks = wire_delivery_hooks(
@@ -659,15 +649,27 @@ class _WiringTransportMixin:
         from mobe.core.runtime.harness.worker_channel import WorkerAuthorityPolicy, WorkerChannel, build_worker_channel
         from mobe.core.app.composition.cells.reconcile import member_launch_policy
 
+        from mobe.core.app.terminals.connector import MemberTerminalConnector
+
+        connector = MemberTerminalConnector(
+            self, inbox=inbox, drain_member_turns=daemon_hooks.drain_member_turns,
+            observe=daemon_hooks.observe_carrier_turn,
+            actor_host=self._agent_session_domains.actor_hosts.host_for("daemon-runtime"),
+        )
+        self._member_terminal_connector = connector
+
         def worker_channel(spec: HarnessLaunchSpec) -> WorkerChannel:
             # Mint the worker's own canonical identity from the SAME source the
             # actor registrar advertises (self._canonical_harness_uri), so the
             # worker's MCP inbox key never drifts from where deliveries land.
             actor = self._canonical_harness_uri(spec.name, spec)
-            session_ref = uuid4().hex
+            session_ref = (spec.session_ref or str(uuid4())) if not spec.headless else uuid4().hex
 
+            home_actor = actor
+            if spec.harness in {"pi", "codex"} and not spec.headless and spec.member != spec.name:
+                home_actor = self._agent_address(spec.name, spec.pinned_owner)
             runtime_context = self._agent_session_domains.agent.prepare_runtime_context(
-                actor,
+                home_actor,
                 spec.harness,
                 spec.cwd,
                 None,
@@ -690,7 +692,7 @@ class _WiringTransportMixin:
                     _CONTAINER_PYTHON if spec.containerized else None
                 ),
                 runtime_context=runtime_context,
-                authority=None if launch is None else WorkerAuthorityPolicy(dict(launch.launch_options), launch.version),
+                authority=None if launch is None else WorkerAuthorityPolicy(dict(launch.launch_options), launch.version, launch.digest),
             )
 
         def child_environment(
@@ -719,6 +721,7 @@ class _WiringTransportMixin:
             HarnessLauncher(
                 last_session_id_reader=lambda spec: self.agents.require(spec.name).last_session_id,
                 worker_channel_factory=worker_channel,
+                interactive_connectors={"claude": connector, "pi": connector, "codex": connector},
                 daemon_epoch=self.epoch,
                 child_environment_factory=child_environment,
                 runtime_launch_custody=self._agent_runtime_launch_custody,
@@ -733,6 +736,7 @@ class _WiringTransportMixin:
             # replacement on a later one-second maintenance pass instead of
             # hiding the death behind a same-tick replacement.
             restart_backoff_seconds=1.0, actor_host=self._agent_session_domains.actor_hosts.host_for("daemon-runtime"),
+            automatic_restore_allowed=connector.automatic_restore_allowed,
             orphan_state_path=self.state_dir / "orphan-processes.json",
             orphan_logger=self._log,
             event_sink=harness_events,
@@ -777,6 +781,10 @@ class _WiringTransportMixin:
 
     def _startup_compose_runtime_bridge(self, graph: _StartupGraph, desired: DesiredState) -> None:
         """Bind service endpoints, start the bridge, retain the composition."""
+        from mobe.core.edge.adapters.storage.user_delivery.interface import UserDeliveryLedger
+        from mobe.core.edge.adapters.transport.user_delivery.interface import ZenohUserDeliveryEndpoint, ZenohUserDeliveryTransport
+        from mobe.core.domain.messaging.interface import ReceiverUserDelivery, UserDeliveryActor
+
         endpoint = ZenohInboxEndpoint(
             graph.transport,
             graph.inbox,
@@ -812,9 +820,12 @@ class _WiringTransportMixin:
             ),
         )
         user_host = self._agent_session_domains.actor_hosts.host_for("user-delivery")
-        user_endpoint = ZenohUserDeliveryEndpoint(graph.transport, user_receiver, actor_host=user_host)
+        user_keys = KeySpace()
+        user_endpoint = ZenohUserDeliveryEndpoint(
+            graph.transport, UserDeliveryActor(user_receiver, actor_host=user_host), keys=user_keys,
+        )
         user_delivery = ZenohUserDeliveryTransport(
-            graph.transport,
+            graph.transport, keys=user_keys,
             logger=self._logger.bind(component="user-delivery"),
         )
         graph.org_endpoint = OrgContextMesh(

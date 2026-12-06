@@ -10,12 +10,28 @@ All notable changes to mobe are documented here.
 > 单版本详细发布说明归档于 [docs/notes/changelog/](docs/notes/changelog/)
 > （如 [CHANGELOG-v0.4.2.dev7.md](docs/notes/changelog/CHANGELOG-v0.4.2.dev7.md)）。
 
+## [0.5.5.5] - 2026-12-05
+
+### Changed
+
+- 首个使用 `mobe` 包名与命令的正式版本候选。产品命令、服务名、网络协议和环境变量同时变更。旧节点与新节点须分开组网。完整的新旧名称对照见[改名与兼容性设计](docs/design/product-rename-mobe-2026-12-03.md#4-新旧名称对照)。
+- 正式发布复用五平台候选演练的原始 wheel。发布记录保存 stage run ID、attempt、artifact ID、清单 SHA-256 和 GitHub Release、R2、PyPI 的逐文件一致性证据。打 tag 后只续跑原 run 的失败作业。清单提升失败需人工确认 stable 与适用轨道仍指向原候选、清单引用的对象齐全且摘要相符，再批准续跑。清单恢复由 KP-250 跟踪，发布工作流加固由 KP-252 跟踪。见[发布规则](docs/guides/release-rules.md#2-从候选到正式发布)和 #312。
+
+### Upgrade notes
+
+- 旧 Casdoor home 不会由 OIDC 直接接管；新版本以 `IDENTITY_SOURCE_UNAVAILABLE` 拒绝，并在错误数据的 `guide` 中给出迁移入口。按[Casdoor 到 OIDC 迁移指南](docs/guides/migration-casdoor-to-oidc.md)初始化新 home 并重新登录；旧 user key 加密的数据须在升级前用旧版本导出。
+- 迁移前保留旧 home 的独立备份。使用旧命令停止 daemon；若已注册系统服务，先用旧命令的 `daemon service uninstall` 卸载服务。通过 uv 安装的旧工具，可按[旧版卸载步骤](docs/design/product-rename-mobe-2026-12-03.md#首个正式版本的卸载与安装)执行对应命令。
+- 正式发布后可用 `uv tool install mobe==0.5.5.5` 全新安装。新命令使用 `~/.mobe` 或 `MOBE_HOME`，旧配置、收件箱和凭据需要保留在旧 home。运行 `mobe init`、`mobe login`，按新环境重新配置各节点。安装与轨道选择见[wheel 分发指南](docs/guides/wheel-distribution.md)。
+- PyPI 索引安装的定时升级路径会跳过 Lark 用户授权检查（KP-251）。需要检查时，手动运行 `mobe adapter user-auth check`。
+- PyPI 升级路径由 KP-253 跟踪。精确锁定安装版本后，升级时显式改为目标版本的约束。uv 工具安装用 `uv tool install --upgrade "mobe==<目标版本>"`，pip 安装在原环境中用 `pip install --upgrade "mobe==<目标版本>"`。
+
 ## [0.5.5.4] - 2026-11-08
 
 > 发布准备，尚未正式发布。internal 暂时冻结；完整候选与五平台 native wheel 验收完成后再确定正式发布日期。见 [发布准备记录](docs/guides/release-0.5.5.4-preparation.md)。
 
 ### Removed
 
+- Shell facade 首批七个 Python 转发导出退役：`main`、`daemon_request`、`daemon_request_once`、`cli_identity`、`worker_session_binding`、`routine_app`、`workflow_app` 不再从 `mobe.shell` 导出，不加兼容 shim；实现仍属各 CLI、GUI adapter 与 App 模块，请求线路、CLI 输出和 pickle 定义路径不变。升级预热入口与整包退役留待独立生命周期切片。无迁移代码，见 [迁移说明](docs/guides/migration-shell-facade-retirement.md)。
 - OrgFS 内容清除公共面 D4a（owner 2026-11-25，Q4：只从当前状态删除，不做全网历史清除与封禁）：删除 daemon 请求 `orgfs.purge_plan`、`orgfs.purge`、`orgfs.purge_status`、`orgfs.unban`（请求目录声明与示例、迁移记录、IPC 统计表、OrgFS 桥分派与读写表）、MCP 工具 `orgfs_purge_status`、CLI `hyprial org fs purge plan|status|unban` 与 `hyprial org fs purge run` 的 `PLAN_ID` 参数、契约文档 `contract/orgfs/content-purge.md`，以及 `OrgFs` Protocol 的 `purge_plan`、`purge`、`purge_status`、`unban`、`parked_commits`、`document_covers_member_add` 和 `hyprial.daemon.impl.orgfs` 对 `PurgePlan`/`PurgeResult`/`PurgeStatus` 的导出（`PurgeTarget` 别名一并删除）。这四个请求现在以 `METHOD_NOT_FOUND` 拒绝。GUI 的 OrgFS 适配层不再提供 `purgePlan`/`purge`（此前没有界面入口使用它们）。本机空间清除 `orgfs.space_purge` 与 `hyprial org fs purge run SPACE [--yes]` 不变；`orgfs.status` 的 `parked_commits` 字段不变（由后续包处理）。旧宿主类上的实现保留到切换包删除旧实现。新的永久删除由后续的 `remove(permanent=True)` 提供。生成物（openapi、GUI 客户端、contract mock、golden manifest、CLI surface 与命令清单）由集成者重新生成。无迁移代码。
 - OrgFS 常驻持有方角色 A5（owner 2026-11-25，Q3）：删除 daemon 请求 `orgfs.serve`（请求目录声明与示例、迁移记录、IPC 统计表、OrgFS 桥分派与写表）、CLI `hyprial org fs space serve`、`OrgFs` Protocol 与运行时的 `serve`，以及它的 replica 创建/复用路径（`_ServeSpace`、`_serve_sync`、`_create_or_reuse_replica`）。目录公告不再带 `resident` 角色；重建后的追赶只调度被推迟的对端，`orgfs.sync.post-rebuild` 日志去掉 `residentSpaces` 与 `onlineHolderPairs` 字段。`orgfs.serve` 现在以 `METHOD_NOT_FOUND` 拒绝；本机不再出现在自己的 `holders_online` 里（以前只在 serve 之后出现）。`orgfs.status` 的字段、`checkout`、`fs space purge` 不变；`storage/replica*` 与 mesh 中的 replica 分支已无法进入，留待阶段 E 删除。已有的 `state/orgfs/replica/<space>` 目录不再被读取，仍由 `fs space purge` 清除。无迁移代码。
 - OrgFS 节点历史 A3（owner 2026-11-25，Q5，不做历史）：删除 daemon 请求 `orgfs.history`（请求目录声明与示例、`HISTORY_ENTRY`/`HISTORY_NODE` 线路 schema、迁移记录、IPC 统计表、OrgFS 桥分派与 org-context 读表）、MCP 工具 `orgfs_history`、CLI `hyprial org fs history`，以及 `OrgFs` Protocol 与 `LocalOrgFs` 的 `history`、值对象 `HistoryEntry` 和只服务于它的 `_snapshot_info`。该方法现在以 `METHOD_NOT_FOUND` 拒绝。`restore`、`trash`、purge、`document_authors`、`watch` 不变；内存快照与内存历史（`space.snapshots`、`space.history`）仍由写入路径维护、由 `restore`/purge/`document_authors` 使用。GUI 历史面板由 GUI 切片同时删除；生成物（openapi、GUI 客户端、contract mock、golden manifest、CLI surface 与命令清单）由集成者重新生成。无迁移代码。
@@ -50,6 +66,8 @@ All notable changes to mobe are documented here.
 
 ### Changed
 
+- **不兼容：Casdoor 退役，改用 OIDC 身份。** 旧 Casdoor home 以 `IDENTITY_SOURCE_UNAVAILABLE` 拒绝，错误数据包含 `guide`。请初始化新 home 并重新登录。旧 user key 加密的数据须在升级前用旧版本导出，同一组织的节点须一起升级并重新签发设备证书。`org.create` 删除 `casdoorGroup`，`mobe login --json` 删除 `pending`。见[迁移指南](docs/guides/migration-casdoor-to-oidc.md)。
+- **受管技能默认装配**：包含受管技能拆分的版本中，Claude Code 和 Pi 默认仅装配 `mobe-agent`，Codex 沿用现有能力。旧技能仍可显式配置，升级不改写 home。见[受管技能升级指南](docs/guides/managed-skill-defaults-upgrade.md)。
 - **不兼容：OrgFS 改为只保存当前状态的最小实现**（owner 2026-11-25）。每个空间只保存各文档的当前 CRDT 状态，不再保存逐次提交的日志与历史；磁盘布局改为 `state/orgfs/spaces/<spaceId>/` 下的 `space.json`（`layoutVersion: 3`）与 `*.state`/`*.delta` 文件，二进制内容与引用表仍在 `state/orgfs/` 顶层共用。**磁盘布局与线路协议都不兼容**：新版本不读取、不转换、不改动旧格式空间（含 `journal.sqlite3` 的目录），对它们的请求（包括 `orgfs.space_purge` 与 `orgfs.checkout`）返回 `ORGFS_LAYOUT_UNSUPPORTED`（数据含 `spaceId`、`reason`、`guide`），其他空间照常打开、daemon 照常启动；新旧节点之间不交换 OrgFS 数据，同一组织的节点要一起升级。删除的功能：节点历史（`orgfs.history`、`orgfs.read_at`、`orgfs.stat_at`、`hyprial org fs history`、MCP `orgfs_history`、GUI 历史面板）、全网内容清除（`orgfs.purge_plan`、`orgfs.purge`、`orgfs.purge_status`、`orgfs.unban`、`hyprial org fs purge plan|status|unban`、MCP `orgfs_purge_status`）、常驻持有方与副本（`orgfs.serve`、`hyprial org fs space serve`）、结构化文档 `open_doc` 与实现切换变量 `HYPRIAL_ORGFS_IMPL`；这些请求以 `METHOD_NOT_FOUND` 拒绝。改变的命令与字段：`orgfs.remove` 新增 `permanent`、CLI `hyprial org fs rm --permanent`（从当前状态彻底删除节点及其后代并释放二进制引用，只有空间 owner 或节点作者可以执行，否则 `not-owner`；受保护路径 `protected-path`）；`orgfs.restore` 去掉 `version`，CLI 为 `hyprial org fs trash restore SPACE NODE [--recursive/--no-recursive]`，恢复节点删除前的最后状态及同一次删除的后代，GUI 的目录恢复随之可用，被覆盖前的旧正文不可恢复；`orgfs.status` / `hyprial org fs space status` 的结果为 `space_id`、`synced`（布尔或 `null`）、`holders_online`、`content_pending`、`rejected_updates`，删除 `unconfirmed_commits`、`durable_holders_seen`、`parked_commits`；`org.network` 的 `directoryPending.<org>` 去掉 `parkedCommits`；错误码 `log-key-conflict`、`purged`、`snapshot-barrier`、`stale-plan` 不再声明。本机空间清除 `hyprial org fs purge run SPACE [--yes]` 保留，但不能清除旧格式空间。无迁移代码：升级前用旧版本导出、升级后重新写入，步骤、不会带过来的内容、校验与回退见[迁移指南](docs/guides/migration-orgfs-minimal.md)；被移出空间的成员只继续收到成员表，读本地没有的内容返回 `not-a-member`，二进制内容的拉取请求带请求方并由持有方按成员资格拒绝（线路格式见 `contract/wire/orgfs-sync.md`）。仍存在的限制见 known-problems KP-143 至 KP-158 与 KP-166 至 KP-170，多节点验证中发现、不属于本次改动的问题见 KP-159 至 KP-165。
 - cell 文档 harness 成员的 `cell.members.<ref>.allow` / `deny` 由成员 reconcile
   生效（I6-5a）：仅策略变化时按 `cell.member.policy.apply` 停启该成员、校验
@@ -708,6 +726,7 @@ All notable changes to mobe are documented here.
   以 StoreError（invalid document id）明确报错，而不是把文档当作不存在。
 
 ### Removed
+- 移除 Kernel 的五个 PAC dispatch Python 导出及旧 `operation_key` pickle 定义路径。外部 Python 使用方见 [迁移指南](docs/guides/migration-kernel-pac-dispatch-vocabulary.md)。
 - ⚠️ **破坏性变更**：整条删除 `agent host-invite`（owner 裁定 2026-11-21：不再使用；
   teleport 只允许同一用户的 host 之间迁移）。删除 CLI 命令 `mobe agent host-invite`、
   请求方法 `agent.host-invite`（路由、方法清单、golden manifest 与 CLI/请求快照同步）、

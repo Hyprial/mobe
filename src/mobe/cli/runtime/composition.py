@@ -57,6 +57,7 @@ class RequestPort(Protocol):
         timeout: float | None = None,
         timeout_allowance: float = 0.0,
         restore_wait: float | None = None,
+        tty_fd: int | None = None,
     ) -> Any: ...
 
 
@@ -94,6 +95,13 @@ class CliRuntime:
     request_resolver: Callable[[], RequestPort]
     execute_resolver: Callable[[], ExecutePort]
     worker_session_resolver: Callable[[], Any] | None = None
+    workflow_tier_resolver: Callable[[], Mapping[str, tuple[str, str | None, str]]] | None = None
+
+    def workflow_tier_launches(self) -> Mapping[str, tuple[str, str | None, str]]:
+        """Return trusted exact-tier selections for offline workflow authoring."""
+        if self.workflow_tier_resolver is None:
+            raise RuntimeError("workflow tier launch data is not configured")
+        return self.workflow_tier_resolver()
 
     def request(
         self,
@@ -103,6 +111,7 @@ class CliRuntime:
         timeout: float | None = None,
         timeout_allowance: float = 0.0,
         restore_wait: float | None = None,
+        tty_fd: int | None = None,
     ) -> Any:
         """Call the injected daemon request client."""
 
@@ -113,6 +122,8 @@ class CliRuntime:
             kwargs["timeout_allowance"] = timeout_allowance
         if restore_wait is not None:
             kwargs["restore_wait"] = restore_wait
+        if tty_fd is not None:
+            kwargs["tty_fd"] = tty_fd
         from mobe.cli.output import notice
 
         def show_notices(value: Any) -> None:

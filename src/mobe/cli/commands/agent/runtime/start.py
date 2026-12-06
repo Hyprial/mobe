@@ -1,12 +1,4 @@
-"""``mobe agent start`` - launch an agent session (headless or interactive).
-
-implB2 (2026-11-02): the plain fresh-headless start (no resume,
-replace-interactive, per-invocation runtime args, explicit cwd,
-nickname or effort) is the daemon's ``agent.start`` —
-one orchestration for the CLI and the GUI.  Everything the declared
-``agent.start`` params cannot carry stays on ``lifecycle.start`` below;
-interactive/terminal attaches are untouched.
-"""
+"""Launch a member through the daemon or the interactive CLI connector."""
 
 from __future__ import annotations
 
@@ -16,9 +8,6 @@ from typing import Any
 from mobe.kernel import LIFECYCLE_IPC_MARGIN_SECONDS, LIFECYCLE_OPERATION_DEADLINE_SECONDS, LIFECYCLE_WAIT_MARGIN_SECONDS
 from pathlib import Path
 from mobe.error import codes
-import os
-import shutil
-import sys
 import typer
 
 from mobe.cli.output import warn
@@ -83,15 +72,7 @@ def start(
     nickname: str | None = typer.Option(None, "--nickname"),
     cwd: Path | None = typer.Option(None, "--cwd"),
     headless: bool = typer.Option(False, "--headless"),
-    replace_interactive: bool = typer.Option(
-        False,
-        "--replace-interactive",
-        help=(
-            "With --headless, explicitly stop the same actor's interactive "
-            "connector before starting, then keep its --resume session id. "
-            "No process is killed by the caller."
-        ),
-    ),
+    member: str | None = typer.Option(None, "--member", help="Select the harness member to start."),
     resume: str | None = typer.Option(
         None,
         "--resume",
@@ -132,6 +113,8 @@ def start(
         from mobe.kernel import TIERS
 
         runtime_args = tuple(ctx.args)
+        if any(arg.split("=", 1)[0] == "--replace-interactive" for arg in runtime_args):
+            raise services.CliError(codes.INVALID_ARGUMENT, "Unknown option --replace-interactive")
         if tier is not None and tier not in TIERS:
             raise services.CliError(codes.INVALID_ARGUMENT, "tier must be fast, strong, or super")
         explicit_selection = (
@@ -232,7 +215,7 @@ def start(
                     json_output=json_output,
                 )
         try:
-            encoded_args = validate_model_selection(
+            validate_model_selection(
                 harness_kind, model_provider, model,
                 context=f"mobe agent start --name {name}",
                 effort=effort,
@@ -240,8 +223,38 @@ def start(
             )
         except ModelProviderError as error:
             raise services.CliError(codes.INVALID_ARGUMENT, str(error)) from error
+        attach_mechanism = None
         if not headless:
-            runtime_args = encoded_args
+            from mobe.daemon import declare
+            from mobe.kernel import Capability, SupportLevel
+
+            attach = declare(harness_kind, headless=False).get(Capability.INTERACTIVE_ATTACH)
+            if attach is not None and attach.level is SupportLevel.NATIVE:
+                attach_mechanism = attach.mechanism
+        daemon_interactive = attach_mechanism in {"channel", "extension", "app_server"}
+        plugin_warnings = []
+        if attach_mechanism == "channel":
+            from mobe.cli.commands.agent.runtime.claude import (
+                _interactive_claude_plugin_plan,
+                _reject_claude_session_identity_args,
+            )
+            from mobe.cli.commands.agent.runtime.interactive import _interactive_actor_name
+
+            _interactive_actor_name(name)
+            _reject_claude_session_identity_args(runtime_args)
+            _interactive_claude_plugin_plan()
+        elif attach_mechanism in {"extension", "app_server"}:
+            from mobe.cli.commands.agent.runtime.interactive import _announce_plugin_skips, _plugin_skip_warnings
+            from mobe.cli.commands.agent.runtime import sessions
+
+            if attach_mechanism == "extension":
+                sessions._reject_pi_session_identity_args(runtime_args)
+                plan = sessions._interactive_pi_plugin_plan()
+            else:
+                sessions._interactive_codex_runtime_args(runtime_args)
+                plan = sessions._interactive_codex_plugin_plan(member_terminal=True)
+            plugin_warnings = _plugin_skip_warnings(plan.skipped)
+            _announce_plugin_skips(plugin_warnings)
         for option, explicit in (("--provider", model_provider), ("--model", model)):
             if explicit is not None and any(
                 value == option or value.startswith(f"{option}=")
@@ -252,7 +265,6 @@ def start(
                     f"{option} was supplied both as a mobe option and after '--'",
                 )
         resolved_cwd = _resolved_agent_cwd(name, cwd)
-        resume_agent_before: JsonObject | None = None
         if resume is not None:
             if harness_kind not in {"claude", "pi", "codex"}:
                 raise services.CliError(
@@ -265,289 +277,47 @@ def start(
                 raise services.CliError(
                     codes.INVALID_ARGUMENT, "--resume requires a session id"
                 )
-            if harness_kind in {"pi", "codex"} and not headless:
+            if attach_mechanism == "app_server" and cwd is not None:
                 resolved_cwd = _resolved_interactive_resume_cwd(name, cwd)
-        if replace_interactive and not headless:
-            raise services.CliError(
-                codes.INVALID_ARGUMENT,
-                "--replace-interactive is only valid with --headless",
-            )
-        if replace_interactive and resume is None:
-            raise services.CliError(
-                codes.INVALID_ARGUMENT,
-                "--replace-interactive requires --resume <session-id>; a switch "
-                "must preserve the conversation",
-            )
-        if not headless:
-            from mobe.daemon import (
-                declare,
-            )
-            from mobe.kernel import SupportLevel
-            from mobe.kernel import Capability
-
-            attach = declare(harness_kind, headless=False).get(
-                Capability.INTERACTIVE_ATTACH
-            )
-            if (
-                attach is not None
-                and attach.level is SupportLevel.NATIVE
-                and attach.mechanism == "channel"
-            ):
-                return services._start_interactive_claude(
-                    name=name,
-                    nickname=nickname,
-                    cwd=resolved_cwd,
-                    resume=resume,
-                    runtime_args=runtime_args,
-                    model_provider=model_provider,
-                    model=model,
-                    json_output=json_output,
-                    ignore_stored_args=ignore_stored_args,
-                )
-            if (
-                attach is not None
-                and attach.level is SupportLevel.NATIVE
-                and attach.mechanism == "extension"
-                and harness_kind == "pi"
-            ):
-                return services._start_interactive_pi(
-                    name=name,
-                    nickname=nickname,
-                    cwd=resolved_cwd,
-                    resume=resume,
-                    runtime_args=runtime_args,
-                    model_provider=model_provider,
-                    model=model,
-                    json_output=json_output,
-                )
-            if (
-                attach is not None
-                and attach.level is SupportLevel.NATIVE
-                and attach.mechanism == "app_server"
-                and harness_kind == "codex"
-            ):
-                return services._start_interactive_codex(
-                    name=name,
-                    nickname=nickname,
-                    cwd=resolved_cwd,
-                    resume=resume,
-                    runtime_args=runtime_args,
-                    model_provider=model_provider,
-                    model=model,
-                    json_output=json_output,
-                )
+        if not headless and not daemon_interactive:
             raise services.CliError(
                 codes.UNSUPPORTED_CAPABILITY,
                 f"{harness_kind} does not support interactive_attach; "
                 "use --headless or start an interactive claude session instead",
             )
-        if harness_kind != "jev":
-            pinned_binary = shutil.which(harness_kind)
-            if pinned_binary is None:
-                raise services.CliError(
-                    codes.INVALID_ARGUMENT,
-                    f"{harness_kind} binary not found on PATH; install it "
-                    f"(or fix PATH) before starting a {harness_kind} connector",
-                )
-        if (
-            headless
-            and resume is None
-            and not replace_interactive
-            and not runtime_args
-            and cwd is None
-            and nickname is None
-            and effort is None
-        ):
-            started = _request_start(
-                services,
-                "agent.start",
-                {
-                    "name": name,
-                    "harness": harness_kind,
-                    **(
-                        {"provider": model_provider}
-                        if model_provider is not None
-                        else {}
-                    ),
-                    **({"model": model} if model is not None else {}),
-                    **(
-                        {"ignoreStoredHarnessArgs": True}
-                        if ignore_stored_args
-                        else {}
-                    ),
-                },
-                ignore_stored_args=ignore_stored_args,
-                timeout=(
-                    LIFECYCLE_OPERATION_DEADLINE_SECONDS
-                    + LIFECYCLE_WAIT_MARGIN_SECONDS
-                    + LIFECYCLE_IPC_MARGIN_SECONDS
-                ),
-            )
-            if isinstance(started, dict):
-                for warning in started.get("warnings", ()):
-                    if isinstance(warning, str):
-                        warn(warning, json_output=json_output)
-            return started
         params: JsonObject = {
-            "provider": harness_kind,
             "name": name,
-            "headless": True if harness_kind == "jev" else headless,
-            "args": list(runtime_args),
-            "cwd": str(resolved_cwd),
+            "harness": harness_kind,
+            "mode": "interactive" if daemon_interactive else "headless",
         }
-        if harness_kind == "jev":
-            params["command"] = [
-                os.path.abspath(sys.executable),
-                "-m",
-                "mobe.core.edge.adapters.harness.python_worker._python_worker",
-                "--kind",
-                "jev",
-            ]
-        else:
-            params["command"] = [os.path.abspath(pinned_binary)]
-        if nickname is not None:
-            params["nickname"] = nickname
-        if model_provider is not None and harness_kind != "jev":
-            params["modelProvider"] = model_provider
-        if model is not None and harness_kind != "jev":
-            params["model"] = model
-        if effort is not None:
-            params["effort"] = effort
-        if replace_interactive:
-            params["replaceInteractive"] = True
+        for key, value in (("member", member), ("nickname", nickname), ("provider", model_provider),
+                           ("model", model), ("effort", effort)):
+            if value is not None:
+                params[key] = value
+        if cwd is not None:
+            params["cwd"] = str(resolved_cwd)
+        if runtime_args:
+            params["args"] = list(runtime_args)
         if ignore_stored_args:
             params["ignoreStoredHarnessArgs"] = True
+        timeout = 2 * LIFECYCLE_OPERATION_DEADLINE_SECONDS + 3 * LIFECYCLE_WAIT_MARGIN_SECONDS + LIFECYCLE_IPC_MARGIN_SECONDS
         if resume is not None:
-            # Headless resume: the daemon refuses a session it cannot find
-            # (RESUME_SESSION_NOT_FOUND, before anything starts) and one that
-            # does not hold (STRICT_RESUME_FAILED, worker stopped).  Without
-            # this key the daemon keeps today's default: a fresh session.
             params["sessionRef"] = resume.strip()
-            # Native transcript validation is read-only and must precede the
-            # reusable Agent write.  A daemon without this dedicated method
-            # fails closed with METHOD_NOT_FOUND before agent.create.
-            preflight = _request_start(
-                services,
-                "lifecycle.resume.preflight",
-                params,
-                ignore_stored_args=ignore_stored_args,
-            )
-            preflight_snapshot = preflight.get("agentSnapshot")
-            if not isinstance(preflight_snapshot, dict):
-                raise services.CliError(
-                    "INVALID_RESPONSE",
-                    "resume preflight did not return the complete Agent snapshot; "
-                    "the daemon cannot safely restore a start-time refusal",
-                )
-        # A5: the Agent exists before the connector does. Resume adds the
-        # stricter condition above: an invalid native target cannot rewrite it.
-        create_result = services._create_agent_for_start(
-            name=name,
-            harness=harness_kind,
-            runtime="headless",
-            cwd=resolved_cwd,
-            provider=None if harness_kind == "jev" else model_provider,
-            model=None if harness_kind == "jev" else model,
-            include_resume_snapshot=resume is not None,
-        )
-        if resume is not None:
-            raw_before = create_result.get("resumePreviousSnapshot")
-            if not isinstance(raw_before, dict):
-                raise services.CliError(
-                    codes.RESUME_AGENT_RESTORE_FAILED,
-                    "agent.create did not replace an existing Agent after resume "
-                    "preflight; no exact rollback record exists, so inspect the "
-                    "new Agent before retrying",
-                )
-            resume_agent_before = raw_before
-        resume_agent_after = create_result.get("resumeSnapshot")
-        if resume_agent_before is not None and not isinstance(resume_agent_after, dict):
-            raise services.CliError(
-                "INVALID_RESPONSE",
-                "agent.create did not return the post-write Agent snapshot; "
-                "the daemon cannot safely restore a start-time refusal",
-            )
-        # Harness readiness is bounded by the lifecycle manager's operation
-        # deadline, and this wait must OUTLAST the daemon-side wait
-        # (deadline + wait margin): a shorter budget abandoned a healthy
-        # start with IPC_TIMEOUT while the daemon still owned and settled it
-        # (2026-09-14 production).  Same derivation as `down`; the three
-        # waits are composed from one deadline, never chosen independently.
-        try:
-            started = _request_start(
-                services,
-                "lifecycle.start",
-                params,
-                ignore_stored_args=ignore_stored_args,
-                timeout=(
-                    LIFECYCLE_OPERATION_DEADLINE_SECONDS
-                    + LIFECYCLE_WAIT_MARGIN_SECONDS
-                    + LIFECYCLE_IPC_MARGIN_SECONDS
-                    # A resume adds the daemon's readiness check (one margin) and,
-                    # when it fails, one undo operation (a full operation wait).
-                    + (
-                        LIFECYCLE_WAIT_MARGIN_SECONDS
-                        + LIFECYCLE_OPERATION_DEADLINE_SECONDS
-                        + LIFECYCLE_WAIT_MARGIN_SECONDS
-                        if "sessionRef" in params
-                        else 0.0
-                    )
-                ),
-            )
-        except services.CliError as start_error:
-            if (
-                resume_agent_before is not None
-                and isinstance(resume_agent_after, dict)
-                and start_error.code
-                in {
-                    codes.RESUME_SESSION_NOT_FOUND,
-                    codes.STRICT_RESUME_FAILED,
-                }
-            ):
-                # The rollback is a compensating write, not a second start
-                # attempt: when it fails its own error must NOT replace the
-                # start refusal that made the rollback necessary.  Keep the
-                # original code/message as the primary failure and attach the
-                # rollback failure as extra context the operator can read.
-                try:
-                    services.runtime.request(
-                        "agent.resume.restore",
-                        {
-                            "name": name,
-                            "expected": resume_agent_after,
-                            "replacement": resume_agent_before,
-                        },
-                    )
-                except Exception as restore_error:  # noqa: BLE001 - reported, never mask
-                    data = (
-                        dict(start_error.data)
-                        if isinstance(start_error.data, dict)
-                        else {}
-                    )
-                    data["restoreError"] = {
-                        "code": getattr(restore_error, "code", None),
-                        "message": str(restore_error),
-                    }
-                    raise services.CliError(
-                        start_error.code, str(start_error), data
-                    ) from start_error
-            raise
-        if resume is not None:
-            expected = resume.strip()
-            started_session = (
-                started.get("sessionRef") if isinstance(started, dict) else None
-            )
-            if started_session != expected:
-                raise services.CliError(
-                    codes.STRICT_RESUME_FAILED,
-                    f"resume of {harness_kind} session {expected!r} did not hold: "
-                    f"the worker established {started_session!r}",
-                    {"harness": harness_kind, "name": name, "sessionRef": expected},
-                )
+        started = _request_start(services, "agent.start", params, ignore_stored_args=ignore_stored_args, timeout=timeout)
         if isinstance(started, dict):
             for warning in started.get("warnings", ()):
                 if isinstance(warning, str):
                     warn(warning, json_output=json_output)
+        if daemon_interactive:
+            from mobe.cli.commands.agent.tui import member_terminal
+
+            if not isinstance(started, dict):
+                raise services.CliError(codes.INVALID_RESPONSE, "Invalid agent start receipt.")
+            if plugin_warnings:
+                from mobe.cli.commands.agent.runtime.interactive import _with_plugin_warnings
+
+                started = _with_plugin_warnings(dict(started), plugin_warnings)
+            return member_terminal(name, member, json_output=json_output, started=started)
         return started
 
     services.runtime.execute(operation, json_output=json_output)

@@ -18,14 +18,12 @@ from typing import Any
 import pytest
 from mcp.client._memory import InMemoryTransport
 from mcp.client.session import ClientSession
-from typer.testing import CliRunner
 
 from mobe.core.runtime.harness.capabilities import support
 from mobe.core.edge.api.mcp import StatelessDaemonProxy, create_mcp_server
 from mobe.core.edge.api.mcp.api import DaemonRequestRejected
 from mobe.kernel import Capability, SupportLevel, ipc_errors
 from mobe.cli.commands.common import support as _cli_support
-from mobe.cli.commands.common.root import app as _cli_root_app
 from mobe.cli.commands.common.services import get_services as _cli_get_services
 import subprocess as _cli_subprocess
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
@@ -110,8 +108,10 @@ def test_interactive_session_mounts_mobe(
     def daemon_request(method: str, params: dict[str, object] | None = None, **_k: object):
         if method == "ps":
             return {"daemon": {"owner": "op", "nodeId": "node-1"}}
-        if method == "agent.runtime-context":
-            return {"ok": True, "mode": "legacy", "environment": {}}
+        if method == "agent.runtime-launch.acquire" and params and "launch" in params:
+            return {
+                "projection": {"mode": "legacy", "environment": {}},
+            }
         if method == "session.register":
             seen["file_at_register"] = Path(seen["ref_file"]).exists()
         if method == "message.pending.list":
@@ -157,11 +157,11 @@ def test_interactive_session_mounts_mobe(
 
     monkeypatch.setattr(mcp_channel, "_read_process_identity", lambda _pid: "proc:1")
 
-    result = CliRunner().invoke(
-        _cli_root_app, ["agent", "start", "codex", "--name", "codex-tui", "--cwd", str(tmp_path), "--json"]
+    result = _cli_get_services()._start_interactive_codex(
+        name="codex-tui", nickname=None, cwd=tmp_path, runtime_args=(), model_provider=None, model=None, json_output=True,
     )
 
-    assert result.exit_code == 0, result.output
+    assert result["ok"] is True
     config = seen["config_args"]
     assert any(v.startswith("mcp_servers.mobe.command=") for v in config)
     decoded = seen["decoded_args"]
@@ -313,8 +313,10 @@ def _launch(
     def daemon_request(method: str, params: dict[str, object] | None = None, **_k: object):
         if method == "ps":
             return {"daemon": {"owner": "op", "nodeId": "node-1"}}
-        if method == "agent.runtime-context":
-            return {"ok": True, "mode": "legacy", "environment": {}}
+        if method == "agent.runtime-launch.acquire" and params and "launch" in params:
+            return {
+                "projection": {"mode": "legacy", "environment": {}},
+            }
         if method == "agent.start.preflight":
             return {"ok": True, "resumeCommitGuardVersion": 1}
         if method == "session.register_guarded":

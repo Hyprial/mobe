@@ -64,6 +64,18 @@ def _registration_clock() -> float:
     return time.monotonic()
 
 
+def _interactive_pi_plugin_plan():
+    from mobe.core.app.plugins import PluginManifestError, load_manifest, pi_plan
+
+    services = get_services()
+    try:
+        return pi_plan(load_manifest(services._mobe_home()))
+    except PluginManifestError as error:
+        raise services.CliError(codes.INVALID_ARGUMENT, str(error)) from error
+    except FileNotFoundError as error:
+        raise services.CliError(codes.HARNESS_START_FAILED, str(error)) from error
+
+
 def _start_interactive_pi(
     *,
     name: str,
@@ -95,6 +107,8 @@ def _start_interactive_pi(
     from mobe.daemon import SessionFileError, resolve_legacy_pi_resume_session
 
     _reject_pi_session_identity_args(runtime_args)
+    plugin_plan = _interactive_pi_plugin_plan()
+
     provider_spec = HarnessLaunchSpec(
         "pi",
         name,
@@ -207,12 +221,6 @@ def _start_interactive_pi(
         "--append-system-prompt",
         append_system_prompt,
     ]
-    from mobe.core.app.plugins import PluginManifestError, load_manifest, pi_plan
-
-    try:
-        plugin_plan = pi_plan(load_manifest(services._mobe_home()))
-    except PluginManifestError as error:
-        raise services.CliError(codes.INVALID_ARGUMENT, str(error)) from error
     plugin_warnings = _plugin_skip_warnings(plugin_plan.skipped)
     _announce_plugin_skips(plugin_warnings)
     # MOBE_HOME-declared payloads ride pi's native session-scoped flags, so a
@@ -369,59 +377,30 @@ def _start_interactive_pi(
     )
 
 
-_CODEX_SESSION_FLAGS = frozenset({"--remote", "--remote-auth-token-env"})
-
-
-def _reject_codex_session_args(runtime_args: tuple[str, ...]) -> None:
-    services = get_services()
-    for arg in runtime_args:
-        flag = arg.split("=", 1)[0]
-        if flag in _CODEX_SESSION_FLAGS:
-            raise services.CliError(
-                codes.INVALID_ARGUMENT,
-                f"{flag} changes the Codex app-server session transport, which "
-                "mobe owns on an attached launch",
-            )
-
-
-_CODEX_APPROVAL_OPTIONS = ("--ask-for-approval", "-a")
-_CODEX_NO_APPROVAL = "never"
-_CODEX_BYPASS_FLAGS = frozenset({"--dangerously-bypass-approvals-and-sandbox", "--yolo"})
 _CODEX_UPDATE_CONFIG = "check_for_update_on_startup=false"
 
 
 def _interactive_codex_runtime_args(runtime_args: tuple[str, ...]) -> tuple[str, ...]:
-    """Pin ``on-request`` approvals: under ``never`` codex refuses every MCP call.
+    from mobe.kernel import interactive_codex_runtime_args
 
-    The mobe tools are MCP tools, so an interactive launch that
-    disables approvals would mount them and then have each call refused.
-    There is no operator flag that legitimately opts out, hence rejection.
-    """
+    try:
+        return interactive_codex_runtime_args(runtime_args)
+    except ValueError as error:
+        raise get_services().CliError(codes.INVALID_ARGUMENT, str(error)) from error
+
+
+def _interactive_codex_plugin_plan(*, member_terminal: bool = False):
+    from mobe.core.app.plugins import codex_plan, load_manifest
+    from mobe.kernel import validate_codex_member_plugins
 
     services = get_services()
-    approvals: list[str] = []
-    for index, arg in enumerate(runtime_args):
-        name, eq, inline = arg.partition("=")
-        if name in _CODEX_APPROVAL_OPTIONS:
-            approvals.append(
-                inline if eq else (runtime_args[index + 1] if index + 1 < len(runtime_args) else "")
-            )
-        elif arg.startswith("-a") and not arg.startswith("--"):
-            approvals.append(arg[2:])
-    if (
-        _CODEX_NO_APPROVAL in approvals
-        or _CODEX_BYPASS_FLAGS.intersection(runtime_args)
-    ):
-        raise services.CliError(
-            codes.INVALID_ARGUMENT,
-            "an interactive Codex session needs on-request approvals for its "
-            "mobe tools; '-a never', '--yolo' and "
-            "'--dangerously-bypass-approvals-and-sandbox' make Codex refuse every "
-            "MCP tool call (use them only with --headless)",
-        )
-    if approvals or "--approve-for-me" in runtime_args:
-        return runtime_args
-    return ("--ask-for-approval", "on-request", *runtime_args)
+    try:
+        plan = codex_plan(load_manifest(services._mobe_home()))
+        if member_terminal:
+            validate_codex_member_plugins(plan.config_args)
+        return plan
+    except ValueError as error:
+        raise services.CliError(codes.INVALID_ARGUMENT, str(error)) from error
 
 
 def _codex_resume_tui_args(runtime_args: tuple[str, ...]) -> tuple[str, ...]:
@@ -488,9 +467,6 @@ def _start_interactive_codex(
         build_codex_launch_inputs,
     )
 
-    from mobe.core.app.plugins import PluginManifestError, codex_plan, load_manifest
-
-    _reject_codex_session_args(runtime_args)
     launch_args = _interactive_codex_runtime_args(runtime_args)
     provider_spec = HarnessLaunchSpec(
         "codex",
@@ -500,10 +476,7 @@ def _start_interactive_codex(
         model_provider=model_provider,
         model=model,
     )
-    try:
-        plugin_plan = codex_plan(load_manifest(services._mobe_home()))
-    except PluginManifestError as error:
-        raise services.CliError(codes.INVALID_ARGUMENT, str(error)) from error
+    plugin_plan = _interactive_codex_plugin_plan()
     plugin_warnings = _plugin_skip_warnings(plugin_plan.skipped)
     _announce_plugin_skips(plugin_warnings)
     if resume is None:

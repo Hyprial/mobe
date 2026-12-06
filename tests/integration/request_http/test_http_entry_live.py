@@ -109,7 +109,6 @@ def test_health_ready_catalog_and_two_link_reads(http_server) -> None:
         "workflow.list",
         "agent.home-census",
         "org.list",
-        "org.invites.list",
         "org.fetch",
         "orgfs.spaces",
         "orgfs.write",
@@ -154,7 +153,6 @@ def test_health_ready_catalog_and_two_link_reads(http_server) -> None:
         "workflow.list",
         "agent.home-census",
         "org.list",
-        "org.invites.list",
         "org.fetch",
         "orgfs.spaces",
         "orgfs.write",
@@ -232,6 +230,15 @@ def test_retired_link_and_thread_methods_are_not_exposed(http_server) -> None:
         assert name not in methods
         status, _, body = http_server.request("POST", f"/daemon/request/{name}", body={})
         assert (status, body["code"]) == (404, "METHOD_NOT_FOUND"), name
+
+
+def test_member_delivery_recovery_is_not_available_over_http(http_server) -> None:
+    status, _, body = http_server.request("POST", "/daemon/request/message.query", body={"view": "inbox", "from": TARGET})
+    assert status == 200 and "memberDeliveries" not in body["result"]
+    status, _, body = http_server.request("POST", "/daemon/request/message.query", body={"view": "inbox", "deliveryAfter": 0})
+    assert (status, body["code"], body["dispatch"]) == (400, "INVALID_ARGUMENT", "not-dispatched")
+    status, _, body = http_server.request("POST", "/daemon/request/message.member_delivery.retry", body={})
+    assert (status, body["code"], body["dispatch"]) == (404, "METHOD_NOT_FOUND", "not-dispatched")
 
 
 def test_rejection_matrix_distinguishes_local_and_daemon_sources(http_server) -> None:

@@ -275,6 +275,7 @@ class _Record:
     spec: HarnessLaunchSpec
     incarnation: str = field(default_factory=lambda: uuid.uuid4().hex)
     generation: int = 0
+    launch_attempt_token: str | None = None
     process: ManagedHarnessProcess | None = None
     identity: ProcessIdentity | None = None
     starting: bool = False
@@ -508,7 +509,7 @@ class HarnessProjection:
         """Private composition fence; contains no process handle or I/O."""
         with self._lock:
             fence = self._observation_fences.get(key)
-            if fence is None or fence[:2] != (entity_token, binding_revision):
+            if fence is None or fence[:2] != (entity_token, binding_revision) or not self._launch_specs[key].headless:
                 return None
             instance = self._run_instances.get(key)
             return fence[2], None if instance is None else instance[1]
@@ -546,7 +547,7 @@ class HarnessProjection:
         """Resolve only the incarnation/binding captured by the process owner."""
         with self._lock:
             source = self._observation_fences.get(key)
-            if source is None or source[:2] != (entity_token, binding_revision):
+            if source is None or source[:2] != (entity_token, binding_revision) or not self._launch_specs[key].headless:
                 return None
             return source[2]
 

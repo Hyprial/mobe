@@ -14,7 +14,6 @@ from mobe.core.runtime.harness.model_provider import (
     codex_provider_configuration,
 )
 from mobe.cli.commands.common import support as _cli_support
-from mobe.cli.commands.common.services import get_services as _cli_get_services
 from mobe.cli.runtime import entry as cli
 
 
@@ -55,12 +54,12 @@ def test_claude_explicit_effort(provider, effort, legacy):
     assert env["CLAUDE_CODE_EFFORT_LEVEL"] == effort
 
 
-@pytest.mark.parametrize("harness,effort,expected", [
-    ("codex", "max", ["-c", 'model_reasoning_effort="max"']),
-    ("claude", "low", ["--effort", "low"]),
-    ("agy", "medium", ["--effort", "medium"]),
+@pytest.mark.parametrize("harness,effort", [
+    ("codex", "max"),
+    ("claude", "low"),
+    ("agy", "medium"),
 ])
-def test_start_official_effort_is_durable(monkeypatch, tmp_path, harness, effort, expected):
+def test_cli_start_sends_official_effort_with_args_omitted(monkeypatch, tmp_path, harness, effort):
     calls = []
     monkeypatch.setattr(_cli_support, "_daemon_request", lambda method, params=None, **kw:
                         calls.append((method, params or {})) or {"ok": True})
@@ -70,8 +69,9 @@ def test_start_official_effort_is_durable(monkeypatch, tmp_path, harness, effort
         "--headless", "--effort", effort, "--json",
     ])
     assert result.exit_code == 0, result.output
-    assert calls[-1][1]["effort"] == effort
-    assert calls[-1][1]["args"] == []
+    assert [method for method, _ in calls] == ["agent.start"]
+    assert calls[0][1]["effort"] == effort
+    assert "args" not in calls[0][1]
     assert json.loads(result.stdout)["ok"] is True
 
 
@@ -177,18 +177,16 @@ def test_official_and_native_effort_conflict_is_refused(monkeypatch, harness, ta
     assert calls == []
 
 
-@pytest.mark.parametrize("harness,expected", [
-    ("codex", ("-c", 'model_reasoning_effort="low"')),
-    ("claude", ("--effort", "low")),
-])
-def test_official_effort_reaches_interactive_launcher(monkeypatch, tmp_path, harness, expected):
-    captured = []
-    monkeypatch.setattr(_cli_get_services(), f"_start_interactive_{harness}", lambda **kw:
-                        captured.append(kw) or {"ok": True})
+@pytest.mark.parametrize("harness", ["codex", "claude"])
+def test_official_effort_reaches_interactive_launcher(monkeypatch, tmp_path, harness):
+    calls = []
+    monkeypatch.setattr(_cli_support, "_daemon_request", lambda method, params, **kwargs:
+                        calls.append((method, params)) or {"ok": True})
     result = CliRunner().invoke(cli.app, ["agent", "start", harness, "--name", "effort",
                                         "--cwd", str(tmp_path), "--effort", "low", "--json"])
     assert result.exit_code == 0, result.output
-    assert captured[0]["runtime_args"] == expected
+    assert calls == [("agent.start", {"name": "effort", "harness": harness, "mode": "interactive",
+                                     "cwd": str(tmp_path), "effort": "low"})]
 
 
 def test_interactive_resume_effort_reaches_server(tmp_path):

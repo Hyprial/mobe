@@ -319,6 +319,35 @@ class InboxServiceCoreMixin:
                 recorded_at_ms INTEGER NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS member_deliveries (
+                seq INTEGER PRIMARY KEY, actor TEXT NOT NULL, member TEXT NOT NULL,
+                delivery_id TEXT NOT NULL, launch_id TEXT NOT NULL, batch_cursor TEXT,
+                state TEXT NOT NULL CHECK(state IN ('unknown', 'confirmed', 'retry_authorized')),
+                attempt INTEGER NOT NULL CHECK(attempt > 0), turn_id TEXT,
+                UNIQUE(actor, member, delivery_id)
+            );
+            CREATE INDEX IF NOT EXISTS member_deliveries_page ON member_deliveries(actor, seq);
+            CREATE INDEX IF NOT EXISTS member_deliveries_member_page ON member_deliveries(actor, member, seq);
+            CREATE TABLE IF NOT EXISTS member_delivery_items (
+                delivery_seq INTEGER NOT NULL REFERENCES member_deliveries(seq), position INTEGER NOT NULL,
+                message_id TEXT PRIMARY KEY NOT NULL, recipient TEXT NOT NULL, source TEXT NOT NULL,
+                ordinal INTEGER NOT NULL, UNIQUE(delivery_seq, position)
+            );
+
+            CREATE TABLE IF NOT EXISTS member_turn_completions (
+                sequence INTEGER PRIMARY KEY,
+                actor TEXT NOT NULL, member TEXT NOT NULL, launch_id TEXT NOT NULL,
+                report_id TEXT NOT NULL, event_id TEXT NOT NULL UNIQUE,
+                turn_number INTEGER NOT NULL, at_ms INTEGER NOT NULL, started_at_ms INTEGER,
+                phase TEXT NOT NULL, delivery_id TEXT NOT NULL,
+                acknowledged INTEGER NOT NULL DEFAULT 0,
+                UNIQUE(actor, member, launch_id, report_id),
+                UNIQUE(actor, member, launch_id, turn_number)
+            );
+            CREATE INDEX IF NOT EXISTS pending_member_turns_by_sequence
+                ON member_turn_completions(sequence) WHERE acknowledged = 0;
+            CREATE TABLE IF NOT EXISTS reply_reminder_receipts (event_id TEXT PRIMARY KEY NOT NULL);
+
             CREATE TABLE IF NOT EXISTS alarm_throttle (
                 conversation_id TEXT NOT NULL,
                 reason TEXT NOT NULL,

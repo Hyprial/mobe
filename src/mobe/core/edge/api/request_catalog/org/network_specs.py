@@ -44,6 +44,7 @@ from mobe.kernel import (
 from .wire import (
     AMBIGUOUS_SPACE_DATA,
     CREATE_ERRORS,
+    ORG_ACTOR_TIMEOUT_ERROR,
     UNAVAILABLE_DATA,
     UNKNOWN_SPACE_DATA,
 )
@@ -105,7 +106,6 @@ _CREATE_RESULT = {
         "aclSpace": _SPACE_JSON,
         "existed": _BOOL,
         "aclExisted": _BOOL,
-        "casdoorGroup": {"type": "string", "enum": ["not-configured", "verified"]},
         "tailnetInitialized": _BOOL,
         "published": _BOOL,
         "devicePublished": _BOOL,
@@ -121,7 +121,6 @@ _CREATE_RESULT = {
         "aclSpace",
         "existed",
         "aclExisted",
-        "casdoorGroup",
         "published",
         "devicePublished",
     ],
@@ -314,19 +313,6 @@ _MAPPED_PEER = {
     "additionalProperties": False,
 }
 
-_CASDOOR_STATUS = {
-    "type": "object",
-    "properties": {
-        "casdoorOnly": {"type": "array", "items": _STRING},
-        "casdoorMissing": {"type": "array", "items": _STRING},
-        "lastSyncAt": {"type": ["string", "null"]},
-        "lastFullSyncAt": {"type": ["string", "null"]},
-        "lastError": {"type": ["object", "null"]},
-        "syncHalted": {"type": ["object", "null"]},
-    },
-    "additionalProperties": False,
-}
-
 _NETWORK_RESULT = {
     "type": "object",
     "properties": {
@@ -382,10 +368,6 @@ _NETWORK_RESULT = {
             "required": ["directory", "mappedPeers", "sidecar"],
             "additionalProperties": False,
         },
-        "casdoorSync": {
-            "type": ["object", "null"],
-            "additionalProperties": _CASDOOR_STATUS,
-        },
     },
     "anyOf": [
         {
@@ -433,6 +415,7 @@ _COMMON_READ_ERRORS = (
 )
 
 _NETWORK_ERRORS = _COMMON_READ_ERRORS + (
+    ORG_ACTOR_TIMEOUT_ERROR,
     _error("MEMBERSHIP_NOT_INITIALIZED", description="the tailnet is not initialized"),
     _error(
         ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT,

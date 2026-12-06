@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,7 +10,7 @@ from pathlib import Path
 from mobe.core.runtime.harness.model_provider import (
     codex_provider_configuration,
 )
-from mobe.kernel import HarnessLaunchSpec
+from mobe.kernel import HarnessLaunchSpec, parse_codex_config_args
 
 MOBE_MCP_SERVER_NAME = "mobe"
 
@@ -33,15 +32,8 @@ class CodexLaunchInputs:
         return (*command, "app-server", *self.argv, *server_args)
 
 
-def _provider_flags(argv: tuple[str, ...]) -> dict[str, object]:
-    if not argv:
-        return {}
-    if len(argv) % 2 or argv[::2] != ("-c",) * (len(argv) // 2):
-        raise ValueError("Codex provider configuration must contain -c pairs")
-    try:
-        return tomllib.loads("\n".join(argv[1::2]))
-    except tomllib.TOMLDecodeError as error:
-        raise ValueError("Codex provider configuration is invalid TOML") from error
+def parse_session_flags(argv: tuple[str, ...]) -> dict[str, object]:
+    return parse_codex_config_args(argv, label="Codex provider configuration")
 
 
 def _toml_key(value: str) -> str:
@@ -124,6 +116,7 @@ def build_codex_launch_inputs(
     environment: Mapping[str, str],
     *,
     tool_profile: bool = False,
+    member_terminal: bool = False,
     provider_session_flags: bool = False,
     interactive_channel: Mapping[str, object] | None = None,
     allow_legacy_home_fallback: bool = True,
@@ -138,6 +131,8 @@ def build_codex_launch_inputs(
     to reconstruct launch intent from whichever keys Codex happened to show.
     """
 
+    if member_terminal and spec.headless:
+        raise ValueError('Codex member terminal must be attended')
     if interactive_channel is not None and spec.headless:
         raise ValueError("interactive Codex channel requires an attended launch")
     if interactive_channel is not None and provider_session_flags:
@@ -155,10 +150,10 @@ def build_codex_launch_inputs(
     # Parse once here so malformed provider output is refused at the shared
     # boundary. Interactive app-server overrides must follow the subcommand;
     # otherwise Codex does not apply them to config/read.
-    provider_flags = _provider_flags(provider_argv)
+    provider_flags = parse_session_flags(provider_argv)
     flags: dict[str, object] = (
         dict(provider_flags)
-        if provider_session_flags or interactive_channel is not None
+        if member_terminal or provider_session_flags or interactive_channel is not None
         else {}
     )
     if interactive_channel is not None and provider_flags:

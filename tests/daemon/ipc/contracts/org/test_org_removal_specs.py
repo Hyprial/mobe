@@ -28,8 +28,6 @@ _EXPECTED = (
     "org.execute",
     "org.fetch",
     "org.invite",
-    "org.invites.accept",
-    "org.invites.list",
     "org.join",
     "org.leave",
     "org.list",
@@ -108,7 +106,6 @@ def test_batch_one_registry_and_profiles() -> None:
     assert registry.names == _EXPECTED
     for spec, *_handler in ORG_BINDINGS:
         if spec.name in _ACL_IPC_ONLY | {
-            "org.invites.accept",
             "org.use", "org.resolve",
         }:
             # Owner-gated ACL stays IPC/CLI only; see org/acl/specs.py.
@@ -118,13 +115,34 @@ def test_batch_one_registry_and_profiles() -> None:
             assert spec.http_exposed is True
             assert spec.http_binding is not None
         expected_audience = ("local-operator", "bound-agent") if spec.name in {
-            "org.use", "org.resolve", "org.invites.list", "org.invites.accept",
+            "org.use", "org.resolve",
         } else ("local-operator",)
         assert spec.audience == expected_audience
         if spec.name in _RESULTS:
             assert spec.mutates is True
             assert spec.retry == "never"
             assert spec.confirmation == "none"
+
+
+def test_org_remove_device_receipt_fields_are_optional_and_closed() -> None:
+    specs = {spec.name: spec for spec, *_ in ORG_BINDINGS}
+    remove = Draft202012Validator(specs["org.remove"].result_schema)
+    leave = Draft202012Validator(specs["org.leave"].result_schema)
+    base = _RESULTS["org.remove"]
+    receipt = {
+        **base,
+        "selectedDeviceIds": ["node-b"],
+        "remainingDeviceIds": [],
+        "membershipAction": "preserved",
+    }
+
+    assert remove.is_valid(base)
+    assert remove.is_valid(receipt)
+    assert not remove.is_valid({**receipt, "unexpected": True})
+    assert not remove.is_valid({**receipt, "selectedDeviceIds": []})
+    assert not remove.is_valid({**receipt, "remainingDeviceIds": [""]})
+    assert not remove.is_valid({**receipt, "membershipAction": "removed"})
+    assert not leave.is_valid(receipt)
 
 
 def test_delete_declares_the_lifecycle_and_sidecar_codes() -> None:
@@ -249,7 +267,7 @@ def test_removal_keeps_casdoor_and_supervisor_error_codes(
     from mobe.core.domain.cells.kinds.org.network import ipc as org_ipc
 
     for method in ("org.leave", "org.remove"):
-        for code in ("CASDOOR_GROUP_WRITE_FAILED", "AUTHORITY_UNREACHABLE"):
+        for code in ("AUTHORITY_UNREACHABLE",):
             def failing(
                 app: Any,
                 params: dict[str, Any],

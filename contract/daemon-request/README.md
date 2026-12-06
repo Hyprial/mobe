@@ -11,6 +11,14 @@ uv run python scripts/verify/dump_daemon_openapi.py --write
 uv run python scripts/verify/dump_daemon_openapi.py --check
 ```
 
+`auth.relogin` and `auth.logout` refuse a home with `identityMode: "casdoor"`
+with `IDENTITY_SOURCE_UNAVAILABLE` and data containing `reason: "casdoor-retired"`
+and `guide: "docs/guides/migration-casdoor-to-oidc.md"`. This refusal occurs before
+an operation is accepted or identity artifacts are changed. Clients must initialize
+a new home and sign in again following the [migration guide](../../docs/guides/migration-casdoor-to-oidc.md).
+The same release removes `casdoorGroup` from `org.create` and `pending` from
+`mobe login --json`.
+
 Native Auth import provenance uses the existing `agent.provider.login/logout`
 and `agent.provider.auth.list` methods. `importedAt` is a Unix millisecond value
 from the registry clock, recorded after the complete native file set is installed.
@@ -63,9 +71,32 @@ session/domain authorization stays in the daemon. Error responses are a typed
 `oneOf` over the method's declared domain codes and their `data` schemas.
 Error declarations accept uppercase underscore codes and the shipped OrgFS
 lower-kebab convention. Migration preserves their wire spelling; mixed-case,
-whitespace and other separators remain invalid. `org.join` and
-`org.invites.accept` share the existing join error vocabulary, including the
-typed legacy OrgFS details map. No undeclared error is accepted.
+whitespace and other separators remain invalid. `org.join` declares the
+join error vocabulary, including the typed legacy OrgFS details map.
+No undeclared error is accepted.
+
+### Interrupted explicit organization join
+
+If `org.join` or its alias `org.execute` joins the directory space and is
+interrupted during the ACL space join, retry the same unexpired invitation
+on the same device. The daemon checks the invitation payload and device
+against the saved attempt and verifies that the original directory membership
+is still present and the ACL space is missing. It then continues with the ACL
+join and the remaining workflow steps. Once the ACL space has joined, the
+consumed invitation returns `INVITE_CONSUMED` on replay. A previously consumed
+invitation requires a saved matching attempt to be eligible for this retry.
+
+### Organization actor wait timeout
+
+`org.create`, `org.delete`, `org.execute`, `org.invite`, `org.join`,
+`org.leave`, `org.network`, `org.remove`, and `org.repair` can return
+`ORG_ACTOR_TIMEOUT` when an organization actor accepts a command but does not
+complete it within the caller's wait budget. The error data is
+`{"timeoutSeconds": <positive number>}`. When exposed over HTTP, the error
+uses status 504 with `dispatch=dispatched` because the daemon returned a typed
+reply. The command may still run or already have made changes. Check the
+operation's current state before deciding whether to submit it again.
+`ORG_ACTOR_TIMEOUT` is part of the frozen IPC error code set (负责人 2026-12-05 批准).
 
 ### Missing Agent runtime executable
 
@@ -427,6 +458,14 @@ fabricated result. A method whose selected scenario has cases but none whose
 declared selector fields describe the request returns 409
 `MOCK_EXAMPLE_MISSING` instead of answering with a different example's
 `conversationId`, `view`, `spaceId` or other published object.
+
+### Member delivery recovery
+
+On the private local operator IPC path, `message.query` with `view: inbox` and `from` set to a local agent projects `memberDeliveries` for the resolved actor. The ordered page (50 rows) is independent of pending message entries; continue with `deliveryAfter: nextDeliveryAfter`, restart from zero to see changes to earlier attempts. Each row contains only `member`, `deliveryId` (the first original inbox message ID), `attempt` and `state`. `unknown` means native injection may already have happened; `confirmed` means the attempt was confirmed, not that the message was answered. `retry_authorized` permits a fresh attempt but is not confirmation of it. Non-operator, remote and ordinary HTTP reads do not expose this metadata.
+
+`message.member_delivery.retry` accepts exactly `{recipient, member, deliveryId, expectedAttempt, acceptPossibleDuplicate: true}`. Only the local operator can authorize an unknown attempt on its original, wholly pending delivery; `recipient` is the exact local `actor` from the inbox result. The inbox writer refuses stale attempts, wrong scope, state changes and settled or partially settled deliveries. Success means authorization, not receipt. There is no automatic reconciliation, no generic retry, and no exactly-once guarantee: the next attempt may inject the original input twice. No HTTP route, MCP tool or worker relay capability is added. See the [operator commands](../../skills/mobe/references/messages.md#inspect-or-retry-an-unknown-native-member-delivery-local-operator-only).
+
+### Regenerating clients
 
 A pull request that changes `contract/daemon-request/openapi.json` (a new,
 changed or removed method, a `x-mobe-mutates` or example change) MUST

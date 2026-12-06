@@ -104,9 +104,19 @@ def main() -> int:
         daemon.start()
         workspace = root / "workspace"
         workspace.mkdir(mode=0o700)
-        daemon.command("agent", "create", "--name", ACTOR_NAME, "--cwd", str(workspace), "--json")
-        actor = next(item["uri"] for item in daemon.command("agent", "list", "--json")["agents"] if item["actor"] == ACTOR_NAME)
+        created = daemon.command("agent", "create", "--name", ACTOR_NAME, "--cwd", str(workspace), "--json")
+        actor = created["agent"]["uri"]
+        assert daemon.command("routine", "list", "--json")["routines"] == []
+        (home,) = daemon.request("agent.home-census", {"actor": ACTOR_NAME})["agents"]
+        assert home["homeProvisioned"] and home["uri"] == actor, home
+        cell = daemon.request("agent.cell.get", {"name": ACTOR_NAME})["cell"]
+        assert {"ref": actor, "role": "harness"} in cell["members"], cell
         register(daemon, actor)
+        sent = daemon.command(
+            "message", "send", "--from", "user:e2e", "--to", actor, "--summary", "Before routine registration",
+            "Message to the unbound agent", "--json",
+        )
+        assert body_text(daemon, sent["messageId"], actor) == "Message to the unbound agent"
         spec = {
             "version": 2,
             "mode": "source",
@@ -124,7 +134,18 @@ def main() -> int:
         }
         path = root / "routine.yaml"
         path.write_text(yaml.safe_dump(spec))
+        other = daemon.command("agent", "create", "--name", "retired-duty-agent", "--json")["agent"]
+        retired = root / "retired-duty.yaml"
+        retired.write_text(yaml.safe_dump({
+            "version": 2, "mode": "scheduled", "name": "retired-duty", "actor": other["uri"],
+            "schedule": {"interval": "15m"}, "task": "Isolated auxiliary duty.",
+            "on_task_timeout": {"action": "escalate", "escalate_to": "user:e2e"},
+        }))
+        daemon.command("routine", "add", str(retired), "--json")
         daemon.command("routine", "add", str(path), "--json")
+        assert daemon.command("routine", "remove", "retired-duty", "--json")["removed"]
+        remaining = daemon.command("routine", "list", "--json")["routines"]
+        assert [r["name"] for r in remaining] == [ROUTINE], remaining
 
         def routine_dispatch():
             """The one PAC turn whose body names this task uuid.
@@ -193,6 +214,19 @@ def main() -> int:
         status = daemon.command("workflow", "inspect", graph, "--json")
         node = status["nodes"][0]
         assert status["state"] == "running" and node["flag"] is False
+        assert node["requestId"] and node["deadlineMs"] > 0, node
+        daemon.command("routine", "pause", ROUTINE, "--json")
+        daemon.stop()
+        daemon.wait_stopped()
+        daemon.start()
+        register(daemon, actor)
+        paused = daemon.command("routine", "status", ROUTINE, "--json")
+        assert paused["enabled"] is False and [run["runId"] for run in paused["inFlight"]] == [graph], paused
+        restored = daemon.command("workflow", "inspect", graph, "--json")
+        assert restored["state"] == "running", restored
+        restored_node = restored["nodes"][0]
+        for field in ("nodeId", "requestId", "deadlineMs"):
+            assert restored_node[field] == node[field], restored_node
         daemon.request(
             "workflow.complete",
             {
@@ -214,18 +248,16 @@ def main() -> int:
             ]
             == "e2e:source-result"
         )
-        daemon.stop()
-        daemon.wait_stopped()
-        daemon.start()
-        register(daemon, actor)
         outcome = daemon.wait(
             lambda: daemon.command("routine", "status", ROUTINE, "--json"),
             lambda value: "done" in value.get("outcomes", []),
             timeout=120,
         )
-        assert outcome["name"] == ROUTINE
+        assert outcome["enabled"] is False and not outcome["inFlight"], outcome
         assert outcome["outcomes"] == ["done"], outcome
         records = runs()
+        assert [run["graphId"] for run in records] == [graph], records
+        daemon.command("routine", "resume", ROUTINE, "--json")
         operation_keys = [run["operationKey"] for run in records]
         assert all(
             key.removeprefix("workflow:").startswith(

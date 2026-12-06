@@ -1,7 +1,7 @@
 # Decision record (orgfs package F10, R6-1 and F9 review findings, 2026-11-26):
 # - Protocol-3 OrgFS ``join`` returns once meta and tree arrive; document bodies
 #   arrive asynchronously through the resident sync.  Organization joins (CLI
-#   ``org join``, IPC ``org.join``, IPC ``org.invites.accept``, and bootstrap
+#   ``org join``, IPC ``org.join``, and bootstrap
 #   recovery) wait once inside the ``join-org`` leg for the two known-required
 #   documents: ``directory/org.json`` and ``policy/role-grants.json``.
 # - Both documents share one deadline bounded by ``JOIN_BODY_WAIT_SECONDS``
@@ -109,6 +109,10 @@ def find_org_space(fs: OrgFs, name: str) -> Any | None:
     if len(matches) > 1:
         raise OrgFsError("ambiguous-space", {"space": name, "count": len(matches)})
     return matches[0] if matches else None
+
+
+def is_unknown_org_space(error: Exception, org: str) -> bool:
+    return isinstance(error, OrgFsError) and error.code == "unknown-space" and error.details.get("org") == org
 
 
 def require_org_space(service: Any, org: str) -> Any:

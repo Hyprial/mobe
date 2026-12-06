@@ -87,6 +87,7 @@ from mobe.core.edge.api.ipc.params import (
     _required_string,
 )
 from mobe.core.app.application.actors.agent_start import _AgentStartMixin
+from mobe.core.app.application.actors.agent_start.preflight import matches_member
 from mobe.core.app.application.actors.harness_args import _HarnessArgsLifecycleMixin
 
 #: How long lifecycle.start observes the harness actor after the operation
@@ -97,12 +98,12 @@ START_FAILURE_OBSERVATION_SECONDS = 1.0
 
 
 def _visible_start_failure(
-    rows: tuple[dict[str, object], ...], harness: str, name: str
+    rows: tuple[dict[str, object], ...], harness: str, name: str, member: str | None = None
 ) -> str | None:
     """The harness actor error for ``harness:name`` if it has already settled."""
 
     for row in rows:
-        if row.get("runtime") == harness and row.get("name") == name:
+        if row.get("runtime") == harness and matches_member(row, name, member):
             error = row.get("error")
             if error:
                 return str(error)
@@ -114,19 +115,12 @@ def _visible_start_failure(
 class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
     """Application cluster mixin; the state owner is DaemonApplication."""
 
-    def _record_claude_native_session(
+    def _record_native_session(
         self, spec: HarnessLaunchSpec, actor_uri: str, prior_agent: Any
     ) -> None:
-        """Persist a headless Claude worker's native session ref on its agent.
+        """Record the default member's reported ref on the same agent incarnation."""
 
-        Kept out of ``_ipc_lifecycle_start`` itself (release/v0.5.5.3.4 into
-        release/v0.5.5.4, per Allen 2026-11-07); it lives in this mixin again
-        since the UUID-addressing merge grew agents_registry past the
-        structural line limit.  Behaviour is the 0.5.5.3.4 one: same
-        incarnation only, compare-and-swap or refuse.
-        """
-
-        if spec.harness != "claude" or not spec.headless or self._harnesses is None:
+        if prior_agent is None or self._harnesses is None:
             return
         native_ref = session_ref_for(
             self._harnesses.session_refs(),
@@ -137,8 +131,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         current_agent = self.agents.get(actor_uri)
         if (
             native_ref is not None and current_agent is not None
-            and current_agent.last_harness == "claude"
-            and prior_agent is not None
+            and current_agent.last_harness == spec.harness
             and current_agent.entity_token == prior_agent.entity_token
         ):
             replacement = replace(current_agent, last_session_id=native_ref)
@@ -147,7 +140,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             ):
                 raise DaemonRequestError(
                     ipc_errors.AGENT_VERSION_CONFLICT,
-                    f"Claude session {native_ref!r} could not update the agent snapshot",
+                    f"{spec.harness} session {native_ref!r} could not update the agent snapshot",
                 )
 
     def _start_lifecycle_manager(
@@ -417,9 +410,9 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             launch = operation.target.harness
             if launch.harness in DECLARED_HARNESSES:
                 self._ensure_agent(
-                    operation.target.actor,
+                    operation.target.actor if launch.member in (None, launch.name) else launch.name,
                     harness=launch.harness,
-                    interactive=operation.target.session is not None,
+                    interactive=(not launch.headless) or (operation.target.session is not None),
                     cwd=launch.cwd,
                     args=launch.args,
                     provider=launch.model_provider,
@@ -428,12 +421,13 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         return result
 
     def _harness_resource_is_live(self, resource_key: str, token: str) -> bool:
-        """Whether ``token`` is the active token of ``resource_key`` right now."""
+        """Whether the current active token can still own a running harness."""
 
         return any(
             resource.resource_key == resource_key
             and resource.active
             and resource.resource_token == token
+            and resource.payload.get("status") != "stopped"
             for resource in self.desired_state.load().lifecycle_resources
         )
 
@@ -524,7 +518,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             if (
                 isinstance(row, dict)
                 and row.get("runtime") == spec.harness
-                and row.get("name") == spec.name
+                and matches_member(row, spec.name, spec.member)
                 and isinstance(detail, str)
                 and detail
             ):
@@ -616,7 +610,11 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         except (AgentError, DomainCommandError) as error:
             raise DaemonRequestError(error.code, str(error)) from error
 
-    def _ipc_lifecycle_start(self, method, params, *, expected_entity_token: str | None = None) -> Any:
+    def _ipc_lifecycle_start(
+        self, method, params, *, expected_entity_token: str | None = None,
+        retained_stopped_launch: HarnessLaunchSpec | None = None,
+        exclude_stored_pi_approval: bool = False,
+    ) -> Any:
         resume_preflight = method == "lifecycle.resume.preflight"
         if not resume_preflight and params.get("executionRuntime") is not None:
             raise DaemonRequestError(
@@ -688,6 +686,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             harness,
             spec.args,
             ignore_stored=params.get("ignoreStoredHarnessArgs") is True,
+            **({"exclude_stored_pi_approval": True} if exclude_stored_pi_approval else {}),
         )
         if expected_entity_token is not None and (registered_agent is None or registered_agent.entity_token != expected_entity_token):
             raise DaemonRequestError(ipc_errors.AGENT_INCARNATION_MISMATCH, "Agent changed before fenced start")
@@ -719,7 +718,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 (
                     item
                     for item in self.desired_state.load().harnesses
-                    if item.harness == spec.harness and item.name == spec.name
+                    if item.harness == spec.harness and item.name == spec.name and (item.member or item.name) == (spec.member or spec.name)
                 ),
                 None,
             )
@@ -739,12 +738,20 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             )
         if resume_ref is not None:
             self._require_resumable_session(spec, resume_ref)
+        home_receipt = self._prepare_managed_agent_home(registered_agent)
+        if not spec.headless and spec.harness == "codex":
+            from .agent_start.preflight import check_codex_launch
+
+            check_codex_launch(self, spec, registered_agent, home_receipt)
         self._create_record_before_start(
             spec, fenced=expected_entity_token is not None
         )
         seed_launch_policy(self, spec.name, spec.harness)
         actor_uri = self._canonical_harness_uri(spec.name, spec)
-        prior_agent = self.agents.get(actor_uri)
+        named_member = spec.member not in (None, spec.name)
+        prior_agent = registered_agent if named_member else self.agents.get(actor_uri)
+        if named_member and prior_agent is not None and expected_entity_token is None:
+            expected_entity_token = prior_agent.entity_token
         operation_id = str(
             params.get("operationId")
             or f"lifecycle-start:{uuid4().hex}"
@@ -786,15 +793,14 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                     harness=harness,
                 )
         try:
-            operation = LifecycleOperation.create(
-                operation_id,
-                self._lifecycle_spec(spec),
+            target = replace(
+                self._lifecycle_spec(spec), expected_entity_token=expected_entity_token,
+                retained_stopped=retained_stopped_launch,
             )
-            if expected_entity_token is not None:
-                operation = LifecycleOperation.resume(
-                    operation_id,
-                    replace(self._lifecycle_spec(spec), expected_entity_token=expected_entity_token),
-                )
+            if expected_entity_token is None:
+                operation = LifecycleOperation.create(operation_id, target)
+            else:
+                operation = LifecycleOperation.resume(operation_id, target)
             operation = replace(operation, observed_entity_token=(
                 prior_agent.entity_token if prior_agent is not None else None
             ))
@@ -813,7 +819,8 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             last_error = self._harness_last_error(spec)
             try:
                 established_ref = self._verify_started_resume(
-                    spec, resume_ref, timeout=LIFECYCLE_WAIT_MARGIN_SECONDS
+                    spec, resume_ref, timeout=LIFECYCLE_WAIT_MARGIN_SECONDS,
+                    **({"stopped_undo": operation} if retained_stopped_launch is not None else {}),
                 )
             except DaemonRequestError as resume_error:
                 if replaced_interactive:
@@ -821,9 +828,10 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 raise self._start_failure_with_harness_error(
                     spec, resume_error, last_error=last_error
                 ) from resume_error
-        readiness_confirmed = self._observe_start_readiness(spec.harness, name)
+        readiness_confirmed = self._observe_start_readiness(spec.harness, name, member=spec.member)
         nudge_member_reconcile(self, spec.name)
-        self._record_claude_native_session(spec, actor_uri, prior_agent)
+        if readiness_confirmed and not named_member:
+            self._record_native_session(spec, actor_uri, prior_agent)
         handover = (
             HandoverNotice(
                 actor=prior_agent.actor,
@@ -831,7 +839,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 previous_session_id=prior_agent.last_session_id,
                 next_harness=harness,
             )
-            if prior_agent is not None
+            if not named_member and prior_agent is not None
             and prior_agent.last_harness is not None
             and prior_agent.last_harness != harness
             else None
@@ -839,7 +847,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         warnings = [
             warning
             for row in (self._harnesses.status() if self._harnesses is not None else ())
-            if row.get("runtime") == spec.harness and row.get("name") == spec.name
+            if row.get("runtime") == spec.harness and matches_member(row, spec.name, spec.member)
             for warning in row.get("warnings", ())
         ]
         if stored_args and params.get("ignoreStoredHarnessArgs") is True:
@@ -876,7 +884,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             ),
         }
 
-    def _observe_start_readiness(self, harness: str, name: str) -> bool:
+    def _observe_start_readiness(self, harness: str, name: str, *, member: str | None = None) -> bool:
         """Wait for readiness or a refusal, whichever the actor reports first.
 
         The lifecycle operation completes when the launcher returned a
@@ -890,7 +898,8 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         ready = False
         if callable(wait_ready):
             try:
-                ready = bool(wait_ready(harness, name, START_FAILURE_OBSERVATION_SECONDS))
+                target = {"member": member} if member not in (None, name) else {}
+                ready = bool(wait_ready(harness, name, START_FAILURE_OBSERVATION_SECONDS, **target))
             except DaemonRequestError:
                 raise
             except Exception:  # noqa: BLE001 - status below is authoritative
@@ -898,7 +907,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         status = getattr(self._harnesses, "status", None)
         if not callable(status):
             return ready
-        error = _visible_start_failure(tuple(status()), harness, name)
+        error = _visible_start_failure(tuple(status()), harness, name, member)
         if error is not None:
             raise DaemonRequestError(ipc_errors.HARNESS_START_FAILED, error)
         if ready:
@@ -907,7 +916,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             return False
         deadline = time.monotonic() + START_FAILURE_OBSERVATION_SECONDS
         while time.monotonic() < deadline:
-            error = _visible_start_failure(tuple(status()), harness, name)
+            error = _visible_start_failure(tuple(status()), harness, name, member)
             if error is not None:
                 raise DaemonRequestError(ipc_errors.HARNESS_START_FAILED, error)
             time.sleep(0.05)

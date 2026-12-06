@@ -471,29 +471,6 @@ def test_the_name_is_taken_whether_or_not_anything_is_running(
     assert failure.value.code == "AGENT_EXISTS"
 
 
-def test_an_agent_name_is_a_name_not_a_harness(tmp_path: Path) -> None:
-    """`pi-ds4` is a string. It says nothing about which harness runs it.
-
-    The name occupies `agent:op:node-1:pi-ds4` regardless, and that one agent
-    can run on claude just as well as on pi.
-    """
-
-    app = application(tmp_path)
-    app.handle("agent.create", {"name": "pi-ds4"})
-    agent = app.agents.require("pi-ds4")
-    assert agent.uri == address_of(agent)
-    assert not hasattr(agent, "harness")
-
-    # Runs happily on a harness whose name has nothing to do with its own.
-    started = start_headless(app, "claude", "pi-ds4")
-    assert started["actor"] == agent.uri
-
-    # And the name is still taken, by that one agent.
-    with pytest.raises(DaemonRequestError) as failure:
-        app.handle("agent.create", {"name": "pi-ds4"})
-    assert failure.value.code == "AGENT_EXISTS"
-
-
 def test_starting_a_running_agent_is_refused_and_names_the_remedy(
     tmp_path: Path,
 ) -> None:
@@ -658,17 +635,6 @@ def test_down_releases_the_binding_even_without_a_desired_state_entry(
     assert start_headless(app, "claude", "foo")["ok"] is True
 
 
-def test_two_differently_named_agents_coexist(tmp_path: Path) -> None:
-    app = application(tmp_path)
-
-    start_headless(app, "claude", "foo")
-    start_headless(app, "pi", "bar")
-
-    assert sorted(app.agents.local_actors()) == sorted(
-        [address(app, "bar"), address(app, "foo")]
-    )
-
-
 # --------------------------------------------------------------------------
 # A2 -- the invariants live in the schema (constraint layer)
 # --------------------------------------------------------------------------
@@ -703,26 +669,6 @@ def test_duplicate_actor_is_refused_by_the_primary_key(tmp_path: Path) -> None:
     assert "To reuse the name, destroy that agent first ('mobe agent destroy foo'" in str(failure.value)
     # The loser wrote nothing.
     assert registry.require("foo").cwd == "/first"
-
-
-def test_lifecycle_start_creates_the_agent_record(tmp_path: Path) -> None:
-    app = application(tmp_path)
-
-    result = start_headless(app, "pi", "foo")
-
-    agent = app.agents.require("foo")
-    assert result["actor"] == agent.uri == address_of(agent)
-    assert agent.cwd == "/work"
-    assert agent.preferred_harness == "pi"
-    assert (tmp_path / "agents.sqlite3").is_file()
-
-
-def test_session_register_creates_the_agent_record(tmp_path: Path) -> None:
-    app = application(tmp_path)
-
-    register_interactive(app, URI)
-
-    assert app.agents.require("foo").uri == address(app, "foo")
 
 
 def test_retired_session_refs_prune_on_write_and_release_exactly_one(

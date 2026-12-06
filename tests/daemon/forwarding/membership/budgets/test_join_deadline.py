@@ -1,4 +1,5 @@
 """The join deadline is shared, not restarted by each bootstrap stage."""
+from contextlib import nullcontext
 import threading
 from types import SimpleNamespace
 
@@ -129,10 +130,14 @@ def test_orgfs_lifecycle_bounds_wait_without_cancelling_accepted_operation(monke
     })]
 
 
-def test_join_returns_at_shared_deadline_when_orgfs_never_answers(monkeypatch):
-    from mobe.core.domain.cells.kinds.org.network import service as module
+def test_join_returns_at_shared_deadline_when_orgfs_never_answers(monkeypatch, tmp_path):
+    from mobe.core.domain.cells.kinds.org.network import join, service as module
     from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 
+    def attempt(service, link, _device):
+        return nullcontext(join.JoinAttempt(service, link, tmp_path / "attempt.json", "digest"))
+
+    monkeypatch.setattr(join, "_join_attempt", attempt)
     clock = [0.0]
     calls = []
     monkeypatch.setattr(module.time, "monotonic", lambda: clock[0])
@@ -145,9 +150,8 @@ def test_join_returns_at_shared_deadline_when_orgfs_never_answers(monkeypatch):
         raise OrgFsError("unavailable", {"leg": "join-orgfs", "budgetSeconds": timeout})
 
     service = object.__new__(OrgNetworkService)
-    service._validate_join = lambda _parsed: (
-        SimpleNamespace(kind="join-org"), SimpleNamespace(kind="register-device"),
-    )
+    steps = (SimpleNamespace(kind="join-org"), SimpleNamespace(kind="register-device"))
+    service._validate_join = lambda _parsed: (steps, None)
     service._redeem_tailnet = lambda parsed: clock.__setitem__(0, 100)
     service._announce_tailnet = lambda space: None
     service._join_timeout_seconds = 30
@@ -160,14 +164,29 @@ def test_join_returns_at_shared_deadline_when_orgfs_never_answers(monkeypatch):
     assert service._join_budget is None
 
 
-def test_join_cli_budget_and_stage_plan_use_stderr(capsys):
+@pytest.mark.parametrize("json_output", [False, True])
+def test_join_cli_budget_and_stage_plan_use_stderr(capsys, json_output):
+    import json
+
+    from mobe.cli.commands.org.member.render import join_progress
     from mobe.core.app.invites.join import request_join
 
     calls = []
     runtime = SimpleNamespace(request=lambda *args, **kwargs: calls.append((args, kwargs)))
-    request_join(runtime, "secret-invite", json_output=True)
+    request_join(
+        runtime,
+        "org.join",
+        {"link": "secret-invite"},
+        announce=join_progress(json_output=json_output),
+    )
     assert calls == [(("org.join", {"link": "secret-invite"}), {"timeout": 120})]
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert "redeeming" in captured.err and "fetching roster" in captured.err
-    assert "announcing" in captured.err and "secret-invite" not in captured.err
+    message = (
+        "Joining: redeeming invite / fetching roster, then announcing device and bootstrapping "
+        "OrgFS (up to 105s)."
+    )
+    if json_output:
+        assert json.loads(captured.err) == {"event": "org-join", "detail": message}
+    else:
+        assert captured.err == message + "\n"

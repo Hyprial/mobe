@@ -55,6 +55,7 @@ from .commands import (
     InterruptRunningLifecycle,
     JournalQuery,
     MarkHarnessFailed,
+    ShelveTerminalLaunch,
     MarkLifecycleEffectDispatched,
     MarkLifecycleReceiptRetired,
     NextLifecycleGeneration,
@@ -173,12 +174,16 @@ def run_journal_query(journal: _LifecycleStore, command: ReadJournalQuery) -> An
     op_id = command.operation_id
     if command.operation is JournalQuery.PENDING:
         result = journal.pending()
+    elif command.operation is JournalQuery.RUNTIME_RECEIPTS:
+        result = journal.read_runtime_receipts()
     elif command.operation is JournalQuery.START_FAILURES:
         result = journal.read_start_failures()
     else:
         assert op_id is not None
         if command.operation is JournalQuery.LOAD:
             result = journal.load(op_id)
+        elif command.operation is JournalQuery.LOAD_RESERVATION:
+            result = journal.load_reservation(op_id)
         elif command.operation is JournalQuery.STATE:
             result = journal.state(op_id)
         elif command.operation is JournalQuery.RESULT:
@@ -337,6 +342,9 @@ class _Generation:
             elif isinstance(command, MarkHarnessFailed):
                 result = self.desired.mark_harness_failed(command.harness, command.name, command.member)
                 self.projection.publish(self.desired.published_state())
+            elif isinstance(command, ShelveTerminalLaunch):
+                result = self.desired.shelve_terminal_launch(command.spec, command.resource_token)
+                self.projection.publish(self.desired.published_state())
             elif isinstance(command, UpsertHarness):
                 result = self.desired.upsert_harness(command.spec)
                 self.projection.publish(self.desired.published_state())
@@ -474,7 +482,7 @@ class _Generation:
                                     CompleteHarnessLifecycle,
                                     RecordHarnessLifecycleFailure,
                                     RollbackHarnessLifecycle, FailHarnessRemoval,
-                                    MarkHarnessFailed, UpsertHarness, RemoveHarness,
+                                    MarkHarnessFailed, ShelveTerminalLaunch, UpsertHarness, RemoveHarness,
                                     ExpireInterruptedReceipts, RemoveAdapterRegistration,
                                     RestoreAdapterRegistration, SetAdapterIntent, SyncHarnessSessionRefs,
                                     SetMailboxRole, UpdateZenohEndpoints,
@@ -777,6 +785,11 @@ class _DesiredPort(ServiceDesiredPortMixin):
                 f"state-harness-failed-{uuid4().hex}", harness, name, member,
             )
         )
+
+    def shelve_terminal_launch(self, spec: HarnessLaunchSpec, resource_token: str) -> bool:
+        return self._owner._call(ShelveTerminalLaunch(
+            f"state-terminal-ended-{uuid4().hex}", _snapshot_payload(spec), resource_token,
+        ))
 
     def upsert_harness(self, spec: HarnessLaunchSpec) -> DesiredState:
         return self._owner._call(

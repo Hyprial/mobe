@@ -102,10 +102,12 @@ from mobe.core.domain.cells.ports import (
     HealthHook,
     IndexHook,
     SpaceRef,
+    UserCellStorageStatus,
     WriterBindings,
 )
-from mobe.core.domain.cells.runtime.cache import CellCache
+from mobe.core.domain.cells.persistence.cache import CellCache
 from mobe.core.domain.cells.codec import encode
+from mobe.core.domain.cells.kinds.user.interface import user_identity_error, validate_user_cell
 from mobe.core.domain.cells.runtime.mirror import (
     CellMirror,
     ReadResult,
@@ -155,7 +157,7 @@ class CellRuntime:
         self._clock = clock_ms
         self._logger = logger
         self._interval = interval_s
-        self._mirror = CellMirror(fs, logger=logger)
+        self._mirror = CellMirror(fs, identity=identity, logger=logger)
         self._lock = threading.RLock()
         self._pass_lock = threading.Lock()
         self._cells: dict[str, Cell] = {}
@@ -172,6 +174,10 @@ class CellRuntime:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         for cell_id, (cell, dirty) in cache.load().items():
+            if cell.kind == "user" and user_identity_error(cell.authority, cell.params, identity):
+                cache.drop_copies(cell_id)
+                self._log("warn", "cell.cache_user_identity_rejected", cell=cell_id)
+                continue
             self._cells[cell_id] = cell
             if dirty:
                 self._dirty.add(cell_id)
@@ -197,6 +203,25 @@ class CellRuntime:
         with self._lock:
             return frozenset(self._dirty)
 
+    def storage_status(self, cell_id: str) -> UserCellStorageStatus | None:
+        with self._lock:
+            cell = self._cells.get(cell_id)
+            if cell is None or cell.kind != "user":
+                return None
+            return UserCellStorageStatus(cell.revision, self._cache.replica_node(cell))
+
+    def _observe_user_replica(self) -> None:
+        with self._lock:
+            cells = self._index.of_kind("user")
+        for cell in cells:
+            if cell.cell_id in self.dirty() or self._cache.replica_node(cell) is not None:
+                continue
+            for space_id, (node_id, version) in self._cache.copies(cell.cell_id).items():
+                peer = self._spaces.document_replica(space_id, node_id, version, encode(cell))
+                if peer is not None:
+                    self._cache.record_replica(cell, peer)
+                    break
+
     def ensure(self, spec: CellSpec) -> Cell:
         derived = spec.binding.derive(spec.kind, self._authority)
         cell_id = derived if derived is not None else mint_cell_id()
@@ -207,7 +232,8 @@ class CellRuntime:
                     raise CellError("not-authority", "cell is held by another authority")
                 if existing.retired:
                     raise CellError("retired", f"{cell_id} is retired")
-                return existing
+                if spec.kind != "user":
+                    return existing
             assert spec.scope is not None
             cell = Cell(
                 cell_id=cell_id,
@@ -221,6 +247,10 @@ class CellRuntime:
                 params=spec.params,
                 updated_at_ms=self._clock(),
             )
+            if existing is not None:
+                validate_user_cell(cell)
+                self._require_user_identity(cell)
+                return existing
             self._commit_local(cell)
         self.kick()
         return cell
@@ -340,6 +370,7 @@ class CellRuntime:
                 writer_of = self._pass_writer_of()
                 self._flush(writer_of)
                 changed = self._refresh(writer_of)
+                self._observe_user_replica()
             except Exception as error:  # noqa: BLE001 - a pass never kills the runtime
                 self._log("warn", "cell.pass_failed", errorType=type(error).__name__,
                           detail=str(error)[:300])
@@ -400,7 +431,14 @@ class CellRuntime:
             new.name, new.members, new.permissions, dict(new.params), new.retired
         )
 
+    def _require_user_identity(self, cell: Cell) -> None:
+        reason = user_identity_error(cell.authority, cell.params, self._identity)
+        if reason:
+            raise CellError(reason, "user cell does not match committed identity")
+
     def _commit_local(self, cell: Cell) -> None:
+        if cell.kind == "user":
+            self._require_user_identity(cell)
         self._cache.put(cell, dirty=True)
         self._cells[cell.cell_id] = cell
         self._dirty.add(cell.cell_id)

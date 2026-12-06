@@ -101,6 +101,69 @@ Configuration-domain error codes and messages are preserved; unexpected local
 exceptions now cross the standard IPC error boundary and may receive a
 `DAEMON_ERROR` code.
 
+## Local member terminal
+
+`mobe agent start HARNESS --name AGENT [--member MEMBER]` sends `agent.start`
+with `mode: interactive` for Claude, Pi and Codex.
+With a local input and output TTY the CLI then runs the same
+attach operation as `mobe agent tui attach AGENT [--member MEMBER]`. Redirected
+I/O and `--json` return the start receipt with `attachCommand` for reconnection.
+Headless start continues to use `mode: headless`.
+
+When the default member confirms startup and reports its native session ref,
+`agent.start` records the harness and ref in that agent incarnation's history.
+While the member is live, a harness-bound reuse returns `AGENT_ALREADY_RUNNING`.
+After `agent.stop`, or after reconciliation observes that the program ended,
+the same agent can move to another harness. Its `harnessHandover` includes
+`previousHarness`, `previousSessionId` and `contextCarriedOver: false`.
+A released named member starts fresh.
+
+The attach command queries `agent.tui.attach` through local operator IPC. It does
+not implicitly start a daemon. With redirected I/O or `--json` it reports the
+current `terminalState` and `attachCommand` without opening a viewer. On a TTY,
+the viewer uses the local terminal until it exits or the operator detaches with
+`Ctrl+\`. The member continues running. The next query carries the previous opaque terminal reference. The
+same reference finishes the command. A new reference opens its viewer. A run
+of 20 pending replies (250 ms between polls) returns `terminalState: pending`
+with the reconnection command. After Claude exits, explicitly resume its saved
+`sessionRef` with `mobe agent start claude --name AGENT --resume SESSION_REF`,
+adding `--member MEMBER` for a named member. Pi uses the same command with `pi`
+in place of `claude` and requires a unique saved native session for the requested
+working directory. An offline Pi session that exits before writing its first
+transcript may have a retained `sessionRef` with no native history to resume.
+
+Codex attaches only to the TUI; the daemon owns the companion app-server.
+Resume an existing Agent with `mobe agent start codex --name AGENT --resume THREAD_ID`
+(and `--member MEMBER` when applicable). The requested thread is not replaced
+with a fresh one. Interactive Codex declares `SESSION_LIFECYCLE` as `NATIVE`
+through `app_server`.
+
+- **Linux verified.** After an orderly daemon restart, the new daemon adopted
+  the live TUI and app-server on the same thread. The local PTY viewer detached,
+  restored terminal settings, and reconnected to the same pair.
+- **macOS UNKNOWN.** Verification requires the same restart, thread identity,
+  and viewer detach/reconnect checks on a native macOS PTY.
+- **Windows UNKNOWN.** Verification requires working local IPC for hc and Codex,
+  terminal handoff to a native Windows console, and the same restart, thread
+  identity, and viewer detach/reconnect checks there.
+
+The Linux verification ran offline. Authenticated model turns remain unverified.
+The CLI does not choose the remote endpoint or disable approvals.
+
+## PAC launch validation
+
+Ordinary workflow and routine compilation validates the shape of explicit
+`launch.harness`, `launch.provider`, and `launch.model` values. Plan output
+preserves those values. Workflow submission and routine registration also
+use this schema, so an incompatible or retired selection can pass compilation
+and fail at worker startup. Expansion preview and completion check explicit
+selection compatibility and enforce the trusted tier ceiling.
+
+For `launch.tier`, the authoring CLI or daemon supplies the first declared
+candidate in that exact tier. Plan output includes the resulting launch
+fields, and authored YAML retains its `tier` value. A PAC node's
+`requires.tier` continues to set the minimum tier for candidate selection.
+
 ## Routine plan validation
 
 `mobe routine plan <file>` reads the named UTF-8 file on the CLI host and
@@ -241,3 +304,13 @@ Windows absolute paths (2026-11-23, owner-approved) keeps version 1: no host
 changes what it writes. A Windows host already wrote these paths and the pattern
 now admits them; a POSIX host still writes `/...`. A consumer that validates
 with the old pattern refuses only records it already refused.
+
+## Package index upgrades
+
+For a PyPI installation, `mobe daemon upgrade` prints `uv tool upgrade mobe`
+and exits successfully, including before `mobe init`. Its JSON result has
+`ok: true`, `upgraded: false`, `skipped: true` and that command as
+`skipReason`. An enabled daemon timer records the same guidance in its last
+run and leaves installation and restart to the user. The active distribution's
+packaging metadata determines ownership. The per-user `install.json` receipt
+can describe an earlier installation.

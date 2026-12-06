@@ -569,6 +569,14 @@ STATUS_RESULT = {
             },
             "firstRun": FIRST_RUN_STATUS,
             "firstRunAttempt": NULL_FIRST_RUN_ATTEMPT,
+            "userCell": record(
+                {
+                    "cellId": {"type": "string", "pattern": "^c[.][a-z2-7]{26}$"},
+                    "localRevision": {"type": "integer", "minimum": 1},
+                    "replication": {"type": "string", "enum": ["pending", "confirmed"]},
+                },
+                ("cellId", "localRevision", "replication"),
+            ),
         },
         (
             "ok",
@@ -699,6 +707,14 @@ LOGOUT_ERROR_DATA = record(
         "daemonStopped",
         "reason",
     ),
+)
+
+RETIRED_IDENTITY_ERROR_DATA = record(
+    {
+        "reason": {"const": "casdoor-retired"},
+        "guide": {"const": "docs/guides/migration-casdoor-to-oidc.md"},
+    },
+    ("reason", "guide"),
 )
 
 AUTH_GET_RESULT = record(

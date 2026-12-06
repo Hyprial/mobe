@@ -49,6 +49,7 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Protocol
 
+from mobe.core.domain.cells.ports import MemberTurnSet
 from mobe.core.domain.cells.structure import StructureMember
 from mobe.core.app.lifecycle_manager.steps import (
     CELL_MEMBER_EFFECT_NAMES,
@@ -102,6 +103,7 @@ class LocalMemberLaunchFacts:
     held: bool = False
     model_binding: Mapping[str, object] | None = None
     binding_error: str | None = None
+    headless: bool = True
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "command", tuple(self.command))
@@ -115,8 +117,11 @@ class LocalMemberFactsPort(Protocol):
 
     def facts_for(self, agent_id: str, member: str) -> LocalMemberLaunchFacts | None: ...
 
+    def turns_for(self, spec: DesiredMemberSpec) -> MemberTurnSet | None:
+        return MemberTurnSet() if spec.harness == "claude" and not spec.headless else None
 
-class DictLocalMemberFacts:
+
+class DictLocalMemberFacts(LocalMemberFactsPort):
     """In-memory ``LocalMemberFactsPort`` keyed by ``(agent_id, member)``."""
 
     def __init__(self, facts: Mapping[tuple[str, str], LocalMemberLaunchFacts]) -> None:
@@ -146,6 +151,7 @@ class DesiredMemberSpec:
     base_digest: str = ""
     launch_member: str | None = None
     model_binding: Mapping[str, object] | None = None
+    headless: bool = True
 
     def __post_init__(self) -> None:
         if self.model_binding is not None:
@@ -163,7 +169,7 @@ class DesiredMemberSpec:
         return HarnessLaunchSpec(
             self.harness,
             agent_actor,
-            True,
+            self.headless,
             self.args,
             "managed",
             None,
@@ -199,8 +205,9 @@ def compute_member_config_digest(
     env_ref: str | None,
     policy_digest: str | None = None,
     model_binding: Mapping[str, object] | None = None,
+    headless: bool = True,
 ) -> str:
-    """Deterministic SHA-256 over resolved member configuration."""
+    """Hash resolved member configuration, preserving the legacy headless payload."""
 
     payload = {
         "agentId": agent_id,
@@ -215,6 +222,8 @@ def compute_member_config_digest(
         "envRef": env_ref,
         "policyDigest": policy_digest,
     }
+    if not headless:
+        payload["mode"] = "interactive"
     if model_binding is not None:
         payload["modelBinding"] = dict(model_binding)
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"))
@@ -246,7 +255,7 @@ def resolve_member_desired_spec(
     if not facts.command:
         return None, f"missing-local-facts:{doc_member.name}:command"
     model = doc_member.model if doc_member.model is not None else facts.model
-    policy = resolve_member_policy(harness, doc_member.allow, doc_member.deny)
+    policy = resolve_member_policy(harness, doc_member.allow, doc_member.deny, headless=facts.headless)
     if policy is not None and not supports_policy(harness):
         return None, f"{REASON_POLICY_UNSUPPORTED}:{doc_member.name}:{harness}"
     launch = {
@@ -261,6 +270,7 @@ def resolve_member_desired_spec(
         "approval": facts.approval,
         "env_ref": facts.env_ref,
         "model_binding": facts.model_binding,
+        "headless": facts.headless,
     }
     policy_digest = policy.digest if policy is not None else None
     digest = compute_member_config_digest(**launch, policy_digest=policy_digest)
@@ -282,6 +292,7 @@ def resolve_member_desired_spec(
             base_digest=compute_member_config_digest(**launch),
             launch_member=facts.launch_member,
             model_binding=facts.model_binding,
+            headless=facts.headless,
         ),
         None,
     )

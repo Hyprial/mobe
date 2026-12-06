@@ -110,6 +110,49 @@ class InboxReadProjection:
         with self._connect() as connection:
             return query(connection)
 
+    def member_deliveries(self, actor: str, member: str | None = None, *, after: int = 0,
+                          limit: int = 100, delivery_id: str | None = None) -> list[dict[str, object]]:
+        if type(limit) is not int or not 1 <= limit <= 1001 or type(after) is not int or after < 0:
+            raise ValueError("invalid member delivery page")
+        filters = ["actor = ?", "seq > ?"]
+        args: list[object] = [actor, after]
+        if member is not None:
+            filters.append("member = ?")
+            args.append(member)
+        if delivery_id is not None:
+            filters.append("delivery_id = ?")
+            args.append(delivery_id)
+        with self._connect() as db:
+            return [dict(row) | {"messageIds": json.loads(row["messageIds"])} for row in db.execute(
+                f"""SELECT seq, actor, member, delivery_id AS deliveryId, launch_id AS launchId,
+                           attempt, state, turn_id AS turnId, batch_cursor AS batchCursor,
+                           (SELECT json_group_array(message_id) FROM
+                              (SELECT message_id FROM member_delivery_items WHERE delivery_seq=d.seq
+                                 ORDER BY position)) AS messageIds
+                      FROM member_deliveries d WHERE {' AND '.join(filters)} ORDER BY seq LIMIT ?""",
+                (*args, limit),
+            )]
+
+    def pending_member_turns(self) -> list[dict[str, object]]:
+        with self._connect() as db:
+            return [dict(row) for row in db.execute(
+                """SELECT sequence AS seq, actor, member, launch_id AS launchId, report_id AS reportId,
+                          event_id AS eventId, at_ms AS atMs, started_at_ms AS startedAtMs,
+                          phase, delivery_id AS deliveryId FROM member_turn_completions
+                   WHERE acknowledged = 0 ORDER BY sequence"""
+            )]
+
+    def member_completed_start_times(self, actor, member, launch_id, report_ids) -> dict[str, int]:
+        if not report_ids:
+            return {}
+        placeholders = ','.join('?' for _ in report_ids)
+        with self._connect() as db:
+            return dict(db.execute(
+                f"""SELECT report_id, COALESCE(started_at_ms, at_ms) FROM member_turn_completions
+                    WHERE actor = ? AND member = ? AND launch_id = ? AND report_id IN ({placeholders})""",
+                (actor, member, launch_id, *report_ids),
+            ))
+
     @staticmethod
     def _message(row: sqlite3.Row) -> InboxMessage:
         return stored_message(row)
