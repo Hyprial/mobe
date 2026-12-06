@@ -46,6 +46,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.checkout import RuntimeCheckout
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.directory import RuntimeDirectory
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.lifecycle import RuntimeLifecycle
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.member_departure import RuntimeMemberDeparture
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.space_purge import RuntimeSpacePurge
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.content import StateContent
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores import StateStoreRegistry, classify_spaces
@@ -79,6 +80,7 @@ class OrgFsRuntime(
     RuntimeLifecycle,
     RuntimeCheckout,
     RuntimeSpacePurge,
+    RuntimeMemberDeparture,
 ):
     """Own all OrgFS resources of one daemon generation on the state store."""
 
@@ -183,7 +185,9 @@ class OrgFsRuntime(
         self._directory_sync_last: dict[str, str] = {}
         self._directory_capacity = self._directory_mailbox_capacity()
         self._directory_deferred: list[EffectRequest[_DirectoryEffectBatch]] = []
+        self._member_departure_lock = Lock()
         self._resume_space_purges()
+        self._resume_member_departures()
 
     def _abandon_construction(self) -> None:
         """Release what a failed startup scan already opened."""

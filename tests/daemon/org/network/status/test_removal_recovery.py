@@ -179,7 +179,7 @@ def test_completed_leave_confirmation_cannot_hide_rejoined_org(runtime, home):
     from tests.daemon.org.network.test_org_lifecycle import _as_bob
     from tests.support.tailnet_membership import confirmation
     _owner, table = setup_member(runtime, home)
-    bob = _service(runtime, home, owner=BOB, node_id='b1')
+    bob = _service(runtime, home, owner=BOB, node_id='b1', discard_member_replicas=lambda *args, **kwargs: None)
     with _as_bob(runtime):
         preview = bob.leave(ORG)
         done = bob.leave(ORG, confirmed=True, **confirmation(preview))

@@ -213,7 +213,7 @@ def _acl_member_users(runtime: OrgFsRuntime, org: str) -> set[str]:
 # -- leave ---------------------------------------------------------------------
 
 
-def test_member_leave_requires_confirmation_then_files_request_and_revokes(
+def test_member_leave_confirms_local_cleanup_without_revoking_other_devices(
     runtime: OrgFsRuntime, home: Path
 ) -> None:
     peers = Peers()
@@ -227,21 +227,23 @@ def test_member_leave_requires_confirmation_then_files_request_and_revokes(
 
     table = runtime.membership_sidecar.tailnets[_space_id(runtime, "group-acme")]
     table["members"].update({device: member(BOB, device) for device in ("node-b", "node-c")})
-    bob = _service(runtime, home, owner=BOB, node_id="node-b", peers=peers)
+    discarded = []
+    bob = _service(runtime, home, owner=BOB, node_id="node-b", peers=peers,
+                   discard_member_replicas=lambda org, *args, **kwargs: discarded.append(org))
     with _as_bob(runtime):
         pending = bob.leave("group-acme")
         assert pending["phase"] == "pending-confirmation"
-        assert store.list_leave_requests("group-acme") == {}
+        assert discarded == []
         result = confirm_removal(bob.leave, "group-acme")
     assert result["phase"] == "complete"
     assert result["deviceIds"] == ["node-b"]
-    assert result["upperLayerReceipt"] == "committed"
-    assert result["zenohDeny"] == "not-implemented-0.5.5.1"
-    assert table["members"]["node-b"]["state"] == "tombstone"
+    assert result["tailnetUnchanged"] is True
+    assert discarded == ["group-acme"]
+    assert table["members"]["node-b"]["state"] == "active"
     assert table["members"]["node-c"]["state"] == "active"
     assert peers.unmapped == []
-    assert [d.device_id for d in store.list_devices("group-acme")] == [NODE_ID, "node-c"]
-    assert store.list_leave_requests("group-acme")[BOB]["deviceId"] == "node-b"
+    assert [d.device_id for d in store.list_devices("group-acme")] == [NODE_ID, "node-b", "node-c"]
+    assert store.list_leave_requests("group-acme") == {}
     assert read_left_orgs(home) == ["group-acme"]
     assert bob.list()["orgs"] == []
 
@@ -255,7 +257,8 @@ def test_leave_excludes_the_org_from_list_network_and_peers(
 
     runtime.facade.invite(_space_id(runtime, "group-acme"), f"user:{BOB}", "rw")
     runtime.membership_sidecar.tailnets[_space_id(runtime, "group-acme")]["members"]["node-b"] = member(BOB, "node-b")
-    service = _service(runtime, home, owner=BOB, node_id="node-b")
+    service = _service(runtime, home, owner=BOB, node_id="node-b",
+                       discard_member_replicas=lambda *args, **kwargs: None)
     with _as_bob(runtime):
         assert confirm_removal(service.leave, "group-acme")["phase"] == "complete"
 

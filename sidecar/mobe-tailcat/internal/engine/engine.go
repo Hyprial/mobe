@@ -167,6 +167,7 @@ type Engine struct {
 	control           net.Listener
 	controlPairs      map[net.Conn]struct{}
 	MembershipChanged membership.Changed
+	OrgLeaveNotice    func(spaceID string)
 
 	serviceDialStartedForTest func(string)
 }
