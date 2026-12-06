@@ -9,11 +9,12 @@ from mobe.core.app.composition.cells import cell_runtime
 from mobe.core.app.user_key.ipc import signer_for
 from mobe.core.domain.cells.codec import decode, encode
 from mobe.core.domain.cells.kinds.user.interface import (
+    HandoffJournal,
     DeviceReceiver,
     DeviceRegistry,
     ReceivingDevice,
 )
-from mobe.core.edge.adapters.storage.user_delivery.interface import HandoffJournal
+from mobe.core.edge.adapters.storage.user_delivery.interface import SqliteDeliveryRows
 from mobe.core.edge.adapters.transport.network.interface import (
     push_selected_route,
     selected_route_available,
@@ -65,7 +66,9 @@ class OwnerDeviceDelivery:
         self.device = local_device
         self.registry_for = registry_for
         self.journal = HandoffJournal(
-            app.state_dir / "user-receiver.sqlite3",
+            SqliteDeliveryRows(
+                app.state_dir / "user-receiver.sqlite3", HandoffJournal.tables
+            ),
             registry.identity.authority,
             registry.identity.issuer,
             local_device,

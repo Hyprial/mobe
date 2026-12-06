@@ -76,6 +76,9 @@ keeps the fence in place. The destination verifies the proof, updates the
 Cell with its expected revision and installs the receipts before accepting
 work. Replaying the same handoff restores an interrupted installation.
 Receipt snapshots travel between the owner's devices outside the Cell document.
+The User Cell owns the vote, admission fence, operation identity and receipt
+transitions. It applies each transition in one row-store transaction. The
+SQLite adapter stores and retrieves rows without making handoff decisions.
 
 The internal hop to the receiving device accepts requests from active
 members of the recipient's User Cell. The forwarding daemon signs both
