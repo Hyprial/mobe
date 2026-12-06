@@ -391,4 +391,5 @@ NATIVE_ORIGINS_PART = {
     "core/domain/cells/kinds/user/identity_mode.py": ("resident", ("new-module: shared OIDC identity mode vocabulary (#166)",)),
     "core/app/terminals/connector/prepare.py": ("resident", ("new-module: prepare daemon-managed member terminal launches",)),
     "core/edge/adapters/harness/pi/interface/__init__.py": ("resident", ("new-module: prepare an interactive Pi SDK launch",)),
+    "core/domain/cells/kinds/org/network/join/__init__.py": ("resident", ("new-module: explicit organization ACL join recovery (KP-197)",)),
 }
