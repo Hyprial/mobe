@@ -87,7 +87,11 @@ principal from the owner device forwarding its admitted message.
 
 The sender records the operation and original device before the first push.
 Retries query that device or a successor holding its transferred receipts.
-Each terminal reply is signed for the operation fingerprint. A gateway
+The original receiver can confirm that a new operation was never admitted if
+its journal has fenced the exact original selection and has no admission for
+that operation. An admitted operation with a missing native result stays
+unknown. A successor can attest only to receipts it holds. Each terminal
+reply is signed for the authenticated request, including the original target. A gateway
 without conclusive evidence of an earlier native post leaves that operation
 pending. Public message producers switch to this internal path in UC11.
 
