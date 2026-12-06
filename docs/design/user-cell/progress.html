@@ -193,16 +193,9 @@ function ciState(pr) {
 function inheritedFailure(card, pr) {
   if (ciState(pr) !== "FAILURE" || !pr?.checks?.length) return false;
   const gate = pr.checks.find(check => check.name === "gate");
-  let run;
-  if (card.handoff === "待合并（架构检查器报错）") {
-    const arch = pr.checks.find(check => check.name === "architecture-review" && check.result === "ERROR" && !check.required);
-    if (!arch || gate?.result !== "SUCCESS" || pr.checks.some(check =>
-      check !== arch && !["SUCCESS","SKIPPED","NEUTRAL"].includes(check.result))) return false;
-    run = arch.url;
-  } else if (card.handoff === "待合并（基线同红）" && gate?.result === "FAILURE") {
-    if (pr.checks.some(check => !["SUCCESS","FAILURE","SKIPPED","NEUTRAL"].includes(check.result))) return false;
-    run = gate.url?.split("/job/")[0];
-  }
+  if (card.handoff !== "待合并（基线同红）" || gate?.result !== "FAILURE") return false;
+  if (pr.checks.some(check => !["SUCCESS","FAILURE","SKIPPED","NEUTRAL"].includes(check.result))) return false;
+  const run = gate.url?.split("/job/")[0];
   if (!run || verdict(card,"基线对照",pr.head) !== "PASS") return false;
   return [...card.notes].reverse().map(note => bodyOf(note).split(/\s+/)).find(words =>
     words[0] === "基线对照" && words[2] === pr.head)?.[3] === run;
