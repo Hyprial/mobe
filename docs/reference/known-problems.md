@@ -2087,8 +2087,8 @@
 
 - 现象：显式 `org.join` 会在执行前持久消费一次性 token。目录空间已加入、ACL 空间加入失败时，本机保留目录成员记录，重放原链接返回 `INVITE_CONSUMED`。这是 KP-171 在目录与 ACL 分步加入场景中的具体表现。
 - 影响：留下部分成员状态。`org.repair` 只处理未完成的组织创建；`publish_self` 可补登记设备，但不会补加入 ACL 空间。
-- 规避：修复 ACL 加入失败的原因后，请邀请者重新发链接。保留第一次失败及重试的错误码，便于确认目录与 ACL 的实际状态。
-- 决定：延后至组织加入流程重做，不阻塞 #166。基线 `b7c5374cf5` 已走 `ipc_org_join` → `OrgNetworkService.join` → `execute`，不使用账号拾取的 `AcceptJournal`。`tests/daemon/org_membership/invites/test_join_late_bodies.py::test_partial_join_survives_actor_reclamation` 验证失败后重建 actor 仍保留目录记录且拒绝重放。
+- 规避：修复前已消费且缺少续跑记录的链接，或已过期的链接，由邀请者重发。保留第一次失败及重试的错误码，便于确认目录与 ACL 的实际状态。
+- 决定：显式加入在开始 ACL 空间加入前持久记录原邀请、设备与目录成员记录的绑定。ACL 加入失败后，同一设备可用仍有效的原邀请续跑；ACL 加入完成后，该 token 仍按已消费处理。`tests/daemon/org_membership/invites/test_join_late_bodies.py::test_partial_join_survives_actor_reclamation` 覆盖 actor 与 service 重建、再次遇到 ACL 故障、补完与重放拒绝。
 - 负责人：core-restructure。
 
 ## KP-202 转发的 `workflow.complete` 拒绝结果缺少结构化诊断
