@@ -18,12 +18,14 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 _LOG = logging.getLogger(__name__)
 
 OwnerSecrets = Callable[[str], "tuple[frozenset[str], tuple[Any, ...]] | None"]
 
 if TYPE_CHECKING:
+    from mobe.core.runtime.ports import ModelExecution
     from .native_imports.launch import NativeAuthLaunch
     from mobe.core.domain.cells.kinds.agent.runtime.context  import AgentRuntimeContext
     from mobe.core.domain.cells.kinds.agent.runtime.secrets import ResolvedSecret
@@ -378,6 +380,7 @@ class ChildEnvironmentLaunch:
     # Durable creation provenance, not an inference from the actor's name.
     managed_creation: bool = False
     native_auth_launch: NativeAuthLaunch | None = field(default=None, repr=False, compare=False)
+    model_execution: ModelExecution | None = field(default=None, repr=False, compare=False, kw_only=True)
 
 
 #: The per-scheme proxy names a catch-all proxy may stand in for.
@@ -519,6 +522,7 @@ def compose_worker_child_launch(
     harness: str | None = None,
     owner_secrets: OwnerSecrets | None = None,
     model_service_admission: Callable[[tuple[ResolvedSecret, ...]], Mapping[str, str]] | None = None,
+    model_execution: ModelExecution | None = None,
 ) -> ChildEnvironmentLaunch:
     """The daemon-side composition of one worker's complete environment (B1).
 
@@ -585,7 +589,7 @@ def compose_worker_child_launch(
         )
         and not (worker_proxy is not None and name in _ROUTED_PROXY_NAMES)
     }
-    if (runtime_context is None
+    if (model_execution is None and runtime_context is None
             and (harness or registry.require(agent_name).preferred_harness) == "claude"):
         from mobe.core.runtime.agent.home.native_credential import prepare_legacy_claude_native_root
 
@@ -605,6 +609,17 @@ def compose_worker_child_launch(
             base.setdefault(name, value)
     else:
         base.update(routed_proxy_environment(environ, worker_proxy))
+    if model_execution is not None:
+        host = urlsplit(model_execution.gateway_url).hostname
+        if host is None:
+            raise ValueError("model gateway has no host")
+        exclusions = [
+            entry.strip() for name in NO_PROXY_ENVIRONMENT_NAMES
+            for entry in base.get(name, "").split(",") if entry.strip()
+        ]
+        exclusions.extend((host, "127.0.0.1", "localhost", "::1"))
+        no_proxy = ",".join(dict.fromkeys(exclusions))
+        base.update(dict.fromkeys(NO_PROXY_ENVIRONMENT_NAMES, no_proxy))
     generated.update(runtime_environment)
     complete = build_complete_child_environment(
         base=base, generated=generated, secrets=resolved,
@@ -626,13 +641,14 @@ def compose_worker_child_launch(
 
     native_auth_launch = None
     selected_harness = harness or registry.require(agent_name).preferred_harness
-    if (selected_harness in {"claude", "codex", "pi", "agy"}
+    if (model_execution is None and selected_harness in {"claude", "codex", "pi", "agy"}
             and "MOBE_AGENT_DIR" in generated):
         native_auth_launch = capture_native_auth_launch(
             Path(generated["MOBE_AGENT_DIR"]), selected_harness,
             import_record=registry.native_credential_import_record(agent_name),
         )
     return ChildEnvironmentLaunch(
+        model_execution=model_execution,
         environment=complete,
         actor=channel.actor,
         managed_creation=(

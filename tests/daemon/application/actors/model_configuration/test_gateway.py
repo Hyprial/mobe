@@ -59,6 +59,50 @@ def test_invalid_or_unsupported_selection_precedes_directory_io(gateway, change,
     assert not runtime.status().operations
 
 
+def test_daemon_pins_logical_model_before_worker_composition(setup, gateway):
+    from mobe.core.app.application.model_binding.admission import pin
+    from mobe.kernel import HarnessLaunchSpec
+
+    app, agent, *_ = setup
+    runtime, _, _, selection = gateway
+    receipt = runtime.configure("create", 0, 1, selection)
+    pinned = pin(app, HarnessLaunchSpec("pi", agent.actor, True))
+    assert pinned.model == selection.model
+    assert pinned.model_provider is None
+    assert pinned.model_binding == {
+        "bindingRef": receipt.binding_ref,
+        "bindingRevision": receipt.result_revision,
+    }
+
+
+def test_worker_composition_prepares_exact_logical_model(setup, gateway, tmp_path):
+    from types import SimpleNamespace
+
+    from mobe.core.app.application.model_binding.admission import pin
+    from mobe.core.app.application.netendpoints.endpoints import compose_daemon_worker_launch
+    from mobe.kernel import HarnessLaunchSpec
+
+    app, agent, *_ = setup
+    runtime, _, _, selection = gateway
+    runtime.configure("create", 0, 1, selection)
+    spec = pin(app, HarnessLaunchSpec("pi", agent.actor, True))
+    registry = SimpleNamespace(
+        secret_inventory=lambda name: (),
+        home_receipt=lambda name: SimpleNamespace(path=tmp_path / name),
+        require=lambda name: SimpleNamespace(capabilities={}),
+    )
+    channel = SimpleNamespace(actor=agent.actor, identity_environment=dict)
+    launch = compose_daemon_worker_launch(
+        registry=registry, mobe_home=tmp_path, spec=spec, channel=channel,
+        environ={"NO_PROXY": "first.test", "no_proxy": "second.test"}, app=app,
+    )
+    assert launch.model_execution == ModelExecution(selection.model, "http://127.0.0.1:9876")
+    env = launch.environment.for_exec()
+    for name in ("NO_PROXY", "no_proxy"):
+        assert set(env[name].split(",")) == {"first.test", "second.test", "127.0.0.1", "localhost", "::1"}
+    assert launch.native_auth_launch is None
+
+
 def test_directory_checked_before_prepare_and_final_receipt_replays_offline(gateway):
     runtime, models, provider, selection = gateway
     provider.models = ()

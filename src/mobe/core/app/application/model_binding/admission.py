@@ -97,7 +97,15 @@ def select(app, spec, *, allow_unpinned=False):
         refuse(codes.MODEL_CONFIGURATION_CONFLICT, "bind", "revision-mismatch")
     config = binding.configuration
     if isinstance(config, LogicalConfiguration):
-        refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "admission", "runtime-option")
+        if config.mode != ("headless" if spec.headless else "interactive"):
+            refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "admission", "mode")
+        if config.harness != spec.harness or spec.model_provider is not None:
+            refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "admission", "runtime-option")
+        if spec.model is not None and spec.model != config.model:
+            refuse(codes.MODEL_RESUME_MISMATCH if spec.model_binding else codes.MODEL_COMBINATION_UNSUPPORTED,
+                   "admission", "model-mismatch")
+        validate_cell(app, agent, member, binding)
+        return binding
     if not spec.headless and config.auth_kind == "connection":
         raise ModelLaunchAdmissionError(codes.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED,
                                         "Interactive launches require native authentication.")
@@ -126,5 +134,6 @@ def pin(app, spec):
         spec,
         model_binding=snapshot(binding),
         model=binding.configuration.model,
-        model_provider=connection_provider(binding.configuration),
+        model_provider=(None if isinstance(binding.configuration, LogicalConfiguration)
+                        else connection_provider(binding.configuration)),
     )
