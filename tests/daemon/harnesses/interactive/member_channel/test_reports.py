@@ -82,6 +82,31 @@ def test_two_members_sharing_an_actor_keep_separate_receipts(tmp_path, member_in
         assert reviewer[0].reports.snapshot().open_count == 1
 
 
+@pytest.mark.parametrize("peer_pid,identity,admitted", [(10, "launch", True), (11, "child", False), (10, "reused", False)])
+def test_in_process_reporter_requires_the_bound_program(tmp_path, monkeypatch, member_inbox, peer_pid, identity, admitted):
+    from mobe.core.app.terminals import carrier
+
+    token = secrets.token_hex(32)
+    binding = carrier.MemberCarrierBinding("agent-a", "editor", "launch-id", "session-a", 10, "launch")
+    relay = carrier.MemberCarrierRelay(
+        tmp_path / "relay", binding, current=lambda: binding, daemon_epoch="epoch",
+        token_digest=hashlib.sha256(token.encode()).digest(), in_process=True,
+        inbox=member_inbox, drain_member_turns=lambda: None,
+    )
+    markers = {10: "launch", peer_pid: identity}
+    monkeypatch.setattr(carrier, "process_parent_pid", lambda pid: 10 if pid == 11 else 1)
+    monkeypatch.setattr(carrier, "process_birth_identity", markers.get)
+    monkeypatch.setattr(carrier, "_read_report", lambda _: {
+        "version": 1, "id": None, "method": HELLO,
+        "params": {**IDENTITY, **HANDSHAKE, "reportToken": token},
+    })
+    reply = relay._response(None, peer_pid)
+    if admitted:
+        assert reply["result"]["ready"]
+    else:
+        assert reply["error"]["code"] == ipc_errors.CALLER_NOT_AUTHORIZED
+
+
 def test_reporter_replacement_waits_for_previous_process_to_end(tmp_path, monkeypatch, member_inbox):
     from mobe.core.app.terminals import carrier
 

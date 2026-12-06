@@ -15,26 +15,6 @@ from . import KEY_ENV, PiModelBinding
 from .errors import PiModelBindingError as PiModelBindingError, start_failure as start_failure
 
 
-def p2_rpc_launch(*, context, spec, session_id, command, environment,
-                  provider_environment, trust_receipt, extension_path,
-                  model_binding, require_existing_session):
-    from ..loader import find_pi_package_root, pi_sdk_launch_from_runtime_context, resolve_approved_pi_project
-
-    trust = trust_receipt or resolve_approved_pi_project(
-        cwd=spec.cwd, runtime_args=spec.args, own_workspace=context.roots.workspace_root,
-        command_name=spec.name, command_model_provider=spec.model_provider,
-        command_model=spec.model, command_session_ref=spec.session_ref,
-    )
-    return pi_sdk_launch_from_runtime_context(
-        context, trust=trust, mode="rpc", session_id=session_id,
-        require_existing_session=require_existing_session,
-        pi_package_root=find_pi_package_root(command, environment),
-        model_provider=spec.model_provider, model=spec.model,
-        model_environment={**environment, **provider_environment},
-        additional_extension_paths=(extension_path,), model_binding=model_binding,
-    )
-
-
 def bind_launch(payload: dict[str, object], environment: dict[str, str], *,
                 binding: PiModelBinding, agent_home: Path, mode: str,
                 session_root: object = None) -> None:

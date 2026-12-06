@@ -1,13 +1,6 @@
-"""CLI orchestration contract for `mobe agent start pi` interactive attach.
+"""Retained Pi foreground helper and public CLI argument-validation regressions.
 
-Layer 1 (docs/notes/tui-test-layering.md): no terminal, no real pi — the Popen
-stub captures the launch, the daemon stub answers agent.create/ps.  What is
-pinned is the launcher's observable orchestration: argv sequence, injected
-carrier identity environment, registration polling, failure teardown, and
-the --session-id boundary translation.
-
-The real-TUI smoke and Allen's attended acceptance (trust prompt, followUp
-not interrupting work, reply round-trip) are layers 2/3 and run manually.
+The member-terminal start and TTY receipt are covered in tui/test_attach.py.
 """
 
 from __future__ import annotations
@@ -31,6 +24,26 @@ import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composit
 SESSION_REF = "11111111-2222-3333-4444-555555555555"
 ACTOR = "agent:op:node-1:pi-tui"
 SECRET_CANARY = "MOBE-CANARY-pi-interactive"
+
+
+def _legacy_launch(cwd, *, resume=None, runtime_args=(), model_provider=None, model=None, json_output=True):
+    from contextlib import redirect_stderr, redirect_stdout
+    from io import StringIO
+    from types import SimpleNamespace
+    from typer import Exit
+
+    services = _cli_get_services()
+    stdout, stderr = StringIO(), StringIO()
+    code = 0
+    with redirect_stdout(stdout), redirect_stderr(stderr):
+        try:
+            services.runtime.execute(lambda: services._start_interactive_pi(
+                name='pi-tui', cwd=cwd, resume=resume, runtime_args=runtime_args, nickname=None,
+                model_provider=model_provider, model=model, json_output=json_output,
+            ), json_output=json_output)
+        except Exit as error:
+            code = error.exit_code
+    return SimpleNamespace(exit_code=code, stdout=stdout.getvalue(), output=stdout.getvalue() + stderr.getvalue())
 
 
 def _pi_session(
@@ -130,22 +143,7 @@ def launch_rig(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, Any
 
 
 def test_start_pi_interactive_golden(launch_rig: dict[str, Any], tmp_path: Path) -> None:
-    result = CliRunner().invoke(
-        _cli_root_app,
-        [
-            "agent",
-            "start",
-            "pi",
-            "--name",
-            "pi-tui",
-            "--cwd",
-            str(tmp_path),
-            "--json",
-            "--",
-            "--model",
-            "k3",
-        ],
-    )
+    result = _legacy_launch(tmp_path, runtime_args=('--model', 'k3'))
 
     assert result.exit_code == 0, result.output
     observed = launch_rig["observed"]
@@ -243,21 +241,7 @@ def test_start_pi_p2_uses_controlled_sdk_tui_and_runtime_profile(
         ),
     )
 
-    result = CliRunner().invoke(
-        _cli_root_app,
-        [
-            "agent",
-            "start",
-            "pi",
-            "--name",
-            "pi-tui",
-            "--cwd",
-            str(repository),
-            "--json",
-            "--",
-            "--approve",
-        ],
-    )
+    result = _legacy_launch(repository, runtime_args=('--approve',))
 
     assert result.exit_code == 0, result.output
     observed = launch_rig["observed"]
@@ -343,25 +327,7 @@ def test_start_pi_p2_refuses_when_no_provider_secret_is_granted(
         ),
     )
 
-    result = CliRunner().invoke(
-        _cli_root_app,
-        [
-            "agent",
-            "start",
-            "pi",
-            "--name",
-            "pi-tui",
-            "--cwd",
-            str(repository),
-            "--provider",
-            "deepseek",
-            "--model",
-            "deepseek-flash",
-            "--json",
-            "--",
-            "--approve",
-        ],
-    )
+    result = _legacy_launch(repository, runtime_args=('--approve',), model_provider='deepseek', model='deepseek-flash')
 
     assert result.exit_code != 0, result.output
     assert "DEEPSEEK_API_KEY" in result.output
@@ -407,23 +373,7 @@ def test_start_pi_p2_resume_requires_existing_native_session(
             args=(), returncode=0, stdout=f"{repository}\n", stderr=""
         ),
     )
-    result = CliRunner().invoke(
-        _cli_root_app,
-        [
-            "agent",
-            "start",
-            "pi",
-            "--name",
-            "pi-tui",
-            "--cwd",
-            str(repository),
-            "--resume",
-            SESSION_REF,
-            "--json",
-            "--",
-            "--approve",
-        ],
-    )
+    result = _legacy_launch(repository, resume=SESSION_REF, runtime_args=('--approve',))
     assert result.exit_code == 0, result.output
     payload = json.loads(launch_rig["observed"]["argv"][3])
     assert payload["sessionId"] == SESSION_REF
@@ -484,10 +434,7 @@ def test_start_pi_registration_timeout_terminates_the_tui(
     ticks = iter([0.0] + [200.0] * 100)
     monkeypatch.setattr(sessions, "_registration_clock", lambda: next(ticks, 200.0))
 
-    result = CliRunner().invoke(
-        _cli_root_app,
-        ["agent", "start", "pi", "--name", "pi-tui", "--cwd", str(tmp_path)],
-    )
+    result = _legacy_launch(tmp_path, json_output=False)
 
     assert result.exit_code != 0
     assert "attach registration" in result.output
@@ -514,10 +461,7 @@ def test_start_pi_process_exit_before_registration_is_an_error(
     monkeypatch = pytest.MonkeyPatch()
     monkeypatch.setattr(_cli_subprocess, "Popen", DeadOnArrival)
     try:
-        result = CliRunner().invoke(
-            _cli_root_app,
-            ["agent", "start", "pi", "--name", "pi-tui", "--cwd", str(tmp_path)],
-        )
+        result = _legacy_launch(tmp_path, json_output=False)
     finally:
         monkeypatch.undo()
 
@@ -531,21 +475,7 @@ def test_start_pi_interactive_resume_uses_exact_native_session_and_defers_write(
     agent_dir = tmp_path / "pi-agent"
     session_path = _pi_session(agent_dir, tmp_path, SESSION_REF)
     monkeypatch.setenv("PI_CODING_AGENT_DIR", str(agent_dir))
-    result = CliRunner().invoke(
-        _cli_root_app,
-        [
-            "agent",
-            "start",
-            "pi",
-            "--name",
-            "pi-tui",
-            "--cwd",
-            str(tmp_path),
-            "--resume",
-            SESSION_REF,
-            "--json",
-        ],
-    )
+    result = _legacy_launch(tmp_path, resume=SESSION_REF)
     assert result.exit_code == 0, result.output
     argv = launch_rig["observed"]["argv"]
     assert argv[1:3] == ["--session", str(session_path.resolve())]
@@ -579,21 +509,7 @@ def test_start_pi_unknown_resume_is_distinct_and_does_not_create_agent(
             return self.returncode
 
     monkeypatch.setattr(_cli_subprocess, "Popen", MissingSession)
-    result = CliRunner().invoke(
-        _cli_root_app,
-        [
-            "agent",
-            "start",
-            "pi",
-            "--name",
-            "pi-tui",
-            "--cwd",
-            str(tmp_path),
-            "--resume",
-            "unknown-session",
-            "--json",
-        ],
-    )
+    result = _legacy_launch(tmp_path, resume='unknown-session')
     assert result.exit_code == 1
     assert json.loads(result.stdout)["code"] == "PI_RESUME_SESSION_UNKNOWN"
     assert all(method != "agent.create" for method, _ in launch_rig["daemon_calls"])
@@ -606,21 +522,7 @@ def test_start_pi_resume_never_uses_a_prefix_match(
     _pi_session(agent_dir, tmp_path, f"{SESSION_REF}-longer")
     monkeypatch.setenv("PI_CODING_AGENT_DIR", str(agent_dir))
 
-    result = CliRunner().invoke(
-        _cli_root_app,
-        [
-            "agent",
-            "start",
-            "pi",
-            "--name",
-            "pi-tui",
-            "--cwd",
-            str(tmp_path),
-            "--resume",
-            SESSION_REF,
-            "--json",
-        ],
-    )
+    result = _legacy_launch(tmp_path, resume=SESSION_REF)
 
     assert result.exit_code == 1
     assert json.loads(result.stdout)["code"] == "PI_RESUME_SESSION_UNKNOWN"
@@ -636,21 +538,7 @@ def test_start_pi_resume_refuses_an_exact_session_from_another_project(
     _pi_session(agent_dir, other, SESSION_REF)
     monkeypatch.setenv("PI_CODING_AGENT_DIR", str(agent_dir))
 
-    result = CliRunner().invoke(
-        _cli_root_app,
-        [
-            "agent",
-            "start",
-            "pi",
-            "--name",
-            "pi-tui",
-            "--cwd",
-            str(tmp_path),
-            "--resume",
-            SESSION_REF,
-            "--json",
-        ],
-    )
+    result = _legacy_launch(tmp_path, resume=SESSION_REF)
 
     assert result.exit_code == 1
     assert json.loads(result.stdout)["code"] == "PI_RESUME_SESSION_OUTSIDE_CWD"
@@ -665,21 +553,7 @@ def test_start_pi_resume_refuses_duplicate_exact_files(
     _pi_session(agent_dir, tmp_path, SESSION_REF, stamp="second")
     monkeypatch.setenv("PI_CODING_AGENT_DIR", str(agent_dir))
 
-    result = CliRunner().invoke(
-        _cli_root_app,
-        [
-            "agent",
-            "start",
-            "pi",
-            "--name",
-            "pi-tui",
-            "--cwd",
-            str(tmp_path),
-            "--resume",
-            SESSION_REF,
-            "--json",
-        ],
-    )
+    result = _legacy_launch(tmp_path, resume=SESSION_REF)
 
     assert result.exit_code == 1
     assert json.loads(result.stdout)["code"] == "PI_RESUME_SESSION_AMBIGUOUS"
@@ -723,9 +597,7 @@ def test_a_stolen_global_clock_tick_cannot_hang_the_registration_wait(
     monkeypatch.setattr(_cli_get_services().time, "monotonic", lambda: next(ticks, 200.0))
     _cli_get_services().time.monotonic()  # what a leaked background thread did
 
-    result = CliRunner().invoke(
-        _cli_root_app, ["agent", "start", "pi", "--name", "pi-tui", "--cwd", str(tmp_path)]
-    )
+    result = _legacy_launch(tmp_path, json_output=False)
 
     assert result.exit_code != 0
     assert "attach registration" in result.output

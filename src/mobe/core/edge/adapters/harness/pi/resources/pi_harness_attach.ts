@@ -1,6 +1,12 @@
 /**
  * mobe interactive attach carrier for pi TUI sessions.
  *
+ * Daemon-launched members load their launch binding from MOBE_PI_MEMBER_CONFIG.
+ * Their private relay handles the handshake, turn boundaries and recovery
+ * snapshots. Inbox reads and settlement use the existing worker envelope.
+ * A live extension retains its outstanding batch during daemon recovery.
+ * The foreground session protocol below applies to legacy CLI launches.
+ *
  * The headless RPC connector owns pi's stdin/stdout, so the daemon can drive
  * turns directly; an interactive TUI owns its own terminal, and the ONLY way
  * a Harness message reaches the model is an in-process extension injecting a
@@ -52,6 +58,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import bridgeFactory from "./pi_mobe.ts";
 import {
   callDaemon,
+  readMemberConfig,
   DaemonIpcError,
   identityFromEnv,
   processBirthIdentity,
@@ -77,6 +84,9 @@ import type {
 const CARRIER_SOURCE = "pi-extension";
 const CARRIER_RUNTIME = "pi_interactive";
 const CARRIER_COMMAND = ["pi"];
+const turnCapabilities = {
+  wholeSessionTurns: true, preparation: true, permissionWait: false, producerActivity: false,
+};
 
 const DEFAULT_POLL_INTERVAL_MS = 1000;
 const HEARTBEAT_INTERVAL_MS = 1000;
@@ -180,8 +190,10 @@ function parseBatch(result: Record<string, unknown>): CapturedBatch | null {
 export default function (pi: ExtensionAPI) {
   // The harness_* toolset is identical to the headless worker's; the attach
   // carrier adds the interactive session lifecycle around it.
+  const member = readMemberConfig();
   const identity = identityFromEnv();
   if (identity === null) {
+    if (member) throw new Error("Pi member identity is missing");
     // Unmanaged interactive session: no carrier, tools stay fail-closed.
     bridgeFactory(pi);
     return;
@@ -207,7 +219,7 @@ export default function (pi: ExtensionAPI) {
       watch.observeRejection(errorCode(new Error(message)));
       if (watch.quiet) stopLaneTimers();
     },
-  });
+  }, businessRequest);
   let stopped = false;
   let injecting = false;
   let pollInFlight = false;
@@ -238,6 +250,40 @@ export default function (pi: ExtensionAPI) {
   let agentRunning = false;
   let lastUi: { notify(msg: string, type?: "info" | "warning" | "error"): void } | null = null;
   const queuedForInjection = new Set<string>();
+
+  let helloFlight: Promise<Record<string, unknown>> | null = null;
+
+  function businessRequest(method: string, params: Record<string, unknown>, mutation: boolean) {
+    if (!member) return callDaemon(method, params, mutation);
+    if (!turnRefreshEpoch) throw new Error("STALE_SESSION: member handshake required");
+    const id = mutation ? randomUUID() : null;
+    return callDaemon("worker.channel.request", signed({
+      daemonEpoch: turnRefreshEpoch, request: {version: 1, id, method, params},
+    }), mutation, undefined, id);
+  }
+
+  function turnRequest(suffix: string, params: Record<string, unknown>, mutation: boolean) {
+    if (!member) return callDaemon(`session.turn.${suffix}`, signed(params), mutation);
+    return callDaemon(`agent.member.turn.${suffix}`, signed({
+      ...params, member: member.member, reportToken: member.reportToken, producerEpoch, daemonEpoch: turnRefreshEpoch,
+    }), mutation, member.relay);
+  }
+
+  async function helloMember() {
+    if (!member) throw new Error("Pi member configuration required");
+    const result = await callDaemon("agent.member.carrier.hello", signed({
+      member: member.member, reportToken: member.reportToken, producerEpoch,
+      channelBuildVersion: member.channelBuildVersion, channelProtocolVersion: member.channelProtocolVersion,
+      capabilities: turnCapabilities,
+    }), false, member.relay);
+    if (result.ready !== true || typeof result.daemonEpoch !== "string" || !result.daemonEpoch) {
+      throw new Error("Incompatible Pi member carrier");
+    }
+    confirmTurnRefreshEpoch(result);
+    if (result.refreshRequired === true) turnRefreshOwed = true;
+    if (turnRefreshOwed && !(await refreshTurns())) throw new Error("STALE_SESSION: refresh required");
+    return result;
+  }
 
   function signed(params: Record<string, unknown> = {}) {
     return { actor: identity.actor, sessionRef: identity.sessionRef, ...params };
@@ -285,16 +331,15 @@ export default function (pi: ExtensionAPI) {
     const head = reportQueue[0];
     try {
       const started = head.phase === "started";
-      await callDaemon(
-        started
-          ? "session.turn.started"
-          : "session.turn.ended",
-        signed(started ? { reportId: head.reportId } : { reportIds: [head.reportId], status: head.status }),
+      await turnRequest(
+        started ? "started" : "ended",
+        started ? { reportId: head.reportId } : { reportIds: [head.reportId], status: head.status },
         true,
       );
     } catch (error) {
       const code = errorCode(error);
-      if (code === CODE_SUPERSEDED || code === CODE_STALE) {
+      if (member && code === CODE_STALE) watch.observeRejection(code);
+      if (code === CODE_SUPERSEDED || (!member && code === CODE_STALE)) {
         // Never acceptable for this session: drop, do not retry.
         reportQueue.length = 0;
         openTurn = null;
@@ -373,12 +418,7 @@ export default function (pi: ExtensionAPI) {
       daemonEpoch: turnRefreshEpoch,
       seq: producerSeq,
       openRuns: runs,
-      capabilities: {
-        wholeSessionTurns: true,
-        preparation: true,
-        permissionWait: false,
-        producerActivity: false,
-      },
+      capabilities: turnCapabilities,
     });
   }
 
@@ -404,13 +444,18 @@ export default function (pi: ExtensionAPI) {
     const epoch = turnRefreshEpoch;
     let answer: Record<string, unknown>;
     try {
-      answer = await callDaemon("session.turn.refresh", runStateParams(), false);
+      answer = await turnRequest("refresh", runStateParams(), false);
     } catch (error) {
       if (epoch !== turnRefreshEpoch) {
         turnRefreshOwed = true;
         return false;
       }
       const code = errorCode(error);
+      if (member) {
+        turnRefreshOwed = true;
+        watch.observeRejection(code);
+        return false;
+      }
       if (UNSUPPORTED_TURN_REFRESH_CODES.has(code) || code === CODE_SUPERSEDED) {
         if (code !== CODE_SUPERSEDED) turnRefreshUnsupported = true;
         turnRefreshOwed = false;
@@ -419,7 +464,8 @@ export default function (pi: ExtensionAPI) {
       turnRefreshOwed = true;
       return false;
     }
-    turnRefreshOwed = epoch !== turnRefreshEpoch || answer.rejectionReason === "stale_daemon_epoch";
+    turnRefreshOwed = epoch !== turnRefreshEpoch || answer.rejectionReason === "stale_daemon_epoch" ||
+      (member !== null && answer.applied !== true);
     return !turnRefreshOwed;
   }
 
@@ -452,6 +498,10 @@ export default function (pi: ExtensionAPI) {
   }
 
   async function perform(action: Request): Promise<Record<string, unknown>> {
+    if (member && (action instanceof Register || action instanceof Refresh || action instanceof Heartbeat)) {
+      helloFlight ??= helloMember().finally(() => { helloFlight = null; });
+      return helloFlight;
+    }
     if (action instanceof Register) {
       // A resumed session registers guarded: the daemon must confirm it
       // checked for a live incumbent, or registration fails and retries.
@@ -483,7 +533,7 @@ export default function (pi: ExtensionAPI) {
       return result;
     }
     if (action instanceof ListInbox) {
-      const result = await callDaemon("message.pending.list", signed(), false);
+      const result = await businessRequest("message.pending.list", signed(), false);
       await serviceTurnRefresh(result);
       return result;
     }
@@ -491,7 +541,7 @@ export default function (pi: ExtensionAPI) {
       knownMessageIds: [...action.knownMessageIds],
     };
     if (action.holdMs !== null) params.holdMs = action.holdMs;
-    const result = await callDaemon("message.pending.wait", signed(params), false);
+    const result = await businessRequest("message.pending.wait", signed(params), false);
     await serviceTurnRefresh(result);
     return result;
   }
@@ -500,7 +550,7 @@ export default function (pi: ExtensionAPI) {
   async function captureBatch(
     params: Record<string, unknown>,
   ): Promise<CapturedBatch | null> {
-    const result = await callDaemon(
+    const result = await businessRequest(
       "message.pending.batch",
       signed(params),
       false,
@@ -626,7 +676,7 @@ export default function (pi: ExtensionAPI) {
         queuedForInjection.add(messageId);
       }
     }
-    if (change.rewake.length > 0) {
+    if (!member && change.rewake.length > 0) {
       // Only the batch this session already holds is re-announced, by
       // replaying its cursor; messages merely queued are injected once when
       // that batch completes.
@@ -652,10 +702,10 @@ export default function (pi: ExtensionAPI) {
     if (outstanding === null) return;
     for (const id of outstanding.members) {
       if (completed.has(id) || kept.has(id)) continue;
-      const answer = await callDaemon("message.settle_hint", signed({ messageId: id }), false);
+      const answer = await businessRequest("message.settle_hint", signed({ messageId: id }), false);
       if (answer.hint === "ack") {
         try {
-          const result = await callDaemon("message.ack", signed({ messageId: id }), true);
+          const result = await businessRequest("message.ack", signed({ messageId: id }), true);
           if (result.ok !== true && result.acknowledged !== true && result.code !== CODE_ACK_UNAVAILABLE) {
             throw new DaemonIpcError(
               String(result.code ?? "MESSAGE_SETTLEMENT_PENDING"),
@@ -694,7 +744,7 @@ export default function (pi: ExtensionAPI) {
     // length (review 849). The core then paces by the interval instead --
     // no hold, and no fake "unheld" answer inflating wait.unheld.
     watch.useWait =
-      outstanding === null &&
+      member === null && outstanding === null &&
       queuedForInjection.size === 0 &&
       reportQueue.length === 0;
     const action = watch.pollNext(Date.now());
@@ -861,6 +911,7 @@ export default function (pi: ExtensionAPI) {
     } catch {
       // Best effort: the daemon drops the session's reports with the session.
     }
+    if (member) return;
     try {
       await callDaemon("session.unregister", signed(), true);
     } catch {

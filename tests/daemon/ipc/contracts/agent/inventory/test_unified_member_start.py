@@ -739,7 +739,8 @@ def test_two_active_members_survive_selective_release_and_generation_replay(
 
     deactivate("release-editor")
     assert "editor" not in rows()
-    assert "sessionRef" not in start("editor")
+    fresh_receipt = start("editor")
+    assert fresh_receipt["sessionRef"] == rows()["editor"].session_ref == "fresh-editor"
     assert launches["editor"][-1][0].session_ref is None
     fresh = observed("editor")
     assert fresh[0] != resumed[0] and fresh[2:4] == (None, "fresh-editor")

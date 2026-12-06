@@ -64,6 +64,18 @@ def _registration_clock() -> float:
     return time.monotonic()
 
 
+def _interactive_pi_plugin_plan():
+    from mobe.core.app.plugins import PluginManifestError, load_manifest, pi_plan
+
+    services = get_services()
+    try:
+        return pi_plan(load_manifest(services._mobe_home()))
+    except PluginManifestError as error:
+        raise services.CliError(codes.INVALID_ARGUMENT, str(error)) from error
+    except FileNotFoundError as error:
+        raise services.CliError(codes.HARNESS_START_FAILED, str(error)) from error
+
+
 def _start_interactive_pi(
     *,
     name: str,
@@ -95,16 +107,7 @@ def _start_interactive_pi(
     from mobe.daemon import SessionFileError, resolve_legacy_pi_resume_session
 
     _reject_pi_session_identity_args(runtime_args)
-    from mobe.core.app.plugins import PluginManifestError, load_manifest, pi_plan
-
-    try:
-        manifest = load_manifest(services._mobe_home())
-    except PluginManifestError as error:
-        raise services.CliError(codes.INVALID_ARGUMENT, str(error)) from error
-    try:
-        plugin_plan = pi_plan(manifest)
-    except FileNotFoundError as error:
-        raise services.CliError(codes.HARNESS_START_FAILED, str(error)) from error
+    plugin_plan = _interactive_pi_plugin_plan()
 
     provider_spec = HarnessLaunchSpec(
         "pi",

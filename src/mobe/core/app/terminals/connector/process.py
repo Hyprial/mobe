@@ -33,6 +33,7 @@ class MemberProcess:
         verifier, _ = read_private_file(directory / 'member-report.sha256', max_bytes=32)
         self.relay = MemberCarrierRelay(
             endpoint, self.binding, current=self._current, token_digest=verifier,
+            in_process=spec.harness == "pi",
             daemon_epoch=connector.app.epoch, observe=connector.observe,
             inbox=connector.inbox, drain_member_turns=connector.drain_member_turns,
         )
