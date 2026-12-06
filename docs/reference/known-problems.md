@@ -2209,6 +2209,14 @@
 - #265 第一轮的缺失集合与本次逐 ID 一致。#265 第二轮完成了三个四成员参数，首个未完成用例为 `test_concurrent_joiners_converge_on_each_other_by_anti_entropy[0]`。在本次 dev 的隔离重放中，把 CPython 线程切换间隔调为 10 微秒，第二轮首个未完成用例出现空间锁与 supplier 锁反向等待。#257 缺失的是不同的四成员用例和三个 PAC 用例，旧四成员用例在本次 shard 1 通过。三个托管现场均缺少线程栈，具体阻塞点仍为 UNKNOWN。
 - 修复候选移除 supplier 索引缓存安装 meta watch 的反向加锁边。索引继续按目录的 meta/tree vectors 失效，扫描在缓存锁外完成。新增回归在原 dev 的 `watch_meta` 路径触发锁顺序断言，修复后通过，并验证新增设备行使索引刷新。
 
+## KP-221 Agy 1.5.25 的 ACP 会话未列出或接受自定义 Gemini 模型
+
+- 现象：2026-12-06，在隔离 home 中按[官方设置文档](https://antigravity.google/docs/settings/#custommodelsconfig-and-gcp)配置 `modelProvider=gemini`、测试用 API Key、回环端点和 `gemini-api://<base_url>/models/group/work` 后，`agy acp` 完成认证和 `session/new`。返回的 25 个模型中没有自定义项。`session/set_config_option` 与 `session/set_model` 对列表内原生模型都成功，对自定义项均返回 `-32602`。
+- 实测边界：分别以完整 HTTP URL 和 host:port 填写 `<base_url>`，分别用别名和完整模型标识作为 `customModels` 的键，四组结果一致。单独向 Magpie `0.1.5692` 的 `/v1beta/models/group/work:generateContent` 发送 Gemini 请求，固定本地合成上游收到调用，网关返回 HTTP 200 且 `candidates[].content.parts[].text` 含预期回复。此项只证明非流式协议转换，不是 DeepSeek 真实 turn。
+- 影响：无法在已测 ACP 会话中确认选中该逻辑模型；Agy 的真实 DeepSeek 首轮及恢复 BLOCKED。普通 CLI、TUI 或其他版本不能据此判定。
+- 规避与决定：保留 D3 的启动前明确拒绝 `MODEL_COMBINATION_UNSUPPORTED`，不静默切换到原生模型；需要逻辑绑定时使用已验通的 Claude、Codex 或 Pi。待 ACP 能公开列出并选中该项，再接入投影并重跑真实首轮与同会话恢复。
+- 负责人：Magpie 接入线。
+
 ## KP-230 OrgFS 加入失败后查询偶发返回 `no-holder-online`
 
 - 测试 ID：`tests/daemon/orgfs/runtime_state/join_crash/test_join_tail.py::test_a_failed_join_leaves_no_sync_registered`。
