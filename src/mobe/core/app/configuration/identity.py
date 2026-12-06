@@ -39,7 +39,7 @@ def bound_user_uid(home: Path, owner: str, user_id: str | None, issuer: str) -> 
         active = read_identity_snapshot(home)
         pinned = read_home_binding(home, pinned_only=True)
         if (
-            pinned is None or active.mode != "casdoor"
+            pinned is None or not active.is_oidc
             or (active.owner, active.user_id) != (owner, user_id)
             or (pinned.owner, pinned.user_id) != (owner, user_id)
             or normalize_issuer(active.issuer or "") != pinned.issuer

@@ -7,6 +7,7 @@ import pytest
 from mobe.core.app.identity.impl.alias_resolver import (
     AliasResolver, PeopleDirectoryAliasSource, StaticAliasSource, VerifiedPeopleBinding,
 )
+from mobe.identity import OIDC_IDENTITY_MODE
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.conversations.bypass.bypass_support import boot, settle, stored
 from tests.support.golden.app import ADAPTER, ALPHA, OWNER, OWNER_UID, golden_daemon as golden_daemon
@@ -20,7 +21,7 @@ def _pin(app, monkeypatch, owner=OWNER):
     monkeypatch.setattr(app, "user_issuer", ISSUER)
     settings = app.mobe_home / "settings.json"
     data = json.loads(settings.read_text()) if settings.exists() else {}
-    data.update(owner=owner, userId=OWNER_UID, identityMode="casdoor", identityIssuer=ISSUER,
+    data.update(owner=owner, userId=OWNER_UID, identityMode=OIDC_IDENTITY_MODE, identityIssuer=ISSUER,
                 homeAccount={"issuer": ISSUER, "owner": owner, "userId": OWNER_UID})
     settings.write_text(json.dumps(data))
     return settings

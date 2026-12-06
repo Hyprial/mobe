@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import pytest
 from typer.testing import CliRunner
@@ -15,6 +16,7 @@ from mobe.cli.commands.common.root import app as _cli_root_app
 from mobe.cli.commands.common.services import get_services as _cli_get_services
 import mobe.cli.commands.daemon.commands as _daemon_commands
 import mobe.cli.runtime.entry  # noqa: F401
+from tests.support.runtime._tmp import mobe_test_tmp_root
 
 
 @pytest.fixture(autouse=True)
@@ -82,6 +84,52 @@ def test_daemon_run_reports_a_bootstrap_refusal_code(
     payload = json.loads(result.stdout)
     assert payload["ok"] is False
     assert payload["code"] == "BOOTSTRAP_AUTH_FAILED"
+
+
+@pytest.fixture
+def retired_home_root():
+    with TemporaryDirectory(prefix="retired-", dir=mobe_test_tmp_root()) as path:
+        yield Path(path)
+
+
+@pytest.mark.parametrize(
+    ("args", "owner_override"),
+    [
+        (["daemon", "run"], False),
+        (["daemon", "run"], True),
+        (["login", "--no-open"], False),
+        (["logout", "--yes"], False),
+    ],
+)
+def test_cli_refuses_a_retired_home_before_daemon_launch(monkeypatch, retired_home_root, args, owner_override):
+    _isolate_services(monkeypatch, retired_home_root)
+    if owner_override:
+        monkeypatch.setenv("MOBE_OWNER", "env-owner@example.test")
+    settings = retired_home_root / "home" / "settings.json"
+    original = json.dumps({"owner": "old-owner", "identityMode": "casdoor"})
+    settings.write_text(original, encoding="utf-8")
+    monkeypatch.setenv("MOBE_HOME", str(settings.parent))
+    monkeypatch.setenv("MOBE_NODE_ID", "retired-home-test")
+    monkeypatch.setenv("HARNESS_STATE_DIR", str(retired_home_root / "state"))
+    monkeypatch.setenv("MOBE_DAEMON_AUTOSTART", "0")
+    monkeypatch.setattr(
+        _daemon_commands,
+        "_acquire_daemon_fence",
+        lambda *_args, **_kwargs: pytest.fail("a retired home reached the daemon fence"),
+    )
+
+    result = CliRunner().invoke(_cli_root_app, [*args, "--json"])
+
+    assert result.exit_code == 1, result.output
+    payload = json.loads(result.stdout)
+    assert payload["ok"] is False
+    assert payload["code"] == "IDENTITY_SOURCE_UNAVAILABLE", payload
+    assert payload["data"] == {
+        "reason": "casdoor-retired",
+        "guide": "docs/guides/migration-casdoor-to-oidc.md",
+    }
+    assert settings.read_text(encoding="utf-8") == original
+    assert not (retired_home_root / "state" / "daemon.sock").exists()
 
 
 def test_daemon_run_accepts_an_ownerless_home_without_bootstrap(
@@ -164,6 +212,24 @@ def test_ownerless_daemon_run_refuses_a_stale_expected_identity_generation(
 
     assert result.exit_code == IDENTITY_GENERATION_STALE_EXIT_CODE, result.output
     assert json.loads(result.stdout.strip().splitlines()[-1])["code"] == "IDENTITY_TRANSACTION_STALE"
+
+
+def test_daemon_run_checks_the_expected_generation_before_identity_admission(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from mobe.core.app.login.generation import IDENTITY_GENERATION_STALE_EXIT_CODE
+    from mobe.identity import EXPECTED_IDENTITY_GENERATION_ENV
+
+    _isolate_services(monkeypatch, tmp_path)
+    settings = tmp_path / "home" / "settings.json"
+    settings.write_text(json.dumps({"owner": "old-owner", "identityMode": "casdoor"}), encoding="utf-8")
+    monkeypatch.setenv("MOBE_OWNER", "env-owner@example.test")
+    monkeypatch.setenv(EXPECTED_IDENTITY_GENERATION_ENV, "5")
+
+    result = CliRunner().invoke(_cli_root_app, ["daemon", "run", "--json"])
+
+    assert result.exit_code == IDENTITY_GENERATION_STALE_EXIT_CODE, result.output
+    assert json.loads(result.stdout)["code"] == "IDENTITY_TRANSACTION_STALE"
 
 
 def test_ownerless_daemon_run_hands_the_loop_a_log_stamp_binder(
