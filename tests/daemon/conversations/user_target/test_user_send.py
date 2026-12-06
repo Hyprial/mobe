@@ -31,8 +31,10 @@ from mobe.core.edge.api.request_http.config import _actor as http_principal_acto
 from tests.daemon.acceptance.acceptance_support import send, session
 from tests.daemon.conversations.bypass.bypass_support import boot, settle, stored
 from tests.daemon.conversations.user_target.user_target_support import (
+    BOUND_TARGET,
     boot_with_user_agent,
     operator_send,
+    pin_owner,
     user_agent_id_address,
     record_ends,
 )
@@ -193,7 +195,7 @@ def test_an_empty_user_agent_cell_never_fails_the_recorded_send(golden_daemon, m
 
 def test_role_carrying_message_to_the_owner_is_refused(golden_daemon, monkeypatch) -> None:
     booted = boot_with_user_agent(golden_daemon, monkeypatch)
-    params = {**session(ALPHA), "to": [OWNER_USER], "summary": "s", "message": "do it",
+    params = {**session(ALPHA), "to": [BOUND_TARGET], "summary": "s", "message": "do it",
               "idempotencyKey": "key-role", "role": "execute"}
 
     with pytest.raises(DaemonRequestError) as refused:
@@ -216,15 +218,17 @@ def test_without_a_local_user_agent_the_send_is_refused(golden_daemon, monkeypat
 
 
 def test_another_owners_user_target_keeps_the_push_only_path(golden_daemon, monkeypatch) -> None:
-    booted = boot_with_user_agent(golden_daemon, monkeypatch)
+    booted = boot(golden_daemon, monkeypatch)
+    pin_owner(booted.app, monkeypatch)
+    other_uid = "u.ou_" + "c" * 32
 
-    answer = send(booted.app, ALPHA, "user:someone-else", "other-owner")
+    answer = send(booted.app, ALPHA, "user:" + other_uid, "other-owner")
 
     [delivery] = answer["deliveries"]
     assert "pushed" not in delivery
     assert stored(booted.app, delivery["messageId"]) == {}
     [request] = booted.daemon.user_delivery.requests
-    assert request.owner == "someone-else"
+    assert request.owner == other_uid
 
 
 def test_key_lookup_and_status_answer_for_a_message_to_the_owner(golden_daemon, monkeypatch) -> None:
@@ -234,9 +238,10 @@ def test_key_lookup_and_status_answer_for_a_message_to_the_owner(golden_daemon, 
 
     booted = boot_with_user_agent(golden_daemon, monkeypatch)
     app = booted.app
+    pin_owner(app, monkeypatch)
     operation = "lookup-operation-key-0001"
     answer = app.handle("message.send", {
-        **session(ALPHA), "to": [OWNER_USER], "summary": "s", "message": "look me up",
+        **session(ALPHA), "to": [BOUND_TARGET], "summary": "s", "message": "look me up",
         "idempotencyKey": operation,
     })
     message_id = answer["messageId"]
@@ -271,8 +276,9 @@ def test_targets_list_the_owner_and_hide_user_agent_rows(golden_daemon, monkeypa
 def test_user_receipt_survives_conversation_storage_outage(golden_daemon, monkeypatch) -> None:
     booted = boot_with_user_agent(golden_daemon, monkeypatch)
     app = booted.app
+    pin_owner(app, monkeypatch)
     settle(booted)
-    answer = send(app, ALPHA, OWNER_USER, "uc02-outage-operation-01")
+    answer = send(app, ALPHA, BOUND_TARGET, "uc02-outage-operation-01")
     message_id = answer["messageId"]
     params = {**session(ALPHA), "operationKey": "key-uc02-outage-operation-01"}
     receipt = app.handle("message.send.key_lookup", params)

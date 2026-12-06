@@ -7,18 +7,38 @@ daemon's ensure creates it, so ``user:op`` is bound to local delivery.
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+from mobe.identity import OIDC_IDENTITY_MODE
 from tests.daemon.conversations.bypass.bypass_support import Booted, boot, recorded
+from tests.support.golden.app import OWNER, OWNER_UID
+
+BOUND_TARGET = "user:u." + OWNER_UID
+TEST_ISSUER = "https://issuer.test"
 
 __all__ = [
+    "BOUND_TARGET",
     "boot_with_user_agent",
+    "pin_owner",
     "operator_send",
     "record_ends",
     "user_agent_id_address",
 ]
+
+
+def pin_owner(app: Any, monkeypatch: pytest.MonkeyPatch, owner: str = OWNER) -> Path:
+    monkeypatch.setattr(app, "owner", owner)
+    monkeypatch.setattr(app, "user_issuer", TEST_ISSUER)
+    settings = app.mobe_home / "settings.json"
+    data = json.loads(settings.read_text()) if settings.exists() else {}
+    data.update(owner=owner, userId=OWNER_UID, identityMode=OIDC_IDENTITY_MODE, identityIssuer=TEST_ISSUER,
+                homeAccount={"issuer": TEST_ISSUER, "owner": owner, "userId": OWNER_UID})
+    settings.write_text(json.dumps(data))
+    return settings
 
 
 def boot_with_user_agent(golden_daemon: Any, monkeypatch: pytest.MonkeyPatch) -> Booted:

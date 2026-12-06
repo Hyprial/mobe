@@ -55,6 +55,7 @@ from mobe.kernel import (
     member_actor_parts,
     canonical_user_uri,
     is_own_user_uri,
+    is_user_id_segment,
     parse_agent_uri,
 )
 if TYPE_CHECKING:
@@ -359,8 +360,8 @@ class _VisibilityMixin:
     ) -> _MessageCaller:
         """Bind a message principal to its daemon-owned session.
 
-        The private local socket is an operator boundary only for the exact
-        ``user:<owner>`` identity.  Agent names are claims until the existing
+        The private local socket admits the operator identity and the user's
+        exact stable UID while it remains bound to this home.  Agent names are claims until the existing
         session fence proves that the same actor owns the presented opaque
         reference.  Adapter/channel identities retain their existing local
         gateway path.  The socket dispatcher supplies the Python-only ``ipc``
@@ -397,7 +398,10 @@ class _VisibilityMixin:
             return _MessageCaller(actor, actor, "session")
 
         normalized = normalize_agent_recipient(raw)
-        if normalized == canonical_user_uri(self.owner):
+        operator = normalized == canonical_user_uri(self.owner)
+        if normalized.startswith("user:") and is_user_id_segment(subject := normalized.removeprefix("user:")):
+            operator = subject == self._bound_inbox_uid()
+        if operator:
             on_behalf = (
                 self._resolve_on_behalf_actor(on_behalf_raw)
                 if isinstance(on_behalf_raw, str)

@@ -7,24 +7,11 @@ import pytest
 from mobe.core.app.identity.impl.alias_resolver import (
     AliasResolver, PeopleDirectoryAliasSource, StaticAliasSource, VerifiedPeopleBinding,
 )
-from mobe.identity import OIDC_IDENTITY_MODE
+from mobe.core.domain.messaging.dispatch.alarm import DispatchAlarm
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.conversations.bypass.bypass_support import QUEUE_TABLES, boot, queue_rows, settle, stored
+from tests.daemon.conversations.user_target.user_target_support import BOUND_TARGET as TARGET, pin_owner as _pin
 from tests.support.golden.app import ADAPTER, ALPHA, OWNER, OWNER_UID, golden_daemon as golden_daemon
-
-ISSUER = "https://issuer.test"
-TARGET = "user:u." + OWNER_UID
-
-
-def _pin(app, monkeypatch, owner=OWNER):
-    monkeypatch.setattr(app, "owner", owner)
-    monkeypatch.setattr(app, "user_issuer", ISSUER)
-    settings = app.mobe_home / "settings.json"
-    data = json.loads(settings.read_text()) if settings.exists() else {}
-    data.update(owner=owner, userId=OWNER_UID, identityMode=OIDC_IDENTITY_MODE, identityIssuer=ISSUER,
-                homeAccount={"issuer": ISSUER, "owner": owner, "userId": OWNER_UID})
-    settings.write_text(json.dumps(data))
-    return settings
 
 
 def _params(key):
@@ -131,6 +118,64 @@ def test_public_send_rejects_legacy_recipient_before_writing_any_target(golden_d
     assert error.value.data == {"target": legacy}
     assert {table: queue_rows(app, table) for table in QUEUE_TABLES} == before
     assert not booted.daemon.user_delivery.requests
+
+
+def test_routine_alarm_and_report_replay_share_one_owner_receipt(golden_daemon, monkeypatch):
+    booted = boot(golden_daemon, monkeypatch)
+    app = booted.app
+    _pin(app, monkeypatch)
+    alarm = DispatchAlarm(app._inbox.alarm_emitter, app._workflow_deliver_user)
+    result = alarm.escalate(to=TARGET, text="timed out", reason="ROUTINE_ALARM",
+                            idempotency_key="duty-1", sender=ALPHA)
+    assert result.status == "delivered"
+    row, = app._inbox.pending_messages(TARGET)
+    assert row.sender == ALPHA
+    assert app._deliver_report_to_user(TARGET, "timed out", "duty-1", ALPHA)
+    assert [item.message_id for item in app._inbox.pending_messages(TARGET)] == [row.message_id]
+    assert settle(booted).sources(row.message_id) == ["inbox", "sender_copies"]
+    assert not app._inbox.pending_messages(TARGET)
+    assert not booted.daemon.user_delivery.requests
+
+
+@pytest.mark.parametrize("address", [TARGET, "user:" + OWNER])
+def test_routine_alarm_refuses_lost_binding_or_legacy_address(golden_daemon, monkeypatch, address):
+    booted = boot(golden_daemon, monkeypatch)
+    app = booted.app
+    settings = _pin(app, monkeypatch)
+    if address == TARGET:
+        data = json.loads(settings.read_text())
+        del data["homeAccount"]
+        settings.write_text(json.dumps(data))
+    alarm = DispatchAlarm(app._inbox.alarm_emitter, app._workflow_deliver_user)
+    result = alarm.escalate(to=address, text="timed out", reason="ROUTINE_ALARM",
+                            idempotency_key="refused", sender=ALPHA)
+    assert result.status == "failed"
+    assert not app._inbox.pending_messages(TARGET)
+    assert not booted.daemon.user_delivery.requests
+
+
+def test_local_socket_history_requires_the_current_bound_uid(golden_daemon, monkeypatch):
+    booted = boot(golden_daemon, monkeypatch)
+    app = booted.app
+    settings = _pin(app, monkeypatch)
+    sent = app.handle("message.send", {**_params("uid-history"), "to": [TARGET]})
+    settle(booted)
+
+    def history(participant):
+        return app.handle("message.history", {"from": participant, "conversationId": sent["conversationId"]},
+                          _trusted_message_origin="ipc")
+
+    entry, = history(TARGET)["entries"]
+    assert (entry["messageId"], entry["to"]) == (sent["messageId"], TARGET)
+    with pytest.raises(DaemonRequestError) as foreign:
+        history("user:u.ou_" + "d" * 32)
+    assert foreign.value.code == ipc_errors.SENDER_NOT_AUTHENTICATED
+    data = json.loads(settings.read_text())
+    del data["homeAccount"]
+    settings.write_text(json.dumps(data))
+    with pytest.raises(DaemonRequestError) as unbound:
+        history(TARGET)
+    assert unbound.value.code == ipc_errors.SENDER_NOT_AUTHENTICATED
 
 
 def test_public_uid_send_refuses_lost_binding_without_remote_fallback(golden_daemon, monkeypatch):

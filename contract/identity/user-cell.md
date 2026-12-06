@@ -158,12 +158,16 @@ account binding does not redirect this local send to a remote owner.
 An old `user:<owner>` wire target causes a request-level `TARGET_UNRESOLVED`
 with `data.target` naming the rejected target. This applies even when a valid
 recipient precedes it in the same request: no recipient receives a message.
+A valid UID denotes a person even when this home has no current binding. A
+send with a worker role to such a target fails with `DISPATCH_ROLE_MISMATCH`
+before any recipient is processed.
 
-Routine can prepare the canonical owner notification target only when the
-serving identity, current OIDC login and pinned home account agree on owner,
-issuer and subject. A missing or inconsistent binding yields no target; a
-display name is not a fallback. In UC10 this resolver is not on the send path:
-existing `escalate_to` values still drive delivery. The [isolated escalation
-check](../../scripts/verify/user_cell_routine_escalation.py) reads the legacy
-owner's history and the sending agent's receipt for the same message ID.
+A Routine or PAC report addressed to a person requires a canonical UID. For the local
+owner the daemon validates the serving account, active login and permanent
+binding, then sends as the owning agent through the same inbox path. A legacy
+target or lost binding does not fall back to a display name or remote push.
+The local operator can read that UID's history through the private socket
+only while the same UID remains bound. The [isolated escalation
+check](../../scripts/verify/user_cell_routine_escalation.py) compares the bound
+owner's history with the sending agent's receipt for the same message ID.
 The receipt records local queue delivery, not an external push or a human read.

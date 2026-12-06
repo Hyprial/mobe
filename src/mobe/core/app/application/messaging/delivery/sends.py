@@ -82,6 +82,7 @@ from mobe.kernel import (
     TARGET_KIND_UNKNOWN,
     TARGET_KIND_USER,
     canonical_user_uri,
+    is_user_id_segment,
 )
 if TYPE_CHECKING:
     from mobe.core.app.operations.watchdog_actor import AlertDeliveryOutcome
@@ -179,7 +180,7 @@ class _UserDeliveryMixin:
         message_id: str,
         sender: str | None = None,
     ) -> bool:
-        """Escalation delivery to a ``user:<owner>`` target.
+        """Deliver an escalation to the specified user's stable UID.
 
         This node's owner gets it from the owning agent
         (``_send_report_as_owning_agent``); another owner through the
@@ -194,11 +195,18 @@ class _UserDeliveryMixin:
             raise InboxIoError(
                 str(error), permanent=True, code=ipc_errors.INVALID_ARGUMENT
             ) from error
+        if not is_user_id_segment(user_target.owner):
+            raise InboxIoError("a report recipient requires a stable uid", permanent=True,
+                               code=ipc_errors.TARGET_UNRESOLVED)
+        try:
+            bound_target = self._routine_owner_notification_target()
+        except DaemonRequestError as error:
+            raise InboxIoError(str(error), permanent=True, code=error.code) from error
         request = UserDeliveryRequest(
             message_id=message_id,
             idempotency_key=f"workflow-escalate:{message_id}",
             owner=user_target.owner,
-            sender=sender or canonical_user_uri(self.owner),
+            sender=sender or bound_target,
             message=text,
             conversation_id="workflow",
         )
@@ -207,7 +215,7 @@ class _UserDeliveryMixin:
             recipient=recipient, text=text, conversation_id=request.conversation_id,
             idempotency_key=request.idempotency_key,
         )
-        if user_target.owner == self.owner:
+        if user_target.uri == bound_target:
             return self._send_report_as_owning_agent(request, sender)
         if self._user_delivery is None:
             raise InboxIoError(
@@ -237,7 +245,7 @@ class _UserDeliveryMixin:
         message_id: str,
         sender: str,
     ) -> bool:
-        """Delivery-layer ``user:<owner>`` split for run/PAC reports.
+        """Select local inbox or remote transport for run/PAC reports.
 
         Wired into ``InboxDeliveryIoAdapter`` so every report consumer — run
         reports, PAC notifications, legacy workflow effects — shares the one
@@ -323,7 +331,7 @@ class _UserDeliveryMixin:
                 "message.send",
                 {
                     "from": agent.uri,
-                    "to": [canonical_user_uri(self.owner)],
+                    "to": [canonical_user_uri(request.owner)],
                     "message": request.message,
                     "summary": summary_from_text(request.message),
                     "idempotencyKey": request.idempotency_key,

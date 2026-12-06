@@ -235,6 +235,17 @@ class _MessageSendMixin(_SendReceiptsMixin):
                 raise DaemonRequestError(
                     ipc_errors.TARGET_UNRESOLVED, "a user recipient requires a stable uid", {"target": target}
                 )
+        if caller.via == "session":
+            # The authenticated caller carries session-fence evidence.
+            # Authorize the same frozen canonical targets that delivery
+            # will use; resolving aliases again could select another actor.
+            # Keep #956's authenticated caller intact for message origin.
+            visibility_caller = self._visibility_identity(source)
+            self._enforce_send_to(visibility_caller, requested_targets)
+        if params.get("role") is not None:
+            for target in user_targets:
+                dispatch_gate(target=target, capabilities=USER_TARGET_FACTS,
+                              role=params["role"], emit=self._log, source="message.send")
         local_target = None
         if user_targets:
             uid = self._bound_inbox_uid()
@@ -243,13 +254,6 @@ class _MessageSendMixin(_SendReceiptsMixin):
             local_target = canonical_user_uri(uid)
             if local_target in requested_targets and self._local_delivery is None:
                 raise DaemonRequestError(ipc_errors.TARGET_UNRESOLVED, "local user inbox is unavailable")
-        if caller.via == "session":
-            # The authenticated caller carries session-fence evidence.
-            # Authorize the same frozen canonical targets that delivery
-            # will use; resolving aliases again could select another actor.
-            # Keep #956's authenticated caller intact for message origin.
-            visibility_caller = self._visibility_identity(source)
-            self._enforce_send_to(visibility_caller, requested_targets)
         raw_resources = params.get("resourcePaths")
         if isinstance(raw_resources, list) and raw_resources:
             if params.get("replyTo") is not None:
@@ -369,11 +373,6 @@ class _MessageSendMixin(_SendReceiptsMixin):
                         sender=source,
                         error=type(error).__name__,
                     )
-        if params.get("role") is not None:
-            for target in requested_targets:
-                if is_user_target(target):
-                    dispatch_gate(target=target, capabilities=USER_TARGET_FACTS,
-                                  role=params.get("role"), emit=self._log, source="message.send")
         spans: list[tuple[int, str]] = []
         for index, target in enumerate(requested_targets):
             _require_deliverable_send_target(target)
