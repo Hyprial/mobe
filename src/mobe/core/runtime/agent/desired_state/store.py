@@ -43,7 +43,6 @@ from .sessions import _DesiredStateSessionsMixin
 from .store_io import _DesiredStateStoreIoMixin
 from .services import ServiceConnection, ServiceGrantOrigin, ServiceRegistry
 from .settlements import _HarnessSettlementStoreMixin
-from .settlements.handover import _MemberHandoverStoreMixin, expire_staged_handovers
 from .bindings.store import ModelBindingStore
 from .bindings.schema import migrate_launch_reference
 
@@ -98,7 +97,6 @@ def _register_store(store: "DesiredStateStore") -> None:
 
 
 class DesiredStateStore(
-    _MemberHandoverStoreMixin,
     _HarnessSettlementStoreMixin,
     _DesiredStateSessionsMixin,
     _DesiredStateStoreIoMixin,
@@ -792,7 +790,7 @@ class DesiredStateStore(
                     rolled_back += 1
             state = self.load()
             deleted = len(state.lifecycle_receipts)
-            expired = expire_staged_handovers(state)
+            expired = state.expire_staged_handovers()
             if deleted or expired is not state:
                 self.save(replace(expired, lifecycle_receipts=()))
         return rolled_back, deleted
