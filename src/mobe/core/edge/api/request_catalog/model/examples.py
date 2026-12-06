@@ -6,8 +6,7 @@ from mobe.error import codes
 from mobe.kernel import MethodExample, MethodExampleError, MethodExampleSet
 
 _DIGEST = sha256(b"example-not-a-credential").hexdigest()
-CONFIG = {"authKind": "connection", "harness": "pi", "mode": "headless",
-          "model": "hy4-flash", "connectionRef": "example-connection", "configRevision": 1}
+CONFIG = {"harness": "pi", "mode": "headless", "model": "hy4-flash"}
 CONFIGURE = {"name": "worker", "operationId": "configure-example",
              "expectedBindingRevision": 0, "expectedCellRevision": 1, "configuration": CONFIG}
 CANCEL = {"name": "worker", "operationId": "configure-example", "expectedBindingRevision": 0}
@@ -18,7 +17,7 @@ RECEIPT = {"operationId": "configure-example", "phase": "finalized", "requestDig
            "expectedBindingRevision": 0, "resultBindingRevision": 1, "coordinationPhase": "applied",
            "expectedCellRevision": 1, "observedCellRevision": 2}
 SAVED = {**EMPTY, "binding": {"bindingRef": "mb.example", "bindingRevision": 1,
-         "configuration": {**CONFIG, "intentDigest": _DIGEST}}, "operation": RECEIPT,
+         "configuration": {"schemaVersion": 2, **CONFIG, "intentDigest": _DIGEST}}, "operation": RECEIPT,
          "cell": {"cellId": "c.example", "revision": 2, "intentMatches": True}}
 CANCELLED = {**EMPTY, "operation": {**RECEIPT, "phase": "cancelled",
              "resultBindingRevision": 0, "coordinationPhase": "compensated", "observedCellRevision": 3}}
