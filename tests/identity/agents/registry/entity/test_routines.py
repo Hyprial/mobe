@@ -234,21 +234,6 @@ def test_capmx_highest_tier_and_unknown(model, tier):
     assert not meets_tier(None, "fast")
 
 
-def test_capmx_headless_capabilities_and_json_list(tmp_path):
-    app = application(tmp_path)
-    app.handle("lifecycle.start", {
-        "provider": "pi", "name": "foo", "headless": True, "cwd": "/work",
-        "args": ["--provider", "kimi-coding", "--model", "k3"],
-    })
-    caps = app.agents.require("foo").capabilities
-    assert caps == {
-        **caps, "interactive": False, "harness": "pi", "provider": "kimi-coding",
-        "model": "k3", "tier": "strong", "proactive_send": True, "tool_injection": True,
-    }
-    assert isinstance(caps["updated_at_ms"], int)
-    assert app.handle("agent.list", {})["agents"][0]["capabilities"] == caps
-
-
 def test_agent_list_reports_shared_credential_divergence(tmp_path: Path) -> None:
     app = application(tmp_path)
     personality = tmp_path / "personality"
@@ -288,27 +273,6 @@ def test_agent_list_reports_shared_credential_divergence(tmp_path: Path) -> None
     diverged = app.handle("agent.list", {})["agents"][0]["sharedCredentials"][0]
     assert diverged["status"] == "error"
     assert diverged["code"] == "SHARED_CREDENTIAL_DIVERGED"
-
-
-def test_capmx_interactive_registration_refreshes_capabilities(tmp_path):
-    app = application(tmp_path)
-    app.handle("agent.create", {"name": "foo"})
-    assert app.agents.require("foo").capabilities == {}  # old rows remain unknown
-    params = {
-        "actor": URI, "sessionRef": "capmx-session", "cwd": "/work",
-        "command": ["claude", "--model", "fable"],
-        "source": "claude-channel", "runtime": "claude_interactive",
-    }
-    app.handle("session.register", params)
-    caps = app.agents.require("foo").capabilities
-    assert caps["interactive"] is True
-    assert caps["tier"] == "super"
-    assert caps["harness"] == "claude"
-    assert caps["tool_injection"] is True
-    app.handle("session.register", {**params, "command": ["claude", "--model", "sonnet"]})
-    updated = app.agents.require("foo").capabilities
-    assert updated["tier"] == "fast"
-    assert updated["updated_at_ms"] >= caps["updated_at_ms"]
 
 
 def test_capmx_codex_interactive_sends_and_injects_natively():

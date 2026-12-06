@@ -158,6 +158,51 @@ def test_headless_start_persists_launch_selection(
     assert stored.status == "running"
 
 
+def test_headless_start_publishes_capabilities_in_agent_list(app, pinned_binary, lifecycle_host, tmp_path):
+    from tests.daemon.harnesses.actors.authority.support import _Launcher
+
+    launcher = _Launcher()
+    lifecycle_host(launcher.start)
+    started = app.handle("agent.start", {
+        "name": "worker", "harness": "pi", "mode": "headless", "cwd": str(tmp_path),
+        "provider": "kimi-coding", "model": "k3",
+    })
+    assert started["running"] and len(launcher.processes) == 1
+    caps = app.agents.require("worker").capabilities
+    assert caps == {
+        **caps, "interactive": False, "harness": "pi", "provider": "kimi-coding",
+        "model": "k3", "tier": "strong", "proactive_send": True, "tool_injection": True,
+    }
+    assert isinstance(caps["updated_at_ms"], int)
+    listed, = app.handle("agent.list", {})["agents"]
+    assert listed["capabilities"] == caps
+
+
+def test_interactive_start_refreshes_capabilities_for_same_agent(app, pinned_binary, lifecycle_host, tmp_path):
+    from tests.daemon.harnesses.actors.authority.support import _Launcher
+
+    launcher = _Launcher()
+    lifecycle_host(launcher.start)
+    app.handle("agent.create", {"name": "worker"})
+    agent = app.agents.require("worker")
+    assert agent.capabilities == {}
+    params = {"name": "worker", "harness": "claude", "mode": "interactive", "cwd": str(tmp_path)}
+    assert app.handle("agent.start", {**params, "model": "fable"})["running"]
+    caps = app.agents.require("worker").capabilities
+    assert caps["interactive"] is True
+    assert caps["model"] == "fable" and caps["tier"] == "super"
+    assert caps["harness"] == "claude"
+    assert caps["tool_injection"] is True
+
+    assert app.handle("agent.stop", {"name": "worker"})["ok"]
+    assert app.handle("agent.start", {**params, "model": "sonnet"})["running"]
+    updated = app.agents.require("worker")
+    assert updated.agent_id == agent.agent_id
+    assert len(launcher.processes) == 2
+    assert updated.capabilities["model"] == "sonnet" and updated.capabilities["tier"] == "fast"
+    assert updated.capabilities["updated_at_ms"] >= caps["updated_at_ms"]
+
+
 @pytest.mark.parametrize("target", ["worker", "editor"])
 def test_stopped_member_is_confirmed_running_then_explicitly_stopped(app, lifecycle_host, tmp_path, target):
     from mobe.kernel import HarnessLaunchSpec
