@@ -216,3 +216,79 @@ def test_agent_create_reports_model_configuration_without_rolling_back_identity(
     assert partial["created"] is True
     assert partial["modelConfiguration"]["state"] == "failed"
     assert app.agents.require("new-without-cell") is not None
+
+    replay = METHOD_REGISTRY.invoke(
+        app,
+        "agent.create",
+        {
+            "name": "worker",
+            "existing": "reuse",
+            "modelConfiguration": {
+                "model": "qwen3.7-flash",
+                "harness": "pi",
+                "mode": "headless",
+                "operationId": "agent-create:model:configured",
+            },
+        },
+        trusted_message_origin="ipc",
+    )
+    assert replay["modelConfiguration"]["state"] == "configured"
+    assert replay["modelConfiguration"]["operationId"] == "agent-create:model:configured"
+
+    conflict = METHOD_REGISTRY.invoke(
+        app,
+        "agent.create",
+        {
+            "name": "worker",
+            "existing": "reuse",
+            "modelConfiguration": {
+                "model": "hy4-flash",
+                "harness": "pi",
+                "mode": "headless",
+                "operationId": "agent-create:model:configured",
+            },
+        },
+        trusted_message_origin="ipc",
+    )
+    assert conflict["modelConfiguration"]["state"] == "failed"
+    assert conflict["modelConfiguration"]["error"]["code"] == "MODEL_CONFIGURATION_CONFLICT"
+
+
+def test_agent_create_keeps_partial_result_for_unexpected_model_failure(configured, monkeypatch):
+    from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+
+    original = METHOD_REGISTRY.invoke
+
+    def fail_model(app, method, params, **kwargs):
+        if method == "agent.model.configure":
+            raise ValueError("provider adapter failed")
+        return original(app, method, params, **kwargs)
+
+    monkeypatch.setattr(METHOD_REGISTRY, "invoke", fail_model)
+    app = configured[0]
+    result = METHOD_REGISTRY.invoke(
+        app,
+        "agent.create",
+        {
+            "name": "unexpected-failure",
+            "modelConfiguration": {
+                "model": "qwen3.7-flash",
+                "harness": "pi",
+                "mode": "headless",
+                "operationId": "agent-create:model:unexpected",
+            },
+        },
+        trusted_message_origin="ipc",
+    )
+    assert result["created"] is True
+    assert result["modelConfiguration"] == {
+        "operationId": "agent-create:model:unexpected",
+        "state": "failed",
+        "binding": None,
+        "error": {
+            "code": "DAEMON_ERROR",
+            "phase": "bind",
+            "reason": "configuration-failed",
+        },
+    }
+    assert app.agents.require("unexpected-failure") is not None

@@ -309,7 +309,10 @@ _CREATE_PARAMS = {
             "additionalProperties": False,
             "description": (
                 "Optional logical model selection. Creation keeps the agent "
-                "identity when this configuration cannot be completed."
+                "identity when this configuration cannot be completed. The "
+                "current S2 runtime admits pi/headless; other declared "
+                "combinations return a failed partial result until their "
+                "runtime support is delivered."
             ),
         },
     },
@@ -817,12 +820,27 @@ def _configure_created_agent(
     }
     try:
         agent = app.agents.require(params["name"])
+        state = app.desired_state.model_binding_store.status(agent.agent_id, agent.uri)
+        existing = next(
+            (row for row in state.operations if row.operation_id == operation_id),
+            None,
+        )
         runtime = getattr(app, "_cell_runtime", None)
         cell = None if runtime is None else runtime.lookup(agent.cell_id)
-        if cell is None:
+        if existing is None and cell is None:
             return {**result, "modelConfiguration": status}
-        state = app.desired_state.model_binding_store.status(agent.agent_id, agent.uri)
         from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+
+        expected_binding = (
+            existing.expected_revision
+            if existing is not None
+            else state.binding.binding_revision if state.binding is not None else 0
+        )
+        expected_cell = (
+            existing.coordination.expected_revision
+            if existing is not None and existing.coordination is not None
+            else cell.revision
+        )
 
         model_result = METHOD_REGISTRY.invoke(
             app,
@@ -830,10 +848,8 @@ def _configure_created_agent(
             {
                 "name": params["name"],
                 "operationId": operation_id,
-                "expectedBindingRevision": (
-                    state.binding.binding_revision if state.binding is not None else 0
-                ),
-                "expectedCellRevision": cell.revision,
+                "expectedBindingRevision": expected_binding,
+                "expectedCellRevision": expected_cell,
                 "configuration": configuration,
             },
             trusted_message_origin=trusted_message_origin,
@@ -847,6 +863,8 @@ def _configure_created_agent(
             "error": None,
         }
     except DaemonRequestError as error:
+        status["error"] = _configuration_error(error)
+    except Exception as error:  # noqa: BLE001 - identity must survive adapter failures
         status["error"] = _configuration_error(error)
     return {**result, "modelConfiguration": status}
 
