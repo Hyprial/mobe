@@ -201,9 +201,18 @@ function inheritedFailure(card, pr) {
     words[0] === "基线对照" && words[2] === pr.head)?.[3] === run;
 }
 
+function stackedCi(card, pr) {
+  if (!pr?.base.startsWith("feat/user-cell-")) return null;
+  const record = [...card.notes].reverse().map(note=>bodyOf(note).split(/\s+/))
+    .find(words=>words[0] === "CI" && words[2] === pr.head);
+  const run = record?.[1] === "PASS" ? record[3] : null;
+  const prefix = repo + "/actions/runs/";
+  return run?.startsWith(prefix) && /^\d+(\/attempts\/\d+)?$/.test(run.slice(prefix.length)) ? run : null;
+}
+
 function canStack(card, pr, github) {
   return !github.error && /^UC\d+[a-z]?$/.test(card.id) && card.stage !== "maybe" && pr?.state === "OPEN"
-    && !pr.draft && pr.base === "dev" && /^[a-f0-9]{40}$/.test(pr.head)
+    && !pr.draft && (pr.base === "dev" || Boolean(stackedCi(card,pr))) && /^[a-f0-9]{40}$/.test(pr.head)
     && (["SUCCESS","PENDING","EXPECTED","IN_PROGRESS","QUEUED"].includes(ciState(pr)) || inheritedFailure(card, pr))
     && verdict(card,"cc-user-cell-review",pr.head) === "PASS";
 }
@@ -223,7 +232,11 @@ function review(card, role, head) {
   return previousHead ? "旧提交 " + short(previousHead) + " · 待重审" : "待登记";
 }
 
-function ci(pr) {
+function ci(pr, card) {
+  if (card && !pr?.ci && !pr?.commitCi) {
+    const run = stackedCi(card,pr);
+    if (run) return link(run,"四分片通过 · Kanban 核验");
+  }
   if (!pr?.ci) return element("span","待核实","muted");
   const details = element("details");
   details.dataset.key = "ci-" + pr.number;
@@ -309,8 +322,10 @@ function entry(card, github, byId) {
     const dependencyPr = github.prs?.[asNum(dependency.artifact)];
     return !archived(dependency) && !mergedDev(dependencyPr) && !canStack(dependency,dependencyPr,github);
   });
-  const green = pr?.state === "OPEN" && ciState(pr) === "SUCCESS" && card.handoff === "待合并"
-    && pr.checks.some(check=>check.result === "SUCCESS") && verdict(card,"CI",pr.head) === "PASS";
+  const checked = ciState(pr) === "SUCCESS" && pr.checks.some(check=>check.result === "SUCCESS");
+  const dispatched = !pr?.ci && !pr?.commitCi && stackedCi(card,pr);
+  const green = pr?.state === "OPEN" && card.handoff === "待合并" && (checked || dispatched)
+    && verdict(card,"CI",pr.head) === "PASS" && verdict(card,"本机复核",pr.head) === "PASS";
   const released = canStack(card,pr,github) && (green || inheritedFailure(card, pr));
   const done = archived(card) && mergedDev(pr);
   const busy = !released && !mergedDev(pr) && !done && card.stage !== "maybe" && !archived(card) && (card.stage === "doing" || pr?.state === "OPEN" || (number && !pr));
@@ -387,7 +402,7 @@ function paint(board) {
   function prRow(e) {
     const {pr,card} = e;
     return [card.id,link(card.artifact,"#"+e.number),commit(pr?.head),review(card,"本机复核",pr?.head),
-            review(card,"cc-user-cell-review",pr?.head),ci(pr),badge(e.label,e.color)];
+            review(card,"cc-user-cell-review",pr?.head),ci(pr,card),badge(e.label,e.color)];
   }
   table("prs",columns,main.filter(e=>e.number && (!e.pr || e.pr.state==="OPEN")).map(prRow),"当前没有已关联的在途实施 PR。");
   table("merged",[...columns,"合并提交"],merged.map(e=>[...prRow(e),commit(e.pr.merge)]),"当前没有已合入 dev 的实施 PR。");
