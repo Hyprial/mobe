@@ -45,11 +45,32 @@ class SpaceProtectedDocument:
     def __post_init__(self) -> None:
         if any(not isinstance(value, str) or not value for value in (self.path, self.node_id, self.doc_id)):
             raise ValueError("invalid protected document binding")
-        if not isinstance(self.authors, (tuple, list)) or any(
-            not isinstance(author, str) or not author for author in self.authors
-        ) or len(set(self.authors)) != len(self.authors):
-            raise ValueError("invalid protected document authors")
-        object.__setattr__(self, "authors", tuple(sorted(self.authors)))
+        object.__setattr__(self, "authors", _protected_authors(self.authors))
+
+
+def _protected_authors(authors: tuple[str, ...]) -> tuple[str, ...]:
+    if not isinstance(authors, (tuple, list)) or any(
+        not isinstance(author, str) or not author for author in authors
+    ) or len(set(authors)) != len(authors):
+        raise ValueError("invalid protected authors")
+    return tuple(sorted(authors))
+
+
+@dataclass(frozen=True, slots=True)
+class SpaceProtectedSection:
+    """Bind a protected directory root and restrict its descendants' writers."""
+
+    root_path: str
+    root_node_id: str
+    root_author: str
+    authors: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        if any(not isinstance(value, str) or not value for value in (
+            self.root_path, self.root_node_id, self.root_author,
+        )):
+            raise ValueError("invalid protected section binding")
+        object.__setattr__(self, "authors", _protected_authors(self.authors))
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +88,7 @@ class SpaceAdmissionSnapshot:
     member_revision: str
     members: tuple[tuple[str, AccessMode], ...]
     documents: tuple[SpaceProtectedDocument, ...] = ()
+    sections: tuple[SpaceProtectedSection, ...] = ()
 
     def __post_init__(self) -> None:
         if any(not isinstance(value, str) or not value for value in (
@@ -88,6 +110,13 @@ class SpaceAdmissionSnapshot:
         ):
             raise ValueError("invalid or duplicated protected document binding")
         object.__setattr__(self, "documents", tuple(sorted(documents, key=lambda rule: rule.path)))
+        sections = tuple(self.sections)
+        if any(type(rule) is not SpaceProtectedSection for rule in sections) or any(
+            len({getattr(rule, key) for rule in sections}) != len(sections)
+            for key in ("root_path", "root_node_id")
+        ):
+            raise ValueError("invalid or duplicated protected section binding")
+        object.__setattr__(self, "sections", tuple(sorted(sections, key=lambda rule: rule.root_path)))
 
     @property
     def digest(self) -> str:
@@ -95,5 +124,9 @@ class SpaceAdmissionSnapshot:
         fields = (self.space_id, self.owner, self.version, self.member_revision, self.members)
         if self.documents:
             fields += (tuple((rule.path, rule.node_id, rule.doc_id, rule.authors) for rule in self.documents),)
+        if self.sections:
+            fields += ({"sections": tuple(
+                (rule.root_path, rule.root_node_id, rule.root_author, rule.authors) for rule in self.sections
+            )},)
         encoded = json.dumps(fields, separators=(",", ":")).encode("ascii")
         return sha256(encoded).hexdigest()

@@ -10,6 +10,7 @@ from .storage import (
     SpaceMember,
     SpaceMembersSnapshot,
     SpaceProtectedDocument,
+    SpaceProtectedSection,
 )
 from .user_delivery import (
     FencedBeforeAdmission,
@@ -73,6 +74,7 @@ __all__ = [
     "SpaceMember",
     "SpaceMembersSnapshot",
     "SpaceProtectedDocument",
+    "SpaceProtectedSection",
     "FencedBeforeAdmission",
     "HandoffError",
     "ReceivingJournal",

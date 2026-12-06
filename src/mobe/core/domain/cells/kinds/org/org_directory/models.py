@@ -17,6 +17,13 @@
 # ``protected_directory_author_allowed``.  Dropping that acceptance changes
 # how those callers answer such ids, a behaviour change left to its own
 # decision (F5 report).
+# OrgFS admission section roots (2026-12-07): the grants directory is part of
+# this protected-directory layout.  ``SERVICE_GRANTS_ROOT`` and
+# ``DECLARABLE_SECTION_ROOTS`` (each directory a space owner may declare as a
+# protected section root, mapped to its section; only the grants directory
+# today) are defined once in the kernel and re-exported here as the same
+# objects.  The directory store and the OrgFS admission policy take them from
+# the kernel; neither restates the path.
 """Organization directory semantics: devices, org names, space naming.
 
 Pure model plus naming rules — no storage, no daemon imports.  The storage
@@ -60,6 +67,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
+from mobe.kernel import DECLARABLE_SECTION_ROOTS, SERVICE_GRANTS_ROOT
 from mobe.kernel import (
     canonical_user_uri,
     is_agent_id_segment,
@@ -73,6 +81,8 @@ __all__ = [
     "INVITES_DIR",
     "LEAVES_DIR",
     "PEOPLE_DIR",
+    "SERVICE_GRANTS_ROOT",
+    "DECLARABLE_SECTION_ROOTS",
     "ORG_META_DOC",
     "ORG_SPACE_PREFIX",
     "DirectoryDevice",

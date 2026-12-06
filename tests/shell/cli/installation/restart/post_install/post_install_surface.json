@@ -162,7 +162,7 @@
     "mobe.kernel.impl.contracts.daemon.daemon_launch",
     "mobe.kernel.impl.contracts.ports"
   ],
-  "primedModuleCount": 458,
+  "primedModuleCount": 459,
   "primedModules": [
     "mobe",
     "mobe.biz",
@@ -570,6 +570,7 @@
     "mobe.kernel.impl.contracts.pac_gc",
     "mobe.kernel.impl.contracts.ports",
     "mobe.kernel.impl.contracts.reserved_actors",
+    "mobe.kernel.impl.contracts.section_roots",
     "mobe.kernel.impl.facts",
     "mobe.kernel.impl.facts.capabilities",
     "mobe.kernel.impl.facts.cost_counters",

@@ -8,9 +8,10 @@ from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator import LocalOrgFs, MemoryStores
 from mobe.core.edge.adapters.storage.replicated_spaces.membership import Accepted, Pending, Rejected
 from mobe.core.edge.adapters.storage.replicated_spaces.membership.snapshot import RemoteCandidate
-from mobe.core.runtime.ports import SpaceAdmissionSnapshot, SpaceProtectedDocument
 from mobe.core.edge.adapters.storage.replicated_spaces.state.fileops import FileOps
 from mobe.core.edge.adapters.storage.replicated_spaces.state.files import FileStateStore
+from mobe.core.runtime.ports import SpaceAdmissionSnapshot, SpaceProtectedDocument, SpaceProtectedSection
+from mobe.identity import protected_directory_node_id
 
 
 OWNER = "user:space-owner"
@@ -328,6 +329,130 @@ def test_controller_can_install_a_rule_bound_to_a_committed_protected_document(r
     owner.install_admission_snapshot(space_id, second, expected_version=1)
     owner.write_text(space_id, path, '{"deviceId":"laptop"}')
     assert owner.read_text(space_id, path)[0] == '{"deviceId":"laptop"}'
+
+
+def test_owner_can_declare_section_before_its_first_root_without_gaining_member_writes(replica):
+    owner = replica()
+    space_id = owner.create_space("group-acme").space_id
+    owner.invite(space_id, MEMBER)
+    owner.mkdir(space_id, "directory")
+    path = "directory/service-grants"
+    root_id = protected_directory_node_id(space_id, path, space_owner=OWNER)
+    section = SpaceProtectedSection(path, root_id, OWNER, ())
+    first = replace(_policy(owner, space_id, 1, ((OWNER, "rw"), (MEMBER, "rw"))), sections=(section,))
+    for invalid in (replace(section, root_author=MEMBER), replace(section, root_node_id="other-root")):
+        with pytest.raises(OrgFsError, match="protected-path"):
+            owner.install_admission_snapshot(space_id, replace(first, sections=(invalid,)), expected_version=None)
+    owner.install_admission_snapshot(space_id, first, expected_version=None)
+    owner.close_effects()
+
+    member = replica(MEMBER)
+    member.load_space(space_id)
+    with pytest.raises(OrgFsError, match="protected-path"):
+        member.mkdir(space_id, path)
+    member.close_effects()
+
+    owner = replica()
+    owner.load_space(space_id)
+    assert owner.read_admission_snapshot(space_id) == first
+    with pytest.raises(OrgFsError, match="protected-path"):
+        owner.write_text(space_id, path, "root must be a directory")
+    assert owner.mkdir(space_id, path).node_id == root_id
+    owner.close_effects()
+
+    member = replica(MEMBER)
+    member.load_space(space_id)
+    personal = f"{path}/space-member"
+    with pytest.raises(OrgFsError, match="protected-path"):
+        member.mkdir(space_id, personal)
+    member.close_effects()
+
+    owner = replica()
+    owner.load_space(space_id)
+    second = replace(first, version=2, sections=(replace(section, authors=(OWNER, MEMBER)),))
+    owner.install_admission_snapshot(space_id, second, expected_version=1)
+    owner.close_effects()
+
+    member = replica(MEMBER)
+    member.load_space(space_id)
+    member.mkdir(space_id, personal)
+    grant = f"{personal}/grant.json"
+    member.write_text(space_id, grant, "member grant")
+    member.close_effects()
+
+    owner = replica()
+    owner.load_space(space_id)
+    with pytest.raises(OrgFsError, match="protected-path"):
+        owner.write_text(space_id, grant, "not delegated")
+    assert owner.read_text(space_id, grant)[0] == "member grant"
+
+
+def test_staged_section_checks_root_and_descendant_writes(replica):
+    proofs = {}
+    owner = replica(remote_writer_verifier=proofs.get)
+    space_id = owner.create_space("group-acme").space_id
+    owner.invite(space_id, MEMBER)
+    owner.mkdir(space_id, "directory")
+    path = "directory/service-grants"
+    root_id = protected_directory_node_id(space_id, path, space_owner=OWNER)
+    section = SpaceProtectedSection(path, root_id, OWNER, ())
+    first = replace(_policy(owner, space_id, 1, ((OWNER, "rw"), (MEMBER, "rw"))), sections=(section,))
+    owner.install_admission_snapshot(space_id, first, expected_version=None)
+    receiver = owner.sync_host(space_id)
+    origin = LocalOrgFs(author=OWNER)
+    try:
+        origin.begin_join(space_id)
+        sender = origin.sync_host(space_id)
+        for doc in ("meta", "tree"):
+            update, vector = receiver.read_update(doc, b"\x00")
+            assert sender.apply_remote(doc, update, vector, "relay") == Accepted()
+        origin.complete_join(space_id)
+
+        def candidate(doc, installed):
+            since = receiver.read_vectors((doc,)).get(doc, b"\x00")
+            update, vector = sender.read_update(doc, since)
+            return RemoteCandidate(space_id, doc, update, vector, "relay", installed.version, installed.digest)
+
+        def apply(key):
+            return receiver.apply_remote(key.doc_id, key.update, key.expected_vector, key.supplier)
+
+        origin.mkdir(space_id, path)
+        root_update = candidate("tree", first)
+        proofs[root_update] = MEMBER
+        assert apply(root_update).code == "protected-path"
+        proofs[root_update] = OWNER
+        assert apply(root_update) == Accepted()
+        assert owner.resolve(space_id, path)[0].node_id == root_id
+
+        personal = f"{path}/space-owner"
+        origin.mkdir(space_id, personal)
+        grant = f"{personal}/grant.json"
+        doc = origin.write_text(space_id, grant, "grant").doc_id
+        descendant = candidate("tree", first)
+        proofs[descendant] = OWNER
+        assert apply(descendant).code == "protected-path"
+        assert owner.resolve(space_id, path)[0].node_id == root_id
+        with pytest.raises(OrgFsError, match="unknown-doc"):
+            owner.resolve(space_id, personal)
+
+        second = replace(first, version=2, sections=(replace(section, authors=(OWNER,)),))
+        owner.install_admission_snapshot(space_id, second, expected_version=1)
+        descendant = candidate("tree", second)
+        proofs[descendant] = OWNER
+        assert apply(descendant) == Accepted()
+        third = replace(first, version=3)
+        owner.install_admission_snapshot(space_id, third, expected_version=2)
+        body = candidate(doc, third)
+        proofs[body] = OWNER
+        assert apply(body).code == "protected-path"
+        fourth = replace(second, version=4)
+        owner.install_admission_snapshot(space_id, fourth, expected_version=3)
+        body = candidate(doc, fourth)
+        proofs[body] = OWNER
+        assert apply(body) == Accepted()
+        assert owner.read_text(space_id, grant)[0] == "grant"
+    finally:
+        origin.close_effects()
 
 
 def test_protected_content_checks_independent_writer_even_with_no_new_author(replica):

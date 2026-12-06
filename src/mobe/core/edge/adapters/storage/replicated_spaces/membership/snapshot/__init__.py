@@ -9,7 +9,13 @@ from pycrdt import Doc
 
 from mobe.core.edge.adapters.storage.replicated_spaces.membership.policy import read_member_rows
 from mobe.core.edge.adapters.storage.replicated_spaces.membership.staged import decode_vector
-from mobe.core.runtime.ports import SpaceAdmissionSnapshot, SpaceMember, SpaceMembersSnapshot, SpaceProtectedDocument
+from mobe.core.runtime.ports import (
+    SpaceAdmissionSnapshot,
+    SpaceMember,
+    SpaceMembersSnapshot,
+    SpaceProtectedDocument,
+    SpaceProtectedSection,
+)
 
 
 @runtime_checkable
@@ -61,6 +67,8 @@ def encode_snapshot(value: SpaceAdmissionSnapshot) -> bytes:
     payload = asdict(value)
     if not value.documents:
         del payload["documents"]
+    if not value.sections:
+        del payload["sections"]
     return _canonical({"schema": 1, "snapshot": payload, "digest": value.digest})
 
 
@@ -77,10 +85,13 @@ def load_snapshot(store: object, space_id: str) -> SpaceAdmissionSnapshot | None
     if not isinstance(payload, dict):
         raise ValueError("invalid admission snapshot payload")
     documents = payload.get("documents", [])
-    if not isinstance(documents, list):
-        raise ValueError("invalid protected document table")
+    sections = payload.get("sections", [])
+    if not isinstance(documents, list) or not isinstance(sections, list):
+        raise ValueError("invalid protected binding table")
     snapshot = SpaceAdmissionSnapshot(**{
-        **payload, "documents": tuple(SpaceProtectedDocument(**rule) for rule in documents),
+        **payload,
+        "documents": tuple(SpaceProtectedDocument(**rule) for rule in documents),
+        "sections": tuple(SpaceProtectedSection(**rule) for rule in sections),
     })
     if snapshot.space_id != space_id or snapshot.digest != data["digest"]:
         raise ValueError("local admission record does not match the space or digest")

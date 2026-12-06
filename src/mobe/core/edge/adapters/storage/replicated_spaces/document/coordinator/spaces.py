@@ -528,7 +528,7 @@ class StateSpaces:
         if any(principal not in active or (mode == "rw" and active[principal] != "rw")
                for principal, mode in snapshot.members):
             raise OrgFsError("not-a-member", {"spaceId": space_id})
-        self._validate_admission_documents(space, snapshot)
+        self._validate_admission_bindings(space, snapshot)
         store = registry.store
         if not isinstance(store, AdmissionState):
             raise OrgFsError("unavailable", {"reason": "admission-store-unavailable"})
@@ -544,10 +544,22 @@ class StateSpaces:
         self._notify_meta_watchers(space)
         return snapshot
 
-    def _validate_admission_documents(self, space: _Space, snapshot: SpaceAdmissionSnapshot) -> None:
-        if not snapshot.documents:
+    def _validate_admission_bindings(self, space: _Space, snapshot: SpaceAdmissionSnapshot) -> None:
+        if not snapshot.documents and not snapshot.sections:
             return
         legacy = ProtectionPolicy.from_view(AdmissionViewOf(self, space))
+        for binding in snapshot.sections:
+            path = binding.root_path
+            if not legacy.valid_section(binding):
+                raise OrgFsError("protected-path", {"path": path, "reason": "invalid-admission-binding"})
+            try:
+                root = self._one(space, path)
+            except OrgFsError as error:
+                if error.code != "unknown-doc":
+                    raise OrgFsError("protected-path", {"path": path, "reason": "invalid-admission-binding"}) from error
+            else:
+                if root.node_id != binding.root_node_id or root.kind != "dir":
+                    raise OrgFsError("protected-path", {"path": path, "reason": "invalid-admission-binding"})
         for binding in snapshot.documents:
             path = binding.path
             node = space.nodes.get(binding.node_id)
@@ -646,11 +658,16 @@ class StateSpaces:
     def _write_view(self, space: _Space) -> tuple[AdmissionViewOf, ProtectionPolicy]:
         view = AdmissionViewOf(self, space)
         snapshot = self._registry(space.info.space_id).admission_snapshot
-        return view, ProtectionPolicy.from_view(view, documents=snapshot.documents if snapshot else ())
+        if snapshot is None:
+            return view, ProtectionPolicy.from_view(view)
+        return view, ProtectionPolicy.from_view(view, documents=snapshot.documents, sections=snapshot.sections)
 
     def _check_row_write(self, space: _Space, node: _Node, extra_paths: tuple[str, ...] = ()) -> None:
         view, policy = self._write_view(space)
-        paths = tuple(path for path in (self._path(space, node.node_id), *extra_paths) if path)
+        current_path = self._path(space, node.node_id)
+        paths = tuple(path for path in (current_path, *extra_paths) if path)
+        if reason := policy.section_root_error(current_path, node.kind):
+            raise OrgFsError("protected-path", {"path": current_path, "reason": reason})
         check_local_write(
             self.author,
             LocalWrite("tree", paths=paths, node_ids=(node.node_id,), doc_id=node.doc_id),
