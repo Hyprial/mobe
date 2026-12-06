@@ -58,8 +58,7 @@ its companion `.sha256` object contains the script hash.
 
 ## Direct R2 publication and drift check
 
-`release-install-scripts.yml` runs on relevant `dev` changes and manual `dev` dispatches.
-It generates and uploads only `install.sh`, `install.sh.sha256`, `install.ps1`,
+`release-install-scripts.yml` only accepts a manual `workflow_dispatch` on `dev`; pushes do not publish installers. Its `dry_run` input defaults to `true`, and only an explicit `dry_run=false` may write. The write path generates and uploads only `install.sh`, `install.sh.sha256`, `install.ps1`,
 and `install.ps1.sha256`, each script before its checksum. The final drift check runs after a write attempt even if publication failed; it compares anonymous public reads
 with the checkout bytes. The drift command needs no R2 credentials:
 
