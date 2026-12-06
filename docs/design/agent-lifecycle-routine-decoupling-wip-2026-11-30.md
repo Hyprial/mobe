@@ -1,6 +1,6 @@
 # Agent 生命周期与 routine 解耦
 
-[设计 PR #127](/../../pull/127) 持续追踪本线。开发由 `codex-routine-detach` 承担，独立审核由 `cc-routine-detach-review` 承担。设计和验收条件随本 PR 版本化。实施依赖、开工条件和收口流程见[实施台账](routine-detach/implementation-tracker.md)。
+截至 2026-12-06，RD01–RD08 已全部合入 `dev`。普通受管 agent 在创建和启动时由 daemon 准备 home，零条 routine 时仍能收发消息。显式业务 routine 暂停后停止新派单，原有任务可按原请求结算。逐片合并提交、CI 对照和隔离演练见[实施台账](routine-detach/implementation-tracker.md#合并证据)。开发由 `codex-routine-detach` 承担，独立审核由 `cc-routine-detach-review` 承担。[设计 PR #127](/../../pull/127)
 
 2026-11-29/30 的现场与对应代码位置保存在 §1、§2 和 §7。以下历史行号和运行读数仅对应当时的版本。§3 起记录 2026-12-04 按架构留言和 Owner 讨论修订的目标行为。[11 月 30 日原稿](/../71a9e86cf47c0177d6d3756b2e94ae168a6c4af3/docs/design/agent-lifecycle-routine-decoupling-wip-2026-11-30.md)
 

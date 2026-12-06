@@ -62,3 +62,9 @@ Git 保存范围、可复验的验收条件和最终合并证据。本机 Kanban
 | RD04 | `3dbae6d7` | `f3b9bc83` | `fa334c24` | PR 与基线的 6 项失败相同，新增 0。[#215 合入记录](/../../pull/215#issuecomment-7419038168) |
 | RD05 | `5ec60306` | `61cc4223` | `352408b1` | PR 与基线的四分片均通过。[#231 合入记录](/../../pull/231#issuecomment-7420891147) |
 | RD06 | `a59788d8` | `ee0ca3c4` | `b4e8290d` | PR 四分片共 33,675 项，0 失败或错误，对照 dev 有 1 项失败。[#238 合入记录](/../../pull/238#issuecomment-7421823724) |
+| RD07 | `a5168023` | `a5168023` | `6fcafb89` | gate 13/13 通过。前次分派超时在干净 dev 上也能复现。[正式 CI](https://github.com/Hyprial/mobe/actions/runs/47591247897/attempts/2) · [#289 交接](/../../pull/289#issuecomment-7449252672) |
+| RD08 | `a390a0b6` | `a390a0b6` | `0cba31eb` | gate 8/8 通过。早先的 GUI 信号超时和 CLI 临时目录清理失败记录在交接中。[正式 CI](https://github.com/Hyprial/mobe/actions/runs/47536347136/attempts/3) · [#292 交接](/../../pull/292#issuecomment-7440947438) |
+
+2026-12-06，Owner 依次合入 #289、#292。`0cba31eb` 的第一父提交为 `6fcafb89`，上表八个合并提交均在此版本的历史中。cc 在 #289 最终 head 上通过 394 项焦点测试，在两片组合树 `3bca30fa` 上通过 RD08 的 108 项焦点测试和 E2E-016。实际合并树 `57b36693` 与该组合树的四处文件差异均来自 #259 的架构评审工作流、脚本、测试和指南。[组合验证](/../../pull/292#issuecomment-7449245850)
+
+E2E-016 在隔离 daemon 中验证了创建回执、home 就绪、Cell 登记、零 routine 收件，以及显式业务 routine 跨重启结算。存量 routine 的识别、停用和恢复在数据库副本上演练。生产数据和真实模型未参与本次演练。#127 的最终独审、CI 和文档合并 SHA 记录在计划 PR 和看板 CLOSE 卡。
