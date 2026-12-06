@@ -132,6 +132,9 @@ Both login completion modes commit the same zero-member User Cell after the
 identity transaction has committed a trusted issuer, subject and login generation.
 A device, organization, Agent or model connection is unnecessary. The daemon replays
 the local commit on startup after an interruption, before starting the actor runtime.
+After restore, the daemon starts serving without creating a per-host user
+Agent or scheduling a Routine for that Agent. Restore does not delete existing
+agent records or erase old messages.
 Recovery is fail-closed: an inconsistent pinned home binding or an unreadable,
 incompatible or unwritable cache stops startup with `daemon.start.failed`. The
 diagnostic code is `USER_CELL_AUTHORITY_UNBOUND` for a missing or inconsistent

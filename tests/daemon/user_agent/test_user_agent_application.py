@@ -44,7 +44,7 @@ def _ensured(tmp_path: Path):  # type: ignore[no-untyped-def]
     return app, agent
 
 
-def test_an_existing_owner_gets_the_user_agent_at_the_next_start(tmp_path: Path) -> None:
+def test_explicit_legacy_ensure_preserves_an_existing_record(tmp_path: Path) -> None:
     app, agent = _ensured(tmp_path)
 
     assert run_user_agent_ensure(app) == PRESENT
@@ -188,7 +188,7 @@ def test_the_user_agent_cannot_be_destroyed(tmp_path: Path) -> None:
     assert app.agents.get(agent.uri) is not None
 
 
-def test_the_restore_gate_schedules_the_ensure_after_ready(
+def test_restore_reaches_ready_without_creating_a_user_agent_or_routine(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app = application(tmp_path)
@@ -209,13 +209,13 @@ def test_the_restore_gate_schedules_the_ensure_after_ready(
 
     monkeypatch.setattr(app, "_log", record)
 
+    enable_routines(app, tmp_path)
     app._restore_then_open_gate(lambda operation, _phase: operation())
 
-    thread = app._user_agent_ensure_state["thread"]
-    if thread is not None:
-        thread.join(10.0)
-    assert events.index("daemon.ready") < events.index("user_agent.created")
-    assert local_user_agent(app.agents.list(), OWNER) is not None
+    assert app._restore_done.is_set() and "daemon.ready" in events
+    assert not hasattr(app, "_user_agent_ensure_state")
+    assert app.agents.list() == ()
+    assert app.handle("routine.list", {"actor": "user:op"})["routines"] == []
 
 
 def test_agent_create_cannot_choose_the_entity_token(tmp_path: Path) -> None:
