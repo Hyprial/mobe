@@ -6,13 +6,14 @@ from types import SimpleNamespace
 
 import pytest
 
+from mobe.core.app.application.actors.agent_start.preflight import requires_secret
 from mobe.core.app.application.actors.resume_support import _ResumeSupportMixin
 from mobe.core.app.application.model_binding.admission import pin
 from mobe.core.app.application.model_binding.configure.service import gateway_binding
 from mobe.core.app.application.model_binding.facts import launch_row
 from mobe.core.app.application.netendpoints.endpoints import compose_daemon_worker_launch
 from mobe.core.runtime.ports.interface import binding_directory
-from mobe.identity import AgentRegistry, SecretResolver, SecretSource
+from mobe.identity import AgentRegistry, AgentSecretStore, SecretResolver, SecretSource
 from mobe.kernel import DaemonRequestError, HarnessLaunchSpec
 from .test_coordinator import setup as setup
 from .test_gateway import Provider
@@ -73,6 +74,40 @@ def test_only_explicit_service_grants_reach_logical_worker(case, routed, caplog)
     for entry in ('old', 'unclassified'):
         (home / 'secrets/providers' / f'{entry}.json').unlink()
     assert launch().grants == result.grants
+
+
+@pytest.mark.parametrize(('entry', 'field', 'env'), [
+    ('zai-coding-cn', 'KEY', 'PRIVATE_TOKEN'),
+    ('openai-codex', 'KEY', 'PRIVATE_TOKEN'),
+    ('kimi-coding', 'KEY', 'PRIVATE_TOKEN'),
+    ('moonshotai', 'KEY', 'PRIVATE_TOKEN'),
+    ('private-entry', 'ZAI_CODING_CN_API_KEY', 'PRIVATE_TOKEN'),
+    ('private-entry', 'KEY', 'ZAI_CODING_CN_API_KEY'),
+    ('private-entry', 'KEY', 'MOONSHOT_API_KEY'),
+    ('private-entry', 'KEY', 'KIMI_API_KEY'),
+])
+def test_private_model_grant_needs_no_stored_value_for_logical_launch(case, entry, field, env):
+    app, agent, _, registry, _, _, _, launch = case
+    registry.grant_secret(agent.actor, grant_id='model', source=SecretSource.AGENT_PRIVATE, entry_id=entry,
+                          field_name=field, environment_names=(env,), revision=1)
+    result = launch()
+    assert result.grants == ()
+    assert env not in result.environment.for_exec()
+    assert not requires_secret(app, agent, 'codex', logical=True)
+    assert requires_secret(app, agent, 'codex')
+
+
+def test_private_service_grant_reaches_logical_worker_and_requires_interactive_secret(case):
+    app, agent, _, registry, _, _, _, launch = case
+    AgentSecretStore(registry.home_receipt(agent.actor).path).set(
+        service='typesafe', field='KEY', value='synthetic-service', actor=agent.actor, via='daemon', at_ms=1,
+    )
+    registry.grant_secret(agent.actor, grant_id='service', source=SecretSource.AGENT_PRIVATE, entry_id='typesafe',
+                          field_name='KEY', environment_names=('TYPESAFE_API_KEY',), revision=1)
+    result = launch()
+    assert result.grants == (('service', 1),)
+    assert result.environment.for_exec()['TYPESAFE_API_KEY'] == 'synthetic-service'
+    assert requires_secret(app, agent, 'codex', logical=True)
 
 
 @pytest.mark.parametrize('section', [{'url': 'http://legacy.example:3128'}, 'invalid'])

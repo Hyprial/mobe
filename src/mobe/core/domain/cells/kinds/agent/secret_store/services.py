@@ -5,10 +5,14 @@ from typing import Literal
 from ..runtime.secrets import SecretGrant, SecretSource
 
 
-_MODEL_SERVICES = frozenset({'claude', 'anthropic', 'codex', 'openai', 'deepseek', 'google', 'gemini'})
+_MODEL_SERVICES = frozenset({
+    'claude', 'anthropic', 'codex', 'openai', 'openai-codex', 'deepseek', 'google', 'gemini',
+    'kimi-coding', 'moonshotai', 'zai-coding-cn',
+})
 _MODEL_FIELDS = frozenset({
     'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_OAUTH_REFRESH_TOKEN',
     'OPENAI_API_KEY', 'CODEX_API_KEY', 'DEEPSEEK_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY',
+    'KIMI_API_KEY', 'MOONSHOT_API_KEY', 'ZAI_CODING_CN_API_KEY',
 })
 SERVICE_FIELDS = {
     'forgejo': ('FORGEJO_BASE_URL', 'FORGEJO_TOKEN'),

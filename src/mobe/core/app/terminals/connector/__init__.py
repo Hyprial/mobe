@@ -74,8 +74,7 @@ class MemberTerminalConnector:
         if spec.harness == 'codex':
             from .codex import start_codex_member
 
-            return start_codex_member(self, supervisor, key, spec, row, token, channel, launch, gateway,
-                                      _launch_digest(app, agent, spec, channel))
+            return start_codex_member(self, supervisor, key, spec, row, token, channel, launch, gateway, agent)
         snapshot = supervisor.member_snapshot(key)
         if snapshot is None:
             supervisor.ensure_running()

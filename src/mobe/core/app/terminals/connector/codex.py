@@ -205,8 +205,23 @@ def _thread(client, expected):
             sleep(0.05)
 
 
-def start_codex_member(owner, supervisor, key, spec, row, token, channel, launch, gateway, digest):
+def _verify_bound_pair(app, agent, spec, row, channel, pair):
+    from . import _launch_digest
+
+    if (row is None or not row.session_ref or row.model_binding is None or spec.model_binding is None
+            or row.model_binding['bindingRef'] != spec.model_binding['bindingRef']
+            or replace(row, model_binding=spec.model_binding) != spec):
+        raise RuntimeError('Codex member configuration differs from the saved launch')
+    original = _launch_digest(app, agent, row, channel)
+    if pair.tui.spec_digest != original or pair.server.spec_digest != original:
+        raise RuntimeError('Codex member binding differs from the live pair')
+
+
+def start_codex_member(owner, supervisor, key, spec, row, token, channel, launch, gateway, agent):
+    from . import _launch_digest
     from mobe.core.edge.adapters.harness.codex.interface import connect_codex_member, prepare_codex_terminals
+
+    from mobe.core.app.application.model_binding.admission import select
 
     app = owner.app
     pair = observe_pair(supervisor, key)
@@ -219,6 +234,7 @@ def start_codex_member(owner, supervisor, key, spec, row, token, channel, launch
     context = getattr(launch, 'runtime_context', None) or channel.runtime_context
     cwd = Path(spec.cwd or app._agent_session_domains.agent.resolve_workspace_path(spec.name))
     adopted = pair.action == 'adopt'
+    adopting_bound_pair = adopted and getattr(launch, 'model_execution', None) is not None
     binding = None if adopted else member_launch_binding(app, owner.desired.load(), spec, token)
     generation = UUID(hex=pair.tui.launch_id) if adopted else uuid4()
     if any(not part or Path(part).name != part or part == '..' for part in (key.agent_id, key.member)):
@@ -235,19 +251,20 @@ def start_codex_member(owner, supervisor, key, spec, row, token, channel, launch
             stored, _ = read_private_file(directory / 'session-ref', max_bytes=len(session.encode()))
             if stored != session.encode():
                 raise RuntimeError('Codex member session changed')
-            supervisor.observe_existing_member(pair.tui)
             native = context.roots.native_root
-            if getattr(launch, 'model_execution', None) is not None:
+            if adopting_bound_pair:
                 from mobe.core.runtime.ports.interface import execution_directory
-                if pair.tui.spec_digest != digest or pair.server.spec_digest != digest:
-                    raise RuntimeError('Codex member binding differs from the live pair')
+                select(app, spec)
+                _verify_bound_pair(app, agent, spec, row, channel, pair)
                 native = execution_directory(spec, launch)
+            supervisor.observe_existing_member(pair.tui)
             client = connect_codex_member(directory, cwd=cwd, native_root=native)
         else:
             if pair.action == 'retain-stopped' and row and row.status == 'running':
                 if shelve_member_launch(app, row, token):
                     pair.remove(supervisor)
                 raise RuntimeError('Codex member ended and requires explicit resume')
+            digest = _launch_digest(app, agent, spec, channel)
             pair.remove(supervisor)
             secure_private_directory(directory.parent, create=True)
             directory.mkdir(mode=0o700)
@@ -278,6 +295,8 @@ def start_codex_member(owner, supervisor, key, spec, row, token, channel, launch
             write_private_file_atomic(directory / 'session-ref', native.encode(), exclusive=True)
         if observe_pair(supervisor, key) != pair:
             raise RuntimeError('Codex member changed during thread confirmation')
+        if adopting_bound_pair:
+            select(app, spec)
         process = CodexMemberProcess(owner, supervisor, pair, replace(spec, session_ref=native, status='running'),
                                      token, channel, directory, client)
         process.launch_binding = binding
