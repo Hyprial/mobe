@@ -25,16 +25,16 @@ Allen 于 2026-11-08 确认改为 dev-first：所有完成的修改先经 PR 进
 
 在 GitHub 默认分支 `dev` 手动派发。记录工具所在的 workflow SHA、候选 SHA 和每次的 run ID。以下命令中的 `SHA` 为已评估的完整提交，`TAG` 为候选的 `v<VERSION>`。每次 dispatch 后到 Actions 读取对应 run，等待它结束再继续。
 
-1. 运行 `gh workflow run release-tag.yml --ref dev -f tag="$TAG" -f sha="$SHA" -f dry_run=true`。静态门从候选对象读取 VERSION、CHANGELOG，检查 dev 祖先、版本 tag 唯一性和 stable 前进方向。另行记录该 SHA 在 push 事件上的 CI 结果，包括失败、取消及未运行的检查。
-2. 运行 `gh workflow run wheel-release.yml --ref dev -f track=stable -f sha="$SHA" -f dry_run=true`。要求五个平台全部通过，并保存该 run 的聚合产物 ID、run attempt 和 SHA256SUMS。产物过期须重新演练。
-3. 用 `dry_run=true` 派发 `release-install-scripts.yml`，检查四个待上传对象。再运行 `gh workflow run pypi-publish.yml --ref dev -f target=candidate -f tag="$TAG" -f sha="$SHA" -f staged_run_id="$WHEEL_RUN_ID" -f dry_run=true`，其中 `WHEEL_RUN_ID` 取自第二步。该演练只读同一批五个 wheel，在五台宿主隔离安装。
+1. 运行 `gh workflow run release-tag.yml --ref dev -f tag="$TAG" -f sha="$SHA" -f dry_run=true`。没有 stage 产物时也可运行。静态门从候选对象读取 VERSION、CHANGELOG，检查 dev 祖先、版本 tag 唯一性和 stable 前进方向。另行记录该 SHA 在 push 事件上的 CI 结果，包括失败、取消及未运行的检查。
+2. 运行 `gh workflow run wheel-release.yml --ref dev -f track=stable -f sha="$SHA" -f dry_run=true`。要求五个平台全部通过。从 stage 摘要记录 `WHEEL_RUN_ID`、`WHEEL_RUN_ATTEMPT`、聚合 artifact ID、五行 `SHA256SUMS` 和原文件的 SHA-256（`WHEEL_MANIFEST_SHA256`）。产物过期或该 run 的 attempt 变更时，tag 创建前须重新完成候选实装演练，并记录新绑定。
+3. 用 `dry_run=true` 派发 `release-install-scripts.yml`，检查四个待上传对象。再运行 `gh workflow run pypi-publish.yml --ref dev -f target=candidate -f tag="$TAG" -f sha="$SHA" -f staged_run_id="$WHEEL_RUN_ID" -f staged_run_attempt="$WHEEL_RUN_ATTEMPT" -f staged_manifest_sha256="$WHEEL_MANIFEST_SHA256" -f dry_run=true`。确认候选演练摘要中的 run、attempt、artifact ID 和摘要与第二步一致，并记录五台宿主的实装结果。
 4. 确认上述四个工作流的演练均成功后，以 `dry_run=false` 派发 `release-install-scripts.yml`，等上传与公网字节检查成功。
-5. 将第一步的 `dry_run` 改为 `false`。正式入口找到该 SHA 成功的 stable 演练后，用 release App 在一个带 lease 的 Git push 中创建版本 tag、推进 stable 并为 nightly 保底。已领先的 nightly 保留。版本 Release 提供发布说明，五个 wheel 与清单位于 stable Release。
-6. 从正式入口的摘要读取显式派发的 wheel run ID。它按预演 run 和 attempt 下载同一批字节，校验版本、来源、平台与摘要，依次写 R2 与 GitHub 附件。等该 run 成功再开始 PyPI 演练。
-7. 运行 `gh workflow run pypi-publish.yml --ref dev -f target=release -f tag="$TAG" -f dry_run=true`。它从 stable Release 下载产物、对照 R2，并在五个宿主隔离安装。通过后以 `dry_run=false` 重跑，负责人在 `pypi` environment 审批。上传步骤会核对该环境已配置 Required reviewers，且本次 run 的批准记录指向同一个环境 ID。两项都通过后使用 OIDC 上传这五个 wheel。批准后继续跟踪公网摘要和安装两个 job。
-8. 任一服务部分写入时记录 FAIL 和已成功的对象。验证同名文件摘要后复用原产物，从失败阶段续跑。PyPI 已发布文件不能替换；修订字节需要新版本。不要重建已存在的版本 tag。
+5. 运行 `gh workflow run release-tag.yml --ref dev -f tag="$TAG" -f sha="$SHA" -f staged_run_id="$WHEEL_RUN_ID" -f staged_run_attempt="$WHEEL_RUN_ATTEMPT" -f staged_manifest_sha256="$WHEEL_MANIFEST_SHA256" -f dry_run=false`。写 tag 前检查指定 run 属于 dev 上成功的 stable wheel 演练、源码与 attempt 匹配，以及固定 artifact 未过期且清单和五个 wheel 的字节吻合。通过后用 release App 在一个带 lease 的 Git push 中创建版本 tag、推进 stable 并为 nightly 保底。已领先的 nightly 保留。版本 Release 提供发布说明，五个 wheel 与清单位于 stable Release。
+6. 从正式入口的摘要记录验证过的绑定和显式派发的 wheel publish run ID。发布任务按同一 artifact ID 下载，在 R2 写入和 GitHub 附件写入前各自复核清单摘要与五个 wheel 的内容。等待该 run 成功，再开始 PyPI 演练。
+7. 运行 `gh workflow run pypi-publish.yml --ref dev -f target=release -f tag="$TAG" -f dry_run=true`。它从 stable Release 下载产物、对照 R2，并在五个宿主隔离安装。通过后以 `dry_run=false` 派发，负责人在 `pypi` environment 审批。上传步骤会核对该环境已配置 Required reviewers，且本次 run 的批准记录指向同一个环境 ID。两项都通过后使用 OIDC 上传这五个 wheel。批准后继续跟踪公网摘要和安装两个 job。
+8. 任一服务部分写入时记录 FAIL 和已成功的对象。清单提升作业失败后停止自动续跑。人工确认版本 tag、stable 和发生失败的目标轨道仍指向原候选（以适用的 ref 为准），核对待提升清单引用的对象齐全且逐个摘要相符，并确认原绑定产物仍可取得，再批准续跑。tag 创建后，在原 run 上使用 **Re-run failed jobs**（`gh run rerun <RUN_ID> --failed`），保留原候选和产物绑定。禁止重跑整个流程、重建 wheel 或删除重建版本 tag。PyPI 已发布文件不能替换，修订字节需要新版本。
 
-`internal` 的自动推进及 `nightly` 的 isolated/credentialed 双 E2E 自动晋升留待后续迁移。手动构建这两个轨道使用 `+g<sha7>`；首发的 nightly 保底只说明 Git 指针状态。
+`internal` 的自动推进及 `nightly` 的 isolated/credentialed 双 E2E 自动晋升留待后续迁移。手动构建这两个轨道使用 `+g<sha7>`，发布时使用各自 stage 摘要中的 run、attempt 和清单摘要。首发的 nightly 保底只说明 Git 指针状态。
 
 ### 0.5.5.5 短时安装器维护窗口
 
@@ -44,13 +44,15 @@ Allen 于 2026-11-08 确认改为 dev-first：所有完成的修改先经 PR 进
 2. 先发布新安装器，匿名回读并逐字节核对脚本和校验文件。随后才能按已记录的固定完整候选 SHA 执行正式 tag 与 wheel 流程。新脚本已公开而新 stable wheel/清单尚未同时就绪时，shell 与 PowerShell 安装入口预期失败并停止，不得回退到旧包、旧清单或其他轨道。
 3. 2026-12-06 的只读核对确认 stable、nightly、internal 三轨均仍使用旧包名。切 stable 后，在 nightly/internal 各自的 R2 清单完成独立更新前，新脚本仍会拒绝安装这两轨。Git nightly 保底只移动 Git 指针，不更新 R2；不得承诺这两轨在 stable 维护窗口结束时即恢复，须分别记录其实际清单与实装状态。
 4. 记录维护窗口的 UTC 起止、每次公网字节核对，以及 shell 和 PowerShell 的实装命令、平台、版本与 PASS/FAIL/BLOCKED；未执行写 UNKNOWN，不以本地夹具代替公网实装。
-5. 不可变版本 tag 创建前若须中止，可用已核验备份恢复旧安装器与旧 stable 状态，并再次公开核对。tag 一旦创建，不得自行回滚 stable 或删除、重建 tag；保留现场，按已记录的固定候选与已校验产物从失败阶段续跑。PyPI 已发布文件同样不得替换。
+5. 不可变版本 tag 创建前若须中止，可用已核验备份恢复旧安装器与旧 stable 状态，并再次公开核对。tag 创建后保留现场，按第 2 节的人工核对和失败作业续跑规则处理，禁止自行回滚 stable 或删除、重建 tag。
 
 ### PyPI stable 与占位包
 
 公网 PyPI 项目 `mobe` 通过 OpenID Connect 信任本仓库的 `.github/workflows/pypi-publish.yml`，不保存 API token；上传由 `pypi` environment 的负责人审批控制。正式分发只发布 stable wheel，以标签 `v<VERSION>` 去掉开头 `v` 后的完整 PEP 440 `<VERSION>` 为版本，首发为 `0.5.5.5`。锁定 `mobe==0.5.5.5` 时，缺少兼容 wheel 就会因没有匹配的分发而失败；无版本约束时，解析器可能回退到仍可选的占位包 `0.0.0`。首发不 yank 占位包。
 
 yank 后，解析器通常跳过该版本，精确锁定时仍可能选中。已上传的分发文件名即使删除也不能复用；更正已发布内容须发布新的补丁版本。详见 [PyPI 正式发版：只发 stable](../design/pypi-release-stable-2026-12-03.md)。
+
+PyPI 索引安装时，如未自动执行 Lark 用户授权检查，手动运行 `mobe adapter user-auth check`。精确锁定安装版本后，升级时显式改为目标版本的约束。uv 工具安装用 `uv tool install --upgrade "mobe==<目标版本>"`，pip 安装在原环境中用 `pip install --upgrade "mobe==<目标版本>"`。
 
 ### PyPI 占位包发布记录
 
@@ -90,8 +92,8 @@ UUID P4 寻址和 PAC schema 迁移为单向升级。`daemon upgrade`/自动升�
 以下检查均为只读；未测项写 UNKNOWN/BLOCKED，不用 skip 代替结论。
 
 1. 执行 `uv run --no-project --python 3.12 python scripts/ci/check-release-tracks.py <VERSION>`，核对 stable 等于版本 tag，nightly 等于它或领先。
-2. 记录 GitHub 与 R2 两份相同的 SHA256SUMS。用 PyPI 版本 JSON 获取文件下载地址，匿名下载三处共 15 份文件，逐文件名计算并比对五个摘要。把五行清单及验证 run ID 写入本页发布记录。
-3. 分别记录五台原生宿主的 R2 和 PyPI 公网安装结果，核对 `mobe version --json` 的 `packageVersion`。R2 入口应写安装回执；PyPI 入口的 `mobe daemon upgrade` 应提示 `uv tool upgrade mobe`。
+2. 记录 GitHub 与 R2 两份相同的 SHA256SUMS，并确认文件的 SHA-256 等于候选演练绑定中的摘要。用 PyPI 版本 JSON 获取文件下载地址，匿名下载三处共 15 份文件，逐文件名计算并比对五个摘要。把候选与 stage 绑定、各 workflow SHA、run ID/attempt、五行清单及验证结果写入本页发布记录。
+3. 分别记录五台原生宿主的 R2 和 PyPI 公网安装结果，核对 `mobe version --json` 的 `packageVersion`。R2 入口应写安装回执。PyPI 入口的 `mobe daemon upgrade` 应提示 `uv tool upgrade mobe`。已精确锁定的工具按上节显式改约束。
 4. 验收结束后再次核对指针。候选变化或公网文件缺失时重新采样，如实记 FAIL/BLOCKED。
 
 ## 0.5.5.5 发布记录

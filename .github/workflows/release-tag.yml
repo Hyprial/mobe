@@ -15,6 +15,15 @@ on:
         description: Check candidate without moving tags or publishing
         type: boolean
         default: true
+      staged_run_id:
+        description: Stable wheel stage run used for the candidate rehearsal
+        type: string
+      staged_run_attempt:
+        description: Attempt of that stable wheel stage run
+        type: string
+      staged_manifest_sha256:
+        description: SHA-256 of the exact rehearsed SHA256SUMS file
+        type: string
 
 permissions:
   contents: read
@@ -27,16 +36,14 @@ concurrency:
 env:
   TAG: ${{ inputs.tag }}
   CANDIDATE: ${{ inputs.sha }}
+  STAGED_RUN_ID: ${{ inputs.staged_run_id }}
+  STAGED_RUN_ATTEMPT: ${{ inputs.staged_run_attempt }}
+  STAGED_MANIFEST_SHA256: ${{ inputs.staged_manifest_sha256 }}
 
 jobs:
   candidate:
     if: github.ref == 'refs/heads/dev'
     runs-on: ubuntu-24.04
-    outputs:
-      staged_run_id: ${{ steps.staged.outputs.id }}
-    permissions:
-      contents: read
-      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -53,24 +60,19 @@ jobs:
           path: ${{ runner.temp }}/release-notes.md
           if-no-files-found: error
           overwrite: true
-      - id: staged
-        if: ${{ !inputs.dry_run }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EXPECTED_TITLE: wheel-release stable ${{ inputs.sha }} dry_run=true
-        run: |
-          set -euo pipefail
-          id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow wheel-release.yml --branch dev --event workflow_dispatch --status success --limit 100 --json databaseId,displayTitle | jq -r --arg title "$EXPECTED_TITLE" 'map(select(.displayTitle == $title)) | first.databaseId // empty')
-          [[ "$id" =~ ^[0-9]+$ ]] || { echo "A successful five-platform stable dry run is required for $CANDIDATE"; exit 1; }
-          attempt=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" --jq .run_attempt)
-          name="mobe-wheels-stable-$CANDIDATE-$attempt"
-          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts" -f name="$name" | jq -e --arg name "$name" '[.artifacts[] | select(.name == $name and .expired == false)] | length == 1'
-          echo "id=$id" >> "$GITHUB_OUTPUT"
 
   tags:
     needs: candidate
     if: github.ref == 'refs/heads/dev' && !inputs.dry_run
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    env:
+      SOURCE_SHA: ${{ inputs.sha }}
+      MOBE_RELEASE_TRACK: stable
+    outputs:
+      staged_artifact_id: ${{ steps.staged.outputs.artifact_id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -79,6 +81,26 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
         with:
           version: "0.11.7"
+      - id: staged
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          GH_TOKEN: ${{ github.token }}
+        run: uv run --no-project --python 3.12 python scripts/ci/wheel_release_run.py admit
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.staged_run_id }}
+          artifact-ids: ${{ steps.staged.outputs.artifact_id }}
+          path: ${{ runner.temp }}/wheels
+      - name: Verify the rehearsed wheel bytes before changing refs
+        env:
+          MOBE_TAILCAT_WHEEL_VERSION: ${{ steps.staged.outputs.version }}
+          STAGED_ARTIFACT_ID: ${{ steps.staged.outputs.artifact_id }}
+        run: |
+          set -euo pipefail
+          uv run --no-project --python 3.12 python scripts/ci/wheel_release_run.py check-bound-manifest "$RUNNER_TEMP/wheels"
+          printf 'Wheel stage run %s, attempt %s, artifact %s, SHA256SUMS SHA-256 `%s`\n\n' \
+            "$STAGED_RUN_ID" "$STAGED_RUN_ATTEMPT" "$STAGED_ARTIFACT_ID" "$STAGED_MANIFEST_SHA256" >> "$GITHUB_STEP_SUMMARY"
       - id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
         with:
@@ -129,7 +151,7 @@ jobs:
           done
 
   dispatch:
-    needs: [candidate, releases]
+    needs: [tags, releases]
     if: github.ref == 'refs/heads/dev' && !inputs.dry_run
     runs-on: ubuntu-24.04
     permissions:
@@ -138,10 +160,14 @@ jobs:
       - *fresh-tags
       - env:
           GH_TOKEN: ${{ github.token }}
-          STAGED_RUN_ID: ${{ needs.candidate.outputs.staged_run_id }}
+          STAGED_ARTIFACT_ID: ${{ needs.tags.outputs.staged_artifact_id }}
         run: |
           set -euo pipefail
-          id=$(gh api --method POST -H 'X-GitHub-Api-Version: 2022-11-28' "repos/$GITHUB_REPOSITORY/actions/workflows/wheel-release.yml/dispatches" -f ref=dev -F return_run_details=true -f 'inputs[track]=stable' -f "inputs[sha]=$CANDIDATE" -f 'inputs[dry_run]=false' -f "inputs[staged_run_id]=$STAGED_RUN_ID" --jq .workflow_run_id)
+          [[ "$STAGED_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          id=$(gh api --method POST -H 'X-GitHub-Api-Version: 2022-11-28' "repos/$GITHUB_REPOSITORY/actions/workflows/wheel-release.yml/dispatches" \
+            -f ref=dev -F return_run_details=true -f 'inputs[track]=stable' -f "inputs[sha]=$CANDIDATE" -f 'inputs[dry_run]=false' \
+            -f "inputs[staged_run_id]=$STAGED_RUN_ID" -f "inputs[staged_run_attempt]=$STAGED_RUN_ATTEMPT" \
+            -f "inputs[staged_manifest_sha256]=$STAGED_MANIFEST_SHA256" -f "inputs[staged_artifact_id]=$STAGED_ARTIFACT_ID" --jq .workflow_run_id)
           [[ "$id" =~ ^[0-9]+$ ]]
           gh run view "$id" --repo "$GITHUB_REPOSITORY" --json databaseId,event,workflowName,url
           echo "Wheel publication: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$id" >> "$GITHUB_STEP_SUMMARY"

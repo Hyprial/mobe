@@ -15,12 +15,15 @@ All notable changes to mobe are documented here.
 ### Changed
 
 - 首个使用 `mobe` 包名与命令的正式版本候选。产品命令、服务名、网络协议和环境变量同时变更。旧节点与新节点须分开组网。完整的新旧名称对照见[改名与兼容性设计](docs/design/product-rename-mobe-2026-12-03.md#4-新旧名称对照)。
+- 正式发布复用五平台候选演练的原始 wheel。发布记录保存 stage run ID、attempt、artifact ID、清单 SHA-256 和 GitHub Release、R2、PyPI 的逐文件一致性证据。打 tag 后只续跑原 run 的失败作业。清单提升失败需人工确认 stable 与适用轨道仍指向原候选、清单引用的对象齐全且摘要相符，再批准续跑。清单恢复由 KP-250 跟踪，发布工作流加固由 KP-252 跟踪。见[发布规则](docs/guides/release-rules.md#2-从候选到正式发布)和 #312。
 
 ### Upgrade notes
 
 - 旧 Casdoor home 不会由 OIDC 直接接管；新版本以 `IDENTITY_SOURCE_UNAVAILABLE` 拒绝，并在错误数据的 `guide` 中给出迁移入口。按[Casdoor 到 OIDC 迁移指南](docs/guides/migration-casdoor-to-oidc.md)初始化新 home 并重新登录；旧 user key 加密的数据须在升级前用旧版本导出。
 - 迁移前保留旧 home 的独立备份。使用旧命令停止 daemon；若已注册系统服务，先用旧命令的 `daemon service uninstall` 卸载服务。通过 uv 安装的旧工具，可按[旧版卸载步骤](docs/design/product-rename-mobe-2026-12-03.md#首个正式版本的卸载与安装)执行对应命令。
 - 正式发布后可用 `uv tool install mobe==0.5.5.5` 全新安装。新命令使用 `~/.mobe` 或 `MOBE_HOME`，旧配置、收件箱和凭据需要保留在旧 home。运行 `mobe init`、`mobe login`，按新环境重新配置各节点。安装与轨道选择见[wheel 分发指南](docs/guides/wheel-distribution.md)。
+- PyPI 索引安装的定时升级路径会跳过 Lark 用户授权检查（KP-251）。需要检查时，手动运行 `mobe adapter user-auth check`。
+- PyPI 升级路径由 KP-253 跟踪。精确锁定安装版本后，升级时显式改为目标版本的约束。uv 工具安装用 `uv tool install --upgrade "mobe==<目标版本>"`，pip 安装在原环境中用 `pip install --upgrade "mobe==<目标版本>"`。
 
 ## [0.5.5.4] - 2026-11-08
 

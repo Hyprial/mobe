@@ -1,6 +1,7 @@
 """Check the provenance boundary between native builds and the stable writer."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import runpy
@@ -92,6 +93,91 @@ def test_release_builds_five_native_platforms_and_promotes_verified_artifact():
     assert download["with"]["run-id"] == "${{ inputs.staged_run_id }}"
     assert "inputs.dry_run" in jobs["build"]["if"] and "!inputs.dry_run" in jobs["publish"]["if"]
     assert not any("build-wheel.sh" in s.get("run", "") for s in steps)
+    assert download["with"]["artifact-ids"] == "${{ needs.admit.outputs.artifact_id }}"
+    for script in ("publish_wheels.py", "attach_wheel_assets.py"):
+        writer, = (s["run"] for s in steps if script in s.get("run", ""))
+        assert writer.index("check-bound-manifest") < writer.index(script)
+
+
+@pytest.fixture
+def staged_run(monkeypatch, tmp_path):
+    monkeypatch.syspath_prepend(str(ROOT / "scripts/ci"))
+    import wheel_release_run as producer
+
+    output = tmp_path / "output"
+    for key, value in {
+        "SOURCE_SHA": SHA, "GITHUB_SHA": SHA, "DRY_RUN": "false", "MOBE_RELEASE_TRACK": "stable",
+        "GITHUB_REPOSITORY": REPO, "GITHUB_OUTPUT": str(output), "STAGED_RUN_ID": "271",
+        "STAGED_RUN_ATTEMPT": "3", "STAGED_MANIFEST_SHA256": "c" * 64, "STAGED_ARTIFACT_ID": "301",
+    }.items():
+        monkeypatch.setenv(key, value)
+    run = run_receipt()
+    newer_run = {**run, "id": 272, "run_attempt": 1}
+    artifacts = [{"id": 301, "name": f"mobe-wheels-stable-{SHA}-3", "expired": False}]
+    calls = []
+
+    def lookup(args):
+        calls.append(args[2])
+        by_endpoint = {
+            f"repos/{REPO}/actions/runs/271": run,
+            f"repos/{REPO}/actions/runs/272": newer_run,
+            f"repos/{REPO}/actions/runs/271/artifacts": {"artifacts": artifacts},
+        }
+        return json.dumps(by_endpoint[args[2]])
+
+    def git(*args):
+        if args[0] == "merge-base":
+            assert args == ("merge-base", "--is-ancestor", SHA, SHA)
+            return ""
+        return "0.5.5.5" if args == ("show", f"{SHA}:VERSION") else SHA
+
+    monkeypatch.setattr(producer, "git", git)
+    monkeypatch.setattr(producer.subprocess, "check_output", lookup)
+    return producer, output, run, artifacts, calls
+
+
+def test_admission_selects_the_pinned_artifact_with_two_successful_runs_at_same_sha(staged_run):
+    producer, output, _, _, calls = staged_run
+    producer.admit()
+    assert calls == [f"repos/{REPO}/actions/runs/271", f"repos/{REPO}/actions/runs/271/artifacts"]
+    assert "artifact_id=301" in output.read_text().splitlines()
+
+
+@pytest.mark.parametrize("field", ["STAGED_RUN_ID", "STAGED_RUN_ATTEMPT", "STAGED_MANIFEST_SHA256"])
+def test_publication_requires_all_stage_inputs(staged_run, monkeypatch, field):
+    producer, output, _, _, calls = staged_run
+    monkeypatch.delenv(field)
+    with pytest.raises(ValueError, match=field.lower()):
+        producer.admit()
+    assert calls == []
+    assert not output.exists()
+
+
+def test_wheel_build_dry_run_needs_no_staged_artifact(staged_run, monkeypatch):
+    producer, output, _, _, calls = staged_run
+    monkeypatch.setenv("DRY_RUN", "true")
+    for field in ("STAGED_RUN_ID", "STAGED_RUN_ATTEMPT", "STAGED_MANIFEST_SHA256", "STAGED_ARTIFACT_ID"):
+        monkeypatch.delenv(field)
+    producer.admit()
+    assert output.read_text().splitlines() == ["version=0.5.5.5", "base_version=0.5.5.5"]
+    assert calls == []
+
+
+def test_admission_refuses_a_new_attempt_of_the_pinned_run(staged_run):
+    producer, output, run, _, _ = staged_run
+    run["run_attempt"] = 4
+    with pytest.raises(ValueError, match="run_attempt"):
+        producer.admit()
+    assert not output.exists()
+
+
+@pytest.mark.parametrize(("field", "value"), [("expired", True), ("id", 302), ("name", "other")])
+def test_admission_refuses_an_expired_or_replaced_artifact(staged_run, field, value):
+    producer, output, _, artifacts, _ = staged_run
+    artifacts[0][field] = value
+    with pytest.raises(ValueError, match="artifact"):
+        producer.admit()
+    assert not output.exists()
 
 
 @pytest.fixture
@@ -124,6 +210,21 @@ def test_staged_manifest_detects_changed_wheel_bytes(tmp_path, wheel_set):
         wheel.write(b"changed")
     with pytest.raises(ValueError, match="SHA256SUMS"):
         verify(tmp_path, False)
+
+
+def test_bound_manifest_refuses_a_different_complete_wheel_set(tmp_path, wheel_set):
+    verify = wheel_set()
+    verify(tmp_path, True)
+    sums = tmp_path / "SHA256SUMS"
+    digest = hashlib.sha256(sums.read_bytes()).hexdigest()
+    verify(tmp_path, False, expected_digest=digest)
+    sums.unlink()
+    with next(tmp_path.glob("*.whl")).open("ab") as wheel:
+        wheel.write(b"another build at the same commit")
+    verify(tmp_path, True)
+    verify(tmp_path, False)
+    with pytest.raises(ValueError, match="manifest SHA-256"):
+        verify(tmp_path, False, expected_digest=digest)
 
 
 @pytest.mark.parametrize(("inputs", "reason"), [

@@ -26,7 +26,8 @@ def test_rehearsal_requires_explicit_candidate_and_real_dry_run(monkeypatch, tmp
     values = {
         "DRY_RUN": dry, "MOBE_RELEASE_TRACK": "stable", "SOURCE_SHA": SHA,
         "GITHUB_SHA": SHA, "STAGED_RUN_ID": run_id, "GITHUB_OUTPUT": str(output),
-        "GITHUB_REPOSITORY": "owner/mobe",
+        "GITHUB_REPOSITORY": "owner/mobe", "STAGED_RUN_ATTEMPT": "2", "STAGED_MANIFEST_SHA256": "c" * 64,
+        "STAGED_ARTIFACT_ID": "",
     }
     for name, value in values.items():
         monkeypatch.setenv(name, value)
@@ -36,7 +37,11 @@ def test_rehearsal_requires_explicit_candidate_and_real_dry_run(monkeypatch, tmp
             return ""
         return TAG[1:] if args == ("show", f"{SHA}:VERSION") else SHA
     def lookup(args):
-        assert args == ["gh", "api", "repos/owner/mobe/actions/runs/123"]
+        endpoint = "repos/owner/mobe/actions/runs/123"
+        name = f"mobe-wheels-stable-{SHA}-2"
+        if args == ["gh", "api", f"{endpoint}/artifacts", "--method", "GET", "-f", f"name={name}"]:
+            return json.dumps({"artifacts": [{"name": name, "id": 321, "expired": False}]})
+        assert args == ["gh", "api", endpoint]
         return json.dumps({
             "id": 123, "head_sha": SHA, "head_repository": {"full_name": "owner/mobe"},
             "event": "workflow_dispatch", "head_branch": "dev", "run_attempt": 2,
@@ -47,7 +52,7 @@ def test_rehearsal_requires_explicit_candidate_and_real_dry_run(monkeypatch, tmp
     monkeypatch.setattr(producer.subprocess, "check_output", lookup)
     if accepted:
         producer.admit(rehearsal_tag=tag)
-        assert f"artifact=mobe-wheels-stable-{SHA}-2" in output.read_text().splitlines()
+        assert "artifact_id=321" in output.read_text().splitlines()
     else:
         with pytest.raises(ValueError):
             producer.admit(rehearsal_tag=tag)
@@ -68,8 +73,9 @@ def test_candidate_download_is_read_only_but_publish_requires_the_public_release
     steps = candidate["steps"]
     download, = (s for s in steps if "actions/download-artifact@" in s.get("uses", ""))
     assert download["with"]["run-id"] == "${{ inputs.staged_run_id }}"
+    assert download["with"]["artifact-ids"] == "${{ steps.source.outputs.artifact_id }}"
     commands = "\n".join(s.get("run", "") for s in steps)
-    for required in ("admit-candidate", "verify_tailcat_wheels.py", "check-manifest"):
+    for required in ("admit-candidate", "verify_tailcat_wheels.py", "check-bound-manifest"):
         assert required in commands
     candidate["permissions"]["actions"] = "write"
     assert job_permission_offenders(flow, path.name)

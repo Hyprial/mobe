@@ -382,3 +382,14 @@ def test_release_dispatch_grant_requires_manual_dev_publication():
     del document["on"]["push"]
     job["if"] = "github.ref == 'refs/heads/dev'"
     assert scope.job_permission_offenders(document, "release-tag.yml")
+
+
+def test_tag_job_may_read_actions_only_for_manual_dev_publication():
+    job = {"if": "github.ref == 'refs/heads/dev' && !inputs.dry_run", "permissions": {"actions": "read"}}
+    document = {"on": {"workflow_dispatch": {}}, "jobs": {"tags": job}}
+    assert not scope.job_permission_offenders(document, "release-tag.yml")
+    job["permissions"]["actions"] = "write"
+    assert scope.job_permission_offenders(document, "release-tag.yml")
+    job["permissions"]["actions"] = "read"
+    job["if"] = "github.ref == 'refs/heads/dev'"
+    assert scope.job_permission_offenders(document, "release-tag.yml")

@@ -16,7 +16,13 @@ on:
         description: Full dev candidate commit for a pre-tag rehearsal
         type: string
       staged_run_id:
-        description: Successful stable wheel-release dry-run ID for candidate
+        description: Successful stable wheel stage run ID for candidate
+        type: string
+      staged_run_attempt:
+        description: Attempt of the stable wheel stage run
+        type: string
+      staged_manifest_sha256:
+        description: SHA-256 of the staged SHA256SUMS file
         type: string
       dry_run:
         description: Validate and install without uploading to PyPI
@@ -72,6 +78,9 @@ jobs:
       SOURCE_SHA: ${{ inputs.sha }}
       MOBE_TAILCAT_SOURCE_COMMIT: ${{ inputs.sha }}
       MOBE_RELEASE_TRACK: stable
+      STAGED_RUN_ID: ${{ inputs.staged_run_id }}
+      STAGED_RUN_ATTEMPT: ${{ inputs.staged_run_attempt }}
+      STAGED_MANIFEST_SHA256: ${{ inputs.staged_manifest_sha256 }}
     outputs:
       artifact: candidate-wheels-${{ inputs.sha }}-${{ github.run_attempt }}
     steps:
@@ -86,22 +95,26 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           DRY_RUN: ${{ inputs.dry_run }}
-          STAGED_RUN_ID: ${{ inputs.staged_run_id }}
         run: uv run --no-project --python 3.12 python scripts/ci/wheel_release_run.py admit-candidate
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.staged_run_id }}
-          name: ${{ steps.source.outputs.artifact }}
+          artifact-ids: ${{ steps.source.outputs.artifact_id }}
           path: dist/
       - name: Verify prepared stable wheels and their original checksums
         env:
           MOBE_TAILCAT_WHEEL_VERSION: ${{ steps.source.outputs.version }}
+          STAGED_ARTIFACT_ID: ${{ steps.source.outputs.artifact_id }}
         run: |
           set -euo pipefail
           uv run --no-project --python 3.12 python scripts/ci/verify_tailcat_wheels.py dist
-          uv run --no-project --python 3.12 python scripts/ci/wheel_release_run.py check-manifest dist
-          cat dist/SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+          uv run --no-project --python 3.12 python scripts/ci/wheel_release_run.py check-bound-manifest dist
+          {
+            printf 'Wheel stage run %s, attempt %s, artifact %s, SHA256SUMS SHA-256 `%s`\n\n' \
+              "$STAGED_RUN_ID" "$STAGED_RUN_ATTEMPT" "$STAGED_ARTIFACT_ID" "$STAGED_MANIFEST_SHA256"
+            cat dist/SHA256SUMS
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: candidate-wheels-${{ inputs.sha }}-${{ github.run_attempt }}

@@ -245,7 +245,7 @@ def commit_status_grant_allowed(name: str, job_name: str, scope: str, level: Any
 
 def release_grant_allowed(document: dict[str, Any], name: str, job_name: str, job: dict[str, Any], scope: str, level: Any) -> bool:
     grants = {
-        ("release-tag.yml", "candidate"): {("actions", "read")},
+        ("release-tag.yml", "tags"): {("actions", "read")},
         ("release-tag.yml", "releases"): {("contents", "write")},
         ("release-tag.yml", "dispatch"): {("actions", "write")},
         ("wheel-release.yml", "admit"): {("actions", "read")},
@@ -257,7 +257,7 @@ def release_grant_allowed(document: dict[str, Any], name: str, job_name: str, jo
     guard = "github.ref == 'refs/heads/dev'"
     if (name, job_name) == ("pypi-publish.yml", "candidate"):
         guard += " && inputs.target == 'candidate'"
-    if job_name in {"releases", "dispatch", "publish"}:
+    if job_name in {"tags", "releases", "dispatch", "publish"}:
         guard += " && !inputs.dry_run"
     return trigger_names(document) == {"workflow_dispatch"} and job.get("if") == guard
 
