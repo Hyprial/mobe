@@ -97,6 +97,29 @@ def test_private_model_grant_needs_no_stored_value_for_logical_launch(case, entr
     assert requires_secret(app, agent, 'codex')
 
 
+def test_every_declared_harness_credential_is_a_model_grant():
+    from scripts.build.generate_harness_credentials import OUTPUT, declared_catalog
+    from mobe.core.domain.cells.kinds.agent.runtime.secrets import SecretGrant, secret_environment_name_is_allowed
+
+    catalog = declared_catalog()
+    assert json.loads(OUTPUT.read_bytes()) == catalog
+    fields = set().union(*catalog['harnesses'].values())
+    assert {'MISTRAL_API_KEY', 'OPENROUTER_API_KEY'} <= fields
+    missed = []
+    for source in SecretSource:
+        owner = ('other', 'owner-incarnation') if source is SecretSource.AGENT_SHARED else (None, None)
+        grant = SecretGrant('worker', 'incarnation', 'test', source, 'custom', 'key', (), 1, *owner)
+        for field in sorted(fields):
+            if replace(grant, field_name=field).logical_launch_purpose() != 'model':
+                missed.append((source, 'field', field))
+            if (secret_environment_name_is_allowed(field)
+                    and replace(grant, environment_names=(field,)).logical_launch_purpose() != 'model'):
+                missed.append((source, 'env', field))
+        for provider in catalog['services']:
+            assert replace(grant, entry_id=provider).logical_launch_purpose() == 'model'
+    assert not missed, missed
+
+
 def test_private_service_grant_reaches_logical_worker_and_requires_interactive_secret(case):
     app, agent, _, registry, _, _, _, launch = case
     AgentSecretStore(registry.home_receipt(agent.actor).path).set(
