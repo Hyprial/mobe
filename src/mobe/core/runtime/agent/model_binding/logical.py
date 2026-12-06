@@ -32,6 +32,25 @@ def logical_configuration(member, selection):
     )
 
 
+def inspect_directory(list_models, selections):
+    try:
+        models = frozenset(list_models())
+    except (ModelProviderError, OSError):
+        models = None
+    members = []
+    for agent_id, member, model in selections:
+        if model is None:
+            reason = "unbound"
+        elif models is None:
+            reason = "catalog-unavailable"
+        elif model in models:
+            reason = "available"
+        else:
+            reason = "model-not-found"
+        members.append({"agentId": agent_id, "member": member, "reason": reason})
+    return {"catalog": "unavailable" if models is None else "available", "members": members}
+
+
 class GatewayModels:
     def __init__(self, gateway: ModelProviderPort, supports):
         self.gateway = gateway

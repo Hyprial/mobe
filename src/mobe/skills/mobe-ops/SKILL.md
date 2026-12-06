@@ -503,12 +503,11 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
     留 `auth.json`。创建、修复、升级迁移和交互启动都执行同一规则。
     旧的非 OpenAI home 若已有 `auth.json`,系统不会删除:它会移到该 agent 的私有 state 路径
     `<MOBE_HOME>/agents/<name>/state/credential-backups/codex/auth.json`(重名加 `.1`、`.2` 等,普通文件且 0600),并发出
-    `CODEX_CUSTOM_PROVIDER_AUTH_BACKUP` notice;`mobe doctor` 的 `codex-credential-backups` 项也会列出
-    agent 与绝对 backup path,不含 secret 内容。要把该 agent 切回 OpenAI:先停止/替换非 OpenAI
-    启动规格并明确选 `--provider openai`,再执行
-    `mobe agent provider login codex --actor <name> --force --source <doctor 给出的绝对 backup path>`,
-    然后重启 agent;不要直接把文件复制回 projection/native home。确认新 OpenAI 启动正常后,可把旧
-    backup 移到同权限的批准归档位置;只要文件仍在上述目录,doctor 会继续提示。
+    `CODEX_CUSTOM_PROVIDER_AUTH_BACKUP` notice。要把该 agent 切回 OpenAI，先停止或替换非 OpenAI
+    启动规格并明确选 `--provider openai`，再执行
+    `mobe agent provider login codex --actor <name> --force --source <notice 给出的绝对 backup path>`，
+    然后重启 agent。确认新 OpenAI 启动正常后，可把旧 backup 移到同权限的批准归档位置。
+    `mobe doctor --json` 的 `model-catalog` 项通过 daemon 读取一次模型目录，逐成员显示逻辑模型可用、缺失、网关不可达或未绑定。
   - 新建默认：Claude 使用前述带 `--actor` 的引用流程；Codex/Pi 可用
     `mobe agent provider login <p> --default` 记录默认名称（回执带 previous）。
     Codex/Pi 的 `agent create` 仍从本机登录复制，结果 `providerSeed.state` 为

@@ -161,7 +161,7 @@ def test_doctor_fails_when_running_daemon_has_no_zenoh_endpoints(
     # ``unknown`` is reported alongside the other three: a check that could not
     # be asked is a distinct outcome, and folding it into ``ok`` would let an
     # uninspectable machine read as healthy.
-    assert result["summary"] == {"ok": 4, "warn": 1, "fail": 1, "unknown": 0}
+    assert result["summary"] == {"ok": 5, "warn": 1, "fail": 1, "unknown": 0}
     checks = _checks(result)
     assert checks["daemon"]["status"] == "ok"
     zenoh = checks["zenoh"]

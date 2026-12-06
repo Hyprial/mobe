@@ -31,7 +31,10 @@ class Provider:
 
 @pytest.fixture
 def gateway(setup):
+    from mobe.core.app.application import DaemonApplication
+
     app, agent, _, _, _ = setup
+    app.model_catalog_report = lambda: DaemonApplication.model_catalog_report(app)
     app.owner = agent.owner = "alice"
     agent.uri = "member"
     app.model_provider = Provider()
@@ -148,6 +151,104 @@ def test_saved_logical_binding_alone_has_no_worker_launch_intent(setup, gateway,
     runtime.configure("create", 0, 1, selection)
     agent.cwd = str(tmp_path)
     assert launch_row(app, agent, agent.uri, None) is None
+
+
+@pytest.mark.parametrize(("catalog", "reason"), [
+    (("group/work",), "available"),
+    (("group/other",), "model-not-found"),
+    (None, "catalog-unavailable"),
+])
+def test_doctor_checks_saved_binding_before_first_launch(setup, gateway, catalog, reason, monkeypatch):
+    from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+
+    app, agent, *_ = setup
+    coordinator, _, provider, selection = gateway
+    coordinator.configure("create", 0, 1, selection)
+    from mobe.core.domain.cells.model import CellMember, thaw_json
+
+    current, _ = coordinator.cell.read()
+    params = thaw_json(current.params)
+    params["cell.members"]["other"] = {"kind": "pi"}
+    app._cell_runtime.update(current.cell_id, members=(*current.members, CellMember("other", "harness")),
+                             params=params, expect_revision=current.revision)
+    app.agents.list = lambda: (agent,)
+    saved = app.desired_state.load()
+    cell = coordinator.cell.read()
+    assert saved.harnesses == ()
+    assert len(saved.model_bindings) == 1
+    provider.models = catalog
+    lookups = provider.lookups
+    def unexpected_write(*args, **kwargs):
+        pytest.fail("diagnosis attempted to prepare a launch or write configuration")
+
+    monkeypatch.setattr(provider, "prepare_model", unexpected_write)
+    monkeypatch.setattr(app.desired_state.state_db, "transaction", unexpected_write)
+    monkeypatch.setattr(app._cell_runtime, "update", unexpected_write)
+
+    result = METHOD_REGISTRY.invoke(app, "doctor.model-catalog", {}, trusted_message_origin="ipc")
+
+    assert result == {
+        "catalog": "unavailable" if catalog is None else "available",
+        "members": [
+            {"agentId": agent.agent_id, "member": "member", "reason": reason},
+            {"agentId": agent.agent_id, "member": "other", "reason": "unbound"},
+        ],
+    }
+    assert provider.lookups == lookups + 1
+    assert coordinator.cell.read() == cell
+    assert app.desired_state.load() == saved
+
+
+def test_doctor_excludes_user_cell_and_foreign_owner(setup, gateway):
+    from types import SimpleNamespace
+    from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+
+    app, agent, *_ = setup
+    coordinator, *_ = gateway
+    current, _ = coordinator.cell.read()
+    app._cell_runtime.update(current.cell_id, params={**current.params, "agent.template": "user"},
+                             expect_revision=current.revision)
+    app.agents.list = lambda: (SimpleNamespace(owner="other"), agent)
+    assert METHOD_REGISTRY.invoke(app, "doctor.model-catalog", {}, trusted_message_origin="ipc") == {
+        "catalog": "available", "members": [],
+    }
+
+
+def test_doctor_redacts_directory_timeout(setup, gateway, monkeypatch):
+    from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+
+    app, agent, *_ = setup
+    coordinator, _, directory, selection = gateway
+    coordinator.configure("create", 0, 1, selection)
+    app.agents.list = lambda: (agent,)
+
+    def timed_out():
+        raise TimeoutError("private endpoint detail")
+
+    monkeypatch.setattr(directory, "list_models", timed_out)
+    assert METHOD_REGISTRY.invoke(app, "doctor.model-catalog", {}, trusted_message_origin="ipc") == {
+        "catalog": "unavailable",
+        "members": [{"agentId": agent.agent_id, "member": "member", "reason": "catalog-unavailable"}],
+    }
+
+
+def test_doctor_redacts_unavailable_member_inventory(setup, gateway, monkeypatch):
+    import sqlite3
+    from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+
+    app, *_ = setup
+    _, _, provider, _ = gateway
+
+    def unreadable():
+        raise sqlite3.OperationalError("private inventory detail")
+
+    monkeypatch.setattr(app.desired_state, "load", unreadable)
+    with pytest.raises(DaemonRequestError) as failure:
+        METHOD_REGISTRY.invoke(app, "doctor.model-catalog", {}, trusted_message_origin="ipc")
+    assert failure.value.code == "SERVICE_UNAVAILABLE"
+    assert "private inventory detail" not in str(failure.value)
+    assert failure.value.data is None
+    assert provider.lookups == 0
 
 
 def test_pinned_spec_survives_state_command_snapshot(setup, gateway):

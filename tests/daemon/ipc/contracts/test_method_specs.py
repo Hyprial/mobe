@@ -248,6 +248,7 @@ def test_every_declared_name_is_served_before_any_legacy_fallback() -> None:
         'autoupdate',
         'conversations',
         'daemon',
+        'doctor',
         'hosts',
         'identity',
         'log',
