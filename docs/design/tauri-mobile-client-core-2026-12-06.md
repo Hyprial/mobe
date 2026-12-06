@@ -1,19 +1,34 @@
-# 跨端非驻留 mobe-core 与 Tauri 双端架构及实施台账
+# 跨端非驻留 mobe-client-core 与 Tauri 双端架构及实施台账
 
 2026-12-06 · WIP · 产品边界已定，实施与运行时验收待完成。源码和契约以 `dev@a088c17b0608d2a02e34dbb550cd6ad024cffeb0` 为基准。相对 #303 的合并提交 `eeab4e32a8`，#151 仅更新 PyPI 发布设计、指南和文档索引。下文仓内路径均相对该基准，两个尚未合入的 PR 另注明版本。
 
+- **边界。** 现有目录不足以划出部署边界。`mobe-client-core` 只承担进程被回收后可重建的工作，目标 host 的 daemon 持有业务状态并持续执行。
+- **完整性。** 已有 OIDC、UC06 和本机请求。仍缺逐 PC 配对与撤销、受限远端准入，以及断线后回原 PC 续读和查回执的闭环。
+- **并行。** `user-cell` 提供设备身份与撤销向量，`org-cell` 提供席位与 grant 投影。两线可并行，个人配对可独立验收。
+- **GUI v4。** #272 的页面与窄屏交互可复用。生产入口须接认证窄桥，分开选 PC 与选组织，按目标能力显示动作。
+- **落地顺序。** 先冻结契约并验证 daemon 受限 IPC，再跑通手机发送、丢应答、查回执和撤销。桌面本机等价验收通过后才退出壳内 Python GUI 中转。
+
+**术语。** 沿用[词汇表](../../GLOSSARY.md)中 `host`（一个 mobe home 及其 daemon）和 `daemon`（持有持久状态的常驻进程）的定义。以下为本文设计暂名（design-only names），实施切片落地前先将相应用法与真实锚点登记到 `GLOSSARY.md`：
+
+| 设计暂名或角色用法 | 本文含义 |
+|---|---|
+| `mobe-client-core` | 桌面与手机共享的跨端非驻留核。现存 `crates/mobe-core` 是 actor 策略库，`src/mobe/core/` 是 Python 节点包。 |
+| `host` 的“常驻服务宿主”角色 | 指为客户端提供服务的 PC 上的 host。角色称呼是暂名，`host` 本身沿用词汇表定义。 |
+| `remote-client` | 目标 daemon 据以限制远端请求方法与资源的 audience。 |
+| `mobe-identity-protocol`、`mobe-client`、`mobe-remote-edge` | 拟建子库，分别承载身份协议、客户端请求与恢复、PC 端远端准入。 |
+
 ## 1. 部署与状态所有权
 
-移动进程可能在一次发送后、收到应答前被系统回收。恢复时，手机必须能重新证明身份、选回原 PC、查到同一笔操作的结果。这个条件决定了共同核的边界。能在进程内完成、可取消、可凭少量本地状态重建的能力进入跨端核。需要常驻、托管第三方程序或持续提交业务状态的能力由 PC/Node 服务宿主持有。语言和厂商 SDK 影响迁移成本。
+移动进程可能在一次发送后、收到应答前被系统回收。恢复时，手机必须能重新证明身份、选回原 PC、查到同一笔操作的结果。这个条件决定了共同核的边界。能在进程内完成、可取消、可凭少量本地状态重建的能力进入跨端核。需要常驻、托管第三方程序或持续提交业务状态的能力由目标 host 的 daemon 持有。语言和厂商 SDK 影响迁移成本。
 
 | 部署单元 | 职责 | 持久状态和权威 |
 |---|---|---|
-| 跨端 `mobe-core` | 桌面、iOS、Android Tauri 装载同源 Rust 核，向同一套 `gui/` 提供身份、连接、请求及恢复接口。按需验证设备和组织证据，读取历史、发送消息和查回执。 | 设备签名句柄、目标绑定、草稿、历史游标、待查操作键。重连时向目标 PC 重新取证和追赶。 |
-| PC/Node 服务宿主 | 桌面安装包带 daemon，无 GUI 的服务器也可提供服务。运行 actor、PAC、Harness、开发工具链、终端、OrgFS holder、平台长连接及模型接入。 | daemon 提交 home 绑定、配对与撤销、durable inbox、回执与业务状态。客户端退出后，已接纳的任务继续执行。 |
+| 跨端 `mobe-client-core` | 桌面、iOS、Android Tauri 装载同源 Rust 核，向同一套 `gui/` 提供身份、连接、请求及恢复接口。按需验证设备和组织证据，读取历史、发送消息和查回执。 | 设备签名句柄、目标绑定、草稿、历史游标、待查操作键。重连时向目标 PC 重新取证和追赶。 |
+| `host` 上的 daemon | 桌面安装包带 daemon，无 GUI 的服务器也可提供服务。运行 actor、PAC、Harness、开发工具链、终端、OrgFS holder、平台长连接及模型接入。 | daemon 提交 home 绑定、配对与撤销、durable inbox、回执与业务状态。客户端退出后，已接纳的任务继续执行。 |
 
 桌面 GUI 经共同核和本机 IPC，手机或另一台获准的 PC 经共同核和远端认证入口，最终都到目标 daemon 的 Daemon Request 和领域准入。两条路径共享契约，各自获得与来源和资源匹配的权限。外部浏览器继续经 `mobe gui` 的 loopback 会话 host。
 
-产品架构名 `mobe-core` 与现存两处实现分别指称。`src/mobe/core/` 是 Python 节点包，内部包含 `app/engine/domain/runtime/edge`。`crates/mobe-core` 是 actor 策略库。两者均不能直接作为手机载荷。两个 Tauri 目标可在组合根用暂名 `mobe-client-core` 聚合共享库。新增 crate 和 `remote-client` audience 在本文中均为设计名。见 `docs/design/module-structure-target-2026-12-03.md:23-82`、`crates/mobe-core/src/lib.rs:13-47`。
+两个 Tauri 目标在各自的组合根装配同一 `mobe-client-core`。现有 Python 节点分层与 actor 策略库的职责见 `docs/design/module-structure-target-2026-12-03.md:23-82`、`crates/mobe-core/src/lib.rs:13-47`。
 
 ## 2. 七项产品与打包裁决
 
@@ -62,6 +77,13 @@ PC 保留 Go Tailcat sidecar。手机先用 iOS/Android 打包探针验证可取
 
 两个 Tauri 目标使用同一请求核。窄桥只接受已确认目标的连接、会话描述读取、已准入请求和断开。描述符包含方法/结果版本、catalog digest、可调用集、verifiedWrites、generation 和确认上下文。目录从 Daemon Request 契约生成或校验，再与目标 PC 当前授权取交集。缺目录即拒绝。现有 `createBackendConnection` 可接收仅带 `invoke` 的 transport，也有省略 methods 的兼容路径；原生组合根须显式收紧。见 `gui/src/app/backend/connection.ts:12-32,54-97`。
 
+**远端版本偏斜。** 应用商店延迟发版或目标 PC 延迟升级时，每次建连和重连都按双方当前描述符协商：
+
+| 握手结果 | 客户端行为 | 目标 daemon 准入 |
+|---|---|---|
+| `interfaceVersion` 主版本不兼容 | 拒绝建立远端会话。可判别的握手错误携带客户端与 daemon 双方协议版本，界面指出应升级手机 App 还是目标 PC daemon。 | 握手即返回版本不兼容错误，不签发会话，不分派业务请求。 |
+| 主版本兼容，`catalogDigest` 或单方法修订不同 | 在授权范围内按兼容投影读状态、对话列表和历史游标，未知扩展态显示为只读“未知”。逐方法比对名称、请求修订和回执修订，仅启用三者精确匹配且获准的写动作。失配动作不可用，顶部给出非阻断升级提示，可继续浏览。 | 在效果提交前按当前方法名及请求、回执契约修订复核。缺失、未知或过期的写修订均拒绝且无业务效果；目录摘要差异不影响已验证匹配的方法。 |
+
 - **PC 本机。** 现壳用 `ui` 作为 frontendDist，监督 `mobe gui --no-open --json --port 0 --stdin-stop` 并导航至 launch URL。目标是内置 `gui/dist`，仅可信本地页面可调用受限 IPC adapter。保留 OS 私有端点、bootstrap、同进程换绑、会话代次、确认、读写范围与失败恢复。浏览器和原生运行同一领域旅程，分别验证同源/CSRF/一次性 grant 和窄桥/可信来源/代次。手机首条读写、查回执与撤销旅程通过后，且本机等价门通过，方可退出桌面壳专用的 Python GUI 中转。外部浏览器及其开发工具隔离继续使用原 host，关窗后 daemon 继续运行。见 `clients/native/src-tauri/tauri.conf.json:6-10`、`clients/native/launcher/src/child.rs:51`、`clients/native/src-tauri/src/main.rs:176-195`、`contract/gui-session/README.md:39-68,98-135`。
 - **手机远端。** 换用认证安全流 transport。设备 pin、撤销、换网、应用挂起及冷启动由原生侧处理，对页面维持同一 `invoke`、目录、错误和生命周期。桥排除任意 URL、socket 路径、文件、shell 和通用原生 HTTP。两端共用 UI、桥和协议，管理权限随目标及来源变化。
 - **写入恢复。** 发前持久写 `(issuer/uid, targetPc, method, operationKey, resource, state)` 和原授权上下文，不存 token。业务键跨会话有效，临时 generation 在重连时更新。存键失败则停止发送；发送一次后丢应答即记未知。回原 PC 重新准入，核对查询目标与回执，方可结清。查询未知、过期或方法没有查询契约，继续显示未知。群聊 post 不能套用单聊 lookup，客户端不能生成业务回执。
@@ -105,9 +127,9 @@ PR #281 在 `5c91ac138e` 为草稿，其切片删除旧会员网关、部分 Har
 
 - [ ] **WP1 · User Cell / 身份协议。** `user-cell` 线拥有 OIDC/UC06 向量、设备事实、首配与撤销提交。交付 A 的 Rust 与 Python 两个入口，同一输入逐字节等价；重启后同代冲突与撤销仍生效。
 - [ ] **WP2 · Org Cell / 组织投影。** `org-cell` 线拥有根组织设备、子组织席位和 grant 来源，提供有效、撤销、未知及代次样例。与 WP1 并行；个人无组织路径可独立通过。缺证据或权限过期的组织访问须被拒。
-- [ ] **WP3 · 节点准入。** 远端线拥有受限 IPC、方法/资源准入、可恢复会话视图和 C；用 WP1/2 的正负向量先验 daemon 再开监听。即使调用者直接提交请求也无法取得本机 operator 权限。
-- [ ] **WP4 · 客户端及原生打包。** 客户端线拥有 B、Tauri 窄桥、草稿和待查索引、共享 GUI 组合根及 PC 三步引导。与 WP3 依同一描述符并行。区分发出、已接纳、送达、未知；切机与重启保持原键和目标。
-- [ ] **WP5 · Tailcat 移动接入。** 网络/打包线复用 Go 引擎，先在 iOS 和 Android 证明库可装载、可停止、可读到验证后的 peer/key，再合流 WP3/4。记录体积、前后台资源及蜂窝耗电。若移动绑定或密钥托管探针失败，记 BLOCKED 并保留首发网络要求。
+- [ ] **WP3 · 节点准入。** 待指派（unassigned，尚无现成业务线）。交付受限 IPC、方法/资源准入、可恢复会话视图和 C；用 WP1/2 的正负向量先验 daemon 再开监听。即使调用者直接提交请求也无法取得本机 operator 权限。
+- [ ] **WP4 · 客户端及原生打包。** 待指派（unassigned，尚无现成业务线）。交付 B、Tauri 窄桥、草稿和待查索引、共享 GUI 组合根及 PC 三步引导。与 WP3 依同一描述符并行。区分发出、已接纳、送达、未知；切机与重启保持原键和目标。
+- [ ] **WP5 · Tailcat 移动接入。** 待指派（unassigned，尚无现成业务线）。复用 Go 引擎，先在 iOS 和 Android 证明库可装载、可停止、可读到验证后的 peer/key，再合流 WP3/4。记录体积、前后台资源及蜂窝耗电。若移动绑定或密钥托管探针失败，记 BLOCKED 并保留首发网络要求。
 
 ### 验收门与证据
 
@@ -115,6 +137,8 @@ PR #281 在 `5c91ac138e` 为草稿，其切片删除旧会员网关、部分 Har
 
 - [ ] **G1 · 本机双端承载。** 验桌面安装包、wheel 和两个移动包的实际依赖闭包。桌面以正式 `gui/dist` 完成 bootstrap/恢复、登录/重绑、目录、发送、查回执、关窗后继续执行。浏览器和原生给出相同领域结果，跨源浏览器请求和非内置页面桥调用均被拒。移动包缺扩展或信任材料时明确失败。现有打包资料仅覆盖 macOS arm64，见 `packaging/clients/README.md:1-14`。
 - [ ] **G2 · 同账号双机 LAN。** 手机与 PC A 首配，能读历史、发消息和查回执。再用 PC B 切机，再用另一台已配设备做撤销对照。A 写出后断网，切 B 不重发、不串草稿，回 A 重认证后原键只有一份回执。不同账号、未确认、同代异钥、过期、撤销和超范围方法均被 daemon 拒绝。覆盖 PC 重启/换绑、撤销与在途提交竞争，区分已提交与未提交结果。
+  - 分别让 App、daemon 落后一版。`interfaceVersion` 主版本不兼容时，两种方向均拒绝建连；核对错误携带双方版本、界面提示升级落后端。
+  - 主版本兼容时分别制造目录摘要差异、请求修订差异和回执修订差异。核对获准的状态、对话列表、历史游标可读，未知扩展态显示为只读未知，升级提示不阻断浏览。以精确匹配的授权写成功为对照；失配写在界面不可用，直接提交过期或未知修订也被 daemon 拒绝，业务状态保持原值。
 - [ ] **G3 · 异地蜂窝与 DERP 真机发版门。** iOS、Android 分别以真机连接异网 PC，记录 Wi-Fi 与蜂窝切换、强制 DERP 的路径证据、PC 离线/重启、手机前后台与冷启动恢复、撤销后旧流和新流均拒绝。`contract/e2e/33-service-grant.md:19-27,93-99` 的本机 labrelay 只验证其端口场景。每个平台独立给出 PASS / FAIL / BLOCKED。
 
 截至本设计基准，新桥、受限 IPC、移动配对/撤销、Magpie 完整旅程、LAN/WAN 真机与功耗均为 **UNKNOWN**。若首配、隔离、安全存储、移动传输无法满足对应门，记下具体阻塞。只有改变七项产品边界才需重新裁决，例如开放远端终端输入、要求先建组织、取消蜂窝/DERP 或允许手机离线独立执行。
