@@ -56,16 +56,20 @@ def api(path, *, data=None, pages=False, raw=False) -> Any:
     return [item for page in value for item in page] if pages else value
 
 
+class IncompletePatch(ValueError):
+    """GitHub omitted a text patch or returned fewer changes than its metadata describes."""
+
+
 def checked_patch(file):
     patch = file.get('patch')
     if patch is None and file['status'] == 'renamed' and not (file['additions'] or file['deletions']):
         patch = ''
     if not isinstance(patch, str):
-        raise ValueError(f'Missing text diff: {file["filename"]}')
+        raise IncompletePatch(f'Missing text diff: {file["filename"]}')
     lines = patch.split('\n')
     for prefix, key in (('+', 'additions'), ('-', 'deletions')):
         if sum(line.startswith(prefix) for line in lines) != file[key]:
-            raise ValueError(f'Incomplete diff: {file["filename"]}')
+            raise IncompletePatch(f'Incomplete diff: {file["filename"]}')
     return json.dumps([file.get('previous_filename'), file['filename'], file['status'], patch], ensure_ascii=False)
 
 
@@ -177,9 +181,26 @@ def touches_product(files):
 
 
 def report_for(pull, files):
-    content = json.dumps({'title': pull['title'], 'body': pull['body'], 'changes': [checked_patch(f) for f in files]}, ensure_ascii=False)
+    changes = []
+    findings = []
+    for file in files:
+        try:
+            changes.append(checked_patch(file))
+        except IncompletePatch as error:
+            findings.append(str(error))
+    if findings:
+        return {'status': 'incomplete', 'summary': 'GitHub did not provide a complete text diff. Arrange a manual review of the full diff.',
+                'findings': findings}
+
+    content = json.dumps({'title': pull['title'], 'body': pull['body'], 'changes': changes}, ensure_ascii=False)
     if len(content) > LIMIT:
-        raise ValueError(f'Full diff exceeds the single-review budget ({LIMIT} characters); split the PR')
+        for file, change in zip(files, changes, strict=True):
+            size = len(json.dumps(change, ensure_ascii=False))
+            label = 'Patch exceeds budget' if size > LIMIT else 'Patch contribution'
+            findings.append(f'{label}: {file["filename"]} ({size} serialized characters)')
+        return {'status': 'incomplete',
+                'summary': f'Review input is {len(content)} characters (budget {LIMIT}); split the PR or arrange a manual review.',
+                'findings': findings}
     base = pull['base']['sha']
     policy = '\n'.join(path + '\n' + api(f'contents/{path}?ref={base}', raw=True) for path in DOCS)
     return ask(policy, content)

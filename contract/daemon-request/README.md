@@ -75,6 +75,17 @@ whitespace and other separators remain invalid. `org.join` declares the
 join error vocabulary, including the typed legacy OrgFS details map.
 No undeclared error is accepted.
 
+### Interrupted explicit organization join
+
+If `org.join` or its alias `org.execute` joins the directory space and is
+interrupted during the ACL space join, retry the same unexpired invitation
+on the same device. The daemon checks the invitation payload and device
+against the saved attempt and verifies that the original directory membership
+is still present and the ACL space is missing. It then continues with the ACL
+join and the remaining workflow steps. Once the ACL space has joined, the
+consumed invitation returns `INVITE_CONSUMED` on replay. A previously consumed
+invitation requires a saved matching attempt to be eligible for this retry.
+
 ### Organization actor wait timeout
 
 `org.create`, `org.delete`, `org.execute`, `org.invite`, `org.join`,
@@ -447,6 +458,14 @@ fabricated result. A method whose selected scenario has cases but none whose
 declared selector fields describe the request returns 409
 `MOCK_EXAMPLE_MISSING` instead of answering with a different example's
 `conversationId`, `view`, `spaceId` or other published object.
+
+### Member delivery recovery
+
+On the private local operator IPC path, `message.query` with `view: inbox` and `from` set to a local agent projects `memberDeliveries` for the resolved actor. The ordered page (50 rows) is independent of pending message entries; continue with `deliveryAfter: nextDeliveryAfter`, restart from zero to see changes to earlier attempts. Each row contains only `member`, `deliveryId` (the first original inbox message ID), `attempt` and `state`. `unknown` means native injection may already have happened; `confirmed` means the attempt was confirmed, not that the message was answered. `retry_authorized` permits a fresh attempt but is not confirmation of it. Non-operator, remote and ordinary HTTP reads do not expose this metadata.
+
+`message.member_delivery.retry` accepts exactly `{recipient, member, deliveryId, expectedAttempt, acceptPossibleDuplicate: true}`. Only the local operator can authorize an unknown attempt on its original, wholly pending delivery; `recipient` is the exact local `actor` from the inbox result. The inbox writer refuses stale attempts, wrong scope, state changes and settled or partially settled deliveries. Success means authorization, not receipt. There is no automatic reconciliation, no generic retry, and no exactly-once guarantee: the next attempt may inject the original input twice. No HTTP route, MCP tool or worker relay capability is added. See the [operator commands](../../skills/mobe/references/messages.md#inspect-or-retry-an-unknown-native-member-delivery-local-operator-only).
+
+### Regenerating clients
 
 A pull request that changes `contract/daemon-request/openapi.json` (a new,
 changed or removed method, a `x-mobe-mutates` or example change) MUST

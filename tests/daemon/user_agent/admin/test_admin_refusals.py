@@ -108,7 +108,7 @@ OTHER_NOT_A_TARGET = frozenset({
     "adapter.start", "adapter.status", "adapter.stop",
     "conversations.history", "conversations.list", "identity.users.add",
     "identity.whoami", "management.adapter.remove.preview",
-    "message.history", "message.pending.batch", "message.query",
+    "message.history", "message.member_delivery.retry", "message.pending.batch", "message.query",
     "message.send", "message.send.key_lookup", "message.send.lookup", "message.status",
     "network.expose", "org.acl.ls", "org.acl.revoke", "orgfs.checkout", "orgfs.create", "orgfs.export",
     "orgfs.import", "orgfs.invite", "orgfs.join", "orgfs.ls",
@@ -135,6 +135,7 @@ OTHER_NOT_A_TARGET = frozenset({
     "workflow.worker.restart", "workflow.worker.stop",
 }) | frozenset(GROUP_NOT_A_TARGET)
 ALLOWED_TARGETS = {
+    "message.member_delivery.retry": "requires an original pending native delivery; it does not create a member for the user agent",
     "org.acl.revoke": "removes a grant (an older build may have written one for the user "
     "agent); grants nothing",
 }

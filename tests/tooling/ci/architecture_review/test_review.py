@@ -137,6 +137,94 @@ def test_pr_without_product_change_passes_without_calling_the_model(monkeypatch,
     assert 'review not needed' in posted[0]['description']
 
 
+@pytest.mark.parametrize('problem', ['missing', 'oversized-file', 'oversized-total'])
+def test_incomplete_diff_publishes_an_actionable_unwaivable_result(monkeypatch, tmp_path, capsys, problem):
+    import json
+
+    product = dict(filename='src/mobe/core/app/a.py', status='modified', additions=1, deletions=1)
+    generated = product | {'filename': 'contract/daemon-request/openapi.json'}
+    patch = '@@ -1 +1 @@\n-old\n+' + 'x' * 160
+    if problem == 'missing':
+        files = [product, generated | {'patch': None},
+                 generated | {'filename': 'gui/types.ts', 'additions': 2, 'patch': patch}]
+    else:
+        files = [product | {'patch': patch}, generated | {'patch': patch}]
+        monkeypatch.setattr(review, 'LIMIT', 150 if problem == 'oversized-file' else 340)
+    pull = {'state': 'open', 'base': {'ref': 'dev', 'sha': 'b' * 40}, 'head': {'sha': SHA},
+            'number': 1, 'changed_files': len(files), 'title': 'example', 'body': ''}
+    event = tmp_path / 'event'
+    event.write_text(json.dumps({'inputs': {'pr': '1'}}))
+    for key, value in {'GITHUB_EVENT_PATH': str(event), 'GITHUB_STEP_SUMMARY': str(tmp_path / 'summary'),
+                       'GITHUB_REPOSITORY': 'example/demo', 'GITHUB_RUN_ID': '123'}.items():
+        monkeypatch.setenv(key, value)
+    posted = []
+
+    def api(path, **kwargs):
+        if path == 'pulls/1':
+            return pull
+        if path == 'pulls/1/files?per_page=100':
+            return files
+        assert path == 'statuses/' + SHA
+        posted.append(kwargs['data'])
+
+    def no_model(*_):
+        pytest.fail('Incomplete input must not reach the model')
+
+    monkeypatch.setattr(review, 'api', api)
+    monkeypatch.setattr(review, 'ask', no_model)
+
+    assert review.main() == 1
+    assert [entry['state'] for entry in posted] == ['pending', 'failure']
+    assert posted[-1]['description'] == 'incomplete'
+    summary = (tmp_path / 'summary').read_text()
+    assert summary in capsys.readouterr().out
+    report = json.loads('\n'.join(line[4:] for line in summary.splitlines() if line.startswith('    ')))
+    assert report['status'] == 'incomplete'
+    if problem == 'missing':
+        assert report['findings'] == [
+            'Missing text diff: src/mobe/core/app/a.py',
+            'Missing text diff: contract/daemon-request/openapi.json',
+            'Incomplete diff: gui/types.ts',
+        ]
+        assert 'manual review' in report['summary']
+    else:
+        assert 'split the PR' in report['summary']
+        assert str(review.LIMIT) in report['summary']
+        label = 'Patch exceeds budget' if problem == 'oversized-file' else 'Patch contribution'
+        assert len(report['findings']) == len(files)
+        for file, finding in zip(files, report['findings'], strict=True):
+            size = len(json.dumps(review.checked_patch(file), ensure_ascii=False))
+            assert (size > review.LIMIT) == (problem == 'oversized-file')
+            assert finding == f'{label}: {file["filename"]} ({size} serialized characters)'
+    assert 'retry' not in summary.lower()
+    assert '/architecture-review accept' not in summary
+
+
+def test_complete_diff_at_budget_reaches_the_model(monkeypatch):
+    import json
+
+    base = 'b' * 40
+    pull = {'base': {'sha': base}, 'title': '重命名', 'body': ''}
+    file = dict(filename='src/mobe/new.py', previous_filename='src/mobe/old.py', status='renamed', additions=0, deletions=0)
+    change = json.dumps(['src/mobe/old.py', 'src/mobe/new.py', 'renamed', ''])
+    expected = json.dumps({'title': pull['title'], 'body': '', 'changes': [change]}, ensure_ascii=False)
+    aligned = {'status': 'aligned', 'summary': 'Pure rename.', 'findings': []}
+
+    def api(path, *, raw):
+        assert raw and path in {f'contents/{doc}?ref={base}' for doc in review.DOCS}
+        return 'trusted policy'
+
+    def ask(policy, content):
+        assert policy == '\n'.join(f'{doc}\ntrusted policy' for doc in review.DOCS)
+        assert content == expected
+        return aligned
+
+    monkeypatch.setattr(review, 'LIMIT', len(expected))
+    monkeypatch.setattr(review, 'api', api)
+    monkeypatch.setattr(review, 'ask', ask)
+    assert review.report_for(pull, [file]) == aligned
+
+
 def test_missing_key_reports_the_workflow_environment_variable(monkeypatch):
     monkeypatch.delenv('DEEPSEEK_API_KEY', raising=False)
     with pytest.raises(ValueError, match=r'^DEEPSEEK_API_KEY is unavailable to this repository$'):

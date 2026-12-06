@@ -1,4 +1,5 @@
 """The join deadline is shared, not restarted by each bootstrap stage."""
+from contextlib import nullcontext
 import threading
 from types import SimpleNamespace
 
@@ -129,10 +130,14 @@ def test_orgfs_lifecycle_bounds_wait_without_cancelling_accepted_operation(monke
     })]
 
 
-def test_join_returns_at_shared_deadline_when_orgfs_never_answers(monkeypatch):
-    from mobe.core.domain.cells.kinds.org.network import service as module
+def test_join_returns_at_shared_deadline_when_orgfs_never_answers(monkeypatch, tmp_path):
+    from mobe.core.domain.cells.kinds.org.network import join, service as module
     from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 
+    def attempt(service, link, _device):
+        return nullcontext(join.JoinAttempt(service, link, tmp_path / "attempt.json", "digest"))
+
+    monkeypatch.setattr(join, "_join_attempt", attempt)
     clock = [0.0]
     calls = []
     monkeypatch.setattr(module.time, "monotonic", lambda: clock[0])
@@ -145,9 +150,8 @@ def test_join_returns_at_shared_deadline_when_orgfs_never_answers(monkeypatch):
         raise OrgFsError("unavailable", {"leg": "join-orgfs", "budgetSeconds": timeout})
 
     service = object.__new__(OrgNetworkService)
-    service._validate_join = lambda _parsed: (
-        SimpleNamespace(kind="join-org"), SimpleNamespace(kind="register-device"),
-    )
+    steps = (SimpleNamespace(kind="join-org"), SimpleNamespace(kind="register-device"))
+    service._validate_join = lambda _parsed: (steps, None)
     service._redeem_tailnet = lambda parsed: clock.__setitem__(0, 100)
     service._announce_tailnet = lambda space: None
     service._join_timeout_seconds = 30

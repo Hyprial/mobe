@@ -41409,6 +41409,46 @@
                       },
                       "type": "array"
                     },
+                    "memberDeliveries": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "attempt": {
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "deliveryId": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "member": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "state": {
+                            "enum": [
+                              "unknown",
+                              "confirmed",
+                              "retry_authorized"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "member",
+                          "deliveryId",
+                          "attempt",
+                          "state"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 50,
+                      "type": "array"
+                    },
+                    "nextDeliveryAfter": {
+                      "maximum": 9223372036854775807,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
                     "ok": {
                       "const": true
                     },
@@ -118876,6 +118916,101 @@
     },
     {
       "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "enum": [
+                  "not_found",
+                  "attempt_mismatch",
+                  "not_unknown",
+                  "not_pending"
+                ]
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "member-delivery-attempt"
+      },
+      "mode": "unary",
+      "mutates": true,
+      "name": "message.member_delivery.retry",
+      "owner": "daemon.inbox",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "acceptPossibleDuplicate": {
+            "const": true,
+            "description": "Native injection may happen twice."
+          },
+          "deliveryId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "expectedAttempt": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "member": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "recipient": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "recipient",
+          "member",
+          "deliveryId",
+          "expectedAttempt",
+          "acceptPossibleDuplicate"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "authorized": {
+            "const": true
+          },
+          "ok": {
+            "const": true
+          }
+        },
+        "required": [
+          "ok",
+          "authorized"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
+    },
+    {
+      "audience": [
         "local-operator",
         "bound-agent",
         "adapter",
@@ -119344,6 +119479,12 @@
             "minLength": 1,
             "type": "string"
           },
+          "deliveryAfter": {
+            "maximum": 9223372036854775807,
+            "minimum": 0,
+            "type": "integer",
+            "x-mobe-http-forbidden": true
+          },
           "from": {
             "type": [
               "string",
@@ -119465,6 +119606,46 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "memberDeliveries": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "attempt": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "deliveryId": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "member": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "state": {
+                  "enum": [
+                    "unknown",
+                    "confirmed",
+                    "retry_authorized"
+                  ]
+                }
+              },
+              "required": [
+                "member",
+                "deliveryId",
+                "attempt",
+                "state"
+              ],
+              "type": "object"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "nextDeliveryAfter": {
+            "maximum": 9223372036854775807,
+            "minimum": 0,
+            "type": "integer"
           },
           "ok": {
             "const": true

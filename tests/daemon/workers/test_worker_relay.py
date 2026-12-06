@@ -245,6 +245,7 @@ def test_identity_and_inbox_remain_bound(isolated):
         ("agent.member.turn.ended", {}, "METHOD_NOT_FOUND"),
         ("agent.member.turn.refresh", {}, "METHOD_NOT_FOUND"),
         ("agent.tui.attach", {}, "METHOD_NOT_FOUND"),
+        ("message.member_delivery.retry", {"acceptPossibleDuplicate": True}, "METHOD_NOT_FOUND"),
         ("lifecycle.start", {}, "METHOD_NOT_FOUND"),
         ("message.delegate", {}, "METHOD_NOT_FOUND"),
         ("worker.channel.request", {}, "METHOD_NOT_FOUND"),

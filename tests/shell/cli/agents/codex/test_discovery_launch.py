@@ -17,6 +17,7 @@ from mobe.core.edge.api.mcp.channel import ownership as mcp_channel
 from mobe.identity import install_native_credential, native_secrets_root
 
 from .support import (
+    run_legacy_launcher,
     ACTOR,
     THREAD_ID,
     _legacy_runtime_context as _legacy_runtime_context,
@@ -282,24 +283,7 @@ def test_start_codex_interactive_golden(
         mcp_channel, "_read_process_identity", lambda _pid: "proc-starttime:99"
     )
 
-    result = CliRunner().invoke(
-        _cli_root_app,
-        [
-            "agent",
-            "start",
-            "codex",
-            "--name",
-            "codex-tui",
-            "--cwd",
-            str(tmp_path),
-            "--json",
-            "--",
-            "--model",
-            "gpt-5.6-luna",
-            "-c",
-            "check_for_update_on_startup=true",
-        ],
-    )
+    result = run_legacy_launcher(tmp_path, runtime_args=("--model", "gpt-5.6-luna", "-c", "check_for_update_on_startup=true"))
 
     assert result.exit_code == 0, result.output
     payload = json.loads(result.stdout)
@@ -490,19 +474,7 @@ def test_start_codex_interactive_preflights_native_credential(
         return {"ok": True}
 
     monkeypatch.setattr(_cli_support, "_daemon_request", daemon_request)
-    result = CliRunner().invoke(
-        _cli_root_app,
-        [
-            "agent",
-            "start",
-            "codex",
-            "--name",
-            "codex-tui",
-            "--cwd",
-            str(tmp_path),
-            "--json",
-        ],
-    )
+    result = run_legacy_launcher(tmp_path)
 
     assert result.exit_code == 1
     payload = json.loads(result.stdout)

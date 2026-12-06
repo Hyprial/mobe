@@ -61,10 +61,10 @@ from mobe.core.domain.cells.kinds.org.network.directory import (
     OrgFsDirectoryStore,
     leave_request_admitted,
 )
+from mobe.core.domain.cells.kinds.org.network.join import JoinAttempt, execute_join
 from mobe.core.domain.cells.kinds.org.network.policy import OrgFsDerivedPolicy
 from mobe.core.domain.cells.kinds.org.network.state import (
     add_left_org,
-    clear_left_org,
     finish_org_create,
     org_create_intent,
     read_left_orgs,
@@ -75,7 +75,6 @@ from mobe.kernel import canonical_user_uri, ipc_errors, parse_user_uri
 from mobe.identity import (
     BootstrapStep,
     DeviceRecord,
-    JoinIdentityError,
     id_form_minting,
     mark_first_published,
     read_device_record,
@@ -456,31 +455,13 @@ class OrgNetworkService(TailnetLifecycle):
 
     def execute(self, link: str) -> dict[str, Any]:
         """Decode a link and run its declarative join workflow (§2.5)."""
-        parsed = decode_invite(link)
-        steps = self._validate_join(parsed)
-        self._join_budget = JoinBudget()
-        try:
-            self._redeem_tailnet(parsed)
-            self._join_budget.remaining("member-announce")
-            self._announce_tailnet(link_tailnet_id(parsed))
-            executed: list[dict[str, Any]] = []
-            for step in steps:
-                self._join_budget.remaining(step.kind)
-                detail = self._execute_step(parsed, step.kind)
-                self._join_budget.remaining(step.kind)
-                executed.append({"kind": step.kind, "ok": True, "detail": detail})
-                if step.kind == "join-org":
-                    clear_left_org(self._home, parsed.org)
-            self._log("info", "org", "org.execute", org=parsed.org, spaceId=parsed.space_id)
-            return {"org": parsed.org, "spaceId": parsed.space_id, "steps": executed}
-        finally:
-            self._join_budget = None
+        return execute_join(self, decode_invite(link))
 
     def join(self, link: str) -> dict[str, Any]:
         """Join via a bare token, HTTPS URL, or deep link (§5.1)."""
         return self.execute(link)
 
-    def _validate_join(self, parsed: InviteLink) -> tuple[BootstrapStep, ...]:
+    def _validate_join(self, parsed: InviteLink) -> tuple[tuple[BootstrapStep, ...], DeviceRecord]:
         try:
             record = self._require_device_record()
         except (OSError, ValueError) as error:
@@ -498,11 +479,7 @@ class OrgNetworkService(TailnetLifecycle):
             steps = parse_bootstrap_yaml(parsed.workflow_yaml)
         except ValueError as error:
             raise OrgNetworkError(ipc_errors.INVALID_ARGUMENT, "invitation workflow is invalid") from error
-        try:
-            self._join_tokens.consume(hashlib.sha256(parsed.token.encode("utf-8")).hexdigest())
-        except JoinIdentityError as error:
-            raise OrgNetworkError(error.code, str(error), error.details) from error
-        return steps
+        return steps, record
 
     def leave(self, org: str, *, confirmed: bool = False,
               operation_id: str | None = None, device_ids: list[str] | None = None) -> dict[str, Any]:
@@ -709,7 +686,7 @@ class OrgNetworkService(TailnetLifecycle):
         """Compatibility name: sidecar roster candidates only."""
         return self._tailnet_candidates()
 
-    def _execute_step(self, link: InviteLink, kind: str) -> str:
+    def _execute_step(self, link: InviteLink, kind: str, *, attempt: JoinAttempt) -> str:
         if kind == "connect-inviter":
             for peer, address in sorted(self._tailnet_candidates(link_tailnet_id(link)).items()):
                 self._require_map_peer()(peer, address)
@@ -717,8 +694,7 @@ class OrgNetworkService(TailnetLifecycle):
                 self._request_redial()
             return "tailnet redeemed; selected roster candidates mapped"
         if kind == "join-org":
-            self._join_with_retry(link.space_id)
-            self._join_with_retry(link.acl_space_id)
+            attempt.join_spaces()
             await_org_join_bodies(self, link.space_id, link.acl_space_id, org=link.org)
             return "joined the org directory and ACL spaces"
         if kind == "register-device":

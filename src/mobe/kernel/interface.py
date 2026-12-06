@@ -188,6 +188,9 @@ from mobe.kernel.impl.facts.launch_spec import (
     normalize_harness_args,
     redact_harness_args,
     RedactedHarnessArgs,
+    interactive_codex_runtime_args,
+    parse_codex_config_args,
+    validate_codex_member_plugins,
     validate_harness_launch_args,
 )
 from mobe.kernel.impl.facts.member_launch import MemberLaunchKey
@@ -570,6 +573,9 @@ __all__ = [
     "normalize_harness_args",
     "redact_harness_args",
     "RedactedHarnessArgs",
+    "interactive_codex_runtime_args",
+    "parse_codex_config_args",
+    "validate_codex_member_plugins",
     "validate_harness_launch_args",
     "IDENTITY_BINDING_JWKS_TTL_SECONDS",
     "USER_KEY_REVOCATION_MAX_AGE",

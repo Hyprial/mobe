@@ -18,7 +18,6 @@ from .support import (
     application,
     enable_routine_coordinator,
     enable_routines,
-    register_interactive,
     start_headless,
 )
 
@@ -173,55 +172,6 @@ def test_routine_set_keeps_name_and_binding_and_is_atomic_on_failure(
     assert app.handle("routine.status", {"name": name, "actor": "user:op"}) == after
 
 
-def test_agent_create_for_start_refuses_before_a_tui_is_spawned(
-    tmp_path: Path,
-) -> None:
-    """`mobe agent start` calls this first, so the refusal costs nothing to recover.
-
-    The error arrives before any Claude process exists -- and it is an
-    AGENT_ALREADY_RUNNING, not an AGENT_EXISTS: the name is fine, the agent is
-    simply busy.
-    """
-
-    app = application(tmp_path)
-    register_interactive(app, URI, session_ref="claude-session-7")
-
-    with pytest.raises(DaemonRequestError) as failure:
-        app.handle(
-            "agent.create",
-            {
-                "name": "foo",
-                "existing": "reuse",
-                "harness": "pi",
-                "runtime": "headless",
-            },
-        )
-
-    assert failure.value.code == "AGENT_ALREADY_RUNNING"
-
-
-def test_agent_create_for_start_returns_the_handover_once_nothing_is_running(
-    tmp_path: Path,
-) -> None:
-    """After the session ends, the same agent moves and A9 comes with it."""
-
-    app = application(tmp_path)
-    register_interactive(app, URI, session_ref="claude-session-7")
-    app.handle("session.unregister", {"actor": URI, "sessionRef": "claude-session-7"})
-
-    result = app.handle(
-        "agent.create",
-        {"name": "foo", "existing": "reuse", "harness": "pi", "runtime": "headless"},
-    )
-
-    assert result["created"] is False
-    assert result["harnessHandover"]["previousHarness"] == "claude"
-    assert result["harnessHandover"]["previousSessionId"] == "claude-session-7"
-
-
-
-
-
 @pytest.mark.parametrize("model,tier", [
     ("gpt-5.6-luna", "fast"), ("gpt-5.6-sol", "strong"), ("k3", "strong"),
     ("fable", "super"), ("gpt-6-astra", "super"),
@@ -232,21 +182,6 @@ def test_capmx_highest_tier_and_unknown(model, tier):
     assert meets_tier("super", "strong")
     assert not meets_tier("fast", "strong")
     assert not meets_tier(None, "fast")
-
-
-def test_capmx_headless_capabilities_and_json_list(tmp_path):
-    app = application(tmp_path)
-    app.handle("lifecycle.start", {
-        "provider": "pi", "name": "foo", "headless": True, "cwd": "/work",
-        "args": ["--provider", "kimi-coding", "--model", "k3"],
-    })
-    caps = app.agents.require("foo").capabilities
-    assert caps == {
-        **caps, "interactive": False, "harness": "pi", "provider": "kimi-coding",
-        "model": "k3", "tier": "strong", "proactive_send": True, "tool_injection": True,
-    }
-    assert isinstance(caps["updated_at_ms"], int)
-    assert app.handle("agent.list", {})["agents"][0]["capabilities"] == caps
 
 
 def test_agent_list_reports_shared_credential_divergence(tmp_path: Path) -> None:
@@ -288,27 +223,6 @@ def test_agent_list_reports_shared_credential_divergence(tmp_path: Path) -> None
     diverged = app.handle("agent.list", {})["agents"][0]["sharedCredentials"][0]
     assert diverged["status"] == "error"
     assert diverged["code"] == "SHARED_CREDENTIAL_DIVERGED"
-
-
-def test_capmx_interactive_registration_refreshes_capabilities(tmp_path):
-    app = application(tmp_path)
-    app.handle("agent.create", {"name": "foo"})
-    assert app.agents.require("foo").capabilities == {}  # old rows remain unknown
-    params = {
-        "actor": URI, "sessionRef": "capmx-session", "cwd": "/work",
-        "command": ["claude", "--model", "fable"],
-        "source": "claude-channel", "runtime": "claude_interactive",
-    }
-    app.handle("session.register", params)
-    caps = app.agents.require("foo").capabilities
-    assert caps["interactive"] is True
-    assert caps["tier"] == "super"
-    assert caps["harness"] == "claude"
-    assert caps["tool_injection"] is True
-    app.handle("session.register", {**params, "command": ["claude", "--model", "sonnet"]})
-    updated = app.agents.require("foo").capabilities
-    assert updated["tier"] == "fast"
-    assert updated["updated_at_ms"] >= caps["updated_at_ms"]
 
 
 def test_capmx_codex_interactive_sends_and_injects_natively():

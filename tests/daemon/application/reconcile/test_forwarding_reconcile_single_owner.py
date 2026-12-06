@@ -17,6 +17,7 @@ import threading
 import time
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import Mock
 
 from mobe.core.app.application.messaging.maintenance import _MaintenanceMixin
 from mobe.core.app.application.netendpoints.forwarding import _ForwardingOpsMixin
@@ -168,6 +169,14 @@ def _bootstrap_service(app: _OrgApp):
     return service
 
 
+def _connect_inviter(service) -> None:
+    from mobe.core.domain.cells.kinds.org.network.join import JoinAttempt
+
+    service._execute_step(
+        SimpleNamespace(space_id="tailnet-a"), "connect-inviter", attempt=Mock(spec_set=JoinAttempt)
+    )
+
+
 def test_bootstrap_redial_waits_on_the_cadence_instead_of_reconciling_inline(
     tmp_path, actor_host
 ) -> None:
@@ -180,14 +189,11 @@ def test_bootstrap_redial_waits_on_the_cadence_instead_of_reconciling_inline(
     app = _OrgApp(tmp_path, actor_host)
     app._forwarding_supervisor = object()
     service = _bootstrap_service(app)
-    link = SimpleNamespace(space_id="tailnet-a")
     done = threading.Event()
     try:
         assert app._request_forwarding_reconcile("org-invite", org="group-a", user="bob")
         assert app.entered.acquire(timeout=2.0)
-        step = threading.Thread(
-            target=lambda: (service._execute_step(link, "connect-inviter"), done.set())
-        )
+        step = threading.Thread(target=lambda: (_connect_inviter(service), done.set()))
         step.start()
         assert not app.entered.acquire(timeout=0.2), "the bootstrap redial reconciled inline"
         assert app.max_active == 1
@@ -218,7 +224,7 @@ def test_bootstrap_redial_wait_is_bounded_with_a_typed_code(
         assert app.entered.acquire(timeout=2.0)
         started = time.monotonic()
         try:
-            service._execute_step(SimpleNamespace(space_id="tailnet-a"), "connect-inviter")
+            _connect_inviter(service)
         except OrgNetworkError as error:
             assert error.code == ipc_errors.FORWARDING_RECONCILE_TIMEOUT
         else:
@@ -245,7 +251,7 @@ def _bootstrap_failure(tmp_path, error: Exception, actor_host: Any):
     app._forwarding_supervisor = object()
     service = _bootstrap_service(app)
     try:
-        service._execute_step(SimpleNamespace(space_id="tailnet-a"), "connect-inviter")
+        _connect_inviter(service)
     except OrgNetworkError as caught:
         return caught
     finally:

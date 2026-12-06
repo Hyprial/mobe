@@ -19,6 +19,7 @@ from __future__ import annotations
 from collections.abc import Callable
 import dataclasses
 from datetime import UTC, datetime
+import hashlib
 import json
 from pathlib import Path
 import threading
@@ -46,9 +47,10 @@ from mobe.identity import (
     ORG_META_DOC,
     RESOURCE_DIRECTORY_ALL,
     decode_invite,
+    encode_invite,
     role_grants_from_document,
 )
-from mobe.core.domain.cells.kinds.user.device import DeviceRecord, write_device_record
+from mobe.core.domain.cells.kinds.user.device import DeviceRecord, read_device_record, write_device_record
 from mobe.kernel import DaemonRequestError, ORGFS_CONTENT_PENDING
 from tests.daemon.orgfs.contracts.support.network import FakeNetwork
 from tests.daemon.orgfs.runtime_state.support import eventually
@@ -549,10 +551,11 @@ def test_cli_join_followed_immediately_by_policy_allows_and_network(
 def test_partial_join_survives_actor_reclamation(
     tmp_path: Path, owner_org: OwnerOrg, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """An ACL join failure leaves the directory joined and the explicit link consumed."""
+    """The original explicit link can complete its interrupted ACL join."""
 
-    dir_gate = SyncGate(owner_org.directory_id)
-    invitee = InviteeNode(tmp_path, owner_org, gates=(dir_gate,), join_timeout_seconds=0.0)
+    assert owner_org.runtime._mesh(owner_org.directory_id) is not None
+    assert owner_org.runtime._mesh(owner_org.acl_id) is not None
+    invitee = InviteeNode(tmp_path, owner_org, join_timeout_seconds=0.0)
     fs = invitee.runtime.facade
     join_space = fs.join
 
@@ -593,14 +596,51 @@ def test_partial_join_survives_actor_reclamation(
         assert replacement.snapshot().role is None
         assert joined_spaces() == partial
         assert fs.members(owner_org.directory_id) == members
+        parsed = decode_invite(owner_org.link)
+        invitee.service = _service(
+            invitee.runtime, invitee.home, invitee.membership, join_timeout_seconds=0.0,
+        )
+        with pytest.raises(DaemonRequestError) as still_unavailable:
+            invitee.join(link=encode_invite(parsed))
+        assert still_unavailable.value.code == "no-holder-online"
+        assert still_unavailable.value.data == {"spaceId": owner_org.acl_id}
+
+        altered = encode_invite(dataclasses.replace(parsed, acl_space_id="another-acl-space"))
+        with pytest.raises(DaemonRequestError) as payload_mismatch:
+            invitee.join(link=altered)
+        assert payload_mismatch.value.code == "INVITE_CONSUMED"
+
+        device = read_device_record(invitee.home)
+        assert device is not None
+        write_device_record(invitee.home, dataclasses.replace(device, client_public="nodekey:other"))
+        with pytest.raises(DaemonRequestError) as device_mismatch:
+            invitee.join()
+        assert device_mismatch.value.code == "INVITE_CONSUMED"
+        write_device_record(invitee.home, device)
+
+        legacy = owner_org.service.invite(ORG, INVITEE)["link"]
+        legacy_token = decode_invite(legacy).token
+        invitee.service._join_tokens.consume(hashlib.sha256(legacy_token.encode()).hexdigest())
+        with pytest.raises(DaemonRequestError) as legacy_replay:
+            invitee.join(link=legacy)
+        assert legacy_replay.value.code == "INVITE_CONSUMED"
+
+        def only_join_acl(space_id: str, *, timeout: float | None = None) -> SpaceInfo:
+            assert space_id == owner_org.acl_id
+            return join_space(space_id, timeout=timeout)
+
+        monkeypatch.setattr(fs, "join", only_join_acl)
+        invitee.service = _service(invitee.runtime, invitee.home, invitee.membership)
+        result = invitee.join()
+        assert result["org"] == ORG
+        assert joined_spaces() == {owner_org.directory_id, owner_org.acl_id}
+        assert fs.members(owner_org.directory_id) == members
+        assert invitee.own_device_rows() == [invitee.node]
+
         with pytest.raises(DaemonRequestError) as replay:
             invitee.join()
         assert replay.value.code == "INVITE_CONSUMED"
-        assert joined_spaces() == partial
-        assert fs.members(owner_org.directory_id) == members
-        assert invitee.own_device_rows() == []
     finally:
-        dir_gate.open()
         invitee.close()
 
 
@@ -712,11 +752,10 @@ def test_reentering_join_step_with_committed_spaces_waits_for_late_bodies(
         assert dir_gate.reached.wait(2.0)
         assert acl_gate.reached.wait(2.0)
         gates = (dir_gate, acl_gate)
-        thread, box = _call_held_in_body_wait(
-            lambda: invitee.service._execute_step(parsed, "join-org"), invitee.runtime, gates
-        )
+        thread, box = _call_held_in_body_wait(invitee.join, invitee.runtime, gates)
         result = _released(thread, box, gates)
-        assert result == "joined the org directory and ACL spaces"
+        join_step = next(step for step in result["steps"] if step["kind"] == "join-org")
+        assert join_step["detail"] == "joined the org directory and ACL spaces"
         text, _version = invitee.runtime.facade.read_text(owner_org.directory_id, ORG_META_DOC)
         assert json.loads(text)["state"] == "active"
         acl_text, _version = invitee.runtime.facade.read_text(owner_org.acl_id, ACL_POLICY_DOC)
