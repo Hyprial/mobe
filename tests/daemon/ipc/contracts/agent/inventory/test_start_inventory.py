@@ -179,6 +179,37 @@ def test_headless_member_refuses_duplicate_then_hands_over_after_stop(
     assert handover['previousHarness'] == 'pi' and handover['nextHarness'] == 'claude'
 
 
+def test_only_one_connector_runs_for_an_agent_across_harness_changes(
+    app, pinned_binary, lifecycle_host, tmp_path,
+):
+    from mobe.kernel import DaemonRequestError
+    from tests.daemon.harnesses.actors.authority.support import _Launcher
+
+    launcher = _Launcher()
+    lifecycle_host(launcher.start)
+    params = {'name': 'foo', 'cwd': str(tmp_path)}
+    app.handle('agent.create', {'name': 'foo'})
+    original = app.agents.require('foo')
+    for count, harness in enumerate(('claude', 'pi', 'codex', 'pi'), start=1):
+        started = app.handle('agent.start', {**params, 'harness': harness, 'mode': 'headless'})
+        assert started['running']
+        incumbent = launcher.processes[-1]
+        with pytest.raises(DaemonRequestError) as refused:
+            app.handle('agent.start', {**params, 'harness': 'claude', 'mode': 'interactive'})
+        assert refused.value.code == 'AGENT_ALREADY_RUNNING'
+        assert len(launcher.processes) == count
+        assert incumbent.running and all(not process.running for process in launcher.processes[:-1])
+        desired = app.desired_state.load()
+        assert [(spec.harness, spec.headless) for spec in desired.harnesses] == [(harness, True)]
+        assert desired.interactive_sessions == ()
+        row, = app._harnesses.status()
+        assert row['running'] and row['runtime'] == harness
+        assert app.agents.local_actors() == (original.uri,)
+        assert app.agents.require('foo').entity_token == original.entity_token
+        assert app.handle('agent.stop', {'name': 'foo'})['ok']
+        assert not incumbent.running
+
+
 def test_late_readiness_preserves_replacement_agent_activity(app, pinned_binary, lifecycle_host, tmp_path, monkeypatch):
     from tests.daemon.harnesses.actors.authority.support import _Launcher
 

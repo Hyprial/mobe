@@ -522,42 +522,6 @@ def test_an_interactive_session_also_blocks_a_headless_start(
     assert app.desired_state.load().harnesses == ()
 
 
-def test_a_headless_worker_blocks_an_interactive_registration(
-    tmp_path: Path,
-) -> None:
-    """The same collision arriving in the opposite order."""
-
-    app = application(tmp_path)
-    start_headless(app, "pi", "foo")
-
-    with pytest.raises(DaemonRequestError) as failure:
-        register_interactive(app, URI)
-
-    assert failure.value.code == "AGENT_ALREADY_RUNNING"
-    assert app.desired_state.load().interactive_sessions == ()
-
-
-def test_at_most_one_connector_ever_speaks_for_an_actor(tmp_path: Path) -> None:
-    """The property the whole change exists to guarantee.
-
-    Now upheld by refusing rather than by stopping the incumbent, which is
-    both stronger and simpler: a second connector is never created at all.
-    """
-
-    app = application(tmp_path)
-
-    for harness in ("claude", "pi", "codex", "pi"):
-        app.handle("down", {"target": "foo"})
-        start_headless(app, harness, "foo")
-        specs = app.desired_state.load().harnesses
-        assert [spec.harness for spec in specs] == [harness]
-        assert len(app._harnesses.status()) == 1  # type: ignore[union-attr]
-        assert app.agents.local_actors() == (address(app, "foo"),)
-        # And a competing start is refused for as long as it is running.
-        with pytest.raises(DaemonRequestError):
-            register_interactive(app, URI)
-
-
 def test_a_dead_connector_does_not_block_a_start(tmp_path: Path) -> None:
     """A crash must self-heal; only a *live* connector objects."""
 
