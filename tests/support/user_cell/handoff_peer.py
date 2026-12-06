@@ -17,6 +17,7 @@ from mobe.core.app.user_key.ipc import signer_for
 from mobe.core.domain.cells.codec import decode, encode
 from mobe.core.domain.cells.kinds.user.device import DeviceRecord, write_device_record
 from mobe.core.domain.cells.kinds.user.interface import (
+    OIDC_IDENTITY_MODE,
     DeviceEvent,
     DeviceRegistry,
     ReceivingDevice,
@@ -112,7 +113,12 @@ class Peer:
             ),
         )
         (root / "settings.json").write_text(
-            json.dumps({"userId": SUB, "owner": "demo"})
+            json.dumps({
+                "userId": SUB,
+                "owner": self.app.owner,
+                "identityMode": OIDC_IDENTITY_MODE,
+                "identityIssuer": IDENTITY.issuer,
+            })
         )
         store = signer_for(self.app).store
         store.ensure()
