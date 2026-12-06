@@ -91,7 +91,8 @@ class AgyAcpProcess(StreamingTurnProcess):
             if session_root is not None and session_root != runtime_context.roots.session_root:
                 raise AgyAgentHomeError("explicit session root disagrees with agy runtime context")
             resolved_session_root = runtime_context.roots.session_root
-            prepare_agy_runtime_context(runtime_context)
+            if complete_launch.model_execution is None:
+                prepare_agy_runtime_context(runtime_context)
         else:
             if complete_launch is not None and complete_launch.agent_home_profile_applied:
                 raise AgyAgentHomeError("P2 agy launch requires an AgentRuntimeContext")

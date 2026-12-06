@@ -236,7 +236,13 @@ def start_codex_member(owner, supervisor, key, spec, row, token, channel, launch
             if stored != session.encode():
                 raise RuntimeError('Codex member session changed')
             supervisor.observe_existing_member(pair.tui)
-            client = connect_codex_member(directory, cwd=cwd, native_root=context.roots.native_root)
+            native = context.roots.native_root
+            if getattr(launch, 'model_execution', None) is not None:
+                from mobe.core.edge.adapters.harness.gateway.interface import execution_directory
+                if pair.tui.spec_digest != digest or pair.server.spec_digest != digest:
+                    raise RuntimeError('Codex member binding differs from the live pair')
+                native = execution_directory(spec, launch)
+            client = connect_codex_member(directory, cwd=cwd, native_root=native)
         else:
             if pair.action == 'retain-stopped' and row and row.status == 'running':
                 if shelve_member_launch(app, row, token):
@@ -253,6 +259,7 @@ def start_codex_member(owner, supervisor, key, spec, row, token, channel, launch
                     spec, context=context, command=spec.command or spec.resolved_command(('codex',)), cwd=cwd,
                     generation_dir=directory, environment=environment, session_ref=session,
                     config_args=codex_plan(load_manifest(channel.mobe_home)).config_args,
+                    **({'gateway_launch': launch} if getattr(launch, 'model_execution', None) is not None else {}),
                     interactive_channel=dict(actor=channel.actor, mobe_home=channel.mobe_home, state_dir=channel.state_dir,
                                              session_ref_file=directory / 'session-ref'),
                 )

@@ -24,14 +24,15 @@ class PiMemberLaunch:
         shutil.rmtree(self.directory)
 
 
-def prepare_launch(spec, *, key, channel, context, environment, cwd, session_ref, mode, digest, endpoint, launch_id, directory):
+def prepare_launch(spec, *, key, channel, context, environment, cwd, session_ref, mode, digest, endpoint, launch_id, directory,
+                   gateway_launch=None):
     manifest = load_manifest(channel.mobe_home)
     if spec.harness == 'pi':
         plan = pi_plan(manifest)
         command = spec.command or spec.resolved_command(('pi',))
         launch = prepare_pi_terminal(
             spec, context=context, command=command, cwd=cwd, session_ref=session_ref, mode=mode,
-            environment=environment, extensions=plan.extensions, skill_dirs=plan.skill_dirs,
+            environment=environment, extensions=plan.extensions, skill_dirs=plan.skill_dirs, gateway_launch=gateway_launch,
         )
         secure_private_directory(directory.parent, create=True)
         directory.mkdir(mode=0o700)
@@ -62,6 +63,11 @@ def prepare_launch(spec, *, key, channel, context, environment, cwd, session_ref
     skills = directory / 'skills-plugin'
     plugins = (skills, *plan.plugin_dirs) if plan.skill_dirs else plan.plugin_dirs
     configs = (directory / 'plugins.json',) if plan.mcp_servers else ()
+    gateway_environment = {}
+    if gateway_launch is not None:
+        from mobe.core.edge.adapters.harness.claude.interface import gateway_environment as project_gateway
+        base, model_env = project_gateway(spec, gateway_launch, environment)
+        gateway_environment = {**base, **model_env}
     prepared = prepare_claude_terminal(
         spec, agent_id=key.agent_id, actor=channel.actor, member=key.member,
         session_ref=session_ref, mode=mode, config_digest=digest, carrier_endpoint=endpoint,
@@ -75,6 +81,9 @@ def prepare_launch(spec, *, key, channel, context, environment, cwd, session_ref
             materialize_claude_skill_plugin(plan.skill_dirs, skills)
         if configs:
             write_private_file_atomic(configs[0], json.dumps({'mcpServers': plan.mcp_servers}).encode(), exclusive=True)
+        if gateway_environment:
+            from dataclasses import replace
+            prepared = replace(prepared, environment={**gateway_environment, **prepared.environment})
         return prepared
     except BaseException:
         prepared.cleanup()

@@ -42,6 +42,8 @@ def snapshot(binding):
 
 
 def connection_provider(configuration):
+    if isinstance(configuration, LogicalConfiguration):
+        return None
     from mobe.core.edge.adapters.harness.pi.bindings import connection_provider_id
 
     return connection_provider_id(
@@ -126,6 +128,16 @@ def select(app, spec, *, allow_unpinned=False):
     return binding
 
 
+def saved_session_model(rows, spec):
+    if spec.session_ref is None:
+        return None
+    matches = [row for row in rows if row.name == spec.name and row.harness == spec.harness
+               and (row.member or row.name) == (spec.member or spec.name) and row.session_ref == spec.session_ref]
+    if len(matches) != 1 or matches[0].model_binding != spec.model_binding or not matches[0].model:
+        refuse(codes.MODEL_RESUME_MISMATCH, 'admission', 'model-mismatch')
+    return matches[0].model
+
+
 def pin(app, spec):
     binding = select(app, spec, allow_unpinned=True)
     if binding is None:
@@ -134,6 +146,5 @@ def pin(app, spec):
         spec,
         model_binding=snapshot(binding),
         model=binding.configuration.model,
-        model_provider=(None if isinstance(binding.configuration, LogicalConfiguration)
-                        else connection_provider(binding.configuration)),
+        model_provider=connection_provider(binding.configuration),
     )

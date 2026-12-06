@@ -14,14 +14,18 @@ def launch_row(app, agent, member, row):
         return row
     validate_cell(app, agent, member, binding)
     config = binding.configuration
-    if (
+    from mobe.core.runtime.agent.interface import LogicalConfiguration
+    from mobe.error import codes
+    from .admission import refuse
+
+    if isinstance(config, LogicalConfiguration):
+        if row is not None and row.session_ref and (row.model_binding != snapshot(binding) or row.model != config.model):
+            refuse(codes.MODEL_RESUME_MISMATCH, 'admission', 'model-mismatch')
+    elif (
         config.auth_kind != "connection"
         or config.harness != "pi"
         or config.mode != "headless"
     ):
-        from mobe.error import codes
-        from .admission import refuse
-
         refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "admission", "runtime-option")
     if row is None:
         binary = shutil.which(config.harness)
@@ -31,7 +35,7 @@ def launch_row(app, agent, member, row):
         row = HarnessLaunchSpec(
             config.harness,
             agent.actor,
-            True,
+            config.mode == 'headless',
             cwd=str(cwd),
             command=() if binary is None else (binary,),
             member=agent.actor if member == agent.uri else member,

@@ -137,10 +137,13 @@ def compose_daemon_worker_launch(
             supports=lambda harness, mode: harness in ("pi", "claude", "codex")
             or (harness, mode) == ("agy", "headless"),
         )
+        from mobe.core.app.application.model_binding.admission import saved_session_model
+        saved = saved_session_model(app.desired_state.load().harnesses, spec) if spec.session_ref else None
         execution = gateway.prepare_launch(runtime, binding.binding_ref, binding.binding_revision,
-                                           resume_model=spec.model)
+                                           resume_model=saved)
         launch = compose_worker_child_launch(registry=registry, mobe_home=mobe_home, channel=channel,
                                              environ=environ, agent_name=spec.name, harness=spec.harness,
+                                             worker_proxy=launch_worker_proxy_route(mobe_home, spec),
                                              model_execution=execution)
         select(app, spec)
         return launch

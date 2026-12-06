@@ -143,6 +143,8 @@ def project_agy_launch(
     command: tuple[str, ...] = ("agy",),
     session_root: Path | None = None,
     worker_channel: WorkerChannel | None = None,
+    global_args: tuple[str, ...] = (),
+    gateway_model: str | None = None,
 ) -> AgyLaunchProjection:
     """Validate and translate HarnessLaunchSpec into ACP argv and session config."""
 
@@ -227,7 +229,7 @@ def project_agy_launch(
     system_prompt_append = "\n\n".join(prompt_parts) if prompt_parts else None
 
     resolved = spec.resolved_command(command)
-    argv: list[str] = [*resolved, "acp"]
+    argv: list[str] = [*resolved, *global_args, "acp"]
     if session_root is not None:
         argv.extend(("--gemini-dir", str(session_root)))
     if not has_disable_telemetry:
@@ -241,7 +243,7 @@ def project_agy_launch(
     )
     return AgyLaunchProjection(
         argv=tuple(argv),
-        model=model,
+        model=gateway_model or model,
         thought_level=thought_level,
         mode=arg_mode,
         system_prompt_append=system_prompt_append,

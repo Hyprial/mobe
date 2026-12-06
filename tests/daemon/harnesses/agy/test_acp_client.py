@@ -53,6 +53,33 @@ def _channel(tmp_path: Path):
     )
 
 
+def test_gateway_model_projects_private_acp_inputs(tmp_path: Path) -> None:
+    from mobe.core.runtime.agent.home.environment import ChildEnvironmentLaunch, CompleteChildEnvironment
+    from mobe.core.runtime.ports import ModelExecution
+
+    execution = ModelExecution('group/work', 'http://127.0.0.1:9876')
+    from dataclasses import replace
+    spec = replace(agy_spec(cwd=str(tmp_path), model=execution.model_id),
+                   model_binding={'bindingRef': 'test', 'bindingRevision': 1})
+    launch = ChildEnvironmentLaunch(
+        CompleteChildEnvironment((('MOBE_AGENT_DIR', str(tmp_path)),)),
+        spec.name, model_execution=execution,
+    )
+    client = AgyAcpClient(spec, complete_launch=launch)
+    argv = client.command
+    assert argv.index('--settings') < argv.index('acp')
+    path = Path(argv[argv.index('--settings') + 1])
+    assert path.is_relative_to(tmp_path)
+    settings = json.loads(path.read_bytes())
+    model = argv[argv.index('--model') + 1]
+    assert settings['model'] == model == 'magpie/group/work'
+    assert settings['customModelsConfig']['customModels'][model]['modelName'] == 'group/work'
+    environment = client._spawn_environment()
+    assert environment['GOOGLE_GEMINI_BASE_URL'] == execution.gateway_url
+    assert environment['GEMINI_API_KEY'] == 'magpie-agy'
+    assert Path(environment['HOME']).is_relative_to(tmp_path)
+
+
 def test_worker_channel_to_acp_mcp_server_converts_env_dict(tmp_path: Path) -> None:
     channel = _channel(tmp_path)
     converted = worker_channel_to_acp_mcp_server(channel)

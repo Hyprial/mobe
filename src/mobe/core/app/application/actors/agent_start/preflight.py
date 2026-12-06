@@ -53,6 +53,11 @@ def check_codex_launch(app, spec, agent, receipt):
         validate_codex_member_plugins(codex_plan(load_manifest(app.mobe_home)).config_args)
     except ValueError as error:
         raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, 'Invalid plugin manifest for this member launch.') from error
+    if spec.model_binding is not None:
+        from mobe.core.app.application.model_binding.admission import select
+        from mobe.core.runtime.agent.interface import LogicalConfiguration
+        if isinstance(select(app, spec).configuration, LogicalConfiguration):
+            return
     try:
         preflight_member_credential(spec, agent, receipt)
     except AgentRuntimeError as error:

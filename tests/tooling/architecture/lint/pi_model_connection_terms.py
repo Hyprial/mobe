@@ -7,6 +7,15 @@ entry; this is not an allowance for the directory or future source lines.
 """
 
 PI_MODEL_CONNECTION_LINES = (
+    ('core/app/application/model_binding/admission.py', '        if config.harness != spec.harness or spec.model_provider is not None:'),
+    ('core/edge/adapters/harness/gateway/interface.py', '    if execution.model_id != spec.model or spec.model_provider is not None:'),
+    ('core/runtime/harness/runtime/launcher.py', '                and launch.model_execution.model_id == spec.model and spec.model_provider is None):'),
+    ('core/runtime/harness/runtime/launcher.py', '        if spec.model_binding is not None and (spec.model_provider is not None or spec.model is None):'),
+    ('core/edge/adapters/harness/codex/interface/__init__.py', "                       model_provider='magpie', gateway_execution=gateway_launch.model_execution)"),
+    ('core/edge/adapters/harness/codex/interface/__init__.py', '                       model_provider=spec.model_provider)'),
+    ('core/edge/adapters/harness/codex/launch/gateway.py', '''        f'model = {json.dumps(model, ensure_ascii=False)}', 'model_provider = "magpie"','''),
+    ('core/edge/adapters/harness/codex/launch/gateway.py', '''        '[model_providers.magpie]', 'name = "magpie"', f'base_url = "{endpoint}/v1"','''),
+    ('core/edge/adapters/harness/pi/interface/gateway.py', "    write_settings(native, 'models.json', {'providers': {'magpie': {"),
     ('core/edge/adapters/harness/pi/bindings/__init__.py', '    def provider_id(self) -> str:'),
     ('core/edge/adapters/harness/pi/bindings/__init__.py', '        return {self.provider_id: {'),
     ('core/edge/adapters/harness/pi/bindings/errors.py', '        return PiStartPreconditionError("configured Pi model is unavailable; check the selected provider and model")'),

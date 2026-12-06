@@ -134,11 +134,34 @@ class AgyAcpClient:
         self._allow_load_fallback = allow_load_fallback
         self._persisted_session_ref = session_ref if session_ref is not None else spec.session_ref
 
+        execution = getattr(complete_launch, 'model_execution', None)
+        self._gateway_launch = execution is not None
+        global_args = ()
+        if execution is not None:
+            from mobe.core.edge.adapters.harness.gateway.interface import execution_directory, write_settings
+            from mobe.kernel import secure_private_directory
+
+            root = execution_directory(spec, complete_launch)
+            model = 'magpie/' + execution.model_id
+            resolved_session_root = secure_private_directory(root / 'sessions', create=True)
+            settings = write_settings(resolved_session_root / 'antigravity-cli' / 'cli', 'settings.json', {
+                'modelProvider': 'gemini', 'model': model,
+                'customModelsConfig': {'customModels': {model: {
+                    'apiProvider': 'API_PROVIDER_GOOGLE_GEMINI', 'modelName': execution.model_id,
+                }}},
+            })
+            self._provider_environment.update(HOME=str(root), GOOGLE_GEMINI_BASE_URL=execution.gateway_url,
+                                              GEMINI_API_KEY='magpie-agy')
+            global_args = ('--settings', str(settings), '--model', model)
+            self._strict_resume = True
+
         self._projection = project_agy_launch(
             spec,
             command=command,
             session_root=resolved_session_root,
             worker_channel=worker_channel,
+            global_args=global_args,
+            gateway_model=model if execution is not None else None,
         )
         self.command = self._projection.argv
 
@@ -177,7 +200,7 @@ class AgyAcpClient:
 
     async def __aenter__(self) -> Self:
         environment = self._spawn_environment()
-        if self._runtime_context is not None:
+        if self._runtime_context is not None and not self._gateway_launch:
             prepare_agy_runtime_context(self._runtime_context)
         custody = (
             nullcontext()

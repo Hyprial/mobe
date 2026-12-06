@@ -40,6 +40,25 @@ class _ResumeSupportMixin:
         file check is the gate that holds.
         """
 
+        if spec.model_binding is not None:
+            from mobe.core.app.application.model_binding.admission import saved_session_model, select, refuse
+            from mobe.core.runtime.agent.interface import LogicalConfiguration
+            from mobe.core.edge.adapters.harness.gateway.interface import binding_directory
+            binding = select(self, spec)
+            if isinstance(binding.configuration, LogicalConfiguration):
+                saved = saved_session_model(self.desired_state.load().harnesses, spec)
+                if saved != spec.model:
+                    refuse(ipc_errors.MODEL_RESUME_MISMATCH, 'admission', 'model-mismatch')
+                root = binding_directory(spec, self._agent_registry.home_receipt(spec.name).path)
+                if not root.is_dir():
+                    raise DaemonRequestError(ipc_errors.RESUME_SESSION_NOT_FOUND, 'Private model session is missing.')
+                if spec.harness in {"claude", "codex"}:
+                    require_resumable_session(
+                        harness=spec.harness, name=spec.name, headless=spec.headless,
+                        cwd=spec.cwd or "", session_ref=session_ref, home=root,
+                        config_home=root / "claude" if spec.harness == "claude" else root,
+                    )
+                return
         require_resumable_harness(spec.harness, spec.headless)
         if spec.cwd is not None:
             cwd = spec.cwd
