@@ -28,11 +28,12 @@ class _Directory(_GrantDocumentFacade):
         self.members_by_space = {}
         self.grant_reads = []
 
-    def read_text(self, space_id, node):
-        path = self.stat(space_id, node).path
+    def read_text_snapshot(self, space_id, node, *, include_recorded_authors=False):
+        snapshot = super().read_text_snapshot(space_id, node, include_recorded_authors=include_recorded_authors)
+        path = snapshot.node.path
         if path.startswith("directory/service-grants/"):
             self.grant_reads.append((self._spaces[space_id].name, path.rsplit("/", 1)[-1].removesuffix(".json")))
-        return super().read_text(space_id, node)
+        return snapshot
 
     def listdir(self, space_id, node, *, recursive=False):
         if not recursive:
