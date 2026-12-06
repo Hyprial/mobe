@@ -63,6 +63,13 @@ def test_boot_products_pass_on_the_second_prepare(tmp_path: Path) -> None:
     macos_arg0 = native / "tmp" / "arg0-macos" / "codex-arg0AbC123"
     macos_arg0.mkdir(parents=True)
     (macos_arg0 / ".lock").touch()
+    marker = native / 'tui-thread-reference-capabilities' / '01a249b2-5b73-76d2-a30c-c4e62fb87492'
+    marker.parent.mkdir()
+    marker.touch()
+    linux_arg0 = native / 'tmp' / 'arg0-linux' / 'codex-arg0AbC123'
+    linux_arg0.mkdir(parents=True)
+    (linux_arg0 / '.lock').touch()
+    (linux_arg0 / 'applypatch').symlink_to(codex)
     tools = native / "cache" / "codex_apps_tools"
     tools.mkdir(parents=True)
     (tools / "tools.json").write_text("{}", encoding="utf-8")
@@ -83,6 +90,26 @@ def test_boot_products_pass_on_the_second_prepare(tmp_path: Path) -> None:
         (arg0 / alias).symlink_to(codex)
     # Judgement: boot-after-start passes with no quarantine.
     _prepare(projection, native, sessions, codex)
+
+
+@pytest.mark.parametrize(('body', 'admitted'), [
+    (b'[tui]\nscreen_reader_detection_done = true\n', True),
+    (b'[tui]\nscreen_reader_detection_done = false\n', False),
+    (b'[tui]\nscreen_reader_detection_done = true\nother = true\n', False),
+    (b'approval_policy = "never"\n[tui]\nscreen_reader_detection_done = true\n', False),
+])
+def test_only_exact_native_screen_reader_boot_preference_is_admitted(tmp_path, body, admitted):
+    projection, native, sessions = _roots(tmp_path)
+    (projection / 'config.toml').unlink()
+    codex = _codex_bin(tmp_path)
+    config = native / 'config.toml'
+    config.write_bytes(body)
+    config.chmod(0o600)
+    if admitted:
+        _prepare(projection, native, sessions, codex)
+    else:
+        with pytest.raises(CodexAgentHomeError, match='unprojected personality'):
+            _prepare(projection, native, sessions, codex)
 
 
 def test_personality_drift_is_still_refused(tmp_path: Path) -> None:

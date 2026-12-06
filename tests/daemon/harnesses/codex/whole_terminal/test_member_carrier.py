@@ -1,0 +1,224 @@
+"""The daemon may leave a native thread running and rebind its two authorities."""
+
+import asyncio
+from contextlib import contextmanager
+from threading import Event
+from types import SimpleNamespace
+
+import pytest
+from websockets.exceptions import ConnectionClosedOK
+
+from mobe.core.domain.cells import new_run_ledger
+from mobe.core.edge.adapters.harness.codex import carrier as adapter
+from mobe.core.edge.api import invoke_member_report
+from mobe.core.runtime.harness import MemberCarrierBinding, MemberCarrierReports
+from tests.daemon.harnesses.interactive.member_channel.inbox_support import open_member_inbox
+
+from .support import ACTOR, THREAD_ID, FakeAppServer, RecordingDaemon, carrier_app_server
+
+
+def test_fake_server_broadcast_after_carrier_left(tmp_path):
+    native = FakeAppServer(tmp_path / "server.sock")
+    received = []
+
+    class Departed:
+        async def send(self, payload):
+            raise ConnectionClosedOK(None, None)
+
+    class Present:
+        async def send(self, payload):
+            received.append(payload)
+
+    native.clients.update((Departed(), Present()))
+    asyncio.run(native._broadcast("native-event"))
+    assert received == ["native-event"]
+
+
+@pytest.mark.parametrize(("snapshot", "known", "complete"), [
+    ({"id": THREAD_ID, "status": {"type": "idle"}}, set(), True),
+    ({"id": THREAD_ID, "status": {"type": "idle"}}, {"pending"}, False),
+    ({"id": THREAD_ID, "status": {"type": "active"}, "turns": []}, set(), False),
+    ({"id": "another-thread", "status": {"type": "idle"}, "turns": []}, set(), False),
+    ({"id": THREAD_ID, "status": {"type": "idle"}, "turns": "malformed"}, set(), False),
+    ({"id": THREAD_ID, "status": {"type": "idle"}, "turns": [{"id": "bad", "status": []}]}, set(), False),
+])
+def test_private_refresh_requires_exact_native_evidence(snapshot, known, complete):
+    binding = MemberCarrierBinding(ACTOR, "primary", "launch-c", THREAD_ID, 4242, "birth")
+    sent = []
+
+    def report(method, params):
+        sent.append((method, params))
+        return {"ok": True, "daemonEpoch": "daemon", "ready": True, "applied": True}
+
+    channel = adapter.MemberTurnChannel(binding, report, SimpleNamespace(read_thread_snapshot=lambda: snapshot))
+    channel.refresh(True, known)
+    name, params = sent[-1]
+    assert name == "agent.member.turn.refresh"
+    assert params["capabilities"]["wholeSessionTurns"] is complete
+    assert {r["reportId"] for r in params["openRuns"]} == known
+
+
+def test_member_rebind_keeps_receipts_and_refreshes_live_native_turns(tmp_path, socket_root):
+    native = FakeAppServer(socket_root / "app.sock", cwd=tmp_path)
+    native.emit_native_events = True
+    binding = MemberCarrierBinding(ACTOR, "primary", "launch-a", THREAD_ID, 4242, "birth")
+    worker = RecordingDaemon()
+    calls = []
+    drains = []
+
+    def scoped(method, params):
+        calls.append((method, dict(params)))
+        assert method in {"message.pending.list", "message.pending.batch", "message.settle_hint", "message.ack"}
+        assert not {"actor", "sessionRef", "member"}.intersection(params)
+        result = worker.request(method, params)
+        if method == "message.settle_hint" and params["messageId"] == "kept":
+            result.update(hint="keep", pending=True)
+        if method == "message.pending.batch":
+            cursor = params.get("cursor") or ("c2" if params.get("afterCursor") == "c1" else "c1")
+            rows = [r for r in result["items"] if (cursor != "c2" or r["messageId"] == "m2")]
+            result.update(cursor=cursor, items=rows, itemCount=len(rows),
+                          delivery={"text": " ".join(r["messageId"] for r in rows)})
+        return result
+
+    @contextmanager
+    def mount(epoch):
+        reports = MemberCarrierReports(binding, epoch, new_run_ledger(), inbox=inbox,
+                                      drain_member_turns=lambda: drains.append(epoch))
+        events = []
+
+        def report(method, params):
+            result = invoke_member_report(reports, method, params)
+            events.append((method.removeprefix("agent.member."), params))
+            return result
+
+        server = carrier_app_server(native.socket_path, cwd=tmp_path, external=True)
+        carrier = adapter.create_member_carrier(
+            server, binding=binding, report_request=report, worker_request=scoped,
+            state_path=tmp_path / "launch" / "carrier.sqlite3", poll_seconds=0.02,
+        )
+        carrier.start()
+        try:
+            assert server.pid is None and carrier.running
+            yield events, reports
+        finally:
+            disconnects = []
+
+            def disconnect():
+                assert carrier._stop.is_set()
+                disconnects.append(True)
+                server.disconnect()
+
+            carrier.stop(disconnect=disconnect)
+            assert disconnects == [True]
+            with pytest.raises(ConnectionError):
+                server.subscribe_thread()
+
+    native.start()
+    try:
+        with open_member_inbox(tmp_path) as inbox:
+            with mount("epoch-a") as (events, reports):
+                assert worker.wait_for(lambda: reports.open_turns()[1]), events
+                native.begin_tui_turn("typed")
+                assert worker.wait_for(lambda: "typed" in reports.open_turns()[2]), events
+                worker.add_pending({"messageId": "m1", "from": "requester", "intent": "reply"},
+                                   {"messageId": "kept", "from": "requester", "intent": "request"})
+                assert worker.wait_for(lambda: any(
+                    name == "turn.started" and p.get("deliveryId") == "m1" for name, p in events
+                )), events
+                turn = next(p["reportId"] for name, p in events if p.get("deliveryId") == "m1")
+                producer = reports.producer
+            assert "turn/interrupt" not in native.methods()
+            native.end_turn("typed", "interrupted")
+            with mount("epoch-b") as (events, reports):
+                assert worker.wait_for(lambda: reports.open_turns()[1:] == (True, {turn})), events
+                assert reports.producer != producer
+                assert any(name == "turn.refresh" and p["daemonEpoch"] == "epoch-b"
+                           and {r["reportId"] for r in p["openRuns"]} == {turn}
+                           and p["capabilities"]["wholeSessionTurns"] for name, p in events)
+                assert worker.wait_for(lambda: any(name == "turn.ended" and p["reportIds"] == ["typed"]
+                                                   and p["status"] == "failed" for name, p in events)), events
+                worker.add_pending({"messageId": "m2", "intent": "request", "from": "requester"})
+                assert worker.wait_for(lambda: {"afterCursor": "c1"} in worker.of("message.pending.batch")), calls
+                assert native.methods().count("turn/start") == 1
+                native.end_turn(turn)
+                assert worker.wait_for(lambda: any(name == "turn.started" and p.get("deliveryId") == "m2"
+                                                   for name, p in events)), events
+                second = next(p["reportId"] for name, p in events if p.get("deliveryId") == "m2")
+                native.end_turn(second)
+                assert worker.wait_for(lambda: len(worker.of("message.ack")) == 2), calls
+                lists = len(worker.of("message.pending.list"))
+                assert worker.wait_for(lambda: len(worker.of("message.pending.list")) >= lists + 4)
+                assert [p.get("deliveryId") for name, p in events
+                        if name == "turn.ended" and p["reportIds"] == [turn]] == ["m1"]
+                assert not any(name == "turn.started" and p["reportId"] == turn for name, p in events)
+            store = adapter.CodexCarrierStore(tmp_path / "launch" / "carrier.sqlite3")
+            try:
+                assert [r.delivery.message_ids for r in store.load(ACTOR, THREAD_ID) if r.state == "KEPT"] == [("m1", "kept")]
+            finally:
+                store.close()
+            assert drains == ["epoch-b"] * 3
+            assert native.methods().count("turn/start") == 2
+            assert worker.of("message.ack") == [{"messageId": "m1"}, {"messageId": "m2"}]
+            assert [p["input"][0]["text"] for method, p in native.requests if method == "turn/start"] == ["m1 kept", "m2"]
+            assert {name for name, _ in calls} == {
+                "message.pending.list", "message.pending.batch", "message.settle_hint", "message.ack",
+            }
+            assert all(not {"actor", "sessionRef", "member"}.intersection(p) for _, p in calls)
+    finally:
+        native.stop()
+
+
+def test_lost_turn_start_receipt_does_not_reinject_on_rebind(tmp_path, socket_root):
+    native = FakeAppServer(socket_root / "app.sock", cwd=tmp_path)
+    native.start()
+    worker = RecordingDaemon()
+    reached_native = Event()
+    denied = Event()
+    permit = Event()
+    replay_count = 0
+
+    def scoped(method, params):
+        nonlocal replay_count
+        if method == "message.pending.batch" and params.get("cursor") and not permit.is_set():
+            replay_count += 1
+            if replay_count >= 2:
+                if replay_count >= 3:
+                    denied.set()
+                raise ConnectionError("worker custody unavailable")
+        return worker.request(method, params)
+
+    binding = MemberCarrierBinding(ACTOR, "primary", "launch-b", THREAD_ID, 4242, "birth")
+    worker.add_pending({"messageId": "pending", "from": "requester", "intent": "request"})
+    try:
+        with open_member_inbox(tmp_path) as inbox:
+            for epoch in ("first", "second"):
+                reports = MemberCarrierReports(binding, epoch, new_run_ledger(), inbox=inbox,
+                                              drain_member_turns=lambda: None)
+                server = carrier_app_server(native.socket_path, cwd=tmp_path, external=True)
+                start_turn = server.start_turn
+
+                def lost_response(prompt):
+                    start_turn(prompt)
+                    reached_native.set()
+                    raise ConnectionError("turn/start response lost")
+
+                server.start_turn = lost_response
+                carrier = adapter.create_member_carrier(
+                    server, binding=binding, report_request=lambda m, p: invoke_member_report(reports, m, p),
+                    worker_request=scoped, state_path=tmp_path / "launch" / "carrier.sqlite3", poll_seconds=0.02,
+                )
+                carrier.start()
+                try:
+                    if epoch == "first":
+                        assert denied.wait(5)
+                        assert not reached_native.is_set()
+                        permit.set()
+                    assert reached_native.wait(5)
+                    assert worker.wait_for(lambda: any(row.stage == "STATUS_UNKNOWN"
+                                           for row in carrier._carrier_runtime.snapshots()), timeout=2)
+                finally:
+                    carrier.stop(disconnect=server.disconnect)
+        assert native.methods().count("turn/start") == 1
+        assert not worker.of("message.ack")
+    finally:
+        native.stop()

@@ -64,6 +64,26 @@ class CarrierFactOutcome(StrEnum):
 
 
 class _CarrierSettlementMixin(CarrierRecoveryMixin):
+        def _prepare_dequeued_delivery(self, delivery):
+            prepared = super()._prepare_dequeued_delivery(delivery)
+            if prepared is not None and self._member is not None:
+                if self._stop.is_set() or not self._store.reserve_native_start(self.actor, delivery.delivery_id):
+                    with self._carrier_io_lock:
+                        self._carrier_skipped_deliveries.add(delivery.delivery_id)
+                    return None
+            return prepared
+
+        def _member_start_uncertain(self, delivery):
+            with self._carrier_io_lock:
+                self._carrier_skipped_deliveries.add(delivery.delivery_id)
+            state = self._carrier_runtime.snapshot(delivery.delivery_id)
+            if state is not None:
+                self._submit_carrier_fact(CarrierStatusUnknown(
+                    state.generation, delivery.delivery_id, state.settlement_attempts,
+                    expected_stage=FETCHED, attempt=state.attempt,
+                ))
+                self._log("warn", "worker.carrier.error", state=state, stage="native-start-uncertain")
+
         def _reconcile_inflight_turns(self) -> None:
             inflight = tuple(
                 state
@@ -236,7 +256,14 @@ class _CarrierSettlementMixin(CarrierRecoveryMixin):
             port = HintPort(self.daemon_request, self._signed, self._daemon_error_code)
             members = state.delivery.message_ids or (message_id,)
             outcome = settle_injected(port, members)
-            if outcome.acked:
+            if self._member is not None and outcome.deferred and len(members) > 1:
+                if port.ack_unavailable:
+                    self._settle_status_unknown(state, detail="Scoped worker cannot verify partial batch settlement")
+                else:
+                    self._defer_settlement(state, method="message.settle_hint", error="Batch settlement not confirmed")
+            elif self._member is not None and outcome.kept and not outcome.deferred:
+                self._settle_kept(state)
+            elif outcome.acked:
                 # A batch turn is telemetry, not a reply to every member; each
                 # id above was settled on its own hint.  Kept members stay
                 # pending in the daemon and are simply no longer tracked here.
@@ -296,6 +323,9 @@ class _CarrierSettlementMixin(CarrierRecoveryMixin):
             """Require durable delivery evidence before terminalising an ack miss."""
     
             message_id = state.delivery.delivery_id
+            if self._member is not None:
+                self._settle_status_unknown(state, detail="Scoped worker cannot verify an unavailable acknowledgement")
+                return
             limit = int(
                 getattr(self, "status_query_limit", DEFAULT_STATUS_QUERY_LIMIT)
             )
@@ -497,6 +527,10 @@ class _CarrierSettlementMixin(CarrierRecoveryMixin):
         def _drain_carrier_effects(self) -> None:
             for effect in self._carrier_runtime.drain_effects():
                 if isinstance(effect, EnqueueTurnRequested):
+                    if self._member and (self._stop.is_set() or any(
+                        row.recovered and row.stage == TURN_STARTED for row in self._carrier_runtime.snapshots()
+                    )):
+                        continue
                     enqueue_key = (
                         effect.delivery.delivery_id,
                         effect.generation,
