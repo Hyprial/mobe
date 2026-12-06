@@ -324,3 +324,35 @@ def test_agent_create_reports_cancelled_model_operation_as_failed(configured, mo
     )
     assert result["modelConfiguration"]["state"] == "failed"
     assert result["modelConfiguration"]["error"]["reason"] == "operation-already-completed"
+
+
+def test_agent_create_reports_failed_model_operation_as_failed(configured, monkeypatch):
+    from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+
+    original = METHOD_REGISTRY.invoke
+
+    def failed_model(app, method, params, **kwargs):
+        if method == "agent.model.configure":
+            return {
+                "operation": {"phase": "failed"},
+                "binding": None,
+            }
+        return original(app, method, params, **kwargs)
+
+    monkeypatch.setattr(METHOD_REGISTRY, "invoke", failed_model)
+    result = METHOD_REGISTRY.invoke(
+        configured[0],
+        "agent.create",
+        {
+            "name": "failed-operation",
+            "modelConfiguration": {
+                "model": "qwen3.7-flash",
+                "harness": "pi",
+                "mode": "headless",
+                "operationId": "agent-create:model:failed",
+            },
+        },
+        trusted_message_origin="ipc",
+    )
+    assert result["modelConfiguration"]["state"] == "failed"
+    assert result["modelConfiguration"]["error"]["reason"] == "operation-already-completed"
