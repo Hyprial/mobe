@@ -48,7 +48,7 @@ from mobe.core.edge.services.forwarding.slots import (
     slot_transport,
 )
 if TYPE_CHECKING:
-    pass
+    from mobe.core.runtime.ports import SpaceAdmissionSnapshot
 
 
 
@@ -166,6 +166,25 @@ class _ForwardingOpsMixin:
                 "tailcat.identity-reissued",
                 **event,
             )
+
+    def _serve_org_admission(self, tailnet_id: str, space_id: str, requester: str) -> dict[str, object] | None:
+        from .org_admission import serve_org_admission
+
+        return serve_org_admission(self, tailnet_id, space_id, requester)
+
+    def refresh_org_admission(self, directory_id: str, space_id: str) -> SpaceAdmissionSnapshot:
+        from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
+
+        from .org_admission import refresh_org_admission
+
+        try:
+            return refresh_org_admission(self, directory_id, space_id)
+        except ForwardingSidecarError as error:
+            raise OrgFsError("unavailable", {
+                "reason": "admission-authority-unavailable", "sidecarCode": error.code,
+            }) from error
+        except TimeoutError as error:
+            raise OrgFsError("unavailable", {"reason": "admission-authority-unavailable"}) from error
 
     def _warn_rejected_exposures(self) -> None:
         """Say out loud which persisted exposures will not be served.

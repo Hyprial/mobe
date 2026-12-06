@@ -506,18 +506,42 @@ class StateSpaces:
     def read_admission_snapshot(self, space_id: str) -> SpaceAdmissionSnapshot | None:
         return self._registry(space_id).admission_snapshot
 
+    @_facade_locked
+    def _admission_description(self, space_id: str, requester: str) -> bytes:
+        space = self._space(space_id)
+        require_space_owner(self.author, space.info)
+        members = self.read_space_members(space_id)
+        if not any(row.principal == requester and row.removed_at is None for row in members.rows):
+            raise OrgFsError("not-a-member", {"spaceId": space_id})
+        snapshot = self._registry(space_id).admission_snapshot
+        if snapshot is None or snapshot.member_revision != members.revision:
+            raise OrgFsError("unavailable", {"reason": "admission-description-unavailable"})
+        return encode_snapshot(snapshot)
+
     @state_command
     def install_admission_snapshot(
         self, space_id: str, snapshot: SpaceAdmissionSnapshot, *, expected_version: int | None
     ) -> SpaceAdmissionSnapshot:
         space = self._space(space_id)
+        require_space_owner(self.author, space.info)
+        return self._replace_admission_snapshot(space_id, snapshot, expected_version, replica=False)
+
+    @state_command
+    def _install_replica_admission_snapshot(
+        self, space_id: str, snapshot: SpaceAdmissionSnapshot, *, expected_version: int | None
+    ) -> SpaceAdmissionSnapshot:
+        return self._replace_admission_snapshot(space_id, snapshot, expected_version, replica=True)
+
+    def _replace_admission_snapshot(
+        self, space_id: str, snapshot: SpaceAdmissionSnapshot, expected_version: int | None, *, replica: bool,
+    ) -> SpaceAdmissionSnapshot:
+        space = self._space(space_id)
         registry = self._registry(space_id)
         members = self.read_space_members(space_id)
         current = registry.admission_snapshot
-        require_space_owner(self.author, space.info)
         if snapshot.space_id != space_id:
             raise OrgFsError("invalid-argument", {"reason": "admission-space-mismatch"})
-        if snapshot.owner != space.info.owner or (current is not None and current.owner != self.author):
+        if snapshot.owner != space.info.owner or (current is not None and current.owner != snapshot.owner):
             raise OrgFsError("not-owner", {"spaceId": space_id})
         version = current.version if current is not None else None
         if version != expected_version or snapshot.member_revision != members.revision:
@@ -525,6 +549,8 @@ class StateSpaces:
         if snapshot.version <= (version or 0):
             raise OrgFsError("stale-write", {"spaceId": space_id, "actualVersion": version})
         active = {row.principal: row.mode for row in members.rows if row.removed_at is None}
+        if replica and self.author not in active:
+            raise OrgFsError("not-a-member", {"spaceId": space_id})
         if any(principal not in active or (mode == "rw" and active[principal] != "rw")
                for principal, mode in snapshot.members):
             raise OrgFsError("not-a-member", {"spaceId": space_id})
