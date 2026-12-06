@@ -179,6 +179,7 @@
 | KP-196 | PAC 迁移测试读取活跃日志时可能读到半行 JSONL | 待修（重跑失败分片，core-restructure 跟进） |
 | KP-197 | 显式加入已写目录但 ACL 加入失败时，同一邀请链接无法补齐 | 已修（#304，`fe8ebd35b3`） |
 | KP-198 | 状态 IPC 投影测试偶发超过 0.5 秒门限 | 观察（同一 SHA 重跑通过，原因 UNKNOWN） |
+| KP-199 | tailnet 凭据退役恢复测试偶发返回 `NOT_SENT`，断言期望 `UNKNOWN` | 观察（同一 SHA 重跑通过；已复现同一断言，首次 CI 原因 UNKNOWN） |
 | KP-202 | 转发的 `workflow.complete` 拒绝结果缺少结构化诊断 | 延后（D8 的准入归位保留现有结果格式） |
 | KP-203 | listener-free `request_http` 启动用例在无关 dev 提交上偶发失败 | 修复候选，本机通过，待托管 Gate |
 | KP-204 | 失败进程的 stop 保留与后续 full drain 用例偶发失败 | 修复候选，本机通过，待托管 Gate |
@@ -2104,6 +2105,15 @@
 - 决定：登记一次偶发，保留首次失败的结果。暂不调整产品实现、测试门限或 CI 判定，实际原因 UNKNOWN。
 - 依据：#284 的 Gate `47620715471` attempt 1，分片 3 job `145990941105`，JUnit `15976160393`。同一 head `21b708781a3e11412ff4b546fb2ae20daccf41bb` 的 attempt 2 仅重跑失败分片及汇总，分片 3 job `145998353785` 通过，JUnit `15976981688` 记录该用例总时长 `0.185s`。基线 `a088c17b0608d2a02e34dbb550cd6ad024cffeb0` 的 Gate `47618380536`，job `145983623354`，该用例通过，总时长 `0.124s`。两份通过记录的 JUnit 时长涵盖整条用例，首次失败的断言仅计其中一个区间。
 - 负责人：发布线（release-0555）。有复现或稳定证据时，与 daemon 状态投影维护者一起排查。
+
+## KP-199 tailnet 凭据退役恢复测试偶发返回 `NOT_SENT`
+
+- 现象：2026-12-06，#315 的 `tests/identity/devices/tailnet/test_retire_recovery.py::test_retire_unknown_replays_frozen_target_without_cleanup` 首次运行时，`remoteOutcome` 实得 `NOT_SENT`，断言期望 `UNKNOWN`。
+- 影响：`pytest (4)` 因唯一失败用例阻断合入。测试未执行后续重放与本地未清理断言；没有证据表明真实 tailnet 出现相同故障。
+- 规避：相关实现、测试与夹具未改时，在同一 SHA 仅重跑失败作业一次，保留两次结果。若再失败，先记录首个 `TransportClientError` 的错误码和发送结果、夹具观察到的连接与请求数，并核对续接窗口；不继续重跑。
+- 决定：登记偶发，暂不改产品、测试窗口或门禁。隔离实验在首次退役前人为延迟 0.7 秒：`LoopbackAuthority` 的默认 0.5 秒续接窗口下只收到入网请求，实得 `AUTHORITY_UNAVAILABLE` / `NOT_SENT`，复现同一断言。相同延迟、仅把夹具窗口设为 4 秒时，夹具收到退役请求，用例通过。该实验说明续接窗口能产生同样现象；首次 CI 未记录首个错误与夹具观察值，原因仍为 UNKNOWN。
+- 依据：#315 的 gate `47633744056` attempt 1，分片 4 job `146031963791`、JUnit `15981554046` 记录失败。同一 head `f5217b3d1d3d70829faf4f8d623ce4140fb85817`、同一 base 的 attempt 2，分片 4 job `146040842540` 及汇总 gate 通过，JUnit `15983355794` 记录同名用例通过。#314 的基线 `b100aa43e0eab41bdf901834e9c7ab8d61c5b4e7` 上同名用例通过（run `47632030599`）；#315 未改产品或该夹具。隔离运行退役恢复测试文件，19 项通过。
+- 负责人：身份与设备传输凭据线（tailnet 退役恢复；该测试的维护提交 `faf8a47632` 属于 `test(identity)`）。
 
 ## KP-202 转发的 `workflow.complete` 拒绝结果缺少结构化诊断
 

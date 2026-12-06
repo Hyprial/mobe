@@ -25,6 +25,17 @@ from mobe.core.app.application.wiring.graph import (
 class _WiringServicesMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
 
+    def _user_device_delivery(self, registry_for):
+        """Compose the owner-bound receiving-device port for internal UID delivery."""
+        from mobe.core.app.composition.cell_delivery.owner import OwnerDeviceDelivery
+
+        return OwnerDeviceDelivery(self, registry_for)
+
+    def _selected_user_sender(self, session, keys):
+        from mobe.core.app.composition.cell_delivery.peer import compose_selected_sender
+
+        return compose_selected_sender(self, session, keys)
+
     def _startup_adopt_domain_services(self, graph: _StartupGraph) -> None:
         """Start lifecycle/PAC/workflow/routine services with degradation paths."""
         from mobe.core.domain.pac.actors.daemon  import (
