@@ -84,14 +84,6 @@
         "count": 11
       }
     },
-    ".github/workflows/pypi-publish.yml": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 1
-      }
-    },
     "CHANGELOG.md": {
       "hyprial": {
         "categories": [
@@ -1569,22 +1561,6 @@
         "count": 1
       }
     },
-    "docs/guides/release-rules.md": {
-      "Hyprial": {
-        "categories": [
-          "forgejo_hosts",
-          "github_org"
-        ],
-        "count": 4
-      },
-      "hyprial": {
-        "categories": [
-          "company_domain",
-          "forgejo_hosts"
-        ],
-        "count": 2
-      }
-    },
     "docs/guides/upgrade-tracks.md": {
       "Hyprial": {
         "categories": [
@@ -1600,14 +1576,14 @@
           "forgejo_hosts",
           "github_org"
         ],
-        "count": 4
+        "count": 2
       },
       "hyprial": {
         "categories": [
           "company_domain",
           "forgejo_hosts"
         ],
-        "count": 14
+        "count": 4
       }
     },
     "docs/i18n/README.zh-CN.md": {
@@ -1930,21 +1906,6 @@
           "reverse_dns"
         ],
         "count": 7
-      }
-    },
-    "scripts/ci/attach_wheel_assets.py": {
-      "Hyprial": {
-        "categories": [
-          "forgejo_hosts",
-          "github_org"
-        ],
-        "count": 2
-      },
-      "hyprial": {
-        "categories": [
-          "forgejo_hosts"
-        ],
-        "count": 1
       }
     },
     "scripts/ci/cancel-queue-plan.py": {
@@ -3126,10 +3087,9 @@
     "tests/support/ci/attach/test_wheel_assets.py": {
       "Hyprial": {
         "categories": [
-          "forgejo_history",
           "github_org"
         ],
-        "count": 14
+        "count": 7
       }
     },
     "tests/support/runtime/environment.py": {

@@ -70,6 +70,7 @@ class _RecordingAppServer:
         try:
             if server is not None:
                 server.close(close_connections=True)
+                loop.run_until_complete(server.wait_closed())
             pending = [task for task in asyncio.all_tasks(loop) if not task.done()]
             for task in pending:
                 task.cancel()
@@ -122,6 +123,30 @@ class _RecordingAppServer:
                 return rows[0]
             time.sleep(0.01)
         return None
+
+
+def test_member_disconnect_wakes_unanswered_turn_start_without_replay(socket_root):
+    from concurrent.futures import ThreadPoolExecutor
+    from mobe.core.edge.adapters.harness.codex.interface.member import CodexMemberClient
+
+    server = _RecordingAppServer(socket_root / 'app.sock')
+    server.start()
+    client = CodexMemberClient(socket_root, cwd=socket_root, expected_home=socket_root)
+    client._socket = open_app_server_connection(server.socket_path, timeout=5)
+    client._discovered_thread_id = 'native-thread'
+    remove = client.add_notification_listener(lambda message: None)
+    try:
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            start = pool.submit(client.start_turn, 'unit-test')
+            assert server.wait_for_incoming()['method'] == 'turn/start'
+            pool.submit(remove).result(timeout=1)
+            pool.submit(client.disconnect).result(timeout=1)
+            assert isinstance(start.exception(timeout=1), ConnectionError)
+            assert [message['method'] for message in server.snapshot()] == ['turn/start']
+            assert server.socket_path.is_socket()
+    finally:
+        client.disconnect()
+        server.stop()
 
 
 def _elicitation(message_id: int) -> dict[str, object]:
