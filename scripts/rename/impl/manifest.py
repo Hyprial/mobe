@@ -53,7 +53,6 @@ JUDGEMENTS: tuple[dict, ...] = (
             "company_byline",
             "company_mention",
             "company_brand",
-            "company_model_service",
             "glossary_company_entry",
         ),
     },
