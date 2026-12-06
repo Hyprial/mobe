@@ -9,6 +9,7 @@ from .impl.document import (
     validate_user_document,
 )
 from .impl.handoff import DeviceReceiver, operation_identity
+from .impl.journal import HandoffJournal, OutboundAttempts
 from .impl.proofs import (
     digest as delivery_digest,
     sign as sign_device_proof,
@@ -20,7 +21,9 @@ __all__ = [
     "DeviceEvent",
     "DeviceReceiver",
     "DeviceRegistry",
+    "HandoffJournal",
     "OIDC_IDENTITY_MODE",
+    "OutboundAttempts",
     "ReceivingDevice",
     "delivery_digest",
     "is_user_home",

@@ -5,12 +5,13 @@ from dataclasses import asdict, replace
 
 from mobe.core.app.composition.cells import cell_runtime
 from mobe.core.domain.cells.kinds.user.interface import (
+    OutboundAttempts,
     ReceivingDevice,
     operation_identity,
 )
 from mobe.core.domain.cells.kinds.user.interface import sign_device_proof as sign
 from mobe.core.domain.cells.kinds.user.interface import verify_device_proof as verify
-from mobe.core.edge.adapters.storage.user_delivery.interface import OutboundAttempts
+from mobe.core.edge.adapters.storage.user_delivery.interface import SqliteDeliveryRows
 from mobe.core.runtime.ports.interface import (
     HandoffError,
     UserDeliveryRequest,
@@ -216,6 +217,10 @@ def compose_selected_sender(app, session, keys):
     return SelectedDeviceSender(
         session,
         keys,
-        OutboundAttempts(app.state_dir / "user-push-attempts.sqlite3"),
+        OutboundAttempts(
+            SqliteDeliveryRows(
+                app.state_dir / "user-push-attempts.sqlite3", OutboundAttempts.tables
+            )
+        ),
         signing_identity,
     )

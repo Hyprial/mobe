@@ -7,6 +7,7 @@ import pytest
 
 from mobe.core.domain.cells.codec import decode
 from mobe.core.domain.cells.kinds.user.interface import (
+    HandoffJournal,
     DeviceEvent,
     DeviceReceiver,
     DeviceRegistry,
@@ -14,7 +15,7 @@ from mobe.core.domain.cells.kinds.user.interface import (
 )
 from mobe.core.domain.cells.kinds.user.user_key import crypto
 from mobe.core.domain.cells.ports import CellIdentity
-from mobe.core.edge.adapters.storage.user_delivery.interface import HandoffJournal
+from mobe.core.edge.adapters.storage.user_delivery.interface import SqliteDeliveryRows
 from mobe.core.runtime.ports.interface import HandoffError
 from mobe.core.runtime.ports.user_delivery import (
     UserDeliveryRequest,
@@ -50,7 +51,10 @@ def test_lost_reply_only_queries_the_original_operation(tmp_path):
 
     def node(device):
         journal = HandoffJournal(
-            tmp_path / device, cell.authority, identity.issuer, device
+            SqliteDeliveryRows(tmp_path / device, HandoffJournal.tables),
+            cell.authority,
+            identity.issuer,
+            device,
         )
         return DeviceReceiver(
             device, registry, journal, lambda policy: True, lost_reply
@@ -131,7 +135,12 @@ def test_conflicting_first_votes_cannot_activate_two_receivers(tmp_path):
         d: DeviceReceiver(
             d,
             registry,
-            HandoffJournal(tmp_path / d, before.authority, identity.issuer, d),
+            HandoffJournal(
+                SqliteDeliveryRows(tmp_path / d, HandoffJournal.tables),
+                before.authority,
+                identity.issuer,
+                d,
+            ),
             lambda policy: True,
             lambda *_: pytest.fail("unexpected push"),
         )
