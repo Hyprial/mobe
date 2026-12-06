@@ -171,7 +171,10 @@ class _AgentStartMixin:
                 f"unknown harness {harness!r}; expected one of "
                 f"{', '.join(sorted(DECLARED_HARNESSES))}",
             )
-        check_member(self, agent, selected, members)
+        from mobe.core.runtime.agent.interface import LogicalConfiguration
+
+        logical = binding is not None and isinstance(binding.configuration, LogicalConfiguration)
+        check_member(self, agent, selected, members, logical=logical)
         prior = next((item for item in members if item.harness == harness), None)
         pinned_binary: str | None = None
         if harness in {"claude", "pi", "codex", "agy"} and (
@@ -248,6 +251,12 @@ class _AgentStartMixin:
             args.append("--approve")
         if session_ref is None and retained is not None:
             session_ref = retained.session_ref
+        if selected.model_binding is not None and session_ref is not None:
+            from mobe.core.app.application.model_binding.admission import saved_session_model, refuse
+            if logical:
+                saved = saved_session_model(members, replace(selected, session_ref=session_ref))
+                if saved != selected.model:
+                    refuse(ipc_errors.MODEL_RESUME_MISMATCH, 'admission', 'model-mismatch')
         launch: JsonObject = {
             "provider": harness,
             "name": name,

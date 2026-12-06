@@ -37,6 +37,23 @@ def native(root):
     path.chmod(0o600)
 
 
+def test_logical_launch_redirects_claude_without_native_login(launch, tmp_path):
+    import json
+    from dataclasses import replace
+    from mobe.core.runtime.ports import ModelExecution
+
+    registry, channel, spec, compose = launch
+    spec = replace(spec, model='group/work', model_binding={'bindingRef': 'binding', 'bindingRevision': 1})
+    complete = replace(compose(tmp_path), model_execution=ModelExecution(spec.model, 'http://127.0.0.1:9876'))
+    _, base, provider = _validated_claude_launch_environment(
+        spec, env=None, worker_channel=channel, complete_launch=complete)
+    config = Path(base['CLAUDE_CONFIG_DIR'])
+    assert config.is_relative_to(registry.home_receipt('worker').path)
+    assert provider['ANTHROPIC_BASE_URL'] == complete.model_execution.gateway_url
+    assert provider['ANTHROPIC_AUTH_TOKEN'] == 'magpie'
+    assert json.loads((config / 'settings.json').read_bytes())['model'] == spec.model
+
+
 def test_ambient_native_login_fails_before_start(launch, tmp_path):
     _, channel, spec, compose = launch
     root = tmp_path / "daemon-native"

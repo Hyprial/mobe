@@ -38,6 +38,8 @@ class GatewayModels:
         self.supports = supports
 
     def check_mode(self, config):
+        if config.harness == "agy":
+            refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "runtime-option", "admission")
         if not self.supports(config.harness, config.mode):
             refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "mode", "admission")
 

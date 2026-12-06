@@ -757,7 +757,7 @@ def pi_sdk_launch_from_spec(
     environment: Mapping[str, str], additional_extension_paths: tuple[Path, ...],
     trust: PiProjectTrustReceipt | None = None, model_environment: Mapping[str, str] | None = None,
     model_binding: PiModelBinding | None = None, additional_skill_paths: tuple[Path, ...] = (),
-    append_system_prompt: tuple[str, ...] = (), session_name: str | None = None,
+    append_system_prompt: tuple[str, ...] = (), session_name: str | None = None, gateway_launch=None,
 ) -> PiSdkLaunch:
     """Prepare a controlled P2 launch from the admitted spec and its original approval inputs."""
     model_provider, model = spec.model_provider, spec.model
@@ -771,8 +771,15 @@ def pi_sdk_launch_from_spec(
             command_name=spec.name, command_headless=mode == "rpc", command_model_provider=spec.model_provider,
             command_model=spec.model, command_session_ref=spec.session_ref,
         )
+    roots = None
+    if gateway_launch is not None:
+        from .interface.gateway import gateway_roots
+        if model_binding is not None or model_provider is not None or model != spec.model:
+            raise ValueError('Pi model options conflict with the logical binding')
+        roots = gateway_roots(spec, gateway_launch)
+        model_provider = 'magpie'
     return pi_sdk_launch_from_runtime_context(
-        context, trust=trust, mode=mode, session_id=session_id, require_existing_session=require_existing_session,
+        context, gateway_roots=roots, trust=trust, mode=mode, session_id=session_id, require_existing_session=require_existing_session,
         pi_package_root=find_pi_package_root(command, environment), model_provider=model_provider, model=model,
         model_environment=model_environment, model_binding=model_binding, additional_extension_paths=additional_extension_paths,
         additional_skill_paths=additional_skill_paths, append_system_prompt=append_system_prompt,
@@ -783,6 +790,7 @@ def pi_sdk_launch_from_spec(
 def pi_sdk_launch_from_runtime_context(
     context: "AgentRuntimeContext",
     *,
+    gateway_roots: tuple[Path, Path] | None = None,
     trust: PiProjectTrustReceipt,
     mode: Literal["rpc", "tui"],
     session_id: str,
@@ -800,13 +808,17 @@ def pi_sdk_launch_from_runtime_context(
     containerized: bool = False,
     model_binding: PiModelBinding | None = None,
 ) -> PiSdkLaunch:
-    """Consume P22's context without deriving or rewriting any agent root."""
+    """Use the admitted native state or the member's isolated gateway state."""
 
+    native, sessions = gateway_roots or (context.roots.native_root, context.roots.session_root)
+    environment = context.environment()
+    if gateway_roots is not None:
+        environment = {**environment, 'PI_CODING_AGENT_DIR': str(native)}
     return _pi_sdk_launch(
         projection_root=context.roots.projection_root,
-        native_root=context.roots.native_root,
-        session_root=context.roots.session_root,
-        environment=context.environment(),
+        native_root=native,
+        session_root=sessions,
+        environment=environment,
         trust=trust,
         mode=mode,
         session_id=session_id,
@@ -823,7 +835,7 @@ def pi_sdk_launch_from_runtime_context(
         initial_message=initial_message,
         containerized=containerized,
         model_binding=model_binding,
-        agent_home=context.roots.agent_home,
+        agent_home=context.roots.agent_home, logical_model_binding=gateway_roots is not None,
     )
 
 
@@ -901,6 +913,7 @@ def _pi_sdk_launch(
     containerized: bool,
     model_binding: PiModelBinding | None = None,
     agent_home: Path | None = None,
+    logical_model_binding: bool = False,
 ) -> PiSdkLaunch:
     if containerized:
         raise ValueError("Pi controlled SDK bridge is not supported in containers")
@@ -950,8 +963,10 @@ def _pi_sdk_launch(
         "appendSystemPrompt": list(append_system_prompt),
         # The agent's native root has no models config under P2, so mobe's
         # canonical model definitions travel with every launch.
-        "modelDefinitions": pi_model_definitions(model_environment or environment),
+        "modelDefinitions": {} if logical_model_binding else pi_model_definitions(model_environment or environment),
     }
+    if logical_model_binding:
+        payload['logicalModelBinding'] = True
     if model_provider is not None:
         payload["modelProvider"] = model_provider
         payload["model"] = model

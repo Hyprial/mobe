@@ -155,6 +155,7 @@ class CodexInteractiveAppServer:
         shared_credential: SharedCredentialBinding | None = None,
         secret_environment_names: tuple[str, ...] = (),
         authority_prepared: bool = False,
+        gateway_execution=None,
     ) -> None:
         self.socket_path = Path(socket_path)
         self.cwd = cwd
@@ -162,6 +163,7 @@ class CodexInteractiveAppServer:
         # arg0 dispatch); only the P2 inventory needs its resolved executable.
         self.command = command
         self.model_provider = model_provider
+        self._gateway_execution = gateway_execution
         # ``-c key=value`` overrides for the app-server invocation; this is
         # codex's session-scoped injection surface (MOBE_HOME plugin MCP
         # servers ride it), so it belongs to the server process that executes
@@ -192,6 +194,7 @@ class CodexInteractiveAppServer:
                 validate_shared_credential_environment(
                     shared_credential, secret_environment_names
                 )
+        if self._native_root is not None and gateway_execution is None:
             launch_environment = whitelist_replacement_environment(os.environ, self.env)
             prepare_codex_runtime_roots(
                 projection_root=Path(projection_root),
@@ -339,6 +342,7 @@ class CodexInteractiveAppServer:
                 shared_credential=self._shared_credential,
                 member_plugin_names=member_plugin_names,
                 member_policy=member_policy,
+                gateway_execution=self._gateway_execution,
             )
 
     def request(self, method: str, params: object = None, *, request_id: str | None = None) -> dict[str, object]:

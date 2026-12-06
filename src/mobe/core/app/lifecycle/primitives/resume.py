@@ -129,6 +129,7 @@ def require_resumable_session(
     home: Path,
     pi_agent_dir: str | Path | None = None,
     runtime_context: AgentRuntimeContext | None = None,
+    config_home: Path | None = None,
 ) -> Path:
     """Return the transcript of ``session_ref`` or refuse before anything starts.
 
@@ -155,6 +156,7 @@ def require_resumable_session(
                 session_ref,
                 home=home,
                 runtime_context=runtime_context,
+                config_home=config_home,
             )
         if not located.is_file():
             raise SessionFileNotFound(f"not a regular session file: {located}")

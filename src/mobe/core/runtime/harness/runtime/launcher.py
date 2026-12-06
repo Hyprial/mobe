@@ -223,6 +223,11 @@ class HarnessLauncher:
 
         launch = (None if self._child_environment_factory is None or channel is None
                   else self._child_environment_factory(spec, channel))
+        if ((spec.harness == 'agy' and spec.headless or spec.harness in ('claude', 'pi', 'codex'))
+                and spec.model_binding is not None
+                and isinstance(launch, ChildEnvironmentLaunch) and launch.model_execution is not None
+                and launch.model_execution.model_id == spec.model and spec.model_provider is None):
+            return launch
         if spec.model_binding is not None and (
             not isinstance(launch, BoundChildEnvironmentLaunch) or launch.model_binding is None
         ):
@@ -241,7 +246,7 @@ class HarnessLauncher:
         launch = self._complete_launch_for(spec, channel)
         return ClaudeAgentSdkProcess(
             spec,
-            env=self._legacy_env,
+            env=self._legacy_env if launch is None else None,
             worker_channel=channel,
             complete_launch=launch,
             on_turn_failure_for_spec=self._turn_failure_observer,
@@ -375,7 +380,7 @@ class HarnessLauncher:
     def _start_interactive(
         self, connector: InteractiveConnector | None, spec: HarnessLaunchSpec
     ) -> ManagedHarnessProcess:
-        if spec.model_binding is not None:
+        if spec.model_binding is not None and (spec.model_provider is not None or spec.model is None):
             raise _interactive_key_refusal(spec)
         if connector is None:
             raise InteractiveHarnessStartError(
@@ -394,7 +399,8 @@ class HarnessLauncher:
         if _has_interactive_credentials(environment):
             raise _interactive_key_refusal(spec)
         try:
-            projected = project_interactive_environment(environment, include_runtime=launch is not None)
+            projected = project_interactive_environment(environment, include_runtime=launch is not None,
+                                                        logical_gateway=getattr(launch, 'model_execution', None) is not None)
         except ValueError:
             raise _interactive_key_refusal(spec) from None
         if launch is None:

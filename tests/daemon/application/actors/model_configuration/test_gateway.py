@@ -59,6 +59,120 @@ def test_invalid_or_unsupported_selection_precedes_directory_io(gateway, change,
     assert not runtime.status().operations
 
 
+@pytest.mark.parametrize("mode", ["headless", "interactive"])
+def test_agy_refuses_logical_selection_before_catalog_or_cell_write(setup, gateway, mode):
+    app, agent, *_ = setup
+    runtime, _ = gateway_binding(app, {"name": agent.actor}, supports=lambda *_: True)
+    before = runtime.cell.read()
+    selection = {"harness": "agy", "mode": mode, "model": "group/work"}
+    with pytest.raises(DaemonRequestError) as exc:
+        runtime.configure_selection("create", 0, before[0].revision, selection)
+    assert exc.value.code == "MODEL_COMBINATION_UNSUPPORTED"
+    assert exc.value.data == {"phase": "admission", "reason": "runtime-option"}
+    assert app.model_provider.lookups == 0
+    assert not runtime.status().operations
+    assert runtime.cell.read() == before
+
+
+def test_saved_agy_logical_binding_refused_before_worker_start_or_restore(setup, gateway):
+    from dataclasses import replace
+    from mobe.core.app.application.model_binding.admission import pin, select
+    from mobe.kernel import HarnessLaunchSpec
+
+    app, agent, *_ = setup
+    runtime, *_ = gateway
+    spec = HarnessLaunchSpec("agy", agent.actor, True)
+    assert pin(app, spec) is spec
+    runtime.authorize = lambda _: None
+    receipt = runtime.configure_selection("saved", 0, 1, {"harness": "agy", "mode": "headless", "model": "group/work"})
+    saved = replace(spec, model="group/work", session_ref="previous", model_binding={
+        "bindingRef": receipt.binding_ref, "bindingRevision": receipt.result_revision,
+    })
+    for check, launch in ((pin, spec), (select, saved)):
+        with pytest.raises(DaemonRequestError) as exc:
+            check(app, launch)
+        assert exc.value.code == "MODEL_COMBINATION_UNSUPPORTED"
+        assert exc.value.data == {"phase": "admission", "reason": "runtime-option"}
+    assert app.model_provider.lookups == 0
+
+
+def test_daemon_pins_logical_model_before_worker_composition(setup, gateway):
+    from mobe.core.app.application.model_binding.admission import pin
+    from mobe.kernel import HarnessLaunchSpec
+
+    app, agent, *_ = setup
+    runtime, _, _, selection = gateway
+    receipt = runtime.configure("create", 0, 1, selection)
+    pinned = pin(app, HarnessLaunchSpec("pi", agent.actor, True))
+    assert pinned.model == selection.model
+    assert pinned.model_provider is None
+    assert pinned.model_binding == {
+        "bindingRef": receipt.binding_ref,
+        "bindingRevision": receipt.result_revision,
+    }
+
+
+def test_worker_composition_prepares_exact_logical_model(setup, gateway, tmp_path):
+    from types import SimpleNamespace
+
+    from mobe.core.app.application.model_binding.admission import pin
+    from mobe.core.app.application.netendpoints.endpoints import compose_daemon_worker_launch
+    from mobe.kernel import HarnessLaunchSpec
+
+    app, agent, *_ = setup
+    runtime, _, _, selection = gateway
+    runtime.configure("create", 0, 1, selection)
+    spec = pin(app, HarnessLaunchSpec("pi", agent.actor, True))
+    registry = SimpleNamespace(
+        secret_inventory=lambda name: (),
+        home_receipt=lambda name: SimpleNamespace(path=tmp_path / name),
+        require=lambda name: SimpleNamespace(capabilities={}),
+    )
+    channel = SimpleNamespace(actor=agent.actor, identity_environment=dict)
+    launch = compose_daemon_worker_launch(
+        registry=registry, mobe_home=tmp_path, spec=spec, channel=channel,
+        environ={"NO_PROXY": "first.test", "no_proxy": "second.test"}, app=app,
+    )
+    assert launch.model_execution == ModelExecution(selection.model, "http://127.0.0.1:9876")
+    env = launch.environment.for_exec()
+    for name in ("NO_PROXY", "no_proxy"):
+        assert set(env[name].split(",")) == {"first.test", "second.test", "127.0.0.1", "localhost", "::1"}
+    assert launch.native_auth_launch is None
+
+
+def test_saved_logical_binding_alone_has_no_worker_launch_intent(setup, gateway, tmp_path):
+    from mobe.core.app.application.model_binding.facts import launch_row
+
+    app, agent, *_ = setup
+    runtime, _, _, selection = gateway
+    runtime.configure("create", 0, 1, selection)
+    agent.cwd = str(tmp_path)
+    assert launch_row(app, agent, agent.uri, None) is None
+
+
+def test_pinned_spec_survives_state_command_snapshot(setup, gateway):
+    from mobe.core.app.application.model_binding.admission import pin
+    from mobe.core.app.state_persistence.commands import _snapshot_payload
+    from mobe.kernel import HarnessLaunchSpec
+
+    app, agent, *_ = setup
+    runtime, _, _, selection = gateway
+    runtime.configure("create", 0, 1, selection)
+    spec = pin(app, HarnessLaunchSpec("pi", agent.actor, True))
+    from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, HarnessLaunchProjection
+
+    projection = HarnessLaunchProjection(spec.harness, spec.name, spec.headless, model_binding=spec.model_binding)
+    command = EnsureHarnessCommand("first", projection, retained_stopped=spec)
+    from mobe.core.app.state_persistence.impl.desired_state_io import _assert_immutable
+
+    _assert_immutable(command)
+    saved = _snapshot_payload(command)
+    assert saved == command
+    for snapshot in (saved.spec, saved.retained_stopped):
+        with pytest.raises(TypeError):
+            snapshot.model_binding["bindingRevision"] = 2
+
+
 def test_directory_checked_before_prepare_and_final_receipt_replays_offline(gateway):
     runtime, models, provider, selection = gateway
     provider.models = ()
