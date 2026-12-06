@@ -50,13 +50,13 @@ def launch_resource_token(state, row):
                  if r.domain == "harness" and r.active and r.resource_key == resource_key), None)
 
 
-def remember_codex_binding(app, row, token, binding):
+def remember_member_binding(app, row, token, binding):
     if token and row.session_ref and binding.session_id == row.session_ref:
-        app._codex_terminal_bindings[token] = binding
+        app._member_terminal_bindings[token] = binding
 
 
-def codex_launch_binding(app, state, spec, token):
-    key = f'harness:codex:{spec.member or spec.name}'
+def member_launch_binding(app, state, spec, token):
+    key = f'harness:{spec.harness}:{spec.member or spec.name}'
     operation = next((r.operation_id for r in state.lifecycle_receipts
                       if r.domain == 'harness' and r.resource_key == key and not r.completed
                       and r.provenance.resource_token == token), None)
@@ -64,7 +64,7 @@ def codex_launch_binding(app, state, spec, token):
         return None
     actor = app._canonical_harness_uri(spec.name, spec)
     binding = app._agent_liveness.binding(actor)
-    if (binding is not None and binding.operation_id == operation and binding.harness == 'codex'
+    if (binding is not None and binding.operation_id == operation and binding.harness == spec.harness
             and binding.runtime == 'interactive' and binding.session_id == spec.session_ref):
         return binding
     return None
@@ -73,12 +73,11 @@ def codex_launch_binding(app, state, spec, token):
 def shelve_member_launch(app, row, token, *, launch_binding=None):
     if not app.desired_state.shelve_terminal_launch(row, token):
         return False
-    if row.harness == 'codex':
-        recovered = app._codex_terminal_bindings.pop(token, None)
-        if recovered is not None and recovered.session_id == row.session_ref:
-            launch_binding = recovered
-        if launch_binding is not None:
-            app._agent_liveness.release(launch_binding.actor, expected_revision=launch_binding.revision)
+    recovered = app._member_terminal_bindings.pop(token, None)
+    if recovered is not None and recovered.session_id == row.session_ref:
+        launch_binding = recovered
+    if launch_binding is not None:
+        app._agent_liveness.release(launch_binding.actor, expected_revision=launch_binding.revision)
     return True
 
 
@@ -102,7 +101,7 @@ def restore_member(app, state, row):
         app._log("warn", "daemon", "member.terminal.restore_deferred", member=key.member)
         return False
     decision = reconcile_snapshot(key, row.status, snapshot)
-    if decision.action == "retain-stopped" and app.desired_state.shelve_terminal_launch(row, token):
+    if decision.action == "retain-stopped" and shelve_member_launch(app, row, token):
         observed = next(item for item in snapshot if item.ref == decision.observed_ref)
         if observed.launch_id:
             try:

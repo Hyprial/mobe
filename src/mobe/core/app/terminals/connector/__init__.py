@@ -16,7 +16,7 @@ from mobe.kernel import (
     process_parent_pid, read_private_file,
 )
 
-from ..members import launch_resource_token, member_supervisor
+from ..members import launch_resource_token, member_launch_binding, member_supervisor, shelve_member_launch
 from .prepare import prepare_launch
 from .process import MemberProcess
 
@@ -84,6 +84,7 @@ class MemberTerminalConnector:
         if decision.action == 'defer':
             raise RuntimeError('Cannot verify the current member terminal')
         session_ref = spec.session_ref or (row.session_ref if row else None)
+        binding = None if decision.action == 'adopt' else member_launch_binding(app, state, spec, token)
         prepared = None
         observed = None
         if decision.action == 'adopt':
@@ -99,7 +100,7 @@ class MemberTerminalConnector:
             supervisor.observe_existing_member(observed)
         else:
             if decision.action == 'retain-stopped' and row is not None and row.status == 'running':
-                self.desired.shelve_terminal_launch(row, token)
+                shelve_member_launch(app, row, token)
                 raise RuntimeError('Member program ended and requires explicit resume')
             launch_id = uuid4()
             directory = app.state_dir / f'{spec.harness}-member-{launch_id.hex}'
@@ -138,6 +139,7 @@ class MemberTerminalConnector:
             if observed.evidence is not TerminalEvidence.LIVE:
                 raise RuntimeError('Member program did not reach a live terminal')
             process = MemberProcess(self, supervisor, observed, running_spec, token, channel, directory, endpoint)
+            process.launch_binding = binding
             return self._register(process)
         except BaseException:
             if process is not None:

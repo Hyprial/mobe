@@ -8,7 +8,7 @@ from mobe.core.runtime.ports import TerminalEvidence
 from mobe.kernel import ProcessLiveness, ProcessLivenessState, process_birth_identity, read_private_file
 
 from ..carrier import MemberCarrierBinding, MemberCarrierRelay
-from ..members import launch_resource_token
+from ..members import launch_resource_token, shelve_member_launch
 
 
 class MemberProcess:
@@ -111,7 +111,7 @@ class MemberProcess:
                                    self.binding.process_identity)
 
     def _shelve(self):
-        return self.connector.desired.shelve_terminal_launch(self.spec, self.token)
+        return shelve_member_launch(self.connector.app, self.spec, self.token, launch_binding=self.launch_binding)
 
     def _settle_end(self):
         desired = self.connector.desired

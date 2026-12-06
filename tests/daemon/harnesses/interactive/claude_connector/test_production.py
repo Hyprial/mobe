@@ -67,7 +67,8 @@ def rig(tmp_path_factory, authority):
     app = SimpleNamespace(
         agents=SimpleNamespace(require=lambda _: SimpleNamespace(agent_id='durable-id')),
         desired_state=desired, state_dir=tmp_path / 'state', mobe_home=tmp_path, epoch='epoch',
-        _codex_terminal_bindings={},
+        _member_terminal_bindings={}, _agent_liveness=SimpleNamespace(binding=lambda _: None),
+        _canonical_harness_uri=lambda name, spec: 'agent:owner:node:worker',
         _agent_session_domains=SimpleNamespace(agent=SimpleNamespace(resolve_workspace_path=lambda _: tmp_path)),
     )
     supervisor = Supervisor()
