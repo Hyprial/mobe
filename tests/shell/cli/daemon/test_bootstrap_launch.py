@@ -93,11 +93,18 @@ def retired_home_root():
 
 
 @pytest.mark.parametrize(
-    "args",
-    [["daemon", "run"], ["login", "--no-open"], ["logout", "--yes"]],
+    ("args", "owner_override"),
+    [
+        (["daemon", "run"], False),
+        (["daemon", "run"], True),
+        (["login", "--no-open"], False),
+        (["logout", "--yes"], False),
+    ],
 )
-def test_cli_refuses_a_retired_home_before_daemon_launch(monkeypatch, retired_home_root, args):
+def test_cli_refuses_a_retired_home_before_daemon_launch(monkeypatch, retired_home_root, args, owner_override):
     _isolate_services(monkeypatch, retired_home_root)
+    if owner_override:
+        monkeypatch.setenv("MOBE_OWNER", "env-owner@example.test")
     settings = retired_home_root / "home" / "settings.json"
     original = json.dumps({"owner": "old-owner", "identityMode": "casdoor"})
     settings.write_text(original, encoding="utf-8")
@@ -205,6 +212,24 @@ def test_ownerless_daemon_run_refuses_a_stale_expected_identity_generation(
 
     assert result.exit_code == IDENTITY_GENERATION_STALE_EXIT_CODE, result.output
     assert json.loads(result.stdout.strip().splitlines()[-1])["code"] == "IDENTITY_TRANSACTION_STALE"
+
+
+def test_daemon_run_checks_the_expected_generation_before_identity_admission(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from mobe.core.app.login.generation import IDENTITY_GENERATION_STALE_EXIT_CODE
+    from mobe.identity import EXPECTED_IDENTITY_GENERATION_ENV
+
+    _isolate_services(monkeypatch, tmp_path)
+    settings = tmp_path / "home" / "settings.json"
+    settings.write_text(json.dumps({"owner": "old-owner", "identityMode": "casdoor"}), encoding="utf-8")
+    monkeypatch.setenv("MOBE_OWNER", "env-owner@example.test")
+    monkeypatch.setenv(EXPECTED_IDENTITY_GENERATION_ENV, "5")
+
+    result = CliRunner().invoke(_cli_root_app, ["daemon", "run", "--json"])
+
+    assert result.exit_code == IDENTITY_GENERATION_STALE_EXIT_CODE, result.output
+    assert json.loads(result.stdout)["code"] == "IDENTITY_TRANSACTION_STALE"
 
 
 def test_ownerless_daemon_run_hands_the_loop_a_log_stamp_binder(
