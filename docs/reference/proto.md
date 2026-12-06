@@ -339,8 +339,8 @@ OrgFS URI 校验经 daemon IPC 原样返回两个冻结码：`ORGFS_INVALID_URI`
 它们与 `ORGFS_CONTENT_PENDING = content-pending` 一样注册于中央错误目录，
 不能只登记在进程内的 `ORGFS_ERROR_CODES` 中。校验拒绝发生在节点变更前。
 
-组织目录使用 Casdoor group 的完整名字：`group-NAME` 既是 `org.*` 参数也是
-目录 space id；配套 ACL space id 是 `group-NAME-acl`。`org.create` 的 IPC
+组织目录使用完整的组织名 `group-NAME`。该值也是 `org.*` 参数和目录 space 名；
+配套 ACL space 名是 `group-NAME-acl`。`org.create` 的 IPC
 结果分别以 `spaceId` / `aclSpaceId` 返回二者，邀请 payload 也携带二者，以便
 加入方同时 join 两个副本。ACL space 的 `policy/role-grants.json` 是角色到权限
 映射的执行权威；缺失、不可读或结构无效时权限检查 fail closed。
@@ -483,7 +483,7 @@ rollback。未决 submission 存在时须继续使用支持此契约的 worker �
 
 ### 3.8 Agent runtime launch custody（全 actor 改造）
 
-`agent.runtime-context` 仍由 daemon 解析 Agent home。交互式 Codex 调用可带
+`agent.runtime-launch.acquire` 由 daemon 解析 Agent home。交互式 Codex 调用可带
 `credentialPreflight: true` 与可选 `modelProvider`；原生 OpenAI 路径会在
 runtime-home 物化与 Codex preparer 之前检查有效凭据，并以
 `CODEX_CREDENTIAL_MISSING` 及结构化 `reason/path/remediation` 拒绝。
@@ -504,7 +504,7 @@ runtime-home 物化与 Codex preparer 之前检查有效凭据，并以
 `secretEnvironment` 是唯一允许凭据值跨越 Agent runtime IPC 的响应字段：daemon
 在 incarnation 与 grant revision 都通过 acquire fence 后解析完整 grant inventory，CLI
 仅将该映射合入该 lease 下启动的 child environment。该值不进入
-`agent.runtime-context`、custody/recovery 视图、argv、CLI 自身环境、日志或持久化状态；
+准备阶段 projection、custody/recovery 视图、argv、CLI 自身环境、日志或持久化状态；
 `secretGrants` 仅包含 `[grantId, revision]` 非秘密元数据。旧 daemon 缺少字段时 CLI
 按空映射处理。
 

@@ -163,10 +163,6 @@
    "covered": false,
    "reason": "Phase B S8 method added after G0; it has no pre-change behaviour to pin. Covered by tests/daemon/attach (registry-invoked flow, idempotency, refusals, OrgFS down) and tests/integration/cli/attach (real daemon and CLI end to end)."
   },
-  "agent.ensure-home": {
-   "covered": false,
-   "reason": "Agent lifecycle, credential and launch surface; S3 adds Agent.cell_id internally only. agent.create/list/get/resolve are recorded as the canary for that change."
-  },
   "agent.get": {
    "covered": true,
    "coverage": "result",
@@ -317,10 +313,6 @@
    "covered": false,
    "reason": "Agent lifecycle, credential and launch surface; S3 adds Agent.cell_id internally only. agent.create/list/get/resolve are recorded as the canary for that change."
   },
-  "agent.runtime-context": {
-   "covered": false,
-   "reason": "Agent lifecycle, credential and launch surface; S3 adds Agent.cell_id internally only. agent.create/list/get/resolve are recorded as the canary for that change."
-  },
   "agent.runtime-launch.acquire": {
    "covered": false,
    "reason": "Agent lifecycle, credential and launch surface; S3 adds Agent.cell_id internally only. agent.create/list/get/resolve are recorded as the canary for that change."
@@ -372,6 +364,10 @@
   "agent.stop": {
    "covered": false,
    "reason": "Agent lifecycle, credential and launch surface; S3 adds Agent.cell_id internally only. agent.create/list/get/resolve are recorded as the canary for that change."
+  },
+  "agent.tui.attach": {
+   "covered": false,
+   "reason": "The golden harness has no operator terminal to attach. tests/daemon/harnesses/interactive/member_channel/test_attach_catalog.py covers the operator check and all three result states, and tests/daemon/ipc/platform/test_tty_handoff.py exercises the TTY handoff."
   },
   "agent.unblock": {
    "covered": false,
@@ -735,14 +731,6 @@
   "org.invite": {
    "covered": false,
    "reason": "Org lifecycle on OrgFS directory spaces; phase A leaves link/<actor>.json and the org directory unchanged (plan section 3). Needs the real OrgFS runtime."
-  },
-  "org.invites.accept": {
-   "covered": false,
-   "reason": "Personal-org invitation management was added after G0; the golden harness has no multi-owner invitation exchange."
-  },
-  "org.invites.list": {
-   "covered": false,
-   "reason": "Personal-org invitation management was added after G0; the golden harness has no multi-owner invitation exchange."
   },
   "org.join": {
    "covered": false,
