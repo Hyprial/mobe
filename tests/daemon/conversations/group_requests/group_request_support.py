@@ -57,8 +57,8 @@ class GroupDaemon:
         return self.app.agents.require(USER_AGENT_NAME)
 
     def caller(self, who: str) -> dict[str, str]:
-        if who == OWNER:
-            return {"from": OWNER}
+        if who.startswith("user:"):
+            return {"from": who}
         return {"from": self.address(who), "sessionRef": SESSIONS[who]}
 
     def call(self, method: str, who: str = OWNER, **params: Any) -> dict[str, Any]:

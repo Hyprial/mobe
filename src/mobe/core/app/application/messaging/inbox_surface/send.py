@@ -84,9 +84,7 @@ from mobe.core.app.configuration.identity import (
 )
 from mobe.kernel import (
     TARGET_KIND_AGENT,
-    is_user_id_segment,
     parse_agent_uri,
-    parse_user_uri,
 )
 from mobe.core.edge.adapters.transport.network.route_delivery  import (
     RouteDeliveryError,
@@ -102,6 +100,9 @@ from mobe.core.app.application.messaging.delivery.sends import (
 )
 from mobe.core.app.application.messaging.inbox_surface.send_receipts import (
     _SendReceiptsMixin,
+)
+from mobe.core.app.application.messaging.inbox_surface.send_targets.uid import (
+    bound_inbox_target, inbox_route, uid_recipients,
 )
 from mobe.core.app.application.messaging.inbox_surface.send_targets.user import (
     accepts_owner_copy,
@@ -229,12 +230,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
         )
         for target in requested_targets:
             _require_deliverable_send_target(target)
-        user_targets = tuple(target for target in requested_targets if is_user_target(target))
-        for target in user_targets:
-            if not is_user_id_segment(parse_user_uri(target) or ""):
-                raise DaemonRequestError(
-                    ipc_errors.TARGET_UNRESOLVED, "a user recipient requires a stable uid", {"target": target}
-                )
+        user_targets = uid_recipients(requested_targets)
         if caller.via == "session":
             # The authenticated caller carries session-fence evidence.
             # Authorize the same frozen canonical targets that delivery
@@ -246,14 +242,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
             for target in user_targets:
                 dispatch_gate(target=target, capabilities=USER_TARGET_FACTS,
                               role=params["role"], emit=self._log, source="message.send")
-        local_target = None
-        if user_targets:
-            uid = self._bound_inbox_uid()
-            if uid is None:
-                raise DaemonRequestError(ipc_errors.TARGET_UNRESOLVED, "no trusted user binding")
-            local_target = canonical_user_uri(uid)
-            if local_target in requested_targets and self._local_delivery is None:
-                raise DaemonRequestError(ipc_errors.TARGET_UNRESOLVED, "local user inbox is unavailable")
+        local_target = bound_inbox_target(self, user_targets)
         raw_resources = params.get("resourcePaths")
         if isinstance(raw_resources, list) and raw_resources:
             if params.get("replyTo") is not None:
@@ -500,13 +489,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
                     else {}
                 ),
             )
-            if bound_recipient:
-                registration = self._local_delivery.register_actor(target)
-                try:
-                    result = self._inbox.submit(message)
-                finally:
-                    registration.close()
-            else:
+            with inbox_route(self, target, bound_target=local_target):
                 result = self._inbox.submit(message)
             if result.accepted and not user_queued:
                 self._wake_dormant_agent(target, reason="pending-work")
