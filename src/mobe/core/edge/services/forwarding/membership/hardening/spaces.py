@@ -18,18 +18,23 @@ SKIP_LEFT = 'left'
 SKIP_NOT_A_MEMBER = 'not-a-member'
 SKIP_NO_ROWS = 'no-device-rows'
 SKIP_SPACE_MISSING = 'space-missing'
+SKIP_INHERITED = 'inherited-tailnet'
+
+
+def _org_metadata(fs, space_id: str) -> dict:
+    try:
+        text, _version = fs.read_text(space_id, ORG_META_DOC)
+        record = json.loads(text)
+    except Exception as error:  # noqa: BLE001 - preserve the marker read policy
+        if getattr(error, 'code', None) not in (None, 'unknown-doc'):
+            raise
+        return {}
+    return record if isinstance(record, dict) else {}
 
 
 def org_state(fs, space_id: str) -> str | None:
     """The explicit ``directory/org.json`` state, or None when absent/unreadable."""
-    try:
-        text, _version = fs.read_text(space_id, ORG_META_DOC)
-        record = json.loads(text)
-    except Exception as error:  # noqa: BLE001 - an unreadable marker is "no marker"
-        if getattr(error, 'code', None) not in (None, 'unknown-doc'):
-            raise
-        return None
-    state = record.get('state') if isinstance(record, dict) else None
+    state = _org_metadata(fs, space_id).get('state')
     return state if isinstance(state, str) else None
 
 
@@ -38,8 +43,13 @@ def space_skip_reason(fs, space, home: Path, *, local_owner: str) -> str | None:
     org = org_from_space_name(space.name)
     if org in read_left_orgs(home):
         return SKIP_LEFT
-    if org_state(fs, space.space_id) == 'deleted':
+    metadata = _org_metadata(fs, space.space_id)
+    if metadata.get('state') == 'deleted':
         return SKIP_ORG_DELETED
+    if (all(isinstance(metadata.get(field), str) and metadata[field].strip()
+            for field in ('parent', 'parentSpaceId', 'tailnetId'))
+            and metadata['tailnetId'] != space.space_id):
+        return SKIP_INHERITED
     members = {member.user.removeprefix('user:') for member in fs.members(space.space_id)}
     if local_owner.removeprefix('user:') not in members:
         return SKIP_NOT_A_MEMBER
