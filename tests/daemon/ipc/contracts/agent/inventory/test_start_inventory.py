@@ -37,6 +37,55 @@ _NEUTRAL_HARNESS_CODES = frozenset(
 )
 
 
+@pytest.mark.parametrize(('harness', 'mode'), [('pi', 'headless'), ('claude', 'interactive')])
+def test_member_start_creates_and_routes_the_agent_identity(app, pinned_binary, lifecycle_host, tmp_path, harness, mode):
+    from contextlib import ExitStack
+
+    from mobe.kernel import canonical_agent_uri
+    from tests.daemon.harnesses.actors.authority.support import _Launcher
+
+    routes = []
+
+    def register_actor(uri):
+        routes.append(uri)
+        return ExitStack()
+
+    launcher = _Launcher()
+    lifecycle_host(launcher.start, register_actor=register_actor)
+    assert app.agents.get('foo') is None
+    started = app.handle('agent.start', {'name': 'foo', 'harness': harness, 'mode': mode, 'cwd': str(tmp_path)})
+    assert started['running'] and len(launcher.processes) == 1
+    agent = app.agents.require('foo')
+    assert routes == [agent.uri] == [canonical_agent_uri(app.owner, app.node_id, agent.agent_id)]
+    assert agent.cwd == str(tmp_path) and agent.preferred_harness == harness
+    assert (app.state_dir / 'agents.sqlite3').is_file()
+
+
+def test_member_start_preserves_name_independently_of_harness(app, pinned_binary, lifecycle_host, tmp_path):
+    from mobe.kernel import DaemonRequestError, canonical_agent_uri
+    from tests.daemon.harnesses.actors.authority.support import _Launcher
+
+    launcher = _Launcher()
+    lifecycle_host(launcher.start)
+    app.handle('agent.create', {'name': 'pi-ds4'})
+    original = app.agents.require('pi-ds4')
+    assert original.uri == canonical_agent_uri(app.owner, app.node_id, original.agent_id)
+    assert not hasattr(original, 'harness')
+    for name, harness in [('pi-ds4', 'claude'), ('bar', 'pi')]:
+        result = app.handle('agent.start', {'name': name, 'harness': harness, 'mode': 'headless', 'cwd': str(tmp_path)})
+        assert result['running']
+        binding = app._agent_liveness.binding(app.agents.require(name).uri)
+        assert binding.harness == harness
+    assert app.agents.require('pi-ds4').uri == original.uri
+    other = app.agents.require('bar')
+    assert other.agent_id != original.agent_id
+    assert sorted(app.agents.local_actors()) == sorted([original.uri, canonical_agent_uri(app.owner, app.node_id, other.agent_id)])
+    assert len(launcher.processes) == 2 and all(process.running for process in launcher.processes)
+    with pytest.raises(DaemonRequestError) as failure:
+        app.handle('agent.create', {'name': 'pi-ds4'})
+    assert failure.value.code == 'AGENT_EXISTS'
+
+
 def test_inventory_covers_the_start_declaration_exactly() -> None:
     declared = _declared_codes(_START_METHOD)
     reachable = _inventory_reachable()

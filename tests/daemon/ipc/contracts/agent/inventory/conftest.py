@@ -33,3 +33,32 @@ def pinned_binary(monkeypatch):
     import shutil as shutil_module
 
     monkeypatch.setattr(shutil_module, "which", lambda name: f"/fake/bin/{name}")
+
+
+@pytest.fixture
+def lifecycle_host(app):
+    from types import SimpleNamespace
+    from mobe.core.app.composition import AgentIdentityProjectionView, CorrelatedDomainEvents, HarnessPortClient
+    from mobe.core.runtime.harness.actor.actor import HarnessRuntimeActor
+
+    actors = []
+
+    def install(start, *, register_actor=None, automatic_restore_allowed=None):
+        def registration(*args):
+            return SimpleNamespace(close=lambda: None)
+
+        events = CorrelatedDomainEvents()
+        actor = HarnessRuntimeActor(SimpleNamespace(start=start), event_sink=events, desired_state=app.desired_state,
+                                   automatic_restore_allowed=automatic_restore_allowed,
+                                   agent_identity=AgentIdentityProjectionView(app._agent_session_domains))
+        app._harnesses = HarnessPortClient(actor, events)
+        app._inbox = SimpleNamespace(receive=lambda _: None, has_received=lambda _: False, has_fetched=lambda _: False)
+        app._presence = SimpleNamespace(actor_online=lambda _: False, is_blocked=lambda _: False)
+        app._start_lifecycle_manager(transport=SimpleNamespace(declare_liveliness=registration, subscribe=registration, declare_queryable=registration),
+                                     inbox=app._inbox, local_delivery=SimpleNamespace(register_actor=register_actor or registration), harnesses=app._harnesses)
+        actors.append(actor)
+
+    yield install
+    app._close()
+    for actor in actors:
+        actor.close_runtime(15)
