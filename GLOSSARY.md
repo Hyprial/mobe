@@ -21,7 +21,6 @@ docs/design/cell-thread-conversation-model-2026-11-03.md（11-03 的原始设计
 | host | 运行一个 mobe daemon 的环境（一个 mobe home + 其 daemon）；agent 住在 host 上、在 host 之间 move，host 决定是否接纳外来 agent。用户可见的唯一称呼 | ~~node~~、~~machine~~、~~device~~（均改为 host，Allen 2026-10-27）；只作名词，不作动词；不等于网络主机名 | docs/design/daemon-request/handoff-2026-10-27.md §7 |
 | harness | 运行 AI agent 的宿主程序（Claude Code、Codex、Pi 等） | 不指本仓代码本身 | src/mobe/core/runtime/harness/ |
 | `mobe-agent` | 受管 agent 的会话内协作技能名称；与面向使用者的公开 `mobe` 技能分属不同交付面，分别演进 | 公开 `mobe` 技能负责安装与运维；本术语不承诺默认装配、固定文件布局或额外工具权限 | GLOSSARY.md |
-| model gateway | 模型网关，向本机 daemon 提供精确逻辑模型 ID 的目录和模型执行服务。`doctor.model-gateway` 的 `gateway` 表示目录可达性，`gateway-unavailable` 表示已有绑定但目录不可读，`model-not-found` 表示可读目录中缺少该绑定 ID | 平台接入沿用 `adapter`；该行退役的 `gateway` 专指平台接入的旧称 | docs/design/provider-magpie-2026-11-27.md 第 22 条 |
 | model connection | 模型连接：本机 Secret 内稳定引用、endpoint、协议、认证字段与配置修订；模型 ID 由调用方明确提供 | 不是模型目录或 Harness；不替代 grant | docs/design/model-connections-contract-stage-2026-11-24.md |
 | model binding | 模型绑定：现有本机 desired-state 中按 Agent incarnation/member 保存的显式模型、harness、mode 与绑定修订；S1 的逻辑配置保留精确网关模型 ID，原配置入口的旧格式另有认证引用 | 不是 Key 存储或共享 Cell 真相；启动行只保存快照引用 | contract/daemon-request/model-binding-storage.md |
 | carrier | 在交互 harness 内观察 turn 并向 daemon 上报的组件。成员私有协议用 `producerEpoch` 标识这次 carrier 启动，用 `daemonEpoch` 标识已通过握手确认的 daemon 代次 | 同一成员 launch 可跨 daemon 换代，`sessionRef` 标识可恢复的模型会话 | contract/daemon-lifecycle/interactive-turn-refresh.md |

@@ -42,13 +42,13 @@ def inspect_directory(list_models, selections):
         if model is None:
             reason = "unbound"
         elif models is None:
-            reason = "gateway-unavailable"
+            reason = "catalog-unavailable"
         elif model in models:
             reason = "available"
         else:
             reason = "model-not-found"
         members.append({"agentId": agent_id, "member": member, "reason": reason})
-    return {"gateway": "unavailable" if models is None else "available", "members": members}
+    return {"catalog": "unavailable" if models is None else "available", "members": members}
 
 
 class GatewayModels:

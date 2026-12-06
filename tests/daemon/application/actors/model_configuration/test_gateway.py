@@ -34,7 +34,7 @@ def gateway(setup):
     from mobe.core.app.application import DaemonApplication
 
     app, agent, _, _, _ = setup
-    app.model_gateway_report = lambda: DaemonApplication.model_gateway_report(app)
+    app.model_catalog_report = lambda: DaemonApplication.model_catalog_report(app)
     app.owner = agent.owner = "alice"
     agent.uri = "member"
     app.model_provider = Provider()
@@ -156,7 +156,7 @@ def test_saved_logical_binding_alone_has_no_worker_launch_intent(setup, gateway,
 @pytest.mark.parametrize(("catalog", "reason"), [
     (("group/work",), "available"),
     (("group/other",), "model-not-found"),
-    (None, "gateway-unavailable"),
+    (None, "catalog-unavailable"),
 ])
 def test_doctor_checks_saved_binding_before_first_launch(setup, gateway, catalog, reason, monkeypatch):
     from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
@@ -185,10 +185,10 @@ def test_doctor_checks_saved_binding_before_first_launch(setup, gateway, catalog
     monkeypatch.setattr(app.desired_state.state_db, "transaction", unexpected_write)
     monkeypatch.setattr(app._cell_runtime, "update", unexpected_write)
 
-    result = METHOD_REGISTRY.invoke(app, "doctor.model-gateway", {}, trusted_message_origin="ipc")
+    result = METHOD_REGISTRY.invoke(app, "doctor.model-catalog", {}, trusted_message_origin="ipc")
 
     assert result == {
-        "gateway": "unavailable" if catalog is None else "available",
+        "catalog": "unavailable" if catalog is None else "available",
         "members": [
             {"agentId": agent.agent_id, "member": "member", "reason": reason},
             {"agentId": agent.agent_id, "member": "other", "reason": "unbound"},
@@ -209,8 +209,8 @@ def test_doctor_excludes_user_cell_and_foreign_owner(setup, gateway):
     app._cell_runtime.update(current.cell_id, params={**current.params, "agent.template": "user"},
                              expect_revision=current.revision)
     app.agents.list = lambda: (SimpleNamespace(owner="other"), agent)
-    assert METHOD_REGISTRY.invoke(app, "doctor.model-gateway", {}, trusted_message_origin="ipc") == {
-        "gateway": "available", "members": [],
+    assert METHOD_REGISTRY.invoke(app, "doctor.model-catalog", {}, trusted_message_origin="ipc") == {
+        "catalog": "available", "members": [],
     }
 
 
@@ -226,9 +226,9 @@ def test_doctor_redacts_directory_timeout(setup, gateway, monkeypatch):
         raise TimeoutError("private endpoint detail")
 
     monkeypatch.setattr(directory, "list_models", timed_out)
-    assert METHOD_REGISTRY.invoke(app, "doctor.model-gateway", {}, trusted_message_origin="ipc") == {
-        "gateway": "unavailable",
-        "members": [{"agentId": agent.agent_id, "member": "member", "reason": "gateway-unavailable"}],
+    assert METHOD_REGISTRY.invoke(app, "doctor.model-catalog", {}, trusted_message_origin="ipc") == {
+        "catalog": "unavailable",
+        "members": [{"agentId": agent.agent_id, "member": "member", "reason": "catalog-unavailable"}],
     }
 
 
@@ -244,7 +244,7 @@ def test_doctor_redacts_unavailable_member_inventory(setup, gateway, monkeypatch
 
     monkeypatch.setattr(app.desired_state, "load", unreadable)
     with pytest.raises(DaemonRequestError) as failure:
-        METHOD_REGISTRY.invoke(app, "doctor.model-gateway", {}, trusted_message_origin="ipc")
+        METHOD_REGISTRY.invoke(app, "doctor.model-catalog", {}, trusted_message_origin="ipc")
     assert failure.value.code == "SERVICE_UNAVAILABLE"
     assert "private inventory detail" not in str(failure.value)
     assert failure.value.data is None

@@ -8,7 +8,7 @@ from mobe.error import codes
 from mobe.kernel import DaemonRequestError
 
 
-def model_gateway_report(app, list_models):
+def model_catalog_report(app, list_models):
     try:
         selected = {
             (binding.agent_id, binding.member_id): binding.configuration.model

@@ -66,7 +66,7 @@ copy it into the projected native home. Retain the backup until that OpenAI
 launch is verified, then move it to an approved private archive or remove it
 according to the operator's credential-retention policy.
 
-`mobe doctor --json` requests `doctor.model-gateway` from the running daemon.
+`mobe doctor --json` requests `doctor.model-catalog` from the running daemon.
 The check reads the model directory once and reports reachability and the
 availability of each owned harness member's saved logical selection, including
 members that have never started.

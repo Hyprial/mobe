@@ -507,7 +507,7 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
     启动规格并明确选 `--provider openai`，再执行
     `mobe agent provider login codex --actor <name> --force --source <notice 给出的绝对 backup path>`，
     然后重启 agent。确认新 OpenAI 启动正常后，可把旧 backup 移到同权限的批准归档位置。
-    `mobe doctor --json` 的 `model-gateway` 项通过 daemon 读取一次模型目录，逐成员显示逻辑模型可用、缺失、网关不可达或未绑定。
+    `mobe doctor --json` 的 `model-catalog` 项通过 daemon 读取一次模型目录，逐成员显示逻辑模型可用、缺失、网关不可达或未绑定。
   - 新建默认：Claude 使用前述带 `--actor` 的引用流程；Codex/Pi 可用
     `mobe agent provider login <p> --default` 记录默认名称（回执带 previous）。
     Codex/Pi 的 `agent create` 仍从本机登录复制，结果 `providerSeed.state` 为

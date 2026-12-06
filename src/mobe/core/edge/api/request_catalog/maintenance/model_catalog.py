@@ -11,15 +11,15 @@ _MEMBER = {
     "type": "object", "additionalProperties": False, "required": ["agentId", "member", "reason"],
     "properties": {
         "agentId": {"type": "string", "minLength": 1}, "member": {"type": "string", "minLength": 1},
-        "reason": {"enum": ["available", "unbound", "model-not-found", "gateway-unavailable"]},
+        "reason": {"enum": ["available", "unbound", "model-not-found", "catalog-unavailable"]},
     },
 }
 SPEC = MethodSpec(
-    name="doctor.model-gateway", owner="daemon.status", http_exposed=True,
+    name="doctor.model-catalog", owner="daemon.status", http_exposed=True,
     http_binding=HttpBinding(IdentityBinding("none")), idempotency=IdempotencySpec(mode="safe", scope="read-only-query"),
     params_schema={"type": "object", "properties": {}, "additionalProperties": False},
-    result_schema={"type": "object", "additionalProperties": False, "required": ["gateway", "members"],
-                   "properties": {"gateway": {"enum": ["available", "unavailable"]},
+    result_schema={"type": "object", "additionalProperties": False, "required": ["catalog", "members"],
+                   "properties": {"catalog": {"enum": ["available", "unavailable"]},
                                   "members": {"type": "array", "items": _MEMBER}}},
     errors=tuple(MethodError(code) for code in (
         codes.INVALID_ARGUMENT, codes.CALLER_NOT_AUTHORIZED, codes.SERVICE_UNAVAILABLE, codes.DAEMON_ERROR,
@@ -27,9 +27,9 @@ SPEC = MethodSpec(
 )
 EXAMPLES = MethodExampleSet(method=SPEC.name, cases=(
     MethodExample(name="empty", kind="empty", reason="No owned harness members.", description="Reachable directory.",
-                  params={}, result={"gateway": "available", "members": []}),
+                  params={}, result={"catalog": "available", "members": []}),
     MethodExample(name="missing", kind="success", description="A saved selection is absent from the directory.",
-                  params={}, result={"gateway": "available", "members": [
+                  params={}, result={"catalog": "available", "members": [
                       {"agentId": "a.example", "member": "worker", "reason": "model-not-found"}]}),
     MethodExample(name="extra", kind="invalid-params", description="This check accepts no parameters.",
                   params={"extra": True}, error=MethodExampleError(codes.INVALID_ARGUMENT, "Unexpected parameter.")),
@@ -38,8 +38,8 @@ EXAMPLES = MethodExampleSet(method=SPEC.name, cases=(
 ))
 
 
-def inspect_gateway(app, params, *, trusted_message_origin=None):
+def inspect_catalog(app, params, *, trusted_message_origin=None):
     from ..model import admit
 
     admit(app, params, trusted_message_origin=trusted_message_origin)
-    return app.model_gateway_report()
+    return app.model_catalog_report()

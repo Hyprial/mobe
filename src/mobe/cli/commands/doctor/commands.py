@@ -12,7 +12,7 @@ import typer
 from mobe.cli.commands.common.root import app
 from mobe.cli.commands.common.support import JsonObject
 from mobe.cli.commands.daemon.commands import BOOTSTRAP_REFUSAL_CODES
-from mobe.cli.commands.doctor.model_gateway import model_gateway_check
+from mobe.cli.commands.doctor.model_catalog import model_catalog_check
 from mobe.cli.commands.doctor.route_session import (
     _route_session_doctor_check,
 )
@@ -127,12 +127,12 @@ def _device_key_doctor_check() -> JsonObject:
     }
 
 
-def _model_gateway_doctor_check(services) -> JsonObject:
+def _model_catalog_doctor_check(services) -> JsonObject:
     try:
-        report = services.runtime.request("doctor.model-gateway", {}, timeout=7.0, restore_wait=0.0)
+        report = services.runtime.request("doctor.model-catalog", {}, timeout=7.0, restore_wait=0.0)
     except (services.CliError, ipc_errors.TransientDaemonError):
         report = None
-    return model_gateway_check(report)
+    return model_catalog_check(report)
 
 
 def _doctor_result(*, fix: bool = False) -> JsonObject:
@@ -179,7 +179,7 @@ def _doctor_result(*, fix: bool = False) -> JsonObject:
             checks.append(
                 {"name": "daemon", "status": "ok", "detail": "daemon IPC is available"}
             )
-            checks.append(_model_gateway_doctor_check(services))
+            checks.append(_model_catalog_doctor_check(services))
             checks.append(_zenoh_doctor_check(result))
             route_session_check = _route_session_doctor_check()
             if route_session_check is not None:

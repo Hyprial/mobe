@@ -38430,9 +38430,9 @@
         "x-mobe-retry": "safe"
       }
     },
-    "/daemon/request/doctor.model-gateway": {
+    "/daemon/request/doctor.model-catalog": {
       "post": {
-        "operationId": "doctor.model-gateway",
+        "operationId": "doctor.model-catalog",
         "requestBody": {
           "content": {
             "application/json": {
@@ -38475,11 +38475,11 @@
                   "additionalProperties": false,
                   "examples": [
                     {
-                      "gateway": "available",
+                      "catalog": "available",
                       "members": []
                     },
                     {
-                      "gateway": "available",
+                      "catalog": "available",
                       "members": [
                         {
                           "agentId": "a.example",
@@ -38490,7 +38490,7 @@
                     }
                   ],
                   "properties": {
-                    "gateway": {
+                    "catalog": {
                       "enum": [
                         "available",
                         "unavailable"
@@ -38513,7 +38513,7 @@
                               "available",
                               "unbound",
                               "model-not-found",
-                              "gateway-unavailable"
+                              "catalog-unavailable"
                             ]
                           }
                         },
@@ -38528,14 +38528,14 @@
                     }
                   },
                   "required": [
-                    "gateway",
+                    "catalog",
                     "members"
                   ],
                   "type": "object"
                 }
               }
             },
-            "description": "doctor.model-gateway result"
+            "description": "doctor.model-catalog result"
           },
           "default": {
             "content": {
@@ -38613,7 +38613,7 @@
             "description": "Domain error envelope"
           }
         },
-        "summary": "daemon.status: doctor.model-gateway",
+        "summary": "daemon.status: doctor.model-catalog",
         "tags": [
           "daemon.status"
         ],
@@ -38629,7 +38629,7 @@
             "params": {},
             "reason": "No owned harness members.",
             "result": {
-              "gateway": "available",
+              "catalog": "available",
               "members": []
             }
           },
@@ -38639,7 +38639,7 @@
             "name": "missing",
             "params": {},
             "result": {
-              "gateway": "available",
+              "catalog": "available",
               "members": [
                 {
                   "agentId": "a.example",
@@ -117372,7 +117372,7 @@
       },
       "mode": "unary",
       "mutates": false,
-      "name": "doctor.model-gateway",
+      "name": "doctor.model-catalog",
       "owner": "daemon.status",
       "paramsSchema": {
         "additionalProperties": false,
@@ -117382,7 +117382,7 @@
       "resultSchema": {
         "additionalProperties": false,
         "properties": {
-          "gateway": {
+          "catalog": {
             "enum": [
               "available",
               "unavailable"
@@ -117405,7 +117405,7 @@
                     "available",
                     "unbound",
                     "model-not-found",
-                    "gateway-unavailable"
+                    "catalog-unavailable"
                   ]
                 }
               },
@@ -117420,7 +117420,7 @@
           }
         },
         "required": [
-          "gateway",
+          "catalog",
           "members"
         ],
         "type": "object"
@@ -117434,7 +117434,7 @@
           "params": {},
           "reason": "No owned harness members.",
           "result": {
-            "gateway": "available",
+            "catalog": "available",
             "members": []
           }
         },
@@ -117444,7 +117444,7 @@
           "name": "missing",
           "params": {},
           "result": {
-            "gateway": "available",
+            "catalog": "available",
             "members": [
               {
                 "agentId": "a.example",

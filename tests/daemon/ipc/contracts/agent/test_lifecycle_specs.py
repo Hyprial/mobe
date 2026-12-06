@@ -862,7 +862,7 @@ def test_http_exposure_is_explicit() -> None:
         "auth.relogin",
         "autoupdate.status",
         "daemon.status",
-        "doctor.model-gateway",
+        "doctor.model-catalog",
         "routine.list",
         "routine.status",
         "workflow.list",

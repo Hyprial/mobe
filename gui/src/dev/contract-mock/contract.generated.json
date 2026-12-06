@@ -8565,8 +8565,8 @@
         }
       ]
     },
-    "doctor.model-gateway": {
-      "path": "/daemon/request/doctor.model-gateway",
+    "doctor.model-catalog": {
+      "path": "/daemon/request/doctor.model-catalog",
       "paramsSchema": {
         "additionalProperties": false,
         "examples": [
@@ -8589,7 +8589,7 @@
           "params": {},
           "reason": "No owned harness members.",
           "result": {
-            "gateway": "available",
+            "catalog": "available",
             "members": []
           }
         },
@@ -8599,7 +8599,7 @@
           "name": "missing",
           "params": {},
           "result": {
-            "gateway": "available",
+            "catalog": "available",
             "members": [
               {
                 "agentId": "a.example",
