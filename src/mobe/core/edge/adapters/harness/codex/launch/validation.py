@@ -147,6 +147,8 @@ def _validate_codex_native_load(
     require_tool_profile: bool = False,
     shared_credential: SharedCredentialBinding | None = None,
     logger: Logger | None = None,
+    member_plugin_names: frozenset[str] = frozenset(),
+    member_policy: Mapping[str, object] | None = None,
 ) -> CodexNativeLoadEvidence:
     """Validate real app-server receipts before a P2 thread starts or resumes."""
 
@@ -314,7 +316,12 @@ def _validate_codex_native_load(
             "Codex managed launch omitted its session-flags layer"
         )
     for flags in (observed_flags, expected_flags):
-        extras = sorted(set(flags) - _CODEX_APPROVED_SESSION_FLAGS)
+        approved_policy = member_policy or {}
+        if set(approved_policy) - {'approval_policy', 'approvals_reviewer', 'sandbox_mode'} or any(
+            flags.get(key) != value for key, value in approved_policy.items()
+        ):
+            raise CodexAgentHomeError('Codex member execution policy differs from its launch')
+        extras = sorted(set(flags) - _CODEX_APPROVED_SESSION_FLAGS - set(approved_policy))
         if extras:
             raise CodexAgentHomeError(
                 "Codex session-flags layer is not an approved launch input: "
@@ -328,13 +335,19 @@ def _validate_codex_native_load(
             ("expected session-flags", expected_mcp),
         ):
             servers = _require_mapping(raw_servers, f"{label} mcp_servers")
-            extra_servers = sorted(set(servers) - _CODEX_APPROVED_MCP_SERVERS)
+            extra_servers = sorted(set(servers) - _CODEX_APPROVED_MCP_SERVERS - member_plugin_names)
             if extra_servers:
                 raise CodexAgentHomeError(
                     "Codex session-flags layer is not an approved launch input: "
                     f"mcp_servers.{extra_servers[0]}"
                 )
-            if set(servers) != _CODEX_APPROVED_MCP_SERVERS:
+            for name in member_plugin_names:
+                plugin = _require_mapping(servers.get(name), f'{label} plugin MCP server')
+                if set(plugin) != {'command', 'args'}:
+                    raise CodexAgentHomeError('Codex member plugin command has unapproved fields')
+            if member_plugin_names and set(servers) == member_plugin_names:
+                continue
+            if set(servers) - member_plugin_names != _CODEX_APPROVED_MCP_SERVERS:
                 raise CodexAgentHomeError(
                     "Codex session-flags mcp_servers must contain only mobe"
                 )
@@ -557,3 +570,54 @@ def _validate_codex_native_load(
         project_skills=tuple(sorted(project_skills)),
         warnings=warnings,
     )
+
+
+_CODEX_SESSION_FLAGS = frozenset({"--remote", "--remote-auth-token-env"})
+
+
+def _reject_codex_session_args(runtime_args: tuple[str, ...]) -> None:
+    for arg in runtime_args:
+        flag = arg.split("=", 1)[0]
+        if flag in _CODEX_SESSION_FLAGS:
+            raise ValueError(
+                f"{flag} changes the Codex app-server session transport, which "
+                "mobe owns on an attached launch",
+            )
+
+
+_CODEX_APPROVAL_OPTIONS = ("--ask-for-approval", "-a")
+_CODEX_NO_APPROVAL = "never"
+_CODEX_BYPASS_FLAGS = frozenset({"--dangerously-bypass-approvals-and-sandbox", "--yolo"})
+
+
+def interactive_codex_runtime_args(runtime_args: tuple[str, ...]) -> tuple[str, ...]:
+    """Check explicit approvals: under ``never`` codex refuses every MCP call.
+
+    The mobe tools are MCP tools, so an interactive launch that
+    disables approvals would mount them and then have each call refused.
+    There is no operator flag that legitimately opts out, hence rejection.
+    """
+
+    _reject_codex_session_args(runtime_args)
+    approvals: list[str] = []
+    for index, arg in enumerate(runtime_args):
+        name, eq, inline = arg.partition("=")
+        if name in _CODEX_APPROVAL_OPTIONS:
+            approvals.append(
+                inline if eq else (runtime_args[index + 1] if index + 1 < len(runtime_args) else "")
+            )
+        elif arg.startswith("-a") and not arg.startswith("--"):
+            approvals.append(arg[2:])
+    if (
+        _CODEX_NO_APPROVAL in approvals
+        or _CODEX_BYPASS_FLAGS.intersection(runtime_args)
+    ):
+        raise ValueError(
+            "an interactive Codex session needs on-request approvals for its "
+            "mobe tools; '-a never', '--yolo' and "
+            "'--dangerously-bypass-approvals-and-sandbox' make Codex refuse every "
+            "MCP tool call (use them only with --headless)",
+        )
+    if approvals or "--approve-for-me" in runtime_args:
+        return runtime_args
+    return ("--ask-for-approval", "on-request", *runtime_args)

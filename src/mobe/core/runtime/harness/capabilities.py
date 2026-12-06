@@ -191,11 +191,7 @@ _DECLARATIONS: dict[tuple[str, bool], dict[Capability, CapabilitySupport]] = {
         # `-a never` codex refuses every MCP tool call. The interactive launch
         # pins on-request and rejects `-a never`/bypass (ruling 77); the TUI user approves.
         Capability.PROACTIVE_SEND: _native("app_server"),
-        Capability.SESSION_LIFECYCLE: _degraded(
-            "app_server",
-            "exact thread resume is supported; daemon-restart recovery of the "
-            "interactive app-server/TUI is not yet supported",
-        ),
+        Capability.SESSION_LIFECYCLE: _native("app_server"),
         # same on-request approval condition as PROACTIVE_SEND above
         Capability.TOOL_INJECTION: _native("app_server"),
         Capability.PLUGIN_INJECTION: _degraded(

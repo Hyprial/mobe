@@ -12,11 +12,13 @@ lifecycle runner): 12 open-set/producer-fence cases and 4 contact-gap acknowledg
 Owner-path regressions, including real application reconstruction, are in
 `tests/daemon/harnesses/carrier/turns/test_fence_resets.py`.
 
-## Daemon-managed Claude and Pi members
+## Daemon-managed interactive members
 
-Each managed member has a private local relay bound to one terminal launch. The daemon verifies the peer and current launch binding before dispatch. `actor`, `member` and `sessionRef` must match that binding. `sessionRef` identifies the model session, which can span multiple launches.
+Each managed member reports against one terminal launch. The daemon verifies the current launch binding before dispatch. `actor`, `member` and `sessionRef` must match that binding. `sessionRef` identifies the model session, which can span multiple launches.
 
 The daemon chooses the expected reporter at launch. Claude runs its carrier in an MCP child of the terminal program. Pi loads its carrier into the terminal program itself. The relay checks the corresponding process relationship, process birth identity and per-launch credential on each request. Pi uses the existing `worker.channel.request` envelope for inbox reads, tools and settlement. A surviving Pi extension repeats its handshake and refreshes its open turns when the daemon epoch changes.
+
+Codex runs its app-server and TUI in two terminals of the same launch. Its carrier runs inside the daemon and uses the private report registry after verifying both terminal identities and the native thread. On adoption the new producer connects to the existing server, verifies the thread, sends hello and refreshes the open set. A verified idle thread can establish an empty open set when there are no outstanding receipts. Settling an outstanding delivery requires evidence for its native turn ID. Business requests from the carrier use the existing `worker.channel.request` envelope.
 
 The private relay registry defines and validates the parameters and results for the four reports below. Only the carrier bound to the launch can submit them. The closed schemas exclude `channelLeaseToken`.
 

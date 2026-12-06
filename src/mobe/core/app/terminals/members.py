@@ -9,6 +9,7 @@ from mobe.core.runtime.ports import MemberTerminalKey
 from mobe.kernel import DaemonRequestError, ipc_errors
 
 from . import HcTransportError, PrivateCoreSupervisor, load_bundled_hc_lock, terminal_errors
+from .supervisor.pair import observe_pair
 
 
 _supervisor_lock = Lock()
@@ -49,8 +50,40 @@ def launch_resource_token(state, row):
                  if r.domain == "harness" and r.active and r.resource_key == resource_key), None)
 
 
+def remember_codex_binding(app, row, token, binding):
+    if token and row.session_ref and binding.session_id == row.session_ref:
+        app._codex_terminal_bindings[token] = binding
+
+
+def codex_launch_binding(app, state, spec, token):
+    key = f'harness:codex:{spec.member or spec.name}'
+    operation = next((r.operation_id for r in state.lifecycle_receipts
+                      if r.domain == 'harness' and r.resource_key == key and not r.completed
+                      and r.provenance.resource_token == token), None)
+    if operation is None:
+        return None
+    actor = app._canonical_harness_uri(spec.name, spec)
+    binding = app._agent_liveness.binding(actor)
+    if (binding is not None and binding.operation_id == operation and binding.harness == 'codex'
+            and binding.runtime == 'interactive' and binding.session_id == spec.session_ref):
+        return binding
+    return None
+
+
+def shelve_member_launch(app, row, token, *, launch_binding=None):
+    if not app.desired_state.shelve_terminal_launch(row, token):
+        return False
+    if row.harness == 'codex':
+        recovered = app._codex_terminal_bindings.pop(token, None)
+        if recovered is not None and recovered.session_id == row.session_ref:
+            launch_binding = recovered
+        if launch_binding is not None:
+            app._agent_liveness.release(launch_binding.actor, expected_revision=launch_binding.revision)
+    return True
+
+
 def restore_member(app, state, row):
-    if row.headless or row.harness not in {"claude", "pi"}:
+    if row.headless or row.harness not in {"claude", "pi", "codex"}:
         return True
     agent = app.agents.get(row.name)
     token = launch_resource_token(state, row)
@@ -59,6 +92,11 @@ def restore_member(app, state, row):
     key = MemberTerminalKey(agent.agent_id, row.member or row.name, "tui")
     try:
         supervisor = member_supervisor(app)
+        if row.harness == 'codex':
+            pair = observe_pair(supervisor, key)
+            if pair.action == 'retain-stopped' and shelve_member_launch(app, row, token):
+                pair.remove(supervisor)
+            return pair.action in ('adopt', 'relaunch')
         snapshot = supervisor.member_snapshot(key)
     except (OSError, ValueError, HcTransportError):
         app._log("warn", "daemon", "member.terminal.restore_deferred", member=key.member)
@@ -74,8 +112,11 @@ def restore_member(app, state, row):
     return decision.action in ("relaunch", "adopt")
 
 
-def live_terminal_digest(app, agent_id, member):
+def live_terminal_digest(app, agent_id, member, *, paired=False):
     key = MemberTerminalKey(agent_id, member, "tui")
+    if paired:
+        pair = observe_pair(member_supervisor(app), key)
+        return pair.tui.spec_digest if pair.action == 'adopt' else None
     snapshot = member_supervisor(app).member_snapshot(key)
     decision = reconcile_snapshot(key, "running", snapshot)
     if decision.action != "adopt":
@@ -90,7 +131,7 @@ def _resolve_attach(app, params):
     member = params.get("member", agent.actor)
     state = app.desired_state.load()
     rows = [row for row in state.harnesses if row.name == agent.actor and (row.member or row.name) == member
-            and not row.headless and row.harness in {"claude", "pi"} and row.status == "running"]
+            and not row.headless and row.harness in {"claude", "pi", "codex"} and row.status == "running"]
     if not rows:
         return {"state": "ended"}, None
     if len(rows) != 1:
@@ -98,13 +139,19 @@ def _resolve_attach(app, params):
     row = rows[0]
     token = launch_resource_token(state, row)
     key = MemberTerminalKey(agent.agent_id, member, "tui")
-    snapshot = member_supervisor(app).member_snapshot(key)
-    decision = reconcile_snapshot(key, row.status, snapshot)
-    if decision.action == "retain-stopped":
+    supervisor = member_supervisor(app)
+    if row.harness == 'codex':
+        pair = observe_pair(supervisor, key)
+        action, observed = pair.action, pair.tui
+    else:
+        snapshot = supervisor.member_snapshot(key)
+        decision = reconcile_snapshot(key, row.status, snapshot)
+        action = decision.action
+        observed = next((item for item in snapshot or () if item.ref == decision.observed_ref), None)
+    if action == "retain-stopped":
         return {"state": "ended"}, None
-    if not token or decision.action != "adopt":
+    if not token or action != "adopt" or observed is None:
         return {"state": "pending"}, None
-    observed = next(item for item in snapshot if item.ref == decision.observed_ref)
     current = app.desired_state.load()
     if row not in current.harnesses or launch_resource_token(current, row) != token:
         return {"state": "pending"}, None

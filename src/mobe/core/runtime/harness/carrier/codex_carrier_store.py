@@ -138,7 +138,25 @@ class CodexCarrierStore:
             "status TEXT, delivery_id TEXT NOT NULL DEFAULT '', "
             "created_ms INTEGER NOT NULL, PRIMARY KEY (actor, report_id, phase))"
         )
+        self._db.execute(
+            "CREATE TABLE IF NOT EXISTS codex_open_native_turn (actor TEXT NOT NULL, "
+            "session_ref TEXT NOT NULL, report_id TEXT NOT NULL, PRIMARY KEY(actor, session_ref, report_id))"
+        )
         self._db.commit()
+
+    def latest_batch_cursor(self, actor: str, session_ref: str) -> str | None:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT batch_cursor FROM codex_interactive_delivery WHERE actor=? AND session_ref=? "
+                "AND batch_cursor IS NOT NULL ORDER BY rowid DESC LIMIT 1", (actor, session_ref),
+            ).fetchone()
+            return row[0] if row else None
+
+    def open_native_turns(self, actor: str, session_ref: str) -> tuple[str, ...]:
+        with self._lock:
+            rows = self._db.execute("SELECT report_id FROM codex_open_native_turn WHERE actor=? AND session_ref=?",
+                                    (actor, session_ref)).fetchall()
+            return tuple(row[0] for row in rows)
 
     def load(self, actor: str, session_ref: str) -> tuple[StoredCarrierDelivery, ...]:
         """Load this thread's correlations plus finals safe to settle anywhere.
@@ -248,6 +266,15 @@ class CodexCarrierStore:
                 raise RuntimeError(
                     "carrier delivery already has durable turn/final correlation"
                 )
+
+    def reserve_native_start(self, actor: str, message_id: str) -> bool:
+        """Without a returned native id an interrupted start is not safe to replay."""
+        with self._lock, self._db:
+            return self._db.execute(
+                "UPDATE codex_interactive_delivery SET state='STATUS_UNKNOWN' "
+                "WHERE actor=? AND message_id=? AND state='FETCHED'",
+                (actor, message_id),
+            ).rowcount == 1
 
     def record_turn_started(self, actor: str, message_id: str, turn_id: str) -> None:
         with self._lock, self._db:
@@ -397,6 +424,8 @@ class CodexCarrierStore:
         status: str | None,
         delivery_id: str,
         created_ms: int,
+        *,
+        track_native: bool = False,
     ) -> None:
         """Journal one turn report; a repeat keeps the first ``created_ms``."""
 
@@ -405,6 +434,12 @@ class CodexCarrierStore:
                 "INSERT OR IGNORE INTO codex_turn_report VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (actor, session_ref, report_id, phase, status, delivery_id, created_ms),
             )
+            if track_native:
+                self._db.execute(
+                    "INSERT OR IGNORE INTO codex_open_native_turn VALUES (?, ?, ?)" if phase == "started" else
+                    "DELETE FROM codex_open_native_turn WHERE actor=? AND session_ref=? AND report_id=?",
+                    (actor, session_ref, report_id),
+                )
 
     def pending_turn_reports(
         self, actor: str, session_ref: str

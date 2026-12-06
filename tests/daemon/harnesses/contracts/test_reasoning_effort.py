@@ -14,7 +14,6 @@ from mobe.core.runtime.harness.model_provider import (
     codex_provider_configuration,
 )
 from mobe.cli.commands.common import support as _cli_support
-from mobe.cli.commands.common.services import get_services as _cli_get_services
 from mobe.cli.runtime import entry as cli
 
 
@@ -178,27 +177,16 @@ def test_official_and_native_effort_conflict_is_refused(monkeypatch, harness, ta
     assert calls == []
 
 
-@pytest.mark.parametrize("harness,expected", [
-    ("codex", ("-c", 'model_reasoning_effort="low"')),
-    ("claude", {"name": "effort", "harness": "claude", "mode": "interactive", "effort": "low"}),
-])
-def test_official_effort_reaches_interactive_launcher(monkeypatch, tmp_path, harness, expected):
-    captured = []
-    if harness == "claude":
-        def daemon_request(method, params, **kwargs):
-            assert method == "agent.start"
-            assert params["cwd"] == str(tmp_path)
-            captured.append({key: value for key, value in params.items() if key != "cwd"})
-            return {"ok": True}
-
-        monkeypatch.setattr(_cli_support, "_daemon_request", daemon_request)
-    else:
-        monkeypatch.setattr(_cli_get_services(), "_start_interactive_codex", lambda **kw:
-                            captured.append(kw["runtime_args"]) or {"ok": True})
+@pytest.mark.parametrize("harness", ["codex", "claude"])
+def test_official_effort_reaches_interactive_launcher(monkeypatch, tmp_path, harness):
+    calls = []
+    monkeypatch.setattr(_cli_support, "_daemon_request", lambda method, params, **kwargs:
+                        calls.append((method, params)) or {"ok": True})
     result = CliRunner().invoke(cli.app, ["agent", "start", harness, "--name", "effort",
                                         "--cwd", str(tmp_path), "--effort", "low", "--json"])
     assert result.exit_code == 0, result.output
-    assert captured == [expected]
+    assert calls == [("agent.start", {"name": "effort", "harness": harness, "mode": "interactive",
+                                     "cwd": str(tmp_path), "effort": "low"})]
 
 
 def test_interactive_resume_effort_reaches_server(tmp_path):

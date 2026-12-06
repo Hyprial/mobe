@@ -215,7 +215,7 @@ def start(
                     json_output=json_output,
                 )
         try:
-            encoded_args = validate_model_selection(
+            validate_model_selection(
                 harness_kind, model_provider, model,
                 context=f"mobe agent start --name {name}",
                 effort=effort,
@@ -231,7 +231,7 @@ def start(
             attach = declare(harness_kind, headless=False).get(Capability.INTERACTIVE_ATTACH)
             if attach is not None and attach.level is SupportLevel.NATIVE:
                 attach_mechanism = attach.mechanism
-        daemon_interactive = attach_mechanism in {"channel", "extension"}
+        daemon_interactive = attach_mechanism in {"channel", "extension", "app_server"}
         plugin_warnings = []
         if attach_mechanism == "channel":
             from mobe.cli.commands.agent.runtime.claude import (
@@ -243,15 +243,18 @@ def start(
             _interactive_actor_name(name)
             _reject_claude_session_identity_args(runtime_args)
             _interactive_claude_plugin_plan()
-        elif attach_mechanism == "extension":
+        elif attach_mechanism in {"extension", "app_server"}:
             from mobe.cli.commands.agent.runtime.interactive import _announce_plugin_skips, _plugin_skip_warnings
-            from mobe.cli.commands.agent.runtime.sessions import _interactive_pi_plugin_plan, _reject_pi_session_identity_args
+            from mobe.cli.commands.agent.runtime import sessions
 
-            _reject_pi_session_identity_args(runtime_args)
-            plugin_warnings = _plugin_skip_warnings(_interactive_pi_plugin_plan().skipped)
+            if attach_mechanism == "extension":
+                sessions._reject_pi_session_identity_args(runtime_args)
+                plan = sessions._interactive_pi_plugin_plan()
+            else:
+                sessions._interactive_codex_runtime_args(runtime_args)
+                plan = sessions._interactive_codex_plugin_plan(member_terminal=True)
+            plugin_warnings = _plugin_skip_warnings(plan.skipped)
             _announce_plugin_skips(plugin_warnings)
-        elif not headless:
-            runtime_args = encoded_args
         for option, explicit in (("--provider", model_provider), ("--model", model)):
             if explicit is not None and any(
                 value == option or value.startswith(f"{option}=")
@@ -274,22 +277,9 @@ def start(
                 raise services.CliError(
                     codes.INVALID_ARGUMENT, "--resume requires a session id"
                 )
-            if attach_mechanism == "app_server":
+            if attach_mechanism == "app_server" and cwd is not None:
                 resolved_cwd = _resolved_interactive_resume_cwd(name, cwd)
         if not headless and not daemon_interactive:
-            if member not in (None, name):
-                raise services.CliError(codes.UNSUPPORTED_CAPABILITY, "The interactive CLI connector cannot select a separate member yet.")
-            if attach_mechanism == "app_server" and harness_kind == "codex":
-                return services._start_interactive_codex(
-                    name=name,
-                    nickname=nickname,
-                    cwd=resolved_cwd,
-                    resume=resume,
-                    runtime_args=runtime_args,
-                    model_provider=model_provider,
-                    model=model,
-                    json_output=json_output,
-                )
             raise services.CliError(
                 codes.UNSUPPORTED_CAPABILITY,
                 f"{harness_kind} does not support interactive_attach; "

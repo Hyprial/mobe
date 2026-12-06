@@ -122,11 +122,12 @@ class _UnixWebSocket:
                     raise ConnectionError("Codex app-server returned non-object JSON")
                 return value
 
-    def close(self) -> None:
-        try:
-            self.sock.sendall(bytes([0x88, 0x80, 0, 0, 0, 0]))
-        except OSError:
-            pass
+    def close(self, *, graceful: bool = True) -> None:
+        if graceful:
+            try:
+                self.sock.sendall(bytes([0x88, 0x80, 0, 0, 0, 0]))
+            except OSError:
+                pass
         try:
             self.sock.shutdown(socket.SHUT_RDWR)
         except OSError:
@@ -155,9 +156,9 @@ class _UnixWebSocket:
 class CodexRpcConnection:
     """The app-server connection: one reader, id-matched responses, listeners."""
 
-    def __init__(self, socket_path: Path, *, timeout: float = 15.0) -> None:
+    def __init__(self, socket_path: Path, *, timeout: float = 15.0, handshake_timeout: float | None = None) -> None:
         self.timeout = timeout
-        self._socket = _UnixWebSocket(Path(socket_path), timeout=timeout)
+        self._socket = _UnixWebSocket(Path(socket_path), timeout=timeout if handshake_timeout is None else handshake_timeout)
         self._responses: dict[int, dict[str, object]] = {}
         self._response_cv = threading.Condition()
         self._listeners: tuple[NotificationListener, ...] = ()
@@ -215,9 +216,9 @@ class CodexRpcConnection:
 
         return remove
 
-    def close(self) -> None:
+    def close(self, *, graceful: bool = True) -> None:
         self._fail(ConnectionError("Codex app-server connection closed by mobe"))
-        self._socket.close()
+        self._socket.close(graceful=graceful)
         self._reader.join(timeout=_READER_JOIN_SECONDS)
 
     def _fail(self, error: BaseException) -> None:
@@ -299,6 +300,6 @@ class CodexRpcConnection:
 
 
 def open_app_server_connection(
-    socket_path: Path, *, timeout: float = 15.0
+    socket_path: Path, *, timeout: float = 15.0, handshake_timeout: float | None = None
 ) -> CodexRpcConnection:
-    return CodexRpcConnection(socket_path, timeout=timeout)
+    return CodexRpcConnection(socket_path, timeout=timeout, handshake_timeout=handshake_timeout)
