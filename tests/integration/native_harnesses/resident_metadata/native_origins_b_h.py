@@ -392,4 +392,7 @@ NATIVE_ORIGINS_PART = {
     "core/app/terminals/connector/prepare.py": ("resident", ("new-module: prepare daemon-managed member terminal launches",)),
     "core/edge/adapters/harness/pi/interface/__init__.py": ("resident", ("new-module: prepare an interactive Pi SDK launch",)),
     "core/domain/cells/kinds/org/network/join/__init__.py": ("resident", ("new-module: explicit organization ACL join recovery (KP-197)",)),
+    "core/domain/messaging/inbox/actor/internal/member_deliveries.py": ("resident", ("new-module: inbox reservation and fenced confirmation of member deliveries",)),
+    "core/app/application/messaging/inbox_surface/recovery.py": ("resident", ("new-module: operator projection and explicit authorization for member delivery retry",)),
+    "core/edge/api/request_catalog/message/recovery/__init__.py": ("resident", ("new-module: IPC-only operator member delivery retry declaration",)),
 }

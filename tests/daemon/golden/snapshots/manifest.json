@@ -507,6 +507,10 @@
     "INVALID_ARGUMENT"
    ]
   },
+  "message.member_delivery.retry": {
+   "covered": false,
+   "reason": "Requires a local operator peer and a matching unknown native delivery attempt; covered by operator inbox and retry tests."
+  },
   "message.pending.batch": {
    "covered": true,
    "coverage": "result",

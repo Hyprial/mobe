@@ -40,6 +40,10 @@ from mobe.core.domain.messaging.inbox.contracts.ports  import (
     CloseInboxCommand,
     AckMemberTurnCommand,
     CompleteMemberTurnsCommand,
+    ConfirmMemberDelivery,
+    MemberDeliveryResult,
+    ReserveMemberDelivery,
+    RetryMemberDelivery,
     CompleteReplyReminderCommand,
     MemberTurnsCompleted,
     DismissSystemNoticeCommand,
@@ -141,6 +145,38 @@ class DeliveryCustodyFacade:
             expected,
             timeout=self._timeout,
         )
+
+    def reserve_member_delivery(
+        self, actor: str, member: str, launch_id: str, delivery_id: str, message_ids: tuple[str, ...], *,
+        batch_cursor: str | None = None, recipient_keys: tuple[str, ...] | None = None, expected_attempt: int = 0,
+    ) -> dict[str, object]:
+        """Only the winning caller receives permission. Read keys come from the bound daemon port."""
+        event = self._call(ReserveMemberDelivery(
+            self._correlation("member-reserve"), actor, member, launch_id, delivery_id, tuple(message_ids),
+            (actor,) if recipient_keys is None else tuple(recipient_keys), batch_cursor, expected_attempt,
+        ), MemberDeliveryResult)
+        assert isinstance(event, MemberDeliveryResult)
+        return event.result
+
+    def confirm_member_delivery(self, actor: str, member: str, launch_id: str, delivery_id: str,
+                                attempt: int, turn_id: str) -> bool:
+        return self._bool(ConfirmMemberDelivery(
+            self._correlation("member-confirm"), actor, member, launch_id, delivery_id, attempt, turn_id,
+        ))
+
+    def retry_member_delivery(self, actor: str, member: str, delivery_id: str, expected_attempt: int) -> dict[str, object]:
+        event = self._call(RetryMemberDelivery(
+            self._correlation("member-retry"), actor, member, delivery_id, expected_attempt,
+        ), MemberDeliveryResult)
+        assert isinstance(event, MemberDeliveryResult)
+        return event.result
+
+    def member_deliveries(self, actor: str, member: str | None = None, *, after: int = 0, limit: int = 100):
+        return self._reads.member_deliveries(actor, member, after=after, limit=limit)
+
+    def member_delivery(self, actor: str, member: str, delivery_id: str) -> dict[str, object] | None:
+        rows = self._reads.member_deliveries(actor, member, delivery_id=delivery_id, limit=1)
+        return rows[0] if rows else None
 
     def complete_member_turns(
         self, actor: str, member: str, launch_id: str, report_ids, *, status: str,
