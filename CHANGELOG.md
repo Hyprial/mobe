@@ -18,6 +18,7 @@ All notable changes to mobe are documented here.
 
 ### Upgrade notes
 
+- 旧 Casdoor home 不会由 OIDC 直接接管；新版本以 `IDENTITY_SOURCE_UNAVAILABLE` 拒绝，并在错误数据的 `guide` 中给出迁移入口。按[Casdoor 到 OIDC 迁移指南](docs/guides/migration-casdoor-to-oidc.md)初始化新 home 并重新登录；旧 user key 加密的数据须在升级前用旧版本导出。
 - 迁移前保留旧 home 的独立备份。使用旧命令停止 daemon；若已注册系统服务，先用旧命令的 `daemon service uninstall` 卸载服务。通过 uv 安装的旧工具，可按[旧版卸载步骤](docs/design/product-rename-mobe-2026-12-03.md#首个正式版本的卸载与安装)执行对应命令。
 - 正式发布后可用 `uv tool install mobe==0.5.5.5` 全新安装。新命令使用 `~/.mobe` 或 `MOBE_HOME`，旧配置、收件箱和凭据需要保留在旧 home。运行 `mobe init`、`mobe login`，按新环境重新配置各节点。安装与轨道选择见[wheel 分发指南](docs/guides/wheel-distribution.md)。
 
