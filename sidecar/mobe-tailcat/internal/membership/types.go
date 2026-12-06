@@ -120,22 +120,57 @@ type Migration struct {
 	SourceDigest string `json:"sourceDigest"`
 	Completed    bool   `json:"completed"`
 }
+type OrgBinding struct {
+	Org      string `json:"org"`
+	InviteID string `json:"inviteId"`
+}
+
+type OrgInviteSubject struct {
+	Issuer string `json:"issuer"`
+	UID    string `json:"uid"`
+}
+
+type OrgInviteCallback struct {
+	Phase           string     `json:"phase"`
+	TailnetID       string     `json:"tailnetId"`
+	TailnetInviteID string     `json:"tailnetInviteId"`
+	OrgBinding      OrgBinding `json:"orgBinding"`
+	Authority       Authority  `json:"authority"`
+	Sender          Sender     `json:"sender"`
+	Peer            string     `json:"peer"`
+	IDToken         string     `json:"idToken,omitempty"`
+	Issuer          string     `json:"issuer,omitempty"`
+	UID             string     `json:"uid,omitempty"`
+}
+
+type OrgInviteCallbackResult struct {
+	Subject   OrgInviteSubject
+	Committed bool
+}
+
+type OrgInviteProvider func(context.Context, OrgInviteCallback) (OrgInviteCallbackResult, error)
+
 type Invite struct {
-	InviteID    string `json:"inviteId"`
-	Token       string `json:"token"`
-	Owner       string `json:"owner"`
-	ExpiresAtMs int64  `json:"expiresAtMs"`
-	State       string `json:"state"`
-	DeviceID    string `json:"deviceId"`
+	InviteID    string            `json:"inviteId"`
+	Token       string            `json:"token"`
+	Owner       string            `json:"owner"`
+	ExpiresAtMs int64             `json:"expiresAtMs"`
+	State       string            `json:"state"`
+	DeviceID    string            `json:"deviceId"`
+	OrgBinding  *OrgBinding       `json:"orgBinding,omitempty"`
+	Authority   *Authority        `json:"authority,omitempty"`
+	Subject     *OrgInviteSubject `json:"subject,omitempty"`
 }
 type InviteV2 struct {
-	Version     int       `json:"version"`
-	TailnetID   string    `json:"tailnetId"`
-	Authority   Authority `json:"authority"`
-	InviteID    string    `json:"inviteId"`
-	Token       string    `json:"token"`
-	Owner       string    `json:"owner"`
-	ExpiresAtMs int64     `json:"expiresAtMs"`
+	Version                 int         `json:"version"`
+	TailnetID               string      `json:"tailnetId"`
+	Authority               Authority   `json:"authority"`
+	InviteID                string      `json:"inviteId"`
+	Token                   string      `json:"token"`
+	Owner                   string      `json:"owner"`
+	ExpiresAtMs             int64       `json:"expiresAtMs"`
+	OrgBinding              *OrgBinding `json:"orgBinding,omitempty"`
+	AuthorityKeyFingerprint string      `json:"authorityKeyFingerprint,omitempty"`
 }
 type Tailnet struct {
 	TailnetID  string            `json:"tailnetId"`
@@ -200,15 +235,30 @@ type RevokeParams struct {
 	Reason           string   `json:"reason"`
 }
 type CreateParams struct {
-	OperationID string `json:"operationId"`
-	TailnetID   string `json:"tailnetId"`
-	Owner       string `json:"owner"`
-	ExpiresAtMs int64  `json:"expiresAtMs"`
+	OperationID string      `json:"operationId"`
+	TailnetID   string      `json:"tailnetId"`
+	Owner       string      `json:"owner"`
+	ExpiresAtMs int64       `json:"expiresAtMs"`
+	OrgBinding  *OrgBinding `json:"orgBinding,omitempty"`
 }
 type RedeemParams struct {
 	OperationID          string            `json:"operationId"`
 	Invite               InviteV2          `json:"invite"`
 	ClientPublicByServer map[string]string `json:"clientPublicByServer,omitempty"`
+	IDToken              string            `json:"idToken,omitempty"`
+}
+
+type inviteIdentify struct {
+	V         int         `json:"v"`
+	Op        string      `json:"op"`
+	RequestID string      `json:"requestId"`
+	Phase     string      `json:"phase"`
+	Params    FetchParams `json:"params"`
+}
+
+type invitePeer struct {
+	TailnetID         string `json:"tailnetId"`
+	AuthorityDeviceID string `json:"authorityDeviceId"`
 }
 type RepinParams struct {
 	OperationID      string    `json:"operationId"`
@@ -291,6 +341,7 @@ type Manager struct {
 	expanded             map[string]AnnounceParams
 	quiescent            func() bool
 	admissionDescription AdmissionDescriptionProvider
+	orgInviteProvider    OrgInviteProvider
 	closed               bool
 	poisoned             bool
 	suspended            map[string]bool
@@ -309,6 +360,12 @@ func (m *Manager) SetAdmissionDescriptionProvider(provider AdmissionDescriptionP
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.admissionDescription = provider
+}
+
+func (m *Manager) SetOrgInviteProvider(provider OrgInviteProvider) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.orgInviteProvider = provider
 }
 
 func (m *Manager) Close() {

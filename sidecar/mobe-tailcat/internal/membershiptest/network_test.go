@@ -28,6 +28,11 @@ type node struct {
 
 func start(t *testing.T, id string, derp *engine.DERPOverride) *node {
 	t.Helper()
+	return startWithOrgInviteProvider(t, id, derp, nil)
+}
+
+func startWithOrgInviteProvider(t *testing.T, id string, derp *engine.DERPOverride, provider membership.OrgInviteProvider) *node {
+	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "hr-go-cycle-")
 	if err != nil {
 		t.Fatal(err)
@@ -39,7 +44,7 @@ func start(t *testing.T, id string, derp *engine.DERPOverride) *node {
 		t.Fatal(err)
 	}
 	cfg := engine.UpConfig{KeyFile: keyFile, MembershipStore: filepath.Join(dir, "tailnet", "membership.json"), Owner: "owner-" + id, DeviceID: id, ControlPort: 7448, PeerPort: 7447, InboundTarget: "unix:" + filepath.Join(dir, "backend"), AddressFile: filepath.Join(dir, "address"), DERP: derp, Slots: []string{filepath.Join(dir, "slot-00"), filepath.Join(dir, "slot-a"), filepath.Join(dir, "slot-b"), filepath.Join(dir, "slot-c")}}
-	e := &engine.Engine{}
+	e := &engine.Engine{OrgInviteProvider: provider}
 	if _, _, err := e.Up(context.Background(), cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -120,6 +125,58 @@ func connect(t *testing.T, from, to *node) net.Conn {
 	t.Cleanup(func() { c.Close() })
 	ping(t, c)
 	return c
+}
+
+func TestRealUIDRedemptionUsesAuthenticatedTailcatPeer(t *testing.T) {
+	relay := labrelay.Start(t)
+	d := relay.Config()
+	derp := &engine.DERPOverride{Host: d.Host, DERPPort: d.DERPPort, STUNPort: d.STUNPort, InsecureForTests: true}
+	const token = "synthetic-wire-proof"
+	subject := membership.OrgInviteSubject{Issuer: "https://issuer.invalid", UID: "u.example"}
+	authorized := make(chan membership.OrgInviteCallback, 1)
+	committed := make(chan membership.OrgInviteCallback, 1)
+	provider := func(_ context.Context, call membership.OrgInviteCallback) (membership.OrgInviteCallbackResult, error) {
+		if call.Phase == "authorize" && call.IDToken == token {
+			authorized <- call
+			return membership.OrgInviteCallbackResult{Subject: subject}, nil
+		}
+		if call.Phase == "commit" && call.IDToken == "" && call.Issuer == subject.Issuer && call.UID == subject.UID {
+			committed <- call
+			return membership.OrgInviteCallbackResult{Committed: true}, nil
+		}
+		return membership.OrgInviteCallbackResult{}, &membership.Error{Value: "INVITE_INVALID"}
+	}
+	a := startWithOrgInviteProvider(t, "uid-authority", derp, provider)
+	b := start(t, "uid-member", derp)
+	initNode(t, a, a, "uid-tailnet", []membership.Member{a.row})
+	binding := membership.OrgBinding{Org: "example-org", InviteID: strings.Repeat("b", 64)}
+	var issued struct {
+		Invite membership.InviteV2 `json:"invite"`
+	}
+	if err := json.Unmarshal(call(t, a, "invite-create", membership.CreateParams{OperationID: "uid-invite",
+		TailnetID: "uid-tailnet", Owner: "target-label", ExpiresAtMs: time.Now().Add(time.Minute).UnixMilli(), OrgBinding: &binding}), &issued); err != nil {
+		t.Fatal(err)
+	}
+	result := call(t, b, "invite-redeem", membership.RedeemParams{OperationID: "uid-redeem", Invite: issued.Invite, IDToken: token})
+	var roster membership.Roster
+	if json.Unmarshal(result, &roster) != nil || roster.DeviceID != b.row.DeviceID || !b.e.Readiness().Member {
+		t.Fatal("successful redemption did not establish the member roster")
+	}
+	derived, err := b.e.DeriveClientPublic(a.row.ServerPublic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stage := range []chan membership.OrgInviteCallback{authorized, committed} {
+		select {
+		case callback := <-stage:
+			if callback.Peer != derived || callback.Sender.DeviceID != b.row.DeviceID || callback.Authority != pin(a) ||
+				callback.TailnetID != "uid-tailnet" || callback.OrgBinding != binding || callback.TailnetInviteID != issued.Invite.InviteID {
+				t.Fatal("callback binding differs from the authenticated Tailcat session")
+			}
+		default:
+			t.Fatal("redemption succeeded before both phases finished")
+		}
+	}
 }
 
 func TestRealControlBootstrapWithoutBackendThenRevoke(t *testing.T) {

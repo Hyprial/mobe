@@ -284,7 +284,7 @@ func TestRemoteControlBootstrapInviteAndTransportBinding(t *testing.T) {
 	var created struct {
 		Invite InviteV2 `json:"invite"`
 	}
-	json.Unmarshal(invoke(t, authority, "invite-create", CreateParams{"invite", "tn", "owner-c", time.Now().Add(time.Hour - time.Second).UnixMilli()}), &created)
+	json.Unmarshal(invoke(t, authority, "invite-create", CreateParams{OperationID: "invite", TailnetID: "tn", Owner: "owner-c", ExpiresAtMs: time.Now().Add(time.Hour - time.Second).UnixMilli()}), &created)
 	c := identity("c")
 	r := request("invite-redeem", RedeemParams{OperationID: "redeem", Invite: created.Invite, ClientPublicByServer: map[string]string{a.ServerPublic: key.NewNode().Public().String()}})
 	authority.mu.Lock()
@@ -315,9 +315,9 @@ func TestRedeemedInviteCannotRenewRevokedMember(t *testing.T) {
 	var out struct {
 		Invite InviteV2 `json:"invite"`
 	}
-	json.Unmarshal(invoke(t, m, "invite-create", CreateParams{"invite", "tn", b.Owner, time.Now().Add(time.Minute).UnixMilli()}), &out)
+	json.Unmarshal(invoke(t, m, "invite-create", CreateParams{OperationID: "invite", TailnetID: "tn", Owner: b.Owner, ExpiresAtMs: time.Now().Add(time.Minute).UnixMilli()}), &out)
 	derived := key.NewNode().Public().String()
-	r := request("invite-redeem", RedeemParams{"redeem", out.Invite, map[string]string{a.ServerPublic: derived}})
+	r := request("invite-redeem", RedeemParams{OperationID: "redeem", Invite: out.Invite, ClientPublicByServer: map[string]string{a.ServerPublic: derived}})
 	m.mu.Lock()
 	_, err := m.localLocked(r, b, derived, true)
 	m.mu.Unlock()
@@ -633,7 +633,7 @@ func TestLocalTailnetDetachFencesInFlightRedemption(t *testing.T) {
 			return nil, ctx.Err()
 		}
 	}
-	invitation := RedeemParams{OperationID: "old-join", Invite: InviteV2{2, "tn", authority(a), "id", "token", b.Owner, time.Now().Add(time.Minute).UnixMilli()}}
+	invitation := RedeemParams{OperationID: "old-join", Invite: InviteV2{Version: 2, TailnetID: "tn", Authority: authority(a), InviteID: "id", Token: "token", Owner: b.Owner, ExpiresAtMs: time.Now().Add(time.Minute).UnixMilli()}}
 	done := make(chan error, 1)
 	go func() {
 		_, err := m.Execute(ctx, request("invite-redeem", invitation))
