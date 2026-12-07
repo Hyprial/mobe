@@ -188,8 +188,8 @@ class AgentDirectoryFacade:
     def list(self) -> tuple[Agent, ...]:
         return tuple(_agent(item) for item in self._domains.agent.read_agents())
 
-    def on_mutation(self, listener: Callable[[], None]) -> Callable[[], None]:
-        """Run *listener* after each completed agent mutation; returns the unregister."""
+    def on_mutation(self, listener: Callable[[str | None], None]) -> Callable[[], None]:
+        """Run *listener* with the mutated actor after each agent mutation; returns the unregister."""
 
         return self._domains.on_agent_mutation(listener)
 
