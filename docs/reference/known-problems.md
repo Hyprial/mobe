@@ -213,7 +213,8 @@
 | KP-282 | 协调器测试 `…_after_reservation_reply_times_out` 在负载下偶发失败：50 ms 应答超时也计入了预留落盘 | 已修复（只改测试：应答计时从预留提交之后开始） |
 | KP-283 | OrgFS 成员契约测试 `_joined` 偶发 `no-holder-online`：首次 join 赶在 owner 的空间同步建立之前 | 已修复（只改测试：首次 join 前等 owner 的空间同步） |
 | KP-284 | cli-blackbox 的 live doctor 检查只认三态与退出码 0/1，产品 doctor 有第四态 `unknown` 与退出码 10 | 已修复（契约写入四态与 exit 10，runner 同步） |
-| KP-285 | `mobe doctor` 有 14 处非 ok 行构造时不带 `action`，违反 sealed schema“每个非 ok 行都带可执行 action” | 待修（产品逐项补 action，文案由各检查所在模块产出；排在 live5 runner PR 之后） |
+| KP-285 | `mobe doctor` 有 14 处非 ok 行构造时不带 `action`，违反 sealed schema“每个非 ok 行都带可执行 action” | 已修复（13 处：文案写在产出该行的检查模块里，`commands.py` 不补默认值；原登记的 14 处里 `org_metadata` 是扫描误报，`model_catalog` 是 3 处不是 2 处） |
+| KP-292 | `mobe doctor` 里判定依赖 daemon 数据的行（maintenance-tick、pac-gc、lark-inbound、model_catalog、zenoh、org.network）在 CLI 里判定并生成 action，daemon 只给原始数据 | 待修（结构债，只登记不实施：判定与 action 改由 daemon 在响应里给出，CLI 只渲染；离线行留在 CLI；设计另行排期） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -2670,9 +2671,11 @@
 - 现象：sealed doctor schema v1 要求每个非 ok 行都带 `action`（非空的 `command` 与 `description`）。2026-12-07 在 dev `fb08c1db32` 上用 `env -i` 沙箱跑 cli-blackbox（runner 自建隔离 home 与 daemon）：有 daemon 时 `pac-gc` 的 warn 行没有 `action`（`detail` 里写了命令，但没放进 `action`）；没有 daemon 时 `upgrade-steps` 的 warn 行也没有。按 AST 扫描 `src/mobe/cli/commands/doctor`，构造时不带 `action`、之后也没有统一补默认值的非 ok 行共 14 处：`checks/names.py` 3 处、`checks/org_metadata.py`（之后只在部分分支补上）、`commands.py` 的 maintenance-tick（fail）、pac-gc（warn）、lark-inbound、`model_catalog.py` 2 处、`route_session.py`、`upgrade_steps.py`、`zenoh.py` 3 处。
 - 影响：用户看到非 ok 的检查，却不知道下一步该做什么。cli-blackbox 的 live doctor 检查因此保持红色（其余 live 检查已绿）。
 - 规避：按 `detail` 文字自行判断下一步。
-- 决定：待修（t1rd 2026-12-07 裁定：产品逐项补 action，不放宽契约）。每个非 ok 行都告诉用户下一步做什么；action 文案由各检查所在模块产出（daemon 侧），CLI 只呈现。单独一个 PR，排在 live5 runner PR 之后。
+- 决定：已修复（t1rd 2026-12-07 先裁定产品逐项补 action、不放宽契约，并要求文案写具体下一步（命令或要改的东西）；2026-12-08 裁定落点：文案写在产出该行的检查模块里，与原有约 20 条同处，`commands.py` 不补默认值、不拼通用文案）。原登记里的「daemon 侧产出」与现状不符：doctor 的检查全部在 CLI 进程里（`src/mobe/cli/commands/doctor/`），daemon 只给数据，`names`、`upgrade_steps` 还有无 daemon 的离线路径；那一层结构问题另记 KP-292。
+- 修复时的更正（2026-12-08）：逐行用测试核对后，缺 action 的构造点是 13 处而不是 14 处。`checks/names.py` 3 处、`commands.py` 3 处（maintenance-tick 的 fail、pac-gc、lark-inbound 的 starting warn）、`model_catalog.py` 3 处（fail/warn 一个判定函数、unknown 一个）、`route_session.py` 1 处（healed 的 warn；fail 那条原本就有）、`upgrade_steps.py` 1 处（unavailable；pending/legacy 那条原本就有）、`zenoh.py` 3 处（not-reported、rebuild 无起始时间、never-connected）。`checks/org_metadata.py` 是原扫描的误报：它的两个 warn 分支和 `routine-addresses` 的 warn 分支原本都带 action；lark-inbound 的 unknown-telemetry warn 也原本就有。模型目录 `fail` 同时命中 `model-not-found` 与 `catalog-unavailable` 时，action 指向前者（更具体），状态不变。
+- 修复验证（2026-12-08，base `5ceb717e0f`，即 #416 的 head）：新测试 `tests/shell/cli/lifecycle/doctor/test_doctor_actions.py` 共 30 例，逐个覆盖 13 个构造点，另 8 例守住原本就有 action 的行。未改动的 base 上 22 failed / 8 passed，22 条失败全部是 `has no action` 断言；修复后 30 passed。同一组测试文件在分支与干净 base 上对比：228 个共同 node id 状态零变化（219 passed → 219 passed，9 failed → 9 failed，逐 id 相同），那 9 条在 `tests/shell/cli/lifecycle/service/`（daemon stop 路由），干净 base 上同样失败，与本修复无关。action 里点名的 17 条命令逐条对真实 CLI 核过 `--help`（exit 0）；核对中改掉两处写错的命令（`mobe upgrade` 不存在，应为 `mobe daemon upgrade`；`doctor --json` 是单行输出，不能靠 grep 定位行）。门禁：structure 0、boundaries（完整 base SHA）0、ruff 通过。全量 pytest 本地未跑，由 CI 四个分片跑。
 - 依据：`contract/cli-blackbox/README.md`（每个非 ok 行必须带可执行 action）；`contract/cli-blackbox/run.py` 的 `live_doctor_contract`；清单 `live5-cli-blackbox-inventory-2026-12-07.md` 的 L3a。
-- 负责人：doctor 各检查所在模块的负责线；本线（t26d）出 PR。登记人：t26d（2026-12-07，t1rd 裁定）。
+- 负责人：doctor 各检查所在模块的负责线；本线（t26d）出 PR。登记人：t26d（2026-12-07，t1rd 裁定）；修复 t26d（2026-12-08）。
 
 ## KP-274 daemon 换代后重放登出会新开一次登出
 
@@ -2682,3 +2685,12 @@
 - 决定：已修复（t1rd 2026-12-08）。登出的 `operationKey` 已有终态，或记录的吊销已为 `attempted` 及之后的值时，不论 `transport_generation`，都返回该记录的既有结果，不报 `STALE_DAEMON_GENERATION`，不新开登出，不再吊销。只放宽登出；其他操作换代后仍报 `STALE_DAEMON_GENERATION`。bootstrap 路径改为经 journal 按 key 恢复。
 - 依据：`tests/daemon/onboarding/logout_revocation/test_cross_generation.py`：serving→serving、bootstrap→bootstrap、serving→bootstrap（共用 `state_dir`）三种换代重放都返回原回执且吊销计数为 1；两个崩溃点（吊销已返回后删除凭据时、吊销 POST 发出后写回结果前）重放分别返回 `revoked` 与 `unreachable`；非登出操作的换代拒绝保持不变。修复前跨代重放用例因 `STALE_DAEMON_GENERATION` 失败。
 - 负责人：User Cell 身份线。
+
+## KP-292 `mobe doctor` 里判定依赖 daemon 数据的行在 CLI 里判定并生成 action，daemon 只给原始数据
+
+- 现象：`mobe doctor` 的全部检查都在 CLI 进程里（`src/mobe/cli/commands/doctor/`）。maintenance-tick、pac-gc、lark-inbound、model-catalog、zenoh、org-metadata（`org.network`）这些行的判定依据是 daemon 返回的数据（`ps` 的 `maintenance`/`pacGc`/`adapters`/`zenoh`、`doctor.model-catalog`、`org.network`），但状态、`detail` 与 `action` 都是 CLI 读到原始数据后自己算的。daemon 只提供数据，不提供判定。
+- 影响：同一份 daemon 数据，旧 CLI 配新 daemon（或反过来）会给出过时或错误的判定与建议；KP-285 补的 action 文案因此落在 CLI 一侧，随 CLI 版本而不是随 daemon 的行为变化。`cli-blackbox` 这类契约检查只能从输出反推，无法直接对 daemon 的判定下断言。
+- 规避：升级时 CLI 与 daemon 一起升级（`mobe daemon upgrade` 管理的安装本来如此）；需要确定判定时以当前版本的 doctor 输出为准。
+- 决定：待修，结构债，只登记不实施（t1rd 2026-12-08 裁定）。方向：凡是判定依赖 daemon 数据的行（maintenance-tick、pac-gc、lark-inbound、model_catalog、zenoh、org.network），判定与 action 由 daemon 在响应里给出，CLI 只渲染。离线行（`names`、`upgrade_steps` 的无 daemon 路径）留在 CLI，因为 doctor 要能在 daemon 不在时诊断。设计另行排期，不与 KP-285 同一个 PR。
+- 依据：KP-285 修复时核对的事实（doctor 检查全部在 CLI，见该条的「修复时的更正」）；t1rd 2026-12-08 裁定原话。
+- 负责人：待排期（设计阶段确定）；登记人：t26d（2026-12-08，t1rd 裁定）。
