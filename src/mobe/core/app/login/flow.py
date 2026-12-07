@@ -345,8 +345,10 @@ def _write_rotated_credential(
 
     Every locked identity writer is excluded for the whole refresh, so the
     compare only catches a writer that bypassed the lock.  When it fires the
-    newer identity wins, the intent is dropped because it no longer names
-    the stored token, and the conflict is raised rather than swallowed.
+    newer identity wins and the conflict is raised rather than swallowed.
+    The intent is dropped only when the stored token differs from the one
+    spent; a writer that changed only the generation or removed the file
+    leaves the intent, so the spent token is never replayed.
     """
 
     path = credential_path(env, mobe_home=mobe_home)
@@ -359,7 +361,8 @@ def _write_rotated_credential(
         or current.refresh_token != read.refresh_token
         or current.identity_generation != read.identity_generation
     ):
-        _clear_intent(intent)
+        if current is not None and current.refresh_token != read.refresh_token:
+            _clear_intent(intent)
         raise LoginError(
             "CREDENTIAL_WRITE_CONFLICT",
             "secrets/login.json changed while the access token was being "

@@ -169,3 +169,37 @@ def test_busy_identity_lock_sends_nothing(tmp_path: Path) -> None:
         assert busy.value.code == "CREDENTIAL_BUSY"
         assert issuer.received == []
         assert local_refresh(home) == FIRST_REFRESH
+
+
+def test_a_generation_only_bypass_write_keeps_the_intent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dataclasses import replace
+
+    from mobe.core.app.login import flow as login_flow
+
+    with RotatingIssuer() as issuer:
+        home = seed_home(tmp_path, issuer.issuer)
+        real_request = login_flow._request_json
+        path = login_flow.credential_path(env_for(home), mobe_home=home)
+
+        def request_then_bump(*args: object, **kwargs: object) -> object:
+            answer = real_request(*args, **kwargs)
+            stored = login_flow.read_login_credential(env_for(home), mobe_home=home)
+            login_flow._write_credential(
+                replace(stored, identity_generation=stored.identity_generation + 1), path
+            )
+            return answer
+
+        monkeypatch.setattr(login_flow, "_request_json", request_then_bump)
+        with pytest.raises(LoginError) as conflict:
+            _refresh(issuer, home)
+        assert conflict.value.code == "CREDENTIAL_WRITE_CONFLICT"
+        monkeypatch.undo()
+
+        with pytest.raises(LoginError) as again:
+            _refresh(issuer, home)
+
+        assert again.value.code == "REFRESH_INTERRUPTED"
+        assert issuer.received == [FIRST_REFRESH]
+        assert issuer.state.family_revoked is False
