@@ -422,4 +422,8 @@ NATIVE_ORIGINS_PART = {
     "core/edge/api/request_catalog/mobile/codec.py": ("resident", ("new-module: mobile intro and pairing canonical JSON codec and digests",)),
     "core/edge/api/request_catalog/mobile/state.py": ("resident", ("new-module: mobile pairing state machine and persistent bearer store",)),
     "core/edge/api/request_catalog/mobile/methods.py": ("resident", ("new-module: internal mobile pairing management request handlers",)),
+    "core/app/identity/org_join/__init__.py": ("resident", ("new-module: User Cell org-join credential port public face",)),
+    "core/app/identity/org_join/errors.py": ("resident", ("new-module: org-join proof typed errors",)),
+    "core/app/identity/org_join/proof.py": ("resident", ("new-module: org-join id_token verification and JWKS provider seam",)),
+    "core/app/identity/org_join/principal.py": ("resident", ("new-module: org-join verified principal from settings and login generation",)),
 }

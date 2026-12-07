@@ -1,0 +1,536 @@
+"""Verification rules of the org-join proof port (rule table rows 1-46).
+
+Decisions recorded here instead of inline:
+
+* Every rejection is one ``pytest.param`` in ``REJECTIONS`` so the exception
+  type/code assertion and the no-token-fragment assertion (row 28) cover the
+  same set.  Segments shorter than 12 characters are not leak-checked: a
+  1-character prefix would trivially occur inside any message.
+* Segment-encoding mutations (row 15) are re-signed over the mutated text, so
+  the only thing wrong with such a token is its encoding.  An unmutated
+  re-sign is the positive control.
+* Row 46 cannot be isolated from decode failure: a multi-byte token is never
+  valid base64url, so the case only proves it is refused.
+* ``restore_keys_source`` is assumed to return the module to "no key source
+  installed".
+"""
+
+from __future__ import annotations
+
+import json
+import math
+
+import pytest
+from .support import (
+    CLIENT_ID,
+    ISSUER,
+    NOW,
+    b64url,
+    default_claims,
+    default_header,
+    make_token,
+    sign_rs256,
+)
+
+from mobe.core.app.identity.jwks import JwksSource, JwksUnavailable
+from mobe.core.app.identity.org_join import (
+    IAT_CLOCK_SKEW_S,
+    IAT_MAX_AGE_S,
+    MAX_TOKEN_BYTES,
+    IssuerUnavailable,
+    NotLoggedIn,
+    OrgJoinProofError,
+    PrincipalMismatch,
+    ProofConsumed,
+    ProofExpired,
+    ProofInvalid,
+    VerifiedPrincipal,
+    fixed_keys_source,
+    install_keys_source,
+    restore_keys_source,
+    verify_org_join_id_token,
+    verify_org_join_proof,
+)
+
+SUB = default_claims()["sub"]
+FEISHU_SUB = "ou_" + "a1b2c3d4" * 4
+ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+
+@pytest.fixture(autouse=True)
+def clean_key_source():
+    restore_keys_source()
+    yield
+    restore_keys_source()
+
+
+def claims(**over) -> dict:
+    value = default_claims()
+    value.update(over)
+    return value
+
+
+def claims_without(*names) -> dict:
+    value = default_claims()
+    for name in names:
+        value.pop(name)
+    return value
+
+
+def header(**over) -> dict:
+    value = default_header()
+    value.update(over)
+    return value
+
+
+def verify(token, keys, **kw):
+    kw.setdefault("issuer", ISSUER)
+    kw.setdefault("now", NOW)
+    return verify_org_join_id_token(token, keys=keys, **kw)
+
+
+def split(token):
+    return token.split(".")
+
+
+def resign(header_segment, claims_segment, key="primary"):
+    from .support import _generate_keys
+
+    signing_input = (header_segment + "." + claims_segment).encode("ascii")
+    return signing_input.decode("ascii") + "." + b64url(
+        sign_rs256(_generate_keys()[key], signing_input)
+    )
+
+
+def public_keys():
+    from .support import _generate_keys
+
+    keys = _generate_keys()
+    return {keys["kid"][name]: keys[name].public_key() for name in ("primary", "other", "small")}
+
+
+def with_kid(kid):
+    from .support import _generate_keys
+
+    keys = public_keys()
+    keys[kid] = _generate_keys()["primary"].public_key()
+    return keys
+
+
+def rej(case_id, token, exc, **kw):
+    return pytest.param(token, kw, exc, id=case_id)
+
+
+def good():
+    return make_token()
+
+
+def _search_segment(index, predicate):
+    for i in range(400):
+        if index == 0:
+            kid = f"k>?{i}>>"
+            token = make_token(header=header(kid=kid))
+            override = with_kid(kid)
+        else:
+            token = make_token(claims=claims(preferred_username="u" + "?>" * (i % 5) + str(i)))
+            override = None
+        if predicate(split(token)[index]):
+            return token, override
+    raise AssertionError("no segment variant found")
+
+
+def _non_shortest(segment):
+    flipped = ALPHABET[ALPHABET.index(segment[-1]) | 1]
+    return segment[:-1] + flipped
+
+
+def _encoding_mutations():
+    cases = []
+    for index, name in enumerate(("header", "claims", "signature")):
+        for label, predicate, mutate in (
+            ("non-shortest", lambda s: len(s) % 4 in (2, 3), _non_shortest),
+            ("standard-alphabet", lambda s: "-" in s or "_" in s,
+             lambda s: s.replace("-", "+").replace("_", "/")),
+            ("padded", lambda s: True, lambda s: s + "="),
+        ):
+            token, override = _search_segment(index, predicate)
+            parts = split(token)
+            parts[index] = mutate(parts[index])
+            mutated = ".".join(parts) if index == 2 else resign(parts[0], parts[1])
+            cases.append((f"{name}-{label}", mutated, override))
+    return cases
+
+
+def sized_token(target):
+    for pad in range(8):
+        kid = "k" * (1 + pad)
+        lo, hi = 0, target
+        while lo < hi:
+            mid = (lo + hi) // 2
+            size = len(
+                make_token(header=header(kid=kid), claims=claims(padding="x" * mid)).encode()
+            )
+            if size < target:
+                lo = mid + 1
+            else:
+                hi = mid
+        token = make_token(header=header(kid=kid), claims=claims(padding="x" * lo))
+        if len(token.encode()) == target:
+            return token, with_kid(kid)
+    raise AssertionError("no token of the requested size")
+
+
+def _numeric(name):
+    return [
+        ("string", "1800000000"),
+        ("null", None),
+        ("true", True),
+        ("false", False),
+        ("negative", -1),
+        ("two-pow-53", 2**53),
+        ("float-nan", float("nan")),
+        ("float-inf", float("inf")),
+        ("float-neg-inf", float("-inf")),
+        ("list", [1]),
+        ("object", {"v": 1}),
+    ]
+
+
+def _build_rejections():
+    out = []
+    h, c, s = split(good())
+
+    out.append(rej("wrong-signature", make_token(key="other"), ProofInvalid))
+    out.append(rej("tampered-claims", resign(h, b64url(b'{"iss":"x"}'), key="other"), ProofInvalid))
+    out.append(rej("exp-equal-now", make_token(claims=claims(exp=NOW)), ProofExpired))
+    out.append(rej("exp-past", make_token(claims=claims(exp=NOW - 1)), ProofExpired))
+    out.append(rej("iat-too-old", make_token(claims=claims(iat=NOW - IAT_MAX_AGE_S - 1)), ProofExpired))
+    out.append(rej("iat-too-new", make_token(claims=claims(iat=NOW + IAT_CLOCK_SKEW_S + 1)), ProofExpired))
+    out.append(rej("nbf-future", make_token(claims=claims(nbf=NOW + 1)), ProofExpired))
+    out.append(rej("aud-other", make_token(claims=claims(aud="other-client")), ProofInvalid))
+    out.append(rej("aud-array-mixed", make_token(claims=claims(aud=[CLIENT_ID, "other-client"])), ProofInvalid))
+    out.append(rej("aud-array-single", make_token(claims=claims(aud=[CLIENT_ID])), ProofInvalid))
+    out.append(rej("aud-missing", make_token(claims=claims_without("aud")), ProofInvalid))
+    out.append(rej("iss-other", make_token(claims=claims(iss="https://other.example.test")), ProofInvalid))
+    out.append(rej("iss-trailing-slash", make_token(claims=claims(iss=ISSUER + "/")), ProofInvalid))
+    out.append(rej("iss-missing", make_token(claims=claims_without("iss")), ProofInvalid))
+    out.append(rej("issuer-arg-trailing-slash", good(), ProofInvalid, issuer=ISSUER + "/"))
+    out.append(rej("sub-unsupported", make_token(claims=claims(sub="unsupported-subject")), ProofInvalid))
+    out.append(rej("sub-missing", make_token(claims=claims_without("sub")), ProofInvalid))
+    out.append(rej("sub-number", make_token(claims=claims(sub=123)), ProofInvalid))
+    for typ in ("at+jwt", "JWE", "jwt", "", None):
+        out.append(rej(f"typ-{typ!r}", make_token(header=header(typ=typ)), ProofInvalid))
+    for alg in ("none", "HS256", "RS512", "rs256", None):
+        out.append(rej(f"alg-{alg!r}", make_token(header=header(alg=alg)), ProofInvalid))
+    out.append(rej("alg-missing", make_token(header={"kid": "kid-primary"}), ProofInvalid))
+    out.append(rej(
+        "dup-header-field",
+        make_token(header_json=b'{"alg":"RS256","kid":"kid-primary","kid":"kid-primary"}'),
+        ProofInvalid,
+    ))
+    dup_alg = b'{"alg":"RS256","alg":"RS256","kid":"kid-primary"}'
+    out.append(rej("dup-header-alg", make_token(header_json=dup_alg), ProofInvalid))
+    body = json.dumps(default_claims(), separators=(",", ":")).encode()
+    out.append(rej("dup-claims-same-value", make_token(claims_json=body[:-1] + b',"sub":"' + SUB.encode() + b'"}'), ProofInvalid))
+    out.append(rej("dup-claims-other-value", make_token(claims_json=body[:-1] + b',"sub":"other"}'), ProofInvalid))
+    for name, token, override in _encoding_mutations():
+        kw = {"_keys": override} if override else {}
+        out.append(rej(f"b64-{name}", token, ProofInvalid, **kw))
+    out.append(rej("segments-two", f"{h}.{c}", ProofInvalid))
+    out.append(rej("segments-one", h, ProofInvalid))
+    out.append(rej("segments-zero", "", ProofInvalid))
+    out.append(rej("segments-four", f"{h}.{c}.{s}.x", ProofInvalid))
+    out.append(rej("segments-five", f"{h}.{c}.{s}.x.y", ProofInvalid))
+    out.append(rej("segments-dots-only", "..", ProofInvalid))
+    out.append(rej("segment-empty-middle", f"{h}..{s}", ProofInvalid))
+    out.append(rej("segment-empty-first", f".{c}.{s}", ProofInvalid))
+    out.append(rej("segment-empty-last", f"{h}.{c}.", ProofInvalid))
+    big, big_keys = sized_token(MAX_TOKEN_BYTES + 1)
+    out.append(rej("size-65537", big, ProofInvalid, _keys=big_keys))
+    out.append(rej("size-multibyte", "€" * 21846, ProofInvalid))
+    out.append(rej("kid-unknown", make_token(header=header(kid="kid-unknown")), ProofInvalid))
+    out.append(rej("rsa-too-small", make_token(header=header(kid="kid-small"), key="small"), ProofInvalid))
+    out.append(rej("expected-uid-mismatch", good(), PrincipalMismatch, expected_uid="u.someone-else"))
+    for label, value in _numeric("exp"):
+        out.append(rej(f"exp-{label}", make_token(claims=claims(exp=value)), ProofInvalid))
+        out.append(rej(f"iat-{label}", make_token(claims=claims(iat=value)), ProofInvalid))
+    out.append(rej("exp-missing", make_token(claims=claims_without("exp")), ProofInvalid))
+    out.append(rej("iat-missing", make_token(claims=claims_without("iat")), ProofInvalid))
+    for extra in ("jwk", "x5u", "crit", "jku", "x5c"):
+        out.append(rej(f"header-extra-{extra}", make_token(header=header(**{extra: "v"})), ProofInvalid))
+    for label, kid in (
+        ("number", 7),
+        ("null", None),
+        ("array", ["kid-primary"]),
+        ("empty", ""),
+        ("1025-bytes", "k" * 1025),
+        ("two-byte-chars-1026-bytes", "é" * 513),
+    ):
+        out.append(rej(f"kid-{label}", make_token(header=header(kid=kid)), ProofInvalid))
+    for label, raw in (
+        ("array", b"[]"),
+        ("number", b"1"),
+        ("string", b'"x"'),
+        ("null", b"null"),
+        ("invalid-utf8", b"\xff\xfe\xfd"),
+        ("invalid-json", b"{not json"),
+    ):
+        out.append(rej(f"claims-{label}", make_token(claims_json=raw), ProofInvalid))
+        out.append(rej(f"header-{label}", make_token(header_json=raw), ProofInvalid))
+    for label, token in (("none", None), ("int", 7), ("bytes", good().encode()), ("list", [good()])):
+        out.append(rej(f"token-type-{label}", token, ProofInvalid))
+    for label, now in (
+        ("nan", float("nan")),
+        ("inf", float("inf")),
+        ("neg-inf", float("-inf")),
+        ("string", "1800000000"),
+        ("none", None),
+    ):
+        out.append(rej(f"now-{label}", good(), ProofInvalid, now=now))
+    return out
+
+
+REJECTIONS = _build_rejections()
+
+
+def run_rejection(token, kw):
+    kw = dict(kw)
+    keys = kw.pop("_keys", None) or public_keys()
+    return verify(token, keys, **kw)
+
+
+@pytest.mark.parametrize(("token", "kw", "exc"), REJECTIONS)
+def test_rejection_type_and_code(token, kw, exc):
+    with pytest.raises(OrgJoinProofError) as caught:
+        run_rejection(token, kw)
+    assert type(caught.value) is exc
+    assert caught.value.code == exc.code
+
+
+@pytest.mark.parametrize(("token", "kw", "exc"), REJECTIONS)
+def test_rejection_message_never_carries_token_fragments(token, kw, exc):
+    with pytest.raises(OrgJoinProofError) as caught:
+        run_rejection(token, kw)
+    shown = (str(caught.value), repr(caught.value), str(caught.value.detail))
+    if isinstance(token, str):
+        for segment in token.split("."):
+            if len(segment) >= 12:
+                for text in shown:
+                    assert segment[:12] not in text
+
+
+def test_exception_codes_are_stable():
+    assert NotLoggedIn.code == "JOIN_NOT_LOGGED_IN"
+    assert PrincipalMismatch.code == "JOIN_IDENTITY_MISMATCH"
+    assert ProofExpired.code == "JOIN_PROOF_EXPIRED"
+    assert ProofInvalid.code == "JOIN_PROOF_INVALID"
+    assert IssuerUnavailable.code == "JOIN_PROOF_UNAVAILABLE"
+    assert ProofConsumed.code == "JOIN_PROOF_CONSUMED"
+    for exc in (NotLoggedIn, PrincipalMismatch, ProofExpired, ProofInvalid, IssuerUnavailable, ProofConsumed):
+        assert issubclass(exc, OrgJoinProofError)
+
+
+def test_constants():
+    assert (IAT_MAX_AGE_S, IAT_CLOCK_SKEW_S, MAX_TOKEN_BYTES) == (300, 60, 65536)
+
+
+def test_accepts_the_measured_betterauth_shape(keys):
+    principal = verify(make_token(), keys)
+    assert principal == VerifiedPrincipal(ISSUER, "u." + SUB, None)
+    assert principal.generation is None
+
+
+@pytest.mark.parametrize("sub", [FEISHU_SUB, SUB], ids=["feishu-ou", "uuid"])
+def test_accepts_both_subject_shapes_without_rewriting(keys, sub):
+    principal = verify(make_token(claims=claims(sub=sub)), keys)
+    assert principal.uid == "u." + sub
+    assert principal.issuer == ISSUER
+
+
+@pytest.mark.parametrize("iat", [NOW - IAT_MAX_AGE_S, NOW + IAT_CLOCK_SKEW_S], ids=["oldest", "newest"])
+def test_iat_window_bounds_are_inclusive(keys, iat):
+    assert verify(make_token(claims=claims(iat=iat)), keys).uid == "u." + SUB
+
+
+def test_typ_jwt_is_accepted(keys):
+    assert verify(make_token(header=header(typ="JWT")), keys).uid == "u." + SUB
+
+
+@pytest.mark.parametrize("nbf", [NOW, NOW - 1], ids=["equal", "past"])
+def test_nbf_not_after_now_is_accepted(keys, nbf):
+    assert verify(make_token(claims=claims(nbf=nbf)), keys).uid == "u." + SUB
+
+
+def test_expected_uid_match_is_accepted(keys):
+    assert verify(good(), keys, expected_uid="u." + SUB).uid == "u." + SUB
+
+
+def test_default_claims_extras_are_ignored(keys):
+    extra = claims(azp="not-mobe", sid="s", something_else=[1, 2])
+    assert verify(make_token(claims=extra), keys).uid == "u." + SUB
+
+
+def test_resign_control_is_accepted(keys):
+    h, c, _ = split(good())
+    assert verify(resign(h, c), keys).uid == "u." + SUB
+
+
+@pytest.mark.parametrize(
+    "kid", ["k", "k" * 1024, "é" * 512], ids=["one-byte", "1024-bytes", "1024-bytes-two-byte-chars"]
+)
+def test_kid_length_bounds_are_inclusive(kid):
+    token = make_token(header=header(kid=kid))
+    assert verify(token, with_kid(kid)).uid == "u." + SUB
+
+
+@pytest.mark.parametrize("target", [MAX_TOKEN_BYTES], ids=["exactly-65536"])
+def test_token_of_exactly_the_limit_is_accepted(target):
+    token, override = sized_token(target)
+    assert len(token.encode("utf-8")) == target
+    assert verify(token, override).uid == "u." + SUB
+
+
+def test_pure_function_does_not_touch_the_network_or_key_source(keys):
+    calls = []
+    install_keys_source(lambda issuer: calls.append(issuer) or dict(keys))
+    verify(good(), keys)
+    assert calls == []
+
+
+def test_unknown_now_types_do_not_fall_through(keys):
+    with pytest.raises(ProofInvalid):
+        verify(good(), keys, now=math.nan)
+
+
+def test_proof_accepts_with_installed_keys(installed_keys):
+    principal = verify_org_join_proof(good(), NOW, issuer=ISSUER)
+    assert principal == VerifiedPrincipal(ISSUER, "u." + SUB, None)
+
+
+def test_proof_rejects_wrong_signature_with_installed_keys(installed_keys):
+    with pytest.raises(ProofInvalid):
+        verify_org_join_proof(make_token(key="other"), NOW, issuer=ISSUER)
+
+
+def test_proof_rejects_expired_with_installed_keys(installed_keys):
+    with pytest.raises(ProofExpired):
+        verify_org_join_proof(make_token(claims=claims(exp=NOW - 1)), NOW, issuer=ISSUER)
+
+
+def test_proof_expected_uid_mismatch(installed_keys):
+    with pytest.raises(PrincipalMismatch):
+        verify_org_join_proof(good(), NOW, issuer=ISSUER, expected_uid="u.other")
+
+
+@pytest.mark.parametrize(
+    "error",
+    [JwksUnavailable("x"), OSError("x"), ValueError("x"), RuntimeError("x"), KeyError("x")],
+    ids=["jwks-unavailable", "os-error", "value-error", "runtime-error", "key-error"],
+)
+def test_provider_exception_is_issuer_unavailable(error):
+    def provider(issuer):
+        raise error
+
+    install_keys_source(provider)
+    with pytest.raises(IssuerUnavailable) as caught:
+        verify_org_join_proof(good(), NOW, issuer=ISSUER)
+    assert caught.value.code == "JOIN_PROOF_UNAVAILABLE"
+
+
+def test_provider_empty_mapping_is_issuer_unavailable():
+    install_keys_source(lambda issuer: {})
+    with pytest.raises(IssuerUnavailable):
+        verify_org_join_proof(good(), NOW, issuer=ISSUER)
+
+
+def test_not_installed_is_issuer_unavailable_and_fail_closed():
+    with pytest.raises(IssuerUnavailable):
+        verify_org_join_proof(good(), NOW, issuer=ISSUER)
+
+
+def test_provider_receives_the_issuer_verbatim(keys):
+    seen = []
+
+    def provider(issuer):
+        seen.append(issuer)
+        return dict(keys)
+
+    install_keys_source(provider)
+    slash = ISSUER + "/"
+    verify_org_join_proof(make_token(claims=claims(iss=slash)), NOW, issuer=slash)
+    assert seen == [slash]
+
+
+def test_install_is_repeatable_and_restore_uninstalls(keys):
+    install_keys_source(lambda issuer: {})
+    install_keys_source(lambda issuer: dict(keys))
+    assert verify_org_join_proof(good(), NOW, issuer=ISSUER).uid == "u." + SUB
+    restore_keys_source()
+    with pytest.raises(IssuerUnavailable):
+        verify_org_join_proof(good(), NOW, issuer=ISSUER)
+
+
+def jwks_documents(issuer):
+    from .support import _generate_keys
+
+    numbers = _generate_keys()["primary"].public_key().public_numbers()
+
+    def encode(value):
+        return b64url(value.to_bytes((value.bit_length() + 7) // 8, "big"))
+
+    return {
+        f"{issuer}/.well-known/openid-configuration": {
+            "issuer": issuer,
+            "jwks_uri": f"{issuer}/jwks",
+        },
+        f"{issuer}/jwks": {
+            "keys": [
+                {
+                    "kty": "RSA",
+                    "kid": "kid-primary",
+                    "alg": "RS256",
+                    "use": "sig",
+                    "n": encode(numbers.n),
+                    "e": encode(numbers.e),
+                }
+            ]
+        },
+    }
+
+
+class RecordingRequest:
+    def __init__(self, documents):
+        self.documents = documents
+        self.calls = []
+
+    def __call__(self, url, *args, **kw):
+        self.calls.append(url)
+        return self.documents[url]
+
+
+def test_fixed_source_positive_control_goes_to_the_network_seam():
+    request = RecordingRequest(jwks_documents(ISSUER))
+    install_keys_source(fixed_keys_source(JwksSource(issuer=ISSUER, request_json=request)))
+    assert verify_org_join_proof(good(), NOW, issuer=ISSUER).uid == "u." + SUB
+    assert request.calls != []
+
+
+@pytest.mark.parametrize(
+    "other", [ISSUER + "/", "https://other.example.test", ISSUER.upper()], ids=["trailing-slash", "other-host", "upper-case"]
+)
+def test_issuer_mismatch_against_fixed_source_makes_no_request(other):
+    request = RecordingRequest(jwks_documents(ISSUER))
+    install_keys_source(fixed_keys_source(JwksSource(issuer=ISSUER, request_json=request)))
+    token = make_token(claims=claims(iss=other))
+    with pytest.raises(IssuerUnavailable):
+        verify_org_join_proof(token, NOW, issuer=other)
+    assert request.calls == []
+
+
+def test_fixed_source_request_failure_is_issuer_unavailable():
+    def request(url, *args, **kw):
+        raise OSError("down")
+
+    install_keys_source(fixed_keys_source(JwksSource(issuer=ISSUER, request_json=request)))
+    with pytest.raises(IssuerUnavailable):
+        verify_org_join_proof(good(), NOW, issuer=ISSUER)
