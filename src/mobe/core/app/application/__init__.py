@@ -699,6 +699,7 @@ class DaemonApplication(
             self, self._agent_session_domains.close
         )
         self._server: _IpcListener | None = None
+        self._mobile_admission_server: Any | None = None
         self._accept_reserve_fd: int | None = None
         self._ipc_client_slots = threading.BoundedSemaphore(_IPC_MAX_CLIENTS)
         self._ipc_request_owner: IpcRequestOwner | None = None

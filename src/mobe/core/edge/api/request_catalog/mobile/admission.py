@@ -1,0 +1,567 @@
+"""Mobile whitelist catalog projection, Hello handshake, pairing and 6-step RPC admission."""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+from jsonschema import Draft202012Validator, FormatChecker
+
+from mobe import __version__
+from mobe.kernel import (
+    DaemonRequestError,
+    MethodSpec,
+    canonical_user_uri,
+    ipc_errors,
+    project_http_params_schema,
+)
+
+from ..daemon.readiness import READINESS_PROBES
+from .codec import TARGET_HOST_RE, canonical_json_bytes, derive_target_host
+from .methods import _live_server_public, _store
+from .state import MobileAccessError
+from .wire import (
+    HELLO_REQUEST_ID_RE,
+    INTERFACE_VERSION,
+    MAX_REQUEST_PARAMS_BYTES,
+    MAX_RESPONSE_RESULT_BYTES,
+    OPERATION_KEY_RE,
+    PAIR_REQUEST_ID_RE,
+    RPC_REQUEST_ID_RE,
+    WIRE_PROTOCOL,
+    check_protocol_version,
+    compute_catalog_digest,
+    compute_method_revision,
+    error_frame,
+    safe_request_id,
+)
+
+if TYPE_CHECKING:
+    from ..registry import MethodRegistry
+
+INVALID_RESPONSE = "INVALID_RESPONSE"
+MOBILE_WHITELIST: tuple[str, ...] = (
+    "conversations.history",
+    "conversations.list",
+    "conversations.post",
+    "daemon.status",
+    "message.send",
+    "message.send.key_lookup",
+)
+MOBILE_WHITELIST_SET = frozenset(MOBILE_WHITELIST)
+VERIFIED_WRITES: tuple[str, ...] = ("conversations.post", "message.send")
+FORBIDDEN_IDENTITY_FIELDS: frozenset[str] = frozenset(
+    {"actor", "from", "onBehalfOf", "operator", "principal", "owner", "sessionRef"}
+)
+
+_PAIR_KEYS = frozenset(
+    {"wire", "type", "requestId", "targetHost", "secret", "clientPublic", "installationName", "interfaceVersion"}
+)
+_PAIR_STATUS_KEYS = frozenset(
+    {"wire", "type", "requestId", "targetHost", "secret", "clientPublic", "interfaceVersion"}
+)
+_HELLO_KEYS = frozenset({"wire", "type", "requestId", "interfaceVersion", "targetHost", "bearer"})
+_RPC_REQUIRED_KEYS = frozenset({"wire", "type", "requestId", "method", "params"})
+_RPC_ALLOWED_KEYS = _RPC_REQUIRED_KEYS | frozenset({"revision", "operationKey"})
+
+TargetHostResolver = Callable[[Any, str], str | None]
+
+_VALIDATOR_LOCK = threading.Lock()
+_SCHEMA_VALIDATORS: dict[tuple[str, str], Draft202012Validator] = {}
+_FORMAT_CHECKER = FormatChecker()
+
+
+@dataclass(frozen=True, slots=True)
+class HelloSession:
+    """Verified per-stream binding context; re-checked against MobileAccessStore every frame."""
+
+    bearer: str
+    peer_public: str
+    binding_id: str
+    owner_uid: str
+    target_host: str
+
+
+def _default_registry() -> MethodRegistry:
+    from ..registry import METHOD_REGISTRY
+
+    return METHOD_REGISTRY
+
+
+def _to_plain_json(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {str(key): _to_plain_json(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_to_plain_json(item) for item in value]
+    return value
+
+
+def project_mobile_params_schema(spec: MethodSpec) -> dict[str, Any]:
+    """Project a MethodSpec paramsSchema for mobile clients, stripping all identity fields."""
+
+    constraints = spec.http_binding.params_constraints if spec.http_binding is not None else None
+    projected = _to_plain_json(project_http_params_schema(spec.params_schema, constraints))
+    properties = projected.get("properties")
+    if isinstance(properties, dict):
+        for field in FORBIDDEN_IDENTITY_FIELDS:
+            properties.pop(field, None)
+    required = projected.get("required")
+    if isinstance(required, list):
+        filtered = [field for field in required if field not in FORBIDDEN_IDENTITY_FIELDS]
+        if filtered:
+            projected["required"] = filtered
+        else:
+            projected.pop("required", None)
+    return projected
+
+
+def _validator_for(cache_key: tuple[str, str], schema: Mapping[str, Any]) -> Draft202012Validator:
+    with _VALIDATOR_LOCK:
+        validator = _SCHEMA_VALIDATORS.get(cache_key)
+        if validator is None:
+            validator = Draft202012Validator(dict(schema), format_checker=_FORMAT_CHECKER)
+            _SCHEMA_VALIDATORS[cache_key] = validator
+        return validator
+
+
+def _mobile_method_readiness(app: Any, spec: MethodSpec) -> tuple[str, bool]:
+    if not _is_restore_done(app):
+        return "not-ready", False
+    binding = spec.effective_http_binding
+    readiness = binding.readiness if binding is not None else None
+    if readiness is not None:
+        probe = READINESS_PROBES.get(readiness)
+        if probe is None or not probe(app):
+            return "not-ready", False
+    return "available", True
+
+
+def _method_projection(spec: MethodSpec) -> tuple[dict[str, Any], dict[str, Any], str]:
+    params_schema = project_mobile_params_schema(spec)
+    result_schema = _to_plain_json(spec.result_schema)
+    revision = compute_method_revision(spec.name, spec.mutates, params_schema, result_schema)
+    return params_schema, result_schema, revision
+
+
+def build_mobile_catalog(
+    app: Any, *, registry: MethodRegistry | None = None
+) -> tuple[str, list[dict[str, Any]]]:
+    """Build the sorted 6-method mobile catalog and its canonical catalogDigest."""
+
+    active_registry = registry or _default_registry()
+    methods: list[dict[str, Any]] = []
+    for name in MOBILE_WHITELIST:
+        bound = active_registry.get(name)
+        if bound is None:
+            raise DaemonRequestError(ipc_errors.DAEMON_ERROR, f"whitelisted method missing: {name}")
+        spec = bound.spec
+        params_schema, result_schema, revision = _method_projection(spec)
+        state, is_callable = _mobile_method_readiness(app, spec)
+        methods.append(
+            {
+                "name": spec.name,
+                "callable": is_callable,
+                "state": state,
+                "mutates": bool(spec.mutates),
+                "revision": revision,
+                "paramsSchema": params_schema,
+                "resultSchema": result_schema,
+            }
+        )
+    return compute_catalog_digest(methods), methods
+
+
+def _is_restore_done(app: Any) -> bool:
+    is_ready = getattr(app, "is_restore_complete", None)
+    return True if not callable(is_ready) else bool(is_ready())
+
+
+def _serving_owner_uid(app: Any) -> str | None:
+    trusted_fn = getattr(app, "trusted_owner_uid", None)
+    owner_uid = trusted_fn() if callable(trusted_fn) else None
+    return owner_uid.strip() if isinstance(owner_uid, str) and owner_uid.strip() else None
+
+
+def resolve_expected_target_host(
+    app: Any, owner_uid: str, *, resolver: TargetHostResolver | None = None
+) -> str | None:
+    """Resolve the current targetHost from live forwarding serverPublic and owner UID."""
+
+    if resolver is not None:
+        return resolver(app, owner_uid)
+    server_public = _live_server_public(app)
+    return None if server_public is None else derive_target_host(owner_uid, server_public)
+
+
+def _check_pair_envelope(
+    app: Any,
+    frame: Mapping[str, Any],
+    expected_keys: frozenset[str],
+    expected_type: str,
+    resolver: TargetHostResolver | None,
+) -> tuple[str, str | None, dict[str, Any] | None]:
+    req_id = safe_request_id(frame)
+    ver_err = check_protocol_version(frame, require_interface_version=True)
+    if ver_err is not None:
+        return req_id, None, error_frame(
+            request_id=req_id, code=ipc_errors.VERSION_MISMATCH,
+            message="incompatible mobile protocol version", data=ver_err,
+        )
+    raw_id = frame.get("requestId")
+    if not isinstance(raw_id, str) or not PAIR_REQUEST_ID_RE.fullmatch(raw_id):
+        return req_id, None, error_frame(
+            request_id=req_id, code=ipc_errors.INVALID_ARGUMENT, message="invalid requestId"
+        )
+    if frame.get("type") != expected_type or set(frame) != expected_keys:
+        return raw_id, None, error_frame(
+            request_id=raw_id, code=ipc_errors.INVALID_ARGUMENT, message="invalid pairing frame schema"
+        )
+    if not _is_restore_done(app):
+        return raw_id, None, error_frame(
+            request_id=raw_id, code=ipc_errors.DAEMON_RESTORING, message="daemon restore is in progress"
+        )
+    owner_uid = _serving_owner_uid(app)
+    expected_host = None if owner_uid is None else resolve_expected_target_host(app, owner_uid, resolver=resolver)
+    if expected_host is None:
+        return raw_id, None, error_frame(
+            request_id=raw_id, code=ipc_errors.TARGET_NOT_FOUND,
+            message="host target is unavailable", data={"reason": "target-mismatch"},
+        )
+    return raw_id, expected_host, None
+
+
+def handle_pair_frame(
+    app: Any,
+    frame: Mapping[str, Any],
+    *,
+    peer_public: str,
+    expected_target_host_resolver: TargetHostResolver | None = None,
+) -> dict[str, Any]:
+    """Validate and process one PairRequest frame over a PROXY v2 stream."""
+
+    req_id, expected_host, err = _check_pair_envelope(
+        app, frame, _PAIR_KEYS, "pair", expected_target_host_resolver
+    )
+    if err is not None:
+        return err
+    assert expected_host is not None
+    try:
+        result = _store(app).handle_pair_request(
+            target_host=frame["targetHost"],
+            secret=frame["secret"],
+            client_public=frame["clientPublic"],
+            installation_name=frame["installationName"],
+            tunnel_public=peer_public,
+            expected_target_host=expected_host,
+        )
+    except (MobileAccessError, DaemonRequestError) as error:
+        return error_frame(request_id=req_id, code=error.code, message=str(error), data=error.data)
+    return {
+        "wire": WIRE_PROTOCOL, "type": "pair-response", "requestId": req_id, "ok": True,
+        "status": result.status, "generation": result.generation,
+        "expiresAtMs": result.expires_at_ms, "daemonVersion": __version__,
+    }
+
+
+def handle_pair_status_frame(
+    app: Any,
+    frame: Mapping[str, Any],
+    *,
+    peer_public: str,
+    expected_target_host_resolver: TargetHostResolver | None = None,
+) -> dict[str, Any]:
+    """Validate and process one PairStatusRequest frame over a PROXY v2 stream."""
+
+    req_id, expected_host, err = _check_pair_envelope(
+        app, frame, _PAIR_STATUS_KEYS, "pair-status", expected_target_host_resolver
+    )
+    if err is not None:
+        return err
+    assert expected_host is not None
+    try:
+        result = _store(app).handle_pair_status(
+            target_host=frame["targetHost"],
+            secret=frame["secret"],
+            client_public=frame["clientPublic"],
+            tunnel_public=peer_public,
+            expected_target_host=expected_host,
+        )
+    except (MobileAccessError, DaemonRequestError) as error:
+        return error_frame(request_id=req_id, code=error.code, message=str(error), data=error.data)
+    payload: dict[str, Any] = {
+        "wire": WIRE_PROTOCOL, "type": "pair-status-response", "requestId": req_id, "ok": True,
+        "status": result.status, "generation": result.generation,
+        "expiresAtMs": result.expires_at_ms, "daemonVersion": __version__,
+    }
+    if result.status == "confirmed" and result.bearer is not None:
+        payload["bearer"] = result.bearer
+    return payload
+
+
+def handle_hello(
+    app: Any,
+    frame: Mapping[str, Any],
+    *,
+    peer_public: str,
+    registry: MethodRegistry | None = None,
+    expected_target_host_resolver: TargetHostResolver | None = None,
+) -> tuple[HelloSession | None, dict[str, Any]]:
+    """Validate a Hello handshake frame and return (HelloSession, HelloOk | error frame)."""
+
+    req_id = safe_request_id(frame)
+    ver_err = check_protocol_version(frame, require_interface_version=True)
+    if ver_err is not None:
+        return None, error_frame(
+            request_id=req_id, code=ipc_errors.VERSION_MISMATCH,
+            message="incompatible mobile protocol version", data=ver_err,
+        )
+    raw_id = frame.get("requestId")
+    if not isinstance(raw_id, str) or not HELLO_REQUEST_ID_RE.fullmatch(raw_id):
+        return None, error_frame(request_id=req_id, code=ipc_errors.INVALID_ARGUMENT, message="invalid hello requestId")
+    if frame.get("type") != "hello" or set(frame) != _HELLO_KEYS:
+        return None, error_frame(request_id=raw_id, code=ipc_errors.INVALID_ARGUMENT, message="invalid hello schema")
+    target_host, bearer = frame.get("targetHost"), frame.get("bearer")
+    if not isinstance(target_host, str) or not TARGET_HOST_RE.fullmatch(target_host) or not isinstance(bearer, str):
+        return None, error_frame(request_id=raw_id, code=ipc_errors.INVALID_ARGUMENT, message="invalid hello fields")
+    if not _is_restore_done(app):
+        return None, error_frame(request_id=raw_id, code=ipc_errors.DAEMON_RESTORING, message="daemon restoring")
+    owner_uid = _serving_owner_uid(app)
+    if owner_uid is None:
+        return None, error_frame(
+            request_id=raw_id, code=ipc_errors.CALLER_NOT_AUTHORIZED,
+            message="serving owner unavailable", data={"reason": "owner-changed"},
+        )
+    expected_host = resolve_expected_target_host(app, owner_uid, resolver=expected_target_host_resolver)
+    if expected_host is None or target_host != expected_host:
+        return None, error_frame(
+            request_id=raw_id, code=ipc_errors.TARGET_NOT_FOUND,
+            message="targetHost mismatch", data={"reason": "target-mismatch"},
+        )
+    try:
+        binding = _store(app).authenticate_bearer(
+            bearer=bearer, tunnel_public=peer_public,
+            current_owner_uid=owner_uid, expected_target_host=expected_host,
+        )
+        catalog_digest, methods = build_mobile_catalog(app, registry=registry)
+    except (MobileAccessError, DaemonRequestError) as error:
+        return None, error_frame(request_id=raw_id, code=error.code, message=str(error), data=error.data)
+    session = HelloSession(bearer, peer_public, binding.binding_id, binding.owner_uid, expected_host)
+    return session, {
+        "wire": WIRE_PROTOCOL, "type": "hello-ok", "requestId": raw_id, "ok": True,
+        "interfaceVersion": INTERFACE_VERSION, "generation": binding.generation,
+        "ownerScope": binding.owner_uid, "daemonVersion": __version__,
+        "catalogDigest": catalog_digest, "methods": methods, "verifiedWrites": list(VERIFIED_WRITES),
+    }
+
+
+def _rpc_err(
+    request_id: str,
+    code: str,
+    message: str,
+    *,
+    method: str | None = None,
+    dispatch: str = "not-dispatched",
+    data: Any = None,
+    close: bool = False,
+) -> tuple[dict[str, Any], bool]:
+    return error_frame(
+        request_id=request_id, code=code, message=message, dispatch=dispatch, data=data, method=method
+    ), close
+
+
+def _map_invoke_error(
+    error: Exception, *, request_id: str, method: str, declared_codes: frozenset[str]
+) -> tuple[dict[str, Any], bool]:
+    underlying = error.__cause__ or error.__context__
+    transient = (
+        error
+        if isinstance(error, ipc_errors.TransientDaemonError)
+        else underlying
+        if isinstance(underlying, ipc_errors.TransientDaemonError)
+        else None
+    )
+    if isinstance(transient, ipc_errors.DaemonRestoringError):
+        return _rpc_err(request_id, ipc_errors.DAEMON_RESTORING, "daemon restore is in progress", method=method)
+    if (
+        isinstance(transient, ipc_errors.IpcTimeoutError)
+        or isinstance(error, TimeoutError)
+        or isinstance(underlying, TimeoutError)
+    ):
+        return _rpc_err(
+            request_id, ipc_errors.IPC_TIMEOUT, "request timed out",
+            method=method, dispatch="unknown", close=True,
+        )
+    if transient is not None:
+        return _rpc_err(
+            request_id, transient.code, str(transient) or "daemon temporarily unavailable",
+            method=method, dispatch="unknown", close=True,
+        )
+    if isinstance(error, DaemonRequestError):
+        if error.code == INVALID_RESPONSE or "result do not match the declared schema" in str(error):
+            return _rpc_err(
+                request_id, INVALID_RESPONSE, "daemon returned an invalid response",
+                method=method, dispatch="unknown", close=True,
+            )
+        if error.code in declared_codes:
+            return _rpc_err(
+                request_id, error.code, str(error),
+                method=method, dispatch="dispatched", data=error.data,
+            )
+    return _rpc_err(
+        request_id, ipc_errors.DAEMON_ERROR, "daemon request failed",
+        method=method, dispatch="unknown", close=True,
+    )
+
+
+def handle_rpc_request(
+    app: Any,
+    session: HelloSession,
+    frame: Mapping[str, Any],
+    *,
+    registry: MethodRegistry | None = None,
+    expected_target_host_resolver: TargetHostResolver | None = None,
+) -> tuple[dict[str, Any], bool]:
+    """Execute the 6-step mobile admission pipeline for one RPC Request frame."""
+
+    req_id = safe_request_id(frame)
+    ver_err = check_protocol_version(frame, require_interface_version=False)
+    if ver_err is not None:
+        return _rpc_err(req_id, ipc_errors.VERSION_MISMATCH, "incompatible protocol version", data=ver_err, close=True)
+    raw_id = frame.get("requestId")
+    if not isinstance(raw_id, str) or not RPC_REQUEST_ID_RE.fullmatch(raw_id):
+        return _rpc_err(req_id, ipc_errors.INVALID_ARGUMENT, "invalid requestId", close=True)
+    keys = set(frame)
+    if frame.get("type") != "request" or not _RPC_REQUIRED_KEYS.issubset(keys) or not keys.issubset(_RPC_ALLOWED_KEYS):
+        return _rpc_err(raw_id, ipc_errors.INVALID_ARGUMENT, "invalid request frame schema", close=True)
+    rpc_name = frame.get("method")
+    if not isinstance(rpc_name, str) or not rpc_name:
+        return _rpc_err(raw_id, ipc_errors.INVALID_ARGUMENT, "invalid method name")
+
+    if not _is_restore_done(app):
+        return _rpc_err(raw_id, ipc_errors.DAEMON_RESTORING, "daemon restore is in progress", method=rpc_name)
+    owner_uid = _serving_owner_uid(app)
+    if owner_uid is None:
+        return _rpc_err(
+            raw_id, ipc_errors.CALLER_NOT_AUTHORIZED, "serving owner unavailable",
+            method=rpc_name, data={"reason": "owner-changed"},
+        )
+    expected_host = resolve_expected_target_host(app, owner_uid, resolver=expected_target_host_resolver)
+    if expected_host is None or expected_host != session.target_host:
+        return _rpc_err(
+            raw_id, ipc_errors.TARGET_NOT_FOUND, "targetHost mismatch",
+            method=rpc_name, data={"reason": "target-mismatch"},
+        )
+    try:
+        _store(app).authenticate_bearer(
+            bearer=session.bearer, tunnel_public=session.peer_public,
+            current_owner_uid=owner_uid, expected_target_host=expected_host,
+        )
+    except (MobileAccessError, DaemonRequestError) as error:
+        return _rpc_err(raw_id, error.code, str(error), method=rpc_name, data=error.data)
+
+    if rpc_name not in MOBILE_WHITELIST_SET:
+        return _rpc_err(raw_id, ipc_errors.METHOD_NOT_FOUND, "unknown method", method=rpc_name)
+
+    params = frame.get("params")
+    if not isinstance(params, dict):
+        return _rpc_err(raw_id, ipc_errors.INVALID_ARGUMENT, "params must be an object", method=rpc_name)
+    try:
+        params_size = len(canonical_json_bytes(params))
+    except (TypeError, ValueError):
+        return _rpc_err(raw_id, ipc_errors.INVALID_ARGUMENT, "params are not valid JSON", method=rpc_name)
+    if params_size > MAX_REQUEST_PARAMS_BYTES:
+        return _rpc_err(raw_id, ipc_errors.INVALID_ARGUMENT, "params exceed size limit", method=rpc_name)
+    for forbidden in sorted(FORBIDDEN_IDENTITY_FIELDS):
+        if forbidden in params:
+            return _rpc_err(
+                raw_id, ipc_errors.INVALID_ARGUMENT, "identity field is not allowed in mobile params",
+                method=rpc_name, data={"field": forbidden},
+            )
+
+    active_registry = registry or _default_registry()
+    bound = active_registry.get(rpc_name)
+    if bound is None:
+        return _rpc_err(raw_id, ipc_errors.METHOD_NOT_FOUND, "unknown method", method=rpc_name)
+    spec = bound.spec
+    params_schema, result_schema, expected_rev = _method_projection(spec)
+
+    if spec.mutates:
+        revision = frame.get("revision")
+        if not isinstance(revision, str) or not revision:
+            return _rpc_err(
+                raw_id, ipc_errors.INVALID_ARGUMENT, "revision is required for mutating methods",
+                method=rpc_name, data={"field": "revision"},
+            )
+        op_key = frame.get("operationKey")
+        if not isinstance(op_key, str) or not OPERATION_KEY_RE.fullmatch(op_key):
+            return _rpc_err(
+                raw_id, ipc_errors.INVALID_ARGUMENT, "valid operationKey is required for mutating methods",
+                method=rpc_name, data={"field": "operationKey"},
+            )
+        if "idempotencyKey" in params and params["idempotencyKey"] != op_key:
+            return _rpc_err(
+                raw_id, ipc_errors.INVALID_ARGUMENT, "operationKey must match params.idempotencyKey",
+                method=rpc_name, data={"field": "operationKey"},
+            )
+        if revision != expected_rev:
+            return _rpc_err(
+                raw_id, ipc_errors.VERSION_MISMATCH, "method revision mismatch",
+                method=rpc_name, data={"method": rpc_name, "expected": expected_rev, "received": revision},
+            )
+    else:
+        if "operationKey" in frame:
+            return _rpc_err(
+                raw_id, ipc_errors.INVALID_ARGUMENT, "operationKey is only allowed for mutating methods",
+                method=rpc_name, data={"field": "operationKey"},
+            )
+        if "revision" in frame and not isinstance(frame["revision"], str):
+            return _rpc_err(
+                raw_id, ipc_errors.INVALID_ARGUMENT, "revision must be a string",
+                method=rpc_name, data={"field": "revision"},
+            )
+
+    if next(_validator_for(("params", expected_rev), params_schema).iter_errors(params), None) is not None:
+        return _rpc_err(raw_id, ipc_errors.INVALID_ARGUMENT, "params do not match mobile schema", method=rpc_name)
+    if not _is_restore_done(app):
+        return _rpc_err(raw_id, ipc_errors.DAEMON_RESTORING, "daemon restore is in progress", method=rpc_name)
+
+    invoke_params = dict(params)
+    http_binding = spec.effective_http_binding
+    if (
+        http_binding is not None
+        and http_binding.identity.mode in {"local-owner-selector", "local-owner-user-selector"}
+        and http_binding.identity.param
+    ):
+        owner = getattr(app, "owner", None)
+        if not isinstance(owner, str) or not owner.strip():
+            return _rpc_err(
+                raw_id, ipc_errors.CALLER_NOT_AUTHORIZED, "serving owner unavailable",
+                method=rpc_name, data={"reason": "owner-changed"},
+            )
+        invoke_params[http_binding.identity.param] = canonical_user_uri(owner)
+
+    declared_codes = frozenset(err.code for err in spec.errors)
+    try:
+        result = active_registry.invoke(app, rpc_name, invoke_params)
+    except Exception as error:
+        return _map_invoke_error(error, request_id=raw_id, method=rpc_name, declared_codes=declared_codes)
+
+    try:
+        result_bytes = canonical_json_bytes(result)
+    except (TypeError, ValueError):
+        result_bytes = None
+    if (
+        result_bytes is None
+        or len(result_bytes) > MAX_RESPONSE_RESULT_BYTES
+        or next(_validator_for(("result", expected_rev), result_schema).iter_errors(result), None) is not None
+    ):
+        return _rpc_err(
+            raw_id, INVALID_RESPONSE, "daemon returned an invalid response",
+            method=rpc_name, dispatch="unknown", close=True,
+        )
+    return {
+        "wire": WIRE_PROTOCOL, "type": "response", "requestId": raw_id, "ok": True,
+        "method": rpc_name, "dispatch": "dispatched", "result": result,
+    }, False
