@@ -21,6 +21,10 @@ JSON output and exit semantics. It has no Node or Python package dependencies.
   before spawning anything, with `NODE_ID_NOT_CONFIGURED` and `data.path`
   naming the home's `node-id`, and must leave neither a node id nor a socket
   behind.
+- The isolated environment drops any `MOBE_NODE_ID` the caller exported. The
+  isolated home's node id is only its `node-id` file, which the runner
+  controls; an inherited `MOBE_NODE_ID` would let the check above start a real
+  isolated daemon.
 - The default suite also runs ambient `ps`, `doctor`, and `targets`. These are
   read-only observations of the currently installed TS daemon and network.
 - Apart from the logout check below, the isolated checks (`--isolated-only`)
@@ -78,6 +82,26 @@ For hermetic CI without a live reference daemon or network:
 
 ```sh
 ./contract/cli-blackbox/run.sh --isolated-only
+```
+
+### Prerequisite: the CLI under test can start its daemon
+
+The logout check starts the isolated daemon, even with `--isolated-only`. The
+Python daemon fails closed when it cannot import its compiled actor engine
+`mobe._core.actors`. That module is build output (`src/mobe/_core/*.so` is not
+tracked), so it exists only in a checkout that was built, for example by
+`uv sync` in that checkout or `MOBE_BUILD_NATIVE=1 uv sync --reinstall-package mobe`.
+
+Run the suite from a checkout's own synced `.venv`. A fresh `git worktree`
+that borrows another checkout's `.venv` and points `PYTHONPATH` at its own
+`src` loads an unbuilt tree: the CLI works, but logout fails with
+`DAEMON_START_FAILED` and `recentLog: null`. The cause is written only to the
+isolated `daemon-launch.log`, which the runner deletes with its temporary
+home (KP-086). Check the selection before running, with the same
+`PYTHONPATH` the suite will see:
+
+```sh
+"$MOBE_PYTHON" -c 'import mobe, mobe._core.actors; print(mobe.__file__)'
 ```
 
 The live checks are environmental schema checks: `doctor.ok` may be either

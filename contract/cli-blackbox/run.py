@@ -10,6 +10,10 @@
 # implicit start must fail before spawning anything, with NODE_ID_NOT_CONFIGURED
 # and data.path (docs/design/node-id-from-home-file-2026-11-20.md). It runs only
 # when the isolated home has no node-id, so it cannot start a daemon.
+# The isolated environment drops an inherited MOBE_NODE_ID (t26z,
+# 2026-12-08): the isolated home's node id is only the node-id file this
+# runner controls. A caller that exported one made the no-node-id check
+# start a real isolated daemon and fail.
 """Language-neutral black-box contract checks for an installed mobe CLI."""
 
 from __future__ import annotations
@@ -117,6 +121,7 @@ class Runner:
             env["MOBE_DAEMON_AUTOSTART"] = "0"
             for name in (
                 "HARNESS_CONFIG",
+                "MOBE_NODE_ID",
                 "MOBE_AGENT_SESSION",
                 "MOBE_MANAGED_WORKER",
                 "MOBE_WORKER_ACTOR",
