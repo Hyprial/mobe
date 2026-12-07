@@ -206,6 +206,7 @@
 | KP-280 | 隔离 `HOME` 下 `mobe doctor` 恒为退出码 1：`daemon-service` 按契约报 `service-account-home-mismatch` | 不修（按契约设计；隔离环境按 `--json` 的逐项检查判定） |
 | KP-281 | 交互式 Codex 成员刚退出就恢复，偶发 `AGENT_ALREADY_RUNNING`：harness actor 先发应答、后发布状态投影 | 待定（交 harness actor 负责线；CI 上重跑） |
 | KP-282 | 协调器测试 `…_after_reservation_reply_times_out` 在负载下偶发失败：50 ms 应答超时也计入了预留落盘 | 已修复（只改测试：应答计时从预留提交之后开始） |
+| KP-283 | OrgFS 成员契约测试 `_joined` 偶发 `no-holder-online`：首次 join 赶在 owner 的空间同步建立之前 | 已修复（只改测试：首次 join 前等 owner 的空间同步） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -2563,6 +2564,18 @@
 - 修复验证（2026-12-07，Linux 本机，在 `_LifecycleStore.reserve` 开头就地注入 0.2 s 睡眠，跑完还原并核对）：旧测试 10/10 失败（都是 `LifecycleReservationOutcomeUnknown`）；新测试 10/10 通过。不注入时新测试串行 20/20 通过，整个文件 24 passed。变异：注入不变，把代理里等提交事件的那一行删掉，10/10 失败，说明通过靠的正是这次等待。
 - 依据：CI run 47837500712 的 pytest(1) 日志（含线程异常的完整栈）；`src/mobe/core/app/lifecycle/lifecycle_coordinator.py` 中 `submit` 的超时分支与 `_work` 的 `_ReserveWork` 处理；`src/mobe/core/app/lifecycle_manager/store.py` 中的 `reserve` 与 `load_reservation`。
 - 负责人：lifecycle coordinator 线（待指定）。登记人：t26d（2026-12-07，t1rd 加急派单）。
+
+## KP-283 OrgFS 成员契约测试 `_joined` 偶发 `no-holder-online`：首次 join 赶在 owner 的空间同步建立之前
+
+- 现象：`tests/daemon/orgfs/contracts/members/test_members.py::test_joined_non_owner_cannot_change_members_or_meta[state]` 偶发失败：辅助函数 `_joined` 里第一次 `member.facade.join` 抛出 `OrgFsError: no-holder-online`。CI 上见于 #397 的 gate run 47856188341 第 1 次运行（pytest(2)，Linux `-n`），重跑失败作业后通过。#397 没有改 OrgFS 的产品代码或这个测试文件。
+- 复现率（2026-12-07，Linux 本机）：`10e26d4bec` 上整个文件串行跑 20 遍，420 passed，没有复现。
+- 原因：`create_space` 返回之后，owner 回答成员 holder 查询所用的常驻空间同步（`_new_sync` 建立的 `StateSpaceSync`）是异步建立的。`_joined` 紧接着就让成员 join；负载下 join 先到，owner 还没有能回答的同步，成员端按设计报 `no-holder-online`。机理与 KP-230、KP-232 同类。
+- 机制验证（2026-12-07，Linux 本机，dev `ce3f6a0df1`，就地修改真实文件，跑完还原并核对 `src/` 无差异）：在 `src/mobe/core/edge/adapters/storage/replicated_spaces/composition/state/sync.py` 的 `_new_sync` 开头，只对 `node-owner` 睡 0.5 s 或 2.0 s，整个文件各跑 2 遍：旧测试都是 22 failed / 20 passed，22 个失败全是 `no-holder-online`；新测试都是 42 passed。不注入时新旧测试各 5 遍都是 105 passed。
+- 影响：只影响这个测试文件里经过 `_joined` 的用例。产品行为符合设计：没有在线 holder 时，join 确实应当失败。
+- 规避：CI 上重跑失败的作业。
+- 决定：已修复（t1rd 2026-12-07 裁定只改测试）。`_joined` 在第一次 join 前先断言 `owner.runtime._mesh(space.space_id) is not None`，即等到 owner 的空间同步建立后再 join，与 #294 为 KP-232 加的等待同类（那里用的是 `owner.sync`）。不改产品的 holder 查询语义。
+- 依据：CI run 47856188341 的 pytest(2) 日志；`sync.py` 中的 `_new_sync`；本条的注入结果。
+- 负责人：OrgFS 线。登记人：t26d（2026-12-07，t1rd 派单）。
 
 ## KP-272 用旧 OIDC 客户端 `hyprial-cli` 登录的设备无法生成加入证明
 
