@@ -520,7 +520,9 @@ class ServingHarness:
     """A serving gateway over the real journal at ``<state_dir>/onboarding``.
 
     A second instance on the same ``tmp_path`` is a restarted daemon reading
-    the same journal and home.
+    the same journal and home.  ``state_dir`` defaults to ``tmp_path/state``;
+    pass ``home/state`` to share the journal with a later ``BootstrapHarness``,
+    as the real daemon assembly does.
     """
 
     def __init__(
@@ -530,6 +532,7 @@ class ServingHarness:
         *,
         generation: str = "serving-1",
         logout_artifacts: Any = None,
+        state_dir: Path | None = None,
     ) -> None:
         from mobe.core.app.application.onboarding.account_lifecycle import (
             ServingOnboardingGateway,
@@ -539,7 +542,7 @@ class ServingHarness:
 
         self.generation = generation
         self.home = Path(tmp_path) / "home"
-        self.state_dir = Path(tmp_path) / "state"
+        self.state_dir = Path(tmp_path) / "state" if state_dir is None else Path(state_dir)
         self.stop_requests: list[str] = []
         self.service = OperationService.open(self.state_dir / "onboarding")
         kwargs: dict[str, Any] = {}

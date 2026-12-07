@@ -10,6 +10,12 @@ Decisions recorded here instead of inline:
   revocation involved in what they assert first) and are red today: the
   same-key replay after the generation change raises
   ``STALE_DAEMON_GENERATION`` or opens a second logout.
+* Serving then bootstrap (t257 2026-12-08): after a serving logout the home
+  has no owner, so the next real daemon is a bootstrap daemon over the same
+  ``state_dir``.  ``ServingHarness`` is given ``home/state``, the bootstrap
+  default, so both generations share one journal; the same ``operationKey``
+  replayed on the bootstrap side returns the serving receipt and sends no
+  second revocation.
 * The non-logout control (``auth`` begun in one generation, read in the next)
   keeps ``STALE_DAEMON_GENERATION``; it is green today and must stay green,
   because only logout replay is relaxed (plan, "跨代重放").
@@ -108,6 +114,32 @@ def test_bootstrap_kp274_same_key_replay_after_a_new_generation_returns_the_rece
         assert replay["state"] == "completed"
         assert replay["issuerRevocation"] == first["issuerRevocation"]
         assert issuer.revoke_count == (1 if first["issuerRevocation"] == "revoked" else 0)
+
+
+def test_serving_logout_replays_on_the_next_bootstrap_daemon(tmp_path: Path) -> None:
+    with RevokingIssuer() as issuer:
+        home = seed_serving_home(tmp_path, issuer.issuer)
+        shared_state = home / "state"
+        shared_state.mkdir(mode=0o700)
+        first = ServingHarness(
+            tmp_path, issuer, generation="serving-1", state_dir=shared_state
+        ).logout(LOGOUT_KEY)
+        assert first["state"] == "completed"
+
+        bootstrap = BootstrapHarness(tmp_path, issuer, generation="generation-2")
+        try:
+            assert bootstrap.state_dir == shared_state
+            replay = bootstrap.logout(LOGOUT_KEY)
+        finally:
+            bootstrap.close()
+
+        assert replay["operationId"] == first["operationId"]
+        assert replay["receiptId"] == first["receiptId"]
+        assert replay["state"] == "completed"
+        assert replay["issuerRevocation"] == first["issuerRevocation"] == "revoked"
+        assert issuer.revoke_count == 1
+        assert issuer.refresh_requests == []
+        assert issuer.family_revoked is False
 
 
 def test_non_logout_operations_keep_the_stale_generation_refusal(
