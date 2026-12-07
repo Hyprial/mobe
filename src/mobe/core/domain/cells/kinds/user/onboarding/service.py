@@ -7,16 +7,25 @@
 # - Credential and OIDC modules are lazy-imported inside methods to preserve the
 #   T11 import boundary (importing mobe.identity or daemon onboarding never
 #   loads mobe.core.domain.cells.kinds.user.onboarding.credentials).
+# Decision record (org-join mint step 2, t1rd 2026-12-07):
+# - mint_org_join_proof takes the home's IdentityTransactionLock itself; its
+#   timeout bounds the lock wait and the issuer requests, and a busy lock
+#   refuses with IssuerUnavailable before anything is sent.
+# - refresh_access_token serves the CLI refresh wrapper only (the caller holds
+#   the lock); it is not on IdentityCredentialPort, and its name stays in the
+#   T11 resident scan, so daemon code cannot obtain an access token.
+# - Both delegate to the single refresh flight in credentials/refresh.py.
 """In-process identity-credential service behind the public onboarding port."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 import os
 from pathlib import Path
 import threading
 import time
-from typing import Any, Literal, Mapping
+from typing import Any, Callable, Literal, Mapping
 
 from .ports import (
     AuthProfile,
@@ -28,6 +37,8 @@ from .ports import (
     IdentityPublicState,
     IdentityWorkerError,
 )
+
+_MINT_TIMEOUT_SECONDS = 30.0
 
 _OperationState = Literal["pending", "committed", "cancelled", "failed"]
 
@@ -257,6 +268,71 @@ class IdentityCredentialService(IdentityCredentialPort):
             self._cancellation_epoch += 1
             if self._op is not None:
                 self._op.clear_secrets()
+
+    def mint_org_join_proof(
+        self,
+        home: Path,
+        *,
+        issuer: str,
+        uid: str,
+        keys: Callable[[str], Mapping[str, object]],
+        transport: HttpTransport,
+        timeout: float = _MINT_TIMEOUT_SECONDS,
+    ) -> Any:
+        """Mint a single-use org-join proof for ``uid`` from this home's login."""
+
+        from mobe.identity import IdentityTransactionBusy, IdentityTransactionLock
+
+        from .credentials.mint import mint_org_join_proof
+
+        target = Path(home)
+        return mint_org_join_proof(
+            target,
+            issuer=issuer,
+            uid=uid,
+            keys=keys,
+            acquire_lock=lambda wait: IdentityTransactionLock.acquire(
+                target, timeout=_MINT_TIMEOUT_SECONDS if wait is None else wait
+            ),
+            busy=IdentityTransactionBusy,
+            transport=transport,
+            timeout=timeout,
+        )
+
+    def refresh_access_token(
+        self,
+        home: Path,
+        *,
+        issuer: str,
+        client_id: str,
+        fetch_endpoints: Callable[[float | None], Any],
+        post_token: Callable[[str, Mapping[str, str], float | None], tuple[int, Any]],
+        write_credential: Callable[[Any, Path], None],
+        now: Callable[[], datetime],
+        remaining: Callable[[], float | None],
+    ) -> Any:
+        """Run the shared refresh flight; the caller holds the identity lock."""
+
+        from mobe.identity import IdentityTransactionLock
+
+        target = Path(home)
+        if not IdentityTransactionLock.is_held_in_process(target):
+            raise IdentityWorkerError(
+                "IDENTITY_LOCK_REQUIRED",
+                "identity transaction lock is not held in-process for home",
+            )
+        from .credentials.refresh import refresh_locked
+
+        return refresh_locked(
+            target,
+            issuer=issuer,
+            client_id=client_id,
+            fetch_endpoints=fetch_endpoints,
+            post_token=post_token,
+            write_credential=write_credential,
+            now=now,
+            remaining=remaining,
+        )
 
     def stderr_text(self) -> str:
         """Retained for diagnostic call-site compatibility; in-process runs emit none."""
