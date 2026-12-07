@@ -84,6 +84,8 @@ docs/design/cell-thread-conversation-model-2026-11-03.md（11-03 的原始设计
 | resident agent | 常驻 agent（keep 存活），对比一次性任务 worker | — | src/mobe/core/domain/cells/kinds/agent/ |
 | routine | 声明式周期触发器，属于 PAC：到点产生一次性 PAC run，**不做判断**，本身不含任务图 | 不是 cell（Allen 2026-11-16）；现状：`routine` cell 种类与 `agent-default` 覆盖配置已移除，创建普通 agent 时由 daemon 准备 home，routine 由用户显式登记；升级保留已有调度配置；看板已退役（2026-10-21），工作项改由 OrgFS 承载 | src/mobe/core/app/application/actors/routines.py、src/mobe/core/domain/pac/routine/ |
 | teleport | 源 daemon 经 Zenoh 迁移 agent home、所选会话、已提交的逻辑模型 ID 与执行主体绑定的 routine；目标持久化停止态后确认，源端才删除 agent，凭据留在源端 | 将取代 `agent move`、`agent transfer` 命令及 `transfer.*` request；不是网络 `TransportSession`，不是本地 `agent home migrate` | docs/design/agent-teleport-handoff.md |
+| mobile binding | 本机 owner 经显式配对确认后授予单个移动客户端 installation（以派生隧道公钥 `clientPublic` 标识）的 host 级设备准入记录与独立 Bearer 凭据哈希；存于本机 `<mobe home>/state/mobile-access.json`，撤销单条 binding 不影响本机登录与其他设备 | 与 `model binding`、`platform binding`、`service grant` 不同：它是单台 host 对 owner 自己移动端的入口准入，不是模型配置、IM 路由或跨成员 OrgFS 服务授权 | src/mobe/core/edge/api/request_catalog/mobile/ |
+| targetHost | 移动访问标识一台特定 PC host 身份的稳定派生 ID（由 `ownerUid` 与转发 `serverPublic` 经 SHA-256 + base32 派生，`h.<26 位>`），用于绑定引介码、配对码、游标与本地写账本作用域 | 不等于网络主机名、`node_id` 或 Tailcat `address`；owner 变更或转发密钥轮换都会产生新的 `targetHost` | src/mobe/core/edge/api/request_catalog/mobile/codec.py |
 
 ## 组织与会话模型（2026-11-03）
 
