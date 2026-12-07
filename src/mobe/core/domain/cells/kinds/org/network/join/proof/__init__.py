@@ -23,14 +23,17 @@ from .errors import (
 )
 from .verified import VerifiedPrincipal
 from .proof import (
+    CLIENT_AUDIENCE,
     IAT_CLOCK_SKEW_S,
     IAT_MAX_AGE_S,
     MAX_TOKEN_BYTES,
     KeysProvider,
+    verify_minted_org_join_proof,
     verify_org_join_proof,
 )
 
 __all__ = [
+    "CLIENT_AUDIENCE",
     "IAT_CLOCK_SKEW_S",
     "IAT_MAX_AGE_S",
     "MAX_TOKEN_BYTES",
@@ -43,5 +46,6 @@ __all__ = [
     "ProofExpired",
     "ProofInvalid",
     "VerifiedPrincipal",
+    "verify_minted_org_join_proof",
     "verify_org_join_proof",
 ]

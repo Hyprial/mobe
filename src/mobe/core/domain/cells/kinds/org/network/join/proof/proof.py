@@ -27,6 +27,13 @@ Decisions recorded here instead of inline:
   empty source fails closed with ``IssuerUnavailable``.
 * Exception details are fixed labels; no token text, key material or issuer
   response is ever placed in an exception.
+* ``verify_minted_org_join_proof`` is the member-side entry (v2.1 section
+  2.4, step 2 of the org-join mint): the member checks the token it has just
+  minted with the same parse, signature, ``iss``/``aud``/``sub``, ``exp``,
+  ``nbf`` and ``expected_uid`` checks, but does not judge ``iat`` against its
+  own clock; the authority judges ``iat`` when it redeems.  ``iat`` must still
+  be a valid timestamp.  ``CLIENT_AUDIENCE`` is exported because the member
+  requests the token as that client.
 """
 
 from __future__ import annotations
@@ -159,6 +166,7 @@ def _accept(
     issuer: str,
     now: float,
     expected_uid: str | None,
+    judge_iat: bool = True,
 ) -> VerifiedPrincipal:
     kid, claims, signing_input, signature = parsed
     _check_signature(keys, kid, signing_input, signature)
@@ -172,7 +180,7 @@ def _accept(
         raise _invalid("time-claims")
     if exp <= now:
         raise ProofExpired("exp")
-    if iat < now - IAT_MAX_AGE_S or iat > now + IAT_CLOCK_SKEW_S:
+    if judge_iat and (iat < now - IAT_MAX_AGE_S or iat > now + IAT_CLOCK_SKEW_S):
         raise ProofExpired("iat-outside-window")
     if nbf > now:
         raise ProofExpired("nbf")
@@ -199,13 +207,13 @@ def _number_now(now) -> bool:
     )
 
 
-def verify_org_join_proof(
+def _verify(
     token: str,
     now: float,
-    *,
     issuer: str,
     keys: KeysProvider,
-    expected_uid: str | None = None,
+    expected_uid: str | None,
+    judge_iat: bool,
 ) -> VerifiedPrincipal:
     parsed = _parse(token, now)
     try:
@@ -214,4 +222,28 @@ def verify_org_join_proof(
         raise IssuerUnavailable("keys-source-failed") from None
     if not isinstance(found, Mapping) or not found:
         raise IssuerUnavailable("keys-empty")
-    return _accept(parsed, found, issuer, now, expected_uid)
+    return _accept(parsed, found, issuer, now, expected_uid, judge_iat)
+
+
+def verify_org_join_proof(
+    token: str,
+    now: float,
+    *,
+    issuer: str,
+    keys: KeysProvider,
+    expected_uid: str | None = None,
+) -> VerifiedPrincipal:
+    return _verify(token, now, issuer, keys, expected_uid, True)
+
+
+def verify_minted_org_join_proof(
+    token: str,
+    now: float,
+    *,
+    issuer: str,
+    keys: KeysProvider,
+    expected_uid: str | None = None,
+) -> VerifiedPrincipal:
+    """Member-side check of a freshly minted proof; ``iat`` is not judged."""
+
+    return _verify(token, now, issuer, keys, expected_uid, False)

@@ -8,10 +8,13 @@
 #   T11 import boundary (importing mobe.identity or daemon onboarding never
 #   loads mobe.core.domain.cells.kinds.user.onboarding.credentials).
 # Decision record (org-join mint step 2, t1rd 2026-12-07):
+# - mint_org_join_proof takes the home's IdentityTransactionLock itself; its
+#   timeout bounds the lock wait and the issuer requests, and a busy lock
+#   refuses with IssuerUnavailable before anything is sent.
 # - refresh_access_token serves the CLI refresh wrapper only (the caller holds
 #   the lock); it is not on IdentityCredentialPort, and its name stays in the
 #   T11 resident scan, so daemon code cannot obtain an access token.
-# - It delegates to the single refresh flight in credentials/refresh.py.
+# - Both delegate to the single refresh flight in credentials/refresh.py.
 """In-process identity-credential service behind the public onboarding port."""
 
 from __future__ import annotations
@@ -34,6 +37,8 @@ from .ports import (
     IdentityPublicState,
     IdentityWorkerError,
 )
+
+_MINT_TIMEOUT_SECONDS = 30.0
 
 _OperationState = Literal["pending", "committed", "cancelled", "failed"]
 
@@ -263,6 +268,36 @@ class IdentityCredentialService(IdentityCredentialPort):
             self._cancellation_epoch += 1
             if self._op is not None:
                 self._op.clear_secrets()
+
+    def mint_org_join_proof(
+        self,
+        home: Path,
+        *,
+        issuer: str,
+        uid: str,
+        keys: Callable[[str], Mapping[str, object]],
+        transport: HttpTransport | None = None,
+        timeout: float = _MINT_TIMEOUT_SECONDS,
+    ) -> Any:
+        """Mint a single-use org-join proof for ``uid`` from this home's login."""
+
+        from mobe.identity import IdentityTransactionBusy, IdentityTransactionLock
+
+        from .credentials.mint import mint_org_join_proof
+
+        target = Path(home)
+        return mint_org_join_proof(
+            target,
+            issuer=issuer,
+            uid=uid,
+            keys=keys,
+            acquire_lock=lambda wait: IdentityTransactionLock.acquire(
+                target, timeout=_MINT_TIMEOUT_SECONDS if wait is None else wait
+            ),
+            busy=IdentityTransactionBusy,
+            transport=transport,
+            timeout=timeout,
+        )
 
     def refresh_access_token(
         self,
