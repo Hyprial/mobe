@@ -1,0 +1,327 @@
+#!/bin/bash
+# Reproducible, isolated iOS .app bundle packaging pipeline for Mobe mobile shell.
+# Decisions (W4c feat/mobile-packaging-verify, 2026-12-07):
+# - Enforces explicit MOBE_IOS_OUT (rejecting $HOME and any ancestor of $HOME)
+#   and target mode (simulator or device) while keeping CARGO_TARGET_DIR,
+#   GOCACHE, GOMODCACHE, GOTELEMETRY=off, XDG_CACHE_HOME, XDG_CONFIG_HOME, and
+#   TMPDIR isolated under MOBE_IOS_OUT.
+# - Aligns default MinimumOSVersion and IPHONEOS_DEPLOYMENT_TARGET to 15.0,
+#   builds and verifies gui/dist, builds Go libmobe_tailcat_mobile.a via
+#   scripts/build/build-tailcat-mobile.sh ios, cross-compiles Rust Tauri 2.12.3
+#   mobile binary (--features tauri/custom-protocol) statically linked with
+#   libmobe_tailcat_mobile.a and Apple frameworks, assembles Mobe.app with
+#   Info.plist (CFBundleIdentifier=app.mobe.mobile), PkgInfo, and gui/dist
+#   assets, runs plutil/codesign/file/otool verification, and emits manifest.json.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd)"
+
+usage() {
+    cat <<'EOF'
+usage:
+  MOBE_IOS_OUT=<dir> scripts/build/package-ios-app.sh [simulator|device]
+
+required environment variables:
+  MOBE_IOS_OUT             isolated output and cache directory (must not be $HOME or its ancestor)
+
+optional environment variables:
+  GO_BIN                   Go 1.27.4 binary (default: go)
+  CARGO_BIN                Cargo binary (default: cargo)
+  RUSTC_BIN                Rustc binary (default: rustc)
+  CARGO_HOME               Cargo home/registry cache directory (inherited if unset)
+  GOMODCACHE               Go module cache directory (default: $MOBE_IOS_OUT/go-mod)
+  MOBE_IOS_SIGN_IDENTITY   codesign identity (default: "-" ad-hoc)
+  MOBE_IOS_MIN_VERSION     Minimum iOS deployment target (default: 15.0)
+  MOBE_SKIP_GUI_BUILD      Set to 1 to reuse an already built gui/dist directory
+EOF
+}
+
+fail() {
+    printf 'package-ios-app: %s\n' "$*" >&2
+    exit 1
+}
+
+need() {
+    command -v "$1" >/dev/null 2>&1 || fail "missing required tool: $1"
+}
+
+validate_isolated_out() {
+    local raw_out="$1"
+    local caller_home="${HOME:-}"
+    local py_home
+    py_home="$(mktemp -d)"
+    local rc=0
+    env HOME="$py_home" PYTHONDONTWRITEBYTECODE=1 python3 - "$raw_out" "$caller_home" <<'PY' || rc=$?
+import os
+import sys
+
+raw_out, home = sys.argv[1], sys.argv[2]
+out_path = os.path.realpath(os.path.abspath(raw_out))
+if out_path == os.sep:
+    sys.exit("MOBE_IOS_OUT must not be filesystem root")
+if home:
+    home_path = os.path.realpath(os.path.abspath(home))
+    if out_path == home_path or home_path.startswith(out_path + os.sep):
+        sys.exit(f"MOBE_IOS_OUT must not equal or contain HOME ({home_path}): {out_path}")
+PY
+    rm -rf "$py_home"
+    return "$rc"
+}
+
+run_python() {
+    env HOME="$ISOLATED_HOME" PYTHONDONTWRITEBYTECODE=1 python3 "$@"
+}
+
+if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
+    usage
+    exit 0
+fi
+
+TARGET_MODE="${1:-simulator}"
+case "$TARGET_MODE" in
+    simulator)
+        SDK_NAME="iphonesimulator"
+        RUST_TARGET="aarch64-apple-ios-sim"
+        TAILCAT_SUBDIR="ios-iphonesimulator-arm64"
+        SUPPORTED_PLATFORM="iPhoneSimulator"
+        ;;
+    device)
+        SDK_NAME="iphoneos"
+        RUST_TARGET="aarch64-apple-ios"
+        TAILCAT_SUBDIR="ios-iphoneos-arm64"
+        SUPPORTED_PLATFORM="iPhoneOS"
+        ;;
+    *)
+        fail "unsupported iOS target mode: $TARGET_MODE (expected: simulator or device)"
+        ;;
+esac
+
+OUT="${MOBE_IOS_OUT:-}"
+[[ -n "$OUT" ]] || fail "MOBE_IOS_OUT is required and must point to an isolated directory"
+
+need python3
+validate_isolated_out "$OUT" || fail "unsafe MOBE_IOS_OUT: $OUT"
+
+[[ "$(uname -s)" == "Darwin" ]] || fail "iOS packaging requires macOS with full Xcode"
+
+GO_BIN="${GO_BIN:-go}"
+CARGO_BIN="${CARGO_BIN:-cargo}"
+RUSTC_BIN="${RUSTC_BIN:-rustc}"
+SIGN_IDENTITY="${MOBE_IOS_SIGN_IDENTITY:--}"
+MIN_IOS_VERSION="${MOBE_IOS_MIN_VERSION:-15.0}"
+
+need xcodebuild
+need xcrun
+need codesign
+need otool
+need plutil
+need file
+need shasum
+need "$GO_BIN"
+need "$CARGO_BIN"
+need "$RUSTC_BIN"
+
+xcodebuild -version >/dev/null 2>&1 || fail "full Xcode is required for iOS packaging"
+xcrun --sdk "$SDK_NAME" --show-sdk-path >/dev/null 2>&1 || fail "missing iOS SDK: $SDK_NAME"
+
+mkdir -p "$OUT"
+OUT="$(cd -- "$OUT" && pwd)"
+
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$OUT/cargo-target}"
+export GOCACHE="${GOCACHE:-$OUT/go-cache}"
+export GOMODCACHE="${GOMODCACHE:-$OUT/go-mod}"
+export GOENV="$OUT/go-env"
+export GOTELEMETRY="off"
+export GOTELEMETRYDIR="$OUT/go-telemetry"
+export XDG_CACHE_HOME="$OUT/xdg-cache"
+export XDG_CONFIG_HOME="$OUT/xdg-config"
+export npm_config_cache="$OUT/npm-cache"
+export IPHONEOS_DEPLOYMENT_TARGET="$MIN_IOS_VERSION"
+export TMPDIR="$OUT/tmp"
+ISOLATED_HOME="$OUT/home"
+ISOLATED_GO_HOME="$OUT/go-home"
+mkdir -p "$CARGO_TARGET_DIR" "$GOCACHE" "$GOMODCACHE" "$GOTELEMETRYDIR" "$XDG_CACHE_HOME" "$XDG_CONFIG_HOME" "$npm_config_cache" "$ISOLATED_HOME" "$ISOLATED_GO_HOME" "$TMPDIR"
+
+if [[ "${MOBE_SKIP_GUI_BUILD:-0}" != "1" ]]; then
+    need npm
+    npm --prefix "$ROOT/gui" run build
+    npm --prefix "$ROOT/gui" run verify:production-copy
+fi
+[[ -f "$ROOT/gui/dist/index.html" ]] || fail "missing built frontend asset: $ROOT/gui/dist/index.html"
+
+TAILCAT_OUT="$OUT/tailcat"
+env MOBE_MOBILE_OUT="$TAILCAT_OUT" \
+    GO_BIN="$GO_BIN" \
+    CARGO_BIN="$CARGO_BIN" \
+    RUSTC_BIN="$RUSTC_BIN" \
+    HOME="$ISOLATED_GO_HOME" \
+    GOCACHE="$GOCACHE" \
+    GOMODCACHE="$GOMODCACHE" \
+    GOENV="$GOENV" \
+    GOTELEMETRY="off" \
+    GOTELEMETRYDIR="$GOTELEMETRYDIR" \
+    XDG_CACHE_HOME="$XDG_CACHE_HOME" \
+    XDG_CONFIG_HOME="$XDG_CONFIG_HOME" \
+    IPHONEOS_DEPLOYMENT_TARGET="$MIN_IOS_VERSION" \
+    "$SCRIPT_DIR/build-tailcat-mobile.sh" ios
+
+TAILCAT_DIR="$TAILCAT_OUT/stripped/$TAILCAT_SUBDIR"
+TAILCAT_LIB="$TAILCAT_DIR/libmobe_tailcat_mobile.a"
+[[ -f "$TAILCAT_LIB" ]] || fail "missing built Go iOS static archive: $TAILCAT_LIB"
+
+env CARGO_TARGET_DIR="$CARGO_TARGET_DIR" \
+    RUSTC="$RUSTC_BIN" \
+    IPHONEOS_DEPLOYMENT_TARGET="$MIN_IOS_VERSION" \
+    RUSTFLAGS="-L native=$TAILCAT_DIR -l static=mobe_tailcat_mobile -C link-arg=-framework -C link-arg=CoreFoundation -C link-arg=-framework -C link-arg=Foundation -C link-arg=-framework -C link-arg=Security -C link-arg=-framework -C link-arg=SystemConfiguration -C link-arg=-lresolv" \
+    "$CARGO_BIN" build --locked --release --target "$RUST_TARGET" \
+    --features tauri/custom-protocol \
+    --manifest-path "$ROOT/clients/native/src-tauri/Cargo.toml"
+
+RUST_LIB="$CARGO_TARGET_DIR/$RUST_TARGET/release/libmobe_native_shell.a"
+RUST_BIN="$CARGO_TARGET_DIR/$RUST_TARGET/release/mobe-desktop"
+[[ -f "$RUST_LIB" ]] || fail "missing built Rust iOS static archive: $RUST_LIB"
+[[ -f "$RUST_BIN" ]] || fail "missing built Rust iOS executable: $RUST_BIN"
+
+APP_BUNDLE="$OUT/Mobe.app"
+rm -rf "$APP_BUNDLE"
+mkdir -p "$APP_BUNDLE/assets"
+
+cp "$RUST_BIN" "$APP_BUNDLE/Mobe"
+chmod +x "$APP_BUNDLE/Mobe"
+cp -R "$ROOT/gui/dist/." "$APP_BUNDLE/assets/"
+printf 'APPL????' > "$APP_BUNDLE/PkgInfo"
+
+cat > "$APP_BUNDLE/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleDisplayName</key>
+    <string>Mobe</string>
+    <key>CFBundleExecutable</key>
+    <string>Mobe</string>
+    <key>CFBundleIdentifier</key>
+    <string>app.mobe.mobile</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>Mobe</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.2.0</string>
+    <key>CFBundleSupportedPlatforms</key>
+    <array>
+        <string>$SUPPORTED_PLATFORM</string>
+    </array>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>DTPlatformName</key>
+    <string>$SDK_NAME</string>
+    <key>LSRequiresIPhoneOS</key>
+    <true/>
+    <key>MinimumOSVersion</key>
+    <string>$MIN_IOS_VERSION</string>
+    <key>UIDeviceFamily</key>
+    <array>
+        <integer>1</integer>
+        <integer>2</integer>
+    </array>
+</dict>
+</plist>
+EOF
+
+plutil -lint "$APP_BUNDLE/Info.plist" >/dev/null
+
+FILE_OUTPUT="$(file "$APP_BUNDLE/Mobe")"
+[[ "$FILE_OUTPUT" == *"Mach-O 64-bit executable arm64"* ]] || \
+    fail "unexpected format for Mobe executable: $FILE_OUTPUT"
+
+OTOOL_LOG="$OUT/otool-libraries.txt"
+otool -L "$APP_BUNDLE/Mobe" > "$OTOOL_LOG"
+
+codesign --force --sign "$SIGN_IDENTITY" --deep "$APP_BUNDLE"
+CODESIGN_LOG="$OUT/codesign-verify.txt"
+codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE" > "$CODESIGN_LOG" 2>&1
+
+MANIFEST_PATH="$OUT/manifest.json"
+run_python - "$APP_BUNDLE" "$APP_BUNDLE/Mobe" "$RUST_LIB" "$TAILCAT_LIB" "$ROOT/gui/dist/index.html" "$FILE_OUTPUT" "$OTOOL_LOG" "$CODESIGN_LOG" "$MANIFEST_PATH" "$TARGET_MODE" "$RUST_TARGET" "$SDK_NAME" "$SIGN_IDENTITY" "$MIN_IOS_VERSION" <<'PY'
+import hashlib
+import json
+import os
+import sys
+
+(
+    bundle_path,
+    bin_path,
+    rust_lib,
+    tailcat_lib,
+    index_html,
+    file_output,
+    otool_log,
+    codesign_log,
+    manifest_path,
+    target_mode,
+    rust_target,
+    sdk_name,
+    sign_identity,
+    min_ios_version,
+) = sys.argv[1:]
+
+def sha256_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+with open(otool_log, "r", encoding="utf-8") as fh:
+    otool_lines = [line.strip() for line in fh if line.strip()]
+
+with open(codesign_log, "r", encoding="utf-8") as fh:
+    codesign_lines = [line.strip() for line in fh if line.strip()]
+
+manifest = {
+    "platform": "ios",
+    "targetMode": target_mode,
+    "rustTarget": rust_target,
+    "sdkName": sdk_name,
+    "minimumOsVersion": min_ios_version,
+    "bundleIdentifier": "app.mobe.mobile",
+    "versionName": "0.2.0",
+    "bundlePath": bundle_path,
+    "executable": {
+        "path": bin_path,
+        "bytes": os.path.getsize(bin_path),
+        "sha256": sha256_file(bin_path),
+        "file": file_output,
+    },
+    "staticArchives": {
+        "libmobe_native_shell.a": {
+            "bytes": os.path.getsize(rust_lib),
+            "sha256": sha256_file(rust_lib),
+        },
+        "libmobe_tailcat_mobile.a": {
+            "bytes": os.path.getsize(tailcat_lib),
+            "sha256": sha256_file(tailcat_lib),
+        },
+    },
+    "frontendIndexSha256": sha256_file(index_html),
+    "linkedLibraries": otool_lines[1:] if len(otool_lines) > 1 else otool_lines,
+    "signing": {
+        "identity": sign_identity,
+        "adHoc": sign_identity == "-",
+        "codesignVerified": True,
+        "verifyOutput": codesign_lines,
+    },
+}
+with open(manifest_path, "w", encoding="utf-8") as fh:
+    json.dump(manifest, fh, indent=2, sort_keys=True)
+    fh.write("\n")
+PY
+
+printf 'iOS app bundle ready: %s\n' "$APP_BUNDLE"
+printf 'iOS manifest: %s\n' "$MANIFEST_PATH"
