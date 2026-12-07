@@ -27,7 +27,11 @@ $env:MOBE_TRACK = 'nightly'; irm https://dl.hyprial.com/install.ps1 | iex
 ```
 
 Only `stable`, `nightly`, and `internal` are accepted. Stable follows formal
-releases; nightly is E2E-passed or follows stable; internal follows dev. The scripts
+releases; nightly is E2E-passed or follows stable; internal follows dev. The `internal`
+track has not been republished under the new package name since the rename, so
+`MOBE_TRACK=internal` installs currently fail; see
+[KP-255](../reference/known-problems.md#kp-255-internal-轨道尚未以新包名发布轨道推进缺自动化入口).
+`stable` and `nightly` work. The scripts
 contain no package version pin. They fetch `wheel/<track>/SHA256SUMS`, require
 exactly one platform match, and verify SHA-256 before `uv tool install --force`.
 Missing manifests (including an unpopulated track), ambiguous matches, bad hashes
