@@ -154,6 +154,9 @@ display name changes. Public `message.send` delivery to the local bound UID
 uses this same queue and receipt path. Repeating the operation with the same
 idempotency key and targets returns the original receipt. A missing trusted
 account binding does not redirect this local send to a remote owner.
+`targets` advertises this same UID as `local-inbox` when the bound local
+route is available. It omits the user row without that route or binding.
+It does not register an actor or consult the old user Agent to discover a person.
 
 When an agent replies to a question from the bound UID, `message.reply` delivers
 its reply to that same local inbox in the original conversation before it

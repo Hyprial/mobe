@@ -260,17 +260,38 @@ def test_key_lookup_and_status_answer_for_a_message_to_the_owner(golden_daemon, 
     assert at_send == state() == ("fetched", "ACK_RECEIVED")
 
 
-def test_targets_list_the_owner_and_hide_user_agent_rows(golden_daemon, monkeypatch) -> None:
-    booted = boot_with_user_agent(golden_daemon, monkeypatch)
+@pytest.mark.parametrize("legacy_agent", [False, True])
+def test_targets_advertise_the_bound_uid_without_registering_any_actor(golden_daemon, monkeypatch, legacy_agent):
+    booted = boot(golden_daemon, monkeypatch, user_agent=legacy_agent)
+    app = booted.app
+    pin_owner(app, monkeypatch)
+    registry = [agent.uri for agent in app.agents.list()]
+    monkeypatch.setattr(app._local_delivery, "register_actor", lambda actor: pytest.fail(f"registered {actor}"))
+    expected = [{"targetKind": "user", "targetUri": BOUND_TARGET, "actor": BOUND_TARGET,
+                 "status": "local-inbox", "deliverable": True}]
 
-    targets = booted.app.handle("targets", {})["targets"]
+    targets = app.handle("targets", {})["targets"]
+    assert [row for row in targets if row["targetKind"] == "user"] == expected
+    assert all("mobe-user" not in row["targetUri"] for row in targets)
+    if legacy_agent:
+        assert user_agent_id_address(app) not in {row["targetUri"] for row in targets}
+    pin_owner(app, monkeypatch, "renamed")
+    assert app.handle("targets", {"kind": "user"})["targets"] == expected
+    assert [agent.uri for agent in app.agents.list()] == registry
 
-    users = [row for row in targets if row["targetKind"] == "user"]
-    assert users == [{"targetKind": "user", "targetUri": OWNER_USER, "actor": OWNER_USER,
-                      "status": "user-agent", "deliverable": True}]
-    local = user_agent_id_address(booted.app)
-    assert not any("mobe-user" in row["targetUri"] or row["targetUri"] == local
-                   for row in targets)
+
+@pytest.mark.parametrize("missing", ["binding", "issuer", "local-route"])
+def test_targets_do_not_offer_an_unusable_or_legacy_user_address(golden_daemon, monkeypatch, missing):
+    app = boot_with_user_agent(golden_daemon, monkeypatch).app
+    settings = pin_owner(app, monkeypatch)
+    if missing == "binding":
+        settings.unlink()
+    with monkeypatch.context() as patch:
+        if missing == "local-route":
+            patch.setattr(app, "_local_delivery", None)
+        elif missing == "issuer":
+            patch.setattr(app, "user_issuer", "https://other.invalid")
+        assert app.handle("targets", {"kind": "user"})["targets"] == []
 
 
 def test_user_receipt_survives_conversation_storage_outage(golden_daemon, monkeypatch) -> None:
