@@ -170,7 +170,7 @@
 | KP-182 | E2E-015 本机工作流的首个受管节点在接收任务前到期 | 待查 |
 | KP-183 | `test_smoke_cleanup.py::test_a_pid_that_cannot_be_signalled_is_reported_left_and_the_others_are_still_stopped` 本机全量偶发一次：`assert len(others) >= 2` 实得 1 | 观察（确认 1 次；原因未知；空闲与超载下都没有复现，不凭猜测改断言或时限） |
 | KP-184 | `test_enforcement_faults.py` 的 `…ends_within_a_bound[a-derivation-stuck-on-the-push-of-that-port]` 偶发失败：最后一条断言 `fault_file.exists() is False`（与同文件其余用例一起跑时约 12%–23%，单独跑约 2%） | 已修复（#152，`70d5b5d1fa`，等待本次武装的故障被消费） |
-| KP-185 | `contract/run-all.sh --isolated-only` 在 dev 上固定红（11/14）：没有 daemon 时 `message send/ack/targets` 答 `NODE_ID_NOT_CONFIGURED`，runner 期望 `DAEMON_UNAVAILABLE` | 待修（由消息/身份线决定以哪边为准；不在 #112 内） |
+| KP-185 | `contract/run-all.sh --isolated-only` 在 dev 上固定红（11/14）：没有 daemon 时 `message send/ack/targets` 答 `NODE_ID_NOT_CONFIGURED`，runner 期望 `DAEMON_UNAVAILABLE` | 待修（三条消息命令仍开，由消息/身份线决定以哪边为准；第二处 `daemon-lifecycle/run.py` 缺 `cell_delivery` 已修复，本 PR） |
 | KP-190 | tailnet 凭据的本地登记 golden 里，已签名的 hex 报文仍带改名前的产品名 | 不修（私钥不在仓库里，无法重签；重新采集时替换） |
 | KP-191 | `scripts/verify/` 另有 5 个仪器的默认仓库仍是已归档的 Forgejo 仓库 | 待裁定（`devcheck.sh` 已改，其余未动，Forgejo 读数 BLOCKED） |
 | KP-193 | 账号邀请拾取随 Casdoor 退役 | 已退役，使用显式邀请链接 |
@@ -203,6 +203,7 @@
 | KP-260 | 强制 DERP 时 Tailcat 服务端重绑后关闭挂起 | 修复候选（上游补丁，本机回归先红后绿，未合入） |
 | KP-270 | 登录刷新在锁外读凭据、发请求，并发两次会重放同一 refresh token | 修复中（本 PR：读→请求→写回整段持身份事务锁） |
 | KP-271 | issuer 已轮换但应答未写回时，本机留着旧 refresh token | 修复中（本 PR：刷新意图 + 请求预算与短链展示解耦） |
+| KP-280 | 隔离 `HOME` 下 `mobe doctor` 恒为退出码 1：`daemon-service` 按契约报 `service-account-home-mismatch` | 不修（按契约设计；隔离环境按 `--json` 的逐项检查判定） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -2039,8 +2040,16 @@
 
 - 现象：`./contract/run-all.sh --isolated-only` 报 `RESULT FAIL 11/14`。失败的是 `isolated message send fails before delivery`、`isolated message ack fails before acknowledgement`、`isolated targets fails before discovery`：runner 期望没有 daemon 的隔离 home 上这三条命令答 `DAEMON_UNAVAILABLE`。2026-12-03 在 dev `4996472318` 上实测，`mobe message send … --json` 与 `mobe message targets --json` 答的是 `NODE_ID_NOT_CONFIGURED`（`node id file is missing: <home>/node-id`），同时在 stderr 打印 `{"event": "daemon-ensure"}`。
 - 影响：跨实现契约入口在本机恒红，不能当作合入门使用；后 10 项之后的校验（wire golden、e2e 场景清单、daemon-lifecycle、http-request、mcp-tools、python-worker）因 `run-all.sh` 的 `set -eu` 根本不执行。`.github/workflows` 里没有 job 运行 `run-all.sh`，所以 dev 上没有任何门拦住它。跳过首段单独运行时还有第二处：`contract/daemon-lifecycle/run.py` 以 `TypeError: DaemonEventBridge.__init__() missing 1 required keyword-only argument: 'cell_delivery'` 退出（dev `4996472318` 同样如此；runner 文件两棵树是同一个 blob，`runtime/bridge.py` 的签名也相同）。其余五项单独运行通过：wire golden（25 个 envelope fixture、34 个 expectation、31 个 coverage tag）、e2e 场景清单（26）、http-request corpus、mcp-tools（29/29）、python-worker（frames=4 negative=14）。
-- 规避：把这几条当作已知红；需要那几项校验时分别运行 `contract/wire/golden/validate.py`、`contract/e2e/validate.py`、`contract/http-request/validate.py`、`contract/mcp-tools/run.py`、`contract/workers/python-worker/validate.py`；`daemon-lifecycle/run.py` 在补上 `cell_delivery` 之前不可用。
-- 决定：待修，不在 #112 内修。#112（hc terminal backend）不涉及消息命令、node id 与 `DaemonEventBridge` 的构造参数；改它等于改变已发布的报错先后（node id 缺失先于 daemon 不可达），需要消息/身份线决定以哪边为准：让 runner 的隔离 home 先有 node id，或让 CLI 先答 `DAEMON_UNAVAILABLE`。`daemon-lifecycle/run.py` 需要随 `cell_delivery` 参数补齐。
+- 规避：把这几条当作已知红；需要那几项校验时分别运行 `contract/wire/golden/validate.py`、`contract/e2e/validate.py`、`contract/daemon-lifecycle/run.py`、`contract/http-request/validate.py`、`contract/mcp-tools/run.py`、`contract/workers/python-worker/validate.py`。
+- 决定：待修，不在 #112 内修。#112（hc terminal backend）不涉及消息命令、node id 与 `DaemonEventBridge` 的构造参数；改它等于改变已发布的报错先后（node id 缺失先于 daemon 不可达），需要消息/身份线决定以哪边为准：让 runner 的隔离 home 先有 node id，或让 CLI 先答 `DAEMON_UNAVAILABLE`。
+- 2026-12-07 复核（dev `69546d4a00`）：`run-all.sh --isolated-only` 仍是 `RESULT FAIL 11/14`，失败的仍是上面三条消息命令。
+  - 复现：建两个空目录（不运行 `init`），按 runner 的 `env(isolated=True)` 设置 `MOBE_HOME=<空目录 1>`、`HARNESS_STATE_DIR=<空目录 2>`、`MOBE_OWNER=e2e`、`MOBE_USER_ID=ou_e2e0e2e0e2e0e2e0e2e0e2e0e2e0e2e0`、`MOBE_NETWORK_ISOLATED=1`，HOME 与 XDG 目录也指向临时目录，然后依次运行：
+    - `mobe message send --from @contract-source --to @contract-unreachable --summary probe probe --json`
+    - `mobe message ack --from @contract-source 00000000-0000-4000-8000-000000000000 --json`
+    - `mobe message targets --json`
+  - 期望（`contract/cli-blackbox/run.py` 的 `unavailable_command`）：退出码 1，`ok:false`，`code` 为 `DAEMON_UNAVAILABLE`，`error` 含 `daemon.sock` 且不含 `mobe init`。
+  - 实际：三条都是退出码 1，`ok:false`，`code` 为 `NODE_ID_NOT_CONFIGURED`，`error` 为 `node id file is missing: <MOBE_HOME>/node-id; see docs/guides/migration-im-push-by-agent-binding.md (section: node id file)`，`data` 为 `{path: <MOBE_HOME>/node-id, guide: docs/guides/migration-im-push-by-agent-binding.md}`。stderr 先打印 `{"event": "daemon-ensure"}`。运行后 `HARNESS_STATE_DIR` 里只多了 `daemon-launch.lock` 与 `daemon-launch.log`（只有一行 launch boundary），没有留下进程，`MOBE_HOME` 仍是空目录。
+- 第二处已修复（本 PR，2026-12-07）：`contract/daemon-lifecycle/run.py` 给 `DaemonEventBridge` 传入 `cell_delivery=HeadlessCellDelivery(...)`，两个回调都返回 `None`（任何 worker 都不属于 cell，不构建 headless envelope）。修复前在 dev `69546d4a00` 上单独运行以上述 `TypeError` 退出，退出码 1；修复后退出码 0，输出 `RESULT PASS daemon lifecycle: restore 2/2; status freshness/settlement; run-state 23/23; display 13/13; turn-refresh 12/12; gap-ack 4/4`。其余五项同日单独运行仍通过，e2e 场景清单现为 27 个。
 - 依据：`contract/cli-blackbox/run.py` 的 `unavailable_command`（断言 `code == "DAEMON_UNAVAILABLE"`、错误串含 `daemon.sock`）；`docs/guides/migration-im-push-by-agent-binding.md`「node id file」一节；`src/mobe/core/app/runtime/bridge.py` 的 `DaemonEventBridge.__init__`。dev 与 #112 合并树（`cdafa098d3`）逐行相同：黑盒各 11/14，daemon-lifecycle 各以同一 `TypeError` 退出。
 - 负责人：消息/身份线（node id 前置条件的所有者）。发现于 hc-intg 收口（#112）。
 
@@ -2514,3 +2523,12 @@
 - 决定：修复中，分两部分。(1) token 请求有自己的预算（30 s），短链的 3 s 只决定是否显示短链；刷新在独立线程跑，首次刷新时注册退出钩子，CLI 输出结果后在退出前最多再等 30 s，等刷新写回。(2) 发请求前把要花掉的 token 的 SHA-256（不存 token 本身）持久写进 `secrets/refresh-intent.json`。只有应答能证明结果时才删除：写回成功、确实未轮换，或 4xx 的 OAuth 错误 JSON。传输错误、5xx、非 JSON 应答和写盘失败都保留意图。下次刷新若发现意图仍指向当前 token，不再发送，报 `REFRESH_INTERRUPTED` 并提示 `mobe login`；邀请命令把它显示为 `SHORT_LINK_RELOGIN_REQUIRED`。意图指向别的 token（新登录或已写回）时视为过期并删除。discovery 失败时还没写意图，离线不会废掉本机登录。代价：issuer 前面的网关返回一次 5xx，本机也要重新登录。
 - 依据：`tests/shell/login/refresh/`。应答丢失、5xx、写盘失败三种情况下，第二次刷新不发请求，issuer 只收到一次，没有整族吊销。慢响应按比例缩小到 0.5 s 预算、1.0 s 应答，在进程内和真实 CLI 子进程里都验证了本地最终等于 issuer 当前值。修复前这些用例全部按断言失败。BetterAuth 1.7.28 支持 `refreshTokenReuseInterval`：在这个秒数内，用已轮换 token 发同样的请求会拿回存档的同一份应答，可从服务端缓解本问题。本仓库的 BetterAuth 配置未设置该项（为 0），本修复不依赖也不修改它。该结论只读了 dist 源码，未实测。
 - 负责人：User Cell 身份线。
+
+## KP-280 隔离 `HOME` 下 `mobe doctor` 恒为退出码 1：`daemon-service` 按契约报 `service-account-home-mismatch`
+
+- 现象：只要 `HOME` 不是当前账号在 passwd 里的 home，`mobe doctor --json` 的 `daemon-service` 检查就报 `status: fail`，`metrics.reason` 为 `service-account-home-mismatch`，`detail` 为 “HOME does not match the supervisor account home; changing HOME does not isolate the per-user service manager”，于是整体 `ok:false`、退出码 1。2026-12-07 在 dev `69546d4a00` 上用 `env -i` 沙箱实测（HOME、XDG、TMPDIR、`MOBE_HOME` 都指向临时目录，`MOBE_NETWORK_ISOLATED=1`）。空 home 上的结果是 0 ok / 4 warn / 2 fail，另一条 fail 是 `daemon`（还没有 daemon，属预期）。`mobe init --no-service --json` 之后是 0 ok / 6 warn / 1 fail，唯一的 fail 就是这一条。其余 warn 都来自未登录或源码 checkout 没有 sidecar，属预期。#152 的 wheel 冒烟也看到了同一条 fail。
+- 影响：只影响测试、冒烟与隔离验收。隔离 home 下 doctor 的退出码不能当作绿门，因为它永远是 1。真实账号 home 不受影响。
+- 规避：隔离 `HOME` 下按 `--json` 的逐项检查判定，不看退出码。`daemon-service` 报 `service-account-home-mismatch` 视为预期，其余各项照常判定。
+- 决定：不修，这是契约规定的行为。拒绝在任何真实管理器命令（包括只读探测）之前发生，doctor 不会替一次性的 `HOME` 去查询真实用户的管理器。要让隔离环境下 doctor 变绿，就得把这一条改成 `unknown`，这是契约变更，需要 owner 决定。
+- 依据：`contract/daemon-lifecycle/service-supervision.md` 第 39–44 行（第 43 行：“Doctor reports this as a failed `daemon-service` check with `metrics.reason`”）；`src/mobe/core/app/operations/service/identity.py` 的 `require_account_home`；`tests/daemon/application/transport/test_daemon_zenoh_failloud.py` 断言 `metrics.reason == "service-account-home-mismatch"`。相关条目：KP-093（管理器启动的 daemon 无法隔离）。
+- 负责人：per-home service line。登记人：t26d（2026-12-07，t1rd 裁定不修）。
