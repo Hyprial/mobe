@@ -1,6 +1,17 @@
 """Public operations of the daemon request edge."""
 
-__all__ = ["invoke_registered_request", "invoke_member_report"]
+__all__ = [
+    "invoke_registered_request",
+    "invoke_member_report",
+    "open_mobile_access_store",
+]
+
+
+def open_mobile_access_store(path, *, clock_ms=None, log=None):
+    """Construct the persistent mobile pairing and bearer authorization store."""
+    from .request_catalog.mobile.state import MobileAccessStore
+
+    return MobileAccessStore(path, clock_ms=clock_ms, log=log)
 
 
 def invoke_member_report(reports, method, params, *, require_handshake=False):

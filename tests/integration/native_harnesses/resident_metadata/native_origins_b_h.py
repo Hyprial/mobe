@@ -418,4 +418,8 @@ NATIVE_ORIGINS_PART = {
     "core/edge/api/request_catalog/maintenance/model_catalog.py": ("resident", ("new-module: declare the read-only model directory diagnostic",)),
     "core/edge/adapters/storage/replicated_spaces/membership/snapshot/__init__.py": ("resident", ("new-module: compute committed OrgFS member rows and revision (db853e4cac)",)),
     "core/runtime/ports/storage.py": ("resident", ("new-module: committed OrgFS member snapshot types (db853e4cac)",)),
+    "core/edge/api/request_catalog/mobile/__init__.py": ("resident", ("new-module: mobile pairing and authorization request catalog exports",)),
+    "core/edge/api/request_catalog/mobile/codec.py": ("resident", ("new-module: mobile intro and pairing canonical JSON codec and digests",)),
+    "core/edge/api/request_catalog/mobile/state.py": ("resident", ("new-module: mobile pairing state machine and persistent bearer store",)),
+    "core/edge/api/request_catalog/mobile/methods.py": ("resident", ("new-module: internal mobile pairing management request handlers",)),
 }
