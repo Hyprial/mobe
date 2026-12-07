@@ -94,7 +94,7 @@ Conditions — all of them:
   merged head, never the old one.
 
 ```bash
-tea pulls edit <wip-pr> --repo <owner>/<repo> --title "<feature> — integration branch (ready for review)"
+gh pr edit <wip-pr> --repo <owner>/<repo> --title "<feature> — integration branch (ready for review)"
 # then: hand to 质检部 (e2e-verifier) for the merge
 ```
 
