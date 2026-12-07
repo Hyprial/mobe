@@ -35,15 +35,23 @@ def test_complete_patch_required():
 EMPTY_BLOB = 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391'
 
 
-def test_empty_added_file_is_an_empty_diff():
+@pytest.mark.parametrize('status', ['added', 'removed'])
+def test_empty_added_or_removed_file_is_an_empty_diff(status):
     import json
 
-    empty = dict(filename='tests/a/__init__.py', status='added', additions=0, deletions=0, sha=EMPTY_BLOB)
-    assert json.loads(review.checked_patch(empty)) == [None, 'tests/a/__init__.py', 'added', '']
+    empty = dict(filename='tests/a/__init__.py', status=status, additions=0, deletions=0, sha=EMPTY_BLOB)
+    assert json.loads(review.checked_patch(empty)) == [None, 'tests/a/__init__.py', status, '']
     for bad in (empty | {'sha': 'c' * 40}, empty | {'additions': 1}, empty | {'status': 'modified'},
                 {key: value for key, value in empty.items() if key != 'sha'}):
         with pytest.raises(ValueError, match='diff: tests/a/__init__.py'):
             review.checked_patch(bad)
+
+
+@pytest.mark.parametrize('status', ['added', 'removed', 'modified'])
+def test_truncated_file_with_zero_counts_is_incomplete(status):
+    truncated = dict(filename='tests/a/test_b.py', status=status, additions=0, deletions=0, sha='c' * 40)
+    with pytest.raises(review.IncompletePatch, match='Missing text diff: tests/a/test_b.py'):
+        review.checked_patch(truncated)
 
 
 def test_pr_adding_an_empty_package_marker_reaches_the_model(monkeypatch):
