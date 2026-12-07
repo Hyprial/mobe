@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["mobe-core", "mobe-py", "mobe-tailcat-mobile"]
+members = ["mobe-core", "mobe-py", "mobe-tailcat-mobile", "mobe-client-core"]
 
 [workspace.package]
 version = "0.1.0"
