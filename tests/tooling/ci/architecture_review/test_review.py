@@ -394,8 +394,55 @@ def test_generated_gate_evidence_is_bound_to_the_reviewed_pair(monkeypatch, prob
         return {'jobs': [{'name': 'static', 'head_sha': SHA, 'steps': [step]}]}
 
     monkeypatch.setattr(review, 'api', api)
-    monkeypatch.setattr(review, 'trusted_reproduction_inputs', lambda candidate: candidate == merge and problem != 'untrusted-check')
-    assert review.verified_generated(pull) is (problem is None)
+    monkeypatch.setattr(review, 'changed_reproduction_inputs',
+                        lambda candidate: [review.GATE_WORKFLOW] if candidate != merge or problem == 'untrusted-check' else [])
+    if problem == 'untrusted-check':
+        with pytest.raises(review.StaleReproductionInputs):
+            review.verified_generated(pull)
+    else:
+        assert review.verified_generated(pull) is (problem is None)
+
+
+def test_changed_reproduction_inputs_lists_every_changed_input(monkeypatch):
+    import hashlib
+
+    merge = 'c' * 40
+    changed = [review.GATE_WORKFLOW, review.GENERATED_REGISTRY]
+
+    def api(path):
+        name, ref = path.removeprefix('contents/').split('?ref=')
+        assert ref == merge
+        data = (ROOT / name).read_bytes()
+        blob = hashlib.sha1(b'blob %d\0' % len(data) + data).hexdigest()
+        return {'sha': 'f' * 40 if name in changed else blob}
+
+    monkeypatch.setattr(review, 'api', api)
+    assert review.changed_reproduction_inputs(merge) == changed
+
+
+def test_changed_reproduction_inputs_get_their_own_finding(monkeypatch):
+    base, merge = 'b' * 40, 'c' * 40
+    pull = {'number': 8, 'base': {'ref': 'dev', 'sha': base}, 'head': {'sha': SHA}, 'merge_commit_sha': merge,
+            'title': 'Contract change', 'body': ''}
+    source = dict(filename='src/mobe/core/edge/api/request_catalog/example.py', status='modified',
+                  additions=1, deletions=0, patch='@@ -0,0 +1 @@\n+new')
+    generated = dict(filename='contract/daemon-request/openapi.json', status='modified', additions=1000, deletions=500)
+    gate = {'id': 55, 'event': 'pull_request', 'head_sha': SHA, 'pull_requests': [pull]}
+
+    def api(path, **_):
+        if path.startswith('actions/workflows/gate.yml/runs?'):
+            return {'workflow_runs': [gate]}
+        assert path == 'git/commits/' + merge
+        return {'parents': [{'sha': base}, {'sha': SHA}]}
+
+    changed = [review.GATE_WORKFLOW, 'scripts/ci/architecture_review.py']
+    monkeypatch.setattr(review, 'api', api)
+    monkeypatch.setattr(review, 'changed_reproduction_inputs', lambda candidate: changed if candidate == merge else [])
+    report = review.report_for(pull, [source, generated])
+    assert report['status'] == 'incomplete'
+    [finding] = report['findings']
+    assert all(part in finding for part in [*changed, merge, base, 'rebase onto current dev'])
+    assert 'reproduction not verified' not in finding
 
 
 def test_stack_review_uses_current_pr_base_and_refuses_retarget(monkeypatch):
