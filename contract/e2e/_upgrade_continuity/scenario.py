@@ -32,6 +32,17 @@
 #   already so in v0.5.5.5); ``providers`` stays empty.  The old ``providers``
 #   assertion is drift, fixed here by the same ruling (t1rd, 2026-12-07); no
 #   fallback to the old key, since no pre-rename start is supported.
+# - Automatic restart after the upgrade (t1rd ruling, 2026-12-07): the old
+#   CLI restarts through the supervisor, and the supervisor contract
+#   (contract/daemon-lifecycle/service-supervision.md, operating homes must
+#   be the account home) refuses an isolated HOME.  Only that exact refusal
+#   after a completed upgrade (UPGRADE_RESTART_FAILED, upgradeCompleted,
+#   service-account-home-mismatch, old daemon untouched) records
+#   upgrade-auto-restart as BLOCKED; the runner then stops the old daemon
+#   under its epoch and starts the new one detached with the new CLI, and the
+#   continuity checks go on.  The overall verdict stays BLOCKED, never PASS.
+#   Every other upgrade failure is still a FAIL.  The product is unchanged
+#   (KP-237); the real account-home check belongs to release acceptance.
 """Private scenario implementation; the entry owns configuration and patch seams.
 
 The explicit live entry mapping avoids a second cache or copied runtime state.
@@ -412,32 +423,48 @@ def main(_entry: dict[str, Any], /):
             # top-level upgrade command performs the transition; only calls
             # after this point use the candidate's grouped command surface.
             upgrade = _entry['mobe'](
-                executable, _entry['upgrade_command'](executable, env), env
+                executable, _entry['upgrade_command'](executable, env), env, exits=(0, 1),
             )
-            if upgrade.get("ok") is not True or upgrade.get("upgraded") is not True:
+            isolation_block = _entry['restart_blocked_by_isolation'](
+                upgrade, old_pid=old_pid, old_epoch=old_epoch, old_version=old_version,
+            )
+            facts = upgrade if isolation_block is None else isolation_block
+            if facts.get("upgraded") is not True:
                 raise AssertionError(f"mobe upgrade did not report success: {upgrade}")
-            if upgrade.get("resolvedTag") != f"v{new_version}":
+            if facts.get("resolvedTag") != f"v{new_version}":
                 raise AssertionError(f"upgrade did not report resolved tag: {upgrade}")
-            if upgrade.get("resolvedCommit") != upgraded_commit:
+            if facts.get("resolvedCommit") != upgraded_commit:
                 raise AssertionError(f"upgrade did not report resolved commit: {upgrade}")
-            if upgrade.get("restartRequired") is not False:
-                raise AssertionError(f"upgrade left a restart pending: {upgrade}")
-            restart = upgrade.get("restart")
-            if not isinstance(restart, dict):
-                raise AssertionError(f"upgrade omitted restart evidence: {upgrade}")
-            if restart.get("attempted") is not True or restart.get("restarted") is not True:
-                raise AssertionError(f"upgrade did not restart the daemon: {upgrade}")
-            before_restart = restart.get("before")
-            after_restart = restart.get("after")
-            if not isinstance(before_restart, dict) or not isinstance(after_restart, dict):
-                raise AssertionError(f"upgrade omitted before/after restart facts: {upgrade}")
-            verified_new_epoch = _entry['verify_restart_identity'](
-                before_restart, after_restart, _entry['ipc'](state, "ping", {}),
-                old_pid=old_pid, old_epoch=old_epoch,
-                old_version=old_version, new_version=new_version,
-            )
-            new_pid = after_restart["pid"]
-            epoch_source = "cli-and-daemon" if "epoch" in after_restart else "independent-daemon"
+            if isolation_block is None:
+                if upgrade.get("restartRequired") is not False:
+                    raise AssertionError(f"upgrade left a restart pending: {upgrade}")
+                restart = upgrade.get("restart")
+                if not isinstance(restart, dict):
+                    raise AssertionError(f"upgrade omitted restart evidence: {upgrade}")
+                if restart.get("attempted") is not True or restart.get("restarted") is not True:
+                    raise AssertionError(f"upgrade did not restart the daemon: {upgrade}")
+                before_restart = restart.get("before")
+                after_restart = restart.get("after")
+                if not isinstance(before_restart, dict) or not isinstance(after_restart, dict):
+                    raise AssertionError(f"upgrade omitted before/after restart facts: {upgrade}")
+                verified_new_epoch = _entry['verify_restart_identity'](
+                    before_restart, after_restart, _entry['ipc'](state, "ping", {}),
+                    old_pid=old_pid, old_epoch=old_epoch,
+                    old_version=old_version, new_version=new_version,
+                )
+                new_pid = after_restart["pid"]
+                epoch_source = "cli-and-daemon" if "epoch" in after_restart else "independent-daemon"
+            else:
+                _entry['mobe'](
+                    executable, ["daemon", "stop", "--json", "--expected-epoch", old_epoch], env,
+                )
+                _entry['mobe'](executable, ["daemon", "start", "--json"], env)
+                _entry['ps'](env)
+                new_pid, verified_new_epoch = _entry['verify_runner_restart'](
+                    _entry['ipc'](state, "ping", {}),
+                    old_pid=old_pid, old_epoch=old_epoch, new_version=new_version,
+                )
+                epoch_source = "runner-restart"
             observed = str(_entry['mobe'](executable, ["version", "--json"], env)["packageVersion"])
             if observed != new_version or observed == old_version:
                 raise AssertionError(
@@ -469,12 +496,20 @@ def main(_entry: dict[str, Any], /):
                 child_pid=old_channel_child_pid,
                 phase="upgrade-auto-restart",
             )
-            report.add(
-                "PASS",
-                "upgrade-auto-restart",
+            restart_facts = (
                 f"{old_version}/pid={old_pid} -> {new_version}/pid={new_pid} "
-                f"epoch={old_epoch}->{new_epoch} proof={epoch_source}",
+                f"epoch={old_epoch}->{new_epoch} proof={epoch_source}"
             )
+            if isolation_block is None:
+                report.add("PASS", "upgrade-auto-restart", restart_facts)
+            else:
+                report.add(
+                    "BLOCKED", "upgrade-auto-restart",
+                    "upgrade completed but the old CLI's supervisor refused the isolated HOME "
+                    "(service-account-home-mismatch, contract/daemon-lifecycle/"
+                    "service-supervision.md, KP-237); automatic restart unverifiable here, "
+                    f"runner stopped the old daemon and started the new one: {restart_facts}",
+                )
             current_identities = _entry['read_agent_identities'](
                 state, installed_python, env, owner=owner, machine=node_id,
                 names=identity_names,

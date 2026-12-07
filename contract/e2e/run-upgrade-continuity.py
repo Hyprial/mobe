@@ -245,6 +245,14 @@ def verify_restart_identity(before, after, live, **expected) -> str:
     return _installation_impl.verify_restart_identity(before, after, live, **expected)
 
 
+def restart_blocked_by_isolation(upgrade, **expected):  # type: ignore[no-untyped-def]
+    return _installation_impl.restart_blocked_by_isolation(upgrade, **expected)
+
+
+def verify_runner_restart(live, **expected) -> tuple[int, str]:  # type: ignore[no-untyped-def]
+    return _installation_impl.verify_runner_restart(live, **expected)
+
+
 def ipc(state_dir: Path, method: str, params: dict[str, object], timeout: float = 15.0):
     return _installation_impl.ipc({'json': json, 'socket': socket, 'uuid4': uuid4}, state_dir, method, params, timeout)
 
@@ -543,6 +551,8 @@ def main() -> int:
         'uuid4': uuid4,
         'upgrade_command': upgrade_command,
         'verify_restart_identity': verify_restart_identity,
+        'restart_blocked_by_isolation': restart_blocked_by_isolation,
+        'verify_runner_restart': verify_runner_restart,
         'message_summary_args': message_summary_args,
         'message_send_command': message_send_command,
         'wait_for_adapters': wait_for_adapters,

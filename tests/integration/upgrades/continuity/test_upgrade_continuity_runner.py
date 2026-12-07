@@ -192,6 +192,92 @@ def test_channel_never_listed_fails_without_reading_the_registry() -> None:
         )
 
 
+OLD = {"pid": 2809, "epoch": "e-old", "version": "0.4.0.dev0"}
+
+
+def _isolation_refusal(**changes):  # type: ignore[no-untyped-def]
+    restart = {
+        "attempted": True, "restarted": False, "before": dict(OLD),
+        "supervision": "lost", "supervisionReason": "service-account-home-mismatch",
+    }
+    data = {
+        "upgradeCompleted": True, "upgraded": True, "resolvedTag": "v0.4.0",
+        "resolvedCommit": "c" * 40, "restart": restart,
+    }
+    upgrade = {"ok": False, "code": "UPGRADE_RESTART_FAILED", "data": data}
+    for path, value in changes.items():
+        target = upgrade
+        *parents, leaf = path.split("__")
+        for key in parents:
+            target = target[key]
+        if value is _DROP:
+            target.pop(leaf)
+        else:
+            target[leaf] = value
+    return upgrade
+
+
+_DROP = object()
+
+
+def _refusal(upgrade):  # type: ignore[no-untyped-def]
+    return load_runner().restart_blocked_by_isolation(
+        upgrade, old_pid=OLD["pid"], old_epoch=OLD["epoch"], old_version=OLD["version"]
+    )
+
+
+def test_a_restarted_upgrade_is_not_an_isolation_block() -> None:
+    assert _refusal({"ok": True, "upgraded": True, "restart": {"restarted": True}}) is None
+
+
+def test_only_the_supervisor_home_mismatch_after_a_completed_upgrade_is_blocked() -> None:
+    upgrade = _isolation_refusal()
+
+    assert _refusal(upgrade) is upgrade["data"]
+
+
+@pytest.mark.parametrize("changes", [
+    {"code": "UPGRADE_FAILED"},
+    {"data__upgradeCompleted": False},
+    {"data__upgradeCompleted": _DROP},
+    {"data__upgraded": False},
+    {"data__restart__supervisionReason": "service-manager-unavailable"},
+    {"data__restart__supervisionReason": _DROP},
+    {"data__restart__attempted": False},
+    {"data__restart__restarted": True},
+    {"data__restart__after": {"pid": 3000, "version": "0.4.0"}},
+    {"data__restart__before": {**OLD, "pid": 1}},
+    {"data__restart__before": {**OLD, "epoch": "e-other"}},
+    {"data__restart__before": {**OLD, "version": "0.3.9"}},
+    {"data": _DROP},
+])
+def test_every_other_upgrade_failure_still_fails(changes) -> None:  # type: ignore[no-untyped-def]
+    with pytest.raises(AssertionError):
+        _refusal(_isolation_refusal(**changes))
+
+
+def _live(**changes):  # type: ignore[no-untyped-def]
+    return {"running": True, "phase": "serving", "pid": 3100, "epoch": "e-new",
+            "version": "0.4.0", **changes}
+
+
+def test_runner_restart_reports_the_fresh_serving_daemon() -> None:
+    assert load_runner().verify_runner_restart(
+        _live(), old_pid=OLD["pid"], old_epoch=OLD["epoch"], new_version="0.4.0"
+    ) == (3100, "e-new")
+
+
+@pytest.mark.parametrize("changes", [
+    {"running": False}, {"phase": "starting"}, {"pid": OLD["pid"]}, {"pid": True},
+    {"epoch": OLD["epoch"]}, {"epoch": ""}, {"version": OLD["version"]},
+])
+def test_runner_restart_refuses_a_stale_or_unready_daemon(changes) -> None:  # type: ignore[no-untyped-def]
+    with pytest.raises(AssertionError):
+        load_runner().verify_runner_restart(
+            _live(**changes), old_pid=OLD["pid"], old_epoch=OLD["epoch"], new_version="0.4.0"
+        )
+
+
 def test_default_upgrade_start_is_the_first_release_after_the_rename() -> None:
     runner = load_runner()
 

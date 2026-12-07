@@ -147,6 +147,19 @@ retaining `upgradeCompleted: true` plus the resolved tag and commit.
   serving replacement ping must prove the epoch change and match the reported
   PID/version. Partial, null or wrong reported epochs fail; CLI success alone
   is never generation proof.
+- Under an isolated `HOME` the old CLI's supervisor restart is refused by
+  contract (`contract/daemon-lifecycle/service-supervision.md`, operating homes
+  must be the account home; KP-237). Only the exact refusal after a completed
+  upgrade (`UPGRADE_RESTART_FAILED`, `upgradeCompleted` and `upgraded` true,
+  `supervisionReason: service-account-home-mismatch`, `before` equal to the old
+  daemon's `{pid, epoch, version}`, no `after`) records `upgrade-auto-restart`
+  as BLOCKED. The runner then stops the old daemon with
+  `mobe daemon stop --expected-epoch <old epoch>`, starts the new one detached
+  with `mobe daemon start`, requires a fresh serving daemon on the new version
+  (new PID and epoch), and continues every other assertion. The overall verdict
+  is then BLOCKED, never PASS; any other upgrade failure is a FAIL. The
+  automatic restart itself is verified on a real account home at release
+  acceptance.
 - On the upgraded deployment, an explicit `updateTrack: stable` resolves the
   movable `stable` tag as a no-op WITHOUT restarting the daemon (epoch
   unchanged), and a missing track tag (`updateTrack: nightly`) fails
