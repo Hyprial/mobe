@@ -382,10 +382,9 @@ fn run_pair_exchange<T: TunnelTransport>(
     let mut framed = FramedStream::new(stream);
     let bytes =
         serde_json::to_vec(&wire_req).map_err(|e| ClientError::InvalidRequest(e.to_string()))?;
-    let raw = framed.write_frame(&bytes, timeouts.io_ms).and_then(|()| {
-        let _ = framed.close_write();
-        framed.read_frame(timeouts.io_ms)
-    });
+    let raw = framed
+        .write_frame(&bytes, timeouts.io_ms)
+        .and_then(|()| framed.read_frame(timeouts.io_ms));
     let _ = framed.close();
     let _ = client.close();
     let val: Value =
