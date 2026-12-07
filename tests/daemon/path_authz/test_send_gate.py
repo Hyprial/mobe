@@ -15,11 +15,13 @@ import pytest
 from mobe.core.edge.adapters.platform.lark import LarkSdkGateway
 from mobe.core.app.application import DaemonApplication, DaemonRequestError
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
-from mobe.core.domain.cells.user_agent import CREATED, PRESENT, run_user_agent_ensure
+from mobe.core.domain.messaging.inbox import LocalFirstDeliveryTransport, MemoryDeliveryTransport
+from tests.daemon.conversations.user_target.user_target_support import BOUND_TARGET, pin_owner
 from tests.daemon.routing.test_route_outbound import FakeChatGateway, FakeInbox, _home
-from tests.support.identity.cell_push import bind_user_agent
+from tests.support.golden.app import OWNER_UID
+from tests.support.identity.cell_push import edit_gateway, install_cell, push_cell
 
-OWNER_TARGET = "user:alice"
+OWNER_TARGET = BOUND_TARGET
 ACTOR_NAME = "worker"
 ACTOR = f"agent:alice:sender-mac:{ACTOR_NAME}"
 SESSION = "session-worker"
@@ -48,15 +50,18 @@ def gated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         node_id="sender-mac",
         mobe_home=home,
         owner="alice",
-    **_deep_module_daemon_dependencies())
+        user_id=OWNER_UID,
+        **_deep_module_daemon_dependencies(),
+    )
+    pin_owner(app, monkeypatch, "alice")
+    app._local_delivery = LocalFirstDeliveryTransport(MemoryDeliveryTransport())
     app._inbox = FakeInbox()
     app._harnesses = object()  # type: ignore[assignment]
     app._presence = object()  # type: ignore[assignment]
     monkeypatch.setattr(
         LarkSdkGateway, "from_credentials", lambda app_id, secret, **_: gateway
     )
-    assert run_user_agent_ensure(app) in (CREATED, PRESENT)
-    bind_user_agent(app, "alicesmith-mobe-e2e", default_route="py-test")
+    edit_gateway(app, defaultRoute="py-test")
     app.handle("agent.create", {"name": ACTOR_NAME})
     app.handle(
         "session.register",
@@ -92,9 +97,15 @@ def gated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             },
         )
         app_homes[name] = agent_home
+    live_runtime = app._cell_runtime
+    for name in (ACTOR_NAME, *app_homes):
+        agent = app.agents.require(name)
+        install_cell(app, push_cell(agent, {
+            agent.uri: ("harness", None), "im": ("adapter", "alicesmith-mobe-e2e"),
+        }))
     workspace = home / "agents" / ACTOR_NAME / "workspace"
     workspace.mkdir(parents=True, exist_ok=True)
-    return {
+    yield {
         "app": app,
         "gateway": gateway,
         "home": home,
@@ -105,6 +116,7 @@ def gated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         "app_reports": home / "apps" / APP_NAME / "reports",
         "other_app_reports": home / "apps" / OTHER_APP_NAME / "reports",
     }
+    app._cell_runtime = live_runtime
 
 
 def _ipc_send(app: DaemonApplication, sender: dict[str, str], path: Path):
@@ -126,7 +138,7 @@ _SESSION = {"from": ACTOR_NAME, "sessionRef": SESSION}
 _APP_SESSION = {"from": APP_NAME, "sessionRef": APP_SESSION}
 _OTHER_APP_SESSION = {"from": OTHER_APP_NAME, "sessionRef": OTHER_APP_SESSION}
 _IMPOSTOR_SESSION = {"from": IMPOSTOR_NAME, "sessionRef": IMPOSTOR_SESSION}
-_OPERATOR = {"from": "user:alice"}
+_OPERATOR = {"from": OWNER_TARGET}
 
 
 def _refused(gated, sender: dict[str, str], path: Path) -> DaemonRequestError:
@@ -175,16 +187,17 @@ def test_unauthenticated_claim_may_attach_nothing(gated) -> None:
     assert error.data["reason"] == "caller-not-authenticated"
 
 
-def test_operator_attaches_anywhere_but_the_mobe_home(gated) -> None:
+@pytest.mark.parametrize("sender", [_OPERATOR, {**_OPERATOR, "onBehalfOf": ACTOR_NAME}], ids=["own-route", "sender-cell"])
+def test_operator_attaches_anywhere_but_the_mobe_home(gated, sender) -> None:
     (gated["outside"] / "notes.txt").write_text("operator bytes")
 
-    _ipc_send(gated["app"], _OPERATOR, gated["outside"] / "notes.txt")
+    _ipc_send(gated["app"], sender, gated["outside"] / "notes.txt")
     assert gated["gateway"].file_calls[0][1:3] == ("notes.txt", b"operator bytes")
 
     gated["gateway"].calls.clear()
     gated["gateway"].file_calls.clear()
     error = _refused(
-        gated, _OPERATOR, gated["home"] / "secrets" / "lark-alicesmith-mobe-e2e.json"
+        gated, sender, gated["home"] / "secrets" / "lark-alicesmith-mobe-e2e.json"
     )
     assert error.data["reason"] == "mobe-home"
 

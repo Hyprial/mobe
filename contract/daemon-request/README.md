@@ -220,71 +220,41 @@ omitted it and lost the response reconciles with `message.send.key_lookup`
 (the `idempotencyKey` alone), whose accepted result returns the stored
 `conversationId`; a caller that has the send response uses the returned id.
 
-`message.send` to `user:<owner>` (UA2, 2026-11-18): when the target is the
-daemon's own owner and the owner's user agent lives on this node, the message
-is an ordinary queued message: it is submitted like an agent message (same
-message id, same conversation id, `user:<owner>` kept as the stored
-recipient), delivered to this node's inbox, recorded in its conversation, and
-acknowledged by the daemon once the record was read back intact. Its delivery
-entry answers the queue in `accepted`/`queued` and adds `pushed`: whether a
-copy went to the owner's IM (R2, 2026-11-19; design
-`user-im-binding-removal-tier2` 8.1 to 8.3). The copy is decided on this node
-from the sender's own binding, never from an IM account of the person: a
-sender whose cell declares no adapter member (an unbound agent, the
-operator) is pushed by the daemon to the targets of this node's user agent
-cell (I7a, 2026-11-24): its `user` connections in document order, else
-every adapter member at its gateway's `defaultRoute`. The entry carries
-`via: "user-agent"` and folds the targets exactly as for a bound sender
-below; an empty user agent cell answers `pushed: false`,
-`pushCode: TARGET_UNRESOLVED` at once, with no wait, and a user agent cell
-that cannot be read `USER_DELIVERY_UNAVAILABLE`. A message whose sender is
-an adapter address (`adapter:`, with or without a chat segment) is never
-pushed (`pushed: false`,
-`TARGET_UNRESOLVED`, logged `pushSkipped: sender-is-adapter`). A
-sender bound to an adapter (its cell declares an adapter-role member, with
-or without an `adapter` datum) is pushed by the daemon to the chats its own
-cell names (I3, 2026-11-23): the targets of the emitting member under the
-reserved `user` label, else every adapter member at its gateway's
-`defaultRoute` when no connection in the cell carries `user`. Its entry
-carries `pushed: true`, `via: "cell"` when at least one chat was posted,
-plus `pushCode` when another was not; otherwise `pushed: false` with the
-first target's code (`TARGET_UNRESOLVED` for a target the configuration
-cannot resolve or no target at all, `USER_DELIVERY_UNAVAILABLE` when
-nothing could be sent, also when the sender's cell cannot be read,
-`USER_DELIVERY_FAILED` for a provider refusal, `SUBMIT_OUTCOME_UNKNOWN`
-when a post may have arrived). That copy is best-effort: one inline attempt,
-it never fails the queued send and nothing retries it; a bound sender is
-never rescued by the user agent cell, even when its own cell names no chat.
-There is no squire DM, no agent-bot DM by open id, no user-proxy hand-off,
-no receivers read and no receipt wait on this path, and the entry no longer
-carries `receiverAdapter` or `adapter`. A caller's own same-key replay
-finds the queued message (no second row or record entry) and pushes again
-under the same per-target keys; the platform deduplicates inside its own
-window. A message carrying a
-dispatch `role` is refused with `DISPATCH_ROLE_MISMATCH`: the user agent never
-takes work. Another owner's `user:` target keeps the push-only path over
-Zenoh to the machine that owns that person (its receiver posts it through
-its own user agent cell; no target there is `TARGET_UNRESOLVED`, a post whose
-outcome is unknown, or an unexpected error there, is `USER_DELIVERY_FAILED`
-and is not attempted again) and
-its result shape (`receiverAdapter`, `nativeMessageId`, `duplicate`). This
-owner without a queue here (no local user agent or recorder) decides the copy
-as above with nothing queued: with no user agent here an unbound sender is
-refused with `TARGET_UNRESOLVED`, a push with at least one chat
-posted answers `via: "cell"` or `via: "user-agent"` (plus `pushCode` when another chat was not),
-a cell push whose only outcome may have arrived fails with
-`SUBMIT_OUTCOME_UNKNOWN`, and no copy is refused with the first target's
-code (`TARGET_UNRESOLVED` when there is none).
-`message.reply` to `user:<owner>` is delivered to this node, recorded and
+`message.send` to this node's bound `user:u.<sub>` records the canonical
+recipient in the durable inbox. `accepted` and `queued` describe local custody,
+not an IM post. A legacy user Agent is neither an inbox nor a fallback route.
+A `role` on a user target is refused with `DISPATCH_ROLE_MISMATCH` before
+any target receives the message.
+
+A bound sender Cell can also post a platform copy. Its emitting member's
+`user` connections select the targets; when the Cell has no `user` connections,
+its adapter members use their configured default routes. Adapter-originated
+messages do not go back out. An unreadable binding or a missing route is not
+permission to choose another chat. `pushed: true` and `via: "cell"` mean that
+at least one text post succeeded. `pushCode` reports an incomplete copy;
+`SUBMIT_OUTCOME_UNKNOWN` means a post might have landed. Local custody is
+unchanged in either case.
+
+On IPC, a nonempty `resourcePaths` is admitted only for the bound local UID
+and an authorized caller. A mixed or foreign target is refused before any file
+is opened or any target is submitted. A `replyTo` cannot carry attachments.
+The daemon reads authorized file or image bytes before queuing the message.
+Each chat receives the text followed by those bytes in request order;
+`resourceDeliveries` lists only confirmed resource posts. A repeat of the same
+operation reads the push receipt, including partial results. If the receipt
+was lost after reservation, the push stays unknown. Neither case reposts to
+the old chat or to a newly configured route. Cross-owner sends remain push-only
+and do not accept local attachment paths.
+`message.reply` to the bound `user:u.<sub>` is delivered to this node, recorded and
 acknowledged, but never pushed to the owner (UA2b decision: before UA2 a
 reply to the owner never reached Lark either); `message.send` with `replyTo`
 to the owner is a send and is pushed like one. Such a reply answers
 `queued: false` (before UA2 it waited in the outbox and answered `true`), and
-`message.pending.list` for `user:<owner>` lists it until the daemon has
+`message.pending.list` for the bound UID lists it until the daemon has
 acknowledged it.
 `message.status` for such a message reports the queue only (`fetched`,
 reason `ACK_RECEIVED`, once this node's inbox holds it), never the push.
-`message.send.key_lookup` resolves a send to `user:<owner>` like an agent
+`message.send.key_lookup` resolves a send to the bound UID like an agent
 send. `targets` lists the serving account's canonical `user:u.<sub>` with
 status `local-inbox` only while the trusted binding matches and a local inbox
 route is configured. This row does not certify an IM route or a human read.
