@@ -633,7 +633,7 @@ class _IpcDispatchMixin:
         if callable(changed):
             changed("network.expose")
 
-    def _remove_exposure(self, supervisor: Any, port: int) -> None:
+    def _remove_exposure(self, supervisor: Any, port: int) -> list[dict[str, Any]]:
         """Take a port off the sidecar and out of the store, and keep it closed.
 
         The owner that enforces admission wraps ``remove`` in the enforcer's
@@ -644,6 +644,10 @@ class _IpcDispatchMixin:
         removal is asked for, nothing has changed, and the caller's error is
         the one the exposure path already reports. A host that owns no
         admission enforcement runs the step as it is.
+
+        Returns the grants the owner's revocation could not revoke, as
+        ``{org, grantId, code}`` entries; a host without enforcement revokes
+        nothing and returns none.
         """
 
         def remove() -> None:
@@ -652,9 +656,9 @@ class _IpcDispatchMixin:
 
         unexposing = getattr(self, "_service_port_unexposing", None)
         if callable(unexposing):
-            unexposing(port, remove)
-            return
+            return list(unexposing(port, remove))
         remove()
+        return []
 
     def _ipc_network_unexpose(self, params) -> Any:
         port = params.get("port")
@@ -673,7 +677,7 @@ class _IpcDispatchMixin:
                 "FORWARDING_UNAVAILABLE", "forwarding sidecar is not configured"
             )
         try:
-            self._remove_exposure(supervisor, port)
+            unrevoked = self._remove_exposure(supervisor, port)
         except ForwardingSidecarError as error:
             code = (
                 "SIDECAR_EXPOSE_UNSUPPORTED"
@@ -681,7 +685,7 @@ class _IpcDispatchMixin:
                 else "FORWARDING_UNAVAILABLE"
             )
             raise DaemonRequestError(code, str(error)) from error
-        return {"port": port, "removed": True}
+        return {"port": port, "removed": True, "unrevoked": unrevoked}
 
     def _ipc_network_peer_key(self, params) -> Any:
         address = params.get("addr")

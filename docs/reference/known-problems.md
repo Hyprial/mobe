@@ -188,6 +188,7 @@
 | KP-211 | POSIX 上只改 `HOME` 跑 pytest，服务单元保护检查仍会枚举宿主账号的服务目录 | 已用夹具 home 隔离，本机与托管 Windows 红绿通过，待晋级 |
 | KP-216 | org join 重试用例偶发在重试之前就抛出 `not-a-member: supplier went offline` | 暂不修，根因 UNKNOWN，保留断言，复现时查根因 |
 | KP-223 | 跨设备模型服务授权依赖 Magpie 授权方在转发路径上严格鉴权，撤销与到期能否生效未证明 | 已关闭（负责人 2026-12-07：模型服务的授权由 mobe service grant 负责，Magpie key 不作授权边界，不需要上游约定；已知后果见正文） |
+| KP-224 | `service.grant` 与同端口的 `network.unexpose` 并发时，grant 可能在撤销之后写入，端口以同一 kind 重新暴露后该 grant 重新生效 | 暂不修（读码推断，未复现）；unexpose 后按端口核对 grant |
 | KP-234 | 并发 `agent start` 不同 agent 时误报 `AGENT_VERSION_CONFLICT` 并丢失 `lastSessionId` | 已修复（快照交换改为按 agent 判定；8 路并发启动回归测试） |
 | KP-235 | 在线成员越多 `agent start` 结算越慢，约 50 个成员时并发启动触发 `PORT_OVERLOADED` / `SUBMIT_OUTCOME_UNKNOWN` | 已修复（agent 变更只 reconcile 被变更的 agent；E2E-021 恢复 8 路并发与 240 秒） |
 | KP-236 | 负载下向 daemon 高频发送 SIGUSR1 取栈，daemon 段错误退出 | 已修复（信号处理器只唤醒专用转储线程；部署前生产 daemon 仍不发 SIGUSR1） |
@@ -2299,6 +2300,16 @@
     - 随 grant 下发的凭据不是访问边界：撤销后接收方失去准入、无法再经转发到达该端口，凭据本身在授权方回环上是否仍有效与此无关；
     - 撤销对已建立的连接与进行中的流式请求的影响未测（UNKNOWN），由 E2E-033 的模型分支取证。
   - 后续：D4 模型分支解除阻塞。grant 文档不升版本：对 `model-gateway` 暴露照普通服务签发 grant，文档在 v1 内以可选的 `service.kind` 记录种类，grant 只对同种类的暴露生效（D4 slice 2）。E2E-033 的模型分支照常执行，验证授权范围内调用成功，以及撤销、到期后接收方被拒、托管 provider 与活动映射清退。
+- 负责人：Magpie 接入线（D4）。
+
+## KP-224 grant 与 unexpose 并发时，grant 可能在撤销之后写入并在同 kind 重新暴露后生效
+
+- 现象（读码推断，未复现）：`service.grant` 先经 `lookup_exposure` 确认端口已暴露，再读组织目录、写 grant 文档，两步之间不持有与 `network.unexpose` 共用的锁。若同一端口的 unexpose 恰好在这两步之间完成（移除暴露、`revoke_all_for_port` 撤销当时已有的 grant），之后写入的新 grant 不会被撤销，unexpose 的 `unrevoked` 里也看不到它。
+- 影响：端口未暴露期间，这份 grant 不会使任何设备获得准入。端口以相同 kind 再次暴露时（例如同 kind 换 target），派生会把它推入准入集合，接收方随即可以连入新目标。以另一种 kind 暴露时，D4 slice 2 起按 kind 准入，它不生效。
+- 同类、已修：unexpose 中 `revoke_all_for_port` 失败的 grant 以前只记日志，现在逐条列在 `network.unexpose` 的 `unrevoked` 中，`mobe org service unexpose` 会打印出来并提示如何撤销（D4 slice 2）。这些 grant 在被撤销前，同样会在同 kind 重新暴露后生效。
+- 规避：unexpose 之后、以同一 kind 重新暴露同一端口之前，用 `mobe org service grants --port <port>` 核对仍有效的 grant，并用 `mobe org service revoke <grantId> --org <org>` 逐条撤销。
+- 决定：暂不修，只登记（协调者 t1rd，2026-12-07）。要修，需要让 grant 写入与同端口 unexpose 串行，或在写入后复查暴露仍在、kind 未变；这会改动两条路径的加锁顺序，不在 D4 slice 2 的范围内。
+- 依据：`src/mobe/core/domain/cells/service_grants/service.py` 中 `grant()` 的暴露查询与 `put_service_grant` 之间没有 unexpose 的互斥；`enforcement/wiring.py` 的 `unexpose_port` 只在移除成功后调用 `forget_port`，后者调用 `revoke_all_for_port`。
 - 负责人：Magpie 接入线（D4）。
 
 ## KP-230 OrgFS 加入失败后查询偶发返回 `no-holder-online`

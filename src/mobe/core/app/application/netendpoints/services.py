@@ -199,11 +199,12 @@ class _ServiceConnectOpsMixin:
         if failure is not None:
             trigger_failed(self, method, failure)
 
-    def _service_port_unexposing(self, port: int, remove: Any) -> Any:
-        """Remove a port and revoke its admission without reopening it."""
+    def _service_port_unexposing(self, port: int, remove: Any) -> list[dict[str, Any]]:
+        """Remove a port and revoke its admission; return the grants left unrevoked."""
 
         if self._forwarding_supervisor is None or self._orgfs_runtime is None:
-            return remove()
+            remove()
+            return []
         self._start_service_admission()
         from mobe.core.domain.cells.service_grants.enforcement.wiring import unexpose_port
 
