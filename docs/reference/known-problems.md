@@ -195,7 +195,7 @@
 | KP-236 | 负载下向 daemon 高频发送 SIGUSR1 取栈，daemon 段错误退出 | 已修复（信号处理器只唤醒专用转储线程；部署前生产 daemon 仍不发 SIGUSR1） |
 | KP-237 | 隔离 `HOME` 下无法验证升级后的自动重启：旧 CLI 经 supervisor 重启，按契约报 `service-account-home-mismatch` | 不修（不改产品、不新增无监管重启路径；E2E-010 该项记 BLOCKED，真实账号 home 留给真机发布验收） |
 | KP-238 | 从 v0.5.5.5 升级时已登记的交互会话在新 daemon 上留下无载体、永不静默的 interactive 行，`agent config rebind` 被拒 | 不修（随 S9 删除 `interactive_sessions` 存储消失；S9 须在发版前合入，其验收包含此升级场景） |
-| KP-240 | 无限重试预算测试在固定时间窗内可能只观察到两次重启 | 观察（t1rd 已裁定 #162 单次 CI 时序波动；不为转绿放宽断言或盲目重跑） |
+| KP-240 | 无限重试预算测试在固定时间窗内可能只观察到两次重启 | 已修复（只改测试：每轮等到新进程启动再标记退出；原因是退出靠异步的 facts poll 观测） |
 | KP-241 | CLI group help 用例主体通过后，isolated-mobe-home teardown 偶发 ENOTEMPTY | 待修（core-restructure 线；#233 与 #221 各观察到一次） |
 | KP-250 | 发布清单恢复依赖本地候选 wheel | 待修（首次发布后增加独立恢复入口） |
 | KP-251 | PyPI 索引安装跳过定时 Lark 凭据检查 | 已知差异（显式手动检查，后续评估解耦） |
@@ -2459,6 +2459,12 @@
 - 决定：t1rd 接受 #162 这一次为时序波动，并仅授权重跑 pytest (2)。保留本条目供后续进程监管与 CI 维护者评估是否需要独立增强测试的时间测量方式。
 - 依据：失败 run `47381690974` attempt 1 pytest (2) 的 `assert 2 >= 4`；该 PR 未修改测试或 `core/app/processes` 实现；精确 SHA `1ee46c19ee2440af11512a0883e1830c63be810c` 上 12/12 独立本地 pytest 进程通过；授权 attempt-2 job `145225169769` 通过。
 - 负责人：进程监管与 CI 维护者。
+- 再次出现（2026-12-07，同一天两次，都在 pytest (2)，都卡住合并队列一轮）：#414 的 gate run 47915483472 attempt 1（job 146964058338）`assert 2 >= 4`；#416 的 gate run 47919789701 attempt 1（job 146979379138）`assert 3 >= 4`。两个 PR 都不碰这个测试或进程监管代码，重跑失败作业后都通过。
+- 原因（2026-12-07，t26d）：测试每轮把最新的进程标为退出，再调 10 次 `reconcile()`、每次睡 1 ms，即每轮只给约 10 ms 墙钟。退出要等进程 owner 的 facts poll 在它的 I/O worker 上落定、再经 observer 回到 harness actor 才被观测到，`reconcile()` 只提交 poll、不等结果（与 KP-281 查明的窗口同族）。负载下 poll 落定晚于这 10 ms，下一轮又把同一个旧进程标为退出，这一轮就白费了，6 轮只数到 2 或 3 次重启。产品行为符合设计：退出终将被观测，budget 0 照常无限重试。
+- 机制验证（2026-12-07，Linux 本机，dev `119da783d4`）：用 pytest 插件探针在每次 `PollFacts` 读完 facts 后睡固定时长，只改时序，不改逻辑。不注入：10/10 通过。20 ms：3 次中 2 次失败，都是 `assert 3 >= 4`。50 ms：3/3 失败，都是 `assert 2 >= 4`，与两次 CI 的断言一致。同一文件里另外两个测试每轮余量更大，在 50 ms 与 100 ms 注入下都通过，不在本条范围。
+- 决定：已修复（t1rd 2026-12-07 把本条提前处理，判定为只改测试）。每轮记下被标为退出的进程，持续 `reconcile()`，直到出现新进程才进入下一轮，墙钟上限 10 s，超时就以「budget 0 must keep restarting」失败。原来数重启次数的断言 `>= 4` 去掉：每一轮都必须产生新进程，否则在期限处失败。不改产品的观测与重试语义。
+- 修复验证（2026-12-07，Linux 本机）：新测试在注入 0、20、50、100 ms 下各 5/5 通过。变异：就地改产品，跑完还原并核对。让 budget 0 立刻判为失败（`_is_failed` 中 `> 0` 改为 `>= 0`）、让 budget 0 按有限预算 3 处理，新测试都失败，都在 10 s 期限处报「budget 0 must keep restarting」；不改时通过。整个文件不注入串行跑 20 遍，全部通过。
+- 登记人（再次出现与修复）：t26d（2026-12-07，t1rd 派单）。
 
 ## KP-241 CLI isolated-mobe-home teardown 偶发 ENOTEMPTY
 
