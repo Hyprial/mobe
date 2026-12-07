@@ -98,6 +98,17 @@ reply is signed for the authenticated request, including the original target. A 
 without conclusive evidence of an earlier native post leaves that operation
 pending. Public message producers switch to this internal path in UC11.
 
+The same receiving journal can reserve a local platform copy under its own
+operation key. A committed selection is necessary but not sufficient. Each
+copy permit is bound to the serving login generation and local device key;
+the active owner roster and named route must still match. Starting a replacement
+invalidates the previous installation, even if reading the new roster fails.
+A superseded installation cannot publish itself after a later one. A local
+copy freezes the configured platform account and ordered chat destinations;
+its caller checks admission before each post, including each attachment.
+These are internal admission and receipt operations, not a second public
+recipient or a way to register a device.
+
 ## Owner storage and replication
 
 Reading owner storage never creates a space. Writers choose the lowest ID among

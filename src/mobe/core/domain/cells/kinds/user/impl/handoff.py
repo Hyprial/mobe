@@ -180,11 +180,15 @@ class DeviceReceiver:
             return previous
         return self._result(request, query(request))
 
-    def deliver(self, cell: Cell, request: UserDeliveryRequest) -> UserDeliveryResult:
+    def local_selection(self, cell: Cell) -> ReceivingDevice:
         policy = ReceivingDevice.from_cell(cell)
         if policy is None:
             raise HandoffError("no selected receiver")
         self._local(cell, policy)
+        return policy
+
+    def deliver(self, cell: Cell, request: UserDeliveryRequest) -> UserDeliveryResult:
+        policy = self.local_selection(cell)
         operation, fingerprint = self._operation(request)
         try:
             admitted = self.journal.admit(policy.document(), operation, fingerprint)
