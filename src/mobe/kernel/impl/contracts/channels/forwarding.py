@@ -1,3 +1,8 @@
+# Decision notes (exposure kind, D4; architecture review of #367, 2026-12-07):
+# - The exposure kinds are a published value set: the network.expose and
+#   network.exposures schemas, the IPC check and the exposure store read the
+#   one set kept here. A layer that needs it imports it from mobe.kernel and
+#   keeps no copy of its own.
 """Dependency-free constants shared by forwarding configuration and runtime."""
 
 from __future__ import annotations
@@ -44,3 +49,6 @@ MEMBERSHIP_BUDGETS: Mapping[str, MembershipBudget] = MappingProxyType({
     "join-cli": MembershipBudget(120.0, ("join",)),
 })
 MEMBERSHIP_REPLY_MARGIN_SECONDS = 1.0
+
+MODEL_GATEWAY_KIND = "model-gateway"
+EXPOSURE_KINDS = frozenset({MODEL_GATEWAY_KIND})

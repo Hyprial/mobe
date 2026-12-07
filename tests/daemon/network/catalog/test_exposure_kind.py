@@ -4,15 +4,15 @@ import json
 
 import pytest
 
+from mobe.core.edge.api.ipc import router
+from mobe.core.edge.api.request_catalog import network as request_network
 from mobe.core.edge.api.request_catalog.network import EXPOSE, EXPOSURES
-from mobe.core.edge.api.request_catalog.network import EXPOSURE_KINDS as REQUEST_KINDS
 from mobe.core.edge.services.forwarding import (
-    EXPOSURE_KINDS as STORE_KINDS,
-    MODEL_GATEWAY_KIND,
     ExposureStore,
     ForwardingSidecarSupervisor,
+    policy,
 )
-from mobe.kernel import DaemonRequestError, ipc_errors
+from mobe.kernel import EXPOSURE_KINDS, MODEL_GATEWAY_KIND, DaemonRequestError, ipc_errors
 
 from tests.daemon.network.catalog.test_network_catalog import _Host
 from tests.daemon.network.test_network_exposure import _Controller
@@ -115,12 +115,15 @@ def test_a_sidecar_start_replays_the_wire_shape_and_skips_unknown_kinds(
         supervisor.close()
 
 
-def test_the_catalog_declares_the_kind():
-    assert dict(EXPOSE.params_schema["properties"]["kind"]) == {"type": "string"}
+def test_the_catalog_declares_the_kinds_the_store_accepts():
+    assert EXPOSURE_KINDS == {MODEL_GATEWAY_KIND}
+    declared = EXPOSE.params_schema["properties"]["kind"]
+    assert list(declared) == ["enum"] and tuple(declared["enum"]) == tuple(sorted(EXPOSURE_KINDS))
     item = EXPOSURES.result_schema["properties"]["exposures"]["items"]
-    assert tuple(item["properties"]["kind"]["enum"]) == ("model-gateway",)
+    assert tuple(item["properties"]["kind"]["enum"]) == tuple(sorted(EXPOSURE_KINDS))
     assert "kind" not in item["required"]
 
 
-def test_the_request_and_the_store_accept_the_same_kinds():
-    assert set(REQUEST_KINDS) == set(STORE_KINDS) == {MODEL_GATEWAY_KIND}
+@pytest.mark.parametrize("module", [policy, router, request_network])
+def test_every_reader_of_the_kinds_uses_the_kernel_set(module):
+    assert module.EXPOSURE_KINDS is EXPOSURE_KINDS

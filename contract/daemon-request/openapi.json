@@ -122589,7 +122589,9 @@
         },
         "properties": {
           "kind": {
-            "type": "string"
+            "enum": [
+              "model-gateway"
+            ]
           },
           "port": {
             "type": "integer"

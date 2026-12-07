@@ -28,7 +28,7 @@ from mobe.identity import (
     AgentError,
     AgentHomeError as RegistryHomeError,
 )
-from mobe.kernel import DaemonRequestError, ipc_errors
+from mobe.kernel import DaemonRequestError, EXPOSURE_KINDS, ipc_errors
 from mobe.kernel import (
     canonical_user_uri,
     DEFAULT_PEER_PORT,
@@ -47,7 +47,6 @@ from mobe.core.edge.api.ipc.params import (
     _required_string,
 )
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
-from mobe.core.edge.api.request_catalog.network import EXPOSURE_KINDS
 from mobe.core.edge.api.request_catalog.migration import (
     MIGRATED_FAMILIES,
     MIGRATED_METHODS,

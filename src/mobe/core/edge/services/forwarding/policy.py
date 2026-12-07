@@ -26,6 +26,7 @@ from pathlib import Path
 
 from mobe.core.edge.adapters.transport.network.tailcat.binary import SIDECAR_PROTOCOL_VERSION
 from mobe.kernel import (
+    EXPOSURE_KINDS,
     MEMBERSHIP_BUDGETS,
     loopback_inbound_supported,
     private_metadata_violation,
@@ -75,10 +76,6 @@ def _normalize_exposure(exposure: Mapping[str, object]) -> dict[str, object]:
         # Canonicalize the wire form "" back to the Python-side "none".
         "proxyProtocol": "none" if proxy_protocol == "" else proxy_protocol,
     }
-
-
-MODEL_GATEWAY_KIND = "model-gateway"
-EXPOSURE_KINDS = frozenset({MODEL_GATEWAY_KIND})
 
 
 def sidecar_exposure(record: Mapping[str, object]) -> dict[str, object]:
