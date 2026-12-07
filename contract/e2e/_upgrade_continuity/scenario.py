@@ -13,6 +13,10 @@
 #   daemon is launched by the old CLI's upgrade from that environment.
 # - The post-upgrade driver send needs no session: the operator CLI sends
 #   ``--from`` the driver's id address on its own authority.
+# - The old Channel still registers with the name-form address, but the
+#   daemon lists it under the agent's canonical id URI (v0.5.5.5 already
+#   does).  The expected actor is that registry address, read once the
+#   session appears; the name is display data (same ruling).
 # - Desired state records Lark connectors under ``adapters`` (schemaVersion 3,
 #   already so in v0.5.5.5); ``providers`` stays empty.  The old ``providers``
 #   assertion is drift, fixed here by the same ruling (t1rd, 2026-12-07); no
@@ -190,7 +194,8 @@ def main(_entry: dict[str, Any], /):
                 raise AssertionError(f"old daemon omitted generation epoch: {init}")
             owner = daemon.get("owner")
             node_id = daemon.get("nodeId")
-            channel_actor = _entry['local_channel_actor'](daemon)
+            channel_address = _entry['local_channel_actor'](daemon)
+            channel_name = channel_address.rsplit(':', 1)[1]
             report.add("PASS", "install-boot",
                        f"old={old_version} daemon-pid={old_pid} running")
 
@@ -219,9 +224,17 @@ def main(_entry: dict[str, Any], /):
                 executable=executable,
                 env=env,
                 root=root,
-                actor=channel_actor,
+                actor=channel_address,
                 session_ref=old_channel_ref,
                 phase=old_channel_phase,
+            )
+            channel_actor = _entry['registered_channel_actor'](
+                env,
+                session_ref=old_channel_ref,
+                read_identity=lambda: _entry['read_agent_identities'](
+                    state, installed_python, env, owner=owner, machine=node_id,
+                    names=(channel_name,),
+                )[channel_name],
             )
             _entry['wait_for_channel_current'](
                 executable,
@@ -367,7 +380,6 @@ def main(_entry: dict[str, Any], /):
                     f"{send_b.get('deliveries')}"
                 )
             stale_delivery = _entry['pending_delivery_for'](pre_pending, msg_a)
-            channel_name = channel_actor.rsplit(':', 1)[1]
             identity_names = (channel_name, _entry['SESSION_ACTOR'], _entry['DRIVER'])
             original_identities = _entry['read_agent_identities'](
                 state, installed_python, env, owner=owner, machine=node_id,

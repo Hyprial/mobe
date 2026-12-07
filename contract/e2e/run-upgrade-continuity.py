@@ -342,6 +342,13 @@ def migrated_identities(before, current):
     return _identity_impl.migrated_identities(before, current)
 
 
+def registered_channel_actor(env, *, session_ref, read_identity, timeout=30.0):
+    return _identity_impl.registered_channel_actor(
+        {'ps': daemon_ps, 'time': time}, env,
+        session_ref=session_ref, read_identity=read_identity, timeout=timeout,
+    )
+
+
 def seed_remote(
     root: Path, env: dict[str, str], host_env: dict[str, str]
 ) -> tuple[Path, Path, str, str, str]:
@@ -523,6 +530,7 @@ def main() -> int:
         'read_desired_state': read_desired_state,
         'read_agent_identities': read_agent_identities,
         'migrated_identities': migrated_identities,
+        'registered_channel_actor': registered_channel_actor,
         'refuse_unisolatable_daemon': refuse_unisolatable_daemon,
         'run': run,
         'seed_remote': seed_remote,

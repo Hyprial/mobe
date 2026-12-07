@@ -126,6 +126,72 @@ def _commit_channel_contract(work: Path, protocol: int, message: str) -> str:
     return git(work, "rev-parse", "HEAD")
 
 
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+CANONICAL = "agent:alice:node-1:a.aaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+
+def _channel_entry(listings):  # type: ignore[no-untyped-def]
+    polls = iter(listings)
+    last: list[object] = []
+
+    def ps(_env):  # type: ignore[no-untyped-def]
+        nonlocal last
+        last = next(polls, last)
+        return {"interactiveSessions": last}
+
+    return {"ps": ps, "time": _Clock()}
+
+
+def test_channel_actor_is_the_registry_address_once_the_session_is_listed() -> None:
+    identity = load_runner()._identity_impl
+    reads: list[str] = []
+    entry = _channel_entry([[], [{"sessionRef": "ref-1", "actor": CANONICAL}]])
+
+    def read_identity():  # type: ignore[no-untyped-def]
+        reads.append("read")
+        return {"uri": CANONICAL}
+
+    actor = identity.registered_channel_actor(
+        entry, {}, session_ref="ref-1", read_identity=read_identity
+    )
+
+    assert actor == CANONICAL
+    assert reads == ["read"]
+
+
+def test_channel_listed_under_another_address_is_refused() -> None:
+    identity = load_runner()._identity_impl
+    entry = _channel_entry([[{"sessionRef": "ref-1", "actor": "agent:alice:node-1:channel-probe"}]])
+
+    with pytest.raises(AssertionError, match="not its registry address"):
+        identity.registered_channel_actor(
+            entry, {}, session_ref="ref-1", read_identity=lambda: {"uri": CANONICAL}
+        )
+
+
+def test_channel_never_listed_fails_without_reading_the_registry() -> None:
+    identity = load_runner()._identity_impl
+    entry = _channel_entry([[{"sessionRef": "other", "actor": CANONICAL}]])
+
+    def read_identity():  # type: ignore[no-untyped-def]
+        raise AssertionError("registry read before the session was listed")
+
+    with pytest.raises(AssertionError, match="never listed the Channel session ref-1"):
+        identity.registered_channel_actor(
+            entry, {}, session_ref="ref-1", read_identity=read_identity, timeout=1.0
+        )
+
+
 def test_default_upgrade_start_is_the_first_release_after_the_rename() -> None:
     runner = load_runner()
 
