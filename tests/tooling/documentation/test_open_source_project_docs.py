@@ -214,5 +214,11 @@ def test_live_operating_docs_point_to_github_not_the_retired_forgejo_skill() -> 
         for pattern in ("forgejo-ops", ".forgejo/workflows", "tea pr ", "fj actions ")
         if pattern in path.read_text(encoding="utf-8")
     ]
+    offenders += [
+        f"{path.relative_to(ROOT)}:{number}: {match.group(0)}"
+        for path in live
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+        for match in re.finditer(r"\b(?:tea|fj) [a-z]+", line)
+    ]
     assert offenders == []
     assert "gh pr create" in _text("AGENTS.md")
