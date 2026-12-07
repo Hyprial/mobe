@@ -187,6 +187,7 @@
 | KP-210 | 双节点会话读取测试中，第二节点显式加入并推进一个扫描周期后，会话列表偶发为空 | 暂不修，根因 UNKNOWN，保留断言并在复现时取证 |
 | KP-211 | POSIX 上只改 `HOME` 跑 pytest，服务单元保护检查仍会枚举宿主账号的服务目录 | 已用夹具 home 隔离，本机与托管 Windows 红绿通过，待晋级 |
 | KP-223 | 跨设备模型服务授权依赖 Magpie 授权方在转发路径上严格鉴权，撤销与到期能否生效未证明 | BLOCKED（上游依赖；D4 只做不依赖上游的部分，模型分支不发布） |
+| KP-234 | 并发 `agent start` 不同 agent 时误报 `AGENT_VERSION_CONFLICT` 并丢失 `lastSessionId` | 修复中（hc-next，快照交换改为按 agent 判定） |
 | KP-240 | 无限重试预算测试在固定时间窗内可能只观察到两次重启 | 观察（t1rd 已裁定 #162 单次 CI 时序波动；不为转绿放宽断言或盲目重跑） |
 | KP-241 | CLI group help 用例主体通过后，isolated-mobe-home teardown 偶发 ENOTEMPTY | 待修（core-restructure 线；#233 与 #221 各观察到一次） |
 | KP-250 | 发布清单恢复依赖本地候选 wheel | 待修（首次发布后增加独立恢复入口） |
@@ -2307,6 +2308,15 @@
 - 现象与影响：#297 的两个提交在 pytest (4) 的该节点超时，等待脚本退出超过 30 秒。作业分别为 `47541606046/145740880319` 和 `47543863256/145755322242`（attempt 2）。旧日志只记录了测试发出 SIGINT，没有记录模拟 smoke 是否收到。
 - 依据：旧夹具先创建就绪文件，再执行 `sleep 60`。在隔离测试中暂缓执行真正的 sleep，可以观察到就绪文件已存在。相同时序下，修正后的夹具等到子进程实际进入睡眠才公布就绪，随后记录一次 SIGINT。历史 CI 失败时的进程状态未知。
 - 修复与排查：模拟 smoke 安装 SIGINT 处理器，核对 sleep 子进程的状态后才通知测试。超时信息记录打包进程、同组子进程的状态、已发送信号和模拟 smoke 实收的信号。复发时保留这些信息及作业编号，用本条测试 ID 单独复验。原有 30 秒退出期限和签名产物断言保留。
+- 负责人：hc-next。
+
+## KP-234 并发 `agent start` 不同 agent 时误报 `AGENT_VERSION_CONFLICT`
+
+- 测试 ID：`tests/daemon/application/actors/snapshot_swap/test_concurrent_snapshot_swap.py`。
+- 现象与影响：同一 daemon 上并发 `agent start` 不同的 agent 时，部分请求返回 `AGENT_VERSION_CONFLICT`（"codex session '…' could not update the agent snapshot"）。返回失败时 worker 已经在运行，`message targets` 中为 online，但 `agent list` 的 `lastSessionId` 为 null，因此调用方看到假失败，native session 记录也丢了，影响之后的 resume。隔离 daemon 加 fake codex 复现：8 个 agent、8 线程并发启动，ok=6、conflict=2；同样 8 个串行启动，8/8 ok。脚本、PAC 批量派单与 GUI 多开都可能触发。
+- 依据：启动成功后，`_record_native_session` 用 `AgentRegistryView.compare_and_swap` 写入 `last_session_id`。该方法以 agent 域的全局版本作 `expected_version`：从读取版本到域应用更新之间，任何其他 agent 的写入都会让本 agent 的交换被拒。
+- 历史规避：S8b 把 E2E-021 迁移到 `agent start` 的过程中，改为逐个串行启动 65 个成员，总时限由 240 秒提高到 420 秒。
+- 状态：修复中。快照交换改为按 agent 判定：更新命令携带调用方期望的快照，域在应用更新时与存量 agent 比较（忽略 `last_active_at_ms`），不再使用全域版本；同一 agent 的较晚写入仍会拒绝交换并保留该写入。修复合入后，E2E-021 恢复并发启动与原时限。
 - 负责人：hc-next。
 
 ## KP-240 无限重试预算测试在固定时间窗内可能只观察到两次重启
