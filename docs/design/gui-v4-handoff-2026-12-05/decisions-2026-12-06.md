@@ -76,3 +76,35 @@
 
 GLOSSARY 中 department 已由子 org 取代（J24）。原型里管理组织的分段、对象面板和编辑页统一改称「子组织」。
 产品部、研发部、设计部是示例子组织的名字，保留不变。
+
+## D8. 界面配色改用 Radix olive + mauve（2026-12-07）
+
+- 白底；侧栏、凹陷面用 Radix olive 2–4；正文用 mauve 12，次要文字 mauve 11；深色模式直接用 Radix 的深色色阶。
+- 语义色：成功 grass 11，危险 red 9/11，警告 amber，强调块 lime 9；原紫蓝改 indigo。
+- 主题三档：浅色、深色、跟随系统。入口在侧栏工具条（切换按钮）和「用户设置 → 外观」。
+- 设计系统**替换**原色板，令牌名不变、只换值，不保留两套：Hyprial/mobe-design-system#6（基于 #5）。
+  颜色不再与公司设计系统共享，`shared-foundations.json` 两侧忽略 `color/*`：Hyprial/design-system#30。
+- GUI 实现时直接用新的 `tokens.css`，不另写颜色。
+
+## D9. 编辑 Agent 与管理组织：按 cell 编辑（2026-12-07）
+
+依据 dev 588784f5 的 `agent.cell.get` / `agent.cell.update`：cell 文档是 `members[{ref, role}]` 加参数
+`cell.members.<ref>`（harness 成员的 `kind`、`model`；adapter 成员的 `adapter`）、`cell.entry`、`cell.connections[{from, on, to, route}]`，
+更新带 `expectedRevision`。
+
+- 原「运行（harness 成员）」一节改为**成员**列表：每个成员一行（名字、harness / 平台接入标签、harness 与模型或接入与路由、运行状态）。
+  可加 harness 成员、加平台接入；点开一个成员改 harness、模型、接入、默认路由，或移除（至少保留一个 harness 成员）。
+- 多于一个 harness 成员时出现**入口成员**（发给这个 Agent 的消息先到谁）。
+- **消息流向**列出 connections：「推送给你」（`on: user`，到平台接入成员，带路由）、「完成后交给」「需要帮助时问」（成员之间转交）。
+  标签 `done`、`ask` 是原型示意，dev 只规定了保留标签 `user`，其余标签由文档自定。
+- 平台接入只能绑给一个 Agent：已被别的 Agent 占用的接入显示「已绑定给 X」，不可选。
+- 工作目录不在 cell 里（`agent.list.cwd`），放在「本机运行」。
+- 保存分两步：**检查并发布**先列出将写入 cell 的改动（成员增减、字段变化、连接增减、名字等），确认后带 `expectedRevision` 写入，版本加一；
+  版本冲突时提示刷新，草稿保留。另有「放弃改动」。
+- **管理组织**复用同一个编辑页：组织名称、成员名册（所有者 / 成员、设备）、子组织（各是一个 org cell，用 `org.parent` 指向本组织，可改负责人、新建、删除），
+  同样先检查再发布。侧栏组织菜单的「管理组织」直接打开它；组织页的「成员」「子组织」分段有「编辑组织」入口。
+
+仍待定：
+
+1. 连接的标签词表（除 `user` 外）由谁定、界面上怎么命名。
+2. 组织名册与子组织在后端是 `org.*` 参数还是独立方法；dev 目前没有 `org.cell.update` 这样的带版本写入，见 gaps.md G-B8。

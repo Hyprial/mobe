@@ -33,6 +33,7 @@
 | G-B5 | 组织管理：成员、部门、机器、拓扑、文件、邀请 | 只有「概览」有内容，其余为一句占位 | `org.*`、`orgfs.*`；现有 `gui/src/features/org` | 方案中：原型已补各分段，「部门」改称子组织（D7） |
 | G-B6 | 语音模式按钮 | 「原型未接入」 | 无 | 待核对 |
 | G-B7 | 退出本机登录 | 一处走确认流程，另两处只弹提示，行为不一致 | `auth.logout` | 方案中：原型统一为先确认再退出 |
+| G-B8 | 管理组织（名册、子组织）按 cell 编辑：先检查再带版本发布 | 原型复用编辑 Agent 的 cell 编辑页（D9） | agent 侧有 `agent.cell.get/update`（带 `expectedRevision`）；org 侧现有 `org.invite` / `org.remove` / `org.publish` 等，没有带版本的 org cell 读写 | 待定：需要后端给出 org cell 的读写方法，或确认用现有 `org.*` 组合 |
 
 ### C. 只画了顺利的情况
 
