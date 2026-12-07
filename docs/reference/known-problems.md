@@ -186,7 +186,7 @@
 | KP-205 | 已接受但未完成的 stop 用例偶发未呈现 `stopping` | 修复候选，本机通过，待托管 Gate |
 | KP-210 | 双节点会话读取测试中，第二节点显式加入并推进一个扫描周期后，会话列表偶发为空 | 暂不修，根因 UNKNOWN，保留断言并在复现时取证 |
 | KP-211 | POSIX 上只改 `HOME` 跑 pytest，服务单元保护检查仍会枚举宿主账号的服务目录 | 已用夹具 home 隔离，本机与托管 Windows 红绿通过，待晋级 |
-| KP-216 | org join 重试用例偶发在重试之前就抛出 `not-a-member: supplier went offline` | 暂不修，根因 UNKNOWN，保留断言，复现时查根因 |
+| KP-216 | org join 重试用例偶发在重试之前就抛出 `not-a-member: supplier went offline` | 已修（(b) 产品修复；(a) 用例不再依赖真实时钟） |
 | KP-223 | 跨设备模型服务授权依赖 Magpie 授权方在转发路径上严格鉴权，撤销与到期能否生效未证明 | 已关闭（负责人 2026-12-07：模型服务的授权由 mobe service grant 负责，Magpie key 不作授权边界，不需要上游约定；已知后果见正文） |
 | KP-234 | 并发 `agent start` 不同 agent 时误报 `AGENT_VERSION_CONFLICT` 并丢失 `lastSessionId` | 已修复（快照交换改为按 agent 判定；8 路并发启动回归测试） |
 | KP-235 | 在线成员越多 `agent start` 结算越慢，约 50 个成员时并发启动触发 `PORT_OVERLOADED` / `SUBMIT_OUTCOME_UNKNOWN` | 已修复（agent 变更只 reconcile 被变更的 agent；E2E-021 恢复 8 路并发与 240 秒） |
@@ -2209,12 +2209,14 @@
 
 - 用例 `tests/daemon/orgfs/join/test_supplier_presence.py::test_org_join_retries_mid_page_presence_loss_without_half_joined_state[callbacks-incomplete-2]`。
 - 现象：用例在第 142 行调用 `OrgNetworkService._join_with_retry`。预期是第一次 join 因 holder 中途离线而失败，注入的 `sleep` 被调用一次并恢复 presence，第二次 join 成功。实际上 `OrgFsError: not-a-member: supplier went offline` 直接从 `_join_with_retry` 抛出（经 `OrgFsRuntime._ask_lifecycle` 转抛），用例失败。日志只打印了错误码和消息，没有打印 `details`，所以 `reason` 字段未知。
-- 依据：2026-12-07 #383（不改 `src/`）的 Gate `47812524576` 第 1 次尝试，`pytest (3)` job `146606332986`：本分片 1 failed、8076 passed。用 `--failed` 只重跑失败作业的第 2 次尝试通过。该 job 的日志没有这条用例的耗时。
-- 影响：目前只见于这条测试，CI 分片偶发变红。如果生产路径上存在同一机制，org join 会在可重试的 holder 离线后直接失败而不重试；对用户的实际影响为 UNKNOWN。
-- 候选机制（都未证明）：
-  - (a) 截止时间：用例的 `join_timeout_seconds=1.0`。`_join_with_retry` 遇到可重试的错误（`reason` 为 `supplier-not-online`）时，如果第一次 join 本身已耗尽 1 秒，就不再 `sleep`，直接抛出。CI 分片负载重时，第一次 join 可能超过 1 秒。
-  - (b) presence 检查前后不一致：`composition/state/sync.py` 中，第一次检查 `_supplier_online(holder)` 为假时，才生成这条消息的错误；`_join_error` 随后会再查一次 `_supplier_online`。两次检查之间如果 supplier 恢复在线，生成的错误码仍是 `not-a-member`、消息不变，但不带 `reason: supplier-not-online`，`_join_with_retry` 会把它当作不可重试并立即抛出。`callbacks-incomplete` 这一类中断由 reader 的传输重建引起，重建可能在用例调用 `recover()` 之前自行完成，这与只在 `callbacks-incomplete` 参数上失败相符，但只出现过一次，不足为证。
+- 依据：2026-12-07 #383（不改 `src/`）的 Gate `47812524576` 第 1 次尝试，`pytest (3)` job `146606332986`：本分片 1 failed、8076 passed。用 `--failed` 只重跑失败作业的第 2 次尝试通过。作业日志没有这条用例的耗时；JUnit 产物（分片 3，产物 `16056723890`）记录了它：这条用例用时 1.141 s，同文件其余 7 条为 0.081–0.179 s，第 2 次尝试（产物 `16059791546`）里同一条用时 0.109 s。
+- 影响：目前只见于这条测试，CI 分片偶发变红。(b) 在生产路径上的影响为 UNKNOWN：窗口是同一次 join 里对同一 presence 的两次连续读取之间，已证明可达，未测量出现频率。#383 那次失败归于 (a)，见下。
+- 结论（2026-12-07，两个候选机制都已查清）：
+  - (b) 已由确定性测试证明，并已修复。`composition/state/sync.py` 的 `_fill_joined_space` 在拉取结束后发现 holder 离线时，原先调用 `_join_error`，它会再查一次 `_supplier_online(holder)`；两次检查之间 supplier 恢复在线，错误码仍是 `not-a-member`、消息不变，但不带 `reason: supplier-not-online`，`_join_with_retry` 把它当作不可重试并立即抛出。修复后该分支直接用第一次的观察构造可重试错误（`_supplier_offline_error`），不再查第二次；`_join_error` 只剩同步失败那条路径的调用，行为不变。新测 `tests/daemon/orgfs/join/test_join_error_classification.py` 把恢复注入两次检查之间，在未修复的代码上 20 次运行全部失败，修复后 20 次全部通过。
+  - (b) 不能解释 #383 那次失败。更正：原先写的「`callbacks-incomplete` 这一类中断由 reader 的传输重建引起，重建可能在用例调用 `recover()` 之前自行完成」不成立。这条用例的测试支撑里没有让重建自行结束的来源：`StateNetwork.rebuilding` 只由用例的 `begin_rebuild` 和 `recover()` 改写，而 `recover()` 只在注入的 `sleep` 里运行，`sleep` 又只在第一次 join 抛出可重试错误之后才被调用。所以第一次 join 期间 presence 对所有 peer 恒为离线，不存在由离线变在线的翻转。
+  - #383 的失败归于 (a)：用例的 `join_timeout_seconds=1.0`，`_join_with_retry` 遇到可重试的错误时，如果已过截止时间就原样抛出、不再 `sleep`；JUnit 记录的 1.141 s 大于 1.0 s。这是推断：失败记录只打印了错误码和消息，没有打印 `details`，`reason` 未知；依据是用时，以及同一用例在截止时间为 0 时抛出同样的错误且带 `reason: supplier-not-online`。
 - 规避与决定：暂不修，保留原断言；再次复现时查根因（2026-12-07 决定）。复现时先取 `details`（有没有 `reason`）和第一次 join 的耗时，前者区分 (b)，后者区分 (a)。不靠放宽断言或只加大超时来消除失败。
+- 更新（2026-12-07，负责人裁定）：(b) 按上文修复。(a) 只改用例：`join_timeout_seconds` 由 `1.0` 改为 `30.0`。这条用例测的是重试分类与 join 之后的完整性，不是截止时间；`sleep` 是注入的，改大不增加任何实际等待，只是去掉用例对真实时钟（`time.monotonic()`）和 CI 负载的依赖。其余断言一字未改：仍然要求恰好重试一次，仍然检查完整性。这不违反「不靠只加大超时来消除失败」：被禁止的是用更大的超时掩盖产品问题，这里没有放宽任何断言，把 `_join_with_retry` 改成遇到可重试错误也直接抛出时用例照样失败。不为测试给产品代码注入时钟。生产路径上 (a) 的含义：真实的 join 慢于截止时间时不重试。这是既有设计语义，本条不改。
 - 负责人：org-cell 线。
 
 ## KP-220 pytest shard 1 在 99% 时超时，缺少四个用例的完成记录
