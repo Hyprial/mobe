@@ -42,7 +42,8 @@ uv run --locked --python 3.12 python contract/e2e/run-lark-app-onboarding.py
 # E2E-007:四个 Lark adapter 恢复 online(不需要真实凭据,但同族,一并跑)
 uv run --locked --python 3.12 python contract/e2e/run-four-lark-adapters.py
 ```
-或整条 credentialed 闸门:`fj actions dispatch e2e-macos-credentialed.yml <当前 dev tip 或 tag>`。
+整条 credentialed 闸门原为 Forgejo 的 `e2e-macos-credentialed.yml`,尚未迁到 GitHub(`.github/workflows/` 无对应 workflow);
+需要时先补迁移,不要再按旧 `fj` 命令执行。
 
 ### 通过判据
 - **E2E-004**:用户请求到达预期 actor(OnIt 之前);adapter 回复是**带路由头的原生 reply**;
@@ -136,7 +137,7 @@ MOBE_NETWORK_ISOLATED=1 uv run --python 3.12 pytest -q \
 本轮 dev 的 worker crash、daemon 启动无进展、分片 max-time、settlement/help
 teardown、freshness/Git 环境依赖、isolated contracts、原生引擎及 3.15t 已触发本目标。
 任一未归属失败、缺少完整 CI 终态或残余 KP 缺少决定/owner，目标继续执行；
-协调者失联时，接手者从本条、设计、known-problems 和最新 Forgejo job 接续，不重新猜测旧现场。
+协调者失联时，接手者从本条、设计、known-problems 和最新 CI job(GitHub Actions,`gh run list`)接续，不重新猜测旧现场。
 
 ### 执行步骤与命令摘要
 
@@ -168,8 +169,8 @@ teardown、freshness/Git 环境依赖、isolated contracts、原生引擎及 3.1
    共享 fixture 的唯一 owner；Terra完成小 PR施工。相关失败必须修复或明确 BLOCKED，
    不把本地通过冒充真实平台 CI。macOS arm64引擎门继续修；Linux arm64只调查、不修、不删，
    待Allen平台决定。既有Linux arm64三连PASS与其他SHA取消/等待分别保留。
-4. 合入后固定最终 dev 版本及测试/workflow/依赖/runner配置，在 Forgejo Actions 对该冻结ref
-   显式触发 `gate-python.yml` 的 `workflow_dispatch`，核对plan为full、全部checks/unit及四个pytest
+4. 合入后固定最终 dev 版本及测试/workflow/依赖/runner配置，在 GitHub Actions 对该冻结ref
+   显式触发全量 `nightly-full.yml`(`gh workflow run nightly-full.yml --ref <ref>`)，核对plan为full、全部checks/unit及四个pytest
    shards有终态；同时执行适用的GUI/契约/原生引擎门并保存清单。按当前
    `native-conformance.yml`核对reference-abi，以及各原生平台三次CONFORMANCE PASS；
    3.15t按既有非阻断探针单列结果。重复完整周期五次，任何代码/测试/workflow/依赖/runner配置变化
@@ -200,7 +201,7 @@ teardown、freshness/Git 环境依赖、isolated contracts、原生引擎及 3.1
 
 ### 负责人和当前证据
 
-主协调者负责Forgejo小PR、合入审计与最终闭环；Astra负责架构/协同，Sol负责独立验收，Terra负责施工。
+主协调者负责小PR、合入审计与最终闭环；Astra负责架构/协同，Sol负责独立验收，Terra负责施工。
 平台决定由Allen负责；具体残余项由known-problems中的模块/runner责任role承接。
 已取得旧基线若干局部候选红绿与独立验收，真实macOS官方依赖获取/三连conformance仍BLOCKED，
 新基线五次完整CI窗口尚未建立。本目标继续执行，不能宣告完成。
