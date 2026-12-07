@@ -15,6 +15,7 @@ from mobe.core.app.application.ports import (
     RoutineSchemaPortError,
 )
 from mobe.core.domain.messaging.dispatch.admission import dispatch_gate
+from mobe.core.app.configuration.identity import bound_user_uid
 from mobe.core.app.identity.impl.alias_resolver import AliasSurface
 from mobe.kernel import (
     canonical_agent_uri,
@@ -33,6 +34,13 @@ from mobe.core.edge.api.ipc.params import (
 
 class _RoutinesMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
+
+    def _routine_owner_notification_target(self) -> str:
+        """Prepare the bound owner's uid target; do not change existing Routine delivery."""
+        uid = bound_user_uid(self.mobe_home, self.owner, self.user_id, self.user_issuer)
+        if uid is None:
+            raise DaemonRequestError(ipc_errors.TARGET_UNRESOLVED, "routine owner has no trusted uid binding")
+        return canonical_user_uri(uid)
 
     def _migrate_stored_routine_address(self, name: str) -> str | None:
         """Resolve one bare actor name against THIS machine's agents registry.

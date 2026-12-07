@@ -115,19 +115,12 @@ def _visible_start_failure(
 class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
     """Application cluster mixin; the state owner is DaemonApplication."""
 
-    def _record_claude_native_session(
+    def _record_native_session(
         self, spec: HarnessLaunchSpec, actor_uri: str, prior_agent: Any
     ) -> None:
-        """Persist a headless Claude worker's native session ref on its agent.
+        """Record the default member's reported ref on the same agent incarnation."""
 
-        Kept out of ``_ipc_lifecycle_start`` itself (release/v0.5.5.3.4 into
-        release/v0.5.5.4, per Allen 2026-11-07); it lives in this mixin again
-        since the UUID-addressing merge grew agents_registry past the
-        structural line limit.  Behaviour is the 0.5.5.3.4 one: same
-        incarnation only, compare-and-swap or refuse.
-        """
-
-        if spec.harness != "claude" or not spec.headless or self._harnesses is None:
+        if prior_agent is None or self._harnesses is None:
             return
         native_ref = session_ref_for(
             self._harnesses.session_refs(),
@@ -138,8 +131,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         current_agent = self.agents.get(actor_uri)
         if (
             native_ref is not None and current_agent is not None
-            and current_agent.last_harness == "claude"
-            and prior_agent is not None
+            and current_agent.last_harness == spec.harness
             and current_agent.entity_token == prior_agent.entity_token
         ):
             replacement = replace(current_agent, last_session_id=native_ref)
@@ -148,7 +140,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             ):
                 raise DaemonRequestError(
                     ipc_errors.AGENT_VERSION_CONFLICT,
-                    f"Claude session {native_ref!r} could not update the agent snapshot",
+                    f"{spec.harness} session {native_ref!r} could not update the agent snapshot",
                 )
 
     def _start_lifecycle_manager(
@@ -622,6 +614,8 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         self, method, params, *, expected_entity_token: str | None = None,
         retained_stopped_launch: HarnessLaunchSpec | None = None,
         exclude_stored_pi_approval: bool = False,
+        handover_sources: tuple[tuple[str, str | None], ...] = (),
+        handover_entity_token: str | None = None,
     ) -> Any:
         resume_preflight = method == "lifecycle.resume.preflight"
         if not resume_preflight and params.get("executionRuntime") is not None:
@@ -746,7 +740,11 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             )
         if resume_ref is not None:
             self._require_resumable_session(spec, resume_ref)
-        self._prepare_managed_agent_home(registered_agent)
+        home_receipt = self._prepare_managed_agent_home(registered_agent)
+        if not spec.headless and spec.harness == "codex":
+            from .agent_start.preflight import check_codex_launch
+
+            check_codex_launch(self, spec, registered_agent, home_receipt)
         self._create_record_before_start(
             spec, fenced=expected_entity_token is not None
         )
@@ -799,7 +797,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         try:
             target = replace(
                 self._lifecycle_spec(spec), expected_entity_token=expected_entity_token,
-                retained_stopped=retained_stopped_launch,
+                retained_stopped=retained_stopped_launch, defer_handover=bool(handover_sources),
             )
             if expected_entity_token is None:
                 operation = LifecycleOperation.create(operation_id, target)
@@ -833,9 +831,14 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                     spec, resume_error, last_error=last_error
                 ) from resume_error
         readiness_confirmed = self._observe_start_readiness(spec.harness, name, member=spec.member)
+        if readiness_confirmed and handover_sources:
+            from .agent_start.orchestrator import confirm_member_handover
+            confirm_member_handover(self, spec, operation_id, handover_entity_token, handover_sources)
         nudge_member_reconcile(self, spec.name)
-        if not named_member:
-            self._record_claude_native_session(spec, actor_uri, prior_agent)
+        if readiness_confirmed and prior_agent is not None:
+            if not named_member:
+                self._record_native_session(spec, actor_uri, prior_agent)
+            self.agents.record_activity(prior_agent.uri, expected_entity_token=prior_agent.entity_token)
         handover = (
             HandoverNotice(
                 actor=prior_agent.actor,
@@ -935,7 +938,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 for adapter in state.adapters:
                     self._lark_client.stop(adapter.name)
                     removed.append(f"{adapter.provider}:{adapter.name}")
-            for spec in state.harnesses:
+            for spec in state.harnesses_to_stop():
                 operation_id = f"lifecycle-down:{uuid4().hex}"
                 self._run_lifecycle_operation(
                     LifecycleOperation.deactivate(operation_id, self._lifecycle_spec(spec))
@@ -964,7 +967,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                     lookup.append(self._agent_name_for(target))
                 return lookup[0]
 
-            for spec in state.harnesses:
+            for spec in state.harnesses_to_stop():
                 named = target == spec.name or resolved_name() == spec.name
                 if (
                     harness is None

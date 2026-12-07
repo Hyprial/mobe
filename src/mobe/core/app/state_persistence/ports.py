@@ -49,6 +49,7 @@ from .commands import (
     CompleteSessionAgentEffect,
     ConfirmDomainReceipt,
     ConfirmHarnessLifecycle,
+    ConfirmMemberHandover,
     DesiredQuery,
     ExpireInterruptedReceipts,
     FailHarnessRemoval,
@@ -315,7 +316,13 @@ class _Generation:
             elif isinstance(command, ConfirmHarnessLifecycle):
                 result = self.desired.confirm_harness_lifecycle(
                     command.attempt_token, command.resource_token, command.spec,
-                    generation=command.generation, version=command.version,
+                    generation=command.generation, version=command.version, defer_handover=command.defer_handover,
+                )
+                self.projection.publish(self.desired.published_state())
+            elif isinstance(command, ConfirmMemberHandover):
+                result = self.desired.confirm_member_handover(
+                    command.name, command.member, command.harness,
+                    command.attempt_token, command.resource_token, command.sources,
                 )
                 self.projection.publish(self.desired.published_state())
             elif isinstance(command, CompleteHarnessLifecycle):
@@ -478,7 +485,7 @@ class _Generation:
                                     ClaimInteractiveSession, ClaimInteractiveWithAgentEffects,
                                     UnregisterInteractiveSession, RecordSessionAgentEffects,
                                     CompleteSessionAgentEffect,
-                                    ConfirmHarnessLifecycle,
+                                    ConfirmHarnessLifecycle, ConfirmMemberHandover,
                                     CompleteHarnessLifecycle,
                                     RecordHarnessLifecycleFailure,
                                     RollbackHarnessLifecycle, FailHarnessRemoval,
@@ -728,15 +735,20 @@ class _DesiredPort(ServiceDesiredPortMixin):
 
     def confirm_harness_lifecycle(
         self, attempt_token: str, resource_token: str, spec: HarnessLaunchSpec,
-        *, generation: int | None = None, version: int | None = None,
+        defer_handover: bool = False, *, generation: int | None = None, version: int | None = None,
     ) -> bool:
         return self._owner._call(
             ConfirmHarnessLifecycle(
                 f"state-harness-confirm-{uuid4().hex}", attempt_token,
                 resource_token, _snapshot_payload(spec),  # type: ignore[arg-type]
-                generation, version,
+                generation, version, defer_handover,
             )
         )
+
+    def confirm_member_handover(self, name, member, harness, attempt_token, resource_token, sources) -> bool:
+        return self._owner._call(ConfirmMemberHandover(
+            f'state-handover-{uuid4().hex}', name, member, harness, attempt_token, resource_token, sources,
+        ))
 
     def complete_harness_lifecycle(
         self, attempt_token: str, resource_token: str,

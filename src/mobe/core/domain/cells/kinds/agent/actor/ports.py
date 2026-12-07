@@ -195,12 +195,14 @@ class BindAgentCommand:
 class ReleaseAgentCommand:
     correlation_id: str
     actor: str
+    expected_revision: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class RecordAgentActivityCommand:
     correlation_id: str
     actor: str
+    expected_entity_token: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -522,6 +524,7 @@ class AgentBindingProjection:
     session_id: str | None
     bound_at_ms: int
     revision: int
+    operation_id: str | None = None
 
     def to_payload(self) -> dict[str, object]:
         return {

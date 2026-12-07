@@ -172,9 +172,8 @@ sending only text is forbidden.
    2. [REAL ENV] Seed conversation context: a roundtrip that hands the agent
       an unguessable token `CTX<nonce>` and demands a fixed marker reply.
    3. Snapshot the agent record: `uri`, `createdAtMs`,
-      `lastHarness == "claude"`, `lastSessionId` (the managed headless path
-      records no session id today, so this clue may be null; an interactive
-      leg would record one — the assertion pins whatever was recorded).
+      `lastHarness == "claude"`, and `lastSessionId`. A confirmed default member
+      that reports a native session ref records that ref on the agent.
    4. `mobe agent stop claude e2e013-morph`, then `mobe agent start pi --name e2e013-morph
       --headless -- --provider <vendor> --model <model>` — same name, new
       harness.
@@ -304,8 +303,8 @@ sending only text is forbidden.
   unchanged, exactly one record throughout.
 - The switch emits `harnessHandover` exactly once (absent on first start and
   on a same-harness restart): `previousHarness` names the harness being left,
-  `previousSessionId` equals the recorded clue (null on today's managed
-  headless path), `contextCarriedOver` is `false`, and the notice text names
+  `previousSessionId` equals the recorded native session ref,
+  `contextCarriedOver` is `false`, and the notice text names
   both harnesses.
 - `lastHarness` tracks the new binding after the switch.
 - [REAL ENV] Conversation context does not carry across the switch: a token

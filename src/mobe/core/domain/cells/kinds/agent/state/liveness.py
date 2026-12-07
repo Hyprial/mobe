@@ -67,6 +67,7 @@ class AgentBinding:
     session_id: str | None
     bound_at_ms: int
     revision: int
+    operation_id: str | None = None
 
     @property
     def key(self) -> tuple[str, str]:
@@ -266,6 +267,7 @@ class AgentLiveness:
         harness: str,
         runtime: str,
         session_id: str | None = None,
+        operation_id: str | None = None,
     ) -> AgentBinding:
         """Record which harness/session now speaks for ``actor``."""
 
@@ -278,13 +280,16 @@ class AgentLiveness:
                 session_id=session_id,
                 bound_at_ms=time.time_ns() // 1_000_000,
                 revision=revision,
+                operation_id=operation_id,
             )
             self._binding_revisions[actor] = revision
             self._bindings[actor] = binding
             return binding
 
-    def release(self, actor: str) -> AgentBinding | None:
+    def release(self, actor: str, *, expected_revision: int | None = None) -> AgentBinding | None:
         with self._binding_lock:
+            if expected_revision is not None and self._binding_revisions.get(actor) != expected_revision:
+                return None
             self._heartbeats.pop(actor, None)
             binding = self._bindings.pop(actor, None)
             if binding is not None:

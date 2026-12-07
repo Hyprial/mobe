@@ -58,7 +58,7 @@ from mobe.identity import (
 )
 
 
-from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary import _DirectoryCommand, _DirectoryEffect, _DirectoryEffectBatch, _SpaceMetaWatcher
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary import _DirectoryCommand, _DirectoryEffect, _DirectoryEffectBatch
 
 
 def _directory_sync_jitter() -> float:
@@ -597,21 +597,12 @@ class RuntimeDirectory:
             )
 
 
-    def _device_owner_index(self, directory_space: str) -> dict[str, str]:
-        """Map every known device id to its owning member principal.
+    def _scan_device_owner_index(self, directory_space: str) -> dict[str, str]:
+        """Resolve live and deleted device rows to their owning principals.
 
-        Live rows come from the directory projection; rows a removal deleted
-        survive as trash history and keep naming their owner, so a removed
-        member's node resolves (and then fails the membership check) instead
-        of masquerading as an unknown device.  The index is cached until the
-        directory space's member table changes, which is exactly when a
-        resolved principal's membership can flip.
+        Trash history retains the owner of a removed device so its principal
+        still reaches the current membership check.
         """
-
-        with self._supplier_device_lock:
-            cached = self._supplier_device_owners.get(directory_space)
-        if cached is not None:
-            return cached
         index: dict[str, str] = {}
         try:
             owner_dirs = self.facade.listdir(directory_space, DIRECTORY_DIR)
@@ -654,20 +645,7 @@ class RuntimeDirectory:
             except ValueError:
                 continue
             index.setdefault(parts[3].removesuffix(".json"), principal)
-        with self._supplier_device_lock:
-            if directory_space not in self._supplier_device_owners:
-                self._supplier_device_owners[directory_space] = index
-                meta_source: _SpaceMetaWatcher = self.facade
-                watch = meta_source.watch_meta(
-                    directory_space,
-                    lambda: self._invalidate_device_owner_index(directory_space),
-                )
-                self._supplier_device_watches[directory_space] = watch
-            return self._supplier_device_owners[directory_space]
-
-    def _invalidate_device_owner_index(self, directory_space: str) -> None:
-        with self._supplier_device_lock:
-            self._supplier_device_owners.pop(directory_space, None)
+        return index
 
     def _supplier_became_online(self, transition: ActorOnlineTransition) -> None:
         # Presence replays agents as well as hosts. Discard unrelated identities

@@ -96,6 +96,8 @@ class WholeTerminalTurns:
         read_thread: Callable[[], dict[str, object]],
         record: TurnReport,
         owned: Callable[[str], bool] | None = None,
+        previously_open: tuple[str, ...] = (),
+        verify_snapshot: Callable[[dict[str, object]], None] | None = None,
         retry_seconds: float = 1.0,
         log: LogSink | None = None,
     ) -> None:
@@ -104,6 +106,7 @@ class WholeTerminalTurns:
         self._read_thread = read_thread
         self._record = record
         self._owned = owned
+        self._verify_snapshot = verify_snapshot
         self._retry_seconds = retry_seconds
         self._log = log
         self._events: queue.Queue[object] = queue.Queue(
@@ -116,8 +119,10 @@ class WholeTerminalTurns:
         self._gap_started_ms: int | None = None
         self._coverage_gaps = 0
         self._next_subscribe_at = 0.0
-        self._open: OrderedDict[str, None] = OrderedDict()
-        self._reported: OrderedDict[tuple[str, str], None] = OrderedDict()
+        self._open: OrderedDict[str, None] = OrderedDict.fromkeys(previously_open)
+        self._reported: OrderedDict[tuple[str, str], None] = OrderedDict.fromkeys(
+            (turn_id, "started") for turn_id in previously_open
+        )
         self._pending_report: tuple[str, str, str | None] | None = None
         self._worker = threading.Thread(
             target=self._run,
@@ -277,6 +282,8 @@ class WholeTerminalTurns:
         self._reconcile(thread)
 
     def _reconcile(self, thread: dict[str, object]) -> None:
+        if self._verify_snapshot is not None:
+            self._verify_snapshot(thread)
         current = {
             turn["id"]
             for turn in _turns(thread)
@@ -296,7 +303,8 @@ class WholeTerminalTurns:
                 if status in _END_STATUSES:
                     self._observe_end(turn_id, status)
                 return
-        self._observe_end(turn_id, None)
+        if self._verify_snapshot is None:
+            self._observe_end(turn_id, None)
 
     def _observe_start(self, turn_id: str) -> None:
         if self._owned is not None and self._owned(turn_id):

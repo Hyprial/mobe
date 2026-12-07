@@ -61,6 +61,63 @@ def test_approval_is_required_at_the_actual_upload_only():
     assert jobs[job]["permissions"] == {"contents": "read", "id-token": "write"}
 
 
+def _job_allowed(job, checks):
+    assert job.get("if") == "${{ " + " && ".join(checks) + " }}"
+    return all(checks.values())
+
+
+@pytest.mark.parametrize("cancelled, failing_job, expected", [
+    pytest.param(False, None, (True, True, True), id="candidate-skipped"),
+    pytest.param(True, None, (False, False, False), id="cancelled"),
+    pytest.param(False, "release", (False, False, False), id="release-failed"),
+    pytest.param(False, "smoke", (False, False, False), id="smoke-failed"),
+    pytest.param(False, "publish", (True, False, False), id="publish-failed"),
+    pytest.param(False, "public-digests", (True, True, False), id="public-digests-failed"),
+])
+def test_release_job_chain_with_candidate_skipped(cancelled, failing_job, expected):
+    jobs = yaml.safe_load((ROOT / ".github/workflows/pypi-publish.yml").read_text())["jobs"]
+    assert {job: jobs[job]["needs"] for job in ("smoke", "publish", "public-digests", "public-install")} == {
+        "smoke": ["candidate", "release"],
+        "publish": ["release", "smoke"],
+        "public-digests": ["release", "publish"],
+        "public-install": "public-digests",
+    }
+    dev_ref = "github.ref == 'refs/heads/dev'"
+    release_target = "inputs.target == 'release'"
+    assert jobs["candidate"]["if"] == f"{dev_ref} && inputs.target == 'candidate'"
+    assert jobs["release"]["if"] == f"{dev_ref} && {release_target}"
+
+    def result(job, runs):
+        if not runs:
+            return "skipped"
+        return "failure" if job == failing_job else "success"
+
+    candidate = "skipped"
+    release = result("release", True)
+    smoke = result("smoke", _job_allowed(jobs["smoke"], {
+        "!cancelled()": not cancelled,
+        "(needs.candidate.result == 'success' || needs.release.result == 'success')": "success" in (candidate, release),
+    }))
+    publish = _job_allowed(jobs["publish"], {
+        "!cancelled()": not cancelled,
+        "needs.release.result == 'success'": release == "success",
+        "needs.smoke.result == 'success'": smoke == "success",
+        dev_ref: True,
+        release_target: True,
+        "!inputs.dry_run": True,
+    })
+    digests = _job_allowed(jobs["public-digests"], {
+        "!cancelled()": not cancelled,
+        "needs.release.result == 'success'": release == "success",
+        "needs.publish.result == 'success'": result("publish", publish) == "success",
+    })
+    install = _job_allowed(jobs["public-install"], {
+        "!cancelled()": not cancelled,
+        "needs.public-digests.result == 'success'": result("public-digests", digests) == "success",
+    })
+    assert (publish, digests, install) == expected
+
+
 @pytest.mark.parametrize("arguments, expected", [([], []), (["--require-approval"], ["approval"])])
 def test_stable_release_cli_requests_approval_only_for_upload(monkeypatch, tmp_path, arguments, expected):
     monkeypatch.syspath_prepend(str(ROOT / "scripts/ci"))

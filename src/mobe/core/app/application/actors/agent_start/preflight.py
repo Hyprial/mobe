@@ -12,8 +12,10 @@ from mobe.core.app.terminals.supervisor.environment import (
 from mobe.core.app.terminals.supervisor.naming import parse_member_terminal_labels
 
 
-def requires_secret(app, agent, harness):
+def requires_secret(app, agent, harness, *, logical=False):
     registry = app._agent_registry
+    if logical:
+        return any(grant.logical_launch_purpose() == 'service' for grant in registry.secret_inventory(agent.actor))
     if agent is None:
         default = registry.default_claude_credential() if harness == "claude" else None
         return default is not None and default["kind"] != "native"
@@ -38,6 +40,42 @@ def requires_secret(app, agent, harness):
     )
 
 
+def check_codex_launch(app, spec, agent, receipt):
+    """Refuse unusable merged inputs before handing a member to the terminal host."""
+    from mobe.core.app.plugins import codex_plan, load_manifest
+    from mobe.core.edge.adapters.harness.codex.interface import interactive_codex_runtime_args, preflight_member_credential, validate_codex_member_plugins
+    from mobe.identity import AgentRuntimeError
+    from ..harness_args import harness_args_invalid
+
+    try:
+        interactive_codex_runtime_args(spec.args)
+    except ValueError as error:
+        raise harness_args_invalid(spec.harness, error) from error
+    try:
+        validate_codex_member_plugins(codex_plan(load_manifest(app.mobe_home)).config_args)
+    except ValueError as error:
+        raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, 'Invalid plugin manifest for this member launch.') from error
+    if spec.model_binding is not None:
+        from mobe.core.app.application.model_binding.admission import select
+        from mobe.core.runtime.agent.interface import LogicalConfiguration
+        if isinstance(select(app, spec).configuration, LogicalConfiguration):
+            return
+    try:
+        preflight_member_credential(spec, agent, receipt)
+    except AgentRuntimeError as error:
+        reason = error.data['reason']
+        if reason in {'missing', 'empty'}:
+            guidance = error.data['remediation']['command']
+        elif reason == 'shared-target':
+            guidance = 'Repair the configured shared credential target before retrying.'
+        elif reason == 'permissions':
+            guidance = 'Restore owner-only read/write permissions on the native credential before retrying.'
+        else:
+            guidance = 'Repair the native credential manually before retrying.'
+        raise DaemonRequestError(ipc_errors.HARNESS_CREDENTIAL_MISSING, f'Native credential is unusable ({reason}). {guidance}',
+                                 {'lastError': reason, 'harness': spec.harness}) from error
+
+
 def matches_member(row, name, member):
     if row.get("name") != name:
         return False
@@ -50,8 +88,25 @@ def matches_member(row, name, member):
     return target == name
 
 
-def check_member(app, agent, spec, previous_rows):
-    if not spec.headless and requires_secret(app, agent, spec.harness):
+def _running_member_message(harnesses, row, previous_rows):
+    actor = getattr(harnesses, "actor", None)
+    if actor is not None:
+        incumbent = actor.projection.read_launch_spec(row["id"])
+    else:
+        incumbent = next((spec for spec in previous_rows if spec.harness == row.get("runtime")), None)
+    if incumbent is None or not matches_member(row, incumbent.name, incumbent.member):
+        return "Member already running."
+    if not incumbent.headless:
+        return "Member already running. Use 'mobe agent tui attach' for an interactive member."
+    return (
+        f"Member {incumbent.member or incumbent.name} is already running on {incumbent.harness} (headless). "
+        f"Run 'mobe agent stop {incumbent.name}' before starting it again. "
+        "This is not a name conflict. Only one connector can run for this member identity at a time."
+    )
+
+
+def check_member(app, agent, spec, previous_rows, *, logical=False):
+    if not spec.headless and requires_secret(app, agent, spec.harness, logical=logical):
         raise DaemonRequestError(
             ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED,
             "Interactive launches require native authentication without injected credentials.",
@@ -68,7 +123,7 @@ def check_member(app, agent, spec, previous_rows):
             if row.get("running") is True or row.get("state") == "running":
                 raise DaemonRequestError(
                     AgentAlreadyRunning.code,
-                    "Member already running. Use 'mobe agent tui attach' for an interactive member.",
+                    _running_member_message(app._harnesses, row, previous_rows),
                 )
     if not spec.headless:
         with terminal_errors():

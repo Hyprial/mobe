@@ -363,11 +363,12 @@ class AgentDirectoryFacade:
         )
         return notice
 
-    def record_activity(self, actor: str) -> bool:
+    def record_activity(self, actor: str, *, expected_entity_token: str | None = None) -> bool:
         event = self._domains.call_agent(
             RecordAgentActivityCommand(
                 correlation_id=f"agent-command:activity:{uuid.uuid4().hex}",
                 actor=actor,
+                expected_entity_token=expected_entity_token,
             ),
             AgentMutationCompleted,
         )
@@ -758,15 +759,13 @@ class AgentLivenessProjectionFacade:
         assert event.binding is not None
         return _binding(event.binding)
 
-    def release(self, actor: str) -> AgentBinding | None:
+    def release(self, actor: str, *, expected_revision: int | None = None) -> AgentBinding | None:
         previous = self.binding(actor)
-        self._domains.call_agent(
-            ReleaseAgentCommand(
-                f"agent-command:release:{uuid.uuid4().hex}", actor
-            ),
+        event = self._domains.call_agent(
+            ReleaseAgentCommand(f"agent-command:release:{uuid.uuid4().hex}", actor, expected_revision),
             AgentMutationCompleted,
         )
-        return previous
+        return previous if event.changed else None
 
     def touch(self, actor: str) -> None:
         binding = self.binding(actor)
@@ -832,6 +831,7 @@ def _binding(value: object) -> AgentBinding:
         session_id=getattr(value, "session_id"),
         bound_at_ms=int(getattr(value, "bound_at_ms")),
         revision=int(getattr(value, "revision")),
+        operation_id=getattr(value, "operation_id", None),
     )
 
 

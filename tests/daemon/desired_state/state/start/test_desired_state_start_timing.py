@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +42,7 @@ from mobe.core.runtime.harness.runtime.ports import (
     EnsureHarnessCommand,
     HarnessLaunchProjection,
     HarnessRestoreProjection,
+    RemoveHarnessCommand,
 )
 from mobe.kernel import LifecycleMutationCompleted
 
@@ -112,6 +114,59 @@ def test_start_leaves_no_desired_row_while_the_process_is_starting(
     assert settled.harnesses[0].status == "running"
     assert settled.lifecycle_receipts[0].completed
     assert actor.close_runtime(2.0)
+
+
+@pytest.mark.parametrize('claim', ['absent', 'active', 'inactive'])
+def test_handover_of_a_legacy_row_respects_new_ownership(tmp_path, claim):
+    store = DesiredStateStore(tmp_path / 'desired-state.json')
+    old = HarnessLaunchSpec('pi', 'worker', headless=True)
+    store.save(replace(store.load(), harnesses=(old,)))
+    assert store.load().lifecycle_resources == ()
+    if claim != 'absent':
+        store.upsert_harness(old)
+    if claim == 'inactive':
+        stop = _request('stop', 0, RemoveHarnessCommand('stop', 'pi', 'worker', keep_intent=True))
+        stopped, _ = store.apply_harness_lifecycle(stop)
+        store.complete_harness_lifecycle(stop.attempt_token, stopped.resource_token)
+        assert not store.load().lifecycle_resources[0].active
+    observed = store.load()
+    removal = RemoveHarnessCommand('remove', 'pi', 'worker', retire_observed_harness=True)
+    request = _request('handover', 0, removal)
+    provenance, _ = store.apply_harness_lifecycle(request)
+    assert provenance.changed is (claim == 'absent')
+    if claim == 'absent':
+        assert store.load().harnesses == ()
+    else:
+        assert store.load().harnesses == observed.harnesses == (old,)
+        assert store.load().lifecycle_resources == observed.lifecycle_resources
+        store.complete_harness_lifecycle(request.attempt_token, provenance.resource_token)
+        token = observed.lifecycle_resources[0].resource_token
+        current = _request('next-handover', 0, removal, expected=token)
+        retired, _ = store.apply_harness_lifecycle(current)
+        assert retired.changed
+        assert store.load().harnesses == ()
+
+
+@pytest.mark.parametrize('legacy_row', [False, True])
+def test_delayed_handover_cannot_recreate_collected_resource(tmp_path, legacy_row):
+    path = tmp_path / 'desired-state.json'
+    store = DesiredStateStore(path)
+    old = HarnessLaunchSpec('pi', 'worker', headless=True)
+    resource, = store.upsert_harness(old).lifecycle_resources
+    store.remove_harness('pi', 'worker')
+    assert store.collect_retired_lifecycle_resources(margin=0) == 1
+    if legacy_row:
+        store.save(replace(store.load(), harnesses=(old,)))
+    before = store.load()
+    removal = RemoveHarnessCommand('remove', 'pi', 'worker', retire_observed_harness=True)
+    request = _request('late', 0, removal, expected=resource.resource_token)
+    outcome, replayed = store.apply_harness_lifecycle(request)
+    assert not outcome.changed and not replayed
+    assert store.complete_harness_lifecycle(request.attempt_token, outcome.resource_token)
+    reopened = DesiredStateStore(path)
+    assert reopened.apply_harness_lifecycle(request) == (outcome, True)
+    assert reopened.load().lifecycle_resources == before.lifecycle_resources == ()
+    assert reopened.load().harnesses == before.harnesses
 
 
 def test_applied_ensure_without_a_settlement_writes_no_row(tmp_path: Path) -> None:

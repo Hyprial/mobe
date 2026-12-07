@@ -1,0 +1,161 @@
+"""User Cell admission, fencing and transfer rules over atomic rows."""
+
+import json
+from contextlib import AbstractContextManager
+from typing import Protocol
+
+from mobe.core.runtime.ports.interface import FencedBeforeAdmission, HandoffError
+
+
+class Rows(Protocol):
+    def get(self, table: str, key: str | int) -> tuple | None: ...
+    def put(self, table: str, key: str | int, *values) -> None: ...
+    def items(self, table: str) -> list[tuple]: ...
+
+
+class Store(Protocol):
+    def transaction(self, *, write: bool = True) -> AbstractContextManager[Rows]: ...
+
+
+def _wire(value):
+    return json.dumps(
+        value,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    )
+
+
+class HandoffJournal:
+    tables = ("identity", "bootstrap_vote", "receiver", "receipts")
+
+    def __init__(self, store: Store, authority: str, issuer: str, device: str):
+        self.store = store
+        scope = _wire([authority, issuer, device])
+        with store.transaction() as rows:
+            existing = rows.get("identity", 1)
+            if existing is None:
+                rows.put("identity", 1, scope)
+            elif existing != (scope,):
+                raise HandoffError("receiver journal identity mismatch")
+
+    def vote(self, proposal: str):
+        with self.store.transaction() as rows:
+            existing = rows.get("bootstrap_vote", 1)
+            if existing is None:
+                rows.put("bootstrap_vote", 1, proposal)
+            elif existing != (proposal,):
+                raise HandoffError(
+                    "device has already approved a different initial selection"
+                )
+
+    @staticmethod
+    def _receiver(rows, policy):
+        current = rows.get("receiver", 1)
+        if current is None and policy["epoch"] == 1:
+            current = (_wire(policy), None)
+            rows.put("receiver", 1, *current)
+        return current
+
+    def admit(self, policy, operation, fingerprint):
+        with self.store.transaction() as rows:
+            current = self._receiver(rows, policy)
+            receipt = rows.get("receipts", operation)
+            if receipt is not None:
+                if receipt[0] != fingerprint:
+                    raise HandoffError("operation content conflict")
+                return False
+            if current and current[0] == _wire(policy) and current[1] is not None:
+                raise FencedBeforeAdmission("original receiver fenced before admission")
+            if current != (_wire(policy), None):
+                raise HandoffError("device is not accepting new operations")
+            rows.put("receipts", operation, fingerprint, None)
+            return True
+
+    def settle(self, operation, fingerprint, reply):
+        encoded = _wire(reply)
+        with self.store.transaction() as rows:
+            receipt = rows.get("receipts", operation)
+            if receipt not in ((fingerprint, None), (fingerprint, encoded)):
+                raise HandoffError("receipt does not match the original operation")
+            rows.put("receipts", operation, fingerprint, encoded)
+
+    def receipt(self, operation, fingerprint, *, original=None):
+        with self.store.transaction(write=False) as rows:
+            receipt = rows.get("receipts", operation)
+            if receipt is None:
+                current = rows.get("receiver", 1)
+                if (
+                    original is not None
+                    and current
+                    and current[0] == _wire(original)
+                    and current[1] is not None
+                ):
+                    raise FencedBeforeAdmission(
+                        "original receiver fenced before admission"
+                    )
+                raise HandoffError("unknown operation")
+            if receipt[0] != fingerprint:
+                raise HandoffError("operation content conflict")
+            return json.loads(receipt[1]) if receipt[1] is not None else None
+
+    def release(self, policy, successor):
+        with self.store.transaction() as rows:
+            current = self._receiver(rows, policy)
+            source, target = _wire(policy), _wire(successor)
+            if current not in ((source, None), (source, target)):
+                raise HandoffError("stale or conflicting handoff")
+            rows.put("receiver", 1, source, target)
+            receipts = rows.items("receipts")
+            if all(reply is not None for _, _, reply in receipts):
+                return [list(row) for row in receipts]
+        raise HandoffError("waiting for original operation receipts")
+
+    def install(self, policy, receipts):
+        with self.store.transaction() as rows:
+            current = rows.get("receiver", 1)
+            if current == (_wire(policy), None):
+                return
+            if current and (
+                current[1] is None or json.loads(current[0])["epoch"] >= policy["epoch"]
+            ):
+                raise HandoffError("stale or conflicting activation")
+            for operation, fingerprint, reply in receipts:
+                existing = rows.get("receipts", operation)
+                if existing is not None and existing != (fingerprint, reply):
+                    raise HandoffError("conflicting receipt in handoff")
+                rows.put("receipts", operation, fingerprint, reply)
+            rows.put("receiver", 1, _wire(policy), None)
+
+
+class OutboundAttempts:
+    tables = ("attempts",)
+
+    def __init__(self, store: Store):
+        self.store = store
+
+    def reserve(self, operation, fingerprint, destination):
+        with self.store.transaction() as rows:
+            attempt = rows.get("attempts", operation)
+            if attempt is None:
+                rows.put("attempts", operation, fingerprint, _wire(destination), None)
+                return True, destination, None
+            stored, original, reply = attempt
+            if fingerprint != stored:
+                raise HandoffError("outgoing operation content conflict")
+            return (
+                False,
+                json.loads(original),
+                json.loads(reply) if reply is not None else None,
+            )
+
+    def settle(self, operation, fingerprint, reply):
+        with self.store.transaction() as rows:
+            attempt = rows.get("attempts", operation)
+            if attempt is None or attempt[0] != fingerprint:
+                raise HandoffError("unknown outgoing operation")
+            if attempt[2] is not None:
+                return json.loads(attempt[2])
+            rows.put("attempts", operation, fingerprint, attempt[1], _wire(reply))
+            return reply
