@@ -21,7 +21,10 @@ from mobe.core.app.onboarding.operations import (
 from mobe.core.app.onboarding.runtime import BootstrapRuntime
 from mobe.core.edge.api.request_catalog.onboarding import CallContext
 
+from mobe.identity import HttpTransport, IdentityCredentialService
+
 from ..account_lifecycle import ServingOnboardingGateway
+from ..service import default_profile_resolver
 
 __all__ = ["install_serving_port"]
 
@@ -45,6 +48,9 @@ def install_serving_port(
         complete_initialize=completed,
         promotion_operation_id=runtime.claimed_operation_id,
         request_stop=lambda: application._request_stop("auth-logout"),
+        profile_resolver=default_profile_resolver,
+        identity_factory=IdentityCredentialService,
+        transport=HttpTransport(),
     )
     port.migrate_generation(
         context,

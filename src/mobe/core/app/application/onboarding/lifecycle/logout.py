@@ -20,14 +20,18 @@ between the durable ``attempted`` mark and the removal; it only calls the
 identity service's ``revoke_refresh_token`` and never reads a credential.  The
 issuer is ``settings.identityIssuer`` (empty: ``skipped``, the service is not
 called) and the client id comes from the login profile resolver, so a token is
-revoked as the client it was issued to.  The transport is the one the assembly
-injected; when it injected none, a default ``HttpTransport`` is chosen here, in
-the application layer, as relogin does in effect.  Best effort: nothing it
-does can fail a logout.  A factory or resolver failure, or an identity port
-without ``revoke_refresh_token``, sends nothing (``skipped``); a
+revoked as the client it was issued to.  Best effort: nothing it does can fail
+a logout.  A factory or resolver failure, or an identity port without
+``revoke_refresh_token``, sends nothing (``skipped``); a
 service call that raises may have sent the request (``unreachable``).  The
 receipt projects ``None`` as ``not-attempted`` and the internal ``attempted``
 as ``unreachable`` (the answer is unknown).
+
+Decision: A7 (architecture review of #415, 2026-12-08).  The identity service
+factory, the HTTP transport and the login profile resolver are chosen by the
+assembly points (``_assemble_onboarding``, the promotion in ``promoted.py`` and
+the bootstrap dispatcher), never here.  A gateway built without one of them
+sends nothing and records ``skipped``.
 """
 
 from __future__ import annotations
@@ -74,7 +78,7 @@ class _IdentityLogoutArtifacts:
 
 
 def logout_issuer_revocation(
-    identity_factory: Callable[[], IdentityCredentialPort],
+    identity_factory: Callable[[], IdentityCredentialPort] | None,
     *,
     home: Path,
     profile_resolver: Callable[[Path], AuthProfile] | None,
@@ -83,6 +87,8 @@ def logout_issuer_revocation(
 ) -> str:
     """Revoke the login's refresh token at the issuer; never raises."""
 
+    if identity_factory is None or profile_resolver is None or transport is None:
+        return "skipped"
     try:
         identity = identity_factory()
     except Exception:
@@ -92,10 +98,6 @@ def logout_issuer_revocation(
             issuer = read_identity_snapshot(home).issuer
             if not issuer:
                 return "skipped"
-            if profile_resolver is None:
-                from ..service import default_profile_resolver
-
-                profile_resolver = default_profile_resolver
             client_id = profile_resolver(home).client_id
             revoke = identity.revoke_refresh_token
         except Exception:
@@ -105,7 +107,7 @@ def logout_issuer_revocation(
                 home,
                 issuer=issuer,
                 client_id=client_id,
-                transport=transport if transport is not None else HttpTransport(),
+                transport=transport,
                 lock_held=lock_held,
             )
         except Exception:

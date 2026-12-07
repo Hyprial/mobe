@@ -48,7 +48,6 @@ from mobe.identity import (
     AuthProfile,
     HttpTransport,
     IdentityCredentialPort,
-    IdentityCredentialService,
     IdentityError,
     IdentityRecordError,
     IdentitySnapshot,
@@ -359,7 +358,7 @@ class ServingOnboardingGateway:
         self._journal_reader = journal_reader
         self._transport = transport
         self._profile_resolver = profile_resolver
-        self._identity_factory = identity_factory or IdentityCredentialService
+        self._identity_factory = identity_factory
         self._credential = "unverified"
         self._logout_artifacts: LogoutArtifactPort = (
             logout_artifacts

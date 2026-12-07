@@ -207,7 +207,9 @@ class _OnboardingAssemblyMixin:
             ServingOnboardingGateway,
             startup_decision,
         )
+        from mobe.core.app.application.onboarding.service import default_profile_resolver
         from mobe.core.app.onboarding.operations import OperationService
+        from mobe.identity import HttpTransport, IdentityCredentialService
 
         if self._onboarding_port is not None:
             port = self._onboarding_port
@@ -224,6 +226,9 @@ class _OnboardingAssemblyMixin:
             home=self.mobe_home,
             state_dir=self.state_dir,
             request_stop=lambda: self._request_stop("auth-logout"),
+            profile_resolver=default_profile_resolver,
+            identity_factory=IdentityCredentialService,
+            transport=HttpTransport(),
         )
         gateway.first_run_attempt = self._first_run_attempt_port(gateway, service.root)
         self.install_onboarding(gateway)
