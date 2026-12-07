@@ -17,6 +17,17 @@
 #   daemon lists it under the agent's canonical id URI (v0.5.5.5 already
 #   does).  The expected actor is that registry address, read once the
 #   session appears; the name is display data (same ruling).
+# - The driver is registered on the old daemon the same way, so the runner
+#   takes its canonical address from whoami, as the session check does.
+#   v0.5.5.5 delivers directly only to an online recipient (otherwise the
+#   send is deferred to the outbox) and calls a registered interactive
+#   session online only while its heartbeat is fresh; only the closed
+#   carrier sources (claude-channel, pi-extension, codex-app-server) may
+#   heartbeat.  The driver therefore stands in for the old release's pi
+#   extension carrier: its register payload (source pi-extension, runtime
+#   pi_interactive, command pi, no process pid) and a heartbeat on every
+#   poll of the online wait.  Like the other old-side registrations, this
+#   uses the old release's own surface, never the candidate's.
 # - Desired state records Lark connectors under ``adapters`` (schemaVersion 3,
 #   already so in v0.5.5.5); ``providers`` stays empty.  The old ``providers``
 #   assertion is drift, fixed here by the same ruling (t1rd, 2026-12-07); no
@@ -313,11 +324,16 @@ def main(_entry: dict[str, Any], /):
             driver_ref = f"sref-{_entry['uuid4']()}"
             driver_reg = _entry['ipc'](state, "session.register", {
                 "actor": driver_uri, "sessionRef": driver_ref,
-                "command": [_entry['sys'].executable, "-c", "pass"],
-                "cwd": str(root), "source": "e2e-upgrade-continuity", "runtime": "pi",
+                "command": ["pi"], "cwd": str(root),
+                "source": "pi-extension", "runtime": "pi_interactive",
             })
             if driver_reg.get("registered") is not True:
                 raise AssertionError(f"driver persona did not register: {driver_reg}")
+            driver_who = _entry['ipc'](state, "identity.whoami",
+                                       {"actor": driver_uri, "sessionRef": driver_ref})
+            if not isinstance(driver_who.get("actor"), str):
+                raise AssertionError(f"whoami omitted the driver actor: {driver_who}")
+            driver_uri = driver_who["actor"]
             # Presence for a freshly registered session is event-driven:
             # LivelinessDirectory materializes even the daemon's own token
             # via an async subscription callback.  Wait for the online
@@ -326,6 +342,8 @@ def main(_entry: dict[str, Any], /):
             # local persona inbox.
             driver_deadline = _entry['time'].monotonic() + 20.0
             while True:
+                _entry['ipc'](state, "session.heartbeat",
+                              {"actor": driver_uri, "sessionRef": driver_ref})
                 driver_sessions = _entry['ps'](env).get(
                     "interactiveSessions", []
                 )
