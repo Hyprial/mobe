@@ -145,7 +145,7 @@ def test_checked_in_baseline_keeps_repository_gate_green() -> None:
     assert report["ipcRoots"] == ["mobe.core.edge.api.ipc.router._IpcDispatchMixin.handle"]
     functions, _, errors = GATE._load(ROOT)
     assert not errors
-    assert RETIRED_CASDOOR_BOUNDARIES.isdisjoint(functions)
+    assert RETIRED_CASDOOR_BOUNDARIES.isdisjoint(functions.keys() | GATE.BOUNDARIES)
     assert report["configuredBoundaryCount"] >= 47 - len(RETIRED_CASDOOR_BOUNDARIES)
     baseline = json.loads(BASELINE.read_text())["violations"]
     assert report["knownViolationCount"] == len(baseline) > 0
