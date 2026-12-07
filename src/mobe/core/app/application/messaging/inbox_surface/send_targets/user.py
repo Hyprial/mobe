@@ -461,7 +461,7 @@ def push_recorded_user_message(
         def post(admitted):
             nonlocal outcomes
             if permit is not None:
-                outcomes = (push_selected_copy(app, cell_id, permit.selection, text, source, key, resources, admitted),)
+                outcomes = (push_selected_copy(app, cell_id, permit.selection, text, source, key, resources, admitted, permit.route_snapshot),)
             else:
                 outcomes = push_user_copy(app, cell_id=cell_id, targets=targets, text=text,
                                           sender=source, target_key=key, resources=resources, admitted=admitted)
