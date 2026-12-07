@@ -57,7 +57,7 @@ def test_workflow_never_executes_the_pr_or_uses_its_workflow_artifacts():
         "${{ github.event_name != 'issue_comment' && "
         "secrets[format('{0}_DEEPSEEK_API_KEY', github.repository_owner)] || '' }}"
     )
-    assert execute['run'] == 'uv run --no-project --python 3.12 python -I scripts/ci/architecture_review.py'
+    assert execute['run'] == 'uv run --project scripts/refactor --locked --no-dev --python 3.12 python -I scripts/ci/architecture_review.py'
 
 
 @pytest.mark.parametrize(('status', 'expected'), [('aligned', 'success'), ('new-decision', 'failure'), ('split-required', 'failure'), ('unavailable', 'error')])
