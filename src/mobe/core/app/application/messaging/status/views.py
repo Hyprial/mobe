@@ -31,6 +31,8 @@ from mobe.identity import (
 from mobe.kernel import (
     TARGET_KIND_AGENT,
     TARGET_KIND_HOST,
+    TARGET_KIND_USER,
+    canonical_user_uri,
     parse_agent_uri,
 )
 from mobe.core.edge.api.ipc.ipc_stats  import ipc_stats_payload
@@ -654,7 +656,6 @@ class _StatusViewsMixin:
                     ipc_errors.INVALID_ARGUMENT,
                     "kind must be agent or user",
                 )
-            from mobe.core.domain.cells.user_agent.local_target import own_user_target_rows
             from mobe.core.domain.cells.user_agent.naming import is_user_agent, is_user_agent_address
 
             rows: dict[str, JsonObject] = {}
@@ -695,7 +696,14 @@ class _StatusViewsMixin:
                                 rows[uri][field] = row[field]
                     else:
                         rows[uri] = row
-            rows.update(own_user_target_rows(self))
+            if kind in (None, TARGET_KIND_USER) and self._local_delivery is not None:
+                uid = self._bound_inbox_uid()
+                if uid is not None:
+                    target = canonical_user_uri(uid)
+                    rows[target] = {
+                        "targetKind": TARGET_KIND_USER, "targetUri": target, "actor": target,
+                        "status": "local-inbox", "deliverable": True,
+                    }
             targets = [rows[uri] for uri in sorted(rows)]
             if kind is not None:
                 targets = [item for item in targets if item["targetKind"] == kind]

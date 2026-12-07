@@ -285,8 +285,11 @@ acknowledged it.
 `message.status` for such a message reports the queue only (`fetched`,
 reason `ACK_RECEIVED`, once this node's inbox holds it), never the push.
 `message.send.key_lookup` resolves a send to `user:<owner>` like an agent
-send. `targets` lists `user:<owner>` with status `user-agent` while this node
-holds the owner's user agent.
+send. `targets` lists the serving account's canonical `user:u.<sub>` with
+status `local-inbox` only while the trusted binding matches and a local inbox
+route is configured. This row does not certify an IM route or a human read.
+A retained legacy user Agent does not supply a directory entry. Reading the
+directory does not register a recipient or create an Agent.
 
 The string for the user's end in conversation records is byte-identical to
 the session principal actor the HTTP layer injects (`user:<owner>`): records,

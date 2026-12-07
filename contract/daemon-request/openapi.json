@@ -84224,6 +84224,13 @@
           "content": {
             "application/json": {
               "examples": {
+                "bound-user-inbox": {
+                  "description": "the serving account has a bound local UID inbox, without an IM route or Agent",
+                  "summary": "bound-user-inbox",
+                  "value": {
+                    "kind": "user"
+                  }
+                },
                 "deliverable-agent": {
                   "description": "the daemon lists alice's two deliverable agents, ordered by address; they are the members of the group examples",
                   "summary": "deliverable-agent",
@@ -84254,6 +84261,9 @@
                   },
                   {
                     "kind": "agent"
+                  },
+                  {
+                    "kind": "user"
                   },
                   {
                     "kind": "user"
@@ -84323,6 +84333,17 @@
                           "status": "unknown",
                           "targetKind": "agent",
                           "targetUri": "agent:bob:node:a.bbbbbbbbbbbbbbbbbbbbbbbbbb"
+                        }
+                      ]
+                    },
+                    {
+                      "targets": [
+                        {
+                          "actor": "user:u.ou_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                          "deliverable": true,
+                          "status": "local-inbox",
+                          "targetKind": "user",
+                          "targetUri": "user:u.ou_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
                         }
                       ]
                     },
@@ -84551,13 +84572,32 @@
             }
           },
           {
+            "description": "the serving account has a bound local UID inbox, without an IM route or Agent",
+            "kind": "success",
+            "name": "bound-user-inbox",
+            "params": {
+              "kind": "user"
+            },
+            "result": {
+              "targets": [
+                {
+                  "actor": "user:u.ou_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "deliverable": true,
+                  "status": "local-inbox",
+                  "targetKind": "user",
+                  "targetUri": "user:u.ou_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                }
+              ]
+            }
+          },
+          {
             "description": "a target kind has no configured recipients",
             "kind": "empty",
             "name": "no-targets",
             "params": {
               "kind": "user"
             },
-            "reason": "no user agent on this node is a valid directory state",
+            "reason": "no verified account binding or no local inbox route",
             "result": {
               "targets": []
             }
@@ -153351,13 +153391,32 @@
           }
         },
         {
+          "description": "the serving account has a bound local UID inbox, without an IM route or Agent",
+          "kind": "success",
+          "name": "bound-user-inbox",
+          "params": {
+            "kind": "user"
+          },
+          "result": {
+            "targets": [
+              {
+                "actor": "user:u.ou_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "deliverable": true,
+                "status": "local-inbox",
+                "targetKind": "user",
+                "targetUri": "user:u.ou_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            ]
+          }
+        },
+        {
           "description": "a target kind has no configured recipients",
           "kind": "empty",
           "name": "no-targets",
           "params": {
             "kind": "user"
           },
-          "reason": "no user agent on this node is a valid directory state",
+          "reason": "no verified account binding or no local inbox route",
           "result": {
             "targets": []
           }
