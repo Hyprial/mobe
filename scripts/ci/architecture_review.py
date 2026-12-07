@@ -6,6 +6,9 @@
 # Decision 2026-12-07: a patchless rename with zero counts is a pure rename only when its blob equals the
 # base blob of previous_filename; truncated renames with edits look identical in the GitHub file list,
 # so an unequal blob, a missing base or a failed lookup keeps reporting a missing text diff.
+# Decision 2026-12-07: when the gate's merge commit carries reproduction inputs that differ from the
+# trusted evaluator's checkout on dev, the review reports those inputs with the merge and base SHAs and
+# asks for a rebase onto current dev; "reproduction not verified" stays for missing or mismatched evidence.
 """Trusted GitHub event driver. PR code is data: no PR checkout or artifact execution."""
 
 from __future__ import annotations
@@ -121,13 +124,22 @@ def run_matches_pull(run, pull):
                 for candidate in run['pull_requests']))
 
 
-def trusted_reproduction_inputs(merge):
+class StaleReproductionInputs(Exception):
+    """The gate reproduced generated files with inputs that differ from the trusted evaluator's."""
+
+    def __init__(self, paths, merge, base):
+        super().__init__(f'Trusted reproduction inputs changed: {", ".join(paths)} (merge {merge}, base {base}); '
+                         'rebase onto current dev and rerun the gate')
+
+
+def changed_reproduction_inputs(merge):
+    changed = []
     for path in REPRODUCTION_INPUTS:
         blob = (ROOT / path).read_bytes()
         oid = hashlib.sha1(f'blob {len(blob)}\0'.encode() + blob, usedforsecurity=False).hexdigest()
         if api(f'contents/{path}?ref={merge}')['sha'] != oid:
-            return False
-    return True
+            changed.append(path)
+    return changed
 
 
 def verified_generated(pull):
@@ -143,8 +155,8 @@ def verified_generated(pull):
     parents = api('git/commits/' + merge)['parents']
     if [parent['sha'] for parent in parents] != [pull['base']['sha'], pull['head']['sha']]:
         return False
-    if not trusted_reproduction_inputs(merge):
-        return False
+    if changed := changed_reproduction_inputs(merge):
+        raise StaleReproductionInputs(changed, merge, pull['base']['sha'])
     jobs = api(f'actions/runs/{run["id"]}/jobs')['jobs']
     return any(job['name'] == 'static' and job['head_sha'] == pull['head']['sha'] and
                any(step['name'] == f'{GENERATED_STEP} ({merge})' and step['conclusion'] == 'success' for step in job['steps'])
@@ -361,7 +373,13 @@ def report_for(pull, files):
         for group, group_outputs in generated.items():
             if not has_changed_input(paths, registry[group]['sources']):
                 findings.extend(f'{path}: no generator or source change in this PR' for path in group_outputs)
-        if findings or not verified_generated(pull):
+        try:
+            verified = not findings and verified_generated(pull)
+        except StaleReproductionInputs as stale:
+            return {'status': 'incomplete',
+                    'summary': 'The PR gate reproduced generated files with outdated trusted inputs.',
+                    'findings': [str(stale)]}
+        if not verified:
             return {'status': 'incomplete',
                     'summary': 'Generated files require a source change and exact reproduction in the PR gate.',
                     'findings': findings or [f'{path}: reproduction not verified for this head and base' for path in sorted(outputs)]}
