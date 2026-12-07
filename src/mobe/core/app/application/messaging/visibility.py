@@ -401,6 +401,8 @@ class _VisibilityMixin:
         operator = normalized == canonical_user_uri(self.owner)
         if normalized.startswith("user:") and is_user_id_segment(subject := normalized.removeprefix("user:")):
             operator = subject == self._bound_inbox_uid()
+            if not operator and method == "message.ack":
+                raise self._sender_not_authenticated(normalized)
         if operator:
             on_behalf = (
                 self._resolve_on_behalf_actor(on_behalf_raw)
