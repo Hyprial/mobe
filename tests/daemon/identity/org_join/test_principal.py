@@ -9,8 +9,11 @@ Decisions recorded here instead of inline:
 * Every failing path asserts the exception type, its ``.code``, and that
   neither ``str``, ``repr`` nor ``detail`` carries the refresh token value.
 * ``serving_principal`` with no login file is asserted to return
-  ``generation=None`` (table: generation taken from ``read_login_generation``);
-  the spec does not say it must raise, which is reported as a question.
+  ``generation=None`` (table: generation taken from ``read_login_generation``).
+* ``serving_principal`` takes the daemon's in-memory serving identity as
+  ``owner``/``user_id`` (port v2.2): memory is the authority and the disk
+  records only confirm it, so every disagreement is ``PrincipalMismatch``.
+  ``serve`` passes the identity ``make_home`` wrote unless a test overrides it.
 * The wrapper test patches ``bound_user_uid`` on
   ``mobe.core.app.identity.org_join.principal`` (the module named by the
   construction plan) to show the port delegates instead of re-deciding.
@@ -31,8 +34,8 @@ from mobe.core.domain.cells.kinds.org.interface import (
     OrgJoinProofError,
     PrincipalMismatch,
     VerifiedPrincipal,
-    verify_org_join_id_token,
 )
+from mobe.core.domain.cells.kinds.org.network.join.proof.proof import verify_org_join_id_token
 
 SUB = default_claims()["sub"]
 OTHER_SUB = "11111111-2222-4333-8444-555555555555"
@@ -210,9 +213,13 @@ def test_current_principal_never_returns_none_generation(tmp_path):
     assert current_principal(home).generation is not None
 
 
+def serve(home, *, owner="alice", user_id=None):
+    return serving_principal(home, owner=owner, user_id=SUB if user_id is None else user_id)
+
+
 def test_serving_principal_returns_the_bound_account(tmp_path):
     home = make_home(tmp_path, generation=5)
-    principal = serving_principal(home)
+    principal = serve(home)
     assert principal == VerifiedPrincipal(ISSUER, "u." + SUB, 5)
     assert REFRESH_TOKEN not in repr(principal)
 
@@ -220,19 +227,19 @@ def test_serving_principal_returns_the_bound_account(tmp_path):
 def test_serving_principal_issuer_is_the_settings_value_verbatim(tmp_path):
     raw = ISSUER + "/"
     home = make_home(tmp_path, issuer=raw)
-    assert serving_principal(home).issuer == raw
+    assert serve(home).issuer == raw
 
 
 def test_serving_principal_generation_follows_the_login_file(tmp_path):
     home = make_home(tmp_path, generation=5)
     edit_login(home, set_key("identityGeneration", 9))
-    assert serving_principal(home).generation == 9
+    assert serve(home).generation == 9
 
 
 def test_serving_principal_without_login_file_has_no_generation(tmp_path):
     home = make_home(tmp_path)
     drop_login(home)
-    principal = serving_principal(home)
+    principal = serve(home)
     assert principal.uid == "u." + SUB
     assert principal.generation is None
 
@@ -263,7 +270,7 @@ SERVING_MISMATCH = [
 def test_serving_principal_mismatch_never_leaks_or_raises_other_types(tmp_path, break_home):
     home = make_home(tmp_path)
     break_home(home)
-    assert_refused(serving_principal, home, PrincipalMismatch)
+    assert_refused(serve, home, PrincipalMismatch)
 
 
 def test_serving_principal_delegates_to_bound_user_uid_when_it_refuses(tmp_path, monkeypatch):
@@ -271,7 +278,7 @@ def test_serving_principal_delegates_to_bound_user_uid_when_it_refuses(tmp_path,
 
     home = make_home(tmp_path)
     monkeypatch.setattr(principal_module, "bound_user_uid", lambda *a, **k: None)
-    assert_refused(serving_principal, home, PrincipalMismatch)
+    assert_refused(serve, home, PrincipalMismatch)
 
 
 def test_serving_principal_takes_the_uid_from_bound_user_uid(tmp_path, monkeypatch):
@@ -285,18 +292,40 @@ def test_serving_principal_takes_the_uid_from_bound_user_uid(tmp_path, monkeypat
 
     home = make_home(tmp_path)
     monkeypatch.setattr(principal_module, "bound_user_uid", fake)
-    assert serving_principal(home).uid == "u.delegated"
+    assert serve(home).uid == "u.delegated"
     assert seen == [("alice", SUB, ISSUER)]
 
 
 def test_serving_uid_equals_a_verified_token_subject_for_the_same_user(tmp_path, keys):
     home = make_home(tmp_path)
     verified = verify_org_join_id_token(make_token(), issuer=ISSUER, keys=keys, now=NOW)
-    assert serving_principal(home).uid == verified.uid
+    assert serve(home).uid == verified.uid
 
 
 def test_serving_uid_differs_from_a_token_of_another_subject(tmp_path, keys):
     home = make_home(tmp_path, user_id=OTHER_SUB)
     verified = verify_org_join_id_token(make_token(), issuer=ISSUER, keys=keys, now=NOW)
-    assert serving_principal(home).uid == "u." + OTHER_SUB
-    assert serving_principal(home).uid != verified.uid
+    assert serve(home, user_id=OTHER_SUB).uid == "u." + OTHER_SUB
+    assert serve(home, user_id=OTHER_SUB).uid != verified.uid
+
+
+@pytest.mark.parametrize(
+    ("owner", "user_id"),
+    [("bob", None), ("alice", OTHER_SUB), ("", None), ("alice", "")],
+    ids=["memory-owner-differs", "memory-user-differs", "memory-owner-empty", "memory-user-empty"],
+)
+def test_serving_principal_refuses_when_memory_and_disk_disagree(tmp_path, owner, user_id):
+    home = make_home(tmp_path)
+
+    def run(target):
+        return serving_principal(
+            target, owner=owner, user_id=SUB if user_id is None else user_id
+        )
+
+    assert_refused(run, home, PrincipalMismatch)
+
+
+def test_serving_principal_requires_the_in_memory_identity(tmp_path):
+    home = make_home(tmp_path)
+    with pytest.raises(TypeError):
+        serving_principal(home)

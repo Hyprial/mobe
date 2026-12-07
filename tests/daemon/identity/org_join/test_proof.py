@@ -45,9 +45,9 @@ from mobe.core.domain.cells.kinds.org.interface import (
     ProofExpired,
     ProofInvalid,
     VerifiedPrincipal,
-    verify_org_join_id_token,
     verify_org_join_proof,
 )
+from mobe.core.domain.cells.kinds.org.network.join.proof.proof import verify_org_join_id_token
 
 SUB = default_claims()["sub"]
 FEISHU_SUB = "ou_" + "a1b2c3d4" * 4
@@ -600,3 +600,13 @@ def test_malformed_token_is_refused_before_any_key_lookup(token):
     with pytest.raises(ProofInvalid):
         verify_org_join_proof(token, NOW, issuer=ISSUER, keys=lookup)
     assert calls == []
+
+
+def test_public_face_offers_only_the_injected_verifier():
+    from mobe.core.domain.cells.kinds.org import interface
+    from mobe.core.domain.cells.kinds.org.network.join import proof as package
+
+    for face in (interface, package):
+        assert "verify_org_join_id_token" not in face.__all__
+        assert not hasattr(face, "verify_org_join_id_token")
+    assert "rsa" not in repr(interface.KeysProvider).lower()

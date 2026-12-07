@@ -21,7 +21,6 @@ from .network.join.proof import (
     ProofExpired,
     ProofInvalid,
     VerifiedPrincipal,
-    verify_org_join_id_token,
     verify_org_join_proof,
 )
 
@@ -38,6 +37,5 @@ __all__ = [
     "ProofExpired",
     "ProofInvalid",
     "VerifiedPrincipal",
-    "verify_org_join_id_token",
     "verify_org_join_proof",
 ]

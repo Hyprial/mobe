@@ -15,6 +15,10 @@ Decisions recorded here instead of inline:
 * ``typ`` may be absent or exactly ``JWT``; ``aud`` must be the string
   ``mobe``; timestamps must be finite non-bool numbers in ``[0, 2**53)``.
 * ``verify_org_join_id_token`` is pure, and the module holds no state.
+  It takes a raw key map, so it is internal: neither the package nor the
+  org kind face exports it, and ``KeysProvider`` names no third-party key
+  type (keys are checked to be RSA public keys inside); callers outside this
+  module go through ``verify_org_join_proof`` with an injected source.
   ``verify_org_join_proof`` takes its ``KeysProvider`` as the required
   ``keys`` argument (port v2.2).  The port does not choose how keys are
   fetched: the daemon composition root builds the source (for example
@@ -52,7 +56,7 @@ TIME_LIMIT = 2**53
 HEADER_KEYS = frozenset({"alg", "kid", "typ"})
 SEGMENT = re.compile(r"[A-Za-z0-9_-]+")
 
-KeysProvider = Callable[[str], Mapping[str, rsa.RSAPublicKey]]
+KeysProvider = Callable[[str], Mapping[str, object]]
 
 def _invalid(label: str) -> ProofInvalid:
     return ProofInvalid(label)

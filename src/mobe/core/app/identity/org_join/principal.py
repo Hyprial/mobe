@@ -10,9 +10,14 @@ Decisions recorded here instead of inline:
 * ``read_identity_snapshot`` raises ``IdentityRecordError`` for a settings
   record without an owner or with a non-oidc mode; ``current_principal`` maps
   that to ``NotLoggedIn`` as the rule table says.
-* ``serving_principal`` wraps ``bound_user_uid`` without re-deciding it, maps a
-  corrupt record to ``PrincipalMismatch`` and returns ``generation=None`` when
-  no login generation exists (the authority side does not compare generations).
+* ``serving_principal`` takes the serving identity the daemon holds in memory
+  (``owner``/``user_id``, rebound in process after login) as the single live
+  authority (port v2.2).  The disk records only confirm it: ``bound_user_uid``
+  decides whether the active login and the home binding agree with that
+  identity, without the port re-deciding it, and every disagreement or
+  corrupt record fails closed as ``PrincipalMismatch``.  It returns
+  ``generation=None`` when no login generation exists (the authority side
+  does not compare generations).
 """
 
 from __future__ import annotations
@@ -59,14 +64,16 @@ def current_principal(home: Path) -> VerifiedPrincipal:
     return VerifiedPrincipal(snapshot.issuer, "u." + snapshot.user_id, generation)
 
 
-def serving_principal(home: Path) -> VerifiedPrincipal:
+def serving_principal(home: Path, *, owner: str, user_id: str) -> VerifiedPrincipal:
+    if not (owner and user_id):
+        raise PrincipalMismatch("serving-identity-missing")
     try:
         snapshot = read_identity_snapshot(home)
     except IdentityRecordError:
         raise PrincipalMismatch("identity-record-unusable") from None
-    if not (snapshot.owner and snapshot.user_id and snapshot.issuer):
+    if not snapshot.issuer:
         raise PrincipalMismatch("identity-incomplete")
-    uid = bound_user_uid(home, snapshot.owner, snapshot.user_id, snapshot.issuer)
+    uid = bound_user_uid(home, owner, user_id, snapshot.issuer)
     if uid is None:
         raise PrincipalMismatch("not-bound")
     return VerifiedPrincipal(snapshot.issuer, uid, read_login_generation(home))

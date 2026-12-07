@@ -27,7 +27,6 @@ from .proof import (
     IAT_MAX_AGE_S,
     MAX_TOKEN_BYTES,
     KeysProvider,
-    verify_org_join_id_token,
     verify_org_join_proof,
 )
 
@@ -44,6 +43,5 @@ __all__ = [
     "ProofExpired",
     "ProofInvalid",
     "VerifiedPrincipal",
-    "verify_org_join_id_token",
     "verify_org_join_proof",
 ]
