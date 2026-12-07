@@ -12,8 +12,6 @@ Decisions pinned by these tests (docs/design/agent-teleport-protocol.md §2):
   and ``encode_<op>_reply`` / ``decode_<op>_reply`` pair built on the slice 2
   frame codec.  Encoders always write every field (defaults included); the
   only exception is ``AbortRequest.reason``, omitted when ``None``.
-- ``PrepareReply.recipient_public_key`` is the raw 32-byte X25519 key; on the
-  wire it is standard padded base64.
 - ``manifestDigest`` and ``streamSha256`` are both 64 lowercase hex digits.
 - ``strictTimeoutSeconds`` is a positive JSON number (not a boolean) held as
   ``float``; when absent it defaults to 60.  ``args`` defaults to ``()`` and
@@ -28,14 +26,11 @@ Decisions pinned by these tests (docs/design/agent-teleport-protocol.md §2):
 
 from __future__ import annotations
 
-import base64
 import importlib
 from types import ModuleType
 
 PROTOCOL = "mobe.core.engine.teleport.protocol"
 OPERATION_ID = "op-4a"
-PUBLIC_KEY = bytes(range(32))
-PUBLIC_KEY_B64 = base64.b64encode(PUBLIC_KEY).decode("ascii")
 MANIFEST_DIGEST = "a1" * 32
 STREAM_SHA256 = "0f" * 32
 SOURCE_URI = "agent://owner-1/node-a/worker"
@@ -71,12 +66,13 @@ def base_headers() -> dict[str, dict]:
             "harness": "claude",
             "routines": ["nightly", "weekly"],
             "dryRun": False,
+            "landingMode": "stopped",
         },
         "prepare_reply": {
             **_reply("prepare"),
             "targetNode": "node-b",
-            "recipientPublicKey": PUBLIC_KEY_B64,
             "dryRun": False,
+            "landingMode": "stopped",
         },
         "receive_request": {
             **_common("receive"),
@@ -123,7 +119,6 @@ def sample_messages() -> dict[str, object]:
         "prepare_reply": p.PrepareReply(
             operation_id=OPERATION_ID,
             target_node="node-b",
-            recipient_public_key=PUBLIC_KEY,
             dry_run=True,
         ),
         "receive_request": p.ReceiveRequest(

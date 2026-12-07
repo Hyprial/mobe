@@ -192,7 +192,7 @@
 | KP-251 | PyPI 索引安装跳过定时 Lark 凭据检查 | 已知差异（显式手动检查，后续评估解耦） |
 | KP-252 | 发布工作流的协调与中断恢复需加固 | 待修（首次发布后加固） |
 | KP-253 | PyPI 手动升级与安装来源及版本约束有关 | 待修（明确版本约束，补调度与回执验证） |
-| KP-254 | 正式 PyPI 发布在成功冒烟后跳过上传和公网验证 | 修复候选，本机红绿通过，待正式发布验证 |
+| KP-254 | 正式 PyPI 发布在成功冒烟后跳过上传和公网验证 | 已修复（0.5.5.5 正式发布验证） |
 | KP-260 | 强制 DERP 时 Tailcat 服务端重绑后关闭挂起 | 修复候选（上游补丁，本机回归先红后绿，未合入） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
@@ -2205,6 +2205,17 @@
 
 由 core-restructure 和 OrgFS 维护者跟进锁顺序、回归测试及修复。发布执行人保留 #265 两次 FAIL，并对正式候选单独记录 CI。负责人的本次发版裁定允许候选 CI 红，正式发布仍须遵守静态门禁和审批。
 
+### #317 固定 head 的分片 4 超时
+
+#317 在固定 head `2160a5f5` 的 gate run `47635192397` attempt 1 中，分片 4 job `146036603697` 以 full 模式运行 627 个文件，超过 3150 秒预算并以退出码 124 中断。JUnit 产物 `15983283721` 记录 7975 PASS、24 skipped、0 个断言失败，另有 1 个合成 `ci.gate::shard_interrupted` error；三条 Windows、Linux、macOS 路径回归均 PASS。对照 dev `fd8814dd` 的 gate run `47633214291` 及其 PASS JUnit 产物 `15981177732`，四个在 dev 通过的用例在中断 JUnit 中缺少完成记录：
+
+- `tests/daemon/orgfs/presence/test_orgfs_holder_catchup.py::test_four_member_sequential_join_converges_by_announce_catch_up_without_f2`（与 KP-220 原记录重合）
+- state DB 的 `test_open_waits_for_in_process_close_without_replaying_sql[read]`
+- 同用例的 `[transaction]` 参数
+- `test_read_body_remains_concurrent_with_in_process_writer`
+
+#317 仅修改 wheel workflow 及其回归测试，这些路径无 diff。按仅重跑失败作业一次的授权，同一 head 同一 run 的 failed-jobs-only attempt 2 已 PASS，分片 4 job `146052814683` 的 JUnit 产物 `15984925186` 记录 8004 条、25 skipped、0 error、0 failure，三条新回归与上述四个用例均 PASS。保留 attempt 1 的 FAIL 与原始附件；没有线程栈，托管首次挂点与根因仍为 UNKNOWN。
+
 ### 2026-12-06 dev push 的 shard 2 超时
 
 - Gate `47667016251` 的 job `146137210881` 在 99% 后约 40 分 32 秒无输出，超过 3,179 秒预算并以 124 退出。提交 `6db1b5c5904ae1008b4ab179b2ab9b8107003aa6` 和直接父提交的 PASS Gate `47664071964` 使用相同的 630 个分片文件、9,603 个执行 ID 和相同的 collection digest。事故 JUnit `15997102559` 有 9,593 个完成 teardown（含 22 个 skip）和一个中断记录。对照 JUnit 另有一个模块级 collection skip，不计入执行 ID。
@@ -2321,8 +2332,9 @@
 - 现象：正式 `target=release` 运行中，`candidate` 按条件跳过，`release` 和五个 `smoke` 成功。`publish` 的隐式 `success()` 受已跳过的祖先作业影响，导致上传及后续 `public-digests`、`public-install` 均跳过，整轮仍显示成功。
 - 影响：`pypi` 环境没有待审批部署或批准记录，PyPI 的 `mobe==0.5.5.5` 版本端点返回 HTTP 404。默认 R2 stable 安装不受影响。
 - 规避与恢复：可继续从默认 R2 stable 安装。发布负责人核对 `v0.5.5.5`、`stable`、GitHub Release 与 R2 的原始五个 wheel 及清单均绑定源码 `5a4a15dd5031d5c88d6c11c02142878058b7b09e` 后，按裁定从包含修复的 `dev` 新派发 PyPI 发布并完成原有环境审批。旧运行仍使用旧工作流。恢复仅限 PyPI，保留现有 tag、轨道、安装器和已发布字节。
-- 决定：三个作业显式检查工作流未取消和所需直接依赖成功。`publish` 继续要求 `dev` 上的正式非 dry run、`pypi` 环境审批及 OIDC 权限。待托管 Actions 验证审批、上传与公网校验。
+- 决定：三个作业显式检查工作流未取消和所需直接依赖成功。`publish` 继续要求 `dev` 上的正式非 dry run、`pypi` 环境审批及 OIDC 权限。托管 Actions 已在 0.5.5.5 正式发布中验证审批、上传与公网校验。
 - 依据：维护方核对了正式 run `47662787633` 及跳过的 `publish` job `146125138728`。原工作流源码为 `9e0f4f09b1bc5df47897da41619d4ba6af0ed0b1`。本机静态回归由红转绿，覆盖 `candidate` 跳过、取消及上游失败。
+- 实测：修复经 #330 合入 `dev` 后，正式 run `47667123997` 进入 `pypi` 环境待审批并获批准，`publish` job `146138770722` 上传五个 wheel，`public-digests` 三方摘要一致，五个平台 `public-install` 在 R2 与 PyPI 两渠道均通过。该 run 的 attempt 2 只重跑失败的 `public-install`，`publish` 未重复执行。
 - 负责人：发布线（release-0555）。
 
 ## KP-260 强制 DERP 时 Tailcat 服务端重绑后关闭挂起

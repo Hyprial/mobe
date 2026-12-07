@@ -932,7 +932,7 @@ class DesiredStateStore(
                 ))
             return len(keys)
 
-    def upsert_harness(self, spec: HarnessLaunchSpec) -> DesiredState:
+    def upsert_harness(self, spec: HarnessLaunchSpec, *, require_absent: bool = False) -> DesiredState:
         with self._lock:
             state = self.load()
             harnesses = {
@@ -947,6 +947,8 @@ class DesiredStateStore(
             key = MemberLaunchKey(spec.member or spec.name, spec.harness)
             check_harness_member_owner(state, key, spec.name)
             previous = harnesses.get(key)
+            if require_absent and previous is not None:
+                raise ValueError("A launch record already exists for the landed member")
             harnesses[key] = (
                 spec if previous is None else replace(spec, status=previous.status)
             )
