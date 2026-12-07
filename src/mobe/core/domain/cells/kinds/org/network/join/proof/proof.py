@@ -40,7 +40,7 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from mobe.kernel import is_user_id_segment
 
 from .errors import IssuerUnavailable, PrincipalMismatch, ProofExpired, ProofInvalid
-from .principal import VerifiedPrincipal
+from .verified import VerifiedPrincipal
 
 IAT_MAX_AGE_S = 300
 IAT_CLOCK_SKEW_S = 60

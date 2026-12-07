@@ -17,7 +17,6 @@ Decisions recorded here instead of inline:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from pathlib import Path
 
 from mobe.core.app.configuration.identity import bound_user_uid
@@ -29,14 +28,11 @@ from mobe.identity import (
     read_login_generation,
 )
 
-from .errors import NotLoggedIn, PrincipalMismatch
-
-
-@dataclass(frozen=True, slots=True)
-class VerifiedPrincipal:
-    issuer: str
-    uid: str
-    generation: int | None
+from mobe.core.domain.cells.kinds.org.interface import (
+    NotLoggedIn,
+    PrincipalMismatch,
+    VerifiedPrincipal,
+)
 
 
 def current_principal(home: Path) -> VerifiedPrincipal:

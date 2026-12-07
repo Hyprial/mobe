@@ -25,13 +25,12 @@ import pytest
 from .support import ISSUER, NOW, REFRESH_TOKEN, default_claims, make_home, make_token
 from mobe.identity import IdentityCredential, write_identity_credential
 
-from mobe.core.app.identity.org_join import (
+from mobe.core.app.identity.org_join import current_principal, serving_principal
+from mobe.core.domain.cells.kinds.org.interface import (
     NotLoggedIn,
     OrgJoinProofError,
     PrincipalMismatch,
     VerifiedPrincipal,
-    current_principal,
-    serving_principal,
     verify_org_join_id_token,
 )
 

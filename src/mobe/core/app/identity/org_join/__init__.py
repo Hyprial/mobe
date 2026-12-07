@@ -1,37 +1,11 @@
-from .errors import (
-    IssuerUnavailable,
-    NotLoggedIn,
-    OrgJoinProofError,
-    PrincipalMismatch,
-    ProofConsumed,
-    ProofExpired,
-    ProofInvalid,
-)
-from .principal import VerifiedPrincipal, current_principal, serving_principal
-from .proof import (
-    IAT_CLOCK_SKEW_S,
-    IAT_MAX_AGE_S,
-    MAX_TOKEN_BYTES,
-    KeysProvider,
-    verify_org_join_id_token,
-    verify_org_join_proof,
-)
+"""This machine's org-join principals, read from settings and the login generation.
 
-__all__ = [
-    "IAT_CLOCK_SKEW_S",
-    "IAT_MAX_AGE_S",
-    "MAX_TOKEN_BYTES",
-    "IssuerUnavailable",
-    "KeysProvider",
-    "NotLoggedIn",
-    "OrgJoinProofError",
-    "PrincipalMismatch",
-    "ProofConsumed",
-    "ProofExpired",
-    "ProofInvalid",
-    "VerifiedPrincipal",
-    "current_principal",
-    "serving_principal",
-    "verify_org_join_id_token",
-    "verify_org_join_proof",
-]
+The proof port itself (verification, typed errors, ``VerifiedPrincipal``)
+lives in ``mobe.core.domain.cells.kinds.org.network.join.proof`` (port v2.2)
+and is consumed through ``mobe.core.domain.cells.kinds.org.interface``; the
+composition root injects these readers into the redemption handler.
+"""
+
+from .principal import current_principal, serving_principal
+
+__all__ = ["current_principal", "serving_principal"]

@@ -33,7 +33,7 @@ from .support import (
 )
 
 from mobe.core.app.identity.jwks import JwksUnavailable, issuer_keys_source
-from mobe.core.app.identity.org_join import (
+from mobe.core.domain.cells.kinds.org.interface import (
     IAT_CLOCK_SKEW_S,
     IAT_MAX_AGE_S,
     MAX_TOKEN_BYTES,
