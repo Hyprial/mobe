@@ -776,3 +776,6 @@ def pytest_configure(config):
     from tests.support.windows_suite.watchdog import configure as configure_windows_suite
 
     configure_windows_suite(config)
+    from tests.support.turn_guard.plugin import configure as configure_turn_guard
+
+    configure_turn_guard(config)
