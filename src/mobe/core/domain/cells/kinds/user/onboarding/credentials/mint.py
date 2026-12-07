@@ -43,9 +43,13 @@ Decisions recorded here instead of inline:
   write.  It does not guard against code in the same process that inspects
   frames, closures (``write_to.__closure__``) or memory: such code shares the
   address space and can read anything, so no Python object could stop it.
-  ``write_to`` writes to whatever sink it is given; choosing the frame buffer
-  of the pinned authority connection is the caller's duty (the org-join
-  wiring), not something this object can enforce.
+  ``write_to`` writes to whatever sink it is given, and choosing the sink is
+  the caller's duty (the org-join wiring), not something this object can
+  enforce.  The path has two hops (t1rd 2026-12-08): on the Python side the
+  sink is the invite-redeem request frame sent to the local sidecar, built
+  only after the pin check has passed; the connection to the authority, the
+  identify step and the fingerprint pin live in the Go sidecar, which writes
+  the proof frame only on the connection whose fingerprint equals the pin.
 * The HTTP transport is a required argument (architecture review of #393, A7):
   the composition root chooses it; this package never builds a default one.
 """
