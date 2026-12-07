@@ -187,11 +187,12 @@ class RecordObserver(Protocol):
         """
         ...
 
-    def recorded(self, row: InteractionRow, *, intact: bool) -> None:
-        """One inbox row whose record was written and read back.
+    def recorded(self, row: InteractionRow, *, intact: bool) -> bool | None:
+        """Return False to defer this row until its recipient can be determined.
 
         *intact* is false when the record holds a placeholder or a redacted
-        body instead of the row's exact payload.
+        body instead of the row's exact payload. An exception reports a failed
+        acknowledgement attempt; deferral consumes no attempt.
         """
         ...
 
@@ -222,6 +223,14 @@ class _Prepared:
     row: InteractionRow
     cell_id: str
     entry: RecordEntry
+
+
+@dataclass(frozen=True, slots=True)
+class _PendingObservation:
+    row: InteractionRow
+    intact: bool
+    attempts: int
+    deferred: bool
 
 
 class _LazyAuthority:
@@ -297,7 +306,7 @@ class ConversationRecorder:
         self._observer = observer
         self._replayed = observer is None
         self._observe_retry: OrderedDict[
-            tuple[str, int, str], tuple[InteractionRow, bool, int]
+            tuple[str, int, str], _PendingObservation
         ] = OrderedDict()
         self._observer_failed = False
         self._pass_lock = threading.Lock()
@@ -563,9 +572,13 @@ class ConversationRecorder:
         if self._observer is None or row.source != SOURCE_INBOX:
             return
         key = (row.source, row.position, row.payload_sha256)
-        _, _, attempts = self._observe_retry.pop(key, (row, intact, 0))
+        previous = self._observe_retry.pop(key, None)
+        attempts = previous.attempts if previous is not None else 0
+        deferred = False
         try:
-            self._observer.recorded(row, intact=intact)
+            if self._observer.recorded(row, intact=intact) is not False:
+                return
+            deferred = True
         except Exception as error:  # noqa: BLE001 - an observer never fails a record
             self._observer_failed = True
             if not isinstance(error, ipc_errors.DaemonRestoringError):
@@ -575,12 +588,15 @@ class ConversationRecorder:
                           messageId=row.message.message_id, attempts=attempts,
                           errorType=type(error).__name__)
                 return
-            self._observe_retry[key] = (row, intact, attempts)
-            if len(self._observe_retry) > OBSERVER_RETRY_MAX:
-                self._observe_retry.popitem(last=False)
-                self._log("warn", "conversation.observer_retry_dropped")
             self._log("warn", "conversation.observer_failed", position=row.position,
                       errorType=type(error).__name__)
+        self._observer_failed = True
+        self._observe_retry[key] = _PendingObservation(row, intact, attempts, deferred)
+        if len(self._observe_retry) > OBSERVER_RETRY_MAX:
+            _, dropped = self._observe_retry.popitem(last=False)
+            if dropped.deferred:
+                self._replayed = False
+            self._log("warn", "conversation.observer_retry_dropped")
 
     def _retry_observer(self) -> None:
         """Hand the observer a bounded batch of the rows its hook failed on."""
@@ -594,13 +610,16 @@ class ConversationRecorder:
             self._log("warn", "conversation.observer_retry_failed",
                       errorType=type(error).__name__)
             return
-        for key, (row, _, _) in list(self._observe_retry.items()):
-            if complete and row.message.message_id not in awaited:
+        if not complete and not awaited:
+            self._observer_failed = True
+            return
+        for key, pending in list(self._observe_retry.items()):
+            if complete and pending.row.message.message_id not in awaited:
                 del self._observe_retry[key]
-        for row, intact, _ in list(self._observe_retry.values())[:OBSERVER_RETRY_PER_PASS]:
+        for pending in list(self._observe_retry.values())[:OBSERVER_RETRY_PER_PASS]:
             if self._stop.is_set():
                 return
-            self._observe(row, intact)
+            self._observe(pending.row, pending.intact)
 
     def _replay_observer(self) -> None:
         """Hand the observer the awaited rows already recorded, once.
@@ -614,8 +633,8 @@ class ConversationRecorder:
             return
         try:
             awaited, complete = self._observer.awaiting()
+            self._replayed = complete
             if not awaited:
-                self._replayed = complete
                 return
             end, after = self._store.cursor(SOURCE_INBOX), 0
             while after < end and not self._stop.is_set():
@@ -631,8 +650,10 @@ class ConversationRecorder:
                 if page.cursor <= after:
                     break
                 after = page.cursor
-            self._replayed = complete and not self._stop.is_set()
+            if self._stop.is_set():
+                self._replayed = False
         except Exception as error:  # noqa: BLE001 - retried on the next pass
+            self._replayed = False
             self._log("warn", "conversation.observer_replay_failed",
                       errorType=type(error).__name__)
 

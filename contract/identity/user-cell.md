@@ -158,6 +158,14 @@ account binding does not redirect this local send to a remote owner.
 route is available. It omits the user row without that route or binding.
 It does not register an actor or consult the old user Agent to discover a person.
 
+The recorder acknowledges a pending UID row only after it reads back the intact
+body. `message.ack` checks that the UID is still bound at admission, including
+for recorder calls. If the binding is temporarily unavailable, the row remains
+pending. A recorder retry for that row does not consume an acknowledgement
+attempt while it waits for the binding. The recorder never interprets a legacy
+owner-addressed row as a UID row, or acknowledges a placeholder on the strength
+of an external push.
+
 When an agent replies to a question from the bound UID, `message.reply` delivers
 its reply to that same local inbox in the original conversation before it
 acknowledges the question. If the trusted binding is missing, or a historical
