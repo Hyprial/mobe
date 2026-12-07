@@ -9673,7 +9673,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.org.member.commands",
-      "help": "Leave an org: remove this device and file a leave request.",
+      "help": "Leave an org on this machine and remove its local replicas.",
       "params": [
         {
           "opts": [
@@ -9703,7 +9703,7 @@
           "multiple": false,
           "hidden": false,
           "type": "boolean",
-          "help": "Confirm device cutoff.",
+          "help": "Confirm local departure.",
           "nargs": 1,
           "metavar": null,
           "default": false,
