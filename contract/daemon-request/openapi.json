@@ -122588,6 +122588,9 @@
           ]
         },
         "properties": {
+          "kind": {
+            "type": "string"
+          },
           "port": {
             "type": "integer"
           },
@@ -122606,6 +122609,11 @@
           "exposure": {
             "additionalProperties": false,
             "properties": {
+              "kind": {
+                "enum": [
+                  "model-gateway"
+                ]
+              },
               "port": {
                 "maximum": 65535,
                 "minimum": 1,
@@ -122747,6 +122755,11 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "kind": {
+                  "enum": [
+                    "model-gateway"
+                  ]
+                },
                 "port": {
                   "maximum": 65535,
                   "minimum": 1,

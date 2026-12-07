@@ -29,21 +29,26 @@ def service_expose(
     proxy_protocol: str = typer.Option(
         "v2", "--proxy-protocol", help="Identity preface: v2 or none."
     ),
+    kind: str | None = typer.Option(
+        None, "--kind", help="Service kind: model-gateway. Omit for a general service."
+    ),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
     """Publish one local service on the org network with caller identity.
 
     The exposure carries PROXY protocol v2 with the caller's node key (TLV
     0xE0), so the service behind it can resolve which organization member connected.
+    ``--kind model-gateway`` marks the local model gateway; the kind stays
+    with this machine's record and is never sent to the sidecar.
     """
     services = get_services()
 
     def operation() -> JsonObject:
         services = get_services()
-        result = services.runtime.request(
-            "network.expose",
-            {"port": port, "target": target, "proxyProtocol": proxy_protocol},
-        )
+        params: JsonObject = {"port": port, "target": target, "proxyProtocol": proxy_protocol}
+        if kind is not None:
+            params["kind"] = kind
+        result = services.runtime.request("network.expose", params)
         if not isinstance(result, dict) or not isinstance(result.get("exposure"), dict):
             raise services.CliError("INVALID_RESPONSE", "network.expose must return exposure")
         return {"ok": True, **result}
@@ -80,6 +85,7 @@ def service_exposures(
         rows = result["exposures"]
         lines = [
             f"{item['port']}\t{item['target']}\tproxy={item['proxyProtocol']}"
+            + (f"\tkind={item['kind']}" if "kind" in item else "")
             for item in rows
             if isinstance(item, dict)
         ]

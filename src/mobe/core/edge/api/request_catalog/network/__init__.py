@@ -2,6 +2,7 @@
 
 from mobe.kernel import MethodError, MethodSpec, ipc_errors
 
+EXPOSURE_KINDS = ("model-gateway",)
 _JSON = {"type": ["string", "number", "boolean", "null", "array", "object"]}
 _EXPOSURE = {
     "type": "object",
@@ -9,6 +10,7 @@ _EXPOSURE = {
         "port": {"type": "integer", "minimum": 1, "maximum": 65535},
         "target": {"type": "string"},
         "proxyProtocol": {"enum": ["v2", "none"]},
+        "kind": {"enum": list(EXPOSURE_KINDS)},
     },
     "required": ["port", "target", "proxyProtocol"],
     "additionalProperties": False,
@@ -52,7 +54,7 @@ def _spec(name, result, properties, *, mutates):
 
 EXPOSE = _spec("network.expose", _EXPOSE_RESULT, {
     "port": {"type": "integer"}, "target": {"type": "string"},
-    "proxyProtocol": {"type": "string"},
+    "proxyProtocol": {"type": "string"}, "kind": {"type": "string"},
 }, mutates=True)
 UNEXPOSE = _spec("network.unexpose", _UNEXPOSE_RESULT, {"port": {"type": "integer"}}, mutates=True)
 EXPOSURES = _spec("network.exposures", _EXPOSURES, {}, mutates=False)

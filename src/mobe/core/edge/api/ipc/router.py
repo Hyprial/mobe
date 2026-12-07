@@ -47,6 +47,7 @@ from mobe.core.edge.api.ipc.params import (
     _required_string,
 )
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+from mobe.core.edge.api.request_catalog.network import EXPOSURE_KINDS
 from mobe.core.edge.api.request_catalog.migration import (
     MIGRATED_FAMILIES,
     MIGRATED_METHODS,
@@ -558,6 +559,11 @@ class _IpcDispatchMixin:
                 ipc_errors.INVALID_ARGUMENT,
                 "proxyProtocol must be v2 or none",
             )
+        kind = params.get("kind")
+        if "kind" in params and (not isinstance(kind, str) or kind not in EXPOSURE_KINDS):
+            raise DaemonRequestError(
+                ipc_errors.INVALID_ARGUMENT, "kind must be model-gateway or omitted"
+            )
         try:
             target = validate_exposure_target(target)
         except ForwardingSidecarError as error:
@@ -570,6 +576,7 @@ class _IpcDispatchMixin:
                 "target": target,
                 "proxyProtocol": proxy_protocol,
             }
+            record = {**exposure, "kind": kind} if "kind" in params else dict(exposure)
             existing = next(
                 (
                     item
@@ -578,7 +585,7 @@ class _IpcDispatchMixin:
                 ),
                 None,
             )
-            if existing is not None and existing != exposure:
+            if existing is not None and existing != record:
                 raise ForwardingSidecarError(
                     f"port {port} is already exposed; unexpose it before changing the target"
                 )
@@ -592,6 +599,8 @@ class _IpcDispatchMixin:
                 applied = supervisor.ensure_exposure(exposure)
                 if applied is None:
                     return {"exposure": existing}
+            if "kind" in record:
+                applied = {**applied, "kind": record["kind"]}
             try:
                 self._exposure_store.set(applied)
             except Exception:
