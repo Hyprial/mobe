@@ -186,6 +186,7 @@
 | KP-205 | 已接受但未完成的 stop 用例偶发未呈现 `stopping` | 修复候选，本机通过，待托管 Gate |
 | KP-210 | 双节点会话读取测试中，第二节点显式加入并推进一个扫描周期后，会话列表偶发为空 | 暂不修，根因 UNKNOWN，保留断言并在复现时取证 |
 | KP-211 | POSIX 上只改 `HOME` 跑 pytest，服务单元保护检查仍会枚举宿主账号的服务目录 | 已用夹具 home 隔离，本机与托管 Windows 红绿通过，待晋级 |
+| KP-214 | 运行时守卫在 actor turn 内观测到 7 处阻塞等待（8 行），尚未做环分析 | 已入 only-out 基线，环分析排在 KP-213 修复之后 |
 | KP-216 | org join 重试用例偶发在重试之前就抛出 `not-a-member: supplier went offline` | 已修（(b) 产品修复；(a) 用例不再依赖真实时钟） |
 | KP-218 | OrgFS 远端准入契约测试 `_pair` 偶发 `no-holder-online`：首次 join 可能赶在 owner 的空间同步建立之前 | 暂不修，候选机理与 KP-283 同类、未证；机理验证排在 KP-210 之后，再出现时取证 |
 | KP-223 | 跨设备模型服务授权依赖 Magpie 授权方在转发路径上严格鉴权，撤销与到期能否生效未证明 | 已关闭（负责人 2026-12-07：模型服务的授权由 mobe service grant 负责，Magpie key 不作授权边界，不需要上游约定；已知后果见正文） |
@@ -2215,6 +2216,24 @@
 - 决定：core-restructure 的候选让保护检查使用显式夹具 home。POSIX 保留描述符相对路径与禁止跟随符号链接的检查；Windows 枚举时持有组件句柄并使用 SDK 的 `FILE_FLAG_OPEN_REPARSE_POINT`。
 - 实测：Windows 托管红验 `47496386253` 出现 15 项缺少 pywin32 常量的 setup ERROR。绿验 `47497506939` 为 15 PASS、6 项 POSIX 符号链接用例按预期跳过、零 ERROR。#275 首个 Windows smoke `47500269180` 五项作业均通过。
 - 负责人：core-restructure 线。
+
+## KP-214 actor turn 内观测到的 7 处阻塞等待尚未做环分析
+
+- 现象：KP-213 CI 硬门的运行时守卫（`MOBE_TURN_GUARD=observe`，阈值 0.5 ms）在全量 pytest（2026-12-07，dev `d15844d4d8` 上的守卫分支，`-n 4`，42 份报告，438812 个 turn）中，在 actor turn 线程上观测到下列 7 处阻塞等待，`authority.py:276` 按 actor 分两行，共 8 行：
+  - `src/mobe/core/app/state_persistence/authority.py:276`（`StatePersistenceAuthority._call`，`Event.wait`），actor `agent-registry-authority`，命中 1295 次
+  - `src/mobe/core/app/state_persistence/authority.py:276`（同上），actor `cell-reconcile-*`，命中 116 次
+  - `src/mobe/core/domain/cells/kinds/agent/state/read_port.py:194`（`AgentReadEffectPort._call`，`Event.wait`），actor `cell-reconcile-*`，命中 1 次
+  - `src/mobe/core/app/processes/orphan_processes.py:871`（`OrphanProcessAuthority._call`，`Event.wait`），actor `harness-runtime`，命中 1 次
+  - `src/mobe/core/domain/cells/kinds/org/network/status/__init__.py:84`（`BoundedProjection.result`，`Event.wait`），actor `org-cell-*`，命中 8 次
+  - `src/mobe/core/edge/adapters/storage/replicated_spaces/composition/lifecycle.py:345`（`RuntimeLifecycle._ask_lifecycle`，`Event.wait`），actor `org-cell-*`，命中 34 次
+  - `src/mobe/core/domain/messaging/inbox/actor/internal/projection.py:41`（`_SystemReply.wait`，`Condition.wait`），actor `presence`，命中 1 次
+  - `src/mobe/core/engine/effects.py:340`（`EffectLane.close`，`Thread.join`），actor `dispatch-offers`，命中 1 次；关停路径，上限 1 s；审计 §2.5 之外新观测到的位点
+- 影响：每处都在 turn 线程上等另一方完成，均带超时（观测到的单次最长 0.273 s）。若被等的一方需要排回同一个 actor 或与它成环，等待会耗尽超时，turn 期间该 actor 的其他消息也被阻塞。目前没有证据表明这 7 处成环；也没有证据排除。
+- 规避：8 行已写入 `scripts/ci/actor-turn-waits-baseline.json`，理由为「已观测、环分析待做（KP-214）」（`effects.py:340` 另注「关停路径，上限 1 s」）。基线只出不进：这些位点可以消失，不能增长；新位点不能进入基线，除非 owner 强制合并并写 override 行。
+- 依据：kp213 审计 §2.5；守卫汇总报告（`actor_turn_waits.py aggregate`/`runtime`）；t1rd 2026-12-07 裁定 `effects.py:340` 并入本条。
+- 决定：环分析排在 KP-213 修复之后。KP-213 修复会改变 org turn 内的等待（A1、A2、A5），先修再分析，避免分析对象随修复变化。分析后逐行决定修复或保留，并更新基线行与本条目。
+- 实测：上面的命中次数取自上述全量守卫运行。环分析未做（UNKNOWN）。
+- 负责人：org-cell 线（t2dp 协调）。
 
 ## KP-216 org join 重试用例偶发在重试之前就抛出 `not-a-member: supplier went offline`
 
