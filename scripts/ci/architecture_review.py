@@ -1,6 +1,8 @@
-# Decision 2026-12-07: GitHub sends no patch for an added empty file, so checked_patch accepts an
-# added file without a patch only when its blob is the empty blob; patchless binary or other
-# non-empty additions keep reporting a missing text diff.
+# Decision 2026-12-07: GitHub sends no patch for an added or removed empty file, so checked_patch
+# accepts such a file without a patch only when its blob is the empty blob. GitHub also reports
+# truncated or binary files as zero additions and deletions without a patch, so the counts alone
+# never prove an empty file; every other patchless addition, removal or modification keeps
+# reporting a missing text diff.
 """Trusted GitHub event driver. PR code is data: no PR checkout or artifact execution."""
 
 from __future__ import annotations
@@ -154,7 +156,7 @@ def checked_patch(file):
     patch = file.get('patch')
     unchanged = not (file['additions'] or file['deletions'])
     if patch is None and unchanged and (file['status'] == 'renamed' or
-                                        file['status'] == 'added' and file.get('sha') == EMPTY_BLOB):
+                                        file['status'] in {'added', 'removed'} and file.get('sha') == EMPTY_BLOB):
         patch = ''
     if not isinstance(patch, str):
         raise IncompletePatch(f'Missing text diff: {file["filename"]}')
