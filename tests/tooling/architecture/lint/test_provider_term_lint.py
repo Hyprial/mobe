@@ -290,9 +290,6 @@ _RULES: tuple[tuple[str, str], ...] = (
     # Preserve the existing host credential filename in the export exclusion
     # set. This exact on-disk name must not be renamed or exported.
     (r"^(?:src/mobe/core/engine/transfer/archive/bundle/_base\.py)$", r'^\s*"user-provider\.json",\s*$'),
-    # The archive envelope's docstring names the same legacy on-disk
-    # ``user-provider`` entry (never a harness nickname).
-    (r"^(?:src/mobe/core/engine/transfer/archive/envelope\.py)$", r"user-provider"),
     # The controlled Pi loader reads the provider/model a session recorded
     # (the pi SDK's own entry shape) and passes the explicit model-vendor
     # selection through pi's modelProvider field; "provider" here is the
@@ -642,13 +639,6 @@ _RULES: tuple[tuple[str, str], ...] = (
     (
         r"^(?:src/mobe/core/edge/adapters/harness/codex/projection/config\.py)$",
         r"model_provider|provider-owned",
-    ),
-    # T3 env-key export: the exclusion docstring names the user-level
-    # ``user-provider.json`` entry (same on-disk name as the bundle/_base.py
-    # allowance above); it lives outside the agent home and is never exported.
-    (
-        r"^(?:src/mobe/core/engine/transfer/archive/envelope\.py)$",
-        r"user-provider entry",
     ),
     # The mobe-ops skill links the existing reference page by its file name
     # (docs/reference/harness-model-providers.md); the word is part of that

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+import hashlib
 from pathlib import Path
 
 import pytest
 
-from mobe.core.engine.transfer.archive.bundle import validate_bundle
+from mobe.core.engine.transfer.archive.bundle import load_manifest, validate_bundle, write_manifest
 
 from ..stream.samples import make_bundle, stream
 from ..support import teleport
@@ -196,11 +198,26 @@ def _tampered(tmp_path: Path) -> Packed:
     return Packed(bundle, packed.path, packed.total, packed.sha256, manifest_digest(bundle))
 
 
+def _credential_entry(tmp_path: Path) -> Packed:
+    bundle = make_bundle(tmp_path, "credential")
+    data = b"SYNTHETIC-NOT-A-CREDENTIAL\n"
+    secret = bundle / "payload" / "secrets" / "native" / "claude" / "auth.json"
+    secret.parent.mkdir(parents=True)
+    secret.write_bytes(data)
+    secret.chmod(0o600)
+    manifest = load_manifest(bundle)
+    entry = replace(manifest.entries[0], path="secrets/native/claude/auth.json", size=len(data),
+                    sha256=hashlib.sha256(data).hexdigest(), mode=0o600)
+    write_manifest(bundle, replace(manifest, entries=(*manifest.entries, entry)))
+    packed = stream().pack_bundle(bundle, tmp_path / "credential.tar")
+    return Packed(bundle, packed.path, packed.total, packed.sha256, manifest_digest(bundle))
+
+
 def _wrong_manifest(tmp_path: Path, packed: Packed) -> Packed:
     return Packed(packed.bundle, packed.path, packed.total, packed.sha256, "cd" * 32)
 
 
-DIGEST_CASES = ["stream-digest", "not-a-tar", "tampered-file", "manifest-digest"]
+DIGEST_CASES = ["stream-digest", "not-a-tar", "tampered-file", "manifest-digest", "credential-entry"]
 
 
 @pytest.mark.parametrize("case", DIGEST_CASES)
@@ -211,6 +228,8 @@ def test_digest_failures_before_landing(tmp_path: Path, case: str) -> None:
         packed = raw_stream(tmp_path, b"definitely not a tar stream " * 400)
     elif case == "tampered-file":
         packed = _tampered(tmp_path)
+    elif case == "credential-entry":
+        packed = _credential_entry(tmp_path)
     else:
         packed = packed_bundle(tmp_path)
     feed(service, "op-1", packed)

@@ -5,6 +5,8 @@
 > 当前状态：设计交接，不代表 teleport 已实现、已接线或已通过真实双机验收。
 >
 > 2026-11-12 修订（Allen 当日决定）：对端认证不再是前置门（§6）；开发改为从 `dev` 切小片 PR 快速合入，不再在 #2147 旧分支上清理（§1、§9、§11）。本文首版来自 #2147 head `2067a47eb`。
+>
+> 2026-12-07 修订（协调者裁定 D5，随 #352 实现）：teleport 不再传输凭据。凭据留在源端；目标以自己的 incarnation 和 binding 把 agent 保存为停止态，由用户在目标显式 `mobe agent start <name>`。prepare 的请求与成功应答都必须带 `landingMode: "stopped"`，目标不再创建或返回接收公钥。归档排除 agent 私有 `secrets/`、`state/credential-backups/` 与 `model-launch/`；落地端拒收这两个凭据前缀下的条目和 `credential_envelope` 字段，credential envelope 模块已删除。目标接收时经 runtime 内部接口按 CAS 采纳源端已提交的逻辑模型 ID：该接口不是公开 daemon 方法，不放宽 `model.configure`，不直写表；接收时不查网关、不授权，启动或唤醒时照常走模型校验。现行契约以 `contract/agent-teleport/README.md` 为准。以下段落已被取代，原文保留作历史记录：§4 中 credential envelope 的两项、§5 prepare 中“返回目标凭据加密公钥”、§6 中“冒充目标的 peer 可以收到随迁凭据”（现在只会收到 home 与会话，不含凭据）。
 
 ## 1. 仓库与当前基线
 
