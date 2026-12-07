@@ -448,6 +448,7 @@ def push_recorded_user_message(
         destination = {"cell": cell_id, "member": cell.member, "targets": [asdict(t) for t in targets]}
         if permit is not None:
             destination["selection"] = permit.selection.document()
+            destination["routeSnapshot"] = permit.route_snapshot
         first, original, stored = attempts.reserve(operation, fingerprint, destination)
         if not first:
             code = ipc_errors.SUBMIT_OUTCOME_UNKNOWN
@@ -461,7 +462,8 @@ def push_recorded_user_message(
         def post(admitted):
             nonlocal outcomes
             if permit is not None:
-                outcomes = (push_selected_copy(app, cell_id, permit.selection, text, source, key, resources, admitted),)
+                outcomes = (push_selected_copy(app, cell_id, permit.selection, text, source, key,
+                                               resources, admitted, permit.route_snapshot),)
             else:
                 outcomes = push_user_copy(app, cell_id=cell_id, targets=targets, text=text,
                                           sender=source, target_key=key, resources=resources, admitted=admitted)

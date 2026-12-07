@@ -331,7 +331,33 @@ def test_selected_copy_reopens_original_receiver_receipt_after_sender_settlement
     assert len(gated["gateway"].file_calls) == len(gated["gateway"].calls) == 1
 
 
-@pytest.mark.parametrize("interrupt", ["login", "generation", "roster", "fence"])
+def _retarget_selected_route(app):
+    from tests.daemon.routing.test_route_outbound import ROUTES
+
+    edit_gateway(app, routes=[{**r, "nativeId": "oc_reconfigured"} if r["name"] == "py-test" else r for r in ROUTES])
+
+
+def test_an_already_reserved_operator_copy_cannot_move_to_a_different_chat(gated, monkeypatch):
+    app, gateway = gated["app"], gated["gateway"]
+    _select_receiving_device(gated)
+    reserve = app._user_push_attempts.reserve
+
+    def retarget_after_reservation(*args):
+        result = reserve(*args)
+        _retarget_selected_route(app)
+        return result
+
+    path = gated["outside"] / "reserved.txt"
+    path.write_text("fixed recipient")
+    with monkeypatch.context() as fault:
+        fault.setattr(app._user_push_attempts, "reserve", retarget_after_reservation)
+        [first] = _ipc_send(app, _OPERATOR, path)["deliveries"]
+    assert first["accepted"] and not first["pushed"] and first["pushCode"] == "TARGET_UNRESOLVED"
+    assert _ipc_send(app, _OPERATOR, path)["deliveries"] == [first]
+    assert not gateway.calls and not gateway.file_calls
+
+
+@pytest.mark.parametrize("interrupt", ["login", "generation", "roster", "fence", "retarget"])
 def test_selected_copy_preserves_text_receipt_if_admission_changes_before_file(gated, monkeypatch, interrupt):
     from mobe.core.domain.cells.kinds.user.interface import DeviceRegistry
     from mobe.core.runtime.ports.interface import HandoffError
@@ -348,6 +374,8 @@ def test_selected_copy_preserves_text_receipt_if_admission_changes_before_file(g
         elif interrupt == "generation":
             write_identity_credential(IdentityCredential(1, app.user_issuer, "fixture-only", "2026-01-02T00:00:00Z", 2),
                                       identity_credential_path(mobe_home=app.mobe_home))
+        elif interrupt == "retarget":
+            _retarget_selected_route(app)
         elif interrupt == "roster":
             app._user_device_delivery(lambda: DeviceRegistry(registry.identity, ()))
         else:

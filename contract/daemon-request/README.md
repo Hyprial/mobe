@@ -242,7 +242,10 @@ The device, named route, current local key and committed User Cell must match
 the receiver installation. Local copy admission uses the device handoff fence;
 unknown platform outcomes keep an operation outstanding. Before each text or
 attachment post the daemon checks the current login generation and admission.
-An interruption leaves confirmed posts in the receipt and does not repeat them.
+The sender reserves the resolved platform account and ordered chat destinations
+locally. Changing the destination behind the same route name does not redirect
+an existing operation. An interruption leaves confirmed posts in the receipt
+and does not repeat them.
 If the sender lost its result after the local receiver committed it, replay can
 read that receiver's original receipt without making another platform request.
 Without a current roster, new copies are not admitted. No local path or

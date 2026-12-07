@@ -18,6 +18,7 @@ from mobe.core.edge.adapters.storage.user_delivery.interface import SqliteDelive
 from mobe.core.edge.adapters.transport.network.interface import (
     push_selected_route,
     selected_route_available,
+    selected_route_snapshot,
 )
 from mobe.core.runtime.ports.interface import FencedBeforeAdmission, HandoffError
 from mobe.identity import read_device_record, read_login_generation
@@ -47,6 +48,7 @@ class LocalCopyPermit:
     selection: ReceivingDevice
     key_id: str
     generation: int
+    route_snapshot: tuple
 
 
 class OwnerDeviceDelivery:
@@ -206,7 +208,8 @@ class OwnerDeviceDelivery:
                 or receiver.registry.signing_key(self.device, key["keyId"]) != key["publicKey"]
                 or not self.journal.permits_local_copy(selection.document(), key["keyId"])):
             return None
-        return LocalCopyPermit(selection, key["keyId"], generation)
+        route = selected_route_snapshot(self.app, selection.adapter, selection.route)
+        return None if route is None else LocalCopyPermit(selection, key["keyId"], generation, route)
 
     def original_local_copy(self, target, selection, operation, fingerprint):
         if (selection.get("device") != self.device or self.app._local_owner_receiver is not self
