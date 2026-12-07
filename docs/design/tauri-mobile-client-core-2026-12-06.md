@@ -75,7 +75,7 @@ Android stock 路径的 `NETLINK_ROUTE` 被拒，出现 `netlinkrib: permission 
 
 ### 4.2 A · 后续安全加固的 mobe-identity-protocol
 
-纯 Rust 库接收协议数据、单调时钟、网络、浏览器和签名端口。抽取 discovery 与 issuer/同源端点校验、设备授权、pending/slow_down、取消、超时、UserInfo 和稳定 uid。UC06 共用规范序列化（UTF-16 键排序、安全整数、长度限制）、签名域分隔、严格 base64、Ed25519 验签、keyId 和合并规则。密码算法用成熟实现。PC daemon 经 `mobe-py` 新增版本化薄绑定消费同一实现，手机直接链接。现有协议入口见 `src/mobe/core/domain/cells/kinds/user/onboarding/credentials/oidc.py:155-220,275-325,332-391`、`src/mobe/core/app/login/oidc.py:152-193,213-231,402-455`，设备向量见 `tests/daemon/cells/user/devices/test_registry.py:26-73`。
+纯 Rust 库接收协议数据、单调时钟、网络、浏览器和签名端口。抽取 discovery 与 issuer/同源端点校验、设备授权、pending/slow_down、取消、超时、UserInfo 和稳定 uid。UC06 共用规范序列化（UTF-16 键排序、安全整数、长度限制）、签名域分隔、严格 base64、Ed25519 验签、keyId 和合并规则。密码算法用成熟实现。PC daemon 经 `mobe-py` 新增版本化薄绑定消费同一实现，手机直接链接。现有协议入口见 `src/mobe/core/domain/cells/kinds/user/onboarding/credentials/oidc.py:155-220,275-325,332-391`、`src/mobe/core/app/login/oidc.py:152-193,213-231,402-455`，设备向量见 `tests/daemon/cells/user/devices/test_device_registry.py:26-73`。
 
 跨语言加固包实施时，桌面继续由 daemon 完成 home 登录，手机才独立执行设备码流程并验证稳定账号。按两端和 Python binding 的字节级正负向量、错 issuer/钥、同代冲突、撤销、重启及 FFI/日志保密验收。既有 PC 凭据留在 PC。见 `contract/identity/user-key.md:3-8,53-65`。
 
