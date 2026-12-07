@@ -188,7 +188,7 @@
 | KP-211 | POSIX 上只改 `HOME` 跑 pytest，服务单元保护检查仍会枚举宿主账号的服务目录 | 已用夹具 home 隔离，本机与托管 Windows 红绿通过，待晋级 |
 | KP-223 | 跨设备模型服务授权依赖 Magpie 授权方在转发路径上严格鉴权，撤销与到期能否生效未证明 | BLOCKED（上游依赖；D4 只做不依赖上游的部分，模型分支不发布） |
 | KP-234 | 并发 `agent start` 不同 agent 时误报 `AGENT_VERSION_CONFLICT` 并丢失 `lastSessionId` | 已修复（快照交换改为按 agent 判定；8 路并发启动回归测试） |
-| KP-235 | 在线成员越多 `agent start` 结算越慢，约 50 个成员时并发启动触发 `PORT_OVERLOADED` / `SUBMIT_OUTCOME_UNKNOWN` | 待查（E2E-021 串行启动规避；剖析指向每次 agent 变更同步执行的 cells reconcile 遍历全部成员） |
+| KP-235 | 在线成员越多 `agent start` 结算越慢，约 50 个成员时并发启动触发 `PORT_OVERLOADED` / `SUBMIT_OUTCOME_UNKNOWN` | 已修复（agent 变更只 reconcile 被变更的 agent；E2E-021 恢复 8 路并发与 240 秒） |
 | KP-236 | 负载下向 daemon 高频发送 SIGUSR1 取栈，daemon 段错误退出 | 已修复（信号处理器只唤醒专用转储线程；部署前生产 daemon 仍不发 SIGUSR1） |
 | KP-240 | 无限重试预算测试在固定时间窗内可能只观察到两次重启 | 观察（t1rd 已裁定 #162 单次 CI 时序波动；不为转绿放宽断言或盲目重跑） |
 | KP-241 | CLI group help 用例主体通过后，isolated-mobe-home teardown 偶发 ENOTEMPTY | 待修（core-restructure 线；#233 与 #221 各观察到一次） |
@@ -2319,20 +2319,34 @@
 - 现象与影响：同一 daemon 上并发 `agent start` 不同的 agent 时，部分请求返回 `AGENT_VERSION_CONFLICT`（"codex session '…' could not update the agent snapshot"）。返回失败时 worker 已经在运行，`message targets` 中为 online，但 `agent list` 的 `lastSessionId` 为 null，因此调用方看到假失败，native session 记录也丢了，影响之后的 resume。隔离 daemon 加 fake codex 复现：8 个 agent、8 线程并发启动，ok=6、conflict=2；同样 8 个串行启动，8/8 ok。脚本、PAC 批量派单与 GUI 多开都可能触发。
 - 依据：启动成功后，`_record_native_session` 用 `AgentRegistryView.compare_and_swap` 写入 `last_session_id`。该方法以 agent 域的全局版本作 `expected_version`：从读取版本到域应用更新之间，任何其他 agent 的写入都会让本 agent 的交换被拒。
 - 历史规避：S8b 把 E2E-021 迁移到 `agent start` 的过程中，改为逐个串行启动 65 个成员，总时限由 240 秒提高到 420 秒。
-- 状态：已修。快照交换改为按 agent 判定：更新命令携带调用方期望的快照，域在应用更新时与存量 agent 比较（忽略 `last_active_at_ms`），不再使用全域版本；同一 agent 的较晚写入仍会拒绝交换并保留该写入。回归测试在命令边界注入其他 agent 的写入，并让 8 路并发启动在快照写入前汇合于 barrier；修复前 2 例失败（8 路中有 `AGENT_VERSION_CONFLICT`），修复后通过。E2E-021 保持串行规避（start 吞吐所限，见 KP-235）。
+- 状态：已修。快照交换改为按 agent 判定：更新命令携带调用方期望的快照，域在应用更新时与存量 agent 比较（忽略 `last_active_at_ms`），不再使用全域版本；同一 agent 的较晚写入仍会拒绝交换并保留该写入。回归测试在命令边界注入其他 agent 的写入，并让 8 路并发启动在快照写入前汇合于 barrier；修复前 2 例失败（8 路中有 `AGENT_VERSION_CONFLICT`），修复后通过。E2E-021 的串行规避随 KP-235 修复撤销，恢复 8 路并发启动。
 - 负责人：hc-next。
 
 ## KP-235 在线成员越多，`agent start` 结算越慢，并发启动触发背压
 
 - 现象与影响：KP-234 修复后，E2E-021 迁移版在同一 daemon 上 8 路并发 `agent start` 65 个成员（fake codex，headless）。daemon 大致逐个结算启动，单次结算时间随在线成员数增长：前几个约 0.7 秒，约 48 个成员时 8 路并发单次 10–29 秒，超过 CLI 默认 30 秒等待。约 50 个成员时出现 `PORT_OVERLOADED`（"agent command admission is overloaded"）或 `SUBMIT_OUTCOME_UNKNOWN`（reservation 提交 2 秒超时）；后者的启动之后仍会完成，例如某成员约 24 秒后才 connector-ready，调用方看到的是未知结果而不是失败。同一场景串行启动 65 个成员约 140 秒，3/3 通过。成员较多的批量派单与脚本并发启动都会受影响。
 - 依据：隔离 daemon 的 `daemon.jsonl` 中 `daemon.lifecycle.operation.settled` 的 `elapsedMs` 随成员数增长；0.7 秒到 10–29 秒的增长看起来超过线性。
-- 只读剖析（2026-12-07；隔离 daemon，fake codex，逐个 `agent create` + `agent start`，无并发；未改代码）：
-  - 时间线（实测）：E2E-021 串行运行中，每次 start 从 `daemon.lifecycle.operation.submitted` 到 `settled` 由第 1 个成员的 235 ms 增至第 64 个的 1890 ms，相邻两次 start 的间隔由 1.37 秒增至 5.19 秒。单独的探针中，CLI 侧 `agent create` 由 0.54 秒增至 0.92 秒，`agent start` 由 0.77 秒增至 3.0 秒（第 1 到第 60 个成员）。增长既在 lifecycle 结算内，也在 `agent create` 等其他 agent 写入上。
-  - 随成员数增长的步骤（依据为代码与一次现场栈，未逐步计时证实）：每次 agent 变更（create、bind、会话快照写入等）都在 agent 域线程上同步调用变更监听器 `composition/cells/agents.py` 的 `reconcile()`（经 `composition/domains.py` 的 `_notify_mutation`；`on_agent_mutation` 的文档要求监听器 "must be quick"）。`reconcile()` 遍历全部 agent；对已登记的 agent，`_current` 调用 `_unseeded`，后者对每个 harness 成员调用 `_member_harness`。`SEED_HARNESS = "claude"`，codex 成员永远不会被播种，`allow`/`deny` 保持为空，所以每次变更都要对每个 codex 成员执行一次 `AppLocalMemberFacts.facts_for`：读取 desired state、匹配启动行，并经状态持久层查询 model binding。单次变更的代价因此至少与成员数成正比；一次 start 含多次变更，且都在 agent 域线程上排队，所以 start 吞吐随成员数下降，并发时表现为逐个结算。现场栈：一次转储中，agent 域线程正处在 `_update → _publish → agent_event → _notify_mutation → reconcile → _current → _unseeded → _member_harness → facts_for → model_binding status → state_persistence call_settled`。
-  - 背压（推断）：lifecycle coordinator 默认 4 个 effect worker、容量 32，预留（`_ReserveWork`）与步骤推进（`_AdvanceWork`）共用一个队列，预留回复最多等 2 秒（`reservation_timeout`），超时且预留未落盘即为 `SUBMIT_OUTCOME_UNKNOWN`。推进变慢时，预留排在推进之后，与观察到的 2 秒 `SUBMIT_OUTCOME_UNKNOWN` 一致。
-  - 待证实：按 8/16/32/64 个成员分别对 `reconcile()` 及 create 各步骤计时。不要用 daemon 的 SIGUSR1 栈转储高频采样：剖析中的 3 次采样运行里 daemon 各段错误退出一次（内核记录 python3.12 segfault，与转储时刻一致；另报）。
-- 规避：E2E-021 保持串行启动，总时限 420 秒，仍在发布门 600 秒以内；调用方批量启动时串行或限制并发，`SUBMIT_OUTCOME_UNKNOWN` 之后以 `agent list` / `message targets` 核对实际结果，不要直接重试启动。
-- 决定：待查（t1rd 2026-12-07 裁定）。只读剖析的结论见上，不阻塞 S8b；修复方向与是否排期由 t1rd 裁定。
+- 计时（2026-12-07；隔离 daemon，fake codex，64 个成员逐个 `agent create` + `agent start`，无并发、无信号）：探针包装 `AgentCellRegistrar.reconcile` / `reconcile_changed`、`AppLocalMemberFacts.facts_for`、`launch_row`、lifecycle 各步骤与 `_notify_mutation`，逐次写计时（探针不入库）。修前跑两次（A、B），修后跑一次：
+
+  | 指标 | 修前 A | 修前 B | 修后 |
+  |---|---|---|---|
+  | 64 次 `agent start` 合计（CLI） | 119.9 s | 117.7 s | 64.9 s |
+  | 第 64 个成员的 `agent start`（CLI） | 4.00 s | 3.93 s | 1.14 s |
+  | 64 次 `agent create` 合计（CLI） | 42.5 s | 41.6 s | 36.0 s |
+  | agent 变更监听器 513 次合计（agent 域线程） | 86.0 s | 86.7 s | 5.8 s |
+  | 单次变更的 reconcile 均值，8 / 16 / 32 / 48 / 64 个 agent | 16 / 46 / 118 / 265 / 534 ms | 13 / 41 / 109 / 245 / 533 ms | 4 / 5 / 8 / 13 / 16 ms |
+  | 单次变更的 `facts_for` 调用数 | agent 数 − 1 | agent 数 − 1 | 1 |
+  | `agent.create` 步骤，最后 8 个成员均值 | 794 ms | 823 ms | 33 ms |
+  | `agent.bind` 步骤，最后 8 个成员均值 | 413 ms | 425 ms | 26 ms |
+
+  - 每次 start 约 8 次 agent 变更（513 次 / 64 个成员）。修前单次 `facts_for` 自身也随 agent 数增长（8 个 agent 时约 2 ms，64 个时约 8 ms：每次读取 `agents.list()`、desired state 与 `launch_row`），所以单次变更约为 O(n²)。
+  - 只有改动 agent 的步骤（`agent.create`、`agent.bind`、会话快照写入）随成员数变慢；`route.persona.ensure`、`route.managed.ensure` 各约 5 ms，不随成员数变化。
+- 根因（已证实）：每次 agent 变更都在 agent 域线程上经 `composition/domains.py` 的 `_notify_mutation` 同步调用 `composition/cells/agents.py` 的 `reconcile()`。它遍历全部 agent；对已登记的 agent，`_current` → `_unseeded` → `_member_harness` → `AppLocalMemberFacts.facts_for`。`SEED_HARNESS = "claude"`，codex 成员永远不会被播种，所以每次变更都要为每个 codex 成员重新读取启动事实。agent 域线程是串行的，监听器的耗时由排在它后面的所有 agent 命令承担，start 吞吐随成员数下降；并发时表现为逐个结算，预留排在推进之后，超过 2 秒即为 `SUBMIT_OUTCOME_UNKNOWN`，队列满即为 `PORT_OVERLOADED`。
+- 修复：变更监听器收到被变更 agent 的 actor，登记器的 `reconcile_changed` 只 reconcile 这一个 agent。事件不指名 agent、或有重试待执行（上一轮留下了未完成的 agent）时仍走全量；attach、cell runtime 的 `on_index` 钩子与重试计时器保持全量，它们兜底不经 agent 域线程的变化，且都不在 agent 域线程上。未新增缓存层，未移线程。回归测试 `tests/daemon/composition/cells/test_agent_cell_registration.py::test_one_agent_mutation_reads_launch_facts_for_that_agent_only` 断言单次变更在 agent 域线程上只为被变更的 agent 调用一次 `facts_for`，4 个与 32 个 agent 相同；修前为 4 次与 32 次。
+- 修后仍随成员数增长、但不在 agent 域线程上的部分：cell runtime 线程的 `on_index` 全量 reconcile（64 个成员的运行中 66 次，64 个 agent 时单次 448 ms，合计 12 s，与 agent 域线程共用登记器的锁），以及 `harness.ensure` 步骤（均值 181 ms，最后 8 个成员 322 ms）。下面的 E2E-021 复测显示已足够，按 t1rd 裁定不再继续。
+- E2E-021 复测（迁移到 `agent start` 的版本，同一 daemon 8 路并发启动 64 个成员，总时限 240 秒，bwrap 隔离 home，normal 与 guard 各两次）：修后 4/4 PASS，用时 89–96 秒。对照（同一树去掉修复提交、其余相同，normal 与 guard 各一次）2/2 FAIL：第 42、43 个成员的 `agent start` 超过 CLI 30 秒等待，约 98 秒处失败。修前串行启动（总时限 420 秒）的通过用时约 231 秒。
+- 规避：已撤销。修复前 E2E-021 串行启动、总时限 420 秒；修复后恢复 8 路并发启动与 240 秒（随 E2E 迁移 PR 一并恢复）。部署修复前，调用方批量启动时仍应串行或限制并发，`SUBMIT_OUTCOME_UNKNOWN` 之后以 `agent list` / `message targets` 核对实际结果，不要直接重试启动。
+- 状态：已修（t1rd 2026-12-07 裁定：先计时证实，再按增量 reconcile 最简修复）。
 - 负责人：hc-next。
 
 ## KP-236 负载下向 daemon 高频发送 SIGUSR1 取栈，daemon 段错误退出
