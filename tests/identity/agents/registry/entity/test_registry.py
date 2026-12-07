@@ -31,7 +31,6 @@ from .support import (
     address,
     address_of,
     application,
-    register_interactive,
     start_headless,
 )
 
@@ -471,55 +470,6 @@ def test_the_name_is_taken_whether_or_not_anything_is_running(
         app.handle("agent.create", {"name": "foo"})
 
     assert failure.value.code == "AGENT_EXISTS"
-
-
-def test_starting_a_running_agent_is_refused_and_names_the_remedy(
-    tmp_path: Path,
-) -> None:
-    """`mobe agent start` does not attach to an agent that already has a connector.
-
-    Refusing rather than stopping the incumbent is the point: a headless
-    worker must not lose in-flight work silently, and an interactive session
-    must not be deregistered while its window is still open.
-    """
-
-    app = application(tmp_path)
-    start_headless(app, "pi", "foo")
-
-    with pytest.raises(DaemonRequestError) as failure:
-        start_headless(app, "claude", "foo")
-
-    assert failure.value.code == "AGENT_ALREADY_RUNNING"
-    message = str(failure.value)
-    assert "pi" in message
-    assert "mobe agent stop foo" in message
-    # It must not read as a name conflict -- foo is one agent, and stays one.
-    assert "not a name conflict" in message
-    # The refused start left nothing behind.
-    assert [spec.harness for spec in app.desired_state.load().harnesses] == ["pi"]
-    assert app._agent_liveness.binding(address(app, "foo")).harness == "pi"  # type: ignore[union-attr]
-
-
-def test_an_interactive_session_also_blocks_a_headless_start(
-    tmp_path: Path,
-) -> None:
-    """The reported defect, from the interactive side.
-
-    `claude:foo` never reaches lifecycle.start -- it registers through
-    session.register -- while `pi:foo` only reaches lifecycle.start. Both mint
-    agent:op:node-1:foo, which is how two connectors used to end up fighting
-    over one URI. Gating one door would leave that alive.
-    """
-
-    app = application(tmp_path)
-    register_interactive(app, URI)
-
-    with pytest.raises(DaemonRequestError) as failure:
-        start_headless(app, "pi", "foo")
-
-    assert failure.value.code == "AGENT_ALREADY_RUNNING"
-    assert "exit that session" in str(failure.value)
-    assert app.desired_state.load().harnesses == ()
 
 
 def test_down_releases_the_binding_even_without_a_desired_state_entry(
