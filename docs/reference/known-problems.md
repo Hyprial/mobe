@@ -205,7 +205,7 @@
 | KP-271 | issuer 已轮换但应答未写回时，本机留着旧 refresh token | 修复中（本 PR：刷新意图 + 请求预算与短链展示解耦） |
 | KP-280 | 隔离 `HOME` 下 `mobe doctor` 恒为退出码 1：`daemon-service` 按契约报 `service-account-home-mismatch` | 不修（按契约设计；隔离环境按 `--json` 的逐项检查判定） |
 | KP-281 | 交互式 Codex 成员刚退出就恢复，偶发 `AGENT_ALREADY_RUNNING`：harness actor 先发应答、后发布状态投影 | 待定（交 harness actor 负责线；CI 上重跑） |
-| KP-282 | 协调器测试 `…_after_reservation_reply_times_out` 在负载下偶发失败：50 ms 应答超时也计入了预留落盘 | 待定（只需改测试；CI 上重跑） |
+| KP-282 | 协调器测试 `…_after_reservation_reply_times_out` 在负载下偶发失败：50 ms 应答超时也计入了预留落盘 | 已修复（只改测试：应答计时从预留提交之后开始） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -2559,7 +2559,8 @@
 - 机制验证：在 `d71abe7b6f` 上就地修改真实文件，每种变体串行跑 10 次，跑完还原并核对 `src/` 无差异。(a) 在 `_LifecycleStore.reserve` 开头（提交之前）睡 0.2 s：10/10 在第 571 行失败，都伴随 `LifecycleReservationOutcomeUnknown`。(b) 同样的 0.2 s 放在提交之后、投递应答之前：10/10 通过。(c) 不改：10/10 通过。
 - 影响：只影响这个测试，也就是 `reply_times_out=True` 这条路径。产品行为符合设计：超时那一刻预留还没落盘，结果确实未知。生产默认的 `reservation_timeout` 为 2.0 s。
 - 规避：CI 上重跑失败的作业。
-- 决定：待定，交 lifecycle coordinator 负责线。候选修法只改测试：让应答超时只可能发生在预留提交之后，例如先等到提交完成的显式信号，再让应答超时，而不是用一个从提交前就开始计时的 50 ms。不改产品的超时语义。
+- 决定：已修复（t1rd 2026-12-07 裁定只改测试）。测试包住 `_store.reserve`，提交完成后置一个事件；`coordinator._cell` 换成代理（`ActorCell.tell` 是只读属性，不能直接替换），交出 `BeginOperation` 之后先等这个事件再返回，所以 `submit` 的 50 ms 应答计时只从预留提交之后开始。不改产品的超时语义，也没有加大 0.05。
+- 修复验证（2026-12-07，Linux 本机，在 `_LifecycleStore.reserve` 开头就地注入 0.2 s 睡眠，跑完还原并核对）：旧测试 10/10 失败（都是 `LifecycleReservationOutcomeUnknown`）；新测试 10/10 通过。不注入时新测试串行 20/20 通过，整个文件 24 passed。变异：注入不变，把代理里等提交事件的那一行删掉，10/10 失败，说明通过靠的正是这次等待。
 - 依据：CI run 47837500712 的 pytest(1) 日志（含线程异常的完整栈）；`src/mobe/core/app/lifecycle/lifecycle_coordinator.py` 中 `submit` 的超时分支与 `_work` 的 `_ReserveWork` 处理；`src/mobe/core/app/lifecycle_manager/store.py` 中的 `reserve` 与 `load_reservation`。
 - 负责人：lifecycle coordinator 线（待指定）。登记人：t26d（2026-12-07，t1rd 加急派单）。
 
