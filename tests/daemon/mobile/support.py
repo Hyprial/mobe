@@ -9,7 +9,9 @@ from typing import Any
 
 from mobe.core.app.configuration.identity import bound_user_uid
 from mobe.core.edge.api.request_catalog.mobile.codec import NODEKEY_RE, TAILCAT_ADDRESS_RE
+from mobe.core.edge.api.request_catalog.mobile.listener import mobile_ingress_socket_path
 from mobe.core.edge.api.request_catalog.mobile.state import MobileAccessStore
+from mobe.core.edge.services.forwarding import ForwardingSidecarError
 from mobe.identity import HomeBinding, write_settings_identity
 
 VECTOR_OWNER_UID = 'u:test'
@@ -38,12 +40,57 @@ class FakeClock:
 
 
 class FakeForwardingSupervisor:
-    def __init__(self, *, state: str = 'running', server_public: str | None = VECTOR_SERVER_PUBLIC, address: str | None = None, has_backend: bool = True) -> None:
+    def __init__(
+        self,
+        *,
+        state: str = 'running',
+        server_public: str | None = VECTOR_SERVER_PUBLIC,
+        address: str | None = None,
+        has_backend: bool = True,
+        mobile_expose_capable: bool = True,
+        fail_mobile_expose: ForwardingSidecarError | None = None,
+        fail_mobile_unexpose: Exception | None = None,
+    ) -> None:
         self.state, self._ok = state, has_backend
-        self._ctrl = SimpleNamespace(server_public=server_public, live_address=lambda: address)
+        self.mobile_expose_capable = mobile_expose_capable
+        self.mobile_exposed_port: int | None = None
+        self.mobile_exposed_target: str | None = None
+        self.mobile_expose_calls: list[tuple[int, str]] = []
+        self.mobile_unexpose_calls: list[int] = []
+        self._fail_mobile_expose = fail_mobile_expose
+        self._fail_mobile_unexpose = fail_mobile_unexpose
+        self._ctrl = SimpleNamespace(
+            server_public=server_public,
+            live_address=lambda: address,
+            mobile_expose_capable=mobile_expose_capable,
+            mobile_exposed_port=None,
+        )
 
     def endpoints(self) -> Any:
         return SimpleNamespace(controller=self._ctrl) if self._ok else None
+
+    def mobile_expose(self, port: int, target: str) -> dict[str, object]:
+        if not self.mobile_expose_capable:
+            raise ForwardingSidecarError(
+                'SIDECAR_EXPOSE_UNSUPPORTED: sidecar lacks mobile-expose-v1',
+                code='SIDECAR_EXPOSE_UNSUPPORTED',
+            )
+        if self._fail_mobile_expose is not None:
+            raise self._fail_mobile_expose
+        self.mobile_expose_calls.append((port, target))
+        self.mobile_exposed_port = port
+        self.mobile_exposed_target = target
+        self._ctrl.mobile_exposed_port = port
+        return {'port': port, 'target': target, 'proxyProtocol': 'v2'}
+
+    def mobile_unexpose(self, port: int) -> None:
+        if self._fail_mobile_unexpose is not None:
+            raise self._fail_mobile_unexpose
+        self.mobile_unexpose_calls.append(port)
+        if self.mobile_exposed_port == port:
+            self.mobile_exposed_port = None
+            self.mobile_exposed_target = None
+            self._ctrl.mobile_exposed_port = None
 
     def close(self) -> None:
         return None
@@ -62,17 +109,51 @@ class FakeDaemonApp:
     user_issuer: str = TEST_ISSUER
     restore_done: bool = True
     forwarding_supervisor: Any = None
+    has_mobile_admission: bool = True
     logs: list[tuple[str, str, str, dict[str, Any]]] = field(default_factory=list)
+    clock_ms: Any = None
     _store: MobileAccessStore | None = None
 
     def __post_init__(self) -> None:
         self.state_dir = self.mobe_home / 'state'
         if self._store is None:
-            self._store = MobileAccessStore(self.state_dir / 'mobile-access.json', log=self._log)
+            self._store = MobileAccessStore(self.state_dir / 'mobile-access.json', clock_ms=self.clock_ms, log=self._log)
             self._store.bump_generation()
 
     def is_restore_complete(self) -> bool:
         return self.restore_done
+
+    def mobile_ingress_target(self) -> str | None:
+        return f'unix:{mobile_ingress_socket_path(self.mobe_home)}' if self.has_mobile_admission else None
+
+    def mobile_expose(self, port: int, target: str, *, unexpose_previous: bool = False) -> None:
+        sup = self.forwarding_supervisor
+        if sup is None or getattr(sup, 'state', None) != 'running':
+            raise ForwardingSidecarError('forwarding sidecar is not ready', code='FORWARDING_UNAVAILABLE')
+        fn = getattr(sup, 'endpoints', None)
+        if (fn() if callable(fn) else None) is None:
+            raise ForwardingSidecarError('forwarding sidecar is not ready', code='FORWARDING_UNAVAILABLE')
+        if getattr(sup, 'mobile_expose_capable', False) is not True:
+            raise ForwardingSidecarError('forwarding sidecar does not advertise mobile-expose-v1', code='SIDECAR_EXPOSE_UNSUPPORTED')
+        prev = getattr(sup, 'mobile_exposed_port', None)
+        sup.mobile_expose(port, target)
+        if unexpose_previous and type(prev) is int and prev != port:
+            self.mobile_unexpose(prev)
+
+    def mobile_unexpose(self, port: int | None = None) -> None:
+        sup = self.forwarding_supervisor
+        if sup is None:
+            return
+        resolved = port if type(port) is int else getattr(sup, 'mobile_exposed_port', None)
+        if type(resolved) is not int:
+            return
+        fn = getattr(sup, 'mobile_unexpose', None)
+        if not callable(fn):
+            return
+        try:
+            fn(resolved)
+        except Exception as error:
+            self._log('warn', 'mobile', 'mobile.expose.unexpose_failed', port=resolved, reason=type(error).__name__)
 
     def mobile_access_store(self) -> MobileAccessStore:
         assert self._store is not None

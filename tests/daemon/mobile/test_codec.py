@@ -32,7 +32,8 @@ def test_target_host_derivation_vector_matches_spec_7_2() -> None:
 
 
 def test_canonical_json_and_hash_vectors_match_spec_7_1_and_7_3() -> None:
-    assert _h(encode_intro_code(target_host=HOST, address=ADDR, server_public=PUB, port=DEFAULT_MOBILE_PORT)) == (211, 'a34f56daf35b18b5fe99d0599f08b7242bd6587e3f8fb2a96bb0665c8385f149')
+    assert DEFAULT_MOBILE_PORT == 7449
+    assert _h(encode_intro_code(target_host=HOST, address=ADDR, server_public=PUB, port=7448)) == (211, 'a34f56daf35b18b5fe99d0599f08b7242bd6587e3f8fb2a96bb0665c8385f149')
     assert _h(encode_pairing_code(target_host=HOST, secret=QR, expires_at_ms=EXP)) == (163, '6e622b471b6042743b395d1c156935828a7e8acdb7149147faca39a977ae7a25')
     assert _h(encode_pairing_code(target_host=HOST, secret=SHORT, expires_at_ms=EXP)) == (133, '3b6cc5203a05018e6accce3c6ee9f53c573c2ce0723775f8e04e61b9fdaaddee')
     assert sha256_hex(QR) == '0f007385b6f9d4b7eeb2748605afe1a984a0a3bfa3f014d09e2a784ce9e5cd1a'

@@ -52,7 +52,10 @@ if TYPE_CHECKING:
 from mobe.core.app.application.netendpoints.endpoints import (
     _lock_wait_timeout,
 )
-from mobe.core.edge.api import create_mobile_admission_server
+from mobe.core.edge.api import (
+    create_mobile_admission_server,
+    desired_mobile_exposure_for_app,
+)
 from mobe.core.edge.api.ipc.params import (
     JsonObject,
 )
@@ -723,6 +726,25 @@ class _StartupMixin:
             return
         if started:
             self._mobile_admission_server = server
+            desired = desired_mobile_exposure_for_app(self)
+            supervisor = getattr(self, "_forwarding_supervisor", None)
+            if (
+                desired is not None
+                and supervisor is not None
+                and getattr(supervisor, "state", None) == "running"
+                and getattr(supervisor, "mobile_expose_capable", False) is True
+            ):
+                mobile_port, mobile_target = desired
+                try:
+                    supervisor.mobile_expose(mobile_port, mobile_target)
+                except Exception as error:
+                    self._log(
+                        "warn",
+                        "daemon",
+                        "mobile.admission.expose_failed",
+                        port=mobile_port,
+                        reason=type(error).__name__,
+                    )
 
     def _start_database_health(self) -> None:
         from mobe.core.app.lifecycle.health.database import DatabaseHealth
