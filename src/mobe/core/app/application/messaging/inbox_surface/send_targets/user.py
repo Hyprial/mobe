@@ -1,7 +1,8 @@
 """Platform copies of messages to users.
 
 For a local bound UID, the inbox owns the message and its acknowledgement.
-The sender Cell supplies targets for a separate platform copy; an inbound
+The sender Cell supplies targets for a separate platform copy. A direct
+operator send can instead use its selected receiving device; an inbound
 adapter message does not go back out. The daemon reserves the copy before
 posting, including for text without attachments. A same-operation retry
 reads its receipt rather than choosing a new chat or uploading again.
@@ -26,6 +27,7 @@ from mobe.kernel import (
     member_actor_parts,
     parse_agent_uri,
 )
+from mobe.core.edge.adapters.transport.network.interface import push_selected_copy
 from mobe.core.edge.adapters.transport.network.route_delivery import RouteResource
 from mobe.core.edge.adapters.transport.network.route_push import (
     CopyTarget,
@@ -393,6 +395,17 @@ def _log_user_push(
     )
 
 
+def _original_copy_reply(app, attempts, operation, fingerprint, target, destination, stored):
+    if stored is not None:
+        return stored
+    receiver = app._local_owner_receiver
+    if receiver is not None and destination and "selection" in destination:
+        receipt = receiver.original_local_copy(target, destination["selection"], operation, fingerprint)
+        if receipt is not None:
+            return attempts.settle(operation, fingerprint, receipt)
+    return {"pushed": False, "pushCode": ipc_errors.SUBMIT_OUTCOME_UNKNOWN}
+
+
 def push_recorded_user_message(
     app: Any,
     *,
@@ -407,7 +420,7 @@ def push_recorded_user_message(
     replay: bool = False,
 ) -> JsonObject:
     """Return the sender Cell's optional platform copy receipt, never an inbox ACK."""
-    if _is_adapter_address(caller.subject) or _is_adapter_address(source):
+    if caller.via == "adapter" or _is_adapter_address(caller.subject) or _is_adapter_address(source):
         return {}
     owner = UserDeliveryTarget.parse(target).owner
     operation = f"local-copy:{message_id}"
@@ -415,34 +428,59 @@ def push_recorded_user_message(
         target, caller.subject, source, conversation, text,
         [[r.kind, r.name, r.media_type, hashlib.sha256(r.data).hexdigest()] for r in resources],
     ])
-    unknown = {"pushed": False, "pushCode": ipc_errors.SUBMIT_OUTCOME_UNKNOWN}
     code = ipc_errors.USER_DELIVERY_UNAVAILABLE
     try:
         if app._bound_inbox_uid() != owner:
             return {"pushed": False, "pushCode": ipc_errors.TARGET_UNRESOLVED}
         attempts = app._user_push_attempts
         if replay:
-            return attempts.reply(operation, fingerprint) or unknown
+            code = ipc_errors.SUBMIT_OUTCOME_UNKNOWN
+            return _original_copy_reply(app, attempts, operation, fingerprint, target, *attempts.lookup(operation, fingerprint))
         cell = _sender_cell(app, caller.subject)
         targets, skipped, push_code = _sender_copy_targets(cell)
-        destination = {"cell": cell.cell_id, "member": cell.member, "targets": [asdict(t) for t in targets]}
-        first, _, stored = attempts.reserve(operation, fingerprint, destination)
+        cell_id = cell.cell_id
+        direct_operator = caller.via == "operator" and caller.on_behalf_of is None
+        receiver = app._local_owner_receiver if direct_operator and cell.kind == _UNBOUND else None
+        permit = receiver.local_copy_permit(target) if receiver is not None else None
+        if permit is not None:
+            cell_id = receiver.cell_id
+            skipped, push_code = None, None
+        destination = {"cell": cell_id, "member": cell.member, "targets": [asdict(t) for t in targets]}
+        if permit is not None:
+            destination["selection"] = permit.selection.document()
+        first, original, stored = attempts.reserve(operation, fingerprint, destination)
         if not first:
-            return stored or unknown
+            code = ipc_errors.SUBMIT_OUTCOME_UNKNOWN
+            return _original_copy_reply(app, attempts, operation, fingerprint, target, original, stored)
         if app._bound_inbox_uid() != owner:
             return attempts.settle(operation, fingerprint, {"pushed": False, "pushCode": ipc_errors.TARGET_UNRESOLVED})
         key = f"{operation_id}:{target}"
         observe_user_request(app, "send", UserDeliveryRequest(message_id, key, owner, source, text, conversation))
-        outcomes, pushed = (), False
-        if targets:
+        outcomes = ()
+
+        def post(admitted):
+            nonlocal outcomes
+            if permit is not None:
+                outcomes = (push_selected_copy(app, cell_id, permit.selection, text, source, key, resources, admitted),)
+            else:
+                outcomes = push_user_copy(app, cell_id=cell_id, targets=targets, text=text,
+                                          sender=source, target_key=key, resources=resources, admitted=admitted)
+            sent, failure = fold_outcomes(outcomes)
+            native = next((mid for o in outcomes for mid in o.native_message_ids), None) if permit else None
+            return {"pushed": sent, **({"via": "selected-device" if permit else "cell"} if sent else {}),
+                    **({"nativeMessageId": native} if native else {}),
+                    **({"pushCode": failure} if failure else {}), **_resource_fields(outcomes)}
+
+        if targets or permit is not None:
             code = ipc_errors.SUBMIT_OUTCOME_UNKNOWN
-            outcomes = push_user_copy(app, cell_id=cell.cell_id, targets=targets, text=text,
-                                      sender=source, target_key=key, resources=resources)
-            pushed, push_code = fold_outcomes(outcomes)
-        receipt = attempts.settle(operation, fingerprint, {
-            "pushed": pushed, **({"via": "cell"} if pushed else {}),
-            **({"pushCode": push_code} if push_code else {}), **_resource_fields(outcomes),
-        })
+            if permit is not None:
+                result = receiver.submit_local_copy(target, permit, operation, fingerprint, post)
+            else:
+                result = post(lambda: app._bound_inbox_uid() == owner)
+        else:
+            result = {"pushed": False, "pushCode": push_code}
+        receipt = attempts.settle(operation, fingerprint, result)
+        pushed, push_code = receipt["pushed"], receipt.get("pushCode")
     except HandoffError as error:
         raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(error), {"messageId": message_id}) from error
     except Exception as error:

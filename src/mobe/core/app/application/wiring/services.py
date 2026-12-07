@@ -36,7 +36,9 @@ class _WiringServicesMixin:
         """Compose the owner-bound receiving-device port for internal UID delivery."""
         from mobe.core.app.composition.cell_delivery.owner import OwnerDeviceDelivery
 
-        return OwnerDeviceDelivery(self, registry_for)
+        receiver = OwnerDeviceDelivery(self, registry_for)
+        self._local_owner_receiver = receiver
+        return receiver
 
     def _selected_user_sender(self, session, keys):
         from mobe.core.app.composition.cell_delivery.peer import compose_selected_sender

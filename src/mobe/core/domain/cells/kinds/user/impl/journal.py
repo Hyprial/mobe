@@ -28,7 +28,7 @@ def _wire(value):
 
 
 class HandoffJournal:
-    tables = ("identity", "bootstrap_vote", "receiver", "receipts")
+    tables = ("identity", "bootstrap_vote", "receiver", "receipts", "local_copy")
 
     def __init__(self, store: Store, authority: str, issuer: str, device: str):
         self.store = store
@@ -58,8 +58,19 @@ class HandoffJournal:
             rows.put("receiver", 1, *current)
         return current
 
-    def admit(self, policy, operation, fingerprint):
+    def permits_local_copy(self, policy, key_id):
+        wire = _wire(policy)
+        with self.store.transaction(write=False) as rows:
+            return (rows.get("local_copy", 1) == (wire, key_id)
+                    and rows.get("receiver", 1) == (wire, None))
+
+    def admit(self, policy, operation, fingerprint, *, local_key_id=None):
         with self.store.transaction() as rows:
+            if local_key_id is not None:
+                wire = _wire(policy)
+                if (rows.get("local_copy", 1) != (wire, local_key_id)
+                        or rows.get("receiver", 1) != (wire, None)):
+                    raise FencedBeforeAdmission("local copy selection is not accepting operations")
             current = self._receiver(rows, policy)
             receipt = rows.get("receipts", operation)
             if receipt is not None:
@@ -112,9 +123,11 @@ class HandoffJournal:
                 return [list(row) for row in receipts]
         raise HandoffError("waiting for original operation receipts")
 
-    def install(self, policy, receipts):
+    def install(self, policy, receipts, *, local_key_id=None):
         with self.store.transaction() as rows:
             current = rows.get("receiver", 1)
+            if local_key_id is not None:
+                rows.put("local_copy", 1, _wire(policy), local_key_id)
             if current == (_wire(policy), None):
                 return
             if current and (
@@ -135,15 +148,15 @@ class OutboundAttempts:
     def __init__(self, store: Store):
         self.store = store
 
-    def reply(self, operation, fingerprint):
-        """Read the outcome of an existing push without admitting another one."""
+    def lookup(self, operation, fingerprint):
+        """Read the original destination and receipt without admitting another push."""
         with self.store.transaction(write=False) as rows:
             attempt = rows.get("attempts", operation)
             if attempt is None:
-                return None
+                return None, None
             if attempt[0] != fingerprint:
                 raise HandoffError("outgoing operation content conflict")
-            return json.loads(attempt[2]) if attempt[2] is not None else None
+            return json.loads(attempt[1]), json.loads(attempt[2]) if attempt[2] is not None else None
 
     def reserve(self, operation, fingerprint, destination):
         with self.store.transaction() as rows:

@@ -108,6 +108,7 @@ def gated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     yield {
         "app": app,
         "gateway": gateway,
+        "live_runtime": live_runtime,
         "home": home,
         "repo": repo,
         "outside": outside,
@@ -187,12 +188,78 @@ def test_unauthenticated_claim_may_attach_nothing(gated) -> None:
     assert error.data["reason"] == "caller-not-authenticated"
 
 
+def _select_receiving_device(gated, *, interrupt_install=False):
+    from mobe.core.app.user_key.ipc import signer_for
+    from mobe.core.domain.cells.kinds.user.device import DeviceRecord, write_device_record
+    from mobe.core.domain.cells.kinds.user.interface import DeviceEvent, DeviceRegistry, ReceivingDevice
+    from mobe.core.domain.cells.model import CellBinding
+    from mobe.core.domain.cells.ports import CellSpec
+    from mobe.identity import IdentityCredential, identity_credential_path, write_identity_credential
+
+    app = gated["app"]
+    runtime = app._cell_runtime = gated["live_runtime"]
+    assert runtime.identity.home_bound and runtime.identity.authority == OWNER_TARGET
+    write_identity_credential(IdentityCredential(1, app.user_issuer, "fixture-only", "2026-01-01T00:00:00Z", 1),
+                              identity_credential_path(mobe_home=app.mobe_home))
+    device_uid = "11111111111141118111111111111111"
+    device = "d." + device_uid
+    write_device_record(app.mobe_home, DeviceRecord(
+        app.node_id, app.owner, "nodekey:testserver", "nodekey:testclient", device_uid=device_uid, name="fixture",
+    ))
+    store = signer_for(app).store
+    store.ensure()
+    key = store.load_for_signing()
+    event = DeviceEvent.sign(runtime.identity, device, 1, "active", key.key_id, key.public_key, key.private_key)
+    registry = DeviceRegistry(runtime.identity, [event])
+    cell = runtime.ensure(CellSpec(kind="user", binding=CellBinding.subject("u." + app.user_id),
+                                   members=registry.members(), params={"user.issuer": app.user_issuer}))
+    assert cell.has_member(device)
+    service = app._user_device_delivery(lambda: registry)
+    policy = ReceivingDevice(device, 1, "alicesmith-mobe-e2e", "py-test")
+    vote = service.approve_initial(policy, expect_revision=cell.revision)
+    if interrupt_install:
+        def interrupt(*args, **kwargs):
+            raise OSError("journal did not commit")
+
+        with pytest.MonkeyPatch.context() as fault:
+            fault.setattr(service.journal, "install", interrupt)
+            with pytest.raises(OSError, match="journal did not commit"):
+                service.select_initial(policy, {device: vote}, expect_revision=cell.revision)
+        service = app._user_device_delivery(lambda: registry)
+        assert service.local_copy_permit(OWNER_TARGET) is None
+    committed = service.select_initial(policy, {device: vote}, expect_revision=cell.revision)
+    assert ReceivingDevice.from_cell(runtime.lookup(committed.cell_id)) == policy
+    edit_gateway(app, defaultRoute="allen-dm")
+    return service, registry, policy
+
+
+def test_replaying_signed_selection_finishes_interrupted_install_without_new_revision(gated):
+    service, _, policy = _select_receiving_device(gated, interrupt_install=True)
+    assert service.local_copy_permit(OWNER_TARGET).selection == policy
+
+
+def test_default_adapter_route_alone_does_not_select_a_receiving_device(gated):
+    path = gated["outside"] / "not-selected.txt"
+    path.write_text("no external copy")
+    [delivery] = _ipc_send(gated["app"], _OPERATOR, path)["deliveries"]
+    assert delivery["accepted"] and not delivery["pushed"]
+    assert not gated["gateway"].calls and not gated["gateway"].file_calls
+
+
 @pytest.mark.parametrize("sender", [_OPERATOR, {**_OPERATOR, "onBehalfOf": ACTOR_NAME}], ids=["own-route", "sender-cell"])
 def test_operator_attaches_anywhere_but_the_mobe_home(gated, sender) -> None:
-    (gated["outside"] / "notes.txt").write_text("operator bytes")
+    if sender == _OPERATOR:
+        _select_receiving_device(gated)
+    path = gated["outside"] / "notes.txt"
+    path.write_text("operator bytes")
 
-    _ipc_send(gated["app"], sender, gated["outside"] / "notes.txt")
-    assert gated["gateway"].file_calls[0][1:3] == ("notes.txt", b"operator bytes")
+    first = _ipc_send(gated["app"], sender, path)
+    replay = _ipc_send(gated["app"], sender, path)
+    assert replay["deliveries"] == first["deliveries"]
+    assert first["deliveries"][0]["accepted"] and first["deliveries"][0]["pushed"]
+    assert first["deliveries"][0]["via"] == ("selected-device" if sender == _OPERATOR else "cell")
+    assert [row[:3] for row in gated["gateway"].file_calls] == [("oc_group_chat", "notes.txt", b"operator bytes")]
+    assert [row[0] for row in gated["gateway"].calls] == ["oc_group_chat"]
 
     gated["gateway"].calls.clear()
     gated["gateway"].file_calls.clear()
@@ -200,6 +267,101 @@ def test_operator_attaches_anywhere_but_the_mobe_home(gated, sender) -> None:
         gated, sender, gated["home"] / "secrets" / "lark-alicesmith-mobe-e2e.json"
     )
     assert error.data["reason"] == "mobe-home"
+
+
+def test_selected_operator_route_is_not_a_fallback_for_an_unbound_agent(gated):
+    app = gated["app"]
+    _select_receiving_device(gated)
+    app.handle("agent.create", {"name": "no-adapter"})
+    path = gated["outside"] / "no-agent-route.txt"
+    path.write_text("operator acting for an agent")
+    [delivery] = _ipc_send(app, {**_OPERATOR, "onBehalfOf": "no-adapter"}, path)["deliveries"]
+    assert delivery["accepted"] and not delivery["pushed"]
+    assert not gated["gateway"].calls and not gated["gateway"].file_calls
+
+
+def test_selected_copy_fences_concurrent_submissions(gated, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    app, gateway = gated["app"], gated["gateway"]
+    _select_receiving_device(gated)
+    entered, resume = Event(), Event()
+    path = gated["outside"] / "one.txt"
+    path.write_bytes(b"one upload")
+    post = gateway.send_chat
+
+    def block(*args, **kwargs):
+        entered.set()
+        assert resume.wait(5)
+        return post(*args, **kwargs)
+
+    monkeypatch.setattr(gateway, "send_chat", block)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(_ipc_send, app, _OPERATOR, path)
+        try:
+            assert entered.wait(5)
+            [overlap] = _ipc_send(app, _OPERATOR, path)["deliveries"]
+            assert overlap["accepted"] and overlap["pushCode"] == "SUBMIT_OUTCOME_UNKNOWN"
+        finally:
+            resume.set()
+        [settled] = first.result(timeout=5)["deliveries"]
+    assert settled["pushed"] and settled["messageId"] == overlap["messageId"]
+    assert _ipc_send(app, _OPERATOR, path)["deliveries"] == [settled]
+    assert len(gateway.calls) == len(gateway.file_calls) == 1
+
+
+def test_selected_copy_reopens_original_receiver_receipt_after_sender_settlement_interrupt(gated, monkeypatch):
+    app = gated["app"]
+    service, registry, _ = _select_receiving_device(gated)
+    path = gated["outside"] / "replay.txt"
+    path.write_text("one local copy")
+    with monkeypatch.context() as fault:
+        def lost(*args):
+            raise OSError("sender receipt not committed")
+
+        fault.setattr(app._user_push_attempts, "settle", lost)
+        [first] = _ipc_send(app, _OPERATOR, path)["deliveries"]
+    assert first["accepted"] and first["pushCode"] == "SUBMIT_OUTCOME_UNKNOWN"
+    assert app._user_device_delivery(lambda: registry) is not service
+    del app._user_push_attempts
+    [replay] = _ipc_send(app, _OPERATOR, path)["deliveries"]
+    assert replay["messageId"] == first["messageId"] and replay["pushed"]
+    assert replay["resourceDeliveries"][0]["kind"] == "file"
+    assert len(gated["gateway"].file_calls) == len(gated["gateway"].calls) == 1
+
+
+@pytest.mark.parametrize("interrupt", ["login", "generation", "roster", "fence"])
+def test_selected_copy_preserves_text_receipt_if_admission_changes_before_file(gated, monkeypatch, interrupt):
+    from mobe.core.domain.cells.kinds.user.interface import DeviceRegistry
+    from mobe.core.runtime.ports.interface import HandoffError
+    from mobe.identity import IdentityCredential, identity_credential_path, write_identity_credential
+
+    app, gateway = gated["app"], gated["gateway"]
+    service, registry, policy = _select_receiving_device(gated)
+    send_text = gateway.send_chat
+
+    def after_text(*args, **kwargs):
+        native = send_text(*args, **kwargs)
+        if interrupt == "login":
+            identity_credential_path(mobe_home=app.mobe_home).unlink()
+        elif interrupt == "generation":
+            write_identity_credential(IdentityCredential(1, app.user_issuer, "fixture-only", "2026-01-02T00:00:00Z", 2),
+                                      identity_credential_path(mobe_home=app.mobe_home))
+        elif interrupt == "roster":
+            app._user_device_delivery(lambda: DeviceRegistry(registry.identity, ()))
+        else:
+            with pytest.raises(HandoffError, match="waiting for original operation receipts"):
+                service.journal.release(policy.document(), {**policy.document(), "epoch": 2})
+        return native
+
+    monkeypatch.setattr(gateway, "send_chat", after_text)
+    path = gated["outside"] / "not-posted.txt"
+    path.write_text("not a confirmed upload")
+    [delivery] = _ipc_send(app, _OPERATOR, path)["deliveries"]
+    assert delivery["accepted"] and delivery["pushed"] and delivery["pushCode"] == "TARGET_UNRESOLVED"
+    assert "resourceDeliveries" not in delivery
+    assert len(gateway.calls) == 1 and not gateway.file_calls
 
 
 def _assert_home_refusal_without_path(
