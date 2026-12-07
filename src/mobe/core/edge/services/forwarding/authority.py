@@ -7,6 +7,7 @@ import time
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from mobe.kernel import (
@@ -201,6 +202,21 @@ class ForwardingControllerAuthority:
     @property
     def server_public(self) -> str | None:
         return getattr(self._controller, "server_public", None)
+
+    def live_address(self) -> str | None:
+        fn = getattr(self._controller, "live_address", None)
+        if callable(fn):
+            val = fn()
+            return val.strip() or None if isinstance(val, str) else None
+        up = getattr(self._controller, "_up", None)
+        addr_file = up.get("addressFile") if isinstance(up, Mapping) else None
+        if isinstance(addr_file, str) and addr_file:
+            try:
+                return Path(addr_file).read_text(encoding="utf-8").strip() or None
+            except (OSError, UnicodeDecodeError):
+                return None
+        addr = getattr(self._controller, "address", None)
+        return addr.strip() or None if isinstance(addr, str) else None
 
     @property
     def supports_service_connect(self) -> bool:

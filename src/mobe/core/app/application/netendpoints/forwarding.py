@@ -196,6 +196,23 @@ class _ForwardingOpsMixin:
             return self._forwarding_supervisor.endpoints()
         return self._forwarding_discovery
 
+    def mobile_forwarding_server_public(self) -> str | None:
+        sup = self._forwarding_supervisor
+        if sup is None or getattr(sup, "state", None) != "running":
+            return None
+        fn = getattr(sup, "endpoints", None)
+        pub = getattr(getattr(fn() if callable(fn) else None, "controller", None), "server_public", None)
+        return pub if isinstance(pub, str) and len(pub) == 72 and pub.startswith("nodekey:") and all(c in "0123456789abcdef" for c in pub[8:]) else None
+
+    def mobile_forwarding_intro(self) -> tuple[str, str] | None:
+        pub = self.mobile_forwarding_server_public()
+        if pub is None:
+            return None
+        fn = getattr(self._forwarding_supervisor, "endpoints", None)
+        live = getattr(getattr(fn() if callable(fn) else None, "controller", None), "live_address", None)
+        addr = live() if callable(live) else None
+        return (addr, pub) if isinstance(addr, str) and addr.startswith("tc") and len(addr) > 2 and all(c.isalnum() or c in "_-" for c in addr[2:]) else None
+
     def _slot_mode(self) -> bool:
         """Whether forwarding dials the fixed slot pool on this daemon.
 
