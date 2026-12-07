@@ -56,9 +56,10 @@ For the strict sealed-source baseline (`dev@71ea88c`):
 ./contract/run-all.sh --mobe /path/to/71ea88c/dist/cli.js --doctor-schema sealed
 ```
 
-This runs read-only live `ps`, `doctor`, and `message targets` checks. All write-shaped
-CLI probes use temporary isolated state and stop before daemon delivery. See
-`cli-blackbox/README.md` for the exact safety boundary.
+This also runs the read-only live `daemon status`, `doctor`, `message targets` and
+`host list` checks against a daemon the runner starts in its temporary home. All
+write-shaped CLI probes use temporary isolated state and stop before daemon
+delivery. See `cli-blackbox/README.md` for the exact safety boundary.
 
 To select a particular TS binary:
 

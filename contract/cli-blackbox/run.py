@@ -14,6 +14,21 @@
 # 2026-12-08): the isolated home's node id is only the node-id file this
 # runner controls. A caller that exported one made the no-node-id check
 # start a real isolated daemon and fail.
+# Decision (2026-12-07, live checks after R7 and the node-id design):
+# - The live checks run against a daemon the runner starts in its own
+#   temporary home. Since 2026-11-20 init refuses a home with no node-id file,
+#   so ensure_daemon writes the same synthetic node-id sentinel logout_check
+#   uses; it runs after the no-node-id implicit start check.
+# - R7 retired ps. daemon status --json carries only ok and the daemon portion,
+#   so the live status check asserts that portion only. Forwarding, zenoh,
+#   connector restore and status refresh have no CLI surface now; they are
+#   covered by contract/daemon-lifecycle and contract/daemon-request, and the
+#   live refresh check, which still called ps, is gone.
+# - KP-284: sealed doctor has four statuses (ok, warn, fail, unknown), summary
+#   always counts all four, and the exit is 1 on any fail, else 10 on any
+#   unknown, else 0; doctor.ok means exit 0. Every non-ok row, unknown
+#   included, must carry an action (KP-285 tracks the product rows that lack
+#   one).
 """Language-neutral black-box contract checks for an installed mobe CLI."""
 
 from __future__ import annotations
@@ -27,7 +42,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 from typing import Any, Callable
 
 from logout_check import logout_contract
@@ -98,6 +112,9 @@ class Runner:
         self._temporary.cleanup()
 
     def ensure_daemon(self) -> None:
+        node_id = self.isolated_home / "node-id"
+        if not node_id.exists():
+            node_id.write_text("d." + "c0" * 16 + "\n", encoding="utf-8")
         value = self.invoke("init", "--json", isolated=True)
         require(value.get("ok") is True, "managed daemon init.ok must be true")
         # init's readiness answer is the flat ping payload (running/pid/
@@ -621,203 +638,44 @@ def build_checks(runner: Runner, include_live: bool) -> list[Check]:
             ipc_clients = daemon.get("ipcClients")
             require(
                 isinstance(ipc_clients, dict),
-                "ps.daemon.ipcClients must be an object",
+                "daemon status.daemon.ipcClients must be an object",
             )
             require(
                 isinstance(ipc_clients.get("active"), int)
                 and isinstance(ipc_clients.get("highWater"), int)
                 and isinstance(ipc_clients.get("limit"), int)
                 and isinstance(ipc_clients.get("saturated"), bool),
-                "ps.daemon.ipcClients must expose active, highWater, limit, and saturated",
+                "daemon status.daemon.ipcClients must expose active, highWater, limit, and saturated",
             )
             require(
                 ipc_clients["highWater"] >= ipc_clients["active"],
-                "ps.daemon.ipcClients.highWater must cover active clients",
+                "daemon status.daemon.ipcClients.highWater must cover active clients",
             )
             require(
                 ipc_clients["saturated"]
                 == (ipc_clients["active"] >= ipc_clients["limit"]),
-                "ps.daemon.ipcClients.saturated must match active versus limit",
+                "daemon status.daemon.ipcClients.saturated must match active versus limit",
             )
             ipc_requests = daemon.get("ipcRequests")
             require(
                 isinstance(ipc_requests, dict)
                 and isinstance(ipc_requests.get("active"), int)
                 and isinstance(ipc_requests.get("highWater"), int),
-                "ps.daemon.ipcRequests must expose active and highWater",
+                "daemon status.daemon.ipcRequests must expose active and highWater",
             )
             require(
                 ipc_requests["highWater"] >= ipc_requests["active"],
-                "ps.daemon.ipcRequests.highWater must cover active requests",
+                "daemon status.daemon.ipcRequests.highWater must cover active requests",
             )
-            forwarding = value.get("forwarding")
-            forwarding_counters = (
-                forwarding.get("counters") if isinstance(forwarding, dict) else None
-            )
-            require(
-                isinstance(forwarding_counters, dict)
-                and isinstance(forwarding_counters.get("map_peer_remap"), int)
-                and forwarding_counters["map_peer_remap"] >= 0,
-                "ps.forwarding.counters.map_peer_remap must be non-negative",
-            )
-            zenoh = value.get("zenoh")
-            session = zenoh.get("session") if isinstance(zenoh, dict) else None
-            zenoh_counters = (
-                session.get("counters") if isinstance(session, dict) else None
-            )
-            if isinstance(session, dict) and session.get("state") != "unknown":
-                require(
-                    isinstance(zenoh_counters, dict)
-                    and isinstance(zenoh_counters.get("zenoh_link_delete"), int)
-                    and zenoh_counters["zenoh_link_delete"] >= 0,
-                    "known ps.zenoh.session must expose a non-negative "
-                    "zenoh_link_delete counter",
-                )
-            require(isinstance(value.get("connectors"), list), "ps.connectors must be an array")
-            for connector in value.get("connectors", []):
-                require(isinstance(connector, dict), "ps connector must be an object")
-                if "restoreStatus" not in connector:
-                    continue
-                require(
-                    connector.get("restoreStatus") in {"idle-suppressed", "blocked"},
-                    "ps connector restoreStatus must be idle-suppressed or blocked",
-                )
-                require(
-                    connector.get("lastActiveAtMs") is None
-                    or isinstance(connector.get("lastActiveAtMs"), int),
-                    "ps connector lastActiveAtMs must be integer or null",
-                )
-                require(
-                    connector.get("idleAgeMs") is None
-                    or isinstance(connector.get("idleAgeMs"), int),
-                    "ps connector idleAgeMs must be integer or null",
-                )
-                require(
-                    isinstance(connector.get("restoreThresholdMs"), int),
-                    "ps connector restoreThresholdMs must be an integer",
-                )
-                require(
-                    connector.get("restoreOverride")
-                    in {"none", "pending-work", "per-agent", "pac-held-idle"},
-                    "ps connector restoreOverride has an unknown value",
-                )
-                require(
-                    isinstance(connector.get("activityUnknown"), bool),
-                    "ps connector activityUnknown must be boolean",
-                )
 
         checks.append(("live read-only daemon status schema", live_daemon_status_contract))
 
-        def live_status_refresh_contract() -> None:
-            ps_help = runner.invoke_text("ps", "--help", isolated=True)
-            if "--refresh" not in ps_help.stdout:
-                return
-            requested = runner.invoke("ps", "--refresh", "--json", isolated=True)
-            refresh = requested.get("refresh")
-            require(isinstance(refresh, dict), "refresh admission must be nested")
-            require(
-                refresh.get("accepted") is True and refresh.get("queued") is True,
-                "refresh must report accepted queued admission",
-            )
-            operation_id = refresh.get("operationId")
-            require(isinstance(operation_id, str), "refresh operationId must be a string")
-            require(
-                isinstance(refresh.get("coalesced"), bool),
-                "refresh coalesced must be boolean",
-            )
-            require(
-                not {"accepted", "queued", "operationId", "coalesced"}.intersection(
-                    requested.keys() - {"refresh"}
-                ),
-                "refresh admission fields must not leak to the top level",
-            )
-
-            deadline = time.monotonic() + runner.timeout
-            settled = None
-            while time.monotonic() < deadline:
-                settled = runner.invoke("ps", "--json", isolated=True)
-                session = settled.get("zenoh", {}).get("session", {})
-                if (
-                    session.get("refreshOperationId") == operation_id
-                    and session.get("refreshState") in {"settled", "failed"}
-                ):
-                    break
-                time.sleep(0.05)
-            else:
-                raise ContractFailure("status refresh operation did not settle")
-            require(
-                session.get("refreshState") == "settled",
-                "isolated endpoint status refresh must settle successfully",
-            )
-
-            later = runner.invoke("ps", "--refresh", "--json", isolated=True)
-            later_operation_id = later.get("refresh", {}).get("operationId")
-            require(
-                isinstance(later_operation_id, str)
-                and later_operation_id != operation_id,
-                "later refresh must receive a distinct operationId",
-            )
-            deadline = time.monotonic() + runner.timeout
-            while time.monotonic() < deadline:
-                later_settled = runner.invoke(
-                    "ps",
-                    "--refresh-operation-id",
-                    later_operation_id,
-                    "--json",
-                    isolated=True,
-                )
-                later_session = later_settled.get("zenoh", {}).get("session", {})
-                if later_session.get("refreshState") in {"settled", "failed"}:
-                    break
-                time.sleep(0.05)
-            else:
-                raise ContractFailure("later status refresh operation did not settle")
-            require(
-                later_session.get("refreshState") == "settled",
-                "later isolated endpoint status refresh must settle successfully",
-            )
-
-            earlier = runner.invoke(
-                "ps",
-                "--refresh-operation-id",
-                operation_id,
-                "--json",
-                isolated=True,
-            )
-            earlier_session = earlier.get("zenoh", {}).get("session", {})
-            require(
-                earlier_session.get("refreshOperationId") == operation_id
-                and earlier_session.get("refreshState") == "settled",
-                "a later settlement must not hide the earlier operationId",
-            )
-            unknown = runner.invoke(
-                "ps",
-                "--refresh-operation-id",
-                "status-refresh:00000000000000000000000000000000",
-                "--json",
-                isolated=True,
-            )
-            unknown_session = unknown.get("zenoh", {}).get("session", {})
-            require(
-                unknown_session.get("refreshState") == "unknown-expired",
-                "an unavailable operationId must be typed unknown-expired",
-            )
-            tailnet = settled.get("tailnet")
-            require(
-                isinstance(tailnet, dict)
-                and tailnet.get("supported") is False
-                and tailnet.get("reason") == "TAILNET_STATUS_PRODUCER_UNAVAILABLE",
-                "tailnet projection must explicitly report its absent producer",
-            )
-
-        checks.append(("live asynchronous status refresh", live_status_refresh_contract))
-
         def live_doctor_contract() -> None:
-            value = runner.invoke("doctor", "--json", isolated=True, exits=(0, 1))
+            value = runner.invoke("doctor", "--json", isolated=True, exits=(0, 1, 10))
             require(isinstance(value.get("ok"), bool), "doctor.ok must be boolean")
             require(
-                runner.last_returncode == (0 if value["ok"] else 1),
-                "doctor must exit 1 exactly when ok is false",
+                value["ok"] is (runner.last_returncode == 0),
+                "doctor.ok must be true exactly when doctor exits 0",
             )
             checks_value = value.get("checks")
             require(isinstance(checks_value, list) and checks_value, "doctor.checks must be a non-empty array")
@@ -826,14 +684,15 @@ def build_checks(runner: Runner, include_live: bool) -> list[Check]:
                 require(runner.doctor_schema != "legacy", "legacy doctor mode received sealed schema v1")
                 summary = value.get("summary")
                 require(isinstance(summary, dict), "sealed doctor.summary must be an object")
-                for status in ("ok", "warn", "fail"):
+                for status in ("ok", "warn", "fail", "unknown"):
                     require(isinstance(summary.get(status), int) and summary[status] >= 0,
                             f"sealed doctor.summary.{status} must be a non-negative integer")
-                counts = {status: 0 for status in ("ok", "warn", "fail")}
+                counts = {status: 0 for status in ("ok", "warn", "fail", "unknown")}
                 for item in checks_value:
                     require(isinstance(item, dict), "each doctor check must be an object")
                     require(isinstance(item.get("name"), str), "doctor check name must be a string")
-                    require(item.get("status") in counts, "sealed doctor status must be ok, warn, or fail")
+                    require(item.get("status") in counts,
+                            "sealed doctor status must be ok, warn, fail, or unknown")
                     require(isinstance(item.get("detail"), str), "doctor check detail must be a string")
                     counts[item["status"]] += 1
                     if item["status"] != "ok":
@@ -844,10 +703,14 @@ def build_checks(runner: Runner, include_live: bool) -> list[Check]:
                         require(isinstance(action.get("description"), str) and action["description"],
                                 "doctor action.description must be a non-empty string")
                 require(summary == counts, "sealed doctor summary must count check statuses exactly")
-                require(value["ok"] is (counts["fail"] == 0),
-                        "sealed doctor.ok must mean no failed checks")
+                expected_exit = 1 if counts["fail"] else 10 if counts["unknown"] else 0
+                require(runner.last_returncode == expected_exit,
+                        "sealed doctor must exit 1 on any fail, else 10 on any unknown, else 0")
+                require(value.get("exitCode") == expected_exit,
+                        "sealed doctor.exitCode must equal its exit status")
             else:
                 require(runner.doctor_schema != "sealed", "sealed doctor mode requires schemaVersion 1")
+                require(runner.last_returncode in (0, 1), "legacy doctor must exit 0 or 1")
                 for item in checks_value:
                     require(isinstance(item, dict), "each doctor check must be an object")
                     require(isinstance(item.get("name"), str), "doctor check name must be a string")

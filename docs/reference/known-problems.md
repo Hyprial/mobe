@@ -207,6 +207,8 @@
 | KP-281 | 交互式 Codex 成员刚退出就恢复，偶发 `AGENT_ALREADY_RUNNING`：harness actor 先发应答、后发布状态投影 | 待定（交 harness actor 负责线；CI 上重跑） |
 | KP-282 | 协调器测试 `…_after_reservation_reply_times_out` 在负载下偶发失败：50 ms 应答超时也计入了预留落盘 | 已修复（只改测试：应答计时从预留提交之后开始） |
 | KP-283 | OrgFS 成员契约测试 `_joined` 偶发 `no-holder-online`：首次 join 赶在 owner 的空间同步建立之前 | 已修复（只改测试：首次 join 前等 owner 的空间同步） |
+| KP-284 | cli-blackbox 的 live doctor 检查只认三态与退出码 0/1，产品 doctor 有第四态 `unknown` 与退出码 10 | 已修复（契约写入四态与 exit 10，runner 同步） |
+| KP-285 | `mobe doctor` 有 14 处非 ok 行构造时不带 `action`，违反 sealed schema“每个非 ok 行都带可执行 action” | 待修（产品逐项补 action，文案由各检查所在模块产出；排在 live5 runner PR 之后） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -2595,3 +2597,21 @@
 - 决定：已修复（t1rd 2026-12-08）。`OidcClient` 一律不跟随重定向，3xx 报 `ISSUER_UNREACHABLE`，重定向目标不会被访问。token 请求收到 3xx 时按「结果未知」处理：refresh 意图保留，下次刷新报 `REFRESH_INTERRUPTED` 要求重新登录（与 KP-271 一致）。「验签前写回轮换值」保持不变：issuer 一旦轮换，旧值在服务端已作废，不写回只会丢掉登录；理由写在 `credentials/mint.py` 文件头。
 - 依据：`tests/daemon/identity/oidc_client/test_no_redirect.py`：discovery 与 token 请求遇 302 都报错且重定向目标未被访问；mint 经 token 端点 302 时失败，本机 refresh 仍是原值。修复前三条按断言失败。
 - 负责人：User Cell 身份线。
+
+## KP-284 cli-blackbox 的 live doctor 检查只认三态与退出码 0/1，产品 doctor 有第四态 `unknown` 与退出码 10
+
+- 现象：`contract/cli-blackbox/run.py` 的 live doctor 检查要求 `summary` 恰好等于 ok/warn/fail 三项计数、`ok:false` 时退出 1；`contract/cli-blackbox/README.md` 也写着 doctor 的 `ok:false` 退出 1。产品的 doctor（`src/mobe/cli/commands/doctor/commands.py` 的 `_doctor_exit_code` 与 `doctor`）有第四态 `unknown`（检查根本没能问到），`summary` 恒含 `unknown` 键，fail 为 0 且 unknown 大于 0 时退出 10、`exitCode` 为 10。只要 `summary` 含 `unknown` 键，runner 的相等断言就必然失败。`unknown` 与 exit 10 约在 2026-11-02 进入产品，`contract/cli` 与 cli-blackbox 都没有记载。
+- 影响：只影响 cli-blackbox 带 live 检查的完整运行（`--isolated-only` 不跑 live 检查）。产品行为不受影响。
+- 规避：修复前按 `--json` 的逐项结果判定 doctor，不看这条 live 检查。
+- 决定：已修复（t1rd 2026-12-07 裁定：写进契约，不退回三态）。sealed doctor 的四态为 ok/warn/fail/unknown，`summary` 恒含四个键；有 fail 退出 1，否则有 unknown 退出 10，否则退出 0；`exitCode` 等于退出码，`ok` 当且仅当退出 0；`unknown` 也是非 ok 行，同样要带 action。legacy schema 不变（退出 0 或 1）。契约文字在 `contract/cli-blackbox/README.md`，runner 同一 PR 同步。
+- 依据：`src/mobe/cli/commands/doctor/commands.py` 的 `_doctor_exit_code` 与 `doctor` 中 `typer.Exit(code=10)`；`contract/cli-blackbox/run.py` 的 `live_doctor_contract`；清单 `live5-cli-blackbox-inventory-2026-12-07.md` 的 L3b。
+- 负责人：CLI 契约线。登记人：t26d（2026-12-07，t1rd 裁定）。
+
+## KP-285 `mobe doctor` 有 14 处非 ok 行构造时不带 `action`，违反 sealed schema“每个非 ok 行都带可执行 action”
+
+- 现象：sealed doctor schema v1 要求每个非 ok 行都带 `action`（非空的 `command` 与 `description`）。2026-12-07 在 dev `fb08c1db32` 上用 `env -i` 沙箱跑 cli-blackbox（runner 自建隔离 home 与 daemon）：有 daemon 时 `pac-gc` 的 warn 行没有 `action`（`detail` 里写了命令，但没放进 `action`）；没有 daemon 时 `upgrade-steps` 的 warn 行也没有。按 AST 扫描 `src/mobe/cli/commands/doctor`，构造时不带 `action`、之后也没有统一补默认值的非 ok 行共 14 处：`checks/names.py` 3 处、`checks/org_metadata.py`（之后只在部分分支补上）、`commands.py` 的 maintenance-tick（fail）、pac-gc（warn）、lark-inbound、`model_catalog.py` 2 处、`route_session.py`、`upgrade_steps.py`、`zenoh.py` 3 处。
+- 影响：用户看到非 ok 的检查，却不知道下一步该做什么。cli-blackbox 的 live doctor 检查因此保持红色（其余 live 检查已绿）。
+- 规避：按 `detail` 文字自行判断下一步。
+- 决定：待修（t1rd 2026-12-07 裁定：产品逐项补 action，不放宽契约）。每个非 ok 行都告诉用户下一步做什么；action 文案由各检查所在模块产出（daemon 侧），CLI 只呈现。单独一个 PR，排在 live5 runner PR 之后。
+- 依据：`contract/cli-blackbox/README.md`（每个非 ok 行必须带可执行 action）；`contract/cli-blackbox/run.py` 的 `live_doctor_contract`；清单 `live5-cli-blackbox-inventory-2026-12-07.md` 的 L3a。
+- 负责人：doctor 各检查所在模块的负责线；本线（t26d）出 PR。登记人：t26d（2026-12-07，t1rd 裁定）。
