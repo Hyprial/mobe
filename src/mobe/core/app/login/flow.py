@@ -8,6 +8,8 @@ by the daemon onboarding runtime.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import time
 import webbrowser
@@ -26,6 +28,7 @@ from mobe.identity import (
     write_identity_credential,
 )
 from mobe.daemon import NetworkProfile
+from mobe.kernel import write_private_file_atomic
 from mobe.core.app.login.oidc import (
     LOGIN_SCOPE,
     REFRESH_GRANT_TYPE,
@@ -153,6 +156,9 @@ def open_verification_uri(url: str) -> bool:
 
 # -- refresh (U3's enrollment interface) ---------------------------------------------
 
+REFRESH_INTENT_FILENAME = "refresh-intent.json"
+REFRESH_LOCK_TIMEOUT_SECONDS = 10.0
+
 
 def refresh_access_token(
     profile: NetworkProfile,
@@ -163,19 +169,52 @@ def refresh_access_token(
     clock: Callable[[], float] | None = None,
     now: Callable[[], datetime] | None = None,
     timeout: float | None = None,
+    lock_timeout: float = REFRESH_LOCK_TIMEOUT_SECONDS,
 ) -> str:
     """Exchange the stored refresh token for a fresh access token.
 
-    U3's enrollment interface (spec §1.3): read ``secrets/login.json`` →
-    token endpoint with ``grant_type=refresh_token`` → if the server rotated
-    the refresh token, atomically replace the credential file.  Any failure
-    raises with the remedy "re-run mobe login" — ⛔ no fallback identity
-    guessing, and the file is never touched on failure (T12).
+    The read, the token request, and the write-back of a rotated refresh
+    token run as one transaction under the home's identity lock, so two
+    refreshes never spend the same single-use token (KP-270).  Waiting for
+    the lock is bounded by ``lock_timeout`` and by ``timeout``; when the lock
+    stays busy nothing is sent (``CREDENTIAL_BUSY``).
+
+    Before the token request a refresh intent (the SHA-256 of the token being
+    spent) is persisted next to the credential and removed only once the
+    answer proves the outcome.  An intent that still names the stored token
+    means an earlier request may have rotated it at the issuer without the
+    answer being saved; that token is never replayed and the caller is told
+    to log in again (``REFRESH_INTERRUPTED``, KP-271).
     """
+
+    from mobe.identity import IdentityTransactionBusy, IdentityTransactionLock
 
     env = os.environ if environ is None else environ
     now = now or (lambda: datetime.now(UTC))
-    credential = read_login_credential(env, mobe_home=mobe_home)
+    _require_issuer(read_login_credential(env, mobe_home=mobe_home), profile)
+    deadline = None if timeout is None else time.monotonic() + timeout
+
+    def remaining() -> float | None:
+        if deadline is None:
+            return None
+        return max(0.0, deadline - time.monotonic())
+
+    path = credential_path(env, mobe_home=mobe_home)
+    budget = remaining()
+    wait = lock_timeout if budget is None else min(lock_timeout, budget)
+    try:
+        transaction = IdentityTransactionLock.acquire(path.parent.parent, timeout=wait)
+    except IdentityTransactionBusy as error:
+        raise LoginError(
+            "CREDENTIAL_BUSY",
+            "an identity transaction is in progress; nothing was sent to the "
+            "issuer -- retry shortly",
+        ) from error
+    with transaction:
+        return _refresh_locked(profile, env, mobe_home, path, now, remaining)
+
+
+def _require_issuer(credential: LoginCredential, profile: NetworkProfile) -> None:
     if credential.issuer != profile.issuer:
         raise LoginError(
             "CREDENTIAL_ISSUER_MISMATCH",
@@ -184,14 +223,32 @@ def refresh_access_token(
             "mobe login for this profile",
             data={"credentialIssuer": credential.issuer, "issuer": profile.issuer},
         )
-    deadline = None if timeout is None else time.monotonic() + timeout
 
-    def remaining() -> float | None:
-        if deadline is None:
-            return None
-        return max(0.0, deadline - time.monotonic())
 
+def _refresh_locked(
+    profile: NetworkProfile,
+    env: Mapping[str, str],
+    mobe_home: Path | None,
+    path: Path,
+    now: Callable[[], datetime],
+    remaining: Callable[[], float | None],
+) -> str:
+    credential = read_login_credential(env, mobe_home=mobe_home)
+    _require_issuer(credential, profile)
+    intent = path.parent / REFRESH_INTENT_FILENAME
+    pending = _pending_intent(intent)
+    if pending is not None:
+        if pending in ("", _token_digest(credential.refresh_token)):
+            raise LoginError(
+                "REFRESH_INTERRUPTED",
+                "an earlier refresh of this login reached the issuer but its "
+                "answer was never saved; the stored refresh token may already "
+                "be rotated and is not replayed -- re-run mobe login",
+                data={"identityGeneration": credential.identity_generation},
+            )
+        _clear_intent(intent)
     endpoints = _fetch_endpoints(profile, timeout=remaining())
+    _record_intent(intent, credential, now)
     status, payload = _request_json(
         endpoints.token_endpoint,
         data={
@@ -203,6 +260,10 @@ def refresh_access_token(
     )
     error = _token_error(status, payload, where="refresh token")
     if error is not None:
+        if 400 <= status < 500 and isinstance(payload, dict) and isinstance(
+            payload.get("error"), str
+        ):
+            _clear_intent(intent)
         raise LoginError(
             "REFRESH_FAILED",
             f"refreshing the access token failed ({error}); re-run mobe login",
@@ -210,12 +271,6 @@ def refresh_access_token(
         )
     if not isinstance(payload, dict):
         raise LoginError("REFRESH_FAILED", "refresh response invalid")
-    access = payload.get("access_token")
-    if not isinstance(access, str) or not access:
-        raise LoginError(
-            "REFRESH_FAILED",
-            "refresh response has no usable access_token; re-run mobe login",
-        )
     rotated = payload.get("refresh_token")
     if isinstance(rotated, str) and rotated and rotated != credential.refresh_token:
         _write_rotated_credential(
@@ -229,8 +284,54 @@ def refresh_access_token(
             ),
             env,
             mobe_home,
+            intent,
+        )
+    _clear_intent(intent)
+    access = payload.get("access_token")
+    if not isinstance(access, str) or not access:
+        raise LoginError(
+            "REFRESH_FAILED",
+            "refresh response has no usable access_token; re-run mobe login",
         )
     return access
+
+
+def _token_digest(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _pending_intent(path: Path) -> str | None:
+    """The recorded digest; ``""`` when an intent exists but cannot be read."""
+
+    try:
+        record = json.loads(path.read_bytes())
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        return ""
+    digest = record.get("refreshTokenSha256") if isinstance(record, dict) else None
+    return digest if isinstance(digest, str) and digest else ""
+
+
+def _record_intent(
+    path: Path, credential: LoginCredential, now: Callable[[], datetime]
+) -> None:
+    record = {
+        "version": 1,
+        "refreshTokenSha256": _token_digest(credential.refresh_token),
+        "identityGeneration": credential.identity_generation,
+        "startedAt": now().isoformat(),
+    }
+    write_private_file_atomic(
+        path, json.dumps(record, sort_keys=True).encode("utf-8")
+    )
+
+
+def _clear_intent(path: Path) -> None:
+    try:
+        path.unlink()
+    except OSError:
+        return
 
 
 def _write_rotated_credential(
@@ -238,49 +339,40 @@ def _write_rotated_credential(
     rotated: LoginCredential,
     env: Mapping[str, str],
     mobe_home: Path | None,
+    intent: Path,
 ) -> None:
-    """Compare-and-swap the rotated refresh token under the identity lock.
+    """Compare-and-swap the rotated refresh token; the caller holds the lock.
 
-    The read happened before a network round trip; a login may have
-    committed a new identity (and generation) meanwhile.  Writing blindly
-    would restore the old account's refresh token *and* roll the generation
-    back -- making the newer login's daemon look superseded and letting the
-    next login reuse a generation number.  So the write lands only when the
-    file still holds exactly what was read; otherwise the rotation is
-    discarded and reported.
+    Every locked identity writer is excluded for the whole refresh, so the
+    compare only catches a writer that bypassed the lock.  When it fires the
+    newer identity wins and the conflict is raised rather than swallowed.
+    The intent is dropped only when the stored token differs from the one
+    spent; a writer that changed only the generation or removed the file
+    leaves the intent, so the spent token is never replayed.
     """
-
-    from mobe.identity import IdentityTransactionBusy, IdentityTransactionLock
 
     path = credential_path(env, mobe_home=mobe_home)
     try:
-        transaction = IdentityTransactionLock.acquire(path.parent.parent)
-    except IdentityTransactionBusy as error:
+        current = read_login_credential(env, mobe_home=mobe_home)
+    except LoginError:
+        current = None
+    if (
+        current is None
+        or current.refresh_token != read.refresh_token
+        or current.identity_generation != read.identity_generation
+    ):
+        if current is not None and current.refresh_token != read.refresh_token:
+            _clear_intent(intent)
         raise LoginError(
             "CREDENTIAL_WRITE_CONFLICT",
-            "an identity transaction is in progress; the rotated refresh token "
-            "was not saved -- retry, or re-run mobe login",
-        ) from error
-    with transaction:
-        try:
-            current = read_login_credential(env, mobe_home=mobe_home)
-        except LoginError:
-            current = None
-        if (
-            current is None
-            or current.refresh_token != read.refresh_token
-            or current.identity_generation != read.identity_generation
-        ):
-            raise LoginError(
-                "CREDENTIAL_WRITE_CONFLICT",
-                "secrets/login.json changed while the access token was being "
-                "refreshed (a login or logout committed); the rotated refresh "
-                "token was discarded -- retry against the current identity",
-                data={
-                    "identityGeneration": read.identity_generation,
-                    "currentIdentityGeneration": (
-                        None if current is None else current.identity_generation
-                    ),
-                },
-            )
-        _write_credential(rotated, path)
+            "secrets/login.json changed while the access token was being "
+            "refreshed (a login or logout committed); the rotated refresh "
+            "token was discarded -- retry against the current identity",
+            data={
+                "identityGeneration": read.identity_generation,
+                "currentIdentityGeneration": (
+                    None if current is None else current.identity_generation
+                ),
+            },
+        )
+    _write_credential(rotated, path)
