@@ -8,6 +8,17 @@ with no saved selection is a warn: one must be saved. A report that cannot be
 read is unknown and is re-asked; nothing in it points at a binding to change.
 The action names the first affected agent and member, because the report
 carries them, and every command it names exists in the CLI.
+
+Decision (KP-285 review, 2026-12-08): the status rules are the ones this
+module had before actions were added and are not changed by them. A gateway
+that does not answer is a fail only when a bound member could not be checked
+(``catalog-unavailable``); with no bound member it stays a warn, because
+nothing saved is known to be wrong. The action is chosen after the status.
+While the gateway does not answer, the action names the gateway whatever the
+status: a model selection cannot be saved against a gateway that lists
+nothing. Only with the gateway answering does a warn name the unbound member.
+The gateway is the magpie service, named by its own CLI; the vendor word the
+term lint reserves for wire keys does not appear here.
 """
 
 from mobe.cli.commands.common.support import JsonObject
@@ -39,7 +50,13 @@ def model_catalog_check(report: object) -> JsonObject:
         return unknown
     missing = reasons.count("model-not-found")
     unbound = reasons.count("unbound")
-    status, action = _verdict(report, members, missing, unbound)
+    if missing or "catalog-unavailable" in reasons:
+        status = "fail"
+    elif unbound or report["catalog"] == "unavailable":
+        status = "warn"
+    else:
+        status = "ok"
+    action = _action(report, members, status)
     return {"name": "model-catalog", "status": status, "metrics": report,
             "detail": (f"Catalog {report['catalog']}. Members with an available model: {reasons.count('available')}, "
                        f"missing model: {missing}, catalog unavailable: {reasons.count('catalog-unavailable')}, "
@@ -55,40 +72,49 @@ def _status_command(row: dict) -> str:
     return f"mobe agent model status {row.get('agentId')} --member {row.get('member')} --json"
 
 
-def _verdict(report, members, missing, unbound) -> tuple[str, JsonObject | None]:
-    stale = _first(members, "model-not-found")
-    if stale is not None:
-        return "fail", {
-            "command": _status_command(stale),
-            "description": (
-                f"The saved model for {stale.get('agentId')}/{stale.get('member')} is "
-                "not in the model gateway's directory. Read the saved selection "
-                "with this command, then re-save it with `mobe agent model "
-                "configure` using a model ID the gateway lists and the "
-                "binding and Cell revisions this command reports."
-            ),
-        }
-    unreachable = _first(members, "catalog-unavailable")
-    if unreachable is not None or report["catalog"] == "unavailable":
-        return "fail", {
-            "command": "mobe user provider list",
-            "description": (
-                "The model gateway did not answer, so saved model selections "
-                "cannot be checked. List the providers the gateway knows; if "
-                "one is missing, add it with `mobe user provider login`, then "
-                "rerun doctor."
-            ),
-        }
+_GATEWAY_DOWN = {
+    "command": "magpie daemon status",
+    "description": (
+        "The model gateway (the magpie service) did not answer, so saved "
+        "model selections cannot be checked. Read its state with this "
+        "command: if it says the service is not installed, run "
+        "`magpie daemon install --no-web`; if it says it is not running, run "
+        "`magpie daemon start`. Then rerun doctor."
+    ),
+}
+
+
+def _unbound_action(row: dict) -> JsonObject:
+    return {
+        "command": _status_command(row),
+        "description": (
+            f"{row.get('agentId')}/{row.get('member')} has no saved model "
+            "selection. Read its binding and Cell revisions with this "
+            "command, then save a selection with `mobe agent model "
+            "configure`, giving an exact model ID and a saved connection "
+            "reference."
+        ),
+    }
+
+
+def _action(report, members, status: str) -> JsonObject | None:
+    if status == "fail":
+        stale = _first(members, "model-not-found")
+        if stale is not None:
+            return {
+                "command": _status_command(stale),
+                "description": (
+                    f"The saved model for {stale.get('agentId')}/{stale.get('member')} is "
+                    "not in the model gateway's directory. Read the saved selection "
+                    "with this command, then re-save it with `mobe agent model "
+                    "configure` using a model ID the gateway lists and the "
+                    "binding and Cell revisions this command reports."
+                ),
+            }
+        return dict(_GATEWAY_DOWN)
+    if report["catalog"] == "unavailable":
+        return dict(_GATEWAY_DOWN)
     unconfigured = _first(members, "unbound")
     if unconfigured is not None:
-        return "warn", {
-            "command": _status_command(unconfigured),
-            "description": (
-                f"{unconfigured.get('agentId')}/{unconfigured.get('member')} has "
-                "no saved model selection. Read its binding and Cell revisions "
-                "with this command, then save a selection with `mobe agent "
-                "model configure`, giving an exact model ID and a saved "
-                "connection reference."
-            ),
-        }
-    return "ok", None
+        return _unbound_action(unconfigured)
+    return None

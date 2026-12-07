@@ -214,6 +214,7 @@
 | KP-283 | OrgFS 成员契约测试 `_joined` 偶发 `no-holder-online`：首次 join 赶在 owner 的空间同步建立之前 | 已修复（只改测试：首次 join 前等 owner 的空间同步） |
 | KP-284 | cli-blackbox 的 live doctor 检查只认三态与退出码 0/1，产品 doctor 有第四态 `unknown` 与退出码 10 | 已修复（契约写入四态与 exit 10，runner 同步） |
 | KP-285 | `mobe doctor` 有 14 处非 ok 行构造时不带 `action`，违反 sealed schema“每个非 ok 行都带可执行 action” | 已修复（13 处：文案写在产出该行的检查模块里，`commands.py` 不补默认值；原登记的 14 处里 `org_metadata` 是扫描误报，`model_catalog` 是 3 处不是 2 处） |
+| KP-289 | `mobe doctor` 有 3 条既有 action 的 `command` 把日志路径写死为 `~/.mobe/state/logs/daemon.jsonl`，非默认 home 下指向另一个文件 | 待修（登记；KP-285 只顺带换了 zenoh 重建卡住那一处，其余 3 处是既有代码，不在该 PR 范围） |
 | KP-292 | `mobe doctor` 里判定依赖 daemon 数据的行（maintenance-tick、pac-gc、lark-inbound、model_catalog、zenoh、org.network）在 CLI 里判定并生成 action，daemon 只给原始数据 | 待修（结构债，只登记不实施：判定与 action 改由 daemon 在响应里给出，CLI 只渲染；离线行留在 CLI；设计另行排期） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
@@ -2673,7 +2674,12 @@
 - 规避：按 `detail` 文字自行判断下一步。
 - 决定：已修复（t1rd 2026-12-07 先裁定产品逐项补 action、不放宽契约，并要求文案写具体下一步（命令或要改的东西）；2026-12-08 裁定落点：文案写在产出该行的检查模块里，与原有约 20 条同处，`commands.py` 不补默认值、不拼通用文案）。原登记里的「daemon 侧产出」与现状不符：doctor 的检查全部在 CLI 进程里（`src/mobe/cli/commands/doctor/`），daemon 只给数据，`names`、`upgrade_steps` 还有无 daemon 的离线路径；那一层结构问题另记 KP-292。
 - 修复时的更正（2026-12-08）：逐行用测试核对后，缺 action 的构造点是 13 处而不是 14 处。`checks/names.py` 3 处、`commands.py` 3 处（maintenance-tick 的 fail、pac-gc、lark-inbound 的 starting warn）、`model_catalog.py` 3 处（fail/warn 一个判定函数、unknown 一个）、`route_session.py` 1 处（healed 的 warn；fail 那条原本就有）、`upgrade_steps.py` 1 处（unavailable；pending/legacy 那条原本就有）、`zenoh.py` 3 处（not-reported、rebuild 无起始时间、never-connected）。`checks/org_metadata.py` 是原扫描的误报：它的两个 warn 分支和 `routine-addresses` 的 warn 分支原本都带 action；lark-inbound 的 unknown-telemetry warn 也原本就有。模型目录 `fail` 同时命中 `model-not-found` 与 `catalog-unavailable` 时，action 指向前者（更具体），状态不变。
-- 修复验证（2026-12-08，base `5ceb717e0f`，即 #416 的 head）：新测试 `tests/shell/cli/lifecycle/doctor/test_doctor_actions.py` 共 30 例，逐个覆盖 13 个构造点，另 8 例守住原本就有 action 的行。未改动的 base 上 22 failed / 8 passed，22 条失败全部是 `has no action` 断言；修复后 30 passed。同一组测试文件在分支与干净 base 上对比：228 个共同 node id 状态零变化（219 passed → 219 passed，9 failed → 9 failed，逐 id 相同），那 9 条在 `tests/shell/cli/lifecycle/service/`（daemon stop 路由），干净 base 上同样失败，与本修复无关。action 里点名的 17 条命令逐条对真实 CLI 核过 `--help`（exit 0）；核对中改掉两处写错的命令（`mobe upgrade` 不存在，应为 `mobe daemon upgrade`；`doctor --json` 是单行输出，不能靠 grep 定位行）。门禁：structure 0、boundaries（完整 base SHA）0、ruff 通过。全量 pytest 本地未跑，由 CI 四个分片跑。
+- 修复验证（2026-12-08，base `5ceb717e0f`，即 #416 的 head；首轮数字，评审修正后的数字见下一条）：新测试 `tests/shell/cli/lifecycle/doctor/test_doctor_actions.py` 首轮共 30 例，逐个覆盖 13 个构造点，另 8 例守住原本就有 action 的行。未改动的 base 上 22 failed / 8 passed，22 条失败全部是 `has no action` 断言；修复后 30 passed。同一组测试文件在分支与干净 base 上对比：228 个共同 node id 状态零变化（219 passed → 219 passed，9 failed → 9 failed，逐 id 相同），那 9 条在 `tests/shell/cli/lifecycle/service/`（daemon stop 路由），干净 base 上同样失败，与本修复无关。action 里点名的 17 条命令逐条对真实 CLI 核过 `--help`（exit 0）；核对中改掉两处写错的命令（`mobe upgrade` 不存在，应为 `mobe daemon upgrade`；`doctor --json` 是单行输出，不能靠 grep 定位行）。门禁：structure 0、boundaries（完整 base SHA）0、ruff 通过。全量 pytest 本地未跑，由 CI 四个分片跑。
+- 评审修正（2026-12-08，PR #423 首轮 CI 红，两处都是本修复引入的）：
+  - 模型目录行的状态被改坏：加 action 时的判定把「网关不可用」一律升为 `fail`，而原有规则是只有成员出现 `model-not-found` 或 `catalog-unavailable` 才 `fail`，网关不可用而成员只是未绑定或为空时是 `warn`。经 HTTP 的用例 `test_model_catalog_reports_offline_and_unbound_over_http` 因此断言 `fail == warn` 失败。本地没拦住的原因是新增测试只断言「有 action」，没有断言状态。修正：恢复原有三条状态规则，先定状态再选 action；网关不可用时不论状态 action 都指向网关（`magpie daemon status`），因为网关不列出任何模型时无法保存选择。新增 17 例状态表与 2 例 action 指向的测试；这 19 例在修正前的提交 `22c3450bf6` 上 5 failed / 44 passed（红的全是「网关不可用且无失效成员」），修正后 49 passed。
+  - 术语门失败：`model_catalog.py` 里 3 行出现了 `provider`。`tests/tooling/architecture/lint/test_provider_term_lint.py` 不在通常的本地门禁清单里，首轮没跑。修正：改称模型网关（magpie 服务），命令换成 `magpie daemon status`，没有加白名单。
+  - 顺带换掉一条既有 action 的命令：zenoh「重建卡住」的 warn 原本是 `grep 'zenoh.session' ~/.mobe/state/logs/daemon.jsonl`（写死 home），改为 `mobe log --component daemon | grep zenoh.session`，与同文件新增的 action 用同一个命令。这是本次唯一改动的既有 action。其余 3 处写死 home 的既有命令没有动，另记 KP-289。
+  - 只改 action 的证明（原模块取自 base `5ceb717e0f`，与新版逐输入对比现有键）：模型目录 68 例、升级步骤 22 例、zenoh 1,872 例、名字冲突 33 例、`commands.py` 的 3 个检查 1,490 例，现有键零差异；zenoh 里 60 例命中上面那条既有 action 的变更，`commands.py` 里原本带 action 的 887 行逐字节保留；所有非 ok 行都带非空 `command` 与 `description`，ok 行不带 action。
 - 依据：`contract/cli-blackbox/README.md`（每个非 ok 行必须带可执行 action）；`contract/cli-blackbox/run.py` 的 `live_doctor_contract`；清单 `live5-cli-blackbox-inventory-2026-12-07.md` 的 L3a。
 - 负责人：doctor 各检查所在模块的负责线；本线（t26d）出 PR。登记人：t26d（2026-12-07，t1rd 裁定）；修复 t26d（2026-12-08）。
 
@@ -2685,6 +2691,15 @@
 - 决定：已修复（t1rd 2026-12-08）。登出的 `operationKey` 已有终态，或记录的吊销已为 `attempted` 及之后的值时，不论 `transport_generation`，都返回该记录的既有结果，不报 `STALE_DAEMON_GENERATION`，不新开登出，不再吊销。只放宽登出；其他操作换代后仍报 `STALE_DAEMON_GENERATION`。bootstrap 路径改为经 journal 按 key 恢复。
 - 依据：`tests/daemon/onboarding/logout_revocation/test_cross_generation.py`：serving→serving、bootstrap→bootstrap、serving→bootstrap（共用 `state_dir`）三种换代重放都返回原回执且吊销计数为 1；两个崩溃点（吊销已返回后删除凭据时、吊销 POST 发出后写回结果前）重放分别返回 `revoked` 与 `unreachable`；非登出操作的换代拒绝保持不变。修复前跨代重放用例因 `STALE_DAEMON_GENERATION` 失败。
 - 负责人：User Cell 身份线。
+
+## KP-289 `mobe doctor` 有 3 条既有 action 的 `command` 把日志路径写死为 `~/.mobe/state/logs/daemon.jsonl`
+
+- 现象：`mobe doctor` 有 3 条既有 action 的 `command` 直接写了 `~/.mobe/state/logs/daemon.jsonl`：`route_session.py` 的 fail 行（`grep 'ROUTE_IO_FAILED' …`）、`commands.py` 里 lark-inbound「生命周期转换超过期限」的 fail 行（`grep '<correlation>' …`）、`zenoh.py` 里 session 关闭的 fail 行（`grep 'zenoh.session' …`）。检查本身读的是当前 home 下的数据（`route_session` 读 `services._mobe_home()` 下的 `state/logs/daemon.jsonl`；另外两条读 daemon 返回的 `ps` 报告），但让用户执行的命令写的是固定路径。
+- 影响：用非默认 home（`MOBE_HOME` 或隔离环境）运行时，这 3 条 action 的命令读的是默认 home 的日志，或者报文件不存在，用户按 action 执行后看不到 doctor 依据的那批事件。默认 home 下不受影响。这一条是读代码所得，没有在非默认 home 下实跑命令验证。
+- 规避：把命令里的 `~/.mobe` 换成当前 home；或者直接用 `mobe log --component daemon` 加关键字过滤。
+- 决定：待修，只登记（2026-12-08）。KP-285 修复时只顺带换了 zenoh「重建卡住」那一处，因为它的相邻行是本次新增的 action、两条应给同一个命令；其余 3 处是既有代码，不在 KP-285 的范围内，改它们会让该 PR 从「只补缺失的 action」变成「改既有 action」。修法已明确（统一成 `mobe log --component daemon | grep …`，或用检查已解析出的真实路径），可以单独一个小 PR。
+- 依据：KP-285 修复时逐输入对比原模块与新版，差异清单里出现 zenoh 一条既有 action 的变更，据此核对了全部 doctor 模块里的写死路径（`git grep '~/\.mobe' -- src/mobe/cli/commands/doctor`）。
+- 负责人：CLI 契约线（doctor 所在模块）。登记人：t26d（2026-12-08）。
 
 ## KP-292 `mobe doctor` 里判定依赖 daemon 数据的行在 CLI 里判定并生成 action，daemon 只给原始数据
 

@@ -89,6 +89,82 @@ def test_model_catalog_non_ok_rows_name_the_next_step(report) -> None:
     _needs_action(model_catalog.model_catalog_check(report))
 
 
+def _member(*reasons: str) -> dict[str, list[dict[str, str]]]:
+    return {"members": [
+        {"agentId": f"a{index}", "member": "worker", "reason": reason}
+        for index, reason in enumerate(reasons)
+    ]}
+
+
+@pytest.mark.parametrize(
+    ("catalog", "reasons", "status"),
+    [
+        ("available", (), "ok"),
+        ("available", ("available",), "ok"),
+        ("available", ("available", "available"), "ok"),
+        ("available", ("unbound",), "warn"),
+        ("available", ("available", "unbound"), "warn"),
+        ("unavailable", (), "warn"),
+        ("unavailable", ("unbound",), "warn"),
+        ("unavailable", ("available",), "warn"),
+        ("unavailable", ("available", "unbound"), "warn"),
+        ("available", ("model-not-found",), "fail"),
+        ("available", ("catalog-unavailable",), "fail"),
+        ("available", ("unbound", "model-not-found"), "fail"),
+        ("available", ("unbound", "catalog-unavailable"), "fail"),
+        ("available", ("available", "model-not-found", "catalog-unavailable"), "fail"),
+        ("unavailable", ("model-not-found",), "fail"),
+        ("unavailable", ("unbound", "model-not-found"), "fail"),
+        ("unavailable", ("unbound", "catalog-unavailable"), "fail"),
+    ],
+    ids=[
+        "empty", "available", "all-available",
+        "unbound", "available+unbound",
+        "gateway-down-empty", "gateway-down+unbound", "gateway-down+available",
+        "gateway-down+available+unbound",
+        "stale", "member-catalog-unavailable", "unbound+stale", "unbound+member-unavailable",
+        "available+stale+member-unavailable",
+        "gateway-down+stale", "gateway-down+unbound+stale", "gateway-down+unbound+member-unavailable",
+    ],
+)
+def test_model_catalog_status_rules_are_unchanged_by_actions(catalog, reasons, status) -> None:
+    """KP-285 adds actions only. The status rules are the ones the check had before.
+
+    A gateway that does not answer is a fail only when a bound member could
+    not be checked; with no bound member, or only unbound ones, it is a warn.
+    The first version of the action change promoted ``catalog unavailable``
+    to a fail and turned this row red over HTTP (PR #423, shard 1).
+    """
+
+    check = model_catalog.model_catalog_check({"catalog": catalog, **_member(*reasons)})
+
+    assert check["status"] == status
+    if status != "ok":
+        _needs_action(check)
+    else:
+        assert "action" not in check
+
+
+def test_model_catalog_gateway_down_with_unbound_member_points_at_the_gateway_first() -> None:
+    """With the gateway down, a model cannot be configured: the gateway comes first."""
+
+    command, description = _action(
+        model_catalog.model_catalog_check({"catalog": "unavailable", **_member("unbound")})
+    )
+
+    assert command == "magpie daemon status"
+    assert "did not answer" in description
+
+
+def test_model_catalog_unbound_with_gateway_up_points_at_the_member() -> None:
+    command, description = _action(
+        model_catalog.model_catalog_check({"catalog": "available", **_member("available", "unbound")})
+    )
+
+    assert command == "mobe agent model status a1 --member worker --json"
+    assert "no saved model selection" in description
+
+
 _SLOT = {"peer": "dev-a", "dialAttempts": 4, "dialFailures": 4, "splicesEstablished": 0}
 _NEVER_CONNECTED = {"connectionTelemetry": {"slots": [_SLOT]}}
 
@@ -233,8 +309,6 @@ def test_name_collision_not_evaluable_rows_name_the_next_step(monkeypatch, code)
 
 
 def _offline_services(monkeypatch, tmp_path: Path) -> None:
-    from mobe.kernel import ipc_errors
-
     services = _name_services(
         _Runtime(
             {
