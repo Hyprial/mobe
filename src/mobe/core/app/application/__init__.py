@@ -272,6 +272,10 @@ class DaemonApplication(
     def mobile_access_store(self) -> Any:
         return self._mobile_access_store
 
+    def mobile_ingress_target(self) -> str | None:
+        server = self._mobile_admission_server
+        return None if server is None else f"unix:{server.socket_path}"
+
     def trusted_owner_uid(self) -> str | None:
         if not self.owner:
             return None

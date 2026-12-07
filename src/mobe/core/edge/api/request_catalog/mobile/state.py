@@ -79,6 +79,13 @@ def _ou(d: dict[str, Any], k: str) -> int | None:
     return v
 
 
+def _opt_port(data: dict[str, Any], key: str) -> int | None:
+    value = data.get(key)
+    if value is not None and (type(value) is not int or value < 1024 or value > 65535):
+        raise ValueError(f"invalid {key}")
+    return value
+
+
 @dataclass(slots=True)
 class PendingPairing:
     status: str
@@ -239,7 +246,7 @@ class PairStatusResult:
     binding_id: str | None = None
 
 
-_StateSnapshot = tuple[int, PendingPairing | None, list[MobileBinding], list[PairingTombstone]]
+_StateSnapshot = tuple[int, PendingPairing | None, list[MobileBinding], list[PairingTombstone], int | None]
 
 
 def mobile_access_store_path(mobe_home: Path) -> Path:
@@ -260,6 +267,7 @@ class MobileAccessStore:
         self._pending: PendingPairing | None = None
         self._bindings: list[MobileBinding] = []
         self._tombstones: list[PairingTombstone] = []
+        self._exposed_port: int | None = None
         self._load()
 
     @property
@@ -299,18 +307,20 @@ class MobileAccessStore:
                 raise ValueError('bindings and tombstones must be lists')
             bindings = [MobileBinding.from_json(x) for x in rb]
             tombstones = [PairingTombstone.from_json(x) for x in rt]
+            exposed_port = _opt_port(parsed, 'exposedPort')
         except (ValueError, TypeError, RecursionError) as err:
             self._warn('mobile.access_store.corrupt', reason=type(err).__name__)
             return
-        self._gen, self._pending, self._bindings, self._tombstones = gen, pending, bindings, tombstones
+        self._gen, self._pending, self._bindings, self._tombstones, self._exposed_port = gen, pending, bindings, tombstones, exposed_port
 
     def _snap(self) -> _StateSnapshot:
-        return (self._gen, None if self._pending is None else replace(self._pending), [replace(x) for x in self._bindings], list(self._tombstones))
+        return (self._gen, None if self._pending is None else replace(self._pending), [replace(x) for x in self._bindings], list(self._tombstones), self._exposed_port)
 
     def _persist(self, snap: _StateSnapshot) -> None:
         try:
             atomic_json_write(self._path, {
                 'schemaVersion': STATE_SCHEMA_VERSION, 'generation': self._gen,
+                'exposedPort': self._exposed_port,
                 'pendingPairing': None if self._pending is None else self._pending.to_json(),
                 'bindings': [x.to_json() for x in self._bindings], 'tombstones': [x.to_json() for x in self._tombstones],
             })
@@ -319,8 +329,34 @@ class MobileAccessStore:
             except OSError:
                 pass
         except BaseException:
-            self._gen, self._pending, self._bindings, self._tombstones = snap
+            self._gen, self._pending, self._bindings, self._tombstones, self._exposed_port = snap
             raise
+
+    def _has_live_access(self, now: int) -> bool:
+        has_pending = self._pending is not None and now < self._pending.expires_at_ms
+        return has_pending or any(x.status == 'ACTIVE' for x in self._bindings)
+
+    def _sync_exposed_port(self, now: int) -> None:
+        if not self._has_live_access(now):
+            self._exposed_port = None
+
+    def exposed_port(self) -> int | None:
+        with self._lock:
+            return self._exposed_port if self._has_live_access(self._clock_ms()) else None
+
+    def set_exposed_port(self, port: int | None) -> None:
+        if port is not None and (type(port) is not int or port < 1024 or port > 65535):
+            raise _err(_INV, 'invalid exposedPort')
+        with self._lock:
+            effective = port if port is not None and self._has_live_access(self._clock_ms()) else None
+            if self._exposed_port == effective:
+                return
+            if effective is None and not self._path.exists():
+                self._exposed_port = None
+                return
+            snap = self._snap()
+            self._exposed_port = effective
+            self._persist(snap)
 
     def _prune(self, now: int) -> None:
         self._tombstones = [x for x in self._tombstones if x.expires_at_ms > now]
@@ -333,6 +369,7 @@ class MobileAccessStore:
     def _expire(self, now: int, snap: _StateSnapshot) -> None:
         self._prune(now)
         self._pending = None
+        self._sync_exposed_port(now)
         self._persist(snap)
         raise _err(_EXP, 'pairing expired', 'pairing-expired')
 
@@ -363,11 +400,20 @@ class MobileAccessStore:
             bs = tuple(BindingSummary(b.binding_id, b.client_public, b.installation_name, b.status, b.created_at_ms, b.revoked_at_ms) for b in self._bindings if _eq(b.owner_uid, owner_uid))
             return MobileStatusSnapshot(self._gen, ps, bs)
 
-    def create(self, *, owner_uid: str, target_host: str, ttl_ms: int = PAIRING_TTL_MS) -> CreatedPairing:
+    def create(
+        self,
+        *,
+        owner_uid: str,
+        target_host: str,
+        ttl_ms: int = PAIRING_TTL_MS,
+        exposed_port: int | None = None,
+    ) -> CreatedPairing:
         _req_owner(owner_uid)
         _req_pat(target_host, TARGET_HOST_RE, 'targetHost')
         if type(ttl_ms) is not int or ttl_ms <= 0:
             raise _err(_INV, 'ttl_ms must be positive')
+        if exposed_port is not None and (type(exposed_port) is not int or exposed_port < 1024 or exposed_port > 65535):
+            raise _err(_INV, 'invalid exposedPort')
         secret, short_code = generate_pairing_secret(), generate_short_code()
         code_secret = short_code_to_secret(short_code)
         with self._lock:
@@ -375,6 +421,8 @@ class MobileAccessStore:
             self._tombstone(self._pending, now)
             exp = now + ttl_ms
             self._pending = PendingPairing('PENDING_CONFIRM', target_host, owner_uid, sha256_hex(secret), sha256_hex(code_secret), now, exp, self._gen)
+            if exposed_port is not None:
+                self._exposed_port = exposed_port
             self._persist(snap)
             return CreatedPairing(target_host, exp, self._gen, secret, short_code)
 
@@ -417,9 +465,14 @@ class MobileAccessStore:
                 for x in active:
                     x.status, x.revoked_at_ms = 'REVOKED', now
                 self._gen += 1
+                self._sync_exposed_port(now)
                 self._persist(snap)
                 target = active[-1]
             else:
+                if not self._has_live_access(self._clock_ms()) and self._exposed_port is not None:
+                    snap = self._snap()
+                    self._exposed_port = None
+                    self._persist(snap)
                 target = matches[-1]
             return RevokedBinding(target.binding_id, target.client_public, self._gen)
 
@@ -474,6 +527,7 @@ class MobileAccessStore:
             if p.attempts >= MAX_PAIR_ATTEMPTS:
                 self._tombstone(p, now)
                 self._pending = None
+                self._sync_exposed_port(now)
                 self._persist(snap)
                 raise _err(_RL, 'pairing attempt limit exceeded')
             p.attempts += 1

@@ -122687,6 +122687,11 @@
           "code": "FORWARDING_UNAVAILABLE",
           "dataSchema": null,
           "description": ""
+        },
+        {
+          "code": "SIDECAR_EXPOSE_UNSUPPORTED",
+          "dataSchema": null,
+          "description": ""
         }
       ],
       "httpBinding": null,

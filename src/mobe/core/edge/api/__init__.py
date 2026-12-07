@@ -2,6 +2,7 @@
 
 __all__ = [
     "create_mobile_admission_server",
+    "desired_mobile_exposure_for_app",
     "invoke_registered_request",
     "invoke_member_report",
     "mobile_ingress_socket_path",
@@ -28,6 +29,15 @@ def create_mobile_admission_server(app, *, socket_path=None, log=None):
     from .request_catalog.mobile.listener import MobileAdmissionServer
 
     return MobileAdmissionServer(app, socket_path=socket_path, log=log)
+
+
+def desired_mobile_exposure_for_app(app):
+    """Return ``(port, unix_target)`` when mobile access should be exposed on startup."""
+    from .request_catalog.mobile.methods import (
+        desired_mobile_exposure_for_app as _desired_mobile_exposure,
+    )
+
+    return _desired_mobile_exposure(app)
 
 
 def invoke_member_report(reports, method, params, *, require_handshake=False):

@@ -18,6 +18,7 @@
     "login",
     "message",
     "meta",
+    "mobile",
     "org",
     "profile",
     "routine",
@@ -29,17 +30,17 @@
     "workflow"
   ],
   "counts": {
-    "nodes": 262,
-    "rootInclusiveNodes": 263,
-    "leaves": 209,
-    "groups": 53,
-    "groupsIncludingRoot": 54,
+    "nodes": 267,
+    "rootInclusiveNodes": 268,
+    "leaves": 213,
+    "groups": 54,
+    "groupsIncludingRoot": 55,
     "executableGroups": 4,
-    "entries": 213,
+    "entries": 217,
     "hiddenNodes": 6,
     "directHiddenNodes": 3,
     "hiddenEntries": 4,
-    "visibleEntries": 209,
+    "visibleEntries": 213,
     "rootParams": 0
   },
   "commands": [
@@ -16419,6 +16420,209 @@
           "hidden": false,
           "type": "boolean",
           "help": "Print the result as JSON.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "mobile",
+      "family": "mobile",
+      "kind": "group",
+      "hidden": false,
+      "directHidden": false,
+      "executable": false,
+      "callbackModule": null,
+      "help": "Pair mobile clients and manage mobile device bindings.",
+      "params": []
+    },
+    {
+      "path": "mobile pair",
+      "family": "mobile",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.mobile.commands",
+      "help": "Create a mobile pairing session and activate the mobile Tailcat ingress port.",
+      "params": [
+        {
+          "opts": [
+            "--port"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "int range",
+          "help": "Tailcat port for mobile ingress (default 7449).",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": 1024,
+          "max": 65535
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "mobile status",
+      "family": "mobile",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.mobile.commands",
+      "help": "Show the current mobile pairing state and paired mobile devices.",
+      "params": [
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "mobile confirm",
+      "family": "mobile",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.mobile.commands",
+      "help": "Confirm a pending mobile pairing request for the specified client nodekey.",
+      "params": [
+        {
+          "opts": [
+            "client_public"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Pending mobile client nodekey to confirm.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "mobile revoke",
+      "family": "mobile",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.mobile.commands",
+      "help": "Revoke a paired mobile device binding.",
+      "params": [
+        {
+          "opts": [
+            "--binding-id"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Binding identifier to revoke.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--client-public"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Mobile client nodekey to revoke.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
           "nargs": 1,
           "metavar": null,
           "default": false,

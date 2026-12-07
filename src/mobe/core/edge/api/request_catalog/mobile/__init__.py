@@ -32,7 +32,8 @@ from .listener import (
 )
 from .methods import (
     FORWARDING_UNAVAILABLE, MOBILE_BINDINGS, MOBILE_PAIR_CONFIRM_SPEC, MOBILE_PAIR_CREATE_SPEC,
-    MOBILE_PAIR_REVOKE_SPEC, MOBILE_PAIR_STATUS_SPEC, require_serving_owner_uid,
+    MOBILE_PAIR_REVOKE_SPEC, MOBILE_PAIR_STATUS_SPEC, SIDECAR_EXPOSE_UNSUPPORTED,
+    desired_mobile_exposure_for_app, require_serving_owner_uid,
 )
 from .state import (
     STATE_SCHEMA_VERSION, BindingSummary, ConfirmedPairing, CreatedPairing, MobileAccessError,
@@ -68,10 +69,11 @@ __all__ = [
     'MobileAccessError', 'MobileAccessStore', 'MobileAdmissionServer', 'MobileBinding',
     'MobileStatusSnapshot', 'PAIRING_KIND', 'PAIRING_TTL_MS', 'PairRequestResult',
     'PairStatusResult', 'PairingPayload', 'PairingTombstone', 'PendingPairing',
-    'PendingSummary', 'RevokedBinding', 'STATE_SCHEMA_VERSION', 'VERIFIED_WRITES',
-    'WIRE_PROTOCOL', 'WIRE_VERSION', 'build_mobile_catalog', 'canonical_json_bytes',
-    'canonical_json_text', 'check_protocol_version', 'compute_catalog_digest',
-    'compute_method_revision', 'derive_target_host', 'encode_frame', 'encode_intro_code',
+    'PendingSummary', 'RevokedBinding', 'SIDECAR_EXPOSE_UNSUPPORTED', 'STATE_SCHEMA_VERSION',
+    'VERIFIED_WRITES', 'WIRE_PROTOCOL', 'WIRE_VERSION', 'build_mobile_catalog',
+    'canonical_json_bytes', 'canonical_json_text', 'check_protocol_version',
+    'compute_catalog_digest', 'compute_method_revision', 'derive_target_host',
+    'desired_mobile_exposure_for_app', 'encode_frame', 'encode_intro_code',
     'encode_pairing_code', 'error_frame', 'generate_bearer', 'generate_pairing_secret',
     'generate_short_code', 'handle_hello', 'handle_pair_frame', 'handle_pair_status_frame',
     'handle_rpc_request', 'mobile_access_store_path', 'mobile_ingress_socket_path',
