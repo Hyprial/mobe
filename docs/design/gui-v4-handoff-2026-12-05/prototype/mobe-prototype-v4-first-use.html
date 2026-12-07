@@ -984,7 +984,7 @@ function overlays() {
       '<p style="margin:0;color:var(--ink-3);font-size:14px">组织是一个共享的 OrgFS 空间。之后会按空间里可达的范围筛选 Agent 和联系人。</p>' +
       '<div class="tabs">' + [['create', '创建'], ['join', '加入']].map(([k, l]) => '<button class="tab dark hv' + (S.orgMode === k ? ' on' : '') + '" data-a="orgMode" data-id="' + k + '">' + l + '</button>').join('') + '</div>' +
       '<label style="display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--ink-2)">' + (create ? '组织名称' : '邀请码或邀请链接') +
-      '<input id="orgInput" type="text" value="' + esc(S.orgName) + '" placeholder="' + (create ? '例如 Hyprial' : 'mobe://join/…') + '" style="height:44px;padding:0 16px;border-radius:999px;border:0;background:var(--ground-2);font-size:15px;color:var(--ink)"></label>' +
+      '<input id="orgInput" type="text" value="' + esc(S.orgName) + '" placeholder="' + (create ? '例如 Acme' : 'mobe://join/…') + '" style="height:44px;padding:0 16px;border-radius:999px;border:0;background:var(--ground-2);font-size:15px;color:var(--ink)"></label>' +
       '<button class="pill" data-a="orgSubmit" style="justify-content:center;height:44px;background:var(--ink);color:#fafbf6;font-weight:500">' + (create ? '创建组织' : '加入组织') + '</button></div>';
   }
   if (S.toast) h += '<div class="toast" role="status">' + esc(S.toast) + '</div>';
@@ -1039,7 +1039,7 @@ document.addEventListener('click', (ev) => {
     case 'orgDialog': set({ pop: 'orgDialog', orgMode: 'create', orgName: '' }); setTimeout(() => { const i = document.getElementById('orgInput'); i && i.focus(); }, 0); return;
     case 'orgMode': return set({ orgMode: id, orgName: '' });
     case 'orgSubmit': {
-      const name = S.orgMode === 'create' ? (S.orgName.trim() || 'Hyprial') : 'Hyprial';
+      const name = S.orgMode === 'create' ? (S.orgName.trim() || 'Acme') : 'Acme';
       set({ org: name, pop: null }); return toast((S.orgMode === 'create' ? '已创建组织 ' : '已加入组织 ') + name + ' · OrgFS 空间已就绪');
     }
     case 'invite': set({ pop: null }); return toast(S.org ? '邀请链接已复制' : '先加入或创建一个组织，才能邀请成员');
