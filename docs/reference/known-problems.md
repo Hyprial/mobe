@@ -198,7 +198,7 @@
 | KP-253 | PyPI 手动升级与安装来源及版本约束有关 | 待修（明确版本约束，补调度与回执验证） |
 | KP-254 | 正式 PyPI 发布在成功冒烟后跳过上传和公网验证 | 已修复（0.5.5.5 正式发布验证） |
 | KP-255 | internal 轨道尚未以新包名发布，轨道推进缺自动化入口 | 已修复（2026-12-07 nightly 与 internal 以新包名重新发布） |
-| KP-256 | track 推进缺自动化：internal 与 nightly 只能手工推进 | 待修（两步方案已获批，分 PR 实施） |
+| KP-256 | track 推进缺自动化：internal 与 nightly 只能手工推进 | 部分修复（第 1 步 internal tag 自动快进已实施；第 2 步 internal wheel 自动发布待修） |
 | KP-260 | 强制 DERP 时 Tailcat 服务端重绑后关闭挂起 | 修复候选（上游补丁，本机回归先红后绿，未合入） |
 | KP-270 | 登录刷新在锁外读凭据、发请求，并发两次会重放同一 refresh token | 修复中（本 PR：读→请求→写回整段持身份事务锁） |
 | KP-271 | issuer 已轮换但应答未写回时，本机留着旧 refresh token | 修复中（本 PR：刷新意图 + 请求预算与短链展示解耦） |
@@ -2463,6 +2463,7 @@
 - 手工发布与 mover 赛跑：第 1 步合入后，internal tag 会随 dev 前进；手工派发的 internal `wheel-release` 若在 stage 与 publish 之间遇到 tag 前进，`require_current_track` 报 `stale run` 并在上传/写清单前中止，轨道与 R2 不会被写坏。处置：不重试旧 stage；以当时 internal tag 的 SHA 重新 stage 再 publish；第 2 步上线后原则上不再手工发布 internal，确需手工时先确认 tag 当前值。不得为此临时停用 mover 或手工回拨 tag。
 - 规避：在第 1 步合入前，internal 推进只能由管理员按 owner 批准手工移动 tag，再手工派发 `wheel-release`（stage→publish）。
 - 依据：上述文件与 2026-12-07 的手工推进和发布记录（KP-255）。
+- 进展（2026-12-07，第 1 步已实施）：新增 `scripts/ci/internal_track.py` 与 `.github/workflows/internal-track.yml`，`release_tracks.py` 未改（owner 2026-10-26 裁定与 `tests/tooling/release/track/test_stable_track_pointer.py` 的守卫保留）。dev push gate 全绿后，工作流用 release App token 把 `refs/tags/internal` 快进到该 run 的 head SHA，只前进不回拨；作业条件在方案三项之外另要求 `head_repository.full_name == github.repository`。缺口清单第 1 项（推进作业）与第 3 项（推进入口）随之关闭；第 6 项（`upgrade-tracks.md` 的过时表述）已随本条目登记的提交修正；本次改动只把该行更新为自动快进的现状。上文「现象」「方案」「规避」保留为当时的记录。第 2 项（internal wheel 重发布）、第 4 项（nightly 双 E2E 晋升）、第 5 项（Release 标题与说明）仍待修。工作流在本仓库的首次真实触发与 App 推送越过 track-tags ruleset 待合入后实测（UNKNOWN）。
 - 负责人：发布线。
 
 ## KP-260 强制 DERP 时 Tailcat 服务端重绑后关闭挂起
