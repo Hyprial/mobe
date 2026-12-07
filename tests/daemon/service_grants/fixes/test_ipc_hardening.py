@@ -14,6 +14,7 @@ from typing import Any, Iterator
 
 import pytest
 
+from mobe.core.domain.cells.service_grants import ExposureRef
 from mobe.core.edge.services.forwarding.store import ExposureStore
 from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
@@ -111,7 +112,7 @@ def test_grant_is_refused_when_the_row_belongs_to_another_owner(harness: dict[st
         home=harness["home"],
         owner="alice",
         local_device_id="device-c",
-        exposed_ports=lambda: frozenset({8447}),
+        lookup_exposure=lambda port: ExposureRef(port) if port == 8447 else None,
         now_ms=harness["clock"],
     )
     with pytest.raises(DaemonRequestError) as caught:

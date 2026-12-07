@@ -1,6 +1,6 @@
 """IPC network methods bound to the existing forwarding operations."""
 
-from mobe.kernel import EXPOSURE_KINDS, MethodError, MethodSpec, ipc_errors
+from mobe.kernel import EXPOSURE_KINDS, UNREVOKED_CODES, MethodError, MethodSpec, ipc_errors
 
 _JSON = {"type": ["string", "number", "boolean", "null", "array", "object"]}
 _KIND = {"enum": sorted(EXPOSURE_KINDS)}
@@ -28,9 +28,20 @@ _EXPOSURES = {
 }
 _EXPOSE_RESULT = {"type": "object", "properties": {"exposure": _EXPOSURE},
                   "required": ["exposure"], "additionalProperties": False}
+_UNREVOKED = {
+    "type": "object",
+    "properties": {
+        "org": {"type": "string"},
+        "grantId": {"type": ["string", "null"]},
+        "code": {"enum": sorted(UNREVOKED_CODES)},
+    },
+    "required": ["org", "grantId", "code"],
+    "additionalProperties": False,
+}
 _UNEXPOSE_RESULT = {"type": "object", "properties": {
-    "port": {"type": "integer"}, "removed": {"const": True}},
-    "required": ["port", "removed"], "additionalProperties": False}
+    "port": {"type": "integer"}, "removed": {"const": True},
+    "unrevoked": {"type": "array", "items": _UNREVOKED}},
+    "required": ["port", "removed", "unrevoked"], "additionalProperties": False}
 _PEER_RESULT = {"type": "object", "properties": {
     "addr": {"type": "string"}, "found": {"type": "boolean"}, "key": _JSON},
     "required": ["addr", "found"], "additionalProperties": False}

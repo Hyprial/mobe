@@ -139,7 +139,9 @@ Meaning:
   `{port, removed: true, unrevoked}`; `unrevoked` lists each grant the
   revocation could not revoke as `{org, grantId, code}`, with `grantId` null
   when an org's grants could not be listed and `org` `*` when the whole step
-  failed. Those grants may still be effective; `mobe org service unexpose` prints
+  failed. `code` is one of `SERVICE_NOT_AUTHORIZED`, `SERVICE_NOT_REGISTERED`
+  and `SERVICE_UNAVAILABLE`; a whole-step failure that carries none of them is
+  reported as `SERVICE_UNAVAILABLE`. Those grants may still be effective; `mobe org service unexpose` prints
   them with how to revoke them. An empty list means every effective grant for
   the port was revoked.
 - **Pending device body**: during recipient maintenance, an unchanged and
@@ -291,7 +293,7 @@ ciphertext, plaintext, or a parser or directory error text. Component is
 | `service.grant.admission_unavailable` | warn | `errorType` | exposing side, unexpected derivation failure |
 | `service.grant.admission_trigger_failed` | warn | `method, reason`, plus `errorType` when `reason` is `failed` | exposing side |
 | `service.grant.admission_tick_deferred` | warn | `errorType` | exposing side |
-| `service.grant.unexpose_revoke_failed` | warn | `port, org, grantId, code` (`org` is `*` when the whole step failed; `grantId` null when it is not known) | exposing side |
+| `service.grant.unexpose_revoke_failed` | warn | `port, org, grantId, code`, plus `errorType` when `org` is `*` (`org` is `*` when the whole step failed; `grantId` null when it is not known) | exposing side |
 | `network.exposure.admission_rejected` | error | `port, code` | exposing side, push not confirmed by the sidecar |
 | `org.directory_roots.failed` | warn, component `org` | `org, errorType, code` | org owner, creating the parent directory |
 

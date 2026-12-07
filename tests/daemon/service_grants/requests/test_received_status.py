@@ -45,7 +45,7 @@ def world(tmp_path: Path, actor_host) -> Iterator[dict[str, Any]]:
         home=directory["bob_home"],
         owner="bob",
         local_device_id="device-b",
-        exposed_ports=lambda: frozenset(),
+        lookup_exposure=lambda port: None,
         now_ms=clock,
     )
     managers = []

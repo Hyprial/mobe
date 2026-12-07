@@ -64,12 +64,27 @@ def service_unexpose(
     """Remove one desired and active published service."""
     services = get_services()
 
-    def operation() -> JsonObject:
+    def render(result: Mapping[str, Any]) -> str:
+        unrevoked = result.get("unrevoked")
+        rows = [item for item in unrevoked if isinstance(item, dict)] if isinstance(unrevoked, list) else []
+        lines = [f"Port {port} is no longer exposed."]
+        for item in rows:
+            grant = item.get("grantId") or "-"
+            lines.append(f"NOT REVOKED\torg={item.get('org')}\tgrant={grant}\t{item.get('code')}")
+        if rows:
+            lines.append(
+                "These grants may still be effective. List them with "
+                f"`mobe org service grants --port {port}` and revoke each with "
+                "`mobe org service revoke <grantId> --org <org>`."
+            )
+        return "\n".join(lines)
+
+    def operation() -> CliResult:
         services = get_services()
         result = services.runtime.request("network.unexpose", {"port": port})
         if not isinstance(result, dict) or result.get("port") != port:
             raise services.CliError("INVALID_RESPONSE", "network.unexpose must return port")
-        return {"ok": True, **result}
+        return CliResult({"ok": True, **result}, render=render)
 
     services.runtime.execute(operation, json_output=json_output)
 

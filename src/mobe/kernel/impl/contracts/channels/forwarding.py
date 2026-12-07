@@ -1,8 +1,13 @@
 # Decision notes (exposure kind, D4; architecture review of #367, 2026-12-07):
 # - The exposure kinds are a published value set: the network.expose and
-#   network.exposures schemas, the IPC check and the exposure store read the
-#   one set kept here. A layer that needs it imports it from mobe.kernel and
+#   network.exposures schemas, the IPC check, the exposure store and the
+#   service.kind of a service grant document read the one set kept here. A layer that needs it imports it from mobe.kernel and
 #   keeps no copy of its own.
+# - UNREVOKED_CODES (D4 slice 2, architecture review of #384, 2026-12-07) is
+#   the published value set of network.unexpose's unrevoked[].code: the
+#   daemon error codes a grant revocation can raise. The request schema and the
+#   service grant module that fills the list read it from here, for the same
+#   reason as the exposure kinds.
 """Dependency-free constants shared by forwarding configuration and runtime."""
 
 from __future__ import annotations
@@ -10,6 +15,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Mapping
+
+from mobe.error.codes import (
+    SERVICE_NOT_AUTHORIZED,
+    SERVICE_NOT_REGISTERED,
+    SERVICE_UNAVAILABLE,
+)
 
 
 # The port every mobe node listens on. A well-known port lets a directory of
@@ -52,3 +63,6 @@ MEMBERSHIP_REPLY_MARGIN_SECONDS = 1.0
 
 MODEL_GATEWAY_KIND = "model-gateway"
 EXPOSURE_KINDS = frozenset({MODEL_GATEWAY_KIND})
+UNREVOKED_CODES = frozenset(
+    {SERVICE_NOT_AUTHORIZED, SERVICE_NOT_REGISTERED, SERVICE_UNAVAILABLE}
+)

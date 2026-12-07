@@ -47,6 +47,7 @@ from mobe.kernel.impl.contracts.channels.forwarding import (
     SERVICE_CONTROL_TIMEOUT_SECONDS,
     SERVICE_RECONCILE_INTERVAL_SECONDS,
     SERVICE_REGISTRY_READ_TIMEOUT_SECONDS,
+    UNREVOKED_CODES,
 )
 from mobe.kernel.impl.contracts.channels.teleport_budget import (
     TELEPORT_BUDGET,
@@ -527,6 +528,7 @@ __all__ = [
     "FORWARDING_UP_ENV",
     "MEMBERSHIP_BUDGETS",
     "MODEL_GATEWAY_KIND",
+    "UNREVOKED_CODES",
     "TELEPORT_BUDGET",
     "TeleportBudget",
     "MEMBERSHIP_REPLY_MARGIN_SECONDS",

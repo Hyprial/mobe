@@ -123561,11 +123561,42 @@
           },
           "removed": {
             "const": true
+          },
+          "unrevoked": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "enum": [
+                    "SERVICE_NOT_AUTHORIZED",
+                    "SERVICE_NOT_REGISTERED",
+                    "SERVICE_UNAVAILABLE"
+                  ]
+                },
+                "grantId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "org": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "org",
+                "grantId",
+                "code"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           }
         },
         "required": [
           "port",
-          "removed"
+          "removed",
+          "unrevoked"
         ],
         "type": "object"
       },
@@ -123583,7 +123614,8 @@
           },
           "result": {
             "port": 8443,
-            "removed": true
+            "removed": true,
+            "unrevoked": []
           }
         },
         {
@@ -152037,6 +152069,11 @@
                       "deviceId": {
                         "type": "string"
                       },
+                      "kind": {
+                        "enum": [
+                          "model-gateway"
+                        ]
+                      },
                       "name": {
                         "type": [
                           "string",
@@ -152362,6 +152399,11 @@
                         "deviceId": {
                           "type": "string"
                         },
+                        "kind": {
+                          "enum": [
+                            "model-gateway"
+                          ]
+                        },
                         "name": {
                           "type": [
                             "string",
@@ -152546,6 +152588,11 @@
                       "properties": {
                         "deviceId": {
                           "type": "string"
+                        },
+                        "kind": {
+                          "enum": [
+                            "model-gateway"
+                          ]
                         },
                         "name": {
                           "type": [
