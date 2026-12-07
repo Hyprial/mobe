@@ -13,9 +13,11 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from pathlib import Path
+from types import MethodType
 
 import pytest
 
+from mobe.core.app.application.netendpoints.forwarding import _ForwardingOpsMixin
 from mobe.core.app.composition.cells import cell_runtime
 from mobe.core.domain.cells.kinds.org.cell_actor import (
     OrgMemberWrite,
@@ -526,6 +528,77 @@ def test_ipc_self_leave_offline_completes_without_a_replicating_request(
             assert stale.value.code == "REMOVAL_CONFIRMATION_STALE"
             assert org not in ipc_org_list(bob, {})["leftOrgs"]
             assert set(spaces).issubset({space.space_id for space in member_fs.spaces()})
+    finally:
+        bob.close()
+        runtime.close()
+        owner.close()
+
+
+@pytest.mark.parametrize(
+    ("code", "category"), [("AUTHORITY_UNREACHABLE", "unavailable"), ("MEMBER_REVOKED", "not-admitted")],
+)
+def test_ipc_self_leave_completes_once_when_the_departure_notice_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: str, category: str,
+) -> None:
+    owner = _OrgApp(
+        tmp_path, owner=ALICE_OWNER, user_id=ALICE_UID,
+        node_id="node-a", device_uid=ALICE_DEVICE_UID,
+    )
+    runtime = OrgFsRuntime(tmp_path / "home-node-b" / "state", node_id="node-b", author=f"user:{BOB_OWNER}")
+    bob = _OrgApp(
+        tmp_path, owner=BOB_OWNER, user_id=BOB_UID,
+        node_id="node-b", device_uid=BOB_DEVICE_UID, runtime=runtime,
+        sidecar=owner._forwarding_supervisor.for_device(BOB_OWNER, "node-b"),
+    )
+    try:
+        org = "group-acme"
+        created = ipc_org_create(owner, {"org": org})
+        spaces = (created["spaceId"], created["aclSpaceId"])
+        invite = ipc_org_invite(owner, {"org": org, "user": f"user:{BOB_OWNER}"})
+        replicas = link_replicas(owner, bob)
+        ipc_org_join(bob, {"link": invite["link"]})
+        sidecar = bob._forwarding_supervisor
+        monkeypatch.setattr(sidecar, "fields", {**sidecar.fields, "org-leave-notice": {"tailnetId", "spaceId"}})
+        sidecar.failures["org-leave-notice"] = code
+        monkeypatch.setattr(
+            bob, "_org_leave_notice", MethodType(_ForwardingOpsMixin._org_leave_notice, bob), raising=False,
+        )
+        discarded = []
+        discard = runtime.discard_member_replicas
+
+        def recording_discard(org_name, *args, **kwargs):
+            discarded.append(org_name)
+            return discard(org_name, *args, **kwargs)
+
+        monkeypatch.setattr(runtime, "discard_member_replicas", recording_discard)
+        with monkeypatch.context() as outage:
+            outage.setattr(replicas, "settle", lambda space_id: None)
+            preview = ipc_org_leave(bob, {"org": org})
+            confirm = {
+                "org": org, "confirmed": True, "operationId": preview["operationId"],
+                "deviceIds": preview["deviceIds"],
+            }
+            receipt = ipc_org_leave(bob, confirm)
+            assert receipt["phase"] == "complete"
+            assert ipc_org_leave(bob, confirm) == receipt
+
+        notices = [call for call in sidecar.calls if call[0] == "org-leave-notice"]
+        assert notices == [("org-leave-notice", {"tailnetId": spaces[0], "spaceId": spaces[0]})]
+        assert [fields for _, event, fields in bob.events if event.endswith("leave.notice_skipped")] == [
+            {"category": category},
+        ]
+        assert discarded == [org]
+        assert org in ipc_org_list(bob, {})["leftOrgs"]
+        assert not {space.space_id for space in runtime.facade.spaces()} & set(spaces)
+        assert not [op for op, _ in sidecar.calls if op == "member-revoke"]
+        assert not [previous for previous, _ in sidecar.receipts.values() if "org-leave-notice" in previous]
+        operation, = (bob.mobe_home / "state" / "org" / "member-leave").glob("*.json")
+        assert set(json.loads(operation.read_text(encoding="utf-8"))) == {"receipt", "binding"}
+        assert not [path for path in bob.mobe_home.rglob("*") if "notice" in path.name]
+        assert process_leave_requests_for_app(owner) == {"processed": [], "skipped": []}
+        with pytest.raises(OrgFsError) as missing:
+            owner._require_orgfs_runtime().facade.read_text(spaces[0], f"directory/leaves/{BOB_OWNER}.json")
+        assert missing.value.code == "unknown-doc"
     finally:
         bob.close()
         runtime.close()
