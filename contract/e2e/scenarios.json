@@ -285,7 +285,7 @@
       "executable": true,
       "real_environment_required": false,
       "assertions": [
-        "isolated uv install boots a live daemon from the complete v0.5.1 source tree, changing only its synthetic version stamp",
+        "isolated uv install boots a live daemon from the complete v0.5.5.5 source tree, changing only its synthetic version stamp",
         "the installed public registry retains each original agent_id across URI migration and supplies current canonical entity addresses independently of session telemetry",
         "configured adapters online and recorded in desired state",
         "interactive session registers and is visible",
@@ -293,7 +293,7 @@
         "on the upgraded deployment, explicit updateTrack resolves the movable stable tag as a daemon-quiet no-op and a missing track tag fails UPGRADE_CHECK_FAILED without fallback",
         "upgrade reports the old and fresh daemon PID plus package version before and after restart",
         "connectors recover online with fresh worker PIDs after the upgrade",
-        "interactive session re-registers as a fresh generation on the upgraded daemon",
+        "the session agent starts again on the upgraded daemon under a fresh daemon-minted session with the same id address",
         "in-flight messages survive with stable messageId, fresh deliveryId, FIFO, and no replay after ack"
       ],
       "covers": [

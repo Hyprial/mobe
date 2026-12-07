@@ -1,4 +1,15 @@
 #!/usr/bin/env python3
+# Decision notes (S8b, t1rd ruling 2026-12-07):
+# - The default upgrade start is v0.5.5.5, the first formal release after the
+#   rename to mobe and the current stable.  v0.5.1 is the pre-rename package
+#   (old script name and old environment prefix) and is
+#   not a supported upgrade start: by owner principle there is no old-name
+#   migration or compatibility.  v0.5.5.5 still carries the upgrade-safe
+#   channel logging fix of acc00a82d (``_plain_stderr_logging`` in
+#   ``core/edge/api/mcp/server.py``; the published history was rewritten, so
+#   the code is there but not that commit); a candidate cannot retrofit it into an
+#   already-running older channel, and the pre-fix limitation stays in the
+#   separately named runner.  ``MOBE_E2E_UPGRADE_FROM`` still overrides.
 """E2E-010: upgrade a *running* deployment and prove continuity.
 
 Distinct from E2E-005 (install/upgrade/uninstall + version resolution, which
@@ -9,12 +20,13 @@ package and lets ``mobe upgrade`` gracefully restart the running daemon, then
 asserts the deployment came back automatically on a *different* version with
 
   * connectors recovered online (fresh worker PIDs),
-  * the interactive session re-registered on the new daemon,
+  * the session agent started again on the new daemon under a fresh
+    daemon-minted session with the same id address,
   * pending messages preserved (stable messageId, fresh deliveryId, FIFO) and
     not replayed after acknowledgement.
 
-The version boundary is genuine: the OLD version is the whole ``v0.5.1``
-tree (the oldest supported channel with upgrade-safe logging), the NEW one the candidate; it reuses
+The version boundary is genuine: the OLD version is the whole ``v0.5.5.5``
+tree (the first release after the rename, still with upgrade-safe logging), the NEW one the candidate; it reuses
 E2E-005's isolated uv-tool install against a disposable bare Git remote (no
 ambient uv/HOME state; real Forgejo read once for the old tag, never written). py's ``mobe upgrade`` swaps the on-disk package
 (``uv tool install --force`` at the highest version tag), gracefully stops a
@@ -70,11 +82,8 @@ ADAPTER_NAMES = ("upgrade-cont-alpha", "upgrade-cont-beta")
 SECRET_MARKER = "e2e-upgrade-secret-must-not-print"
 INITIAL_VERSION = "0.4.0.dev0"
 UPGRADED_VERSION = "0.4.0"
-#: v0.5.1 is the oldest supported channel containing acc00a82d. A candidate
-#: cannot retrofit that logging fix into an already-running older channel.
-#: The pre-v0.5.1 limitation remains executable in the separately named runner.
 UPGRADE_FROM_ENV = "MOBE_E2E_UPGRADE_FROM"
-UPGRADE_FROM_DEFAULT = "v0.5.1"
+UPGRADE_FROM_DEFAULT = "v0.5.5.5"
 
 
 
@@ -375,7 +384,7 @@ def assert_legacy_rows(
 ):
     """C48: an old-version row's summary/bodyBytes/read_body survive upgrade."""
     return _inbox_impl.assert_legacy_rows(
-        {'ipc': ipc, 'Path': Path, 'sys': sys, 'uuid4': uuid4},
+        {'ipc': ipc},
         state_dir,
         driver_uri,
         expectations,

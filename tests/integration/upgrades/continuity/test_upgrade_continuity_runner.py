@@ -126,17 +126,25 @@ def _commit_channel_contract(work: Path, protocol: int, message: str) -> str:
     return git(work, "rev-parse", "HEAD")
 
 
+def test_default_upgrade_start_is_the_first_release_after_the_rename() -> None:
+    runner = load_runner()
+
+    assert runner.UPGRADE_FROM_DEFAULT == "v0.5.5.5"
+    assert runner.UPGRADE_FROM_ENV == "MOBE_E2E_UPGRADE_FROM"
+
+
 def test_upgrade_from_reads_the_promoted_tag_from_the_remote(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     runner = load_runner()
     _origin, work = _repo_with_origin(tmp_path)
+    tag = runner.UPGRADE_FROM_DEFAULT
     promoted = _commit_channel_contract(work, 2, "promoted")
-    git(work, "tag", "v0.5.1", promoted)
-    git(work, "push", "-q", "origin", "dev", "refs/tags/v0.5.1")
+    git(work, "tag", tag, promoted)
+    git(work, "push", "-q", "origin", "dev", f"refs/tags/{tag}")
     _commit_channel_contract(work, 2, "candidate")
     # The remote's tag is the authority: a stale local tag must not win.
-    git(work, "tag", "-f", "v0.5.1", "HEAD")
+    git(work, "tag", "-f", tag, "HEAD")
     seed = tmp_path / "seed"
     subprocess.run(["git", "clone", "-q", "--no-local", str(work), str(seed)], check=True)
     monkeypatch.setattr(runner, "ROOT", work)
@@ -144,7 +152,7 @@ def test_upgrade_from_reads_the_promoted_tag_from_the_remote(
 
     source, commit = runner.resolve_upgrade_from(seed, dict(os.environ))
 
-    assert (source, commit) == ("v0.5.1", promoted)
+    assert (source, commit) == (tag, promoted)
 
 
 def test_no_upgrade_delta_when_the_promoted_tree_is_the_candidate(
@@ -152,9 +160,10 @@ def test_no_upgrade_delta_when_the_promoted_tree_is_the_candidate(
 ) -> None:
     runner = load_runner()
     _origin, work = _repo_with_origin(tmp_path)
+    tag = runner.UPGRADE_FROM_DEFAULT
     candidate = _commit_channel_contract(work, 2, "only")
-    git(work, "tag", "v0.5.1", candidate)
-    git(work, "push", "-q", "origin", "dev", "refs/tags/v0.5.1")
+    git(work, "tag", tag, candidate)
+    git(work, "push", "-q", "origin", "dev", f"refs/tags/{tag}")
     monkeypatch.setattr(runner, "ROOT", work)
     monkeypatch.delenv(runner.UPGRADE_FROM_ENV, raising=False)
     root = tmp_path / "scenario"

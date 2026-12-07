@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import subprocess
-import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from contract.e2e._upgrade_continuity import inbox, installation
+
+DRIVER_URI = "agent:host-owner:host-node:a.driver"
 
 
 @pytest.mark.parametrize("help_text,expected", [("--summary TEXT", ["--summary", "hello"]), ("legacy send help", [])])
@@ -93,25 +94,27 @@ def test_old_row_summary_is_preserved_exactly(summary: str | None) -> None:
     body = "hello"
     row = {"messageId": "m1", "summary": summary, "kind": "message", "bodyBytes": len(body)}
 
+    reads: list[dict[str, Any]] = []
+
     def ipc(state: Path, method: str, params: dict[str, Any]) -> dict[str, Any]:
         if method == "message.pending.list":
             return {"messages": [row]}
-        if method == "session.register":
-            return {"registered": True}
-        assert method == "message.read_body"
+        assert method == "message.read_body", f"unexpected request {method}"
+        reads.append(params)
         return {"message": body}
 
-    entry = {"ipc": ipc, "uuid4": lambda: "fake-ref", "sys": sys, "Path": Path}
-    assert inbox.assert_legacy_rows(entry, Path("/tmp/hr-upgrade-summary/state"), "driver", {"m1": body}, summaries={"m1": summary}) == {"m1": row}
+    entry = {"ipc": ipc}
+    assert inbox.assert_legacy_rows(entry, Path("/tmp/hr-upgrade-summary/state"), DRIVER_URI, {"m1": body}, summaries={"m1": summary}) == {"m1": row}
+    assert reads == [{"from": "user:host-owner", "onBehalfOf": DRIVER_URI, "messageId": "m1"}]
     with pytest.raises(AssertionError, match="summary"):
-        inbox.assert_legacy_rows(entry, Path("/tmp/hr-upgrade-summary/state"), "driver", {"m1": body}, summaries={"m1": "changed"})
+        inbox.assert_legacy_rows(entry, Path("/tmp/hr-upgrade-summary/state"), DRIVER_URI, {"m1": body}, summaries={"m1": "changed"})
 
 
 def test_legacy_default_still_requires_null_summary() -> None:
     def ipc(state: Path, method: str, params: dict[str, Any]) -> dict[str, Any]:
         if method == "message.pending.list":
             return {"messages": [{"messageId": "m1", "summary": "unexpected", "kind": "message", "bodyBytes": 5}]}
-        return {"registered": True}
+        raise AssertionError(f"unexpected request {method}")
 
     with pytest.raises(AssertionError, match="summary"):
-        inbox.assert_legacy_rows({"ipc": ipc, "uuid4": lambda: "fake-ref", "sys": sys, "Path": Path}, Path("/tmp/hr-upgrade-summary/state"), "driver", {"m1": "hello"})
+        inbox.assert_legacy_rows({"ipc": ipc}, Path("/tmp/hr-upgrade-summary/state"), DRIVER_URI, {"m1": "hello"})

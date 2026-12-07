@@ -10,15 +10,17 @@ boundary while a daemon, its connectors, a registered interactive session, and
 in-flight messages are live. This runner does, and asserts the deployment comes
 back on a *different* version with no lost work.
 
-The version boundary is genuine. The **old** version is `v0.5.1`, the oldest
-supported version containing the upgrade-safe channel logging fix `acc00a82d`.
-It is installed whole and unmodified except for its synthetic version stamp.
-The **new** version is the candidate under test. `MOBE_E2E_UPGRADE_FROM`
-remains an explicit diagnostic override. The runner probes the old executable's
-help to select `daemon upgrade` or legacy top-level `upgrade`; its synthetic
-version stamp must not determine the command surface. This also permits a
-`MOBE_E2E_UPGRADE_FROM=v0.5.5` diagnostic without changing the v0.5.1 path.
-An already-loaded pre-v0.5.1 channel
+The version boundary is genuine. The **old** version is `v0.5.5.5`, the first
+formal release after the rename to `mobe` and the current stable; it still
+carries the upgrade-safe channel logging fix of `acc00a82d`. It is installed
+whole and unmodified except for its synthetic version stamp. The **new**
+version is the candidate under test. `v0.5.1` is the pre-rename package (old
+script name and environment prefix) and is not a supported upgrade start: by owner principle there is no
+old-name migration or compatibility (t1rd ruling, 2026-12-07).
+`MOBE_E2E_UPGRADE_FROM` remains an explicit diagnostic override. The runner
+probes the old executable's help to select `daemon upgrade` or legacy
+top-level `upgrade`; its synthetic version stamp must not determine the
+command surface. An already-loaded channel older than the logging fix
 cannot be retroactively repaired by installing a newer package, so keeping the
 old `nightly` baseline made this continuity assertion permanently red.
 
@@ -151,8 +153,11 @@ retaining `upgradeCompleted: true` plus the resolved tag and commit.
   `UPGRADE_CHECK_FAILED` without falling back to the highest version tag.
 - All connectors recover online with fresh worker PIDs after the upgrade
   restart.
-- The interactive session re-registers as a fresh generation on the upgraded
-  daemon.
+- The session agent registered on the old daemon starts again on the upgraded
+  daemon as a daemon-managed headless member under a fresh minted session: the
+  same id address, a new session generation, listed among the daemon's agents.
+  Nothing on the upgraded daemon registers a session by hand; the retired
+  `session.register` is not a replacement surface.
 - An old loaded Channel reaches the new daemon through the same held-open MCP
   client while retaining its honest old build version; replacing the package
   on disk does not rewrite it.
