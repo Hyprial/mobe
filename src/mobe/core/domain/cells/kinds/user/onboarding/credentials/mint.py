@@ -11,7 +11,13 @@ Decisions recorded here instead of inline:
 * The rotated refresh token is written back before the ``id_token`` is
   checked, so a proof that fails verification never makes the next mint
   replay a revoked token.  The identity lock is released before the check
-  because the injected keys source may fetch over the network.
+  because the injected keys source may fetch over the network.  This order
+  stays even though the answer is written before it is verified (KP-273
+  review, t1rd 2026-12-08): once the issuer has rotated, the old refresh value
+  is already invalid on the server, so declining to write the new one would
+  lose the login instead of protecting it.  What keeps a foreign answer out of
+  the credential is that the client never follows a redirect, so the answer
+  can only come from the issuer's own token endpoint.
 * The token is requested as the client the verifier expects in ``aud``
   (``CLIENT_AUDIENCE``); the member check is ``verify_minted_org_join_proof``,
   which does not judge ``iat`` against the local clock.
