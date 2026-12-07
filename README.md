@@ -131,6 +131,11 @@ uv first into `~/.local/bin` without editing your shell profile. When you see
 | `nightly` | The last build that passed the scheduled E2E runs, or `stable` | `MOBE_TRACK=nightly` |
 | `internal` | The head of the development branch | `MOBE_TRACK=internal` |
 
+The `internal` track has not been republished under the new package name since the rename, so
+`MOBE_TRACK=internal` installs currently fail; see
+[KP-255](docs/reference/known-problems.md#kp-255-internal-轨道尚未以新包名发布轨道推进缺自动化入口).
+`stable` and `nightly` work.
+
 ```bash
 curl -fsSL https://dl.hyprial.com/install.sh | MOBE_TRACK=nightly sh
 ```

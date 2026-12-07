@@ -221,7 +221,9 @@ teardown、freshness/Git 环境依赖、isolated contracts、原生引擎及 3.1
 E2E-011 PASS 16/16、E2E-007 PASS 6/6×3（后两者 `e2e-macos-isolated.yml` #497 + 本机隔离复核）。
 完整实测记录（含 BLOCKED 误判史、flake 特征、现场路径）：[docs/notes/roadmap/g1-execution-log-2026-08-23.md](docs/notes/roadmap/g1-execution-log-2026-08-23.md)。
 
-⬜ **G1 第 2 轮（dev8 / 下一次发版）未开始** —— 触发条件是下一次发版,不是日期。
+🟡 **G1 第 2 轮（下一次发版 `0.5.5.5`，`5a4a15dd`，2026-12-07）部分完成，未完成** —— E2E-007 PASS（5/5）、E2E-011 PASS（16/16）、
+E2E-004 BLOCKED（无 `lark-cli` 与专用 E2E App 凭据，未借用他人凭据，0/16 执行）。BLOCKED 不是 PASS；
+两条闸门未派发，仅 Linux x86_64 本机隔离实测。记录：[docs/notes/roadmap/g1-execution-log-2026-12-07.md](docs/notes/roadmap/g1-execution-log-2026-12-07.md)。
 
 > ⚠️ 给下一个执行的人 —— **两条闸门,别混为一谈**:
 > - **`e2e-macos-isolated.yml`**(免凭据,tag 触发的发版准入)跑 **E2E-007 / E2E-011**,还有 001/002/003/005/010;

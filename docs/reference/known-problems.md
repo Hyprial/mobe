@@ -194,6 +194,7 @@
 | KP-252 | 发布工作流的协调与中断恢复需加固 | 待修（首次发布后加固） |
 | KP-253 | PyPI 手动升级与安装来源及版本约束有关 | 待修（明确版本约束，补调度与回执验证） |
 | KP-254 | 正式 PyPI 发布在成功冒烟后跳过上传和公网验证 | 已修复（0.5.5.5 正式发布验证） |
+| KP-255 | internal 轨道尚未以新包名发布，轨道推进缺自动化入口 | 未修复（过渡；nightly 已重发，internal 待 owner 批准推进 track tag） |
 | KP-260 | 强制 DERP 时 Tailcat 服务端重绑后关闭挂起 | 修复候选（上游补丁，本机回归先红后绿，未合入） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
@@ -2356,6 +2357,21 @@
 - 依据：维护方核对了正式 run `47662787633` 及跳过的 `publish` job `146125138728`。原工作流源码为 `9e0f4f09b1bc5df47897da41619d4ba6af0ed0b1`。本机静态回归由红转绿，覆盖 `candidate` 跳过、取消及上游失败。
 - 实测：修复经 #330 合入 `dev` 后，正式 run `47667123997` 进入 `pypi` 环境待审批并获批准，`publish` job `146138770722` 上传五个 wheel，`public-digests` 三方摘要一致，五个平台 `public-install` 在 R2 与 PyPI 两渠道均通过。该 run 的 attempt 2 只重跑失败的 `public-install`，`publish` 未重复执行。
 - 负责人：发布线（release-0555）。
+
+## KP-255 internal 轨道尚未以新包名发布，轨道推进缺自动化入口
+
+- 现象：产品改名后（设计 [product-rename-mobe-2026-12-03.md](../design/product-rename-mobe-2026-12-03.md)），公网安装器 `install.sh` / `install.ps1` 只接受 `mobe-` 前缀的 wheel。stable 在 0.5.5.5 正式发布时切到新名；nightly 与 internal 的 R2 清单与 GitHub 滚动 Release 停在改名前的旧包名 `py3-none` 构建（2026-11-08），`MOBE_TRACK=nightly|internal` 的一次行安装报 `Expected exactly one wheel for <平台> in track <轨道>; found 0`。
+- 进展：2026-12-07 nightly 已经 `wheel-release.yml` 正式流程重新发布（stage run `47742922489` → publish run `47744232249`，源 `5a4a15dd5031d5c88d6c11c02142878058b7b09e`，即 `v0.5.5.5`），R2 清单为五个 `mobe-0.5.5.5+g5a4a15d-cp312-abi3-*`，Linux x86_64 隔离实装 PASS；其余四平台 nightly 实装未测。GitHub nightly Release 标题由手工改为 `mobe nightly (rolling)`。
+- internal 仍不可用：发布流程 publish job 在上传前要求 `refs/tags/internal` 等于发布 SHA（`require_current_track`），而 internal tag 仍指向 main（historical）的旧提交；`.github/git-flow.json` 定义 `tracks.internal = validated-dev-push`。推进 internal 需要移动受 ruleset 保护的 track tag，待 owner 批准后以管理员身份执行，之后再发布。
+- 工具缺口（不在本次实施，另有方案）：
+  1. 没有在 dev push gate 全绿后自动推进 internal、以及在 isolated+credentialed 双 E2E 通过后自动推进 nightly 的工作流；当前只能手动派发 `wheel-release`（[release-rules.md](../guides/release-rules.md) 已写「留待后续迁移」）。
+  2. `scripts/ci/release_tracks.py` 只有 `--release` 与 `--nightly`，没有推进 internal 的入口。
+  3. 发布脚本只替换 Release 资产，不更新 Release 标题与说明，改名后旧名标题需手工修改。
+- 影响：默认 stable 与 `mobe daemon upgrade`（走 Git tag，不读 R2 清单）不受影响；只有 `MOBE_TRACK=internal` 的一次行安装失败。
+- 规避：使用默认 stable 或 `MOBE_TRACK=nightly`。
+- 决定：过渡期在 README、分发指南登记一句说明；internal 发布通过后撤掉说明并把本条改为已修复。
+- 依据：2026-12-07 的 nightly 正式发布及 Linux x86_64 隔离实装；internal tag 与 `require_current_track` 的静态核对。internal 的发布与实装未实测。
+- 负责人：发布线。
 
 ## KP-260 强制 DERP 时 Tailcat 服务端重绑后关闭挂起
 
