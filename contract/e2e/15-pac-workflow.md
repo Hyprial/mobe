@@ -24,9 +24,11 @@ worker running. Negative and policy cells additionally live in
 path and stops its owned daemon on every exit path.
 
 Fixture authors read each created agent's official `a.<id>` URI from the agent
-registry rather than constructing a URI from its display name. Passive channel
-fixtures use the current channel protocol and lease heartbeats; a rejected or
-stale binding remains a failed assertion.
+registry rather than constructing a URI from its display name. An actor whose
+flags the runner drives itself is a daemon-started headless member (`agent
+start`) on the fixture in plain `complete` mode; the runner presents the worker
+session the daemon minted for it, and no retired registration or heartbeat
+entry is used. A rejected, forged or stale binding remains a failed assertion.
 The routine status retains its declarative `produces` spelling.
 
 Managed graph owners retain their logical roster spelling. The native-failure
