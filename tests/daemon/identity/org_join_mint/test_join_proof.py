@@ -148,14 +148,14 @@ def _refused(org, issuer, home):
 def _lost_answer(org, issuer, home):
     issuer.state.drop_responses = 1
     return [
-        _refusal(org, "IssuerUnavailable", home, issuer),
+        _refusal(org, "NotLoggedIn", home, issuer),
         _refusal(org, "NotLoggedIn", home, issuer),
     ]
 
 
 def _server_error(org, issuer, home):
     issuer.state.token_status_override = 502
-    return [_refusal(org, "IssuerUnavailable", home, issuer)]
+    return [_refusal(org, "NotLoggedIn", home, issuer)]
 
 
 def _discovery_down(org, issuer, home):
