@@ -208,7 +208,7 @@ class OwnerDeviceDelivery:
     def local_copy_permit(self, target: str) -> LocalCopyPermit | None:
         """Read the live roster, committed selection and this receiver's installation."""
         generation = read_login_generation(self.app.mobe_home)
-        if (generation is None or not self._installed()
+        if generation is None or not self._installed()
                 or target != self.runtime.identity.authority or target.removeprefix("user:") != self.app._bound_inbox_uid()):
             return None
         try:
@@ -230,6 +230,8 @@ class OwnerDeviceDelivery:
         route = selected_route_snapshot(self.app, selection.adapter, selection.route)
         return None if route is None else LocalCopyPermit(selection, key["keyId"], generation, route)
 
+    def original_local_copy(self, target, selection, operation, fingerprint):
+        if (selection.get("device") != self.device or not self._installed()
     def original_local_copy(self, target, selection, operation, fingerprint):
         if (selection.get("device") != self.device or not self._installed()
                 or self.runtime.identity.authority != target or self.app._bound_inbox_uid() != target.removeprefix("user:")):

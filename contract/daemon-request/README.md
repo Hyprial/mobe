@@ -235,6 +235,19 @@ at least one text post succeeded. `pushCode` reports an incomplete copy;
 `SUBMIT_OUTCOME_UNKNOWN` means a post might have landed. Local custody is
 unchanged in either case.
 
+For a direct operator send (no `onBehalfOf`), if the serving daemon has an
+admitted receiver roster, its explicitly selected **local** device can post the copy
+(`via: "selected-device"`). A gateway default alone is not a selection.
+The device, named route, current local key and committed User Cell must match
+the receiver installation. Local copy admission uses the device handoff fence;
+unknown platform outcomes keep an operation outstanding. Before each text or
+attachment post the daemon checks the current login generation and admission.
+An interruption leaves confirmed posts in the receipt and does not repeat them.
+If the sender lost its result after the local receiver committed it, replay can
+read that receiver's original receipt without making another platform request.
+Without a current roster, new copies are not admitted. No local path or
+attachment bytes are sent to another device.
+
 On IPC, a nonempty `resourcePaths` is admitted only for the bound local UID
 and an authorized caller. A mixed or foreign target is refused before any file
 is opened or any target is submitted. A `replyTo` cannot carry attachments.

@@ -163,10 +163,10 @@ class OutboundAttempts:
         with self.store.transaction(write=False) as rows:
             attempt = rows.get("attempts", operation)
             if attempt is None:
-                return None
+                return None, None
             if attempt[0] != fingerprint:
                 raise HandoffError("outgoing operation content conflict")
-            return json.loads(attempt[2]) if attempt[2] is not None else None
+            return json.loads(attempt[1]), json.loads(attempt[2]) if attempt[2] is not None else None
 
     def reserve(self, operation, fingerprint, destination):
         with self.store.transaction() as rows:
