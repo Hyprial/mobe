@@ -31,7 +31,6 @@ from pathlib import Path
 import pytest
 
 from .support import (
-    CLIENT_ID,
     FIRST_REFRESH,
     BootstrapHarness,
     RevokingIssuer,
@@ -173,7 +172,9 @@ def test_bootstrap_logout_completes_whatever_the_revocation_outcome(
             harness.close()
 
 
-def test_the_serving_production_assembly_reaches_the_issuer(tmp_path: Path) -> None:
+def test_a_serving_gateway_without_injected_dependencies_sends_nothing(
+    tmp_path: Path,
+) -> None:
     from mobe.core.app.application.onboarding.account_lifecycle import (
         ServingOnboardingGateway,
     )
@@ -193,13 +194,14 @@ def test_the_serving_production_assembly_reaches_the_issuer(tmp_path: Path) -> N
             serving_context(), operation_key="logout-key-0000001", confirm=True
         )
 
-        assert result["issuerRevocation"] == "revoked"
-        assert issuer.revoke_count == 1
-        assert issuer.revoke_requests[0]["client_id"] == CLIENT_ID
+        assert result["issuerRevocation"] == "skipped"
+        assert issuer.revoke_count == 0
         assert not (home / "secrets" / "login.json").exists()
 
 
-def test_the_bootstrap_production_gateway_reaches_the_issuer(tmp_path: Path) -> None:
+def test_a_bootstrap_gateway_without_an_injected_transport_sends_nothing(
+    tmp_path: Path,
+) -> None:
     from mobe.core.app.application.onboarding.service import (
         BootstrapOnboardingGateway,
     )
@@ -217,9 +219,8 @@ def test_the_bootstrap_production_gateway_reaches_the_issuer(tmp_path: Path) -> 
                 confirm=True,
             )
 
-            assert result["issuerRevocation"] == "revoked"
-            assert issuer.revoke_count == 1
-            assert issuer.revoke_requests[0]["client_id"] == CLIENT_ID
+            assert result["issuerRevocation"] == "skipped"
+            assert issuer.revoke_count == 0
             assert not (home / "secrets" / "login.json").exists()
         finally:
             harness.close()

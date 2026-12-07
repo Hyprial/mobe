@@ -109,6 +109,23 @@ def test_the_assembled_serving_port_completes_logout_and_requests_stop(
     assert app.stop_requests == ["auth-logout"]
 
 
+def test_the_assembly_injects_the_issuer_dependencies(tmp_path: Path) -> None:
+    from mobe.core.app.application.onboarding.service import default_profile_resolver
+    from mobe.identity import HttpTransport, IdentityCredentialService
+
+    home = tmp_path / "home"
+    _seed_login(home)
+    app = _AssemblyApp(home)
+
+    app._assemble_onboarding()
+
+    port = app._onboarding_port
+    assert isinstance(port, ServingOnboardingGateway)
+    assert isinstance(port._transport, HttpTransport)
+    assert port._identity_factory is IdentityCredentialService
+    assert port._profile_resolver is default_profile_resolver
+
+
 def test_the_assembled_logout_replays_one_receipt_per_view(tmp_path: Path) -> None:
     home = tmp_path / "home"
     _seed_login(home)
