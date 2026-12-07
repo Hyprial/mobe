@@ -1,3 +1,13 @@
+# Decision record (KP-282, 2026-12-07):
+# - _assert_recovered_work_observed holds ReservationCompleted to force the
+#   reservation reply to time out. submit's reservation_timeout also covered
+#   the effect worker's SQLite commit of the reservation, so under load the
+#   50 ms ran out before the row existed and submit answered
+#   LifecycleReservationOutcomeUnknown, which is the designed outcome for an
+#   uncommitted reservation, not the recovered-work path the test checks.
+# - The helper now lets submit start waiting only after the reservation has
+#   committed (tell(BeginOperation) returns once reserve has returned), so the
+#   timeout covers the reply phase alone. The 50 ms value is unchanged.
 from __future__ import annotations
 
 import threading
@@ -532,7 +542,7 @@ def test_coordinator_observes_recovered_work_after_reservation_reply_times_out(t
 
 
 def _assert_recovered_work_observed(tmp_path, monkeypatch, actor_host, *, reply_times_out):
-    from mobe.core.app.lifecycle.lifecycle_coordinator import ReservationCompleted
+    from mobe.core.app.lifecycle.lifecycle_coordinator import BeginOperation, ReservationCompleted
     from mobe.core.app.lifecycle.observation.operations import PendingOperation
 
     router = CorrelationEventRouter()
@@ -561,7 +571,27 @@ def _assert_recovered_work_observed(tmp_path, monkeypatch, actor_host, *, reply_
             release.wait(5)
         deliver(command)
 
+    committed = threading.Event()
+    reserve, cell = coordinator._store.reserve, coordinator._cell
+
+    def reserve_and_signal(work_operation):
+        reserved = reserve(work_operation)
+        committed.set()
+        return reserved
+
+    class TellAfterCommit:
+        def __getattr__(self, name):
+            return getattr(cell, name)
+
+        def tell(self, command):
+            admission = cell.tell(command)
+            if isinstance(command, BeginOperation):
+                committed.wait(5)
+            return admission
+
     monkeypatch.setattr(coordinator, "_deliver", hold_reservation)
+    monkeypatch.setattr(coordinator._store, "reserve", reserve_and_signal)
+    monkeypatch.setattr(coordinator, "_cell", TellAfterCommit())
     submitter = threading.Thread(target=lambda: answers.append(coordinator.submit(operation)))
     try:
         submitter.start()
