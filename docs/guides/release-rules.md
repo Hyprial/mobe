@@ -34,7 +34,7 @@ Allen 于 2026-11-08 确认改为 dev-first：所有完成的修改先经 PR 进
 7. 运行 `gh workflow run pypi-publish.yml --ref dev -f target=release -f tag="$TAG" -f dry_run=true`。它从 stable Release 下载产物、对照 R2，并在五个宿主隔离安装。通过后以 `dry_run=false` 派发，负责人在 `pypi` environment 审批。上传步骤会核对该环境已配置 Required reviewers，且本次 run 的批准记录指向同一个环境 ID。两项都通过后使用 OIDC 上传这五个 wheel。批准后继续跟踪公网摘要和安装两个 job。
 8. 任一服务部分写入时记录 FAIL 和已成功的对象。清单提升作业失败后停止自动续跑。人工确认版本 tag、stable 和发生失败的目标轨道仍指向原候选（以适用的 ref 为准），核对待提升清单引用的对象齐全且逐个摘要相符，并确认原绑定产物仍可取得，再批准续跑。tag 创建后，在原 run 上使用 **Re-run failed jobs**（`gh run rerun <RUN_ID> --failed`），保留原候选和产物绑定。禁止重跑整个流程、重建 wheel 或删除重建版本 tag。PyPI 已发布文件不能替换，修订字节需要新版本。
 
-`internal` 的自动推进及 `nightly` 的 isolated/credentialed 双 E2E 自动晋升留待后续迁移（缺口与已批准方案见 [KP-256](../reference/known-problems.md#kp-256-track-推进缺自动化internal-与-nightly-只能手工推进)）。手动构建这两个轨道使用 `+g<sha7>`，发布时使用各自 stage 摘要中的 run、attempt 和清单摘要。首发的 nightly 保底只说明 Git 指针状态。
+`internal` 由 `internal-track.yml` 经 `scripts/ci/internal_track.py` 在 dev push gate 全绿后自动快进，只前进不回拨；`nightly` 的 isolated/credentialed 双 E2E 自动晋升仍待后续（缺口与已批准方案见 [KP-256](../reference/known-problems.md#kp-256-track-推进缺自动化internal-与-nightly-只能手工推进)）。手动构建这两个轨道使用 `+g<sha7>`，发布时使用各自 stage 摘要中的 run、attempt 和清单摘要。首发的 nightly 保底只说明 Git 指针状态。
 
 ### 0.5.5.5 短时安装器维护窗口
 
