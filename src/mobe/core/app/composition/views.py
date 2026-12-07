@@ -298,7 +298,6 @@ class AgentDirectoryFacade:
     def compare_and_swap(self, expected: Agent, replacement: Agent) -> bool:
         """Restore an exact durable snapshot without overwriting a later write."""
 
-        version = self._domains.agent.version
         current = self.get(expected.actor)
         if current is None:
             return False
@@ -327,8 +326,8 @@ class AgentDirectoryFacade:
             preferred_harness=replacement.preferred_harness,
             last_harness=replacement.last_harness,
             last_session_id=replacement.last_session_id,
-            expected_version=version,
             expected_entity_token=expected.entity_token,
+            expected_snapshot=expected,
         )
         try:
             event = self._domains.call_agent(command, AgentMutationCompleted)
