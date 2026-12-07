@@ -1,3 +1,6 @@
+# Decision 2026-12-07: GitHub sends no patch for an added empty file, so checked_patch accepts an
+# added file without a patch only when its blob is the empty blob; patchless binary or other
+# non-empty additions keep reporting a missing text diff.
 """Trusted GitHub event driver. PR code is data: no PR checkout or artifact execution."""
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ DOCS = ('docs/design/architecture-boundaries-2026-12-03.md',
         'docs/design/module-structure-target-2026-12-03.md', 'GLOSSARY.md')
 WAIVABLE = {'needs-context', 'new-decision', 'misaligned'}
 PRODUCT_ROOT = 'src/mobe/'
+EMPTY_BLOB = 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391'
 LIMIT = 110_000
 STRUCTURE_LIMIT = 64_000
 MAX_TOKENS = 64_000
@@ -148,7 +152,9 @@ class IncompletePatch(ValueError):
 
 def checked_patch(file):
     patch = file.get('patch')
-    if patch is None and file['status'] == 'renamed' and not (file['additions'] or file['deletions']):
+    unchanged = not (file['additions'] or file['deletions'])
+    if patch is None and unchanged and (file['status'] == 'renamed' or
+                                        file['status'] == 'added' and file.get('sha') == EMPTY_BLOB):
         patch = ''
     if not isinstance(patch, str):
         raise IncompletePatch(f'Missing text diff: {file["filename"]}')

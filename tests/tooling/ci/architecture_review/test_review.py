@@ -32,6 +32,40 @@ def test_complete_patch_required():
             review.checked_patch(bad)
 
 
+EMPTY_BLOB = 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391'
+
+
+def test_empty_added_file_is_an_empty_diff():
+    import json
+
+    empty = dict(filename='tests/a/__init__.py', status='added', additions=0, deletions=0, sha=EMPTY_BLOB)
+    assert json.loads(review.checked_patch(empty)) == [None, 'tests/a/__init__.py', 'added', '']
+    for bad in (empty | {'sha': 'c' * 40}, empty | {'additions': 1}, empty | {'status': 'modified'},
+                {key: value for key, value in empty.items() if key != 'sha'}):
+        with pytest.raises(ValueError, match='diff: tests/a/__init__.py'):
+            review.checked_patch(bad)
+
+
+def test_pr_adding_an_empty_package_marker_reaches_the_model(monkeypatch):
+    import json
+
+    pull = {'base': {'sha': 'b' * 40}, 'title': 'Add package', 'body': ''}
+    marker = dict(filename='src/mobe/core/app/pkg/__init__.py', status='added', additions=0, deletions=0,
+                  sha=EMPTY_BLOB)
+    module = dict(filename='src/mobe/core/app/pkg/a.py', status='added', additions=1, deletions=0,
+                  patch='@@ -0,0 +1 @@\n+VALUE = 1', sha='d' * 40)
+    aligned = {'status': 'aligned', 'summary': 'New package.', 'findings': []}
+
+    def ask(_policy, content):
+        changes = [json.loads(change) for change in json.loads(content)['changes']]
+        assert [None, marker['filename'], 'added', ''] in changes
+        return aligned
+
+    monkeypatch.setattr(review, 'api', lambda *_, **__: 'policy')
+    monkeypatch.setattr(review, 'ask', ask)
+    assert review.report_for(pull, [marker, module]) == aligned
+
+
 def test_model_cannot_pass_truncated_or_inconsistent_output():
     valid = {'status': 'aligned', 'summary': 'Local refactor.', 'findings': []}
     assert review.validate(valid, 'stop') == valid
