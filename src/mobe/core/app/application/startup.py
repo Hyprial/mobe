@@ -52,6 +52,7 @@ if TYPE_CHECKING:
 from mobe.core.app.application.netendpoints.endpoints import (
     _lock_wait_timeout,
 )
+from mobe.core.edge.api import create_mobile_admission_server
 from mobe.core.edge.api.ipc.params import (
     JsonObject,
 )
@@ -273,6 +274,7 @@ class _StartupMixin:
             # an unconfigured daemon owns no service threads or polling work.
             step(self._start_service_connect, DaemonStartupPhase.SERVICE_CONNECT)
             step(self._start_server, DaemonStartupPhase.IPC_SERVER)
+            self._start_mobile_admission()
             # daemon.json now means "serving", not "restored": it is written
             # at the phase-① boundary -- socket bound, accept about to run,
             # ping answerable -- so the CLI can key its readiness probe on it
@@ -707,6 +709,20 @@ class _StartupMixin:
                 "one has not finished shutting down"
             ) from error
         self._lock_stream = fence.detach()
+
+    def _start_mobile_admission(self) -> None:
+        if getattr(self, "_mobile_admission_server", None) is not None:
+            return
+        server = create_mobile_admission_server(self, log=self._log)
+        try:
+            started = server.start()
+        except OSError as error:
+            self._log(
+                "warn", "daemon", "mobile.admission.start_failed", reason=type(error).__name__
+            )
+            return
+        if started:
+            self._mobile_admission_server = server
 
     def _start_database_health(self) -> None:
         from mobe.core.app.lifecycle.health.database import DatabaseHealth

@@ -1,8 +1,10 @@
 """Public operations of the daemon request edge."""
 
 __all__ = [
+    "create_mobile_admission_server",
     "invoke_registered_request",
     "invoke_member_report",
+    "mobile_ingress_socket_path",
     "open_mobile_access_store",
 ]
 
@@ -12,6 +14,20 @@ def open_mobile_access_store(path, *, clock_ms=None, log=None):
     from .request_catalog.mobile.state import MobileAccessStore
 
     return MobileAccessStore(path, clock_ms=clock_ms, log=log)
+
+
+def mobile_ingress_socket_path(mobe_home):
+    """Return the fixed socket path for the mobile PROXY v2 admission listener."""
+    from .request_catalog.mobile.listener import mobile_ingress_socket_path as _socket_path
+
+    return _socket_path(mobe_home)
+
+
+def create_mobile_admission_server(app, *, socket_path=None, log=None):
+    """Construct the dedicated mobile PROXY v2 admission listener for one daemon."""
+    from .request_catalog.mobile.listener import MobileAdmissionServer
+
+    return MobileAdmissionServer(app, socket_path=socket_path, log=log)
 
 
 def invoke_member_report(reports, method, params, *, require_handshake=False):

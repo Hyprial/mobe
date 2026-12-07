@@ -429,4 +429,7 @@ NATIVE_ORIGINS_PART = {
     "core/domain/cells/kinds/org/network/join/proof/verified.py": ("resident", ("new-module: org-join verified principal value",)),
     "core/domain/cells/kinds/org/network/join/proof/proof.py": ("resident", ("new-module: org-join id_token verification with an injected keys source",)),
     "core/app/identity/org_join/principal.py": ("resident", ("new-module: org-join verified principal from settings and login generation",)),
+    "core/edge/api/request_catalog/mobile/admission.py": ("resident", ("new-module: mobile whitelist catalog projection, Hello handshake, and RPC admission",)),
+    "core/edge/api/request_catalog/mobile/listener.py": ("resident", ("new-module: local IPC PROXY v2 listener for mobile pairing and RPC",)),
+    "core/edge/api/request_catalog/mobile/wire.py": ("resident", ("new-module: mobile wire framing, version checks, and catalog digests",)),
 }
