@@ -1,4 +1,15 @@
 #!/usr/bin/env python3
+# Decision (2026-12-07, KP-185): since Z-4 (contract/cli/README.md, "Implicit
+# daemon start") a business command starts the daemon once when its socket
+# cannot be reached. The isolated environment therefore sets
+# MOBE_DAEMON_AUTOSTART=0, the documented opt-out that keeps the CLI's output
+# identical to a CLI without implicit start, so the send/ack/targets checks
+# exercise a daemon that is not running and the suite never starts one by
+# accident. tests/conftest.py and contract/e2e/_gui_browser set the same opt-out.
+# One check drops the opt-out on purpose: on a home with no node-id file the
+# implicit start must fail before spawning anything, with NODE_ID_NOT_CONFIGURED
+# and data.path (docs/design/node-id-from-home-file-2026-11-20.md). It runs only
+# when the isolated home has no node-id, so it cannot start a daemon.
 """Language-neutral black-box contract checks for an installed mobe CLI."""
 
 from __future__ import annotations
@@ -103,6 +114,7 @@ class Runner:
             env["MOBE_OWNER"] = "e2e"
             env["MOBE_USER_ID"] = "ou_" + "e2e0" * 8
             env["MOBE_NETWORK_ISOLATED"] = "1"
+            env["MOBE_DAEMON_AUTOSTART"] = "0"
             for name in (
                 "HARNESS_CONFIG",
                 "MOBE_AGENT_SESSION",
@@ -546,6 +558,37 @@ def build_checks(runner: Runner, include_live: bool) -> list[Check]:
     checks.append((
         "isolated targets fails before discovery",
         unavailable_command("message targets", ("message", "targets", "--json")),
+    ))
+
+    def implicit_start_without_node_id() -> None:
+        node_id = runner.isolated_home / "node-id"
+        socket = runner.isolated_state / "daemon.sock"
+        require(not node_id.exists(), "the isolated home must have no node-id before this check")
+        require(not socket.exists(), "no isolated daemon may be running before this check")
+        value = runner.invoke(
+            "message", "targets", "--json",
+            isolated=True,
+            exits=(1,),
+            drop=("MOBE_DAEMON_AUTOSTART",),
+        )
+        require(value.get("ok") is False, "implicit start without a node id must fail")
+        require(
+            value.get("code") == "NODE_ID_NOT_CONFIGURED",
+            "implicit start without a node id must use NODE_ID_NOT_CONFIGURED",
+        )
+        data = value.get("data")
+        require(
+            isinstance(data, dict)
+            and isinstance(data.get("path"), str)
+            and Path(data["path"]).resolve() == node_id.resolve(),
+            "implicit start without a node id must name the node-id path in data.path",
+        )
+        require(not node_id.exists(), "a failed implicit start must not mint a node id")
+        require(not socket.exists(), "a failed implicit start must leave no daemon socket")
+
+    checks.append((
+        "implicit daemon start without a node id fails before spawning",
+        implicit_start_without_node_id,
     ))
 
     if include_live:

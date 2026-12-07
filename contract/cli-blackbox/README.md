@@ -8,14 +8,26 @@ JSON output and exit semantics. It has no Node or Python package dependencies.
 - `help`, `version`, `log`, `send`, `ack`, `logout`, and the no-daemon discovery
   checks run with fresh temporary `MOBE_HOME`, `HARNESS_STATE_DIR`, and npm
   cache paths.
-- `send` and `ack` are deliberately exercised only against the isolated,
-  non-running daemon. Their contract is an explicit `DAEMON_UNAVAILABLE`
-  failure before any delivery or acknowledgement can occur.
+- The isolated environment sets `MOBE_DAEMON_AUTOSTART=0`. Since the CLI starts
+  the daemon implicitly before a business command's request (see "Implicit
+  daemon start" in `contract/cli/README.md`), that documented opt-out is what
+  keeps the isolated checks away from a running daemon.
+- `send`, `ack` and `targets` are deliberately exercised only against the
+  isolated, non-running daemon with implicit start off. Their contract is an
+  explicit `DAEMON_UNAVAILABLE` failure that names the socket, before any
+  delivery, acknowledgement or discovery can occur.
+- One check turns implicit start back on, and only while the isolated home has
+  no `node-id` file and no daemon socket: `message targets` must then fail
+  before spawning anything, with `NODE_ID_NOT_CONFIGURED` and `data.path`
+  naming the home's `node-id`, and must leave neither a node id nor a socket
+  behind.
 - The default suite also runs ambient `ps`, `doctor`, and `targets`. These are
   read-only observations of the currently installed TS daemon and network.
-- The suite never calls `init`, `start`, `attach`, `down`, `upgrade`, track
-  mutation, channel mutation, agent mutation, or inbox pruning. Its logout
-  contract creates only synthetic user-login, device-key, agent-credential and
+- Apart from the logout check below, the isolated checks (`--isolated-only`)
+  never start a daemon: they never call `init`, `start`, `attach`, `down`,
+  `upgrade`, track mutation, channel mutation, agent mutation, or inbox
+  pruning, and implicit start is either off or unable to spawn a daemon. The
+  logout contract creates only synthetic user-login, device-key, agent-credential and
   node-id sentinels in the temporary home, then proves logout removes only the
   login state. Logout is one daemon `auth.logout`, so that check starts the
   isolated daemon (without `MOBE_OWNER`, as a logged-in home runs), stops it
