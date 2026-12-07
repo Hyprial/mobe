@@ -106,6 +106,13 @@ ISSUER_REVOCATION_RULE = (
     "the lock_held check failing); not-attempted stays for a logout that never "
     "asked."
 )
+LOGOUT_REPLAY_RULE = (
+    "A logout operationKey whose record is terminal, or whose issuer "
+    "revocation was already attempted, returns that same receipt from any "
+    "later daemon generation instead of STALE_DAEMON_GENERATION; it never "
+    "starts a second logout or revocation (KP-274).  Other operations keep "
+    "their generation-bounded refusal."
+)
 LOGOUT_FAILURE_REASONS = (
     "removal-failed",
     "identity-changed",
@@ -652,6 +659,7 @@ RELOGIN_RESULT = {
 }
 
 LOGOUT_RESULT = {
+    "description": LOGOUT_REPLAY_RULE,
     **record(
         {
             "ok": {"const": True},
