@@ -2,7 +2,10 @@ package proto
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -91,6 +94,68 @@ func TestServiceEventRejectsMalformedMapping(t *testing.T) {
 	for _, line := range invalid {
 		if _, err := ParseEvent([]byte(line)); err == nil {
 			t.Fatalf("accepted malformed service event: %s", line)
+		}
+	}
+}
+
+func TestMobileExposeProtocolContract(t *testing.T) {
+	if !slices.Contains(Capabilities, "mobile-expose-v1") {
+		t.Fatalf("Capabilities missing mobile-expose-v1: %v", Capabilities)
+	}
+	dir, wideDir := t.TempDir(), t.TempDir()
+	_ = os.Chmod(dir, 0700)
+	_ = os.Chmod(wideDir, 0755)
+	sockStr := "unix:" + filepath.Join(dir, "mobile.sock")
+	sockJSON, _ := json.Marshal(sockStr)
+	wideJSON, _ := json.Marshal("unix:" + filepath.Join(wideDir, "mobile.sock"))
+
+	cmd, err := ParseCommand([]byte(`{"v":7,"op":"mobile-expose","requestId":"m1","port":7449,"target":` + string(sockJSON) + `}`))
+	if err != nil || cmd.Op != "mobile-expose" || cmd.RequestID != "m1" || cmd.Port != 7449 || cmd.Target != sockStr {
+		t.Fatalf("mobile-expose parse = %+v, %v", cmd, err)
+	}
+	cmd, err = ParseCommand([]byte(`{"v":7,"op":"mobile-unexpose","requestId":"m2","port":7449}`))
+	if err != nil || cmd.Op != "mobile-unexpose" || cmd.RequestID != "m2" || cmd.Port != 7449 {
+		t.Fatalf("mobile-unexpose parse = %+v, %v", cmd, err)
+	}
+	for _, line := range []string{
+		`{"v":7,"op":"mobile-expose","port":7449,"target":` + string(sockJSON) + `}`,
+		`{"v":7,"op":"mobile-expose","requestId":"","port":7449,"target":` + string(sockJSON) + `}`,
+		`{"v":7,"op":"mobile-expose","requestId":"r","port":1023,"target":` + string(sockJSON) + `}`,
+		`{"v":7,"op":"mobile-expose","requestId":"r","port":65536,"target":` + string(sockJSON) + `}`,
+		`{"v":7,"op":"mobile-expose","requestId":"r","port":7449,"target":"tcp:127.0.0.1:8080"}`,
+		`{"v":7,"op":"mobile-expose","requestId":"r","port":7449,"target":"unix:relative.sock"}`,
+		`{"v":7,"op":"mobile-expose","requestId":"r","port":7449,"target":` + string(wideJSON) + `}`,
+		`{"v":7,"op":"mobile-expose","requestId":"r","port":7449,"target":` + string(sockJSON) + `,"extra":1}`,
+		`{"v":7,"op":"mobile-unexpose","port":7449}`,
+		`{"v":7,"op":"mobile-unexpose","requestId":"r","port":80}`,
+		`{"v":7,"op":"mobile-unexpose","requestId":"r","port":7449,"extra":1}`,
+	} {
+		if _, err := ParseCommand([]byte(line)); err == nil || !IsProtocolError(err) {
+			t.Fatalf("accepted invalid mobile command %s: %v", line, err)
+		}
+	}
+	e1 := MobileExposed(7449, sockStr)
+	e1.RequestID = "m1"
+	b1, _ := json.Marshal(e1)
+	if p1, err := ParseEvent(b1); err != nil || p1.Port != 7449 || p1.ProxyProtocol == nil || *p1.ProxyProtocol != "v2" {
+		t.Fatalf("ParseEvent(mobile-exposed) = %+v, %v", p1, err)
+	}
+	e2 := MobileUnexposed(7449)
+	e2.RequestID = "m2"
+	b2, _ := json.Marshal(e2)
+	if p2, err := ParseEvent(b2); err != nil || p2.Port != 7449 || p2.RequestID != "m2" {
+		t.Fatalf("ParseEvent(mobile-unexposed) = %+v, %v", p2, err)
+	}
+	for _, line := range []string{
+		`{"v":7,"event":"mobile-exposed","port":7449,"target":"unix:/run/mobe/mobile.sock","proxyProtocol":"v2"}`,
+		`{"v":7,"event":"mobile-exposed","requestId":"r","port":7449,"target":"tcp:127.0.0.1:8080","proxyProtocol":"v2"}`,
+		`{"v":7,"event":"mobile-exposed","requestId":"r","port":7449,"target":"unix:/run/mobe/mobile.sock","proxyProtocol":""}`,
+		`{"v":7,"event":"mobile-exposed","requestId":"r","port":7449,"target":"unix:/run/mobe/mobile.sock","proxyProtocol":"v2","admission":"any"}`,
+		`{"v":7,"event":"mobile-unexposed","port":7449}`,
+		`{"v":7,"event":"mobile-unexposed","requestId":"r","port":80}`,
+	} {
+		if _, err := ParseEvent([]byte(line)); err == nil {
+			t.Fatalf("accepted invalid mobile event: %s", line)
 		}
 	}
 }

@@ -23,3 +23,5 @@
 {"v":7,"op":"member-revoke","requestId":"revoke","params":{"operationId":"remove-1","tailnetId":"org-space","deviceIds":["phone"],"expectedRevision":1,"confirmed":true,"reason":"operator removal"}}
 {"v":7,"op":"invite-create","requestId":"invite","params":{"operationId":"invite-1","tailnetId":"org-space","owner":"bob","expiresAtMs":1793076000000}}
 {"v":7,"op":"up","requestId":"up-tcp","keyFile":"/tmp/hr-home/device.key","addressFile":"/tmp/hr-home/device.addr","membershipStore":"/tmp/hr-home/tailnet/membership.json","owner":"alice","deviceId":"laptop","inboundTarget":"tcp:127.0.0.1:7443","peerPort":7447,"controlPort":7448}
+{"v":7,"op":"mobile-expose","requestId":"request-mobile-expose","port":7449,"target":"unix:/run/mobe/app.sock"}
+{"v":7,"op":"mobile-unexpose","requestId":"request-mobile-unexpose","port":7449}

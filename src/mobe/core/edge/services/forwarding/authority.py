@@ -65,6 +65,19 @@ class _UnexposeSidecar:
 
 
 @dataclass(frozen=True, slots=True)
+class _MobileExposeSidecar:
+    operation_id: str
+    port: int
+    target: str
+
+
+@dataclass(frozen=True, slots=True)
+class _MobileUnexposeSidecar:
+    operation_id: str
+    port: int
+
+
+@dataclass(frozen=True, slots=True)
 class _PeerKeySidecar:
     operation_id: str
     address: str
@@ -222,6 +235,15 @@ class ForwardingControllerAuthority:
     def supports_service_connect(self) -> bool:
         return getattr(self._controller, "supports_service_connect", False) is True
 
+    @property
+    def mobile_expose_capable(self) -> bool:
+        return getattr(self._controller, "mobile_expose_capable", False) is True
+
+    @property
+    def mobile_exposed_port(self) -> int | None:
+        value = getattr(self._controller, "mobile_exposed_port", None)
+        return value if type(value) is int else None
+
     def _require_service_capability(self) -> None:
         if not self.supports_service_connect:
             raise ServiceControlError(
@@ -299,6 +321,10 @@ class ForwardingControllerAuthority:
                 )
             elif isinstance(command, _UnexposeSidecar):
                 value = self._exposure_control.unexpose(command.port)
+            elif isinstance(command, _MobileExposeSidecar):
+                value = self._controller.mobile_expose(command.port, command.target)
+            elif isinstance(command, _MobileUnexposeSidecar):
+                value = self._controller.mobile_unexpose(command.port)
             elif isinstance(command, _PeerKeySidecar):
                 value = self._controller.peer_key(command.address)
             elif isinstance(command, _MembershipSidecar):
@@ -385,6 +411,14 @@ class ForwardingControllerAuthority:
 
     def unexpose(self, port: int) -> None:
         self._call(_UnexposeSidecar(uuid.uuid4().hex, port))
+
+    def mobile_expose(self, port: int, target: str) -> dict[str, object]:
+        result = self._call(_MobileExposeSidecar(uuid.uuid4().hex, port, target))
+        assert isinstance(result, dict)
+        return result
+
+    def mobile_unexpose(self, port: int) -> None:
+        self._call(_MobileUnexposeSidecar(uuid.uuid4().hex, port))
 
     def peer_key(self, address: str) -> dict[str, object]:
         result = self._call(_PeerKeySidecar(uuid.uuid4().hex, address))
