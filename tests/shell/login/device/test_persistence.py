@@ -84,7 +84,9 @@ def test_t12_rotation_replace_failure_leaves_file_intact(tmp_path: Path) -> None
         before = target.read_bytes()
         real_replace = _os.replace
 
-        def failing_replace(*_args: object, **_kwargs: object) -> None:
+        def failing_replace(source: object, target: object, *args: object, **kwargs: object) -> None:
+            if Path(str(target)).name != "login.json":
+                return real_replace(source, target, *args, **kwargs)
             raise OSError("replace failed")
 
         _os.replace = failing_replace
@@ -98,8 +100,10 @@ def test_t12_rotation_replace_failure_leaves_file_intact(tmp_path: Path) -> None
         finally:
             _os.replace = real_replace
         assert target.read_bytes() == before
-        # No temp files left behind.
-        assert sorted(p.name for p in target.parent.iterdir()) == ["login.json"]
+        assert sorted(p.name for p in target.parent.iterdir()) == [
+            "login.json",
+            "refresh-intent.json",
+        ]
 
 
 def test_t12_refresh_failure_reports_rerun_and_keeps_file(tmp_path: Path) -> None:

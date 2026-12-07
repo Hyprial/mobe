@@ -199,6 +199,8 @@
 | KP-255 | internal 轨道尚未以新包名发布，轨道推进缺自动化入口 | 已修复（2026-12-07 nightly 与 internal 以新包名重新发布） |
 | KP-256 | track 推进缺自动化：internal 与 nightly 只能手工推进 | 待修（两步方案已获批，分 PR 实施） |
 | KP-260 | 强制 DERP 时 Tailcat 服务端重绑后关闭挂起 | 修复候选（上游补丁，本机回归先红后绿，未合入） |
+| KP-270 | 登录刷新在锁外读凭据、发请求，并发两次会重放同一 refresh token | 修复中（本 PR：读→请求→写回整段持身份事务锁） |
+| KP-271 | issuer 已轮换但应答未写回时，本机留着旧 refresh token | 修复中（本 PR：刷新意图 + 请求预算与短链展示解耦） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -2443,3 +2445,21 @@
 - 决定：采用含上游修复 [`1daa21f553de`](https://github.com/tailscale/tailscale/commit/1daa21f553deb5abdbfdec6c97fc7254b44a7782) 的固定依赖 `tailscale.com v1.107.0-pre.0.20261206151203-1daa21f553de`，构建 Go 钉为 1.27.4，Tailcat API 和版本不变。重绑持锁时先关旧连接，再发布新连接；不以超时返回掩盖遗留协程，不使用 fork 或 overlay。候选尚未合入或发布。
 - 依据：旧锁 `tailscale.com v1.103.0-pre.0.20260929142145-a0e471a35b8f` 的强制 DERP 分支在 `magicsock.bindSocket` 替换 UDP 占位连接时未关闭旧值。不重绑时关闭返回；等两个 UDP 接收协程就绪后只增加一次 `Rebind`，即可复现 `Device.BindClose` 挂起。新增回归还覆盖真实 `tailcat.Server` 的认证收发、TCP 半关闭、停中继负对照、同端口恢复后的再次收发，以及有无陌生客户端的对照。旧锁在这些收尾场景失败；新锁下 `Server.Close` 返回，原两个接收协程退出，测试子进程正常退出。
 - 负责人：Tailcat sidecar 与依赖维护者。
+
+## KP-270 登录刷新在锁外读凭据、发请求，并发两次会重放同一 refresh token
+
+- 现象：`core/app/login/flow.py::refresh_access_token` 先在锁外读 `secrets/login.json`、再在锁外向 token 端点发 `grant_type=refresh_token`，只有写回轮换值时才取身份事务锁（默认最多等 15 s）。两次刷新同时进行时，会各自读到同一个旧 refresh token 并各发一次；第二次写回因比较不一致被丢弃。
+- 影响：BetterAuth（`@better-auth/oauth-provider` 1.7.28，`refreshTokenReuseInterval` 为默认 0）对已轮换 token 的第二次使用回 `invalid_grant`，并按 `(clientId, userId)` 吊销该用户在 `mobe` 客户端下的全部 refresh token，所有设备都要重新登录。现实触发路径是 `mobe org member invite`：短链线程在 3 s 后被放弃但刷新仍在后台跑，用户再发一次邀请即形成并发。
+- 规避：修复前避免短时间内连续执行邀请命令。
+- 决定：修复中。读凭据、discovery、token 请求、写回整段在 `IdentityTransactionLock` 内进行；等锁有上限（`lock_timeout` 默认 10 s，且不超过调用方预算），拿不到锁时报 `CREDENTIAL_BUSY`，不发任何请求。写回前的比较保留为最后一道防线；比较不一致时报 `CREDENTIAL_WRITE_CONFLICT`，不静默丢弃。持锁时长从原来的毫秒级变为一次网络往返，最长约 30 s；期间以 `timeout=0` 取锁的首次运行身份栅栏和 bootstrap 锁会直接失败，属已知代价。
+- 依据：`tests/shell/login/refresh/test_single_flight.py`，假 issuer 按 BetterAuth 语义实现单次使用、轮换和重放后整族吊销。修复前两路并发时 issuer 收到 `['rt-0', 'rt-0']`；修复后收到两个不同的值，本地与 issuer 当前值一致，没有整族吊销。锁在同一进程的线程之间也互斥，只在 macOS 上实测过；Linux 由公开 CI 覆盖，Windows 未测。
+- 负责人：User Cell 身份线。
+
+## KP-271 issuer 已轮换但应答未写回时，本机留着旧 refresh token
+
+- 现象：token 请求已被 issuer 接受并轮换，客户端却没收到或没保存应答（应答丢失、客户端超时、写盘失败、进程退出）。本机仍持旧 refresh token，下次刷新就是重放。不需要崩溃也能触发：短链预算 3 s，邀请命令把它直接用作 token 请求的超时；token 端点慢于 3 s 时，CLI 会正常退出而 issuer 仍完成轮换（2026-12-07 用隔离 home 和本机假 issuer 实测：token 端点延迟 6 s，CLI 3.15 s 后退出，本地停在旧值）。
+- 影响：与 KP-270 相同，下次刷新会触发整族吊销，该用户所有设备都要重新登录；用户只看到“短链不可用”。
+- 规避：修复前遇到短链超时后，在本机重新登录一次，不再用旧值刷新。
+- 决定：修复中，分两部分。(1) token 请求有自己的预算（30 s），短链的 3 s 只决定是否显示短链；刷新在独立线程跑，首次刷新时注册退出钩子，CLI 输出结果后在退出前最多再等 30 s，等刷新写回。(2) 发请求前把要花掉的 token 的 SHA-256（不存 token 本身）持久写进 `secrets/refresh-intent.json`。只有应答能证明结果时才删除：写回成功、确实未轮换，或 4xx 的 OAuth 错误 JSON。传输错误、5xx、非 JSON 应答和写盘失败都保留意图。下次刷新若发现意图仍指向当前 token，不再发送，报 `REFRESH_INTERRUPTED` 并提示 `mobe login`；邀请命令把它显示为 `SHORT_LINK_RELOGIN_REQUIRED`。意图指向别的 token（新登录或已写回）时视为过期并删除。discovery 失败时还没写意图，离线不会废掉本机登录。代价：issuer 前面的网关返回一次 5xx，本机也要重新登录。
+- 依据：`tests/shell/login/refresh/`。应答丢失、5xx、写盘失败三种情况下，第二次刷新不发请求，issuer 只收到一次，没有整族吊销。慢响应按比例缩小到 0.5 s 预算、1.0 s 应答，在进程内和真实 CLI 子进程里都验证了本地最终等于 issuer 当前值。修复前这些用例全部按断言失败。BetterAuth 1.7.28 支持 `refreshTokenReuseInterval`：在这个秒数内，用已轮换 token 发同样的请求会拿回存档的同一份应答，可从服务端缓解本问题。本仓库的 BetterAuth 配置未设置该项（为 0），本修复不依赖也不修改它。该结论只读了 dist 源码，未实测。
+- 负责人：User Cell 身份线。
