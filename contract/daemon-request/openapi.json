@@ -29567,6 +29567,14 @@
                     "operationKey": "opkey-0123456789abcdef"
                   }
                 },
+                "logout-completed-revoked": {
+                  "description": "logout completed revoked",
+                  "summary": "logout-completed-revoked",
+                  "value": {
+                    "confirm": true,
+                    "operationKey": "opkey-0123456789abcdef"
+                  }
+                },
                 "logout-failed-partial-removal": {
                   "description": "logout failed partial removal",
                   "summary": "logout-failed-partial-removal",
@@ -29603,6 +29611,10 @@
               "schema": {
                 "additionalProperties": false,
                 "examples": [
+                  {
+                    "confirm": true,
+                    "operationKey": "opkey-0123456789abcdef"
+                  },
                   {
                     "confirm": true,
                     "operationKey": "opkey-0123456789abcdef"
@@ -29797,6 +29809,20 @@
                       "state": "completed"
                     },
                     {
+                      "issuerRevocation": "revoked",
+                      "loggedOut": true,
+                      "nextAction": "login",
+                      "ok": true,
+                      "operationId": "op-0123456789abcdef",
+                      "receiptId": "rcpt-0123456789abcdef",
+                      "removed": [
+                        "secrets/login.json",
+                        "settings.identityMode",
+                        "settings.owner"
+                      ],
+                      "state": "completed"
+                    },
+                    {
                       "issuerRevocation": "not-attempted",
                       "loggedOut": true,
                       "nextAction": "login",
@@ -29831,7 +29857,15 @@
                   ],
                   "properties": {
                     "issuerRevocation": {
-                      "const": "not-attempted"
+                      "description": "revoked = the issuer confirmed (HTTP 200); refused = the issuer answered 4xx; unreachable = we tried to reach the issuer but got no confirmation (discovery failed, timeout, 3xx, or the POST was sent and the answer was 5xx or unknown), so the login on the server may still be valid; skipped = we deliberately sent nothing (no credential, no revocation endpoint, or withheld for safety: a pending refresh intent, the identity lock busy, or the lock_held check failing); not-attempted stays for a logout that never asked.",
+                      "enum": [
+                        "not-attempted",
+                        "revoked",
+                        "refused",
+                        "unreachable",
+                        "skipped"
+                      ],
+                      "type": "string"
                     },
                     "loggedOut": {
                       "type": "boolean"
@@ -30182,6 +30216,29 @@
             },
             "result": {
               "issuerRevocation": "not-attempted",
+              "loggedOut": true,
+              "nextAction": "login",
+              "ok": true,
+              "operationId": "op-0123456789abcdef",
+              "receiptId": "rcpt-0123456789abcdef",
+              "removed": [
+                "secrets/login.json",
+                "settings.identityMode",
+                "settings.owner"
+              ],
+              "state": "completed"
+            }
+          },
+          {
+            "description": "logout completed revoked",
+            "kind": "success",
+            "name": "logout-completed-revoked",
+            "params": {
+              "confirm": true,
+              "operationKey": "opkey-0123456789abcdef"
+            },
+            "result": {
+              "issuerRevocation": "revoked",
               "loggedOut": true,
               "nextAction": "login",
               "ok": true,
@@ -111500,7 +111557,15 @@
         ],
         "properties": {
           "issuerRevocation": {
-            "const": "not-attempted"
+            "description": "revoked = the issuer confirmed (HTTP 200); refused = the issuer answered 4xx; unreachable = we tried to reach the issuer but got no confirmation (discovery failed, timeout, 3xx, or the POST was sent and the answer was 5xx or unknown), so the login on the server may still be valid; skipped = we deliberately sent nothing (no credential, no revocation endpoint, or withheld for safety: a pending refresh intent, the identity lock busy, or the lock_held check failing); not-attempted stays for a logout that never asked.",
+            "enum": [
+              "not-attempted",
+              "revoked",
+              "refused",
+              "unreachable",
+              "skipped"
+            ],
+            "type": "string"
           },
           "loggedOut": {
             "type": "boolean"
@@ -111597,6 +111662,29 @@
           },
           "result": {
             "issuerRevocation": "not-attempted",
+            "loggedOut": true,
+            "nextAction": "login",
+            "ok": true,
+            "operationId": "op-0123456789abcdef",
+            "receiptId": "rcpt-0123456789abcdef",
+            "removed": [
+              "secrets/login.json",
+              "settings.identityMode",
+              "settings.owner"
+            ],
+            "state": "completed"
+          }
+        },
+        {
+          "description": "logout completed revoked",
+          "kind": "success",
+          "name": "logout-completed-revoked",
+          "params": {
+            "confirm": true,
+            "operationKey": "opkey-0123456789abcdef"
+          },
+          "result": {
+            "issuerRevocation": "revoked",
             "loggedOut": true,
             "nextAction": "login",
             "ok": true,

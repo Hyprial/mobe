@@ -19,13 +19,16 @@ Decisions recorded here instead of inline:
 * The non-logout control (``auth`` begun in one generation, read in the next)
   keeps ``STALE_DAEMON_GENERATION``; it is green today and must stay green,
   because only logout replay is relaxed (plan, "跨代重放").
-* The crash window: the removal step raises ``SimulatedCrash`` (a
-  ``BaseException``, the process dying) after the revocation POST, under a
-  dead first writer (as the dead-writer test of
-  ``tests/daemon/onboarding/application/test_logout_lifecycle.py``), then the
-  daemon restarts.  Same-key replay and new-key logout are separate tests
-  from fresh crashed states so neither depends on ordering.  The ``attempted``
-  journal value projects as ``unreachable`` (t1rd ruling 2).
+* The crash window has two crash points (t257 2026-12-08), each a
+  ``SimulatedCrash`` (a ``BaseException``, the process dying) under a dead
+  first writer (as the dead-writer test of
+  ``tests/daemon/onboarding/application/test_logout_lifecycle.py``), then a
+  restart.  ``removal``: the revocation answered and its outcome is durable,
+  then removal dies, so the replay reports ``revoked``.  ``revocation``: the
+  POST reached the issuer, then the process dies before the outcome is
+  written back, so the journal keeps ``attempted``, which projects as
+  ``unreachable`` (t1rd ruling 2).  Same-key replay and new-key logout are
+  separate tests from fresh crashed states so neither depends on ordering.
 """
 
 from __future__ import annotations
@@ -40,6 +43,7 @@ from mobe.kernel import ipc_errors
 from .support import (
     BootstrapHarness,
     CrashAfterRevocation,
+    CrashDuringRevocation,
     RevokingIssuer,
     ServingHarness,
     SimulatedCrash,
@@ -160,39 +164,46 @@ def test_non_logout_operations_keep_the_stale_generation_refusal(
     assert stale.value.code == ipc_errors.STALE_DAEMON_GENERATION
 
 
-def _crash_after_revocation(tmp_path: Path, issuer: RevokingIssuer, monkeypatch):
+def _crash(tmp_path: Path, issuer: RevokingIssuer, monkeypatch, point: str):
     seed_serving_home(tmp_path, issuer.issuer)
     restart = dead_then_restarted(monkeypatch)
-    crashing = ServingHarness(
-        tmp_path, issuer, generation="serving-1", logout_artifacts=CrashAfterRevocation()
+    seams: dict[str, object] = (
+        {"logout_artifacts": CrashAfterRevocation()}
+        if point == "removal"
+        else {"identity_factory": CrashDuringRevocation}
     )
+    crashing = ServingHarness(tmp_path, issuer, generation="serving-1", **seams)
     with pytest.raises(SimulatedCrash):
         crashing.logout(LOGOUT_KEY)
     restart()
     return crashing
 
 
-def test_crash_window_same_key_replay_returns_the_attempt(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("point", "expected"), [("removal", "revoked"), ("revocation", "unreachable")]
+)
+def test_crash_window_same_key_replay_returns_the_recorded_outcome(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, point: str, expected: str
 ) -> None:
     with RevokingIssuer() as issuer:
-        _crash_after_revocation(tmp_path, issuer, monkeypatch)
+        _crash(tmp_path, issuer, monkeypatch, point)
         assert issuer.revoke_count == 1
 
         replay = ServingHarness(tmp_path, issuer, generation="serving-2").logout(LOGOUT_KEY)
 
-        assert replay["issuerRevocation"] == "unreachable"
+        assert replay["issuerRevocation"] == expected
         assert replay["loggedOut"] is False
         assert issuer.revoke_count == 1
         assert issuer.refresh_requests == []
         assert issuer.family_revoked is False
 
 
+@pytest.mark.parametrize("point", ["removal", "revocation"])
 def test_crash_window_new_key_logout_skips_revocation_and_removes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, point: str
 ) -> None:
     with RevokingIssuer() as issuer:
-        crashed = _crash_after_revocation(tmp_path, issuer, monkeypatch)
+        crashed = _crash(tmp_path, issuer, monkeypatch, point)
         assert issuer.revoke_count == 1
 
         result = ServingHarness(tmp_path, issuer, generation="serving-2").logout(

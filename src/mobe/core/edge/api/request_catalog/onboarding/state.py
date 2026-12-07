@@ -7,6 +7,12 @@ so the ownership, idempotency, unknown-outcome and no-replay rules can be tested
 before the runtime is assembled.  Direct calls from an old transport generation
 are rejected; a runtime may only query an old receipt after the control channel
 has verified a new recovery proof.
+
+Decision (KP-274, t1rd 2026-12-08): a logout key whose record is terminal or
+already ``attempted`` its issuer revocation returns that record from any
+generation of the same view, never a second logout or revocation.
+``issuer_revocation`` is ``None`` (never asked), the internal ``attempted``, or
+a public result.
 """
 
 from __future__ import annotations
@@ -18,7 +24,8 @@ from mobe.kernel import MethodSpec, ipc_errors
 
 from .first_run import FirstRunSnapshot
 from .projection import onboarding_status, status_snapshot
-from .schemas import LOGOUT_REMOVED_LABELS, NEXT_ACTIONS, OperationError
+from .schemas import ISSUER_REVOCATION_RESULTS, LOGOUT_REMOVED_LABELS
+from .schemas import NEXT_ACTIONS, OperationError
 
 AUTH_INTENTS = frozenset({"login", "register"})
 PHASES = frozenset({"bootstrap", "serving"})
@@ -32,6 +39,10 @@ DEVICE_STATES = frozenset({"pending", "ready", "failed", "unknown"})
 # ``completed`` with a truthful ``removed`` projection.
 LOGOUT_STATES = frozenset({"accepted", "completed", "failed", "unknown"})
 LOGOUT_KIND = "logout"
+ISSUER_REVOCATION_ATTEMPTED = "attempted"
+ISSUER_REVOCATION_VALUES = frozenset(
+    {ISSUER_REVOCATION_ATTEMPTED, *ISSUER_REVOCATION_RESULTS} - {"not-attempted"}
+)
 
 
 class OnboardingStateError(Exception):
@@ -103,6 +114,25 @@ class OperationRecord:
     # than a boolean success.
     removed: tuple[str, ...] = ()
     error: OperationError | None = None
+    issuer_revocation: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.issuer_revocation is not None and (
+            self.kind != LOGOUT_KIND
+            or self.issuer_revocation not in ISSUER_REVOCATION_VALUES
+        ):
+            raise OnboardingStateError(
+                ipc_errors.INVALID_ARGUMENT, "invalid issuer revocation"
+            )
+
+    @property
+    def public_issuer_revocation(self) -> str:
+        """Wire value: never asked is ``not-attempted``, unknown is ``unreachable``."""
+
+        value = self.issuer_revocation
+        if value is None:
+            return "not-attempted"
+        return "unreachable" if value == ISSUER_REVOCATION_ATTEMPTED else value
 
 
 @dataclass(frozen=True, slots=True)
@@ -829,16 +859,21 @@ class OperationStore:
         operation_key: str,
         operation_id: str,
         receipt_id: str,
+        issuer_revocation: str | None = None,
     ) -> OperationRecord:
         """Accept at most one logout per home view; a replay returns it.
 
         Nothing here stops a daemon or removes an artifact.  This records the
         durable acceptance the lifecycle coordinator will act on, and it is the
-        only place a second concurrent logout can be refused.
+        only place a second concurrent logout can be refused.  A key whose
+        logout is terminal or already attempted its revocation is returned
+        from any generation (KP-274).
         """
 
         existing_key = self._by_key(context.surface, LOGOUT_KIND, operation_key)
         if existing_key is not None:
+            if existing_key.state != "accepted" or existing_key.issuer_revocation:
+                return existing_key
             return self._record(context, existing_key.operation_id)
         for record in self._records.values():
             if (
@@ -863,12 +898,27 @@ class OperationStore:
             receipt_id=receipt_id,
             account_owner=context.owner,
             cancelable=False,
+            issuer_revocation=issuer_revocation,
         )
         self._reserve(record)
         self._keys[self._key(context.surface, LOGOUT_KIND, operation_key)] = (
             operation_id
         )
         return record
+
+    def record_logout_revocation(
+        self, context: CallContext, operation_id: str, result: str
+    ) -> OperationRecord:
+        """Persist the issuer revocation outcome of one accepted logout."""
+
+        record = self._record(context, operation_id)
+        if record.kind != LOGOUT_KIND or record.state != "accepted":
+            raise OnboardingStateError(
+                AUTH_OPERATION_CONFLICT, "only an accepted logout records a revocation"
+            )
+        updated = replace(record, issuer_revocation=result)
+        self._records[operation_id] = updated
+        return updated
 
     def mark_logout(
         self,

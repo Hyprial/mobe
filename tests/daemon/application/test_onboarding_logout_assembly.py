@@ -87,7 +87,7 @@ def test_the_assembled_serving_port_completes_logout_and_requests_stop(
     assert result["state"] == "completed"
     assert result["loggedOut"] is True
     assert result["nextAction"] == "login"
-    assert result["issuerRevocation"] == "not-attempted"
+    assert result["issuerRevocation"] == "skipped"
     assert result["removed"] == [
         "secrets/login.json",
         "settings.identityIssuer",

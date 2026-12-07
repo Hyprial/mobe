@@ -164,7 +164,7 @@ def test_a_completed_logout_projects_the_declared_shape(
     assert result["loggedOut"] is True
     assert result["removed"] == _REMOVED
     assert result["nextAction"] == "login"
-    assert result["issuerRevocation"] == "not-attempted"
+    assert result["issuerRevocation"] == "skipped"
     assert result["operationId"]
     assert result["receiptId"]
     assert harness.states() == {result["operationId"]: "completed"}
