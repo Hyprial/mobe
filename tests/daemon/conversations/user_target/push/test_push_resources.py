@@ -1,4 +1,4 @@
-"""I4b (D2): attachments travel with the owner's cell push of ``user:<own owner>``.
+"""Attachments on a local UID send travel with the sender Cell's platform copy.
 
 Decision notes:
 
@@ -24,8 +24,8 @@ import pytest
 from mobe.core.edge.adapters.platform.lark.outbound.sdk_base import LarkApiError
 from mobe.kernel import DaemonRequestError
 from tests.daemon.acceptance.acceptance_support import session
-from tests.daemon.conversations.bypass.bypass_support import boot, stored
-from tests.daemon.conversations.user_target.user_target_support import boot_with_user_agent
+from tests.daemon.conversations.bypass.bypass_support import QUEUE_TABLES, boot, queue_rows, stored
+from tests.daemon.conversations.user_target.user_target_support import BOUND_TARGET, boot_with_bound_owner, boot_with_user_agent
 from tests.support.golden.app import ADAPTER, ALPHA, BETA, OWNER_USER, golden_daemon as golden_daemon
 from tests.support.identity.cell_push import (
     edit_gateway,
@@ -126,41 +126,45 @@ def _refusal(app: Any, to: list[str], key: str, **extra: Any) -> DaemonRequestEr
 
 
 def _pushed_key(cell: Any, key: str, route: str | None = None) -> str:
-    return f"key-{key}:{OWNER_USER}:push:{cell.cell_id}:im:{route or ''}"
+    return f"key-{key}:{BOUND_TARGET}:push:{cell.cell_id}:im:{route or ''}"
 
 
-def test_a_file_follows_the_text_to_the_user_agent_cells_chat(
+def _bound_posts(golden_daemon, monkeypatch):
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
+    edit_gateway(booted.app, routes=FANOUT_ROUTES, defaultRoute="dm")
+    return booted, Posts(booted.daemon.gateway, monkeypatch)
+
+
+def test_a_retained_user_agent_chat_cannot_authorize_a_legacy_attachment(
     golden_daemon, monkeypatch
 ) -> None:
     booted, posts = _booted(golden_daemon, monkeypatch)
     app = booted.app
     work = _work(booted)
-    cell = _user_agent_binds(app)
+    _user_agent_binds(app)
+    before = {table: queue_rows(app, table) for table in QUEUE_TABLES}
 
-    [delivery] = _send(app, [OWNER_USER], "file", resourcePaths=[_file(work)])["deliveries"]
+    error = _refusal(app, [OWNER_USER], "file", resourcePaths=[_file(work)])
 
-    assert (delivery["accepted"], delivery["pushed"], delivery["via"]) == (True, True, "user-agent")
-    assert "pushCode" not in delivery
-    base = _pushed_key(cell, "file")
-    assert [(chat, key) for chat, _text, key in booted.daemon.gateway.calls] == [(DM, base)]
-    assert posts.files == [(DM, "proof.txt", b"proof\n", "text/plain", f"{base}:resource:0")]
-    assert posts.order == [f"text:{DM}", f"file:{DM}"]
-    assert [row["kind"] for row in delivery["resourceDeliveries"]] == ["file"]
-    assert set(stored(app, delivery["messageId"])) == {"inbox", "sender_copies"}
+    assert error.code == "TARGET_UNRESOLVED" and error.data == {"target": OWNER_USER}
+    assert {table: queue_rows(app, table) for table in QUEUE_TABLES} == before
+    assert not posts.order and not booted.daemon.gateway.calls
 
 
 def test_a_bound_senders_cell_receives_a_file_and_an_image_in_order(
     golden_daemon, monkeypatch
 ) -> None:
-    booted, posts = _booted(golden_daemon, monkeypatch)
+    booted, posts = _bound_posts(golden_daemon, monkeypatch)
     app = booted.app
     work = _work(booted)
     cell = _sender_binds(app)
+    resources = [_file(work), _image(work)]
+    [delivery] = _send(app, [BOUND_TARGET], "both-kinds", resourcePaths=resources)["deliveries"]
+    replay = _send(app, [BOUND_TARGET], "both-kinds", resourcePaths=resources)
 
-    [delivery] = _send(
-        app, [OWNER_USER], "both-kinds", resourcePaths=[_file(work), _image(work)]
-    )["deliveries"]
-
+    assert replay["deliveries"] == [delivery]
+    assert delivery["accepted"] and not delivery["queued"] and delivery["target"] == BOUND_TARGET
+    assert set(stored(app, delivery["messageId"])) == {"inbox", "sender_copies"}
     assert (delivery["pushed"], delivery["via"]) == (True, "cell")
     base = _pushed_key(cell, "both-kinds")
     assert posts.files == [(DM, "proof.txt", b"proof\n", "text/plain", f"{base}:resource:0")]
@@ -172,15 +176,16 @@ def test_a_bound_senders_cell_receives_a_file_and_an_image_in_order(
 def test_every_chat_of_a_fanout_receives_the_resource_under_its_member_key(
     golden_daemon, monkeypatch
 ) -> None:
-    booted, posts = _booted(golden_daemon, monkeypatch, default_route=None)
+    booted, posts = _bound_posts(golden_daemon, monkeypatch)
     app = booted.app
+    edit_gateway(app, defaultRoute=None)
     work = _work(booted)
     agent = app.agents.require("alpha")
     cell = _sender_binds(app, connections=(
         {"from": agent.uri, "on": "user", "to": "im", "route": "both"},
     ))
 
-    [delivery] = _send(app, [OWNER_USER], "fan", resourcePaths=[_file(work)])["deliveries"]
+    [delivery] = _send(app, [BOUND_TARGET], "fan", resourcePaths=[_file(work)])["deliveries"]
 
     base = _pushed_key(cell, "fan", "both")
     assert [(call[0], call[4]) for call in posts.files] == [
@@ -189,16 +194,59 @@ def test_every_chat_of_a_fanout_receives_the_resource_under_its_member_key(
     assert [row["kind"] for row in delivery["resourceDeliveries"]] == ["file", "file"]
 
 
+def test_unknown_uid_attachment_push_keeps_the_local_receipt_without_reposting(golden_daemon, monkeypatch):
+    booted, posts = _bound_posts(golden_daemon, monkeypatch)
+    _sender_binds(booted.app)
+    gateway = booted.daemon.gateway
+    send_text = gateway.send_chat
+
+    def lost(chat_id, body, *, idempotency_key):
+        send_text(chat_id, body, idempotency_key=idempotency_key)
+        raise TimeoutError("no receipt")
+
+    monkeypatch.setattr(gateway, "send_chat", lost)
+    resources = [_file(_work(booted))]
+    first = _send(booted.app, [BOUND_TARGET], "ambiguous", resourcePaths=resources)
+    delivery, = first["deliveries"]
+    assert delivery["accepted"] and not delivery["queued"] and not delivery["pushed"]
+    assert delivery["pushCode"] == "SUBMIT_OUTCOME_UNKNOWN"
+    assert stored(booted.app, delivery["messageId"])["inbox"]["recipient"] == BOUND_TARGET
+    assert _send(booted.app, [BOUND_TARGET], "ambiguous", resourcePaths=resources)["deliveries"] == [delivery]
+    assert len(gateway.calls) == 1 and not posts.files
+
+
+def test_lost_local_push_receipt_never_reposts_to_a_changed_route(golden_daemon, monkeypatch):
+    booted, posts = _bound_posts(golden_daemon, monkeypatch)
+    app = booted.app
+    _sender_binds(app)
+    resources = [_file(_work(booted))]
+    with monkeypatch.context() as fault:
+        def interrupted(*args):
+            raise OSError("interrupted after the platform post")
+
+        fault.setattr(app._user_push_attempts, "settle", interrupted)
+        first = _send(app, [BOUND_TARGET], "interrupted", resourcePaths=resources)
+    edit_gateway(app, defaultRoute="group")
+    del app._user_push_attempts
+    second = _send(app, [BOUND_TARGET], "interrupted", resourcePaths=resources)
+
+    assert second["deliveries"] == first["deliveries"]
+    [delivery] = first["deliveries"]
+    assert delivery["accepted"] and delivery["pushCode"] == "SUBMIT_OUTCOME_UNKNOWN"
+    assert stored(app, delivery["messageId"])["inbox"]["recipient"] == BOUND_TARGET
+    assert posts.order == [f"text:{DM}", f"file:{DM}"]
+
+
 def test_a_text_that_the_platform_refuses_posts_no_resource(
     golden_daemon, monkeypatch
 ) -> None:
-    booted, posts = _booted(golden_daemon, monkeypatch)
+    booted, posts = _bound_posts(golden_daemon, monkeypatch)
     app = booted.app
     work = _work(booted)
-    _user_agent_binds(app)
+    _sender_binds(app)
     fail_chats(booted.daemon.gateway, monkeypatch, {DM: LarkApiError("send message", 230002, "x")})
 
-    [delivery] = _send(app, [OWNER_USER], "refused", resourcePaths=[_file(work)])["deliveries"]
+    [delivery] = _send(app, [BOUND_TARGET], "refused", resourcePaths=[_file(work)])["deliveries"]
 
     assert delivery["pushed"] is False
     assert posts.files == []
@@ -216,14 +264,14 @@ def _fail_files(gateway: Any, posts: Posts, monkeypatch: pytest.MonkeyPatch) -> 
 def test_an_attachment_refused_after_the_text_landed_reports_what_was_posted(
     golden_daemon, monkeypatch
 ) -> None:
-    booted, posts = _booted(golden_daemon, monkeypatch)
+    booted, posts = _bound_posts(golden_daemon, monkeypatch)
     app = booted.app
     work = _work(booted)
-    _user_agent_binds(app)
+    _sender_binds(app)
     _fail_files(booted.daemon.gateway, posts, monkeypatch)
 
     [delivery] = _send(
-        app, [OWNER_USER], "half", resourcePaths=[_image(work), _file(work)]
+        app, [BOUND_TARGET], "half", resourcePaths=[_image(work), _file(work)]
     )["deliveries"]
 
     assert posts.order == [f"text:{DM}", f"image:{DM}", f"file:{DM}"]
@@ -234,28 +282,31 @@ def test_an_attachment_refused_after_the_text_landed_reports_what_was_posted(
     assert (target["state"], target["reason"], target["larkCode"]) == ("sent", "resource-partial", 230002)
 
 
-def test_a_retry_with_the_same_key_reposts_under_the_same_keys(golden_daemon, monkeypatch) -> None:
-    booted, posts = _booted(golden_daemon, monkeypatch)
+def test_partial_copy_replay_returns_posted_resources_without_sending_again(golden_daemon, monkeypatch) -> None:
+    booted, posts = _bound_posts(golden_daemon, monkeypatch)
     app = booted.app
     work = _work(booted)
-    cell = _user_agent_binds(app)
+    cell = _sender_binds(app)
     gateway = booted.daemon.gateway
     succeed = gateway.send_chat_file
     _fail_files(gateway, posts, monkeypatch)
     resources = [_image(work), _file(work)]
-    _send(app, [OWNER_USER], "again", resourcePaths=resources)
+    first = _send(app, [BOUND_TARGET], "again", resourcePaths=resources)
     monkeypatch.setattr(gateway, "send_chat_file", succeed, raising=False)
+    edit_gateway(app, defaultRoute="group")
+    replay = _send(app, [BOUND_TARGET], "again", resourcePaths=resources)
 
-    [delivery] = _send(app, [OWNER_USER], "again", resourcePaths=resources)["deliveries"]
-
+    assert first["deliveries"] == replay["deliveries"]
+    [delivery] = replay["deliveries"]
     base = _pushed_key(cell, "again")
-    assert [key for _chat, _text, key in gateway.calls] == [base, base]
-    assert [call[4] for call in posts.images] == [f"{base}:resource:0", f"{base}:resource:0"]
-    assert [call[4] for call in posts.files] == [f"{base}:resource:1"]
-    assert (delivery["pushed"], "pushCode" in delivery) == (True, False)
+    assert [key for _chat, _text, key in gateway.calls] == [base]
+    assert [call[4] for call in posts.images] == [f"{base}:resource:0"]
+    assert not posts.files
+    assert (delivery["pushed"], delivery["pushCode"]) == (True, "USER_DELIVERY_FAILED")
+    assert [r["kind"] for r in delivery["resourceDeliveries"]] == ["image"]
 
 
-def test_the_push_only_send_reports_the_text_when_an_attachment_is_refused(
+def test_a_bound_sender_cell_is_not_a_substitute_for_a_missing_account_binding(
     golden_daemon, monkeypatch
 ) -> None:
     booted = boot(golden_daemon, monkeypatch)
@@ -264,24 +315,20 @@ def test_the_push_only_send_reports_the_text_when_an_attachment_is_refused(
     posts = Posts(booted.daemon.gateway, monkeypatch)
     work = _work(booted)
     _sender_binds(app)
-    _fail_files(booted.daemon.gateway, posts, monkeypatch)
+    before = {table: queue_rows(app, table) for table in QUEUE_TABLES}
+    error = _refusal(app, [BOUND_TARGET], "no-binding", resourcePaths=[_image(work), _file(work)])
 
-    [delivery] = _send(
-        app, [OWNER_USER], "push-only-half", resourcePaths=[_image(work), _file(work)]
-    )["deliveries"]
-
-    assert posts.order == [f"text:{DM}", f"image:{DM}", f"file:{DM}"]
-    assert (delivery["accepted"], delivery["queued"]) == (True, False)
-    assert delivery["pushCode"] == "USER_DELIVERY_FAILED"
-    assert [row["kind"] for row in delivery["resourceDeliveries"]] == ["image"]
+    assert error.code == "TARGET_UNRESOLVED"
+    assert {table: queue_rows(app, table) for table in QUEUE_TABLES} == before
+    assert not posts.order and not booted.daemon.gateway.calls
 
 
 def test_a_send_without_resources_has_no_resource_deliveries(golden_daemon, monkeypatch) -> None:
-    booted, posts = _booted(golden_daemon, monkeypatch)
+    booted, posts = _bound_posts(golden_daemon, monkeypatch)
     app = booted.app
-    _user_agent_binds(app)
+    _sender_binds(app)
 
-    [delivery] = _send(app, [OWNER_USER], "plain")["deliveries"]
+    [delivery] = _send(app, [BOUND_TARGET], "plain")["deliveries"]
 
     assert delivery["pushed"] is True
     assert "resourceDeliveries" not in delivery
@@ -291,12 +338,12 @@ def test_a_send_without_resources_has_no_resource_deliveries(golden_daemon, monk
 def test_resources_with_reply_to_are_an_invalid_argument_before_any_post(
     golden_daemon, monkeypatch
 ) -> None:
-    booted, posts = _booted(golden_daemon, monkeypatch)
+    booted, posts = _bound_posts(golden_daemon, monkeypatch)
     app = booted.app
     work = _work(booted)
-    _user_agent_binds(app)
+    _sender_binds(app)
 
-    refusal = _refusal(app, [OWNER_USER], "reply", replyTo="om_inbound", resourcePaths=[_file(work)])
+    refusal = _refusal(app, [BOUND_TARGET], "reply", replyTo="om_inbound", resourcePaths=[_file(work)])
 
     assert refusal.code == "INVALID_ARGUMENT"
     assert booted.daemon.gateway.calls == []
@@ -305,16 +352,17 @@ def test_resources_with_reply_to_are_an_invalid_argument_before_any_post(
 
 @pytest.mark.parametrize(
     "target",
-    [BETA, "user:someone-else"],
+    [BETA, "user:u.ou_" + "c" * 32],
     ids=["agent", "another-owners-user"],
 )
 def test_resources_to_any_other_target_are_unsupported_before_any_side_effect(
     golden_daemon, monkeypatch, target
 ) -> None:
-    booted, posts = _booted(golden_daemon, monkeypatch)
+    booted, posts = _bound_posts(golden_daemon, monkeypatch)
     app = booted.app
     work = _work(booted)
-    _user_agent_binds(app)
+    _sender_binds(app)
+    before = {table: queue_rows(app, table) for table in QUEUE_TABLES}
 
     refusal = _refusal(app, [target], "other", resourcePaths=[_file(work)])
 
@@ -322,21 +370,22 @@ def test_resources_to_any_other_target_are_unsupported_before_any_side_effect(
     assert refusal.data == {"target": target}
     assert booted.daemon.gateway.calls == []
     assert posts.files == []
-    assert stored(app, "conv-other") == {}
+    assert {table: queue_rows(app, table) for table in QUEUE_TABLES} == before
 
 
 def test_a_mixed_send_names_the_first_unsupported_target_and_posts_nothing(
     golden_daemon, monkeypatch
 ) -> None:
-    booted, posts = _booted(golden_daemon, monkeypatch)
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
     app = booted.app
     work = _work(booted)
-    _user_agent_binds(app)
-
-    refusal = _refusal(app, [OWNER_USER, BETA, "user:someone-else"], "mixed", resourcePaths=[_file(work)])
+    posts = Posts(booted.daemon.gateway, monkeypatch)
+    before = {table: queue_rows(app, table) for table in QUEUE_TABLES}
+    refusal = _refusal(app, [BOUND_TARGET, BETA, "user:u.ou_" + "c" * 32], "mixed", resourcePaths=[_file(work)])
 
     assert refusal.code == "UNSUPPORTED_TARGET"
     assert refusal.data == {"target": BETA}
+    assert {table: queue_rows(app, table) for table in QUEUE_TABLES} == before
     assert booted.daemon.gateway.calls == []
     assert posts.files == []
 
@@ -351,12 +400,13 @@ def test_a_mixed_send_names_the_first_unsupported_target_and_posts_nothing(
 def test_an_invalid_resource_to_the_owner_fails_before_the_text_is_posted(
     golden_daemon, monkeypatch, resource, code
 ) -> None:
-    booted, posts = _booted(golden_daemon, monkeypatch)
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
     app = booted.app
-    _user_agent_binds(app)
-
+    posts = Posts(booted.daemon.gateway, monkeypatch)
+    before = {table: queue_rows(app, table) for table in QUEUE_TABLES}
     resource = {**resource, "path": str(_work(booted) / resource["path"])}
-    assert _refusal(app, [OWNER_USER], "invalid", resourcePaths=[resource]).code == code
+    assert _refusal(app, [BOUND_TARGET], "invalid", resourcePaths=[resource]).code == code
+    assert {table: queue_rows(app, table) for table in QUEUE_TABLES} == before
     assert booted.daemon.gateway.calls == []
     assert posts.files == []
 
@@ -364,10 +414,10 @@ def test_an_invalid_resource_to_the_owner_fails_before_the_text_is_posted(
 def test_empty_and_oversized_files_to_the_owner_fail_before_the_text_is_posted(
     golden_daemon, monkeypatch
 ) -> None:
-    booted, posts = _booted(golden_daemon, monkeypatch)
+    booted, posts = _bound_posts(golden_daemon, monkeypatch)
     app = booted.app
     work = _work(booted)
-    _user_agent_binds(app)
+    _sender_binds(app)
     empty = work / "empty.txt"
     empty.touch()
     oversized = work / "oversized.bin"
@@ -375,7 +425,7 @@ def test_empty_and_oversized_files_to_the_owner_fail_before_the_text_is_posted(
         handle.truncate(30 * 1024 * 1024 + 1)
 
     for path, code in ((empty, "RESOURCE_EMPTY"), (oversized, "RESOURCE_TOO_LARGE")):
-        refusal = _refusal(app, [OWNER_USER], f"size-{code}", resourcePaths=[{"path": str(path), "kind": "file"}])
+        refusal = _refusal(app, [BOUND_TARGET], f"size-{code}", resourcePaths=[{"path": str(path), "kind": "file"}])
         assert refusal.code == code
     assert booted.daemon.gateway.calls == []
     assert posts.files == []
@@ -384,10 +434,10 @@ def test_empty_and_oversized_files_to_the_owner_fail_before_the_text_is_posted(
 def test_unsupported_and_oversized_images_to_the_owner_fail_before_the_text_is_posted(
     golden_daemon, monkeypatch
 ) -> None:
-    booted, posts = _booted(golden_daemon, monkeypatch)
+    booted, posts = _bound_posts(golden_daemon, monkeypatch)
     app = booted.app
     work = _work(booted)
-    _user_agent_binds(app)
+    _sender_binds(app)
     unsupported = work / "picture.svg"
     unsupported.write_text("<svg/>", encoding="utf-8")
     oversized = work / "oversized.png"
@@ -398,7 +448,7 @@ def test_unsupported_and_oversized_images_to_the_owner_fail_before_the_text_is_p
         (unsupported, "RESOURCE_IMAGE_TYPE_UNSUPPORTED"),
         (oversized, "RESOURCE_TOO_LARGE"),
     ):
-        refusal = _refusal(app, [OWNER_USER], f"img-{code}", resourcePaths=[{"path": str(path), "kind": "image"}])
+        refusal = _refusal(app, [BOUND_TARGET], f"img-{code}", resourcePaths=[{"path": str(path), "kind": "image"}])
         assert refusal.code == code
     assert booted.daemon.gateway.calls == []
     assert posts.images == []
