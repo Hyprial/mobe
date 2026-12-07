@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"math"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -260,6 +261,91 @@ func validateMappingRaw(raw json.RawMessage, mapping *ServiceMapping) error {
 	for _, value := range []*string{mapping.PathDetail, mapping.LastError} {
 		if value != nil && privateAddressText.MatchString(*value) {
 			return ProtocolError("service observation contains private address material")
+		}
+	}
+	return nil
+}
+
+func MobileExposed(port int, target string) Event {
+	proxyProtocol := "v2"
+	return Event{
+		V: Version, Event: "mobile-exposed", Port: port, Target: target,
+		ProxyProtocol: &proxyProtocol,
+	}
+}
+
+func MobileUnexposed(port int) Event {
+	return Event{V: Version, Event: "mobile-unexposed", Port: port}
+}
+
+func parseMobileExpose(line []byte, raw map[string]json.RawMessage) (Command, error) {
+	if err := requireExactKeys(raw, "v", "op", "requestId", "port", "target"); err != nil {
+		return Command{}, err
+	}
+	var wire struct {
+		V         int    `json:"v"`
+		Op        string `json:"op"`
+		RequestID string `json:"requestId"`
+		Port      int    `json:"port"`
+		Target    string `json:"target"`
+	}
+	if err := decodeExact(line, &wire); err != nil {
+		return Command{}, ProtocolError("invalid mobile-expose fields")
+	}
+	if wire.RequestID == "" || len(wire.RequestID) > MaxRequestIDLength {
+		return Command{}, ProtocolError("requestId must be a non-empty string")
+	}
+	if wire.Port < 1024 || wire.Port > 65535 {
+		return Command{}, ProtocolError("port must be an unprivileged TCP port")
+	}
+	if err := validateMobileTarget(wire.Target); err != nil {
+		return Command{}, ProtocolError(err.Error())
+	}
+	return Command{
+		Op: "mobile-expose", RequestID: wire.RequestID,
+		Port: wire.Port, Target: wire.Target,
+	}, nil
+}
+
+func parseMobileUnexpose(line []byte, raw map[string]json.RawMessage) (Command, error) {
+	if err := requireExactKeys(raw, "v", "op", "requestId", "port"); err != nil {
+		return Command{}, err
+	}
+	var wire struct {
+		V         int    `json:"v"`
+		Op        string `json:"op"`
+		RequestID string `json:"requestId"`
+		Port      int    `json:"port"`
+	}
+	if err := decodeExact(line, &wire); err != nil {
+		return Command{}, ProtocolError("invalid mobile-unexpose fields")
+	}
+	if wire.RequestID == "" || len(wire.RequestID) > MaxRequestIDLength {
+		return Command{}, ProtocolError("requestId must be a non-empty string")
+	}
+	if wire.Port < 1024 || wire.Port > 65535 {
+		return Command{}, ProtocolError("port must be an unprivileged TCP port")
+	}
+	return Command{Op: "mobile-unexpose", RequestID: wire.RequestID, Port: wire.Port}, nil
+}
+
+func validateMobileEvent(event Event) error {
+	if event.RequestID == "" || len(event.RequestID) > MaxRequestIDLength {
+		return ProtocolError("mobile event requestId is invalid")
+	}
+	if event.Port < 1024 || event.Port > 65535 {
+		return ProtocolError("mobile event port is invalid")
+	}
+	if event.Event == "mobile-exposed" {
+		if !strings.HasPrefix(event.Target, "unix:") {
+			return ProtocolError("mobile-exposed target must be unix:")
+		}
+		path := strings.TrimPrefix(event.Target, "unix:")
+		if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+			return ProtocolError("mobile-exposed target must be a clean absolute unix path")
+		}
+		if event.ProxyProtocol == nil || *event.ProxyProtocol != "v2" {
+			return ProtocolError("mobile-exposed proxyProtocol must be v2")
 		}
 	}
 	return nil
