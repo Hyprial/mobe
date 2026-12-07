@@ -104,10 +104,6 @@ powershell -c "irm https://dl.hyprial.com/install.ps1 | iex"
 | `nightly` | 最近一次通过定时 E2E 的构建，否则跟随 `stable` | `MOBE_TRACK=nightly` |
 | `internal` | 开发分支最新提交 | `MOBE_TRACK=internal` |
 
-`internal` 轨道自改名后尚未以新包名重新发布，`MOBE_TRACK=internal` 的安装目前会失败，见
-[KP-255](../reference/known-problems.md#kp-255-internal-轨道尚未以新包名发布轨道推进缺自动化入口)；
-`stable` 与 `nightly` 可用。
-
 ```bash
 curl -fsSL https://dl.hyprial.com/install.sh | MOBE_TRACK=nightly sh
 ```

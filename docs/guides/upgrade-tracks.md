@@ -141,7 +141,7 @@ registry 拒收**内容不同**的同名版本文件。同一版本、**字节�
 
 ## Bootstrap(三 tag 初始化,一次性)
 
-- `internal`：由现有 dev 更新流程自动建立。
+- `internal`：迁移到 GitHub 后没有自动推进，当前由管理员手工移动；自动推进见 [KP-256](../reference/known-problems.md#kp-256-track-推进缺自动化internal-与-nightly-只能手工推进)。
 - `stable`：首次正式 v* 发布时自动建立（见 [发布规则](release-rules.md)）。
 - `nightly`：正式发布时由 stable 保底自动建立；也可由双闸同绿晋升建立。
   不需要等待首次双绿才能跟随已发布 stable。

@@ -195,7 +195,8 @@
 | KP-252 | 发布工作流的协调与中断恢复需加固 | 待修（首次发布后加固） |
 | KP-253 | PyPI 手动升级与安装来源及版本约束有关 | 待修（明确版本约束，补调度与回执验证） |
 | KP-254 | 正式 PyPI 发布在成功冒烟后跳过上传和公网验证 | 已修复（0.5.5.5 正式发布验证） |
-| KP-255 | internal 轨道尚未以新包名发布，轨道推进缺自动化入口 | 未修复（过渡；nightly 已重发，internal 待 owner 批准推进 track tag） |
+| KP-255 | internal 轨道尚未以新包名发布，轨道推进缺自动化入口 | 已修复（2026-12-07 nightly 与 internal 以新包名重新发布） |
+| KP-256 | track 推进缺自动化：internal 与 nightly 只能手工推进 | 待修（两步方案已获批，分 PR 实施） |
 | KP-260 | 强制 DERP 时 Tailcat 服务端重绑后关闭挂起 | 修复候选（上游补丁，本机回归先红后绿，未合入） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
@@ -2392,10 +2393,32 @@
   1. 没有在 dev push gate 全绿后自动推进 internal、以及在 isolated+credentialed 双 E2E 通过后自动推进 nightly 的工作流；当前只能手动派发 `wheel-release`（[release-rules.md](../guides/release-rules.md) 已写「留待后续迁移」）。
   2. `scripts/ci/release_tracks.py` 只有 `--release` 与 `--nightly`，没有推进 internal 的入口。
   3. 发布脚本只替换 Release 资产，不更新 Release 标题与说明，改名后旧名标题需手工修改。
+
+  以上三项见 KP-256。
 - 影响：默认 stable 与 `mobe daemon upgrade`（走 Git tag，不读 R2 清单）不受影响；只有 `MOBE_TRACK=internal` 的一次行安装失败。
 - 规避：使用默认 stable 或 `MOBE_TRACK=nightly`。
-- 决定：过渡期在 README、分发指南登记一句说明；internal 发布通过后撤掉说明并把本条改为已修复。
+- 决定：过渡期在 README、分发指南登记一句说明；internal 发布通过后撤掉说明并把本条改为已修复。说明已撤，工具缺口转 KP-256。
 - 依据：2026-12-07 的 nightly 正式发布及 Linux x86_64 隔离实装；internal tag 与 `require_current_track` 的静态核对。internal 的发布与实装未实测。
+- 实测：2026-12-07 owner 批准后，`refs/tags/internal` 由 main（historical）的旧提交移到 dev 上 push gate 全绿的 `7e47dcd4895a1165d2ff2e234585bfd45ccb5b77`；internal 经 `wheel-release.yml` 正式流程发布（stage run `47747641411` → publish run `47755688884`），R2 清单为五个 `mobe-0.5.5.5+g7e47dcd-cp312-abi3-*`，清单字节摘要与 stage 一致，Linux x86_64 隔离 `MOBE_TRACK=internal` 实装 PASS（其余四平台未测）。GitHub internal Release 标题手工改为 `internal @ 7e47dcd4`。
+- 负责人：发布线。
+
+## KP-256 track 推进缺自动化：internal 与 nightly 只能手工推进
+
+- 现象：`.github/git-flow.json` 定义 `tracks.internal = validated-dev-push`、`tracks.nightly = same-sha-isolated-and-credentialed-e2e`，但 GitHub 上没有任何作业实现这两条。12 个工作流中只有 `release-tag.yml` 写 track tag（版本 tag、stable、nightly 保底），从不写 internal；`gate.yml` 只读。迁移前的 CI 在 dev push 的 unit job 里有 internal mover（`scripts/ci/ci-conditions.sh` 的 `mover` 阶段、`scripts/verify/tagaccept.sh` 可证），0.5.5.4 准备期被冻结（[release-0.5.5.4-preparation.md](../guides/release-0.5.5.4-preparation.md)「冻结 internal 的 tag writer」），迁移时未搬。结果 internal 自 2026-11-08 停在 main 旧提交，直到 2026-12-07 由管理员手工移动。
+- 缺口清单：
+  1. 没有 dev push gate 全绿后推进 `refs/tags/internal` 的作业。
+  2. 没有 internal tag 前进后重新发布 R2 `wheel/internal/` 与 GitHub internal Release 的作业。
+  3. 没有推进 internal 的入口；按 owner 2026-10-26 裁定 `release_tracks.py` 只写 stable/nightly（由 `tests/tooling/release/track/test_stable_track_pointer.py` 守护），不在其中增加。
+  4. 没有 nightly 的 isolated+credentialed 双 E2E 自动晋升。
+  5. 发布脚本只替换 Release 资产，不更新 Release 标题与说明（nightly、internal 标题均曾手工修改）。
+  6. `docs/guides/upgrade-tracks.md` 写「`internal`：由现有 dev 更新流程自动建立」，与现状不符（本次提交同时修正）。
+- 影响：`mobe daemon upgrade` 的 internal 轨道用户（解析 Git tag）停在旧提交；internal 一次行安装需手工发布；owner 对现状的认知与实际不符。
+- 方案（owner 2026-12-07 批准，分两个 PR，依次进行）：
+  1. 新增独立脚本 `scripts/ci/internal_track.py`，复用 release_tracks 的 Tracks lease/重试，只快进、必须在 dev 历史上、落后或分叉 NO-PROMOTE 退 0；由新增的 `.github/workflows/internal-track.yml` 调用，`release_tracks.py` 不改。该工作流由 `workflow_run`（gate，completed）触发，仅当 `conclusion == success`、`event == push`、`head_branch == dev`；用 release App token（track-tags ruleset 的 Integration 绕过者）推进；独立并发组、不取消。不放进 `gate.yml`，避免 PR 路径接触 App 私钥。先红后绿测试。
+  2. internal tag 前进后自动 stage+publish internal wheel，节流为每日一次，取当日最后一个已推进的 internal SHA。
+- 手工发布与 mover 赛跑：第 1 步合入后，internal tag 会随 dev 前进；手工派发的 internal `wheel-release` 若在 stage 与 publish 之间遇到 tag 前进，`require_current_track` 报 `stale run` 并在上传/写清单前中止，轨道与 R2 不会被写坏。处置：不重试旧 stage；以当时 internal tag 的 SHA 重新 stage 再 publish；第 2 步上线后原则上不再手工发布 internal，确需手工时先确认 tag 当前值。不得为此临时停用 mover 或手工回拨 tag。
+- 规避：在第 1 步合入前，internal 推进只能由管理员按 owner 批准手工移动 tag，再手工派发 `wheel-release`（stage→publish）。
+- 依据：上述文件与 2026-12-07 的手工推进和发布记录（KP-255）。
 - 负责人：发布线。
 
 ## KP-260 强制 DERP 时 Tailcat 服务端重绑后关闭挂起
