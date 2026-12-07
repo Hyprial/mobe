@@ -40,7 +40,6 @@ name: pr-hygiene
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
-    branches: [dev, main]
 
 permissions:
   contents: read

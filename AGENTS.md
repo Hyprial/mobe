@@ -125,6 +125,15 @@ mock 数据只有一个来源（owner 2026-11-15）：例子只在契约 `contra
 - 从目标分支新 head 建短分支；分支名用 `<type>/<slug>`（type 与提交类型同一套：`feat/fix/docs/test/refactor/ci/design/intg…`）；
   conventional commit（`feat/fix/docs/test/refactor: …`），每个提交可读、可测试。
   `.agents/hooks/branch-name-hint.py` 会在建分支时提醒不合规的名字（只提醒、不阻断）。
+- 单个 PR 的手写 diff 须在架构评审预算内（当前 110,000 个序列化字符）。大范围手写改动拆成
+  stacked PR，首层以 dev 为 base，每个后续 PR 以上一层分支为 base，自底向上合入。
+  架构评审使用各 PR 的实际 base 计算差异。改 base 后重新运行评审。
+- [声明的生成物](scripts/ci/architecture-review-generated.json) 由同一 PR 的生成器或契约输入改动复现，
+  CI 核对生成结果与提交字节一致。这些输出不计入手写预算；新增清单路径须接受评审，合入后才生效。
+- 改名、搬迁、codemod 和 import 重写等机械改动，在 PR 中声明工具与参数，复用
+  [LibCST 工具链](docs/design/ast-migration-toolchain-2026-12-03.md)。CI 在实际 base 上重放，
+  逐字节核对可匹配的机械改动。架构评审对这些改动使用 AST 摘要，涵盖符号映射、import 重写计数、
+  模块边界和公共面变化及残余路径。残余手写 diff 仍须评审并计入预算。
 - PR 正文写动机、改动、验证命令与实测结果；未测项显式写 UNKNOWN 或 BLOCKED。
 - 改变已发布字段语义（JSON 键、诊断字段、事件名、错误码）须同步 `contract/`，否则 PR 正文写
   `Contract-Impact: <放行理由>`（CI 门：`scripts/verify/check_contract_impact.py`）。

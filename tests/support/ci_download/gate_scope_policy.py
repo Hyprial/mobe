@@ -8,7 +8,8 @@ The publish job of pypi-publish.yml may hold id-token: write to exchange an
 OpenID Connect token with PyPI in the approval-gated environment pypi
 (owner 2026-12-03, D2 in docs/design/pypi-release-stable-2026-12-03.md).
 The evaluate job of architecture-review.yml may hold statuses: write to
-publish a commit status (owner approval for #222).
+publish a commit status (owner approval for #222), and actions: read to
+verify generated output checks for the exact PR head and base.
 """
 
 from __future__ import annotations
@@ -182,8 +183,8 @@ def required_trigger_offenders(documents: dict[str, dict[str, Any]]) -> list[Fin
     if push_branches != BACKSTOP_BRANCHES:
         found.append(Finding(GATE_FILE, 0, f"on.push.branches is {sorted(push_branches)}, must be exactly {sorted(BACKSTOP_BRANCHES)}"))
     gate_branches = trigger_values(gate, "pull_request", "branches")
-    if gate_branches != BACKSTOP_BRANCHES:
-        found.append(Finding(GATE_FILE, 0, f"on.pull_request.branches is {sorted(gate_branches or [])}, must be {sorted(BACKSTOP_BRANCHES)}"))
+    if 'branches' in (triggers(gate).get('pull_request') or {}):
+        found.append(Finding(GATE_FILE, 0, f"on.pull_request.branches is {sorted(gate_branches or [])}, must cover all PR bases"))
     if trigger_names(hygiene) != {"pull_request"}:
         found.append(Finding(PR_HYGIENE_FILE, 0, f"triggers {sorted(trigger_names(hygiene))}, must be only pull_request"))
     hygiene_types = trigger_values(hygiene, "pull_request", "types")
@@ -237,10 +238,12 @@ def oidc_grant_allowed(name: str, job_name: str, job: dict[str, Any], scope: str
     return scope == "id-token" and level == "write" and expected is not None and environment_name(job) == expected
 
 
-def commit_status_grant_allowed(name: str, job_name: str, scope: str, level: Any) -> bool:
-    """Return whether a grant is the architecture review commit status exception."""
+def architecture_review_grant_allowed(name: str, job_name: str, scope: str, level: Any) -> bool:
+    """Permit reading gate evidence and publishing the verdict only in the trusted evaluator."""
 
-    return (name, job_name, scope, level) == ("architecture-review.yml", "evaluate", "statuses", "write")
+    return (name, job_name) == ("architecture-review.yml", "evaluate") and (scope, level) in (
+        ("statuses", "write"), ("actions", "read")
+    )
 
 
 def release_grant_allowed(document: dict[str, Any], name: str, job_name: str, job: dict[str, Any], scope: str, level: Any) -> bool:
@@ -274,7 +277,7 @@ def job_permission_offenders(document: dict[str, Any], name: str) -> list[Findin
         for scope, level in declared.items():
             if release_grant_allowed(document, name, job_name, job, scope, level):
                 continue
-            if oidc_grant_allowed(name, job_name, job, scope, level) or commit_status_grant_allowed(
+            if oidc_grant_allowed(name, job_name, job, scope, level) or architecture_review_grant_allowed(
                 name, job_name, scope, level
             ):
                 continue
