@@ -3,9 +3,17 @@
 #   the old daemon stay as they are.  On the new daemon the retired entry is
 #   gone, so nothing after the upgrade registers a session by hand.
 # - The session agent the old daemon registered runs again on the new daemon
-#   the way production runs it: its personality is rebound to the
-#   credential-free fake Codex member (``_fake_codex_member``) and ``agent
-#   start --headless`` mints a fresh session.  Continuity is the same id
+#   the way production runs it: the old CLI's ``agent create --config``
+#   binds it to the credential-free fake Codex member's personality
+#   (``_fake_codex_member``) before ``session.register``, and on the new
+#   daemon ``agent start --headless`` mints a fresh session.  An agent that
+#   ``session.register`` created implicitly has no configuration binding,
+#   and ``agent config rebind`` only replaces an existing one
+#   (AGENT_CONFIG_REBIND_NO_BINDING), so the binding comes from creation on
+#   the old side, not a rebind on the new side.  The agent's working
+#   directory is its own ``session-member-cwd`` on both sides, because a
+#   config directory must not contain, be contained by, or alias the cwd
+#   (the scenario root holds the personality).  Continuity is the same id
 #   address (whoami against the migrated identity) under a fresh generation,
 #   visible among the daemon's agents; headless members are not interactive
 #   sessions, so ``interactiveSessions`` is not where to look.
@@ -43,6 +51,15 @@
 #   continuity checks go on.  The overall verdict stays BLOCKED, never PASS.
 #   Every other upgrade failure is still a FAIL.  The product is unchanged
 #   (KP-237); the real account-home check belongs to release acceptance.
+# - Workaround, not product behaviour (t1rd ruling, 2026-12-07, KP-238):
+#   right before the upgrade the runner ends the session agent's interactive
+#   session with the old release's own ``session.unregister``.  Otherwise the
+#   upgraded daemon keeps that session as an interactive desired row with no
+#   carrier, which never becomes quiescent (run 9 of S8b saw ``agent config
+#   rebind`` refused with AGENT_CONFIG_REBIND_NOT_QUIESCENT); the only
+#   candidate call that clears it, ``session.unregister``, is retired by S9,
+#   which also deletes that storage.  S9's acceptance removes this workaround
+#   and requires the session agent's restart here to pass without it.
 """Private scenario implementation; the entry owns configuration and patch seams.
 
 The explicit live entry mapping avoids a second cache or copied runtime state.
@@ -306,11 +323,20 @@ def main(_entry: dict[str, Any], /):
                 )
 
             # --- interactive session registered ---------------------------- #
+            session_cwd = root / "session-member-cwd"
+            session_cwd.mkdir(mode=0o700)
+            created = _entry['mobe'](executable, [
+                "agent", "create", "--name", _entry['SESSION_ACTOR'],
+                "--cwd", str(session_cwd),
+                "--config", str(member_personality), "--json",
+            ], env)
+            if created.get("ok") is False:
+                raise AssertionError(f"the old CLI did not create the session agent: {created}")
             ref1 = f"sref-{_entry['uuid4']()}"
             reg1 = _entry['ipc'](state, "session.register", {
                 "actor": _entry['SESSION_ACTOR'], "sessionRef": ref1,
                 "command": [_entry['sys'].executable, "-c", "pass"],
-                "cwd": str(root), "source": "e2e-upgrade-continuity", "runtime": "pi",
+                "cwd": str(session_cwd), "source": "e2e-upgrade-continuity", "runtime": "pi",
             })
             if reg1.get("registered") is not True:
                 raise AssertionError(f"session did not register: {reg1}")
@@ -414,6 +440,20 @@ def main(_entry: dict[str, Any], /):
                 state, installed_python, env, owner=owner, machine=node_id,
                 names=identity_names,
             )
+
+            unregistered = _entry['ipc'](state, "session.unregister", {
+                "actor": _entry['SESSION_ACTOR'], "sessionRef": ref1,
+            })
+            if unregistered.get("unregistered") is not True:
+                raise AssertionError(
+                    f"the old daemon did not end the session agent's session: {unregistered}"
+                )
+            if any(s.get("sessionRef") == ref1
+                   for s in _entry['ps'](env).get("interactiveSessions", [])):  # type: ignore[union-attr]
+                raise AssertionError("the ended session agent session is still listed")
+            report.add("NOTE", "session-ended-before-upgrade",
+                       "workaround (KP-238): the old release's session.unregister ended "
+                       f"sessionRef={ref1[:14]} before the upgrade")
 
             # --- upgrade and automatically restart the running deployment -- #
             _entry['_set_phase'](old_channel_phase, "upgrade-auto-restart")
@@ -628,13 +668,7 @@ def main(_entry: dict[str, Any], /):
             report.add("PASS", "connectors-recovered",
                        f"{len(_entry['ADAPTER_NAMES'])} adapters online with fresh PIDs after upgrade")
 
-            session_cwd = root / "session-member-cwd"
-            session_cwd.mkdir(mode=0o700)
             session_uri = identities[_entry['SESSION_ACTOR']]['current']['uri']
-            _entry['mobe'](executable, [
-                "agent", "config", "rebind", _entry['SESSION_ACTOR'],
-                "--source", str(member_personality), "--json",
-            ], env)
             started_at = _entry['time'].time()
             started = _entry['mobe'](
                 executable, list(start_arguments(_entry['SESSION_ACTOR'], session_cwd)), env
