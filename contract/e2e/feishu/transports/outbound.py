@@ -1,3 +1,13 @@
+# Decision notes (S8b, 2026-12-07, t1rd ruling A applied to the remaining runners):
+# - A sender name alone has no file-read authority, so the outbound send runs
+#   under a session whose cwd holds the attachment.  That session is now the
+#   one the daemon mints when it starts the sender as a headless fake Codex
+#   member with ``--cwd`` at the outbound workspace (``_fake_codex_member``),
+#   not one registered through the retired ``session.register``.  An
+#   ``agent attach`` identity would not do: it has no session and so no cwd
+#   to read the attachment from.
+# - The fake member settles nothing and needs no network; the outbound
+#   daemon's Lark gateway and credentials are untouched by this change.
 """E2E-004 transports / outbound; explicit callbacks keep entrypoint seams live."""
 
 from __future__ import annotations
@@ -9,9 +19,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
-from _daemon_runner import IsolatedDaemon
+from _fake_codex_member import MEMBER_START_TIMEOUT, install_fake_codex, minted_session, start_arguments
 from feishu.evidence import ContractBlocked, ContractFailure, safe_cli_error
 
 
@@ -133,39 +142,36 @@ def prepare_outbound_daemon(
         == (Path.home() / ".mobe").resolve()
     ):
         raise ContractFailure("outbound E2E home resolved to the real ~/.mobe")
+    personality = install_fake_codex(daemon_root, environment)
     version = _ports.mobe_cli(executable, environment, "version", "--json")
     _ports.mobe_cli(executable, environment, "init", "--json", timeout=150.0)
     # resolve-or-reject (Allen b): the outbound send's sender must be a
     # registered identity on this daemon.  Disposable home, so no teardown
     # cleanup is needed beyond stopping the daemon.
-    _ports.mobe_cli(
+    created = _ports.mobe_cli(
         executable,
         environment,
         "agent",
         "create",
         "--name",
         _ports.OUTBOUND_SENDER,
+        "--config",
+        str(personality),
         "--json",
     )
-    # A sender name alone has no file-read authority. Bind the public CLI
-    # to a disposable session whose cwd contains the outbound attachment.
-    session_ref = uuid4().hex
-    session = IsolatedDaemon(
-        executable, daemon_root, environment["MOBE_NODE_ID"]
-    ).request(
-        "session.register",
-        {
-            "actor": _ports.OUTBOUND_SENDER,
-            "sessionRef": session_ref,
-            "cwd": str(workspace.resolve()),
-            "command": ["e2e004-outbound-driver"],
-            "source": "e2e",
-            "runtime": "e2e_interactive",
-        },
-    )
-    actor = session.get("actor")
+    agent = created.get("agent") if isinstance(created, dict) else None
+    actor = agent.get("uri") if isinstance(agent, dict) else None
     if not isinstance(actor, str) or not actor:
-        raise ContractFailure("outbound session registration returned no actor")
+        raise ContractFailure("outbound sender create returned no agent uri")
+    started = _ports.mobe_cli(
+        executable,
+        environment,
+        *start_arguments(_ports.OUTBOUND_SENDER, workspace.resolve()),
+        timeout=MEMBER_START_TIMEOUT,
+    )
+    if started.get("running") is not True:
+        raise ContractFailure("outbound sender member did not start")
+    session_ref = minted_session(daemon_root, actor)
     _bind_sender_cell(executable, environment, root, _ports=_ports)
     environment["MOBE_WORKER_ACTOR"] = actor
     environment["MOBE_WORKER_SESSION_REF"] = session_ref

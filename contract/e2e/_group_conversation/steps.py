@@ -1,10 +1,20 @@
 # Decision notes (E2E-031, 2026-11-19):
-# - The agents of the base stage are plain agents with one registered channel
-#   session each.  An agent's turn is what its harness
-#   would run from its shell: the public CLI under that agent's verified
-#   session (MOBE_WORKER_ACTOR / MOBE_WORKER_SESSION_REF).  An agent send
-#   without that pair is refused SENDER_NOT_AUTHENTICATED, so the pair is the
-#   agent's identity here, not a shortcut.
+# - The agents of the base stage are daemon-started headless members.  An
+#   agent's turn is what its harness would run from its shell: the public CLI
+#   under that agent's verified session (MOBE_WORKER_ACTOR /
+#   MOBE_WORKER_SESSION_REF).  An agent send without that pair is refused
+#   SENDER_NOT_AUTHENTICATED, so the pair is the agent's identity here, not a
+#   shortcut.
+# - S8b (2026-12-07, t1rd ruling A applied to the remaining runners): the pair
+#   is the one the daemon minted when ``agent start codex --headless``
+#   launched the member, not one registered through the retired
+#   ``session.register`` and kept alive by a heartbeat thread.  The harness is
+#   the deterministic fake codex in plain ``complete`` mode; it settles no
+#   row, so a row stays pending until the agent's own CLI reply or ack.
+#   ``agent attach`` was tried first and does not fit: an attached agent acts
+#   only through the operator form, and a group entry written that way is
+#   authored by the owner, not the agent.  After the GC-08 restart the daemon
+#   resumes each member under a fresh pair, which the runner takes.
 # - The owner writes as ``user:<owner>`` from the operator CLI.
 # - The restart is graceful (``daemon stop`` then ``init``); the restart pass
 #   has run when ``conversation.group_catch_up_done`` appears once more in the
@@ -15,9 +25,10 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
-from .cli import SessionHeartbeat, pending_rows
+from .cli import pending_rows
 
 from .fixture import (
     Expected,
@@ -46,7 +57,7 @@ class World:
     daemon: Any
     owner: str
     nonce: str
-    heartbeat: SessionHeartbeat
+    personality: Path
     agents: dict[str, str] = field(default_factory=dict)
     sessions: dict[str, str] = field(default_factory=dict)
     group: Group = field(default_factory=Group)
@@ -67,11 +78,9 @@ class World:
         return {"MOBE_WORKER_ACTOR": uri, "MOBE_WORKER_SESSION_REF": self.sessions[uri]}
 
     def as_agent(self, name: str, *args: str) -> dict[str, Any]:
-        self.heartbeat.check()
         return run_json(self.daemon, *args, env=self.worker_env(name))
 
     def pending(self, name: str) -> list[dict[str, Any]]:
-        self.heartbeat.check()
         uri = self.agents[name]
         return pending_rows(self.daemon, uri, self.sessions[uri])
 
@@ -179,21 +188,20 @@ def setup(world: World, names: tuple[str, ...]) -> None:
     from .cli import agent_uri
 
     for name in names:
-        world.daemon.command("agent", "create", "--name", name, "--json")
+        world.daemon.command("agent", "create", "--name", name, "--config",
+                             str(world.personality), "--json")
         world.agents[name] = agent_uri(world.daemon, name)
     evidence("GC-00", agents=world.agents)
 
 
 def sessions(world: World) -> None:
-    """GC-00b: one verified channel session per agent, kept alive by the heartbeat thread."""
+    """GC-00b: each agent runs as a daemon-started member under the session the daemon minted."""
 
-    from .cli import register_session
+    from .cli import start_member, worker_session
 
     for name, uri in world.agents.items():
-        session_ref = f"{name.lower()}-{world.nonce[:8]}"
-        register_session(world.daemon, uri, session_ref, world.daemon.root / f"{name.lower()}-cwd")
-        world.sessions[uri] = session_ref
-    world.heartbeat.start()
+        start_member(world.daemon, name, world.daemon.root / f"{name.lower()}-cwd")
+        world.sessions[uri] = worker_session(world.daemon, uri)
     evidence("GC-00b", sessions=sorted(world.sessions.values()))
 
 
@@ -408,11 +416,14 @@ def gc08_restart(world: World) -> None:
     done_before = daemon_log_count(world.daemon, CATCH_UP_DONE)
     snapshot = sorted(row["message_id"] for row in durable_rows(world.daemon, world.group.group_id))
     world.remember_pid()
-    world.heartbeat.stop()
+    stopped_at = time.time()
     world.daemon.stop()
     world.daemon.wait_stopped()
     world.daemon.start()
-    world.heartbeat.reconnect()
+    from .cli import worker_session
+
+    for uri in world.agents.values():
+        world.sessions[uri] = worker_session(world.daemon, uri, after=stopped_at)
     wait_for("the restart pass to finish", lambda: daemon_log_count(world.daemon, CATCH_UP_DONE),
              lambda count: count > done_before, timeout=RESTART_PASS_TIMEOUT)
     world.remember_pid()
@@ -436,7 +447,8 @@ def gc08_restart(world: World) -> None:
         raise Expected("message history: replies to M4", f"exactly [{reply_id}]", replies)
     require_ok("message ack <M4 row> --from C", world.as_agent(
         "C", "message", "ack", before["C"], "--from", world.agents["C"]))
-    evidence("GC-08", entry=entry_id, rows=before, reply=reply_id)
+    evidence("GC-08", entry=entry_id, rows=before, reply=reply_id,
+             sessions=sorted(world.sessions.values()))
 
 
 def gc09_one_to_one(world: World) -> None:
