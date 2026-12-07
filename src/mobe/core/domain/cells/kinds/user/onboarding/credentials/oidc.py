@@ -12,6 +12,12 @@ Discovery, device, token and refresh requests all treat a 3xx as
 supply the discovery document or a token answer that the refresh single flight
 would write back over the stored login.  The legacy login client already opens
 with ``follow_redirects=False``.
+
+Decision (logout revocation, t1rd 2026-12-08): discovery may publish an RFC
+7009 ``revocation_endpoint``.  It is optional, so an issuer without one still
+completes discovery; a value on another origin than the issuer is treated as
+missing.  ``revoke_refresh_token`` posts the RFC 7009 form through the same
+redirect-refusing opener and returns only the HTTP status.
 """
 
 from __future__ import annotations
@@ -53,6 +59,7 @@ class OidcEndpoints:
     device_authorization_endpoint: str
     token_endpoint: str
     userinfo_endpoint: str
+    revocation_endpoint: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -226,7 +233,31 @@ class OidcClient:
                     data={key: value, "issuer": profile.issuer},
                 )
             endpoints[key] = value
+        revocation = discovery.get("revocation_endpoint")
+        if isinstance(revocation, str) and _origin(revocation) == issuer_origin:
+            endpoints["revocation_endpoint"] = revocation
         return OidcEndpoints(**endpoints)
+
+    def revoke_refresh_token(
+        self,
+        url: str,
+        *,
+        token: str,
+        client_id: str,
+        timeout: float | None = None,
+    ) -> int:
+        """POST one RFC 7009 revocation; return the HTTP status, never the body."""
+
+        status, _payload = self.request_json(
+            url,
+            data={
+                "token": token,
+                "token_type_hint": "refresh_token",
+                "client_id": client_id,
+            },
+            timeout=timeout,
+        )
+        return status
 
     def request_device_authorization(
         self,

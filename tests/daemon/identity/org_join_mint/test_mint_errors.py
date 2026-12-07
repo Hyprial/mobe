@@ -9,9 +9,15 @@ Decisions recorded here instead of inline:
   ``tests/shell/login/refresh/test_single_flight.py``), so a second mint sends
   the same stored value again and is refused again: ``[FIRST, FIRST]``
   (t257, 2026-12-07).  Only a lost answer forbids any replay.
-* A lost answer surfaces first as ``IssuerUnavailable`` (a network failure);
-  the next mint is ``NotLoggedIn`` because the intent still names the stored
-  token.
+* Mint mapping (t1rd 2026-12-08, ruling A): once the refresh intent is on
+  disk, every failure is ``NotLoggedIn("relogin-required")`` on the first
+  mint -- a lost answer, a token 3xx, 5xx or timeout -- because the next mint
+  would be ``REFRESH_INTERRUPTED`` anyway.  Failures before the intent is
+  written (discovery failure including a discovery 3xx, an unreachable
+  issuer, a busy lock) stay ``IssuerUnavailable`` and send no token request.
+  An intent naming another
+  token (left by an earlier login) is cleared before discovery, so it never
+  turns a discovery failure into ``relogin-required``.
 * When the issuer answered and rotated but the ``id_token`` is missing or does
   not verify, the rotated refresh must already be written back, otherwise the
   next mint would replay a revoked token.
@@ -78,8 +84,9 @@ def test_lost_answer_is_never_replayed(tmp_path: Path) -> None:
     with MintingIssuer() as issuer:
         home = seed_home(tmp_path, issuer.issuer)
         issuer.state.drop_responses = 1
-        with pytest.raises(org.IssuerUnavailable):
+        with pytest.raises(org.NotLoggedIn) as first:
             mint(home, issuer=issuer.issuer, keys=issuer.keys())
+        assert first.value.detail == "relogin-required"
         assert issuer.current == REFRESH_PREFIX + "1"
 
         with pytest.raises(org.NotLoggedIn):
@@ -91,14 +98,51 @@ def test_lost_answer_is_never_replayed(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("status", [500, 502, 503])
-def test_server_error_is_issuer_unavailable(tmp_path: Path, status: int) -> None:
+def test_server_error_is_relogin_required(tmp_path: Path, status: int) -> None:
     org = org_errors()
     with MintingIssuer() as issuer:
         home = seed_home(tmp_path, issuer.issuer)
         issuer.state.token_status_override = status
+        with pytest.raises(org.NotLoggedIn) as refused:
+            mint(home, issuer=issuer.issuer, keys=issuer.keys())
+        assert refused.value.detail == "relogin-required"
+        assert issuer.received == [FIRST_REFRESH]
+        assert local_refresh(home) == FIRST_REFRESH
+
+
+def test_token_redirect_is_relogin_required(tmp_path: Path) -> None:
+    org = org_errors()
+    with MintingIssuer() as issuer:
+        home = seed_home(tmp_path, issuer.issuer)
+        issuer.state.token_redirect = True
+        with pytest.raises(org.NotLoggedIn) as refused:
+            mint(home, issuer=issuer.issuer, keys=issuer.keys())
+        assert refused.value.detail == "relogin-required"
+        assert issuer.received == [FIRST_REFRESH]
+        assert local_refresh(home) == FIRST_REFRESH
+
+
+def test_token_timeout_is_relogin_required(tmp_path: Path) -> None:
+    org = org_errors()
+    with MintingIssuer() as issuer:
+        home = seed_home(tmp_path, issuer.issuer)
+        issuer.state.token_delay = 2.0
+        with pytest.raises(org.NotLoggedIn) as refused:
+            mint(home, issuer=issuer.issuer, keys=issuer.keys(), timeout=1.0)
+        assert refused.value.detail == "relogin-required"
+        assert issuer.received == [FIRST_REFRESH]
+        assert local_refresh(home) == FIRST_REFRESH
+
+
+def test_discovery_redirect_is_issuer_unavailable(tmp_path: Path) -> None:
+    org = org_errors()
+    with MintingIssuer() as issuer:
+        home = seed_home(tmp_path, issuer.issuer)
+        issuer.state.discovery_redirect = True
         with pytest.raises(org.IssuerUnavailable):
             mint(home, issuer=issuer.issuer, keys=issuer.keys())
-        assert issuer.received == [FIRST_REFRESH]
+        assert issuer.received == []
+        assert local_refresh(home) == FIRST_REFRESH
 
 
 def test_discovery_down_is_issuer_unavailable(tmp_path: Path) -> None:
@@ -192,4 +236,24 @@ def test_credential_of_another_issuer_is_principal_mismatch(tmp_path: Path) -> N
             mint(home, issuer=issuer.issuer, keys=issuer.keys())
         assert issuer.received == []
         assert other.received == []
+        assert local_refresh(home) == FIRST_REFRESH
+
+
+def test_stale_intent_of_another_token_does_not_turn_discovery_failure_into_relogin(
+    tmp_path: Path,
+) -> None:
+    import hashlib
+    import json
+
+    org = org_errors()
+    with MintingIssuer() as issuer:
+        home = seed_home(tmp_path, issuer.issuer)
+        stale = hashlib.sha256(b"refresh-of-an-earlier-login").hexdigest()
+        intent = home / "secrets" / "refresh-intent.json"
+        intent.write_text(json.dumps({"version": 1, "refreshTokenSha256": stale}))
+        intent.chmod(0o600)
+        issuer.state.discovery_down = True
+        with pytest.raises(org.IssuerUnavailable):
+            mint(home, issuer=issuer.issuer, keys=issuer.keys())
+        assert issuer.received == []
         assert local_refresh(home) == FIRST_REFRESH

@@ -19,6 +19,13 @@ Decisions recorded here instead of inline:
 * ``mint`` builds a fresh ``IdentityCredentialService`` for every call and
   looks the method up at call time, so a missing implementation fails each
   test on its own instead of breaking collection.
+* ``token_redirect`` / ``discovery_redirect`` answer the token request or the
+  discovery document with a 302 to ``/elsewhere``; the token request is
+  logged in ``received`` before the redirect, so the count still shows that
+  the refresh left (KP-273 and the mint mapping, t1rd 2026-12-08).
+* Handler threads are not daemon threads, so ``server_close`` joins a delayed
+  token answer the client already gave up on and its socket is closed before
+  the test ends (the suite's fd-hygiene check).
 * ``uid`` is ``"u." + sub``: the org verifier compares ``expected_uid`` with
   that form and returns it as ``VerifiedPrincipal.uid``.
 """
@@ -128,6 +135,8 @@ class IssuerState:
     drop_responses: int = 0
     token_status_override: int | None = None
     discovery_down: bool = False
+    discovery_redirect: bool = False
+    token_redirect: bool = False
     id_token: IdTokenShape = field(default_factory=IdTokenShape)
     issued_id_tokens: list[str] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
@@ -139,7 +148,7 @@ class MintingIssuer:
     def __init__(self) -> None:
         self.state = IssuerState()
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
-        self._server.daemon_threads = True
+        self._server.daemon_threads = False
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
 
     def __enter__(self) -> "MintingIssuer":
@@ -235,12 +244,21 @@ class MintingIssuer:
                 self.end_headers()
                 self.wfile.write(raw)
 
+            def _redirect(self) -> None:
+                self.send_response(302)
+                self.send_header("Location", fake.issuer + "/elsewhere")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
             def do_GET(self) -> None:  # noqa: N802 - http.server name
                 if urlsplit(self.path).path != "/.well-known/openid-configuration":
                     self._send(404, {"error": "not_found"})
                     return
                 if fake.state.discovery_down:
                     self._send(503, ERROR_BODY, "text/html")
+                    return
+                if fake.state.discovery_redirect:
+                    self._redirect()
                     return
                 base = fake.issuer
                 self._send(200, {
@@ -262,6 +280,9 @@ class MintingIssuer:
                 if delay:
                     time.sleep(delay)
                 with state.lock:
+                    if state.token_redirect:
+                        self._redirect()
+                        return
                     if state.token_status_override is not None:
                         self._send(state.token_status_override, ERROR_BODY, "text/html")
                         return
