@@ -186,6 +186,7 @@
 | KP-205 | 已接受但未完成的 stop 用例偶发未呈现 `stopping` | 修复候选，本机通过，待托管 Gate |
 | KP-210 | 双节点会话读取测试中，第二节点显式加入并推进一个扫描周期后，会话列表偶发为空 | 暂不修，根因 UNKNOWN，保留断言并在复现时取证 |
 | KP-211 | POSIX 上只改 `HOME` 跑 pytest，服务单元保护检查仍会枚举宿主账号的服务目录 | 已用夹具 home 隔离，本机与托管 Windows 红绿通过，待晋级 |
+| KP-216 | org join 重试用例偶发在重试之前就抛出 `not-a-member: supplier went offline` | 暂不修，根因 UNKNOWN，保留断言，复现时查根因 |
 | KP-223 | 跨设备模型服务授权依赖 Magpie 授权方在转发路径上严格鉴权，撤销与到期能否生效未证明 | 已关闭（负责人 2026-12-07：模型服务的授权由 mobe service grant 负责，Magpie key 不作授权边界，不需要上游约定；已知后果见正文） |
 | KP-234 | 并发 `agent start` 不同 agent 时误报 `AGENT_VERSION_CONFLICT` 并丢失 `lastSessionId` | 已修复（快照交换改为按 agent 判定；8 路并发启动回归测试） |
 | KP-235 | 在线成员越多 `agent start` 结算越慢，约 50 个成员时并发启动触发 `PORT_OVERLOADED` / `SUBMIT_OUTCOME_UNKNOWN` | 已修复（agent 变更只 reconcile 被变更的 agent；E2E-021 恢复 8 路并发与 240 秒） |
@@ -2191,6 +2192,18 @@
 - 决定：core-restructure 的候选让保护检查使用显式夹具 home。POSIX 保留描述符相对路径与禁止跟随符号链接的检查；Windows 枚举时持有组件句柄并使用 SDK 的 `FILE_FLAG_OPEN_REPARSE_POINT`。
 - 实测：Windows 托管红验 `47496386253` 出现 15 项缺少 pywin32 常量的 setup ERROR。绿验 `47497506939` 为 15 PASS、6 项 POSIX 符号链接用例按预期跳过、零 ERROR。#275 首个 Windows smoke `47500269180` 五项作业均通过。
 - 负责人：core-restructure 线。
+
+## KP-216 org join 重试用例偶发在重试之前就抛出 `not-a-member: supplier went offline`
+
+- 用例 `tests/daemon/orgfs/join/test_supplier_presence.py::test_org_join_retries_mid_page_presence_loss_without_half_joined_state[callbacks-incomplete-2]`。
+- 现象：用例在第 142 行调用 `OrgNetworkService._join_with_retry`。预期是第一次 join 因 holder 中途离线而失败，注入的 `sleep` 被调用一次并恢复 presence，第二次 join 成功。实际上 `OrgFsError: not-a-member: supplier went offline` 直接从 `_join_with_retry` 抛出（经 `OrgFsRuntime._ask_lifecycle` 转抛），用例失败。日志只打印了错误码和消息，没有打印 `details`，所以 `reason` 字段未知。
+- 依据：2026-12-07 #383（不改 `src/`）的 Gate `47812524576` 第 1 次尝试，`pytest (3)` job `146606332986`：本分片 1 failed、8076 passed。用 `--failed` 只重跑失败作业的第 2 次尝试通过。该 job 的日志没有这条用例的耗时。
+- 影响：目前只见于这条测试，CI 分片偶发变红。如果生产路径上存在同一机制，org join 会在可重试的 holder 离线后直接失败而不重试；对用户的实际影响为 UNKNOWN。
+- 候选机制（都未证明）：
+  - (a) 截止时间：用例的 `join_timeout_seconds=1.0`。`_join_with_retry` 遇到可重试的错误（`reason` 为 `supplier-not-online`）时，如果第一次 join 本身已耗尽 1 秒，就不再 `sleep`，直接抛出。CI 分片负载重时，第一次 join 可能超过 1 秒。
+  - (b) presence 检查前后不一致：`composition/state/sync.py` 中，第一次检查 `_supplier_online(holder)` 为假时，才生成这条消息的错误；`_join_error` 随后会再查一次 `_supplier_online`。两次检查之间如果 supplier 恢复在线，生成的错误码仍是 `not-a-member`、消息不变，但不带 `reason: supplier-not-online`，`_join_with_retry` 会把它当作不可重试并立即抛出。`callbacks-incomplete` 这一类中断由 reader 的传输重建引起，重建可能在用例调用 `recover()` 之前自行完成，这与只在 `callbacks-incomplete` 参数上失败相符，但只出现过一次，不足为证。
+- 规避与决定：暂不修，保留原断言；再次复现时查根因（2026-12-07 决定）。复现时先取 `details`（有没有 `reason`）和第一次 join 的耗时，前者区分 (b)，后者区分 (a)。不靠放宽断言或只加大超时来消除失败。
+- 负责人：org-cell 线。
 
 ## KP-220 pytest shard 1 在 99% 时超时，缺少四个用例的完成记录
 
