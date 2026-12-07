@@ -8,12 +8,14 @@
 //!   embedded PSK) live exclusively in `SecretVault` and are never written to
 //!   `known-hosts.json` or serialized into `ShellState`.
 
+pub mod controller;
 pub mod tailcat_transport;
 pub mod types;
 pub mod vault;
 pub mod vault_android;
 pub mod vault_ios;
 
+pub use controller::{MobileController, MobileControllerConfig};
 pub use mobe_client_core::AtomicJsonStore;
 pub use tailcat_transport::{format_master_private_key, map_tailcat_error};
 #[cfg(feature = "native-tailcat")]
