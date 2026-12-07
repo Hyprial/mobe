@@ -1,6 +1,6 @@
 # 模型绑定与 GUI 的 Magpie 替代设计及实施台账
 
-- 日期：2026-12-03；状态：WIP，初稿固定 `d3c541a` 独立设计评审 PASS；S1 已由 Magpie 线 #268 交付，S2 已完成本地实现并通过本线固定 SHA 复评，S3 API/契约网关第一片已完成两轮固定 SHA 复评 PASS，完整 GUI 用户旅程仍未完成（见第 7、8、10 节）。
+- 日期：2026-12-03；状态：WIP，初稿固定 `d3c541a` 独立设计评审 PASS；S1 已由 Magpie 线 #268 交付，S2 已完成本地实现并通过本线固定 SHA 复评，S3 API/契约网关与首个 live-create 表单接线片已完成固定 SHA 复评 PASS，完整 GUI 用户旅程仍未完成（见第 7、8、10 节）。
 - 开发：codex-gui-orgs-review；独立评审：cc-gui-orgs。
 - 基线：`dev@4996472318ea17210040022247edb9c9e76e0220`；仓库：[Hyprial/mobe](https://github.com/Hyprial/mobe)。
 - 责任交还：负责人 2026-12-03 指示将 #84/#85/#86 的模型绑定与 GUI 后续交还原开发位；Magpie provider 管理和模型网关服务授权适配仍由 #97 线负责。
@@ -155,7 +155,7 @@ S1 只交可独立测试的新格式与端口实现，不切换现行公开配�
 |---|---|---|---|---|
 | S1 | daemon Agent Runtime：无凭据绑定格式、存储和恢复、Cell 协调端口、销毁与启动准入 | 设计对齐；主会话第 7 步后模型绑定工作的承接边界；所需最小骨架/Provider Port；人工格式切换方案 | CAS/回执/取消/并发销毁红绿；未知格式拒绝；不读旧凭据；架构负例 | 已由 Magpie 线 #268 合入 dev（`63cf17322761b76448c5be3ed4e479dfce591dd0`）；本线消费其固定接口和证据 |
 | S2 | daemon request + CLI：三 model 方法、显式 create/start/stop、公共 schema/errors/例子/生成物/命令清单 | S1；#233 的 `user.provider.*` 公开契约与 #97 Provider Port/adapter 装配 | 真实 IPC→同 handler 与 HTTP 对等；A8；部分创建恢复；CLI 只包装；真实隔离启动 | 实现 [#347](https://github.com/Hyprial/mobe/pull/347) 固定 `c700dd7020c48a5ba44c23f5f0cd056e49ef5552`，tree `aa8199a21bfc8f4a80ab9f6e5cddc5fde7f5fbe7`，base `8ddde25b5f1b6a8a74d620210f4d8442cb25cfe6`，13 文件；本地焦点与本线复评 PASS，native/真实 Pi BLOCKED，正式 CI/e2e 待后续 |
-| S3 | GUI：模型配置/恢复/启动；连接页改接 provider 管理；首启与预览能力修正 | #347 S2 合入；#233/#257 provider 契约；#281 的内置 membership gateway 删除；#341 目录诊断 | 完整用户旅程、共享页面/能力差异、真实浏览器与错误矩阵 | #281 已合入 `af76c6d9bc70b25e0b9f5a8fc9b573ff889c7a18`，#341 已合入 `f4fffee3c59436e0fca2f46ed6a68053139b6cb9`；本地 S2 重放后完成 S3 API/契约网关第一片，固定 `443ff1623c3b66e0597ba1a740d4761cc9fe4a63`，tree `15a2564ed4fbee7e05a546a7d109ead3680ee653`，base `71f1f52ae205f4d6849ffc2e263e0ea80bfb88d2`，6 文件、<50；本线 cc 复评 PASS。完整页面、provider 管理接线、真实浏览器/daemon/native、CI 与 Magpie 仍 UNKNOWN/BLOCKED，待 #347 合入 dev 后重定基线 |
+| S3 | GUI：模型配置/恢复/启动；连接页改接 provider 管理；首启与预览能力修正 | #347 S2 合入；#233/#257 provider 契约；#281 的内置 membership gateway 删除；#341 目录诊断 | 完整用户旅程、共享页面/能力差异、真实浏览器与错误矩阵 | #281 已合入 `af76c6d9bc70b25e0b9f5a8fc9b573ff889c7a18`，#341 已合入 `f4fffee3c59436e0fca2f46ed6a68053139b6cb9`；S3 API/契约网关与 live-create 表单第一片固定 `98c06ffc8bd3305ff61b8680f14faf64bb849414`，tree `283c92e72d57faddaeeb5693ddd392ae8c20241d`，base `71f1f52ae205f4d6849ffc2e263e0ea80bfb88d2`，8 文件、<50；显式非空 Pi/headless 模型选择发送逻辑 `modelConfiguration`，空模型与 `agy` 保留旧路径；本线 cc 复评该增量 PASS。完整页面、provider 管理接线、真实浏览器/daemon/native、CI 与 Magpie 仍 UNKNOWN/BLOCKED，待 #347 合入 dev 后重定基线 |
 | 收口 | 旧 PR 处置及本设计台账；#71 单独在新方案确定后关闭 | S1–S3 合入或明确替代；实际发布依赖完成 | merge SHA、剩余缺口、人工指南和真实验收逐项对照 | 待实施；不要求 #71 等到全部实现完成 |
 
 若 S2 的三 harness 接入或生成物超额，先在本表拆成独立可验证的片，不用“全部 UI 已完成”掩盖未接线的 harness。文件预算是计划，不是已统计 diff。
@@ -189,6 +189,8 @@ S3 第一小片固定树 `20248513627223cb6dc618aca95ffef4153792ed`（tree `d1e5
 
 S3 第一小片后续固定树 `443ff1623c3b66e0597ba1a740d4761cc9fe4a63`（tree `15a2564ed4fbee7e05a546a7d109ead3680ee653`，base `71f1f52ae205f4d6849ffc2e263e0ea80bfb88d2`，6 files，clean）补齐 `features/agents/index.ts` 的公共类型出口，并增加逻辑配置与旧字段同时输入的互斥回归、`schemaVersion=1` 回执负例。开发位与 cc-gui-orgs 独立复评均通过：typecheck、targeted Vitest `61 passed`、agents mutation `22 passed`、client reference、module boundaries、build、diff-check 均 PASS。对应 Draft PR 为 [#350](https://github.com/Hyprial/mobe/pull/350)，因远端 #347 历史与本地 S2 replay 不同，使用精确基线分支 `feat/model-binding-s3-base`；#347 合入 dev 后必须 rebase 并重新复评。原 S3 范围保持 PASS；缺失的非法回执分支测试、LocalGateway 实现、完整 GUI/HTTP host、真实 daemon/Pi/browser、CI/Magpie 仍分别记 P2/P3/UNKNOWN/BLOCKED，不能扩大为整片实现或真实验收 PASS。
 
+S3 live-create 表单增量固定树 `98c06ffc8bd3305ff61b8680f14faf64bb849414`（tree `283c92e72d57faddaeeb5693ddd392ae8c20241d`，base `71f1f52ae205f4d6849ffc2e263e0ea80bfb88d2`，8 files，clean）在上一片基础上让显式非空 Pi/headless 模型选择发送逻辑 `modelConfiguration`，并保留空模型与 `agy` 的旧路径兼容。独立复评覆盖 typecheck、targeted Vitest `79 passed`、AgentForm 回归 `94 passed`、agents mutation `22 passed`、client reference、module boundaries、build、diff-check，均 PASS。该增量已写入 [Draft PR #350](https://github.com/Hyprial/mobe/pull/350) 与本台账评论；GitHub 对该 head 尚无 workflow run，真实浏览器、daemon/HTTP、native/Pi、Magpie/provider 与完整 GUI 仍 UNKNOWN/BLOCKED。未来若 UI 开放非空 Claude/Codex 组合，需先补 daemon admission 能力，不能把当前 helper 的能力范围扩大解释为完整 S3。
+
 本线 cc 对 `8e8bf8d2`、`e226afb7` 和 `c700dd70` 的固定 SHA 复评确认逻辑绑定、部分创建、operationId、failed/cancelled 重放、生成物和 S2 scope 在声明范围内 PASS。HTTP/IPC create 错误矩阵、旧 v1/未知格式负例、`agent.model` 返回细节和遗留 `MODEL_AUTH_UNAVAILABLE` 清理保留为 P2 记录，不用开发位报告冒充独立 PASS。native/真实 Pi 因 Rust 1.93.1 环境缺失 BLOCKED；正式 CI、浏览器和真实 Magpie 仍 UNKNOWN。后续每片在此表补实际 PR、提交与结论，不提交重复全量日志。
 
 依赖核对（2026-12-07）：#233、#257、#268、#281、#341 均已合入；#281 的四处内置 membership gateway 删除和 #341 的 `doctor.model-catalog` 生成客户端由 S3 复用。#97/#142 本身仍是设计 PR，完整 Provider Port/adapter 的单一实施 head、owner 和 ETA 未固定；不把这些设计合入记录当作实现交付。
@@ -205,7 +207,7 @@ cc-gui-orgs 于 2026-12-03 15:59 UTC 对 `d3c541a3568e4c6a950ac9c4cf649ae4d8cc22
 | 部分创建的公开结果 | S2 固定 agentId、operationId、配置状态的封闭 schema；给出 GUI 续办例子、失败与结果未知负例 | 已完成；本线复评确认 failed/cancelled 重放、identity 保留和 operationId 冲突均通过 |
 | 旧 home 与旧格式拒绝 | S1/S2 的 preflight、操作员指南和负例必须覆盖；改名/新 home 切换前不向旧 home 部署 S2 | 待 S1/S2 |
 | group 实际后端变化 | S2/S3 验证 thinking 与会话兼容；#97 未交付或未实测时记 BLOCKED | 待 S2/S3 |
-| S1/S3 文件预算 | 同样列完整文件清单，包含生成物；每片 <50，不能只统计源码 | 待 S1/S3 |
+| S1/S3 文件预算 | 同样列完整文件清单，包含生成物；每片 <50，不能只统计源码 | S3 当前固定树 8 文件，已满足；S1 由 #268 线维护 |
 | 错误与 A8 | S2 固定 code/phase/reason/HTTP status/harness 字段及负例；不留到 GUI 片补定 | 代码与生成物已同步；A8/旧 v1 拒绝的独立负例仍待补充，列为 P2，不把开发位报告写成独立 PASS |
 
 上述检查是实施验收焦点，不要求设计阶段虚构代码文件计数或运行证据。S1–S3 的依赖和分工按第 6、7、10 节对齐；#154 保持 WIP/Draft，旧 PR 本轮不改代码或状态。
