@@ -2571,3 +2571,12 @@
 - 决定：不修，不写兼容代码（t1rd 2026-12-07，符合 owner「不写迁移代码」原则）。合并两个 OIDC 客户端（身份线步骤 ④）后此情况消失。
 - 依据：`tests/daemon/identity/org_join_mint/test_mint_errors.py` 覆盖 4xx 拒绝映射为 `NotLoggedIn` 且不触发整族吊销。
 - 负责人：User Cell 身份线。
+
+## KP-273 凭据包的 OIDC 客户端跟随重定向，重定向目标的令牌应答可能被写回本机登录
+
+- 现象：`core/domain/cells/kinds/user/onboarding/credentials/oidc.py` 的 `OidcClient` 用 urllib 默认 opener，discovery、device 与 token/refresh 请求都会跟随 3xx。issuer 源若返回重定向，目标的应答只要能解析，就会被当成 issuer 的应答：discovery 文档可被替换；成员端加入证明 mint 的 refresh 请求被 302 后，urllib 改用 GET 访问目标，目标给出的 `refresh_token` 会经单飞写回 `secrets/login.json`（org-cell 发现，2026-12-08 用本机假 issuer 复现：mint 访问了重定向目标）。
+- 影响：本机登录被换成不可用或外来的 refresh token，之后刷新失败或要求重新登录。旧版 CLI 登录客户端（`core/app/login/oidc.py`）早已以 `follow_redirects=False` 打开，CLI 刷新不受影响；受影响的是 daemon 内经身份凭据服务的 mint 与设备码登录。
+- 规避：无需用户操作；修复前 issuer 源不应返回重定向。
+- 决定：已修复（t1rd 2026-12-08）。`OidcClient` 一律不跟随重定向，3xx 报 `ISSUER_UNREACHABLE`，重定向目标不会被访问。token 请求收到 3xx 时按「结果未知」处理：refresh 意图保留，下次刷新报 `REFRESH_INTERRUPTED` 要求重新登录（与 KP-271 一致）。「验签前写回轮换值」保持不变：issuer 一旦轮换，旧值在服务端已作废，不写回只会丢掉登录；理由写在 `credentials/mint.py` 文件头。
+- 依据：`tests/daemon/identity/oidc_client/test_no_redirect.py`：discovery 与 token 请求遇 302 都报错且重定向目标未被访问；mint 经 token 端点 302 时失败，本机 refresh 仍是原值。修复前三条按断言失败。
+- 负责人：User Cell 身份线。
