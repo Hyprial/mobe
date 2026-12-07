@@ -188,6 +188,7 @@
 | KP-211 | POSIX 上只改 `HOME` 跑 pytest，服务单元保护检查仍会枚举宿主账号的服务目录 | 已用夹具 home 隔离，本机与托管 Windows 红绿通过，待晋级 |
 | KP-223 | 跨设备模型服务授权依赖 Magpie 授权方在转发路径上严格鉴权，撤销与到期能否生效未证明 | BLOCKED（上游依赖；D4 只做不依赖上游的部分，模型分支不发布） |
 | KP-234 | 并发 `agent start` 不同 agent 时误报 `AGENT_VERSION_CONFLICT` 并丢失 `lastSessionId` | 已修复（快照交换改为按 agent 判定；8 路并发启动回归测试） |
+| KP-236 | 负载下向 daemon 高频发送 SIGUSR1 取栈，daemon 段错误退出 | 已修复（信号处理器只唤醒专用转储线程；部署前生产 daemon 仍不发 SIGUSR1） |
 | KP-240 | 无限重试预算测试在固定时间窗内可能只观察到两次重启 | 观察（t1rd 已裁定 #162 单次 CI 时序波动；不为转绿放宽断言或盲目重跑） |
 | KP-241 | CLI group help 用例主体通过后，isolated-mobe-home teardown 偶发 ENOTEMPTY | 待修（core-restructure 线；#233 与 #221 各观察到一次） |
 | KP-250 | 发布清单恢复依赖本地候选 wheel | 待修（首次发布后增加独立恢复入口） |
@@ -2318,6 +2319,19 @@
 - 依据：启动成功后，`_record_native_session` 用 `AgentRegistryView.compare_and_swap` 写入 `last_session_id`。该方法以 agent 域的全局版本作 `expected_version`：从读取版本到域应用更新之间，任何其他 agent 的写入都会让本 agent 的交换被拒。
 - 历史规避：S8b 把 E2E-021 迁移到 `agent start` 的过程中，改为逐个串行启动 65 个成员，总时限由 240 秒提高到 420 秒。
 - 状态：已修。快照交换改为按 agent 判定：更新命令携带调用方期望的快照，域在应用更新时与存量 agent 比较（忽略 `last_active_at_ms`），不再使用全域版本；同一 agent 的较晚写入仍会拒绝交换并保留该写入。回归测试在命令边界注入其他 agent 的写入，并让 8 路并发启动在快照写入前汇合于 barrier；修复前 2 例失败（8 路中有 `AGENT_VERSION_CONFLICT`），修复后通过。此后 E2E-021 的迁移不再需要串行规避，按并发启动与原 240 秒时限提交。
+- 负责人：hc-next。
+
+## KP-236 负载下向 daemon 高频发送 SIGUSR1 取栈，daemon 段错误退出
+
+- 现象与影响：daemon 启动日志 `daemon.stall.dump.armed` 提示"向 daemon 发送该信号即可把所有线程的栈写入 `<state>/shutdown-stall.log`，无需权限、无需重启"。2026-12-07 为 KP-235 剖析，在隔离 home 的 daemon 上串行启动成员，同时每 0.1 秒向 daemon 发一次 SIGUSR1 采样，3 次剖析中 daemon 3 次段错误退出（内核日志记录 3 次 segfault），其中一次只有 4 个成员在线。CLI 随即自动拉起新 daemon，旧进程的现场被覆盖。按日志提示取证的操作员会打死正在服务的生产 daemon，所有在线成员随之中断。
+- 依据：`register_stall_signal`（`src/mobe/core/app/processes/shutdown_stall.py`）对 SIGUSR1 调用 `faulthandler.register(..., all_threads=True)`。faulthandler 在 C 层的信号处理器里、不持有 GIL 地遍历所有线程的帧；其他线程此时正在创建、退出或改写帧，遍历会读到正在变化的内存。之后再链式调用 Python 处理器 `write_all_thread_stacks`（主线程、持有 GIL、用 `sys._current_frames()`）。隔离复现（不起 daemon，进程内调用同一个 `register_stall_signal`；16 个线程持续递归，48 个线程不断创建并回收短命线程；每 0.01 秒发一次 SIGUSR1，持续 10 秒）：
+  - 现行代码：3/3 段错误（退出码 139），分别在第 285、134、300 次信号时。
+  - 对照一，不发信号：2/2 正常退出。
+  - 对照二，同样负载与频率，只装 Python 处理器、不调用 `faulthandler.register`：3/3 正常退出，各收到 777、739、742 次信号。
+  - 结论：崩溃来自 faulthandler 在信号处理器中的全线程转储；持有 GIL 的 `sys._current_frames()` 路径在同样负载下不崩。
+- 规避（修复合入并部署前）：生产 daemon 不发 SIGUSR1，不按 `daemon.stall.dump.armed` 的提示取栈。需要现场时，在隔离 home 上复现后再取。
+- 范围外：`arm_shutdown_stall_dump` 的 `faulthandler.dump_traceback_later`（关停卡住 30 秒才触发）与退出兜底处的 `dump_live_threads`（`faulthandler.dump_traceback`）同属 C 层全线程遍历，但只在关停卡死时各触发一次，不由外部信号驱动；本条不改。
+- 状态：已修。SIGUSR1 不再交给 `faulthandler.register`；Python 信号处理器只向 `queue.SimpleQueue` 放一个请求（`put` 可重入，嵌套的信号处理器不会像 `threading.Event` 那样卡在自身的锁上），专用守护线程 `mobe-stall-dump` 取出请求、合并排队中的请求后，在 GIL 下用 `sys._current_frames()` 写全部线程的栈。转储文件不再常开，只在每次转储时打开。代价：解释器卡死、主线程不再执行字节码时，信号拿不到转储；关停卡死时的定时转储与退出兜底转储仍用 faulthandler。回归测试 `tests/daemon/shutdown/test_stall_signal_under_load.py`：64 个忙线程（其中 48 个不断创建并回收短命线程）、每 5 毫秒一次 SIGUSR1、至多 6 秒，修复前 4/4 段错误（第 18、65、367、113 次信号），修复后 3/3 通过；另有用例断言转储由 `mobe-stall-dump` 线程而非信号处理器中的主线程写出，且 SIGUSR1 未注册给 faulthandler。上文隔离复现在修复后 3/3 正常退出（各 749、790、763 次信号）。
 - 负责人：hc-next。
 
 ## KP-240 无限重试预算测试在固定时间窗内可能只观察到两次重启
