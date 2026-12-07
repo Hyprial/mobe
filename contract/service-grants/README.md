@@ -134,6 +134,14 @@ Meaning:
   while the port is exposed under the kind the grant records. A general grant
   admits nobody to a model-gateway exposure of the same port, and the other
   way round, even if it is still effective.
+- **Model gateway on the recipient**: a model-gateway grant never becomes a
+  user-provider Key entry, even when the grantor attached a credential; the
+  grant alone admits the device. Its `keyStored` is false and its `entryId`
+  null. A Key entry this device wrote for the same grant before it carried
+  `service.kind` is withdrawn (`service.grant.withdrawn`, reason
+  `credential-cleared`). The grant is still offered to service-connect like
+  any other, and its `auth` text says that no Key is kept. `service.grants`
+  rows show `kind=model-gateway` as their last field.
 - **Unexpose**: `network.unexpose` revokes this device's effective grants for
   the port after the port is removed. The result is
   `{port, removed: true, unrevoked}`; `unrevoked` lists each grant the
