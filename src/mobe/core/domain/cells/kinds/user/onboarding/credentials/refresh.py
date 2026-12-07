@@ -19,11 +19,45 @@ Decisions recorded here instead of inline:
   4xx refusal from an unproven answer, both of which are ``REFRESH_FAILED``.
 * ``TokenSet`` returns the access token and the answer's ``id_token``; neither
   is persisted nor shown in ``repr``.
+
+Logout revocation (plan ``step3-logout-revocation-plan.md``; t1rd and t257
+rulings 2026-12-08) lives here too, not in a new module: the ``credentials``
+directory is at its seven-file budget, and revocation shares the intent
+functions with the refresh flight.
+
+* Constraint: a refresh token the issuer already revoked must never be used
+  again.  BetterAuth revokes the whole token family (every device of the
+  account under this client) when a revoked refresh is sent to the token
+  endpoint or revoked a second time, so a revocation that reached the issuer
+  while the local delete never happened would log out every device on the
+  next refresh, mint or second revocation.
+* Why the intent file is reused: before the POST, ``revoke_locked`` writes the
+  current refresh token's SHA-256 into ``refresh-intent.json`` with the same
+  ``_record_intent`` the refresh flight uses.  The refresh flight (CLI refresh
+  and org-join mint alike) already refuses with ``REFRESH_INTERRUPTED`` when
+  the intent names the current token, and a later revocation answers
+  ``skipped``, so one durable marker closes the crash window for all three
+  without a second file.  The intent is never cleared after a revocation;
+  logout deletes the login next, the intent turns stale, and the next login's
+  first refresh clears it.  The intent is written only after discovery
+  succeeded, so an offline logout does not spend the marker.
+* The result is one of five values, the rule fixed by t1rd 2026-12-08:
+  ``revoked`` = the issuer confirmed (HTTP 200); ``refused`` = the issuer
+  answered 4xx; ``unreachable`` = we tried to reach the issuer but got no
+  confirmation (discovery failed, timeout, 3xx, or the POST was sent and the
+  answer was 5xx or unknown), so the login on the server may still be valid;
+  ``skipped`` = we deliberately sent nothing (no credential, no revocation
+  endpoint, or withheld for safety: a pending refresh intent, the identity
+  lock busy, or the ``lock_held`` check failing); ``not-attempted`` stays
+  for a logout that never asked.  ``revoke_locked`` returns the first four.
+* Revocation never raises for an issuer outcome and never reports the token:
+  the return value is a fixed word and nothing is logged.
 """
 
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -33,14 +67,14 @@ from typing import Any
 
 from mobe.kernel import write_private_file_atomic
 
-from ..ports import IdentityError
+from ..ports import AuthProfile, HttpTransport, IdentityError
 from .credential_store import (
     CREDENTIAL_VERSION,
     IdentityCredential,
     credential_path,
     read_login_credential,
 )
-from .oidc import _token_error
+from .oidc import OidcClient, _token_error
 
 REFRESH_GRANT_TYPE = "refresh_token"
 REFRESH_INTENT_FILENAME = "refresh-intent.json"
@@ -154,6 +188,74 @@ def refresh_locked(
     )
 
 
+def revoke_locked(
+    home: Path,
+    *,
+    issuer: str,
+    fetch_endpoints: Callable[[float | None], Any],
+    post_revoke: Callable[[str, str, float | None], int],
+    now: Callable[[], datetime],
+    remaining: Callable[[], float | None],
+) -> str:
+    """Revoke the stored refresh token once; the caller holds the identity lock."""
+
+    try:
+        path = credential_path(mobe_home=home)
+        credential = read_login_credential(mobe_home=home)
+    except (IdentityError, OSError):
+        return "skipped"
+    if credential.issuer != issuer:
+        return "skipped"
+    intent = path.parent / REFRESH_INTENT_FILENAME
+    if _pending_intent(intent) in ("", _token_digest(credential.refresh_token)):
+        return "skipped"
+    try:
+        endpoints = fetch_endpoints(remaining())
+    except (IdentityError, OSError, http.client.HTTPException):
+        return "unreachable"
+    url = getattr(endpoints, "revocation_endpoint", None)
+    if not isinstance(url, str) or not url:
+        return "skipped"
+    try:
+        _record_intent(intent, credential, now)
+    except OSError:
+        return "skipped"
+    try:
+        status = post_revoke(url, credential.refresh_token, remaining())
+    except (IdentityError, OSError, http.client.HTTPException):
+        return "unreachable"
+    if status == 200:
+        return "revoked"
+    if 400 <= status < 500:
+        return "refused"
+    return "unreachable"
+
+
+def revoke_refresh_token(
+    home: Path,
+    *,
+    issuer: str,
+    client_id: str,
+    transport: HttpTransport,
+    now: Callable[[], datetime],
+    remaining: Callable[[], float | None],
+) -> str:
+    """``revoke_locked`` over this package's ``OidcClient``; the caller holds the lock."""
+
+    client = OidcClient(transport)
+    profile = AuthProfile(issuer=issuer, client_id=client_id)
+    return revoke_locked(
+        home,
+        issuer=issuer,
+        fetch_endpoints=lambda timeout: client.fetch_endpoints(profile, timeout=timeout),
+        post_revoke=lambda url, token, timeout: client.revoke_refresh_token(
+            url, token=token, client_id=client_id, timeout=timeout
+        ),
+        now=now,
+        remaining=remaining,
+    )
+
+
 def require_issuer(credential: IdentityCredential, issuer: str) -> None:
     """Refuse a credential that belongs to another issuer."""
 
@@ -255,4 +357,6 @@ __all__ = [
     "TokenSet",
     "refresh_locked",
     "require_issuer",
+    "revoke_locked",
+    "revoke_refresh_token",
 ]

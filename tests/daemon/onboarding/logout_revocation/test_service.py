@@ -16,9 +16,12 @@ Decisions recorded here instead of inline:
   a revocation after it is ``skipped`` and sends nothing (t1rd 2026-12-08).
 * The lock held by another process (``ForeignLockHolder``) stands for the CLI
   holding it during a serving logout: the service waits at most ``timeout``,
-  answers ``unreachable`` and sends nothing.  The lock held in this process
-  stands for the bootstrap path and must not deadlock.  ``is_held_in_process``
-  is per process, so the foreign holder is a child process, not a thread.
+  answers ``skipped`` (nothing was sent; t1rd 2026-12-08) and sends nothing.
+  The lock held in this process stands for the bootstrap path, which passes
+  ``lock_held=True`` (t257 2026-12-08), and must not deadlock; without
+  ``lock_held`` a holder in another thread of this process is busy too, so the
+  service answers ``skipped``.  ``is_held_in_process`` is per process, so the
+  foreign holder is a child process, not a thread.
 * No leak: the refresh value is absent from the return value and from every
   log record at DEBUG, for a success, a refusal and a server error.
 """
@@ -195,7 +198,7 @@ def test_a_pending_refresh_intent_on_the_current_token_is_skipped(
         assert issuer.family_revoked is False
 
 
-def test_a_lock_held_by_another_process_is_unreachable_without_sending(
+def test_a_lock_held_by_another_process_is_skipped_without_sending(
     tmp_path: Path,
 ) -> None:
     with RevokingIssuer() as issuer:
@@ -214,7 +217,42 @@ def test_a_lock_held_by_another_process_is_unreachable_without_sending(
             worker.join(10)
             assert not worker.is_alive(), "revocation deadlocked on the identity lock"
 
-        assert outcome["result"] == "unreachable"
+        assert outcome["result"] == "skipped"
+        assert issuer.revoke_count == 0
+
+
+def test_a_lock_held_by_another_thread_is_skipped_without_sending(
+    tmp_path: Path,
+) -> None:
+    from mobe.identity import IdentityTransactionLock
+
+    with RevokingIssuer() as issuer:
+        home = seed_home(tmp_path, issuer.issuer)
+        held = threading.Event()
+        release = threading.Event()
+
+        def hold() -> None:
+            with IdentityTransactionLock.acquire(home):
+                held.set()
+                release.wait(10)
+
+        holder = threading.Thread(target=hold, daemon=True)
+        holder.start()
+        assert held.wait(10)
+        try:
+            assert revoke(home, issuer=issuer.issuer, timeout=0.5) == "skipped"
+        finally:
+            release.set()
+            holder.join(10)
+
+        assert issuer.revoke_count == 0
+
+
+def test_lock_held_without_the_lock_is_skipped_without_sending(tmp_path: Path) -> None:
+    with RevokingIssuer() as issuer:
+        home = seed_home(tmp_path, issuer.issuer)
+
+        assert revoke(home, issuer=issuer.issuer, lock_held=True) == "skipped"
         assert issuer.revoke_count == 0
 
 
@@ -228,7 +266,9 @@ def test_a_lock_held_in_this_process_revokes_without_deadlock(tmp_path: Path) ->
         def run() -> None:
             try:
                 with IdentityTransactionLock.acquire(home):
-                    outcome["result"] = revoke(home, issuer=issuer.issuer)
+                    outcome["result"] = revoke(
+                        home, issuer=issuer.issuer, lock_held=True
+                    )
             except Exception as error:
                 outcome["result"] = error
 

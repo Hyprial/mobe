@@ -21,6 +21,9 @@ Decisions recorded here instead of inline:
   full URL (the foreign-origin case passes another fake's endpoint).
 * ``on_revoke`` runs inside the revocation handler before the answer; it may
   only record (an assert in the server thread never reaches pytest).
+* Handler threads are not daemon threads, so ``server_close`` joins them:
+  a delayed revocation that the client already gave up on still finishes and
+  closes its socket before the test ends (the suite's fd-hygiene check).
 * The refresh token is a long marked string so leak checks cannot pass or
   fail by accident.
 * ``revoke`` builds a fresh ``IdentityCredentialService`` per call and looks
@@ -105,7 +108,7 @@ class RevokingIssuer:
     def __init__(self) -> None:
         self.state = IssuerState()
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
-        self._server.daemon_threads = True
+        self._server.daemon_threads = False
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
 
     def __enter__(self) -> "RevokingIssuer":
@@ -367,7 +370,14 @@ def env_for(home: Path) -> dict[str, str]:
     return {"MOBE_HOME": str(home), "MOBE_OWNER": ""}
 
 
-def revoke(home: Path, *, issuer: str, client_id: str = CLIENT_ID, timeout: float = 3.0):
+def revoke(
+    home: Path,
+    *,
+    issuer: str,
+    client_id: str = CLIENT_ID,
+    timeout: float = 3.0,
+    lock_held: bool = False,
+):
     from mobe.identity import HttpTransport
 
     service = IdentityCredentialService()
@@ -378,6 +388,7 @@ def revoke(home: Path, *, issuer: str, client_id: str = CLIENT_ID, timeout: floa
         client_id=client_id,
         transport=HttpTransport(),
         timeout=timeout,
+        lock_held=lock_held,
     )
 
 
@@ -533,6 +544,7 @@ class ServingHarness:
         generation: str = "serving-1",
         logout_artifacts: Any = None,
         state_dir: Path | None = None,
+        identity_factory: Any = IdentityCredentialService,
     ) -> None:
         from mobe.core.app.application.onboarding.account_lifecycle import (
             ServingOnboardingGateway,
@@ -554,7 +566,7 @@ class ServingHarness:
             state_dir=self.state_dir,
             device_reader=lambda _home: None,
             profile_resolver=lambda _home: issuer.auth_profile(),
-            identity_factory=IdentityCredentialService,
+            identity_factory=identity_factory,
             transport=HttpTransport(),
             request_stop=lambda: self.stop_requests.append("auth-logout"),
             **kwargs,
@@ -575,6 +587,18 @@ def seed_serving_home(tmp_path: Path, issuer: str) -> Path:
 
 class SimulatedCrash(BaseException):
     """The daemon process dying; a ``BaseException`` so no handler turns it into a receipt."""
+
+
+class CrashDuringRevocation(IdentityCredentialService):
+    """The real credential service; the process dies once the POST has left.
+
+    The revocation request reaches the issuer, then the daemon dies before the
+    outcome is written back, so the journal keeps ``attempted``.
+    """
+
+    def revoke_refresh_token(self, *args: Any, **kwargs: Any) -> str:
+        super().revoke_refresh_token(*args, **kwargs)
+        raise SimulatedCrash("process died before the revocation outcome was saved")
 
 
 class CrashAfterRevocation:

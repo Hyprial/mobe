@@ -298,6 +298,23 @@ class IdentityCredentialPort(Protocol):
         """
         ...
 
+    def revoke_refresh_token(
+        self,
+        home: Path,
+        *,
+        issuer: str,
+        client_id: str,
+        transport: HttpTransport,
+        timeout: float = 3.0,
+        lock_held: bool = False,
+    ) -> str:
+        """Revoke this home's refresh token at the issuer, at most once.
+
+        Answers ``revoked``, ``refused``, ``unreachable`` or ``skipped`` and
+        never raises for an issuer outcome; logout continues whatever it is.
+        """
+        ...
+
 
 __all__ = [
     "AuthProfile",
