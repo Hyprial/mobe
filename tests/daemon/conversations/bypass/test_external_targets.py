@@ -14,10 +14,10 @@ import pytest
 from mobe.kernel import DaemonRequestError
 from tests.daemon.acceptance.acceptance_support import send, session
 from tests.daemon.conversations.bypass.bypass_support import boot, settle, stored
+from tests.daemon.conversations.user_target.user_target_support import BOUND_TARGET, boot_with_bound_owner
 from tests.support.golden.app import (
     ADAPTER,
     ALPHA,
-    OWNER_USER,
     golden_daemon as golden_daemon,
 )
 
@@ -38,10 +38,10 @@ def test_send_to_user_target_is_queued_recorded_and_pushed(
     this owner.
     """
 
-    booted = boot(golden_daemon, monkeypatch, user_agent=True)
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
     app = booted.app
 
-    answer = send(app, ALPHA, OWNER_USER, "to-user", text="note for the owner")
+    answer = send(app, ALPHA, BOUND_TARGET, "to-user", text="note for the owner")
 
     [delivery] = answer["deliveries"]
     assert delivery["accepted"] is True
@@ -52,8 +52,8 @@ def test_send_to_user_target_is_queued_recorded_and_pushed(
     assert set(stored(app, str(delivery["messageId"]))) == {"inbox", "sender_copies"}
     settled = settle(booted)
     assert settled.recorded_messages() == {booted.control, delivery["messageId"]}
-    assert OWNER_USER in _conversation_peers(app, session(ALPHA))
-    assert ALPHA in _conversation_peers(app, {"from": OWNER_USER})
+    assert BOUND_TARGET in _conversation_peers(app, session(ALPHA))
+    assert ALPHA in _conversation_peers(app, {"from": BOUND_TARGET})
 
 
 def test_a_route_target_is_refused_and_writes_nothing(golden_daemon, monkeypatch) -> None:

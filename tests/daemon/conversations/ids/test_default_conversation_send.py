@@ -17,13 +17,16 @@ from mobe.core.domain.messaging.conversations.ids import (
     endpoint_key,
 )
 from tests.daemon.acceptance.acceptance_support import NAMES, session
-from tests.daemon.conversations.bypass.bypass_support import Booted, boot, stored
+from tests.daemon.conversations.bypass.bypass_support import Booted, stored
+from tests.daemon.conversations.user_target.user_target_support import (
+    BOUND_TARGET,
+    boot_with_bound_owner,
+)
 from tests.support.golden.app import (
     ADAPTER,
     ALPHA,
     BETA,
     GAMMA,
-    OWNER_USER,
     golden_daemon as golden_daemon,
 )
 
@@ -71,7 +74,7 @@ def _stored_pair_default(app: Any, message_id: str) -> str:
 
 @pytest.fixture
 def booted(golden_daemon, monkeypatch) -> Booted:
-    return boot(golden_daemon, monkeypatch)
+    return boot_with_bound_owner(golden_daemon, monkeypatch)
 
 
 def test_sends_without_an_id_share_the_pair_default_in_both_directions(
@@ -164,10 +167,10 @@ def test_a_user_target_is_handed_its_pair_default(booted: Booted) -> None:
     edit_gateway(app, defaultRoute="dm")
     install_cell(app, push_cell(alpha, {alpha.uri: ("harness", None), "im": ("adapter", ADAPTER)}))
 
-    answer = _send(app, ALPHA, (OWNER_USER,), "external")
+    answer = _send(app, ALPHA, (BOUND_TARGET,), "external")
 
     [to_user] = answer["deliveries"]
-    assert to_user["conversationId"] == default_conversation_id(ALPHA, OWNER_USER)
+    assert to_user["conversationId"] == default_conversation_id(ALPHA, BOUND_TARGET)
     assert answer["conversationId"] == to_user["conversationId"]
     assert to_user["via"] == "cell"
 
