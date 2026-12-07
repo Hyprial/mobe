@@ -149,6 +149,16 @@ class DrainHarnessReadinessCommand:
 
 
 @dataclass(frozen=True, slots=True)
+class ConfirmHarnessMemberObservationCommand:
+    """Observe one member's process facts now and apply them before replying."""
+
+    correlation_id: str
+    harness: str
+    name: str
+    member: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class WaitHarnessReadyCommand:
     correlation_id: str
     harness: str
@@ -326,6 +336,7 @@ HarnessCommand: TypeAlias = (
     | DrainHarnessFailedCommand
     | DrainHarnessReadinessCommand
     | WaitHarnessReadyCommand
+    | ConfirmHarnessMemberObservationCommand
     | DispatchHarnessDeliveryCommand
     | SteerHarnessDeliveryCommand
     | DrainHarnessResultsCommand
@@ -471,6 +482,14 @@ class HarnessReadinessDrained:
     generation: int
     version: int
     reports: tuple[ReadinessReport, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class HarnessMemberObservationConfirmed:
+    correlation_id: str
+    generation: int
+    version: int
+    harness_id: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -659,6 +678,7 @@ HarnessEvent: TypeAlias = (
     | HarnessFailedDrained
     | HarnessReadinessDrained
     | HarnessReadyObserved
+    | HarnessMemberObservationConfirmed
     | HarnessDeliveryAdmitted
     | HarnessDeliverySteered
     | HarnessProgressObserved

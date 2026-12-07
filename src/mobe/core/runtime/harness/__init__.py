@@ -15,6 +15,8 @@ if TYPE_CHECKING:
     from mobe.core.edge.adapters.harness.codex.carrier import CodexInteractiveCarrier as CodexInteractiveCarrier
     from mobe.core.runtime.harness.protocol.common import HarnessStartError as HarnessStartError
     from mobe.core.runtime.harness.runtime.launcher import HarnessLauncher as HarnessLauncher
+    from mobe.core.runtime.harness.runtime.ports import ConfirmHarnessMemberObservationCommand as ConfirmHarnessMemberObservationCommand
+    from mobe.core.runtime.harness.runtime.ports import HarnessMemberObservationConfirmed as HarnessMemberObservationConfirmed
     from mobe.core.runtime.harness.runtime.launcher import is_streaming_spec as is_streaming_spec
     from mobe.core.edge.adapters.harness.pi.rpc_client import PiRpcClient as PiRpcClient
     from mobe.core.edge.adapters.harness.pi.rpc_process import PiRpcProcess as PiRpcProcess
@@ -39,6 +41,8 @@ _EXPORTS = {
     'CodexInteractiveCarrier': ('mobe.core.edge.adapters.harness.codex.carrier', 'CodexInteractiveCarrier'),
     'HarnessStartError': ('mobe.core.runtime.harness.protocol.common', 'HarnessStartError'),
     'HarnessLauncher': ('mobe.core.runtime.harness.runtime.launcher', 'HarnessLauncher'),
+    'ConfirmHarnessMemberObservationCommand': ('mobe.core.runtime.harness.runtime.ports', 'ConfirmHarnessMemberObservationCommand'),
+    'HarnessMemberObservationConfirmed': ('mobe.core.runtime.harness.runtime.ports', 'HarnessMemberObservationConfirmed'),
     'is_streaming_spec': ('mobe.core.runtime.harness.runtime.launcher', 'is_streaming_spec'),
     'PiRpcClient': ('mobe.core.edge.adapters.harness.pi.rpc_client', 'PiRpcClient'),
     'PiRpcProcess': ('mobe.core.edge.adapters.harness.pi.rpc_process', 'PiRpcProcess'),
@@ -61,7 +65,9 @@ __all__ = [
     "CodexInteractiveAppServer",
     "CodexInteractiveCarrier",
     "ConcurrentTurnProcess",
+    "ConfirmHarnessMemberObservationCommand",
     "HarnessLauncher",
+    "HarnessMemberObservationConfirmed",
     "HarnessStartError",
     "PiRpcClient",
     "PiRpcProcess",

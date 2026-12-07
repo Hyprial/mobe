@@ -58,6 +58,7 @@ from dataclasses import replace
 import os
 import shutil
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -75,6 +76,7 @@ from .preflight import check_member
 from .orchestrator import member_start_gate, start_member
 from mobe.identity import RUNTIME_HEADLESS, RUNTIME_INTERACTIVE
 from mobe.kernel import DECLARED_HARNESSES, DaemonRequestError, HarnessLaunchSpec, ipc_errors
+from mobe.kernel import LIFECYCLE_WAIT_MARGIN_SECONDS
 
 
 _HARNESS_FAILURE_CODES = frozenset({
@@ -104,14 +106,17 @@ class _AgentStartMixin:
         return start_viewer(self, params, terminal_ref, tty_fd, peer_pid)
 
     def _ipc_agent_start(self, params) -> Any:
+        confirm_deadline = time.monotonic() + LIFECYCLE_WAIT_MARGIN_SECONDS
         plain_name = _required_string(params.get("name"), "name")
         agent = self.agents.get(plain_name)
         name = agent.actor if agent is not None else self.agents.native_actor(plain_name)
         requested_member = _optional_string_param(params.get("member"), "member")
         with member_start_gate(self, requested_member or name):
-            return self._start_agent_member(params, name, requested_member)
+            return self._start_agent_member(
+                params, name, requested_member, confirm_deadline=confirm_deadline
+            )
 
-    def _start_agent_member(self, params, name, requested_member):
+    def _start_agent_member(self, params, name, requested_member, *, confirm_deadline=None):
         agent = self.agents.get(name)
         requested_harness = _optional_string_param(params.get("harness"), "harness")
         requested_provider = _optional_string_param(params.get("provider"), "provider")
@@ -179,7 +184,10 @@ class _AgentStartMixin:
         from mobe.core.runtime.agent.interface import LogicalConfiguration
 
         logical = binding is not None and isinstance(binding.configuration, LogicalConfiguration)
-        check_member(self, agent, selected, members, logical=logical)
+        check_member(
+            self, agent, selected, members, logical=logical,
+            confirm_deadline=confirm_deadline,
+        )
         prior = next((item for item in members if item.harness == harness), None)
         pinned_binary: str | None = None
         if harness in {"claude", "pi", "codex", "agy"} and (

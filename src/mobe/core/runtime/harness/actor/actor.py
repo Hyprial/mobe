@@ -71,6 +71,7 @@ from mobe.core.runtime.harness.runtime.ports  import (
     SnapshotAdapterRegistrationCommand,
     StageHarnessDesiredCommand,
     WaitHarnessReadyCommand,
+    ConfirmHarnessMemberObservationCommand,
 )
 from mobe.core.app.correlation.readiness_budget  import (
     START_ADMISSION_WIDTH_DEFAULT,
@@ -707,6 +708,8 @@ class HarnessRuntimeActor(
             )
         elif isinstance(command, WaitHarnessReadyCommand):
             self._on_wait_ready(command)
+        elif isinstance(command, ConfirmHarnessMemberObservationCommand):
+            self._on_confirm_member_observation(command)
         elif isinstance(command, DispatchHarnessDeliveryCommand):
             self._on_dispatch(command)
         elif isinstance(command, SteerHarnessDeliveryCommand):
