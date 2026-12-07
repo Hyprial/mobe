@@ -13,7 +13,7 @@ from .proof import (
     IAT_MAX_AGE_S,
     MAX_TOKEN_BYTES,
     KeysProvider,
-    fixed_keys_source,
+    issuer_keys_source,
     verify_org_join_id_token,
     verify_org_join_proof,
 )
@@ -32,7 +32,7 @@ __all__ = [
     "ProofInvalid",
     "VerifiedPrincipal",
     "current_principal",
-    "fixed_keys_source",
+    "issuer_keys_source",
     "serving_principal",
     "verify_org_join_id_token",
     "verify_org_join_proof",

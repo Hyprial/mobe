@@ -14,9 +14,15 @@ Decisions recorded here instead of inline:
 * ``verify_org_join_id_token`` is pure, and the module holds no state.
   ``verify_org_join_proof`` takes its ``KeysProvider`` as the required
   ``keys`` argument (port v2.2): the daemon composition root builds it with
-  ``fixed_keys_source`` and injects it, per architecture rule A7, instead of a
-  process-wide installed source.  A failing or empty source fails closed with
-  ``IssuerUnavailable``.
+  ``issuer_keys_source`` and injects it into the authority-side redemption
+  handler, per architecture rule A7, instead of a process-wide installed
+  source.  A failing or empty source fails closed with ``IssuerUnavailable``.
+* ``issuer_keys_source`` binds no issuer at construction: a bootstrap daemon
+  starts without one and rebinds in process after login, so the handler reads
+  the issuer from current settings on every call and the source resolves it.
+  Each issuer string, compared verbatim, gets its own ``JwksSource`` and TTL
+  cache; a failed load is not cached; at most ``MAX_CACHED_ISSUERS`` sources
+  are kept, oldest dropped first.
 * Exception details are fixed labels; no token text, key material or issuer
   response is ever placed in an exception.
 """
@@ -27,7 +33,9 @@ import base64
 import json
 import math
 import re
+import threading
 from collections.abc import Callable, Mapping
+from typing import Any
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
@@ -48,13 +56,24 @@ MAX_KID_BYTES = 1024
 TIME_LIMIT = 2**53
 HEADER_KEYS = frozenset({"alg", "kid", "typ"})
 SEGMENT = re.compile(r"[A-Za-z0-9_-]+")
+MAX_CACHED_ISSUERS = 8
 
 KeysProvider = Callable[[str], Mapping[str, rsa.RSAPublicKey]]
 
-def fixed_keys_source(source: JwksSource) -> KeysProvider:
+def issuer_keys_source(request_json: Callable[..., Any]) -> KeysProvider:
+    """Resolve keys for whichever issuer each call names, one cached source each."""
+
+    sources: dict[str, JwksSource] = {}
+    lock = threading.Lock()
+
     def lookup(issuer: str) -> Mapping[str, rsa.RSAPublicKey]:
-        if issuer != source.issuer:
-            raise ValueError("issuer differs from the fixed source")
+        with lock:
+            source = sources.get(issuer)
+            if source is None:
+                if len(sources) >= MAX_CACHED_ISSUERS:
+                    sources.pop(next(iter(sources)))
+                source = JwksSource(issuer=issuer, request_json=request_json)
+                sources[issuer] = source
         return source()
 
     return lookup

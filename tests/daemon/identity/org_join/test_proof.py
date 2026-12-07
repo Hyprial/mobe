@@ -32,7 +32,7 @@ from .support import (
     sign_rs256,
 )
 
-from mobe.core.app.identity.jwks import JwksSource, JwksUnavailable
+from mobe.core.app.identity.jwks import JwksUnavailable
 from mobe.core.app.identity.org_join import (
     IAT_CLOCK_SKEW_S,
     IAT_MAX_AGE_S,
@@ -45,7 +45,7 @@ from mobe.core.app.identity.org_join import (
     ProofExpired,
     ProofInvalid,
     VerifiedPrincipal,
-    fixed_keys_source,
+    issuer_keys_source,
     verify_org_join_id_token,
     verify_org_join_proof,
 )
@@ -488,29 +488,91 @@ class RecordingRequest:
         return self.documents[url]
 
 
-def test_fixed_source_positive_control_goes_to_the_network_seam():
+OTHER_ISSUER = "https://other.example.test"
+
+
+def test_issuer_source_positive_control_goes_to_the_network_seam():
     request = RecordingRequest(jwks_documents(ISSUER))
-    source = fixed_keys_source(JwksSource(issuer=ISSUER, request_json=request))
+    source = issuer_keys_source(request)
     assert verify_org_join_proof(good(), NOW, issuer=ISSUER, keys=source).uid == "u." + SUB
-    assert request.calls != []
+    assert request.calls == [
+        f"{ISSUER}/.well-known/openid-configuration",
+        f"{ISSUER}/jwks",
+    ]
+
+
+def test_issuer_source_caches_keys_per_issuer():
+    request = RecordingRequest(jwks_documents(ISSUER))
+    source = issuer_keys_source(request)
+    verify_org_join_proof(good(), NOW, issuer=ISSUER, keys=source)
+    verify_org_join_proof(good(), NOW, issuer=ISSUER, keys=source)
+    assert len(request.calls) == 2
+
+
+def test_issuer_source_follows_the_issuer_of_each_call():
+    request = RecordingRequest({**jwks_documents(ISSUER), **jwks_documents(OTHER_ISSUER)})
+    source = issuer_keys_source(request)
+    verify_org_join_proof(good(), NOW, issuer=ISSUER, keys=source)
+    token = make_token(claims=claims(iss=OTHER_ISSUER))
+    assert verify_org_join_proof(token, NOW, issuer=OTHER_ISSUER, keys=source).uid == "u." + SUB
+    assert request.calls[2:] == [
+        f"{OTHER_ISSUER}/.well-known/openid-configuration",
+        f"{OTHER_ISSUER}/jwks",
+    ]
 
 
 @pytest.mark.parametrize(
-    "other", [ISSUER + "/", "https://other.example.test", ISSUER.upper()], ids=["trailing-slash", "other-host", "upper-case"]
+    "other", [ISSUER + "/", ISSUER.upper()], ids=["trailing-slash", "upper-case"]
 )
-def test_issuer_mismatch_against_fixed_source_makes_no_request(other):
+def test_issuer_source_never_reuses_keys_of_a_near_issuer(other):
     request = RecordingRequest(jwks_documents(ISSUER))
-    source = fixed_keys_source(JwksSource(issuer=ISSUER, request_json=request))
+    source = issuer_keys_source(request)
+    verify_org_join_proof(good(), NOW, issuer=ISSUER, keys=source)
     token = make_token(claims=claims(iss=other))
     with pytest.raises(IssuerUnavailable):
         verify_org_join_proof(token, NOW, issuer=other, keys=source)
-    assert request.calls == []
+    assert all(not url.startswith(ISSUER + "/.well") for url in request.calls[2:])
 
 
-def test_fixed_source_request_failure_is_issuer_unavailable():
+def test_issuer_source_request_failure_is_issuer_unavailable():
     def request(url, *args, **kw):
         raise OSError("down")
 
-    source = fixed_keys_source(JwksSource(issuer=ISSUER, request_json=request))
+    with pytest.raises(IssuerUnavailable):
+        verify_org_join_proof(good(), NOW, issuer=ISSUER, keys=issuer_keys_source(request))
+
+
+def test_issuer_source_failure_is_not_cached():
+    documents = jwks_documents(ISSUER)
+    state = {"down": True}
+
+    def request(url, *args, **kw):
+        if state["down"]:
+            raise OSError("down")
+        return documents[url]
+
+    source = issuer_keys_source(request)
     with pytest.raises(IssuerUnavailable):
         verify_org_join_proof(good(), NOW, issuer=ISSUER, keys=source)
+    state["down"] = False
+    assert verify_org_join_proof(good(), NOW, issuer=ISSUER, keys=source).uid == "u." + SUB
+
+
+def test_issuer_source_keeps_a_bounded_number_of_issuers():
+    from mobe.core.app.identity.org_join.proof import MAX_CACHED_ISSUERS
+
+    issuers = [f"https://i{n}.example.test" for n in range(MAX_CACHED_ISSUERS + 1)]
+    documents = {}
+    for issuer in issuers:
+        documents.update(jwks_documents(issuer))
+    request = RecordingRequest(documents)
+    source = issuer_keys_source(request)
+    for issuer in issuers:
+        source(issuer)
+    source(issuers[-1])
+    assert len(request.calls) == 2 * len(issuers)
+    source(issuers[0])
+    assert request.calls[-2:] == [
+        f"{issuers[0]}/.well-known/openid-configuration",
+        f"{issuers[0]}/jwks",
+    ]
