@@ -140,18 +140,11 @@ def test_a_signal_makes_the_process_print_its_own_stacks(tmp_path: Path) -> None
             threading.Event().wait(30)
 
         threading.Thread(target=_parked, name="askable", daemon=True).start()
-        handle = register_stall_signal(path={str(dump)!r})
-        assert handle is not None
-
-        # ⚠️ There is deliberately no `del handle; gc.collect()` here, though
-        # an earlier revision had one and it read like a strong control. It was
-        # not: `faulthandler.register` keeps its own reference to the file
-        # object, verified with a `weakref` that survives an explicit
-        # collection, so that step could never have failed. A step that cannot
-        # fail is not a control -- it is a claim wearing a control's clothes,
-        # and this file spends its whole length arguing against those.
+        assert register_stall_signal(path={str(dump)!r}) is not None
         os.kill(os.getpid(), signal.SIGUSR1)
-        time.sleep(0.5)
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline and "in _parked" not in open({str(dump)!r}).read():
+            time.sleep(0.05)
         """
     ).strip()
     result = subprocess.run(
@@ -190,13 +183,14 @@ def test_the_signal_is_one_nothing_else_in_mobe_claims() -> None:
 
 
 @pytest.mark.posix_only("SIGUSR1")
-def test_the_signal_also_writes_every_named_thread_past_faulthandlers_cap(
+def test_the_signal_writes_every_named_thread_with_no_count_cap(
     tmp_path: Path,
 ) -> None:
-    """faulthandler stops at 100 threads; the chained full dump does not.
+    """Every thread is written, by name, past faulthandler's 100-thread cap.
 
     Production 2026-10-06: the daemon ran ~490 threads, so three SIGUSR1
-    dumps never reached the PAC threads being investigated.
+    dumps taken by faulthandler never reached the PAC threads being
+    investigated.
     """
 
     dump = tmp_path / "stall.log"
@@ -214,7 +208,9 @@ def test_the_signal_also_writes_every_named_thread_past_faulthandlers_cap(
             threading.Thread(target=_parked, name=f"probe-{{index}}", daemon=True).start()
         assert register_stall_signal(path={str(dump)!r}) is not None
         os.kill(os.getpid(), signal.SIGUSR1)
-        time.sleep(0.5)
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline and "source=signal-full" not in open({str(dump)!r}).read():
+            time.sleep(0.05)
         gate.set()
         """
     ).strip()
