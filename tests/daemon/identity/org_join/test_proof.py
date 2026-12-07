@@ -11,8 +11,8 @@ Decisions recorded here instead of inline:
   re-sign is the positive control.
 * Row 46 cannot be isolated from decode failure: a multi-byte token is never
   valid base64url, so the case only proves it is refused.
-* ``restore_keys_source`` is assumed to return the module to "no key source
-  installed".
+* The key source is an explicit ``keys`` argument (port v2.2, architecture
+  rule A7): there is no module state to install, restore or leak between tests.
 """
 
 from __future__ import annotations
@@ -46,8 +46,6 @@ from mobe.core.app.identity.org_join import (
     ProofInvalid,
     VerifiedPrincipal,
     fixed_keys_source,
-    install_keys_source,
-    restore_keys_source,
     verify_org_join_id_token,
     verify_org_join_proof,
 )
@@ -55,13 +53,6 @@ from mobe.core.app.identity.org_join import (
 SUB = default_claims()["sub"]
 FEISHU_SUB = "ou_" + "a1b2c3d4" * 4
 ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
-
-
-@pytest.fixture(autouse=True)
-def clean_key_source():
-    restore_keys_source()
-    yield
-    restore_keys_source()
 
 
 def claims(**over) -> dict:
@@ -390,36 +381,29 @@ def test_token_of_exactly_the_limit_is_accepted(target):
     assert verify(token, override).uid == "u." + SUB
 
 
-def test_pure_function_does_not_touch_the_network_or_key_source(keys):
-    calls = []
-    install_keys_source(lambda issuer: calls.append(issuer) or dict(keys))
-    verify(good(), keys)
-    assert calls == []
-
-
 def test_unknown_now_types_do_not_fall_through(keys):
     with pytest.raises(ProofInvalid):
         verify(good(), keys, now=math.nan)
 
 
-def test_proof_accepts_with_installed_keys(installed_keys):
-    principal = verify_org_join_proof(good(), NOW, issuer=ISSUER)
+def test_proof_accepts_with_installed_keys(keys_source):
+    principal = verify_org_join_proof(good(), NOW, issuer=ISSUER, keys=keys_source)
     assert principal == VerifiedPrincipal(ISSUER, "u." + SUB, None)
 
 
-def test_proof_rejects_wrong_signature_with_installed_keys(installed_keys):
+def test_proof_rejects_wrong_signature_with_installed_keys(keys_source):
     with pytest.raises(ProofInvalid):
-        verify_org_join_proof(make_token(key="other"), NOW, issuer=ISSUER)
+        verify_org_join_proof(make_token(key="other"), NOW, issuer=ISSUER, keys=keys_source)
 
 
-def test_proof_rejects_expired_with_installed_keys(installed_keys):
+def test_proof_rejects_expired_with_installed_keys(keys_source):
     with pytest.raises(ProofExpired):
-        verify_org_join_proof(make_token(claims=claims(exp=NOW - 1)), NOW, issuer=ISSUER)
+        verify_org_join_proof(make_token(claims=claims(exp=NOW - 1)), NOW, issuer=ISSUER, keys=keys_source)
 
 
-def test_proof_expected_uid_mismatch(installed_keys):
+def test_proof_expected_uid_mismatch(keys_source):
     with pytest.raises(PrincipalMismatch):
-        verify_org_join_proof(good(), NOW, issuer=ISSUER, expected_uid="u.other")
+        verify_org_join_proof(good(), NOW, issuer=ISSUER, expected_uid="u.other", keys=keys_source)
 
 
 @pytest.mark.parametrize(
@@ -431,20 +415,18 @@ def test_provider_exception_is_issuer_unavailable(error):
     def provider(issuer):
         raise error
 
-    install_keys_source(provider)
     with pytest.raises(IssuerUnavailable) as caught:
-        verify_org_join_proof(good(), NOW, issuer=ISSUER)
+        verify_org_join_proof(good(), NOW, issuer=ISSUER, keys=provider)
     assert caught.value.code == "JOIN_PROOF_UNAVAILABLE"
 
 
 def test_provider_empty_mapping_is_issuer_unavailable():
-    install_keys_source(lambda issuer: {})
     with pytest.raises(IssuerUnavailable):
-        verify_org_join_proof(good(), NOW, issuer=ISSUER)
+        verify_org_join_proof(good(), NOW, issuer=ISSUER, keys=lambda issuer: {})
 
 
-def test_not_installed_is_issuer_unavailable_and_fail_closed():
-    with pytest.raises(IssuerUnavailable):
+def test_missing_key_source_is_refused_before_any_lookup():
+    with pytest.raises(TypeError):
         verify_org_join_proof(good(), NOW, issuer=ISSUER)
 
 
@@ -455,19 +437,17 @@ def test_provider_receives_the_issuer_verbatim(keys):
         seen.append(issuer)
         return dict(keys)
 
-    install_keys_source(provider)
     slash = ISSUER + "/"
-    verify_org_join_proof(make_token(claims=claims(iss=slash)), NOW, issuer=slash)
+    verify_org_join_proof(make_token(claims=claims(iss=slash)), NOW, issuer=slash, keys=provider)
     assert seen == [slash]
 
 
-def test_install_is_repeatable_and_restore_uninstalls(keys):
-    install_keys_source(lambda issuer: {})
-    install_keys_source(lambda issuer: dict(keys))
-    assert verify_org_join_proof(good(), NOW, issuer=ISSUER).uid == "u." + SUB
-    restore_keys_source()
+def test_each_call_uses_only_the_source_it_is_given(keys):
     with pytest.raises(IssuerUnavailable):
-        verify_org_join_proof(good(), NOW, issuer=ISSUER)
+        verify_org_join_proof(good(), NOW, issuer=ISSUER, keys=lambda issuer: {})
+    assert verify_org_join_proof(
+        good(), NOW, issuer=ISSUER, keys=lambda issuer: dict(keys)
+    ).uid == "u." + SUB
 
 
 def jwks_documents(issuer):
@@ -510,8 +490,8 @@ class RecordingRequest:
 
 def test_fixed_source_positive_control_goes_to_the_network_seam():
     request = RecordingRequest(jwks_documents(ISSUER))
-    install_keys_source(fixed_keys_source(JwksSource(issuer=ISSUER, request_json=request)))
-    assert verify_org_join_proof(good(), NOW, issuer=ISSUER).uid == "u." + SUB
+    source = fixed_keys_source(JwksSource(issuer=ISSUER, request_json=request))
+    assert verify_org_join_proof(good(), NOW, issuer=ISSUER, keys=source).uid == "u." + SUB
     assert request.calls != []
 
 
@@ -520,10 +500,10 @@ def test_fixed_source_positive_control_goes_to_the_network_seam():
 )
 def test_issuer_mismatch_against_fixed_source_makes_no_request(other):
     request = RecordingRequest(jwks_documents(ISSUER))
-    install_keys_source(fixed_keys_source(JwksSource(issuer=ISSUER, request_json=request)))
+    source = fixed_keys_source(JwksSource(issuer=ISSUER, request_json=request))
     token = make_token(claims=claims(iss=other))
     with pytest.raises(IssuerUnavailable):
-        verify_org_join_proof(token, NOW, issuer=other)
+        verify_org_join_proof(token, NOW, issuer=other, keys=source)
     assert request.calls == []
 
 
@@ -531,6 +511,6 @@ def test_fixed_source_request_failure_is_issuer_unavailable():
     def request(url, *args, **kw):
         raise OSError("down")
 
-    install_keys_source(fixed_keys_source(JwksSource(issuer=ISSUER, request_json=request)))
+    source = fixed_keys_source(JwksSource(issuer=ISSUER, request_json=request))
     with pytest.raises(IssuerUnavailable):
-        verify_org_join_proof(good(), NOW, issuer=ISSUER)
+        verify_org_join_proof(good(), NOW, issuer=ISSUER, keys=source)

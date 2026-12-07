@@ -11,10 +11,12 @@ Decisions recorded here instead of inline:
   then ``iss``/``aud``/``sub``, then time claims, then ``expected_uid``.
 * ``typ`` may be absent or exactly ``JWT``; ``aud`` must be the string
   ``mobe``; timestamps must be finite non-bool numbers in ``[0, 2**53)``.
-* ``verify_org_join_id_token`` is pure.  The only module state is the key
-  source installed by ``install_keys_source``; with none installed
-  ``verify_org_join_proof`` fails closed with ``IssuerUnavailable`` and never
-  reaches the network.  ``restore_keys_source`` returns to "not installed".
+* ``verify_org_join_id_token`` is pure, and the module holds no state.
+  ``verify_org_join_proof`` takes its ``KeysProvider`` as the required
+  ``keys`` argument (port v2.2): the daemon composition root builds it with
+  ``fixed_keys_source`` and injects it, per architecture rule A7, instead of a
+  process-wide installed source.  A failing or empty source fails closed with
+  ``IssuerUnavailable``.
 * Exception details are fixed labels; no token text, key material or issuer
   response is ever placed in an exception.
 """
@@ -48,19 +50,6 @@ HEADER_KEYS = frozenset({"alg", "kid", "typ"})
 SEGMENT = re.compile(r"[A-Za-z0-9_-]+")
 
 KeysProvider = Callable[[str], Mapping[str, rsa.RSAPublicKey]]
-
-_keys_source: KeysProvider | None = None
-
-
-def install_keys_source(source: KeysProvider) -> None:
-    global _keys_source
-    _keys_source = source
-
-
-def restore_keys_source() -> None:
-    global _keys_source
-    _keys_source = None
-
 
 def fixed_keys_source(source: JwksSource) -> KeysProvider:
     def lookup(issuer: str) -> Mapping[str, rsa.RSAPublicKey]:
@@ -198,17 +187,19 @@ def _number_now(now) -> bool:
 
 
 def verify_org_join_proof(
-    token: str, now: float, *, issuer: str, expected_uid: str | None = None
+    token: str,
+    now: float,
+    *,
+    issuer: str,
+    keys: KeysProvider,
+    expected_uid: str | None = None,
 ) -> VerifiedPrincipal:
-    lookup = _keys_source
-    if lookup is None:
-        raise IssuerUnavailable("keys-source-not-installed")
     try:
-        keys = lookup(issuer)
+        found = keys(issuer)
     except Exception:
         raise IssuerUnavailable("keys-source-failed") from None
-    if not isinstance(keys, Mapping) or not keys:
+    if not isinstance(found, Mapping) or not found:
         raise IssuerUnavailable("keys-empty")
     return verify_org_join_id_token(
-        token, issuer=issuer, keys=keys, now=now, expected_uid=expected_uid
+        token, issuer=issuer, keys=found, now=now, expected_uid=expected_uid
     )

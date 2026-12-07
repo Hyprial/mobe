@@ -1,7 +1,7 @@
 """Fixtures for the org-join proof port tests; helpers live in ``support``.
 
-``installed_keys`` assumes the restore entry point is named
-``restore_keys_source`` in ``mobe.core.app.identity.org_join``.
+``keys_source`` is a ``KeysProvider`` passed to ``verify_org_join_proof``
+explicitly; nothing is installed in module state.
 """
 
 from __future__ import annotations
@@ -31,16 +31,10 @@ def home(tmp_path) -> Path:
 
 
 @pytest.fixture
-def installed_keys(keys):
-    from mobe.core.app.identity.org_join import install_keys_source, restore_keys_source
-
-    def provider(issuer: str):
+def keys_source(keys):
+    def lookup(issuer: str):
         if issuer == ISSUER:
             return dict(keys)
         raise RuntimeError("unexpected issuer")
 
-    install_keys_source(provider)
-    try:
-        yield provider
-    finally:
-        restore_keys_source()
+    return lookup
