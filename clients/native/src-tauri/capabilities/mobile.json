@@ -1,0 +1,8 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "identifier": "mobile-narrow-bridge",
+  "description": "Allow the bundled mobile main webview to call only the narrow mobe mobile bridge commands.",
+  "platforms": ["iOS", "android"],
+  "windows": ["main"],
+  "permissions": []
+}
