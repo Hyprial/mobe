@@ -122,9 +122,13 @@ retaining `upgradeCompleted: true` plus the resolved tag and commit.
    foreign session, or different entity address remains a failure.
    The registry's static `covers` paths select impact checks; they do not
    establish a passing execution of this scenario.
-9. Start a new-package Channel and drive the upgraded `mobe agent start claude` path
-    with an isolated fake Claude client. Assert its generated config contains a
-    logical actor selector and PID/birth owner fence without recording the identity.
+9. Start a new-package Channel and confirm it reports the upgraded build/protocol
+    and owner-fence telemetry and completes a first tool call. The former check of
+    the CLI foreground `mobe agent start claude` launcher's generated config is
+    removed: S7 (`a749be6544`) replaced that launcher with the daemon-managed
+    member terminal and S9 deletes it, so the object no longer exists. S10's
+    acceptance covers the replacement (the daemon-managed Claude member terminal
+    starts after the upgrade).
 10. Restart once more; the same new held-open Channel client must complete a
     fresh tool call without MCP reconnect. Drain both messages in FIFO order
     and restart again to prove no replay. After restart, full-state reads wait
@@ -174,10 +178,8 @@ retaining `upgradeCompleted: true` plus the resolved tag and commit.
 - An old loaded Channel reaches the new daemon through the same held-open MCP
   client while retaining its honest old build version; replacing the package
   on disk does not rewrite it.
-- A newly launched Channel reports the upgraded build/protocol and owner fence,
-  survives a daemon restart without MCP client reconnect, and the generated
-  launcher config uses its logical actor selector plus PID/birth fencing; the
-  daemon resolves that selector to its official entity address.
+- A newly launched Channel reports the upgraded build/protocol and owner fence
+  and survives a daemon restart without MCP client reconnect.
 - Pre-upgrade role names remain historical inputs. Current post-upgrade Channel,
   session, and driver reads/sends use the independently pinned entity URIs;
   supported bare CLI ACK aliases still exercise their normal public resolver.

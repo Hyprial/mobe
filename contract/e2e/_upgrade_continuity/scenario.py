@@ -60,6 +60,14 @@
 #   candidate call that clears it, ``session.unregister``, is retired by S9,
 #   which also deletes that storage.  S9's acceptance removes this workaround
 #   and requires the session agent's restart here to pass without it.
+# - The former ``new-config-fenced`` stage is deleted (t1rd ruling,
+#   2026-12-07).  It drove ``agent start claude`` through the CLI's
+#   foreground launcher and checked the generated MCP config's actor
+#   selector and PID/birth owner fence.  S7 (a749be6544) replaced that path
+#   with the daemon-managed member terminal, and S9 deletes the launcher and
+#   its fences, so the object under test no longer exists; BLOCKED would
+#   misstate that.  S10's acceptance checks the replacement: after the
+#   upgrade the daemon-managed Claude member terminal starts.
 """Private scenario implementation; the entry owns configuration and patch seams.
 
 The explicit live entry mapping avoids a second cache or copied runtime state.
@@ -76,8 +84,6 @@ def main(_entry: dict[str, Any], /):
         return _entry['fake_worker'](_entry['sys'].argv[2] if len(_entry['sys'].argv) > 2 else "unknown")
     if len(_entry['sys'].argv) >= 2 and _entry['sys'].argv[1] == "--channel-client":
         return _entry['channel_client_mode'](_entry['sys'].argv[2:])
-    if len(_entry['sys'].argv) >= 2 and _entry['sys'].argv[1] == "--fake-claude":
-        return _entry['fake_claude_mode'](_entry['sys'].argv[2:])
 
     uv = None
     git = None
@@ -696,7 +702,6 @@ def main(_entry: dict[str, Any], /):
             report.add("PASS", "session-reregistered",
                        f"{canonical_actor} started by the new daemon under a fresh minted session")
 
-            # --- new package: config fence/canonical actor + restart ------- #
             assert old_channel is not None and old_channel_stop is not None
             _entry['stop_channel_client'](
                 old_channel,
@@ -742,61 +747,6 @@ def main(_entry: dict[str, Any], /):
                 process=new_channel,
                 error_log=new_channel_log,
                 stage="new-channel-initial-tool",
-            )
-
-            fake_claude = root / "fake-claude"
-            facts_path = root / "generated-channel-facts.json"
-            probe_workspace = root / "config-probe-workspace"
-            probe_workspace.mkdir(mode=0o700)
-            _entry['mobe'](
-                executable,
-                ["agent", "create", "--name", _entry['CHANNEL_NAME'],
-                 "--cwd", str(probe_workspace), "--json"], env,
-            )
-            # The executable below is our local fixture, not Claude. Supply
-            # only a non-secret sentinel for the native file-shape preflight.
-            native = home / "agents" / _entry['CHANNEL_NAME'] / "secrets/native/claude"
-            for directory in (native.parent.parent, native.parent, native):
-                directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-                directory.chmod(0o700)
-            credential = native / ".credentials.json"
-            credential.write_text('{"fixture":"e2e-sentinel-not-a-credential"}\n', encoding="utf-8")
-            credential.chmod(0o600)
-            _entry['write_fake_claude_launcher'](
-                fake_claude, facts=facts_path, phase=root / "fake-claude.phase"
-            )
-            launch_env = {
-                **env,
-                "HARNESS_CLAUDE_BIN": str(fake_claude),
-                "MOBE_E2E_CHANNEL_FACTS": str(facts_path),
-                "MOBE_E2E_CHANNEL_PHASE": str(root / "fake-claude.phase"),
-            }
-            _entry['_set_phase'](_entry['Path'](launch_env["MOBE_E2E_CHANNEL_PHASE"]), "generated-config")
-            launched = _entry['mobe'](
-                executable,
-                [
-                    "agent", "start", "claude", "--name", _entry['CHANNEL_NAME'],
-                    "--cwd", str(probe_workspace), "--json",
-                ],
-                launch_env,
-            )
-            if launched.get("runtimeExitCode") != 0:
-                raise AssertionError(f"isolated fake Claude launch failed: {launched}")
-            facts = _entry['json'].loads(facts_path.read_text(encoding="utf-8"))
-            if not all(
-                facts.get(key) is True
-                for key in (
-                    "bareActor",
-                    "ownerPidPresent",
-                    "ownerPidMatchesLauncher",
-                    "ownerIdentityPresent",
-                )
-            ):
-                raise AssertionError(f"generated MCP config lacks stable identity fence: {facts}")
-            report.add(
-                "PASS",
-                "new-config-fenced",
-                "upgraded launcher generated logical actor selector and PID-birth owner fence",
             )
 
             _entry['mobe'](executable, ["daemon", "stop", "--json"], env)

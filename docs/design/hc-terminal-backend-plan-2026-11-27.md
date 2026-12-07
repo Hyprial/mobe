@@ -349,7 +349,8 @@
   5. TUI 终止（正常退出、异常断开或信号杀死）后不自动重拉，保留启动行与 `session_ref`，成员呈 `stopped` / `restart_pending="terminated"`，经显式 `mobe agent start` 接续原会话；
   6. 切换固定版本后经固定副本 `server restart` 升级私有 core，活跃终端不断连；
   7. 停在权限提示上的 TUI 在成员状态与 cell 观测面呈现 `blocked` 事实；
-  8. 全量 `uv run --with libcst==1.9.0 pytest tests/`、`uv run ruff check .`、`./contract/run-all.sh --isolated-only`、GUI 门禁与 GitHub `windows-smoke` 全绿（Windows 结论如实记录为托管 runner 构建与冒烟通过，不冒充 Windows 真机交互终端验收）。
+  8. 全量 `uv run --with libcst==1.9.0 pytest tests/`、`uv run ruff check .`、`./contract/run-all.sh --isolated-only`、GUI 门禁与 GitHub `windows-smoke` 全绿（Windows 结论如实记录为托管 runner 构建与冒烟通过，不冒充 Windows 真机交互终端验收）；
+  9. E2E-010 升级连续性（t1rd 2026-12-07 裁定，接手 S8b 删除的 `new-config-fenced`）：升级后 daemon 管理的 Claude 成员终端可起。假 claude 放在 daemon 的 PATH 上，在私有 hc core 里起终端，`carrier.hello` 报告的身份与新配置一致。原断言验的是 CLI 前台启动器生成的 MCP 配置（逻辑 actor 选择器与 PID/出生 owner 栅栏），S7（`a749be6544`）已把该路径改为成员终端、S9 删除该启动器与栅栏，故 S8b 删除原断言而不记 BLOCKED。
 
 ---
 

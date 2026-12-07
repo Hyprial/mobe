@@ -77,7 +77,6 @@ OFFICIAL_GIT_SOURCE = "https://github.com/Hyprial/mobe.git"
 NODE_ID = "e2e-upgrade-continuity"
 DRIVER = "upgrade-driver"
 SESSION_ACTOR = "upgrade-cont-session"
-CHANNEL_NAME = "upgrade-config-probe"
 ADAPTER_NAMES = ("upgrade-cont-alpha", "upgrade-cont-beta")
 SECRET_MARKER = "e2e-upgrade-secret-must-not-print"
 INITIAL_VERSION = "0.4.0.dev0"
@@ -203,11 +202,6 @@ def read_target_process_identity(executable: Path, pid: int) -> str:
 def channel_client_mode(argv: list[str]) -> int:
     """Process mode: use the installed package to own an MCP child across upgrade."""
     return _channel_probe_impl.channel_client_mode({'Path': Path, '_run_stdio_client': _run_stdio_client, 'channel_spawn': channel_spawn, 'os': os, 'partial': partial, 'read_target_process_identity': read_target_process_identity}, argv)
-
-
-def fake_claude_mode(argv: list[str]) -> int:
-    """Exercise the generated MCP config while keeping all traffic isolated."""
-    return _channel_probe_impl.fake_claude_mode({'CHANNEL_NAME': CHANNEL_NAME, 'Path': Path, '_run_stdio_client': _run_stdio_client, 'json': json, 'os': os, 'partial': partial}, argv)
 
 
 def run(*command: str | Path, env: dict[str, str], cwd: Path | None = None) -> str:
@@ -477,14 +471,6 @@ def wait_for_new_tool_call(
     return _channel_probe_impl.wait_for_new_tool_call({'_channel_diagnostic': _channel_diagnostic, 'json': json, 'time': time}, path, previous, daemon_epoch=daemon_epoch, process=process, error_log=error_log, stage=stage, timeout=timeout)
 
 
-def write_fake_claude_launcher(path: Path, *, facts: Path, phase: Path) -> None:
-    # The fake is spawned by the DAEMON, not by the `mobe agent start` CLI that
-    # carried these variables, and the daemon forwards only part of its
-    # caller's environment -- so the paths travel inside the launcher, like
-    # the interpreter and script path already do.
-    return _channel_probe_impl.write_fake_claude_launcher({'Path': Path, '__file__': __file__, 'sys': sys}, path, facts=facts, phase=phase)
-
-
 def init_daemon_identity(init: dict[str, object]) -> dict[str, object]:
     """init's daemon identity, across the readiness-split shape change.
 
@@ -503,7 +489,6 @@ def local_channel_actor(daemon: dict[str, object]) -> str:
 def main() -> int:
     return _scenario_impl.main({
         'ADAPTER_NAMES': ADAPTER_NAMES,
-        'CHANNEL_NAME': CHANNEL_NAME,
         'CHANNEL_PROTOCOL_VERSION': CHANNEL_PROTOCOL_VERSION,
         'DRIVER': DRIVER,
         'GIT_SOURCE': GIT_SOURCE,
@@ -520,7 +505,6 @@ def main() -> int:
         'channel_protocol_version_at': channel_protocol_version_at,
         'delivery_for': delivery_for,
         'assert_legacy_rows': assert_legacy_rows,
-        'fake_claude_mode': fake_claude_mode,
         'fake_worker': fake_worker,
         'free_tcp_endpoint': free_tcp_endpoint,
         'git_config': git_config,
@@ -560,7 +544,6 @@ def main() -> int:
         'wait_for_channel_current': wait_for_channel_current,
         'wait_for_new_tool_call': wait_for_new_tool_call,
         'write_channels': write_channels,
-        'write_fake_claude_launcher': write_fake_claude_launcher,
     })
 
 
