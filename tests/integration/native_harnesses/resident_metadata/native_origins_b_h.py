@@ -432,4 +432,6 @@ NATIVE_ORIGINS_PART = {
     "core/edge/api/request_catalog/mobile/admission.py": ("resident", ("new-module: mobile whitelist catalog projection, Hello handshake, and RPC admission",)),
     "core/edge/api/request_catalog/mobile/listener.py": ("resident", ("new-module: local IPC PROXY v2 listener for mobile pairing and RPC",)),
     "core/edge/api/request_catalog/mobile/wire.py": ("resident", ("new-module: mobile wire framing, version checks, and catalog digests",)),
+    "core/edge/services/forwarding/slots/telemetry.py": ("resident", ("new-module: bounded connection telemetry parser split from forwarding controller",)),
+    "core/edge/services/forwarding/slots/mobile_expose.py": ("resident", ("new-module: mobile-expose-v1 wire operations mixin for forwarding controller",)),
 }

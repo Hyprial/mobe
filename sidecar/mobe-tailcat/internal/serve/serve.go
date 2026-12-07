@@ -197,6 +197,17 @@ func handle(ctx context.Context, eng *engine.Engine, command proto.Command, writ
 			return writeError(writer, err, proto.CodeInternal, command.RequestID)
 		}
 		return writeResponse(writer, proto.Unexposed(command.Port), command.RequestID)
+	case "mobile-expose":
+		exposure, err := eng.MobileExpose(ctx, command.Port, command.Target)
+		if err != nil {
+			return writeError(writer, err, proto.CodeInternal, command.RequestID)
+		}
+		return writeResponse(writer, proto.MobileExposed(exposure.Port, exposure.Target), command.RequestID)
+	case "mobile-unexpose":
+		if err := eng.MobileUnexpose(command.Port); err != nil {
+			return writeError(writer, err, proto.CodeInternal, command.RequestID)
+		}
+		return writeResponse(writer, proto.MobileUnexposed(command.Port), command.RequestID)
 	case "peer-key":
 		found, public, err := eng.PeerKey(command.Addr)
 		if err != nil {

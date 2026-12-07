@@ -2,13 +2,19 @@ package engine
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
+	"io"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/tailscale/tailcat"
+	"tailscale.com/types/key"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/labrelay"
 )
@@ -466,5 +472,154 @@ func TestMembershipUpRejectsUnsafeInboundBeforeDeviceFiles(t *testing.T) {
 		if _, _, err := (&Engine{}).Up(context.Background(), cfg); !errors.Is(err, ErrBadInput) {
 			t.Fatalf("inbound %q = %v, want ErrBadInput", target, err)
 		}
+	}
+}
+
+func TestMobileExposeWithMembershipDeliversProxyV2AndEnforcesGuards(t *testing.T) {
+	relay := labrelay.Start(t)
+	dir := t.TempDir()
+	keyFile, serverMat := writeKeyFile(t, dir, "server.key")
+	_, mobileMat := writeKeyFile(t, dir, "mobile.key")
+	echo := echoServer(t)
+
+	cfg := upConfig(keyFile, filepath.Join(dir, "server.addr"), relay, nil, false, "tcp:"+echo)
+	cfg.MembershipStore = filepath.Join(dir, "private", "membership.json")
+	cfg.PeerPort, cfg.ControlPort, cfg.Owner, cfg.DeviceID = 7447, 7448, "alice", "desktop-a"
+	srv := &Engine{}
+	if _, _, err := srv.Up(context.Background(), cfg); err != nil {
+		t.Fatalf("membership up: %v", err)
+	}
+	defer srv.Down()
+
+	ingressDir, err := os.MkdirTemp("/tmp", "mob-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(ingressDir) })
+	_ = os.Chmod(ingressDir, 0700)
+	sockPath := filepath.Join(ingressDir, "m.sock")
+	backend, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Close()
+
+	if _, err := srv.MobileExpose(context.Background(), 7449, "tcp:127.0.0.1:8080"); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("tcp target = %v, want ErrBadInput", err)
+	}
+	for _, port := range []int{7447, 7448} {
+		if _, err := srv.MobileExpose(context.Background(), port, "unix:"+sockPath); !errors.Is(err, ErrPortInUse) {
+			t.Fatalf("port %d collision = %v, want ErrPortInUse", port, err)
+		}
+	}
+	got, err := srv.MobileExpose(context.Background(), 7449, "unix:"+sockPath)
+	if err != nil || got.Port != 7449 || got.Target != "unix:"+sockPath || got.ProxyProtocol != "v2" {
+		t.Fatalf("MobileExpose(7449) = %+v, %v", got, err)
+	}
+	if _, err := srv.MobileExpose(context.Background(), 7449, "unix:"+sockPath); err != nil {
+		t.Fatalf("idempotent MobileExpose: %v", err)
+	}
+	if _, err := srv.MobileExpose(context.Background(), 7449, "unix:"+filepath.Join(ingressDir, "other.sock")); !errors.Is(err, ErrPortInUse) {
+		t.Fatalf("different target = %v, want ErrPortInUse", err)
+	}
+	if _, err := srv.Expose(context.Background(), Exposure{Port: 7449, Target: "tcp:" + echo, Admission: "allow"}); !errors.Is(err, ErrPortInUse) {
+		t.Fatalf("Expose on mobile port = %v, want ErrPortInUse", err)
+	}
+
+	type acceptedConn struct {
+		tlv  string
+		conn net.Conn
+		err  error
+	}
+	acceptedCh := make(chan acceptedConn, 4)
+	go func() {
+		for {
+			c, aerr := backend.Accept()
+			if aerr != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				pre := make([]byte, 16)
+				if _, rerr := io.ReadFull(conn, pre); rerr != nil {
+					_ = conn.Close()
+					acceptedCh <- acceptedConn{err: rerr}
+					return
+				}
+				pay := make([]byte, int(binary.BigEndian.Uint16(pre[14:16])))
+				if _, rerr := io.ReadFull(conn, pay); rerr != nil {
+					_ = conn.Close()
+					acceptedCh <- acceptedConn{err: rerr}
+					return
+				}
+				if string(pre[:12]) != string(proxyV2Signature[:]) || pre[12] != 0x21 || pre[13] != 0x21 || len(pay) < 39 || pay[36] != 0xe0 {
+					_ = conn.Close()
+					acceptedCh <- acceptedConn{err: errors.New("bad proxy v2 header")}
+					return
+				}
+				tlvLen := int(binary.BigEndian.Uint16(pay[37:39]))
+				acceptedCh <- acceptedConn{tlv: string(pay[39 : 39+tlvLen]), conn: conn}
+			}(c)
+		}
+	}()
+
+	addrText := readAddress(t, filepath.Join(dir, "server.addr"))
+	derivedPriv := derivedClientPrivateForTest(t, mobileMat, serverMat)
+	mobileClient := &tailcat.Client{Key: derivedPriv, Server: tailcat.Addr(addrText), Logf: func(string, ...any) {}}
+	defer mobileClient.Close()
+	dialCtx, dialCancel := context.WithTimeout(context.Background(), 20*time.Second)
+	stream, err := mobileClient.DialTCPPort(dialCtx, 7449)
+	dialCancel()
+	if err != nil {
+		t.Fatalf("mobile dial 7449: %v", err)
+	}
+	defer stream.Close()
+	if _, err := stream.Write([]byte("ping-mobile")); err != nil {
+		t.Fatal(err)
+	}
+
+	var accepted acceptedConn
+	select {
+	case accepted = <-acceptedCh:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for backend unix accept")
+	}
+	if accepted.err != nil {
+		t.Fatalf("PROXY v2 read: %v", accepted.err)
+	}
+	defer accepted.conn.Close()
+	if accepted.tlv != derivedPriv.Public().String() {
+		t.Fatalf("TLV 0xE0 = %q, want %q", accepted.tlv, derivedPriv.Public().String())
+	}
+	buf := make([]byte, len("ping-mobile"))
+	if _, err := io.ReadFull(accepted.conn, buf); err != nil || string(buf) != "ping-mobile" {
+		t.Fatalf("payload = %q, %v", string(buf), err)
+	}
+	_, _ = accepted.conn.Write([]byte("pong-mobile"))
+	reply := make([]byte, len("pong-mobile"))
+	if _, err := io.ReadFull(stream, reply); err != nil || string(reply) != "pong-mobile" {
+		t.Fatalf("reply = %q, %v", string(reply), err)
+	}
+
+	info, err := parseClientAddress(addrText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info.PresharedKey[0] ^= 0xff
+	wrongClient := &tailcat.Client{Key: key.NewNode(), Server: info.Addr(), Logf: func(string, ...any) {}}
+	defer wrongClient.Close()
+	wCtx, wCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	wConn, wErr := wrongClient.DialTCPPort(wCtx, 7449)
+	wCancel()
+	if wErr == nil {
+		_ = wConn.Close()
+		t.Fatal("wrong PSK client unexpectedly connected")
+	}
+
+	if err := srv.MobileUnexpose(7449); err != nil {
+		t.Fatalf("MobileUnexpose(7449): %v", err)
+	}
+	_ = stream.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if n, rerr := stream.Read(make([]byte, 1)); rerr == nil || n != 0 {
+		t.Fatalf("stream survived MobileUnexpose: n=%d err=%v", n, rerr)
 	}
 }
