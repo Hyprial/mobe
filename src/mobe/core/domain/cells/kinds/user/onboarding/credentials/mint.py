@@ -31,11 +31,12 @@ Decisions recorded here instead of inline:
 * Mint mapping (t1rd 2026-12-08, ruling A): any other failure that leaves the
   refresh intent on disk is ``NotLoggedIn("relogin-required")`` on the first
   attempt -- a token 3xx, 5xx, timeout, lost or malformed answer
-  (``http.client.HTTPException``, ``OSError``) or an invalid answer -- since
+  (``http.client.HTTPException``, ``OSError``) or a non-object answer -- since
   the next attempt would be ``REFRESH_INTERRUPTED`` and retrying cannot help.
   A failure before the intent is written (discovery failure including a
   discovery 3xx, an unreachable issuer, a busy lock) and an answer that
-  cleared the intent but has no ``id_token`` stay ``IssuerUnavailable``.
+  ``refresh_locked`` accepted far enough to clear the intent (an object
+  without ``access_token`` or ``id_token``) stay ``IssuerUnavailable``.
 * The test is the durable intent itself, read under the same lock right after
   the failure (``refresh_intent_pending``), not an error code.  A flag on
   ``RefreshError`` or a new code was the alternative; it cannot cover the

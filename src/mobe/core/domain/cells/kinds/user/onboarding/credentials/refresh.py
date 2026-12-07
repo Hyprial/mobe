@@ -257,10 +257,21 @@ def revoke_refresh_token(
 
 
 def refresh_intent_pending(home: Path) -> bool:
-    """Whether a refresh intent is on disk; the caller holds the identity lock."""
+    """Whether the next refresh would be ``REFRESH_INTERRUPTED``; the caller holds the lock.
+
+    Same test as ``refresh_locked``: the intent is unreadable or names the
+    stored refresh token.  An intent for another token does not count.
+    """
 
     intent = credential_path(mobe_home=home).parent / REFRESH_INTENT_FILENAME
-    return _pending_intent(intent) is not None
+    pending = _pending_intent(intent)
+    if pending is None or pending == "":
+        return pending == ""
+    try:
+        credential = read_login_credential(mobe_home=home)
+    except (IdentityError, OSError, ValueError):
+        return True
+    return pending == _token_digest(credential.refresh_token)
 
 
 def require_issuer(credential: IdentityCredential, issuer: str) -> None:

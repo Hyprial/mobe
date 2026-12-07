@@ -15,6 +15,9 @@ Decisions recorded here instead of inline:
   would be ``REFRESH_INTERRUPTED`` anyway.  Failures before the intent is
   written (discovery failure including a discovery 3xx, an unreachable
   issuer, a busy lock) stay ``IssuerUnavailable`` and send no token request.
+  An intent naming another
+  token (left by an earlier login) is cleared before discovery, so it never
+  turns a discovery failure into ``relogin-required``.
 * When the issuer answered and rotated but the ``id_token`` is missing or does
   not verify, the rotated refresh must already be written back, otherwise the
   next mint would replay a revoked token.
@@ -233,4 +236,24 @@ def test_credential_of_another_issuer_is_principal_mismatch(tmp_path: Path) -> N
             mint(home, issuer=issuer.issuer, keys=issuer.keys())
         assert issuer.received == []
         assert other.received == []
+        assert local_refresh(home) == FIRST_REFRESH
+
+
+def test_stale_intent_of_another_token_does_not_turn_discovery_failure_into_relogin(
+    tmp_path: Path,
+) -> None:
+    import hashlib
+    import json
+
+    org = org_errors()
+    with MintingIssuer() as issuer:
+        home = seed_home(tmp_path, issuer.issuer)
+        stale = hashlib.sha256(b"refresh-of-an-earlier-login").hexdigest()
+        intent = home / "secrets" / "refresh-intent.json"
+        intent.write_text(json.dumps({"version": 1, "refreshTokenSha256": stale}))
+        intent.chmod(0o600)
+        issuer.state.discovery_down = True
+        with pytest.raises(org.IssuerUnavailable):
+            mint(home, issuer=issuer.issuer, keys=issuer.keys())
+        assert issuer.received == []
         assert local_refresh(home) == FIRST_REFRESH
