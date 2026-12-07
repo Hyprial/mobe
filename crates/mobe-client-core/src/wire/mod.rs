@@ -11,6 +11,8 @@ use serde_json::{Map, Value};
 
 pub mod descriptor;
 pub mod frame;
+pub mod rpc;
+pub mod session;
 
 /// Current mobile wire protocol major version.
 pub const INTERFACE_VERSION: u32 = 1;

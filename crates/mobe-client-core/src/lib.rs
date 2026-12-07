@@ -7,6 +7,7 @@
 
 pub mod keys;
 pub mod pairing;
+pub mod store;
 pub mod transport;
 pub mod wire;
 
@@ -21,6 +22,10 @@ pub use pairing::{
     resolve_intro, secret_hash_hex, submit_pair_request, IntroCarrier, PairPendingResponse,
     PairStatusOutcome, PairingCarrier, PairingTimeouts,
 };
+pub use store::{
+    AtomicJsonStore, CursorEntry, CursorKey, CursorStore, HistoryMessage, InMemoryStore,
+    LedgerEntry, LedgerKey, LedgerState, SettlementReceipt, StoreBackend, WriteLedger,
+};
 pub use transport::{
     OpenParams, TransportError, TunnelClient, TunnelStream, TunnelTransport, MAX_TRANSPORT_IO_BYTES,
 };
@@ -30,6 +35,11 @@ pub use wire::{
         MethodDescriptor, ProjectedMethod, RevisionDiagnostic, ValidatedDescriptor,
     },
     frame::{FramedStream, MAX_FRAME_BYTES, MAX_REQUEST_PARAMS_BYTES, MAX_RESPONSE_RESULT_BYTES},
+    rpc::{build_read_request, build_write_request, parse_rpc_response, RpcRequest},
+    session::{
+        HistorySyncResult, MobileSession, ReconcileReport, SessionTimeouts, WriteOutcome,
+        DEFAULT_IDLE_RECONNECT_MS,
+    },
     DispatchState, WireError, DEFAULT_HANDSHAKE_TIMEOUT_MS, DEFAULT_REQUEST_TIMEOUT_MS,
     INTERFACE_VERSION, WIRE_VERSION,
 };
