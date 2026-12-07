@@ -190,13 +190,13 @@ def _decode(
         if frame.header.get("op") != op:
             raise TeleportError("TELEPORT_BAD_FRAME", f"not a {op} reply")
     except Exception as error:
-        raise TeleportError(unreadable, f"unreadable {op} reply: {error}") from error
+        raise TeleportError(unreadable, f"unreadable {op} reply") from error
     if frame.header["ok"] is False:
         remote: dict[str, Any] = frame.header["error"]
         code = remote["code"] if remote["code"] in TELEPORT_ERROR_CODES else "TELEPORT_BAD_FRAME"
-        raise TeleportError(code, remote["message"])
+        raise TeleportError(code, f"Target refused {op}")
     try:
         return decoder(payload)
     except Exception as error:
-        raise TeleportError(unreadable, f"unreadable {op} reply: {error}") from error
+        raise TeleportError(unreadable, f"unreadable {op} reply") from error
 

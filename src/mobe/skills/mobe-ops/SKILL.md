@@ -426,8 +426,8 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
   see-actors/send-to 为 principal URI JSON 数组；tool-surface 为名称 JSON 数组（`channel` 能力已退役）；shared-path 为 `{"path":"/absolute/path","mode":"ro|rw"}`。
   本片只记账与格式校验，不限制运行权限，不代替 secret grant，也不证明调用方身份；执行者记为本机 host owner。
 - `mobe agent teleport <name> --to <node> [--dry-run | --yes] [--json]`
-  — 经 daemon 网络把本机 agent 连同 home 与会话迁到另一个节点：本机停止并导出，目标恢复同一会话，
-  成功后本机的 agent 与 home 被移除。`--to` 是目标的 node id（对方 daemon 的 `MOBE_NODE_ID`，未设置时为对方 home 里 `node-id` 文件的值），
+  — 经 daemon 网络把本机 agent 连同 home 与会话迁到另一个节点：本机停止并导出，目标保存同一会话和已提交的逻辑模型 ID，状态为 `stopped`，凭据留在本机。
+  目标确认持久化后本机的 agent 与 home 被移除。需要运行时，在目标执行 `mobe agent start <name>`；启动时校验目标的模型网关。`--to` 是目标的 node id（对方 daemon 的 `MOBE_NODE_ID`，未设置时为对方 home 里 `node-id` 文件的值），
   不是 SSH 主机名，也没有 host 解析。只允许在同一用户 owner 的主机之间迁移。只迁已有 agent home、headless、harness 为 claude/codex/pi、无 pinned adapter、
   cwd 未设置或为 `<home>/workspace` 的 agent；缺少 home 时，源端预检和 readiness 会给出 `mobe agent start <harness> --name <agent> --headless`。daemon 在该次受管启动中按原身份准备 home。启动完成后重试检查。以该 agent 为执行主体的 routine（含已停用的）随 agent 迁移：本机先暂停原本启用的 routine 并等在途任务
   结束（上限 120 s，超时为 `TELEPORT_IN_FLIGHT_TIMEOUT`，agent 与 routine 原样恢复），目标先以暂停状态创建（YAML 里指向源 agent 的 URI 改写为目标 agent），

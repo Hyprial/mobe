@@ -30,13 +30,13 @@ from .support import (
     staging_entries,
 )
 
-HAPPY_CALLS = ["land", "activate", "start"]
+HAPPY_CALLS = ["land", "activate", "save_stopped"]
 
 
 def _assert_forgotten(service, host: FakeHost, receiver, operation_id: str, packed: Packed) -> None:
     assert service.state(operation_id) is None
     assert staging_entries(receiver) == []
-    assert host.running == set()
+    assert host.stopped == set()
     assert host.active == set()
     assert host.landed == set()
     first = chunks(operation_id, packed)[0]
@@ -55,13 +55,13 @@ def test_receive_calls_ports_in_plan_order(tmp_path: Path) -> None:
     assert host.calls == HAPPY_CALLS
     bundle_dir, name, harness, actor = host.land_args[0]
     assert (name, harness, actor) == (AGENT, "claude", AGENT)
-    assert host.start_args == [(("--model", "m-1"), SESSION, 5.0)]
+    assert host.sessions == [SESSION]
     assert reply.operation_id == "op-1"
     assert reply.agent_uri == TARGET_URI
     assert reply.session_ref == SESSION
     assert reply.routines == ()
     assert service.state("op-1") == "received"
-    assert host.running == {AGENT}
+    assert host.stopped == {AGENT}
 
 
 def test_land_receives_the_validated_unpacked_bundle(tmp_path: Path) -> None:
@@ -90,21 +90,12 @@ def test_repeated_receive_returns_first_reply_without_port_calls(tmp_path: Path)
 
 
 def test_null_session_ref_skips_the_session_check(tmp_path: Path) -> None:
-    service, host, _receiver = make_service(tmp_path, FakeHost(start_result="fresh-ref"))
+    service, host, _receiver = make_service(tmp_path)
     packed = staged(service, tmp_path)
     reply = service.receive(receive_request("op-1", packed, session_ref=None))
-    assert host.start_args[0][1] is None
-    assert reply.session_ref == "fresh-ref"
+    assert host.sessions == [None]
+    assert reply.session_ref is None
     assert service.state("op-1") == "received"
-
-
-def test_session_ref_mismatch_is_strict_resume_failed_and_undone(tmp_path: Path) -> None:
-    service, host, receiver = make_service(tmp_path, FakeHost(start_result="other-ref"))
-    packed = staged(service, tmp_path)
-    code = error_code(service.receive, receive_request("op-1", packed))
-    assert code == "TELEPORT_STRICT_RESUME_FAILED"
-    assert host.calls == HAPPY_CALLS + ["stop", "deactivate", "undo_landing"]
-    _assert_forgotten(service, host, receiver, "op-1", packed)
 
 
 PORT_FAILURES = [
@@ -130,17 +121,17 @@ PORT_FAILURES = [
         id="activate",
     ),
     pytest.param(
-        "start",
-        lambda: teleport().TeleportError("TELEPORT_STRICT_RESUME_FAILED", "not ready"),
-        "TELEPORT_STRICT_RESUME_FAILED",
-        HAPPY_CALLS + ["stop", "deactivate", "undo_landing"],
-        id="start-strict",
+        "save_stopped",
+        lambda: teleport().TeleportError("TELEPORT_RUNTIME_UNSUPPORTED", "no store"),
+        "TELEPORT_RUNTIME_UNSUPPORTED",
+        HAPPY_CALLS + ["deactivate", "undo_landing"],
+        id="no-store",
     ),
     pytest.param(
-        "start",
-        lambda: RuntimeError("harness crashed"),
-        "TELEPORT_STRICT_RESUME_FAILED",
-        HAPPY_CALLS + ["stop", "deactivate", "undo_landing"],
+        "save_stopped",
+        lambda: RuntimeError("state write failed"),
+        "TELEPORT_LANDING_FAILED",
+        HAPPY_CALLS + ["deactivate", "undo_landing"],
         id="start-crash",
     ),
 ]
@@ -161,14 +152,14 @@ def test_port_failure_is_undone_in_reverse(
 
 def test_failing_undo_step_does_not_stop_the_rest(tmp_path: Path) -> None:
     host = FakeHost()
-    host.failures["start"] = RuntimeError("harness crashed")
+    host.failures["save_stopped"] = RuntimeError("state write failed")
     host.undo_failures["deactivate"] = RuntimeError("row replaced")
     service, _host, receiver = make_service(tmp_path, host)
     packed = staged(service, tmp_path)
     code = error_code(service.receive, receive_request("op-1", packed))
-    assert code == "TELEPORT_STRICT_RESUME_FAILED"
-    assert host.calls == HAPPY_CALLS + ["stop", "deactivate", "undo_landing"]
-    assert host.running == set()
+    assert code == "TELEPORT_LANDING_FAILED"
+    assert host.calls == HAPPY_CALLS + ["deactivate", "undo_landing"]
+    assert host.stopped == set()
     assert host.landed == set()
     assert service.state("op-1") is None
     assert staging_entries(receiver) == []

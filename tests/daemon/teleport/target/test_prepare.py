@@ -9,7 +9,6 @@ import pytest
 from .support import (
     AGENT,
     NODE,
-    PUBLIC_KEY,
     FakeHost,
     FakeRoutines,
     chunks,
@@ -30,13 +29,11 @@ CHECKS = (
 )
 
 
-def test_prepare_registers_operation_and_returns_public_key(tmp_path: Path) -> None:
+def test_prepare_registers_operation(tmp_path: Path) -> None:
     service, host, receiver = make_service(tmp_path)
     reply = service.prepare(prepare_request("op-1"))
     assert reply.operation_id == "op-1"
     assert reply.target_node == NODE
-    assert reply.recipient_public_key == PUBLIC_KEY
-    assert len(reply.recipient_public_key) == 32
     assert reply.dry_run is False
     assert service.state("op-1") == "prepared"
     assert service.node_id == NODE
@@ -48,7 +45,6 @@ def test_dry_run_checks_but_leaves_no_staging_and_no_state(tmp_path: Path) -> No
     service, _host, receiver = make_service(tmp_path)
     reply = service.prepare(prepare_request("op-dry", dry_run=True))
     assert reply.dry_run is True
-    assert reply.recipient_public_key == PUBLIC_KEY
     assert service.state("op-dry") is None
     assert staging_entries(receiver) == []
     first = chunks("op-dry", packed_bundle(tmp_path))[0]
