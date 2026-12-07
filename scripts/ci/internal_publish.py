@@ -56,6 +56,16 @@
 #   job's timeout (360) is what ends an unlucky run: the script reports its own
 #   error first whenever a run is merely slow, and a run killed by the job
 #   timeout is reported as a failure by the runner, never as success.
+# - The entry point at the end of this file is what the workflow runs
+#   (2026-12-07, KP-256 step 2). internal-publish.yml executes
+#   `python scripts/ci/internal_publish.py`, and a file that only defines
+#   functions exits 0: the first real run was green, ended after 0.2 s with no
+#   output, and dispatched nothing. Every earlier test imported this module and
+#   called main() itself, so none of them could see that nothing called it.
+#   tests/tooling/release/publish/verify/test_internal_publish_entry.py runs the
+#   command read from the workflow as a process and fails without this entry
+#   point; tests/tooling/ci/workflow/test_run_scripts_have_entry_points.py
+#   holds the same rule for every script a workflow runs.
 """Publish the internal wheels once a day from the advanced internal track; dispatch only."""
 from __future__ import annotations
 
@@ -359,3 +369,7 @@ def summary_for(sha: str, run_id: int, publish_run: int, artifact_id: int, diges
         f"- Publish run: `{publish_run}`\n"
         f"- SHA256SUMS SHA-256: `{digest}`\n"
     )
+
+
+if __name__ == "__main__":
+    sys.exit(main())
