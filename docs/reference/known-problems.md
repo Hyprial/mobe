@@ -204,6 +204,8 @@
 | KP-270 | 登录刷新在锁外读凭据、发请求，并发两次会重放同一 refresh token | 修复中（本 PR：读→请求→写回整段持身份事务锁） |
 | KP-271 | issuer 已轮换但应答未写回时，本机留着旧 refresh token | 修复中（本 PR：刷新意图 + 请求预算与短链展示解耦） |
 | KP-280 | 隔离 `HOME` 下 `mobe doctor` 恒为退出码 1：`daemon-service` 按契约报 `service-account-home-mismatch` | 不修（按契约设计；隔离环境按 `--json` 的逐项检查判定） |
+| KP-281 | 交互式 Codex 成员刚退出就恢复，偶发 `AGENT_ALREADY_RUNNING`：harness actor 先发应答、后发布状态投影 | 待定（交 harness actor 负责线；CI 上重跑） |
+| KP-282 | 协调器测试 `…_after_reservation_reply_times_out` 在负载下偶发失败：50 ms 应答超时也计入了预留落盘 | 待定（只需改测试；CI 上重跑） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -2532,3 +2534,27 @@
 - 决定：不修，这是契约规定的行为。拒绝在任何真实管理器命令（包括只读探测）之前发生，doctor 不会替一次性的 `HOME` 去查询真实用户的管理器。要让隔离环境下 doctor 变绿，就得把这一条改成 `unknown`，这是契约变更，需要 owner 决定。
 - 依据：`contract/daemon-lifecycle/service-supervision.md` 第 39–44 行（第 43 行：“Doctor reports this as a failed `daemon-service` check with `metrics.reason`”）；`src/mobe/core/app/operations/service/identity.py` 的 `require_account_home`；`tests/daemon/application/transport/test_daemon_zenoh_failloud.py` 断言 `metrics.reason == "service-account-home-mismatch"`。相关条目：KP-093（管理器启动的 daemon 无法隔离）。
 - 负责人：per-home service line。登记人：t26d（2026-12-07，t1rd 裁定不修）。
+
+## KP-281 交互式 Codex 成员刚退出就恢复，偶发 `AGENT_ALREADY_RUNNING`：harness actor 先发应答、后发布状态投影
+
+- 现象：`tests/daemon/ipc/contracts/agent/inventory/test_unified_member_start.py::test_immediate_codex_resume_after_fresh_launch` 偶发失败。第一次 `agent.start` 成功后，测试把进程置为已退出、执行 `_shelve` 与 `app._harnesses.reconcile()`，再带 `sessionRef` 恢复；恢复请求回 `AGENT_ALREADY_RUNNING`（“Member already running. Use 'mobe agent tui attach' for an interactive member.”），断言在第 952 行失败。CI 上见于 dev `d71abe7b6f` push 的 gate run 47843556214 第 1 次运行（pytest(2)，Linux `-n 4`，1 failed / 9986 passed），第 2 次运行通过。#394 只改了 contract runner 与文档，`src/`、`tests/`、`pyproject.toml`、`uv.lock` 相对 `69546d4a00` 都没有变化。
+- 复现率（2026-12-07，Linux 本机，`uv run --with pytest-repeat`，每次运行使用独立的 basetemp）：串行各 0/50（`d71abe7b6f` 与 `69546d4a00` 各跑一次）；4 个进程同时运行并用 `taskset -c 0-1` 绑在 2 个核上，每个进程 25 次，`d71abe7b6f` 为 2/100，`69546d4a00` 为 1/100，失败信息与 CI 相同。#394 之前的 dev 同样复现，不是 #394 引入的。
+- 原因：`HarnessActor` 在 `_dispatch_command` 里就发出应答。`_on_reconcile` 在 `src/mobe/core/runtime/harness/actor/behaviors/reconcile.py` 末尾发出 `HarnessTimerCompleted`，而状态投影要等 `_dispatch_command` 返回之后才由 `src/mobe/core/runtime/harness/actor/actor.py` 的 `self._publish()` 发布。`reconcile()` 的调用方收到应答就返回。如果 actor 线程在发出应答和发布投影之间被调度出去，调用方接着读 `status()`，读到的还是上一次发布的快照。快照里的 `running` 是在发布那一刻按 `process.running` 算出来的，那时进程还在运行。`agent.start` 的前置检查 `check_member`（`src/mobe/core/app/application/actors/agent_start/preflight.py`）看到这一行 `running` 为真，就答 `AGENT_ALREADY_RUNNING`。
+- 机制验证：在 `d71abe7b6f` 上就地修改真实文件，每种变体串行跑 10 次，跑完用 `git checkout` 还原并核对 `src/` 无差异。(a) 在 `_dispatch_command` 返回之后、`_publish()` 之前，对 `HarnessTimerElapsedCommand` 睡 0.3 s：10/10 失败，都是第 952 行的 `AGENT_ALREADY_RUNNING`；另有 9 个 teardown 错误（“harness domain did not drain before deadline”），是睡眠拖慢后续 tick 的副作用，CI 的失败里没有。(b) 把同样的 0.3 s 放在 `_dispatch_command` 之前，应答和发布一起推迟：10/10 通过。(c) 不改：10/10 通过。
+- 影响：只要调用方先等到 harness actor 的应答、再读它的投影，就有这个窗口。表现为刚退出的成员立即恢复时，偶发一次 `AGENT_ALREADY_RUNNING`，稍后重试即可。其他在 `_dispatch_command` 内发应答的命令是否有同样的后果，没有逐一核对。
+- 规避：遇到这次 `AGENT_ALREADY_RUNNING` 时稍后重试；CI 上重跑失败的作业。
+- 决定：待定，交 harness actor 负责线裁定。候选修法是先发布投影、再发应答：例如 `_on_reconcile` 在发出应答前调用 `_publish()`，或者让 actor 在本轮发布之后再投递应答。不在测试里加等待来掩盖。PR #305（交互式 Codex 改为由 daemon 管理的终端对，open）修改了这个测试，修复时需要和它协调。
+- 依据：CI run 47843556214 的 pytest(2) 日志；`reconcile.py` 中 `_on_reconcile` 末尾的 `_emit_event(HarnessTimerCompleted(...))`；`actor.py` 中 `_dispatch_command` 之后的 `self._publish()`；`contracts.py` 中 `HarnessProjection.publish` 按 `process.running` 计算 `running`。
+- 负责人：harness actor / 成员生命周期线（待指定）。登记人：t26d（2026-12-07，t1rd 加急派单）。
+
+## KP-282 协调器测试 `test_coordinator_observes_recovered_work_after_reservation_reply_times_out` 在负载下偶发失败：50 ms 应答超时也计入了预留落盘
+
+- 现象：`tests/daemon/lifecycle/process/manager/coordinator/test_coordinator.py` 的这个测试偶发失败：`submitter.join(2)` 之后 `answers == []`（第 571 行）。提交线程并没有卡住。同一份日志里的 `PytestUnhandledThreadExceptionWarning` 显示，`submit` 在超时分支抛出了 `LifecycleReservationOutcomeUnknown`，线程因此没有往 `answers` 里追加结果。CI 上见于 gate run 47837500712（PR 分支，pytest(1)，Linux `-n`，job 146692181633，1 failed / 8145 passed），第 2 次运行通过。
+- 复现率（2026-12-07，Linux 本机，方法同 KP-281）：`d71abe7b6f` 与 `69546d4a00` 各跑串行 200 次，另各跑 4 个进程绑 2 个核、每个进程 100 次，合计 0/1200，本机没有复现。CI runner 上更容易出现，推测和 runner 的磁盘与调度有关，未证实。
+- 原因：测试把 `reservation_timeout` 设为 0.05 s。这段计时从 `submit` 把 `BeginOperation` 交给 actor 之后开始，覆盖了 effect worker 取到 `_ReserveWork`、在 SQLite 事务里写入预留并提交的全过程。测试的本意是：预留落盘之后，由 `hold_reservation` 扣住 `ReservationCompleted`，让应答超时，再由超时分支从日志读回预留，答 `ACCEPTED`。负载下 50 ms 内预留还没提交，超时分支里的 `load_reservation` 查不到这一行（`KeyError`），按设计报 outcome unknown。
+- 机制验证：在 `d71abe7b6f` 上就地修改真实文件，每种变体串行跑 10 次，跑完还原并核对 `src/` 无差异。(a) 在 `_LifecycleStore.reserve` 开头（提交之前）睡 0.2 s：10/10 在第 571 行失败，都伴随 `LifecycleReservationOutcomeUnknown`。(b) 同样的 0.2 s 放在提交之后、投递应答之前：10/10 通过。(c) 不改：10/10 通过。
+- 影响：只影响这个测试，也就是 `reply_times_out=True` 这条路径。产品行为符合设计：超时那一刻预留还没落盘，结果确实未知。生产默认的 `reservation_timeout` 为 2.0 s。
+- 规避：CI 上重跑失败的作业。
+- 决定：待定，交 lifecycle coordinator 负责线。候选修法只改测试：让应答超时只可能发生在预留提交之后，例如先等到提交完成的显式信号，再让应答超时，而不是用一个从提交前就开始计时的 50 ms。不改产品的超时语义。
+- 依据：CI run 47837500712 的 pytest(1) 日志（含线程异常的完整栈）；`src/mobe/core/app/lifecycle/lifecycle_coordinator.py` 中 `submit` 的超时分支与 `_work` 的 `_ReserveWork` 处理；`src/mobe/core/app/lifecycle_manager/store.py` 中的 `reserve` 与 `load_reservation`。
+- 负责人：lifecycle coordinator 线（待指定）。登记人：t26d（2026-12-07，t1rd 加急派单）。
