@@ -9,20 +9,18 @@ Decisions recorded here instead of inline:
   non-empty segments, canonical base64url, duplicate JSON fields, header key
   set, ``alg``/``typ``/``kid``, claims object), then key lookup and signature,
   then ``iss``/``aud``/``sub``, then time claims, then ``expected_uid``.
+  ``verify_org_join_proof`` runs the key-independent checks before it asks
+  the keys source, so a malformed token never triggers a JWKS fetch and is
+  refused as ``ProofInvalid`` even while the issuer is unreachable.
 * ``typ`` may be absent or exactly ``JWT``; ``aud`` must be the string
   ``mobe``; timestamps must be finite non-bool numbers in ``[0, 2**53)``.
 * ``verify_org_join_id_token`` is pure, and the module holds no state.
   ``verify_org_join_proof`` takes its ``KeysProvider`` as the required
-  ``keys`` argument (port v2.2): the daemon composition root builds it with
-  ``issuer_keys_source`` and injects it into the authority-side redemption
-  handler, per architecture rule A7, instead of a process-wide installed
-  source.  A failing or empty source fails closed with ``IssuerUnavailable``.
-* ``issuer_keys_source`` binds no issuer at construction: a bootstrap daemon
-  starts without one and rebinds in process after login, so the handler reads
-  the issuer from current settings on every call and the source resolves it.
-  Each issuer string, compared verbatim, gets its own ``JwksSource`` and TTL
-  cache; a failed load is not cached; at most ``MAX_CACHED_ISSUERS`` sources
-  are kept, oldest dropped first.
+  ``keys`` argument (port v2.2).  The port does not choose how keys are
+  fetched: the daemon composition root builds the source (for example
+  ``mobe.core.app.identity.jwks.issuer_keys_source``) and injects it into the
+  authority-side redemption handler, per architecture rule A7.  A failing or
+  empty source fails closed with ``IssuerUnavailable``.
 * Exception details are fixed labels; no token text, key material or issuer
   response is ever placed in an exception.
 """
@@ -33,15 +31,12 @@ import base64
 import json
 import math
 import re
-import threading
 from collections.abc import Callable, Mapping
-from typing import Any
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-from mobe.core.app.identity.jwks import JwksSource
 from mobe.kernel import is_user_id_segment
 
 from .errors import IssuerUnavailable, PrincipalMismatch, ProofExpired, ProofInvalid
@@ -56,28 +51,8 @@ MAX_KID_BYTES = 1024
 TIME_LIMIT = 2**53
 HEADER_KEYS = frozenset({"alg", "kid", "typ"})
 SEGMENT = re.compile(r"[A-Za-z0-9_-]+")
-MAX_CACHED_ISSUERS = 8
 
 KeysProvider = Callable[[str], Mapping[str, rsa.RSAPublicKey]]
-
-def issuer_keys_source(request_json: Callable[..., Any]) -> KeysProvider:
-    """Resolve keys for whichever issuer each call names, one cached source each."""
-
-    sources: dict[str, JwksSource] = {}
-    lock = threading.Lock()
-
-    def lookup(issuer: str) -> Mapping[str, rsa.RSAPublicKey]:
-        with lock:
-            source = sources.get(issuer)
-            if source is None:
-                if len(sources) >= MAX_CACHED_ISSUERS:
-                    sources.pop(next(iter(sources)))
-                source = JwksSource(issuer=issuer, request_json=request_json)
-                sources[issuer] = source
-        return source()
-
-    return lookup
-
 
 def _invalid(label: str) -> ProofInvalid:
     return ProofInvalid(label)
@@ -154,14 +129,7 @@ def _check_signature(keys, kid: str, signing_input: bytes, signature: bytes) -> 
         raise _invalid("signature") from None
 
 
-def verify_org_join_id_token(
-    token: str,
-    *,
-    issuer: str,
-    keys: Mapping[str, rsa.RSAPublicKey],
-    now: float,
-    expected_uid: str | None = None,
-) -> VerifiedPrincipal:
+def _parse(token: str, now: float) -> tuple[str, dict, bytes, bytes]:
     if not _number_now(now):
         raise _invalid("now")
     if not isinstance(token, str):
@@ -178,7 +146,18 @@ def verify_org_join_id_token(
     header_raw, claims_raw, signature = (_decode_segment(part) for part in parts)
     kid = _check_header(_json_object(header_raw, "header"))
     claims = _json_object(claims_raw, "claims")
-    _check_signature(keys, kid, (parts[0] + "." + parts[1]).encode("ascii"), signature)
+    return kid, claims, (parts[0] + "." + parts[1]).encode("ascii"), signature
+
+
+def _accept(
+    parsed: tuple[str, dict, bytes, bytes],
+    keys: Mapping[str, rsa.RSAPublicKey],
+    issuer: str,
+    now: float,
+    expected_uid: str | None,
+) -> VerifiedPrincipal:
+    kid, claims, signing_input, signature = parsed
+    _check_signature(keys, kid, signing_input, signature)
     sub = claims.get("sub")
     if claims.get("iss") != issuer or claims.get("aud") != CLIENT_AUDIENCE:
         raise _invalid("iss-or-aud")
@@ -199,6 +178,17 @@ def verify_org_join_id_token(
     return VerifiedPrincipal(issuer, uid, None)
 
 
+def verify_org_join_id_token(
+    token: str,
+    *,
+    issuer: str,
+    keys: Mapping[str, rsa.RSAPublicKey],
+    now: float,
+    expected_uid: str | None = None,
+) -> VerifiedPrincipal:
+    return _accept(_parse(token, now), keys, issuer, now, expected_uid)
+
+
 def _number_now(now) -> bool:
     return (
         isinstance(now, (int, float)) and not isinstance(now, bool) and math.isfinite(now)
@@ -213,12 +203,11 @@ def verify_org_join_proof(
     keys: KeysProvider,
     expected_uid: str | None = None,
 ) -> VerifiedPrincipal:
+    parsed = _parse(token, now)
     try:
         found = keys(issuer)
     except Exception:
         raise IssuerUnavailable("keys-source-failed") from None
     if not isinstance(found, Mapping) or not found:
         raise IssuerUnavailable("keys-empty")
-    return verify_org_join_id_token(
-        token, issuer=issuer, keys=found, now=now, expected_uid=expected_uid
-    )
+    return _accept(parsed, found, issuer, now, expected_uid)

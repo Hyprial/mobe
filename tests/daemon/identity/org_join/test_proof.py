@@ -32,7 +32,7 @@ from .support import (
     sign_rs256,
 )
 
-from mobe.core.app.identity.jwks import JwksUnavailable
+from mobe.core.app.identity.jwks import JwksUnavailable, issuer_keys_source
 from mobe.core.app.identity.org_join import (
     IAT_CLOCK_SKEW_S,
     IAT_MAX_AGE_S,
@@ -45,7 +45,6 @@ from mobe.core.app.identity.org_join import (
     ProofExpired,
     ProofInvalid,
     VerifiedPrincipal,
-    issuer_keys_source,
     verify_org_join_id_token,
     verify_org_join_proof,
 )
@@ -559,7 +558,7 @@ def test_issuer_source_failure_is_not_cached():
 
 
 def test_issuer_source_keeps_a_bounded_number_of_issuers():
-    from mobe.core.app.identity.org_join.proof import MAX_CACHED_ISSUERS
+    from mobe.core.app.identity.jwks import MAX_CACHED_ISSUERS
 
     issuers = [f"https://i{n}.example.test" for n in range(MAX_CACHED_ISSUERS + 1)]
     documents = {}
@@ -576,3 +575,28 @@ def test_issuer_source_keeps_a_bounded_number_of_issuers():
         f"{issuers[0]}/.well-known/openid-configuration",
         f"{issuers[0]}/jwks",
     ]
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "a" * (MAX_TOKEN_BYTES + 1),
+        "only.two",
+        "a..c",
+        "@@@.@@@.@@@",
+        make_token(header={"alg": "none", "kid": "kid-primary"}),
+        make_token(header_json=b'{"alg":"RS256","alg":"RS256","kid":"kid-primary"}'),
+        make_token(claims_json=b'{"sub":"x","sub":"y"}'),
+    ],
+    ids=["too-large", "two-segments", "empty-segment", "bad-alphabet", "alg-none", "dup-header", "dup-claims"],
+)
+def test_malformed_token_is_refused_before_any_key_lookup(token):
+    calls = []
+
+    def lookup(issuer):
+        calls.append(issuer)
+        raise OSError("issuer down")
+
+    with pytest.raises(ProofInvalid):
+        verify_org_join_proof(token, NOW, issuer=ISSUER, keys=lookup)
+    assert calls == []
