@@ -37,12 +37,12 @@ git checkout -b intg/<topic> origin/dev
 git commit --allow-empty -m "wip(intg): open intg/<topic> for <feature>"
 git push -u origin intg/<topic>
 
-tea pr create --repo <owner>/<repo> --base dev --head intg/<topic> --draft \
+gh pr create --repo <owner>/<repo> --base dev --head intg/<topic> --draft \
   --title "WIP: <feature> — integration branch (do not merge until every WP is done)" \
-  --description-file <description-file>
+  --body-file <description-file>
 ```
 
-`--draft` prepends `WIP: ` to the title in Forgejo, which is what the flow keys on.
+`--draft` marks the PR as a draft on GitHub; the `WIP: ` title prefix is what the flow keys on, so write it explicitly.
 
 **Why a commit before the PR:** a branch identical to `dev` has no commits between base and head,
 so the server refuses to create the PR. The first commit is usually the plan or the spec.
@@ -54,8 +54,8 @@ container.
 ## 2. Land implementation PRs into the container
 
 ```bash
-tea pr create --repo <owner>/<repo> --base intg/<topic> --head <work-branch> \
-  --title "<type>(<area>): <what>" --description-file <description-file>
+gh pr create --repo <owner>/<repo> --base intg/<topic> --head <work-branch> \
+  --title "<type>(<area>): <what>" --body-file <description-file>
 ```
 
 - One PR per work package, split by **kind of change** (identity / storage / CLI / transfer …),
@@ -126,7 +126,7 @@ group includes the PR number), but three other things happen:
 If the container is abandoned:
 
 ```bash
-tea pr close <wip-pr> --repo <owner>/<repo>
+gh pr close <wip-pr> --repo <owner>/<repo> --comment "<which work packages landed, which did not, why>"
 # and state, in the close comment or the PR body: which work packages landed, which did not, why
 ```
 

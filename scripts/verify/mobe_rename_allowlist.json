@@ -65,13 +65,7 @@
     ".agents/skills/mobe-e2e/references/verifier-protocol.md": {
       "Hyprial": {
         "categories": [
-          "forgejo_owner_literal"
-        ],
-        "count": 1
-      },
-      "hyprial": {
-        "categories": [
-          "forgejo_hosts"
+          "github_org"
         ],
         "count": 1
       }

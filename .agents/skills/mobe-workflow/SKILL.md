@@ -50,7 +50,7 @@ Set `baseline_commit` to the exact PR base and rerun review after retargeting.
 Release and stable tags select reviewed commit heads; a cleanup or integration task does not
 authorize publishing a version. Check the current release hold and workflow
 policy before a separately authorized release. Changes under
-`.forgejo/workflows/` need an Allen merge gate.
+`.github/workflows/` need an Allen merge gate.
 
 Work tracking documents under an organization's `work/` directory are ordinary
 OrgFS text. `mobe org work ls/show` are read shortcuts; use `org fs read`

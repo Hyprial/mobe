@@ -199,7 +199,9 @@ mock 数据只有一个来源（owner 2026-11-15）：例子只在契约 `contra
 - `.agents/skills/mobe-e2e/`：daemon/provider/Lark/分发链路变更的 E2E 场景选择（发版必看，另见 ROADMAP.md）。
 - `.agents/skills/mobe-workflow/`：PAC 派单工作流。
 - `.agents/skills/gui-workflow/`：GUI 业务线分工与工作方式、当前启动与原生壳的指针。
-- `.agents/skills/forgejo-ops/`：Forgejo 认证、SSH transport、PR 与 CI 操作。
+- GitHub 操作（PR、评审、CI）：用 `gh` CLI，如 `gh pr create`、`gh pr view`、`gh run list`、`gh run watch`；
+  分支规则见 `docs/guides/github-branch-rules.md`，合入后核对见 `docs/guides/merge-procedure-pr-merge-guard.md`。
+  Forgejo 已归档，原 Forgejo 操作 skill 已随之移除。
 - `.agents/hooks/`：uv 强制改写 hook，Claude / Codex 双 harness 共用（见该目录 README）。
 
 ## 安全
