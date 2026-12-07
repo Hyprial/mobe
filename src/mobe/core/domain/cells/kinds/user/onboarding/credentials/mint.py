@@ -25,9 +25,14 @@ Decisions recorded here instead of inline:
   lock, a truncated or malformed HTTP answer (``http.client.HTTPException``,
   which ``OidcClient`` does not wrap) and an answer without ``id_token``, is
   ``IssuerUnavailable``.
-* ``JoinProof`` keeps the token and its consumed flag in a closure: the only
-  way to the bytes is ``write_to(sink)``, once.  It has no value accessor, no
-  ``__bytes__``, and its ``str``/``repr`` show only the principal.
+* ``JoinProof`` keeps the token and its consumed flag in a closure that is the
+  instance's ``write_to`` itself (architecture review of #393): the proof's
+  only non-dunder attributes are ``principal`` and ``write_to``, so the bytes
+  are reachable once through the frame writer and through nothing else.  It
+  has no value accessor, no ``__bytes__``, and its ``str``/``repr`` show only
+  the principal.
+* The HTTP transport is a required argument (architecture review of #393, A7):
+  the composition root chooses it; this package never builds a default one.
 """
 
 from __future__ import annotations
@@ -73,18 +78,14 @@ _MISMATCH_CODES = {
 class JoinProof:
     """A single-use org-join proof; only ``write_to`` reaches its bytes."""
 
-    __slots__ = ("principal", "_take")
+    __slots__ = ("principal", "write_to")
 
-    def __init__(self, principal: VerifiedPrincipal, take: Callable[[], bytes]) -> None:
+    principal: VerifiedPrincipal
+    write_to: Callable[[Any], int]
+
+    def __init__(self, principal: VerifiedPrincipal, write_to: Callable[[Any], int]) -> None:
         self.principal = principal
-        self._take = take
-
-    def write_to(self, sink: Any) -> int:
-        """Write the token's UTF-8 bytes to ``sink`` once; return the byte count."""
-
-        data = self._take()
-        sink.write(data)
-        return len(data)
+        self.write_to = write_to
 
     def __repr__(self) -> str:
         return f"JoinProof(principal={self.principal!r})"
@@ -92,17 +93,21 @@ class JoinProof:
     __str__ = __repr__
 
 
-def _sealed(token: str) -> Callable[[], bytes]:
+def _sealed(token: str) -> Callable[[Any], int]:
     box = [token.encode("utf-8")]
     guard = threading.Lock()
 
-    def take() -> bytes:
+    def write_to(sink: Any) -> int:
+        """Write the token's UTF-8 bytes to ``sink`` once; return the byte count."""
+
         with guard:
             if not box:
                 raise ProofConsumed("already-written")
-            return box.pop()
+            data = box.pop()
+        sink.write(data)
+        return len(data)
 
-    return take
+    return write_to
 
 
 def _org_error(error: IdentityError) -> OrgJoinProofError:
@@ -121,10 +126,10 @@ def _refresh(
     home: Path,
     *,
     issuer: str,
-    transport: HttpTransport | None,
+    transport: HttpTransport,
     remaining: Callable[[], float | None],
 ) -> TokenSet:
-    client = OidcClient(transport if transport is not None else HttpTransport())
+    client = OidcClient(transport)
     profile = AuthProfile(issuer=issuer, client_id=CLIENT_AUDIENCE)
     return refresh_locked(
         home,
@@ -148,7 +153,7 @@ def mint_org_join_proof(
     keys: KeysProvider,
     acquire_lock: Callable[[float | None], AbstractContextManager[Any]],
     busy: type[BaseException],
-    transport: HttpTransport | None = None,
+    transport: HttpTransport,
     timeout: float | None = None,
 ) -> JoinProof:
     """Refresh once under the identity lock and seal the answer's ``id_token``."""

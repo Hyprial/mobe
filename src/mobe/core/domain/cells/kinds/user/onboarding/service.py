@@ -276,7 +276,7 @@ class IdentityCredentialService(IdentityCredentialPort):
         issuer: str,
         uid: str,
         keys: Callable[[str], Mapping[str, object]],
-        transport: HttpTransport | None = None,
+        transport: HttpTransport,
         timeout: float = _MINT_TIMEOUT_SECONDS,
     ) -> Any:
         """Mint a single-use org-join proof for ``uid`` from this home's login."""

@@ -32,6 +32,7 @@ from .support import (
     OTHER_SUB,
     OTHER_UID,
     REFRESH_PREFIX,
+    UID,
     IdTokenShape,
     MintingIssuer,
     keys_provider,
@@ -97,6 +98,29 @@ def test_proof_offers_no_other_way_to_the_token(tmp_path: Path) -> None:
         for secret in issuer.secrets():
             assert secret not in repr(proof)
 
+
+
+def test_proof_exposes_only_the_principal_and_the_frame_writer(tmp_path: Path) -> None:
+    with MintingIssuer() as issuer:
+        home = seed_home(tmp_path, issuer.issuer)
+        proof = mint(home, issuer=issuer.issuer, keys=issuer.keys())
+
+        public = sorted(name for name in dir(proof) if not name.startswith("__"))
+        assert public == ["principal", "write_to"]
+        sink = io.BytesIO()
+        assert proof.write_to(sink) == len(issuer.issued_id_tokens[-1].encode("utf-8"))
+
+
+def test_mint_requires_the_transport_from_the_composition_root(tmp_path: Path) -> None:
+    from mobe.identity import IdentityCredentialService
+
+    with MintingIssuer() as issuer:
+        home = seed_home(tmp_path, issuer.issuer)
+        with pytest.raises(TypeError):
+            IdentityCredentialService().mint_org_join_proof(
+                home, issuer=issuer.issuer, uid=UID, keys=issuer.keys()
+            )
+        assert issuer.received == []
 
 def _refusal(org, name, home, fake, **kw):
     kw.setdefault("issuer", fake.issuer)

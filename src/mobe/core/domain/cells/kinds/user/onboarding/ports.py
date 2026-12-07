@@ -288,7 +288,7 @@ class IdentityCredentialPort(Protocol):
         issuer: str,
         uid: str,
         keys: Callable[[str], Mapping[str, object]],
-        transport: HttpTransport | None = None,
+        transport: HttpTransport,
         timeout: float = 30.0,
     ) -> Any:
         """A single-use org-join proof (``JoinProof``) minted from this home's login.

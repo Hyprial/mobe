@@ -311,11 +311,16 @@ def local_refresh(home: Path) -> str:
 
 
 def mint(home: Path, *, issuer: str, keys, uid: str = UID, timeout: float = 10.0):
-    from mobe.identity import IdentityCredentialService
+    from mobe.identity import HttpTransport, IdentityCredentialService
 
     service = IdentityCredentialService()
     return service.mint_org_join_proof(
-        home, issuer=issuer, uid=uid, keys=keys, timeout=timeout
+        home,
+        issuer=issuer,
+        uid=uid,
+        keys=keys,
+        transport=HttpTransport(),
+        timeout=timeout,
     )
 
 
