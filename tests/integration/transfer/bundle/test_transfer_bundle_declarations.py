@@ -10,13 +10,16 @@ from __future__ import annotations
 
 
 from dataclasses import replace
+import hashlib
 from pathlib import Path
 
 import pytest
 
 from mobe.core.engine.transfer.archive.bundle import (
+    CREDENTIAL_PATHS,
     BundleDeclarationMissing,
     BundleError,
+    BundleManifestError,
     export_bundle,
     load_manifest,
     validate_bundle,
@@ -120,6 +123,41 @@ def test_manifest_rejects_legacy_credential_envelope(tmp_path: Path) -> None:
     body["credential_envelope"] = "secrets/transfer/envelope.json"
     with pytest.raises(BundleError, match="Credential envelopes"):
         type(manifest).from_dict(body)
+
+
+def _register_payload_file(bundle_dir: Path, relative: str) -> None:
+    data = b"SYNTHETIC-NOT-A-CREDENTIAL\n"
+    target = bundle_dir / "payload" / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    target.chmod(0o600)
+    manifest = load_manifest(bundle_dir)
+    entry = replace(manifest.entries[0], path=relative, size=len(data),
+                    sha256=hashlib.sha256(data).hexdigest(), mode=0o600)
+    write_manifest(bundle_dir, replace(manifest, entries=(*manifest.entries, entry)))
+
+
+@pytest.mark.parametrize("path", [
+    "secrets/entry",
+    "secrets/native/codex/auth.json",
+    "state/credential-backups/codex/auth.json",
+    "workspace/notes.md",
+])
+def test_landing_refuses_resealed_credential_entries(tmp_path: Path, path: str) -> None:
+    home = _source_home(tmp_path)
+    bundle_dir = tmp_path / "bundle"
+    export_bundle(home, bundle_dir, owner=OWNER, actor=ACTOR,
+                  source_machine="source", created_at=CREATED_AT)
+    _register_payload_file(bundle_dir, path)
+    landed = tmp_path / "landed"
+    if path.startswith(CREDENTIAL_PATHS):
+        with pytest.raises(BundleManifestError, match="Credential files cannot be landed"):
+            validate_bundle(bundle_dir)
+        with pytest.raises(BundleManifestError, match="Credential files cannot be landed"):
+            receive_bundle(bundle_dir, landed)
+        assert not landed.exists()
+    else:
+        assert path in {entry.path for entry in validate_bundle(bundle_dir).entries}
 
 
 @pytest.mark.parametrize("path", ["secrets/entry", "state/credential-backups/codex/auth.json", "config/agent.json"])
