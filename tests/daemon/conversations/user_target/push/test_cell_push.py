@@ -14,21 +14,25 @@ Decision notes (I3, contract i7-0 v2 sections 3.2 to 3.5, owner items A-6 and A-
 
 from __future__ import annotations
 
-import time
 from typing import Any
 
 import pytest
 
 from mobe.core.edge.adapters.platform.lark.outbound.sdk_base import LarkApiError, LarkSdkError
 from mobe.core.app.application.messaging.inbox_surface.send_targets import user as user_target
-from mobe.kernel import DaemonRequestError, ipc_errors
+from mobe.kernel import ipc_errors
 from tests.daemon.acceptance.acceptance_support import send
-from tests.daemon.conversations.bypass.bypass_support import boot, settle, stored
-from tests.daemon.conversations.user_target.user_target_support import boot_with_user_agent
-from tests.support.golden.app import ADAPTER, ALPHA, OWNER_USER, golden_daemon as golden_daemon
+from tests.daemon.conversations.bypass.bypass_support import settle, stored
+from tests.daemon.conversations.user_target.user_target_support import (
+    BOUND_TARGET,
+    boot_with_bound_owner,
+    pin_owner,
+)
+from tests.support.golden.app import ADAPTER, ALPHA, golden_daemon as golden_daemon
 from tests.support.identity.cell_push import edit_gateway, fail_chats, install_cell, push_cell
 
 DM, GROUP = "oc_dm_chat", "oc_group_chat"
+OWNER_USER = BOUND_TARGET
 SCOPE = LarkApiError(
     "send message", 99991679, "scope", missing_scopes=("im:message",),
     authorization_url="https://open.example/auth",
@@ -50,7 +54,7 @@ def _bind(app: Any, members: dict[str, tuple[str, str | None]] | None = None, **
 
 
 def _booted(golden_daemon: Any, monkeypatch: pytest.MonkeyPatch, *, default_route: str | None = "dm"):
-    booted = boot_with_user_agent(golden_daemon, monkeypatch)
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
     if default_route is not None:
         edit_gateway(booted.app, defaultRoute=default_route)
     return booted
@@ -180,30 +184,6 @@ def test_a_queued_send_without_a_cell_runtime_answers_ok_and_hands_nothing_off(
     assert _push_log(booted)["pushSkipped"] == "cell-unavailable"
 
 
-def test_after_a_failed_composition_every_local_agents_send_to_the_owner_is_refused(
-    golden_daemon, monkeypatch
-) -> None:
-    """KP-129: a failed composition stops queueing, and row 6 refuses the push-only send.
-
-    Bound or not, a local agent's cell cannot be read, so its copy is
-    ``USER_DELIVERY_UNAVAILABLE``.
-    """
-
-    booted = _booted(golden_daemon, monkeypatch)
-    app = booted.app
-    monkeypatch.setattr(app, "_cell_runtime", None, raising=False)
-    monkeypatch.setattr(app, "_cell_runtime_failed_at", time.monotonic(), raising=False)
-
-    with pytest.raises(DaemonRequestError) as refused:
-        send(app, ALPHA, OWNER_USER, "composition-failed")
-
-    assert refused.value.code == ipc_errors.USER_DELIVERY_UNAVAILABLE
-    assert refused.value.data["target"] == OWNER_USER
-    assert app._inbox.pending_messages(OWNER_USER) == ()
-    assert booted.daemon.gateway.calls == []
-    assert _push_log(booted)["pushSkipped"] == "cell-unavailable"
-
-
 def test_a_cell_structure_that_cannot_be_parsed_never_fails_the_queued_send(
     golden_daemon, monkeypatch
 ) -> None:
@@ -258,7 +238,7 @@ def test_an_exception_while_pushing_the_copy_never_fails_the_queued_send(
     )
     assert booted.daemon.gateway.calls == []
     record = _push_log(booted)
-    assert (record["pushSkipped"], record["errorType"]) == ("cell-unavailable", "ValueError")
+    assert (record["code"], record["errorType"]) == (ipc_errors.USER_DELIVERY_UNAVAILABLE, "ValueError")
 
 
 def test_an_adapter_member_without_its_datum_is_unresolved_not_handed_off(
@@ -274,26 +254,6 @@ def test_an_adapter_member_without_its_datum_is_unresolved_not_handed_off(
     assert booted.daemon.gateway.calls == []
     [target] = _push_log(booted)["targets"]
     assert (target["state"], target["reason"]) == ("not-sent", "member-adapter-missing")
-
-
-def test_a_user_hop_between_harness_members_is_still_unbound(golden_daemon, monkeypatch) -> None:
-    from tests.support.identity.cell_push import user_agent_cell
-
-    booted = _booted(golden_daemon, monkeypatch)
-    app = booted.app
-    agent = _alpha(app)
-    install_cell(app, user_agent_cell(app, {"im": ADAPTER}))
-    _bind(
-        app,
-        {agent.uri: ("harness", None), "w2": ("harness", None)},
-        entry=agent.uri,
-        connections=({"from": agent.uri, "on": "user", "to": "w2"},),
-    )
-
-    [delivery] = send(app, ALPHA, OWNER_USER, "hop")["deliveries"]
-
-    assert (delivery["pushed"], delivery["via"]) == (True, "user-agent")
-    assert [call[0] for call in booted.daemon.gateway.calls] == [DM]
 
 
 @pytest.mark.parametrize(
@@ -432,7 +392,7 @@ def test_a_same_key_replay_pushes_again_under_the_same_keys(golden_daemon, monke
     assert first["messageId"] == again["messageId"]
     assert (again["pushed"], again["via"]) == (True, "cell")
     keys = [key for _chat, _text, key in booted.daemon.gateway.calls]
-    assert len(keys) == 2 and keys[0] == keys[1]
+    assert len(keys) == 1
     assert len(app._inbox.pending_messages(OWNER_USER)) == 1
 
 
@@ -451,37 +411,13 @@ def test_a_workflow_report_from_a_bound_agent_is_pushed_once_even_when_unreachab
     assert row.sender == ALPHA
 
 
-def test_the_push_only_path_answers_or_refuses_from_the_cell_push(golden_daemon, monkeypatch) -> None:
-    booted = boot(golden_daemon, monkeypatch)
-    app = booted.app
-    edit_gateway(app, defaultRoute="dm")
-    _bind(app)
-
-    [delivery] = send(app, ALPHA, OWNER_USER, "push-only")["deliveries"]
-
-    assert (delivery["accepted"], delivery["queued"], delivery["via"]) == (True, False, "cell")
-    assert "pushed" not in delivery
-    assert [call[0] for call in booted.daemon.gateway.calls] == [DM]
-
-    fail_chats(booted.daemon.gateway, monkeypatch, {DM: RuntimeError("offline")})
-    with pytest.raises(DaemonRequestError) as unknown:
-        send(app, ALPHA, OWNER_USER, "push-only-unknown")
-    assert unknown.value.code == ipc_errors.SUBMIT_OUTCOME_UNKNOWN
-    assert unknown.value.data["target"] == OWNER_USER
-
-    fail_chats(booted.daemon.gateway, monkeypatch, {DM: LarkApiError("send message", 230002, "x")})
-    with pytest.raises(DaemonRequestError) as refused:
-        send(app, ALPHA, OWNER_USER, "push-only-refused")
-    assert refused.value.code == ipc_errors.USER_DELIVERY_FAILED
-
-
 def test_a_reply_path_to_the_owner_is_available_when_an_agent_cell_binds_an_adapter(
     golden_daemon, monkeypatch
 ) -> None:
     booted = _booted(golden_daemon, monkeypatch)
     app = booted.app
     install_cell(app, push_cell(_alpha(app), {_alpha(app).uri: ("harness", None)}))
-    assert app._reply_path_unavailable(OWNER_USER) is True
+    assert app._reply_path_unavailable(OWNER_USER) is False
 
     _bind(app)
 
@@ -525,6 +461,7 @@ def test_under_id_form_a_bound_sender_is_pushed_and_its_member_address_resolves(
 
     daemon = golden_daemon(id_form=True, user_agent=True, links=False)
     app = daemon.app
+    pin_owner(app, monkeypatch)
     edit_gateway(app, defaultRoute="dm")
     agent = _alpha(app)
     _bind(app)

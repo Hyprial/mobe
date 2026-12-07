@@ -1,9 +1,4 @@
-"""Shared helpers for the UA2 tests: a message to ``user:<owner>`` is queued.
-
-Every test boots the golden ``DaemonApplication`` like ``wiring/services.py``
-(``bypass_support.boot``) with the owner's user agent created the way the
-daemon's ensure creates it, so ``user:op`` is bound to local delivery.
-"""
+"""Shared helpers for the bound User Cell recipient tests."""
 
 from __future__ import annotations
 
@@ -33,6 +28,7 @@ __all__ = [
 
 def pin_owner(app: Any, monkeypatch: pytest.MonkeyPatch, owner: str = OWNER) -> Path:
     monkeypatch.setattr(app, "owner", owner)
+    monkeypatch.setattr(app, "user_id", OWNER_UID)
     monkeypatch.setattr(app, "user_issuer", TEST_ISSUER)
     settings = app.mobe_home / "settings.json"
     data = json.loads(settings.read_text()) if settings.exists() else {}
