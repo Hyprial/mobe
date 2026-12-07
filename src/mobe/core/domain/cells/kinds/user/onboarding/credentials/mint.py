@@ -31,6 +31,15 @@ Decisions recorded here instead of inline:
   are reachable once through the frame writer and through nothing else.  It
   has no value accessor, no ``__bytes__``, and its ``str``/``repr`` show only
   the principal.
+* Threat model of the seal (third architecture review of #393): it guards
+  against accidental disclosure and API misuse inside the daemon, meaning
+  ``str``/``repr``, logs, error texts, attribute access by name, and a second
+  write.  It does not guard against code in the same process that inspects
+  frames, closures (``write_to.__closure__``) or memory: such code shares the
+  address space and can read anything, so no Python object could stop it.
+  ``write_to`` writes to whatever sink it is given; choosing the frame buffer
+  of the pinned authority connection is the caller's duty (the org-join
+  wiring), not something this object can enforce.
 * The HTTP transport is a required argument (architecture review of #393, A7):
   the composition root chooses it; this package never builds a default one.
 """
