@@ -3,6 +3,9 @@
 # truncated or binary files as zero additions and deletions without a patch, so the counts alone
 # never prove an empty file; every other patchless addition, removal or modification keeps
 # reporting a missing text diff.
+# Decision 2026-12-07: a patchless rename with zero counts is a pure rename only when its blob equals the
+# base blob of previous_filename; truncated renames with edits look identical in the GitHub file list,
+# so an unequal blob, a missing base or a failed lookup keeps reporting a missing text diff.
 """Trusted GitHub event driver. PR code is data: no PR checkout or artifact execution."""
 
 from __future__ import annotations
@@ -15,7 +18,7 @@ import re
 import subprocess
 import sys
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
 CONTEXT = 'architecture-review'
@@ -152,11 +155,23 @@ class IncompletePatch(ValueError):
     """GitHub omitted a text patch or returned fewer changes than its metadata describes."""
 
 
-def checked_patch(file):
+def base_blob(path, base):
+    try:
+        return api(f'contents/{quote(path)}?ref={base}').get('sha')
+    except (subprocess.SubprocessError, OSError, ValueError, AttributeError):
+        return None
+
+
+def pure_rename(file, base):
+    return (file['status'] == 'renamed' and base is not None and file.get('sha') is not None and
+            base_blob(file['previous_filename'], base) == file['sha'])
+
+
+def checked_patch(file, base=None):
     patch = file.get('patch')
     unchanged = not (file['additions'] or file['deletions'])
-    if patch is None and unchanged and (file['status'] == 'renamed' or
-                                        file['status'] in {'added', 'removed'} and file.get('sha') == EMPTY_BLOB):
+    if patch is None and unchanged and (file['status'] in {'added', 'removed'} and file.get('sha') == EMPTY_BLOB or
+                                        pure_rename(file, base)):
         patch = ''
     if not isinstance(patch, str):
         raise IncompletePatch(f'Missing text diff: {file["filename"]}')
@@ -323,7 +338,7 @@ def report_for(pull, files):
     for file in handwritten:
         path = file['filename']
         try:
-            patches = residuals[path] if path in residuals else [checked_patch(file)]
+            patches = residuals[path] if path in residuals else [checked_patch(file, pull.get('base', {}).get('sha'))]
             reviewed.extend((path, patch) for patch in patches)
         except IncompletePatch as error:
             findings.append(str(error))

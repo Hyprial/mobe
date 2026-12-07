@@ -54,6 +54,50 @@ def test_truncated_file_with_zero_counts_is_incomplete(status):
         review.checked_patch(truncated)
 
 
+RENAMED = dict(filename='src/mobe/new.py', previous_filename='src/mobe/old.py', status='renamed',
+               additions=0, deletions=0, sha='c' * 40)
+
+
+@pytest.mark.parametrize(('base_blob', 'base', 'pure'), [('c' * 40, 'b' * 40, True), ('d' * 40, 'b' * 40, False),
+                                                         (None, 'b' * 40, False), ('c' * 40, None, False)])
+def test_patchless_rename_is_pure_only_when_the_base_blob_matches(monkeypatch, base_blob, base, pure):
+    import json
+    import subprocess
+
+    lookups = []
+
+    def api(path):
+        lookups.append(path)
+        if base_blob is None:
+            raise subprocess.CalledProcessError(1, ['gh', 'api'])
+        return {'sha': base_blob}
+
+    monkeypatch.setattr(review, 'api', api)
+    if pure:
+        assert json.loads(review.checked_patch(RENAMED, base)) == ['src/mobe/old.py', 'src/mobe/new.py', 'renamed', '']
+    else:
+        with pytest.raises(review.IncompletePatch, match='Missing text diff: src/mobe/new.py'):
+            review.checked_patch(RENAMED, base)
+    assert lookups == ([] if base is None else ['contents/src/mobe/old.py?ref=' + base])
+
+
+def test_truncated_rename_with_edits_is_incomplete(monkeypatch):
+    pull = {'base': {'sha': 'b' * 40}, 'title': 'Move module', 'body': ''}
+
+    def api(path, **_):
+        assert path == 'contents/src/mobe/old.py?ref=' + 'b' * 40
+        return {'sha': 'd' * 40}
+
+    def no_model(*_):
+        pytest.fail('An unverified rename must not reach the model')
+
+    monkeypatch.setattr(review, 'api', api)
+    monkeypatch.setattr(review, 'ask', no_model)
+    report = review.report_for(pull, [RENAMED])
+    assert report['status'] == 'incomplete'
+    assert report['findings'] == ['Missing text diff: src/mobe/new.py']
+
+
 def test_pr_adding_an_empty_package_marker_reaches_the_model(monkeypatch):
     import json
 
@@ -249,13 +293,16 @@ def test_complete_diff_at_budget_reaches_the_model(monkeypatch):
 
     base = 'b' * 40
     pull = {'base': {'sha': base}, 'title': '重命名', 'body': ''}
-    file = dict(filename='src/mobe/new.py', previous_filename='src/mobe/old.py', status='renamed', additions=0, deletions=0)
+    file = RENAMED
     change = json.dumps(['src/mobe/old.py', 'src/mobe/new.py', 'renamed', ''])
     expected = json.dumps({'title': pull['title'], 'body': '', 'changes': [change]}, ensure_ascii=False)
     aligned = {'status': 'aligned', 'summary': 'Pure rename.', 'findings': []}
 
-    def api(path, *, raw):
-        assert raw and path in {f'contents/{doc}?ref={base}' for doc in review.DOCS}
+    def api(path, *, raw=False):
+        if not raw:
+            assert path == f'contents/src/mobe/old.py?ref={base}'
+            return {'sha': file['sha']}
+        assert path in {f'contents/{doc}?ref={base}' for doc in review.DOCS}
         return 'trusted policy'
 
     def ask(policy, content):
