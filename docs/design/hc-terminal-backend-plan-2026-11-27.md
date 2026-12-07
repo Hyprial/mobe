@@ -331,6 +331,7 @@
   - 全仓 `rg -n 'InteractiveSession|interactiveSessions|tmuxSession|tmux_session|runtime-launch\.acquire|_interactive_identity_binding_peer|_identity_binding_operator' src/mobe/` 归零；
   - `worker.channel.request` 信封越权方法仍被拒绝、`local-bootstrap` / `local-gui` 表面边界测试保持全绿；
   - `ps --json` 与 `doctor` 新 `terminal` 对象契约测试、GUI 客户端类型检查与契约 mock 自测全部通过。
+  - `KP-238`（t1rd 2026-12-07 裁定）：S9 必须在发版前合入。验收包含从 v0.5.5.5 带一个已登记、未结束的交互会话升级的场景：升级后的新 daemon 不再留下该会话的 interactive 行，`mobe agent config rebind <名>` 不再因它返回 `AGENT_CONFIG_REBIND_NOT_QUIESCENT`。E2E-010 去掉升级前用旧版 `session.unregister` 结束会话的规避后，`session-reregistered` 仍须通过；通过后在 `docs/reference/known-problems.md` 原位把 `KP-238` 更新为已关闭。
 
 ### S10：4 个 tmux E2E 驱动迁移与双平台真机全量验收
 

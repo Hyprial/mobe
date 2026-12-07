@@ -193,6 +193,7 @@
 | KP-235 | 在线成员越多 `agent start` 结算越慢，约 50 个成员时并发启动触发 `PORT_OVERLOADED` / `SUBMIT_OUTCOME_UNKNOWN` | 已修复（agent 变更只 reconcile 被变更的 agent；E2E-021 恢复 8 路并发与 240 秒） |
 | KP-236 | 负载下向 daemon 高频发送 SIGUSR1 取栈，daemon 段错误退出 | 已修复（信号处理器只唤醒专用转储线程；部署前生产 daemon 仍不发 SIGUSR1） |
 | KP-237 | 隔离 `HOME` 下无法验证升级后的自动重启：旧 CLI 经 supervisor 重启，按契约报 `service-account-home-mismatch` | 不修（不改产品、不新增无监管重启路径；E2E-010 该项记 BLOCKED，真实账号 home 留给真机发布验收） |
+| KP-238 | 从 v0.5.5.5 升级时已登记的交互会话在新 daemon 上留下无载体、永不静默的 interactive 行，`agent config rebind` 被拒 | 不修（随 S9 删除 `interactive_sessions` 存储消失；S9 须在发版前合入，其验收包含此升级场景） |
 | KP-240 | 无限重试预算测试在固定时间窗内可能只观察到两次重启 | 观察（t1rd 已裁定 #162 单次 CI 时序波动；不为转绿放宽断言或盲目重跑） |
 | KP-241 | CLI group help 用例主体通过后，isolated-mobe-home teardown 偶发 ENOTEMPTY | 待修（core-restructure 线；#233 与 #221 各观察到一次） |
 | KP-250 | 发布清单恢复依赖本地候选 wheel | 待修（首次发布后增加独立恢复入口） |
@@ -2422,6 +2423,15 @@
 - 决定：不修（t1rd 2026-12-07 裁定）。不改产品，不为隔离环境新增绕过 supervisor 的无监管重启路径。真实账号 home 下的自动重启留给真机发布验收。
 - 依据：`contract/daemon-lifecycle/service-supervision.md` 第 39–44 行（真实管理器命令之前，两个 operating home 都必须等于当前账号的 home）；v0.5.5.5 `src/mobe/cli/commands/daemon/service.py` 的 `restart_supervised_daemon` 经管理器检查走到 `src/mobe/core/app/operations/service/identity.py` 的 `require_account_home` 而被拒。相关条目：KP-280（同一契约下隔离 `HOME` 的 doctor 恒为退出码 1）、KP-093（管理器启动的 daemon 无法隔离）。
 - 负责人：per-home service line（真机发布验收）。登记人：S8b（2026-12-07，t1rd 裁定）。
+
+## KP-238 从 v0.5.5.5 升级时已登记的交互会话留下永不静默的 interactive 行
+
+- 现象：旧 daemon 上以 `session.register` 登记、升级时仍未结束的交互会话，被升级后的新 daemon 迁成 desired state 里的 interactive 行。没有本版载体接续它，这一行却永远不静默：`mobe agent config rebind <名>` 返回 `AGENT_CONFIG_REBIND_NOT_QUIESCENT`，静默证明为 `desired: true`（`desiredRows` 里 `kind: interactive`）、`supervisorRunning: true`、`binding` 仍在。`mobe agent stop <名>` 对没有 headless spec 的名字只释放 binding，不删 interactive 行；候选上能删这一行的只有 `session.unregister`，而它在 S9 的退役名单里。2026-12-07 S8b 的 E2E-010 第 9 次全链实测（分支 `test/e2e-runners-attach-and-start`）：升级与其后 4 项 PASS，在新侧 session agent 的 rebind 处失败。
+- 影响版本：从 v0.5.5.5（以及更早以 `session.register` 登记交互会话的版本）升级到 S9 之前的版本。真实用户路径：升级前有已登记的交互会话，升级后要对该 agent 做 `agent config rebind`（例如改为 daemon 管理的 headless 成员）时被拒，且没有不经退役入口的公开办法解开。
+- 规避：升级前结束交互会话（让载体正常退出，或用旧版自己的 `session.unregister`），或等 S9。E2E-010 的 runner 在升级前用旧版 `session.unregister` 结束 session agent 的会话，这是规避，不是产品行为（见 `contract/e2e/_upgrade_continuity/scenario.py` 文件头）。
+- 决定：不修（t1rd 2026-12-07 裁定）。S9 删除 `interactive_sessions` 存储后这一行不复存在。S9 必须在发版前合入，且 S9 的验收包含此升级场景不再出现该行（`docs/design/hc-terminal-backend-plan-2026-11-27.md` S9 验收条件）。
+- 依据：`config_rebind_quiescence`（`src/mobe/core/domain/cells/kinds/agent/migration/actor.py`）把任何 interactive desired 行、运行中的 supervisor 或残留 binding 都判为不静默；`_ipc_down`（`src/mobe/core/app/application/actors/lifecycle_ops.py`）的按名分支只匹配 headless spec，未匹配时只释放 binding。相关条目：KP-237（同一升级场景在隔离 HOME 下的自动重启）。
+- 负责人：S9（hc-terminal-backend 线）。登记人：S8b（2026-12-07，t1rd 裁定）。
 
 ## KP-240 无限重试预算测试在固定时间窗内可能只观察到两次重启
 
