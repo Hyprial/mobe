@@ -81,6 +81,15 @@ never by job name.
 
 ## 4. Remove WIP and hand over
 
+**Before any merge into `dev` (every PR, not only `intg/**` → `dev`):** if the diff adds an override
+row to `scripts/ci/actor-turn-waits-baseline.json`, or the architecture-review report or the
+`actor-turn-waits` status says 「需 owner 确认」, stop and hand the merge to the owner; merge only after
+the owner confirms. Every gh operation runs as the same owner account, so no technical check (not even
+approve) tells the owner apart from another session: this is a convention, not isolation. Source of
+truth: AGENTS.md「提交与 PR」(KP-213 CI hard gate, 2026-12-07).
+
+The rest of this section is about the integration container.
+
 Conditions — all of them:
 
 - every work package's acceptance items are green **on the `intg` head**, and each was red before

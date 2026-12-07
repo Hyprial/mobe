@@ -1,4 +1,4 @@
-"""Self-test of the ledger rules (KP-213 CI hard gate, audit section 4.2)."""
+"""Self-test of the ledger rules and the dev push audit (KP-213 CI hard gate, audit sections 4.2 and 4.4)."""
 
 from __future__ import annotations
 
@@ -7,16 +7,47 @@ import json
 
 import pytest
 
+from scripts.ci import actor_turn_audit as audit
 from scripts.ci import actor_turn_waits as rules
 from tests.tooling.ci.actor_turn_waits import fixture_tree as tree
 
-HEAD = "3" * 40
+BEFORE, AFTER, HEAD = "1" * 40, "2" * 40, "3" * 40
+OWNER = "the-owner"
 OLD = ("cell-*", "src/mobe/fix/cell.py", "Cell.direct.<locals>._op", "wait")
 NEW = ("cell-*", "src/mobe/fix/cell.py", "Cell.threads.<locals>._op", "join")
+REVIEW_RUN = 77
 
 
 def encoded(ledger: dict) -> bytes:
     return json.dumps(ledger).encode()
+
+
+def github(*, status="success", creator="github-actions[bot]", path=audit.REVIEW_WORKFLOW,
+           merged_by="someone", parents=(BEFORE,), pulls=1):
+    statuses = [] if status is None else [
+        {"context": "other", "state": "success", "creator": {"login": creator}, "target_url": ""},
+        {"context": audit.CONTEXT, "state": status, "creator": {"login": creator},
+         "target_url": f"https://github.com/example/demo/actions/runs/{REVIEW_RUN}"},
+    ]
+    pull = {"number": 9, "merged_at": "2026-12-07T00:00:00Z", "merge_commit_sha": AFTER,
+            "head": {"sha": HEAD}, "merged_by": {"login": merged_by}}
+    answers = {
+        f"commits/{AFTER}": {"parents": [{"sha": sha} for sha in parents]},
+        f"commits/{AFTER}/pulls": [pull] * pulls,
+        f"commits/{HEAD}/statuses?per_page=100": statuses,
+        f"actions/runs/{REVIEW_RUN}": {"path": path, "head_branch": "dev"},
+    }
+
+    def api(route):
+        return answers[route]
+    return api
+
+
+def run(before_ledger, after_ledger, **kwargs):
+    ledgers = {BEFORE: before_ledger, AFTER: after_ledger}
+    owner = kwargs.pop("owner", OWNER)
+    return audit.audit(BEFORE, AFTER, api=github(**kwargs), owner=owner,
+                       ledger_at=lambda sha: None if ledgers[sha] is None else encoded(ledgers[sha]))
 
 
 def owner_override(row_key):
@@ -25,6 +56,77 @@ def owner_override(row_key):
 
 
 BASE = tree.ledger([tree.ast_row(OLD)])
+GROWN = tree.ledger([tree.ast_row(OLD), tree.ast_row(NEW)])
+
+
+def test_unchanged_or_shrinking_ledger_needs_nothing():
+    assert run(BASE, BASE, status=None) == []
+    assert run(GROWN, BASE, status=None) == []
+
+
+def test_a_merge_that_leaves_the_committed_ledger_alone_never_asks_github():
+    seed = (rules.ROOT / rules.LEDGER).read_bytes()
+
+    def no_api(route):
+        raise AssertionError(f"the audit asked GitHub for {route}")
+    assert audit.audit(BEFORE, AFTER, api=no_api, owner=None, ledger_at=lambda _: seed) == []
+
+
+def test_growth_with_the_reviews_success_status_passes():
+    assert run(BASE, GROWN) == []
+
+
+@pytest.mark.parametrize("problem", [{"status": None}, {"status": "failure"}, {"status": "pending"},
+                                     {"creator": "someone-with-a-pat"}, {"path": ".github/workflows/gate.yml"}])
+def test_growth_without_a_trusted_review_success_fails_closed(problem):
+    problems = run(BASE, GROWN, **problem)
+    assert any("ledger row added" in line for line in problems)
+    assert any("no trusted actor-turn-waits success" in line for line in problems)
+
+
+def test_growth_with_owner_forced_merge_and_override_row_passes():
+    grown = tree.ledger([tree.ast_row(OLD), owner_override(NEW)])
+    assert run(BASE, grown, status="failure", merged_by=OWNER) == []
+
+
+@pytest.mark.parametrize("case", ["not-owner", "no-override", "wrong-head", "owner-unset"])
+def test_forced_merge_needs_the_owner_and_a_matching_override(case):
+    row = owner_override(NEW)
+    if case == "no-override":
+        row = tree.ast_row(NEW)
+    if case == "wrong-head":
+        row["override"]["head"] = "4" * 40
+    grown = tree.ledger([tree.ast_row(OLD), row])
+    merged_by = "someone" if case == "not-owner" else OWNER
+    owner = None if case == "owner-unset" else OWNER
+    assert run(BASE, grown, status=None, merged_by=merged_by, owner=owner) != []
+
+
+def test_removed_helper_or_wiring_fails_without_review_even_for_the_owner():
+    fewer_helpers = tree.ledger([tree.ast_row(OLD)], helpers=["_await_*"])
+    fewer_wiring = tree.ledger([tree.ast_row(OLD)], wiring=tree.WIRING[:1])
+    assert any("helper removed" in line for line in run(BASE, fewer_helpers, status=None, merged_by=OWNER))
+    assert any("wiring row removed" in line for line in run(BASE, fewer_wiring, status=None, merged_by=OWNER))
+    assert run(BASE, fewer_helpers) == []
+
+
+def test_count_growth_counts_as_growth():
+    assert run(BASE, tree.ledger([tree.ast_row(OLD, count=2)]), status=None) != []
+
+
+@pytest.mark.parametrize("shape", [{"parents": ("5" * 40,)}, {"pulls": 0}, {"pulls": 2}])
+def test_growth_in_a_push_that_is_not_one_merged_pr_fails_closed(shape):
+    assert run(BASE, GROWN, **shape) != []
+
+
+def test_deleted_ledger_fails_and_missing_on_both_sides_passes():
+    assert run(BASE, None, status=None) != []
+    assert run(None, None, status=None) == []
+
+
+def test_bad_shas_fail_closed():
+    assert audit.audit("0" * 40, AFTER, api=github(), owner=OWNER, ledger_at=lambda _: None)
+    assert audit.audit(BEFORE, "abc", api=github(), owner=OWNER, ledger_at=lambda _: None)
 
 
 def test_ledger_comparison_translates_a_verified_move():
