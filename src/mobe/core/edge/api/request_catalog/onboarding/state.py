@@ -119,6 +119,7 @@ class OperationRecord:
     def __post_init__(self) -> None:
         if self.issuer_revocation is not None and (
             self.kind != LOGOUT_KIND
+            or not isinstance(self.issuer_revocation, str)
             or self.issuer_revocation not in ISSUER_REVOCATION_VALUES
         ):
             raise OnboardingStateError(

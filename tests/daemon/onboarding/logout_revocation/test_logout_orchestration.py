@@ -18,6 +18,10 @@ Decisions recorded here instead of inline:
   the POST.  The fake's ``on_revoke`` hook reads the raw journal inside the
   revocation handler and only records; the test body asserts the record.
 * No leak: neither the result nor the journal file holds the refresh value.
+* Production defaults: the real assemblies inject no transport, identity
+  factory or profile resolver.  Two cases build the gateways exactly so and
+  assert the revocation still reaches the issuer as the built-in profile's
+  client (the isolated home has no ``profile.json``).
 """
 
 from __future__ import annotations
@@ -27,13 +31,16 @@ from pathlib import Path
 import pytest
 
 from .support import (
+    CLIENT_ID,
     FIRST_REFRESH,
     BootstrapHarness,
     RevokingIssuer,
     ServingHarness,
     bootstrap_home,
+    bootstrap_context,
     read_logout_revocations,
     seed_serving_home,
+    serving_context,
 )
 
 
@@ -161,6 +168,58 @@ def test_bootstrap_logout_completes_whatever_the_revocation_outcome(
             assert result["state"] == "completed"
             assert result["issuerRevocation"] == outcome
             assert issuer.revoke_count == _EXPECTED_COUNT[outcome]
+            assert not (home / "secrets" / "login.json").exists()
+        finally:
+            harness.close()
+
+
+def test_the_serving_production_assembly_reaches_the_issuer(tmp_path: Path) -> None:
+    from mobe.core.app.application.onboarding.account_lifecycle import (
+        ServingOnboardingGateway,
+    )
+    from mobe.core.app.onboarding.operations import OperationService
+
+    with RevokingIssuer() as issuer:
+        home = seed_serving_home(tmp_path, issuer.issuer)
+        state_dir = tmp_path / "state"
+        gateway = ServingOnboardingGateway(
+            operations=OperationService.open(state_dir / "onboarding"),
+            home=home,
+            state_dir=state_dir,
+            request_stop=lambda: None,
+        )
+
+        result = gateway.logout(
+            serving_context(), operation_key="logout-key-0000001", confirm=True
+        )
+
+        assert result["issuerRevocation"] == "revoked"
+        assert issuer.revoke_count == 1
+        assert issuer.revoke_requests[0]["client_id"] == CLIENT_ID
+        assert not (home / "secrets" / "login.json").exists()
+
+
+def test_the_bootstrap_production_gateway_reaches_the_issuer(tmp_path: Path) -> None:
+    from mobe.core.app.application.onboarding.service import (
+        BootstrapOnboardingGateway,
+    )
+
+    with RevokingIssuer() as issuer:
+        home = bootstrap_home(tmp_path)
+        harness = BootstrapHarness(tmp_path, issuer, generation="generation-1")
+        try:
+            harness.authenticate()
+            gateway = BootstrapOnboardingGateway(runtime=harness.runtime)
+
+            result = gateway.logout(
+                bootstrap_context("generation-1"),
+                operation_key="bootstrap-logout-001",
+                confirm=True,
+            )
+
+            assert result["issuerRevocation"] == "revoked"
+            assert issuer.revoke_count == 1
+            assert issuer.revoke_requests[0]["client_id"] == CLIENT_ID
             assert not (home / "secrets" / "login.json").exists()
         finally:
             harness.close()
