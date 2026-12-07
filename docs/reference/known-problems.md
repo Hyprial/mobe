@@ -502,6 +502,8 @@
 
 ## KP-037 隔离 checkout 全量 pytest 收集遇到四类既有环境与导入问题
 
+- 2026-12-06：在独立 `dev` 工作树 `e1c9f851` 执行 `uv run --with libcst==1.9.0 pytest --collect-only tests/daemon/cells/{actor,user/devices}/test_registry.py`，因两个模块都叫 `test_registry` 而报 `import file mismatch`（16 项已收集、1 项收集错误）。UC10 工作树默认全套遇到同一错误；单跑设备 registry 的 10 项通过。临时按不同 pytest 进程分别运行这两个文件；焦点结果不代表全套通过。保留原断言，交 CI 整理时修复模块重名。
+
 - 现象：#2214 固定候选 `ac76d4ba24e425e8664c4a2215d79eb1ee109c58` 按 `uv --with libcst==1.9.0` 对 `tests/` 执行 collect-only，收集 26,133 项后因 4 个错误退出：Zenoh 测试在 import 时要求本 checkout 的 `.venv/bin/mobe`；跨版本测试默认旧解释器指向不可访问的 `/root` 路径；forwarding/membership 与 ipc/contracts/membership 两个 `test_migration.py` 在默认导入模式同名；link 集成测试从未导出 `_ipc` 的 fixture 模块导入它。
 - 影响：该环境不能完成默认全套收集，因此本轮不宣称全量 pytest 通过。没有错误指向删除的 work 模块或方法。
 - 规避：使用显式焦点路径验证改动，保留全量收集 FAIL；工具测试必须按 AGENTS 使用 LibCST overlay，避免把缺依赖的额外 10 项错误当成产品回归。不扩大忽略清单、不修改生产路径。

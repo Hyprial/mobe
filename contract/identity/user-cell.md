@@ -149,3 +149,12 @@ per-target receipt without requiring a legacy per-host user Agent or an
 external push target. The stable URI keeps the default conversation key when a
 display name changes. Public target selection and rejection of the legacy
 `user:<owner>` wire remain part of UC11.
+
+Routine can prepare the canonical owner notification target only when the
+serving identity, current OIDC login and pinned home account agree on owner,
+issuer and subject. A missing or inconsistent binding yields no target; a
+display name is not a fallback. In UC10 this resolver is not on the send path:
+existing `escalate_to` values still drive delivery. The [isolated escalation
+check](../../scripts/verify/user_cell_routine_escalation.py) reads the legacy
+owner's history and the sending agent's receipt for the same message ID.
+The receipt records local queue delivery, not an external push or a human read.
