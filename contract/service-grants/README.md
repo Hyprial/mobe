@@ -107,6 +107,14 @@ Meaning:
   the current forwarding controller has confirmed that exposure. A first
   installation or a retry after rejected replay starts with an empty key set.
   Grant changes continue to drive admission recalculation.
+- **Exposure kind**: `network.expose` accepts an optional `kind`. Its only
+  value is `model-gateway`; an absent `kind` means a general service. An
+  explicit `null` or any other value returns `INVALID_ARGUMENT` before the
+  sidecar is called. The kind is kept in this device's exposure record (the
+  store stays at version 1) and is never sent to the sidecar. A stored record
+  with an unknown kind is listed under `rejected` and is neither served nor
+  replayed. Changing the kind of an exposed port requires `network.unexpose`
+  first. Grants do not read the kind yet.
 - **Pending device body**: during recipient maintenance, an unchanged and
   effective grant whose device body is pending keeps its last verified service
   entry, Key ownership and connection intent. Other devices continue to update

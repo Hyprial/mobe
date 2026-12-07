@@ -35,6 +35,7 @@ from .controller import (
 from .policy import (
     ADMISSION_KEYS,
     ForwardingSidecarError,
+    sidecar_exposure,
 )
 
 
@@ -786,7 +787,9 @@ class ForwardingSidecarSupervisor:
                 # A single exposure the sidecar refuses is logged and skipped;
                 # it must not stop peer forwarding from starting.
                 try:
-                    exposure_control.expose(exposure, admission=ADMISSION_KEYS, keys=())
+                    exposure_control.expose(
+                        sidecar_exposure(exposure), admission=ADMISSION_KEYS, keys=()
+                    )
                 except ForwardingSidecarError as error:
                     self._event_log(
                         "error",

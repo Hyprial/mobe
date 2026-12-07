@@ -72,6 +72,34 @@ def test_expose_uses_exact_rpc_and_returns_the_exposure(
     ]
 
 
+def test_expose_sends_the_kind_only_when_given(monkeypatch: pytest.MonkeyPatch) -> None:
+    exposure = {"port": 8443, "target": "tcp:127.0.0.1:9443", "proxyProtocol": "none",
+                "kind": "model-gateway"}
+    result, services = _invoke(
+        monkeypatch,
+        {"exposure": exposure},
+        ["expose", "8443", "--target", "tcp:127.0.0.1:9443", "--proxy-protocol", "none",
+         "--kind", "model-gateway", "--json"],
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert _json(result) == {"ok": True, "exposure": exposure}
+    assert services.requests == [("network.expose", exposure)]
+
+
+def test_exposures_text_names_the_kind_of_a_model_gateway(monkeypatch: pytest.MonkeyPatch) -> None:
+    general = {"port": 8443, "target": "tcp:127.0.0.1:9443", "proxyProtocol": "v2"}
+    gateway = {"port": 8444, "target": "tcp:127.0.0.1:3425", "proxyProtocol": "none",
+               "kind": "model-gateway"}
+    result, _ = _invoke(monkeypatch, {"exposures": [general, gateway], "rejected": []}, ["exposures"])
+
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout.splitlines() == [
+        "8443\ttcp:127.0.0.1:9443\tproxy=v2",
+        "8444\ttcp:127.0.0.1:3425\tproxy=none\tkind=model-gateway",
+    ]
+
+
 def test_unexpose_calls_the_network_unexpose_rpc(monkeypatch: pytest.MonkeyPatch) -> None:
     result, services = _invoke(monkeypatch, {"port": 8443, "removed": True}, ["unexpose", "8443", "--json"])
 

@@ -38,10 +38,12 @@ from mobe.kernel.impl.contracts.channels.channel import (
 )
 from mobe.kernel.impl.contracts.channels.forwarding import (
     DEFAULT_PEER_PORT,
+    EXPOSURE_KINDS,
     FORWARDING_COMMAND_ENV,
     FORWARDING_UP_ENV,
     MEMBERSHIP_BUDGETS,
     MEMBERSHIP_REPLY_MARGIN_SECONDS,
+    MODEL_GATEWAY_KIND,
     SERVICE_CONTROL_TIMEOUT_SECONDS,
     SERVICE_RECONCILE_INTERVAL_SECONDS,
     SERVICE_REGISTRY_READ_TIMEOUT_SECONDS,
@@ -483,6 +485,7 @@ __all__ = [
     "DISPATCH_MESSAGE_PREFIX",
     "DISPATCH_SERVICE_ACTOR_NAME",
     "export_catalog",
+    "EXPOSURE_KINDS",
     "export_openapi",
     "example_to_json",
     "ExampleKind",
@@ -523,6 +526,7 @@ __all__ = [
     "FORWARDING_COMMAND_ENV",
     "FORWARDING_UP_ENV",
     "MEMBERSHIP_BUDGETS",
+    "MODEL_GATEWAY_KIND",
     "TELEPORT_BUDGET",
     "TeleportBudget",
     "MEMBERSHIP_REPLY_MARGIN_SECONDS",

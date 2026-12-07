@@ -11114,7 +11114,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.service.network",
-      "help": "Publish one local service on the org network with caller identity.\n\nThe exposure carries PROXY protocol v2 with the caller's node key (TLV\n0xE0), so the service behind it can resolve which organization member connected.",
+      "help": "Publish one local service on the org network with caller identity.\n\nThe exposure carries PROXY protocol v2 with the caller's node key (TLV\n0xE0), so the service behind it can resolve which organization member connected.\n``--kind model-gateway`` marks the local model gateway; the kind stays\nwith this machine's record and is never sent to the sidecar.",
       "params": [
         {
           "opts": [
@@ -11166,6 +11166,24 @@
           "nargs": 1,
           "metavar": null,
           "default": "v2",
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--kind"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Service kind: model-gateway. Omit for a general service.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
           "choices": [],
           "min": null,
           "max": null
