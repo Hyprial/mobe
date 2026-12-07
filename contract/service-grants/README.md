@@ -47,7 +47,9 @@ of `directory/devices/<owner>/...`; never a `user:<owner>` principal. The file
 name is the document's `grantId` plus `.json`.
 
 Every object is closed: a document with a missing or an extra key, at any
-level, is invalid and skipped alone (other documents are still read).
+level, is invalid and skipped alone (other documents are still read). The
+optional keys `updatedAtMs` and `service.kind` are the only exceptions: each
+may be absent.
 
 | Field | Type | Rule |
 | --- | --- | --- |
@@ -59,6 +61,7 @@ level, is invalid and skipped alone (other documents are still read).
 | `service.name` | string or null | `[a-z0-9][a-z0-9_-]{0,62}` (the service-connect service name rule); required when `credential` is not null |
 | `service.protocol` | string | `tcp` or `http` (catalog protocol, byte-for-byte TCP); `tcp` when the grantor did not choose |
 | `service.note` | string or null | at most 512 characters; no control (Unicode `Cc`) or surrogate (`Cs`) characters |
+| `service.kind` | string, optional | `model-gateway`, copied from the exposure the grant was issued on; absent for a general service. An explicit `null` or any other value makes the document invalid |
 | `recipient` | object, `"@members"`, or null | null only in a revoked tombstone |
 | `recipient.owner` | string | bare owner identifier, no `:` |
 | `recipient.deviceId` | string | identifier |
@@ -84,8 +87,8 @@ Meaning:
   grantor's own document could not be parsed at revocation, the tombstone keeps
   each field that still validates; `service`, `recipient` and `grantedAtMs` may
   then be null. A tombstone is never effective and is listed as revoked.
-- **One effective grant per (exposing device, port, recipient)**: granting
-  again while one is effective rewrites that document in place (same
+- **One effective grant per (exposing device, port, kind, recipient)**: granting
+  again while one of the same kind is effective rewrites that document in place (same
   `grantId`; new `credential`, `expiresAtMs`, `service.name`,
   `service.protocol`, `service.note`; `grantedAtMs` kept; `updatedAtMs` set).
   Otherwise a new `grantId` is minted.
@@ -114,7 +117,31 @@ Meaning:
   store stays at version 1) and is never sent to the sidecar. A stored record
   with an unknown kind is listed under `rejected` and is neither served nor
   replayed. Changing the kind of an exposed port requires `network.unexpose`
-  first. Grants do not read the kind yet.
+  first.
+- **Grants on an exposure kind**: `service.grant` reads the exposure record of
+  the requested port before the org directory. No record (or one the store
+  rejected) returns `SERVICE_NOT_REGISTERED`. A record without `kind` is a
+  general service and its document is unchanged: schemaVersion 1, five
+  `service` fields, no `kind` key. A record with `kind: "model-gateway"` is
+  granted the same way, with the same recipients, credential and name rules,
+  and the document records `service.kind: "model-gateway"`. The grant is the
+  authorization for the model gateway: whoever holds an effective grant may
+  use it, and revoking the grant stops the forwarding. There is no grant
+  document version 2 and no second reader; a device that predates
+  `service.kind` skips a model-gateway document as invalid and keeps reading
+  general ones.
+- **Admission by kind**: the exposing device counts a grant for a port only
+  while the port is exposed under the kind the grant records. A general grant
+  admits nobody to a model-gateway exposure of the same port, and the other
+  way round, even if it is still effective.
+- **Unexpose**: `network.unexpose` revokes this device's effective grants for
+  the port after the port is removed. The result is
+  `{port, removed: true, unrevoked}`; `unrevoked` lists each grant the
+  revocation could not revoke as `{org, grantId, code}`, with `grantId` null
+  when an org's grants could not be listed and `org` `*` when the whole step
+  failed. Those grants may still be effective; `mobe org service unexpose` prints
+  them with how to revoke them. An empty list means every effective grant for
+  the port was revoked.
 - **Pending device body**: during recipient maintenance, an unchanged and
   effective grant whose device body is pending keeps its last verified service
   entry, Key ownership and connection intent. Other devices continue to update
@@ -264,7 +291,7 @@ ciphertext, plaintext, or a parser or directory error text. Component is
 | `service.grant.admission_unavailable` | warn | `errorType` | exposing side, unexpected derivation failure |
 | `service.grant.admission_trigger_failed` | warn | `method, reason`, plus `errorType` when `reason` is `failed` | exposing side |
 | `service.grant.admission_tick_deferred` | warn | `errorType` | exposing side |
-| `service.grant.unexpose_revoke_failed` | warn | `port, org, code` (`org` is `*` when the whole step failed) | exposing side |
+| `service.grant.unexpose_revoke_failed` | warn | `port, org, grantId, code` (`org` is `*` when the whole step failed; `grantId` null when it is not known) | exposing side |
 | `network.exposure.admission_rejected` | error | `port, code` | exposing side, push not confirmed by the sidecar |
 | `org.directory_roots.failed` | warn, component `org` | `org, errorType, code` | org owner, creating the parent directory |
 
