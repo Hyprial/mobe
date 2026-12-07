@@ -27,10 +27,22 @@ Decisions recorded here instead of inline:
   error text or a log.  OAuth refusals, an interrupted earlier refresh and a
   missing or unreadable credential mean the user must log in again
   (``NotLoggedIn``); a credential for another issuer or a concurrent identity
-  change is ``PrincipalMismatch``; anything else, including a busy identity
-  lock, a truncated or malformed HTTP answer (``http.client.HTTPException``,
-  which ``OidcClient`` does not wrap) and an answer without ``id_token``, is
-  ``IssuerUnavailable``.
+  change is ``PrincipalMismatch``.
+* Mint mapping (t1rd 2026-12-08, ruling A): any other failure that leaves the
+  refresh intent on disk is ``NotLoggedIn("relogin-required")`` on the first
+  attempt -- a token 3xx, 5xx, timeout, lost or malformed answer
+  (``http.client.HTTPException``, ``OSError``) or an invalid answer -- since
+  the next attempt would be ``REFRESH_INTERRUPTED`` and retrying cannot help.
+  A failure before the intent is written (discovery failure including a
+  discovery 3xx, an unreachable issuer, a busy lock) and an answer that
+  cleared the intent but has no ``id_token`` stay ``IssuerUnavailable``.
+* The test is the durable intent itself, read under the same lock right after
+  the failure (``refresh_intent_pending``), not an error code.  A flag on
+  ``RefreshError`` or a new code was the alternative; it cannot cover the
+  failures that matter most, because ``refresh_locked`` lets whatever the
+  injected ``post_token`` raises (``ISSUER_UNREACHABLE``, ``OSError``,
+  ``HTTPException``) propagate unchanged, and the CLI refresh relies on that.
+  Reading the intent changes nothing on the CLI path.
 * ``JoinProof`` keeps the token and its consumed flag in a closure that is the
   instance's ``write_to`` itself (architecture review of #393): the proof's
   only non-dunder attributes are ``principal`` and ``write_to``, so the bytes
@@ -80,7 +92,7 @@ from mobe.core.domain.cells.kinds.org.interface import (
 from ..ports import AuthProfile, HttpTransport, IdentityError
 from .credential_store import write_login_credential
 from .oidc import OidcClient
-from .refresh import RefreshError, TokenSet, refresh_locked
+from .refresh import RefreshError, TokenSet, refresh_intent_pending, refresh_locked
 
 _RELOGIN_CODES = {
     "NOT_LOGGED_IN": "no-credential",
@@ -129,15 +141,18 @@ def _sealed(token: str) -> Callable[[Any], int]:
     return write_to
 
 
-def _org_error(error: IdentityError) -> OrgJoinProofError:
-    if isinstance(error, RefreshError) and error.code == "REFRESH_FAILED":
-        if error.oauth_refused:
-            return NotLoggedIn("refresh-refused")
-        return IssuerUnavailable("refresh-unanswered")
+def _org_error(error: IdentityError, intent_kept: bool) -> OrgJoinProofError:
+    refused = isinstance(error, RefreshError) and error.oauth_refused
+    if error.code == "REFRESH_FAILED" and refused:
+        return NotLoggedIn("refresh-refused")
     if error.code in _RELOGIN_CODES:
         return NotLoggedIn(_RELOGIN_CODES[error.code])
     if error.code in _MISMATCH_CODES:
         return PrincipalMismatch(_MISMATCH_CODES[error.code])
+    if intent_kept:
+        return NotLoggedIn("relogin-required")
+    if error.code == "REFRESH_FAILED":
+        return IssuerUnavailable("refresh-unanswered")
     return IssuerUnavailable("issuer-unreachable")
 
 
@@ -186,17 +201,30 @@ def mint_org_join_proof(
 
     tokens: TokenSet | None = None
     error: OrgJoinProofError = IssuerUnavailable("refresh-incomplete")
+    intent_kept = False
     try:
         with acquire_lock(remaining()):
-            tokens = _refresh(Path(home), issuer=issuer, transport=transport, remaining=remaining)
+            try:
+                tokens = _refresh(
+                    Path(home), issuer=issuer, transport=transport, remaining=remaining
+                )
+            except Exception:
+                intent_kept = refresh_intent_pending(Path(home))
+                raise
     except busy:
         error = IssuerUnavailable("identity-busy")
     except IdentityError as failure:
-        error = _org_error(failure)
+        error = _org_error(failure, intent_kept)
     except OSError:
-        error = IssuerUnavailable("credential-io")
+        error = (
+            NotLoggedIn("relogin-required") if intent_kept else IssuerUnavailable("credential-io")
+        )
     except http.client.HTTPException:
-        error = IssuerUnavailable("issuer-answer-malformed")
+        error = (
+            NotLoggedIn("relogin-required")
+            if intent_kept
+            else IssuerUnavailable("issuer-answer-malformed")
+        )
     if tokens is None:
         raise error
     if tokens.id_token is None:

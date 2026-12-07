@@ -256,6 +256,13 @@ def revoke_refresh_token(
     )
 
 
+def refresh_intent_pending(home: Path) -> bool:
+    """Whether a refresh intent is on disk; the caller holds the identity lock."""
+
+    intent = credential_path(mobe_home=home).parent / REFRESH_INTENT_FILENAME
+    return _pending_intent(intent) is not None
+
+
 def require_issuer(credential: IdentityCredential, issuer: str) -> None:
     """Refuse a credential that belongs to another issuer."""
 
@@ -355,6 +362,7 @@ __all__ = [
     "REFRESH_INTENT_FILENAME",
     "RefreshError",
     "TokenSet",
+    "refresh_intent_pending",
     "refresh_locked",
     "require_issuer",
     "revoke_locked",
