@@ -5,6 +5,13 @@ builds its own standard-library opener, and returns only public tokens to the
 worker state machine.  Access and refresh tokens never cross the worker frame
 boundary.  The original CLI protocol in the shell remains the legacy path until
 it is switched to a thin caller.
+
+Decision (KP-273, t1rd 2026-12-08): the opener never follows an HTTP redirect.
+Discovery, device, token and refresh requests all treat a 3xx as
+``ISSUER_UNREACHABLE``; the redirect target is never contacted, so it can never
+supply the discovery document or a token answer that the refresh single flight
+would write back over the stored login.  The legacy login client already opens
+with ``follow_redirects=False``.
 """
 
 from __future__ import annotations
@@ -95,11 +102,18 @@ def _token_error(status: int, payload: Any, *, where: str) -> IdentityError | No
     )
 
 
+class _RefuseRedirect(urllib.request.HTTPRedirectHandler):
+    """Turn every 3xx into an ``HTTPError`` instead of a second request."""
+
+    def redirect_request(self, *_args: Any, **_kwargs: Any) -> None:
+        return None
+
+
 class OidcClient:
     """One issuer-facing client built from trusted transport data."""
 
     def __init__(self, transport: HttpTransport | None = None) -> None:
-        handlers: list[urllib.request.BaseHandler] = []
+        handlers: list[urllib.request.BaseHandler] = [_RefuseRedirect()]
         if transport is not None and transport.proxy:
             handlers.append(
                 urllib.request.ProxyHandler(
@@ -135,6 +149,13 @@ class OidcClient:
                 status = response.status
                 raw = response.read()
         except urllib.error.HTTPError as error:
+            if 300 <= error.code < 400:
+                error.close()
+                raise IdentityError(
+                    "ISSUER_UNREACHABLE",
+                    f"{url} answered with a redirect (HTTP {error.code}); "
+                    "redirects are not followed",
+                ) from None
             status = error.code
             raw = error.read()
         except urllib.error.URLError as error:
