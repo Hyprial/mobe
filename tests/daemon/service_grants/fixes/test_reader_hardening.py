@@ -19,7 +19,7 @@ from typing import Any, cast
 import pytest
 
 from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
-from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFs
+from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFs, TextReadSnapshot
 from mobe.core.domain.cells.service_grants import ServiceGrantService, is_grant_effective, load_org_service_grants
 from mobe.core.domain.cells.service_grants import ipc as grant_ipc
 from mobe.core.domain.cells.service_grants import service as grant_service
@@ -85,6 +85,15 @@ class _GrantDocumentFacade(FakeFacade):
 
     def listdir(self, space_id, node):
         return super().listdir(space_id, self.stat(space_id, node).path)
+
+    def read_text_snapshot(self, space_id, node, *, include_recorded_authors=False):
+        entry = self.stat(space_id, node)
+        return TextReadSnapshot(
+            content=self._content[(space_id, entry.node_id)],
+            version=entry.version,
+            node=entry,
+            recorded_authors=self.document_authors(space_id, node) if include_recorded_authors else (),
+        )
 
     def document_authors(self, space_id, node):
         return (self.stat(space_id, node).modified_by,)

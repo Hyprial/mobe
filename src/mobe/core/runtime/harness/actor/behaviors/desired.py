@@ -688,7 +688,7 @@ class _DesiredBehavior:
                     else _launch_spec(request.payload.spec)
                 )
                 if (
-                    (confirmed_spec.harness == "claude" or (confirmed_spec.harness == "pi" and not confirmed_spec.headless))
+                    (confirmed_spec.harness == "claude" or (confirmed_spec.harness in {"pi", "codex"} and not confirmed_spec.headless))
                     and record is not None and record.process is not None
                 ):
                     native_ref = getattr(record.process, "session_ref", None)
@@ -700,6 +700,8 @@ class _DesiredBehavior:
                     provenance.resource_token,
                     confirmed_spec,
                 )
+                if request.payload.defer_handover:
+                    args += (True,)
             else:
                 operation = DesiredStateOperation.COMPLETE_HARNESS_LIFECYCLE
                 args = (request.attempt_token, provenance.resource_token)

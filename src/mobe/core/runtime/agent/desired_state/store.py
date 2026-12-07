@@ -318,10 +318,13 @@ class DesiredStateStore(
             current = harnesses.get(MemberLaunchKey(member, harness))
             resources = _resource_map(state)
             resource = resources.get(("harness", key))
+            handover = isinstance(payload, RemoveHarnessCommand) and payload.retire_observed_harness
+            stored_token = resource.resource_token if resource is not None else None
+            superseded = handover and stored_token != request.expected_resource_token
             row_active = current is not None
-            if resource is None or (
+            if not superseded and (resource is None or (
                 resource.active != row_active and not harness_receipt_in_flight(state, resource)
-            ):
+            )):
                 resource = _reconcile_resource(
                     resource, "harness", key, row_active,
                     {} if current is None else current.to_json(),
@@ -344,10 +347,12 @@ class DesiredStateStore(
                 # status="running") is written by confirm_harness_lifecycle
                 # when the start actually succeeds; a start that never
                 # succeeds leaves no trace, by design.
+            elif superseded:
+                changed, created = False, False
             else:
                 changed, created, resource = _apply_delete_resource(
                     resource,
-                    request.expected_resource_token,
+                    resource.resource_token if handover else request.expected_resource_token,
                     {} if current is None else current.to_json(),
                 )
                 if payload.restore_stopped is not None:
@@ -364,8 +369,11 @@ class DesiredStateStore(
                     changed, created = True, False
                 elif changed and not payload.keep_intent:
                     harnesses.pop(launch_key, None)
-            resources[("harness", key)] = resource
-            provenance = MutationProvenance(created, changed, resource.resource_token)
+            if resource is not None:
+                resources[("harness", key)] = resource
+            receipt_token = resource.resource_token if resource is not None else request.expected_resource_token
+            assert receipt_token is not None
+            provenance = MutationProvenance(created, changed, receipt_token)
             receipt = _new_stored_receipt(
                 "harness",
                 request,
@@ -389,7 +397,7 @@ class DesiredStateStore(
                 and payload.restore_stopped is None
                 else None
             )
-            if not restored_stopped and self._sqlite_shadow.upsert_lifecycle_rows(
+            if resource is not None and not restored_stopped and self._sqlite_shadow.upsert_lifecycle_rows(
                 resource.to_json(), receipt.to_json(), removed_harness
             ):
                 self._publish_incremental(updated)
@@ -402,19 +410,15 @@ class DesiredStateStore(
         attempt_token: str,
         resource_token: str,
         spec: HarnessLaunchSpec,
+        defer_handover: bool = False,
         *,
         generation: int | None = None,
         version: int | None = None,
     ) -> bool:
-        """Complete an Ensure receipt AND write its desired-state row.
+        """Complete an ensure receipt and persist the launch that obtained it.
 
-        This is the U0b commit point: called only from the start-success
-        event, it lands the harnesses row (status "running" -- the process
-        is up) and the completed receipt in ONE save.  If a row already
-        exists (re-ensure of a running or previously failed harness) it is
-        rewritten from ``spec`` with status "running": the spec that just
-        started IS the user's latest intent, and an explicit start is the
-        documented way out of ``failed``.
+        A cross-harness start stages its launch spec on its fenced resource
+        until readiness. Ordinary starts commit their running intent here.
         """
 
         with self._lock:
@@ -438,8 +442,13 @@ class DesiredStateStore(
                     or resource.payload.get("name") != spec.name
                     or (current is not None and current.name != spec.name)):
                 return False
-            harnesses[key] = running = replace(spec, status="running")
-            resources[resource_key] = replace(resource, payload=running.to_json())
+            running = replace(spec, status="running")
+            payload = running.to_json()
+            if defer_handover:
+                payload['handoverAttempt'] = attempt_token
+            else:
+                harnesses[key] = running
+            resources[resource_key] = replace(resource, payload=payload)
             updated_receipt = replace(
                 found,
                 completed=True,
@@ -781,8 +790,9 @@ class DesiredStateStore(
                     rolled_back += 1
             state = self.load()
             deleted = len(state.lifecycle_receipts)
-            if deleted:
-                self.save(replace(state, lifecycle_receipts=()))
+            expired = state.expire_staged_handovers()
+            if deleted or expired is not state:
+                self.save(replace(expired, lifecycle_receipts=()))
         return rolled_back, deleted
 
     def retire_lifecycle_receipt(

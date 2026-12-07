@@ -44,7 +44,7 @@ def safe_gateway_setting(name: str, value: str) -> bool:
 
 
 def project_interactive_environment(
-    environment: Mapping[str, str], *, include_runtime: bool
+    environment: Mapping[str, str], *, include_runtime: bool, logical_gateway: bool = False
 ) -> dict[str, str]:
     projected = {
         name: value for name, value in environment.items()
@@ -53,6 +53,9 @@ def project_interactive_environment(
     for name in _GATEWAY_URLS | _NO_PROXY:
         value = environment.get(name)
         if not value:
+            continue
+        if logical_gateway and name in _NO_PROXY and not any(c in value for c in '@/?#\r\n'):
+            projected[name] = value
             continue
         if not safe_gateway_setting(name, value):
             raise ValueError("interactive gateway settings must refer to loopback without credentials")

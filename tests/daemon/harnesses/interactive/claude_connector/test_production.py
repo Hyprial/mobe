@@ -35,7 +35,12 @@ class Supervisor:
         return self
 
     def member_snapshot(self, key):
-        return self.rows
+        return self.member_roles_snapshot((key,))
+
+    def member_roles_snapshot(self, keys):
+        if self.rows is None:
+            return None
+        return tuple(row for row in self.rows if row.key in keys)
 
     def ensure_running_and_run_terminal(self, argv, **kwargs):
         self.launches.append((argv, kwargs))
@@ -62,6 +67,8 @@ def rig(tmp_path_factory, authority):
     app = SimpleNamespace(
         agents=SimpleNamespace(require=lambda _: SimpleNamespace(agent_id='durable-id')),
         desired_state=desired, state_dir=tmp_path / 'state', mobe_home=tmp_path, epoch='epoch',
+        _member_terminal_bindings={}, _agent_liveness=SimpleNamespace(binding=lambda _: None),
+        _canonical_harness_uri=lambda name, spec: 'agent:owner:node:worker',
         _agent_session_domains=SimpleNamespace(agent=SimpleNamespace(resolve_workspace_path=lambda _: tmp_path)),
     )
     supervisor = Supervisor()

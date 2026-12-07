@@ -179,6 +179,7 @@
 | KP-196 | PAC 迁移测试读取活跃日志时可能读到半行 JSONL | 待修（重跑失败分片，core-restructure 跟进） |
 | KP-197 | 显式加入已写目录但 ACL 加入失败时，同一邀请链接无法补齐 | 已修（#304，`fe8ebd35b3`） |
 | KP-198 | 状态 IPC 投影测试偶发超过 0.5 秒门限 | 观察（同一 SHA 重跑通过，原因 UNKNOWN） |
+| KP-199 | tailnet 凭据退役恢复测试偶发返回 `NOT_SENT`，断言期望 `UNKNOWN` | 观察（同一 SHA 重跑通过；已复现同一断言，首次 CI 原因 UNKNOWN） |
 | KP-202 | 转发的 `workflow.complete` 拒绝结果缺少结构化诊断 | 延后（D8 的准入归位保留现有结果格式） |
 | KP-203 | listener-free `request_http` 启动用例在无关 dev 提交上偶发失败 | 修复候选，本机通过，待托管 Gate |
 | KP-204 | 失败进程的 stop 保留与后续 full drain 用例偶发失败 | 修复候选，本机通过，待托管 Gate |
@@ -191,6 +192,8 @@
 | KP-251 | PyPI 索引安装跳过定时 Lark 凭据检查 | 已知差异（显式手动检查，后续评估解耦） |
 | KP-252 | 发布工作流的协调与中断恢复需加固 | 待修（首次发布后加固） |
 | KP-253 | PyPI 手动升级与安装来源及版本约束有关 | 待修（明确版本约束，补调度与回执验证） |
+| KP-254 | 正式 PyPI 发布在成功冒烟后跳过上传和公网验证 | 修复候选，本机红绿通过，待正式发布验证 |
+| KP-260 | 强制 DERP 时 Tailcat 服务端重绑后关闭挂起 | 修复候选（上游补丁，本机回归先红后绿，未合入） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -2105,6 +2108,15 @@
 - 依据：#284 的 Gate `47620715471` attempt 1，分片 3 job `145990941105`，JUnit `15976160393`。同一 head `21b708781a3e11412ff4b546fb2ae20daccf41bb` 的 attempt 2 仅重跑失败分片及汇总，分片 3 job `145998353785` 通过，JUnit `15976981688` 记录该用例总时长 `0.185s`。基线 `a088c17b0608d2a02e34dbb550cd6ad024cffeb0` 的 Gate `47618380536`，job `145983623354`，该用例通过，总时长 `0.124s`。两份通过记录的 JUnit 时长涵盖整条用例，首次失败的断言仅计其中一个区间。
 - 负责人：发布线（release-0555）。有复现或稳定证据时，与 daemon 状态投影维护者一起排查。
 
+## KP-199 tailnet 凭据退役恢复测试偶发返回 `NOT_SENT`
+
+- 现象：2026-12-06，#315 的 `tests/identity/devices/tailnet/test_retire_recovery.py::test_retire_unknown_replays_frozen_target_without_cleanup` 首次运行时，`remoteOutcome` 实得 `NOT_SENT`，断言期望 `UNKNOWN`。
+- 影响：`pytest (4)` 因唯一失败用例阻断合入。测试未执行后续重放与本地未清理断言；没有证据表明真实 tailnet 出现相同故障。
+- 规避：相关实现、测试与夹具未改时，在同一 SHA 仅重跑失败作业一次，保留两次结果。若再失败，先记录首个 `TransportClientError` 的错误码和发送结果、夹具观察到的连接与请求数，并核对续接窗口；不继续重跑。
+- 决定：登记偶发，暂不改产品、测试窗口或门禁。隔离实验在首次退役前人为延迟 0.7 秒：`LoopbackAuthority` 的默认 0.5 秒续接窗口下只收到入网请求，实得 `AUTHORITY_UNAVAILABLE` / `NOT_SENT`，复现同一断言。相同延迟、仅把夹具窗口设为 4 秒时，夹具收到退役请求，用例通过。该实验说明续接窗口能产生同样现象；首次 CI 未记录首个错误与夹具观察值，原因仍为 UNKNOWN。
+- 依据：#315 的 gate `47633744056` attempt 1，分片 4 job `146031963791`、JUnit `15981554046` 记录失败。同一 head `f5217b3d1d3d70829faf4f8d623ce4140fb85817`、同一 base 的 attempt 2，分片 4 job `146040842540` 及汇总 gate 通过，JUnit `15983355794` 记录同名用例通过。#314 的基线 `b100aa43e0eab41bdf901834e9c7ab8d61c5b4e7` 上同名用例通过（run `47632030599`）；#315 未改产品或该夹具。隔离运行退役恢复测试文件，19 项通过。
+- 负责人：身份与设备传输凭据线（tailnet 退役恢复；该测试的维护提交 `faf8a47632` 属于 `test(identity)`）。
+
 ## KP-202 转发的 `workflow.complete` 拒绝结果缺少结构化诊断
 
 - 现象：扩展子节点的显式模型组合无效时，图 origin 以 `PAC_EXPANSION_INVALID` 拒绝。远端 `workflow.expansion.plan` 返回 `data` 中的 `field` 和 `reason`。转发 `workflow.complete` 时，executor outbox 的拒绝结果只保存 `code` 和 `message`，App IPC handler 返回的错误没有 `data`。
@@ -2139,6 +2151,14 @@
 - 规避：保留原 run 和 job-scoped JUnit；已接受的操作可按原操作 ID 查询耐久结果。
 - 决定：恢复认领 `RUNNING` 的记录时，按 journal 的请求摘要匹配尚在受理中的请求，并在派发前捕获当前实例的观测。旧代补偿继续处理，迟到回执保持已有的观测和实例 fence。候选通过本机焦点，待托管 Gate。
 - 依据：GitHub Actions run `47497578945`（#273）。真实恢复入队先于受理回执的对照使原测试在 `idle != stopping` 失败；候选在相同调度中原测试 20 次通过。reference ABI 和 Linux 原生各通过 123 项焦点，覆盖回复超时、摘要冲突、旧代补偿，以及迟到回执时保留原实例 fence。
+- 负责人：core-restructure。
+
+## KP-206 restore gate 的 shutdown 响应测试偶发读超时
+
+- 现象：dev push Gate `47667016251` 的 shard 4 job `146137210568` 中，`tests/daemon/application/restore/test_daemon_restore_gate.py::test_shutdown_is_served_while_restore_is_blocked` 连接并写入 shutdown 请求后，在 `readline()` 的 socket read 达到 0.5 秒限时，后续关闭断言未执行。相邻 Gate `47664071964` 和后续 Gate `47672615249` 的该用例均通过。
+- 影响：该次分片唯一失败。原夹具在超时退出时可能留下 daemon 和 restore 线程。隔离环境人为把 shutdown handler 延迟 0.7 秒，复现同样的读取超时，并观察到用例退出时 daemon 仍活着、restore 未完成。此验证只说明夹具清理缺口，托管实际延迟分布和产品影响仍为 UNKNOWN。`SQLITE_CANTOPEN` 夹具警告也出现在本地通过的用例中。
+- 决定：在 `finally` 收回尚未退出的 daemon；超时先记录 daemon 与 IPC 线程栈、stop 和 restore 状态，再保留原失败。保留原 0.5 秒限时、shutdown 成功响应及 restore 和 daemon 退出断言。
+- 依据：失败产物 `15995712428`。后续通过 job `146154996720`，产物 `15998456342` 中该用例总时长 0.358 秒。
 - 负责人：core-restructure。
 
 ## KP-210 第二节点显式加入后，双节点会话读取测试偶发返回空列表
@@ -2182,6 +2202,28 @@
 在隔离候选上，该文件以默认调度运行 20 轮，400 项全过。将 CPython 线程切换间隔调为 10 微秒后，在候选和干净的 dev `f42835fa` 都捕获了同一对锁反向等待的现场。目录扫描进入 `facade.read_text` 时持有空间锁，调用 `supplier_allowed` 等待 supplier 锁。同步线程持有同一把 supplier 锁，安装 `facade.watch_meta` 时等待该空间锁。对两个线程的锁对象比对，在同一进程的两次采样中均相符。该锁环会阻塞并发的 OrgFS 目录读取和同步，尚未验证用户侧的规避措施。这个本地复现与两次托管超时分别留证，#257 的具体挂点仍待调查。
 
 由 core-restructure 和 OrgFS 维护者跟进锁顺序、回归测试及修复。发布执行人保留 #265 两次 FAIL，并对正式候选单独记录 CI。负责人的本次发版裁定允许候选 CI 红，正式发布仍须遵守静态门禁和审批。
+
+### 2026-12-06 dev push 的 shard 2 超时
+
+- Gate `47667016251` 的 job `146137210881` 在 99% 后约 40 分 32 秒无输出，超过 3,179 秒预算并以 124 退出。提交 `6db1b5c5904ae1008b4ab179b2ab9b8107003aa6` 和直接父提交的 PASS Gate `47664071964` 使用相同的 630 个分片文件、9,603 个执行 ID 和相同的 collection digest。事故 JUnit `15997102559` 有 9,593 个完成 teardown（含 22 个 skip）和一个中断记录。对照 JUnit 另有一个模块级 collection skip，不计入执行 ID。
+- 缺失的十个执行 ID 全部是 `tests/daemon/orgfs/presence/test_orgfs_rebuild_catchup.py` 的末尾。`--dist=loadfile` 按文件分配，前十项均完成。首个未完成用例为 `test_four_member_sequential_join_earliest_joiner_converges_without_restart[0]`。没有托管阶段日志或线程栈可确定实际阻塞点。
+- #265 第一轮的缺失集合与本次逐 ID 一致。#265 第二轮完成了三个四成员参数，首个未完成用例为 `test_concurrent_joiners_converge_on_each_other_by_anti_entropy[0]`。在本次 dev 的隔离重放中，把 CPython 线程切换间隔调为 10 微秒，第二轮首个未完成用例出现空间锁与 supplier 锁反向等待。#257 缺失的是不同的四成员用例和三个 PAC 用例，旧四成员用例在本次 shard 1 通过。三个托管现场均缺少线程栈，具体阻塞点仍为 UNKNOWN。
+- 修复候选移除 supplier 索引缓存安装 meta watch 的反向加锁边。索引继续按目录的 meta/tree vectors 失效，扫描在缓存锁外完成。新增回归在原 dev 的 `watch_meta` 路径触发锁顺序断言，修复后通过，并验证新增设备行使索引刷新。
+
+## KP-221 Agy 1.5.25 的 ACP 会话未列出或接受自定义 Gemini 模型
+
+- 现象：2026-12-06，在隔离 home 中按[官方设置文档](https://antigravity.google/docs/settings/#custommodelsconfig-and-gcp)配置 `modelProvider=gemini`、测试用 API Key、回环端点和 `gemini-api://<base_url>/models/group/work` 后，`agy acp` 完成认证和 `session/new`。返回的 25 个模型中没有自定义项。`session/set_config_option` 与 `session/set_model` 对列表内原生模型都成功，对自定义项均返回 `-32602`。
+- 实测边界：分别以完整 HTTP URL 和 host:port 填写 `<base_url>`，分别用别名和完整模型标识作为 `customModels` 的键，四组结果一致。单独向 Magpie `0.1.5692` 的 `/v1beta/models/group/work:generateContent` 发送 Gemini 请求，固定本地合成上游收到调用，网关返回 HTTP 200 且 `candidates[].content.parts[].text` 含预期回复。此项只证明非流式协议转换，不是 DeepSeek 真实 turn。
+- 影响：无法在已测 ACP 会话中确认选中该逻辑模型；Agy 的真实 DeepSeek 首轮及恢复 BLOCKED。普通 CLI、TUI 或其他版本不能据此判定。
+- 规避与决定：保留 D3 的启动前明确拒绝 `MODEL_COMBINATION_UNSUPPORTED`，不静默切换到原生模型；需要逻辑绑定时使用已验通的 Claude、Codex 或 Pi。待 ACP 能公开列出并选中该项，再接入投影并重跑真实首轮与同会话恢复。
+- 负责人：Magpie 接入线。
+
+## KP-222 home lease 续租诊断用例偶发在首次 claim 时超时
+
+- 用例 `tests/daemon/home/test_home_lease_renewal_diagnostics.py::test_stalled_file_renewal_reports_io_stage_at_original_fence` 使用 30 ms 的 keepalive。#341 gate `47690496083` 首轮第 4 分片在 `owner.claim()` 抛出 `TimeoutError: home lease expired before claim settled`，尚未执行续租 I/O 阶段的断言。同一提交重跑失败作业通过。
+- 同机对照使用精确提交、相同解释器、依赖与 native 引擎，整批持重测试互斥锁，设置 `umask 0022` 和 `-p no:randomly`。每轮两侧各启一个 pytest 进程并使用独立的 HOME、XDG 和临时目录，奇偶轮交换先后顺序。D6 `08cbb9d90c` 为 20/20 通过（失败率 0%），基线 `1955a9964c` 为 19/20 通过（失败率 5%），基线第 3 轮在同一处报同一异常。此前探索批次候选 1/4 失败、基线 0/5 失败，单独计数。
+- 影响与决定：该用例可以在验证续租之前导致 CI 分片失败。基线已有相同现象，具体触发延迟的原因待查。保留原 TTL、断言和租约实现。再次发生时保留初始 claim 的时序和失败日志，在原 SHA 重跑失败作业并与基线对照。
+- 跟踪负责人：Magpie 接入线（#341 发现并登记）。
 
 ## KP-230 OrgFS 加入失败后查询偶发返回 `no-holder-online`
 
@@ -2271,3 +2313,21 @@
 - 决定：不阻断首发，先补发行说明。后续核对 daemon 的调度权威及端到端回执覆盖。
 - 依据：#284 的 D2、D3、X2 静态评审核对了提前返回分支、管理器的版本约束及 smoke 入口。完整调度行为未实测。
 - 负责人：发布线（release-0555），与升级功能维护者协作。
+
+## KP-254 正式 PyPI 发布在成功冒烟后跳过上传和公网验证
+
+- 现象：正式 `target=release` 运行中，`candidate` 按条件跳过，`release` 和五个 `smoke` 成功。`publish` 的隐式 `success()` 受已跳过的祖先作业影响，导致上传及后续 `public-digests`、`public-install` 均跳过，整轮仍显示成功。
+- 影响：`pypi` 环境没有待审批部署或批准记录，PyPI 的 `mobe==0.5.5.5` 版本端点返回 HTTP 404。默认 R2 stable 安装不受影响。
+- 规避与恢复：可继续从默认 R2 stable 安装。发布负责人核对 `v0.5.5.5`、`stable`、GitHub Release 与 R2 的原始五个 wheel 及清单均绑定源码 `5a4a15dd5031d5c88d6c11c02142878058b7b09e` 后，按裁定从包含修复的 `dev` 新派发 PyPI 发布并完成原有环境审批。旧运行仍使用旧工作流。恢复仅限 PyPI，保留现有 tag、轨道、安装器和已发布字节。
+- 决定：三个作业显式检查工作流未取消和所需直接依赖成功。`publish` 继续要求 `dev` 上的正式非 dry run、`pypi` 环境审批及 OIDC 权限。待托管 Actions 验证审批、上传与公网校验。
+- 依据：维护方核对了正式 run `47662787633` 及跳过的 `publish` job `146125138728`。原工作流源码为 `9e0f4f09b1bc5df47897da41619d4ba6af0ed0b1`。本机静态回归由红转绿，覆盖 `candidate` 跳过、取消及上游失败。
+- 负责人：发布线（release-0555）。
+
+## KP-260 强制 DERP 时 Tailcat 服务端重绑后关闭挂起
+
+- 现象：Android G0 的宿主探针已完成认证收发和 TCP 半关闭，但触发 `tailcat.Server.Close()` 后未正常退出；原中继恢复也没有解除挂起。关闭前打印的标记不代表进程已退出。
+- 影响：在验证过的 macOS 宿主强制 DERP 路径，关闭会一直等待 WireGuard 的两个 UDP 接收协程。在默认网络配置和其他平台上的触发范围未验证；移动端 G0 的客户端验收结论不因此改变。
+- 规避：旧版本没有验证过能保留强制 DERP 的干净关闭规避。探针应以真实退出码为准，超时保留协程栈并记录失败；强制回收测试进程不算干净关闭。
+- 决定：采用含上游修复 [`1daa21f553de`](https://github.com/tailscale/tailscale/commit/1daa21f553deb5abdbfdec6c97fc7254b44a7782) 的固定依赖 `tailscale.com v1.107.0-pre.0.20261206151203-1daa21f553de`，构建 Go 钉为 1.27.4，Tailcat API 和版本不变。重绑持锁时先关旧连接，再发布新连接；不以超时返回掩盖遗留协程，不使用 fork 或 overlay。候选尚未合入或发布。
+- 依据：旧锁 `tailscale.com v1.103.0-pre.0.20260929142145-a0e471a35b8f` 的强制 DERP 分支在 `magicsock.bindSocket` 替换 UDP 占位连接时未关闭旧值。不重绑时关闭返回；等两个 UDP 接收协程就绪后只增加一次 `Rebind`，即可复现 `Device.BindClose` 挂起。新增回归还覆盖真实 `tailcat.Server` 的认证收发、TCP 半关闭、停中继负对照、同端口恢复后的再次收发，以及有无陌生客户端的对照。旧锁在这些收尾场景失败；新锁下 `Server.Close` 返回，原两个接收协程退出，测试子进程正常退出。
+- 负责人：Tailcat sidecar 与依赖维护者。

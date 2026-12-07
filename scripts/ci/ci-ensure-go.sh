@@ -31,6 +31,10 @@
 #   go1.27.1.linux-arm64.tar.gz 3450b45a3f9ee8568792736a5c5e70a1f2e9b36c35a8f74958c03e51d7d92bec
 # Go 1.27.1 darwin-arm64 from the same official JSON (2026-10-08):
 #   go1.27.1.darwin-arm64.tar.gz ee215d57e0ec269c60cc9ceca68e6bda321ba9ee5afe24f4b0988703c2d87d12
+# Go 1.27.4 archive pins from the same official JSON (recorded 2026-12-07):
+#   go1.27.4.linux-amd64.tar.gz 7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
+#   go1.27.4.linux-arm64.tar.gz 3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92
+#   go1.27.4.darwin-arm64.tar.gz 91a44a2b8a716600ad94a4f143e156116620db8828086a6e3602291be9bd0bb4
 # Do NOT derive a pin by hashing your own download.
 #
 # Env: GO_VERSION (default below), GO_ROOT_DIR (default /tmp/mobe-go-$GITHUB_RUN_ID),
@@ -64,6 +68,9 @@ case "${GO_VERSION}/${go_os}/${arch}" in
   1.27.1/linux/amd64) pin=63d339f0da5ab53635a56f2490a7984dfe12dfcff22ad749f63edaf590168445 ;;
   1.27.1/linux/arm64) pin=3450b45a3f9ee8568792736a5c5e70a1f2e9b36c35a8f74958c03e51d7d92bec ;;
   1.27.1/darwin/arm64) pin=ee215d57e0ec269c60cc9ceca68e6bda321ba9ee5afe24f4b0988703c2d87d12 ;;
+  1.27.4/linux/amd64) pin=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840 ;;
+  1.27.4/linux/arm64) pin=3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92 ;;
+  1.27.4/darwin/arm64) pin=91a44a2b8a716600ad94a4f143e156116620db8828086a6e3602291be9bd0bb4 ;;
   *) pin="" ;;
 esac
 pin="${GO_ARCHIVE_SHA256:-$pin}"

@@ -8,7 +8,7 @@ from mobe.core.runtime.ports import TerminalEvidence
 from mobe.kernel import ProcessLiveness, ProcessLivenessState, process_birth_identity, read_private_file
 
 from ..carrier import MemberCarrierBinding, MemberCarrierRelay
-from ..members import launch_resource_token
+from ..members import launch_resource_token, shelve_member_launch
 
 
 class MemberProcess:
@@ -30,13 +30,23 @@ class MemberProcess:
             raise RuntimeError("Member terminal has no verifiable process identity")
         self.binding = MemberCarrierBinding(channel.actor, observed.key.member, observed.launch_id,
                                             self.session_ref, self.pid, marker)
-        verifier, _ = read_private_file(directory / 'member-report.sha256', max_bytes=32)
-        self.relay = MemberCarrierRelay(
+        self.relay = self._make_relay(endpoint)
+
+    def _make_relay(self, endpoint):
+        connector = self.connector
+        verifier, _ = read_private_file(self.directory / 'member-report.sha256', max_bytes=32)
+        return MemberCarrierRelay(
             endpoint, self.binding, current=self._current, token_digest=verifier,
-            in_process=spec.harness == "pi",
+            in_process=self.spec.harness == "pi",
             daemon_epoch=connector.app.epoch, observe=connector.observe,
             inbox=connector.inbox, drain_member_turns=connector.drain_member_turns,
         )
+
+    def identities(self):
+        return ((self.pid, self.binding.process_identity),)
+
+    def _stop_observed(self, *, ended_only=False):
+        self.supervisor.stop_member_terminal(self.observed, ended_only=ended_only)
 
     def _observed(self):
         rows = self.supervisor.member_snapshot(self.observed.key)
@@ -100,10 +110,13 @@ class MemberProcess:
             return ProcessLiveness(state, state is not ProcessLivenessState.UNKNOWN, self.pid,
                                    self.binding.process_identity)
 
+    def _shelve(self):
+        return shelve_member_launch(self.connector.app, self.spec, self.token, launch_binding=self.launch_binding)
+
     def _settle_end(self):
         desired = self.connector.desired
-        if desired.shelve_terminal_launch(self.spec, self.token):
-            self.supervisor.stop_member_terminal(self.observed, ended_only=True)
+        if self._shelve():
+            self._stop_observed(ended_only=True)
             return True
         return launch_resource_token(desired.load(), self.spec) != self.token
 
@@ -118,8 +131,8 @@ class MemberProcess:
             evidence = self._observed()
             if evidence is TerminalEvidence.UNKNOWN:
                 raise RuntimeError("Cannot verify member terminal before stop")
-            if evidence is TerminalEvidence.LIVE:
-                self.supervisor.stop_member_terminal(self.observed)
+            if evidence is not TerminalEvidence.ABSENT:
+                self._stop_observed(ended_only=evidence is TerminalEvidence.PROGRAM_ENDED)
             self._release(cleanup=True)
 
     def detach(self):

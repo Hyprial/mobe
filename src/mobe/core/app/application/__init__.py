@@ -259,6 +259,11 @@ class DaemonApplication(
 ):
     """Own the real runtime graph and expose it through newline-delimited IPC."""
 
+    def model_catalog_report(self):
+        from .model_binding.diagnostics import model_catalog_report
+
+        return model_catalog_report(self, self.model_provider.list_models)
+
     def __init__(
         self,
         *,
@@ -708,6 +713,7 @@ class DaemonApplication(
         # state remains the authority and is never edited here: the operator
         # needs both conflicting records intact to decide which one to stop.
         self._agent_recovery_failures: dict[str, JsonObject] = {}
+        self._member_terminal_bindings = {}
         # A persisted session is removed only when its PID plus birth identity
         # proves that exact carrier process is gone.  Keep the startup decision
         # visible in ps after the row itself has been retired.

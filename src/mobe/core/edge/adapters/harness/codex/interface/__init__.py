@@ -1,4 +1,4 @@
-"""Daemon-facing Codex member launch and adoption entry points."""
+"""Daemon-facing Codex member launch, adoption and carrier entry points."""
 
 from __future__ import annotations
 
@@ -7,9 +7,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from mobe.kernel import HarnessLaunchSpec, validate_harness_launch_args
+from mobe.kernel import HarnessLaunchSpec, interactive_codex_runtime_args, validate_codex_member_plugins, validate_harness_launch_args
 from ..app_server import THREAD_START_TIMEOUT_SECONDS_DEFAULT, CodexInteractiveResumePending, _thread_execution_params
-from ..launch import build_codex_launch_inputs, interactive_codex_runtime_args
+from ..carrier import create_member_carrier
+from ..launch import build_codex_launch_inputs
 from ..native_env import preflight_member_credential as preflight_member_credential
 from ..launch.inputs import _config_argv, parse_session_flags
 from .member import CodexMemberClient, connect_codex_member, generation_socket
@@ -18,7 +19,7 @@ if TYPE_CHECKING:
     from mobe.identity import AgentRuntimeContext
 
 __all__ = ['THREAD_START_TIMEOUT_SECONDS_DEFAULT', 'CodexInteractiveResumePending', 'CodexTerminalPair', 'connect_codex_member',
-           'interactive_codex_runtime_args', 'preflight_member_credential',
+           'create_member_carrier', 'interactive_codex_runtime_args', 'preflight_member_credential',
            'prepare_codex_terminals', 'validate_codex_member_plugins']
 
 
@@ -30,26 +31,11 @@ class CodexTerminalPair:
     client: CodexMemberClient = field(repr=False)
 
 
-def validate_codex_member_plugins(args):
-    parsed = parse_session_flags(args)
-    if set(parsed) - {'mcp_servers'}:
-        raise ValueError('Only MCP plugin configuration can be added to Codex member argv')
-    servers = parsed.get('mcp_servers', {})
-    if not isinstance(servers, dict) or 'mobe' in servers:
-        raise ValueError('Codex member MCP bridge is reserved')
-    for server in servers.values():
-        if (not isinstance(server, dict) or set(server) != {'command', 'args'}
-                or not isinstance(server['command'], str) or not isinstance(server['args'], list)
-                or not all(isinstance(arg, str) for arg in server['args'])):
-            raise ValueError('Codex plugin requires command and args without environment values')
-    return frozenset(servers)
-
-
 def prepare_codex_terminals(
     spec: HarnessLaunchSpec, *, context: AgentRuntimeContext, command: tuple[str, ...], cwd: Path,
     generation_dir: Path, environment: Mapping[str, str], session_ref: str | None = None,
     config_args: tuple[str, ...] = (), interactive_channel: Mapping[str, object] | None = None,
-    secret_environment_names: tuple[str, ...] = (),
+    secret_environment_names: tuple[str, ...] = (), gateway_launch=None,
 ) -> CodexTerminalPair:
     """Build both programs for a private generation. The caller owns the directory and process lifetime."""
     socket = generation_socket(generation_dir)
@@ -85,8 +71,19 @@ def prepare_codex_terminals(
         env.pop('MOBE_WORKER_SESSION_REF', None)
         env.update(MOBE_AGENT_SESSION='1', MOBE_WORKER_ACTOR=str(interactive_channel['actor']),
                    MOBE_WORKER_SESSION_REF_FILE=str(generation_dir / 'session-ref'))
-    client = CodexMemberClient.from_runtime_context(
-        generation_dir, context=context, spec=spec, expected_home=context.roots.native_root, cwd=cwd, command=command,
+    if gateway_launch is not None:
+        from ..launch.gateway import gateway_home
+        root = gateway_home(spec, gateway_launch)
+        env['CODEX_HOME'] = str(root)
+        options = dict(native_root=root, session_root=root / 'sessions', projection_root=context.roots.projection_root,
+                       model_provider='magpie', gateway_execution=gateway_launch.model_execution)
+    else:
+        root = context.roots.native_root
+        options = dict(native_root=root, session_root=context.roots.session_root, projection_root=context.roots.projection_root,
+                       shared_credential=context.shared_credential, authority_prepared=context.authority_prepared,
+                       model_provider=spec.model_provider)
+    client = CodexMemberClient(
+        generation_dir, **options, expected_home=root, cwd=cwd, command=command,
         env=env, config_args=server_config, expected_session_flags=parse_session_flags(server_config),
         secret_environment_names=secret_environment_names, plugin_names=plugins, policy=policy,
     )

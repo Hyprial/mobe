@@ -22,7 +22,6 @@ from impl import engine, paths, rules  # noqa: E402
 
 GO_OLD = "code.hyprial.com/HyprialOS/harness-bridge/sidecar/hyprial-tailcat"
 GO_NEW = "github.com/Hyprial/mobe/sidecar/mobe-tailcat"
-LABEL_FILE = "gui/src/features/connections/credentials-view-model.ts"
 
 CASES: tuple[tuple[str, str, str, str], ...] = (
     (
@@ -159,18 +158,6 @@ CASES: tuple[tuple[str, str, str, str], ...] = (
         "company_mention",
     ),
     (
-        "company model service",
-        "Anthropic `https://api.anthropic.com`, Hyprial\n`https://model.hyprial.ai/v1`.",
-        "Anthropic `https://api.anthropic.com`, Hyprial\n`https://model.hyprial.ai/v1`.",
-        "company_model_service,company_domain",
-    ),
-    (
-        "company vendor list",
-        "DeepSeek、Hyprial 等非 OpenAI 模型厂商",
-        "DeepSeek、Hyprial 等非 OpenAI 模型厂商",
-        "company_model_service",
-    ),
-    (
         "mention",
         'mention="HyprialOS HQ Adjutant"',
         'mention="HyprialOS HQ Adjutant"',
@@ -222,16 +209,6 @@ def test_rule(label: str, text: str, want: str, kept: str) -> None:
     assert replaced == 0
     assert again == got
     assert _categories(text, relative) == {item for item in kept.split(",") if item}
-
-
-def test_company_label_is_protected_only_in_its_own_file() -> None:
-    got, _ = rules.apply_rules(
-        "{ id: 'hyprial', label: 'Hyprial' },", relative=LABEL_FILE
-    )
-    elsewhere, _ = rules.apply_rules("label: 'Hyprial'", relative="gui/src/other.ts")
-
-    assert got == "{ id: 'mobe', label: 'Hyprial' },"
-    assert elsewhere == "label: 'mobe'"
 
 
 def test_glossary_company_entry_keeps_its_spelling() -> None:

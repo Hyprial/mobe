@@ -386,8 +386,9 @@ def locate_session_file(
     *,
     home: Path,
     runtime_context: "AgentRuntimeContext | None" = None,
+    config_home: Path | None = None,
 ) -> Path:
-    """One seam for the orchestrator: locate by harness with default homes."""
+    """Locate the transcript in the configuration used for the worker launch."""
 
     session_root = _runtime_session_root(runtime_context, harness)
     if harness == "claude":
@@ -395,7 +396,7 @@ def locate_session_file(
             return claude_session_file_in_session_root(
                 session_root, cwd, session_ref
             )
-        return claude_session_file(Path(home) / ".claude", cwd, session_ref)
+        return claude_session_file(config_home or Path(home) / ".claude", cwd, session_ref)
     if harness == "pi":
         if session_root is not None:
             return _pi_session_file_in_dir(session_root, session_ref)
@@ -403,7 +404,7 @@ def locate_session_file(
     if harness == "codex":
         if session_root is not None:
             return codex_rollout_file_in_session_root(session_root, session_ref)
-        return codex_rollout_file(Path(home) / ".codex", session_ref)
+        return codex_rollout_file(config_home or Path(home) / ".codex", session_ref)
     raise SessionFileError(f"harness {harness!r} has no transferable session files")
 
 

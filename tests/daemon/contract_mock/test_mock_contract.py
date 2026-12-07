@@ -148,6 +148,7 @@ def test_the_real_registered_method_projection_loads_and_passes_the_checks(
     contract = load_contract(path)
     expected_http_methods = {
         "agent.model.configure", "agent.model.status", "agent.model.cancel",
+        "doctor.model-catalog",
         *PROVIDER_KEY_METHODS,
         "adapter.identities.list",
         "adapter.identities.sync",

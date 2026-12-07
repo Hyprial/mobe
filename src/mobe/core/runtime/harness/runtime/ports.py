@@ -101,6 +101,7 @@ class EnsureHarnessCommand:
     correlation_id: str
     spec: HarnessLaunchProjection
     retained_stopped: HarnessLaunchSpec | None = None
+    defer_handover: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,6 +115,7 @@ class RemoveHarnessCommand:
     restore_stopped: HarnessLaunchSpec | None = None
     expected_launch_attempt: str | None = None
     stop_owned_runtime: bool = False
+    retire_observed_harness: bool = False
 
 
 @dataclass(frozen=True, slots=True)

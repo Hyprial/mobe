@@ -16,7 +16,7 @@ from mobe.kernel import (
     process_parent_pid, read_private_file,
 )
 
-from ..members import launch_resource_token, member_supervisor
+from ..members import launch_resource_token, member_launch_binding, member_supervisor, shelve_member_launch
 from .prepare import prepare_launch
 from .process import MemberProcess
 
@@ -35,8 +35,9 @@ def _launch_digest(app, agent, spec, channel):
 
 
 class MemberTerminalConnector:
-    def __init__(self, app, *, inbox, drain_member_turns, supervisor_for=member_supervisor, observe=None):
+    def __init__(self, app, *, inbox, drain_member_turns, supervisor_for=member_supervisor, observe=None, actor_host=None):
         self.app = app
+        self.actor_host = actor_host
         self.inbox = inbox
         self.drain_member_turns = drain_member_turns
         self.desired = app.desired_state
@@ -47,7 +48,7 @@ class MemberTerminalConnector:
         self._closed = False
 
     def automatic_restore_allowed(self, spec):
-        if spec.headless or spec.harness not in {'claude', 'pi'}:
+        if spec.headless or spec.harness not in {'claude', 'pi', 'codex'}:
             return True
         try:
             row = _row(self.desired.load(), spec)
@@ -70,6 +71,10 @@ class MemberTerminalConnector:
             raise RuntimeError('Member launch no longer owns its lifecycle resource')
         row = _row(state, spec)
         supervisor = self.supervisor_for(app)
+        if spec.harness == 'codex':
+            from .codex import start_codex_member
+
+            return start_codex_member(self, supervisor, key, spec, row, token, channel, launch, gateway, agent)
         snapshot = supervisor.member_snapshot(key)
         if snapshot is None:
             supervisor.ensure_running()
@@ -78,6 +83,7 @@ class MemberTerminalConnector:
         if decision.action == 'defer':
             raise RuntimeError('Cannot verify the current member terminal')
         session_ref = spec.session_ref or (row.session_ref if row else None)
+        binding = None if decision.action == 'adopt' else member_launch_binding(app, state, spec, token)
         prepared = None
         observed = None
         if decision.action == 'adopt':
@@ -93,7 +99,7 @@ class MemberTerminalConnector:
             supervisor.observe_existing_member(observed)
         else:
             if decision.action == 'retain-stopped' and row is not None and row.status == 'running':
-                self.desired.shelve_terminal_launch(row, token)
+                shelve_member_launch(app, row, token)
                 raise RuntimeError('Member program ended and requires explicit resume')
             launch_id = uuid4()
             directory = app.state_dir / f'{spec.harness}-member-{launch_id.hex}'
@@ -109,6 +115,7 @@ class MemberTerminalConnector:
                 spec, key=key, channel=channel, context=context or channel.runtime_context, environment=environment,
                 cwd=cwd, session_ref=native_ref, mode='resume' if session_ref else 'fresh', digest=digest,
                 endpoint=endpoint, launch_id=launch_id, directory=directory,
+                gateway_launch=launch if getattr(launch, 'model_execution', None) is not None else None,
             )
             try:
                 custody = nullcontext() if context is None else app._agent_runtime_launch_custody(context)
@@ -132,12 +139,8 @@ class MemberTerminalConnector:
             if observed.evidence is not TerminalEvidence.LIVE:
                 raise RuntimeError('Member program did not reach a live terminal')
             process = MemberProcess(self, supervisor, observed, running_spec, token, channel, directory, endpoint)
-            process.bind_if_confirmed()
-            with self._guard:
-                if self._closed:
-                    raise RuntimeError('Member terminal connector is closed')
-                self._processes.add(process)
-            return process
+            process.launch_binding = binding
+            return self._register(process)
         except BaseException:
             if process is not None:
                 process.detach()
@@ -146,16 +149,35 @@ class MemberTerminalConnector:
                 prepared.cleanup()
             raise
 
-    def open_turns(self, agent_id, member):
+    def _register(self, process):
+        process.bind_if_confirmed()
+        with self._guard:
+            if self._closed:
+                raise RuntimeError('Member terminal connector is closed')
+            self._processes.add(process)
+        return process
+
+    def open_turns(self, agent_id, member, *, paired=False):
         key = MemberTerminalKey(agent_id, member, 'tui')
-        rows = self.supervisor_for(self.app).member_snapshot(key)
-        decision = reconcile_snapshot(key, 'running', rows)
-        if decision.action in ('retain-stopped', 'relaunch'):
-            ended = next((r.launch_id for r in rows if r.ref == decision.observed_ref), None)
-            return MemberTurnSet(launch_id=ended, complete=True)
-        if decision.action != 'adopt':
-            return MemberTurnSet()
-        live = next(r for r in rows if r.key == key and r.ref == decision.observed_ref)
+        supervisor = self.supervisor_for(self.app)
+        if paired:
+            from ..supervisor.pair import observe_pair
+
+            pair = observe_pair(supervisor, key)
+            if pair.action != 'adopt':
+                ended = pair.tui or pair.server
+                return MemberTurnSet(launch_id=ended.launch_id if ended else None,
+                                     complete=pair.action == 'retain-stopped')
+            live = pair.tui
+        else:
+            rows = supervisor.member_snapshot(key)
+            decision = reconcile_snapshot(key, 'running', rows)
+            if decision.action in ('retain-stopped', 'relaunch'):
+                ended = next((r.launch_id for r in rows if r.ref == decision.observed_ref), None)
+                return MemberTurnSet(launch_id=ended, complete=True)
+            if decision.action != 'adopt':
+                return MemberTurnSet()
+            live = next(r for r in rows if r.key == key and r.ref == decision.observed_ref)
         with self._guard:
             processes = [p for p in self._processes if p.observed == live]
         if len(processes) == 1:
@@ -170,7 +192,7 @@ class MemberTerminalConnector:
 
     def owns_peer(self, pid: int) -> bool:
         with self._guard:
-            markers = {process.pid: process.binding.process_identity for process in self._processes}
+            markers = dict(identity for process in self._processes for identity in process.identities())
         if not markers:
             return False
         visited = set()

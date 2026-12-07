@@ -265,6 +265,8 @@ def _start_inherited_create_errors() -> tuple[MethodError, ...]:
     return tuple(
         replace(error, description=(
             "The harness member is already running or belongs to another Agent. "
+            "For a running headless member, the message names its harness and gives 'mobe agent stop <name>'. "
+            "For a running interactive member, it suggests 'mobe agent tui attach'. "
             "A harness-bound create refusal may supply the live binding. "
             "If Agent restoration also failed, data includes restoreError."
         )) if error.code == AgentAlreadyRunning.code else error

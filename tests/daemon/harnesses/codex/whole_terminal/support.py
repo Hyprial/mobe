@@ -15,6 +15,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import websockets
+from websockets.exceptions import ConnectionClosed
 
 from mobe.core.edge.adapters.harness.codex.transport import open_app_server_connection
 
@@ -25,12 +26,14 @@ ACTOR = "agent:op:node-1:codex-whole-terminal"
 class FakeAppServer:
     """One in-process app-server; tests drive notifications explicitly."""
 
-    def __init__(self, socket_path: Path, *, thread_id: str = THREAD_ID) -> None:
+    def __init__(self, socket_path: Path, *, thread_id: str = THREAD_ID, cwd: Path | None = None) -> None:
+        self.cwd = cwd
         self.socket_path = Path(socket_path)
         self.thread_id = thread_id
         self.open_turn: str | None = None
         self.turns: list[dict[str, object]] = []
         self.requests: list[tuple[str, dict[str, object]]] = []
+        self.start_request_ids: list[object] = []
         self.clients: set[object] = set()
         self._lock = threading.Lock()
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -76,6 +79,7 @@ class FakeAppServer:
         try:
             if server is not None:
                 server.close(close_connections=True)
+                loop.run_until_complete(server.wait_closed())
             pending = [task for task in asyncio.all_tasks(loop) if not task.done()]
             for task in pending:
                 task.cancel()
@@ -106,6 +110,8 @@ class FakeAppServer:
         with self._lock:
             if isinstance(method, str):
                 self.requests.append((method, params))
+                if method == 'turn/start':
+                    self.start_request_ids.append(identifier)
         if identifier is None:
             return
         result = self._result(method, params)
@@ -120,6 +126,7 @@ class FakeAppServer:
     def thread_payload(self) -> dict[str, object]:
         return {
             "id": self.thread_id,
+            **({"cwd": str(self.cwd.resolve()), "canAcceptDirectInput": True} if self.cwd else {}),
             "status": (
                 {"type": "active", "activeFlags": []}
                 if self.open_turn is not None
@@ -131,6 +138,8 @@ class FakeAppServer:
     def _result(self, method: object, params: dict[str, object]) -> object:
         if method == "initialize":
             return {"userAgent": "fake-codex-app-server", "codexHome": "/isolated"}
+        if method == "thread/loaded/list":
+            return {"data": [self.thread_id]}
         if method == "thread/start":
             return {"thread": self.thread_payload()}
         if method == "thread/resume":
@@ -159,7 +168,10 @@ class FakeAppServer:
         with self._lock:
             clients = list(self.clients)
         for client in clients:
-            await client.send(payload)
+            try:
+                await client.send(payload)
+            except ConnectionClosed:
+                continue
 
     def begin_tui_turn(self, turn_id: str) -> None:
         self.open_turn = turn_id
@@ -270,9 +282,9 @@ class RecordingDaemon:
             return {"ok": True, "acknowledged": True}
         raise AssertionError(f"unexpected daemon method {method!r}")
 
-    def add_pending(self, message: dict[str, object]) -> None:
+    def add_pending(self, *messages: dict[str, object]) -> None:
         with self._lock:
-            self._pending.append(dict(message))
+            self._pending.extend(dict(message) for message in messages)
 
     def pending_rows(self) -> list[dict[str, object]]:
         with self._lock:
@@ -295,15 +307,20 @@ class RecordingDaemon:
         return False
 
 
-def carrier_app_server(socket_path: Path, *, cwd: Path):
-    """A real app-server object that also reports the PID a carrier expects."""
+def carrier_app_server(socket_path: Path, *, cwd: Path, external: bool = False):
+    """A connected app-server; daemon-side attachment owns no subprocess."""
 
     from mobe.core.edge.adapters.harness.codex import CodexInteractiveAppServer
 
     class _CarrierServer(CodexInteractiveAppServer):
         pid = 4242
 
-    server = _CarrierServer(socket_path, cwd=cwd)
+    if external:
+        from mobe.core.edge.adapters.harness.codex.interface.member import CodexMemberClient
+
+        server = CodexMemberClient(socket_path.parent, cwd=cwd, expected_home=cwd)
+    else:
+        server = _CarrierServer(socket_path, cwd=cwd)
     server._socket = open_app_server_connection(socket_path, timeout=5.0)
     server._discovered_thread_id = THREAD_ID
     return server

@@ -191,10 +191,16 @@ _DECLARATIONS: dict[tuple[str, bool], dict[Capability, CapabilitySupport]] = {
         # `-a never` codex refuses every MCP tool call. The interactive launch
         # pins on-request and rejects `-a never`/bypass (ruling 77); the TUI user approves.
         Capability.PROACTIVE_SEND: _native("app_server"),
-        Capability.SESSION_LIFECYCLE: _degraded(
+        Capability.SESSION_LIFECYCLE: CapabilitySupport(
+            SupportLevel.NATIVE,
             "app_server",
-            "exact thread resume is supported; daemon-restart recovery of the "
-            "interactive app-server/TUI is not yet supported",
+            note=(
+                "Linux verified adoption of the live TUI and app-server on the same thread "
+                "after an orderly daemon restart, with local viewer detach/reconnect. "
+                "macOS UNKNOWN pending the same restart and viewer checks on a native macOS PTY. "
+                "Windows UNKNOWN pending verified local IPC and terminal handoff, "
+                "and the same checks on a native Windows console."
+            ),
         ),
         # same on-request approval condition as PROACTIVE_SEND above
         Capability.TOOL_INJECTION: _native("app_server"),

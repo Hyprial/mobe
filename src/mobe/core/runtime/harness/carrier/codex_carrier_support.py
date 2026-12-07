@@ -80,11 +80,13 @@ class TurnReportRelay:
         code_of: CodeOf,
         retry_seconds: float,
         log: Callable[..., None],
+        member_port=None,
     ) -> None:
         self._store = store
         self._actor = actor
         self._session_ref = session_ref
-        self._port = IpcCarrierPort(request, signed)
+        self._member_port = member_port
+        self._port = member_port if member_port is not None else IpcCarrierPort(request, signed)
         self._code_of = code_of
         self._retry_seconds = retry_seconds
         self._log = log
@@ -97,7 +99,7 @@ class TurnReportRelay:
     ) -> None:
         self._store.add_turn_report(
             self._actor, self._session_ref, report_id, phase, status,
-            delivery_id, int(time.time() * 1000),
+            delivery_id, int(time.time() * 1000), track_native=self._member_port is not None and not delivery_id,
         )
 
     def flush(self) -> None:
@@ -117,7 +119,7 @@ class TurnReportRelay:
             except Exception as error:  # noqa: BLE001 - reports are retried
                 detail = str(error) or type(error).__name__
                 fields = {"reportId": report.report_id, "phase": report.phase, "error": detail}
-                if self._code_of(error) in _UNFENCED_REPORT_CODES:
+                if self._member_port is None and self._code_of(error) in _UNFENCED_REPORT_CODES:
                     store.delete_turn_report(self._actor, report.report_id, report.phase)
                     self._log("error", "worker.carrier.error", stage="turn-report", **fields)
                     continue

@@ -91,9 +91,14 @@ class _Directory:
         self.reads.append(node)
         return json.dumps(self.record), "sample-version"
 
-    def document_authors(self, space_id, node):
-        assert (space_id, node) == (self.space.space_id, "id:grant-node")
-        return ("user:alice",)
+    def read_text_snapshot(self, space_id, node, *, include_recorded_authors=False):
+        content, version = self.read_text(space_id, node)
+        return SimpleNamespace(
+            content=content,
+            version=version,
+            node=self.stat(space_id, GRANT_PATH),
+            recorded_authors=("user:alice",) if include_recorded_authors else (),
+        )
 
 
 class _Application(services._ServiceConnectOpsMixin):

@@ -144,6 +144,7 @@ def _validate_codex_native_load(
     cwd: Path,
     model_provider: str | None,
     expected_session_flags: Mapping[str, object] | None = None,
+    gateway_execution=None,
     require_tool_profile: bool = False,
     shared_credential: SharedCredentialBinding | None = None,
     logger: Logger | None = None,
@@ -399,7 +400,12 @@ def _validate_codex_native_load(
                     "Codex custom provider must disable OpenAI authentication"
                 )
             env_key = provider_config.get("env_key")
-            if not isinstance(env_key, str) or not env_key:
+            if gateway_execution is not None:
+                if (model_provider != 'magpie' or config.get('model') != gateway_execution.model_id
+                        or provider_config.get('base_url') != gateway_execution.gateway_url + '/v1'
+                        or provider_config.get('wire_api') != 'responses' or env_key):
+                    raise CodexAgentHomeError('Codex loaded a different model gateway configuration')
+            elif not isinstance(env_key, str) or not env_key:
                 raise CodexAgentHomeError(
                     "Codex custom provider must name an environment key"
                 )
@@ -570,54 +576,3 @@ def _validate_codex_native_load(
         project_skills=tuple(sorted(project_skills)),
         warnings=warnings,
     )
-
-
-_CODEX_SESSION_FLAGS = frozenset({"--remote", "--remote-auth-token-env"})
-
-
-def _reject_codex_session_args(runtime_args: tuple[str, ...]) -> None:
-    for arg in runtime_args:
-        flag = arg.split("=", 1)[0]
-        if flag in _CODEX_SESSION_FLAGS:
-            raise ValueError(
-                f"{flag} changes the Codex app-server session transport, which "
-                "mobe owns on an attached launch",
-            )
-
-
-_CODEX_APPROVAL_OPTIONS = ("--ask-for-approval", "-a")
-_CODEX_NO_APPROVAL = "never"
-_CODEX_BYPASS_FLAGS = frozenset({"--dangerously-bypass-approvals-and-sandbox", "--yolo"})
-
-
-def interactive_codex_runtime_args(runtime_args: tuple[str, ...]) -> tuple[str, ...]:
-    """Check explicit approvals: under ``never`` codex refuses every MCP call.
-
-    The mobe tools are MCP tools, so an interactive launch that
-    disables approvals would mount them and then have each call refused.
-    There is no operator flag that legitimately opts out, hence rejection.
-    """
-
-    _reject_codex_session_args(runtime_args)
-    approvals: list[str] = []
-    for index, arg in enumerate(runtime_args):
-        name, eq, inline = arg.partition("=")
-        if name in _CODEX_APPROVAL_OPTIONS:
-            approvals.append(
-                inline if eq else (runtime_args[index + 1] if index + 1 < len(runtime_args) else "")
-            )
-        elif arg.startswith("-a") and not arg.startswith("--"):
-            approvals.append(arg[2:])
-    if (
-        _CODEX_NO_APPROVAL in approvals
-        or _CODEX_BYPASS_FLAGS.intersection(runtime_args)
-    ):
-        raise ValueError(
-            "an interactive Codex session needs on-request approvals for its "
-            "mobe tools; '-a never', '--yolo' and "
-            "'--dangerously-bypass-approvals-and-sandbox' make Codex refuse every "
-            "MCP tool call (use them only with --headless)",
-        )
-    if approvals or "--approve-for-me" in runtime_args:
-        return runtime_args
-    return ("--ask-for-approval", "on-request", *runtime_args)

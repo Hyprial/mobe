@@ -919,6 +919,36 @@ def test_rebuild_catchup_is_deduplicated_and_logged_once(tmp_path, monkeypatch) 
         owner.close()
 
 
+def test_device_owner_index_reads_space_without_holding_supplier_lock(
+    tmp_path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime = OrgFsRuntime(tmp_path / "alice", node_id="node-alice", author="user:alice@example")
+    try:
+        directory = OrgFsDirectoryStore(runtime.facade)
+        space_id = runtime.facade.create_space("group-late").space_id
+        directory.ensure_org_directory_roots("group-late")
+        directory.put_device("group-late", _device("alice@example", "node-alice"))
+        space_lock = runtime.facade._space_lock
+        supplier_lock = runtime._supplier_device_lock
+
+        def checked_space_lock(requested_space: str):
+            assert supplier_lock.acquire(blocking=False), "space lock requested while holding supplier lock"
+            supplier_lock.release()
+            return space_lock(requested_space)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(runtime.facade, "_space_lock", checked_space_lock)
+            assert runtime._device_owner_index(space_id) == {"node-alice": "user:alice@example"}
+        directory.put_device("group-late", _device("alice@example", "node-alice-next"))
+        with monkeypatch.context() as patch:
+            patch.setattr(runtime.facade, "_space_lock", checked_space_lock)
+            assert runtime._device_owner_index(space_id) == {
+                "node-alice": "user:alice@example", "node-alice-next": "user:alice@example",
+            }
+    finally:
+        runtime.close()
+
+
 def assert_directory_drained(runtime: OrgFsRuntime) -> None:
     assert runtime.directory_ingress_pending == 0
 

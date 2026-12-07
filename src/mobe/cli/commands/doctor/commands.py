@@ -12,9 +12,7 @@ import typer
 from mobe.cli.commands.common.root import app
 from mobe.cli.commands.common.support import JsonObject
 from mobe.cli.commands.daemon.commands import BOOTSTRAP_REFUSAL_CODES
-from mobe.cli.commands.doctor.credential_backups import (
-    codex_credential_backup_doctor_check,
-)
+from mobe.cli.commands.doctor.model_catalog import model_catalog_check
 from mobe.cli.commands.doctor.route_session import (
     _route_session_doctor_check,
 )
@@ -129,6 +127,14 @@ def _device_key_doctor_check() -> JsonObject:
     }
 
 
+def _model_catalog_doctor_check(services) -> JsonObject:
+    try:
+        report = services.runtime.request("doctor.model-catalog", {}, timeout=7.0, restore_wait=0.0)
+    except (services.CliError, ipc_errors.TransientDaemonError):
+        report = None
+    return model_catalog_check(report)
+
+
 def _doctor_result(*, fix: bool = False) -> JsonObject:
     services = get_services()
     checks: list[JsonObject] = []
@@ -157,11 +163,6 @@ def _doctor_result(*, fix: bool = False) -> JsonObject:
     collision = name_collision_check()
     if collision is not None:
         checks.append(collision)
-    credential_backups = codex_credential_backup_doctor_check(
-        services._mobe_home()
-    )
-    if credential_backups is not None:
-        checks.append(credential_backups)
     try:
         result = services.runtime.request(
             "ps",
@@ -178,6 +179,7 @@ def _doctor_result(*, fix: bool = False) -> JsonObject:
             checks.append(
                 {"name": "daemon", "status": "ok", "detail": "daemon IPC is available"}
             )
+            checks.append(_model_catalog_doctor_check(services))
             checks.append(_zenoh_doctor_check(result))
             route_session_check = _route_session_doctor_check()
             if route_session_check is not None:

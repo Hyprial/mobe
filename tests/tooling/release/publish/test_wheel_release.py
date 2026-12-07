@@ -5,6 +5,7 @@ import hashlib
 import json
 import re
 import runpy
+import subprocess
 import zipfile
 from pathlib import Path
 
@@ -97,6 +98,41 @@ def test_release_builds_five_native_platforms_and_promotes_verified_artifact():
     for script in ("publish_wheels.py", "attach_wheel_assets.py"):
         writer, = (s["run"] for s in steps if script in s.get("run", ""))
         assert writer.index("check-bound-manifest") < writer.index(script)
+
+
+@pytest.mark.parametrize(("runner_os", "interpreter"), [
+    ("Windows", "wheel-smoke/Scripts/python.exe"),
+    ("Linux", "wheel-smoke/bin/python"),
+    ("macOS", "wheel-smoke/bin/python"),
+])
+def test_wheel_smoke_uses_the_native_venv_python(runner_os, interpreter, monkeypatch, tmp_path):
+    jobs = yaml.safe_load((ROOT / ".github/workflows/wheel-release.yml").read_text())["jobs"]
+    smoke_step, = (
+        step["run"] for step in jobs["build"]["steps"]
+        if step.get("name") == "Install and check the wheel on its native host"
+    )
+    wheels = tmp_path / "wheels"
+    wheels.mkdir()
+    (wheels / "mobe.whl").touch()
+    monkeypatch.setenv("RUNNER_OS", runner_os)
+    monkeypatch.setenv("RUNNER_TEMP", ".")
+    bin_dir = interpreter.rsplit("/", 1)[0]
+    stubs = f"""
+uv() {{
+    if [[ "$1" == pip ]]; then
+        printf 'install %s\\n' "$4"
+        [[ "$4" == "{interpreter}" ]] || return 2
+    fi
+}}
+function {interpreter} {{ printf 'probe %s\\n' "$1"; }}
+function {bin_dir}/mobe {{ printf 'mobe %s\\n' "$*"; }}
+"""
+    result = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", stubs + smoke_step],
+        cwd=tmp_path, capture_output=True, text=True, timeout=10,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.splitlines() == [f"install {interpreter}", "probe -I", "mobe version --json"]
 
 
 @pytest.fixture

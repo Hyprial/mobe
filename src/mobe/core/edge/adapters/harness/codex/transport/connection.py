@@ -159,7 +159,7 @@ class CodexRpcConnection:
     def __init__(self, socket_path: Path, *, timeout: float = 15.0, handshake_timeout: float | None = None) -> None:
         self.timeout = timeout
         self._socket = _UnixWebSocket(Path(socket_path), timeout=timeout if handshake_timeout is None else handshake_timeout)
-        self._responses: dict[int, dict[str, object]] = {}
+        self._responses: dict[int | str, dict[str, object]] = {}
         self._response_cv = threading.Condition()
         self._listeners: tuple[NotificationListener, ...] = ()
         self._listener_lock = threading.Lock()
@@ -178,7 +178,7 @@ class CodexRpcConnection:
         return self._closed is not None
 
     def request(
-        self, method: str, params: object, request_id: int
+        self, method: str, params: object, request_id: int | str
     ) -> dict[str, object]:
         self._socket.send_json(
             {"method": method, "id": request_id, "params": params}
@@ -259,7 +259,7 @@ class CodexRpcConnection:
                 except Exception:  # noqa: BLE001 - a listener cannot break the wire
                     continue
             return
-        if isinstance(identifier, int):
+        if isinstance(identifier, (int, str)):
             with self._response_cv:
                 self._responses[identifier] = message
                 self._response_cv.notify_all()

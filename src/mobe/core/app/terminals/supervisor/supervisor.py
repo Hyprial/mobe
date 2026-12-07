@@ -163,6 +163,10 @@ class PrivateCoreSupervisor:
         self, key: MemberTerminalKey,
     ) -> tuple[ObservedTerminal, ...] | None:
         """Read one member from this home's compatible core without starting it."""
+        return self.member_roles_snapshot((key,))
+
+    def member_roles_snapshot(self, keys: Sequence[MemberTerminalKey]) -> tuple[ObservedTerminal, ...] | None:
+        """Read every requested role from one enumeration on the same core."""
         client = self._client_factory(self._socket)
         try:
             hello = client.hello()
@@ -174,7 +178,13 @@ class PrivateCoreSupervisor:
                 return None
         except HcTransportError:
             return None
-        return member_observations(records, key, hello.core.id)
+        result = []
+        for key in keys:
+            role = member_observations(records, key, hello.core.id)
+            if role is None:
+                return None
+            result.extend(role)
+        return tuple(result)
 
     def member_status(self, observed: ObservedTerminal) -> tuple[str, str | None, int] | None:
         """Read a current launch's self-report from the supervisor's stream cache."""
