@@ -215,6 +215,7 @@
 | KP-281 | 交互式 Codex 成员刚退出就恢复，偶发 `AGENT_ALREADY_RUNNING`：harness actor 先发应答、后发布状态投影 | 已修复（预检看到同成员 running 时先确认观测；原因已更正，见条目） |
 | KP-282 | 协调器测试 `…_after_reservation_reply_times_out` 在负载下偶发失败：50 ms 应答超时也计入了预留落盘 | 已修复（只改测试：应答计时从预留提交之后开始） |
 | KP-283 | OrgFS 成员契约测试 `_joined` 偶发 `no-holder-online`：首次 join 赶在 owner 的空间同步建立之前 | 已修复（只改测试：首次 join 前等 owner 的空间同步） |
+| KP-286 | operator 在 reconcile 效果在途时重启成员，recheck 被丢弃，cell 一直 DEGRADED 且不自愈 | 已修复（产品：在途期间的 recheck 记标记，效果完成后补做一次；只有 reconcile 自己那次启动不 recheck） |
 | KP-284 | cli-blackbox 的 live doctor 检查只认三态与退出码 0/1，产品 doctor 有第四态 `unknown` 与退出码 10 | 已修复（契约写入四态与 exit 10，runner 同步） |
 | KP-285 | `mobe doctor` 有 14 处非 ok 行构造时不带 `action`，违反 sealed schema“每个非 ok 行都带可执行 action” | 已修复（13 处：文案写在产出该行的检查模块里，`commands.py` 不补默认值；原登记的 14 处里 `org_metadata` 是扫描误报，`model_catalog` 是 3 处不是 2 处） |
 | KP-289 | `mobe doctor` 有 3 条既有 action 的 `command` 把日志路径写死为 `~/.mobe/state/logs/daemon.jsonl`，非默认 home 下指向另一个文件 | 已修复（3 条命令统一改为 `mobe log`，只用它自带的过滤，不用管道；要找的错误码或事件名写进 description；只改 action，判定不变） |
@@ -2662,6 +2663,28 @@
 - 决定：已修复（t1rd 2026-12-07 裁定只改测试）。`_joined` 在第一次 join 前先断言 `owner.runtime._mesh(space.space_id) is not None`，即等到 owner 的空间同步建立后再 join，与 #294 为 KP-232 加的等待同类（那里用的是 `owner.sync`）。不改产品的 holder 查询语义。
 - 依据：CI run 47856188341 的 pytest(2) 日志；`sync.py` 中的 `_new_sync`；本条的注入结果。
 - 负责人：OrgFS 线。登记人：t26d（2026-12-07，t1rd 派单）。
+
+## KP-286 operator 在 reconcile 效果在途时重启成员，recheck 被丢弃，cell 一直 DEGRADED 且不自愈
+
+- 现象：`tests/daemon/application/actors/harness_args_lifecycle/test_policy_reconcile_real_manager.py::test_a_member_kept_unacknowledged_stays_degraded_across_an_unrelated_edit_and_restart` 偶发失败：第 4 阶段关掉确认故障、operator stop/start 之后，等 cell 回到 ACTIVE 的 `wait_until`（30 s）超时，cell 停在 DEGRADED。CI 上见于 dev `b38074b904` 的 push gate run 47904588266 第 1 次运行（pytest(3)，job 146925828322，1 failed / 8568 passed），第 2 次运行通过。
+- 复现率（2026-12-07，Linux 本机）：串行 20/20 通过，4 个进程绑 2 个核、每个进程 25 次，100/100 通过，本机不加注入时没有复现。
+- 原因：两处叠加。(1) 测试：第 3 阶段等待的条件「degraded 且 ready」在动作之前就已成立，`wait_until` 立即返回，这时 operator 重启引起的 recheck 链（ENSURE adopted → `adopted-spec-drift` STOP → reconcile 自己拉起的 ENSURE，确认失败后回滚重拉）才刚开始，本机约 0.93 s，测试只睡 1.0 s。负载下第 4 阶段与这条链重叠。(2) 产品：重叠时 operator start 的 recheck 被丢弃，丢弃有两个出口。nudge 端按 actor 名判断「reconcile 自己正在启动」，reconcile 正在拉起同一成员时，operator 的启动被误判为 reconcile 自己的启动，nudge 不带 recheck。core 端 `_members_to_recheck` 要求成员没有在途效果，在途期间到来的 recheck 名被忽略。随后在途的 ENSURE 带着故障仍开着时的确认结果完成，成员回到 ready + policy_failed，之后再没有 recheck，cell 一直 DEGRADED，直到下一个 revision 或再一次 operator 重启。
+- 机制验证（2026-12-07，Linux 本机）：用 pytest 插件探针在每次 ENSURE 执行后睡 0.6 s，只改时序，不改逻辑。旧码 3/3 失败，都在第 4 阶段超时，单次约 36.5 s，与 CI 一致。追踪显示第 4 阶段 operator 的 nudge 带 `own_launch=true`，第 3 阶段的 ENSURE 在其后以 `POLICY_NOT_ACKNOWLEDGED` 完成，之后没有 recheck。
+- 与 KP-281 的比较：不同类。KP-281 是预检读到的 harness 状态投影落后于进程 facts；本条不涉及投影或 facts 的时序，而是 recheck 在效果在途时被丢弃。
+- 影响：真实缺陷。operator 在 reconcile 效果在途时重启成员（例如在策略确认失败后修好 harness 再重启），即使新进程确认了正确的策略，cell 也保持 DEGRADED、不接活。
+- 规避（修复前）：再做一次 operator 重启，或推进一次 cell revision。
+- 决定：已修复（t1rd 2026-12-07 裁定改产品，测试修法同 PR）。
+  - core（`src/mobe/core/domain/cells/reconcile/core.py`）：recheck 点名的成员若有在途效果、且不在移除中，就记一个待 recheck 标记，多次 recheck 合并为一个，不排队。效果完成后，若成员没有待执行的重启，就清掉标记，并在同一个 actor 回合内以最近一次应用的文档补做一次 recheck，不同步等待。若完成时又发出了下一个效果，补做的 recheck 会发现它在途并重新记标记。漂移重启在等 carrier 时没有在途效果，靠「有待执行的重启」这一条把标记留到重启的 ENSURE 完成。
+  - nudge（`src/mobe/core/app/composition/cells/own_member/effects.py`）：「reconcile 自己的启动」改为按调用上下文判定。`_own_start` 调用 `_ipc_lifecycle_start` 期间设一个 `ContextVar`，nudge 与这次调用在同一调用栈上同步执行，所以只有 reconcile 自己那次启动的 nudge 不带 recheck。operator 的启动在别的调用栈上，即使与之同时发生也照常 recheck。不形成循环的依据（Critic V2 P1-B）不变：reconcile 自己的启动不会再触发 recheck。决策块写明为何不按 actor 名判定。
+  - 测试：第 3 阶段在 operator stop/start 之后先等成员离开 ready，确认 recheck 已开始，再等「degraded 且 ready」。
+- 修复验证（2026-12-07，Linux 本机）：
+  - 先红后绿：新增 core 单测（`tests/daemon/cells/reconcile/recheck/test_deferred_recheck.py`）与两条集成测试。集成测试分别扣住在途 ENSURE 的完成和 reconcile 自己的 `_ipc_lifecycle_start`，期间 operator stop/start，放行后断言 cell ACTIVE 且 digest 为模板策略。旧码上 5 条为红。补做条件的单测（漂移重启等 carrier）在去掉补做或去掉标记时为红。
+  - 同样 0.6 s 注入、修复后的产品代码：原测试（不含第 3 阶段修法）3/3 通过，改后的测试 3/3 通过。追踪显示 operator 的 nudge 为 `own_launch=false`，recheck 因 ENSURE 在途被记下，该 ENSURE 完成后补做的 recheck 发出 ENSURE 并确认成功。
+  - 变异：每个变异就地改真实文件，跑完还原并核对；不改时 19 passed。去掉完成时补做：6 failed；去掉记标记：6 failed；标记不清除：1 failed；改为每次都补（不合并）：1 failed；补做时不看「待执行的重启」：1 failed；改回按 actor 名判定：1 failed；判定恒为 false（去掉防循环）：4 failed。
+  - 焦点：`tests/daemon/application/actors/harness_args_lifecycle/` 与 `tests/daemon/cells/` 共 648 passed。
+  - 重新验证（2026-12-08，搬到 `intg/t26d-fixes` 的 `35c65fe0b7` 之上，umask 0022，`env -i`）：三个产品文件换回基线版本时，新单测与 `test_policy_reconcile_real_manager.py` 共 6 failed / 13 passed，失败的是 4 条新单测（含漂移重启等 carrier 那条）与两条新集成测试；修复后 19 passed（`kp286-redgreen.log`）。比上面「旧码上 5 条为红」多 1 条：等 carrier 那条在这个基线上也为红。焦点：上述两个目录加 `tests/tooling/architecture/lint`，818 passed（`focus-kp286-intg.summary`）。
+- 依据：CI run 47904588266 第 1 次运行的 pytest(3) 日志；`core.py` 中的 `apply_document`、`_members_to_recheck`、`complete_effect`；`own_member/effects.py` 中的 `own_launch_in_progress` 与 `_own_start`；本条的追踪与注入结果。
+- 负责人：cell reconcile 线。登记人：t26d（2026-12-07，t1rd 裁定）。
 
 ## KP-272 用旧 OIDC 客户端 `hyprial-cli` 登录的设备无法生成加入证明
 

@@ -77,11 +77,23 @@ Decision notes:
   matches, or a real STOP clears the record.  An ENSURE that finds nothing
   running still launches (KP-131).  The generic path keeps dev's stricter
   latch (one drift restart per member until an ENSURE settles).
+- KP-286 (t1rd ruling 2026-12-07): reconcile's own launch is told apart by
+  call context, not by actor name.  ``_own_start`` sets ``_OWN_LAUNCH`` for
+  the duration of its ``_ipc_lifecycle_start`` call, and the nudge that
+  launch makes runs synchronously on that same call stack, so
+  ``own_launch_in_progress`` is true only for reconcile's own nudge.  The
+  former per-actor set was true for every caller while reconcile launched
+  the actor, so an operator ``agent.start`` that overlapped reconcile's
+  launch lost its recheck and the cell stayed degraded with no self-heal.
+  The loop guard of Critic V2 P1-B holds unchanged: reconcile's own launch
+  still never names the member for a recheck, and only an operator launch
+  does.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -108,6 +120,7 @@ OWN_HARNESS_MISMATCH = "OWN_MEMBER_HARNESS_MISMATCH"
 POLICY_APPLY_STARTED_EVENT = "cell.member_policy_apply_started"
 POLICY_APPLIED_EVENT = "cell.member_policy_applied"
 POLICY_APPLY_FAILED_EVENT = "cell.member_policy_apply_failed"
+_OWN_LAUNCH: ContextVar[str | None] = ContextVar("mobe_cell_own_launch", default=None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,10 +147,9 @@ class OwnMemberEffects:
     """Own-member effects of ``AppMemberEffectPort`` (mixed into it)."""
 
     def own_launch_in_progress(self, actor: str) -> bool:
-        """Whether reconcile itself is running ``lifecycle.start`` for *actor*."""
+        """Whether the caller runs inside reconcile's own ``lifecycle.start`` for *actor*."""
 
-        with self._lock:
-            return actor in self._own_launching
+        return _OWN_LAUNCH.get() == actor
 
     def _own_harness(self, intent: MemberEffectIntent) -> _OwnHarness | None:
         agent = _agent_for_id(self._app, intent.agent_id)
@@ -451,13 +463,11 @@ class OwnMemberEffects:
         params = dict(launch_spec.to_json())
         params["name"] = own.actor
         params["provider"] = launch_spec.harness
-        with self._lock:
-            self._own_launching.add(own.actor)
+        token = _OWN_LAUNCH.set(own.actor)
         try:
             return self._app._ipc_lifecycle_start("lifecycle.start", params)
         finally:
-            with self._lock:
-                self._own_launching.discard(own.actor)
+            _OWN_LAUNCH.reset(token)
 
     def _own_started(
         self, harnesses: Any, own: _OwnHarness, started: Any

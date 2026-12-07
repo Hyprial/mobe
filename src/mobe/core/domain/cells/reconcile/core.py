@@ -38,6 +38,19 @@ Decision notes (I6-5 critic V2, P1-A/P1-B):
   after a failed ENSURE, and have no effect in flight.  A rolled-back policy
   apply is not rechecked: it stays degraded until a later revision.  Plain index generations never recheck, so a
   persistent fault does not restart a member on every generation.
+- KP-286 (t1rd ruling 2026-12-07): a recheck that names a member with an
+  effect in flight is not dropped.  The member keeps one deferred-recheck
+  mark (repeated rechecks merge into it, nothing queues), and the
+  completion that leaves the member with no restart pending runs that
+  recheck once, in the same actor turn, against the last applied
+  document.  A completion that issued a follow-up effect needs no extra
+  test: the recheck finds that effect in flight and marks the member
+  again.  A restart waiting for its carrier has no effect in flight, so
+  the pending restart keeps the mark until the restart's ENSURE settles.
+  Dropping it
+  left an operator relaunch that overlapped an effect degraded with no
+  self-heal, because the effect then reported what it had checked before
+  the relaunch.
 
 Decision notes (I6-5 critic V3, P1-2): a NOOP clears a failure only when
 what runs was verified (a rolled-back apply, or an ENSURE that relaunched
@@ -141,6 +154,7 @@ class _MemberSlot:
     pending_policy_spec: DesiredMemberSpec | None = None
     policy_failed: bool = False
     ensure_failed: bool = False
+    recheck_deferred: bool = False
 
     def to_runtime_record(self) -> MemberRuntimeRecord:
         return MemberRuntimeRecord(
@@ -217,6 +231,7 @@ class _CellReconcileCore:
         if cell.kind != "agent":
             return None
         rechecked = self._members_to_recheck(recheck)
+        self._defer_rechecks(recheck)
         current_records = {
             name: slot.to_runtime_record() for name, slot in self.members.items()
         }
@@ -396,6 +411,12 @@ class _CellReconcileCore:
             and (slot.phase is ReconcileMemberPhase.FAILED or slot.ensure_failed)
         )
 
+    def _defer_rechecks(self, names: frozenset[str]) -> None:
+        for name in names:
+            slot = self.members.get(name)
+            if slot is not None and slot.pending_intent is not None and not slot.removing:
+                slot.recheck_deferred = True
+
     def _members_awaiting_facts(self) -> frozenset[str]:
         return frozenset(
             name
@@ -473,6 +494,23 @@ class _CellReconcileCore:
         return True
 
     def complete_effect(
+        self, completion: MemberEffectCompletion
+    ) -> CellReconcileSnapshot | None:
+        snap = self._settle_completion(completion)
+        slot = self.members.get(completion.fence.member)
+        if (
+            snap is None
+            or slot is None
+            or not slot.recheck_deferred
+            or slot.pending_restart_spec is not None
+        ):
+            return snap
+        slot.recheck_deferred = False
+        if self.last_cell is None:
+            return snap
+        return self.apply_document(self.last_cell, recheck=frozenset({slot.member})) or snap
+
+    def _settle_completion(
         self, completion: MemberEffectCompletion
     ) -> CellReconcileSnapshot | None:
         fence = completion.fence
