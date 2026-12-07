@@ -6,13 +6,19 @@
 //! - Version mismatch errors carry both client and daemon protocol versions and
 //!   explicitly identify which side should upgrade.
 
+use std::collections::BTreeMap;
 use std::fmt;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use mobe_client_core::{
-    ClientError, DispatchState, ReconcileReport, ValidatedDescriptor, WireError, INTERFACE_VERSION,
+    normalize_short_code, parse_pairing_carrier, ClientError, DispatchState, IntroCarrier,
+    PairingCarrier, ReconcileReport, StoreBackend, ValidatedDescriptor, WireError,
+    INTERFACE_VERSION,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+
+use crate::vault::SecretVault;
 
 /// Which side must upgrade when `interfaceVersion` major versions disagree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -332,4 +338,167 @@ pub fn map_wire_error(wire: WireError) -> BridgeError {
         revoked,
         version_mismatch: version_mismatch.map(Box::new),
     }
+}
+
+pub(crate) fn extract_write_resource(method: &str, params: &Value) -> String {
+    if let Some(conv) = params
+        .get("conversationId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        return conv.to_string();
+    }
+    if method == "message.send" {
+        if let Some(first_target) = params
+            .get("to")
+            .and_then(Value::as_array)
+            .and_then(|arr| arr.first())
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            return first_target.to_string();
+        }
+    }
+    "default".to_string()
+}
+
+pub(crate) fn non_empty_str(obj: &serde_json::Map<String, Value>, key: &str) -> Option<String> {
+    obj.get(key)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+pub(crate) fn now_unix_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct KnownHostRecord {
+    pub target_host: String,
+    pub label: String,
+    pub server_public: String,
+    pub port: u16,
+    pub paired: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_connected_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct KnownHostsEnvelope {
+    hosts: BTreeMap<String, KnownHostRecord>,
+}
+
+pub(crate) fn resolve_pairing_input(
+    target_host_or_none: Option<&str>,
+    secret_or_short_code: &str,
+    hosts: &BTreeMap<String, KnownHostRecord>,
+    now_ms: i64,
+) -> Result<PairingCarrier, BridgeError> {
+    let trimmed = secret_or_short_code.trim();
+    if trimmed.starts_with('{') {
+        let carrier = parse_pairing_carrier(trimmed).map_err(map_client_error)?;
+        if let Some(explicit) = target_host_or_none.map(str::trim).filter(|s| !s.is_empty()) {
+            if explicit != carrier.target_host {
+                return Err(BridgeError::not_dispatched(
+                    "INVALID_ARGUMENT",
+                    "pairing carrier targetHost does not match selected host",
+                ));
+            }
+        }
+        return Ok(carrier);
+    }
+
+    let secret = if trimmed.starts_with("code:") {
+        let digits = trimmed.strip_prefix("code:").unwrap_or_default();
+        normalize_short_code(digits).map_err(map_client_error)?
+    } else if trimmed.len() == 43
+        && trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        trimmed.to_string()
+    } else {
+        normalize_short_code(trimmed).map_err(map_client_error)?
+    };
+
+    let target_host = match target_host_or_none.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(host) => host.to_string(),
+        None if hosts.len() == 1 => hosts.keys().next().cloned().unwrap_or_default(),
+        None if hosts.is_empty() => {
+            return Err(BridgeError::not_dispatched(
+                "INTRO_REQUIRED",
+                "请先导入目标电脑的引介码，再输入配对码。",
+            ))
+        }
+        None => {
+            return Err(BridgeError::not_dispatched(
+                "INVALID_ARGUMENT",
+                "已保存多台电脑，请先选择要配对的目标电脑。",
+            ))
+        }
+    };
+
+    Ok(PairingCarrier {
+        target_host,
+        secret,
+        expires_at_ms: now_ms.saturating_add(300_000),
+    })
+}
+
+pub(crate) fn load_full_intro(
+    hosts: &BTreeMap<String, KnownHostRecord>,
+    vault: &dyn SecretVault,
+    target_host: &str,
+) -> Result<IntroCarrier, BridgeError> {
+    let Some(record) = hosts.get(target_host) else {
+        return Err(BridgeError::not_dispatched(
+            "INTRO_REQUIRED",
+            format!("缺少目标电脑 {target_host} 的引介码，请先导入引介码。"),
+        ));
+    };
+    let Some(address) = vault
+        .load_intro_address(target_host)
+        .map_err(|err| BridgeError::not_dispatched("VAULT_ERROR", err.to_string()))?
+    else {
+        return Err(BridgeError::not_dispatched(
+            "INTRO_REQUIRED",
+            format!("安全存储中缺少目标电脑 {target_host} 的隧道地址，请重新导入引介码。"),
+        ));
+    };
+    Ok(IntroCarrier {
+        target_host: record.target_host.clone(),
+        address,
+        server_public: record.server_public.clone(),
+        port: record.port,
+    })
+}
+
+pub(crate) fn load_known_hosts<B: StoreBackend>(
+    store: &B,
+) -> Result<BTreeMap<String, KnownHostRecord>, BridgeError> {
+    match store.load().map_err(map_client_error)? {
+        Some(raw) => {
+            let env: KnownHostsEnvelope = serde_json::from_value(raw)
+                .map_err(|e| BridgeError::not_dispatched("STORE_CORRUPTED", e.to_string()))?;
+            Ok(env.hosts)
+        }
+        None => Ok(BTreeMap::new()),
+    }
+}
+
+pub(crate) fn save_known_hosts<B: StoreBackend>(
+    store: &B,
+    hosts: &BTreeMap<String, KnownHostRecord>,
+) -> Result<(), BridgeError> {
+    let raw = serde_json::to_value(&KnownHostsEnvelope {
+        hosts: hosts.clone(),
+    })
+    .map_err(|e| BridgeError::not_dispatched("STORE_IO", e.to_string()))?;
+    store.save(&raw).map_err(map_client_error)
 }
