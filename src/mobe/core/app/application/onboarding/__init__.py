@@ -248,6 +248,7 @@ class _OnboardingAssemblyMixin:
         )
         from mobe.core.app.application.onboarding.first_run.selection import (
             agent_selection_reader,
+            bound_request_sender,
             current_attempt_reader,
             login_epoch_reader,
             reply_reader,
@@ -277,6 +278,7 @@ class _OnboardingAssemblyMixin:
             send_binding=lambda sender, recipient, conversation, key: send_binding_reader(
                 getattr(self, "_inbox", None)
             )(sender, recipient, conversation, key),
+            original_sender=lambda attempt: bound_request_sender(self._inbox, attempt),
             reply_for=lambda sender, recipient, request, conversation: reply_reader(
                 getattr(self, "_inbox", None)
             )(sender, recipient, request, conversation),

@@ -123,6 +123,7 @@ from mobe.core.app.application.messaging.visibility import (
     _message_origin,
     report_unparsable_platform_created_at,
 )
+from .send_targets.uid import inbox_route
 from mobe.core.edge.api.ipc.params import (
     JsonObject,
     _optional_string_param,
@@ -157,7 +158,9 @@ class _MessageSendMixin(_SendReceiptsMixin):
     def _bound_inbox_uid(self) -> str | None:
         return bound_user_uid(self.mobe_home, self.owner, self.user_id, self.user_issuer)
 
-    def _send_local_user_message(self, selection: str, params: JsonObject) -> JsonObject:
+    def _send_local_user_message(
+        self, selection: str, params: JsonObject, *, recorded_message_id: str | None = None,
+    ) -> JsonObject:
         """Daemon-only selection for the local User Cell. Public send switches in UC11."""
         uid = self._bound_inbox_uid()
         if uid is None or self._local_delivery is None:
@@ -171,10 +174,14 @@ class _MessageSendMixin(_SendReceiptsMixin):
         if "to" in params or is_group_id_segment(str(params.get("conversationId") or "")):
             raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "local user send requires a single selection")
         target = canonical_user_uri(uid)
-        return self._ipc_message_send("message.send", {**params, "to": [target]}, "daemon", local_uid=target)
+        return self._ipc_message_send(
+            "message.send", {**params, "to": [target]}, "daemon",
+            local_uid=target, recorded_message_id=recorded_message_id,
+        )
 
     def _ipc_message_send(
-        self, method, params, _trusted_message_origin: str | None = None, *, local_uid: str | None = None,
+        self, method, params, _trusted_message_origin: str | None = None, *,
+        local_uid: str | None = None, recorded_message_id: str | None = None,
     ) -> Any:
         caller = self._authenticated_message_caller(
             params,
@@ -407,7 +414,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
             # one probe".  Derive the id the same
             # way so a replay dedups at the recipient instead.
             agent_key = f"{operation_id}:{target}:{index}"
-            message_id = str(uuid5(NAMESPACE_URL, f"mobe:send:{agent_key}"))
+            message_id = recorded_message_id or str(uuid5(NAMESPACE_URL, f"mobe:send:{agent_key}"))
             replay = self._replay_delivery(message_id, target=target)
             push_copy = (
                 partial(push_recorded_uid_message, replay=replay is not None)
@@ -492,15 +499,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
                     else {}
                 ),
             )
-            if local_uid:
-                if self._bound_inbox_uid() != local_uid.removeprefix("user:"):
-                    raise DaemonRequestError(ipc_errors.TARGET_UNRESOLVED, "local user binding changed")
-                registration = self._local_delivery.register_actor(local_uid)
-                try:
-                    result = self._inbox.submit(message)
-                finally:
-                    registration.close()
-            else:
+            with inbox_route(self, target, bound_target=local_uid):
                 result = self._inbox.submit(message)
             if result.accepted and not user_queued:
                 self._wake_dormant_agent(target, reason="pending-work")

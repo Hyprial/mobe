@@ -52,6 +52,8 @@ from mobe.kernel import (
     TARGET_KIND_AGENT,
     agent_uri_actor,
     is_agent_id_segment,
+    is_user_id_segment,
+    parse_user_uri,
     member_actor_parts,
     canonical_user_uri,
     is_own_user_uri,
@@ -397,6 +399,10 @@ class _VisibilityMixin:
             return _MessageCaller(actor, actor, "session")
 
         normalized = normalize_agent_recipient(raw)
+        if trusted_origin == "daemon" and method == "message.ack":
+            subject = parse_user_uri(normalized)
+            if is_user_id_segment(subject or "") and subject != self._bound_inbox_uid():
+                raise self._sender_not_authenticated(normalized)
         if normalized == canonical_user_uri(self.owner):
             on_behalf = (
                 self._resolve_on_behalf_actor(on_behalf_raw)
