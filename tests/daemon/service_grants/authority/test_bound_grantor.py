@@ -19,6 +19,7 @@ PARAMS = {
 
 @pytest.mark.parametrize("renew", [False, True], ids=["create", "renew"])
 @pytest.mark.parametrize("change", [
+    "missing-login", "corrupt-login",
     "missing-pin", "logout", "pin-owner", "pin-issuer", "pin-sub", "serving-sub", "serving-issuer", "no-resolver",
 ])
 def test_unverified_grantor_is_refused_before_key_read_or_document_change(routed, monkeypatch, renew, change):
@@ -31,7 +32,11 @@ def test_unverified_grantor_is_refused_before_key_read_or_document_change(routed
     before = store.list_service_grants(ORG)
     settings = app.mobe_home / "settings.json"
     record = json.loads(settings.read_text())
-    if change == "missing-pin":
+    if change == "missing-login":
+        (app.mobe_home / "secrets" / "login.json").unlink()
+    elif change == "corrupt-login":
+        (app.mobe_home / "secrets" / "login.json").write_text("{")
+    elif change == "missing-pin":
         del record["homeAccount"]
     elif change == "logout":
         record.pop("owner")
@@ -236,3 +241,14 @@ def test_same_account_relogin_during_key_read_cannot_publish(routed, monkeypatch
         app.handle("service.grant", PARAMS)
     assert refused.value.code == ipc_errors.SERVICE_NOT_AUTHORIZED
     assert store.list_service_grants(ORG) == []
+
+
+def test_same_account_relogin_can_list_and_revoke_existing_grant(routed):
+    app = routed["app"]
+    _publish_local_device(routed)
+    grant = app.handle("service.grant", {"org": ORG, "port": 8447, "device": "@members"})["grant"]
+    commit_login(app.mobe_home, 2)
+    listed = app.handle("service.grants", {"org": ORG})
+    assert [row["grantId"] for row in listed["granted"]] == [grant["grantId"]]
+    result = app.handle("service.revoke", {"org": ORG, "grantId": grant["grantId"]})
+    assert result["revoked"] is True
