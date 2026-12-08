@@ -294,7 +294,7 @@ def test_dropped_queue_reinjects_then_completes(carrier: Carrier) -> None:
 
 @pytest.mark.parametrize(
     ("member", "refusal"),
-    [(True, "Pi member identity is missing")],
+    [(False, "Invalid Pi member launch configuration"), (True, "Pi member identity is missing")],
 )
 def test_unmanaged_load_refuses_instead_of_running_without_a_carrier(
     tmp_path: Path, member: bool, refusal: str,

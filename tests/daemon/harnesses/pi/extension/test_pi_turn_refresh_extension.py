@@ -70,7 +70,7 @@ def _refresh_at(carrier: Carrier, epoch: str) -> dict[str, Any]:
     return carrier.daemon.refreshes_at(epoch)[0]
 
 
-@pytest.mark.parametrize('failure', ['missing', 'malformed'])
+@pytest.mark.parametrize('failure', ['unset', 'missing', 'malformed'])
 def test_invalid_member_config_cannot_fall_back_to_daemon(tmp_path: Path, failure: str):
     extra_env = {}
     if failure != 'unset':
