@@ -68,6 +68,7 @@ class FakeApp(DaemonApplication):
         self.owner = "op"
         self.node_id = "node-1"
         self.submitted = []
+        self.activity = []
         self.rows = {record.uri: record for record in RECORDS}
         self.agents = SimpleNamespace(
             get=lambda actor: self.rows.get(actor),
@@ -140,7 +141,7 @@ class FakeApp(DaemonApplication):
         pass
 
     def _queue_agent_activity(self, actor):
-        pass
+        self.activity.append(actor)
 
     def _wake_dormant_agent(self, actor, **kwargs):
         pass
@@ -210,6 +211,7 @@ def test_scope_mismatch_refuses_whole_batch_before_any_send():
         app.send(["native", OTHER], hosted=False, verified=True, scope=json.dumps([OTHER]))
     assert error.value.code == ipc_errors.TARGET_NOT_AUTHORIZED
     assert not app.submitted
+    assert not app.activity
 
 
 @pytest.mark.parametrize("target", [
