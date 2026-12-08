@@ -90,9 +90,9 @@ _ORG_INVITE_RESULT = {
     "spaceId": "space-mobe-dev",
     "aclSpaceId": "space-mobe-dev-acl",
     "user": "user:bob@example",
-    "link": "https://hyprial.ai/join#v2.example-payload",
+    "link": "mobe://join#v2.example-payload",
     "deepLink": "mobe://join#v2.example-payload",
-    "command": "mobe org join 'https://hyprial.ai/join#v2.example-payload'",
+    "command": "mobe org join 'mobe://join#v2.example-payload'",
     "invite": "mobe-invite:v2:example-payload",
     "expiresAt": "2026-11-02T10:30:00Z",
     "member": {
@@ -242,7 +242,7 @@ def test_the_lifecycle_profiles_are_write_shaped_unary_declarations() -> None:
         (ORG_CREATE_SPEC, {"org": "group-dept", "parent": "group-mobe-dev"}),
         (ORG_INVITE_SPEC, {"org": "group-mobe-dev", "user": "user:bob"}),
         (ORG_INVITE_SPEC, {"org": "group-mobe-dev", "user": "bob"}),
-        (ORG_JOIN_SPEC, {"link": "https://hyprial.ai/join#v2.payload"}),
+        (ORG_JOIN_SPEC, {"link": "mobe://join#v2.payload"}),
     ],
 )
 def test_lifecycle_params_accept_the_real_wire_shapes(
@@ -425,25 +425,25 @@ def test_every_handler_forwards_to_the_real_ipc_entry(
         ),
         (
             "org.join",
-            {"link": "https://hyprial.ai/join#v2.payload"},
+            {"link": "mobe://join#v2.payload"},
             "no-holder-online",
             {"spaceId": "space-mobe-dev"},
         ),
         (
             "org.join",
-            {"link": "https://hyprial.ai/join#v2.payload"},
+            {"link": "mobe://join#v2.payload"},
             "not-a-member",
             {},
         ),
         (
             "org.join",
-            {"link": "https://hyprial.ai/join#v2.payload"},
+            {"link": "mobe://join#v2.payload"},
             "unavailable",
             {"leg": "join-orgfs", "budgetSeconds": 1.5},
         ),
         (
             "org.join",
-            {"link": "https://hyprial.ai/join#v2.payload"},
+            {"link": "mobe://join#v2.payload"},
             ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT,
             {
                 "operation": "join",
@@ -458,13 +458,13 @@ def test_every_handler_forwards_to_the_real_ipc_entry(
         ),
         (
             "org.join",
-            {"link": "https://hyprial.ai/join#v2.payload"},
+            {"link": "mobe://join#v2.payload"},
             "invalid-argument",
             {},
         ),
         (
             "org.join",
-            {"link": "https://hyprial.ai/join#v2.payload"},
+            {"link": "mobe://join#v2.payload"},
             "no-holder-online",
             {
                 "reason": "sync-timeout",
@@ -477,7 +477,7 @@ def test_every_handler_forwards_to_the_real_ipc_entry(
         ),
         (
             "org.join",
-            {"link": "https://hyprial.ai/join#v2.payload"},
+            {"link": "mobe://join#v2.payload"},
             "not-a-member",
             {"status": "partial", "missingStep": "join", "inviteId": "inv-1"},
         ),
@@ -529,7 +529,7 @@ def test_declared_lifecycle_errors_keep_code_and_data_through_the_registry(
         ),
         (
             "org.join",
-            {"link": "https://hyprial.ai/join#v2.payload"},
+            {"link": "mobe://join#v2.payload"},
             OrgNetworkError(
                 ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT,
                 "Tailnet membership command membership-status timed out",
@@ -539,7 +539,7 @@ def test_declared_lifecycle_errors_keep_code_and_data_through_the_registry(
         ),
         (
             "org.join",
-            {"link": "https://hyprial.ai/join#v2.payload"},
+            {"link": "mobe://join#v2.payload"},
             OrgNetworkError(
                 ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT,
                 "Tailnet membership command join timed out",
@@ -550,7 +550,7 @@ def test_declared_lifecycle_errors_keep_code_and_data_through_the_registry(
         ),
         (
             "org.join",
-            {"link": "https://hyprial.ai/join#v2.payload"},
+            {"link": "mobe://join#v2.payload"},
             OrgFsError(
                 "unavailable",
                 {
@@ -564,7 +564,7 @@ def test_declared_lifecycle_errors_keep_code_and_data_through_the_registry(
         ),
         (
             "org.join",
-            {"link": "https://hyprial.ai/join#v2.payload"},
+            {"link": "mobe://join#v2.payload"},
             OrgNetworkError(
                 "DEVICE_RECORD_MISSING",
                 "no device record under the mobe home",

@@ -188,7 +188,6 @@ def test_t11_two_homes_two_isolated_daemons() -> None:
                 org="alpha",
                 issuer=_ISSUER_A,
                 client_id="alpha-client-id",
-                invite_base_url="https://invite.alpha.example",
             ),
             mobe_home=home_a,
         )
@@ -197,7 +196,6 @@ def test_t11_two_homes_two_isolated_daemons() -> None:
                 org="beta",
                 issuer=_ISSUER_B,
                 client_id="beta-client-id",
-                invite_base_url="https://invite.beta.example",
             ),
             mobe_home=home_b,
         )
@@ -208,8 +206,6 @@ def test_t11_two_homes_two_isolated_daemons() -> None:
         profile_b, source_b = resolve_profile(mobe_home=home_b)
         assert (profile_a.issuer, source_a) == (_ISSUER_A, "profile.json")
         assert (profile_b.issuer, source_b) == (_ISSUER_B, "profile.json")
-        assert profile_a.invite_base_url == "https://invite.alpha.example"
-        assert profile_b.invite_base_url == "https://invite.beta.example"
 
         env_a = _daemon_environment(home_a, state_a, uv_a, "u1-profile-a")
         env_b = _daemon_environment(home_b, state_b, uv_b, "u1-profile-b")
