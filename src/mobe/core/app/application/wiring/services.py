@@ -32,12 +32,12 @@ class _WiringServicesMixin:
         if not self._is_local_operator(params, origin):
             raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "Device membership requires local operator IPC.")
 
-    def _local_owner_device_state(self, params):
+    def _local_owner_device_state(self, params, *, refresh_after_write):
         from mobe.core.app.composition.cell_delivery.approval import local_device_state
 
         result = local_device_state(self, params)
-        if "loginGeneration" in params and getattr(self, "_owner_device_endpoint", None):
-            self._owner_device_endpoint.current("user:u." + self.user_id)
+        if refresh_after_write and (endpoint := getattr(self, "_owner_device_endpoint", None)):
+            endpoint.restore_selected()
         return result
 
     def _start_owner_device_endpoint(self, session, keys):
@@ -67,7 +67,10 @@ class _WiringServicesMixin:
     def _owner_receiver(self, action, params):
         from mobe.core.app.composition.cell_delivery.receiver.selection import owner_receiver
 
-        return owner_receiver(self, action, params)
+        result = owner_receiver(self, action, params)
+        if action == "select" and (endpoint := getattr(self, "_owner_device_endpoint", None)):
+            endpoint.restore_selected()
+        return result
 
     @cached_property
     def _user_push_attempts(self):
