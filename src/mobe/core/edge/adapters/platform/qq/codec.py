@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 
-from mobe.core.edge.adapters.platform.contracts import (
+from mobe.core.runtime.ports import (
     AdapterInstanceRef,
     AttachmentHandle,
     AudienceSnapshot,

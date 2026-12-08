@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Protocol
 
-from mobe.core.edge.adapters.platform.contracts import (
+from mobe.core.runtime.ports import (
     AdapterCloseOutcome,
     AdapterHealth,
     AdapterInstanceRef,
@@ -269,7 +269,7 @@ class DingTalkStreamRuntime:
                 raise DingTalkProtocolError(f"{field}-mismatch")
         route_ref = request.get("sessionWebhookRef")
         if not isinstance(route_ref, str):
-            from mobe.core.edge.adapters.platform.contracts import PartSubmission
+            from mobe.core.runtime.ports import PartSubmission
 
             return NativeSubmissionOutcome(
                 (PartSubmission(0, "unsupported", None, True, "dingtalk-reply-route-required"),),
@@ -282,7 +282,7 @@ class DingTalkStreamRuntime:
         )
         text = request.get("text")
         if not isinstance(text, str) or not text:
-            from mobe.core.edge.adapters.platform.contracts import PartSubmission
+            from mobe.core.runtime.ports import PartSubmission
 
             return NativeSubmissionOutcome(
                 (PartSubmission(0, "failed-retryable", None, True, "dingtalk-text-required"),),

@@ -6,7 +6,7 @@ from collections import deque
 
 import pytest
 
-from mobe.core.edge.adapters.platform.contracts import (
+from mobe.core.runtime.ports.platform import (
     NativeTargetResolution,
     OnboardingAttempt,
     SealedProviderMediaRef,
