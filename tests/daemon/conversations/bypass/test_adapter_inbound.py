@@ -19,7 +19,7 @@ Discussion record sections 13.4 and 13.7.  Behaviour after slice S1:
   row and sender copy) with no thread, and its sender copy is recorded in
   the same pair conversation as the inbound.  The golden harness has no
   reply bridge, so the reply stays ``REPLY_SETTLEMENT_PENDING``.
-- ``message.reply`` to a ``user:<owner>`` message is submitted (outbox row
+- ``message.reply`` to a bound ``user:u.<uid>`` message is submitted (inbox row
   and sender copy) on the user thread and recorded once, from the sender
   copy, in the cell it had before slice S1.
 
@@ -52,12 +52,12 @@ from tests.daemon.conversations.bypass.bypass_support import (
     stored,
 )
 from tests.daemon.conversations.conversation_support import OWNER_PRINCIPAL
+from tests.daemon.conversations.user_target.user_target_support import BOUND_TARGET, pin_owner
 from tests.support.golden.app import (
     ADAPTER,
     BETA,
     NODE,
     OWNER,
-    OWNER_USER,
     golden_daemon as golden_daemon,
 )
 
@@ -215,8 +215,9 @@ def test_reply_to_user_message_is_recorded_once_from_the_sender_copy(
     """The reply to a user is recorded in the cell dev gave it before slice S1."""
 
     booted = boot(golden_daemon, monkeypatch)
+    pin_owner(booted.app, monkeypatch)
     app = booted.app
-    request_id = str(send(app, OWNER_USER, BETA, "owner", text="a question")["messageId"])
+    request_id = str(send(app, BOUND_TARGET, BETA, "owner", text="a question")["messageId"])
 
     reply = app.handle(
         "message.reply",
@@ -228,25 +229,25 @@ def test_reply_to_user_message_is_recorded_once_from_the_sender_copy(
         },
     )
 
-    assert reply["replied"] is True and reply["queued"] is True
+    assert reply["replied"] is True and reply["queued"] is False
     reply_id = str(reply["replyMessageId"])
-    thread_id = app._conversation_stamp(OWNER_USER, BETA)
+    thread_id = app._conversation_stamp(BOUND_TARGET, BETA)
     assert thread_id is not None
     rows = stored(app, reply_id)
-    assert set(rows) == {"outbox", "sender_copies"}
+    assert set(rows) == {"inbox", "sender_copies"}
     for row in rows.values():
-        assert (row["sender"], row["recipient"]) == (BETA, OWNER_USER)
+        assert (row["sender"], row["recipient"]) == (BETA, BOUND_TARGET)
         assert row["thread_id"] == thread_id
 
     settled = settle(booted)
     assert settled.sources(request_id) == ["inbox", "sender_copies"]
-    assert settled.sources(reply_id) == ["sender_copies"]
+    assert settled.sources(reply_id) == ["inbox", "sender_copies"]
     cell_id = conversation_cell_id(OWNER_PRINCIPAL, thread_id, "conv-owner")
     assert (thread_id, cell_id) == (
-        "t.jbxrxh7ekcvxvpgspdneovvq34", "c.2spczclfu7wcacve7bwjvnzb6u",
+        "t.wvmck6cqu7qjv5so6qsxmjopsu", "c.lcz24girfxvenlqg6si6jqkmgu",
     )
     assert settled.cells(request_id) == settled.cells(reply_id) == {cell_id}
-    for reader in (session(BETA), {"from": OWNER_USER}):
+    for reader in (session(BETA), {"from": BOUND_TARGET}):
         heads = app.handle("conversations.list", reader)["conversations"]
         [head] = [item for item in heads if item["conversationId"] == cell_id]
         assert head["conversationId"] == cell_id

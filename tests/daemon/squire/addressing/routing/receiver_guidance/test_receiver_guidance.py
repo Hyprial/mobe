@@ -17,9 +17,12 @@ from ..support import (
 from mobe.cli.commands.common import support as _cli_support
 from mobe.cli.commands.common.root import app as _cli_root_app
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
+from tests.support.identity.cell_runtime import owner_authority
+
+BOB_TARGET = owner_authority("bob")
 
 
-@pytest.mark.parametrize("target", ("user:bob", "user:u.ou_" + "2" * 32))
+@pytest.mark.parametrize("target", ("user:bob", BOB_TARGET))
 def test_cli_send_passes_user_target_to_daemon_as_a_first_class_address(
     monkeypatch: pytest.MonkeyPatch, target: str,
 ) -> None:
@@ -124,7 +127,7 @@ def test_daemon_surfaces_the_other_owners_receiver_error(tmp_path: Path) -> None
             "message.send",
             {
                 "from": app.agents.get("worker").uri,
-                "to": ["user:bob"],
+                "to": [BOB_TARGET],
                 "summary": "hello",
                 "message": "hello",
                 "idempotencyKey": "operation-1",

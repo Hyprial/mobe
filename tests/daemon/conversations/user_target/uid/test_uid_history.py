@@ -29,6 +29,14 @@ def test_operator_can_inspect_bound_deliveries_and_separate_legacy_records(golde
                           _trusted_message_origin="ipc")
         return {row["messageId"]: (row["from"], row["to"]) for row in page["entries"]}
 
+    def delivery_status(participant):
+        return app.handle("message.status", {"from": participant, "messageId": bound["messageId"]},
+                          _trusted_message_origin="ipc")
+
+    receipt = delivery_status(BOUND_TARGET)
+    assert receipt["state"] == "fetched"
+    assert delivery_status(OWNER_USER)["records"] == receipt["records"]
+
     binding_rows = {bound["messageId"]: (sender, BOUND_TARGET)}
     old_rows = {legacy["messageId"]: (OWNER_USER, ALPHA)}
     assert history(BOUND_TARGET) == binding_rows
@@ -43,3 +51,4 @@ def test_operator_can_inspect_bound_deliveries_and_separate_legacy_records(golde
         history(BOUND_TARGET)
     assert unbound.value.code == ipc_errors.SENDER_NOT_AUTHENTICATED
     assert history(OWNER_USER) == old_rows
+    assert delivery_status(OWNER_USER)["state"] == "unknown"

@@ -15,16 +15,20 @@ from .impl.proofs import (
     sign as sign_device_proof,
     verify as verify_device_proof,
 )
-from .impl.records import OwnerDeviceRecords
+from .impl.records import OwnerDeviceApprovals, OwnerDeviceRecords
 from .impl.selection import ReceivingDevice
+from .pairing.records import DevicePairing, DevicePairingPins
 
 __all__ = [
     "DeviceEvent",
+    "DevicePairing",
+    "DevicePairingPins",
     "DeviceReceiver",
     "DeviceRegistry",
     "HandoffJournal",
     "OIDC_IDENTITY_MODE",
     "OutboundAttempts",
+    "OwnerDeviceApprovals",
     "OwnerDeviceRecords",
     "ReceivingDevice",
     "delivery_digest",
