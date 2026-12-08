@@ -410,7 +410,7 @@ def test_confirmed_leave_waits_for_native_retirement(joined_org, monkeypatch, ou
         return "done"
 
     def observe_tell(target, message):
-        if target is cell and message.fn.__qualname__ == "OrgCellActor.org_leave.<locals>._op":
+        if target is cell and message.fn.__qualname__ == "OrgCellActor.org_leave.<locals>._complete":
             message.done = PausedCompletion()
         result = tell(target, message)
         if target is cell and message.fn is later_command:

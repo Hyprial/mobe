@@ -109,7 +109,9 @@ from .lifecycle import (
     require_roster_write_authority,
     skip_unbound_leave_processing,
 )
-from .lifecycle.leave import leave_org, require_settled_departure
+from .lifecycle.leave import (
+    complete_leave, leave_org, prepare_leave, require_settled_departure, settle_leave,
+)
 
 JOIN_RETRY_SECONDS = 0.5
 DEFAULT_JOIN_TIMEOUT_SECONDS = 30.0
@@ -490,6 +492,19 @@ class OrgNetworkService(TailnetLifecycle):
               operation_id: str | None = None, device_ids: list[str] | None = None) -> dict[str, Any]:
         """Preview or confirm the member's local departure from ``org``."""
         return leave_org(self, org, confirmed=confirmed, operation_id=operation_id, device_ids=device_ids)
+
+    def leave_prepare(self, org: str, *, confirmed: bool = False, operation_id: str | None = None,
+                      device_ids: list[str] | None = None) -> tuple[dict[str, Any], bool]:
+        """Preview, or persist a confirmed departure as pending; true when its notice is due."""
+        return prepare_leave(self, org, confirmed=confirmed, operation_id=operation_id, device_ids=device_ids)
+
+    def leave_settle(self, org: str, operation_id: str, *, notice: bool) -> None:
+        """Send a due departure notice and discard the local replicas; never inside an actor turn."""
+        settle_leave(self, org, operation_id, notice=notice)
+
+    def leave_complete(self, org: str, operation_id: str) -> dict[str, Any]:
+        """Record a settled departure as complete."""
+        return complete_leave(self, org, operation_id)
 
     def remove(self, org: str, user: str, *, confirmed: bool = False,
                operation_id: str | None = None, device_ids: list[str] | None = None,

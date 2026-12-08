@@ -9,12 +9,14 @@ zero-device self-leave keeps the seats for the admin's removal.
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 from types import MethodType
 
 import pytest
 
 from mobe.core.app.application.netendpoints.forwarding import _ForwardingOpsMixin
+from mobe.core.engine import turn_observer
 from mobe.core.domain.cells.kinds.org.network.ipc import (
     ipc_org_create,
     ipc_org_invite,
@@ -235,6 +237,76 @@ def test_ipc_self_leave_completes_once_when_the_departure_notice_fails(
         runtime.close()
         owner.close()
 
+
+def test_ipc_self_leave_sends_its_notice_and_discards_replicas_outside_the_org_cell_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    local = threading.local()
+    turns = []
+    observe = turn_observer.observe
+
+    def marking_observe(name, handler):
+        def turn(command):
+            previous = getattr(local, "turn", None)
+            local.turn = name
+            turns.append(name)
+            try:
+                return handler(command)
+            finally:
+                local.turn = previous
+
+        return observe(name, turn)
+
+    monkeypatch.setattr(turn_observer, "observe", marking_observe)
+    owner = _OrgApp(
+        tmp_path, owner=ALICE_OWNER, user_id=ALICE_UID,
+        node_id="node-a", device_uid=ALICE_DEVICE_UID,
+    )
+    runtime = OrgFsRuntime(tmp_path / "home-node-b" / "state", node_id="node-b", author=f"user:{BOB_OWNER}")
+    bob = _OrgApp(
+        tmp_path, owner=BOB_OWNER, user_id=BOB_UID,
+        node_id="node-b", device_uid=BOB_DEVICE_UID, runtime=runtime,
+        sidecar=owner._forwarding_supervisor.for_device(BOB_OWNER, "node-b"),
+    )
+    try:
+        org = "group-acme"
+        created = ipc_org_create(owner, {"org": org})
+        spaces = (created["spaceId"], created["aclSpaceId"])
+        invite = ipc_org_invite(owner, {"org": org, "user": f"user:{BOB_OWNER}"})
+        replicas = link_replicas(owner, bob)
+        ipc_org_join(bob, {"link": invite["link"]})
+        calls = []
+
+        def notify(tailnet_id, space_id):
+            calls.append(("notice", getattr(local, "turn", None)))
+
+        discard = runtime.discard_member_replicas
+
+        def recording_discard(*args, **kwargs):
+            calls.append(("discard", getattr(local, "turn", None)))
+            return discard(*args, **kwargs)
+
+        monkeypatch.setattr(bob, "_org_leave_notice", notify, raising=False)
+        monkeypatch.setattr(runtime, "discard_member_replicas", recording_discard)
+        with monkeypatch.context() as outage:
+            outage.setattr(replicas, "settle", lambda space_id: None)
+            preview = ipc_org_leave(bob, {"org": org})
+            confirm = {
+                "org": org, "confirmed": True, "operationId": preview["operationId"],
+                "deviceIds": preview["deviceIds"],
+            }
+            del turns[:]
+            receipt = ipc_org_leave(bob, confirm)
+
+        assert receipt["phase"] == "complete"
+        assert f"org-cell-{org}" in turns
+        assert calls == [("notice", None), ("discard", None)]
+        assert org in ipc_org_list(bob, {})["leftOrgs"]
+        assert not {space.space_id for space in runtime.facade.spaces()} & set(spaces)
+    finally:
+        bob.close()
+        runtime.close()
+        owner.close()
 
 def test_ipc_zero_device_self_leave_preserves_seats_for_admin_removal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,

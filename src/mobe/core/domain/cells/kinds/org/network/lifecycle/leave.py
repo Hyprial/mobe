@@ -90,16 +90,46 @@ def _binding(service: Any, org: str, space: Any) -> tuple[dict[str, Any], dict[s
     }
 
 
-def _finish(service: Any, path: Path, operation: dict[str, Any]) -> dict[str, Any]:
+def _pending(service: Any, org: str, operation_id: str) -> tuple[Path, dict[str, Any]]:
+    path = _path(service._home, org)
+    saved = _load(path)
+    receipt = saved["receipt"] if saved is not None else {}
+    if (
+        receipt.get("owner") != service._owner or receipt.get("operationId") != operation_id
+        or saved["binding"]["nodeId"] != service._node_id
+    ):
+        _stale()
+    return path, saved
+
+
+def settle_leave(service: Any, org: str, operation_id: str, *, notice: bool) -> None:
+    """Send the departure notice when due and discard the local replicas, outside any actor turn."""
     from ..service import OrgNetworkError
 
+    _, operation = _pending(service, org, operation_id)
     receipt = operation["receipt"]
+    if receipt["phase"] == "complete":
+        return
+    if receipt["phase"] != "orgfs-pending":
+        _stale()
+    if notice and service._leave_notice is not None:
+        service._leave_notice(receipt["tailnetId"], receipt["spaceId"])
     if service._discard_member_replicas is None:
         raise OrgNetworkError("unavailable", "Local organization replica cleanup is unavailable.")
     service._discard_member_replicas(
         receipt["org"], receipt["spaceId"], operation["binding"]["aclId"],
         expected_owner=operation["binding"]["spaceOwner"], operation_id=receipt["operationId"],
     )
+
+
+def complete_leave(service: Any, org: str, operation_id: str) -> dict[str, Any]:
+    """Record a settled departure as complete."""
+    path, operation = _pending(service, org, operation_id)
+    receipt = operation["receipt"]
+    if receipt["phase"] == "complete":
+        return receipt
+    if receipt["phase"] != "orgfs-pending":
+        _stale()
     add_left_org(service._home, receipt["org"])
     _clear_exclusive_redemption(service, receipt)
     receipt = {**receipt, "phase": "complete"}
@@ -122,6 +152,21 @@ def leave_org(
     service: Any, org: str, *, confirmed: bool, operation_id: str | None,
     device_ids: list[str] | None,
 ) -> dict[str, Any]:
+    """Preview or confirm and settle a departure in one call."""
+    receipt, notice = prepare_leave(
+        service, org, confirmed=confirmed, operation_id=operation_id, device_ids=device_ids,
+    )
+    if receipt.get("phase") != "orgfs-pending":
+        return receipt
+    settle_leave(service, org, receipt["operationId"], notice=notice)
+    return complete_leave(service, org, receipt["operationId"])
+
+
+def prepare_leave(
+    service: Any, org: str, *, confirmed: bool, operation_id: str | None,
+    device_ids: list[str] | None,
+) -> tuple[dict[str, Any], bool]:
+    """Preview, or persist a confirmed departure as pending; true when its notice is due."""
     path = _path(service._home, org)
     saved = _load(path)
     previous = saved["receipt"] if saved is not None else {}
@@ -132,17 +177,17 @@ def leave_org(
         if previous["phase"] == "complete" and org in read_left_orgs(service._home):
             if confirmed and not matches:
                 _stale()
-            return previous
+            return previous, False
         if previous["phase"] == "orgfs-pending":
             if not confirmed or not matches or saved["binding"]["nodeId"] != service._node_id:
                 _stale()
-            return _finish(service, path, saved)
+            return previous, False
 
     service._require_allows(org=org, action=ACTION_LEAVE, resource=RESOURCE_ORG_SELF)
     space = service._require_space(org)
     departed = depart_deleted_org(service, org, space)
     if departed is not None:
-        return departed
+        return departed, False
     require_bound_org_cell(service, org, space.space_id)
     if confirmed and (not previous or not matches):
         _stale()
@@ -157,11 +202,9 @@ def leave_org(
             _stale()
         operation = {"receipt": {**previous, "phase": "orgfs-pending", "confirmed": True}, "binding": binding}
         _save(path, operation)
-        if service._leave_notice is not None:
-            service._leave_notice(receipt["tailnetId"], receipt["spaceId"])
-        return _finish(service, path, operation)
+        return operation["receipt"], True
     if unchanged:
-        return previous
+        return previous, False
     receipt.update(operationId=uuid.uuid4().hex, phase="pending-confirmation", confirmed=False)
     _save(path, {"receipt": receipt, "binding": binding})
-    return receipt
+    return receipt, False
