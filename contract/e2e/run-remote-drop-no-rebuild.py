@@ -339,8 +339,8 @@ def _run(root: Path) -> int:
             "org", "invite", ORG, "--user", "remote-drop-bob", "--json", timeout=30
         )
         link = invited.get("link")
-        if not isinstance(link, str) or not link.startswith("https://"):
-            raise AssertionError(f"org invite returned no https link: {invited}")
+        if not isinstance(link, str) or not link.startswith("mobe://join#v2."):
+            raise AssertionError(f"org invite returned no mobe://join link: {invited}")
         joined = daemon_b.command(
             "org", "join", "-", "--json", stdin=link, timeout=120
         )

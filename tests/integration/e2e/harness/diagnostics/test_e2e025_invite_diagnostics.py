@@ -143,7 +143,7 @@ runpy.run_path(script, run_name='__main__')
     assert completed.stderr == ""
 
 
-INVITE_LINK = "https://invite.example/join#v2.synthetic-invite-secret"
+INVITE_LINK = "mobe://join#v2.synthetic-invite-secret"
 RELAY_PREFIX = "E2E-025 org join stderr:\n"
 
 

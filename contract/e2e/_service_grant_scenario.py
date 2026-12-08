@@ -240,8 +240,8 @@ class Scenario:
                 device = self.devices[role]
                 invited = self.a.request("org.invite", {"org": ORG, "user": device.owner})
                 link = invited.get("link")
-                if not isinstance(link, str) or not link.startswith("https://"):
-                    raise ScenarioFailure("invite returned no HTTPS link")
+                if not isinstance(link, str) or not link.startswith("mobe://join#v2."):
+                    raise ScenarioFailure("invite returned no mobe://join link")
                 self.protected.add(link)
                 if isinstance(invited.get("invite"), str):
                     self.protected.add(invited["invite"])

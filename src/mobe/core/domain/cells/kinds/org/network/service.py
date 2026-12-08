@@ -12,6 +12,10 @@
 #   device's published encryption key; the decisions live in
 #   ``network/device_key``.  Whether the device may write its row in an org is
 #   settled before the key is read.
+# - Join landing page retired (owner 2026-12-08): ``org.invite`` answers
+#   ``link`` and ``command`` with the ``mobe://join#v2.<p>`` deep link and no
+#   longer reads the profile.  ``deepLink`` stays, equal to ``link``; removing
+#   it is a separate contract decision.
 """Org lifecycle and network views over OrgFS with injected transport hooks."""
 
 from __future__ import annotations
@@ -93,7 +97,6 @@ from mobe.identity import (
     default_bootstrap,
     encode_invite,
     invite_deep_link,
-    invite_https_url,
     org_space_name,
     parse_bootstrap_yaml,
 )
@@ -433,7 +436,7 @@ class OrgNetworkService(TailnetLifecycle):
                 "expiresAt": expires_at,
             },
         )
-        https_link = invite_https_url(link, self._invite_base_url())
+        deep_link = invite_deep_link(link)
         self._log(
             "info", "org", "org.invite", org=org, user=user, spaceId=space.space_id
         )
@@ -442,9 +445,9 @@ class OrgNetworkService(TailnetLifecycle):
             "spaceId": space.space_id,
             "aclSpaceId": acl_space.space_id,
             "user": user,
-            "link": https_link,
-            "deepLink": invite_deep_link(link),
-            "command": f"mobe org join '{https_link}'",
+            "link": deep_link,
+            "deepLink": deep_link,
+            "command": f"mobe org join '{deep_link}'",
             "invite": encode_invite(link),
             "expiresAt": expires_at,
             "member": {
@@ -933,18 +936,6 @@ class OrgNetworkService(TailnetLifecycle):
                 "provision the device key first",
             )
         return record
-
-    def _invite_base_url(self) -> str:
-        """The profile's invite landing-page host (§5.1 ``inviteBaseUrl``).
-
-        Resolved through the daemon's own public face; a broken
-        ``profile.json`` raises ValueError, which the IPC layer reports as
-        INVALID_ARGUMENT — loud, never a silent fallback.
-        """
-        from mobe.daemon import resolve_profile  # same-domain public face
-
-        profile, _source = resolve_profile(mobe_home=self._home)
-        return profile.invite_base_url
 
     def _own_address(self) -> str | None:
         if self._read_own_address is None:

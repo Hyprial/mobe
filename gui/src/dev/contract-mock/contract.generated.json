@@ -11577,11 +11577,11 @@
               "user": "user:bob@example"
             },
             "aclSpaceId": "space-mobe-dev-acl",
-            "command": "mobe org join 'https://hyprial.ai/join#v2.example-payload'",
+            "command": "mobe org join 'mobe://join#v2.example-payload'",
             "deepLink": "mobe://join#v2.example-payload",
             "expiresAt": "2026-11-02T10:30:00Z",
             "invite": "mobe-invite:v2:example-payload",
-            "link": "https://hyprial.ai/join#v2.example-payload",
+            "link": "mobe://join#v2.example-payload",
             "member": {
               "mode": "rw",
               "spaceId": "space-mobe-dev",
@@ -11653,16 +11653,16 @@
         "additionalProperties": false,
         "examples": [
           {
-            "link": "https://hyprial.ai/join#v2.example-payload"
+            "link": "mobe://join#v2.example-payload"
           },
           {
             "link": "https://invite.example.org/wrong#v2.abc"
           },
           {
-            "link": "https://hyprial.ai/join#v2.expired-payload"
+            "link": "mobe://join#v2.expired-payload"
           },
           {
-            "link": "https://hyprial.ai/join#v2.example-payload"
+            "link": "mobe://join#v2.example-payload"
           }
         ],
         "properties": {
@@ -11688,7 +11688,7 @@
           "kind": "success",
           "name": "all-steps-executed",
           "params": {
-            "link": "https://hyprial.ai/join#v2.example-payload"
+            "link": "mobe://join#v2.example-payload"
           },
           "result": {
             "org": "group-mobe-dev",
@@ -11748,7 +11748,7 @@
           "kind": "domain-error",
           "name": "expired-link",
           "params": {
-            "link": "https://hyprial.ai/join#v2.expired-payload"
+            "link": "mobe://join#v2.expired-payload"
           }
         },
         {
@@ -11763,7 +11763,7 @@
           "kind": "domain-error",
           "name": "holder-offline",
           "params": {
-            "link": "https://hyprial.ai/join#v2.example-payload"
+            "link": "mobe://join#v2.example-payload"
           }
         }
       ]
