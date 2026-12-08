@@ -36,6 +36,13 @@
  *   has no organization journey to run and a green exit must not hide that. The
  *   organization page is covered by `npm run test:acceptance` over the real
  *   daemon instead.
+ * - No ＋ button means not offered (GUI rework F, critic-486 m8, 2026-12-09):
+ *   the shell draws no ＋ while a composition reaches no destination through
+ *   it, and in the preview composition that is now every scenario (新对话,
+ *   新建群聊 and 创建 Agent offer no entry until their slices take them over,
+ *   and no organization or Agent source is injected). The guard answers
+ *   `false` without opening a menu that does not exist. It still fails a j5,
+ *   j6, j7 or linked phase the moment a ＋ menu offers 邀请成员 again.
  * - The final shell (GUI rework F, 2026-12-09): the main navigation tabs are
  *   gone, so the ready signal is the shell's own frame
  *   `.app-frame[data-shell-page="chat"]`, and the way from 用户设置 back to the
@@ -71,13 +78,15 @@ const SCENARIO_NO_TARGET_HINT = 'the linked-session baseline seeds no chat targe
 const ORGANISATION_ENTRIES = ['j5', 'j6', 'j7', 'linked'];
 const ORGANISATION_SOURCE_HINT = 'the preview composition injects no organization source; owner of the composition data: P3';
 async function offeredInPlus(page) {
-  await page.locator('.app-sidebar').getByRole('button', { name: '新建', exact: true }).click();
+  const plus = page.locator('.app-sidebar').getByRole('button', { name: '新建', exact: true });
+  if ((await plus.count()) === 0) return 'no ＋ button';
+  await plus.click();
   const menu = page.getByRole('menu', { name: '新建' });
   await menu.waitFor();
   const offered = (await menu.getByRole('menuitem', { name: '邀请成员' }).count()) > 0;
   await page.keyboard.press('Escape');
   await menu.waitFor({ state: 'hidden' });
-  return offered;
+  return offered ? 'offered' : 'not offered';
 }
 
 async function checkChat(page) {
@@ -151,7 +160,8 @@ export async function verifySharedViews(feature) {
           );
           const shellPage = await frame(page).getAttribute('data-shell-page');
           assert.equal(shellPage, 'chat', `${feature} ${phase.mode}: the shell opens on the chat page`);
-          const organisationReachable = await offeredInPlus(page);
+          const organisationEntryState = await offeredInPlus(page);
+          const organisationReachable = organisationEntryState === 'offered';
           const organisationEntry = ORGANISATION_ENTRIES.includes(feature);
           assert.equal(
             organisationEntry && organisationReachable,
@@ -160,7 +170,9 @@ export async function verifySharedViews(feature) {
           );
           const orgJourney = !organisationEntry
             ? 'not part of this journey'
-            : 'not reachable in the preview composition: the ＋ menu offers no 邀请成员, because the preview composition injects no organization source';
+            : organisationEntryState === 'no ＋ button'
+              ? 'not reachable in the preview composition: the shell draws no ＋ button, because no destination can be reached through it (the preview composition injects no organization or Agent source and the placeholder pages offer no entry)'
+              : 'not reachable in the preview composition: the ＋ menu offers no 邀请成员, because the preview composition injects no organization source';
           const chatJourney = (feature === 'j3' || feature === 'linked') ? await checkChat(page) : 'not part of this journey';
           assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no root horizontal overflow');
           assert.deepEqual(errors, []);
@@ -170,7 +182,7 @@ export async function verifySharedViews(feature) {
             mkdirSync(evidence, { recursive: true });
             await page.screenshot({ path: resolve(evidence, `${feature}-${phase.mode}-${viewport.width}x${viewport.height}.png`), fullPage: true });
           }
-          results.push({ mode: phase.mode, ...viewport, passed: true, chatJourney, orgJourney });
+          results.push({ mode: phase.mode, ...viewport, passed: true, chatJourney, orgJourney, organisationEntry: organisationEntryState });
         } finally { await context.close(); }
       }
     }
