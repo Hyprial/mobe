@@ -154433,7 +154433,7 @@
       "httpExposed": false,
       "idempotency": {
         "keyField": null,
-        "mode": "safe",
+        "mode": "never",
         "scope": "owner-home-device"
       },
       "mode": "unary",
@@ -154551,7 +154551,7 @@
         ],
         "type": "object"
       },
-      "retry": "safe"
+      "retry": "never"
     },
     {
       "audience": [
@@ -154579,7 +154579,7 @@
       "httpExposed": false,
       "idempotency": {
         "keyField": null,
-        "mode": "safe",
+        "mode": "never",
         "scope": "owner-home-device"
       },
       "mode": "unary",
@@ -154892,7 +154892,7 @@
         ],
         "type": "object"
       },
-      "retry": "safe"
+      "retry": "never"
     },
     {
       "audience": [
@@ -154920,7 +154920,7 @@
       "httpExposed": false,
       "idempotency": {
         "keyField": null,
-        "mode": "safe",
+        "mode": "never",
         "scope": "owner-home-device"
       },
       "mode": "unary",
@@ -155259,7 +155259,7 @@
         ],
         "type": "object"
       },
-      "retry": "safe"
+      "retry": "never"
     },
     {
       "audience": [
@@ -155484,7 +155484,7 @@
       "httpExposed": false,
       "idempotency": {
         "keyField": null,
-        "mode": "safe",
+        "mode": "never",
         "scope": "owner-home-device"
       },
       "mode": "unary",
@@ -155495,7 +155495,9 @@
         "additionalProperties": false,
         "properties": {
           "adapter": {
-            "pattern": "^[\\w-][\\w.-]{0,127}$",
+            "description": "Configured name, using Unicode letters, numbers, underscore, hyphen, and periods after the first character.",
+            "maxLength": 128,
+            "minLength": 1,
             "type": "string"
           },
           "approvals": {
@@ -155545,7 +155547,9 @@
             "type": "integer"
           },
           "route": {
-            "pattern": "^[\\w-][\\w.-]{0,127}$",
+            "description": "Configured name, using Unicode letters, numbers, underscore, hyphen, and periods after the first character.",
+            "maxLength": 128,
+            "minLength": 1,
             "type": "string"
           }
         },
@@ -155570,7 +155574,9 @@
             "additionalProperties": false,
             "properties": {
               "adapter": {
-                "pattern": "^[\\w-][\\w.-]{0,127}$",
+                "description": "Configured name, using Unicode letters, numbers, underscore, hyphen, and periods after the first character.",
+                "maxLength": 128,
+                "minLength": 1,
                 "type": "string"
               },
               "device": {
@@ -155583,7 +155589,9 @@
                 "type": "integer"
               },
               "route": {
-                "pattern": "^[\\w-][\\w.-]{0,127}$",
+                "description": "Configured name, using Unicode letters, numbers, underscore, hyphen, and periods after the first character.",
+                "maxLength": 128,
+                "minLength": 1,
                 "type": "string"
               }
             },
@@ -155602,7 +155610,7 @@
         ],
         "type": "object"
       },
-      "retry": "safe"
+      "retry": "never"
     },
     {
       "audience": [
@@ -155630,7 +155638,7 @@
       "httpExposed": false,
       "idempotency": {
         "keyField": null,
-        "mode": "safe",
+        "mode": "never",
         "scope": "owner-home-device"
       },
       "mode": "unary",
@@ -155641,7 +155649,9 @@
         "additionalProperties": false,
         "properties": {
           "adapter": {
-            "pattern": "^[\\w-][\\w.-]{0,127}$",
+            "description": "Configured name, using Unicode letters, numbers, underscore, hyphen, and periods after the first character.",
+            "maxLength": 128,
+            "minLength": 1,
             "type": "string"
           },
           "expectRevision": {
@@ -155659,7 +155669,9 @@
             "type": "integer"
           },
           "route": {
-            "pattern": "^[\\w-][\\w.-]{0,127}$",
+            "description": "Configured name, using Unicode letters, numbers, underscore, hyphen, and periods after the first character.",
+            "maxLength": 128,
+            "minLength": 1,
             "type": "string"
           }
         },
@@ -155709,7 +155721,9 @@
             "additionalProperties": false,
             "properties": {
               "adapter": {
-                "pattern": "^[\\w-][\\w.-]{0,127}$",
+                "description": "Configured name, using Unicode letters, numbers, underscore, hyphen, and periods after the first character.",
+                "maxLength": 128,
+                "minLength": 1,
                 "type": "string"
               },
               "device": {
@@ -155722,7 +155736,9 @@
                 "type": "integer"
               },
               "route": {
-                "pattern": "^[\\w-][\\w.-]{0,127}$",
+                "description": "Configured name, using Unicode letters, numbers, underscore, hyphen, and periods after the first character.",
+                "maxLength": 128,
+                "minLength": 1,
                 "type": "string"
               }
             },
@@ -155742,7 +155758,7 @@
         ],
         "type": "object"
       },
-      "retry": "safe"
+      "retry": "never"
     },
     {
       "audience": [
@@ -155770,7 +155786,7 @@
       "httpExposed": false,
       "idempotency": {
         "keyField": null,
-        "mode": "safe",
+        "mode": "never",
         "scope": "owner-home-device"
       },
       "mode": "unary",
@@ -155912,7 +155928,7 @@
         ],
         "type": "object"
       },
-      "retry": "safe"
+      "retry": "never"
     },
     {
       "audience": [

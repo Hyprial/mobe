@@ -258,7 +258,10 @@ mobe user device receiver select --adapter "$adapter" --route "$route" --expect-
 Run `select` on the designated first device. It signs its own vote. For a
 single-member roster, omit `--approval-file`. For a larger roster, pass each
 additional member's vote with a separate `--approval-file` until the votes,
-including the designated device, form a majority. The IPC methods are
+including the designated device, form a majority. Keep the votes. After an
+interruption, repeat the original select on the designated device with the
+same votes, fingerprint, login generation and expected revision. The daemon
+can recover the original selection. The IPC methods are
 `user.device.receiver.vote` and `user.device.receiver.select`.
 
 The sending device scopes its local signed-hop journal operations to the
