@@ -1,4 +1,9 @@
-"""Shared desired/journal writer authority and late completion custody."""
+"""Shared desired/journal writer authority and late completion custody.
+
+S9 layer F (2026-12-09) deleted the SessionActor, so the case that drove it
+through the shared authority is removed. The desired-state session lifecycle
+cases stay until that writer is deleted.
+"""
 
 from __future__ import annotations
 
@@ -17,9 +22,6 @@ from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, Harnes
 from mobe.core.app.state_db import StateDatabase
 from mobe.kernel import LifecycleMutationRequest
 from mobe.core.app.operations.session_ports import RegisterSessionCommand
-from mobe.core.runtime.harness.session_actor import SessionActor
-from mobe.core.app.operations.session_ports import SessionMutationCompleted
-from mobe.kernel.impl.contracts.ports import PortAdmission
 from mobe.core.app.state_persistence import (
     DesiredQuery,
     JournalQuery,
@@ -397,27 +399,6 @@ def test_shared_domain_receipt_and_journal_retire_in_one_writer_transaction(
             ).fetchone()[0]
         assert retired == 1
     finally:
-        assert authority.close()
-
-
-def test_session_actor_uses_shared_desired_authority(tmp_path: Path, actor_host) -> None:
-    authority = _authority(tmp_path, actor_host)
-    events: list[object] = []
-    session = SessionActor(authority.desired, daemon_epoch="epoch", event_sink=events.append)
-    try:
-        command = RegisterSessionCommand(
-            "session-through-state", "agent:owner:node:foo", "/tmp",
-            ("codex",), "codex-carrier", "session-1", manage_agent=False,
-        )
-        assert session.submit(command) is PortAdmission.ACCEPTED
-        deadline = time.monotonic() + 3.0
-        while not any(isinstance(item, SessionMutationCompleted) for item in events):
-            assert time.monotonic() < deadline
-            time.sleep(0.01)
-        assert session.read_session(command.actor).session_ref == "session-1"
-        assert authority.desired.load().interactive_sessions[0].actor == command.actor
-    finally:
-        assert session.drain(3.0).complete
         assert authority.close()
 
 

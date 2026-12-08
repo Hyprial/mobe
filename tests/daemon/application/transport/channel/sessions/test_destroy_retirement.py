@@ -35,7 +35,6 @@ from ..support import (
     CANONICAL,
     FakeInbox,
     application,
-    official_address,
     pending_message,
 )
 from ..support import _close_application_domains as _close_application_domains
@@ -67,29 +66,24 @@ def test_destroyed_session_is_terminal_for_fenced_calls(
 ) -> None:
     app = application(tmp_path, FakeInbox(pending_message()))
     _held(app, "alice", "session-a")
-    address = official_address(app)
 
     destroyed = destroy_agent(app, "alice")
 
     assert destroyed["destroyed"] is True
     assert app.agents.get("alice") is None
-    assert app._agent_session_domains.session.read_session(address) is None
     _assert_superseded(lambda: _pending(app, "alice", "session-a"))
     assert app.agents.get("alice") is None
-    assert app._agent_session_domains.session.read_session(address) is None
 
 
 def test_destroyed_session_remains_terminal_after_store_reopen(tmp_path: Path) -> None:
     first = application(tmp_path, FakeInbox(pending_message()))
     _held(first, "alice", "session-a")
-    address = official_address(first)
     destroy_agent(first, "alice")
 
     restarted = application(tmp_path, FakeInbox(pending_message()))
 
     _assert_superseded(lambda: _pending(restarted, "alice", "session-a"))
     assert restarted.agents.get("alice") is None
-    assert restarted._agent_session_domains.session.read_session(address) is None
 
 
 def test_plain_recreate_does_not_release_refs_but_exact_release_releases_one(
@@ -158,7 +152,6 @@ def test_a_destroyed_agents_session_cannot_be_resumed_onto_a_different_agent(
     assert refused.value.code == "SESSION_SUPERSEDED"
     assert "agent bob was destroyed" not in str(refused.value)
     assert "the agent that held it was destroyed" in str(refused.value)
-    assert app._agent_session_domains.session.read_sessions() == ()
 
 
 def test_failed_destroy_rolls_back_only_its_retired_refs(

@@ -172,18 +172,6 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 self._agent_session_domains.confirm_agent_lifecycle_receipt
             ),
         )
-        session_port = AtomicLifecycleDomainPort(
-            domain="session",
-            router=router,
-            generation=lambda: self._agent_session_domains.session.generation,
-            version=lambda: self._agent_session_domains.session.version,
-            submit_domain=self._agent_session_domains.session.submit,
-            wait_domain=self._agent_session_domains.wait_session_lifecycle,
-            retire_receipt=self._agent_session_domains.retire_session_lifecycle_receipt,
-            confirm_receipt_retired=(
-                self._agent_session_domains.confirm_session_lifecycle_receipt
-            ),
-        )
         harness_port = HarnessLifecycleDomainPort(
             failure_control=harnesses.fail_lifecycle,
             domain="harness",
@@ -263,7 +251,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         )
         manager = LifecycleCoordinator(
             self.state_db,
-            LifecyclePorts(agent_port, session_port, harness_port, route_port),
+            LifecyclePorts(agent_port, harness_port, route_port),
             router,
             event_sink=self._lifecycle_thread_event,
             live_resource=self._harness_resource_is_live,
@@ -274,7 +262,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             actor_host=self._agent_session_domains.actor_hosts.host_for("lifecycle"),
         )
         self._lifecycle_router = router
-        self._lifecycle_domain_ports = (agent_port, session_port, harness_port)
+        self._lifecycle_domain_ports = (agent_port, harness_port)
         self._route_registration = route_port
         self._routes = RouteRegistrationClient(route_port, router)
         self._lifecycle_manager = manager
@@ -412,7 +400,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 self._ensure_agent(
                     operation.target.actor if launch.member in (None, launch.name) else launch.name,
                     harness=launch.harness,
-                    interactive=(not launch.headless) or (operation.target.session is not None),
+                    interactive=not launch.headless,
                     cwd=launch.cwd,
                     args=launch.args,
                     provider=launch.model_provider,

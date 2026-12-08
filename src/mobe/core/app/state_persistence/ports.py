@@ -971,7 +971,7 @@ class _JournalPort:
         )
 
     def retire_shared_receipt(
-        self, domain: Literal["session", "harness"], operation_id: str,
+        self, domain: Literal["harness"], operation_id: str,
         effect_name: str, direction: str, attempt_token: str,
         resource_token: str,
     ) -> bool:

@@ -9,11 +9,12 @@ Decisions:
   retired by the relaunch hook ``_supersede_earlier_member_refs`` (the step
   ``agent.start`` runs after readiness), so every inbox mutation signed with
   it answers ``SESSION_SUPERSEDED``, as a newer register made it answer.
+- S9 layer F (2026-12-09) deleted the SessionActor, so the confirm-versus-
+  takeover race case that drove it directly is removed.
 """
 
 from __future__ import annotations
 
-import threading
 from dataclasses import replace
 from pathlib import Path
 import pytest
@@ -130,52 +131,3 @@ def test_superseded_interactive_session_is_fenced_from_inbox_mutations(
     assert failure.value.code == "SESSION_SUPERSEDED"
 
 
-def test_confirmation_cannot_overwrite_a_concurrent_session_takeover(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A confirm paused after ownership lookup must not write session-1."""
-
-    from dataclasses import replace
-    from mobe.core.runtime.harness.session_actor import SessionActor
-    from mobe.core.runtime.agent.desired_state import DesiredStateStore
-    from tests.daemon.sessions.actors.domains.support import (
-        ACTOR, _ScriptedAgentCommands, _register, _registered, _wait_until,
-    )
-
-    events = []
-    commands = _ScriptedAgentCommands(())
-    actor = SessionActor(
-        DesiredStateStore(tmp_path / "state.json"), daemon_epoch="review",
-        event_sink=events.append, agent_commands=commands,
-    )
-    commands.attach(actor)
-    checked = threading.Event()
-    release = threading.Event()
-    result = []
-    real_check = actor._session_projection.still_owned
-
-    def paused_check(*args):
-        owned = real_check(*args)
-        checked.set()
-        assert release.wait(10)
-        return owned
-
-    try:
-        actor.submit(_register("register", "session-1"))
-        _wait_until(lambda: _registered(events, "register"))
-        monkeypatch.setattr(actor._session_projection, "still_owned", paused_check)
-        worker = threading.Thread(target=lambda: result.append(
-            actor.commit_liveness_if_owned(ACTOR, "session-1", lambda confirm: confirm())
-        ), daemon=True)
-        worker.start()
-        assert checked.wait(10)
-        actor.submit(replace(_register("takeover", "session-2"), manage_agent=False))
-        _wait_until(lambda: _registered(events, "takeover"))
-        assert actor.read_session(ACTOR).session_ref == "session-2"
-        release.set()
-        worker.join(10)
-        assert not worker.is_alive()
-        assert actor._runtime_projection.confirmed(ACTOR) == "session-2", result
-    finally:
-        release.set()
-        assert actor.drain(2).complete

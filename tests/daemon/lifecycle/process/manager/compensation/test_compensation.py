@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import sqlite3
 import stat
-from dataclasses import replace
 from pathlib import Path
 import pytest
 from mobe.kernel.impl.contracts.ports import PortAdmission
@@ -33,10 +32,6 @@ from ..support import (
 )
 
 
-def _sessionless_spec(name: str = "worker"):  # type: ignore[no-untyped-def]
-    return replace(_spec(name), session=None)
-
-
 @pytest.mark.parametrize("failure_index", range(5))
 def test_failure_at_each_create_step_compensates_completed_effects_in_reverse(
     tmp_path: Path, failure_index: int
@@ -45,7 +40,7 @@ def test_failure_at_each_create_step_compensates_completed_effects_in_reverse(
     ports = _CompletionPorts(router, fail_at=failure_index)
     manager = _manager(tmp_path / "saga.sqlite3", ports, router)
     assert (
-        manager.submit(LifecycleOperation.create("create-1", _sessionless_spec()))
+        manager.submit(LifecycleOperation.create("create-1", _spec()))
         is PortAdmission.ACCEPTED
     )
 
@@ -76,7 +71,7 @@ def test_deactivate_preserves_agent_identity_and_persona_route(tmp_path: Path) -
     router = CorrelationEventRouter()
     ports = _CompletionPorts(router)
     manager = _manager(tmp_path / "saga.sqlite3", ports, router)
-    operation = LifecycleOperation.deactivate("deactivate", _sessionless_spec())
+    operation = LifecycleOperation.deactivate("deactivate", _spec())
     assert manager.submit(operation) is PortAdmission.ACCEPTED
     result = manager.wait("deactivate", TERMINAL_WAIT_SECONDS)
     assert result.state is LifecycleState.COMPLETED
@@ -92,7 +87,7 @@ def test_deactivate_preserves_agent_identity_and_persona_route(tmp_path: Path) -
     ]
     route_drop = ports.calls[0]
     assert isinstance(route_drop, DropRouteCommand)
-    assert route_drop.owner_lease == f"managed:{_sessionless_spec().actor}"
+    assert route_drop.owner_lease == f"managed:{_spec().actor}"
     assert manager.drain(1)
 
 

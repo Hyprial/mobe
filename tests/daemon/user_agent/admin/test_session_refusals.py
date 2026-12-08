@@ -61,9 +61,6 @@ def _code(app, method: str, params: dict[str, object], origin: str | None = "ipc
     return None
 
 
-def _sessions(app) -> list[str]:  # type: ignore[no-untyped-def]
-    return [item.actor for item in app._agent_session_domains.session.read_sessions()]
-
 
 def test_fenced_session_calls_as_the_user_agent_have_no_session(tmp_path: Path) -> None:
     app, agent = _ensured(tmp_path)
@@ -82,7 +79,6 @@ def test_fenced_session_calls_as_the_user_agent_have_no_session(tmp_path: Path) 
     assert set(answers.values()) <= {
         ipc_errors.STALE_SESSION, ipc_errors.SESSION_SUPERSEDED, CODE,
     }, answers
-    assert _sessions(app) == []
 
 
 def test_enforced_sender_authentication_refuses_an_unfenced_user_agent_claim(

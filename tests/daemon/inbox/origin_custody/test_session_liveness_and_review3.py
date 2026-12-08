@@ -9,6 +9,10 @@ B5 invariant still governs session claims persisted by an older daemon, so those
 tests seed a session claim whose ref holds no session directly at the custody
 boundary (``batch_snapshot`` with a session claimant); this is not the member
 path, whose IPC reads claim as a non-holding worker ref.
+
+S9 layer F, 2026-12-09: the SessionActor and its leaf-lock session projection
+are deleted, so ``_origin_session_current`` reads no lock at all and the
+projection lock-order test is retired with the projection.
 """
 
 from __future__ import annotations
@@ -230,53 +234,6 @@ def test_owner_only_relocation_keeps_origin_claim(tmp_path: Path) -> None:
     finally:
         facade.close()
         host.shutdown()
-
-
-def test_session_projection_read_is_leaf_lock(tmp_path: Path) -> None:
-    app, _coordinator, facade = build_actor_app(tmp_path, actors=("alpha",))
-    try:
-        alpha_uri = app.agents.require("alpha").uri
-        assert facade.receive(make_message("m1", alpha_uri)).accepted
-        assert facade.fetch_pending(
-            alpha_uri,
-            only=frozenset({"m1"}),
-            origin_claim=OriginClaimant.session(alpha_uri, "session-1"),
-        )
-        proj = app._agent_session_domains.session._session_projection  # noqa: SLF001
-        entered = threading.Event()
-        release = threading.Event()
-        errors: list[BaseException] = []
-
-        def hold_and_contend() -> None:
-            try:
-                with proj._lock:  # noqa: SLF001
-                    entered.set()
-                    assert release.wait(5.0)
-            except BaseException as error:
-                errors.append(error)
-
-        thread = threading.Thread(target=hold_and_contend, daemon=True)
-        thread.start()
-        assert entered.wait(2.0)
-
-        def run_inbox() -> None:
-            try:
-                facade.claim_origin(
-                    alpha_uri, ("m1",), OriginClaimant.headless(alpha_uri)
-                )
-            except BaseException as error:
-                errors.append(error)
-
-        contender = threading.Thread(target=run_inbox, daemon=True)
-        contender.start()
-        release.set()
-        thread.join(timeout=5.0)
-        contender.join(timeout=5.0)
-        assert not thread.is_alive()
-        assert not contender.is_alive()
-        assert errors == []
-    finally:
-        close_app(app, facade)
 
 
 def test_stale_eviction_rechecks_session_after_lock_reacquire() -> None:

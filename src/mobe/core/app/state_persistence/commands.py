@@ -358,7 +358,7 @@ class MarkLifecycleReceiptRetired:
 @dataclass(frozen=True, slots=True)
 class RetireSharedDomainReceipt:
     correlation_id: str
-    domain: Literal["session", "harness"]
+    domain: Literal["harness"]
     operation_id: str
     effect_name: str
     direction: str

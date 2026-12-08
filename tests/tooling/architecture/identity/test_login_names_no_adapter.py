@@ -51,7 +51,6 @@ WIDENED_ROOTS = (
     "core/app/onboarding",
     "core/domain/messaging/conversations",
     "core/domain/messaging/delivery",
-    "core/runtime/harness/session_actor",
     "core/edge/adapters/transport/transport",
     "core/domain/messaging/dispatch",
     "core/edge/services/forwarding",

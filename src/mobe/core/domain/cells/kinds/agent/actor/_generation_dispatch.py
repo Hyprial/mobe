@@ -72,7 +72,6 @@ import time
 
 from ._base import (
     AGENT_COST_ORIGIN_OTHER,
-    AGENT_COST_ORIGIN_SESSION,
     AgentHomeAccessError,
     AgentUpdateConflict,
     _AGENT_COST_TYPES,
@@ -92,10 +91,10 @@ class _GenerationDispatchMixin:
         """Dispatch one command, charging this actor thread's CPU to it.
 
         Runs on the Agent actor's own thread, so the thread-CPU delta is only
-        Agent work: the SessionActor or IPC thread that asked for it records
-        its own CPU on its own side (the ipc_stats attribution rule).  The
-        origin is decided BEFORE dispatch, while the SessionActor still holds
-        the attempt; its completion retires the attempt during dispatch.
+        Agent work: the IPC thread that asked for it records its own CPU on
+        its own side (the ipc_stats attribution rule).  The SessionActor is
+        deleted (S9 layer F, 2026-12-09), so every row is the ``other``
+        origin; the declared ``session`` rows stay at zero.
         """
 
         costs = self.command_costs
@@ -107,13 +106,7 @@ class _GenerationDispatchMixin:
         ):
             self._dispatch(command)
             return
-        origin_of = self.session_originated
-        origin = (
-            AGENT_COST_ORIGIN_SESSION
-            if origin_of is not None
-            and origin_of(str(getattr(command, "correlation_id", "")))
-            else AGENT_COST_ORIGIN_OTHER
-        )
+        origin = AGENT_COST_ORIGIN_OTHER
         failed = True
         started_cpu = time.thread_time()
         try:

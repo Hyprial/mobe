@@ -244,10 +244,6 @@ class AgentLifecycleMutationPort(AtomicLifecycleMutationPort, Protocol):
     domain: Literal["agent"]
 
 
-class SessionLifecycleMutationPort(AtomicLifecycleMutationPort, Protocol):
-    domain: Literal["session"]
-
-
 class HarnessLifecycleMutationPort(AtomicLifecycleMutationPort, Protocol):
     domain: Literal["harness"]
 

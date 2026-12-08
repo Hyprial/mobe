@@ -68,10 +68,7 @@ class _StatusViewsMixin:
         domains = self._agent_session_domains
         return ipc_stats_payload(
             methods=self._ipc_stats,
-            session_actor=domains.session.command_costs,
             agent_actor=domains.agent.command_costs,
-            effect_admission=domains.session.effect_admission_costs,
-            session_persistence_io=domains.session.persistence_io_costs,
             state_persistence=self._state_persistence.command_costs,
         )
 

@@ -46,6 +46,8 @@ The Casdoor group sync, account invite pickup, and superseded membership catalog
 retired in #166. Explicit OrgFS invite and join retain their live declarations.
 actors/sessions/route_retry.py and actors/sessions/coverage.py were retired with the
 interactive-session routes and producer coverage (S9 layer F, 2026-12-09).
+The SessionActor package daemon/impl/session_actor/ was retired with the interactive
+session domain (S9 layer F, 2026-12-09).
 """
 HISTORICAL_ROWS = frozenset(
     {
@@ -286,6 +288,13 @@ HISTORICAL_ROWS = frozenset(
         "daemon/impl/request_catalog/org/membership/join.py",
         "daemon/impl/application/actors/sessions/route_retry.py",
         "daemon/impl/application/actors/sessions/coverage.py",
+        "daemon/impl/session_actor/__init__.py",
+        "daemon/impl/session_actor/actor.py",
+        "daemon/impl/session_actor/generation.py",
+        "daemon/impl/session_actor/internals.py",
+        "daemon/impl/session_actor/lifecycle.py",
+        "daemon/impl/session_actor/process_observation.py",
+        "daemon/impl/session_actor/worker.py",
     }
 )
 

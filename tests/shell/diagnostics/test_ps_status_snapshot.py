@@ -228,16 +228,14 @@ def application(tmp_path: Path) -> DaemonApplication:
 
 
 class LoadCounter:
-    """实例级包装 DesiredStateStore.load — SessionActor 与 application
-    持有同一个 store 对象,实例包装对两条读路径都计数。"""
+    """实例级包装 DesiredStateStore.load。SessionActor 已删除(S9 layer F,
+    2026-12-09),不再有会话投影读路径。"""
 
     def __init__(
         self, monkeypatch: pytest.MonkeyPatch, store: DesiredStateStore,
-        session: Any | None = None,
     ) -> None:
         self.count = 0
         self.desired_count = 0
-        self.session_count = 0
         real_load = store.load
 
         def counting_load() -> Any:
@@ -246,15 +244,6 @@ class LoadCounter:
             return real_load()
 
         monkeypatch.setattr(store, "load", counting_load)
-        if session is not None:
-            real_sessions = session.read_sessions
-
-            def counting_sessions() -> Any:
-                self.count += 1
-                self.session_count += 1
-                return real_sessions()
-
-            monkeypatch.setattr(session, "read_sessions", counting_sessions)
 
 
 def supervisor(app: DaemonApplication) -> CountingSupervisor:
@@ -527,22 +516,19 @@ def test_ps_agent_rows_frozen_across_the_snapshot_refactor(tmp_path: Path) -> No
 def test_ps_loads_desired_state_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """一次 ps 全程的 desired-state load 是常数 2:请求级 worker 快照一次,
-    会话投影(read_sessions,同一个 store)一次。改造前是
+    """一次 ps 全程的 desired-state load 是常数 1:请求级 worker 快照一次。
+    会话投影随 SessionActor 删除(S9 layer F,2026-12-09)。改造前是
     O(agents × connectors) 次。
     """
 
     app = application(tmp_path)
     fleet(app, agents=5, connectors=4)
-    loads = LoadCounter(
-        monkeypatch, app.desired_state, app._agent_session_domains.session
-    )
+    loads = LoadCounter(monkeypatch, app.desired_state)
 
     app.handle("ps", {})
 
-    assert loads.count == 2
+    assert loads.count == 1
     assert loads.desired_count == 1
-    assert loads.session_count == 1
 
 
 @pytest.mark.parametrize("agents", [1, 58])
@@ -553,17 +539,14 @@ def test_ps_status_call_count_constant(
 
     app = application(tmp_path)
     fleet(app, agents=agents, connectors=20)
-    loads = LoadCounter(
-        monkeypatch, app.desired_state, app._agent_session_domains.session
-    )
+    loads = LoadCounter(monkeypatch, app.desired_state)
     supervisor(app).status_calls = 0
 
     app.handle("ps", {})
 
     assert supervisor(app).status_calls == 1
-    assert loads.count == 2
+    assert loads.count == 1
     assert loads.desired_count == 1
-    assert loads.session_count == 1
 
 
 def test_agent_list_and_get_share_the_request_snapshot(

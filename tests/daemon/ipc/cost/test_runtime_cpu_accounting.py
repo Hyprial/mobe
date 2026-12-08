@@ -207,9 +207,9 @@ def test_excluded_owner_names_are_declared_by_real_components() -> None:
     assert set(_RUNTIME_EXCLUDED_OWNERS) <= names
 
 
-def test_session_actor_keeps_existing_side_without_runtime_double_count() -> None:
+def test_agent_registry_keeps_existing_side_without_runtime_double_count() -> None:
     explicit = CallCostCounters(["ProbeCommand"], wall=False)
-    before = runtime_cpu_counters.snapshot().get("session-authority/ProbeCommand")
+    before = runtime_cpu_counters.snapshot().get("agent-registry-authority/ProbeCommand")
     handled = threading.Event()
 
     def handle(command: object) -> None:
@@ -221,7 +221,7 @@ def test_session_actor_keeps_existing_side_without_runtime_double_count() -> Non
 
     engine = create_engine(ActorEngineConfig(cpu_accounting=runtime_cpu_counters))
     actor = engine.spawn(
-        ActorSpec(name="session-authority", handler_factory=lambda: handle)
+        ActorSpec(name="agent-registry-authority", handler_factory=lambda: handle)
     )
     assert engine.tell(actor, ProbeCommand(1)) is AdmissionResult.ACCEPTED
     assert handled.wait(1)
@@ -230,9 +230,27 @@ def test_session_actor_keeps_existing_side_without_runtime_double_count() -> Non
 
     assert explicit.snapshot()["ProbeCommand"]["calls"] == 1
     assert (
-        runtime_cpu_counters.snapshot().get("session-authority/ProbeCommand")
+        runtime_cpu_counters.snapshot().get("agent-registry-authority/ProbeCommand")
         == before
     )
+
+
+def _owner_calls(owner: str) -> int:
+    return sum(
+        row["calls"]
+        for key, row in runtime_cpu_counters.snapshot().items()
+        if key.startswith(f"{owner}/")
+    )
+
+
+def test_desired_state_io_work_is_counted_in_runtime_once_its_side_is_retired() -> None:
+    before = _owner_calls("desired-state-io")
+
+    _run_one_effect(
+        runtime_cpu_counters, name="desired-state-io", payload=ProbeEffect(1)
+    )
+
+    assert _owner_calls("desired-state-io") == before + 1
 
 
 def test_cpu_burning_effect_covers_ninety_percent_of_process_cpu() -> None:
@@ -273,10 +291,7 @@ def test_ps_payload_exposes_runtime_folds_and_coverage_total() -> None:
 
     payload = ipc_stats_payload(
         methods=methods,
-        session_actor=empty(),
         agent_actor=empty(),
-        effect_admission=empty(),
-        session_persistence_io=empty(),
         state_persistence=empty(),
         runtime=runtime,
     )

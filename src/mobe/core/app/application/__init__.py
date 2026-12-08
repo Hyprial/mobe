@@ -578,14 +578,9 @@ class DaemonApplication(
             desired_state=self.desired_state,
             owner=self.owner,
             node_id=self.node_id,
-            daemon_epoch=self.epoch,
             mobe_home=self.mobe_home,
             worker_running=actor_worker_running,
             clock=actor_clock,
-            persistence_late_result=self._state_persistence.result,
-            session_desired_state=getattr(
-                self._state_persistence, "settled_desired", self.desired_state
-            ),
             agent_runtime_notice_reporter=self._report_agent_runtime_notices,
         ))
         self.agents = self._agent_session_domains.agents

@@ -95,7 +95,6 @@ class _AgentGeneration(_GenerationDispatchMixin, _GenerationOpsMixin):
     version: _Version
     projection: _AgentProjectionState
     command_costs: CallCostCounters | None = None
-    session_originated: Callable[[str], bool] | None = None
     home_effects: AgentHomeEffectLane | None = None
     pending_home: dict[
         tuple[str, int], _PendingHomeMutation | _PendingHomeAccess
@@ -126,7 +125,6 @@ class AgentActor(_AgentReadQueriesMixin):
         clock: Callable[[], float] | None = None,
         mailbox_capacity: int = 128,
         actor_host=None,
-        session_originated: Callable[[str], bool] | None = None,
         home_runtime_preparers: Mapping[str, HomeRuntimePreparer | None] | None = None,
         home_notice_reporter: Callable[[AgentRuntimeContext], None] | None = None,
     ) -> None:
@@ -134,7 +132,6 @@ class AgentActor(_AgentReadQueriesMixin):
             raise ValueError("agent actor requires an actor host")
         self._registry = registry
         self._command_costs = CallCostCounters(_AGENT_COST_KEYS, wall=False)
-        self._session_originated = session_originated
         self._home_runtime_preparers = home_runtime_preparers
         self._home_notice_reporter = home_notice_reporter
         self._machine = registry.machine
@@ -204,7 +201,6 @@ class AgentActor(_AgentReadQueriesMixin):
                 version=self._version,
                 projection=self._projection,
                 command_costs=self._command_costs,
-                session_originated=self._session_originated,
                 home_effects=self._home_effects,
                 pending_home=self._pending_home,
                 complete_home_call=self._complete_home_call,

@@ -638,12 +638,6 @@ def _completion(command: LifecycleMutationRequest, provenance: MutationProvenanc
         EnsureRouteCommand,
         RouteMutationCompleted,
     )
-    from mobe.core.app.operations.session_ports import (
-        RegisterSessionCommand,
-        SessionMutationCompleted,
-        SessionMutationProjection,
-        UnregisterSessionCommand,
-    )
 
     payload = command.payload
     if isinstance(payload, EnsureRouteCommand | DropRouteCommand):
@@ -664,21 +658,6 @@ def _completion(command: LifecycleMutationRequest, provenance: MutationProvenanc
             command.correlation_id, 1, 1, "codex:worker", provenance.changed
         )
         return _lifecycle_completed(command, "harness", provenance, base)
-    if isinstance(payload, RegisterSessionCommand | UnregisterSessionCommand):
-        registered = isinstance(payload, RegisterSessionCommand)
-        base = SessionMutationCompleted(
-            command.correlation_id,
-            1,
-            1,
-            SessionMutationProjection(
-                "agent:owner:node:worker",
-                "s1",
-                "epoch",
-                registered=registered and provenance.changed,
-                unregistered=(not registered) and provenance.changed,
-            ),
-        )
-        return _lifecycle_completed(command, "session", provenance, base)
     base = AgentMutationCompleted(
         command.correlation_id, 1, 1, type(payload).__name__, provenance.changed
     )
@@ -722,7 +701,7 @@ def _manager(
 ) -> LifecycleProcessManager:
     return LifecycleProcessManager(
         path,
-        LifecyclePorts(ports, ports, ports, ports),
+        LifecyclePorts(ports, ports, ports),
         router,
         completion_timeout=0.2,
         **kwargs,  # type: ignore[arg-type]
