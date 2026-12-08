@@ -171,7 +171,7 @@ const SHARED_DECLARED_ERROR_TEXT: Readonly<Record<string, string>> = {
   AGENT_RUNTIME_LAUNCH_MISMATCH: 'Agent 运行环境与请求不符，操作未完成。',
   AGENT_LAUNCH_IN_PROGRESS: 'Agent 启动正在进行，请稍后核对运行状态。',
   AGENT_MIGRATION_BUSY: 'Agent 迁移进行中，操作未执行。',
-  USER_AGENT_IMMUTABLE: '这是代表你本人的用户 Agent，不接受此操作；操作未执行。',
+  USER_AGENT_IMMUTABLE: '此操作不适用于用户 Agent。',
   PORT_CLOSING: 'daemon 正在关闭，请求未执行。',
   PORT_OVERLOADED: 'daemon 过载，请求未执行。',
   DOMAIN_COMMAND_TIMEOUT: '指令处理超时；结果未知，请核对列表或运行状态。',

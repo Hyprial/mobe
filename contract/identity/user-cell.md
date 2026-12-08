@@ -80,6 +80,27 @@ The User Cell owns the vote, admission fence, operation identity and receipt
 transitions. It applies each transition in one row-store transaction. The
 SQLite adapter stores and retrieves rows without making handoff decisions.
 
+A paired home's epoch-one receiver must match the designated initial device,
+its original public key and its installed local journal. Later epochs carry
+a signed path from that initial key. Alongside the original UC08 receipts and
+proof, a paired release supplies `origin` with the pairing `fingerprint`, the
+ready device's `successorKeyId`, the `previous` signed transitions and the
+source's `proof`. The additional proof uses the purpose
+`mobe-user-delivery-paired-handoff-v1`. It covers the original transfer header,
+the fingerprint, the successor key and the digest of the preceding signed
+transition (the fingerprint for the first transition). Each previous transition
+contains its signed header, public membership event and proof. The destination
+verifies the sequence of devices, keys, epochs and revisions, and saves it in
+the same transaction as the receiver and original receipts. On restart the
+daemon verifies that history before releasing a new external copy. Repeating
+a fenced release requires the originally admitted successor key.
+
+An older signed transfer directly from the pinned initial key can corroborate
+an existing installation when the destination key matches its original local
+journal and the initial roster. An installation with an unverifiable history
+retains its selected policy and original receipts, and suspends new external
+pushes.
+
 The internal hop to the receiving device accepts requests from active
 members of the recipient's User Cell. The forwarding daemon signs both
 pushes and receipt queries with its local registered device key. The proof
@@ -140,6 +161,20 @@ readiness remains in `deviceReady`. When evidence for the current account is
 unavailable, the response omits `userCell`. Reading status never creates a Cell
 or contacts a peer.
 
+## Inspecting an installed owner agent
+
+`agent.list` returns ordinary Agents by default. On an installed home that
+retains its owner Agent, passing the JSON boolean `includeUserAgent: true`
+also returns that record with its original `userAgent` and `userActor`
+markers. The inactivity filter and the list of Agents without a Routine
+exclude the owner Agent. Group replies use this single directory read to
+resolve mention names, including the retained owner Agent's name or URI.
+An explicit `agent.get` by name or URI can also read the stored record.
+
+The CLI's `agent list` and the GUI use the default directory. The node's
+`ps` response and `mobe doctor` omit the old creation status. Reading
+`targets` does not claim a transport address.
+
 ## Messaging delivery identity
 
 Messaging's internal User Cell recipient is the canonical `user:u.<sub>` URI
@@ -155,6 +190,78 @@ serving identity, current OIDC login and pinned home account agree on owner,
 issuer and subject. A missing or inconsistent binding yields no target; a
 display name is not a fallback. In UC10 this resolver is not on the send path:
 existing `escalate_to` values still drive delivery. The [isolated escalation
-check](../../scripts/verify/user_cell_routine_escalation.py) reads the legacy
-owner's history and the sending agent's receipt for the same message ID.
+check](../../scripts/verify/user_cell_routine_escalation.py) runs a Routine with
+an explicit bound UID target and compares its inbox history with the sending
+agent's receipt for the same message ID.
 The receipt records local queue delivery, not an external push or a human read.
+
+## Owner approval of a device event
+
+A local operator runs `mobe user device status <device> --json` on the serving
+owner home to read its current login generation and the locally corroborated
+membership state. After checking the signed event's issuer, subject, device,
+public key, generation and requested state, the operator submits that event
+with `mobe user device approve --event-file <event.json> --login-generation <generation> --json`.
+The IPC methods are `user.device.status` and `user.device.approve`. Both require
+the local operator peer and the current committed login and pinned owner
+binding. A login generation change requires a new status check.
+
+Approval records the exact signed operation in the private local state
+directory and appends its public event in the owner's private OrgFS space.
+A retry of that event repairs an interrupted append. Status reports a device's
+state only when the visible owner-home events match the locally approved
+history. A missing revocation or an event approved solely on another home
+leaves that corroboration unavailable. The returned `scope` is `local`.
+Receiver selection, authorization for an external push and transfer to another
+device retain their separate admission checks.
+
+A provisioned device can sign its own membership event with its existing local
+key. The operator reads the key ID from `mobe user key status --json` and the
+login generation from `mobe user device status <device> --json`, then runs
+`mobe user device register-local <device> --key-id <id> --generation <n> --state active --login-generation <login> --json`.
+The operator may select `revoked` for that same device. The daemon checks the
+named device and key against local provisioning under the bound login lock.
+The result contains the public signed `event` for another owner home to inspect
+and approve. This operation records local membership evidence. An initial
+receiving selection still requires the admitted owner roster and its votes.
+
+### First device pairing
+
+The owner chooses the first device and reads its device ID, key ID and current
+login generation. On that device, print the proposal and compare its fingerprint
+and public roster with the intended devices. Supply the checked fingerprint to
+confirm the proposal. The confirmation signs that fingerprint on the designated
+device and returns the public record other devices can pin.
+
+```sh
+mobe user device pairing propose "$device" --key-id "$key_id" --login-generation "$login" --json > proposal.json
+mobe user device pairing confirm --record-file proposal.json --fingerprint "$fingerprint" --login-generation "$login" --json > confirmed.json
+```
+
+Transfer `confirmed.json` to the joining device. Check the fingerprint with
+the owner through an independent channel and use that device's login generation.
+
+```sh
+mobe user device pairing join --record-file confirmed.json --fingerprint "$fingerprint" --login-generation "$local_login" --json
+```
+
+The fingerprint is 64 lowercase hexadecimal digits and stays the same
+through confirmation. An unconfirmed proposal cannot be used to join.
+The IPC methods are `user.device.pairing.propose`, `user.device.pairing.confirm`
+and `user.device.pairing.join`. Selecting a receiving device is a separate operation.
+
+To select that first device as the receiver, use the current
+`userCell.localRevision` reported by `onboarding.status`. Agree on the configured
+adapter and route on the first device. Each additional voting member uses its own
+login generation and the same pairing fingerprint, route and User Cell revision.
+
+```sh
+mobe user device receiver vote --adapter "$adapter" --route "$route" --expect-revision "$revision" --fingerprint "$fingerprint" --login-generation "$local_login" --json > vote.json
+mobe user device receiver select --adapter "$adapter" --route "$route" --expect-revision "$revision" --fingerprint "$fingerprint" --login-generation "$first_login" --approval-file vote.json --json
+```
+
+Run `select` on the designated first device. It signs its own vote. For a
+single-member roster, omit `--approval-file`. For a larger roster, pass each
+additional member's vote with a separate `--approval-file` until the votes,
+including the designated device, form a majority. The IPC methods are
+`user.device.receiver.vote` and `user.device.receiver.select`.

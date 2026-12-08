@@ -3,9 +3,8 @@
 Phase A promise: "断开 OrgFS 时消息照常收发".  A real golden daemon with
 enforced links has an established alpha<->beta link; then the link OrgFS
 and the cell/conversation OrgFS both go down.  Agent->agent and
-agent->user sends still reach a decision (I7a: with no user agent on this
-node an unbound sender's push-only copy is refused ``TARGET_UNRESOLVED``),
-the agent recipients see them in
+agent->user sends reach the agent or the bound owner's durable inbox.
+The agent recipients see their messages in
 ``message.pending.list``, read, reply and ack them.  Nothing is recorded or
 granted for dropping, and a retention sweep run during the outage, at a
 time past the default body retention, drops no body.  When OrgFS returns,
@@ -38,13 +37,6 @@ a cell), so the old first-pass behaviour in the second shape changed.
   the same ``CellSpaces.private_space`` owner home the record path always
   wrote to.
 
-I3 (contract i7-0 v2 section 3.2 row 6 and 3.4): the owner copy is decided
-from the sender's cell.  When the OrgFS runtime itself is unreachable the
-cell runtime cannot compose, the sender's binding is unknown, and this
-daemon has no user agent, so the push-only send to ``user:<owner>`` is
-refused with ``USER_DELIVERY_UNAVAILABLE`` and nothing is handed to the
-proxy.  Agent to agent and the operator's own messages still flow.
-
 PIN: passed on first run.  Seeded red cases (temporary product edits,
 reverted): ``LinkIndex.continuity`` returning False (Q5 off) -> the
 established link leaves ``link.list`` under the outage; the recorder
@@ -61,7 +53,7 @@ import pytest
 
 from mobe.core.app.composition.conversations import compose_conversation_recorder
 from mobe.core.domain.messaging.delivery import DEFAULT_BODY_RETENTION_MS
-from mobe.kernel import DaemonRequestError, ipc_errors
+from tests.daemon.conversations.user_target.user_target_support import bound_sender as bound_sender
 from tests.daemon.acceptance.acceptance_support import (
     DAY_MS,
     OUTAGE_MODES,
@@ -70,13 +62,14 @@ from tests.daemon.acceptance.acceptance_support import (
     body_columns,
     pending_ids,
     send,
+    send_params,
     session,
 )
 from tests.daemon.conversations.conversation_support import home_space, record_lines
 from tests.support.golden.app import (
     ALPHA,
     BETA,
-    OWNER_USER,
+    OWNER_TARGET,
     golden_daemon as golden_daemon,
 )
 
@@ -90,9 +83,9 @@ def _delivered(response: dict[str, Any]) -> str:
 
 @pytest.mark.parametrize("mode", OUTAGE_MODES)
 def test_messages_flow_with_orgfs_down_and_records_catch_up(
-    golden_daemon, monkeypatch, mode: str
+    bound_sender, golden_daemon, monkeypatch, mode: str
 ) -> None:
-    daemon = golden_daemon(bypass=False)
+    daemon = golden_daemon(bypass=False, bound_owner=True)
     app = daemon.app
     cells = attach_cell_orgfs(app, monkeypatch)
     recorder = compose_conversation_recorder(app, start=False, clock_ms=daemon.clock.ms)
@@ -104,15 +97,9 @@ def test_messages_flow_with_orgfs_down_and_records_catch_up(
     daemon.tick()
 
     request = _delivered(send(app, ALPHA, BETA, "down-request"))
-    if mode == "space-unreachable":
-        with pytest.raises(DaemonRequestError) as refused:
-            send(app, ALPHA, OWNER_USER, "down-user")
-        assert refused.value.code == ipc_errors.USER_DELIVERY_UNAVAILABLE
-    else:
-        with pytest.raises(DaemonRequestError) as refused:
-            send(app, ALPHA, OWNER_USER, "down-user")
-        assert refused.value.code == ipc_errors.TARGET_UNRESOLVED
-    from_user = _delivered(send(app, OWNER_USER, BETA, "down-owner"))
+    to_user = _delivered(bound_sender(app, send_params(ALPHA, "down-user")))
+    assert b"body down-user" in body_columns(app)[to_user]["payload"]
+    from_user = _delivered(send(app, OWNER_TARGET, BETA, "down-owner"))
     assert sorted(pending_ids(app, BETA)) == sorted([request, from_user])
     assert daemon.user_delivery.requests == []
 
@@ -159,7 +146,7 @@ def test_messages_flow_with_orgfs_down_and_records_catch_up(
         if cell.kind == "dir"
         for line in record_lines(cells.inner, space, cell.name)
     }
-    assert {request, reply_id, from_user} <= recorded
+    assert {request, reply_id, from_user, to_user} <= recorded
     granted = body_columns(app)
     assert all(
         granted[message_id]["granted"] for message_id in (request, reply_id, from_user)

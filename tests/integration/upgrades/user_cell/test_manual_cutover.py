@@ -202,7 +202,7 @@ def test_cold_cutover_and_rollback(case, tmp_path, monkeypatch):
             )
             try:
                 booted = boot_with_user_agent(lambda **_: daemon, patch)
-                unknown_installation(booted, patch)
+                unknown_installation(booted)
             finally:
                 close_golden_daemon(daemon.app)
                 release_determinism()

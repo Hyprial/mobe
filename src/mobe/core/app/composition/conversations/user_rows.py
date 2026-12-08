@@ -40,7 +40,7 @@ from mobe.core.domain.cells.user_agent.local_target import (
     bind_local_user_target,
     hold_unpushed_placeholder,
 )
-from mobe.kernel import canonical_user_uri, is_user_id_segment, parse_user_uri
+from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors, is_user_id_segment, parse_user_uri
 
 __all__ = ["UserRowConsumer"]
 
@@ -83,7 +83,8 @@ class UserRowConsumer:
         subject = parse_user_uri(principal)
         if row.source != SOURCE_INBOX or subject is None:
             return
-        if is_user_id_segment(subject):
+        uid_recipient = is_user_id_segment(subject)
+        if uid_recipient:
             if not intact:
                 return
             uid = self._app._bound_inbox_uid()
@@ -95,11 +96,16 @@ class UserRowConsumer:
             not intact and not hold_unpushed_placeholder(self._app, message.message_id)
         ):
             return
-        result = self._app.handle(
-            "message.ack",
-            {"from": principal, "messageId": message.message_id},
-            _trusted_message_origin="daemon",
-        )
+        try:
+            result = self._app.handle(
+                "message.ack",
+                {"from": principal, "messageId": message.message_id},
+                _trusted_message_origin="daemon",
+            )
+        except DaemonRequestError as error:
+            if uid_recipient and error.code == ipc_errors.SENDER_NOT_AUTHENTICATED:
+                return False
+            raise
         acknowledged = isinstance(result, dict) and bool(result.get("acknowledged"))
         self._app._log(
             "info" if acknowledged else "warn",

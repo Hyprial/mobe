@@ -6,58 +6,65 @@ from threading import Event
 import pytest
 
 from mobe.core.app.composition.cells import cell_runtime
-from mobe.core.app.user_key.ipc import signer_for
-from mobe.core.domain.cells.kinds.user.interface import DeviceEvent, DeviceRegistry, ReceivingDevice
-from mobe.core.domain.cells.model import CellBinding
-from mobe.core.domain.cells.ports import CellSpec
-from mobe.identity import (
-    DeviceRecord, IdentityCredential, identity_credential_path, write_device_record, write_identity_credential,
-)
+from mobe.core.domain.cells.kinds.user.interface import ReceivingDevice
 from mobe.kernel import DaemonRequestError
-from tests.daemon.conversations.user_target.push.test_push_resources import Posts
+from tests.daemon.conversations.user_target.user_target_support import bound_sender as bound_sender
 from tests.support.golden.app import ADAPTER, OWNER_UID, OWNER_USER, golden_daemon as golden_daemon
 from tests.support.identity.cell_push import edit_gateway, push_cell
+from tests.support.identity.receiving import propose_receiving_device
 
 
 @pytest.fixture
-def selected(golden_daemon, monkeypatch):
-    daemon = golden_daemon(bound_issuer="https://issuer.test")
+def selected(golden_daemon):
+    daemon = golden_daemon(bound_owner=True)
     app = daemon.app
     runtime = cell_runtime(app)
     assert runtime is not None and runtime.identity.home_bound
-    write_identity_credential(
-        IdentityCredential(1, app.user_issuer, "fixture-only", "2026-01-01T00:00:00Z", 1),
-        identity_credential_path(mobe_home=app.mobe_home),
-    )
-    device_uid = "11111111111141118111111111111111"
-    device = "d." + device_uid
-    write_device_record(app.mobe_home, DeviceRecord(app.node_id, app.owner, "nodekey:server", "nodekey:client",
-                                                    device_uid=device_uid, name="fixture"))
-    store = signer_for(app).store
-    store.ensure()
-    key = store.load_for_signing()
-    event = DeviceEvent.sign(runtime.identity, device, 1, "active", key.key_id, key.public_key, key.private_key)
-    registry = DeviceRegistry(runtime.identity, [event])
-    cell = runtime.ensure(CellSpec(kind="user", binding=CellBinding.subject("u." + OWNER_UID),
-                                   members=registry.members(), params={"user.issuer": app.user_issuer}))
-    service = app._user_device_delivery(lambda: registry)
-    policy = ReceivingDevice(device, 1, ADAPTER, "group")
-    vote = service.approve_initial(policy, expect_revision=cell.revision)
-    service.select_initial(policy, {device: vote}, expect_revision=cell.revision)
+    service, registry, policy, approvals, revision = propose_receiving_device(app, runtime, ADAPTER, "group")
+    service.select_initial(policy, approvals, expect_revision=revision)
     edit_gateway(app, defaultRoute="dm")
-    posts = Posts(daemon.gateway, monkeypatch)
-    return daemon, posts, registry
+    return daemon, daemon.gateway, registry
 
 
-def _send(daemon, *paths, on_behalf_of=None):
-    return daemon.app._send_local_user_message("user:u." + OWNER_UID, {
-        "from": OWNER_USER, "message": "report", "summary": "report", "idempotencyKey": "one-operation",
-        **({"onBehalfOf": on_behalf_of} if on_behalf_of is not None else {}),
-        "resourcePaths": [{"path": str(path), "kind": "file"} for path in paths],
-    })["deliveries"][0]
+def test_signed_selection_replay_finishes_an_interrupted_install(golden_daemon, monkeypatch):
+    daemon = golden_daemon(bound_owner=True)
+    app = daemon.app
+    runtime = cell_runtime(app)
+    service, registry, policy, approvals, revision = propose_receiving_device(app, runtime, ADAPTER, "group")
+    with monkeypatch.context() as fault:
+        def interrupt(*args, **kwargs):
+            raise OSError("journal did not commit")
+
+        fault.setattr(service.journal, "install", interrupt)
+        with pytest.raises(OSError, match="journal did not commit"):
+            service.select_initial(policy, approvals, expect_revision=revision)
+    retry = app._user_device_delivery(lambda: registry)
+    target = "user:u." + OWNER_UID
+    assert retry is not service
+    assert retry.local_copy_permit(target) is None
+    committed = retry.select_initial(policy, approvals, expect_revision=revision)
+    assert ReceivingDevice.from_cell(runtime.lookup(committed.cell_id)) == policy
+    assert committed.revision == revision + 1
+    assert retry.local_copy_permit(target).selection == policy
 
 
-def test_selected_copy_reopens_original_receipt_after_sender_settlement_interrupt(selected, monkeypatch, tmp_path):
+@pytest.fixture
+def send_copy(selected, bound_sender):
+    daemon, _, _ = selected
+
+    def submit(*paths, on_behalf_of=None):
+        params = {
+            "from": OWNER_USER, "message": "report", "summary": "report", "idempotencyKey": "one-operation",
+            **({"onBehalfOf": on_behalf_of} if on_behalf_of is not None else {}),
+            "resourcePaths": [{"path": str(path), "kind": "file"} for path in paths],
+        }
+        result = bound_sender(daemon.app, params)
+        return result["deliveries"][0]
+
+    return submit
+
+
+def test_selected_copy_reopens_original_receipt_after_sender_settlement_interrupt(selected, send_copy, monkeypatch, tmp_path):
     daemon, posts, registry = selected
     path = tmp_path / "report.txt"
     path.write_bytes(b"original")
@@ -66,31 +73,33 @@ def test_selected_copy_reopens_original_receipt_after_sender_settlement_interrup
             raise OSError("sender receipt not committed")
 
         fault.setattr(daemon.app._user_push_attempts, "settle", interrupted)
-        first = _send(daemon, path)
+        first = send_copy(path)
     assert first["accepted"] and first["pushCode"] == "SUBMIT_OUTCOME_UNKNOWN"
     assert [row.message_id for row in daemon.app._inbox.pending_messages("user:u." + OWNER_UID)] == [first["messageId"]]
-    daemon.app._user_device_delivery(lambda: registry)
+    old = daemon.app._owner_device_installation.receiver
+    assert daemon.app._user_device_delivery(lambda: registry) is not old
     del daemon.app._user_push_attempts
-    replay = _send(daemon, path)
+    replay = send_copy(path)
     assert replay["messageId"] == first["messageId"]
     assert replay["pushed"] and replay["via"] == "selected-device"
+    assert replay["resourceDeliveries"][0]["kind"] == "file"
     assert replay["resourceDeliveries"][0]["nativeMessageId"] == "om-file-1"
     assert posts.order == ["text:oc_group_chat", "file:oc_group_chat"]
 
 
-def test_replay_cannot_claim_a_new_content_fingerprint(selected, tmp_path):
+def test_replay_cannot_claim_a_new_content_fingerprint(selected, send_copy, tmp_path):
     daemon, posts, _ = selected
     path = tmp_path / "report.txt"
     path.write_bytes(b"original")
-    assert _send(daemon, path)["pushed"]
+    assert send_copy(path)["pushed"]
     path.write_bytes(b"replaced")
     with pytest.raises(DaemonRequestError) as error:
-        _send(daemon, path)
+        send_copy(path)
     assert error.value.code == "INVALID_ARGUMENT"
     assert posts.order == ["text:oc_group_chat", "file:oc_group_chat"]
 
 
-def test_binding_loss_after_reservation_keeps_the_original_copy_pending(selected, monkeypatch):
+def test_binding_loss_after_reservation_keeps_the_original_copy_pending(selected, send_copy, monkeypatch):
     daemon, posts, _ = selected
     app = daemon.app
     attempts = app._user_push_attempts
@@ -104,18 +113,18 @@ def test_binding_loss_after_reservation_keeps_the_original_copy_pending(selected
             return result
 
         fault.setattr(attempts, "reserve", lose_binding)
-        first = _send(daemon)
+        first = send_copy()
 
     assert first["accepted"] and first["pushCode"] == "TARGET_UNRESOLVED"
     (operation, fingerprint, destination), = recorded
     del app._user_push_attempts
     assert app._user_push_attempts.lookup(operation, fingerprint) == (destination, None)
-    replay = _send(daemon)
+    replay = send_copy()
     assert replay["messageId"] == first["messageId"] and replay["pushCode"] == "SUBMIT_OUTCOME_UNKNOWN"
     assert not posts.order
 
 
-def test_unsettled_sender_cell_copy_does_not_move_to_the_new_default_route(selected, tmp_path, monkeypatch):
+def test_unsettled_sender_cell_copy_does_not_move_to_the_new_default_route(selected, send_copy, tmp_path, monkeypatch):
     daemon, posts, _ = selected
     app = daemon.app
     agent = app.agents.require("alpha")
@@ -131,15 +140,15 @@ def test_unsettled_sender_cell_copy_does_not_move_to_the_new_default_route(selec
             raise OSError("sender receipt not committed")
 
         fault.setattr(app._user_push_attempts, "settle", interrupted)
-        first = _send(daemon, path, on_behalf_of=agent.uri)
+        first = send_copy(path, on_behalf_of=agent.uri)
     assert first["accepted"] and first["pushCode"] == "SUBMIT_OUTCOME_UNKNOWN"
     edit_gateway(app, defaultRoute="group")
     del app._user_push_attempts
-    assert _send(daemon, path, on_behalf_of=agent.uri) == first
+    assert send_copy(path, on_behalf_of=agent.uri) == first
     assert posts.order == ["text:oc_dm_chat", "file:oc_dm_chat"]
 
 
-def test_selected_copy_checks_named_route_again_between_attachments(selected, monkeypatch, tmp_path):
+def test_selected_copy_checks_named_route_again_between_attachments(selected, send_copy, monkeypatch, tmp_path):
     daemon, posts, _ = selected
     first, second = tmp_path / "first.txt", tmp_path / "second.txt"
     first.write_bytes(b"one")
@@ -152,15 +161,15 @@ def test_selected_copy_checks_named_route_again_between_attachments(selected, mo
         return result
 
     monkeypatch.setattr(daemon.gateway, "send_chat_file", change_route)
-    delivery = _send(daemon, first, second)
+    delivery = send_copy(first, second)
     assert delivery["accepted"] and delivery["pushed"]
     assert delivery["pushCode"] == "TARGET_UNRESOLVED"
     assert [row["fileName"] for row in delivery["resourceDeliveries"]] == ["first.txt"]
-    assert _send(daemon, first, second) == delivery
+    assert send_copy(first, second) == delivery
     assert posts.order == ["text:oc_group_chat", "file:oc_group_chat"]
 
 
-def test_selected_copy_replay_while_original_post_is_in_flight(selected, tmp_path, monkeypatch):
+def test_selected_copy_replay_while_original_post_is_in_flight(selected, send_copy, tmp_path, monkeypatch):
     daemon, posts, _ = selected
     path = tmp_path / "report.txt"
     path.write_bytes(b"one copy")
@@ -174,20 +183,20 @@ def test_selected_copy_replay_while_original_post_is_in_flight(selected, tmp_pat
 
     monkeypatch.setattr(daemon.gateway, "send_chat", block)
     with ThreadPoolExecutor(max_workers=1) as pool:
-        original = pool.submit(_send, daemon, path)
+        original = pool.submit(send_copy, path)
         try:
             assert entered.wait(5)
-            overlap = _send(daemon, path)
+            overlap = send_copy(path)
             assert overlap["accepted"] and overlap["pushCode"] == "SUBMIT_OUTCOME_UNKNOWN"
         finally:
             resume.set()
         committed = original.result(timeout=5)
     assert committed["pushed"] and committed["messageId"] == overlap["messageId"]
-    assert _send(daemon, path) == committed
+    assert send_copy(path) == committed
     assert posts.order == ["text:oc_group_chat", "file:oc_group_chat"]
 
 
-def test_selected_copy_pins_the_resolved_route_before_opening_the_gateway(selected, tmp_path, monkeypatch):
+def test_selected_copy_pins_the_resolved_route_before_opening_the_gateway(selected, send_copy, tmp_path, monkeypatch):
     from mobe.core.edge.adapters.transport.network import route_push
 
     daemon, posts, _ = selected
@@ -202,7 +211,7 @@ def test_selected_copy_pins_the_resolved_route_before_opening_the_gateway(select
     monkeypatch.setattr(route_push, "push_to_adapter_route", replace_named_route)
     path = tmp_path / "report.txt"
     path.write_bytes(b"stay on original route")
-    receipt = _send(daemon, path)
+    receipt = send_copy(path)
     assert receipt["accepted"] and not receipt["pushed"] and receipt["pushCode"] == "TARGET_UNRESOLVED"
     assert snapshots == [("cli_golden_app", (("group", "oc_group_chat"),))]
     assert not posts.order

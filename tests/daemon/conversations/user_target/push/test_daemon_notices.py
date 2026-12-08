@@ -5,7 +5,7 @@
   written to the daemon log at warn level with their full text and
   idempotency key, and nothing is sent or queued to ``user:<owner>``.
 - A routine or workflow report to the owner is sent by its owning agent as
-  an ordinary agent -> ``user:<owner>`` message (queued, recorded in that
+  an ordinary agent-to-owner message (queued, recorded in that
   agent's default conversation with the owner, case 3 push).  With no local
   owning agent (the owner's own action, a remote origin, no actor) it is
   logged as ``workflow.user_report.unsent`` and nothing is sent.
@@ -18,36 +18,29 @@ from typing import Any
 
 import pytest
 
-from mobe.core.runtime.ports.interface import UserDeliveryRequest, UserDeliveryResult
 from mobe.core.domain.messaging.conversations.ids import default_conversation_id, endpoint_key
 from mobe.core.domain.messaging.dispatch.alarm import DispatchAlarm
 from tests.daemon.conversations.bypass.bypass_support import settle
 from tests.daemon.conversations.user_target.user_target_support import (
-    boot_with_user_agent,
+    BOUND_TARGET,
+    boot_with_bound_owner,
     record_ends,
 )
 from tests.support.golden.app import ADAPTER, ALPHA, OWNER_USER, golden_daemon as golden_daemon
 
 
-class RecordingPort:
-    def __init__(self) -> None:
-        self.requests: list[UserDeliveryRequest] = []
-
-    def deliver(self, request: UserDeliveryRequest) -> UserDeliveryResult:
-        self.requests.append(request)
-        return UserDeliveryResult(request.message_id, True)
+REPORT_TARGET = OWNER_USER
 
 
-def _boot(golden_daemon: Any, monkeypatch: pytest.MonkeyPatch):
-    booted = boot_with_user_agent(golden_daemon, monkeypatch)
-    port = RecordingPort()
-    booted.app._user_delivery = port
-    return booted, port
+@pytest.fixture
+def report_home(golden_daemon, monkeypatch):
+    return boot_with_bound_owner(golden_daemon, monkeypatch, user_agent=True)
 
 
-def _nothing_sent(app: Any, port: RecordingPort) -> None:
-    assert port.requests == []
-    assert app._inbox.pending_messages(OWNER_USER) == ()
+def _nothing_sent(booted) -> None:
+    assert booted.daemon.user_delivery.requests == []
+    assert not booted.app._inbox.pending_messages(BOUND_TARGET)
+    assert not booted.app._inbox.pending_messages(OWNER_USER)
 
 
 def _notice(booted: Any, event: str) -> dict[str, Any]:
@@ -64,9 +57,9 @@ def _notice(booted: Any, event: str) -> dict[str, Any]:
     ],
 )
 def test_a_watchdog_alert_is_logged_with_its_text_and_sends_nothing(
-    golden_daemon, monkeypatch, method, event
+    report_home, method, event
 ) -> None:
-    booted, port = _boot(golden_daemon, monkeypatch)
+    booted = report_home
     app = booted.app
 
     outcome = getattr(app, method)("alert-key-1", "provider quota at 92%")
@@ -74,13 +67,13 @@ def test_a_watchdog_alert_is_logged_with_its_text_and_sends_nothing(
     assert outcome.delivered is True
     record = _notice(booted, event)
     assert (record["text"], record["idempotencyKey"]) == ("provider quota at 92%", "alert-key-1")
-    _nothing_sent(app, port)
+    _nothing_sent(booted)
 
 
 def test_the_orgfs_integrity_notice_is_logged_with_its_text_and_sends_nothing(
-    golden_daemon, monkeypatch
+    report_home
 ) -> None:
-    booted, port = _boot(golden_daemon, monkeypatch)
+    booted = report_home
     app = booted.app
 
     app._notify_orgfs_owner(OWNER_USER, "replica.diverged", {"spaceId": "space-1"})
@@ -88,13 +81,13 @@ def test_the_orgfs_integrity_notice_is_logged_with_its_text_and_sends_nothing(
     record = _notice(booted, "orgfs.owner_notice")
     assert "replica.diverged" in record["text"] and "space-1" in record["text"]
     assert record["idempotencyKey"]
-    _nothing_sent(app, port)
+    _nothing_sent(booted)
 
 
 def test_an_operator_alarm_is_logged_with_its_text_and_sends_nothing(
-    golden_daemon, monkeypatch
+    report_home
 ) -> None:
-    booted, port = _boot(golden_daemon, monkeypatch)
+    booted = report_home
     app = booted.app
 
     app._raise_harness_failed_alarm("codex:worker-7")
@@ -105,32 +98,32 @@ def test_an_operator_alarm_is_logged_with_its_text_and_sends_nothing(
 
     record = _notice(booted, "daemon.operator_alarm.notice")
     assert "worker-7" in record["text"] and record["idempotencyKey"]
-    _nothing_sent(app, port)
+    _nothing_sent(booted)
 
 
 def test_a_report_is_sent_by_its_owning_agent_into_its_conversation_with_the_owner(
-    golden_daemon, monkeypatch
+    report_home
 ) -> None:
-    booted, port = _boot(golden_daemon, monkeypatch)
+    booted = report_home
     app = booted.app
 
-    assert app._workflow_deliver_user(OWNER_USER, "graph g1 node n1 completed", "workflow-1", ALPHA)
+    assert app._workflow_deliver_user(REPORT_TARGET, "graph g1 node n1 completed", "workflow-1", ALPHA)
 
-    [row] = app._inbox.pending_messages(OWNER_USER)
+    [row] = app._inbox.pending_messages(REPORT_TARGET)
     assert row.sender == ALPHA
     assert row.conversation_id == default_conversation_id(
-        endpoint_key(ALPHA), endpoint_key(OWNER_USER)
+        endpoint_key(ALPHA), endpoint_key(REPORT_TARGET)
     )
-    assert port.requests == []
+    assert booted.daemon.user_delivery.requests == []
     settle(booted)
     assert record_ends(app, row.message_id) == {
-        ("inbox", ALPHA, OWNER_USER), ("sender_copies", ALPHA, OWNER_USER),
+        ("inbox", ALPHA, REPORT_TARGET), ("sender_copies", ALPHA, REPORT_TARGET),
     }
 
 
 
 def test_a_report_from_an_adapter_bound_agent_is_pushed_to_its_chat(
-    golden_daemon, monkeypatch
+    report_home, monkeypatch
 ) -> None:
     """I3 closes KP-113: a report from a bound owning agent is pushed to its chat.
 
@@ -139,7 +132,7 @@ def test_a_report_from_an_adapter_bound_agent_is_pushed_to_its_chat(
     the user-delivery transport is not handed a copy.
     """
 
-    booted, port = _boot(golden_daemon, monkeypatch)
+    booted = report_home
     app = booted.app
     from tests.support.identity.cell_push import edit_gateway
     from tests.support.identity.cell_runtime import bind_adapters, registry_cell_runtime
@@ -158,52 +151,62 @@ def test_a_report_from_an_adapter_bound_agent_is_pushed_to_its_chat(
 
     monkeypatch.setattr(app, "handle", observed)
 
-    assert app._workflow_deliver_user(OWNER_USER, "graph g1 node n3 completed", "workflow-3", ALPHA)
+    assert app._workflow_deliver_user(REPORT_TARGET, "graph g1 node n3 completed", "workflow-3", ALPHA)
 
     [sent] = sends
     [delivery] = sent["deliveries"]
     assert (delivery["accepted"], delivery["pushed"], delivery["via"]) == (True, True, "cell")
-    [row] = app._inbox.pending_messages(OWNER_USER)
+    [row] = app._inbox.pending_messages(REPORT_TARGET)
     assert row.sender == ALPHA
-    assert port.requests == []
+    assert booted.daemon.user_delivery.requests == []
     [(chat, text, _key)] = booted.daemon.gateway.calls
     assert chat == "oc_dm_chat" and text.endswith("graph g1 node n3 completed")
     settle(booted)
     assert record_ends(app, row.message_id) == {
-        ("inbox", ALPHA, OWNER_USER), ("sender_copies", ALPHA, OWNER_USER),
+        ("inbox", ALPHA, REPORT_TARGET), ("sender_copies", ALPHA, REPORT_TARGET),
     }
 
 
 @pytest.mark.parametrize(
     "sender",
-    [None, OWNER_USER, "agent:carol:other-node:helper", "pac:graph"],
+    [None, REPORT_TARGET, "agent:carol:other-node:helper", "pac:graph"],
     ids=["none", "owner-own-action", "remote-agent", "no-agent"],
 )
 def test_a_report_with_no_local_owning_agent_is_logged_and_not_sent(
-    golden_daemon, monkeypatch, sender
+    report_home, sender
 ) -> None:
-    booted, port = _boot(golden_daemon, monkeypatch)
+    booted = report_home
     app = booted.app
 
-    assert app._workflow_deliver_user(OWNER_USER, "node n2 is overdue", "workflow-2", sender)
+    assert app._workflow_deliver_user(REPORT_TARGET, "node n2 is overdue", "workflow-2", sender)
 
     record = _notice(booted, "workflow.user_report.unsent")
     assert (record["text"], record["idempotencyKey"]) == (
         "node n2 is overdue", "workflow-escalate:workflow-2",
     )
-    _nothing_sent(app, port)
+    _nothing_sent(booted)
 
 
-def test_a_routine_escalation_is_sent_by_the_routine_agent(golden_daemon, monkeypatch) -> None:
-    booted, port = _boot(golden_daemon, monkeypatch)
+@pytest.mark.parametrize("recipient, accepted", [(OWNER_USER, True), ("user:", False)])
+def test_a_routine_escalation_targets_the_authorized_owner(report_home, recipient, accepted) -> None:
+    booted = report_home
     app = booted.app
     alarm = DispatchAlarm(app._inbox.alarm_emitter, app._workflow_deliver_user, app._logger)
 
-    result = alarm.escalate(
-        to=OWNER_USER, text="routine r1 timed out", reason="ROUTINE_ALARM",
-        conversation_id="routine:r1", idempotency_key="routine-alarm:r1:1", sender=ALPHA,
-    )
+    def escalate():
+        return alarm.escalate(
+            to=recipient, text="routine r1 timed out", reason="ROUTINE_ALARM",
+            conversation_id="routine:r1", idempotency_key="routine-alarm:r1:1", sender=ALPHA,
+        )
 
-    assert result.status == "delivered"
-    [row] = app._inbox.pending_messages(OWNER_USER)
+    first = escalate()
+    if not accepted:
+        assert first.status == "failed"
+        _nothing_sent(booted)
+        assert not booted.daemon.gateway.calls
+        return
+    assert first.status == "delivered"
+    row, = app._inbox.pending_messages(recipient)
     assert row.sender == ALPHA
+    assert escalate().status == "delivered"
+    assert [message.message_id for message in app._inbox.pending_messages(recipient)] == [row.message_id]

@@ -5,6 +5,12 @@ Decisions recorded here instead of inline:
 * The port gains ``mint_invite_short_link`` and still has no
   ``refresh_access_token`` (ruling (B): daemon code never obtains an access
   token); the second half is green today and stays a control.
+* L2 (plan step5 §3) deletes the CLI refresh wrappers that had no caller after
+  L1: ``IdentityCredentialService.refresh_access_token`` and
+  ``mobe.core.app.login.flow``'s ``refresh_access_token``, ``_require_issuer``
+  and ``REFRESH_LOCK_TIMEOUT_SECONDS``.  The guards check the attributes and
+  scan ``src`` with ``ast`` for a definition of that name, because decision
+  headers and the T11 patterns still spell it.
 * R2 (plan §2.5): a serving logout deletes ``secrets/login.json`` without the
   identity lock.  The deterministic interleave is the delete while the token
   request is in flight (``token_delay``); the write-back's compare then sees
@@ -19,6 +25,7 @@ Decisions recorded here instead of inline:
 
 from __future__ import annotations
 
+import ast
 import threading
 from pathlib import Path
 
@@ -46,6 +53,31 @@ def test_control_the_credential_port_still_offers_no_access_token() -> None:
     from mobe.identity import IdentityCredentialPort
 
     assert not hasattr(IdentityCredentialPort, "refresh_access_token")
+
+
+def test_the_credential_service_has_no_cli_refresh_wrapper() -> None:
+    from mobe.identity import IdentityCredentialService
+
+    assert not hasattr(IdentityCredentialService, "refresh_access_token")
+
+
+def test_the_login_flow_module_has_no_refresh_wrapper() -> None:
+    import mobe.core.app.login.flow as flow
+
+    for name in ("refresh_access_token", "_require_issuer", "REFRESH_LOCK_TIMEOUT_SECONDS"):
+        assert not hasattr(flow, name), name
+
+
+def test_src_defines_no_refresh_access_token() -> None:
+    root = Path(__file__).resolve().parents[4] / "src"
+    defined = [
+        f"{path.relative_to(root)}:{node.lineno}"
+        for path in sorted(root.rglob("*.py"))
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name == "refresh_access_token"
+    ]
+    assert defined == []
 
 
 def _logout_during_refresh(issuer: MintingIssuer, home: Path, call) -> object:

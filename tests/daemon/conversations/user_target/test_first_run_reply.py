@@ -25,9 +25,13 @@ from __future__ import annotations
 
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from mobe.core.app.application.onboarding.first_run.port import FirstRunAttemptPort
+from mobe.core.app.application.onboarding.errors import OnboardingGatewayError
+from mobe.core.edge.api.request_catalog.onboarding.state import CallContext, Surface
 from mobe.core.app.application.onboarding.first_run.selection import (
     bound_request_sender,
     reply_reader,
@@ -58,7 +62,7 @@ from mobe.identity import OnboardingSubject
 from mobe.kernel import reply_message_id
 from tests.daemon.acceptance.acceptance_support import session
 from tests.daemon.conversations.bypass.bypass_support import settle
-from tests.daemon.conversations.user_target.user_target_support import boot_with_user_agent
+from tests.daemon.conversations.user_target.user_target_support import BOUND_TARGET, boot_with_bound_owner, boot_with_user_agent
 from tests.support.golden.app import ADAPTER, ALPHA, OWNER_UID, OWNER_USER, golden_daemon as golden_daemon
 from tests.support.identity.cell_push import bind_user_agent
 
@@ -96,32 +100,33 @@ def _service(inbox, root: Path) -> FirstRunAttemptService:
     )
 
 
-def _pending(app) -> list[str]:
-    listed = app.handle("message.pending.list", {"from": OWNER_USER})["messages"]
+def _pending(app, recipient) -> list[str]:
+    listed = app.handle("message.pending.list", {"from": recipient})["messages"]
     return [str(item["messageId"]) for item in listed]
 
 
+@pytest.mark.parametrize("recipient", [OWNER_USER, BOUND_TARGET])
 def test_first_run_confirms_the_reply_delivered_to_the_owner(
-    golden_daemon, monkeypatch, tmp_path
+    golden_daemon, monkeypatch, tmp_path, recipient
 ) -> None:
-    booted = boot_with_user_agent(golden_daemon, monkeypatch)
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch, user_agent=recipient == OWNER_USER)
     app = booted.app
     service = _service(app._inbox, tmp_path)
     attempt = service.begin(SUBJECT, operation_key="p3-http-probe-0123456789", agent_uri=ALPHA)
     assert attempt.state == "pending"
 
     sent = app.handle("message.send", {
-        "from": OWNER_USER, "to": [ALPHA],
+        "from": recipient, "to": [ALPHA],
         "message": "P3 controlled request", "summary": "P3 controlled request",
         "idempotencyKey": attempt.send_key, "conversationId": "p3-probe-conversation",
     })
     attempt = service.bind(
-        SUBJECT, trusted_sender=OWNER_USER, attempt_id=attempt.attempt_id,
+        SUBJECT, trusted_sender=recipient, attempt_id=attempt.attempt_id,
         expected_revision=attempt.revision, operation_key=attempt.operation_key,
         conversation_id=sent["conversationId"], request_message_id=sent["messageId"],
     )
 
-    def confirm(sender=OWNER_USER):
+    def confirm(sender=recipient):
         return service.confirm(
             SUBJECT, trusted_sender=sender, attempt_id=attempt.attempt_id,
             expected_attempt_revision=attempt.revision, expected_receipt_revision=0,
@@ -132,17 +137,17 @@ def test_first_run_confirms_the_reply_delivered_to_the_owner(
         confirm()
     assert premature.value.code == FIRST_RUN_REPLY_UNVERIFIED
 
-    owner_rows = [row for row in app.handle("targets", {"kind": "user"})["targets"]
-                  if row["targetUri"] == OWNER_USER]
-    assert [row["status"] for row in owner_rows] == ["user-agent"]
     replied = app.handle("message.reply", {
         **session(ALPHA), "messageId": sent["messageId"],
         "summary": "Controlled reply", "message": "Controlled reply",
     })
-    assert sent["replyPathUnavailable"] is True
+    if recipient == OWNER_USER:
+        assert sent["replyPathUnavailable"] is True
+    else:
+        assert "replyPathUnavailable" not in sent
     assert replied["replied"] is True
     assert replied["queued"] is False
-    assert _pending(app) == [replied["replyMessageId"]]
+    assert _pending(app, recipient) == [replied["replyMessageId"]]
 
     service = _service(app._inbox, tmp_path)
     current_sender = f"user:u.{SUBJECT.user_id}"
@@ -164,7 +169,7 @@ def test_first_run_confirms_the_reply_delivered_to_the_owner(
     assert confirmed.first_run.confirmed == ("configuration", "reply")
     assert confirmed.attempt.state == "confirmed"
     settle(booted)
-    assert _pending(app) == []
+    assert _pending(app, recipient) == []
     assert confirm(current_sender) == confirmed
 
 
@@ -209,13 +214,59 @@ def test_reopen_bound_request_and_acknowledged_reply_with_verified_subject(tmp_p
         recovered.confirm(SUBJECT, trusted_sender="user:u.ou_0123456789abcdef0123456789abcdef", **confirmation)
     assert different_user.value.code == FIRST_RUN_REPLY_UNVERIFIED
     assert recovered.read(SUBJECT) == bound
+    gateway = SimpleNamespace(first_run_trusted=lambda: ("renamed-owner", SUBJECT))
+    port = FirstRunAttemptPort(gateway, recovered)
+    context = CallContext(
+        surface=Surface(
+            home_binding=str(tmp_path), host_control_session_id="host",
+            view_session_id="local-gui", transport_generation="1",
+        ),
+        phase="serving", caller="local-gui",
+    )
     if can_recover:
-        assert recovered.confirm(SUBJECT, trusted_sender=f"user:u.{OWNER_UID}", **confirmation).reply_message_id == reply_id
+        confirmed = port.confirm(context, **confirmation)
+        assert confirmed["replyMessageId"] == reply_id
+        assert port.confirm(context, **confirmation) == confirmed
     else:
-        with pytest.raises(FirstRunAuthorityError) as changed_uid:
-            recovered.confirm(SUBJECT, trusted_sender=f"user:u.{OWNER_UID}", **confirmation)
+        with pytest.raises(OnboardingGatewayError) as changed_uid:
+            port.confirm(context, **confirmation)
         assert changed_uid.value.code == FIRST_RUN_REPLY_UNVERIFIED
         assert recovered.read(SUBJECT) == bound
+
+
+@pytest.mark.parametrize(("sender", "permitted"), [
+    (f"user:u.{SUBJECT.user_id}", True), ("user:current-owner", True),
+    ("user:former-owner", False), ("user:u.ou_fedcba9876543210fedcba9876543210", False),
+])
+def test_bind_after_restart_requires_the_request_of_the_verified_operator(tmp_path, sender, permitted):
+    database = tmp_path / "inbox.sqlite3"
+    request_id, conversation = "m.pending-request", "c.pending-attempt"
+    with closing(InboxService(database, MemoryDeliveryTransport())) as inbox:
+        service = _service(InboxReadProjection(database), tmp_path)
+        pending = service.begin(SUBJECT, operation_key="before-first-bind", agent_uri=ALPHA)
+        sent = InboxMessage(
+            message_id=request_id, conversation_id=conversation, sender=sender, recipient=ALPHA,
+            payload=b'{"message":"hello"}', intent="request", lifecycle=DeliveryLifecycle.DURABLE_SERVICE,
+            created_at_ms=1000, idempotency_key=f"{pending.send_key}:{ALPHA}:0",
+        )
+        assert inbox.submit(sent, now_ms=1000, defer_direct=True).accepted
+    recovered = _service(InboxReadProjection(database), tmp_path)
+    port = FirstRunAttemptPort(SimpleNamespace(first_run_trusted=lambda: ("current-owner", SUBJECT)), recovered)
+    context = CallContext(
+        surface=Surface(home_binding=str(tmp_path), host_control_session_id="host",
+                        view_session_id="local-gui", transport_generation="1"),
+        phase="serving", caller="local-gui",
+    )
+    bind = dict(attempt_id=pending.attempt_id, expected_revision=pending.revision, operation_key=pending.operation_key,
+                request_message_id=request_id, conversation_id=conversation)
+    if permitted:
+        port.bind(context, **bind)
+        assert recovered.read(SUBJECT).request_message_id == request_id
+    else:
+        with pytest.raises(OnboardingGatewayError) as denied:
+            port.bind(context, **bind)
+        assert denied.value.code == FIRST_RUN_REPLY_UNVERIFIED
+        assert recovered.read(SUBJECT) == pending
 
 
 def test_with_a_bound_user_agent_cell_the_owner_send_has_a_reply_path(

@@ -117,6 +117,8 @@ const INVITE_RESULT = {
   expiresAt: '2026-11-02T09:30:00Z',
   member: { spaceId: 'space-team', user: 'user:bob@example', mode: 'rw' },
   aclMember: { spaceId: 'space-team-acl', user: 'user:bob@example', mode: 'ro' },
+  short: null,
+  shortLinkReason: 'SHORT_LINK_NOT_LOGGED_IN',
 };
 
 const JOIN_RESULT = {
