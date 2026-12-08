@@ -10,7 +10,10 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
-from mobe.kernel import HarnessLaunchSpec, HookEventPublisher, DECLARED_HARNESSES, DaemonRequestError, ipc_errors
+from mobe.kernel import (
+    HarnessLaunchSpec, HookEventPublisher, DECLARED_HARNESSES, DaemonRequestError,
+    ipc_errors, is_user_id_segment, parse_user_uri,
+)
 from mobe.core.app.lifecycle_manager import LifecycleOperation
 from mobe.core.domain.pac.actors.coordinator import (
     ActorCoordinator,
@@ -274,6 +277,9 @@ class DaemonPacNotificationSender:
         delivery_io = self.application._pac_notification_io
         if delivery_io is None:
             raise RuntimeError("PAC typed inbox delivery is unavailable")
+        user_route = None
+        if is_user_id_segment(parse_user_uri(recipient) or ""):
+            user_route = self.application._pac_user_inbox_route
         # The planned sender is the principal whose verified action caused
         # this notification (a flag set, the graph run), or the graph's
         # creator when nothing did (deadline, timeout).  Allen, 2026-09-25:
@@ -287,6 +293,7 @@ class DaemonPacNotificationSender:
             text=text,
             summary=summary,
             expires_at_ms=expires_at_ms,
+            bind_user_inbox=user_route,
         )
         return str(delivered.message_id)
 
