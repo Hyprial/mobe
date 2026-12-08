@@ -13,7 +13,10 @@ Decisions recorded here instead of inline:
   (discovery 5xx or 3xx, unreachable issuer) is
   ``SHORT_LINK_ISSUER_UNAVAILABLE`` and the next attempt still refreshes.
 * KP-273: a token 3xx is never followed, the stored refresh is unchanged, and
-  since the intent is kept the result is ``SHORT_LINK_RELOGIN_REQUIRED``.
+  since the intent is kept the result is ``SHORT_LINK_RELOGIN_REQUIRED``.  A
+  discovery 3xx reaches discovery, leaves the credential bytes unchanged and
+  sends no token (step 5 L2: carried over from the deleted
+  ``tests/shell/login/oidc_merge/test_refresh_redirect.py``).
 * A busy identity lock sends nothing.  Assumption: the lock wait is bounded
   by ``refresh_timeout`` (plan §1.3: ``min(10 s, budget)``), so the busy
   answer arrives inside a longer ``display_timeout``.
@@ -27,6 +30,8 @@ from __future__ import annotations
 import threading
 from pathlib import Path
 
+from tests.daemon.identity.org_join_mint.support import UID
+
 from .support import (
     ACCESS_PREFIX,
     FIRST_REFRESH,
@@ -39,6 +44,7 @@ from .support import (
     ThreadLockHolder,
     assert_reason,
     local_refresh,
+    login_path,
     mint,
     seed_home,
     require_short_link_port,
@@ -102,6 +108,7 @@ def test_a_short_link_racing_the_mint_sends_a_different_refresh_token(
         assert issuer.state.family_revoked is False
         proof = outcomes["mint"]
         assert not isinstance(proof, Exception), repr(proof)
+        assert proof.principal.uid == UID
         assert_reason(outcomes["short"], None, short=SHORT)
         assert [h["authorization"] for _p, _b, h in j.posted()] == ["Bearer " + ACCESS_PREFIX + "2"]
         assert local_refresh(home) == issuer.current == REFRESH_PREFIX + "2"
@@ -157,8 +164,11 @@ def test_a_discovery_redirect_is_issuer_unavailable_and_sends_no_token(
 ) -> None:
     with RedirectingIssuer(redirect_discovery=True) as issuer, JServer() as j:
         home = seed_home(tmp_path, issuer.issuer)
+        before = login_path(home).read_bytes()
         outcome = short_link(home, issuer=issuer.issuer, endpoint=j.endpoint)
 
+        assert "GET /.well-known/openid-configuration" in issuer.hits
+        assert login_path(home).read_bytes() == before
         assert issuer.posts() == []
         assert issuer.followed() == []
         assert j.posted() == []

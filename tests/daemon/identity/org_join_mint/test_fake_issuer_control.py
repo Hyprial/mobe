@@ -3,7 +3,8 @@
 Decisions recorded here instead of inline:
 
 * They prove the mint tests fail for want of an implementation, not because
-  the fake is wrong: the fake rotates through the existing CLI refresh entry,
+  the fake is wrong: the fake rotates through the invite short link (the CLI
+  refresh entry is gone since step 5 L2),
   its ``id_token`` passes today's ``verify_org_join_proof``, and the token
   minted ten minutes in the past is refused today (``ProofExpired``), so the
   "``iat`` is not judged" mint test has discriminating power.
@@ -23,18 +24,18 @@ from .support import (
     UID,
     IdTokenShape,
     MintingIssuer,
-    cli_refresh,
     local_refresh,
     org_errors,
     seed_home,
+    short_link_access,
     sign_id_token,
 )
 
 
-def test_fake_rotates_through_the_existing_cli_refresh(tmp_path: Path) -> None:
+def test_fake_rotates_through_the_short_link_refresh(tmp_path: Path) -> None:
     with MintingIssuer() as issuer:
         home = seed_home(tmp_path, issuer.issuer)
-        assert cli_refresh(issuer, home) == ACCESS_PREFIX + "1"
+        assert short_link_access(issuer, home) == ACCESS_PREFIX + "1"
         assert issuer.received == [FIRST_REFRESH]
         assert local_refresh(home) == issuer.current == REFRESH_PREFIX + "1"
         assert len(issuer.issued_id_tokens) == 1

@@ -11,16 +11,11 @@
 # - mint_org_join_proof takes the home's IdentityTransactionLock itself; its
 #   timeout bounds the lock wait and the issuer requests, and a busy lock
 #   refuses with IssuerUnavailable before anything is sent.
-# - refresh_access_token serves the CLI refresh wrapper only (the caller holds
-#   the lock); it is not on IdentityCredentialPort, and its name stays in the
-#   T11 resident scan, so daemon code cannot obtain an access token.
-# Decision record (step 4 OIDC client merge, t1rd 2026-12-08):
-# - The CLI refresh takes a required ``transport`` instead of injected
-#   discovery/token functions and runs OidcClient(transport) with the refresh
-#   flight, as mint does.  The caller's client_id is kept (it is not the mint
-#   audience).  No default transport is built here and the environment is not
-#   read: the proxy is chosen at the caller's assembly point.
-# - Both delegate to the single refresh flight in credentials/refresh.py.
+# - No method hands out an access token: the refresh flight in
+#   credentials/refresh.py is reached only through the mint and the invite
+#   short link, and the name refresh_access_token stays in the T11 resident
+#   scan so no such method is rebuilt (the CLI refresh wrapper was deleted in
+#   step 5 L2, t1rd ruling (B) 2026-12-08).
 # Decision record (logout revocation, t1rd and t257 rulings 2026-12-08):
 # - revoke_refresh_token spends the stored refresh token on the issuer's RFC
 #   7009 endpoint once, through credentials/refresh.py, under the home's
@@ -415,45 +410,6 @@ class IdentityCredentialService(IdentityCredentialPort):
             )
         except Exception:
             return "unreachable"
-
-    def refresh_access_token(
-        self,
-        home: Path,
-        *,
-        issuer: str,
-        client_id: str,
-        transport: HttpTransport,
-        write_credential: Callable[[Any, Path], None],
-        now: Callable[[], datetime],
-        remaining: Callable[[], float | None],
-    ) -> Any:
-        """Run the shared refresh flight through ``OidcClient(transport)``; the caller holds the identity lock."""
-
-        from mobe.identity import IdentityTransactionLock
-
-        target = Path(home)
-        if not IdentityTransactionLock.is_held_in_process(target):
-            raise IdentityWorkerError(
-                "IDENTITY_LOCK_REQUIRED",
-                "identity transaction lock is not held in-process for home",
-            )
-        from .credentials.oidc import OidcClient
-        from .credentials.refresh import refresh_locked
-
-        client = OidcClient(transport)
-        profile = AuthProfile(issuer=issuer, client_id=client_id)
-        return refresh_locked(
-            target,
-            issuer=issuer,
-            client_id=client_id,
-            fetch_endpoints=lambda timeout: client.fetch_endpoints(profile, timeout=timeout),
-            post_token=lambda url, data, timeout: client.request_json(
-                url, data=data, timeout=timeout
-            ),
-            write_credential=write_credential,
-            now=now,
-            remaining=remaining,
-        )
 
     def stderr_text(self) -> str:
         """Retained for diagnostic call-site compatibility; in-process runs emit none."""
