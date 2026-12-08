@@ -508,6 +508,19 @@ class RuntimeSpacePurge:
                         detail=str(error),
                     )
 
+    def _discard_member_replica(self, space_id: str) -> None:
+        """Use the deletion fence after member departure has validated the binding."""
+        intent = self._read_space_purge_intent(space_id)
+        if intent is None:
+            if self._space_info(space_id) is None:
+                self._raise_layout_refusal(space_id)
+                self._space_purge_readback(space_id)
+                return
+            self._validate_space_storage_paths(space_id)
+            self._write_space_purge_intent(space_id, "prepared")
+            intent = _SpacePurgeIntent("prepared")
+        self._finish_space_purge(space_id, intent)
+
     def purge_space(self, space_id: str) -> dict[str, object]:
         """Remove one local replica without emitting a replicated delete."""
 

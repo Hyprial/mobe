@@ -37,8 +37,9 @@
  * - 成员页的人来自 orgfs.members：space owner 标 owner，其余标 member；isMe 用
  *   org.network.self.owner 比较，machineIds 用 directory.owner 关联。读不到成员或
  *   无法确定 space owner 时 people 保持 null，不显示猜测的成员列表。
- * - leave/remove 先预览并保存 daemon 的 operationId/deviceIds/expectedRevision；确认时
- *   原样提交，过期统一返回 failed.code='stale'，不自动重放。
+ * - leave/remove 先预览并保存 daemon 的 operationId/deviceIds（remove 另存 expectedRevision，
+ *   leave 是本机离开、没有修订号，以 operationId 防过期）；确认时原样提交，过期统一返回
+ *   failed.code='stale'，不自动重放。
  * - repair/delete/publish 直接走 org.repair/org.delete/org.publish；publish 失败不显示
  *   “已重试成功”，delete 被 daemon 拒绝时如实显示错误。
  * - delete 是 org.delete 预览加确认两步（OC7），两步是两个用户动作：对话框打开时 previewDelete 发一次
@@ -763,8 +764,8 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             return writeFailure(error);
           }
         },
-        async leaveOrg(orgId, revision) {
-          return applyRemoval(() => api.leave(orgId, revision), orgId);
+        async leaveOrg(orgId, operationId) {
+          return applyRemoval(() => api.leave(orgId, operationId), orgId);
         },
         async previewRemoveMember(orgId, personId) {
           try {

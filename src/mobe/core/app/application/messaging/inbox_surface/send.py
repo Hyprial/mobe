@@ -42,9 +42,6 @@ Decision notes:
 - The bound UID receives through the local inbox. An optional sender Cell
   copy has its own push receipt. Replaying that send reads its receipt and
   never reposts the text or attachments.
-- The public display-name address still resolves through the owner's user
-  agent. Its queued and push-only legacy deliveries keep their original
-  retry behavior until the public UID cutover.
 - UA2b item 4: a role on a send naming any ``user:`` target is refused for
   all of them before the loop, whether or not this node holds the user
   agent, so no earlier target of the call is submitted.  Agent targets keep
@@ -62,7 +59,7 @@ import time
 from functools import partial
 from typing import Any
 from uuid import NAMESPACE_URL, uuid4, uuid5
-from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors, is_group_id_segment, is_own_user_uri
+from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors, is_group_id_segment
 from mobe.core.domain.messaging.inbox import (
     DeliveryLifecycle,
     InboxAuthorityTimeout,
@@ -97,13 +94,14 @@ from mobe.core.app.application.messaging.delivery.sends import (
 from mobe.core.app.application.messaging.inbox_surface.send_receipts import (
     _SendReceiptsMixin,
 )
-from mobe.core.app.application.messaging.inbox_surface.send_targets.uid import bound_inbox_target, inbox_route
+from mobe.core.app.application.messaging.inbox_surface.send_targets.uid import (
+    bound_inbox_target, inbox_route, uid_recipients,
+)
 from mobe.core.app.application.messaging.inbox_surface.send_targets.user import (
     accepts_owner_copy,
     original_owner_copy,
     push_owner_copy,
     push_recorded_uid_message,
-    push_recorded_display_name_message,
     send_to_user_target,
     user_delivery_request,
 )
@@ -111,8 +109,6 @@ from mobe.core.domain.cells.user_agent.naming import is_user_agent_target
 from mobe.core.domain.cells.user_agent.local_target import (
     USER_TARGET_FACTS,
     canonical_user_end,
-    local_user_target,
-    user_target_capabilities,
 )
 from mobe.core.app.application.messaging.inbox_surface.reply_reminders import (
     open_requests_by_sender,
@@ -239,7 +235,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
         )
         for target in requested_targets:
             _require_deliverable_send_target(target)
-        user_targets = tuple(target for target in requested_targets if is_user_target(target))
+        user_targets = uid_recipients(requested_targets)
         if caller.via == "session":
             # The authenticated caller carries session-fence evidence.
             # Authorize the same frozen canonical targets that delivery
@@ -251,8 +247,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
             for target in user_targets:
                 dispatch_gate(target=target, capabilities=USER_TARGET_FACTS,
                               role=params["role"], emit=self._log, source="message.send")
-        local_users = (expected_local_target,) if expected_local_target is not None else ()
-        local_target = bound_inbox_target(self, local_users)
+        local_target = bound_inbox_target(self, user_targets)
         if expected_local_target is not None and local_target != expected_local_target:
             raise DaemonRequestError(ipc_errors.TARGET_UNRESOLVED, "local user binding changed")
         raw_resources = params.get("resourcePaths")
@@ -263,15 +258,11 @@ class _MessageSendMixin(_SendReceiptsMixin):
                     "attachments are not sent on a replyTo/harness_reply path; "
                     "no text or attachment was sent",
                 )
-            unsupported = [
-                target
-                for target in requested_targets
-                if target != local_target and not is_own_user_uri(target, self.owner)
-            ]
+            unsupported = [target for target in requested_targets if target != local_target]
             if unsupported:
                 raise DaemonRequestError(
                     ipc_errors.UNSUPPORTED_TARGET,
-                    f"attachments are pushed only to user:<owner> of this node, "
+                    "attachments are pushed only to this node's bound user UID, "
                     f"not to {unsupported[0]!r}; no message was queued or sent",
                     {"target": unsupported[0]},
                 )
@@ -389,10 +380,9 @@ class _MessageSendMixin(_SendReceiptsMixin):
                     target, message_id=message_id, target_key=target_key,
                     source=source, text=text, conversation=conversation,
                 )
-            push_to_owner = local_target is None and request is not None and local_user_target(self, target)
-            queued_user = target == local_target or push_to_owner
+            queued_user = target == local_target
             if request is not None and not queued_user:
-                send_to_user_target(self, deliveries, request, caller=caller, resources=resources)
+                send_to_user_target(self, deliveries, request)
                 continue
             if not queued_user and classify_target_identity(target) != TARGET_KIND_AGENT:
                 # Unreachable: _require_deliverable_send_target has
@@ -412,19 +402,13 @@ class _MessageSendMixin(_SendReceiptsMixin):
                     push_recorded_uid_message, self, request, caller=caller, resources=resources,
                     replay=replay is not None,
                 )
-                if target != local_target:
-                    push_copy = partial(
-                        push_recorded_display_name_message, self, request, caller=caller, resources=resources,
-                    )
             if replay is not None:
                 if request is not None and replay["accepted"]:
                     replay.update(push_copy())
                 deliveries.append(replay)
                 continue
-            if target == local_target:
+            if queued_user:
                 capabilities = USER_TARGET_FACTS
-            elif push_to_owner:
-                capabilities = user_target_capabilities(self)
             else:
                 entity = self.agents.get(target)
                 capabilities = entity.capabilities if entity is not None else {}
