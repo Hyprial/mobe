@@ -28,12 +28,14 @@ from pathlib import Path
 import pytest
 
 from mobe.core.app.application.onboarding.first_run.selection import (
+    bound_request_sender,
     reply_reader,
     send_binding_reader,
 )
 from mobe.core.app.application.onboarding.first_run.service import (
     AgentSelection,
     FirstRunAttemptService,
+    FirstRunAuthorityError,
 )
 from mobe.core.app.onboarding.first_run import (
     FIRST_RUN_REPLY_UNVERIFIED,
@@ -48,12 +50,12 @@ from mobe.identity import OnboardingSubject
 from tests.daemon.acceptance.acceptance_support import session
 from tests.daemon.conversations.bypass.bypass_support import settle
 from tests.daemon.conversations.user_target.user_target_support import boot_with_user_agent
-from tests.support.golden.app import ADAPTER, ALPHA, OWNER_USER, golden_daemon as golden_daemon
+from tests.support.golden.app import ADAPTER, ALPHA, OWNER_UID, OWNER_USER, golden_daemon as golden_daemon
 from tests.support.identity.cell_push import bind_user_agent
 
 SUBJECT = OnboardingSubject(
     issuer="https://issuer.example.test",
-    user_id="p3-synthetic-user",
+    user_id=OWNER_UID,
     device_uid="12345678123442348234123456789abc",
 )
 SELECTION = AgentSelection(
@@ -80,6 +82,7 @@ def _service(app, root: Path) -> FirstRunAttemptService:
         login_epoch=lambda _home: 1,
         select_agent=lambda uri: SELECTION if uri == ALPHA else None,
         send_binding=send_binding_reader(app._inbox),
+        original_sender=lambda attempt: bound_request_sender(app._inbox, attempt),
         reply_for=reply_reader(app._inbox),
     )
 
@@ -109,9 +112,9 @@ def test_first_run_confirms_the_reply_delivered_to_the_owner(
         conversation_id=sent["conversationId"], request_message_id=sent["messageId"],
     )
 
-    def confirm():
+    def confirm(sender=OWNER_USER):
         return service.confirm(
-            SUBJECT, trusted_sender=OWNER_USER, attempt_id=attempt.attempt_id,
+            SUBJECT, trusted_sender=sender, attempt_id=attempt.attempt_id,
             expected_attempt_revision=attempt.revision, expected_receipt_revision=0,
             operation_key=attempt.operation_key,
         )
@@ -132,13 +135,28 @@ def test_first_run_confirms_the_reply_delivered_to_the_owner(
     assert replied["queued"] is False
     assert _pending(app) == [replied["replyMessageId"]]
 
-    confirmed = confirm()
+    service = _service(app, tmp_path)
+    current_sender = f"user:u.{SUBJECT.user_id}"
+    with pytest.raises(FirstRunAuthorityError) as unrelated:
+        confirm("user:same-display-name")
+    assert unrelated.value.code == FIRST_RUN_REPLY_UNVERIFIED
+
+    def unavailable(*args, **kwargs):
+        raise OSError("request index unavailable")
+
+    with monkeypatch.context() as fault:
+        fault.setattr(type(app._inbox), "correlated_request", unavailable)
+        with pytest.raises(FirstRunAuthorityError) as unavailable_request:
+            confirm(current_sender)
+    assert unavailable_request.value.code == FIRST_RUN_REPLY_UNVERIFIED
+    assert service.read(SUBJECT).state == "bound"
+    confirmed = confirm(current_sender)
     assert confirmed.reply_message_id == replied["replyMessageId"]
     assert confirmed.first_run.confirmed == ("configuration", "reply")
     assert confirmed.attempt.state == "confirmed"
     settle(booted)
     assert _pending(app) == []
-    assert confirm() == confirmed
+    assert confirm(current_sender) == confirmed
 
 
 def test_with_a_bound_user_agent_cell_the_owner_send_has_a_reply_path(
