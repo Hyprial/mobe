@@ -422,6 +422,24 @@
         },
         {
           "opts": [
+            "--event"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Keep entries whose event starts with this text (for example zenoh.session).",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
             "--json"
           ],
           "secondaryOpts": [],
