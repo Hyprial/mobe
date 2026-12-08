@@ -9,6 +9,7 @@ from mobe.core.app.identity.impl.alias_resolver import (
 )
 from mobe.core.domain.messaging.dispatch.alarm import DispatchAlarm
 from mobe.kernel import DaemonRequestError, ipc_errors
+from tests.daemon.acceptance.acceptance_support import boot_like_services, session
 from tests.daemon.conversations.bypass.bypass_support import QUEUE_TABLES, boot, queue_rows, settle, stored
 from tests.daemon.conversations.user_target.user_target_support import BOUND_TARGET as TARGET, pin_owner as _pin
 from tests.support.golden.app import ADAPTER, ALPHA, OWNER, OWNER_UID, golden_daemon as golden_daemon
@@ -16,6 +17,28 @@ from tests.support.golden.app import ADAPTER, ALPHA, OWNER, OWNER_UID, golden_da
 
 def _params(key):
     return {"from": ALPHA, "message": "hello", "summary": "hello", "idempotencyKey": key}
+
+
+def test_same_subject_homes_read_the_same_default_conversation_in_both_directions(golden_daemon, monkeypatch):
+    first = golden_daemon(node="node-1")
+    second = golden_daemon(node="node-2")
+    assert first.app.mobe_home != second.app.mobe_home
+    conversations = []
+    for daemon, sender, recipient in ((first, session(ALPHA), TARGET), (second, {"from": TARGET}, ALPHA)):
+        app = daemon.app
+        _pin(app, monkeypatch)
+        _, recorder = boot_like_services(daemon, monkeypatch)
+        sent = app.handle("message.send", {**sender, "to": [recipient], "summary": "hello", "message": "hello",
+                                          "idempotencyKey": app.node_id}, _trusted_message_origin="ipc")
+        assert sent["deliveries"][0]["accepted"]
+        assert not recorder.run_once().failed
+        conversation = sent["conversationId"]
+        history = app.handle("message.history", {"from": TARGET, "conversationId": conversation},
+                             _trusted_message_origin="ipc")
+        entry, = history["entries"]
+        assert (entry["messageId"], entry["from"], entry["to"]) == (sent["messageId"], sender["from"], recipient)
+        conversations.append(conversation)
+    assert conversations[0] == conversations[1]
 
 
 def test_durable_local_receipt_and_history_survive_owner_rename(golden_daemon, monkeypatch):

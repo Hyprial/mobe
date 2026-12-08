@@ -21,11 +21,12 @@ import pytest
 from mobe.core.edge.adapters.platform.lark.outbound.sdk_base import LarkApiError, LarkSdkError
 from mobe.core.app.application.messaging.inbox_surface.send_targets import user as user_target
 from mobe.kernel import ipc_errors
-from tests.daemon.acceptance.acceptance_support import send
+from tests.daemon.acceptance.acceptance_support import send, session
 from tests.daemon.conversations.bypass.bypass_support import settle, stored
 from tests.daemon.conversations.user_target.user_target_support import (
     BOUND_TARGET,
     boot_with_bound_owner,
+    operator_send,
     pin_owner,
 )
 from tests.support.golden.app import ADAPTER, ALPHA, golden_daemon as golden_daemon
@@ -381,15 +382,20 @@ def test_sent_and_unknown_answers_pushed_with_the_unknown_code(golden_daemon, mo
     assert (delivery["pushed"], delivery["pushCode"]) == (True, ipc_errors.SUBMIT_OUTCOME_UNKNOWN)
 
 
-def test_a_same_key_replay_pushes_again_under_the_same_keys(golden_daemon, monkeypatch) -> None:
+@pytest.mark.parametrize("with_reply", [False, True], ids=["new", "reply-to-request"])
+def test_a_same_key_replay_returns_the_original_cell_push(golden_daemon, monkeypatch, with_reply) -> None:
     booted = _booted(golden_daemon, monkeypatch)
     app = booted.app
     _bind(app)
 
-    first = send(app, ALPHA, OWNER_USER, "replay")["deliveries"][0]
-    again = send(app, ALPHA, OWNER_USER, "replay")["deliveries"][0]
+    params = {**session(ALPHA), "to": [OWNER_USER], "message": "answer",
+              "summary": "answer", "idempotencyKey": "replay"}
+    if with_reply:
+        params["replyTo"] = operator_send(app, ALPHA, "question", sender=OWNER_USER)["messageId"]
+    first = app.handle("message.send", params)["deliveries"][0]
+    again = app.handle("message.send", params)["deliveries"][0]
 
-    assert first["messageId"] == again["messageId"]
+    assert first == again
     assert (again["pushed"], again["via"]) == (True, "cell")
     keys = [key for _chat, _text, key in booted.daemon.gateway.calls]
     assert len(keys) == 1

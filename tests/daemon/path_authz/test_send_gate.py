@@ -238,6 +238,24 @@ def test_replaying_signed_selection_finishes_interrupted_install_without_new_rev
     assert service.local_copy_permit(OWNER_TARGET).selection == policy
 
 
+def test_operator_text_send_with_reply_to_posts_once_to_the_selected_device(gated):
+    app = gated["app"]
+    request = {**_OPERATOR, "to": [OWNER_TARGET], "message": "question", "summary": "question",
+               "idempotencyKey": "question-before-selection"}
+    original = app.handle("message.send", request, _trusted_message_origin="ipc")
+    assert original["deliveries"][0]["accepted"] and not gated["gateway"].calls
+    _select_receiving_device(gated)
+
+    answer = {**request, "message": "answer", "summary": "answer",
+              "replyTo": original["messageId"], "idempotencyKey": "selected-answer"}
+    first = app.handle("message.send", answer, _trusted_message_origin="ipc")
+    replay = app.handle("message.send", answer, _trusted_message_origin="ipc")
+    delivery, = first["deliveries"]
+    assert (delivery["target"], delivery["via"], delivery["pushed"]) == (OWNER_TARGET, "selected-device", True)
+    assert replay["deliveries"] == first["deliveries"]
+    assert [chat for chat, _, _ in gated["gateway"].calls] == ["oc_group_chat"]
+
+
 def test_default_adapter_route_alone_does_not_select_a_receiving_device(gated):
     path = gated["outside"] / "not-selected.txt"
     path.write_text("no external copy")
