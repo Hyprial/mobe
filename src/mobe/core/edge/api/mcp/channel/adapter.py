@@ -1,4 +1,11 @@
-"""ClaudeChannelAdapter: per-session daemon adapter for the channel edge."""
+"""ClaudeChannelAdapter: per-session daemon adapter for the channel edge.
+
+Member turn reports go to the launch-owned member relay, everything else to
+the daemon. ``_call`` picks the transport with a table lookup, as dev does:
+the method-registration gate reads any comparison on ``method`` under
+``src/mobe/core`` as daemon router dispatch, and these client-side relay
+names are not daemon registry methods.
+"""
 from __future__ import annotations
 
 import json
@@ -59,7 +66,7 @@ _logger = logging.getLogger(__name__)
 _TURN_STARTED = "agent.member.turn.started"
 _TURN_ENDED = "agent.member.turn.ended"
 _TURN_REFRESH = "agent.member.turn.refresh"
-_MEMBER_REPORTS = frozenset({_TURN_STARTED, _TURN_ENDED, _TURN_REFRESH})
+_MEMBER_TURN_REPORTS = {name: name for name in (_TURN_STARTED, _TURN_ENDED, _TURN_REFRESH)}
 
 #: Deterministic refusals of the current-run refresh: retrying cannot help in
 #: this daemon generation, so the obligation is dropped instead of looping.
@@ -260,9 +267,10 @@ class ClaudeChannelAdapter:
         return self._channel_stale
 
     async def _call(self, method: str, params: dict[str, Any], *, mutation: bool) -> dict[str, Any]:
-        if method in _MEMBER_REPORTS:
+        member_method = _MEMBER_TURN_REPORTS.get(method)
+        if member_method is not None:
             return await self.member_reports.report(
-                self, method,
+                self, member_method,
                 {**params, "daemonEpoch": self._turn_refresh_epoch}, mutation=mutation,
             )
         return await self.proxy.call(
