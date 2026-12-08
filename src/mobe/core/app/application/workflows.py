@@ -192,7 +192,7 @@ class _WorkflowSurfaceMixin:
             planner_owner = resolved_node_owner(
                 store, store.node(graph_id, predecessor["from_node"]), self._workflow_agent_reader()
             )
-            if source not in (graph["created_by"], planner_owner):
+            if source not in (graph["created_by"], planner_owner) and self._workflow_creator(source) != graph["created_by"]:
                 raise PacError(
                     ipc_errors.CALLER_NOT_AUTHORIZED,
                     "only the creator or corresponding planner may preview expansion",
