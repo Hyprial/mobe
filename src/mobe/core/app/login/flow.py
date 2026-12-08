@@ -1,3 +1,14 @@
+# Decision record (step 4 OIDC client merge, t1rd 2026-12-08):
+# - The CLI-side OIDC client module was deleted.  refresh_access_token is the
+#   CLI assembly point: it builds the issuer transport with issuer_transport
+#   (the rule the daemon's onboarding assembly points share) from os.environ,
+#   not from the ``environ`` argument, which only locates the home, and hands
+#   it to the identity credential service, which runs the one OidcClient.  A
+#   3xx is therefore ISSUER_UNREACHABLE here as in the daemon (Q1).
+# - LoginError now lives here.  The protocol re-exports that had no caller
+#   (LOGIN_SCOPE, DeviceAuthorization, OidcEndpoints) are gone; USER_AGENT
+#   stays as a same-valued constant for the T11 user-agent test without a new
+#   mobe.identity export.
 """Shared OIDC credential paths, refresh, and verification browser helpers.
 
 T11 anchor: the daemon package must not import this module and must not read
@@ -25,30 +36,34 @@ from mobe.identity import (
     read_identity_credential,
     write_identity_credential,
 )
+from mobe import __version__
 from mobe.daemon import NetworkProfile
-from mobe.core.app.login.oidc import (
-    LOGIN_SCOPE,
-    USER_AGENT,
-    DeviceAuthorization,
-    LoginError,
-    OidcEndpoints,
-    _fetch_endpoints,
-    _request_json,
-)
+from mobe.core.app.configuration.network_profile import issuer_transport
 
 __all__ = [
     "CREDENTIAL_VERSION",
     "LOGIN_FILENAME",
-    "LOGIN_SCOPE",
-    "DeviceAuthorization",
     "LoginCredential",
     "LoginError",
-    "OidcEndpoints",
     "USER_AGENT",
     "credential_path",
     "read_login_credential",
     "refresh_access_token",
 ]
+
+
+USER_AGENT = f"mobe-login/{__version__}"
+
+
+class LoginError(Exception):
+    """A structured login failure; ``code``/``data`` feed the CLI's JSON."""
+
+    def __init__(
+        self, code: str, message: str, data: dict[str, Any] | None = None
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.data = data or {}
 
 
 # -- records -----------------------------------------------------------------
@@ -181,8 +196,9 @@ def refresh_access_token(
     to log in again (``REFRESH_INTERRUPTED``, KP-271).
 
     The transaction itself is the identity credential service's single
-    refresh flight; this wrapper takes the lock, injects this module's HTTP
-    and write helpers, and converts identity errors to ``LoginError``.
+    refresh flight; this wrapper takes the lock, picks the issuer transport,
+    injects this module's write helper, and converts identity errors to
+    ``LoginError``.
     """
 
     from mobe.identity import (
@@ -218,10 +234,7 @@ def refresh_access_token(
                 path.parent.parent,
                 issuer=profile.issuer,
                 client_id=profile.client_id,
-                fetch_endpoints=lambda budget: _fetch_endpoints(profile, timeout=budget),
-                post_token=lambda url, data, budget: _request_json(
-                    url, data=data, timeout=budget
-                ),
+                transport=issuer_transport(os.environ),
                 write_credential=lambda credential, target: _write_credential(
                     LoginCredential(
                         version=credential.version,

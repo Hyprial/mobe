@@ -14,6 +14,12 @@
 # - refresh_access_token serves the CLI refresh wrapper only (the caller holds
 #   the lock); it is not on IdentityCredentialPort, and its name stays in the
 #   T11 resident scan, so daemon code cannot obtain an access token.
+# Decision record (step 4 OIDC client merge, t1rd 2026-12-08):
+# - The CLI refresh takes a required ``transport`` instead of injected
+#   discovery/token functions and runs OidcClient(transport) with the refresh
+#   flight, as mint does.  The caller's client_id is kept (it is not the mint
+#   audience).  No default transport is built here and the environment is not
+#   read: the proxy is chosen at the caller's assembly point.
 # - Both delegate to the single refresh flight in credentials/refresh.py.
 # Decision record (logout revocation, t1rd and t257 rulings 2026-12-08):
 # - revoke_refresh_token spends the stored refresh token on the issuer's RFC
@@ -376,13 +382,12 @@ class IdentityCredentialService(IdentityCredentialPort):
         *,
         issuer: str,
         client_id: str,
-        fetch_endpoints: Callable[[float | None], Any],
-        post_token: Callable[[str, Mapping[str, str], float | None], tuple[int, Any]],
+        transport: HttpTransport,
         write_credential: Callable[[Any, Path], None],
         now: Callable[[], datetime],
         remaining: Callable[[], float | None],
     ) -> Any:
-        """Run the shared refresh flight; the caller holds the identity lock."""
+        """Run the shared refresh flight through ``OidcClient(transport)``; the caller holds the identity lock."""
 
         from mobe.identity import IdentityTransactionLock
 
@@ -392,14 +397,19 @@ class IdentityCredentialService(IdentityCredentialPort):
                 "IDENTITY_LOCK_REQUIRED",
                 "identity transaction lock is not held in-process for home",
             )
+        from .credentials.oidc import OidcClient
         from .credentials.refresh import refresh_locked
 
+        client = OidcClient(transport)
+        profile = AuthProfile(issuer=issuer, client_id=client_id)
         return refresh_locked(
             target,
             issuer=issuer,
             client_id=client_id,
-            fetch_endpoints=fetch_endpoints,
-            post_token=post_token,
+            fetch_endpoints=lambda timeout: client.fetch_endpoints(profile, timeout=timeout),
+            post_token=lambda url, data, timeout: client.request_json(
+                url, data=data, timeout=timeout
+            ),
             write_credential=write_credential,
             now=now,
             remaining=remaining,
