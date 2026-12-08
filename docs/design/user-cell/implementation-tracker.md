@@ -146,6 +146,10 @@ Allen 在 #147（评论 `7400586808`）确认 #163 已合入。#167 调整了 `c
 | #445 `e6c78b76` | 首次配对通过独审。两份 OrgFS 副本验证同一签名和撤销记录，147 项焦点、784 项相邻测试通过。本机 370 项通过。[独审记录](https://github.com/Hyprial/mobe/pull/445#issuecomment-7509764876) |
 | #446 `3b789204` | CC 验证指定设备签票、A→B→A 交接、重启后的原回执及错误修订拒绝，166 项焦点通过。本机 383 项通过。[独审记录](https://github.com/Hyprial/mobe/pull/446#issuecomment-7509981895) |
 | #447 `0e4807ad` | 签名投递独审通过。未配对的两台设备保持静默，已选中设备推送一次，重启或丢回复后取回原回执。CC 焦点 220，selected copy 与路由 27；本机 424 项。独审使用本机环回传输，无外部 IM 或双物理机。[独审记录](https://github.com/Hyprial/mobe/pull/447#issuecomment-7510121261) |
+| #444 `69ace073` | CI 重跑后四个分片和 gate 通过。架构评审要求明确设备审批账本的领域归属，以及同一主体重新登录后历史登记和撤销的有效性。[CI](https://github.com/Hyprial/mobe/actions/runs/48009379312) · [架构意见](https://github.com/Hyprial/mobe/actions/runs/48014964756) |
+| #445 `492708b2` | 补充首次配对及指纹术语。扫描器现在覆盖注入的 OrgFS 协议在存储包内的第三种实现；新增回归先失败，修复后 15 项通过，扫描无新增、缺失或过期项。本提交已交 CC。[修复与验证](https://github.com/Hyprial/mobe/pull/445#issuecomment-7510490600) |
+| #447 `59724c2c` | 修复关停步骤分类与未接原回执的测试夹具。开发复现两项失败，修复后 64 项通过。CC 单层通过，验证 UID 路径无法查询原回执时推送次数为零，能查且确无回执时仅推一次。[独审与复测](https://github.com/Hyprial/mobe/pull/447#issuecomment-7510492108) |
+| #402 `9d3f9ddd` 整片独审 | CC 复现 Routine 投到绑定 UID 并收到 ACK、首次和重启零隐藏 Agent、旧地址请求拒绝及旧记录可读。受影响套件 614 项通过，1 项文件系统大小写跳过。真实外部 IM 缺测试租户。保留 #147 的旧地址拒绝与读取入口退役约定；手写差异超限仍阻止验收合并。[整片独审](https://github.com/Hyprial/mobe/pull/402#issuecomment-7510306036) |
 | #402 `9d3f9ddd` 托管结果 | 四个 pytest 分片、static、gate 和 PR 正文检查通过。架构门实测手写差异 446,625 字符，上限 110,000，结论 split-required。整体验收仍未交付。[CI](https://github.com/Hyprial/mobe/actions/runs/48009870953) · [架构检查](https://github.com/Hyprial/mobe/actions/runs/48014015836) |
 | #402 `9d3f9ddd` | 以 #447 `0e4807ad` 为直接基线，纳入 #357 和 #370 合入后的 dev。1,042 项通过；隔离 daemon 的 Routine 投递到绑定 UID，按原消息 ID 读到 fetched 和 ACK_RECEIVED；真实 E2E-009 四项通过。113 路径 +1,576/−3,378，手写差异估算 450,732，上限 110,000，整片继续在制。 [本轮验收](https://github.com/Hyprial/mobe/pull/402#issuecomment-7509508145) |
 | 本机集成 | `08946744` 与 `dev@f830e44f` 试合并处理 3 处冲突，使用 Rust 1.93.1 重新构建 native 模块，隔离契约及真实隔离 daemon 的 Routine 投递、原回执均通过。另在 `0d7b7178` 验证 #402 与上述前置合在一起，焦点 151 项通过，跳过 1 个文件系统大小写用例。两次测试的提交不同。 |
