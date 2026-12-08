@@ -2,9 +2,12 @@
 
 Decisions (S9, docs/design/hc-terminal-backend-plan-2026-11-27.md):
 - Deleted with the legacy channel mode: the real-socket steal, which needs the
-  channel's own registration. The daemon-side register tests and the
-  ``--owner-pid`` birth-fence tests of ``_watch_parent`` stay while that code is
-  live; they go with the daemon ``session.*`` methods and the owner fence.
+  channel's own registration. The ``--owner-pid`` birth-fence tests of
+  ``_watch_parent`` stay while that code is live; they go with the owner fence.
+- Deleted with the daemon ``session.*`` methods (S9-A): the register
+  last-writer-wins supersede and the same-ref rename across two registrations.
+  A member's supersede verdict is pinned by
+  ``tests/daemon/harnesses/interactive/test_member_session_supersede.py``.
 - Parent death ends a member session without an unregister (member mode sends
   none); the orphan subprocess launches with ``--member``/``--member-relay`` and
   relies on ppid drift alone; supersede comes from the member relay when its
@@ -31,50 +34,17 @@ from mobe.core.edge.api.mcp import SESSION_SUPERSEDED_CODE, DaemonRequestRejecte
 from mobe.core.edge.api.mcp.channel import ownership as channel_module
 from mobe.core.edge.api.mcp.channel.ownership import _owner_process_alive, _read_process_identity
 from mobe.core.edge.api.mcp.channel.loops import _run_channel_heartbeat_loop, _run_channel_poll_loop, _watch_parent
-from tests.support.agent_destroy import destroy_agent
 from tests.daemon.channels.member_rig import HELLO, FakeMemberReports, MemberRelayRig
 
 from ..support import (
     _MessageProxy,
     _ScriptedAdapter,
     _daemon_app,
-    _register,
     _pid_alive,
     _until_async,
     pytestmark as pytestmark,
     sock_path as sock_path,
 )
-
-
-async def test_daemon_supersedes_prior_session_with_distinct_code(
-    tmp_path: Path, own_daemon_application,
-) -> None:
-    """Last writer wins, keyed by actor; the loser gets the terminal code.
-
-    Exactly one session survives in desired state and the live one reads
-    fine. The superseded session is fenced with the terminal supersede code,
-    not the transient STALE_SESSION: that is what tells its child to stop
-    re-registering rather than steal the actor back.
-    """
-
-    app = _daemon_app(tmp_path, own_daemon_application)
-
-    _register(app, "session-A")
-    _register(app, "session-B")
-
-    sessions = app.desired_state.load().interactive_sessions
-    assert [s.session_ref for s in sessions] == ["session-B"]
-
-    assert app.handle(
-        "message.pending.list", {"actor": "hq-adjutant", "sessionRef": "session-B"}
-    ) == {"ok": True, "messages": [], "daemonEpoch": app.epoch}
-
-    with pytest.raises(DaemonRequestError) as rejected:
-        app.handle(
-            "message.pending.list",
-            {"actor": "hq-adjutant", "sessionRef": "session-A"},
-        )
-    assert rejected.value.code == SESSION_SUPERSEDED_CODE
 
 
 async def test_daemon_unregistered_actor_is_stale_not_superseded(
@@ -89,78 +59,6 @@ async def test_daemon_unregistered_actor_is_stale_not_superseded(
             {"actor": "hq-adjutant", "sessionRef": "whoever"},
         )
     assert rejected.value.code == "STALE_SESSION"
-
-
-async def test_same_session_ref_rename_retires_old_actor_registration(
-    tmp_path: Path, own_daemon_application,
-) -> None:
-    """One harness session moves to a new name; the old name is destroyed later.
-
-    The ref the old name's destroy retires is still held by new-name's own
-    live session history, so new-name keeps the session (NF1 H1). Both are
-    local agents, whose live Agent bindings #1753 authenticates.
-    """
-
-    app = _daemon_app(tmp_path, own_daemon_application)
-    old_actor = f"agent:{app.owner}:{app.node_id}:old-name"
-    new_actor = f"agent:{app.owner}:{app.node_id}:new-name"
-
-    for actor in (old_actor, new_actor):
-        registered = app.handle(
-            "session.register",
-            {
-                "actor": actor,
-                "sessionRef": "same-cc-session",
-                "cwd": "/work",
-                "command": ["claude"],
-                "source": "claude-channel",
-                "channelConfirmed": True,
-            },
-        )
-
-    old_address = app.agents.get("old-name").uri
-    new_address = app.agents.get("new-name").uri
-    assert registered["supersededActors"] == [old_address]
-    assert [
-        (session.actor, session.session_ref)
-        for session in app.desired_state.load().interactive_sessions
-    ] == [(new_address, "same-cc-session")]
-    assert app._agent_session_domains.session.read_runtime(old_address) is None
-    assert app._agent_session_domains.session.read_runtime(new_address) is not None
-
-    with pytest.raises(DaemonRequestError) as rejected:
-        app.handle(
-            "message.pending.list",
-            {"actor": old_actor, "sessionRef": "same-cc-session"},
-        )
-    assert rejected.value.code == SESSION_SUPERSEDED_CODE
-
-    assert app.handle(
-        "message.pending.list",
-        {"actor": new_actor, "sessionRef": "same-cc-session"},
-    )["ok"] is True
-
-    destroy_agent(app, "old-name")
-    assert app.agents.get("old-name") is None
-    assert app.handle(
-        "message.pending.list",
-        {"actor": new_actor, "sessionRef": "same-cc-session"},
-    )["ok"] is True
-    app.handle(
-        "session.heartbeat", {"actor": new_actor, "sessionRef": "same-cc-session"}
-    )
-    app.handle(
-        "session.register",
-        {
-            "actor": new_actor,
-            "sessionRef": "same-cc-session",
-            "cwd": "/work",
-            "command": ["claude"],
-            "source": "claude-channel",
-            "channelConfirmed": True,
-        },
-    )
-    assert app._agent_session_domains.session.read_runtime(new_address) is not None
 
 
 async def test_poll_loop_goes_quiet_on_supersede_without_reregistering() -> None:

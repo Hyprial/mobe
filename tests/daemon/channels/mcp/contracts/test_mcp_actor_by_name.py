@@ -16,6 +16,12 @@ F2  An owner-segment-only relocation of the SAME session_ref is not a
 F3  A fetch rejected by the session fence commits nothing: no fetched stamp,
     no sender-outbox retirement, and the row stays pending for whichever
     session actually holds the actor.
+
+Decision (S9-A, the legacy ``session.*`` IPC methods are deleted): the
+actor-name rename supersede went with ``session.register``.  F3 runs against
+a daemon-launched member: a relaunch serves a new ref and retires the earlier
+one (``_supersede_earlier_member_refs``, the step ``agent.start`` runs), so
+the old ref is the superseded session and the new ref holds the actor.
 """
 
 from __future__ import annotations
@@ -36,6 +42,7 @@ from mobe.core.domain.messaging.inbox import (
     RetryPolicy,
 )
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
+from tests.support.members import bring_member_online
 from tests.support.runtime.cell_delivery import AdmittingCellDelivery
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
 
@@ -110,18 +117,12 @@ class DaemonRig:
     def attach_inbox(self, inbox: InboxService) -> None:
         self.app._inbox = inbox  # type: ignore[assignment]
 
-    def register(self, actor: str, session_ref: str) -> Any:
-        return self.app.handle(
-            "session.register",
-            {
-                "actor": actor,
-                "sessionRef": session_ref,
-                "cwd": "/work",
-                "command": ["claude"],
-                "source": "claude-channel",
-                "channelConfirmed": True,
-            },
-        )
+    def launch_member(self, name: str, session_ref: str) -> str:
+        """Launch member ``name`` serving ``session_ref``; earlier refs retire."""
+
+        bring_member_online(self.app, name, session_ref, cwd="/work")
+        self.app._supersede_earlier_member_refs(name, session_ref)
+        return self.app.agents.require(name).uri
 
     def fetch(self, actor: str, session_ref: str) -> Any:
         return self.app.handle(
@@ -179,32 +180,6 @@ def _delivered(
 # --------------------------------------------------------------------------- #
 
 
-def test_rename_to_a_different_actor_name_is_still_a_supersede(
-    tmp_path: Path,
-) -> None:
-    """F2's line: only the OWNER segment may differ; a different actor NAME
-    holding the same session_ref is a genuine rename/supersede."""
-
-    gen = DaemonRig(tmp_path, owner=OWNER_A)
-    inbox, transport = _inbox_service(tmp_path)
-    gen.attach_inbox(inbox)
-    try:
-        gen.register(ACTOR, SESSION_REF)
-        # A different session registered the same ref under another NAME --
-        # last-writer-wins retires the old registration (existing semantics,
-        # pinned by test_mcp_channel_supersede.py at the daemon level).
-        gen.register("alicia", SESSION_REF)
-        with pytest.raises(DaemonRequestError) as rejected:
-            gen.app.handle(
-                "session.refresh",
-                {"actor": ACTOR, "sessionRef": SESSION_REF},
-            )
-        assert rejected.value.code == "SESSION_SUPERSEDED"
-    finally:
-        gen.close()
-        inbox.close()
-
-
 # --------------------------------------------------------------------------- #
 # F3: a rejected (or unfenced) fetch commits nothing
 # --------------------------------------------------------------------------- #
@@ -219,8 +194,8 @@ def test_superseded_fetch_commits_nothing_and_the_holder_takes_the_message(
     gen = DaemonRig(tmp_path, owner=OWNER_A)
     gen.attach_inbox(inbox)
     try:
-        gen.register(ACTOR, "session-old")
-        gen.register(ACTOR, "session-new")  # supersedes session-old
+        gen.launch_member(ACTOR, "session-old")
+        gen.launch_member(ACTOR, "session-new")
         address = gen.app.agents.get(ACTOR).uri
         _delivered(inbox, transport, "m1", address)
         assert inbox.outbox_count() == 1
@@ -260,7 +235,7 @@ def test_unfenced_explicit_fetch_is_rejected_without_committing(
     gen = DaemonRig(tmp_path, owner=OWNER_A)
     gen.attach_inbox(inbox)
     try:
-        gen.register(ACTOR, SESSION_REF)
+        gen.launch_member(ACTOR, SESSION_REF)
         address = gen.app.agents.get(ACTOR).uri
         _delivered(inbox, transport, "m1", address)
 

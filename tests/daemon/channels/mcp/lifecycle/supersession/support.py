@@ -214,17 +214,3 @@ __all__ = [
     'pytestmark',
     'sock_path',
 ]
-
-
-def _register(app: DaemonApplication, session_ref: str) -> None:
-    app.handle(
-        "session.register",
-        {
-            "actor": "hq-adjutant",
-            "sessionRef": session_ref,
-            "cwd": "/work",
-            "command": ["claude"],
-            "source": "claude-channel",
-            "channelConfirmed": True,
-        },
-    )
