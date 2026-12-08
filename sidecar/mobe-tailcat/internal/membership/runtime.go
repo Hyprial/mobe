@@ -53,12 +53,20 @@ func readControlFrame(reader io.Reader) ([]byte, int, error) {
 // and resolves peer from the actual Tailcat transport, never request JSON.
 func (m *Manager) ServeControl(conn net.Conn, peer string) {
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(Timeout))
+	deadline := time.Now().Add(Timeout)
+	_ = conn.SetDeadline(deadline)
 	frame, _, err := readControlFrame(conn)
 	if err != nil {
 		return
 	}
 	r, err := Parse(frame, true)
+	if err == nil && r.Op == admissionFetchOp {
+		ctx, cancel := context.WithDeadline(context.Background(), deadline)
+		defer cancel()
+		data, err := m.serveAdmissionDescription(ctx, r, peer)
+		_ = json.NewEncoder(conn).Encode(response(r, data, err))
+		return
+	}
 	var data json.RawMessage
 	if err == nil {
 		m.mu.Lock()
@@ -85,6 +93,68 @@ func (m *Manager) ServeControl(conn net.Conn, peer string) {
 	r.V = 1
 	_ = json.NewEncoder(conn).Encode(response(r, data, err))
 }
+
+func (m *Manager) fetchAdmissionDescription(ctx context.Context, pin Authority, r Request, self Sender) (json.RawMessage, error) {
+	var params AdmissionFetchParams
+	_ = json.Unmarshal(r.Params, &params)
+	data, err := m.exchange(ctx, pin, r, self)
+	if err != nil {
+		return nil, err
+	}
+	var result AdmissionFetchResult
+	_ = json.Unmarshal(data, &result)
+	if result.TailnetID != params.TailnetID || result.SpaceID != params.SpaceID || result.AuthorityDeviceID != pin.DeviceID {
+		return nil, fail("AUTHORITY_PIN_MISMATCH")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	tn := m.store.Tailnets[params.TailnetID]
+	if tn == nil || tn.Authority != pin {
+		return nil, fail("AUTHORITY_PIN_MISMATCH")
+	}
+	if tn.Closed || !m.valid(tn, time.Now()) {
+		return nil, fail("MEMBER_REVOKED")
+	}
+	return data, nil
+}
+
+func (m *Manager) serveAdmissionDescription(ctx context.Context, r Request, peer string) (json.RawMessage, error) {
+	var params AdmissionFetchParams
+	_ = json.Unmarshal(r.Params, &params)
+	m.mu.Lock()
+	_, err := m.localLocked(r, *r.Sender, peer, true)
+	if err != nil {
+		m.mu.Unlock()
+		return nil, err
+	}
+	pin := m.store.Tailnets[params.TailnetID].Authority
+	provider := m.admissionDescription
+	m.mu.Unlock()
+	if provider == nil {
+		return nil, fail("AUTHORITY_UNREACHABLE")
+	}
+	description, err := provider(ctx, params, *r.Sender)
+	if err != nil {
+		return nil, err
+	}
+	if ctx.Err() != nil {
+		return nil, fail("AUTHORITY_UNREACHABLE")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, err := m.localLocked(r, *r.Sender, peer, true); err != nil {
+		return nil, err
+	}
+	if m.store.Tailnets[params.TailnetID].Authority != pin {
+		return nil, fail("AUTHORITY_PIN_MISMATCH")
+	}
+	result, err := bounded(AdmissionFetchResult{params.TailnetID, params.SpaceID, pin.DeviceID, description})
+	if err == nil {
+		err = ValidateResult(admissionFetchOp, result)
+	}
+	return result, err
+}
+
 func (m *Manager) exchange(ctx context.Context, pin Authority, r Request, self Sender) (json.RawMessage, error) {
 	if m.dial == nil {
 		return nil, fail("AUTHORITY_UNREACHABLE")

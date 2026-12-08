@@ -264,6 +264,16 @@ func ValidateResult(op string, data []byte) error {
 		value = &RevokeResult{}
 	case "membership-status":
 		value = &Status{}
+	case admissionFetchOp:
+		var result AdmissionFetchResult
+		if err := decodeParams(data, &result); err != nil {
+			return err
+		}
+		if !ID(result.TailnetID, 1024) || !ID(result.SpaceID, 1024) || !ID(result.AuthorityDeviceID, 1024) ||
+			len(result.Description) == 0 || result.Description[0] != '{' {
+			return fail("BAD_REQUEST")
+		}
+		return nil
 	case "invite-create":
 		value = &struct {
 			Invite InviteV2 `json:"invite"`
@@ -304,7 +314,7 @@ func ValidateResult(op string, data []byte) error {
 }
 func IsOp(op string) bool {
 	switch op {
-	case "membership-init", "roster-fetch", "member-announce", "member-revoke", "membership-status", "invite-create", "invite-redeem", "authority-repin", "tailnet-shutdown", "tailnet-forget":
+	case "membership-init", "roster-fetch", "member-announce", "member-revoke", "membership-status", "invite-create", "invite-redeem", "authority-repin", "tailnet-shutdown", "tailnet-forget", admissionFetchOp:
 		return true
 	}
 	return false
@@ -344,7 +354,7 @@ func Parse(data []byte, remote bool) (Request, error) {
 			return r, fail("BAD_REQUEST")
 		}
 		switch r.Op {
-		case "roster-fetch", "member-announce", "member-revoke", "invite-redeem":
+		case "roster-fetch", "member-announce", "member-revoke", "invite-redeem", admissionFetchOp:
 		default:
 			return r, fail("AUTHORITY_REQUIRED")
 		}
@@ -375,9 +385,14 @@ func Parse(data []byte, remote bool) (Request, error) {
 		p = &ShutdownParams{}
 	case "tailnet-forget":
 		p = &ForgetParams{}
+	case admissionFetchOp:
+		p = &AdmissionFetchParams{}
 	}
 	if err := decodeParams(r.Params, p); err != nil {
 		return r, err
+	}
+	if fetch, ok := p.(*AdmissionFetchParams); ok && !ID(fetch.SpaceID, 1024) {
+		return r, fail("BAD_REQUEST")
 	}
 	var fields map[string]json.RawMessage
 	json.Unmarshal(r.Params, &fields)

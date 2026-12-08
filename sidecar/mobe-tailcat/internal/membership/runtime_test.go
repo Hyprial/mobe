@@ -535,3 +535,111 @@ func TestMemberFetchesClosedRosterRemotelyAfterAuthorityRestart(t *testing.T) {
 		t.Fatal("member did not apply the closed roster")
 	}
 }
+
+func TestOrgAdmissionFetchRequiresMembership(t *testing.T) {
+	m := openTest(t, identity("unbound"))
+	_, err := m.Execute(context.Background(), request("org-admission-fetch", map[string]string{
+		"tailnetId": "tn", "spaceId": "sp",
+	}))
+	if Code(err) != "MEMBERSHIP_NOT_INITIALIZED" {
+		t.Fatalf("unbound fetch: %v", err)
+	}
+}
+
+func TestOrgAdmissionFetchUsesPinnedAuthorityAndRegisteredPeer(t *testing.T) {
+	a, b := identity("a"), identity("b")
+	server, member := openTest(t, a), openTest(t, b)
+	initStore(t, server, a, a, b)
+	initStore(t, member, a)
+	if err := member.ApplyRoster(Roster{TailnetID: "tn", Authority: authority(a), Revision: 1, Members: []Member{row(a), row(b)}, LeaseSeconds: 300}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	registeredPeer := key.NewNode().Public().String()
+	announce := request("member-announce", AnnounceParams{
+		OperationID: "announce", TailnetID: "tn", Address: b.Address,
+		ClientPublicByServer: map[string]string{a.ServerPublic: registeredPeer},
+	})
+	server.mu.Lock()
+	_, err := server.localLocked(announce, b, registeredPeer, true)
+	server.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := AdmissionFetchParams{TailnetID: "tn", SpaceID: "child"}
+	calls := make(chan Sender, 2)
+	server.SetAdmissionDescriptionProvider(func(_ context.Context, got AdmissionFetchParams, sender Sender) (json.RawMessage, error) {
+		if got != params {
+			return nil, fail("BAD_REQUEST")
+		}
+		calls <- sender
+		return json.RawMessage(`{"schema":1}`), nil
+	})
+	before := string(marshal(server.store))
+	connect := func(transportPeer string) {
+		member.dial = func(_ context.Context, pin Authority) (net.Conn, error) {
+			if pin != authority(a) {
+				t.Fatalf("dial target = %+v", pin)
+			}
+			client, conn := net.Pipe()
+			go server.ServeControl(conn, transportPeer)
+			return client, nil
+		}
+	}
+	connect(key.NewNode().Public().String())
+	_, err = member.Execute(context.Background(), request(admissionFetchOp, params))
+	if Code(err) != "MEMBER_CONFLICT" || len(calls) != 0 {
+		t.Fatalf("unregistered peer: %v, provider calls: %d", err, len(calls))
+	}
+	connect(registeredPeer)
+	payload, err := member.Execute(context.Background(), request(admissionFetchOp, params))
+	if err != nil || len(calls) != 1 {
+		t.Fatalf("registered peer: %v, provider calls: %d", err, len(calls))
+	}
+	if got := <-calls; got != b {
+		t.Fatalf("provider sender = %+v, want %+v", got, b)
+	}
+	var result AdmissionFetchResult
+	if err := json.Unmarshal(payload, &result); err != nil || result.TailnetID != params.TailnetID ||
+		result.SpaceID != params.SpaceID || result.AuthorityDeviceID != a.DeviceID ||
+		string(result.Description) != `{"schema":1}` || before != string(marshal(server.store)) {
+		t.Fatalf("unexpected result or changed membership: %s, %v", payload, err)
+	}
+	invoke(t, server, "member-revoke", RevokeParams{
+		OperationID: "revoke", TailnetID: "tn", DeviceIDs: []string{b.DeviceID},
+		ExpectedRevision: server.store.Tailnets["tn"].Revision, Confirmed: true, Reason: "test",
+	})
+	_, err = member.Execute(context.Background(), request(admissionFetchOp, params))
+	if Code(err) != "MEMBER_REVOKED" || len(calls) != 0 {
+		t.Fatalf("revoked peer: %v, provider calls: %d", err, len(calls))
+	}
+}
+
+func TestOrgAdmissionFetchRejectsWrongResponseBinding(t *testing.T) {
+	a, b := identity("a"), identity("b")
+	member := openTest(t, b)
+	initStore(t, member, a)
+	if err := member.ApplyRoster(Roster{TailnetID: "tn", Authority: authority(a), Revision: 1, Members: []Member{row(a), row(b)}, LeaseSeconds: 300}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for _, data := range []AdmissionFetchResult{
+		{"another-tailnet", "child", a.DeviceID, json.RawMessage(`{}`)},
+		{"tn", "another-space", a.DeviceID, json.RawMessage(`{}`)},
+		{"tn", "child", b.DeviceID, json.RawMessage(`{}`)},
+	} {
+		member.dial = func(context.Context, Authority) (net.Conn, error) {
+			client, server := net.Pipe()
+			go func() {
+				defer server.Close()
+				var request Request
+				if json.NewDecoder(server).Decode(&request) == nil {
+					_ = json.NewEncoder(server).Encode(response(request, marshal(data), nil))
+				}
+			}()
+			return client, nil
+		}
+		_, err := member.Execute(context.Background(), request(admissionFetchOp, AdmissionFetchParams{"tn", "child"}))
+		if Code(err) != "AUTHORITY_PIN_MISMATCH" {
+			t.Fatalf("mismatched binding %+v: %v", data, err)
+		}
+	}
+}

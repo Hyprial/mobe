@@ -78,6 +78,23 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 		}
 		return bounded(status)
 	}
+	if r.Op == admissionFetchOp {
+		if tn == nil {
+			m.mu.Unlock()
+			return nil, fail("MEMBERSHIP_NOT_INITIALIZED")
+		}
+		if isAuthority(tn.Authority, m.self) {
+			m.mu.Unlock()
+			return nil, fail("AUTHORITY_REQUIRED")
+		}
+		if !m.valid(tn, time.Now()) {
+			m.mu.Unlock()
+			return nil, fail("MEMBER_REVOKED")
+		}
+		pin, self := tn.Authority, m.self
+		m.mu.Unlock()
+		return m.fetchAdmissionDescription(ctx, pin, r, self)
+	}
 	if r.Op == "membership-init" || r.Op == "authority-repin" || r.Op == "tailnet-forget" || (tn != nil && isAuthority(tn.Authority, m.self)) {
 		data, err := m.localLocked(r, m.self, "", false)
 		hook := m.changed
@@ -284,6 +301,18 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 			}
 			if !sameIdentity(row, s) {
 				return nil, fail("MEMBER_CONFLICT")
+			}
+			if r.Op == admissionFetchOp {
+				if tn.Closed || s.DeviceID == m.self.DeviceID {
+					return nil, fail("AUTHORITY_REQUIRED")
+				}
+				if peer == "" || row.ClientPublicByServer[m.self.ServerPublic] != peer {
+					return nil, fail("MEMBER_CONFLICT")
+				}
+				if !m.valid(tn, time.Now()) {
+					return nil, fail("AUTHORITY_REQUIRED")
+				}
+				return nil, nil
 			}
 		}
 		if r.Op == "member-revoke" {
