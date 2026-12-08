@@ -1,6 +1,6 @@
 """Record an operator's exact device approval for a serving, authenticated home."""
 
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 import hashlib
 import json
 from pathlib import Path
@@ -135,21 +135,29 @@ def owner_pairing(app, action, params):
         raise DaemonRequestError(ipc_errors.DAEMON_UNAVAILABLE, "Could not verify this home's device pairing.") from error
 
 
+@contextmanager
+def confirmed_roster(app, expected_generation):
+    """Hold the owner login while using the current corroborated device history."""
+    home, state = Path(app.mobe_home), Path(app.state_dir)
+    with IdentityTransactionLock.acquire(home, timeout=0.25):
+        identity, generation = _current_login(app, home, state)
+        if generation != expected_generation:
+            raise CellError("login-stale", "serving device login has changed")
+        fs = app._require_orgfs_runtime().facade
+        if fs.author != identity.writer:
+            raise HandoffError("owner writer is unavailable")
+        pairing = _current_pairing(state, identity)
+        if pairing is None:
+            raise HandoffError("owner device pairing must be confirmed before external delivery")
+        registry = _records(fs, state / "owner-device-approvals", identity, pairing=pairing).registry()
+        yield pairing, registry
+
+
 def verified_local_registry(app, expected_generation):
     """Verify this home's confirmations for the current login on each read."""
-    home, state = Path(app.mobe_home), Path(app.state_dir)
     try:
-        with IdentityTransactionLock.acquire(home, timeout=0.25):
-            identity, generation = _current_login(app, home, state)
-            if generation != expected_generation:
-                raise HandoffError("serving device login has changed")
-            fs = app._require_orgfs_runtime().facade
-            if fs.author != identity.writer:
-                raise HandoffError("owner writer is unavailable")
-            pairing = _current_pairing(state, identity)
-            if pairing is None:
-                raise HandoffError("owner device pairing must be confirmed before external delivery")
-            return _records(fs, state / "owner-device-approvals", identity, pairing=pairing).registry()
+        with confirmed_roster(app, expected_generation) as (_, registry):
+            return registry
     except (CellError, OrgFsError, OSError, sqlite3.Error, PrivateAccessUnsupported, IdentityTransactionBusy,
             IdentityRecordError, DaemonRequestError, ValueError) as error:
         raise HandoffError("local device history is unavailable") from error
