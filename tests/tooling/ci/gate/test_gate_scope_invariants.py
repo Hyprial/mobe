@@ -1,4 +1,4 @@
-"""The six gate-scope invariants (owner ruling 2026-11-27, plan A), each with mutations that go red.
+"""The seven gate-scope invariants (owner ruling 2026-11-27, plan A; invariant 7 owner 2026-12-09), each with mutations that go red.
 
 ``gate`` (``gate.yml``) and ``pr-hygiene`` (``pr-hygiene.yml``) are the two
 required checks of dev and main. Every test asserts the property on the real
@@ -30,6 +30,11 @@ fragment, so a mutation caught only by an unrelated rule does not count.
 6. The gate tells an intended skip from a failure or a cancel: only
    success/success passes (truth table in ``test_gate_summary_truth_table``);
    here, the gate's one step cannot be skipped or run under another shell.
+7. Pull request CI runs for pull requests into dev and main only (owner
+   2026-12-09). ``gate.yml`` and ``pr-hygiene.yml`` name exactly those two
+   bases in ``on.pull_request.branches``; no negated pattern, no wildcard, no
+   ``branches-ignore``, and the two files never disagree. The decision and the
+   rule it replaces are recorded in ``gate_scope_policy``.
 """
 
 from __future__ import annotations
@@ -197,9 +202,8 @@ def test_invariant_3_both_required_checks_always_appear():
     for name in policy.STRICT_FILES:
         assert scope.trigger_filter_offenders(TREE[name], name) == []
     assert scope.trigger_values(TREE[HYGIENE], "pull_request", "types") == scope.PR_HYGIENE_PR_TYPES
-    assert scope.trigger_values(TREE[HYGIENE], "pull_request", "branches") == scope.trigger_values(
-        TREE[GATE], "pull_request", "branches"
-    )
+    assert scope.trigger_values(TREE[HYGIENE], "pull_request", "branches") == scope.trigger_values(TREE[GATE], "pull_request", "branches")
+    assert on(TREE[HYGIENE])["pull_request"].get("branches") == on(TREE[GATE])["pull_request"].get("branches") == ["dev", "main"]
     assert {"if", "strategy", "name", "needs", "environment"}.isdisjoint(hygiene_job(TREE))
     assert list(TREE[HYGIENE]["jobs"]) == ["pr-hygiene"]
     assert gate_job(TREE)["if"] == "always()"
@@ -232,7 +236,7 @@ def add_prep_job(needs: bool) -> Mutator:
         ("I3-hygiene-branches-ignore", lambda t: on(t[HYGIENE])["pull_request"].update({"branches-ignore": ["x"]}), "defines 'branches-ignore'"),
         ("I3-gate-paths", lambda t: on(t[GATE])["push"].update(paths=["src/**"]), "defines 'paths'"),
         ("I3-hygiene-drops-edited", lambda t: on(t[HYGIENE])["pull_request"].update(types=["opened", "synchronize", "reopened"]), "pr-hygiene.yml:0: on.pull_request.types"),
-        ("I3-hygiene-branches-differ", lambda t: on(t[HYGIENE])["pull_request"].update(branches=["dev"]), "differ from gate.yml"),
+        ("I3-hygiene-branches-differ", lambda t: on(t[HYGIENE])["pull_request"].update(branches=["dev", "main", "intg/x"]), "differ from gate.yml"),
         ("I3-hygiene-on-push", lambda t: on(t[HYGIENE]).update(push={"branches": ["dev"]}), "must be only pull_request"),
         ("I3-hygiene-file-missing", lambda t: t.pop(HYGIENE), "owning file of a required check is missing"),
         ("S1-prep-and-needs", add_prep_job(needs=True), "job pr-hygiene has needs: ['prep']"),
@@ -489,3 +493,63 @@ def test_invariant_6_mutations_are_reported(case_id, mutator, fragment):
     """Invariant 6: a skipped or reshelled verdict step would report Success."""
 
     assert_reported(mutator, fragment)
+
+
+@pytest.mark.parametrize("name", sorted(policy.STRICT_FILES))
+def test_invariant_7_pull_request_ci_runs_for_dev_and_main_only(name):
+    branches = on(TREE[name])["pull_request"].get("branches")
+    assert branches == ["dev", "main"], (name, branches)
+    assert scope.trigger_values(TREE[name], "pull_request", "branches") == scope.PR_BASE_BRANCHES == {"dev", "main"}
+    assert scope.trigger_filter_offenders(TREE[name], name) == []
+    assert scope.gate_scope_offenders(TREE) == []
+
+
+def set_pr_branches(name: str, value: Any) -> Mutator:
+    def mutate(tree: dict[str, dict[str, Any]]) -> None:
+        on(tree[name])["pull_request"]["branches"] = value
+
+    return mutate
+
+
+def drop_pr_branches(name: str) -> Mutator:
+    def mutate(tree: dict[str, dict[str, Any]]) -> None:
+        on(tree[name])["pull_request"].pop("branches", None)
+
+    return mutate
+
+
+def swap_for_branches_ignore(name: str) -> Mutator:
+    def mutate(tree: dict[str, dict[str, Any]]) -> None:
+        block = on(tree[name])["pull_request"]
+        block.pop("branches", None)
+        block["branches-ignore"] = ["intg/**"]
+
+    return mutate
+
+
+@pytest.mark.parametrize(
+    "case_id,mutator,fragment",
+    [
+        ("I7-gate-drops-branches", drop_pr_branches(GATE), "gate.yml:0: on.pull_request.branches is [], must be exactly ['dev', 'main']"),
+        ("I7-gate-dev-only", set_pr_branches(GATE, ["dev"]), "gate.yml:0: on.pull_request.branches is ['dev'], must be exactly ['dev', 'main']"),
+        ("I7-gate-main-only", set_pr_branches(GATE, ["main"]), "gate.yml:0: on.pull_request.branches is ['main'], must be exactly ['dev', 'main']"),
+        ("I7-gate-adds-intg", set_pr_branches(GATE, ["dev", "main", "intg/x"]), "gate.yml:0: on.pull_request.branches is ['dev', 'intg/x', 'main'], must be exactly ['dev', 'main']"),
+        ("I7-gate-adds-intg-wildcard", set_pr_branches(GATE, ["dev", "main", "intg/**"]), "gate.yml:0: on.pull_request.branches is ['dev', 'intg/**', 'main'], must be exactly ['dev', 'main']"),
+        ("I7-gate-adds-not-intg", set_pr_branches(GATE, ["dev", "main", "!intg/**"]), "gate.yml:0: on.pull_request.branches is ['!intg/**', 'dev', 'main'], must be exactly ['dev', 'main']"),
+        ("I7-gate-star", set_pr_branches(GATE, ["*"]), "gate.yml:0: on.pull_request.branches is ['*'], must be exactly ['dev', 'main']"),
+        ("I7-gate-star-and-dev-main", set_pr_branches(GATE, ["*", "dev", "main"]), "gate.yml:0: on.pull_request.branches is ['*', 'dev', 'main'], must be exactly ['dev', 'main']"),
+        ("I7-gate-branches-ignore", swap_for_branches_ignore(GATE), "gate.yml:0: on.pull_request defines 'branches-ignore'"),
+        ("I7-hygiene-drops-branches", drop_pr_branches(HYGIENE), "pr-hygiene.yml:0: on.pull_request.branches [] differ from gate.yml's ['dev', 'main']"),
+        ("I7-hygiene-dev-only", set_pr_branches(HYGIENE, ["dev"]), "pr-hygiene.yml:0: on.pull_request.branches ['dev'] differ from gate.yml's ['dev', 'main']"),
+        ("I7-hygiene-adds-intg", set_pr_branches(HYGIENE, ["dev", "main", "intg/x"]), "pr-hygiene.yml:0: on.pull_request.branches ['dev', 'intg/x', 'main'] differ from gate.yml's ['dev', 'main']"),
+        ("I7-hygiene-star", set_pr_branches(HYGIENE, ["*"]), "pr-hygiene.yml:0: on.pull_request.branches ['*'] differ from gate.yml's ['dev', 'main']"),
+        ("I7-hygiene-branches-ignore", swap_for_branches_ignore(HYGIENE), "pr-hygiene.yml:0: on.pull_request defines 'branches-ignore'"),
+        ("I7-both-drop-branches", lambda t: [drop_pr_branches(name)(t) for name in (GATE, HYGIENE)], "gate.yml:0: on.pull_request.branches is [], must be exactly ['dev', 'main']"),
+        ("I7-both-add-intg", lambda t: [set_pr_branches(name, ["dev", "main", "intg/x"])(t) for name in (GATE, HYGIENE)], "gate.yml:0: on.pull_request.branches is ['dev', 'intg/x', 'main'], must be exactly ['dev', 'main']"),
+    ],
+)
+def test_invariant_7_mutations_are_reported(case_id, mutator, fragment):
+    """Invariant 7: a pull request into any base but dev or main starts no public CI."""
+
+    messages = [str(item) for item in scope.gate_scope_offenders(mutated(mutator))]
+    assert any(message.startswith(fragment) for message in messages), (case_id, fragment, messages)
