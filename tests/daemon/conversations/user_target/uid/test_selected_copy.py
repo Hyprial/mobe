@@ -90,6 +90,31 @@ def test_replay_cannot_claim_a_new_content_fingerprint(selected, tmp_path):
     assert posts.order == ["text:oc_group_chat", "file:oc_group_chat"]
 
 
+def test_binding_loss_after_reservation_keeps_the_original_copy_pending(selected, monkeypatch):
+    daemon, posts, _ = selected
+    app = daemon.app
+    attempts = app._user_push_attempts
+    reserve = attempts.reserve
+    recorded = []
+    with monkeypatch.context() as fault:
+        def lose_binding(operation, fingerprint, destination):
+            result = reserve(operation, fingerprint, destination)
+            recorded.append((operation, fingerprint, destination))
+            fault.setattr(app, "_bound_inbox_uid", lambda: None)
+            return result
+
+        fault.setattr(attempts, "reserve", lose_binding)
+        first = _send(daemon)
+
+    assert first["accepted"] and first["pushCode"] == "TARGET_UNRESOLVED"
+    (operation, fingerprint, destination), = recorded
+    del app._user_push_attempts
+    assert app._user_push_attempts.lookup(operation, fingerprint) == (destination, None)
+    replay = _send(daemon)
+    assert replay["messageId"] == first["messageId"] and replay["pushCode"] == "SUBMIT_OUTCOME_UNKNOWN"
+    assert not posts.order
+
+
 def test_unsettled_sender_cell_copy_does_not_move_to_the_new_default_route(selected, tmp_path, monkeypatch):
     daemon, posts, _ = selected
     app = daemon.app
