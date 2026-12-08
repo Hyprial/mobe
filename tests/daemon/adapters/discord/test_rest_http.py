@@ -17,7 +17,7 @@ from mobe.core.edge.adapters.platform.discord import (
     DiscordGatewayTransport,
     discord_nonce,
 )
-from mobe.core.edge.adapters.platform.contracts import freeze_json_v1
+from mobe.core.runtime.ports.platform import freeze_json_v1
 
 from .support import (
     Credentials,

@@ -19,7 +19,7 @@ import httpx
 
 from ..common.transport import HttpEffectState, ResourceCloseState
 
-from ..contracts import (
+from mobe.core.runtime.ports import (
     AdapterCloseOutcome,
     AdapterHealth,
     AdapterInstanceRef,

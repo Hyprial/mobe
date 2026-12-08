@@ -10,7 +10,7 @@ from mobe.core.edge.adapters.platform.common.transport import (
     ResourceCloseOutcome,
     SealedNativeMediaAuthority,
 )
-from mobe.core.edge.adapters.platform.contracts import AdapterInstanceRef
+from mobe.core.runtime.ports import AdapterInstanceRef
 
 from .contracts import TelegramCredentialResolver
 from .media import TelegramMedia, TelegramMediaScopeResolver

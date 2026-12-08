@@ -15,7 +15,7 @@ from mobe.core.edge.adapters.platform.common.transport import (
     NativeMediaDenied,
     SealedNativeMediaAuthority,
 )
-from mobe.core.edge.adapters.platform.contracts import (
+from mobe.core.runtime.ports.platform import (
     AuthorizedChatTarget,
     AudienceSnapshot,
     ChatRef,
@@ -180,7 +180,7 @@ def _resolution(
     organization_id: str = "org-1",
     generation: int = 3,
 ) -> object:
-    from mobe.core.edge.adapters.platform.contracts import NativeTargetResolution
+    from mobe.core.runtime.ports.platform import NativeTargetResolution
 
     instance = instance_ref(generation=generation)
     instance = (

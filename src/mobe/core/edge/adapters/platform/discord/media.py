@@ -16,7 +16,7 @@ from ..common.transport import (
     NativeMediaScope,
     SealedNativeMediaAuthority,
 )
-from ..contracts import (
+from mobe.core.runtime.ports import (
     AuthorizedByteStream,
     NativeTargetResolution,
     OperationNode,

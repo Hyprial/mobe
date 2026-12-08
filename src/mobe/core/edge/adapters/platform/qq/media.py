@@ -20,7 +20,7 @@ from mobe.core.edge.adapters.platform.common.transport import (
     NativeMediaScope,
     SealedNativeMediaAuthority,
 )
-from mobe.core.edge.adapters.platform.contracts import (
+from mobe.core.runtime.ports import (
     AdapterInstanceRef,
     NativeTargetResolution,
     PartSubmission,

@@ -11,7 +11,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from mobe.core.edge.adapters.platform.contracts import (
+from mobe.core.runtime.ports import (
     FrozenJsonMap,
     FrozenJsonV1,
     SealedProviderMediaRef,

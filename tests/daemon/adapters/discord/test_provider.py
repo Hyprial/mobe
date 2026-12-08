@@ -13,7 +13,7 @@ from mobe.core.edge.adapters.platform.common.transport import (
     WebSocketCloseObservation,
     WebSocketCloseOrigin,
 )
-from mobe.core.edge.adapters.platform.contracts import (
+from mobe.core.runtime.ports.platform import (
     HydratedEvent,
     OnboardingAttempt,
     freeze_json_v1,

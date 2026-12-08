@@ -23,7 +23,7 @@ from mobe.core.edge.adapters.platform.common.transport import (
     HttpEffectState,
     observe_connection_closed,
 )
-from mobe.core.edge.adapters.platform.contracts import (
+from mobe.core.runtime.ports import (
     AdapterCloseOutcome,
     AdapterHealth,
     AdapterInstanceRef,

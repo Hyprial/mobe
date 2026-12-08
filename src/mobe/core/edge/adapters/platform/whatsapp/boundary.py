@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Protocol
 
-from mobe.core.edge.adapters.platform.contracts import FrozenJsonV1, freeze_json_v1
+from mobe.core.runtime.ports import FrozenJsonV1, freeze_json_v1
 
 
 class WhatsAppProviderError(RuntimeError):

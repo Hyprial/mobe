@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mobe.core.edge.adapters.platform.contracts import (
+from mobe.core.runtime.ports.platform import (
     AdapterInstanceRef,
     CustodyReceipt,
     HydratedEvent,

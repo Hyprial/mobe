@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from mobe.core.edge.adapters.platform.contracts import (
+from mobe.core.runtime.ports import (
     AuthorizedByteStream,
     NativeTargetResolution,
     OperationNode,

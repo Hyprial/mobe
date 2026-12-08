@@ -7,7 +7,7 @@ import threading
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Callable
 
-from mobe.core.edge.adapters.platform.contracts import canonical_json_v1, freeze_json_v1
+from mobe.core.runtime.ports import canonical_json_v1, freeze_json_v1
 from mobe.core.app.actor_custody import ActorHostCustody
 from mobe.kernel import ActorSpec, AdmissionResult
 

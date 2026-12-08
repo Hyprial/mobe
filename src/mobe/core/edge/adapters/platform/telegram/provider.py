@@ -19,7 +19,7 @@ from .contracts import (
 from .errors import TelegramPollRetry
 from .transport import TelegramSendOutcome
 
-from ..contracts import (
+from mobe.core.runtime.ports import (
     AdapterCloseOutcome,
     AdapterHealth,
     AdapterInstanceRef,
