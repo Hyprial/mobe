@@ -256,6 +256,28 @@ def test_reply_resolves_mentions_and_passes_no_mention(monkeypatch: pytest.Monke
     assert json.loads(result.stdout) == replied
 
 
+@pytest.mark.parametrize("name", ["mobe-user", "agent:op:node-1:mobe-user", "unknown"])
+def test_reply_preserves_explicit_mentions_after_directory_retirement(monkeypatch, name):
+    actor = "mobe-user"
+    uri = "agent:op:node-1:mobe-user"
+
+    def get(params):
+        assert params == {"name": name}
+        if name == "unknown":
+            raise CliError("AGENT_NOT_FOUND", "no such agent")
+        return {"agent": {"actor": actor, "uri": uri, "userAgent": True, "userActor": "user:op"}}
+
+    calls = record(monkeypatch, {"agent.list": {"agents": []}, "agent.get": get,
+                                "message.reply": {"ok": True, "messageId": "reply"}})
+    result = invoke_message(
+        "reply", "row-1", "ack", "--from", WORKER_ID, "--summary", "ack", "--mention", name, "--json",
+    )
+    assert result.exit_code == 0, result.output
+    assert calls[:2] == [("agent.list", {}), ("agent.get", {"name": name})]
+    assert calls[2][0] == "message.reply"
+    assert calls[2][1]["mentions"] == (["unknown"] if name == "unknown" else ["user:op"])
+
+
 def test_reply_with_member_id_mentions_skips_agent_list(monkeypatch: pytest.MonkeyPatch) -> None:
     replied = {"ok": True, "messageId": "r-1", "replied": True, "acknowledged": True, "queued": False}
     calls = record(monkeypatch, {"message.reply": replied})

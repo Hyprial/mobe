@@ -164,6 +164,16 @@ readiness remains in `deviceReady`. When evidence for the current account is
 unavailable, the response omits `userCell`. Reading status never creates a Cell
 or contacts a peer.
 
+## Inspecting an installed owner agent
+
+`agent.list` returns ordinary Agents. Existing callers that still send
+`includeUserAgent: true` receive the same directory. The CLI no longer offers
+`--include-user-agent`. To inspect the original owner Agent in an installed
+home, use `agent.get` with its recorded name or URI. The result keeps the
+original identity and the `userAgent` and `userActor` markers. The node's
+`ps` response and `mobe doctor` omit the old creation status. Reading
+`targets` does not claim a transport address.
+
 ## Messaging delivery identity
 
 Messaging's internal User Cell recipient is the canonical `user:u.<sub>` URI

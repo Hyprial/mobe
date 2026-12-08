@@ -11,6 +11,7 @@ from tests.identity.agents.registry.entity.support import (
     _close_test_applications as _close_test_applications,
     application,
 )
+from tests.support.golden.app import ALPHA, OWNER_USER, golden_daemon as golden_daemon
 
 
 def _ensured(tmp_path: Path, *, plain: bool = True):  # type: ignore[no-untyped-def]
@@ -87,3 +88,17 @@ def test_the_activity_view_leaves_the_user_agent_out(tmp_path: Path) -> None:
     rows = snapshot["actors"]
     assert agent.uri not in {row.get("actor") for row in rows}
     assert any(row.get("actor") == app.agents.get("plain").uri for row in rows)
+
+
+def test_target_inventory_does_not_claim_a_delivery_address(golden_daemon, monkeypatch) -> None:
+    from tests.daemon.conversations.bypass.bypass_support import boot
+
+    app = boot(golden_daemon, monkeypatch).app
+    assert run_user_agent_ensure(app) == "created"
+    assert app._local_delivery._local_receiver(OWNER_USER) is None
+
+    agents = app.handle("targets", {"kind": "agent"})["targets"]
+    assert ALPHA in {row["targetUri"] for row in agents}
+    assert app._local_delivery._local_receiver(OWNER_USER) is None
+    app.handle("targets", {"kind": "user"})
+    assert app._local_delivery._local_receiver(OWNER_USER) is None

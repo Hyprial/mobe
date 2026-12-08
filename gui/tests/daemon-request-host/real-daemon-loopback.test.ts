@@ -407,6 +407,10 @@ describe('real isolated daemon loopback', () => {
     expect(rawRead.status).toBe(200);
     expect(rawRead.json).toMatchObject({ method: 'agent.list', dispatch: 'dispatched' });
     expect(rawRead.json.requestId).toMatch(/^http-/);
+    const oldClient = await call(origin, '/daemon/request/agent.list', 'POST',
+      { includeUserAgent: true }, authenticated);
+    expect(oldClient.status).toBe(200);
+    expect(oldClient.json.result).toEqual(rawRead.json.result);
 
     const capabilities = createConnectedGuiCapabilities(bootstrap.connection);
     await expect(capabilities.agents?.list?.()).resolves.toEqual([]);
