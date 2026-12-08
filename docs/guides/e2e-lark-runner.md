@@ -1,7 +1,7 @@
 # E2E-004 飞书受控运行：自托管 macOS runner 运维手册
 
-状态：2026-12-08 起草。工作流 `.github/workflows/e2e-lark-credentialed.yml` 已入库；
-runner 注册、`lark-e2e` 环境配置与首轮验收由运维者按本文完成，完成前该工作流一律
+状态：2026-12-08 起草。工作流 `.github/workflows/e2e-lark-credentialed.yml` 与本文
+同一 PR 提交，合入 dev 后才能触发（顺序见 d)）；runner 注册、`lark-e2e` 环境配置与首轮验收由运维者按本文完成，完成前该工作流一律
 BLOCKED（红）或 NOT-RUN（红），不会出现绿色。
 
 本文用占位符代替真实值：`<org>`、`<repo>`、`<runner-host>`、`<runner-user>`、
@@ -138,6 +138,16 @@ adapter 往返。测试用户的登录是交互式设备授权，托管 runner �
   runner；注销 `lark-cli` 登录并删除其配置，删除 `<runner-user>`。
 
 ## d) 验收
+
+**顺序。** GitHub 只能触发已在 dev 上的工作流文件，所以只有在引入本工作流的 PR 合入
+dev 之后才能触发；runner 与登录可以在合入之前准备好。顺序是：
+
+1. 运维者注册 runner（标签 `lark-e2e`），安装 `lark-cli`，登录测试用户，并通过
+   b) 第 6 步的 `lark-cli auth status --json --verify`；或者负责人决定提前合入；
+2. 把 PR 标为 ready 并合入 dev；
+3. 按下面的步骤触发验收运行。
+
+合入之前 PR 保持草稿。
 
 1. **前置检查。** `lark-e2e` 环境里有 secret `MOBE_E2E_LARK_APP_ID`、
    `MOBE_E2E_LARK_APP_SECRET`，有变量 `MOBE_E2E_LARK_CHAT_ID`，需要时有
