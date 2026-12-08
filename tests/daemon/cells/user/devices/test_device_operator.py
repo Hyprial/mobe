@@ -188,7 +188,7 @@ def test_serving_application_composes_owner_orgfs_from_the_bound_home(tmp_path, 
     from tests.daemon.onboarding.wire.wire_support import commit_test_account
     from tests.support.golden.app import build_golden_daemon, close_golden_daemon, release_determinism
 
-    built = build_golden_daemon(tmp_path, monkeypatch, bound_issuer="https://issuer.example.test")
+    built = build_golden_daemon(tmp_path, monkeypatch, bound_owner=True)
     app = built.app
     try:
         commit_test_account(app.mobe_home, owner=app.owner, issuer=app.user_issuer, user_id=app.user_id)
