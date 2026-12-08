@@ -155,8 +155,8 @@
     ]
    },
    "error": {
-    "code": "SESSION_SUPERSEDED",
-    "message": "actor agent:op:node-1:alpha is now owned by another interactive session"
+    "code": "STALE_SESSION",
+    "message": "interactive session session-bogus no longer owns actor agent:op:node-1:alpha"
    }
   },
   {

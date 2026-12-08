@@ -199,7 +199,8 @@ class OrgCellDocs:
 
         The cell runtime registers every local agent's subject cell when it
         composes, so the owner's path is an edit of that stored document:
-        the next revision with *params*, written over the version read.
+        the next revision with *params* set over the params it holds,
+        written over the version read.
         """
 
         path = f"cells/agent/{agent.cell_id}.json"
@@ -212,10 +213,18 @@ class OrgCellDocs:
         return self.set_params(held, params)
 
     def set_params(self, cell: Cell, params: dict[str, Any]) -> Cell:
-        """Edit the stored document: the next revision with *params*."""
+        """Edit the stored document: the next revision with *params* set.
+
+        Keys the document already holds and *params* does not name stay, as
+        an owner editing one key leaves the others (for a claude member, the
+        ``cell.members`` rules the agent-cell registrar seeded).
+        """
 
         held = self._cells[cell.cell_id]
-        return self._write(held.revised(now_ms=self._tick(), params=params))
+        current = {key: held.param(key) for key in held.params}
+        return self._write(
+            held.revised(now_ms=self._tick(), params={**current, **params})
+        )
 
     def stored_params(self, cell: Cell) -> Any:
         """The ``params`` object of the document as it is stored on OrgFS."""
