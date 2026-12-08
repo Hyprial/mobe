@@ -309,6 +309,8 @@ class UserDeliveryActor:
 
     def _publish(self, command, result):
         attempt = command.operation_id
+        if result.message_id != command.request.message_id:
+            result = UserDeliveryResult(command.request.message_id, False, code=ipc_errors.SUBMIT_OUTCOME_UNKNOWN)
         with self._guard:
             self._receipts[attempt] = (command.fingerprint, None if command.conflicting_attempt else result)
             self._receipts.move_to_end(attempt)
