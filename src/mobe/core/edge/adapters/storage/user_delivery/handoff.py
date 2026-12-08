@@ -5,8 +5,13 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 _LAYOUT = {
+    "owner_pairing": ("slot INTEGER PRIMARY KEY", "fingerprint TEXT NOT NULL", "record TEXT NOT NULL"),
     "identity": ("slot INTEGER PRIMARY KEY", "scope TEXT NOT NULL"),
+    "receiving_origin": ("slot INTEGER PRIMARY KEY", "policy TEXT NOT NULL", "key_id TEXT NOT NULL", "fingerprint TEXT NOT NULL", "lineage TEXT NOT NULL"),
+    "release_origin": ("slot INTEGER PRIMARY KEY", "source TEXT NOT NULL", "successor TEXT NOT NULL",
+                       "fingerprint TEXT NOT NULL", "key_id TEXT NOT NULL"),
     "receiver": ("slot INTEGER PRIMARY KEY", "policy TEXT NOT NULL", "successor TEXT"),
+    "local_copy": ("slot INTEGER PRIMARY KEY", "policy TEXT NOT NULL", "key_id TEXT NOT NULL"),
     "bootstrap_vote": ("slot INTEGER PRIMARY KEY", "proposal TEXT NOT NULL"),
     "receipts": (
         "operation TEXT PRIMARY KEY",

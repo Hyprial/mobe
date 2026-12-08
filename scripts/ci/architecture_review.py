@@ -9,6 +9,9 @@
 # Decision 2026-12-07: when the gate's merge commit carries reproduction inputs that differ from the
 # trusted evaluator's checkout on dev, the review reports those inputs with the merge and base SHAs and
 # asks for a rebase onto current dev; "reproduction not verified" stays for missing or mismatched evidence.
+# Decision 2026-12-08 (owner): the module-boundary ledger is a declared generated output. Its generator
+# prunes the base ledger, so it needs the exact PR base: a `{base}` part of a REGENERATE command is
+# replaced by the verified base SHA. The other groups contain no placeholder and run unchanged.
 """Trusted GitHub event driver. PR code is data: no PR checkout or artifact execution."""
 
 from __future__ import annotations
@@ -44,6 +47,8 @@ REGENERATE = {
     'openapi': ('uv', 'run', '--locked', '--no-sync', 'python', 'scripts/verify/dump_daemon_openapi.py', '--write'),
     'gui': ('node', 'gui/scripts/generate-reference-client.mjs'),
     'cli': ('uv', 'run', '--locked', '--no-sync', 'python', 'scripts/verify/check_cli_help_inventory.py', '--write'),
+    'module-boundary-ledger': ('uv', 'run', '--locked', '--no-sync', 'python', '-I', 'scripts/ci/check_module_boundaries.py',
+                               '--write-pruned-baseline', '--base-ref', '{base}'),
 }
 PROMPT = '''Review this PR in Chinese against the trusted base-branch policy, in order:
 1. What problem is solved? Is a new mechanism necessary? Could existing capability be reused?
@@ -110,7 +115,7 @@ def verify_generated_worktree(base):
         original = {path: subprocess.check_output(['git', 'cat-file', 'blob', 'HEAD:' + path], cwd=ROOT) for path in outputs}
         for path in outputs:
             (ROOT / path).unlink(missing_ok=True)
-        subprocess.run(REGENERATE[group], cwd=ROOT, check=True)
+        subprocess.run(tuple(part.replace('{base}', base) for part in REGENERATE[group]), cwd=ROOT, check=True)
         if stale := [path for path, before in original.items()
                      if not (ROOT / path).is_file() or (ROOT / path).read_bytes() != before]:
             raise ValueError('Generated files do not reproduce: ' + ', '.join(stale))
@@ -366,7 +371,7 @@ def report_for(pull, files):
             label = 'Patch exceeds budget' if contribution > LIMIT else 'Patch contribution'
             findings.append(f'{label}: {path} ({contribution} serialized characters)')
         return {'status': 'split-required',
-                'summary': f'Handwritten diff is {size} characters (budget {LIMIT}); split the PR into a stack. Base each layer on the previous branch and merge from the bottom up.',
+                'summary': f'Handwritten diff is {size} characters (budget {LIMIT}); split the PR into several node pull requests intg/<line> -> dev, each within the budget. Layers merge into intg/<line> after local gates; they do not get a pull request each.',
                 'findings': findings}
     if generated:
         paths = {file['filename'] for file in files}

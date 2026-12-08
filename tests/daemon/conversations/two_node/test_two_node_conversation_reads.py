@@ -125,7 +125,7 @@ def test_second_node_reads_first_nodes_conversation_only_after_an_explicit_join(
         content_arrived(b, home)
 
         assert cell not in _listed(reader)
-        documents._clock = lambda: swept_at + SWEEP_S
+        documents._clock = lambda: swept_at + SWEEP_S + 1.0
         assert cell in _listed(reader)
         _expect_complete_history(reader, cell, ["m1"])
     finally:

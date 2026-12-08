@@ -7,7 +7,9 @@ A parameter or ``self`` attribute annotated with an in-tree class resolves to
 that class's own method, unless the class is extended, is a Protocol/ABC, or
 lacks a concrete definition; those keep the conservative name fallback.
 Relative imports in a package ``__init__`` resolve against the package itself,
-so re-exported annotations reach the defining module.
+so re-exported annotations reach the defining module. OrgNetworkService receives
+an OrgFs protocol in its constructor. Its storage calls also reach matching
+replicated-space implementations when the method name is common elsewhere.
 Existing root/caller/boundary paths live in a reviewed baseline; only a newly
 reachable path fails CI. Runtime owner tracing covers dynamic protocol dispatch
 that this stdlib-only graph cannot resolve.
@@ -34,6 +36,8 @@ IMPORTED_RECEIVER_TYPES = {
         "mobe.core.edge.api.request_catalog.registry.MethodRegistry"
     ),
 }
+ORG_NETWORK_SERVICE = "mobe.core.domain.cells.kinds.org.network.service.OrgNetworkService"
+REPLICATED_SPACES = "mobe.core.edge.adapters.storage.replicated_spaces."
 
 # Exact effect ports from network-daemon-decoupling §8.2.  Calls through an
 # injected receiver resolve conservatively to every matching method name.
@@ -421,6 +425,8 @@ def _resolve_calls(
             edges.add(annotated)
             continue
         candidates = by_short_name.get(parts[-1], set())
+        if function.name.rpartition(".")[0] == ORG_NETWORK_SERVICE and parts[:-1] == ("self", "_fs"):
+            edges.update(method for method in candidates if method.startswith(REPLICATED_SPACES))
         if len(parts) == 2 and parts[0] in {"self", "cls"}:
             same_owner = f"{function.name.rsplit('.', 1)[0]}.{parts[-1]}"
             if same_owner in functions:
