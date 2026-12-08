@@ -123,7 +123,6 @@ from mobe.core.domain.cells.structure.parse import (
     CellStructure,
     parse_structure,
 )
-from mobe.core.app.composition.cell_delivery.approval import legacy_delivery_allowed
 from mobe.core.app.application.messaging.inbox_surface.send_targets import incoming
 from mobe.core.app.application.messaging.inbox_surface.send_targets.incoming import (
     original_owner_copy as original_owner_copy,
@@ -478,7 +477,7 @@ def push_owner_copy(app: Any, request: UserDeliveryRequest) -> UserDeliveryResul
 
     if is_user_id_segment(request.owner):
         return incoming.push_owner_copy(app, request)
-    if not request.owner or request.owner != app.owner or not legacy_delivery_allowed(app):
+    if not request.owner or request.owner != app.owner or not app._legacy_delivery_allowed():
         return None
 
     try:
@@ -509,7 +508,7 @@ def accepts_owner_copy(app: Any, owner: str) -> bool:
 
     if isinstance(owner, str) and is_user_id_segment(owner):
         return incoming.accepts_owner_copy(app, owner)
-    if not owner or owner != getattr(app, "owner", None) or not legacy_delivery_allowed(app):
+    if not owner or owner != getattr(app, "owner", None) or not app._legacy_delivery_allowed():
         return False
     try:
         source = _user_agent_cell(app)

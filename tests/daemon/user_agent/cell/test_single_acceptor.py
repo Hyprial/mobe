@@ -295,10 +295,12 @@ def test_paired_receiver_cannot_reopen_the_old_group_after_losing_its_route(
 ):
     selected = selected_peer
     app = selected.app
+    from mobe.core.app.application import DaemonApplication
     from tests.support.golden import app as golden
 
     monkeypatch.setattr(golden, "OWNER", app.owner)
     old = golden_daemon(user_agent=True)
+    app._legacy_delivery_allowed = lambda: DaemonApplication._legacy_delivery_allowed(app)
     old_cell = user_agent_cell(old.app, {"im": ADAPTER}, connections=(
         {"from": "im", "on": "user", "to": "im", "route": "group"},
         {"from": "im", "on": "user", "to": "im", "route": "dm"},
