@@ -274,10 +274,11 @@ route is configured. This row does not certify an IM route or a human read.
 A retained legacy user Agent does not supply a directory entry. Reading the
 directory does not register a recipient or create an Agent.
 
-The string for the user's end in conversation records is byte-identical to
-the session principal actor the HTTP layer injects (`user:<owner>`): records,
-`conversations.list` peers and history filters never carry a machine's user
-agent address.
+The local HTTP session identifies its operator as `user:<owner>`. When the
+home has a verified binding, Messaging records new operator sends under the
+bound `user:u.<sub>`. History retains the original sender and recipient of
+each message, including messages recorded before binding. An operator reading
+history can therefore see both addresses in the same conversation.
 
 ### Legacy IPC parameter admission
 
