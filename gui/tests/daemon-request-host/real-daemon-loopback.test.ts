@@ -9,9 +9,17 @@
 - The assertions cover served ready/catalog identity, browser session framing,
   a real agent read, a real message read, org refresh and an upstream request id.
 
- * The owning daemon creates its user agent asynchronously. Check that the
- * selector in agent.home-census sees the real record before asserting that
- * the ordinary GUI list is empty.
+ * Decision record (UA1f, 2026-11-18; PR 2941 second review)
+- The daemon creates the owner's user agent (mobe-user) on its own thread
+  after start, but agent.list hides it unless the request sets
+  includeUserAgent: true. The GUI agent read sends no such flag, so the agent
+  list of this owner, who created no agents, stays exactly [] and the
+  assertion also guards that default.
+- That guard holds only once the user agent exists: before it does, [] proves
+  nothing. ps is not HTTP exposed and daemon.status has a closed three-key
+  result, so the test waits through the existing agent.list route with
+  includeUserAgent: true (bounded, USER_AGENT_SETTLE_MS) for the marked row,
+  and only then reads the default list.
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -52,11 +60,11 @@ async function waitForUserAgent(origin: string, headers: Record<string, string>)
   const deadline = Date.now() + USER_AGENT_SETTLE_MS;
   let last: unknown = null;
   while (Date.now() < deadline) {
-    const listed = await call(origin, '/daemon/request/agent.home-census', 'POST',
-      { actor: 'mobe-user' }, headers);
+    const listed = await call(origin, '/daemon/request/agent.list', 'POST',
+      { includeUserAgent: true }, headers);
     last = listed.json;
     const result = listed.json.result as { agents?: Array<Record<string, unknown>> } | undefined;
-    if (listed.status === 200 && result?.agents?.some((row) => row.actor === 'mobe-user')) return;
+    if (listed.status === 200 && result?.agents?.some((row) => row.userAgent === true)) return;
     await delay(200);
   }
   throw new Error(`the daemon never reported its user agent: ${JSON.stringify(last)}`);
