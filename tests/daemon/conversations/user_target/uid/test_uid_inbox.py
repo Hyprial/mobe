@@ -8,13 +8,44 @@ from mobe.core.app.identity.impl.alias_resolver import (
     AliasResolver, PeopleDirectoryAliasSource, StaticAliasSource, VerifiedPeopleBinding,
 )
 from mobe.kernel import DaemonRequestError, ipc_errors
-from tests.daemon.acceptance.acceptance_support import session
+from tests.daemon.acceptance.acceptance_support import boot_like_services, session
 from tests.daemon.conversations.bypass.bypass_support import boot, settle, stored
-from tests.daemon.conversations.user_target.user_target_support import BOUND_TARGET as TARGET, boot_with_bound_owner, pin_owner, send_bound_ipc
+from tests.daemon.conversations.user_target.user_target_support import (
+    BOUND_TARGET as TARGET, boot_with_bound_owner, bound_sender as bound_sender, pin_owner, send_bound_ipc,
+)
 from tests.support.golden.app import ADAPTER, ALPHA, OWNER, OWNER_UID, golden_daemon as golden_daemon
+
 
 def _params(key):
     return {"from": ALPHA, "message": "hello", "summary": "hello", "idempotencyKey": key}
+
+
+def test_same_subject_homes_read_the_same_default_conversation_in_both_directions(
+    golden_daemon, monkeypatch, bound_sender,
+):
+    first = golden_daemon(node="node-1", bound_owner=True)
+    second = golden_daemon(node="node-2", bound_owner=True)
+    assert first.app.mobe_home != second.app.mobe_home
+    _, first_recorder = boot_like_services(first, monkeypatch)
+    _, second_recorder = boot_like_services(second, monkeypatch)
+    inbound = bound_sender(first.app, {**_params("agent-to-owner"), **session(ALPHA)})
+    origin = "ipc" if bound_sender is send_bound_ipc else "daemon"
+    outbound = second.app.handle("message.send", {
+        "from": TARGET, "to": [ALPHA], "summary": "hello", "message": "hello", "idempotencyKey": "owner-to-agent",
+    }, _trusted_message_origin=origin)
+
+    assert inbound["conversationId"] == outbound["conversationId"]
+    for daemon, recorder, sent, sender, recipient in (
+        (first, first_recorder, inbound, ALPHA, TARGET),
+        (second, second_recorder, outbound, TARGET, ALPHA),
+    ):
+        assert sent["deliveries"][0]["accepted"]
+        assert not recorder.run_once().failed
+        history = daemon.app.handle("message.history", {
+            "from": TARGET, "conversationId": sent["conversationId"],
+        }, _trusted_message_origin=origin)
+        entry, = history["entries"]
+        assert (entry["messageId"], entry["from"], entry["to"]) == (sent["messageId"], sender, recipient)
 
 
 def test_durable_local_receipt_and_history_survive_owner_rename(golden_daemon, monkeypatch):
@@ -84,6 +115,33 @@ def test_pinned_identity_mismatch_refuses_even_an_exact_uid(golden_daemon, monke
     settings.write_text(json.dumps(data))
     with pytest.raises(DaemonRequestError) as error:
         app._send_local_user_message(TARGET, _params("wrong-pin"))
+    assert error.value.code == ipc_errors.TARGET_UNRESOLVED
+    assert not booted.daemon.user_delivery.requests
+    assert not app._inbox.pending_messages(TARGET)
+
+
+def test_uid_send_records_once_and_replays_the_original_receipt(golden_daemon, monkeypatch, bound_sender):
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
+    app = booted.app
+    params = {**_params("public"), **session(ALPHA)}
+    first = bound_sender(app, params)
+    entry, = first["deliveries"]
+    assert entry["target"] == TARGET and entry["accepted"] and not entry["queued"]
+    assert stored(app, entry["messageId"])["inbox"]["recipient"] == TARGET
+    assert settle(booted).sources(entry["messageId"]) == ["inbox", "sender_copies"]
+    assert bound_sender(app, params)["deliveries"] == first["deliveries"]
+    assert not booted.daemon.user_delivery.requests
+
+
+def test_uid_send_refuses_lost_binding_without_remote_fallback(golden_daemon, monkeypatch, bound_sender):
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
+    app = booted.app
+    settings = app.mobe_home / "settings.json"
+    data = json.loads(settings.read_text())
+    del data["homeAccount"]
+    settings.write_text(json.dumps(data))
+    with pytest.raises(DaemonRequestError) as error:
+        bound_sender(app, {**_params("lost"), **session(ALPHA)})
     assert error.value.code == ipc_errors.TARGET_UNRESOLVED
     assert not booted.daemon.user_delivery.requests
     assert not app._inbox.pending_messages(TARGET)
