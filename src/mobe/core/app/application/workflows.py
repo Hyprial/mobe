@@ -6,6 +6,7 @@ from collections.abc import Mapping
 import time
 from types import MappingProxyType
 from typing import Any, TYPE_CHECKING
+from mobe.identity import IdentityRecordError, read_home_binding
 from mobe.kernel import ipc_errors
 from mobe.kernel import DaemonRequestError
 from mobe.core.domain.pac.workflows.runtime.types import WorkflowServiceError
@@ -88,7 +89,8 @@ class _WorkflowSurfaceMixin:
                 if method.endswith("stop")
                 else self._workflow_service.restart_worker
             )
-            return operation(graph_id=graph_id, actor_name=actor_name, actor=caller)
+            return operation(graph_id=graph_id, actor_name=actor_name,
+                             actor=self._workflow_creator(caller, graph_id))
         except WorkflowServiceError as error:
             raise DaemonRequestError(error.code, str(error)) from error
 
@@ -98,9 +100,11 @@ class _WorkflowSurfaceMixin:
         yaml_text = _required_string(params.get("yaml"), "yaml")
         source = self._workflow_caller(params)
         try:
+            bound_creator = self._workflow_creator(source)
             result = self._workflow_service.start(
                 yaml_text=yaml_text, sender=source,
                 operation_key=params.get("operationKey"),
+                prior_sender=bound_creator if bound_creator != source else None,
             )
             return _with_acting_principal(result, source)
         except WorkflowServiceError as error:
@@ -189,7 +193,7 @@ class _WorkflowSurfaceMixin:
             planner_owner = resolved_node_owner(
                 store, store.node(graph_id, predecessor["from_node"]), self._workflow_agent_reader()
             )
-            if source not in (graph["created_by"], planner_owner):
+            if source not in (graph["created_by"], planner_owner) and self._workflow_creator(source) != graph["created_by"]:
                 raise PacError(
                     ipc_errors.CALLER_NOT_AUTHORIZED,
                     "only the creator or corresponding planner may preview expansion",
@@ -397,7 +401,7 @@ class _WorkflowSurfaceMixin:
                     viewer=None if all_callers or caller == canonical_user_uri(self.owner) else caller)
             run_id = _required_string(params.get("runId"), "runId")
             if method == "workflow.cancel":
-                return self._workflow_service.cancel(run_id=run_id, actor=caller)
+                return self._workflow_service.cancel(run_id=run_id, actor=self._workflow_creator(caller, run_id))
             if method == "workflow.node.inspect" and self._remote_workflow is not None:
                 forwarded = self._remote_workflow.forward(method, params, caller)
                 if forwarded is not None:
@@ -522,7 +526,7 @@ class _WorkflowSurfaceMixin:
                 config=HeldReminderConfig.from_environment(),
                 scheduler=self._maintenance_scheduler,
                 creator_exists=self._held_reminder_creator_exists,
-                operator_route=self._held_reminder_operator_route(),
+                operator_route=self._held_reminder_operator_route,
                 wake_delivery=lambda: workflow.submit_timer(
                     time.time_ns() // 1_000_000
                 ),
@@ -577,15 +581,45 @@ class _WorkflowSurfaceMixin:
         if principal is not None and principal[:2] != (self.owner, self.node_id):
             return True
         try:
-            return bool(self.agents.exists(actor))
+            record = self.agents.get(actor)
+            return record is not None and (principal is None or record.uri == actor)
         except Exception:  # noqa: BLE001 - an unreadable registry proves nothing
             return True
 
     def _held_reminder_operator_route(self) -> str | None:
+        uid = self._bound_inbox_uid()
+        if uid is not None:
+            return canonical_user_uri(uid)
         try:
-            return canonical_user_uri(self.owner)
-        except ValueError:
+            if read_home_binding(self.mobe_home, pinned_only=True) is None:
+                return canonical_user_uri(self.owner)
+        except (IdentityRecordError, OSError, ValueError):
             return None
+        return None
+
+    def _pac_user_inbox_route(self, recipient: str, sender: str):
+        """Keep the planned sender in local custody when no local agent owns the notification."""
+        from mobe.core.app.application.messaging.inbox_surface.send_targets.uid import bound_inbox_target, inbox_route
+        if recipient != bound_inbox_target(self, (recipient,)):
+            return None
+        principal = parse_agent_uri(sender)
+        if principal is not None and principal[:2] == (self.owner, self.node_id):
+            current = self.agents.get(sender)
+            if current is not None and current.uri == sender:
+                return None
+        return inbox_route(self, recipient, bound_target=recipient)
+
+    def _workflow_creator(self, caller: str, graph_id: str | None = None) -> str:
+        """Match the verified local operator to the creator already recorded on a graph."""
+        if caller != canonical_user_uri(self.owner):
+            return caller
+        uid = self._bound_inbox_uid()
+        if uid is None:
+            return caller
+        bound = canonical_user_uri(uid)
+        if graph_id is not None and not self._workflow_service.created_by(graph_id, bound):
+            return caller
+        return bound
 
     def _workflow_caller(self, params: JsonObject) -> str:
         actor = params.get("actor")

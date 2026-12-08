@@ -47,6 +47,12 @@
 #   `dirty_for` and `intra_allowed` stay in this file: the tests patch
 #   `DIRTY_DELIVERY` and `INTRA_DOMAIN_ALLOWANCES` on the gate module, and the
 #   readers must look the tables up there.
+# - `--write-pruned-baseline --base-ref <full sha>` IS THE GENERATOR of the ledger, which is a
+#   declared generated output (the decision record is in module_boundaries_mrules.py). The PR
+#   gate deletes the file and runs this, so the mode reads NO ledger from the tree: it audits
+#   the tree, takes the rows from the base commit and writes the base rows the audit still
+#   reports. A finding the base ledger does not hold has no generated output and fails: a new
+#   identity needs a reviewed row, which a generator must not invent.
 # - LOADED TWO WAYS. CI runs this file as a script, so `sys.path[0]` is
 #   `scripts/ci` and a plain `import module_boundaries_*` resolves. The tests
 #   load the entry by path (`importlib.util.spec_from_file_location`), where
@@ -744,13 +750,59 @@ def scan(root: Path, base_ref: str | None = None, *, sync_baseline_targets: bool
     return report
 
 
+def write_pruned_baseline(root: Path, base_ref: str | None) -> dict:
+    """Write the generated ledger: the rows of the base ledger the tree still reports.
+
+    The ledger on disk is not read. The base ledger must exist and every finding of the
+    tree must be one of its rows; otherwise nothing is written and the report says why.
+    """
+
+    root = root.resolve()
+    report = audit_tree(root)
+    try:
+        if base_ref is None:
+            raise ValueError("--write-pruned-baseline requires --base-ref <full commit SHA>")
+        base = mrules.read_git_ledger(root, base_ref)
+        if base is None:
+            raise ValueError(f"module boundary base {base_ref} has no ledger; there is nothing to prune")
+    except ValueError as error:
+        report["violations"].append({"kind": mrules.INVALID_LEDGER, "detail": str(error)})
+        report.update(baseline=None, status="FAIL")
+        return report
+    live = mrules.live_occurrences(report)
+    unknown = live - mrules.ledger_counts(base)
+    report["violations"] = [row for row in report["violations"] if row["kind"] not in mrules.EDGE_RULES]
+    report["violations"].extend(
+        {"kind": mrules.NEW_VIOLATION, "rule": key[0], "from": key[1], "source": key[1],
+         "forbidden": key[2], "count": count} for key, count in sorted(unknown.items()))
+    kept = sum(1 for key in base if live[key])
+    report["baseline"] = {"mode": "prune", "baseEntries": len(base), "entries": kept,
+                          "removed": len(base) - kept, "growth": {}}
+    if report["violations"] or report["unknownDynamicCalls"]:
+        report["status"] = "FAIL" if report["violations"] else "BLOCKED"
+        return report
+    path = mrules.ledger_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(mrules.render_ledger(mrules.pruned_entries(base, live)), encoding="utf-8")
+    report["status"] = "PASS"
+    return report
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--output", type=Path)
     parser.add_argument("--base-ref", help="exact Git event-base commit SHA for the ledger comparison")
     parser.add_argument("--sync-baseline-targets", action="store_true", help="refresh drifted targets and witnesses on a passing scan")
+    parser.add_argument("--write-pruned-baseline", action="store_true",
+                        help="write the generated ledger: the base rows the tree still reports (needs --base-ref)")
     args = parser.parse_args()
+    if args.write_pruned_baseline:
+        report = write_pruned_baseline(args.root, args.base_ref)
+        print(json.dumps({key: report[key] for key in ("status", "filesCovered", "baseline", "unknownDynamicCalls")}, ensure_ascii=False))
+        for row in report["violations"]:
+            print(mrules.describe(row) or f"{row['kind']}: {row.get('path', '-')}:{row.get('line', 0)} {row.get('detail', '')}".rstrip(), file=sys.stderr)
+        return int(report["status"] != "PASS")
     report = scan(args.root, args.base_ref, sync_baseline_targets=args.sync_baseline_targets)
     text = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
     for row in (*report["violations"], *report["mDiagnostics"]):

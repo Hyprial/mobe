@@ -127,8 +127,9 @@ def stop_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):  # type: ignore[n
             config, platform=platform, runner=runner, uid=501, username="user"
         )
         if installed:
-            manager.unit_path.parent.mkdir(parents=True)
+            manager.unit_path.parent.mkdir(parents=True, mode=0o700)
             manager.unit_path.write_text(manager._rendered(), encoding="utf-8")
+            manager.unit_path.chmod(0o644)
         monkeypatch.setattr(service_module, "_service_manager", lambda: manager)
         return manager, runner
 

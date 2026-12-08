@@ -1,8 +1,8 @@
 """A real daemon start runs the user agent ensure after ``daemon.ready``.
 
 An isolated home with an owner and no agents (the upgrade path): the ensure
-creates this machine's user agent; ``agent.list`` hides it by default and
-shows it with ``includeUserAgent: true``.  Live test: it
+creates this machine's user agent. ``agent.list`` omits it and ``agent.get``
+can inspect its record by name. Live test: it
 starts a real daemon, so it runs in CI, not on a developer machine.
 """
 
@@ -49,9 +49,8 @@ def test_a_started_daemon_runs_the_ensure_after_ready() -> None:
         assert USER_AGENT_NAME not in {
             row["actor"] for row in harness.ipc("agent.list", {})["agents"]
         }
-        listed = harness.ipc("agent.list", {"includeUserAgent": True})
-        rows = {row["actor"]: row for row in listed["agents"]}
-        assert rows[USER_AGENT_NAME]["capabilities"] == {"template": "user"}
+        row = harness.ipc("agent.get", {"name": USER_AGENT_NAME})["agent"]
+        assert row["capabilities"] == {"template": "user"}
     finally:
         if harness.daemon is not None:
             harness.stop_daemon()
