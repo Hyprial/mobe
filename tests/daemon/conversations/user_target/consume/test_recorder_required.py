@@ -16,9 +16,11 @@ from __future__ import annotations
 import pytest
 
 from mobe.core.domain.messaging.inbox import DEFAULT_HOLD_TTL_MS
-from tests.daemon.acceptance.acceptance_support import HOUR_MS, send
+from tests.daemon.acceptance.acceptance_support import HOUR_MS, send, session
 from tests.daemon.conversations.bypass.bypass_support import settle, stored
-from tests.daemon.conversations.user_target.user_target_support import boot_with_user_agent
+from tests.daemon.conversations.user_target.user_target_support import (
+    BOUND_TARGET, boot_with_bound_owner, boot_with_user_agent, bound_sender as bound_sender,
+)
 from tests.support.golden.app import ADAPTER, ALPHA, OWNER_USER, golden_daemon as golden_daemon
 from tests.support.identity.cell_push import bind_user_agent, fail_chats
 
@@ -124,3 +126,28 @@ def test_a_placeholder_recorded_before_its_push_went_out_is_acked_by_the_retry(
 
     assert again["deliveries"][0]["pushed"] is True
     assert app._inbox.pending_messages(OWNER_USER) == ()
+
+
+@pytest.mark.parametrize("recorder", ["absent", "closed"])
+def test_bound_uid_keeps_the_original_message_until_a_recorder_can_ack_it(
+    golden_daemon, monkeypatch, bound_sender, recorder,
+):
+    if recorder == "closed":
+        booted = boot_with_bound_owner(golden_daemon, monkeypatch, user_agent=True)
+        daemon = booted.daemon
+        daemon.app._conversation_recorder_closed = True
+    else:
+        daemon = golden_daemon(bound_owner=True, user_agent=True)
+        assert getattr(daemon.app, "_conversation_recorder", None) is None
+    app = daemon.app
+    bind_user_agent(app, ADAPTER)
+    params = {**session(ALPHA), "summary": "recorder offline", "message": "keep this message",
+              "idempotencyKey": "recorder-offline"}
+    first = bound_sender(app, params)
+    delivery, = first["deliveries"]
+    assert delivery["accepted"] and delivery["target"] == BOUND_TARGET
+    assert not delivery["pushed"]
+    assert bound_sender(app, params)["deliveries"] == [delivery]
+    assert [row.message_id for row in app._inbox.pending_messages(BOUND_TARGET)] == [first["messageId"]]
+    assert set(stored(app, first["messageId"])) == {"inbox", "sender_copies"}
+    assert not daemon.gateway.calls and not daemon.user_delivery.requests
