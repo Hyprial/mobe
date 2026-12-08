@@ -179,3 +179,56 @@ def test_lookup_queries_original_only_and_cannot_admit_a_new_operation(peer):
         assert receipt(request) is None
     finally:
         app._owner_device_endpoint.close()
+
+
+def test_cold_same_subject_different_issuer_cannot_read_original_from_shared_state(peer, tmp_path):
+    from tests.daemon.onboarding.wire.wire_support import commit_test_account
+    from mobe.identity import read_device_record, write_device_record
+
+    bind_local_approvals(peer)
+    _select(peer)
+    app = peer.app
+    request = peer.request("issuer-scoped")
+    DaemonApplication._start_owner_device_endpoint(app, peer.net, peer.keys)
+    assert DaemonApplication._submit_owner_device_copy(app, request).accepted
+    app._owner_device_endpoint.close()
+    other = SimpleNamespace(**vars(app))
+    other.mobe_home = tmp_path / "other-home"
+    other.user_issuer = "https://another-issuer.example.test"
+    commit_test_account(other.mobe_home, owner=app.owner, issuer=other.user_issuer, user_id=app.user_id)
+    write_device_record(other.mobe_home, read_device_record(app.mobe_home))
+    other._bound_inbox_uid = lambda: DaemonApplication._bound_inbox_uid(other)
+    DaemonApplication._start_owner_device_endpoint(other, peer.net, peer.keys)
+    try:
+        assert DaemonApplication._original_owner_device_copy(other, request) is None
+        assert peer.gateway.count() == 1
+    finally:
+        other._owner_device_endpoint.close()
+
+
+def test_unscoped_history_needs_the_original_signed_receipt_before_reuse(peer):
+    from dataclasses import asdict
+    from mobe.core.app.composition.cell_delivery.peer import compose_outbound_attempts
+    from mobe.core.domain.cells.kinds.user.interface import operation_identity
+    from mobe.core.runtime.ports.interface import UserDeliveryResult
+
+    bind_local_approvals(peer)
+    permit = _select(peer)
+    app = peer.app
+    request = peer.request("legacy-receipt")
+    identity = operation_identity(request)
+    legacy = compose_outbound_attempts(app)
+    legacy.reserve(*identity, permit.selection.document())
+    legacy.settle(*identity, asdict(UserDeliveryResult(request.message_id, True, native_message_id="unverified")))
+    DaemonApplication._start_owner_device_endpoint(app, peer.net, peer.keys)
+    try:
+        assert DaemonApplication._original_owner_device_copy(app, request) is None
+        assert DaemonApplication._submit_owner_device_copy(app, request).code == ipc_errors.SUBMIT_OUTCOME_UNKNOWN
+        assert peer.gateway.count() == 0
+        service = app._owner_device_endpoint.current(request.owner)
+        assert service.deliver_confirmed(request, permit.selection.document()).native_message_id == "posted-1"
+        assert DaemonApplication._submit_owner_device_copy(app, request).native_message_id == "posted-1"
+        assert DaemonApplication._original_owner_device_copy(app, request).native_message_id == "posted-1"
+        assert peer.gateway.count() == 1
+    finally:
+        app._owner_device_endpoint.close()

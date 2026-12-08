@@ -17,6 +17,7 @@ from mobe.core.runtime.ports.interface import (
     UserDeliveryRequest,
     UserDeliveryResult,
 )
+from mobe.identity import normalize_issuer, read_device_record
 from mobe.kernel import ipc_errors
 
 from .owner import local_signing_identity
@@ -217,9 +218,16 @@ class SelectedDeviceSender:
         return None
 
 
-def compose_outbound_attempts(app):
+def signed_sender_scope(app):
+    device = read_device_record(app.mobe_home)
+    if device is None or not device.device_uid or device.owner != app.owner or not app.user_id or not app.user_issuer:
+        raise HandoffError("serving device identity is unavailable")
+    return "user:u." + app.user_id, normalize_issuer(app.user_issuer), "d." + device.device_uid
+
+
+def compose_outbound_attempts(app, *, scope=None):
     return OutboundAttempts(
-        SqliteDeliveryRows(app.state_dir / "user-push-attempts.sqlite3", OutboundAttempts.tables)
+        SqliteDeliveryRows(app.state_dir / "user-push-attempts.sqlite3", OutboundAttempts.tables), scope=scope,
     )
 
 
@@ -233,6 +241,6 @@ def compose_selected_sender(app, session, keys):
     return SelectedDeviceSender(
         session,
         keys,
-        compose_outbound_attempts(app),
+        compose_outbound_attempts(app, scope=signed_sender_scope(app)),
         signing_identity,
     )
