@@ -1,4 +1,3 @@
-# mobe-unbounded-wait-allow: get - _OWN_LAUNCH.get reads the calling context's ContextVar; it is not a queue or future wait
 """An agent's own cell member: the one harness ``lifecycle.start`` runs (I6-5).
 
 Decision notes:
