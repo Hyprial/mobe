@@ -3,7 +3,7 @@ film: 5
 title: 删除动态
 actors: [Alice, 小周]
 prototype: preview.html
-prototype_sha256: 2cffd8f34a72f15f7e2988306a717bd7e0927b89acbe22da57464271a900b10e
+prototype_sha256: 52e560f32ae5ab235c687a87f5cbda0e82205467f486eb80c28f6b2885e76bae
 interaction_plan: recording-plan.json
 capture: record.cjs
 footage: public/withdraw-post.webm

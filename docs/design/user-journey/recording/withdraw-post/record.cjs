@@ -23,7 +23,7 @@ const source = path.resolve(
   hash = (p) =>
     crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex");
 const sourceSha = hash(source),
-  expected = "2cffd8f34a72f15f7e2988306a717bd7e0927b89acbe22da57464271a900b10e";
+  expected = "52e560f32ae5ab235c687a87f5cbda0e82205467f486eb80c28f6b2885e76bae";
 assert.equal(
   sourceSha,
   expected,
@@ -338,7 +338,11 @@ async function deleted(page, event) {
     );
     const dialog = a.getByRole("dialog", { name: "删除动态确认" });
     e = await visible("delete.confirmation.visible", a, dialog);
-    cue("cancel-first", e, "先看清删除影响，\n再取消。", 4);
+    assert.equal(
+      (await dialog.innerText()).replace(/\s+/g, " ").trim(),
+      "删除这条动态？ 删除后不能重新发布。 取消 确认删除",
+    );
+    cue("cancel-first", e, "删除后不能重新发布。", 4);
     await photo(a, "01-confirm-cancel");
     const before = await snapshot(a);
     await waitUntil(10);
