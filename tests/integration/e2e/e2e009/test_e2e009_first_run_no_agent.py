@@ -40,7 +40,7 @@ class FakeDaemon:
         state = root / "state"
         state.mkdir()
         with sqlite3.connect(state / "agents.sqlite3") as connection:
-            connection.execute("CREATE TABLE agents (actor TEXT PRIMARY KEY)")
+            connection.execute("CREATE TABLE agents (actor TEXT PRIMARY KEY, capabilities TEXT DEFAULT '{}')")
         self.calls = calls
         self.env = {"MOBE_HOME": "/nonexistent", "HARNESS_STATE_DIR": "/nonexistent"}
 
@@ -116,8 +116,8 @@ def test_an_agent_created_by_first_run_fails_the_scenario(runner, monkeypatch, t
         runner.run(report, tmp_path, tmp_path / "mobe")
 
 
-@pytest.mark.parametrize("actor", ["default", "squire", "implicit-test-agent"])
-def test_any_hidden_registry_row_fails_the_scenario(runner, tmp_path, actor) -> None:
+@pytest.mark.parametrize("actor", ["default", "squire", "implicit-test-agent", "mobe-user"])
+def test_an_unexpected_hidden_registry_row_fails_the_scenario(runner, tmp_path, actor) -> None:
     daemon = FakeDaemon(tmp_path, [])
     with sqlite3.connect(tmp_path / "state" / "agents.sqlite3") as connection:
         connection.execute("INSERT INTO agents (actor) VALUES (?)", (actor,))
@@ -150,6 +150,15 @@ def test_a_retired_command_that_still_runs_fails_the_scenario(
         runner._assert_retired_surface(
             Path("mobe"), {"MOBE_HOME": "/nonexistent"}
         )
+
+
+def test_a_reserved_user_agent_is_also_forbidden_on_a_fresh_home(runner, tmp_path) -> None:
+    daemon = FakeDaemon(tmp_path, [])
+    with sqlite3.connect(tmp_path / "state" / "agents.sqlite3") as connection:
+        connection.execute("INSERT INTO agents (actor, capabilities) VALUES (?, ?)",
+                           ("mobe-user", json.dumps({"template": "user"})))
+    with pytest.raises(AssertionError, match="mobe-user"):
+        runner._assert_nothing_was_created(daemon, "first init")
 
 
 def test_an_old_step_id_that_is_still_accepted_fails_the_scenario(

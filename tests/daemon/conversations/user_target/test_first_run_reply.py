@@ -1,18 +1,7 @@
-"""The first-run attempt confirms an Agent's reply delivered to the bound UID.
+"""FirstRun confirms the original reply after recorder acknowledgement and restart.
 
-In-process mirror of
-``tests/integration/request_http/onboarding/test_first_run_reply_http.py``:
-the real ``FirstRunAttemptService`` with the daemon's own send and reply
-authorities (``first_run.selection``) over the golden application. Agent
-selection and the login epoch are fixed fakes; the HTTP surface and the
-identity registry are not under test here.
-
-The reply is delivered to this node's bound ``user:u.<sub>`` inbox, pending
-until the recorder records it and acknowledges it.  Confirmation reads the
-retained durable row, so it holds both before and after that ack.
-
-The local UID inbox keeps the reply path available without a legacy user
-agent or adapter route.
+The golden daemon uses its real inbox, recorder, reply authority and attempt store.
+The fixture fixes the agent selection and login epoch.
 """
 
 from __future__ import annotations
