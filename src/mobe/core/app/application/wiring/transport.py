@@ -814,6 +814,7 @@ class _WiringTransportMixin:
             node_id=self.node_id,
             ledger=UserDeliveryLedger(self.state_dir / "user-deliveries.json"),
             owner_push=self._push_owner_copy,
+            owner_receipt=self._original_owner_copy,
             owns=self._accepts_owner_copy,
             logger=lambda level, event, **fields: self._log(
                 level, "user-delivery", event, **fields
