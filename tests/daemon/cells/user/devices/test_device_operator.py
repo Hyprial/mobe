@@ -38,14 +38,14 @@ class Application(_IpcDispatchMixin, _WiringServicesMixin):
 
 @pytest.fixture
 def owner_app(tmp_path, monkeypatch):
-    from mobe.core.app.identity import operator
+    from mobe.core.edge.api.ipc import router
 
     home = tmp_path / "owner"
     commit(home)
     app = Application(home, LocalOrgFs(author="user:alice"))
     with IdentityTransactionLock.acquire(home):
         ensure_login_cell(home, app.state_dir, read_identity_snapshot(home))
-    monkeypatch.setattr(operator, "process_parent_pid", {1003: 1002, 1002: 1}.get)
+    monkeypatch.setattr(router, "process_parent_pid", {1003: 1002, 1002: 1}.get)
     return app
 
 
@@ -184,7 +184,7 @@ def test_interrupted_orgfs_append_retries_only_the_original_event(owner_app, mon
 
 
 def test_serving_application_composes_owner_orgfs_from_the_bound_home(tmp_path, monkeypatch):
-    from mobe.core.app.identity import operator
+    from mobe.core.edge.api.ipc import router
     from tests.daemon.onboarding.wire.wire_support import commit_test_account
     from tests.support.golden.app import build_golden_daemon, close_golden_daemon, release_determinism
 
@@ -195,7 +195,7 @@ def test_serving_application_composes_owner_orgfs_from_the_bound_home(tmp_path, 
         with IdentityTransactionLock.acquire(app.mobe_home):
             ensure_login_cell(app.mobe_home, app.state_dir, read_identity_snapshot(app.mobe_home))
         app._ipc_peer.pid = 1003
-        monkeypatch.setattr(operator, "process_parent_pid", {1003: 1}.get)
+        monkeypatch.setattr(router, "process_parent_pid", {1003: 1}.get)
         previous = local_state(app)
         assert previous["state"] == "absent"
         identity = CellIdentity("user:u." + app.user_id, app.user_issuer, "user:" + app.owner, True)

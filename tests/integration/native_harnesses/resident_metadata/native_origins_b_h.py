@@ -422,7 +422,6 @@ NATIVE_ORIGINS_PART = {
     "core/edge/adapters/storage/replicated_spaces/membership/snapshot/__init__.py": ("resident", ("new-module: compute committed OrgFS member rows and revision (db853e4cac)",)),
     "core/runtime/ports/storage.py": ("resident", ("new-module: committed OrgFS member snapshot types (db853e4cac)",)),
     "core/app/composition/cell_delivery/approval.py": ("resident", ("new-module: corroborate owner approvals against the bound login and owner-home device records",)),
-    "core/app/identity/operator.py": ("resident", ("new-module: shared local operator IPC and process ancestry admission",)),
     "core/edge/api/request_catalog/identity/binding/device.py": ("resident", ("new-module: local operator device status and approval methods",)),
     "core/app/composition/cell_delivery/receiver/selection.py": ("resident", ("new-module: apply paired owner votes to the first UC08 receiving selection",)),
     "core/app/composition/cell_delivery/records.py": ("resident", ("new-module: persist and verify owner device events in User Cell homes",)),

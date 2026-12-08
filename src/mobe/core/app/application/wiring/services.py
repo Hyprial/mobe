@@ -27,10 +27,9 @@ class _WiringServicesMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
 
     def _admit_owner_device(self, params, origin):
-        from mobe.core.app.identity.operator import is_local_operator
         from mobe.kernel import DaemonRequestError, ipc_errors
 
-        if not is_local_operator(self, params, origin):
+        if not self._is_local_operator(params, origin):
             raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "Device membership requires local operator IPC.")
 
     def _local_owner_device_state(self, params):

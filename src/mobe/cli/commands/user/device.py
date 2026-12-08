@@ -1,12 +1,13 @@
 """Inspect and explicitly approve a signed device event for this owner home."""
 
+from io import FileIO
 import json
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
-from mobe.cli.commands.agent.provider.commands import refuse_owner_key_in_worker_shell
+from mobe.cli.commands.common.support import require_operator_shell
 from mobe.cli.commands.common.groups import group
 from mobe.cli.commands.common.services import get_services
 from mobe.cli.output import CliResult
@@ -21,12 +22,12 @@ def _state_summary(data):
     return f"{data['device']} {data['state']} (local, login generation {data['loginGeneration']})"
 
 
-def _device_request(method, parameters, json_output, render=_state_summary):
+def _device_request(perform, json_output, render=_state_summary):
     services = get_services()
 
     def operation():
-        refuse_owner_key_in_worker_shell(services, command_label="user device")
-        result = services.runtime.request(method, parameters())
+        require_operator_shell(services, "user device")
+        result = perform(services.runtime)
         return CliResult({"ok": True, **result}, render=render)
 
     services.runtime.execute(operation, json_output=json_output)
@@ -39,7 +40,7 @@ _JsonOutput = Annotated[bool, typer.Option("--json", help="Write the result as a
 @device_app.command("status")
 def status(device: _Device, json_output: _JsonOutput = False):
     """Read this device's locally corroborated state and current login generation."""
-    _device_request("user.device.status", lambda: {"device": device}, json_output)
+    _device_request(lambda runtime: runtime.request("user.device.status", {"device": device}), json_output)
 
 
 @device_app.command("approve")
@@ -51,7 +52,7 @@ def approve(
     """Approve the exact device, key, generation and state in the signed event."""
     def parameters():
         try:
-            with event_file.open("rb") as stream:
+            with FileIO(event_file, mode="r") as stream:
                 data = stream.read(65537)
             if len(data) > 65536:
                 raise ValueError
@@ -60,7 +61,7 @@ def approve(
             raise get_services().CliError(codes.INVALID_ARGUMENT, "A readable signed device JSON event is required.") from error
         return {"event": event, "loginGeneration": login_generation}
 
-    _device_request("user.device.approve", parameters, json_output)
+    _device_request(lambda runtime: runtime.request("user.device.approve", parameters()), json_output)
 
 
 @device_app.command("register-local")
@@ -73,9 +74,9 @@ def register_local(
     json_output: _JsonOutput = False,
 ):
     """Sign and approve one membership event for this provisioned local device."""
-    _device_request("user.device.registerLocal", lambda: {
+    _device_request(lambda runtime: runtime.request("user.device.registerLocal", {
         "device": device, "state": state, "keyId": key_id, "generation": generation, "loginGeneration": login_generation,
-    }, json_output)
+    }), json_output)
 
 
 _LoginGeneration = Annotated[int, typer.Option("--login-generation", min=1, help="Generation from user device status.")]
@@ -92,23 +93,19 @@ def pairing_propose(
     login_generation: _LoginGeneration, json_output: _JsonOutput = False,
 ):
     """Show the first device's public pairing proposal and fingerprint."""
-    _device_request("user.device.pairing.propose", lambda: {
+    _device_request(lambda runtime: runtime.request("user.device.pairing.propose", {
         "device": device, "keyId": key_id, "loginGeneration": login_generation,
-    }, json_output, _public_record)
+    }), json_output, _public_record)
 
 
-def _pair_from_file(action, record_file, fingerprint, login_generation, json_output):
-    def parameters():
-        try:
-            with record_file.open(encoding="utf-8") as stream:
-                envelope = json.load(stream)
-            if not isinstance(envelope, dict) or not isinstance(envelope.get("record"), dict):
-                raise ValueError
-        except (OSError, ValueError) as error:
-            raise get_services().CliError(codes.INVALID_ARGUMENT, "A readable pairing result with a public record is required.") from error
-        return {"record": envelope["record"], "fingerprint": fingerprint, "loginGeneration": login_generation}
-
-    _device_request(f"user.device.pairing.{action}", parameters, json_output, _public_record)
+def _pair_parameters(record_file, fingerprint, login_generation):
+    try:
+        envelope = json.loads(record_file.read_text(encoding="utf-8"))
+        if not isinstance(envelope, dict) or not isinstance(envelope.get("record"), dict):
+            raise ValueError
+    except (OSError, ValueError) as error:
+        raise get_services().CliError(codes.INVALID_ARGUMENT, "A readable pairing result with a public record is required.") from error
+    return {"record": envelope["record"], "fingerprint": fingerprint, "loginGeneration": login_generation}
 
 
 @pairing_app.command("confirm")
@@ -117,7 +114,9 @@ def pairing_confirm(
     fingerprint: _Fingerprint, login_generation: _LoginGeneration, json_output: _JsonOutput = False,
 ):
     """Confirm the first device's pairing proposal and return its signed confirmation."""
-    _pair_from_file("confirm", record_file, fingerprint, login_generation, json_output)
+    _device_request(lambda runtime: runtime.request(
+        "user.device.pairing.confirm", _pair_parameters(record_file, fingerprint, login_generation),
+    ), json_output, _public_record)
 
 
 @pairing_app.command("join")
@@ -126,7 +125,9 @@ def pairing_join(
     fingerprint: _Fingerprint, login_generation: _LoginGeneration, json_output: _JsonOutput = False,
 ):
     """Pin the first device's confirmed pairing record on this device."""
-    _pair_from_file("join", record_file, fingerprint, login_generation, json_output)
+    _device_request(lambda runtime: runtime.request(
+        "user.device.pairing.join", _pair_parameters(record_file, fingerprint, login_generation),
+    ), json_output, _public_record)
 
 
 _Revision = Annotated[int, typer.Option("--expect-revision", min=1, help="Current User Cell revision.")]
@@ -145,17 +146,16 @@ def receiver_vote(
     login_generation: _LoginGeneration, json_output: _JsonOutput = False,
 ):
     """Sign a vote for the paired first device and its named route at this revision."""
-    _device_request("user.device.receiver.vote", lambda: _receiver_choice(
+    _device_request(lambda runtime: runtime.request("user.device.receiver.vote", _receiver_choice(
         adapter, route, expect_revision, fingerprint, login_generation,
-    ), json_output, _public_record)
+    )), json_output, _public_record)
 
 
 def _read_votes(paths, choice):
     approvals = {}
     for path in paths:
         try:
-            with path.open(encoding="utf-8") as stream:
-                vote = json.load(stream)
+            vote = json.loads(path.read_text(encoding="utf-8"))
             selection, proof = vote["selection"], vote["approval"]
             if vote["expectRevision"] != choice["expectRevision"] or any(
                 selection[name] != choice[name] for name in ("adapter", "route")
@@ -186,4 +186,4 @@ def receiver_select(
             choice["approvals"] = _read_votes(approval_file, choice)
         return choice
 
-    _device_request("user.device.receiver.select", parameters, json_output, _public_record)
+    _device_request(lambda runtime: runtime.request("user.device.receiver.select", parameters()), json_output, _public_record)

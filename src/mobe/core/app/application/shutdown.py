@@ -59,6 +59,7 @@ _TURN_HOOK_CLOSE_TIMEOUT = TURN_HOOK_CLOSE_TIMEOUT_SECONDS
 _CLOSE_UNBUDGETED_STEPS = (
     ("ipc-server", "closes a listening socket"),
     ("reserve-fd", "a single os.close"),
+    ("owner-device-endpoint", "query registration drains for up to 5s, then undeclares the native listener without a shared deadline"),
     ("ipc-clients", "closes accepted sockets already marked closing"),
     ("socket-file", "one unlink"),
     ("daemon-json", "one unlink"),
