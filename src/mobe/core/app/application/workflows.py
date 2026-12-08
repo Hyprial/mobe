@@ -6,7 +6,6 @@ from collections.abc import Mapping
 import time
 from types import MappingProxyType
 from typing import Any, TYPE_CHECKING
-from mobe.identity import IdentityRecordError, read_home_binding
 from mobe.kernel import ipc_errors
 from mobe.kernel import DaemonRequestError
 from mobe.core.domain.pac.workflows.runtime.types import WorkflowServiceError
@@ -100,11 +99,11 @@ class _WorkflowSurfaceMixin:
         yaml_text = _required_string(params.get("yaml"), "yaml")
         source = self._workflow_caller(params)
         try:
-            bound_creator = self._workflow_creator(source)
+            creator = self._workflow_creator(source)
             result = self._workflow_service.start(
-                yaml_text=yaml_text, sender=source,
+                yaml_text=yaml_text, sender=creator,
                 operation_key=params.get("operationKey"),
-                prior_sender=bound_creator if bound_creator != source else None,
+                prior_sender=source if creator != source else None,
             )
             return _with_acting_principal(result, source)
         except WorkflowServiceError as error:
@@ -569,10 +568,8 @@ class _WorkflowSurfaceMixin:
         """Whether a creator can still be delivered to from this node.
 
         Only a **local agent** identity can be proven absent here.  A
-        ``user:<owner>`` creator is a delivery target of its own (the owner DM
-        path), and a remote principal's absence is not provable from this
-        node's registry, so both stay delivery targets rather than being
-        silently rerouted to the operator.
+        user creator keeps its recorded address. This node's registry cannot
+        determine whether a remote agent still exists.
         """
 
         if parse_user_uri(actor) is not None:
@@ -588,14 +585,7 @@ class _WorkflowSurfaceMixin:
 
     def _held_reminder_operator_route(self) -> str | None:
         uid = self._bound_inbox_uid()
-        if uid is not None:
-            return canonical_user_uri(uid)
-        try:
-            if read_home_binding(self.mobe_home, pinned_only=True) is None:
-                return canonical_user_uri(self.owner)
-        except (IdentityRecordError, OSError, ValueError):
-            return None
-        return None
+        return canonical_user_uri(uid) if uid is not None else None
 
     def _pac_user_inbox_route(self, recipient: str, sender: str):
         """Keep the planned sender in local custody when no local agent owns the notification."""
@@ -610,7 +600,7 @@ class _WorkflowSurfaceMixin:
         return inbox_route(self, recipient, bound_target=recipient)
 
     def _workflow_creator(self, caller: str, graph_id: str | None = None) -> str:
-        """Match the verified local operator to the creator already recorded on a graph."""
+        """Pin a new human graph to its bound UID and retain existing graphs' original creators."""
         if caller != canonical_user_uri(self.owner):
             return caller
         uid = self._bound_inbox_uid()
