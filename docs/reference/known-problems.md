@@ -3088,6 +3088,7 @@
 - 为何守卫未报：turn guard 把一次等待归到调用栈上第一个落在 `tests/` 或 `src/` 的帧（`tests/support/turn_guard/__init__.py:120–123`），落在 `tests/` 的归为 `test-double` 并丢弃。org 测试用 `tests/support/tailnet_membership.py` 的 `FakeMembershipSidecar` 代替边车：替身要么不等待，要么等待帧在 `tests/` 下被丢弃。两种情况下，生产中 `src/mobe/core/edge/services/forwarding/` 的 supervisor 等待都不会出现在报告里。`org.leave` 确认时的退组通知（`org-leave-notice`）就是这样漏报的，已在 `991c696d60` 与副本清理一起移出 turn。
 - 影响：边车慢或无响应时，该 org 的 actor 被占住，最长到对应预算（10–35 s，join 105 s）。期间同 org 的其他请求排队，可能得到 `ORG_ACTOR_TIMEOUT`。未在真实边车上实测（UNKNOWN）。
 - 规避：等待都有预算上限，不会无限挂住。出现 `ORG_ACTOR_TIMEOUT` 时先查边车状态，再重试。
-- 决定：0.5.5.5 发版后修（2026-12-08）。按 `991c696d60` 中 `org.leave` 的做法拆成两段 turn：turn 内只校验并持久化待办，边车往返在 actor 外执行，再投一个 actor 操作记录结果。修时每个入口补一条钉住「turn 内不调边车」的测试，写法同 `tests/daemon/org/network/lifecycle/departure/test_self_leave.py::test_ipc_self_leave_sends_its_notice_and_discards_replicas_outside_the_org_cell_turn`。
+- 决定：0.5.5.5 发版后修（2026-12-08）。按 `991c696d60` 中 `org.leave` 的做法拆成两段 turn：turn 内只校验并持久化待办，边车往返在 actor 外执行，再投一个 actor 操作记录结果。修时逐入口进行，`org.join` / `org.execute`（占用最长，105 s）先做；每个入口补一条钉住「turn 内不调边车」的测试，写法同 `tests/daemon/org/network/lifecycle/departure/test_self_leave.py::test_ipc_self_leave_sends_its_notice_and_discards_replicas_outside_the_org_cell_turn`。
+- 守卫盲区：替身帧被当作 `test-double` 丢弃不是 org-cell 独有的问题，已转 turn guard 的负责线评估（例如允许替身声明自己代表一次边车往返，仍计入报告）。本条只负责 org-cell 各入口的修复。
 - 依据：#475 首轮 CI（run 48073786984）的运行时 turn guard 报告；`991c696d60` 对 `org.leave` 的修复与本地 `MOBE_TURN_GUARD=observe` 复核；协调者 2026-12-08 的决定。
 - 负责人：org-cell 线。
