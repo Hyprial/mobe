@@ -519,6 +519,41 @@ answers `ACCOUNT_REQUIRED` to a forwarded call (the entry's view was one tick
 behind) is mapped to the same refusal. `GET /readyz` ignores routes that are
 not-ready only for the phase. No error code or status-table row is added.
 
+## Declared-only methods
+
+A method may enter the contract before the daemon implements it, so the GUI
+and the Contract Mock can work against its declaration and examples. Its
+handler is bound to `DeclaredOnly`
+(`src/mobe/core/edge/api/request_catalog/daemon/declared.py`); the binding is
+the record, there is no separate list.
+
+- `daemon.catalog` reports it `unsupported` with reason `DECLARED_ONLY`, in
+  every phase and restore state; it is never `callable`.
+- The HTTP entry builds no route for it (skipped with that reason), so an HTTP
+  call answers `METHOD_NOT_FOUND` and `GET /readyz` never waits for it.
+- An IPC call is refused with `METHOD_NOT_FOUND` and
+  `data: {method, reason: "DECLARED_ONLY"}`; that error is in every such
+  method's declared errors.
+- `openapi.json` still carries the path, schemas and `x-mobe-examples`; the
+  Contract Mock answers from those examples. A mock answer says nothing about
+  the daemon.
+- Domain error codes that appear only in its examples are registered when the
+  method is implemented; implementing it replaces the binding and keeps the
+  declaration.
+
+The declared-only methods are `conversations.recaps.list`,
+`conversations.recap.status`, `conversations.recap.request`,
+`conversations.recap.tags.add`, `conversations.unread.list`,
+`conversations.read.mark`, `conversations.title.set`, `conversations.find`,
+the `feed.*`, `notifications.*` and `avatar.*` families, `agent.library.list`,
+`user.device.list`, `user.profile.get`, `user.profile.set`, `daemon.restart`
+and `autoupdate.history`.
+
+Avatar pictures move in chunks (`avatar.image.upload.begin/append/commit`,
+`avatar.image.read`; 64 KiB per chunk) because the GUI session host caps a
+request body at 128 KiB. The examples' picture bytes are the synthetic sentinel
+text, so the sensitive-material scan applies to them unchanged.
+
 ## First login driven by the daemon
 
 `auth.login.begin` takes an optional `until`: `authenticated` (the default, and

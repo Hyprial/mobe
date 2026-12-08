@@ -13,7 +13,9 @@ the session fence) raises RETIRED and SUPERSEDED; the send boundary adds
 UNRESOLVED.  ``org.acl.*`` swallows the caller error and
 ``routine.*``/``workflow.list`` fold the fence into CALLER_NOT_AUTHORIZED, so
 they are not listed.  threads.* and conversations.* resolve their caller with
-message.history's rule (cell model re-sync after #2547).
+message.history's rule (cell model re-sync after #2547).  The declared-only
+conversations.* methods of the GUI rework declare the same two codes for
+the handler they will get, so they are in the table already.
 
 ``agent.start`` creates on start (nested agent.create); the harness binary
 pin runs before creation, so the start test pins it, and the test
@@ -64,6 +66,14 @@ ADMISSION_CODES: dict[str, frozenset[str]] = {
     "conversations.members.add": frozenset({RETIRED, SUPERSEDED}),
     "conversations.members.remove": frozenset({RETIRED, SUPERSEDED}),
     "conversations.post": frozenset({RETIRED, SUPERSEDED}),
+    "conversations.find": frozenset({RETIRED, SUPERSEDED}),
+    "conversations.read.mark": frozenset({RETIRED, SUPERSEDED}),
+    "conversations.recap.request": frozenset({RETIRED, SUPERSEDED}),
+    "conversations.recap.status": frozenset({RETIRED, SUPERSEDED}),
+    "conversations.recap.tags.add": frozenset({RETIRED, SUPERSEDED}),
+    "conversations.recaps.list": frozenset({RETIRED, SUPERSEDED}),
+    "conversations.title.set": frozenset({RETIRED, SUPERSEDED}),
+    "conversations.unread.list": frozenset({RETIRED, SUPERSEDED}),
 }
 
 _DATA_SCHEMA = {
