@@ -1221,6 +1221,14 @@
    "covered": false,
    "reason": "Registering requires a provisioned device key and bound local operator. test_device_operator exercises the serving catalog."
   },
+  "user.device.receiver.select": {
+   "covered": false,
+   "reason": "Receiver selection requires a confirmed pairing, its operator and signed votes. test_device_operator exercises the CLI and IPC."
+  },
+  "user.device.receiver.vote": {
+   "covered": false,
+   "reason": "Receiver voting requires a confirmed pairing and the member's local key. test_device_operator exercises the CLI and IPC."
+  },
   "user.device.status": {
    "covered": false,
    "reason": "The golden harness has no bound operator login and authenticated owner-home device history; the serving catalog is exercised by test_device_operator."
