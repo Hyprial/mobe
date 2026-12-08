@@ -1,4 +1,4 @@
-"""The shipped pi carrier registers the TUI process birth fence."""
+"""The pi daemon IPC module computes the daemon's process birth scheme."""
 
 from __future__ import annotations
 
@@ -7,32 +7,14 @@ import subprocess
 
 import pytest
 
-from mobe.core.edge.api.mcp.channel.ownership import (
-    _process_identities_match,
-    _read_process_identity,
-)
+from mobe.core.edge.api.mcp.channel.ownership import _process_identities_match
 
-from ._pi_attach_support import Carrier, DAEMON_IPC, NODE, TYPEBOX
+from ._pi_attach_support import DAEMON_IPC, NODE, TYPEBOX
 
 pytestmark = pytest.mark.skipif(
     NODE is None or TYPEBOX is None or not TYPEBOX.is_dir(),
     reason="node and a pi installation (bundled typebox) are required",
 )
-
-
-def test_pi_registration_uses_the_tui_process_and_daemon_birth_scheme(tmp_path) -> None:
-    carrier = Carrier(tmp_path)
-    try:
-        assert carrier.command({"cmd": "start"})["ready"] is True
-        (frame,) = carrier.wait_for_frames("session.register", 1)
-        params = frame["params"]
-        observed = _read_process_identity(carrier.process.pid)
-
-        assert params["processPid"] == carrier.process.pid
-        assert observed is not None
-        assert _process_identities_match(params["processIdentity"], observed)
-    finally:
-        carrier.stop()
 
 
 def test_pi_boundary_start_uses_the_daemon_kernel_component() -> None:

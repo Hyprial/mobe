@@ -1,4 +1,32 @@
-'Behavioural tests for the pi interactive attach carrier extension.\n\nSame approach as tests/daemon/harnesses/pi/extension/test_pi_mobe_extension.py: the shipped\n``pi_harness_attach.ts`` runs under plain node with a stubbed ExtensionAPI,\nagainst a fake daemon speaking the real version-1 IPC.  The difference is\nthat the attach carrier is *reactive* (poll loop, pi events), so the driver\nis a long-lived process steered over stdin: pytest watches the daemon frames\nand fires pi events (session_start, message_start, agent_end, agent_settled,\nsession_shutdown) at the exact moments a real pi runtime would.\n\nWhat is pinned here (research risk table -> tests):\n\n* register on session_start with source "pi-extension" / runtime\n  "pi_interactive"; unregister on session_shutdown;\n* pending-list polling is observation-only; `message.pending.batch` is the\n  sole consuming read at the injection boundary;\n* injection is ALWAYS sendUserMessage(..., {deliverAs: "followUp"}) and the\n  extension never consults ctx.isIdle() (the stub throws if it does) — the\n  idle/streaming race is designed out, not checked away;\n* completion is reply/ack only: an accepted injection never counts as\n  delivery, and the `input` event pseudo-positive is not used as proof\n  (consumption is proven by the exact injected text entering a run);\n* SESSION_SUPERSEDED -> quiet (never re-register); STALE_SESSION ->\n  re-register; daemon down -> backoff and recovery without crashing;\n* MESSAGE_REPLY_UNAVAILABLE (the model replied via harness_reply itself) is\n  benign, never a retry storm.\n\nSkipped when node or a pi installation (for its bundled typebox) is absent.\n'
+"""Behavioural tests for the pi interactive attach carrier extension.
+
+Same approach as tests/daemon/harnesses/pi/extension/test_pi_mobe_extension.py:
+the shipped ``pi_harness_attach.ts`` runs under plain node with a stubbed
+ExtensionAPI, against the member-mode rig of ``_pi_attach_support`` (a member
+relay plus the worker channel, both speaking the real version-1 IPC).  The
+attach carrier is *reactive* (poll loop, pi events), so the driver is a
+long-lived process steered over stdin: pytest watches the logged frames and
+fires pi events (session_start, message_start, agent_end, agent_settled,
+session_shutdown) at the exact moments a real pi runtime would.
+
+What is pinned here:
+
+* the carrier greets its member relay on session_start, refuses to load
+  without a member launch configuration or worker identity, and never speaks
+  the legacy session protocol (no register, refresh, heartbeat, unregister);
+* pending-list polling is observation-only; ``message.pending.batch`` is the
+  sole consuming read at the injection boundary;
+* injection is ALWAYS sendUserMessage(..., {deliverAs: "followUp"}) and the
+  extension never consults ctx.isIdle() (the stub throws if it does);
+* consumption is proven only by the exact injected text entering a run;
+* SESSION_SUPERSEDED -> quiet (never greet again); STALE_SESSION -> greet
+  again; daemon down -> backoff and recovery without crashing.
+
+S9 decisions: the guarded-registration, long-poll wait and cursor-replay
+tests covered legacy-only branches and were deleted with them; a member
+re-wake never replays a cursor, so the mid-batch re-wake test now pins that
+nothing is injected while the batch is in flight.
+"""
 
 import threading
 import time
@@ -9,11 +37,15 @@ import pytest
 
 from tests.daemon.harnesses.pi.extension._pi_attach_support import (
     ACTOR,
+    HELLO,
+    MEMBER,
     POLL_MS,
+    REPORT_TOKEN,
     SESSION_REF,
     Carrier,
     FakeDaemon,
     SDK_AVAILABLE,
+    TURN_REFRESH,
     carrier_for,
     request_message,
 )
@@ -30,51 +62,32 @@ def carrier(tmp_path: Path):
         yield rig
 
 
-def test_registers_on_session_start_with_pi_carrier_identity(carrier: Carrier) -> None:
+def test_greets_the_member_relay_on_session_start(carrier: Carrier) -> None:
     answer = carrier.command({"cmd": "start"})
     assert answer["ready"] is True
 
-    (frame,) = carrier.wait_for_frames("session.register", 1)
+    frame = carrier.wait_for_frames(HELLO, 1)[0]
     assert frame["version"] == 1
     params = frame["params"]
     assert params["actor"] == ACTOR
     assert params["sessionRef"] == SESSION_REF
-    assert params["source"] == "pi-extension"
-    assert params["runtime"] == "pi_interactive"
-    assert params["command"] == ["pi"]
-    assert isinstance(params["cwd"], str) and params["cwd"]
-    # No detached-tmux env on this launch: the field must be absent, not null.
-    assert "tmuxSession" not in params
+    assert params["member"] == MEMBER
+    assert params["reportToken"] == REPORT_TOKEN
+    assert isinstance(params["producerEpoch"], str) and params["producerEpoch"]
+    assert params["capabilities"]["wholeSessionTurns"] is True
+    carrier.wait_for_frames("message.pending.list", 1)
+    assert not [m for m in carrier.daemon.methods() if m.startswith("session.")]
 
 
-def test_resume_registration_uses_the_dedicated_guarded_method(tmp_path: Path) -> None:
-    rig = Carrier(tmp_path, extra_env={"MOBE_RESUME_GUARDED": "1"})
-    try:
-        answer = rig.command({"cmd": "start"})
-        assert answer["ready"] is True
-        (frame,) = rig.wait_for_frames("session.register_guarded", 1)
-        assert frame["params"]["actor"] == ACTOR
-        assert frame["params"]["sessionRef"] == SESSION_REF
-        assert rig.daemon.frames_for("session.register") == []
-    finally:
-        rig.stop()
+def test_unready_handshake_is_retried_and_never_lists(carrier: Carrier) -> None:
+    """A relay that does not confirm the member carrier must not count as registered."""
 
-
-def test_unconfirmed_guarded_registration_is_retried_and_never_lists(
-    tmp_path: Path,
-) -> None:
-    # A daemon that answers register_guarded without confirming its
-    # live-incumbent check must not count as registered.
-    rig = Carrier(tmp_path, extra_env={"MOBE_RESUME_GUARDED": "1"})
-    rig.daemon.confirm_guard = False
-    try:
-        answer = rig.command({"cmd": "start"})
-        assert answer["ready"] is True
-        rig.wait_for_frames("session.register_guarded", 2)
-        assert rig.daemon.frames_for("message.pending.list") == []
-        assert rig.daemon.frames_for("message.pending.wait") == []
-    finally:
-        rig.stop()
+    carrier.daemon.ready = False
+    answer = carrier.command({"cmd": "start"})
+    assert answer["ready"] is True
+    carrier.wait_for_frames(HELLO, 2)
+    assert carrier.daemon.frames_for("message.pending.list") == []
+    assert carrier.daemon.frames_for(TURN_REFRESH) == []
 
 
 def test_poll_observes_without_marking_fetched(carrier: Carrier) -> None:
@@ -83,51 +96,6 @@ def test_poll_observes_without_marking_fetched(carrier: Carrier) -> None:
 
     for frame in carrier.daemon.frames_for("message.pending.list"):
         assert "fetched" not in frame["params"]
-
-
-def test_wait_names_every_id_from_the_last_observation(carrier: Carrier) -> None:
-    # The batch is answered (pi's own completed set now holds both ids) but
-    # the daemon still lists them: the wait must name every listed id, never
-    # pi's completed set -- else a still-listed message ends every hold.
-    carrier.daemon.pending.extend(
-        [
-            request_message("m-1", "first?"),
-            request_message("m-2", "second?"),
-        ]
-    )
-    carrier.command({"cmd": "start"})
-    _wait_injection(carrier)
-    carrier.command({"cmd": "consumed"})
-    carrier.command({"cmd": "agent_end"})
-    carrier.command({"cmd": "settled"})
-
-    frames = carrier.wait_for_frames("message.pending.wait", 1)
-    frame = frames[-1]
-    assert frame["params"]["knownMessageIds"] == ["m-1", "m-2"]
-    assert frame["params"]["holdMs"] == 5000
-    assert frame["params"]["actor"] == ACTOR
-    assert frame["params"]["sessionRef"] == SESSION_REF
-
-
-def test_epoch_change_refreshes_and_reinjects_the_backlog(
-    carrier: Carrier,
-) -> None:
-    carrier.daemon.pending.append(request_message("m-1", "status?"))
-    carrier.command({"cmd": "start"})
-    first = _wait_injection(carrier)
-    assert len(first["sent"]) == 1
-
-    carrier.daemon.epoch = "epoch-2"
-    carrier.wait_for_frames("session.refresh", 1)
-    deadline = time.monotonic() + 10.0
-    answer: dict[str, Any] = {}
-    while time.monotonic() < deadline:
-        answer = carrier.command({"cmd": "noop"})
-        if len(answer["sent"]) >= 2:
-            break
-        time.sleep(0.05)
-    assert len(answer["sent"]) == 2
-    assert answer["sent"][1] == answer["sent"][0]
 
 
 def test_new_message_uses_batch_as_the_only_consumption_boundary(
@@ -267,15 +235,21 @@ def test_superseded_carrier_goes_quiet_and_never_reregisters(
     frames_before = len(carrier.daemon.frames)
     time.sleep(POLL_MS * 10 / 1000)
     assert len(carrier.daemon.frames) == frames_before
-    assert len(carrier.daemon.frames_for("session.register")) == 1
 
 
-def test_stale_session_triggers_reregister(carrier: Carrier) -> None:
+def test_stale_session_triggers_a_new_handshake(carrier: Carrier) -> None:
+    """The poll lane greets the relay again before its next list."""
+
     carrier.command({"cmd": "start"})
-    carrier.wait_for_frames("message.pending.list", 1)
+    carrier.wait_for_frames("message.pending.list", 2)
 
     carrier.daemon.fail_next("message.pending.list", "STALE_SESSION")
-    carrier.wait_for_frames("session.register", 2)
+    lists = len(carrier.daemon.frames_for("message.pending.list"))
+    carrier.wait_for_frames("message.pending.list", lists + 2)
+    methods = carrier.daemon.methods()
+    rejected = [i for i, m in enumerate(methods) if m == "message.pending.list"][lists]
+    following = methods.index("message.pending.list", rejected + 1)
+    assert HELLO in methods[rejected + 1:following]
 
 
 def test_daemon_down_backs_off_and_recovers(carrier: Carrier) -> None:
@@ -283,22 +257,19 @@ def test_daemon_down_backs_off_and_recovers(carrier: Carrier) -> None:
     carrier.wait_for_frames("message.pending.list", 1)
 
     carrier.daemon.close()
-    time.sleep(0.5)  # several failed polls under backoff; no crash
+    time.sleep(0.5)
     assert carrier.process.poll() is None
 
     carrier.daemon = FakeDaemon(carrier.state_dir)
     carrier.wait_for_frames("message.pending.list", 2, timeout=15.0)
 
 
-def test_session_shutdown_unregisters_and_stops_polling(carrier: Carrier) -> None:
+def test_session_shutdown_stops_polling_without_unregistering(carrier: Carrier) -> None:
     carrier.command({"cmd": "start"})
     carrier.wait_for_frames("message.pending.list", 1)
 
     carrier.command({"cmd": "shutdown"})
-    carrier.wait_for_frames("session.unregister", 1)
-    (frame,) = carrier.daemon.frames_for("session.unregister")
-    assert frame["params"]["actor"] == ACTOR
-    assert frame["params"]["sessionRef"] == SESSION_REF
+    assert not [m for m in carrier.daemon.methods() if m.startswith("session.")]
 
     frames_before = len(carrier.daemon.frames)
     time.sleep(POLL_MS * 10 / 1000)
@@ -309,8 +280,6 @@ def test_dropped_queue_reinjects_then_completes(carrier: Carrier) -> None:
     carrier.daemon.pending.append(request_message("m-1", "status?"))
     carrier.command({"cmd": "start"})
     answer = _wait_injection(carrier)
-    # The run settles without our message ever entering it (user abort
-    # cleared the follow-up queue): the carrier must re-inject, not reply.
     carrier.command({"cmd": "settled"})
     answer = carrier.command({"cmd": "noop"})
     assert len(answer["sent"]) == 2
@@ -323,25 +292,20 @@ def test_dropped_queue_reinjects_then_completes(carrier: Carrier) -> None:
     assert ack["params"]["messageId"] == "m-1"
 
 
-def test_unmanaged_session_starts_no_carrier_but_keeps_tools(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    ("member", "refusal"),
+    [(True, "Pi member identity is missing")],
+)
+def test_unmanaged_load_refuses_instead_of_running_without_a_carrier(
+    tmp_path: Path, member: bool, refusal: str,
 ) -> None:
-    rig = Carrier(tmp_path, managed=False)
+    """No worker identity: the extension refuses at load, with or without a member config."""
+
+    rig = Carrier(tmp_path, managed=False, member=member)
     try:
-        answer = rig.command({"cmd": "start"})
-        assert answer["ready"] is True
-        time.sleep(POLL_MS * 10 / 1000)
+        assert rig.process.wait(timeout=5) != 0
+        assert refusal in rig.process.stderr.read()
         assert rig.daemon.frames == []
-        assert answer["tools"] == [
-            "harness_ack",
-            "harness_progress",
-            "harness_read",
-            "harness_read_body",
-            "harness_reply",
-            "harness_send",
-            "harness_targets",
-            "harness_whoami",
-        ]
     finally:
         rig.stop()
 
@@ -360,16 +324,13 @@ def _wait_injection(carrier: Carrier, timeout: float = 10.0) -> dict[str, Any]:
 def test_a_message_arriving_mid_batch_is_injected_right_after_the_batch(
     carrier: Carrier,
 ) -> None:
-    # Review 849 on #1155: a message arriving while a batch is in flight
-    # became "known" to the doorbell, so a 5 s hold sat it out (4.04 s
-    # measured; the pre-migration loop took at most 1 s).  No hold while
-    # busy, and completion injects the queue at once.
-    carrier.daemon.hold_waits = True
+    """Review 849 on #1155: completion injects the queued arrival at once."""
+
     carrier.daemon.pending.append(request_message("m-1", "first?"))
     carrier.command({"cmd": "start"})
     _wait_injection(carrier)
     carrier.daemon.pending.append(request_message("m-2", "second?"))
-    time.sleep(POLL_MS * 5 / 1000)  # let a poll observe m-2 mid-batch
+    time.sleep(POLL_MS * 5 / 1000)
     carrier.command({"cmd": "consumed"})
     carrier.command({"cmd": "agent_end"})
     finished = time.monotonic()
@@ -388,44 +349,38 @@ def test_a_message_arriving_mid_batch_is_injected_right_after_the_batch(
     assert time.monotonic() - finished < 1.5
 
 
-def test_a_restart_rewake_reannounces_only_the_batch_in_flight(carrier: Carrier) -> None:
-    # Review 849: the re-wake re-injected messages that were only queued, and
-    # injectQueued then injected them again once the batch completed.
+def test_a_restart_rewake_injects_nothing_while_a_batch_is_in_flight(carrier: Carrier) -> None:
+    """Review 849: a re-wake never re-injects a batch or the messages merely queued behind it."""
+
     carrier.daemon.pending.append(request_message("m-1", "first?"))
     carrier.command({"cmd": "start"})
     _wait_injection(carrier)
     carrier.daemon.pending.append(request_message("m-2", "second?"))
-    time.sleep(POLL_MS * 5 / 1000)  # m-2 observed and queued, not injected
+    time.sleep(POLL_MS * 5 / 1000)
     carrier.daemon.epoch = "epoch-2"
-    carrier.wait_for_frames("session.refresh", 1)
-
     deadline = time.monotonic() + 10.0
-    answer: dict[str, Any] = {}
-    while time.monotonic() < deadline:
-        answer = carrier.command({"cmd": "noop"})
-        if len(answer["sent"]) >= 2:
-            break
-        time.sleep(0.05)
-    assert len(answer["sent"]) == 2
-    reannounced = answer["sent"][1]["text"]
-    assert "m-1" in reannounced
-    assert "m-2" not in reannounced
+    while time.monotonic() < deadline and not carrier.daemon.refreshes_at("epoch-2"):
+        time.sleep(0.02)
+    assert carrier.daemon.refreshes_at("epoch-2")
+    polls = len(carrier.daemon.frames_for("message.pending.list"))
+    carrier.wait_for_frames("message.pending.list", polls + 6)
+
+    assert len(carrier.command({"cmd": "noop"})["sent"]) == 1
 
 
 def test_a_message_arriving_during_a_slow_batch_capture_is_not_lost(
     carrier: Carrier,
 ) -> None:
-    # Batch capture and the observation lane must not strand an arrival that
-    # lands while the consuming snapshot request is in flight.
+    """An arrival during the in-flight successor capture is not stranded."""
+
     carrier.daemon.pending.append(request_message("m-1", "first?"))
     carrier.command({"cmd": "start"})
     _wait_injection(carrier)
     carrier.daemon.pending.append(request_message("m-2", "second?"))
-    time.sleep(POLL_MS * 5 / 1000)  # m-2 queued mid-batch
+    time.sleep(POLL_MS * 5 / 1000)
     carrier.daemon.turn_delay["message.pending.batch"] = 0.4
     carrier.command({"cmd": "consumed"})
     carrier.command({"cmd": "agent_end"})
-    # m-3 lands while the successor batch request is in flight.
     arrival = threading.Timer(
         0.15,
         lambda: carrier.daemon.pending.append(request_message("m-3", "third?")),
@@ -453,8 +408,8 @@ def test_a_message_arriving_during_a_slow_batch_capture_is_not_lost(
 def test_a_tool_call_that_learns_superseded_silences_the_carrier(
     carrier: Carrier,
 ) -> None:
-    # Review 849/851: bridge tool calls feed the core; a tool that learns
-    # SESSION_SUPERSEDED must stop both lanes (no further list or heartbeat).
+    """Review 849/851: a tool call that learns SESSION_SUPERSEDED stops both lanes."""
+
     carrier.command({"cmd": "start"})
     carrier.wait_for_frames("message.pending.list", 1)
     carrier.daemon.fail_next("message.ack", "SESSION_SUPERSEDED")
