@@ -14,17 +14,8 @@ from mobe.core.runtime.ports.interface import HandoffError
 from mobe.identity import (
     read_device_record, write_device_record,
 )
-from tests.support.user_cell.handoff_peer import A, B, IDENTITY, policy
-
-
-def _select(peer):
-    selected = policy(A, 1)
-    service = peer.service
-    vote = service.approve_initial(selected, expect_revision=1)
-    service.select_initial(selected, {A: vote}, expect_revision=1)
-    permit = service.local_copy_permit(IDENTITY.authority)
-    assert permit is not None and permit.selection == selected
-    return permit
+from tests.support.user_cell.handoff_peer import A, B, IDENTITY
+from tests.support.user_cell.serving import select_receiver as _select
 
 
 @pytest.mark.parametrize("change", ["quarantined", "retired", "key-replaced", "device-replaced", "chat-replaced"])

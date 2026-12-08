@@ -23,6 +23,8 @@ from mobe.core.domain.messaging.user_delivery.actor import UserDeliveryActor
 from mobe.core.edge.adapters.transport.transport import ZenohConfig, ZenohTransport
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
 from tests.support.golden.app import golden_daemon as golden_daemon
+from tests.support.identity.cell_runtime import owner_authority
+from tests.support.user_cell.serving import selected_peer as selected_peer
 
 from ..support import (
     FakeInbox,
@@ -32,6 +34,9 @@ from ..support import (
     _port,
     _request,
 )
+
+BOB_TARGET = owner_authority("bob")
+CAROL_TARGET = owner_authority("carol")
 
 
 def _ledger_result(message_id: str) -> UserDeliveryResult:
@@ -286,13 +291,14 @@ def test_workflow_alert_to_this_owner_without_an_owning_agent_is_logged_not_sent
     **_deep_module_daemon_dependencies())
     request.addfinalizer(app.agents.close)
     app._inbox = FakeInbox()
+    app._routine_owner_notification_target = lambda: BOB_TARGET
     sends: list[dict[str, object]] = []
     logged: list[tuple[str, dict[str, object]]] = []
     app.handle = lambda method, params, **_kwargs: sends.append(params)  # type: ignore[method-assign]
     app._log = lambda _level, _component, event, **fields: logged.append((event, fields))  # type: ignore[method-assign]
 
     assert app._workflow_deliver_user(
-        "user:bob", "workflow failed", "workflow-message-1", "user:alice"
+        BOB_TARGET, "workflow failed", "workflow-message-1", "user:alice"
     )
     assert sends == []
     assert [(event, fields["text"], fields["idempotencyKey"]) for event, fields in logged
@@ -337,35 +343,21 @@ def test_display_sender_cannot_fake_message_structure(sender: str, shown: str) -
         pytest.param("x" * 300, id="over-long"),
     ],
 )
-def test_another_owners_message_is_posted_through_the_user_agent_cell_attributed(
-    golden_daemon, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sender: str
-) -> None:
-    """I7a: the receiver's owner push posts to the user agent cell's chat.
+def test_selected_device_attributes_a_remote_message(selected_peer, monkeypatch, sender):
+    from mobe.core.app.application.messaging.inbox_surface.send_targets.user import push_owner_copy
 
-    Whatever the sender string, the chat line names it only through
-    ``display_sender``, so it cannot fake the message structure.
-    """
+    peer = selected_peer
+    messages = []
+    post = peer.gateway.send_chat
 
-    from tests.daemon.conversations.user_target.user_target_support import boot_with_user_agent
-    from tests.support.golden.app import ADAPTER
-    from tests.support.identity.cell_push import bind_user_agent
+    def record(chat, text, *, idempotency_key):
+        messages.append((chat, text))
+        return post(chat, text, idempotency_key=idempotency_key)
 
-    booted = boot_with_user_agent(golden_daemon, monkeypatch)
-    app = booted.app
-    bind_user_agent(app, ADAPTER)
-    receiver = ReceiverUserDelivery(
-        node_id=app.node_id,
-        owns=app._accepts_owner_copy,
-        ledger=UserDeliveryLedger(tmp_path / "user-deliveries.json"),
-        owner_push=app._push_owner_copy,
-    )
-    request = replace(_request(owner=app.owner), sender=sender)
-
-    result = receiver.handle(request)
-
-    assert result.accepted
-    [(_chat, text, _key)] = booted.daemon.gateway.calls
-    assert text == f"转述自 {display_sender(sender)}：\n\n{request.message}"
+    monkeypatch.setattr(peer.gateway, "send_chat", record)
+    request = replace(peer.request("attributed"), owner=peer.app._bound_inbox_uid(), sender=sender)
+    assert push_owner_copy(peer.app, request).accepted
+    assert messages == [("fixture-private", f"转述自 {display_sender(sender)}：\n\n{request.message}")]
 
 
 def test_daemon_generated_user_alert_defaults_to_the_verified_owner(
@@ -377,9 +369,9 @@ def test_daemon_generated_user_alert_defaults_to_the_verified_owner(
     app, _inbox = _application(tmp_path, delivery)
 
     assert app._workflow_deliver_user(
-        "user:bob", "routine failed", "workflow-message-1"
+        BOB_TARGET, "routine failed", "workflow-message-1"
     )
-    assert delivery.requests[0].sender == "user:alice"
+    assert delivery.requests[0].sender == owner_authority("alice")
     assert delivery.requests[0].idempotency_key == (
         "workflow-escalate:workflow-message-1"
     )
@@ -399,7 +391,7 @@ def test_daemon_routes_user_target_outside_agent_inbox(tmp_path: Path) -> None:
         "message.send",
         {
             "from": app.agents.get("worker").uri,
-            "to": ["user:bob"],
+            "to": [BOB_TARGET],
             "summary": "hello",
             "message": "hello",
             "idempotencyKey": "operation-1",
@@ -407,10 +399,10 @@ def test_daemon_routes_user_target_outside_agent_inbox(tmp_path: Path) -> None:
     )
 
     assert result["ok"] is True
-    assert result["deliveries"][0]["target"] == "user:bob"
+    assert result["deliveries"][0]["target"] == BOB_TARGET
     assert inbox.submitted == []
-    assert delivery.requests[0].owner == "bob"
-    assert delivery.requests[0].idempotency_key == "operation-1:user:bob"
+    assert delivery.requests[0].owner == BOB_TARGET.removeprefix("user:")
+    assert delivery.requests[0].idempotency_key == f"operation-1:{BOB_TARGET}"
 
 
 def test_daemon_ipc_retry_reuses_user_delivery_idempotency_key(
@@ -428,7 +420,7 @@ def test_daemon_ipc_retry_reuses_user_delivery_idempotency_key(
             "params": {
                 "from": "user:alice",
                 "onBehalfOf": app.agents.require("worker").uri,
-                "to": ["user:bob"],
+                "to": [BOB_TARGET],
                 "summary": "hello",
                 "message": "hello",
             },
@@ -440,8 +432,8 @@ def test_daemon_ipc_retry_reuses_user_delivery_idempotency_key(
 
     assert "error" not in first and "error" not in repeated
     assert [request.idempotency_key for request in delivery.requests] == [
-        "mcp-mutation-request-1:user:bob",
-        "mcp-mutation-request-1:user:bob",
+        f"mcp-mutation-request-1:{BOB_TARGET}",
+        f"mcp-mutation-request-1:{BOB_TARGET}",
     ]
     assert delivery.requests[0].message_id == delivery.requests[1].message_id
 
@@ -464,8 +456,9 @@ def test_missing_user_delivery_is_transient_while_starting_or_stopping(
     **_deep_module_daemon_dependencies())
     request.addfinalizer(app.agents.close)
     assert app._user_delivery is None
+    app._routine_owner_notification_target = lambda: owner_authority("alice")
 
-    def refusal(recipient: str = "user:carol") -> InboxIoError:
+    def refusal(recipient: str = CAROL_TARGET) -> InboxIoError:
         with pytest.raises(InboxIoError) as caught:
             app._workflow_deliver_user(recipient, "alert", "workflow-m", "user:bob")
         assert caught.value.code == ipc_errors.USER_DELIVERY_UNAVAILABLE
