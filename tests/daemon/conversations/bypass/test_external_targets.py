@@ -1,11 +1,4 @@
-"""Characterization (plan slice P1): sends to ``user:`` and ``route:`` targets.
-
-Discussion record section 13.1 rows 1 and 2.  Behaviour after slice UA2:
-``message.send`` to ``user:<owner>`` with the owner's user agent on this
-node is submitted to the inbox like any other message and recorded
-(``tests/daemon/conversations/user_target`` covers the push).  A
-``route:<adapter>:<route>`` target is refused (I4b).
-"""
+"""Verify public user delivery, its persisted peers, and refusal of route addresses."""
 
 from __future__ import annotations
 
@@ -32,16 +25,11 @@ def _conversation_peers(app, actor_params) -> set[str]:
 def test_send_to_user_target_is_queued_recorded_and_pushed(
     golden_daemon, monkeypatch
 ) -> None:
-    """Flipped by UA2: a ``user:`` send is a queued, recorded message.
-
-    R2: no copy is pushed, and the user-delivery transport is not used for
-    this owner.
-    """
-
-    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
+    recipient = BOUND_TARGET
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch, user_agent=True)
     app = booted.app
 
-    answer = send(app, ALPHA, BOUND_TARGET, "to-user", text="note for the owner")
+    answer = send(app, ALPHA, recipient, "to-user", text="note for the owner")
 
     [delivery] = answer["deliveries"]
     assert delivery["accepted"] is True
@@ -49,11 +37,13 @@ def test_send_to_user_target_is_queued_recorded_and_pushed(
     assert (delivery["pushed"], delivery["pushCode"]) == (False, "TARGET_UNRESOLVED")
     assert booted.daemon.user_delivery.requests == []
 
-    assert set(stored(app, str(delivery["messageId"]))) == {"inbox", "sender_copies"}
+    rows = stored(app, str(delivery["messageId"]))
+    assert set(rows) == {"inbox", "sender_copies"}
+    assert {row["recipient"] for row in rows.values()} == {recipient}
     settled = settle(booted)
     assert settled.recorded_messages() == {booted.control, delivery["messageId"]}
-    assert BOUND_TARGET in _conversation_peers(app, session(ALPHA))
-    assert ALPHA in _conversation_peers(app, {"from": BOUND_TARGET})
+    assert recipient in _conversation_peers(app, session(ALPHA))
+    assert ALPHA in _conversation_peers(app, {"from": recipient})
 
 
 def test_a_route_target_is_refused_and_writes_nothing(golden_daemon, monkeypatch) -> None:

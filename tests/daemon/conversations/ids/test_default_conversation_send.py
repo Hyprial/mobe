@@ -167,10 +167,14 @@ def test_a_user_target_is_handed_its_pair_default(booted: Booted) -> None:
     edit_gateway(app, defaultRoute="dm")
     install_cell(app, push_cell(alpha, {alpha.uri: ("harness", None), "im": ("adapter", ADAPTER)}))
 
-    answer = _send(app, ALPHA, (BOUND_TARGET,), "external")
+    recipient = BOUND_TARGET
+    answer = _send(app, ALPHA, (recipient,), "external")
+    replay = _send(app, ALPHA, (recipient,), "external")
+    assert replay["messageId"] == answer["messageId"]
+    assert replay["conversationId"] == answer["conversationId"]
 
     [to_user] = answer["deliveries"]
-    assert to_user["conversationId"] == default_conversation_id(ALPHA, BOUND_TARGET)
+    assert to_user["conversationId"] == default_conversation_id(ALPHA, recipient)
     assert answer["conversationId"] == to_user["conversationId"]
     assert to_user["via"] == "cell"
 
