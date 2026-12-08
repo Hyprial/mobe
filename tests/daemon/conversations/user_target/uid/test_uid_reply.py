@@ -15,7 +15,7 @@ def _ask(app, sender):
     return app.handle("message.send", {
         "from": sender, "to": [ALPHA], "summary": "question", "message": "ready?",
         "idempotencyKey": "owner-to-worker",
-    }, _trusted_message_origin="daemon")
+    }, _trusted_message_origin="ipc")
 
 
 def _answer(app, question):

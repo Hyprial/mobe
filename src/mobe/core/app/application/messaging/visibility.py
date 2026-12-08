@@ -400,12 +400,16 @@ class _VisibilityMixin:
             return _MessageCaller(actor, actor, "session")
 
         normalized = normalize_agent_recipient(raw)
-        operator = normalized == canonical_user_uri(self.owner)
         subject = parse_user_uri(normalized)
+        operator = subject is not None and subject == self.owner
         if is_user_id_segment(subject or ""):
             operator = subject == self._bound_inbox_uid()
             if not operator and method == "message.ack":
                 raise self._sender_not_authenticated(normalized)
+        elif operator and method not in _CONSUMER_METHODS:
+            bound_uid = self._bound_inbox_uid()
+            if bound_uid is not None:
+                normalized = canonical_user_uri(bound_uid)
         if operator:
             on_behalf = (
                 self._resolve_on_behalf_actor(on_behalf_raw)

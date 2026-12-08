@@ -114,11 +114,8 @@ def _assert_nothing_was_created(daemon: IsolatedDaemon, label: str) -> None:
         raise AssertionError(f"{label}: init configured adapter(s): {names}")
     database = daemon.root / "state/agents.sqlite3"
     with sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True) as connection:
-        registered = connection.execute("SELECT actor, capabilities FROM agents ORDER BY actor")
-        unexpected = [
-            actor for actor, facts in registered
-            if actor != "mobe-user" or json.loads(facts or "{}").get("template") != "user"
-        ]
+        registered = connection.execute("SELECT actor FROM agents ORDER BY actor")
+        unexpected = [actor for actor, in registered]
     if unexpected:
         raise AssertionError(f"{label}: agent registry contains {unexpected}")
 

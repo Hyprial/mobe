@@ -59,13 +59,8 @@ def test_closed_agent_row_equals_producer_keys(app, monkeypatch):
     retained = app._handle_agent("agent.get", {"name": USER_AGENT_NAME})["agent"]
     assert retained["userAgent"] is True and retained["userActor"]
     listed = app._handle_agent("agent.list", {"includeUserAgent": True})["agents"]
-    by_uri = {item["uri"]: item for item in listed}
-    assert set(by_uri) == {agent.uri, retained["uri"]}
-    assert {"userAgent", "userActor"}.isdisjoint(by_uri[agent.uri])
-    marked = by_uri[retained["uri"]]
-    assert marked["userAgent"] is True and marked["userActor"] == retained["userActor"]
-    Draft202012Validator(row).validate(marked)
-    produced.update(marked)
+    assert [item["uri"] for item in listed] == [agent.uri]
+    assert {"userAgent", "userActor"}.isdisjoint(listed[0])
     assert produced == set(row["properties"])
     assert set(row["properties"]["hostedBy"]["enum"]) == {*HOSTED_BY_VALUES, None}
 

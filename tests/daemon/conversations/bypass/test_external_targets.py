@@ -7,11 +7,10 @@ import pytest
 from mobe.kernel import DaemonRequestError
 from tests.daemon.acceptance.acceptance_support import send, session
 from tests.daemon.conversations.bypass.bypass_support import boot, settle, stored
-from tests.daemon.conversations.user_target.user_target_support import boot_with_bound_owner
+from tests.daemon.conversations.user_target.user_target_support import BOUND_TARGET, boot_with_bound_owner
 from tests.support.golden.app import (
     ADAPTER,
     ALPHA,
-    OWNER_USER,
     golden_daemon as golden_daemon,
 )
 
@@ -26,7 +25,7 @@ def _conversation_peers(app, actor_params) -> set[str]:
 def test_send_to_user_target_is_queued_recorded_and_pushed(
     golden_daemon, monkeypatch
 ) -> None:
-    recipient = OWNER_USER
+    recipient = BOUND_TARGET
     booted = boot_with_bound_owner(golden_daemon, monkeypatch, user_agent=True)
     app = booted.app
 

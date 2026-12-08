@@ -90,19 +90,11 @@ def _installed_name_receiver(scenario, golden_daemon, monkeypatch, state_dir):
 
 
 _REFUSED_TARGET = (False, ipc_errors.TARGET_UNRESOLVED, True, None)
-_UNAVAILABLE = (False, ipc_errors.USER_DELIVERY_UNAVAILABLE, True, None)
-_NOT_SENT = (False, ipc_errors.USER_DELIVERY_FAILED, True, None)
-_UNCERTAIN = (False, ipc_errors.USER_DELIVERY_FAILED, False, None)
 
 
 @pytest.mark.parametrize(("scenario", "outcome", "calls", "recorded", "reason"), [
-    ("direct", (True, None, False, "om-route-1"), [(DM, "")], True, None),
-    ("empty", _REFUSED_TARGET, [], False, NO_USER_AGENT_TARGET_MESSAGE),
-    ("refused", _NOT_SENT, [(DM, ""), (DM, "")], False, None),
-    ("unknown", _UNCERTAIN, [(DM, "")], True, "not attempted again"),
-    ("two-chats", (True, None, False, "om-route-2"), [(GROUP, "group"), (DM, "dm")], True, None),
-    ("unreadable", _UNAVAILABLE, [], False, "cannot be read"),
-    ("interrupted", _UNCERTAIN, [(DM, "")], True, "not attempted again"),
+    (scenario, _REFUSED_TARGET, [], False, NO_USER_AGENT_TARGET_MESSAGE)
+    for scenario in ("direct", "empty", "refused", "unknown", "two-chats", "unreadable", "interrupted")
 ])
 def test_installed_display_name_delivery_after_receiver_restart(
     scenario, outcome, calls, recorded, reason, golden_daemon, monkeypatch, tmp_path,
@@ -234,7 +226,7 @@ def uid_relay(selected_peer):
 
 
 @pytest.mark.parametrize(("fixture", "native_id"), [
-    ("named_relay", "om-route-1"),
+    ("named_relay", None),
     ("uid_relay", "posted-1"),
 ])
 def test_concurrent_retry_only_posts_once_when_the_receiver_claims_the_delivery(fixture, native_id, request, monkeypatch, actor_host):

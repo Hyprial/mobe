@@ -10,7 +10,6 @@ from unittest.mock import Mock, call
 
 import pytest
 
-from mobe.core.app.application import DaemonApplication
 from mobe.core.domain.messaging.user_delivery.actor import UserDeliveryActor
 from mobe.core.edge.adapters.storage.user_delivery.ledger import UserDeliveryLedger
 from mobe.core.runtime.ports.interface import UserDeliveryResult
@@ -37,7 +36,6 @@ SENDER = "agent:bob:bob-mac:helper"
 
 def _selected_receiver_app(peer):
     app = peer.app
-    app._legacy_delivery_allowed = lambda: DaemonApplication._legacy_delivery_allowed(app)
     assert app._bound_inbox_uid() == UID and user.accepts_owner_copy(app, UID)
     return app
 
@@ -61,15 +59,15 @@ def _install_claim(scenario, request, monkeypatch):
 
 
 @pytest.mark.parametrize(("scenario", "owner", "native", "warning"), [
-    ("direct", "op", "om-route-1", None),
+    ("direct", "op", None, None),
     ("direct", "bob", None, None),
     ("direct", "OPx", None, None),
     ("direct", "", None, None),
     ("empty", "op", None, None),
     ("empty", "bob", None, None),
-    ("nonadapter", "op", None, {"reason": "cell-unavailable"}),
-    ("unreadable-cell", "op", None, {"reason": "cell-unavailable"}),
-    ("unreadable-agents", "op", None, {"reason": "cell-unavailable", "errorType": "OSError"}),
+    ("nonadapter", "op", None, None),
+    ("unreadable-cell", "op", None, None),
+    ("unreadable-agents", "op", None, None),
     ("selected", UID, "posted-1", None),
     ("selected", "demo", None, None),
     ("selected", "user:demo", None, None),
@@ -190,6 +188,7 @@ def test_same_account_with_an_old_multitarget_agent_stays_silent_on_broadcast(
     replay = replace(delivery, attempt_id="retry")
     assert _admit_once(other.app, replay, actor_host) is None
     assert _admit_once(selected.app, replay, actor_host) == replace(receipt, duplicate=True)
+    assert _admit_once(other.app, _uid_request(other.app.owner, key="retired"), actor_host) is None
     assert other.gateway.calls == []
     assert selected.gateway.count() == 1
 
