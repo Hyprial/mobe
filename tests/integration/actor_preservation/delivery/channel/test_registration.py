@@ -22,6 +22,7 @@ from .support import (
     official_address,
     pending_message,
     register,
+    register_member,
     system_notice,
 )
 from tests.support.actor_hosts import new_actor_host
@@ -187,25 +188,14 @@ def test_channel_session_registration_and_pending_read_are_daemon_authoritative(
 ) -> None:
     app = application(tmp_path, FakeInbox(pending_message()))
 
-    registered = app.handle(
-        "session.register",
-        {
-            "actor": "alice",
-            "sessionRef": "session-1",
-            "cwd": "/work/alice",
-            "command": ["claude", "--resume", "session-1"],
-            "source": "claude-channel",
-            "channelConfirmed": True,
-        },
-    )
+    registered = register_member(app)
     address = official_address(app)
     app._inbox.pending = replace(app._inbox.pending, recipient=address)
     result = app.handle(
         "message.pending.list", {"actor": "alice", "sessionRef": "session-1"}
     )
 
-    assert registered["registered"] is True
-    assert app.desired_state.load().interactive_sessions[0].actor == address
+    assert registered == address
     assert result == {
         "ok": True,
         "daemonEpoch": app.epoch,
@@ -279,7 +269,7 @@ def test_system_notice_stays_listed_until_its_own_ack_without_fifo_settlement(
 ) -> None:
     inbox = FakeInbox(pending_message(), (system_notice(),))
     app = application(tmp_path, inbox)
-    register(app)
+    register_member(app)
 
     first = app.handle(
         "message.pending.list", {"actor": "alice", "sessionRef": "session-1"}

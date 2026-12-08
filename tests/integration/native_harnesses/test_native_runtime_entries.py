@@ -41,6 +41,9 @@ def _generated_module(module_name: str, suffix: str) -> str:
     tree = ast.parse(Path(spec.origin).read_text())
     found = []
     for node in ast.walk(tree):
+        if (isinstance(node, ast.keyword) and isinstance(node.value, ast.Constant)
+                and isinstance(node.value.value, str) and node.value.value.endswith(suffix)):
+            found.append(node.value.value)
         if not isinstance(node, ast.List):
             continue
         for left, right in zip(node.elts, node.elts[1:]):
@@ -57,7 +60,7 @@ def _generated_module(module_name: str, suffix: str) -> str:
 
 def test_generated_stop_hook_runs_without_cli_or_mcp_imports(tmp_path):
     module = _generated_module(
-        "mobe.cli.commands.agent.runtime.claude", "turn_pulse"
+        "mobe.core.app.terminals.connector.prepare", "turn_pulse"
     )
     directory = tmp_path / "pulses"
     code = (

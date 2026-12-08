@@ -28,6 +28,7 @@ import pytest
 from mobe.core.edge.api.mcp import entry as mcp_entry
 from mobe.core.app.application import DaemonApplication, DaemonRequestError
 from mobe.kernel import HarnessLaunchSpec
+from tests.support.members import bring_member_online
 from mobe.core.edge.adapters.harness import agent_sdk as agent_sdk_module
 from mobe.core.edge.adapters.harness.agent_sdk import IsolatedAgentSdkClient, create_claude_sdk_client
 from mobe.core.runtime.harness.runtime.launcher import HarnessLauncher
@@ -400,12 +401,10 @@ def _register_worker_session(
     app: DaemonApplication, actor: str, session_ref: str
 ) -> None:
     name = actor.rsplit(":", 1)[-1]
-    spec = HarnessLaunchSpec(
-        harness="claude", name=name, headless=True, session_ref=session_ref
+    assert (
+        bring_member_online(app, name, session_ref, headless=True, create=False)
+        == actor
     )
-    app.desired_state.upsert_harness(spec)
-    assert isinstance(app._harnesses, _FakeHarnesses)
-    app._harnesses.refs[(spec.harness, spec.name)] = session_ref
 
 
 def test_canonical_uri_matches_the_actor_registrar(tmp_path: Path) -> None:

@@ -2479,14 +2479,6 @@
         "count": 1
       }
     },
-    "tests/shell/cli/agents/claude/test_profile.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 1
-      }
-    },
     "tests/shell/cli/daemon/startup/test_daemon_autoinstall.py": {
       "hyprial": {
         "categories": [

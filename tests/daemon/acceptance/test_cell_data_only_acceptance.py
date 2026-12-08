@@ -9,6 +9,10 @@ The cell data is the stored OrgFS document.  ``OrgCellDocs`` hand-writes
 directory space of the app's own ``LocalOrgFs`` and edits them in place
 (next revision, same path); no write goes through ``CellRuntime``, so a
 retention can only follow a document the runtime's OrgFS scan read back.
+The golden agents are claude members, so the agent-cell registrar seeds
+their ``cell.members`` rules as revision 2 after registering revision 1; an
+owner edit keeps those rules and sets one key, so the first edit is
+revision 3.
 
 The daemon boots like ``application/wiring/services.py``:
 ``bind_body_retention_params``, then the conversation recorder.  ``_settle``
@@ -28,6 +32,7 @@ from __future__ import annotations
 from typing import Any
 
 from mobe.core.domain.cells.params import DELIVERY_BODY_RETENTION_MS
+from mobe.core.domain.cells.structure import CELL_MEMBERS_PARAM
 from mobe.core.app.composition.cells import cell_runtime
 from tests.daemon.acceptance.acceptance_support import (
     HOUR_MS,
@@ -73,7 +78,7 @@ def test_body_retention_follows_agent_cell_documents(
     _settle(runtime)
     alpha = docs.agent(app.agents.get("alpha"), {RETENTION: 5 * HOUR_MS})
     _settle(runtime)
-    assert _held_params(runtime, alpha) == (5 * HOUR_MS, 2)
+    assert _held_params(runtime, alpha) == (5 * HOUR_MS, 3)
     second = send(app, OWNER_USER, ALPHA, "alpha-5h")["messageId"]
     other = send(app, OWNER_USER, BETA, "other-agent")["messageId"]
     assert recorder.run_once().failed is False
@@ -83,13 +88,15 @@ def test_body_retention_follows_agent_cell_documents(
 
     alpha = docs.set_params(alpha, {RETENTION: 2 * HOUR_MS})
     _settle(runtime)
-    assert _held_params(runtime, alpha) == (2 * HOUR_MS, 3)
+    assert _held_params(runtime, alpha) == (2 * HOUR_MS, 4)
     third = send(app, OWNER_USER, ALPHA, "alpha-2h")["messageId"]
     assert recorder.run_once().failed is False
     assert body_columns(app)[third]["retentionMs"] == 2 * HOUR_MS
 
     alpha = docs.set_params(alpha, {RETENTION: HOUR_MS})
-    assert docs.stored_params(alpha) == {RETENTION: HOUR_MS}
+    stored = docs.stored_params(alpha)
+    assert stored[RETENTION] == HOUR_MS
+    assert set(stored) == {RETENTION, CELL_MEMBERS_PARAM.key}
     _settle(runtime)
     fourth = send(app, OWNER_USER, ALPHA, "tighter")["messageId"]
     assert recorder.run_once().failed is False

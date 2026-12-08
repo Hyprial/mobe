@@ -77,11 +77,25 @@ def _workflow(owner: str) -> str:
     )
 
 
+def _register_legacy_sessions(daemon: GoldenDaemon, register: dict[str, object]) -> None:
+    """Register the legacy interactive sessions ``scenario_sessions`` drives.
+
+    The golden daemon brings its agents online as members.  The ``session.*``
+    methods this scenario records still act on persisted interactive
+    sessions, so it registers them itself with the payload the fixture used
+    before, until those methods and this golden are deleted.
+    """
+
+    for name, session_ref in SESSIONS.items():
+        daemon.app.handle("session.register", {"actor": name, "sessionRef": session_ref, **register})
+
+
 def scenario_sessions(daemon: GoldenDaemon) -> Golden:
     golden = daemon.golden(GROUP, "sessions")
     alpha = {"actor": "alpha", "sessionRef": SESSIONS["alpha"]}
     register = {"cwd": str(daemon.root / "work"), "command": ["golden-carrier"],
                 "source": "claude-channel", "runtime": "claude_interactive"}
+    _register_legacy_sessions(daemon, register)
     golden.call("session.heartbeat", alpha)
     golden.call("session.refresh", alpha)
     golden.call("session.turn.started", {**alpha, "reportId": "turn-1"})
