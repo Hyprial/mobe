@@ -558,8 +558,7 @@ toast 层级 `--ui-z-toast`（1100）高于对话框，对话框内触发的 toa
 | 展示状态 | [`state/types.ts`](../src/state/types.ts) | AppState、AppAction、聊天焦点意图 |
 | Reducer | [`state/appReducer.ts`](../src/state/appReducer.ts) | fixture 初始化、导航、草稿、发送、通知、登出演示 |
 | 选择器 | [`state/selectors.ts`](../src/state/selectors.ts) | 活跃目标、线程、搜索过滤、状态文案 |
-| 视图模型 | [`state/gui-view-model.ts`](../src/state/gui-view-model.ts) | 页面、目标、消息、连接展示类型 |
-| 消息合并 | [`state/messages.ts`](../src/state/messages.ts) | 按权威 id 去重、重连快照合并、local 占位替换 |
+| 视图模型与消息合并 | [`state/gui-view-model.ts`](../src/state/gui-view-model.ts) | 页面、目标、消息、连接展示类型；按权威 id 去重、重连快照合并、local 占位替换（原 `state/messages.ts`，GUI 重构 F 并入） |
 | 操作生命周期 | [`state/operation-lifecycle.ts`](../src/state/operation-lifecycle.ts) | not-sent/in-flight/success/definitive-failure/unknown；unknown 不能盲目重发 |
 
 这些模块是展示/适配层，不是正式协议。正式 HTTP、认证、事件和错误码由契约 owner 定义。
