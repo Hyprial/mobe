@@ -293,7 +293,7 @@ def test_active_key_read_failure_preserves_ownership_until_withdrawal(
     row = world.row
     grant = replace(
         _grant(row.grantor, "sample-device", row.grant_id),
-        stored=SimpleNamespace(grant=SimpleNamespace(credential="opaque test input")),
+        stored=SimpleNamespace(grant=SimpleNamespace(credential="opaque test input", service=None)),
     )
     device = ProtectedDevice(grant.device_id, "", "", 1, (8080,), True)
     answer = _OrgAnswer(fingerprint="sample", wanted=((grant, device),))
