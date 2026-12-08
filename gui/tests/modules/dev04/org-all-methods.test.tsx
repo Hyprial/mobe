@@ -221,10 +221,37 @@ describe('org all-method gateway', () => {
   it('refuses a stale leave operation without calling the daemon', async () => {
     const port = fakePort({ 'org.leave': () => LEAVE(false) });
     const gateway = gatewayFor(port);
-    await gateway.previewLeave(ORG);
+    const preview = await gateway.previewLeave(ORG);
+    expect(preview.kind).toBe('ok');
     const result = await gateway.leaveOrg(ORG, 'op-other');
     expect(result).toMatchObject({ kind: 'failed', code: 'stale' });
     expect(port.calls.filter((call) => call.method === 'org.leave')).toHaveLength(1);
+  });
+
+  it('refuses the old leave operation locally after the daemon reported it stale', async () => {
+    let confirmations = 0;
+    const port = fakePort({
+      'org.leave': (params: Record<string, unknown>) => {
+        if (params.confirmed !== true) return LEAVE(false);
+        confirmations += 1;
+        throw Object.assign(new Error('Preview this departure and confirm its exact operation.'), {
+          code: 'REMOVAL_CONFIRMATION_STALE',
+        });
+      },
+    });
+    const gateway = gatewayFor(port);
+    const preview = await gateway.previewLeave(ORG);
+    if (preview.kind !== 'ok') throw new Error('preview failed');
+    await expect(gateway.leaveOrg(ORG, preview.value.operationId)).resolves.toMatchObject({
+      kind: 'failed',
+      code: 'stale',
+    });
+    await expect(gateway.leaveOrg(ORG, preview.value.operationId)).resolves.toMatchObject({
+      kind: 'failed',
+      code: 'stale',
+    });
+    expect(confirmations).toBe(1);
+    expect(port.calls.filter((call) => call.method === 'org.leave')).toHaveLength(2);
   });
 
   it('requires a fresh leave preview after a stale confirmation without retrying it', async () => {
