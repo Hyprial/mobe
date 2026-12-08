@@ -82,7 +82,6 @@ def assemble_services(runtime: CliRuntime) -> CliServices:
         _runtime_context_environment,
     )
     from mobe.cli.commands.agent.runtime.sessions import (
-        _start_interactive_codex,
         _start_interactive_pi,
     )
     from mobe.cli.commands.common.daemon_start import (
@@ -147,7 +146,6 @@ def assemble_services(runtime: CliRuntime) -> CliServices:
         _running_daemon_before_upgrade=_running_daemon_before_upgrade,
         _runtime_context_environment=_runtime_context_environment,
         _socket_path=_socket_path,
-        _start_interactive_codex=_start_interactive_codex,
         _start_interactive_pi=_start_interactive_pi,
         _state_dir=_state_dir,
         _stdin_isatty=_stdin_isatty,

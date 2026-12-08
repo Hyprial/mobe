@@ -17,7 +17,6 @@ from .support import (
     ACTOR,
     THREAD_ID,
     _delay_actor_turn_projection,
-    _legacy_runtime_context as _legacy_runtime_context,
     _prompt,
 )
 

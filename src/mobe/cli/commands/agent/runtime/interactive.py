@@ -28,44 +28,6 @@ import tempfile
 from mobe.cli.commands.common.support import JsonObject, _append_warning
 
 
-def _preflight_codex_credential(
-    projection: JsonObject | None, *, name: str, model_provider: str | None
-) -> None:
-    if projection is None:
-        return
-    from mobe.identity import (
-        AgentRuntimeError,
-        SharedCredentialBinding,
-        preflight_codex_credential,
-    )
-
-    shared = projection.get("sharedCredential")
-    binding = (
-        SharedCredentialBinding(
-            actor=agent_uri_actor(name) or name,
-            harness="codex",
-            native_path=Path(str(shared["nativePath"])),
-            target_path=Path(str(shared["targetPath"])),
-            agent_cwd=None,
-        )
-        if isinstance(shared, dict)
-        else None
-    )
-    try:
-        preflight_codex_credential(
-            native_root=Path(str(projection["nativeRoot"])),
-            actor=agent_uri_actor(name) or name,
-            model_provider=model_provider,
-            shared_credential=binding,
-        )
-    except AgentRuntimeError as error:
-        raise get_services().CliError(
-            error.code or codes.INVALID_ARGUMENT,
-            str(error),
-            data=error.data,
-        ) from error
-
-
 def _plugin_skip_warnings(skipped: Sequence[Any]) -> list[JsonObject]:
     return [
         {

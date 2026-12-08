@@ -12,7 +12,6 @@ from .support import (
     ACTOR,
     THREAD_ID,
     _batch_prompt,
-    _legacy_runtime_context as _legacy_runtime_context,
     _hint,
 )
 

@@ -11,28 +11,10 @@ from typing import Any
 import pytest
 
 from mobe.core.edge.adapters.harness import codex
-from mobe.cli.commands.common.services import get_services as _cli_get_services
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
 
 THREAD_ID = "thread-11111111-2222-3333-4444-555555555555"
 ACTOR = "agent:op:node-1:codex-tui"
-
-
-def run_legacy_launcher(cwd: Path, *, resume=None, runtime_args=()):
-    """Exercise the retained foreground connector rather than the public member start command."""
-    from click import command
-    from click.testing import CliRunner
-
-    services = _cli_get_services()
-
-    @command()
-    def launch():
-        services.runtime.execute(lambda: services._start_interactive_codex(
-            name="codex-tui", nickname=None, cwd=cwd, resume=resume, runtime_args=runtime_args,
-            model_provider=None, model=None, json_output=True,
-        ), json_output=True)
-
-    return CliRunner().invoke(launch)
 
 
 def _prompt(message: dict[str, object], sender: str | None = None) -> str:
@@ -99,13 +81,6 @@ def _hint(method: str, params: dict[str, object]) -> dict[str, object] | None:
     if method in {"session.turn.started", "session.turn.ended"}:
         return {"ok": True}
     return None
-
-
-@pytest.fixture(autouse=True)
-def _legacy_runtime_context(monkeypatch: pytest.MonkeyPatch) -> None:
-    """These pre-P22 cases pin the unconfigured interactive mode."""
-
-    monkeypatch.setattr(_cli_get_services(), "_runtime_context_environment", lambda **_kwargs: None)
 
 
 class RecordingLogger:
