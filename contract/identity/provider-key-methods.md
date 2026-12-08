@@ -119,7 +119,7 @@ contain a write-only value is re-raised with the same code and a fixed message.
 
 The freeze names the switch `provider_keys.authority`; that is its logical name. It is
 persisted in `H/settings.json` as the camelCase section `providerKeys` with key
-`authority` (like `workerProxy`):
+`authority` (like `forwarding`):
 
 ```json
 {"providerKeys": {"authority": "owner-keys"}}

@@ -237,9 +237,6 @@ const START_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {
   SHARED_CREDENTIAL_CONFLICT: '共享凭据环境冲突，启动未完成。',
   PROVIDER_UNSAFE_PATH: 'provider 原生目录路径不安全，启动未完成。',
   UNSUPPORTED: '本机不支持该 provider 的原生目录形态，启动未执行。',
-  WORKER_PROXY_SETTINGS_INVALID: 'worker 代理设置无效，启动未完成。',
-  WORKER_PROXY_URL_INVALID: 'worker 代理 URL 无效，启动未完成。',
-  WORKER_PROXY_VENDORS_INVALID: 'worker 代理 vendor 清单无效，启动未完成。',
 };
 
 export const START_DECLARED_ERROR_TEXT: Readonly<Record<string, string>> = {

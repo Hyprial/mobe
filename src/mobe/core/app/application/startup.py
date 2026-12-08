@@ -244,7 +244,6 @@ class _StartupMixin:
                 self._migrate_logs_at_startup()
             except Exception as error:  # noqa: BLE001 - startup must continue
                 self._warn_log_migration_failure(error)
-            self._warn_if_worker_proxy_absent()
             from mobe.core.app.onboarding.lifecycle.user_cell import recover_login_cell
             from mobe.identity import OIDC_IDENTITY_MODE, IdentitySnapshot
 
@@ -542,65 +541,6 @@ class _StartupMixin:
                 legacyArgvFiles=self._legacy_upgrade_files,
                 detail="run `mobe daemon upgrade` or `mobe doctor --fix`",
             )
-
-    def _warn_if_worker_proxy_absent(self) -> None:
-        """One warning when model-vendor workers will connect directly.
-
-        The 2026-09-25 incident was a restart from a shell with no usable
-        proxy: nothing said so, and it took a 40-minute hung worker to find
-        out.  This is the cheap half of noticing -- a fact about the
-        configuration read at startup, with no network probe.  A damaged
-        setting is reported too, because every worker launch will now fail
-        on it.
-        """
-
-        from mobe.identity import (
-            WORKER_PROXY_SETTINGS_KEY,
-            WorkerProxyError,
-            ambient_proxy_absent,
-            read_worker_proxy,
-        )
-
-        try:
-            setting = read_worker_proxy(self.mobe_home)
-        except WorkerProxyError as error:
-            self._log(
-                "warn",
-                "daemon",
-                "daemon.proxy.settings_invalid",
-                code=error.code,
-                detail=str(error),
-            )
-            return
-        if ambient_proxy_absent(setting, os.environ):
-            self._log(
-                "warn",
-                "daemon",
-                "daemon.proxy.absent",
-                detail=(
-                    f"no {WORKER_PROXY_SETTINGS_KEY} setting and no "
-                    "HTTP(S)_PROXY/ALL_PROXY in the daemon environment: "
-                    "model-vendor workers will connect directly"
-                ),
-            )
-
-    def _worker_proxy_status_json(self) -> dict[str, object]:
-        """``workerProxy`` for status/ps: what the NEXT worker launch uses.
-
-        Read at request time, like the launch itself, so it never shows a
-        value the daemon cached at startup.  A damaged setting is reported,
-        not raised: ``ps`` must stay answerable while it is broken.
-        """
-
-        from mobe.identity import WorkerProxyError, read_worker_proxy
-
-        try:
-            setting = read_worker_proxy(self.mobe_home)
-        except WorkerProxyError as error:
-            return {"configured": False, "error": error.code, "detail": str(error)}
-        if setting is None:
-            return {"configured": False}
-        return {"configured": True, **setting.to_json()}
 
     def _warn_log_migration_failure(self, error: Exception) -> None:
         detail = str(error) or type(error).__name__
