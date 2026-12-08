@@ -3,6 +3,14 @@
 Decision record (A8, 2026-12-03)
 - Examples use neutral names instead of harness authentication variables.
 
+Decision record (UA1f, 2026-11-18)
+- ``agent.list`` gains a ``user-agent-opt-in`` case after the existing ones,
+  so the mock's first success (``one-agent``) and its empty case stay what
+  they were; the opt-in row lives in the alice world because it stands for
+  a user who created no agents.  ``_USER_AGENT_ROW`` is the shape of a real
+  ``includeUserAgent: true`` row: no harness, no cwd, the ``user`` template
+  fact, and the two user-agent markers.
+
 Decision record (S2 second-submission merge, 2026-11-02)
 - Merged infra-ops/gui-agents-relations-methods @ 5cae74f971: the relations
   example sets (agent.home-census, routine.list, routine.status,
@@ -100,6 +108,27 @@ _AGENT_ROW = {
     "heartbeatAgeSeconds": None,
 }
 
+_USER_AGENT_URI = "agent:alice:node:a.jdabi7xber55h2fgqxbmhajhw4"
+
+_USER_AGENT_ROW = {
+    **_AGENT_ROW,
+    "uri": _USER_AGENT_URI,
+    "actor": "mobe-user",
+    "owner": "alice",
+    "machine": "node",
+    "cwd": None,
+    "provider": None,
+    "capabilities": {"template": "user"},
+    "preferredHarness": None,
+    "lastHarness": None,
+    "agentId": "a.jdabi7xber55h2fgqxbmhajhw4",
+    "displayName": None,
+    "status": "offline",
+    "harness": None,
+    "userAgent": True,
+    "userActor": "user:alice",
+}
+
 _CREATE_AGENT_ROW = {
     key: value
     for key, value in _AGENT_ROW.items()
@@ -160,6 +189,20 @@ _AGENT_LIST = MethodExampleSet(
             params={"inactiveSince": None},
             result={"ok": True, "agents": [], "agentsWithoutRoutine": []},
             reason="an empty agent registry is a legal successful read",
+        ),
+        MethodExample(
+            name="user-agent-opt-in",
+            kind="success",
+            description=(
+                "alice created no agents; includeUserAgent adds her user agent, "
+                "which is never offered a routine"
+            ),
+            params={"includeUserAgent": True},
+            result={
+                "ok": True,
+                "agents": [_USER_AGENT_ROW],
+                "agentsWithoutRoutine": [],
+            },
         ),
         MethodExample(
             name="boolean-duration",
