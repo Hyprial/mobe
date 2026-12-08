@@ -1,4 +1,4 @@
-"""All seven owner-key commands refuse a worker shell before any IPC (contract §6).
+"""Every owner-key command refuses a worker shell before any IPC (contract §6).
 
 The refusal also precedes reading stdin, so a secret piped inside a worker
 shell is never consumed or forwarded.
@@ -15,9 +15,9 @@ from mobe.kernel import ipc_errors
 from .conftest import KEY_ID, SENTINEL, WORKER_ENV, FakeDaemon, invoke
 
 COMMANDS = [
-    ["user", "provider", "login", "openai", "--api-key-stdin"],
-    ["user", "provider", "list"],
-    ["user", "provider", "logout", KEY_ID, "--yes"],
+    ["provider", "login", "openai", "--stdin"],
+    ["provider", "list"],
+    ["provider", "logout", "openai", "--key-id", KEY_ID, "--yes"],
     ["agent", "provider", "allow", "--actor", "pi-a", "--provider", "openai"],
     ["agent", "provider", "revoke", "--actor", "pi-a", "--provider", "openai"],
     ["agent", "provider", "status", "--actor", "pi-a"],
@@ -42,12 +42,12 @@ def test_worker_shell_is_refused_before_ipc(
 
 
 SECRET_COMMANDS = [
-    ["user", "provider", "login", "openai", "--api-key-stdin"],
+    ["provider", "login", "openai", "--stdin"],
 ]
 
 
 def _spy_reader(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    from mobe.cli.commands.user import provider as user_provider
+    from mobe.cli.commands.provider import commands as provider_commands
 
     reads: list[str] = []
 
@@ -55,7 +55,7 @@ def _spy_reader(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         reads.append(flag)
         raise AssertionError("stdin was read")
 
-    monkeypatch.setattr(user_provider, "read_owner_secret", spy)
+    monkeypatch.setattr(provider_commands, "read_owner_secret", spy)
     return reads
 
 
@@ -108,7 +108,7 @@ def test_logout_without_yes_in_worker_shell_is_refused_as_unauthorized(
     tty(True)
     monkeypatch.setenv("MOBE_MANAGED_WORKER", "1")
 
-    result = invoke(["user", "provider", "logout", KEY_ID], stdin="y\n")
+    result = invoke(["provider", "logout", "openai", "--key-id", KEY_ID], stdin="y\n")
 
     assert result.exit_code == 1
     assert daemon.calls == []

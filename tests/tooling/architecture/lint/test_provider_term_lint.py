@@ -12,7 +12,7 @@ fails here, preventing regressions of the provider -> harness rename.
 Owner-held provider keys (#2195, contract freeze r3, OC4 owner_store): the
 provider_keys modules, the local owner-store path router (`org/membership/owner_store.py`
 routing `directory/provider-keys` / `directory/provider-grants` to `provider_keys.storage.local`),
-the `user provider` CLI module and `agent provider` access module use "provider"
+the `provider` CLI package and `agent provider` access module use "provider"
 only as the model vendor whose credential a key wraps or as the frozen wire names
 user.provider.* / agent.provider.*; other files may only name that package in an
 import line, and the composition root is pinned to its exact registration lines.
@@ -322,7 +322,7 @@ _RULES: tuple[tuple[str, str], ...] = (
     (
         r"^(?:src/mobe/core/edge/adapters/provider/provider_keys/records\.py"
         r"|src/mobe/core/edge/adapters/provider/provider_key_management/(?:[a-z_]+/)?[a-z_]+\.py"
-        r"|src/mobe/cli/commands/user/provider\.py"
+        r"|src/mobe/cli/commands/provider/(?:__init__|commands)\.py"
         r"|src/mobe/cli/commands/agent/provider/access\.py)$",
         r"provider",
     ),
@@ -608,8 +608,8 @@ _RULES: tuple[tuple[str, str], ...] = (
     ),
     (
         r"^src/mobe/cli/runtime/registration\.py$",
-        r"^from mobe\.cli\.commands\.user\.provider import provider_app as user_provider_app$"
-        r"|^    runtime\.add_family\(user_provider_app, name=\"provider\", parent=user_app\)$",
+        r"^from mobe\.cli\.commands\.provider import provider_app as model_provider_app$"
+        r"|^    runtime\.add_family\(model_provider_app, name=\"provider\"\)$",
     ),
     # T3 first-hop (F-a): the landing path carries the source row's
     # model-vendor wiring (provider/model -- squire-class vocabulary shared
