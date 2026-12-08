@@ -32,8 +32,12 @@ def _device_request(method, parameters, json_output, render=_state_summary):
     services.runtime.execute(operation, json_output=json_output)
 
 
+_Device = Annotated[str, typer.Argument(help="Device UID of the owner member.")]
+_JsonOutput = Annotated[bool, typer.Option("--json", help="Write the result as a single JSON object.")]
+
+
 @device_app.command("status")
-def status(device: str, json_output: bool = typer.Option(False, "--json")):
+def status(device: _Device, json_output: _JsonOutput = False):
     """Read this device's locally corroborated state and current login generation."""
     _device_request("user.device.status", lambda: {"device": device}, json_output)
 
@@ -42,7 +46,7 @@ def status(device: str, json_output: bool = typer.Option(False, "--json")):
 def approve(
     event_file: Path = typer.Option(..., "--event-file", help="Signed public device membership event, in JSON."),
     login_generation: int = typer.Option(..., "--login-generation", min=1, help="Generation from user device status."),
-    json_output: bool = typer.Option(False, "--json"),
+    json_output: _JsonOutput = False,
 ):
     """Approve the exact device, key, generation and state in the signed event."""
     def parameters():
@@ -61,12 +65,12 @@ def approve(
 
 @device_app.command("register-local")
 def register_local(
-    device: str,
+    device: _Device,
     key_id: str = typer.Option(..., "--key-id", help="Expected public key ID from mobe user key status."),
     generation: int = typer.Option(..., "--generation", min=1, help="Generation of this device membership event."),
     state: str = typer.Option(..., "--state", help="Explicitly choose active or revoked."),
     login_generation: int = typer.Option(..., "--login-generation", min=1, help="Generation from user device status."),
-    json_output: bool = typer.Option(False, "--json"),
+    json_output: _JsonOutput = False,
 ):
     """Sign and approve one membership event for this provisioned local device."""
     _device_request("user.device.registerLocal", lambda: {
@@ -84,8 +88,8 @@ def _public_record(data):
 
 @pairing_app.command("propose")
 def pairing_propose(
-    device: str, key_id: Annotated[str, typer.Option("--key-id", help="Expected local device key ID.")],
-    login_generation: _LoginGeneration, json_output: bool = typer.Option(False, "--json"),
+    device: _Device, key_id: Annotated[str, typer.Option("--key-id", help="Expected local device key ID.")],
+    login_generation: _LoginGeneration, json_output: _JsonOutput = False,
 ):
     """Show the first device's public pairing proposal and fingerprint."""
     _device_request("user.device.pairing.propose", lambda: {
@@ -110,7 +114,7 @@ def _pair_from_file(action, record_file, fingerprint, login_generation, json_out
 @pairing_app.command("confirm")
 def pairing_confirm(
     record_file: Annotated[Path, typer.Option("--record-file", help="JSON output from pairing propose.")],
-    fingerprint: _Fingerprint, login_generation: _LoginGeneration, json_output: bool = typer.Option(False, "--json"),
+    fingerprint: _Fingerprint, login_generation: _LoginGeneration, json_output: _JsonOutput = False,
 ):
     """Confirm the first device's pairing proposal and return its signed confirmation."""
     _pair_from_file("confirm", record_file, fingerprint, login_generation, json_output)
@@ -119,7 +123,7 @@ def pairing_confirm(
 @pairing_app.command("join")
 def pairing_join(
     record_file: Annotated[Path, typer.Option("--record-file", help="JSON output from pairing confirm.")],
-    fingerprint: _Fingerprint, login_generation: _LoginGeneration, json_output: bool = typer.Option(False, "--json"),
+    fingerprint: _Fingerprint, login_generation: _LoginGeneration, json_output: _JsonOutput = False,
 ):
     """Pin the first device's confirmed pairing record on this device."""
     _pair_from_file("join", record_file, fingerprint, login_generation, json_output)
@@ -138,7 +142,7 @@ def _receiver_choice(adapter, route, expect_revision, fingerprint, login_generat
 @receiver_app.command("vote")
 def receiver_vote(
     adapter: _Adapter, route: _Route, expect_revision: _Revision, fingerprint: _Fingerprint,
-    login_generation: _LoginGeneration, json_output: bool = typer.Option(False, "--json"),
+    login_generation: _LoginGeneration, json_output: _JsonOutput = False,
 ):
     """Sign a vote for the paired first device and its named route at this revision."""
     _device_request("user.device.receiver.vote", lambda: _receiver_choice(
@@ -173,7 +177,7 @@ def receiver_select(
     adapter: _Adapter, route: _Route, expect_revision: _Revision, fingerprint: _Fingerprint,
     login_generation: _LoginGeneration,
     approval_file: Annotated[list[Path] | None, typer.Option("--approval-file", help="JSON output from receiver vote. Repeat for other devices.")] = None,
-    json_output: bool = typer.Option(False, "--json"),
+    json_output: _JsonOutput = False,
 ):
     """Install the first receiver on the designated device with a majority of signed votes."""
     def parameters():
