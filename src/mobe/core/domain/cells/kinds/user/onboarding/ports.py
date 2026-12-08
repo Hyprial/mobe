@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal, Mapping, Protocol
+from typing import Any, Callable, Literal, Mapping, Protocol
 
 from mobe.error.codes import IDENTITY_SOURCE_UNAVAILABLE
 
@@ -280,6 +280,40 @@ class IdentityCredentialPort(Protocol):
     def cancel(self, operation_id: str) -> IdentityPublicState: ...
 
     def close(self) -> None: ...
+
+    def mint_org_join_proof(
+        self,
+        home: Path,
+        *,
+        issuer: str,
+        uid: str,
+        keys: Callable[[str], Mapping[str, object]],
+        transport: HttpTransport,
+        timeout: float = 30.0,
+    ) -> Any:
+        """A single-use org-join proof (``JoinProof``) minted from this home's login.
+
+        The service takes the identity lock itself and spends the stored
+        refresh token once; the result only writes its bytes to a sink, once.
+        """
+        ...
+
+    def revoke_refresh_token(
+        self,
+        home: Path,
+        *,
+        issuer: str,
+        client_id: str,
+        transport: HttpTransport,
+        timeout: float = 3.0,
+        lock_held: bool = False,
+    ) -> str:
+        """Revoke this home's refresh token at the issuer, at most once.
+
+        Answers ``revoked``, ``refused``, ``unreachable`` or ``skipped`` and
+        never raises for an issuer outcome; logout continues whatever it is.
+        """
+        ...
 
 
 __all__ = [

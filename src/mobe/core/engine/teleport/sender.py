@@ -126,7 +126,7 @@ def _send_chunk(
             code = error["code"]
             if code not in TELEPORT_ERROR_CODES:
                 code = "TELEPORT_BAD_FRAME"
-            raise TeleportError(code, error["message"])
+            raise TeleportError(code, "Target refused stream chunk")
         persisted = frame.header.get("persisted")
         if type(persisted) is not int:
             raise TeleportError("TELEPORT_BAD_FRAME", "ok chunk reply lacks persisted")

@@ -1,0 +1,428 @@
+#!/bin/bash
+# Reproducible, isolated Android APK packaging pipeline for Mobe mobile shell.
+# Decisions (W4c feat/mobile-packaging-verify, 2026-12-07):
+# - Enforces explicit MOBE_ANDROID_OUT (rejecting $HOME and ancestors),
+#   ANDROID_SDK_ROOT, ANDROID_NDK_ROOT, and JAVA_HOME without writing ~/.android,
+#   ~/Library/Android, ~/.gradle, or Go telemetry under $HOME.
+# - Cross-compiles Go libmobe_tailcat_mobile.so and Rust Tauri 2.12.3
+#   libmobe_native_shell.so (--features tauri/custom-protocol) with
+#   WRY_ANDROID_KOTLIN_FILES_OUT_DIR and TAURI_ANDROID_PROJECT_PATH so wry 0.57.2
+#   and tauri 2.12.3 generate the real Kotlin host (TauriActivity, WryActivity,
+#   Rust, RustWebView, Ipc), builds via isolated Gradle, signs via env-passed
+#   passwords, verifies apksigner + dexdump host classes, and emits manifest.json.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd)"
+GRADLE_VERSION="8.9"
+GRADLE_DIST_SHA256="d725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab"
+
+usage() {
+    cat <<'EOF'
+usage:
+  MOBE_ANDROID_OUT=<dir> ANDROID_SDK_ROOT=<sdk> ANDROID_NDK_ROOT=<ndk> JAVA_HOME=<jdk> \
+    scripts/build/package-android-apk.sh [arm64]
+required env: MOBE_ANDROID_OUT, ANDROID_SDK_ROOT, ANDROID_NDK_ROOT, JAVA_HOME
+optional env: GO_BIN, CARGO_BIN, RUSTC_BIN, CARGO_HOME, GOMODCACHE, GRADLE_BIN,
+  MOBE_ANDROID_GRADLE_DIST_ZIP, MOBE_ANDROID_API (default 34), MOBE_ANDROID_BUILD_TOOLS,
+  MOBE_ANDROID_KEYSTORE (fail-closed if set and missing), MOBE_ANDROID_KEY_ALIAS,
+  MOBE_ANDROID_STORE_PASS (passed via env), MOBE_SKIP_GUI_BUILD
+EOF
+}
+
+fail() { printf 'package-android-apk: %s\n' "$*" >&2; exit 1; }
+need() { command -v "$1" >/dev/null 2>&1 || fail "missing required tool: $1"; }
+
+validate_isolated_out() {
+    local caller_home="${HOME:-}"
+    local py_home
+    py_home="$(mktemp -d)"
+    local rc=0
+    env HOME="$py_home" PYTHONDONTWRITEBYTECODE=1 python3 - "$1" "$caller_home" <<'PY' || rc=$?
+import os, sys
+out_path = os.path.realpath(os.path.abspath(sys.argv[1]))
+if out_path == os.sep:
+    sys.exit("MOBE_ANDROID_OUT must not be filesystem root")
+if sys.argv[2]:
+    home_path = os.path.realpath(os.path.abspath(sys.argv[2]))
+    if out_path == home_path or home_path.startswith(out_path + os.sep):
+        sys.exit(f"MOBE_ANDROID_OUT must not equal or contain HOME ({home_path}): {out_path}")
+PY
+    rm -rf "$py_home"
+    return "$rc"
+}
+
+run_python() {
+    env HOME="$ISOLATED_HOME" PYTHONDONTWRITEBYTECODE=1 python3 "$@"
+}
+
+if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then usage; exit 0; fi
+ABI_MODE="${1:-arm64}"
+[[ "$ABI_MODE" == "arm64" ]] || fail "unsupported target ABI mode: $ABI_MODE (expected: arm64)"
+
+OUT="${MOBE_ANDROID_OUT:-}"
+[[ -n "$OUT" ]] || fail "MOBE_ANDROID_OUT is required and must point to an isolated directory"
+SDK_ROOT="${ANDROID_SDK_ROOT:-}"
+[[ -n "$SDK_ROOT" ]] || fail "ANDROID_SDK_ROOT is required"
+NDK_ROOT="${ANDROID_NDK_ROOT:-}"
+[[ -n "$NDK_ROOT" ]] || fail "ANDROID_NDK_ROOT is required"
+JDK_HOME="${JAVA_HOME:-}"
+[[ -n "$JDK_HOME" ]] || fail "JAVA_HOME is required"
+
+need python3
+validate_isolated_out "$OUT" || fail "unsafe MOBE_ANDROID_OUT: $OUT"
+[[ -d "$SDK_ROOT" ]] || fail "ANDROID_SDK_ROOT does not exist: $SDK_ROOT"
+[[ -d "$NDK_ROOT" ]] || fail "ANDROID_NDK_ROOT does not exist: $NDK_ROOT"
+[[ -d "$JDK_HOME" ]] || fail "JAVA_HOME does not exist: $JDK_HOME"
+
+EXPLICIT_KEYSTORE="${MOBE_ANDROID_KEYSTORE:-}"
+[[ -z "$EXPLICIT_KEYSTORE" || -f "$EXPLICIT_KEYSTORE" ]] || \
+    fail "explicit MOBE_ANDROID_KEYSTORE does not exist: $EXPLICIT_KEYSTORE"
+
+GO_BIN="${GO_BIN:-go}"
+CARGO_BIN="${CARGO_BIN:-cargo}"
+RUSTC_BIN="${RUSTC_BIN:-rustc}"
+API_LEVEL="${MOBE_ANDROID_API:-34}"
+KEY_ALIAS="${MOBE_ANDROID_KEY_ALIAS:-mobe-mobile}"
+STORE_PASS="${MOBE_ANDROID_STORE_PASS:-mobe-mobile-local}"
+
+mkdir -p "$OUT"
+OUT="$(cd -- "$OUT" && pwd)"
+
+export ANDROID_HOME="$SDK_ROOT" ANDROID_SDK_ROOT="$SDK_ROOT" ANDROID_NDK_ROOT="$NDK_ROOT"
+export ANDROID_USER_HOME="$OUT/android-user" ANDROID_AVD_HOME="$OUT/avd" GRADLE_USER_HOME="$OUT/gradle"
+unset ANDROID_SDK_HOME
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$OUT/cargo-target}" GOCACHE="${GOCACHE:-$OUT/go-cache}"
+export GOMODCACHE="${GOMODCACHE:-$OUT/go-mod}" GOENV="$OUT/go-env" GOTELEMETRY="off"
+export GOTELEMETRYDIR="$OUT/go-telemetry" XDG_CACHE_HOME="$OUT/xdg-cache" XDG_CONFIG_HOME="$OUT/xdg-config"
+export npm_config_cache="$OUT/npm-cache" TMPDIR="$OUT/tmp"
+ISOLATED_HOME="$OUT/home"
+ISOLATED_JVM_HOME="$OUT/jvm-home"
+mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME" "$GRADLE_USER_HOME" "$CARGO_TARGET_DIR" \
+    "$GOCACHE" "$GOMODCACHE" "$GOTELEMETRYDIR" "$XDG_CACHE_HOME" "$XDG_CONFIG_HOME" \
+    "$npm_config_cache" "$ISOLATED_HOME" "$ISOLATED_JVM_HOME" "$TMPDIR"
+export GRADLE_OPTS="-Duser.home=$ISOLATED_JVM_HOME -DANDROID_USER_HOME=$ANDROID_USER_HOME"
+export JAVA_TOOL_OPTIONS="-Duser.home=$ISOLATED_JVM_HOME"
+
+JAVAC_BIN="$JDK_HOME/bin/javac"
+KEYTOOL_BIN="$JDK_HOME/bin/keytool"
+[[ -x "$JAVAC_BIN" ]] || fail "javac not found under JAVA_HOME: $JAVAC_BIN"
+[[ -x "$KEYTOOL_BIN" ]] || fail "keytool not found under JAVA_HOME: $KEYTOOL_BIN"
+ANDROID_JAR="$SDK_ROOT/platforms/android-$API_LEVEL/android.jar"
+[[ -f "$ANDROID_JAR" ]] || fail "missing Android platform jar: $ANDROID_JAR"
+
+resolve_build_tools() {
+    if [[ -n "${MOBE_ANDROID_BUILD_TOOLS:-}" ]]; then
+        printf '%s\n' "$SDK_ROOT/build-tools/$MOBE_ANDROID_BUILD_TOOLS"
+        return 0
+    fi
+    local latest
+    latest="$(for e in "$SDK_ROOT/build-tools"/*; do [[ -d "$e" ]] && basename "$e"; done | sort -V | tail -n 1)"
+    [[ -n "$latest" ]] || fail "no build-tools version found under $SDK_ROOT/build-tools"
+    printf '%s\n' "$SDK_ROOT/build-tools/$latest"
+}
+
+ndk_host() {
+    for h in darwin-x86_64 darwin-arm64 linux-x86_64; do
+        if [[ -d "$NDK_ROOT/toolchains/llvm/prebuilt/$h" ]]; then printf '%s\n' "$h"; return 0; fi
+    done
+    fail "unsupported Android NDK host prebuilt directory under $NDK_ROOT"
+}
+
+resolve_gradle() {
+    if [[ -n "${GRADLE_BIN:-}" ]]; then
+        [[ -x "$GRADLE_BIN" ]] || fail "configured GRADLE_BIN is not executable: $GRADLE_BIN"
+        printf '%s\n' "$GRADLE_BIN"
+        return 0
+    fi
+    if command -v gradle >/dev/null 2>&1; then command -v gradle; return 0; fi
+    local dist_root="$GRADLE_USER_HOME/dist"
+    local installed="$dist_root/gradle-$GRADLE_VERSION/bin/gradle"
+    if [[ -x "$installed" ]]; then printf '%s\n' "$installed"; return 0; fi
+    mkdir -p "$dist_root"
+    local zip_path="${MOBE_ANDROID_GRADLE_DIST_ZIP:-$dist_root/gradle-$GRADLE_VERSION-bin.zip}"
+    if [[ ! -f "$zip_path" ]]; then
+        need curl
+        curl -fsSL "https://services.gradle.org/distributions/gradle-$GRADLE_VERSION-bin.zip" -o "$zip_path.tmp"
+        mv "$zip_path.tmp" "$zip_path"
+    fi
+    local actual_sha
+    actual_sha="$(shasum -a 256 "$zip_path" | awk '{print $1}')"
+    [[ "$actual_sha" == "$GRADLE_DIST_SHA256" ]] || fail "gradle sha256 mismatch: $actual_sha"
+    unzip -q -o "$zip_path" -d "$dist_root"
+    [[ -x "$installed" ]] || fail "gradle binary missing after unpack: $installed"
+    printf '%s\n' "$installed"
+}
+
+BUILD_TOOLS_DIR="$(resolve_build_tools)"
+ZIPALIGN_BIN="$BUILD_TOOLS_DIR/zipalign"
+APKSIGNER_BIN="$BUILD_TOOLS_DIR/apksigner"
+DEXDUMP_BIN="$BUILD_TOOLS_DIR/dexdump"
+for tool in "$ZIPALIGN_BIN" "$APKSIGNER_BIN" "$DEXDUMP_BIN"; do
+    [[ -x "$tool" ]] || fail "missing Android build tool: $tool"
+done
+
+NDK_BIN="$NDK_ROOT/toolchains/llvm/prebuilt/$(ndk_host)/bin"
+NDK_CLANG="$NDK_BIN/aarch64-linux-android26-clang"
+NDK_AR="$NDK_BIN/llvm-ar"
+NDK_STRIP="$NDK_BIN/llvm-strip"
+NDK_READOBJ="$NDK_BIN/llvm-readobj"
+[[ -x "$NDK_CLANG" ]] || fail "missing NDK clang: $NDK_CLANG"
+[[ -x "$NDK_AR" ]] || fail "missing NDK ar: $NDK_AR"
+[[ -x "$NDK_STRIP" ]] || fail "missing NDK llvm-strip: $NDK_STRIP"
+[[ -x "$NDK_READOBJ" ]] || fail "missing NDK llvm-readobj: $NDK_READOBJ"
+
+for req in "$GO_BIN" "$CARGO_BIN" "$RUSTC_BIN" shasum file unzip; do need "$req"; done
+
+if [[ "${MOBE_SKIP_GUI_BUILD:-0}" != "1" ]]; then
+    need npm
+    npm --prefix "$ROOT/gui" run build
+    npm --prefix "$ROOT/gui" run verify:production-copy
+fi
+[[ -f "$ROOT/gui/dist/index.html" ]] || fail "missing built frontend asset: $ROOT/gui/dist/index.html"
+
+TAILCAT_OUT="$OUT/tailcat"
+env HOME="$ISOLATED_JVM_HOME" MOBE_MOBILE_OUT="$TAILCAT_OUT" GO_BIN="$GO_BIN" CARGO_BIN="$CARGO_BIN" \
+    RUSTC_BIN="$RUSTC_BIN" ANDROID_NDK_ROOT="$NDK_ROOT" GOCACHE="$GOCACHE" GOMODCACHE="$GOMODCACHE" \
+    GOENV="$GOENV" GOTELEMETRY="off" GOTELEMETRYDIR="$GOTELEMETRYDIR" XDG_CACHE_HOME="$XDG_CACHE_HOME" \
+    XDG_CONFIG_HOME="$XDG_CONFIG_HOME" "$SCRIPT_DIR/build-tailcat-mobile.sh" android
+
+TAILCAT_SO="$TAILCAT_OUT/stripped/android-arm64-v8a/libmobe_tailcat_mobile.so"
+[[ -f "$TAILCAT_SO" ]] || fail "missing built tailcat library: $TAILCAT_SO"
+
+ANDROID_APP_DIR="$OUT/android-app"
+KOTLIN_OUT_DIR="$ANDROID_APP_DIR/app/src/main/java/app/mobe/mobile"
+rm -rf "$ANDROID_APP_DIR"
+mkdir -p "$KOTLIN_OUT_DIR" "$ANDROID_APP_DIR/app/src/main/assets" "$ANDROID_APP_DIR/app/src/main/jniLibs/arm64-v8a"
+
+env CC_aarch64_linux_android="$NDK_CLANG" AR_aarch64_linux_android="$NDK_AR" \
+    CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_CLANG" CARGO_TARGET_DIR="$CARGO_TARGET_DIR" \
+    RUSTC="$RUSTC_BIN" WRY_ANDROID_KOTLIN_FILES_OUT_DIR="$KOTLIN_OUT_DIR" \
+    WRY_ANDROID_PACKAGE="app.mobe.mobile" WRY_ANDROID_LIBRARY="mobe_native_shell" \
+    TAURI_ANDROID_PROJECT_PATH="$ANDROID_APP_DIR" TAURI_ANDROID_PACKAGE_UNESCAPED="app.mobe.mobile" \
+    RUSTFLAGS="-L native=$TAILCAT_OUT/stripped/android-arm64-v8a -l dylib=mobe_tailcat_mobile" \
+    "$CARGO_BIN" build --locked --release --lib --target aarch64-linux-android \
+    --features tauri/custom-protocol --manifest-path "$ROOT/clients/native/src-tauri/Cargo.toml"
+
+RUST_SO_RAW="$CARGO_TARGET_DIR/aarch64-linux-android/release/libmobe_native_shell.so"
+[[ -f "$RUST_SO_RAW" ]] || fail "missing built Rust mobile shell library: $RUST_SO_RAW"
+
+for gen in TauriActivity.kt WryActivity.kt Rust.kt RustWebView.kt RustWebViewClient.kt RustWebChromeClient.kt Ipc.kt Logger.kt PermissionHelper.kt; do
+    [[ -f "$KOTLIN_OUT_DIR/$gen" ]] || fail "missing generated Tauri/Wry Kotlin host file: $KOTLIN_OUT_DIR/$gen"
+done
+[[ -f "$KOTLIN_OUT_DIR/proguard-wry.pro" ]] && mv "$KOTLIN_OUT_DIR/proguard-wry.pro" "$ANDROID_APP_DIR/app/proguard-wry.pro"
+
+TAURI_ANDROID_SRC="$(run_python - "$ANDROID_APP_DIR/tauri.settings.gradle" <<'PY'
+import re, sys
+m = re.search(r"project\(':tauri-android'\)\.projectDir\s*=\s*new File\(\"([^\"]+)\"\)", open(sys.argv[1], encoding="utf-8").read())
+if not m:
+    sys.exit("unable to locate :tauri-android projectDir in tauri.settings.gradle")
+print(m.group(1))
+PY
+)"
+[[ -d "$TAURI_ANDROID_SRC/src/main" ]] || fail "missing tauri-android library sources under: $TAURI_ANDROID_SRC"
+
+mkdir -p "$ANDROID_APP_DIR/tauri-android/src"
+cp -R "$TAURI_ANDROID_SRC/src/main" "$ANDROID_APP_DIR/tauri-android/src/main"
+[[ -f "$TAURI_ANDROID_SRC/consumer-rules.pro" ]] && cp "$TAURI_ANDROID_SRC/consumer-rules.pro" "$ANDROID_APP_DIR/tauri-android/consumer-rules.pro"
+
+cp "$TAILCAT_SO" "$ANDROID_APP_DIR/app/src/main/jniLibs/arm64-v8a/libmobe_tailcat_mobile.so"
+SHELL_SO_STAGED="$ANDROID_APP_DIR/app/src/main/jniLibs/arm64-v8a/libmobe_native_shell.so"
+cp "$RUST_SO_RAW" "$SHELL_SO_STAGED"
+"$NDK_STRIP" --strip-unneeded "$SHELL_SO_STAGED"
+
+SHELL_FILE_DESC="$(file "$SHELL_SO_STAGED")"
+[[ "$SHELL_FILE_DESC" == *"ELF 64-bit LSB shared object, ARM aarch64"* ]] || fail "unexpected format: $SHELL_FILE_DESC"
+[[ "$("$NDK_READOBJ" --needed-libs "$SHELL_SO_STAGED")" == *"libmobe_tailcat_mobile.so"* ]] || \
+    fail "libmobe_native_shell.so does not declare DT_NEEDED on libmobe_tailcat_mobile.so"
+
+cp -R "$ROOT/gui/dist/." "$ANDROID_APP_DIR/app/src/main/assets/"
+
+cat > "$KOTLIN_OUT_DIR/MainActivity.kt" <<'EOF'
+package app.mobe.mobile
+class MainActivity : TauriActivity() {
+  companion object { init { System.loadLibrary("mobe_tailcat_mobile") } }
+}
+EOF
+
+cat > "$ANDROID_APP_DIR/app/src/main/AndroidManifest.xml" <<EOF
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.INTERNET" />
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+  <application android:label="Mobe" android:theme="@style/Theme.AppCompat.DayNight.NoActionBar" android:allowBackup="false" android:usesCleartextTraffic="false" android:extractNativeLibs="true">
+    <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>
+EOF
+
+cat > "$ANDROID_APP_DIR/settings.gradle.kts" <<'EOF'
+pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+dependencyResolutionManagement {
+  repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+  repositories { google(); mavenCentral() }
+}
+rootProject.name = "mobe-mobile"
+include(":app")
+include(":tauri-android")
+EOF
+
+cat > "$ANDROID_APP_DIR/build.gradle.kts" <<'EOF'
+plugins {
+  id("com.android.application") version "8.5.2" apply false
+  id("com.android.library") version "8.5.2" apply false
+  id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+}
+EOF
+
+cat > "$ANDROID_APP_DIR/gradle.properties" <<EOF
+android.useAndroidX=true
+android.nonTransitiveRClass=true
+org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8 -Duser.home=$ISOLATED_JVM_HOME -DANDROID_USER_HOME=$ANDROID_USER_HOME
+org.gradle.daemon=false
+EOF
+printf 'sdk.dir=%s\n' "$SDK_ROOT" > "$ANDROID_APP_DIR/local.properties"
+
+cat > "$ANDROID_APP_DIR/tauri-android/build.gradle.kts" <<EOF
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+plugins { id("com.android.library"); id("org.jetbrains.kotlin.android") }
+android {
+  namespace = "app.tauri"; compileSdk = $API_LEVEL
+  defaultConfig { minSdk = 26; consumerProguardFiles("consumer-rules.pro") }
+  compileOptions { sourceCompatibility = JavaVersion.VERSION_1_8; targetCompatibility = JavaVersion.VERSION_1_8 }
+  buildFeatures { buildConfig = true }
+}
+kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_1_8) } }
+dependencies {
+  implementation("androidx.core:core-ktx:1.13.1")
+  implementation("androidx.appcompat:appcompat:1.7.0")
+  implementation("com.google.android.material:material:1.12.0")
+  implementation("com.fasterxml.jackson.core:jackson-databind:2.15.3")
+  implementation("com.fasterxml.jackson.datatype:jackson-datatype-json-org:2.15.3") { exclude(group = "org.json", module = "json") }
+}
+EOF
+
+cat > "$ANDROID_APP_DIR/app/build.gradle.kts" <<EOF
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
+android {
+  namespace = "app.mobe.mobile"; compileSdk = $API_LEVEL
+  defaultConfig {
+    applicationId = "app.mobe.mobile"; minSdk = 26; targetSdk = $API_LEVEL
+    versionCode = 1; versionName = "0.2.0"
+    ndk { abiFilters += listOf("arm64-v8a") }
+  }
+  buildTypes { getByName("release") { isMinifyEnabled = false } }
+  compileOptions { sourceCompatibility = JavaVersion.VERSION_1_8; targetCompatibility = JavaVersion.VERSION_1_8 }
+  buildFeatures { buildConfig = true }
+  packaging { jniLibs { useLegacyPackaging = true } }
+}
+kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_1_8) } }
+dependencies {
+  implementation(project(":tauri-android"))
+  implementation("androidx.core:core-ktx:1.13.1")
+  implementation("androidx.appcompat:appcompat:1.7.0")
+  implementation("androidx.webkit:webkit:1.11.0")
+  implementation("androidx.lifecycle:lifecycle-process:2.8.7")
+  implementation("com.google.android.material:material:1.12.0")
+}
+EOF
+
+GRADLE_EXEC="$(resolve_gradle)"
+GRADLE_PROXY_ARGS=()
+while IFS= read -r proxy_arg; do
+    [[ -n "$proxy_arg" ]] && GRADLE_PROXY_ARGS+=("$proxy_arg")
+done < <(run_python - "${HTTP_PROXY:-${http_proxy:-}}" "${HTTPS_PROXY:-${https_proxy:-}}" <<'PY'
+import sys
+from urllib.parse import urlparse
+for scheme, raw in (("http", sys.argv[1]), ("https", sys.argv[2])):
+    if not raw:
+        continue
+    p = urlparse(raw if "://" in raw else f"http://{raw}")
+    if p.hostname and p.port:
+        print(f"-D{scheme}.proxyHost={p.hostname}\n-D{scheme}.proxyPort={p.port}")
+PY
+)
+
+if (( ${#GRADLE_PROXY_ARGS[@]} > 0 )); then
+    env HOME="$ISOLATED_JVM_HOME" "$GRADLE_EXEC" --no-daemon "${GRADLE_PROXY_ARGS[@]}" -p "$ANDROID_APP_DIR" :app:assembleRelease
+else
+    env HOME="$ISOLATED_JVM_HOME" "$GRADLE_EXEC" --no-daemon -p "$ANDROID_APP_DIR" :app:assembleRelease
+fi
+
+UNSIGNED_APK="$ANDROID_APP_DIR/app/build/outputs/apk/release/app-release-unsigned.apk"
+[[ -f "$UNSIGNED_APK" ]] || fail "missing Gradle unsigned APK output: $UNSIGNED_APK"
+ALIGNED_APK="$OUT/mobe-mobile-arm64-v8a-aligned.apk"
+SIGNED_APK="$OUT/mobe-mobile-arm64-v8a.apk"
+"$ZIPALIGN_BIN" -f -p 4 "$UNSIGNED_APK" "$ALIGNED_APK"
+
+if [[ -n "$EXPLICIT_KEYSTORE" ]]; then
+    KEYSTORE_PATH="$EXPLICIT_KEYSTORE"
+else
+    KEYSTORE_PATH="$OUT/keystore/mobe-mobile-local.p12"
+    if [[ ! -f "$KEYSTORE_PATH" ]]; then
+        mkdir -p "$(dirname "$KEYSTORE_PATH")"
+        env MOBE_KEYSTORE_PASSWORD="$STORE_PASS" "$KEYTOOL_BIN" -genkeypair -noprompt \
+            -keystore "$KEYSTORE_PATH" -storetype PKCS12 -storepass:env MOBE_KEYSTORE_PASSWORD \
+            -alias "$KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Mobe Mobile Local,O=Mobe,C=US"
+    fi
+fi
+
+env MOBE_KEYSTORE_PASSWORD="$STORE_PASS" "$APKSIGNER_BIN" sign \
+    --ks "$KEYSTORE_PATH" --ks-key-alias "$KEY_ALIAS" --ks-pass "env:MOBE_KEYSTORE_PASSWORD" \
+    --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
+    --out "$SIGNED_APK" "$ALIGNED_APK"
+
+VERIFY_LOG="$OUT/apksigner-verify.txt"
+"$APKSIGNER_BIN" verify --verbose --print-certs "$SIGNED_APK" > "$VERIFY_LOG" 2>&1
+
+DEX_CHECK_DIR="$OUT/dex-check"
+rm -rf "$DEX_CHECK_DIR"
+mkdir -p "$DEX_CHECK_DIR"
+unzip -q "$SIGNED_APK" 'classes*.dex' -d "$DEX_CHECK_DIR"
+DEX_CLASSES_LOG="$OUT/dex-classes.txt"
+: > "$DEX_CLASSES_LOG"
+for dex_file in "$DEX_CHECK_DIR"/classes*.dex; do
+    "$DEXDUMP_BIN" "$dex_file" | grep "Class descriptor" >> "$DEX_CLASSES_LOG" || true
+done
+
+for cls in "Lapp/mobe/mobile/MainActivity;" "Lapp/mobe/mobile/TauriActivity;" "Lapp/mobe/mobile/WryActivity;" "Lapp/mobe/mobile/Rust;" "Lapp/mobe/mobile/RustWebView;" "Lapp/mobe/mobile/Ipc;"; do
+    grep -Fq "$cls" "$DEX_CLASSES_LOG" || fail "missing required Tauri/Wry host class in DEX: $cls"
+done
+
+MANIFEST_PATH="$OUT/manifest.json"
+run_python - "$SIGNED_APK" "$SHELL_SO_STAGED" "$TAILCAT_SO" "$ROOT/gui/dist/index.html" "$VERIFY_LOG" "$DEX_CLASSES_LOG" "$MANIFEST_PATH" "$API_LEVEL" <<'PY'
+import hashlib, json, os, sys, zipfile
+apk, shell_so, tailcat_so, idx_html, v_log, d_log, m_path, api = sys.argv[1:]
+def sha(p):
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for c in iter(lambda: f.read(65536), b""):
+            h.update(c)
+    return h.hexdigest()
+entries = sorted(zipfile.ZipFile(apk).namelist())
+v_lines = [l.strip() for l in open(v_log, encoding="utf-8") if l.strip()]
+dex_txt = open(d_log, encoding="utf-8").read()
+req = ["Lapp/mobe/mobile/MainActivity;", "Lapp/mobe/mobile/TauriActivity;", "Lapp/mobe/mobile/WryActivity;", "Lapp/mobe/mobile/Rust;", "Lapp/mobe/mobile/RustWebView;", "Lapp/mobe/mobile/Ipc;"]
+manifest = {
+    "platform": "android", "packageId": "app.mobe.mobile", "versionName": "0.2.0",
+    "minSdk": 26, "targetSdk": int(api), "abis": ["arm64-v8a"],
+    "apk": {"path": apk, "bytes": os.path.getsize(apk), "sha256": sha(apk)},
+    "embeddedLibraries": {
+        "lib/arm64-v8a/libmobe_native_shell.so": {"bytes": os.path.getsize(shell_so), "sha256": sha(shell_so)},
+        "lib/arm64-v8a/libmobe_tailcat_mobile.so": {"bytes": os.path.getsize(tailcat_so), "sha256": sha(tailcat_so)},
+    },
+    "frontendIndexSha256": sha(idx_html), "apkEntryCount": len(entries),
+    "hasClassesDex": "classes.dex" in entries, "hasAssetsIndex": "assets/index.html" in entries,
+    "verifiedTauriHostClasses": [c for c in req if c in dex_txt],
+    "apksignerVerified": True, "apksignerSummary": v_lines,
+}
+open(m_path, "w", encoding="utf-8").write(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+PY
+
+printf 'Android APK ready: %s\nAndroid manifest: %s\n' "$SIGNED_APK" "$MANIFEST_PATH"

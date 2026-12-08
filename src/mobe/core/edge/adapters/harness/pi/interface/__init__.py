@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from mobe.identity import AgentRuntimeContext
     from mobe.kernel import HarnessLaunchSpec
 
-__all__ = ['prepare_pi_terminal']
+__all__ = ['pi_session_id', 'prepare_pi_terminal']
 
 _CHANNEL_PROMPT = (
     'Harness messages arrive as user messages from Harness Network. Read message bodies with '

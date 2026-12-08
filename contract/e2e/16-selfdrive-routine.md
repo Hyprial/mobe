@@ -3,11 +3,13 @@
 ## Preconditions
 
 Use `run-selfdrive-routine.py` with Taskwarrior installed. The runner owns an
-isolated TASKDATA, TASKRC, home, daemon and authenticated passive coordinator.
+isolated TASKDATA, TASKRC, home, daemon and coordinator.
 The coordinator is explicitly created, and its official `a.<id>` URI is read
-from the creation receipt. Its passive carrier registers the current channel
-protocol, renews its lease while polling, and re-registers the same binding
-after the planned daemon restart.
+from the creation receipt. It is then started with `agent start codex
+--headless` on the deterministic fake codex in plain `complete` mode: turns end
+and no flag is touched. The runner acts with the worker session the daemon
+minted, and after the planned daemon restart it uses the session minted for the
+resumed worker. The retired registration and heartbeat entries are not used.
 
 ## Steps
 
@@ -20,8 +22,10 @@ resumes the routine, then cleans up.
 
 Before registering a routine, the runner checks that the new agent has a
 provisioned home and a Cell with the same harness URI. It sends a message from
-the owner and reads its body through the registered session while the routine
-list is still empty.
+the owner and reads its body through the minted session while the routine
+list is still empty. A live member takes its rows as turns, so the rows it was
+handed are its pending rows plus the turns in its worker log, each read back
+with `message.read_body` under that session.
 
 The last routine of a separate borrowed agent is removed while the source-mode
 routine is registered. The remaining routine dispatches and settles its task.

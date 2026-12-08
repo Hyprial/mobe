@@ -1,3 +1,73 @@
+# Decision notes (S8b, 2026-12-07, t1rd ruling A applied to the remaining runners):
+# - The OLD release still has ``session.register``; the two registrations on
+#   the old daemon stay as they are.  On the new daemon the retired entry is
+#   gone, so nothing after the upgrade registers a session by hand.
+# - The session agent the old daemon registered runs again on the new daemon
+#   the way production runs it: the old CLI's ``agent create --config``
+#   binds it to the credential-free fake Codex member's personality
+#   (``_fake_codex_member``) before ``session.register``, and on the new
+#   daemon ``agent start --headless`` mints a fresh session.  An agent that
+#   ``session.register`` created implicitly has no configuration binding,
+#   and ``agent config rebind`` only replaces an existing one
+#   (AGENT_CONFIG_REBIND_NO_BINDING), so the binding comes from creation on
+#   the old side, not a rebind on the new side.  The agent's working
+#   directory is its own ``session-member-cwd`` on both sides, because a
+#   config directory must not contain, be contained by, or alias the cwd
+#   (the scenario root holds the personality).  Continuity is the same id
+#   address (whoami against the migrated identity) under a fresh generation,
+#   visible among the daemon's agents; headless members are not interactive
+#   sessions, so ``interactiveSessions`` is not where to look.
+# - The fake member's wrapper is on PATH from the start, because the new
+#   daemon is launched by the old CLI's upgrade from that environment.
+# - The post-upgrade driver send needs no session: the operator CLI sends
+#   ``--from`` the driver's id address on its own authority.
+# - The old Channel still registers with the name-form address, but the
+#   daemon lists it under the agent's canonical id URI (v0.5.5.5 already
+#   does).  The expected actor is that registry address, read once the
+#   session appears; the name is display data (same ruling).
+# - The driver is registered on the old daemon the same way, so the runner
+#   takes its canonical address from whoami, as the session check does.
+#   v0.5.5.5 delivers directly only to an online recipient (otherwise the
+#   send is deferred to the outbox) and calls a registered interactive
+#   session online only while its heartbeat is fresh; only the closed
+#   carrier sources (claude-channel, pi-extension, codex-app-server) may
+#   heartbeat.  The driver therefore stands in for the old release's pi
+#   extension carrier: its register payload (source pi-extension, runtime
+#   pi_interactive, command pi, no process pid) and a heartbeat on every
+#   poll of the online wait.  Like the other old-side registrations, this
+#   uses the old release's own surface, never the candidate's.
+# - Desired state records Lark connectors under ``adapters`` (schemaVersion 3,
+#   already so in v0.5.5.5); ``providers`` stays empty.  The old ``providers``
+#   assertion is drift, fixed here by the same ruling (t1rd, 2026-12-07); no
+#   fallback to the old key, since no pre-rename start is supported.
+# - Automatic restart after the upgrade (t1rd ruling, 2026-12-07): the old
+#   CLI restarts through the supervisor, and the supervisor contract
+#   (contract/daemon-lifecycle/service-supervision.md, operating homes must
+#   be the account home) refuses an isolated HOME.  Only that exact refusal
+#   after a completed upgrade (UPGRADE_RESTART_FAILED, upgradeCompleted,
+#   service-account-home-mismatch, old daemon untouched) records
+#   upgrade-auto-restart as BLOCKED; the runner then stops the old daemon
+#   under its epoch and starts the new one detached with the new CLI, and the
+#   continuity checks go on.  The overall verdict stays BLOCKED, never PASS.
+#   Every other upgrade failure is still a FAIL.  The product is unchanged
+#   (KP-237); the real account-home check belongs to release acceptance.
+# - Workaround, not product behaviour (t1rd ruling, 2026-12-07, KP-238):
+#   right before the upgrade the runner ends the session agent's interactive
+#   session with the old release's own ``session.unregister``.  Otherwise the
+#   upgraded daemon keeps that session as an interactive desired row with no
+#   carrier, which never becomes quiescent (run 9 of S8b saw ``agent config
+#   rebind`` refused with AGENT_CONFIG_REBIND_NOT_QUIESCENT); the only
+#   candidate call that clears it, ``session.unregister``, is retired by S9,
+#   which also deletes that storage.  S9's acceptance removes this workaround
+#   and requires the session agent's restart here to pass without it.
+# - The former ``new-config-fenced`` stage is deleted (t1rd ruling,
+#   2026-12-07).  It drove ``agent start claude`` through the CLI's
+#   foreground launcher and checked the generated MCP config's actor
+#   selector and PID/birth owner fence.  S7 (a749be6544) replaced that path
+#   with the daemon-managed member terminal, and S9 deletes the launcher and
+#   its fences, so the object under test no longer exists; BLOCKED would
+#   misstate that.  S10's acceptance checks the replacement: after the
+#   upgrade the daemon-managed Claude member terminal starts.
 """Private scenario implementation; the entry owns configuration and patch seams.
 
 The explicit live entry mapping avoids a second cache or copied runtime state.
@@ -7,13 +77,13 @@ from __future__ import annotations
 from typing import Any
 import subprocess
 from pathlib import Path
+
+from _fake_codex_member import install_fake_codex, minted_session, start_arguments
 def main(_entry: dict[str, Any], /):
     if len(_entry['sys'].argv) >= 2 and _entry['sys'].argv[1] == "--fake-worker":
         return _entry['fake_worker'](_entry['sys'].argv[2] if len(_entry['sys'].argv) > 2 else "unknown")
     if len(_entry['sys'].argv) >= 2 and _entry['sys'].argv[1] == "--channel-client":
         return _entry['channel_client_mode'](_entry['sys'].argv[2:])
-    if len(_entry['sys'].argv) >= 2 and _entry['sys'].argv[1] == "--fake-claude":
-        return _entry['fake_claude_mode'](_entry['sys'].argv[2:])
 
     uv = None
     git = None
@@ -100,6 +170,8 @@ def main(_entry: dict[str, Any], /):
         refused = _entry['refuse_unisolatable_daemon']("upgrade-continuity", env)
         if refused is not None:
             return refused
+        member_root = root / "member"
+        member_personality = install_fake_codex(member_root, env)
 
         executable = bin_dir / "mobe"
         # uv's tool layout: the installed package's own interpreter.
@@ -167,7 +239,8 @@ def main(_entry: dict[str, Any], /):
                 raise AssertionError(f"old daemon omitted generation epoch: {init}")
             owner = daemon.get("owner")
             node_id = daemon.get("nodeId")
-            channel_actor = _entry['local_channel_actor'](daemon)
+            channel_address = _entry['local_channel_actor'](daemon)
+            channel_name = channel_address.rsplit(':', 1)[1]
             report.add("PASS", "install-boot",
                        f"old={old_version} daemon-pid={old_pid} running")
 
@@ -179,9 +252,9 @@ def main(_entry: dict[str, Any], /):
             before_adapters = _entry['wait_for_adapters'](executable, env)
             old_adapter_pids = {n: before_adapters[n].get("pid") for n in _entry['ADAPTER_NAMES']}  # type: ignore[union-attr]
             desired = _entry['read_desired_state'](state, installed_python, env)
-            recorded = {(i["provider"], i["name"]) for i in desired.get("providers", [])}
+            recorded = {(i["provider"], i["name"]) for i in desired.get("adapters", [])}
             if recorded != {("lark", n) for n in _entry['ADAPTER_NAMES']}:
-                raise AssertionError(f"desired state missing lark providers: {desired}")
+                raise AssertionError(f"desired state missing lark adapters: {desired}")
             report.add("PASS", "connectors-online",
                        f"{len(_entry['ADAPTER_NAMES'])} adapters online, recorded in desired state")
 
@@ -196,9 +269,17 @@ def main(_entry: dict[str, Any], /):
                 executable=executable,
                 env=env,
                 root=root,
-                actor=channel_actor,
+                actor=channel_address,
                 session_ref=old_channel_ref,
                 phase=old_channel_phase,
+            )
+            channel_actor = _entry['registered_channel_actor'](
+                env,
+                session_ref=old_channel_ref,
+                read_identity=lambda: _entry['read_agent_identities'](
+                    state, installed_python, env, owner=owner, machine=node_id,
+                    names=(channel_name,),
+                )[channel_name],
             )
             _entry['wait_for_channel_current'](
                 executable,
@@ -248,11 +329,20 @@ def main(_entry: dict[str, Any], /):
                 )
 
             # --- interactive session registered ---------------------------- #
+            session_cwd = root / "session-member-cwd"
+            session_cwd.mkdir(mode=0o700)
+            created = _entry['mobe'](executable, [
+                "agent", "create", "--name", _entry['SESSION_ACTOR'],
+                "--cwd", str(session_cwd),
+                "--config", str(member_personality), "--json",
+            ], env)
+            if created.get("ok") is False:
+                raise AssertionError(f"the old CLI did not create the session agent: {created}")
             ref1 = f"sref-{_entry['uuid4']()}"
             reg1 = _entry['ipc'](state, "session.register", {
                 "actor": _entry['SESSION_ACTOR'], "sessionRef": ref1,
                 "command": [_entry['sys'].executable, "-c", "pass"],
-                "cwd": str(root), "source": "e2e-upgrade-continuity", "runtime": "pi",
+                "cwd": str(session_cwd), "source": "e2e-upgrade-continuity", "runtime": "pi",
             })
             if reg1.get("registered") is not True:
                 raise AssertionError(f"session did not register: {reg1}")
@@ -277,11 +367,16 @@ def main(_entry: dict[str, Any], /):
             driver_ref = f"sref-{_entry['uuid4']()}"
             driver_reg = _entry['ipc'](state, "session.register", {
                 "actor": driver_uri, "sessionRef": driver_ref,
-                "command": [_entry['sys'].executable, "-c", "pass"],
-                "cwd": str(root), "source": "e2e-upgrade-continuity", "runtime": "pi",
+                "command": ["pi"], "cwd": str(root),
+                "source": "pi-extension", "runtime": "pi_interactive",
             })
             if driver_reg.get("registered") is not True:
                 raise AssertionError(f"driver persona did not register: {driver_reg}")
+            driver_who = _entry['ipc'](state, "identity.whoami",
+                                       {"actor": driver_uri, "sessionRef": driver_ref})
+            if not isinstance(driver_who.get("actor"), str):
+                raise AssertionError(f"whoami omitted the driver actor: {driver_who}")
+            driver_uri = driver_who["actor"]
             # Presence for a freshly registered session is event-driven:
             # LivelinessDirectory materializes even the daemon's own token
             # via an async subscription callback.  Wait for the online
@@ -290,6 +385,8 @@ def main(_entry: dict[str, Any], /):
             # local persona inbox.
             driver_deadline = _entry['time'].monotonic() + 20.0
             while True:
+                _entry['ipc'](state, "session.heartbeat",
+                              {"actor": driver_uri, "sessionRef": driver_ref})
                 driver_sessions = _entry['ps'](env).get(
                     "interactiveSessions", []
                 )
@@ -344,12 +441,25 @@ def main(_entry: dict[str, Any], /):
                     f"{send_b.get('deliveries')}"
                 )
             stale_delivery = _entry['pending_delivery_for'](pre_pending, msg_a)
-            channel_name = channel_actor.rsplit(':', 1)[1]
             identity_names = (channel_name, _entry['SESSION_ACTOR'], _entry['DRIVER'])
             original_identities = _entry['read_agent_identities'](
                 state, installed_python, env, owner=owner, machine=node_id,
                 names=identity_names,
             )
+
+            unregistered = _entry['ipc'](state, "session.unregister", {
+                "actor": _entry['SESSION_ACTOR'], "sessionRef": ref1,
+            })
+            if unregistered.get("unregistered") is not True:
+                raise AssertionError(
+                    f"the old daemon did not end the session agent's session: {unregistered}"
+                )
+            if any(s.get("sessionRef") == ref1
+                   for s in _entry['ps'](env).get("interactiveSessions", [])):  # type: ignore[union-attr]
+                raise AssertionError("the ended session agent session is still listed")
+            report.add("NOTE", "session-ended-before-upgrade",
+                       "workaround (KP-238): the old release's session.unregister ended "
+                       f"sessionRef={ref1[:14]} before the upgrade")
 
             # --- upgrade and automatically restart the running deployment -- #
             _entry['_set_phase'](old_channel_phase, "upgrade-auto-restart")
@@ -359,32 +469,48 @@ def main(_entry: dict[str, Any], /):
             # top-level upgrade command performs the transition; only calls
             # after this point use the candidate's grouped command surface.
             upgrade = _entry['mobe'](
-                executable, _entry['upgrade_command'](executable, env), env
+                executable, _entry['upgrade_command'](executable, env), env, exits=(0, 1),
             )
-            if upgrade.get("ok") is not True or upgrade.get("upgraded") is not True:
+            isolation_block = _entry['restart_blocked_by_isolation'](
+                upgrade, old_pid=old_pid, old_epoch=old_epoch, old_version=old_version,
+            )
+            facts = upgrade if isolation_block is None else isolation_block
+            if facts.get("upgraded") is not True:
                 raise AssertionError(f"mobe upgrade did not report success: {upgrade}")
-            if upgrade.get("resolvedTag") != f"v{new_version}":
+            if facts.get("resolvedTag") != f"v{new_version}":
                 raise AssertionError(f"upgrade did not report resolved tag: {upgrade}")
-            if upgrade.get("resolvedCommit") != upgraded_commit:
+            if facts.get("resolvedCommit") != upgraded_commit:
                 raise AssertionError(f"upgrade did not report resolved commit: {upgrade}")
-            if upgrade.get("restartRequired") is not False:
-                raise AssertionError(f"upgrade left a restart pending: {upgrade}")
-            restart = upgrade.get("restart")
-            if not isinstance(restart, dict):
-                raise AssertionError(f"upgrade omitted restart evidence: {upgrade}")
-            if restart.get("attempted") is not True or restart.get("restarted") is not True:
-                raise AssertionError(f"upgrade did not restart the daemon: {upgrade}")
-            before_restart = restart.get("before")
-            after_restart = restart.get("after")
-            if not isinstance(before_restart, dict) or not isinstance(after_restart, dict):
-                raise AssertionError(f"upgrade omitted before/after restart facts: {upgrade}")
-            verified_new_epoch = _entry['verify_restart_identity'](
-                before_restart, after_restart, _entry['ipc'](state, "ping", {}),
-                old_pid=old_pid, old_epoch=old_epoch,
-                old_version=old_version, new_version=new_version,
-            )
-            new_pid = after_restart["pid"]
-            epoch_source = "cli-and-daemon" if "epoch" in after_restart else "independent-daemon"
+            if isolation_block is None:
+                if upgrade.get("restartRequired") is not False:
+                    raise AssertionError(f"upgrade left a restart pending: {upgrade}")
+                restart = upgrade.get("restart")
+                if not isinstance(restart, dict):
+                    raise AssertionError(f"upgrade omitted restart evidence: {upgrade}")
+                if restart.get("attempted") is not True or restart.get("restarted") is not True:
+                    raise AssertionError(f"upgrade did not restart the daemon: {upgrade}")
+                before_restart = restart.get("before")
+                after_restart = restart.get("after")
+                if not isinstance(before_restart, dict) or not isinstance(after_restart, dict):
+                    raise AssertionError(f"upgrade omitted before/after restart facts: {upgrade}")
+                verified_new_epoch = _entry['verify_restart_identity'](
+                    before_restart, after_restart, _entry['ipc'](state, "ping", {}),
+                    old_pid=old_pid, old_epoch=old_epoch,
+                    old_version=old_version, new_version=new_version,
+                )
+                new_pid = after_restart["pid"]
+                epoch_source = "cli-and-daemon" if "epoch" in after_restart else "independent-daemon"
+            else:
+                _entry['mobe'](
+                    executable, ["daemon", "stop", "--json", "--expected-epoch", old_epoch], env,
+                )
+                _entry['mobe'](executable, ["daemon", "start", "--json"], env)
+                _entry['ps'](env)
+                new_pid, verified_new_epoch = _entry['verify_runner_restart'](
+                    _entry['ipc'](state, "ping", {}),
+                    old_pid=old_pid, old_epoch=old_epoch, new_version=new_version,
+                )
+                epoch_source = "runner-restart"
             observed = str(_entry['mobe'](executable, ["version", "--json"], env)["packageVersion"])
             if observed != new_version or observed == old_version:
                 raise AssertionError(
@@ -416,12 +542,20 @@ def main(_entry: dict[str, Any], /):
                 child_pid=old_channel_child_pid,
                 phase="upgrade-auto-restart",
             )
-            report.add(
-                "PASS",
-                "upgrade-auto-restart",
+            restart_facts = (
                 f"{old_version}/pid={old_pid} -> {new_version}/pid={new_pid} "
-                f"epoch={old_epoch}->{new_epoch} proof={epoch_source}",
+                f"epoch={old_epoch}->{new_epoch} proof={epoch_source}"
             )
+            if isolation_block is None:
+                report.add("PASS", "upgrade-auto-restart", restart_facts)
+            else:
+                report.add(
+                    "BLOCKED", "upgrade-auto-restart",
+                    "upgrade completed but the old CLI's supervisor refused the isolated HOME "
+                    "(service-account-home-mismatch, contract/daemon-lifecycle/"
+                    "service-supervision.md, KP-237); automatic restart unverifiable here, "
+                    f"runner stopped the old daemon and started the new one: {restart_facts}",
+                )
             current_identities = _entry['read_agent_identities'](
                 state, installed_python, env, owner=owner, machine=node_id,
                 names=identity_names,
@@ -540,36 +674,34 @@ def main(_entry: dict[str, Any], /):
             report.add("PASS", "connectors-recovered",
                        f"{len(_entry['ADAPTER_NAMES'])} adapters online with fresh PIDs after upgrade")
 
-            # --- interactive session re-registers on the new daemon -------- #
-            ref2 = f"sref-{_entry['uuid4']()}"
-            reg2 = _entry['ipc'](state, "session.register", {
-                "actor": _entry['SESSION_ACTOR'], "sessionRef": ref2,
-                "command": [_entry['sys'].executable, "-c", "pass"],
-                "cwd": str(root), "source": "e2e-upgrade-continuity", "runtime": "pi",
-            })
-            if reg2.get("registered") is not True:
-                raise AssertionError(f"session did not re-register after upgrade: {reg2}")
+            session_uri = identities[_entry['SESSION_ACTOR']]['current']['uri']
+            started_at = _entry['time'].time()
+            started = _entry['mobe'](
+                executable, list(start_arguments(_entry['SESSION_ACTOR'], session_cwd)), env
+            )
+            if started.get("running") is not True:
+                raise AssertionError(f"session agent did not start on the new daemon: {started}")
+            ref2 = minted_session(member_root, session_uri, after=started_at)
             who2 = _entry['ipc'](state, "identity.whoami",
                        {"actor": _entry['SESSION_ACTOR'], "sessionRef": ref2})
             if who2.get("sessionRegistered") is not True:
-                raise AssertionError(f"whoami did not confirm re-registration: {who2}")
+                raise AssertionError(f"whoami did not confirm the minted session: {who2}")
             canonical_actor = who2.get("actor")
             if not isinstance(canonical_actor, str):
                 raise AssertionError(
                     f"whoami omitted the canonical session actor: {who2}"
                 )
-            if canonical_actor != identities[_entry['SESSION_ACTOR']]['current']['uri']:
-                raise AssertionError("re-registration changed the original session agent incarnation")
-            sessions2 = _entry['ps'](env).get("interactiveSessions", [])
-            if not any(s.get("actor") == canonical_actor and s.get("sessionRef") == ref2
-                       for s in sessions2):  # type: ignore[union-attr]
-                raise AssertionError(f"re-registered sessionRef not visible: {sessions2}")
+            if canonical_actor != session_uri:
+                raise AssertionError("the new daemon changed the original session agent incarnation")
+            agents2 = _entry['ps'](env).get("agents", [])
+            if not any(a.get("uri") == canonical_actor and a.get("status") != "offline"
+                       for a in agents2):  # type: ignore[union-attr]
+                raise AssertionError(f"started session agent not visible: {agents2}")
             if ref2 == ref1:
-                raise AssertionError("re-registration must be a fresh generation")
+                raise AssertionError("the minted session must be a fresh generation")
             report.add("PASS", "session-reregistered",
-                       f"{canonical_actor} re-registered fresh generation on new daemon")
+                       f"{canonical_actor} started by the new daemon under a fresh minted session")
 
-            # --- new package: config fence/canonical actor + restart ------- #
             assert old_channel is not None and old_channel_stop is not None
             _entry['stop_channel_client'](
                 old_channel,
@@ -615,61 +747,6 @@ def main(_entry: dict[str, Any], /):
                 process=new_channel,
                 error_log=new_channel_log,
                 stage="new-channel-initial-tool",
-            )
-
-            fake_claude = root / "fake-claude"
-            facts_path = root / "generated-channel-facts.json"
-            probe_workspace = root / "config-probe-workspace"
-            probe_workspace.mkdir(mode=0o700)
-            _entry['mobe'](
-                executable,
-                ["agent", "create", "--name", _entry['CHANNEL_NAME'],
-                 "--cwd", str(probe_workspace), "--json"], env,
-            )
-            # The executable below is our local fixture, not Claude. Supply
-            # only a non-secret sentinel for the native file-shape preflight.
-            native = home / "agents" / _entry['CHANNEL_NAME'] / "secrets/native/claude"
-            for directory in (native.parent.parent, native.parent, native):
-                directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-                directory.chmod(0o700)
-            credential = native / ".credentials.json"
-            credential.write_text('{"fixture":"e2e-sentinel-not-a-credential"}\n', encoding="utf-8")
-            credential.chmod(0o600)
-            _entry['write_fake_claude_launcher'](
-                fake_claude, facts=facts_path, phase=root / "fake-claude.phase"
-            )
-            launch_env = {
-                **env,
-                "HARNESS_CLAUDE_BIN": str(fake_claude),
-                "MOBE_E2E_CHANNEL_FACTS": str(facts_path),
-                "MOBE_E2E_CHANNEL_PHASE": str(root / "fake-claude.phase"),
-            }
-            _entry['_set_phase'](_entry['Path'](launch_env["MOBE_E2E_CHANNEL_PHASE"]), "generated-config")
-            launched = _entry['mobe'](
-                executable,
-                [
-                    "agent", "start", "claude", "--name", _entry['CHANNEL_NAME'],
-                    "--cwd", str(probe_workspace), "--json",
-                ],
-                launch_env,
-            )
-            if launched.get("runtimeExitCode") != 0:
-                raise AssertionError(f"isolated fake Claude launch failed: {launched}")
-            facts = _entry['json'].loads(facts_path.read_text(encoding="utf-8"))
-            if not all(
-                facts.get(key) is True
-                for key in (
-                    "bareActor",
-                    "ownerPidPresent",
-                    "ownerPidMatchesLauncher",
-                    "ownerIdentityPresent",
-                )
-            ):
-                raise AssertionError(f"generated MCP config lacks stable identity fence: {facts}")
-            report.add(
-                "PASS",
-                "new-config-fenced",
-                "upgraded launcher generated logical actor selector and PID-birth owner fence",
             )
 
             _entry['mobe'](executable, ["daemon", "stop", "--json"], env)
@@ -783,46 +860,6 @@ def main(_entry: dict[str, Any], /):
             )
 
             # --- post-upgrade send with the driver persona as sender ------- #
-            # The persona is otherwise an ack-only consumer after the
-            # boundary; this seam proves a NEW send carrying it as sender is
-            # also admitted on the upgraded daemon: re-register the persona
-            # on the replay-check epoch (fresh generation, same canonical
-            # spelling), wait for event-driven presence, then send through
-            # the new daemon's resolve-or-reject send gate.  The durable
-            # session carried over from the old version plus this fresh
-            # registration is the backing that lets the gate resolve the
-            # canonical persona instead of rejecting it.
-            driver_ref2 = f"sref-{_entry['uuid4']()}"
-            driver_reg2 = _entry['ipc'](state, "session.register", {
-                "actor": current_driver_uri, "sessionRef": driver_ref2,
-                "command": [_entry['sys'].executable, "-c", "pass"],
-                "cwd": str(root), "source": "e2e-upgrade-continuity", "runtime": "pi",
-            })
-            if driver_reg2.get("registered") is not True:
-                raise AssertionError(
-                    f"driver persona did not re-register after upgrade: {driver_reg2}"
-                )
-            driver2_deadline = _entry['time'].monotonic() + 20.0
-            while True:
-                driver2_sessions = _entry['ps'](env).get(
-                    "interactiveSessions", []
-                )
-                driver2_online = next(
-                    (
-                        s for s in driver2_sessions  # type: ignore[union-attr]
-                        if s.get("actor") == current_driver_uri
-                        and s.get("sessionRef") == driver_ref2
-                    ),
-                    None,
-                )
-                if driver2_online is not None and driver2_online.get("online") is True:
-                    break
-                if _entry['time'].monotonic() > driver2_deadline:
-                    raise AssertionError(
-                        f"driver persona never came online after upgrade: "
-                        f"{driver2_sessions}"
-                    )
-                _entry['time'].sleep(0.2)
             send_c = _entry['mobe'](executable, [
                 "message", "send", "--from", current_driver_uri, "--to", current_driver_uri,
                 "--summary", "after-upgrade", "after-upgrade", "--json",

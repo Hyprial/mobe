@@ -10,9 +10,8 @@ Decision record:
   packed tar needs at least four ``TELEPORT_CHUNK_BYTES`` chunks.
 - Success is read from the daemons' own witnesses, never only from the
   teleport result: the target's identity row and ``ps`` connector, the landed
-  home's bytes, the target's ``lifecycle.start`` having resumed the original
-  session ref (the source's transcript must have landed under the target's
-  session root), the source's identity row and home directory being gone,
+  home's bytes, the target's stopped launch record and original session
+  ref (the transcript lands under the target's session root), the source's identity row and home directory being gone,
   and the stub log proving no ``ssh``/``rsync``/``scp`` (or the ``claude``
   stub) was ever invoked.
 - On failure every assertion message carries the full daemon reply so the
@@ -38,7 +37,7 @@ from .conftest import (
     staging_entries,
     teleport,
     tree_digest,
-    wait_running,
+    running,
 )
 
 PAYLOAD = 3 * CHUNK + 4096
@@ -77,11 +76,9 @@ def _assert_moved(pair: Pair, worker: Worker, before: dict[str, str],
         source_relative
     ]
 
-    assert wait_running(pair.target, worker.name), connector(pair.target, worker.name)
-    item = connector(pair.target, worker.name)
-    assert item is not None and item.get("running") is True, item
+    assert not running(pair.target, worker.name), connector(pair.target, worker.name)
     desired = desired_harness(pair.target, worker.name)
-    assert desired is not None, desired
+    assert desired is not None and desired["status"] == "stopped", desired
     assert desired["session_ref"] == worker.session_ref, desired
     assert desired["cwd"] == str(landed / "workspace"), desired
 

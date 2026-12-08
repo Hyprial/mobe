@@ -192,7 +192,7 @@ def test_contributing_reuses_repository_agent_guidance() -> None:
     for reference in (
         ".agents/hooks/README.md",
         ".agents/skills/mobe-e2e/SKILL.md",
-        ".agents/skills/forgejo-ops/SKILL.md",
+        "docs/guides/github-branch-rules.md",
         ".claude/settings.json",
     ):
         assert reference in contributing
@@ -203,3 +203,22 @@ def test_contributing_reuses_repository_agent_guidance() -> None:
     assert "npm --prefix src/gui" not in contributing
     assert "docs/design/gui-retirement-restore-ledger-2026-10-27.md" in contributing
     assert "uv run ruff check ." in contributing
+
+
+def test_live_operating_docs_point_to_github_not_the_retired_forgejo_skill() -> None:
+    live = [ROOT / path for path in ("AGENTS.md", "CONTRIBUTING.md", "ROADMAP.md", ".github/PULL_REQUEST_TEMPLATE.md")]
+    live += sorted((ROOT / ".agents/skills").rglob("*.md"))
+    offenders = [
+        f"{path.relative_to(ROOT)}: {pattern}"
+        for path in live
+        for pattern in ("forgejo-ops", ".forgejo/workflows", "tea pr ", "fj actions ")
+        if pattern in path.read_text(encoding="utf-8")
+    ]
+    offenders += [
+        f"{path.relative_to(ROOT)}:{number}: {match.group(0)}"
+        for path in live
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+        for match in re.finditer(r"\b(?:tea|fj) [a-z]+", line)
+    ]
+    assert offenders == []
+    assert "gh pr create" in _text("AGENTS.md")
