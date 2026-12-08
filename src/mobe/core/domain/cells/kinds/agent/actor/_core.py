@@ -686,6 +686,12 @@ class AgentActor(_AgentReadQueriesMixin):
     def read_session_ref_retired(self, actor: str, session_ref: str) -> bool:
         return self._registry.is_session_ref_retired(actor, session_ref)
 
+    def read_session_ref_history(self, actor: str, entity_token: str) -> tuple[str, ...]:
+        return self._registry.session_ref_history(actor, entity_token)
+
+    def read_retired_session_ref_reason(self, actor: str, session_ref: str) -> str | None:
+        return self._registry.retired_session_ref_reason(actor, session_ref)
+
     def prepare_workspace(self, actor: str) -> str:
         result = self._call_home_access(
             _PrepareWorkspaceCommand(uuid4().hex, actor)

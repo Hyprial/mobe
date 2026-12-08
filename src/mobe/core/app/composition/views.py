@@ -646,6 +646,12 @@ class AgentDirectoryFacade:
     def is_session_ref_retired(self, actor: str, session_ref: str) -> bool:
         return self._domains.agent.read_session_ref_retired(actor, session_ref)
 
+    def session_ref_history(self, actor: str, entity_token: str) -> tuple[str, ...]:
+        return self._domains.agent.read_session_ref_history(actor, entity_token)
+
+    def retired_session_ref_reason(self, actor: str, session_ref: str) -> str | None:
+        return self._domains.agent.read_retired_session_ref_reason(actor, session_ref)
+
     def settle_destroy(
         self,
         correlation_id: str,

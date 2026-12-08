@@ -831,6 +831,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                     spec, resume_error, last_error=last_error
                 ) from resume_error
         readiness_confirmed = self._observe_start_readiness(spec.harness, name, member=spec.member)
+        self._supersede_earlier_member_refs(self._canonical_harness_uri(spec.name, spec))
         if readiness_confirmed and handover_sources:
             from .agent_start.orchestrator import confirm_member_handover
             confirm_member_handover(self, spec, operation_id, handover_entity_token, handover_sources)

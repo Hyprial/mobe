@@ -57,6 +57,8 @@ from mobe.core.edge.api.ipc.params import (
     _required_string,
 )
 
+_MEMBER_RELAUNCHED = "member-relaunched"
+
 
 def _channel_lease_token(value: object) -> str:
     if not isinstance(value, str) or not (32 <= len(value) <= 256):
@@ -223,12 +225,16 @@ class _SessionRegistryMixin:
 
     def _reject_retired_session_ref(self, actor: str, session_ref: str) -> None:
         if self.agents.is_session_ref_retired(actor, session_ref):
-            detail = (
-                f"agent {actor} was destroyed"
-                if self.agents.get(actor) is None
-                else f"this session ref was retired (the agent that held it was "
-                f"destroyed, or it was retired for agent {actor} itself)"
-            )
+            agent = self.agents.get(actor)
+            if agent is None:
+                detail = f"agent {actor} was destroyed"
+            elif self.agents.retired_session_ref_reason(actor, session_ref) == _MEMBER_RELAUNCHED:
+                detail = f"a newer launch of agent {actor} replaced this session"
+            else:
+                detail = (
+                    f"this session ref was retired (the agent that held it was "
+                    f"destroyed, or it was retired for agent {actor} itself)"
+                )
             raise DaemonRequestError(
                 ipc_errors.SESSION_SUPERSEDED,
                 f"{detail}; this session is permanently retired",
@@ -726,6 +732,30 @@ class _SessionRegistryMixin:
                 stats = self._interactive_turn_stats.get(actor)
                 if stats is not None and stats.session_ref == session_ref:
                     self._interactive_turn_stats.pop(actor, None)
+
+    def _supersede_earlier_member_refs(self, actor: str) -> None:
+        """Retire the refs of this incarnation's earlier launches once a new one serves.
+
+        Each daemon launch mints a new member ref.  Recording it in the
+        incarnation's ref history and retiring every earlier entry makes an
+        older launch's carrier read ``SESSION_SUPERSEDED`` (go quiet) instead
+        of ``STALE_SESSION`` (retry).  A ref already recorded is the same
+        launch and retires nothing.
+        """
+
+        session_ref = self._worker_session_ref(actor)
+        agent = self.agents.get(actor)
+        if not session_ref or agent is None:
+            return
+        history = self.agents.session_ref_history(agent.uri, agent.entity_token)
+        if session_ref in history:
+            return
+        if history:
+            self.agents.retire_session_refs(
+                agent.uri, agent.entity_token, (), reason=_MEMBER_RELAUNCHED,
+                destroy_attempt=f"member-relaunch:{uuid4().hex}",
+            )
+        self.agents.record_session_ref(agent.uri, agent.entity_token, session_ref)
 
     def _fence_interactive_session(
         self, actor: str, params: JsonObject
