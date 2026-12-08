@@ -32,6 +32,7 @@ from tests.support.golden.snapshot import Golden
 GROUP = "message"
 ROUTE_GROUP = "route:golden-lark:group"
 ROUTE_DM = "route:golden-lark:dm"
+REVIEWER_TARGET = "user:u.ou_" + "2" * 32
 
 
 def _session(name: str) -> dict[str, str]:
@@ -212,7 +213,7 @@ def scenario_user_and_route(daemon: GoldenDaemon) -> Golden:
          "conversationId": "conv-never", "idempotencyKey": "key-never"},
         label="user-target-refused-unknown",
     )
-    _send(golden, "user-other", ["user:reviewer"], label="other-user")
+    _send(golden, "user-other", [REVIEWER_TARGET], label="other-user")
     _send(golden, "route-group", [ROUTE_GROUP])
     _send(golden, "route-group", [ROUTE_GROUP], label="idempotent-replay")
     _send(golden, "route-dm", [ROUTE_DM])
@@ -315,7 +316,7 @@ SCENARIOS: dict[str, tuple[dict[str, bool], Callable[[GoldenDaemon], Golden]]] =
     "agent-roundtrip": ({}, scenario_agent_roundtrip),
     "agent-roundtrip-enforced": ({"bypass": False}, scenario_agent_roundtrip),
     "operator": ({}, scenario_operator),
-    "user-and-route": ({}, scenario_user_and_route),
+    "user-and-route": ({"bound_owner": True}, scenario_user_and_route),
     "refusals": ({}, scenario_refusals),
 }
 
