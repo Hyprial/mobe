@@ -1,100 +1,26 @@
-"""message.send to one ``user:<owner>`` target, and the owner push.
+"""Platform copies of messages to users.
 
-Decision notes:
+For a local bound UID, the inbox owns the message and its acknowledgement.
+The sender Cell supplies targets for a separate platform copy. A direct
+operator send can instead use its selected receiving device; an inbound
+adapter message does not go back out. The daemon reserves the copy before
+posting, including for text without attachments. A same-operation retry
+reads its receipt rather than choosing a new chat or uploading again.
 
-- Split out of ``_ipc_message_send`` (conversation plan slice P2) as a pure
-  move.  It is a function over the application rather than a mixin method so
-  the composed class gains no attribute and callers that bind
-  ``_ipc_message_send`` onto a partial application keep working.
-- The caller owns the ``deliveries`` list; this function appends to it at the
-  same points the inline branch did.
-- UA2: ``send_to_user_target`` is the path only for a ``user:`` target that
-  is not queued here (another owner, or no local user agent).  A message to
-  the own owner with the user agent on this node takes the ordinary queue
-  block of ``message.send``; ``push_recorded_user_message`` then pushes the
-  owner's copy under the same ``target_key`` and message id this function
-  uses.
-- R2 (design ``user-im-binding-removal-tier2`` 8.1 to 8.3, owner rulings 7.2
-  and 7.5), I3 and I7a (contract i7-0 v2 sections 3.2 and 4, owner items
-  A-1, A-6, A-7 and A-8): the copy for this node's owner is decided on this
-  node from the sender's own cell, never from any IM account of the person.
-  The sender's cell is bound when its structure has an adapter-role member,
-  with or without an ``adapter`` datum:
+The existing cross-owner transport callbacks are separate from this local
+sender Cell path. A local attachment never enters a cross-owner request.
 
-  ===================================  ======================================
-  sender                               copy
-  ===================================  ======================================
-  a local agent whose cell is bound    pushed by the daemon to that cell's
-  (the subject is the agent address,   targets (``user_push_targets`` of the
-  so the entry member, or a member     emitting member), ``via: cell``.  The
-  address ``<name>@<member>``)         cell's data says who pushes, so no
-                                       target (another member's ``user``
-                                       connection, no entry member) is
-                                       ``TARGET_UNRESOLVED`` and never a
-                                       fall-back to the user agent cell
-  a local agent whose cell cannot be   none: ``USER_DELIVERY_UNAVAILABLE``;
-  read (no cell runtime, cell not      an unknown binding must not choose a
-  loaded)                              chat
-  unbound (an agent without adapter    pushed by the daemon to the targets of
-  members, the operator, an operator   this node's user agent cell
-  ``onBehalfOf`` such an agent)        (``cell_push_targets``), ``via:
-                                       user-agent``; an empty user agent cell
-                                       is ``TARGET_UNRESOLVED`` with no wait,
-                                       an unreadable one
-                                       ``USER_DELIVERY_UNAVAILABLE``
-  an adapter address (any ``adapter:``  none: a message that came in through
-  URI, with or without a chat          an adapter is never pushed back out
-  segment, the prefix the caller       (``pushSkipped: sender-is-adapter``)
-  check admits as an adapter caller)
-  ===================================  ======================================
-
-  A non-entry member launch speaks under its own address
-  ``<name>@<member>`` (``agents_registry`` mints it from the launch's
-  member), so the plain agent address always means the entry member.
-- I3 and I7a, A-7: the push of a queued message is best-effort.  It is one
-  inline attempt per target and never raises; the entry folds the targets:
-  any sent is ``pushed: true`` (with the first other target's code as
-  ``pushCode`` when one was not sent), none sent with an unknown outcome is
-  ``SUBMIT_OUTCOME_UNKNOWN``, otherwise the first target's code.  A caller's
-  own same-key replay pushes again under the same per-target keys.  The
-  push-only path (nothing queued here) has the push as its only copy, so an
-  unknown outcome raises ``SUBMIT_OUTCOME_UNKNOWN`` and no sent target is a
-  refusal with the first code; no user agent on this node is a refusal
-  with ``TARGET_UNRESOLVED``.  Both log ``send.user_push`` with one
-  ``targets[]`` row per target and ``pushSkipped`` when there was none.
-- UA2b item 2, unchanged: the message stays queued and recorded whatever
-  the push does.
-- The push-only path keeps another owner's ``user:`` target on the Zenoh
-  hand-off to the machine that owns that person (owner ruling: unchanged
-  until the cross-owner work); its entry still carries ``receiverAdapter``.
-  On that machine ``push_owner_copy`` posts to its own user agent cell's
-  targets (contract section 4): any sent is accepted, all not sent is a
-  refusal that is not recorded, and none sent with an unknown outcome is
-  ``USER_DELIVERY_FAILED`` that the receiver records, so a retry never
-  posts again; an unexpected error there is the same ``USER_DELIVERY_FAILED``,
-  because a post may already have gone out.
-- I7b-2 removed the user-proxy worker and its forward mark: every queued
-  ``user:<owner>`` send is pushed.
-- I4b (2026-11-24): attachments ride the owner's copy.  Each pushed chat gets
-  the text, then every resource under ``<push key>:resource:<i>``, and the
-  entry lists the posted resources as ``resourceDeliveries``.  Another
-  owner's ``user:`` target never carries attachments (``message.send``
-  refuses them before this module runs).
-- S3c (coordinator ruling, 2026-11-24): with the users profile gone, the
-  machine that accepts another owner's hand-off is decided by
-  ``accepts_owner_copy``: the request's owner is this node's owner (strict
-  key equality) and this node's user agent cell names at least one push
-  target.  Every other machine stays silent, so the sender's receipt wait
-  ends with ``USER_DELIVERY_TIMEOUT`` as it did for a home without a
-  profile.  One acceptor is the owner's configuration: an adapter member in
-  the user agent cell of one machine only.  An unreadable cell is silent
-  rather than answering, so it never races the machine that does accept.
+Unpaired installations still support a display-name address. Their adapter
+targets come from the sender's Cell or the existing user agent Cell. The
+first sent target or an uncertain result is recorded; a definite refusal
+can be attempted again. Pairing disables the old incoming display name.
+The recorded UID path uses a separate operation and signed original receipt.
 """
 
 from __future__ import annotations
 
 import hashlib
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
@@ -122,6 +48,10 @@ from mobe.core.domain.cells.structure.parse import (
     ADAPTER_ROLE,
     CellStructure,
     parse_structure,
+)
+from mobe.core.app.application.messaging.inbox_surface.send_targets import incoming
+from mobe.core.app.application.messaging.inbox_surface.send_targets.incoming import (
+    original_owner_copy as original_owner_copy,
 )
 from mobe.core.app.composition.cells import cell_runtime
 from mobe.core.domain.cells.kinds.user.interface import delivery_digest
@@ -383,6 +313,7 @@ def agent_cell_names_a_chat(app: Any) -> bool:
 
 _SKIPPED = {
     _UNAVAILABLE: ("cell-unavailable", ipc_errors.USER_DELIVERY_UNAVAILABLE),
+    _UNBOUND: ("sender-cell-unbound", ipc_errors.TARGET_UNRESOLVED),
     _NO_USER_AGENT: ("no-user-agent-target", ipc_errors.TARGET_UNRESOLVED),
     _ADAPTER_SENDER: ("sender-is-adapter", ipc_errors.TARGET_UNRESOLVED),
 }
@@ -422,23 +353,26 @@ def _cell_copy(
 
 
 def _copy_targets_for_cell(cell: _SenderCell) -> tuple[tuple[CopyTarget, ...], str | None, str | None]:
-    if cell.kind == _UNBOUND:
-        return (), "sender-cell-unbound", ipc_errors.TARGET_UNRESOLVED
+    if cell.kind != _USER_AGENT:
+        return _sender_copy_targets(cell)
+    assert cell.structure is not None and cell.cell_id is not None
+    targets = cell_push_targets(cell.structure)
+    if not targets:
+        return (), "no-user-agent-target", ipc_errors.TARGET_UNRESOLVED
+    return _copy_targets(cell.structure, targets), None, None
+
+
+def _sender_copy_targets(cell: _SenderCell) -> tuple[tuple[CopyTarget, ...], str | None, str | None]:
     if cell.kind in _SKIPPED:
         skipped, code = _SKIPPED[cell.kind]
         return (), skipped, code
     assert cell.structure is not None and cell.cell_id is not None
-    if cell.kind == _USER_AGENT:
-        targets = cell_push_targets(cell.structure)
-        if not targets:
-            return (), "no-user-agent-target", ipc_errors.TARGET_UNRESOLVED
-    elif cell.member is None:
+    if cell.member is None:
         return (), "sender-member-unknown", ipc_errors.TARGET_UNRESOLVED
-    else:
-        targets = user_push_targets(cell.structure, cell.member)
-        if not targets:
-            return (), "sender-cell-silent", ipc_errors.TARGET_UNRESOLVED
-    return _copy_targets(cell.structure, targets), None, None
+    targets = _copy_targets(cell.structure, user_push_targets(cell.structure, cell.member))
+    if not targets:
+        return (), "sender-cell-silent", ipc_errors.TARGET_UNRESOLVED
+    return targets, None, None
 
 
 def _resource_fields(outcomes: tuple[PushOutcome, ...] | None) -> JsonObject:
@@ -459,20 +393,6 @@ def _copy_target(structure: CellStructure, name: str, route: str | None) -> Copy
     )
 
 
-def _bound_owner_target(app: Any, owner: str) -> str | None:
-    if not isinstance(owner, str) or not is_user_id_segment(owner) or owner != app._bound_inbox_uid():
-        return None
-    return canonical_user_uri(owner)
-
-
-def original_owner_copy(app: Any, request: UserDeliveryRequest) -> UserDeliveryResult | None:
-    """Read a signed receipt in the receiving home's current identity scope."""
-    target = _bound_owner_target(app, request.owner)
-    if target is None:
-        return None
-    return app._original_owner_device_copy(replace(request, owner=target))
-
-
 def push_owner_copy(app: Any, request: UserDeliveryRequest) -> UserDeliveryResult | None:
     """Post another owner's message to this node's user agent cell (contract section 4).
 
@@ -486,10 +406,9 @@ def push_owner_copy(app: Any, request: UserDeliveryRequest) -> UserDeliveryResul
     """
 
     if is_user_id_segment(request.owner):
-        target = _bound_owner_target(app, request.owner)
-        if target is None:
-            return None
-        return app._submit_owner_device_copy(replace(request, owner=target))
+        return incoming.push_owner_copy(app, request)
+    if not request.owner or request.owner != app.owner or not app._legacy_delivery_allowed():
+        return None
 
     try:
         return _push_owner_copy(app, request)
@@ -518,9 +437,8 @@ def accepts_owner_copy(app: Any, owner: str) -> bool:
     """
 
     if isinstance(owner, str) and is_user_id_segment(owner):
-        target = _bound_owner_target(app, owner)
-        return target is not None and app._owner_copy_policy(target) is not None
-    if not owner or owner != getattr(app, "owner", None):
+        return incoming.accepts_owner_copy(app, owner)
+    if not owner or owner != getattr(app, "owner", None) or not app._legacy_delivery_allowed():
         return False
     try:
         source = _user_agent_cell(app)
@@ -614,7 +532,7 @@ def _log_user_push(
     )
 
 
-def push_recorded_user_message(
+def push_recorded_display_name_message(
     app: Any,
     *,
     caller: Any,
@@ -711,7 +629,7 @@ def push_recorded_uid_message(
             code = ipc_errors.SUBMIT_OUTCOME_UNKNOWN
             return _original_copy_reply(app, attempts, operation, fingerprint, target, *attempts.lookup(operation, fingerprint))
         cell = _sender_cell(app, caller.subject)
-        targets, skipped, push_code = _copy_targets_for_cell(cell)
+        targets, skipped, push_code = _sender_copy_targets(cell)
         cell_id = cell.cell_id
         direct_operator = caller.via == "operator" and caller.on_behalf_of is None
         receiver = app._local_owner_receiver if direct_operator and cell.kind == _UNBOUND else None
