@@ -115,16 +115,19 @@ def _bound_posts(golden_daemon, monkeypatch):
     return booted, booted.daemon.gateway
 
 
-@pytest.fixture(params=["public", "internal-uid"])
+@pytest.fixture(params=[("ipc", BOUND_TARGET), ("local", BOUND_TARGET)])
 def owner_resource_refusal(golden_daemon, monkeypatch, request):
-    booted, posts = _bound_posts(golden_daemon, monkeypatch)
+    entry, target = request.param
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch, user_agent=True)
+    posts = booted.daemon.gateway
+    edit_gateway(booted.app, routes=FANOUT_ROUTES, defaultRoute="dm")
     _sender_binds(booted.app)
-    target = BOUND_TARGET
+    _user_agent_binds(booted.app)
 
     def submit(key, **params):
-        if request.param == "public":
+        if entry == "ipc":
             return _send(booted.app, [target], key, **params)
-        return booted.app._send_local_user_message(BOUND_TARGET, _message_params(key, **params))
+        return booted.app._send_local_user_message(target, _message_params(key, **params))
 
     def refuse(key, **params):
         before = {table: queue_rows(booted.app, table) for table in QUEUE_TABLES}

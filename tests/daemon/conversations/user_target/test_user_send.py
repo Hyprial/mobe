@@ -6,7 +6,7 @@ from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.acceptance.acceptance_support import session, send
 from tests.daemon.conversations.bypass.bypass_support import boot, settle, stored
 from tests.daemon.conversations.user_target.user_target_support import (
-    BOUND_TARGET, boot_with_bound_owner, boot_with_user_agent, bound_sender as bound_sender,
+    BOUND_TARGET, boot_with_bound_owner, boot_with_user_agent,
     pin_owner, record_ends, user_agent_id_address,
 )
 from tests.support.golden.app import ADAPTER, ALPHA, OWNER_USER, golden_daemon as golden_daemon
@@ -17,15 +17,20 @@ DEFAULT_ALPHA_UID = "dc.xxivgiv5cp3erx6hpp555mvvwa"
 FORMER_USER_AGENT_ID = "a.vataro664zkhlfnya2ubzymqxq"
 
 
-@pytest.fixture(params=[(BOUND_TARGET, DEFAULT_ALPHA_UID, 1)])
-def owner_send(golden_daemon, monkeypatch, bound_sender, request):
-    target, conversation, posts = request.param
+@pytest.fixture(params=[
+    (BOUND_TARGET, DEFAULT_ALPHA_UID, 1, "ipc"),
+    (BOUND_TARGET, DEFAULT_ALPHA_UID, 1, "local"),
+])
+def owner_send(golden_daemon, monkeypatch, request):
+    target, conversation, posts, entry = request.param
     booted = boot_with_bound_owner(golden_daemon, monkeypatch, user_agent=True)
     app = booted.app
 
     def submit(key, text="owner note"):
         params = {**session(ALPHA), "summary": "note", "message": text, "idempotencyKey": key}
-        return bound_sender(app, params)
+        if entry == "ipc":
+            return app.handle("message.send", {**params, "to": [target]}, _trusted_message_origin="ipc")
+        return app._send_local_user_message(target, params)
 
     return booted, target, conversation, posts, submit
 
@@ -101,15 +106,19 @@ def test_address_of_an_installed_user_agent(golden_daemon, monkeypatch, address)
     assert not app._inbox.pending_messages(BOUND_TARGET)
 
 
-def test_role_carrying_message_to_the_owner_is_refused(golden_daemon, monkeypatch) -> None:
+@pytest.mark.parametrize(("target", "code"), [
+    (OWNER_USER, ipc_errors.TARGET_UNRESOLVED),
+    (BOUND_TARGET, ipc_errors.DISPATCH_ROLE_MISMATCH),
+])
+def test_role_carrying_message_to_the_owner_is_refused(golden_daemon, monkeypatch, target, code):
     booted = boot_with_user_agent(golden_daemon, monkeypatch)
-    params = {**session(ALPHA), "to": [BOUND_TARGET], "summary": "s", "message": "do it",
+    params = {**session(ALPHA), "to": [target], "summary": "s", "message": "do it",
               "idempotencyKey": "key-role", "role": "execute"}
 
     with pytest.raises(DaemonRequestError) as refused:
         booted.app.handle("message.send", params)
 
-    assert refused.value.code == ipc_errors.DISPATCH_ROLE_MISMATCH
+    assert refused.value.code == code
     assert booted.daemon.user_delivery.requests == []
 
 
@@ -147,13 +156,25 @@ def test_without_a_local_user_agent_the_send_is_refused(golden_daemon, monkeypat
     assert booted.daemon.user_delivery.requests == []
 
 
-@pytest.mark.parametrize("other", ["u.ou_" + "c" * 32])
-def test_another_owners_user_target_keeps_the_push_only_path(golden_daemon, monkeypatch, other) -> None:
+@pytest.mark.parametrize(("other", "transport", "error"), [
+    ("someone-else", True, ipc_errors.TARGET_UNRESOLVED),
+    ("u.ou_" + "c" * 32, True, None),
+    ("u.ou_" + "c" * 32, False, ipc_errors.USER_DELIVERY_UNAVAILABLE),
+])
+def test_remote_user_delivery_requires_a_supported_address(golden_daemon, monkeypatch, other, transport, error):
     booted = boot_with_user_agent(golden_daemon, monkeypatch)
     pin_owner(booted.app, monkeypatch)
-
-    answer = send(booted.app, ALPHA, "user:" + other, "other-owner")
-
+    if not transport:
+        monkeypatch.setattr(booted.app, "_user_delivery", None)
+    target = "user:" + other
+    if error:
+        with pytest.raises(DaemonRequestError) as refused:
+            send(booted.app, ALPHA, target, "other-owner")
+        assert refused.value.code == error
+        assert refused.value.data["target"] == target
+        assert not booted.daemon.user_delivery.requests
+        return
+    answer = send(booted.app, ALPHA, target, "other-owner")
     [delivery] = answer["deliveries"]
     assert "pushed" not in delivery
     assert stored(booted.app, delivery["messageId"]) == {}

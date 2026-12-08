@@ -45,8 +45,9 @@ from mobe.identity import OnboardingSubject
 from mobe.kernel import reply_message_id
 from tests.daemon.acceptance.acceptance_support import session
 from tests.daemon.conversations.bypass.bypass_support import settle
-from tests.daemon.conversations.user_target.user_target_support import BOUND_TARGET, boot_with_bound_owner
-from tests.support.golden.app import ALPHA, OWNER_UID, golden_daemon as golden_daemon
+from tests.daemon.conversations.user_target.user_target_support import BOUND_TARGET, boot_with_bound_owner, boot_with_user_agent
+from tests.support.golden.app import ADAPTER, ALPHA, OWNER_UID, OWNER_USER, golden_daemon as golden_daemon
+from tests.support.identity.cell_push import bind_user_agent
 
 SUBJECT = OnboardingSubject(
     issuer="https://issuer.example.test",
@@ -87,19 +88,22 @@ def _pending(app, recipient) -> list[str]:
     return [str(item["messageId"]) for item in listed]
 
 
-@pytest.mark.parametrize("installed", [False, True], ids=["fresh-home", "retained-agent"])
+@pytest.mark.parametrize(("operator", "recipient", "installed", "listed_status"), [
+    (OWNER_USER, BOUND_TARGET, True, "local-inbox"),
+    (BOUND_TARGET, BOUND_TARGET, False, "local-inbox"),
+    (BOUND_TARGET, BOUND_TARGET, True, "local-inbox"),
+])
 def test_first_run_confirms_the_reply_delivered_to_the_owner(
-    golden_daemon, monkeypatch, tmp_path, installed
+    golden_daemon, monkeypatch, tmp_path, operator, recipient, installed, listed_status
 ) -> None:
     booted = boot_with_bound_owner(golden_daemon, monkeypatch, user_agent=installed)
-    recipient = BOUND_TARGET
     app = booted.app
     service = _service(app._inbox, tmp_path)
     attempt = service.begin(SUBJECT, operation_key="p3-http-probe-0123456789", agent_uri=ALPHA)
     assert attempt.state == "pending"
 
     sent = app.handle("message.send", {
-        "from": recipient, "to": [ALPHA],
+        "from": operator, "to": [ALPHA],
         "message": "P3 controlled request", "summary": "P3 controlled request",
         "idempotencyKey": attempt.send_key, "conversationId": "p3-probe-conversation",
     })
@@ -120,14 +124,17 @@ def test_first_run_confirms_the_reply_delivered_to_the_owner(
         confirm()
     assert premature.value.code == FIRST_RUN_REPLY_UNVERIFIED
 
-    owner_rows = [row for row in app.handle("targets", {"kind": "user"})["targets"]
+    advertised = [row["status"] for row in app.handle("targets", {"kind": "user"})["targets"]
                   if row["targetUri"] == recipient]
-    assert [row["status"] for row in owner_rows] == ["local-inbox"]
+    assert advertised == ([listed_status] if listed_status is not None else [])
     replied = app.handle("message.reply", {
         **session(ALPHA), "messageId": sent["messageId"],
         "summary": "Controlled reply", "message": "Controlled reply",
     })
-    assert "replyPathUnavailable" not in sent
+    if recipient == OWNER_USER:
+        assert sent["replyPathUnavailable"] is True
+    else:
+        assert "replyPathUnavailable" not in sent
     assert replied["replied"] is True
     assert replied["queued"] is False
     assert _pending(app, recipient) == [replied["replyMessageId"]]
@@ -250,3 +257,18 @@ def test_bind_after_restart_requires_the_request_of_the_verified_operator(tmp_pa
             port.bind(context, **bind)
         assert denied.value.code == FIRST_RUN_REPLY_UNVERIFIED
         assert recovered.read(SUBJECT) == pending
+
+
+def test_with_a_bound_user_agent_cell_the_owner_send_has_a_reply_path(
+    golden_daemon, monkeypatch
+) -> None:
+    booted = boot_with_user_agent(golden_daemon, monkeypatch)
+    bind_user_agent(booted.app, ADAPTER)
+
+    sent = booted.app.handle("message.send", {
+        "from": OWNER_USER, "to": [ALPHA],
+        "message": "with a proxy", "summary": "with a proxy",
+        "idempotencyKey": "p3-with-proxy-0123456789", "conversationId": "p3-proxy",
+    })
+
+    assert "replyPathUnavailable" not in sent
