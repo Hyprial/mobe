@@ -4,6 +4,22 @@ Alice 在设计评审群把一张小结发成动态。读者可以从动态继�
 
 **阅读顺序**　先读主线和下方两项固定交接验收，再看[规则表](#规则表)。共 10 个主线场景、56 个其他场景。D01–D04、D11 已确认。D05–D10、D12 共 7 项待决定。[完整 YAML 清单](group-feed.yaml) · 制作流程（本地交接文件） · 空白模板（本地交接文件）
 
+## 视频后期
+
+[Alice 与小周的 Remotion 工程](remotion/package.json)包含两支独立影片。Alice 长 84 秒，小周长 30 秒。两支影片都保留全屏实录和单独的中文字幕。原始素材放在 `remotion/public/`，字幕与场景时间放在 [films.json](remotion/src/films.json)。时间以帧为单位，区间含起始帧，截止到结束帧之前。
+
+使用 Node.js 22 或更新版本，从仓库根目录运行以下命令。
+
+```sh
+cd docs/design/user-journey/remotion
+npm ci
+npm run studio
+```
+
+在 Studio 中选择 `Alice` 或 `Zhou`。[Root.tsx](remotion/src/Root.tsx) 保存两支影片的默认镜头参数。以 Alice 的“总结新消息”为例，可以在点击前保留全屏，在下一关键帧提高 `zoom`，再把 `centerX`、`centerY` 移到小结卡。中心坐标从 0 到 1，默认值 `0.5, 0.5` 为画面中央。字幕固定在屏幕上。
+
+在同一目录运行 `npm run render:alice` 或 `npm run render:zhou`，分别导出 `out/alice.mp4` 和 `out/zhou.mp4`。Git 保存工程及无字幕素材，忽略导出的 MP4。YAML 中的成片摘要对应已验收的发布版本。
+
 ## 视频计划
 
 第 1、2 支已验收。第 3–6 支是候选题目，范围和排期供讨论。已确认的规则只引用事件编号；修订前的画面与时间见已归档的主线差异清单。

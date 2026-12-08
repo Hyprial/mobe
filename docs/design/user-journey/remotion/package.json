@@ -1,0 +1,34 @@
+{
+  "name": "mobe-user-journey-films",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "studio": "remotion studio src/index.ts",
+    "start": "npm run studio",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test src/*.test.ts",
+    "build": "remotion bundle src/index.ts && node scripts/font-license.mjs",
+    "compositions": "remotion compositions src/index.ts",
+    "render:alice": "remotion render src/index.ts Alice out/alice.mp4 --codec=h264 --muted",
+    "render:zhou": "remotion render src/index.ts Zhou out/zhou.mp4 --codec=h264 --muted"
+  },
+  "dependencies": {
+    "@fontsource/noto-sans-sc": "5.3.2",
+    "@remotion/cli": "4.0.549",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "remotion": "4.0.549",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3"
+  }
+}

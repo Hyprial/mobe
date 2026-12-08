@@ -1561,6 +1561,8 @@ recordings:
     audio: false
   films:
   - id: alice
+    remotion_project: remotion/package.json
+    composition_id: Alice
     viewer: Alice
     file: mobe-Alice-群聊与动态-提及与小结.mp4
     duration_s: 84
@@ -2769,6 +2771,8 @@ recordings:
       post_id: Read data-publication-toast on the success notification for this recap.
       reply_id: Read data-message-id on the new .feed-reply within this post. The original group message has the same ID.
   - id: zhou
+    remotion_project: remotion/package.json
+    composition_id: Zhou
     viewer: 小周
     duration_s: 30
     observed_ids:

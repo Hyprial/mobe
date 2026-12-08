@@ -1,0 +1,512 @@
+[
+  {
+    "id": "Alice",
+    "title": "Alice · 群聊与动态：提及与小结",
+    "asset": "alice.webm",
+    "fps": 25,
+    "width": 1920,
+    "height": 1080,
+    "durationInFrames": 2100,
+    "captions": [
+      {
+        "from": 0,
+        "to": 75,
+        "text": "Alice 想请助手\n比较架构和成本。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 30,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 27,
+        "fontDescent": 4,
+        "baselines": [
+          862,
+          907
+        ],
+        "originalRasterInclusiveEdges": true
+      },
+      {
+        "from": 888,
+        "to": 975,
+        "text": "讨论有了结论，\nAlice 请 Research 总结。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 28,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 25,
+        "fontDescent": 4,
+        "baselines": [
+          860,
+          905
+        ],
+        "originalRasterInclusiveEdges": true
+      },
+      {
+        "from": 1125,
+        "to": 1225,
+        "text": "从成功提示\n打开这条动态。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 30,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 27,
+        "fontDescent": 4,
+        "baselines": [
+          862,
+          907
+        ],
+        "originalRasterInclusiveEdges": true
+      },
+      {
+        "from": 1250,
+        "to": 1325,
+        "text": "Alice 接着这张\n小结提问。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 30,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 27,
+        "fontDescent": 4,
+        "baselines": [
+          862,
+          907
+        ],
+        "originalRasterInclusiveEdges": true
+      },
+      {
+        "from": 1725,
+        "to": 1850,
+        "text": "回到原群，\n找到同一条评论。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 30,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 27,
+        "fontDescent": 4,
+        "baselines": [
+          862,
+          907
+        ],
+        "originalRasterInclusiveEdges": true
+      }
+    ],
+    "scenes": [
+      {
+        "id": "alice-01",
+        "from": 0,
+        "to": 60,
+        "title": "展示空白设计评审群与本轮动机"
+      },
+      {
+        "id": "alice-02",
+        "from": 60,
+        "to": 151,
+        "title": "真实输入 @，展示人和 Agent 候选，再选择 Research"
+      },
+      {
+        "id": "alice-03",
+        "from": 151,
+        "to": 359,
+        "title": "输入提问正文，再输入 @ 并选择 Code，完成首问"
+      },
+      {
+        "id": "alice-04",
+        "from": 359,
+        "to": 501,
+        "title": "发送带样式的提及，展示 Alice 首问"
+      },
+      {
+        "id": "alice-05",
+        "from": 501,
+        "to": 651,
+        "title": "Research 建议逐条抵达并停留阅读"
+      },
+      {
+        "id": "alice-06",
+        "from": 651,
+        "to": 801,
+        "title": "Code 工期抵达并停留阅读"
+      },
+      {
+        "id": "alice-07",
+        "from": 801,
+        "to": 888,
+        "title": "小周安排抵达并停留阅读"
+      },
+      {
+        "id": "alice-08",
+        "from": 888,
+        "to": 951,
+        "title": "Alice 点击总结新消息，呈现生成状态"
+      },
+      {
+        "id": "alice-09",
+        "from": 951,
+        "to": 1084,
+        "title": "Research 发出简短三条小结，先静置阅读"
+      },
+      {
+        "id": "alice-10",
+        "from": 1084,
+        "to": 1134,
+        "title": "从卡发布，拍到成功提示中的立即查看"
+      },
+      {
+        "id": "alice-11",
+        "from": 1134,
+        "to": 1259,
+        "title": "点击立即查看直达准确原帖"
+      },
+      {
+        "id": "alice-12",
+        "from": 1259,
+        "to": 1509,
+        "title": "普通评论展开，输入处不重复引用；真实输入原话"
+      },
+      {
+        "id": "alice-13",
+        "from": 1509,
+        "to": 1734,
+        "title": "提交后帖下保留同一评论"
+      },
+      {
+        "id": "alice-14",
+        "from": 1734,
+        "to": 1900,
+        "title": "回群查看同一评论引用原小结，定位原卡"
+      },
+      {
+        "id": "alice-15",
+        "from": 1900,
+        "to": 2100,
+        "title": "保留群内引用与原话的可读画面"
+      }
+    ],
+    "source": {
+      "approvedMovie": "mobe-Alice-群聊与动态-提及与小结.mp4",
+      "approvedMovieSha256": "35c7d0952fbc5f4a53727134b71b33f02e0a9ada436123dca8cadc53a256eb9a",
+      "capture": "capture-1796711694711",
+      "pipeline": "original browser PNG frames → fps=25 → tpad clone 1s → trim 84s → VP9; no caption overlay"
+    },
+    "styleNotes": [
+      "手工换行，不自动折行。因果字幕为28像素，其余为30像素。",
+      "原字幕字体为Source Han Sans CN Regular；字体文件未包含在本3个文件中。",
+      "textX/textY是原Pillow左上升部锚点；baselines给出实际文字基线。底板原栅格含右/下端点。"
+    ],
+    "assetSha256": "15e7f69c808c7c7b28c29b003fac334631f94d0f89df1e53417502b2ac22eadb"
+  },
+  {
+    "id": "Zhou",
+    "title": "小周 · 发现新动态",
+    "asset": "zhou.webm",
+    "fps": 25,
+    "width": 1920,
+    "height": 1080,
+    "durationInFrames": 750,
+    "captions": [
+      {
+        "from": 0,
+        "to": 126,
+        "text": "小周在另一个群，\n系统通知为 2。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 30,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 27,
+        "fontDescent": 4,
+        "baselines": [
+          862,
+          907
+        ],
+        "originalRasterInclusiveEdges": true
+      },
+      {
+        "from": 150,
+        "to": 276,
+        "text": "新进展出现\n在动态入口。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 30,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 27,
+        "fontDescent": 4,
+        "baselines": [
+          862,
+          907
+        ],
+        "originalRasterInclusiveEdges": true
+      },
+      {
+        "from": 300,
+        "to": 426,
+        "text": "作者旁标出未读；\n读到正文后消点。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 30,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 27,
+        "fontDescent": 4,
+        "baselines": [
+          862,
+          907
+        ],
+        "originalRasterInclusiveEdges": true
+      },
+      {
+        "from": 450,
+        "to": 576,
+        "text": "该帖已读，\n作者旁的小点消失。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 30,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 27,
+        "fontDescent": 4,
+        "baselines": [
+          862,
+          907
+        ],
+        "originalRasterInclusiveEdges": true
+      },
+      {
+        "from": 600,
+        "to": 726,
+        "text": "新进展已读，\n系统通知仍为 2。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 30,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 27,
+        "fontDescent": 4,
+        "baselines": [
+          862,
+          907
+        ],
+        "originalRasterInclusiveEdges": true
+      }
+    ],
+    "scenes": [
+      {
+        "id": "zhou-01",
+        "from": 0,
+        "to": 150,
+        "title": "小周停在另一个群（原型走查群），系统铃铛为 2"
+      },
+      {
+        "id": "zhou-02",
+        "from": 150,
+        "to": 300,
+        "title": "另一 Alice 标签真实发布；小周入口出现小点"
+      },
+      {
+        "id": "zhou-03",
+        "from": 300,
+        "to": 450,
+        "title": "小周点击动态；实时捕获作者旁小点及约 1.2 秒后的消点"
+      },
+      {
+        "id": "zhou-04",
+        "from": 450,
+        "to": 600,
+        "title": "停留目标帖正文；展示阅读后无小点状态"
+      },
+      {
+        "id": "zhou-05",
+        "from": 600,
+        "to": 750,
+        "title": "只此一条未读时入口小点消失；铃铛仍 2"
+      }
+    ],
+    "source": {
+      "approvedMovie": "mobe-小周-发现新动态.mp4",
+      "approvedMovieSha256": "5776db8cf1a06da551bed0d608c0054f5c437888d4a1bf2c75f3a3fcaef0dad2",
+      "capture": "zhou-1796707531027",
+      "pipeline": "original browser PNG frames → fps=25 → clone final captured UI frame through recorded 30s endpoint → trim 30s → VP9; clock revision retained; no caption overlay",
+      "tailPolicy": "Last original PNG was captured at 26.52933s; original capture ended at 30.00275s. Repeat the same UI frame to frame 749, matching the approved clock-revised film."
+    },
+    "styleNotes": [
+      "保留clock修订后的实际字幕区间。旧成片使用闭区间叠字，因此每条末帧多1帧；to已转换为不含。",
+      "手工换行，全部为30像素；字体及底板样式与Alice版相同。"
+    ],
+    "assetSha256": "240a822915b26d30cdc386370589bdadce1102a030db0240da61e06436515445"
+  }
+]
