@@ -949,3 +949,40 @@ fn switch_host_failure_exits_connected_and_advances_generation() {
     };
     assert_ne!(gen_a, gen_reconnected);
 }
+
+#[test]
+fn idle_reconnect_advances_generation_and_retires_stale_caller() {
+    let dir = TempDir::new().unwrap();
+    let transport = ScriptedTransport::default();
+    let vault = InMemoryVault::new();
+    let mut cfg = MobileControllerConfig::default();
+    cfg.session_timeouts.idle_reconnect_ms = 0;
+    let ctrl =
+        MobileController::open_in_dir(transport.clone(), vault.clone(), dir.path(), cfg).unwrap();
+    let (host, sp, intro) = intro_json("u:owner-idle", 8, "tcIDLEADDR");
+    ctrl.import_intro(&intro, Some("Idle PC")).unwrap();
+    vault.store_bearer(&host, &"H".repeat(43)).unwrap();
+    push_hello(&transport, &sp, "u:owner-idle", 1, false);
+    push_hello(&transport, &sp, "u:owner-idle", 1, false);
+    let ShellState::Connected { descriptor: d1, .. } = ctrl.connect_host(&host).unwrap() else {
+        panic!()
+    };
+    push_hello(&transport, &sp, "u:owner-idle", 2, false);
+    transport.push_host(&sp, Box::new(|req| {
+        let res = json!({"running": true, "phase": "ready", "version": "0.5.5.4"});
+        StreamReply::Json(json!({"wire": WIRE_VERSION, "type": "response", "requestId": req["requestId"], "ok": true, "method": "daemon.status", "dispatch": "dispatched", "result": res}))
+    }));
+    push_hello(&transport, &sp, "u:owner-idle", 2, false);
+    let out = ctrl
+        .invoke(&host, &d1.generation, "daemon.status", json!({}))
+        .unwrap();
+    assert_eq!(out["running"], true);
+    let ShellState::Connected { descriptor: d2, .. } = ctrl.shell_state() else {
+        panic!()
+    };
+    assert!(d2.generation != d1.generation && d2.generation.ends_with(":2"));
+    let err = ctrl
+        .invoke(&host, &d1.generation, "daemon.status", json!({}))
+        .unwrap_err();
+    assert_eq!(err.code, "BACKEND_CONNECTION_RETIRED");
+}

@@ -28,7 +28,13 @@ mod mobile_entry {
   }
   const invoke = (cmd, args) => window.__TAURI_INTERNALS__.invoke(cmd, args);
   const bridge = Object.freeze({
-    shellState: () => invoke('mobile_shell_state', {}),
+    shellState: () =>
+      invoke('mobile_shell_state', {}).then((res) => {
+        console.info(
+          'mobe-mobile-ipc: shellState=' + (res && res.status ? String(res.status) : 'unknown')
+        );
+        return res;
+      }),
     importIntro: (rawIntroJson, label) =>
       invoke('mobile_import_intro', { rawIntroJson, label: label ?? null }),
     startPairing: (targetHost, secretOrShortCode, installationName) =>
@@ -86,9 +92,42 @@ mod mobile_entry {
             })?
     }
 
+    #[cfg(target_os = "android")]
+    fn android_log_info(message: &str) {
+        use std::ffi::{c_char, CString};
+
+        extern "C" {
+            fn __android_log_write(prio: i32, tag: *const c_char, text: *const c_char) -> i32;
+        }
+
+        const ANDROID_LOG_INFO: i32 = 4;
+        if let Ok(text) = CString::new(message) {
+            unsafe {
+                __android_log_write(ANDROID_LOG_INFO, c"MobeMobileShell".as_ptr(), text.as_ptr());
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn android_log_info(_message: &str) {}
+
+    fn shell_state_label(state: &ShellState) -> (&'static str, usize) {
+        match state {
+            ShellState::Unpaired { hosts, .. } => ("unpaired", hosts.len()),
+            ShellState::PairingPending { hosts, .. } => ("pairing_pending", hosts.len()),
+            ShellState::Connected { hosts, .. } => ("connected", hosts.len()),
+            ShellState::Disconnected { hosts, .. } => ("disconnected", hosts.len()),
+        }
+    }
+
     #[tauri::command]
     async fn mobile_shell_state(state: State<'_, MobileState>) -> Result<ShellState, BridgeError> {
-        run_blocking(Arc::clone(&state.controller), |c| Ok(c.shell_state())).await
+        let current = run_blocking(Arc::clone(&state.controller), |c| Ok(c.shell_state())).await?;
+        let (status, host_count) = shell_state_label(&current);
+        android_log_info(&format!(
+            "ipc mobile_shell_state status={status} hosts={host_count}"
+        ));
+        Ok(current)
     }
 
     #[tauri::command]
@@ -183,9 +222,11 @@ mod mobile_entry {
                     controller: Arc::new(controller),
                 });
                 WebviewWindowBuilder::new(app, WINDOW_LABEL, WebviewUrl::App("index.html".into()))
+                    .use_https_scheme(true)
                     .initialization_script(MOBILE_BRIDGE_INIT_SCRIPT)
                     .on_navigation(allowed_mobile_navigation)
                     .build()?;
+                android_log_info("mobile_entry initialized window=main");
                 Ok(())
             })
             .invoke_handler(tauri::generate_handler![

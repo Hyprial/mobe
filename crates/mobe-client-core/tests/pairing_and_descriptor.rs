@@ -2,10 +2,16 @@
 
 mod support;
 
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+
 use mobe_client_core::{
     derive_client_keypair, parse_intro_carrier, parse_pairing_carrier, poll_pair_status,
-    submit_pair_request, ClientError, DispatchState, HelloOk, PairStatusOutcome, PairingCarrier,
-    PairingTimeouts, ValidatedDescriptor, WIRE_VERSION,
+    submit_pair_request, ClientError, DispatchState, HelloOk, OpenParams, PairStatusOutcome,
+    PairingCarrier, PairingTimeouts, TransportError, TunnelClient, TunnelStream, TunnelTransport,
+    ValidatedDescriptor, WIRE_VERSION,
 };
 use serde_json::json;
 use support::{
@@ -310,5 +316,107 @@ fn descriptor_strict_checks_positive_and_negative() {
             partial.backend_projection().verified_writes
         ),
         (1, vec!["conversations.post".into()])
+    );
+}
+
+struct CollectSpliceStream(FakeStream, Arc<AtomicBool>);
+impl TunnelStream for CollectSpliceStream {
+    fn read(&mut self, buf: &mut [u8], ms: u64) -> Result<usize, TransportError> {
+        if self.1.load(Ordering::Acquire) {
+            return Ok(0);
+        }
+        self.0.read(buf, ms)
+    }
+    fn write(&mut self, buf: &[u8], ms: u64) -> Result<usize, TransportError> {
+        self.0.write(buf, ms)
+    }
+    fn close_write(&mut self) -> Result<(), TransportError> {
+        self.1.store(true, Ordering::Release);
+        self.0.close_write()
+    }
+    fn close(&mut self) -> Result<(), TransportError> {
+        self.1.store(true, Ordering::Release);
+        self.0.close()
+    }
+}
+
+struct CollectSpliceClient(support::FakeClient, Arc<AtomicBool>);
+impl TunnelClient for CollectSpliceClient {
+    type Stream = CollectSpliceStream;
+    fn dial(&self, port: u16, ms: u64) -> Result<Self::Stream, TransportError> {
+        Ok(CollectSpliceStream(
+            self.0.dial(port, ms)?,
+            Arc::clone(&self.1),
+        ))
+    }
+    fn close(&mut self) -> Result<(), TransportError> {
+        self.0.close()
+    }
+}
+
+struct CollectSpliceTransport(FakeTransport, Arc<AtomicBool>);
+impl TunnelTransport for CollectSpliceTransport {
+    type Client = CollectSpliceClient;
+    fn open(&self, params: &OpenParams) -> Result<Self::Client, TransportError> {
+        self.1.store(false, Ordering::Release);
+        Ok(CollectSpliceClient(
+            self.0.open(params)?,
+            Arc::clone(&self.1),
+        ))
+    }
+}
+
+#[test]
+fn pairing_exchange_succeeds_under_sidecar_collect_splice_semantics() {
+    let intro = intro_a();
+    let pairing = PairingCarrier {
+        target_host: intro.target_host.clone(),
+        secret: "code:48213057".into(),
+        expires_at_ms: 1794412800000,
+    };
+    let bearer = "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC";
+    let fake = FakeTransport::new();
+    let (s1, _) = FakeStream::from_responders(vec![Box::new(|r| {
+        json_frame(
+            json!({"wire": WIRE_VERSION, "type": "pair-response", "requestId": r["requestId"], "ok": true, "status": "pending", "generation": 1, "expiresAtMs": 1794412800000i64, "daemonVersion": "0.5.5.4"}),
+        )
+    })]);
+    let (s2, _) = FakeStream::from_responders(vec![Box::new(move |r| {
+        json_frame(
+            json!({"wire": WIRE_VERSION, "type": "pair-status-response", "requestId": r["requestId"], "ok": true, "status": "confirmed", "generation": 2, "expiresAtMs": 1794412800000i64, "bearer": bearer, "daemonVersion": "0.5.5.4"}),
+        )
+    })]);
+    fake.push(s1);
+    fake.push(s2);
+
+    let tx = CollectSpliceTransport(fake, Arc::new(AtomicBool::new(false)));
+    let pending = submit_pair_request(
+        &tx,
+        std::slice::from_ref(&intro),
+        &[0x22; 32],
+        &pairing,
+        "Pixel 9",
+        PairingTimeouts::default(),
+    )
+    .expect("pair request must not half-close before reading response");
+    assert_eq!(
+        (pending.status.as_str(), pending.generation),
+        ("pending", 1)
+    );
+    assert_eq!(
+        poll_pair_status(
+            &tx,
+            std::slice::from_ref(&intro),
+            &[0x22; 32],
+            &pairing,
+            PairingTimeouts::default()
+        )
+        .expect("pair status poll must not half-close before reading response"),
+        PairStatusOutcome::Confirmed {
+            bearer: bearer.into(),
+            generation: 2,
+            expires_at_ms: 1794412800000,
+            daemon_version: "0.5.5.4".into()
+        }
     );
 }
