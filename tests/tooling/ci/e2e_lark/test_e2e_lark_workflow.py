@@ -1,6 +1,7 @@
 # Decisions (2026-12-08):
 # - The credentialed E2E-004 workflow is pinned by shape (trigger, dev guard,
-#   environment, self-hosted labels, single uncancelled concurrency group,
+#   environment, the single registered runner label lark-e2e, single
+#   uncancelled concurrency group,
 #   read-only token, credentials only where they are needed) and by
 #   behaviour: the run step and the verdict step are executed with bash as
 #   GitHub runs them (-eo pipefail), with a stub uv in place of the runner.
@@ -81,7 +82,7 @@ def test_manual_dev_only_environment_gated_and_read_only() -> None:
     current = job()
     assert current["if"] == "github.ref == 'refs/heads/dev'"
     assert current["environment"] == "lark-e2e"
-    assert current["runs-on"] == ["self-hosted", "macOS", "lark-e2e"]
+    assert current["runs-on"] == "lark-e2e"
     assert 0 < current["timeout-minutes"] <= 90
     assert not {"permissions", "env", "secrets", "continue-on-error"} & current.keys()
 
