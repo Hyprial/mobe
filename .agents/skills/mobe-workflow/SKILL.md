@@ -43,12 +43,14 @@ Metadata is not an executable approval gate: an approval must be a graph node.
 
 For repository work, land into `dev` first. If the handwritten diff exceeds
 the architecture review budget, branch each stacked PR from the preceding
-layer and land from the bottom up. Record the generator or LibCST replay
-inputs for generated and mechanical changes in the PR. Release and stable
-tags select reviewed commit heads; a cleanup or integration task does not
+layer and land from the bottom up. Record generator inputs for generated
+outputs. For mechanical replay, commit the LibCST manifest and put
+`/architecture-review replay <manifest.json>` on its own line in the PR body.
+Set `baseline_commit` to the exact PR base and rerun review after retargeting.
+Release and stable tags select reviewed commit heads; a cleanup or integration task does not
 authorize publishing a version. Check the current release hold and workflow
 policy before a separately authorized release. Changes under
-`.forgejo/workflows/` need an Allen merge gate.
+`.github/workflows/` need an Allen merge gate.
 
 Work tracking documents under an organization's `work/` directory are ordinary
 OrgFS text. `mobe org work ls/show` are read shortcuts; use `org fs read`

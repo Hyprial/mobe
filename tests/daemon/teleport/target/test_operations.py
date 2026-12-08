@@ -81,7 +81,7 @@ def test_commit_moves_to_committed_and_removes_staging(tmp_path: Path) -> None:
     assert service.state("op-1") == "committed"
     assert staging_entries(receiver) == []
     assert host.calls == calls
-    assert host.running == {AGENT}
+    assert host.stopped == {AGENT}
     assert service.commit(_commit("op-1")) == reply
     assert service.state("op-1") == "committed"
 
@@ -127,7 +127,7 @@ def test_abort_after_receive_is_refused_and_keeps_the_agent(tmp_path: Path) -> N
     calls = list(host.calls)
     assert error_code(service.abort, _abort("op-1")) == "TELEPORT_OPERATION_CONFLICT"
     assert service.state("op-1") == "received"
-    assert host.running == {AGENT}
+    assert host.stopped == {AGENT}
     assert host.calls == calls
     service.commit(_commit("op-1"))
     assert error_code(service.abort, _abort("op-1")) == "TELEPORT_OPERATION_CONFLICT"
@@ -155,7 +155,7 @@ def test_restarted_service_knows_no_operation(tmp_path: Path) -> None:
 
 def test_only_one_receive_at_a_time(tmp_path: Path) -> None:
     gate = threading.Event()
-    host = FakeHost(start_gate=gate)
+    host = FakeHost(save_gate=gate)
     service, _host, _receiver = make_service(tmp_path, host)
     first = staged(service, tmp_path, "op-1")
     second = staged(service, tmp_path, "op-2", agent="worker-2")
@@ -166,7 +166,7 @@ def test_only_one_receive_at_a_time(tmp_path: Path) -> None:
     )
     worker.start()
     try:
-        assert host.start_entered.wait(10.0)
+        assert host.save_entered.wait(10.0)
         began = time.monotonic()
         code = error_code(service.receive, receive_request("op-2", second))
         assert code == "TELEPORT_OPERATION_CONFLICT"
@@ -198,14 +198,14 @@ def test_query_receive_runs_ports_off_the_caller_thread(tmp_path: Path) -> None:
     assert {name: ident != caller for name, ident in host.threads.items()} == {
         "land": True,
         "activate": True,
-        "start": True,
+        "save_stopped": True,
     }
     service.close()
 
 
 def test_slow_receive_query_gives_no_reply_then_keeps_the_outcome(tmp_path: Path) -> None:
     gate = threading.Event()
-    host = FakeHost(start_gate=gate)
+    host = FakeHost(save_gate=gate)
     service, _host, _receiver = make_service(
         tmp_path, host, reply_margin_seconds=0.2, commit_timeout_seconds=0.5
     )
@@ -224,5 +224,5 @@ def test_slow_receive_query_gives_no_reply_then_keeps_the_outcome(tmp_path: Path
     replies = _query_receive(service, "op-1", request)
     assert len(replies) == 1
     assert protocol().decode_receive_reply(replies[0][1]).operation_id == "op-1"
-    assert host.calls.count("start") == 1
+    assert host.calls.count("save_stopped") == 1
     service.close()

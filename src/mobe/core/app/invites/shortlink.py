@@ -8,6 +8,7 @@ caller degrades to the long link on every failure.
 
 from __future__ import annotations
 
+import atexit
 import hashlib
 import json
 import os
@@ -29,6 +30,10 @@ from mobe.core.app.login.flow import (
 SHORT_LINK_ENDPOINT = "https://hyprial.ai/j"
 SHORT_LINK_TIMEOUT_SECONDS = 3.0
 SHORT_LINK_RESPONSE_LIMIT_BYTES = 4096
+REFRESH_TIMEOUT_SECONDS = 30.0
+_PENDING_REFRESHES: list[threading.Thread] = []
+_PENDING_LOCK = threading.Lock()
+_SETTLE_AT_EXIT = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,20 +61,69 @@ def _access_token(
         raise ShortLinkUnavailable(
             "login issuer does not match this mobe home; short link skipped"
         )
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
+    if deadline - time.monotonic() <= 0:
         raise ShortLinkUnavailable("SHORT_LINK_TIMEOUT")
-    try:
-        return refresh_access_token(
-            profile,
-            environ=environ,
-            mobe_home=home,
-            timeout=remaining,
-        )
-    except LoginError as error:
+    outcome: list[tuple[str | None, LoginError | None]] = []
+
+    def refresh() -> None:
+        try:
+            outcome.append((
+                refresh_access_token(
+                    profile,
+                    environ=environ,
+                    mobe_home=home,
+                    timeout=REFRESH_TIMEOUT_SECONDS,
+                ),
+                None,
+            ))
+        except LoginError as error:
+            outcome.append((None, error))
+        except BaseException as error:  # noqa: BLE001 - class name only
+            outcome.append((None, LoginError("REFRESH_FAILED", type(error).__name__)))
+
+    thread = threading.Thread(target=refresh, name="mobe-login-refresh", daemon=True)
+    global _SETTLE_AT_EXIT
+    with _PENDING_LOCK:
+        _PENDING_REFRESHES.append(thread)
+        if not _SETTLE_AT_EXIT:
+            atexit.register(settle_pending_refresh)
+            _SETTLE_AT_EXIT = True
+    thread.start()
+    thread.join(max(0.0, deadline - time.monotonic()))
+    if thread.is_alive() or not outcome:
+        raise ShortLinkUnavailable("SHORT_LINK_TIMEOUT")
+    access, error = outcome[0]
+    if error is None and access is not None:
+        return access
+    assert error is not None
+    if error.code == "REFRESH_INTERRUPTED":
         raise ShortLinkUnavailable(
-            f"login credential could not be refreshed ({error.code}); short link skipped"
-        ) from error
+            "SHORT_LINK_RELOGIN_REQUIRED: this machine's login must be renewed; "
+            "run mobe login"
+        )
+    raise ShortLinkUnavailable(
+        f"login credential could not be refreshed ({error.code}); short link skipped"
+    )
+
+
+def settle_pending_refresh(timeout: float = REFRESH_TIMEOUT_SECONDS) -> bool:
+    """Wait, at most ``timeout`` seconds, for refreshes the display budget left behind.
+
+    A refresh outlives the short-link budget on purpose: abandoning it would
+    leave the issuer's rotated token unsaved.  The first refresh registers
+    this as an exit hook, so a short-lived CLI process prints its result and
+    then waits here, bounded, before it exits.  Returns False when one is
+    still running.
+    """
+
+    deadline = time.monotonic() + max(0.0, timeout)
+    with _PENDING_LOCK:
+        threads = list(_PENDING_REFRESHES)
+    for thread in threads:
+        thread.join(max(0.0, deadline - time.monotonic()))
+    with _PENDING_LOCK:
+        _PENDING_REFRESHES[:] = [t for t in _PENDING_REFRESHES if t.is_alive()]
+        return not _PENDING_REFRESHES
 
 
 def _no_redirect_opener() -> Callable[..., Any]:

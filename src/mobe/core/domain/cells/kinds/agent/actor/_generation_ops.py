@@ -1,4 +1,11 @@
+# KP-234 (2026-12-07, t1rd): an update that restores a snapshot carries the
+# caller's expected agent as ``expected_snapshot``; ``_update`` compares it with
+# the stored agent (ignoring ``last_active_at_ms``) while it applies the
+# update, so the fence is per agent.  The domain-wide ``expected_version``
+# refused such a swap whenever another agent was written concurrently.
 from __future__ import annotations
+
+from dataclasses import replace
 
 from mobe.core.domain.cells.kinds.agent.actor.ports import AcquireAgentRuntimeLaunchCommand
 from mobe.core.domain.cells.kinds.agent.registry._base import Agent
@@ -352,6 +359,12 @@ class _GenerationOpsMixin:
         ) or (
             command.expected_entity_token is not None
             and command.expected_entity_token != existing.entity_token
+        ) or (
+            command.expected_snapshot is not None
+            and replace(
+                existing,
+                last_active_at_ms=command.expected_snapshot.last_active_at_ms,
+            ) != command.expected_snapshot
         ):
             raise AgentUpdateConflict(
                 f"agent {command.name!r} changed since the caller projection"

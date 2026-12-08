@@ -16,6 +16,22 @@
 # - The plain interrupted-join case without the org service overlaps D2's
 #   ``test_a_holder_lost_in_the_middle_of_the_join_leaves_no_directory``; it is
 #   kept here because it adds the rebuild cause and the later-page cut.
+# - KP-216 (2026-12-07): the org service of
+#   ``test_org_join_retries_mid_page_presence_loss_without_half_joined_state``
+#   gets ``join_timeout_seconds=30.0`` (it was ``1.0``).  The case measures
+#   the retry classification and the completeness of the joined space, not the
+#   deadline.  ``sleep`` is injected, so the larger budget adds no real
+#   waiting; it only removes the case's dependence on the real clock
+#   (``time.monotonic()``) and on the load of the machine that runs it.
+#   ``_join_with_retry`` re-raises a retryable error unchanged once the
+#   deadline has passed, so a first join that merely takes longer than the
+#   budget fails the case with the same error as a misclassified one.  In one
+#   CI run of this case the JUnit time was 1.141 s against the 1.0 s budget.
+#   This is not the "hide it behind a larger timeout" the KP-216 decision
+#   rules out: no assertion is relaxed, the retry is still required and still
+#   asserted (one injected sleep), and a join that raises instead of retrying
+#   still fails.  The product code does not get an injected clock for the sake
+#   of a test (owner 2026-12-07).
 """A join must not report a partially pulled space as joined."""
 
 from __future__ import annotations
@@ -137,7 +153,7 @@ def test_org_join_retries_mid_page_presence_loss_without_half_joined_state(
     service = OrgNetworkService(
         fs=pair.reader.fs, home=tmp_path / "reader-home", node_id="node-reader",
         owner="reader", invalid_devices=InvalidDeviceQuarantine(),
-        sleep=presence_recovers, join_timeout_seconds=1.0,
+        sleep=presence_recovers, join_timeout_seconds=30.0,
     )
     service._join_with_retry(pair.space.space_id)  # noqa: SLF001 - the org join's retry loop
 

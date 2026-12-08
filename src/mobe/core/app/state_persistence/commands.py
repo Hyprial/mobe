@@ -244,6 +244,7 @@ class ShelveTerminalLaunch:
 class UpsertHarness:
     correlation_id: str
     spec: HarnessLaunchSpec
+    require_absent: bool = False
 
 
 @dataclass(frozen=True, slots=True)

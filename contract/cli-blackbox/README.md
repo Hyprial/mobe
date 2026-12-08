@@ -8,14 +8,34 @@ JSON output and exit semantics. It has no Node or Python package dependencies.
 - `help`, `version`, `log`, `send`, `ack`, `logout`, and the no-daemon discovery
   checks run with fresh temporary `MOBE_HOME`, `HARNESS_STATE_DIR`, and npm
   cache paths.
-- `send` and `ack` are deliberately exercised only against the isolated,
-  non-running daemon. Their contract is an explicit `DAEMON_UNAVAILABLE`
-  failure before any delivery or acknowledgement can occur.
-- The default suite also runs ambient `ps`, `doctor`, and `targets`. These are
-  read-only observations of the currently installed TS daemon and network.
-- The suite never calls `init`, `start`, `attach`, `down`, `upgrade`, track
-  mutation, channel mutation, agent mutation, or inbox pruning. Its logout
-  contract creates only synthetic user-login, device-key, agent-credential and
+- The isolated environment sets `MOBE_DAEMON_AUTOSTART=0`. Since the CLI starts
+  the daemon implicitly before a business command's request (see "Implicit
+  daemon start" in `contract/cli/README.md`), that documented opt-out is what
+  keeps the isolated checks away from a running daemon.
+- `send`, `ack` and `targets` are deliberately exercised only against the
+  isolated, non-running daemon with implicit start off. Their contract is an
+  explicit `DAEMON_UNAVAILABLE` failure that names the socket, before any
+  delivery, acknowledgement or discovery can occur.
+- One check turns implicit start back on, and only while the isolated home has
+  no `node-id` file and no daemon socket: `message targets` must then fail
+  before spawning anything, with `NODE_ID_NOT_CONFIGURED` and `data.path`
+  naming the home's `node-id`, and must leave neither a node id nor a socket
+  behind.
+- The isolated environment drops any `MOBE_NODE_ID` the caller exported. The
+  isolated home's node id is only its `node-id` file, which the runner
+  controls; an inherited `MOBE_NODE_ID` would let the check above start a real
+  isolated daemon.
+- The default suite also runs live `daemon status`, `doctor`, `message targets`
+  and `host list`. They read a daemon the runner starts in its temporary home
+  (with a synthetic `node-id` sentinel, after the no-node-id check), never an
+  installed or production daemon. `ps` is retired; `daemon status --json`
+  carries only the daemon portion, and status refresh, forwarding and zenoh
+  counters are checked by `contract/daemon-lifecycle`.
+- Apart from the logout check below, the isolated checks (`--isolated-only`)
+  never start a daemon: they never call `init`, `start`, `attach`, `down`,
+  `upgrade`, track mutation, channel mutation, agent mutation, or inbox
+  pruning, and implicit start is either off or unable to spawn a daemon. The
+  logout contract creates only synthetic user-login, device-key, agent-credential and
   node-id sentinels in the temporary home, then proves logout removes only the
   login state. Logout is one daemon `auth.logout`, so that check starts the
   isolated daemon (without `MOBE_OWNER`, as a logged-in home runs), stops it
@@ -68,15 +88,39 @@ For hermetic CI without a live reference daemon or network:
 ./contract/cli-blackbox/run.sh --isolated-only
 ```
 
-The live checks are environmental schema checks: `doctor.ok` may be either
-true or false. In sealed schema v1 it means zero `fail` rows and every non-ok
-row must carry an executable action; in the legacy schema it equals the
-conjunction of check results. This keeps registry or network outages from being
-mistaken for a JSON contract regression.
+### Prerequisite: the CLI under test can start its daemon
 
-Every command's exit status agrees with `ok`: `ok:false` exits 1 (doctor included,
-so a failing check row makes `doctor --json` exit 1), argument errors exit 2,
-and success exits 0.
+The logout check starts the isolated daemon, even with `--isolated-only`. The
+Python daemon fails closed when it cannot import its compiled actor engine
+`mobe._core.actors`. That module is build output (`src/mobe/_core/*.so` is not
+tracked), so it exists only in a checkout that was built, for example by
+`uv sync` in that checkout or `MOBE_BUILD_NATIVE=1 uv sync --reinstall-package mobe`.
+
+Run the suite from a checkout's own synced `.venv`. A fresh `git worktree`
+that borrows another checkout's `.venv` and points `PYTHONPATH` at its own
+`src` loads an unbuilt tree: the CLI works, but logout fails with
+`DAEMON_START_FAILED` and `recentLog: null`. The cause is written only to the
+isolated `daemon-launch.log`, which the runner deletes with its temporary
+home (KP-086). Check the selection before running, with the same
+`PYTHONPATH` the suite will see:
+
+```sh
+"$MOBE_PYTHON" -c 'import mobe, mobe._core.actors; print(mobe.__file__)'
+```
+
+The live checks are environmental schema checks: `doctor.ok` may be either
+true or false. In sealed schema v1 every row has one of four statuses, `ok`,
+`warn`, `fail` or `unknown` (a check that could not be asked at all; it never
+counts as `ok`). `summary` always counts all four, every non-ok row must carry
+an executable action, and the exit status (also reported as `exitCode`) is 1
+when any row fails, otherwise 10 when any row is `unknown`, otherwise 0.
+`doctor.ok` is true exactly when the exit status is 0. In the legacy schema
+`ok` equals the conjunction of check results and the exit is 0 or 1. This keeps
+registry or network outages from being mistaken for a JSON contract regression.
+
+Every other command's exit status agrees with `ok`: `ok:false` exits 1,
+argument errors exit 2, and success exits 0. Doctor's 10 (incomplete: nothing
+failed but not every check could be asked) is the one documented exception.
 
 Interactive Codex credential failures expose the typed remediation envelope in
 [`codex-credential-preflight.md`](codex-credential-preflight.md).

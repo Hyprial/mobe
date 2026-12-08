@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import faulthandler
 import os
+import queue
 import signal
 import sys
 import threading
@@ -147,7 +148,13 @@ def dump_live_threads(
 #: the reload-style convention.
 STALL_DUMP_SIGNAL = getattr(signal, "SIGUSR1", None)
 
-_signal_dump_handle: object | None = None
+STALL_DUMP_THREAD_NAME = "mobe-stall-dump"
+
+_dump_requests: queue.SimpleQueue[None] = queue.SimpleQueue()
+_dump_path: object | None = None
+_dump_thread: threading.Thread | None = None
+_dump_thread_lock = threading.Lock()
+_DUMP_IDLE_POLL_S = 60.0
 
 
 def register_stall_signal(
@@ -162,63 +169,96 @@ def register_stall_signal(
     privilege gate and is unaffected by how py-spy was installed.  Having the
     process print its own stacks is what removes the human from the loop.
 
-    A module-level reference to the handle is kept, but **not** for the reason
-    it looks like.  The obvious worry is that dropping the last reference would
-    close the file and silently break the registration -- and that "never
-    registered" and "registered, nobody signalled" are indistinguishable.  That
-    worry was checked rather than assumed: `faulthandler.register` holds its
-    own reference to the file object (a `weakref` to it survives an explicit
-    `gc.collect()`, and the fd stays valid), so the hazard does not exist on
-    this interpreter.  The reference below is kept only so the guarantee is
-    ours rather than an undocumented detail of CPython's -- it is belt and
-    braces, and no test can prove it is doing anything.
+    Returns the dump thread, or ``None`` when nothing was armed.
 
-    ⚠️ What this deliberately does **not** promise is durability.  It runs in a
-    signal handler, so it must stay async-signal-safe: `faulthandler` writes
-    with raw `write()` and there is no `fsync` here, unlike the backstop path,
-    which is a normal call site moments before `os._exit`.  Both write to the
-    same file; only one of them can promise the bytes survived a crash.  The
-    header line records which wrote each block, because a reader who cannot
-    tell them apart will treat the weaker one as if it were the stronger.
+    ⚠️ The signal handler only asks; it never walks a frame (KP-236).  Until
+    2026-12-07 this registered ``faulthandler`` on the signal, which walks every
+    other thread's frames in C inside the handler without the GIL, while those
+    threads create, leave and rewrite frames.  Under load that segfaulted: three
+    of three profiling runs that sent SIGUSR1 every 0.1 s killed an isolated
+    daemon, and a process with 64 busy threads died within 300 signals at one
+    every 10 ms, while the same process with only a Python handler survived.
+    The daemon's own startup log tells operators to send this signal, so the
+    diagnostic was one command away from killing the service it diagnoses.
+
+    So the handler puts a token on a ``queue.SimpleQueue`` and returns, and a
+    dedicated daemon thread named ``STALL_DUMP_THREAD_NAME`` takes the token
+    and writes every thread with ``sys._current_frames()`` while holding the
+    GIL.  ``SimpleQueue.put`` is documented as reentrant, which is why it and
+    not ``threading.Event`` carries the request: Python handlers run between
+    bytecodes on the main thread and can nest, and an ``Event.set`` interrupted
+    by a second ``Event.set`` would deadlock on the event's own lock.  Tokens
+    that queue up during a dump are collapsed into one more dump.
+
+    ⚠️ What this gives up: ``faulthandler`` could write from a wedged
+    interpreter, one that never returns to bytecode.  A Python handler runs
+    only when the main thread next executes bytecode, and the dump thread
+    needs the GIL.  The stall timer and the exit backstop above still use
+    ``faulthandler``; they fire once, on a stalled shutdown, not on demand.
+
+    ⚠️ What this deliberately does **not** promise is durability.  There is no
+    ``fsync``, unlike the backstop path, which is a normal call site moments
+    before ``os._exit``.  Both write to the same file; only one of them can
+    promise the bytes survived a crash.  The header line records which wrote
+    each block, because a reader who cannot tell them apart will treat the
+    weaker one as if it were the stronger.
+
+    Registering again only changes the path; one thread serves every
+    registration, and no file stays open between dumps.
 
     Never raises: it is armed on the startup path, and a diagnostic that fails
     to arm must not become a daemon that fails to start.
     """
 
-    global _signal_dump_handle
+    global _dump_path
 
     target = STALL_DUMP_SIGNAL if signum is None else signum
-    if target is None:  # platform without SIGUSR1
+    if target is None:
         return None
     try:
-        handle = open(str(path), "a", encoding="utf-8", buffering=1)
-        handle.write(
-            f"\n===== source=signal durable=no pid={os.getpid()} "
-            f"armed on signal {target} =====\n"
-        )
-        handle.flush()
-        # faulthandler writes at most 100 threads per dump, and a production
-        # daemon runs ~490 (2026-10-06: three dumps never reached a PAC
-        # thread). It still writes first -- C-level, so it works even when
-        # the interpreter is wedged -- then chains to a Python handler that,
-        # once the main thread next runs bytecode, writes every thread by name.
-        chained = _install_full_dump_handler(target, path)
-        faulthandler.register(target, file=handle, all_threads=True, chain=chained)
+        with open(str(path), "a", encoding="utf-8") as handle:
+            handle.write(
+                f"\n===== source=signal durable=no pid={os.getpid()} "
+                f"armed on signal {target} =====\n"
+            )
+        _dump_path = path
+        worker = _ensure_dump_thread()
+        signal.signal(target, _request_dump)
     except BaseException:
         return None
-    _signal_dump_handle = handle
-    return handle
+    return worker
 
 
-def _install_full_dump_handler(signum: int, path: object) -> bool:
-    def _handler(_signum: int, _frame: object) -> None:
-        write_all_thread_stacks(path)
+def _request_dump(_signum: int, _frame: object) -> None:
+    _dump_requests.put(None)
 
-    try:
-        signal.signal(signum, _handler)
-    except BaseException:  # not the main thread: the faulthandler dump remains
-        return False
-    return True
+
+def _ensure_dump_thread() -> threading.Thread:
+    global _dump_thread
+
+    with _dump_thread_lock:
+        if _dump_thread is None or not _dump_thread.is_alive():
+            _dump_thread = threading.Thread(
+                target=_serve_dump_requests, name=STALL_DUMP_THREAD_NAME, daemon=True
+            )
+            _dump_thread.start()
+        return _dump_thread
+
+
+def _serve_dump_requests() -> None:
+    while True:
+        try:
+            _dump_requests.get(timeout=_DUMP_IDLE_POLL_S)
+        except queue.Empty:
+            continue
+        try:
+            while True:
+                _dump_requests.get_nowait()
+        except queue.Empty:
+            pass
+        path = _dump_path
+        if path is not None:
+            write_all_thread_stacks(path)
 
 
 #: Frames kept per thread in the full dump; deeper stacks are cut, not slowed.
@@ -227,6 +267,9 @@ _FULL_DUMP_MAX_DEPTH = 120
 
 def write_all_thread_stacks(path: object) -> int:
     """Append every thread's stack, named, with no thread-count limit.
+
+    No source lookup (no file I/O, no linecache) and a depth cap per thread,
+    so the time spent holding the GIL stays bounded however many threads run.
 
     Returns the number of threads written (0 on failure). Never raises.
     """
@@ -240,8 +283,6 @@ def write_all_thread_stacks(path: object) -> int:
         ]
         for ident, frame in sorted(frames.items()):
             parts.append(f"Thread {ident:#x} [{names.get(ident, '?')}] (most recent first):\n")
-            # No source lookup (no file I/O, no linecache) and a depth cap: this
-            # runs on the main thread, so its cost must stay bounded.
             depth = 0
             while frame is not None and depth < _FULL_DUMP_MAX_DEPTH:
                 code = frame.f_code

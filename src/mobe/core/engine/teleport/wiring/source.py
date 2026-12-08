@@ -91,7 +91,7 @@ class AppSourceHost:
         except source_ops.AdmissionRefusal as error:
             raise _unsupported(
                 f"agent {record.actor!r} runs no managed headless worker on this "
-                f"node ({error}); start it first"
+                "node; start it first"
             ) from error
         spec = target.spec
         if spec is not None and spec.containerized:
@@ -124,7 +124,7 @@ class AppSourceHost:
         except AgentHomeError as error:
             if error.category == "not-provisioned":
                 return None
-            raise _unsupported(f"the home of {actor!r} is unusable: {error}") from error
+            raise _unsupported(f"the home of {actor!r} is unusable") from error
         return Path(receipt.path)
 
     def require_resumable(self, agent: SourceAgent) -> None:
@@ -135,7 +135,7 @@ class AppSourceHost:
             spec = source_ops.desired_spec(app, agent.name, agent.harness)
             app._require_resumable_session(spec, agent.session_ref)
         except DaemonRequestError as error:
-            raise _unsupported(str(error)) from error
+            raise _unsupported("The saved session could not be resumed") from error
 
     def quiesce(self, agent: SourceAgent) -> bool:
         app = self._app
@@ -156,22 +156,17 @@ class AppSourceHost:
         self._stopped.pop(agent.name, None)
 
     def export_stream(
-        self, agent: SourceAgent, *, recipient_public_key: bytes, workdir: Path
+        self, agent: SourceAgent, *, workdir: Path
     ) -> ExportedStream:
         from mobe.core.engine.teleport.wiring.source_export import (
             export_agent_stream,
         )
 
-        spec = self._stopped.get(agent.name)
-        if spec is None:
+        if agent.name not in self._stopped:
             raise RuntimeError("the agent was not stopped before its export")
-        return export_agent_stream(
-            self._app,
-            agent,
-            spec,
-            recipient_public_key=recipient_public_key,
-            workdir=workdir,
-        )
+        spec = HarnessLaunchSpec.from_json(self._stopped[agent.name], "stopped")
+        binding = self._app._teleport_source_binding(spec)
+        return export_agent_stream(self._app, agent, spec=spec, binding=binding, workdir=workdir)
 
     def remove(self, agent: SourceAgent) -> None:
         from mobe.core.app.lifecycle_manager import LifecycleOperation

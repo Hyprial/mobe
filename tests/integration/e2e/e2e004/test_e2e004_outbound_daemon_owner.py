@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -51,41 +52,55 @@ def test_outbound_daemon_home_gets_the_isolation_owner(
     assert "MOBE_WORKER_SESSION_REF" not in environment
 
 
-def test_outbound_cli_binds_a_session_with_attachment_cwd(monkeypatch, tmp_path):
+def test_outbound_sender_is_a_daemon_started_member_in_the_attachment_cwd(
+    monkeypatch, tmp_path
+):
     runner = load_runner()
-    outbound = runner._transports_outbound
     executable = tmp_path / "mobe"
     executable.write_text("#!/bin/sh\n")
     executable.chmod(0o700)
     monkeypatch.setenv("MOBE_BIN", str(executable))
-    calls = []
-    registrations = []
 
-    def request(self, method, params):
-        registrations.append((self.root, method, params))
-        return {"actor": "agent:e2e:e2e004-outbound-file:" + runner.OUTBOUND_SENDER}
+    def raw_ipc(self, method, params):
+        raise AssertionError(f"outbound setup used raw daemon IPC {method}")
 
-    monkeypatch.setattr(outbound.IsolatedDaemon, "request", request)
+    monkeypatch.setattr(sys.modules["_daemon_runner"].IsolatedDaemon, "request", raw_ipc)
     monkeypatch.setattr(runner, "injected_app_credentials", lambda: ("app", "fixture"))
+    uri = "agent:e2e:e2e004-outbound-file:a.fixture"
+    root = tmp_path / "outbound-daemon"
+    calls = []
+
     def cli(*args, **kwargs):
-        calls.append(args)
+        calls.append((args, dict(args[1])))
+        if args[2:4] == ("agent", "create"):
+            return {"ok": True, "agent": {"uri": uri}}
+        if args[2:4] == ("agent", "start"):
+            (root / "worker-sessions" / "1").write_text(f"{uri} minted-ref\n")
+            return {"ok": True, "accepted": True, "running": True}
         if args[2:5] == ("agent", "cell", "show"):
             return {"cell": {"revision": 3, "members": [{"ref": "harness", "role": "harness"}], "params": {}}}
         return {"ok": True}
 
     monkeypatch.setattr(runner, "mobe_cli", cli)
     _, environment, _ = runner.prepare_outbound_daemon(tmp_path, chat_id="fixture-chat")
-    root, method, params = registrations[0]
-    assert root == tmp_path / "outbound-daemon"
-    assert method == "session.register"
-    assert params["actor"] == runner.OUTBOUND_SENDER
-    assert params["cwd"] == str((tmp_path / "outbound-workspace").resolve())
-    assert not root.is_relative_to(Path(params["cwd"]))
-    assert environment["MOBE_WORKER_SESSION_REF"] == params["sessionRef"]
-    assert environment["MOBE_WORKER_ACTOR"].endswith(":" + runner.OUTBOUND_SENDER)
-    assert any(call[2:4] == ("agent", "create") for call in calls)
-    [applied] = [call for call in calls if call[2:5] == ("agent", "cell", "apply")]
+    commands = [args[2:] for args, _ in calls]
+    [init_environment] = [env for args, env in calls if args[2:3] == ("init",)]
+    assert (Path(init_environment["PATH"].split(os.pathsep)[0]) / "codex").is_file()
+    [create] = [command for command in commands if command[:2] == ("agent", "create")]
+    assert create[create.index("--name") + 1] == runner.OUTBOUND_SENDER
+    personality = Path(create[create.index("--config") + 1])
+    assert (personality / "native" / "codex" / "config.toml").is_file()
+    [start] = [command for command in commands if command[:2] == ("agent", "start")]
+    assert start[2] == "codex" and "--headless" in start
+    assert start[start.index("--name") + 1] == runner.OUTBOUND_SENDER
+    cwd = Path(start[start.index("--cwd") + 1])
+    assert cwd == (tmp_path / "outbound-workspace").resolve()
+    assert not root.is_relative_to(cwd)
+    assert commands.index(create) < commands.index(start)
+    assert environment["MOBE_WORKER_ACTOR"] == uri
+    assert environment["MOBE_WORKER_SESSION_REF"] == "minted-ref"
+    [applied] = [command for command in commands if command[:3] == ("agent", "cell", "apply")]
     assert applied[applied.index("--expected-revision") + 1] == "3"
     assert environment["E2E_OUTBOUND_USER_TARGET"] == "user:e2e"
-    config = json.loads((tmp_path / "outbound-daemon" / "home" / "channels.json").read_text())
+    config = json.loads((root / "home" / "channels.json").read_text())
     assert config["gateways"][0]["defaultRoute"] == "e2e-outbound-file"

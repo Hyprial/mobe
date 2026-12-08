@@ -19,6 +19,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
+from mobe.core.domain.cells.service_grants import ExposureRef
 from mobe.core.domain.cells.kinds.org.network.device_key import ensure_encryption_key
 from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
 from mobe.core.domain.cells.kinds.org.network.state import add_left_org
@@ -186,7 +187,7 @@ def grantor(
         home=directory["alice_home"],
         owner="alice",
         local_device_id="device-a",
-        exposed_ports=lambda: frozenset(ports),
+        lookup_exposure=lambda port: ExposureRef(port) if port in ports else None,
         now_ms=clock,
     )
 

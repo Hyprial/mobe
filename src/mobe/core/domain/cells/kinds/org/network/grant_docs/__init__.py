@@ -15,7 +15,10 @@
 # - A path's owner and document name must pass identity's grant path segment
 #   rule (SealedEnvelope.service_grant_path_segment), the rule the domain
 #   models apply, so the store never writes a path the envelope would refuse.
-#   SERVICE_GRANTS_DIR is defined here and nowhere else.
+#   SERVICE_GRANTS_DIR is the kernel's SERVICE_GRANTS_ROOT, its only
+#   definition, imported under the store's name (2026-12-07, superseding
+#   "defined here and nowhere else"): the grants directory belongs to the
+#   protected-directory layout.
 # - OrgFS protocol 3 (2026-11-27): ``unknown-doc`` is a harmless disappearance
 #   race, but every other OrgFS read failure propagates. In particular,
 #   ``content-pending`` means temporarily unreadable, never an absent grant;
@@ -30,9 +33,8 @@ from typing import Any
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFs, OrgFsError
 from mobe.identity import SealedEnvelope, directory_owner_principal, protected_directory_doc_id
-from mobe.kernel import parse_user_uri
+from mobe.kernel import SERVICE_GRANTS_ROOT as SERVICE_GRANTS_DIR, parse_user_uri
 
-SERVICE_GRANTS_DIR = "directory/service-grants"
 SERVICE_GRANT_MAX_BYTES = 64 * 1024
 
 

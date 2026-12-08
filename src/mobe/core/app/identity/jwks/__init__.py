@@ -89,3 +89,32 @@ class JwksSource:
                 self._keys = load_keys(self.issuer, self.request_json)
                 self._loaded_at = now
             return dict(self._keys)
+
+
+MAX_CACHED_ISSUERS = 8
+
+
+def issuer_keys_source(request_json):
+    """Resolve keys for whichever issuer each call names, one cached source each.
+
+    No issuer is bound at construction: a bootstrap daemon starts without one
+    and rebinds in process after login, so callers pass the current issuer on
+    every call.  Issuer strings are compared verbatim; a failed load is not
+    cached (``JwksSource`` keeps keys only after a successful load); at most
+    ``MAX_CACHED_ISSUERS`` sources are kept and the oldest is dropped first.
+    """
+
+    sources = {}
+    lock = threading.Lock()
+
+    def lookup(issuer):
+        with lock:
+            source = sources.get(issuer)
+            if source is None:
+                if len(sources) >= MAX_CACHED_ISSUERS:
+                    sources.pop(next(iter(sources)))
+                source = JwksSource(issuer=issuer, request_json=request_json)
+                sources[issuer] = source
+        return source()
+
+    return lookup

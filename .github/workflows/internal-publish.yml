@@ -1,0 +1,81 @@
+# Decisions (owner 2026-12-07, KP-256 step 2):
+# - Why a separate workflow and not a job of wheel-release.yml: wheel-release is
+#   the one workflow that writes R2 and a GitHub Release, and it is started by a
+#   person, on dev, with the stage bound to the publish by four inputs. Adding a
+#   schedule to it would let a timer start a publication directly. Here the
+#   timer only dispatches the unchanged wheel-release twice (stage, then publish
+#   with the binding), so every gate between a timer and a write stays in place.
+# - Why not publish right after internal-track succeeds: internal advances on
+#   every green dev push, many times a day, and a stage builds five native
+#   wheels on five runners. Publishing per push would spend that for wheels
+#   nobody installs between pushes. Once a day, from the last internal SHA of
+#   the day, is the throttle the owner approved.
+# - The track can advance while a stage runs, because the mover keeps working.
+#   The script restages on the newer SHA, at most three times per run, and then
+#   fails and leaves it to the next day. It never moves the tag back, never
+#   stops the mover, and never bypasses require_current_track: that check stays
+#   in wheel-release's publish job and is what makes a stale publish safe.
+# - Timezone: the cron runs in UTC, 15:50, which is 23:50 in Asia/Shanghai
+#   (UTC+8) all year, as that zone has no daylight saving. The hour is chosen
+#   off the top of the hour, when scheduled workflows are least delayed, and it
+#   takes the day's last internal SHA because no dev push is expected after it.
+#   If pushes continue past 23:50 local, the wheels of that day are those of
+#   23:50, and the rest are published the next day.
+# - The job holds actions: write, which is what dispatching needs, and it is
+#   the one registered exception to "write only for a manual dispatch". The
+#   exception is granted for this whole shape: this file, this job, exactly
+#   these two triggers, this dev guard, contents: read at the top level and no
+#   secret anywhere. A job-level permissions block replaces the workflow
+#   default, so the job names contents: read again for its own checkout.
+# - No secret is used. What needs credentials, R2 and the Release, is only
+#   wheel-release's publish job.
+# - The token reaches the script through env, never by interpolating an
+#   expression into the script, and the script takes no argument.
+# - One publication runs at a time and is never cancelled (group
+#   internal-publish, cancel-in-progress: false, queue: max): cancelling a run
+#   between a stage and its publish would leave a staged artifact unpublished.
+# - The two actions are pinned to the same commit SHAs as release-tag.yml and
+#   internal-track.yml.
+# - timeout-minutes is the platform maximum. Three capped rounds cannot fit in
+#   one job; a slow single run is reported by the script's own bounded wait
+#   before the job ends. See the decision record in scripts/ci/internal_publish.py.
+# - Not measured before merge, UNKNOWN until the first real run: the schedule
+#   firing on this repository, a run dispatched with GITHUB_TOKEN passing
+#   wheel-release's admit, and the real durations and races of stage and publish.
+name: internal-publish
+
+on:
+  schedule:
+    - cron: "50 15 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: internal-publish
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "0.11.7"
+      - name: Publish the internal wheels if the track has moved
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          uv run --no-project --python 3.12 python scripts/ci/internal_publish.py

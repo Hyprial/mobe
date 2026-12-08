@@ -10,6 +10,27 @@ OpenID Connect token with PyPI in the approval-gated environment pypi
 The evaluate job of architecture-review.yml may hold statuses: write to
 publish a commit status (owner approval for #222), and actions: read to
 verify generated output checks for the exact PR head and base.
+
+Why actions: write is granted only to a manual dispatch (release_grant_allowed):
+a human starts the publication chain. A pull request, an automatic event or an
+automatic job whose dependencies were tampered with must not be able to trigger
+a publication, so the six registered job grants of the three release workflows
+require a workflow that only workflow_dispatch can start (020d635ac1 and
+54f01b15fa, 2026-12-05). The id-token and statuses grants above are registered
+separately.
+
+The one exception is the publish job of internal-publish.yml (owner 2026-12-07,
+KP-256 step 2): the internal wheels are published once a day from a schedule,
+and nothing can start that by hand every day. It is a whole-shape exception
+rather than a row in the grants table because the danger it answers is not the
+permission itself but what could reach it: so the file, the job, the two
+triggers, the dev guard and the absence of any secret are each required, and
+the job may only dispatch wheel-release for the internal track. The secret
+context is matched as a whole word wherever a string of the file carries it:
+`secrets.NAME` is only one spelling, and `secrets['NAME']`,
+`secrets[format(...)]` and `toJSON(secrets)` read the same values. What
+writes R2 and the GitHub Release is still wheel-release's publish job and
+its gates.
 """
 
 from __future__ import annotations
@@ -265,6 +286,25 @@ def release_grant_allowed(document: dict[str, Any], name: str, job_name: str, jo
     return trigger_names(document) == {"workflow_dispatch"} and job.get("if") == guard
 
 
+SCHEDULED_PUBLICATION_JOB = ("internal-publish.yml", "publish")
+SCHEDULED_PUBLICATION_GRANTS = frozenset({("actions", "write"), ("actions", "read")})
+SCHEDULED_PUBLICATION_GUARD = "github.ref == 'refs/heads/dev'"
+SECRET_CONTEXT = re.compile(r"\bsecrets\b")
+
+
+def scheduled_publication_grant_allowed(document: dict[str, Any], name: str, job_name: str, job: dict[str, Any], scope: str, level: Any) -> bool:
+    """Return whether an actions grant is the registered daily internal publication."""
+
+    if (name, job_name) != SCHEDULED_PUBLICATION_JOB or (scope, level) not in SCHEDULED_PUBLICATION_GRANTS:
+        return False
+    return (
+        trigger_names(document) == {"schedule", "workflow_dispatch"}
+        and job.get("if") == SCHEDULED_PUBLICATION_GUARD
+        and document.get("permissions") == {"contents": "read"}
+        and not any(SECRET_CONTEXT.search(text) for text in strings_of(document))
+    )
+
+
 def job_permission_offenders(document: dict[str, Any], name: str) -> list[Finding]:
     found: list[Finding] = []
     for job_name, job in jobs_of(document).items():
@@ -276,6 +316,8 @@ def job_permission_offenders(document: dict[str, Any], name: str) -> list[Findin
             continue
         for scope, level in declared.items():
             if release_grant_allowed(document, name, job_name, job, scope, level):
+                continue
+            if scheduled_publication_grant_allowed(document, name, job_name, job, scope, level):
                 continue
             if oidc_grant_allowed(name, job_name, job, scope, level) or architecture_review_grant_allowed(
                 name, job_name, scope, level

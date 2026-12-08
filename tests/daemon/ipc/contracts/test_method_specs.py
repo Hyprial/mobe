@@ -254,6 +254,7 @@ def test_every_declared_name_is_served_before_any_legacy_fallback() -> None:
         'log',
         'management',
         'message',
+        'mobile',
         'network',
         'onboarding',
         'org',
