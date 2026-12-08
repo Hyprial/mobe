@@ -113,6 +113,14 @@
 #   file is made; devid.key is RSA 2048 and is never overwritten.
 # - Works with the bash 3.2 of macOS: no associative arrays, mapfile, or
 #   empty-array expansion under `set -u`.
+# - Under `set -o pipefail` no producer is piped into a reader that stops
+#   early (`grep -q`, `awk '{exit}'`, `head`): bash's printf writes a pipe
+#   one line per write() and a tool may write in several chunks, so the
+#   writer can take SIGPIPE after the reader found its line and the pipeline
+#   fails although the answer was yes (KP-258: `check` said "identity not
+#   found"). Every reader on a pipe reads to the end of its input instead
+#   (`grep -c`, an awk flag instead of `exit`, `sed -n 1p`); a here-string
+#   would avoid the pipe but stays excluded by the rule above.
 
 set -euo pipefail
 umask 077
@@ -402,7 +410,7 @@ fingerprint() {
 }
 
 identity_section() {
-    security find-identity -p codesigning "$1" | awk '/Valid identities only/{exit} {print}'
+    security find-identity -p codesigning "$1" | awk '/Valid identities only/{done = 1} !done {print}'
 }
 
 identity_count() {
@@ -412,12 +420,16 @@ identity_count() {
 }
 
 identity_is_valid() {
-    security find-identity -v -p codesigning "$1" | grep -q "^ *[0-9][0-9]*) $2 "
+    local count
+    count="$(security find-identity -v -p codesigning "$1" | grep -c "^ *[0-9][0-9]*) $2 ")" || return 1
+    [ "${count}" -gt 0 ]
 }
 
 intermediate_present() {
-    security find-certificate -a -Z -c "${DEVELOPER_ID_G2_NAME}" "$1" 2>/dev/null \
-        | grep -q "SHA-256 hash: ${DEVELOPER_ID_G2_SHA256}"
+    local count
+    count="$(security find-certificate -a -Z -c "${DEVELOPER_ID_G2_NAME}" "$1" 2>/dev/null \
+        | grep -c "SHA-256 hash: ${DEVELOPER_ID_G2_SHA256}")" || return 1
+    [ "${count}" -gt 0 ]
 }
 
 security_import() {
@@ -694,7 +706,7 @@ cmd_check() {
     if [ -z "${identity}" ]; then
         say "non-interactive signing: NOT RUN (need exactly one Developer ID Application identity, or --identity <sha1>)"
         status=1
-    elif ! printf '%s\n' "${section}" | grep -q "^ *[0-9][0-9]*) ${identity} "; then
+    elif [ "$(printf '%s\n' "${section}" | grep -c "^ *[0-9][0-9]*) ${identity} " || true)" -eq 0 ]; then
         say "non-interactive signing: FAIL (identity ${identity} not found in ${keychain})"
         status=1
     else
@@ -779,7 +791,7 @@ status_line() {
 }
 
 team_from_subject() {
-    printf '%s\n' "$1" | tr '/' '\n' | tr ',' '\n' | sed -n 's/^ *OU *= *\([A-Z0-9]\{10\}\) *$/\1/p' | head -n 1
+    printf '%s\n' "$1" | tr '/' '\n' | tr ',' '\n' | sed -n 's/^ *OU *= *\([A-Z0-9]\{10\}\) *$/\1/p' | sed -n 1p
 }
 
 cmd_status() {
