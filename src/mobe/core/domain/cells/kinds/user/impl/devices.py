@@ -179,8 +179,9 @@ def _key_id(public: bytes) -> str:
 class DeviceRegistry:
     """Merge signed device events without allowing stale or conflicting keys."""
 
-    def __init__(self, identity: CellIdentity, events: Iterable[DeviceEvent]) -> None:
+    def __init__(self, identity: CellIdentity, events: Iterable[DeviceEvent], *, pairing=None) -> None:
         self.identity = identity
+        self.pairing = pairing
         self._events: dict[str, DeviceEvent | None] = {}
         self._generations: dict[str, int] = {}
         for event in events:
@@ -222,9 +223,13 @@ class DeviceRegistry:
             if event is not None and event.state == "active"
         )
 
-    def signing_key(self, device: str, key_id_value: str) -> str | None:
+    def active_event(self, device: str) -> DeviceEvent | None:
         event = self._events.get(device)
-        if event is None or event.state != "active" or event.key_id != key_id_value:
+        return event if event is not None and event.state == "active" else None
+
+    def signing_key(self, device: str, key_id_value: str) -> str | None:
+        event = self.active_event(device)
+        if event is None or event.key_id != key_id_value:
             return None
         return event.public_key
 

@@ -175,7 +175,7 @@ class OwnerDeviceDelivery:
             cell.cell_id, members=before.members, params={**cell.params, "user.delivery": policy.document()},
             expect_revision=expect_revision,
         )
-        self.journal.install(policy.document(), (), local_key_id=approvals[self.device]["keyId"])
+        self.journal.install(policy.document(), (), local_key_id=approvals[self.device]["keyId"], pairing_fingerprint=pairing_fingerprint)
         return selected
 
     def offer(self, successor: ReceivingDevice, *, expect_revision: int) -> dict:
@@ -211,7 +211,9 @@ class OwnerDeviceDelivery:
             params={**before.params, "user.delivery": successor.document()},
             revision=before.revision + 1,
         )
-        rows = self.receiver.check_handoff(before, after, transfer["handoff"])
+        receiver = self.receiver
+        key_id = self._key()[0]
+        rows, lineage = receiver.verified_transfer(before, after, transfer["handoff"], local_key_id=key_id)
         current = self._cell()
         if current == before:
             current = self.runtime.update(
@@ -223,7 +225,9 @@ class OwnerDeviceDelivery:
             or current.members != before.members
         ):
             raise HandoffError("local cell changed during handoff")
-        self.journal.install(successor.document(), rows, local_key_id=self._key()[0])
+        pairing = receiver.registry.pairing
+        self.journal.install(successor.document(), rows, local_key_id=key_id,
+                             pairing_fingerprint=pairing.fingerprint if pairing else None, lineage=lineage)
         return current
 
     def local_copy_permit(self, target: str) -> LocalCopyPermit | None:
@@ -246,7 +250,7 @@ class OwnerDeviceDelivery:
         key = store.status()
         if (not key.get("keyId") or key["state"] in {"absent", "quarantined", "retired"}
                 or receiver.registry.signing_key(self.device, key["keyId"]) != key["publicKey"]
-                or not self.journal.permits_local_copy(selection.document(), key["keyId"])):
+                or not receiver.holds_local_selection(self.cell_id, selection, key["keyId"])):
             return None
         route = selected_route_snapshot(self.app, selection.adapter, selection.route)
         return None if route is None else LocalCopyPermit(selection, key["keyId"], generation, route)

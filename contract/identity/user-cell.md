@@ -80,6 +80,27 @@ The User Cell owns the vote, admission fence, operation identity and receipt
 transitions. It applies each transition in one row-store transaction. The
 SQLite adapter stores and retrieves rows without making handoff decisions.
 
+A paired home's epoch-one receiver must match the designated initial device,
+its original public key and its installed local journal. Later epochs carry
+a signed path from that initial key. Alongside the original UC08 receipts and
+proof, a paired release supplies `origin` with the pairing `fingerprint`, the
+ready device's `successorKeyId`, the `previous` signed transitions and the
+source's `proof`. The additional proof uses the purpose
+`mobe-user-delivery-paired-handoff-v1`. It covers the original transfer header,
+the fingerprint, the successor key and the digest of the preceding signed
+transition (the fingerprint for the first transition). Each previous transition
+contains its signed header, public membership event and proof. The destination
+verifies the sequence of devices, keys, epochs and revisions, and saves it in
+the same transaction as the receiver and original receipts. On restart the
+daemon verifies that history before releasing a new external copy. Repeating
+a fenced release requires the originally admitted successor key.
+
+An older signed transfer directly from the pinned initial key can corroborate
+an existing installation when the destination key matches its original local
+journal and the initial roster. An installation with an unverifiable history
+retains its selected policy and original receipts, and suspends new external
+pushes.
+
 The internal hop to the receiving device accepts requests from active
 members of the recipient's User Cell. The forwarding daemon signs both
 pushes and receipt queries with its local registered device key. The proof

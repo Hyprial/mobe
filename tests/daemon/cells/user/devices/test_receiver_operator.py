@@ -173,3 +173,139 @@ def test_serving_daemon_delivers_only_after_the_paired_operator_selection(tmp_pa
             assert peer.gateway.count() == 1
         finally:
             app._owner_device_endpoint.close()
+
+
+@pytest.mark.parametrize("epoch", (1, 2))
+def test_joined_home_with_unproven_old_epoch_keeps_receipts_and_refuses_new_posts(devices, epoch):
+    from mobe.core.app.composition.cell_delivery.approval import verified_local_registry
+    from mobe.core.app.composition.cell_delivery.owner import compose_owner_receiver
+
+    initial, first = devices(PHONE)
+    joiner, second = devices(LAPTOP)
+    pairing = pair(initial, first, second)
+    owner_pairing(joiner, "join", {**pairing, "loginGeneration": 1})
+    joiner._bound_inbox_uid = lambda: "u." + joiner.user_id
+    service = compose_owner_receiver(joiner, lambda: verified_local_registry(joiner, 1))
+    old = ReceivingDevice(LAPTOP, epoch, "work", "inbox")
+    base = cell(joiner)
+    joiner._cell_runtime.update(base.cell_id, members=(first.member, second.member),
+                                params={**base.params, "user.delivery": old.document()}, expect_revision=1)
+    service.journal.install(old.document(), [], local_key_id=second.key_id)
+    service.journal.admit(old.document(), "saved", "digest", local_key_id=second.key_id)
+    service.journal.settle("saved", "digest", {"effect": "existing"})
+    assert service.local_copy_permit(base.authority) is None
+    assert service.original_local_copy(base.authority, old.document(), "saved", "digest") == {"effect": "existing"}
+    assert cell(joiner).params["user.delivery"] == old.document()
+
+
+def test_paired_handoff_verifies_destination_key_and_persists_origin_across_restart(devices):
+    from mobe.core.app.composition.cell_delivery.approval import verified_local_registry
+    from mobe.core.app.composition.cell_delivery.owner import compose_owner_receiver
+    from mobe.core.runtime.ports.interface import HandoffError
+    from mobe.core.edge.adapters.storage.user_delivery.interface import SqliteDeliveryRows
+
+    initial, first = devices(PHONE)
+    joiner, second = devices(LAPTOP)
+    pairing = pair(initial, first, second)
+    owner_pairing(joiner, "join", {**pairing, "loginGeneration": 1})
+    ballot = owner_receiver(joiner, "vote", command(pairing))
+    owner_receiver(initial, "select", command(pairing, approvals={LAPTOP: ballot["approval"]}))
+    base = cell(initial)
+    cache = open_identity_cache(joiner.state_dir, joiner._cell_runtime.identity)
+    try:
+        cache.put(base, dirty=False)
+    finally:
+        cache.close()
+    joiner, _ = devices(LAPTOP)
+    initial._bound_inbox_uid = lambda: "u." + initial.user_id
+    joiner._bound_inbox_uid = lambda: "u." + joiner.user_id
+    source = compose_owner_receiver(initial, lambda: verified_local_registry(initial, 1))
+    target = compose_owner_receiver(joiner, lambda: verified_local_registry(joiner, 1))
+    next_device = ReceivingDevice(LAPTOP, 2, "work", "inbox")
+    ready = target.offer(next_device, expect_revision=base.revision)
+    transfer = source.release(next_device, ready, expect_revision=base.revision)
+    evidence = transfer["handoff"]
+    assert evidence["origin"]["fingerprint"] == pairing["fingerprint"]
+    assert evidence["origin"]["successorKeyId"] == second.key_id
+    assert source.local_copy_permit(base.authority) is None
+    for altered in ({"fingerprint": "a" * 64}, {"successorKeyId": first.key_id}):
+        invalid = dict(transfer, handoff={**evidence, "origin": {**evidence["origin"], **altered}})
+        with pytest.raises(HandoffError):
+            target.accept(invalid)
+    legacy = dict(transfer, handoff={k: v for k, v in evidence.items() if k != "origin"})
+    with pytest.raises(HandoffError):
+        target.accept(legacy)
+    target.accept(transfer)
+    assert target.local_copy_permit(base.authority).selection == next_device
+    installed, _ = devices(LAPTOP)
+    installed._bound_inbox_uid = lambda: "u." + installed.user_id
+    reopened = compose_owner_receiver(installed, lambda: verified_local_registry(installed, 1))
+    assert reopened.local_copy_permit(base.authority).selection == next_device
+    assert reopened.accept(legacy).params["user.delivery"] == next_device.document()
+    assert reopened.journal.permits_local_copy(next_device.document(), second.key_id)
+    source_again, _ = devices(PHONE)
+    source_again._bound_inbox_uid = lambda: "u." + source_again.user_id
+    old = compose_owner_receiver(source_again, lambda: verified_local_registry(source_again, 1))
+    assert old.local_copy_permit(base.authority) is None
+
+    active_second = cell(installed)
+    cache = open_identity_cache(source_again.state_dir, source_again._cell_runtime.identity)
+    try:
+        cache.put(active_second, dirty=False)
+    finally:
+        cache.close()
+    returning, _ = devices(PHONE)
+    returning._bound_inbox_uid = lambda: "u." + returning.user_id
+    third = compose_owner_receiver(returning, lambda: verified_local_registry(returning, 1))
+    policy = ReceivingDevice(PHONE, 3, "work", "inbox")
+    ready = third.offer(policy, expect_revision=active_second.revision)
+    onward = reopened.release(policy, ready, expect_revision=active_second.revision)
+    assert len(onward["handoff"]["origin"]["previous"]) == 1
+    origin = dict(onward["handoff"]["origin"], previous=[])
+    with pytest.raises(HandoffError):
+        third.accept(dict(onward, handoff={**onward["handoff"], "origin": origin}))
+    third.accept(onward)
+    assert third.local_copy_permit(base.authority).selection == policy
+    rows = SqliteDeliveryRows(returning.state_dir / "user-receiver.sqlite3", HandoffJournal.tables)
+    with rows.transaction() as tx:
+        values = tx.get("receiving_origin", 1)
+        tx.put("receiving_origin", 1, *values[:3], "[]")
+    assert third.local_copy_permit(base.authority) is None
+
+
+def test_fenced_release_cannot_be_reissued_to_a_replacement_key(tmp_path):
+    from mobe.core.edge.adapters.storage.user_delivery.interface import SqliteDeliveryRows
+    from mobe.core.runtime.ports.interface import HandoffError
+
+    db = tmp_path / "old-source"
+    def reopen():
+        return HandoffJournal(SqliteDeliveryRows(db, HandoffJournal.tables), "user:u.test", "issuer", PHONE)
+
+    source = ReceivingDevice(PHONE, 1, "work", "inbox").document()
+    successor = ReceivingDevice(LAPTOP, 2, "work", "inbox").document()
+    journal = reopen()
+    journal.install(source, (), local_key_id="first")
+    assert journal.release(source, successor, pairing_fingerprint="origin", successor_key_id="approved") == []
+    with pytest.raises(HandoffError):
+        reopen().release(source, successor, pairing_fingerprint="origin", successor_key_id="replacement")
+    assert reopen().release(source, successor, pairing_fingerprint="origin", successor_key_id="approved") == []
+
+
+def test_replacing_the_initial_signing_key_cannot_revive_a_selected_receiver(devices):
+    from mobe.core.app.composition.cell_delivery.approval import verified_local_registry
+    from mobe.core.app.composition.cell_delivery.owner import compose_owner_receiver
+    from mobe.core.domain.cells.kinds.user.interface import DeviceEvent
+    from mobe.core.domain.cells.kinds.user.user_key import crypto
+
+    app, event = devices(PHONE)
+    pairing = pair(app, event)
+    selected = owner_receiver(app, "select", command(pairing))
+    successor = DeviceEvent.sign(app._cell_runtime.identity, PHONE, 2, "active", *crypto.generate())
+    local_device_state(app, {"event": successor.wire(), "loginGeneration": 1})
+    restarted, _ = devices(PHONE)
+    restarted._bound_inbox_uid = lambda: "u." + restarted.user_id
+    service = compose_owner_receiver(restarted, lambda: verified_local_registry(restarted, 1))
+    assert service.local_copy_permit(restarted._cell_runtime.identity.authority) is None
+    with pytest.raises(DaemonRequestError):
+        owner_receiver(restarted, "select", command(pairing))
+    assert ReceivingDevice.from_cell(cell(restarted)).document() == selected["selection"]
