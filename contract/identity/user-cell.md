@@ -160,3 +160,19 @@ per-target receipt without requiring a legacy per-host user Agent or an
 external push target. The stable URI keeps the default conversation key when a
 display name changes. Public target selection and rejection of the legacy
 `user:<owner>` wire remain part of UC11.
+
+A local operator can consume the current bound UID's inbox when the serving
+identity, committed login and pinned home account agree on the owner, issuer
+and subject. A historical owner address reads its own rows and the currently
+bound UID's rows at their original addresses. If the binding becomes
+unavailable, that lookup reads only the historical address's rows. These
+rules apply to inbox consumption, including acknowledgements and settling
+hints. A supplied session reference is authenticated as its own session
+before an operator identity can be resolved.
+
+A named relay receipt query identifies the original sender and attempt. A
+missing or uncorroborated receipt leaves the outcome unknown. Reconciliation
+does not submit another external delivery to establish its outcome. An older
+named ledger that omits the sender can suppress a duplicate of the original
+operation at its receiver. The ledger entry alone cannot authenticate the
+sender for a receipt query.
