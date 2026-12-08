@@ -224,6 +224,8 @@
 | KP-295 | route-session 检查被一行它没料到的日志弄崩：非对象行抛 `AttributeError`，无时区的 `ts` 抛 `TypeError`，`mobe doctor` 整体失败 | 已修复（按 `mobe log` 的 `_is_log_entry` 同一判定跳过，`ts` 用读取器的 `_entry_timestamp`；先红 8 例后绿） |
 | KP-296 | `test_route_session.py` 自己不装 CLI 组合根，单跑这个文件时 9 例全部失败（`CLI services are not installed`） | 已修复（只改测试：文件顶层加别的文件用的同一行 `import mobe.cli.runtime.entry`；基线单跑 9 failed → 20 passed） |
 | KP-297 | 进程 umask 为 002 时，自己造 supervisor unit 文件的测试失败：第一批 `tests/shell` 下 4 个文件 12 例（stop 不经 supervisor、start 自己 spawn），第二批 `tests/daemon/application/composition/service/` 下 4 个文件 14 例（unit 判为不归属）；umask 022 下全过，CI 绿 | 已修复（只改测试；机理是进程 umask：夹具用不带 `mode` 的 `mkdir` 与 `write_text` 造 unit 目录与文件，umask 002 下得 0775/0664，产品判为不安全。夹具改按产品写法 `mkdir(mode=0o700)` + `chmod(0o644)`，不改进程 umask；umask 002 下第一批焦点 5 个文件 14 failed → 40 passed，第二批焦点 6 个文件 15 failed → 1 failed / 112 passed，剩下的 1 例与 umask 无关） |
+| KP-298 | 交互式成员程序刚结束就 `agent.create existing=reuse`，偶发 `AGENT_ALREADY_RUNNING`：desired-state 已写 stopped，绑定与状态投影还没跟上 | 已修复（与 KP-281 同族，路径是 `_refuse_if_running`：只在活绑定是 interactive、且状态里同一成员 running 时，经 `confirm_member_observation` 确认后重读绑定；窗口用例先红 10/10 后绿，变异 5 种都被杀死） |
+| KP-299 | onboarding GUI 测试先绑端口 0 再关、把端口号交给 GUI 子进程，其间端口可被占，偶发 `GUI_PORT_IN_USE` | 已修复（只改测试：GUI 自己用 `--port 0`，端口从启动记录或会话 plan 读回；注入占用时基线 3 failed，修复后 4 passed） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -2868,3 +2870,32 @@
   - 第二批的范围（2026-12-08，在第一批修复后的 `a57733beae` 上跑 `tests/daemon/application/composition/service/`、`tests/shell/cli/daemon/startup`、`tests/shell/gui/lifecycle/service`、`tests/shell/cli/installation/restart` 四个目录）：umask 002 → 15 failed / 410 passed，umask 022 → 1 failed / 424 passed（`kp297-scope-fix-002.summary`、`kp297-scope-fix-022.summary`）。两次都失败的 1 例是上面那个 `.venv/bin/mobe`；其余 14 例只在 umask 002 下失败。
   - 第二批修复的先红后绿（2026-12-08，焦点 6 个文件：上面 4 个，加导入 `manager()` 夹具的 `test_launchd_jobs.py`，加对照 `test_home_isolation.py`；串行，`env -i`，驱动 `/var/tmp/t26d-kp294/kp297_fix14_redgreen.sh`）：修复前的父提交 `a57733beae`（一次性工作树）umask 002 → 15 failed / 98 passed（`kp297-fix14-red-002.summary`）；修复后 umask 002 → 1 failed / 112 passed（`kp297-fix14-green2-002.summary`），umask 022 → 1 failed / 112 passed（`kp297-fix14-green2-022.summary`）。修复后两次唯一的失败都是对照 `test_home_isolation.py::test_failloud_environment_isolates_home_and_xdg`。按完整 id 对照：修复前失败、修复后通过的正好是上面 14 例，与范围运行里只在 umask 002 下失败的 14 例逐一相同；修复后没有新增失败。
 - 负责人：测试基础设施线（`tests/shell/cli/daemon`、`tests/shell/cli/lifecycle/service`、`tests/daemon/application/composition/service`）。登记人：t26d（2026-12-08，t1rd 裁定）；修复：t26d（2026-12-08，t1rd 裁定 (a)；第二批同日，t1rd 第二次裁定）。
+
+## KP-298 交互式成员程序刚结束就 `agent.create existing=reuse`，偶发 `AGENT_ALREADY_RUNNING`：desired-state 已写 stopped，绑定与状态投影还没跟上
+
+- 现象：`tests/daemon/ipc/contracts/agent/inventory/test_unified_member_start.py::test_default_interactive_member_handover[program-ended]` 偶发失败：成员程序结束、desired-state 行已是 `stopped` 之后，`agent.create`（`existing=reuse`，换成 headless pi）答 `AGENT_ALREADY_RUNNING`（“… already has a live connector on claude (interactive); mobe agent start will not attach to a running agent …”）。CI 上见于 #437 的 CI（t1rd 2026-12-08 转达）。
+- 原因：成员程序结束时，harness runtime 的 I/O 轮询在 `process.liveness()` → `_settle_end` → `shelve_member_launch`（`src/mobe/core/app/terminals/members.py`）里先把 desired-state 行写成 `stopped`，再 `release` 绑定；状态投影在这次轮询结束后才发布。在这之间，`agent.create` 的 `_refuse_if_running`（`src/mobe/core/app/application/actors/agents_admin/destroys.py`）经 `live_binding` → `verdict` 读 `_harnesses.status()` 投影，读到的仍是 running，于是拒绝。与 KP-281 同族（投影落后于已发生的退出），路径不同：KP-281 是 `agent.start` 的预检，这里是 `_refuse_if_running`，KP-281 的修复不覆盖它。
+- 机制验证（2026-12-08，Linux 本机，就地修改真实文件，每种变体串行跑 10 次，跑完还原并核对无差异）：在 `shelve_member_launch` 的 shelve 与 release 之间睡 0.3 s：10/10 失败，报错与 CI 相同；同样的 0.3 s 放在 shelve 之前：0/10；不改：0/10（`kp298-mechanism2.log`）。最初怀疑的「actor 先应答、后发布投影」窗口在 `actor.py` 上三种变体都是 0/10（`kp298-mechanism.log`），已排除。
+- 影响：交互式成员刚退出就把这个 agent 换到别的 harness 时，偶发一次 `AGENT_ALREADY_RUNNING`，稍后重试即可。`_refuse_if_running` 的四个调用点（`registry_ops.py` 两处、`agents_registry.py`、`sessions/registry.py`）都有同一窗口。
+- 规避：修复前稍后重试；CI 上重跑失败的作业。
+- 决定：已修复（t1rd 2026-12-08 裁定修法 D，沿用 KP-281 的做法）。`_refuse_if_running` 只在活绑定是 interactive、且 harness 状态里同一成员为 running 时，调用 KP-281 已有的 `confirm_member_observation`（期限 `LIFECYCLE_WAIT_MARGIN_SECONDS`），之后重读 `live_binding`；仍是活绑定、超时或确认失败都照旧拒绝。其他情况不确认、不额外等待。四个调用点共用这个方法。未采用：把 shelve 与 release 调换顺序（只是挪动窗口，并改变 shelve 失败时的清理分支）；让拒绝判断去读 desired-state（与 runtime 投影各说各话）。
+- 修复验证（2026-12-08，Linux 本机，umask 0022，mobe 取自被测树；证据在 `/var/tmp/t26d-kp298/evidence/`）：
+  - 新测试 `tests/daemon/ipc/contracts/agent/inventory/handover_window/test_shelve_release_window.py`（`inventory/` 已满 7 个文件；`test_unified_member_start.py` 不改）。窗口用例不用睡眠：desired-state 写完后挂住 shelve 线程，另一线程在窗口内执行 reuse；修复后的确认会等这次被挂住的轮询，所以确认请求发出时解除挂住。另有：成员仍在运行时确认后仍拒绝；没有 harness 行的绑定（interactive 与 headless）、stopped 行上手工加的 interactive 绑定、运行中的 headless worker，这几种都不进入确认。
+  - 修复前：窗口用例 10/10 失败，都是 `AGENT_ALREADY_RUNNING`；原 handover 两个参数化 10/10 通过（`kp298-window-red-x10.summary`）。
+  - `tests/shell/request_http/test_server.py` 的 HTTP 冲突用例在替身对象上调用 `_refuse_if_running`，替身的绑定是 interactive；修复后替身补上 `_confirm_running_member`（答 False），拒绝仍带它要核对的绑定数据。不补时该用例答 500 `DAEMON_ERROR`（替身缺这个方法，`AttributeError`）。
+  - 修复后 8 passed（6 个新用例加原 handover 2 例）；干净环境（`env -i`，`PATH=/usr/bin:/bin`）3 轮，这 8 例与 HTTP 冲突 4 例每轮都通过（`kp298-envi-green-envi.summary`）。变异各跑 3 次都被杀死（`kp298-mutants2.log`）：去掉修复，窗口用例与仍运行用例失败；不限 interactive，headless worker 用例失败；去掉 running 检查，stopped 行用例失败；不重读，仍运行用例与原 handover 2 例失败；不调用确认，窗口用例与仍运行用例失败。
+  - 焦点集合（HEAD `33426751a2`，umask 0022，`env -i`，Pi SDK 0.85.1 放在私有前缀里并设 `MOBE_REQUIRE_PI_SDK=1`）：`git grep` 找出的调用方 20 个文件（15 个单独传入，另 5 个已在给定目录下），加上目录 `tests/daemon/ipc/contracts/agent/inventory`、`tests/daemon/harnesses/actors/observation`、`tests/integration/request_http/onboarding`、`tests/tooling/architecture/lint`：780 passed，0 failed，0 error（`focus-kp298-299d.summary`）。
+- 依据：`members.py` 的 `shelve_member_launch`；`connector/process.py` 的 `liveness` 与 `_settle_end`；`destroys.py` 的 `_refuse_if_running`；`agents_registry.py` 的 `_managed_worker_running`；`liveness.py` 的 `verdict`；KP-281 的 `confirm_member_observation`。
+- 负责人：成员生命周期线。登记人与修复：t26d（2026-12-08，t1rd 裁定）。
+
+## KP-299 onboarding GUI 测试先绑 0 再关、把端口号交给 GUI 子进程，其间端口可被占，偶发 `GUI_PORT_IN_USE`
+
+- 现象：`tests/integration/request_http/onboarding/test_gui_relaunch.py::test_gui_starts_the_owned_daemon_and_exit_leaves_it_running[driver-unset]` 偶发失败：GUI 启动答 `GUI_PORT_IN_USE`。CI 上见于 #437 的 CI（t1rd 2026-12-08 转达）。
+- 原因：测试的 `_free_port` 先绑端口 0、读出系统分配的端口号再关掉，然后把这个号交给 GUI 子进程去绑。关掉之后、子进程绑上之前，别的进程可以拿走这个端口。`test_gui_installed_live.py` 用同样的写法。
+- 机制验证（2026-12-08，Linux 本机）：pytest 插件 `/var/tmp/t26d-kp298/probe/occupy_port_plugin.py` 包住每个模块的 `_free_port`，在它返回的端口上 bind+listen。两个文件在基线上：3 failed / 1 passed，日志里 `GUI_PORT_IN_USE` 7 次（`kp299-red2-occupied.summary`）；同一基线不注入：4 passed（`kp299-base-control.summary`）。通过的 1 例本来就用 `--port 0`。
+- 影响：只影响这两个测试文件的读数；产品的 `--port 0` 路径不受影响。
+- 规避：CI 上重跑失败的作业。
+- 决定：已修复，只改测试（t1rd 2026-12-08 裁定：端口由被测进程自己选 `--port 0` 后回读）。`test_gui_relaunch.py` 的 GUI 子进程用 `--port 0`，端口从启动记录的 `port` 读回，并核对 `url`；`test_gui_installed_live.py` 的 plan 用 `port=0`，端口从会话的 `session.plan.port` 读回。两个文件都删去 `_free_port`。
+- 修复验证（2026-12-08，Linux 本机，umask 0022，mobe 取自被测树）：同一插件注入时 4 passed，插件对每个用例都记 `NO-FREE-PORT`，即已没有可占的预选端口（`kp299-green-occupied.summary`）；不注入 4 passed（`kp299-green-plain.summary`）。
+- 同一写法的其他位置（未改，只记录）：`tests/daemon/application/transport/test_daemon_zenoh_failloud.py` 与 `tests/daemon/organizations/zenoh/test_org_zenoh_integration.py` 也用 `_free_port` 先绑后关，再把端口交给 zenoh 端点；没有观测到失败。
+- 负责人：GUI 启动线。登记人与修复：t26d（2026-12-08，t1rd 裁定）。
