@@ -23,6 +23,7 @@ stands; with the user agent cell naming a chat the flag is absent.
 
 from __future__ import annotations
 
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -46,7 +47,15 @@ from mobe.core.app.onboarding.first_run_attempt import (
     FirstRunAttemptStore,
     FirstRunCredentialBinding,
 )
+from mobe.core.domain.messaging.inbox import (
+    DeliveryLifecycle,
+    InboxMessage,
+    InboxReadProjection,
+    InboxService,
+    MemoryDeliveryTransport,
+)
 from mobe.identity import OnboardingSubject
+from mobe.kernel import reply_message_id
 from tests.daemon.acceptance.acceptance_support import session
 from tests.daemon.conversations.bypass.bypass_support import settle
 from tests.daemon.conversations.user_target.user_target_support import boot_with_user_agent
@@ -72,7 +81,7 @@ SELECTION = AgentSelection(
 )
 
 
-def _service(app, root: Path) -> FirstRunAttemptService:
+def _service(inbox, root: Path) -> FirstRunAttemptService:
     onboarding = root / "onboarding"
     return FirstRunAttemptService(
         home=root,
@@ -81,9 +90,9 @@ def _service(app, root: Path) -> FirstRunAttemptService:
         receipts=FirstRunStore(onboarding),
         login_epoch=lambda _home: 1,
         select_agent=lambda uri: SELECTION if uri == ALPHA else None,
-        send_binding=send_binding_reader(app._inbox),
-        original_sender=lambda attempt: bound_request_sender(app._inbox, attempt),
-        reply_for=reply_reader(app._inbox),
+        send_binding=send_binding_reader(inbox),
+        original_sender=lambda attempt: bound_request_sender(inbox, attempt),
+        reply_for=reply_reader(inbox),
     )
 
 
@@ -97,7 +106,7 @@ def test_first_run_confirms_the_reply_delivered_to_the_owner(
 ) -> None:
     booted = boot_with_user_agent(golden_daemon, monkeypatch)
     app = booted.app
-    service = _service(app, tmp_path)
+    service = _service(app._inbox, tmp_path)
     attempt = service.begin(SUBJECT, operation_key="p3-http-probe-0123456789", agent_uri=ALPHA)
     assert attempt.state == "pending"
 
@@ -135,7 +144,7 @@ def test_first_run_confirms_the_reply_delivered_to_the_owner(
     assert replied["queued"] is False
     assert _pending(app) == [replied["replyMessageId"]]
 
-    service = _service(app, tmp_path)
+    service = _service(app._inbox, tmp_path)
     current_sender = f"user:u.{SUBJECT.user_id}"
     with pytest.raises(FirstRunAuthorityError) as unrelated:
         confirm("user:same-display-name")
@@ -157,6 +166,56 @@ def test_first_run_confirms_the_reply_delivered_to_the_owner(
     settle(booted)
     assert _pending(app) == []
     assert confirm(current_sender) == confirmed
+
+
+@pytest.mark.parametrize("original_sender,can_recover", [
+    ("user:owner-before-rename", True),
+    ("user:u.ou_fedcba9876543210fedcba9876543210", False),
+])
+def test_reopen_bound_request_and_acknowledged_reply_with_verified_subject(tmp_path, original_sender, can_recover):
+    database = tmp_path / "inbox.sqlite3"
+    request_id = "m.first-run-legacy-request"
+    conversation = "c.legacy-onboarding"
+    reply_id = reply_message_id(request_id)
+    with closing(InboxService(database, MemoryDeliveryTransport())) as inbox:
+        old = _service(InboxReadProjection(database), tmp_path)
+        attempt = old.begin(SUBJECT, operation_key="onboard-before-upgrade", agent_uri=ALPHA)
+        request = InboxMessage(
+            message_id=request_id, conversation_id=conversation, sender=original_sender, recipient=ALPHA,
+            payload=b'{"message":"hello"}', intent="request", lifecycle=DeliveryLifecycle.DURABLE_SERVICE,
+            created_at_ms=1000, idempotency_key=f"{attempt.send_key}:{ALPHA}:0",
+        )
+        assert inbox.submit(request, now_ms=1000, defer_direct=True).accepted
+        bound = old.bind(
+            SUBJECT, trusted_sender=original_sender, attempt_id=attempt.attempt_id,
+            expected_revision=attempt.revision, operation_key=attempt.operation_key,
+            conversation_id=conversation, request_message_id=request_id,
+        )
+        reply = InboxMessage(
+            message_id=reply_id, conversation_id=conversation, sender=ALPHA, recipient=original_sender,
+            payload=b'{"replyTo":"m.first-run-legacy-request","message":"answer"}',
+            intent="reply", lifecycle=DeliveryLifecycle.DURABLE_SERVICE, created_at_ms=1100,
+            idempotency_key=f"reply:{request_id}",
+        )
+        assert inbox.receive(reply, now_ms=1100).accepted
+        assert inbox.ack(original_sender, reply_id).acknowledged
+
+    recovered = _service(InboxReadProjection(database), tmp_path)
+    confirmation = dict(
+        attempt_id=bound.attempt_id, expected_attempt_revision=bound.revision,
+        expected_receipt_revision=0, operation_key=bound.operation_key,
+    )
+    with pytest.raises(FirstRunAuthorityError) as different_user:
+        recovered.confirm(SUBJECT, trusted_sender="user:u.ou_0123456789abcdef0123456789abcdef", **confirmation)
+    assert different_user.value.code == FIRST_RUN_REPLY_UNVERIFIED
+    assert recovered.read(SUBJECT) == bound
+    if can_recover:
+        assert recovered.confirm(SUBJECT, trusted_sender=f"user:u.{OWNER_UID}", **confirmation).reply_message_id == reply_id
+    else:
+        with pytest.raises(FirstRunAuthorityError) as changed_uid:
+            recovered.confirm(SUBJECT, trusted_sender=f"user:u.{OWNER_UID}", **confirmation)
+        assert changed_uid.value.code == FIRST_RUN_REPLY_UNVERIFIED
+        assert recovered.read(SUBJECT) == bound
 
 
 def test_with_a_bound_user_agent_cell_the_owner_send_has_a_reply_path(
