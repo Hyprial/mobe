@@ -8,7 +8,7 @@ Alice 从帖子底部第 2 个“分享”复制原帖链接，在“飞书 · �
 
 演示页面一直标明“本机演示”。消息只在本机浏览器页面间传递，不连接飞书服务、不发送真人消息。链接按标题显示，实际 href 保持完整。接收端点击真实 anchor，脚本不用 goto 代替该动作。本流程不验证生产剪贴板权限、跨设备同步或原生客户端唤起。
 
-活动预演入口为 [prototype/current.html](../../prototype/current.html)，摘要单独记录在 [rehearsal-input.json](rehearsal-input.json)。静态服务原样返回传入文件，不修改原型。全部非本机网络请求均被阻断。
+活动预演入口为 [固定预演输入](../../../../evidence/user-journey-prototypes-2026-12-08/sha256-0a1603d06717202df45bb41b9e6a8b1ee0be758a92e624dd3e516e7acb09e205.html)，摘要单独记录在 [rehearsal-input.json](rehearsal-input.json)。静态服务原样返回传入文件，不修改原型。全部非本机网络请求均被阻断。
 
 ## 安装依赖
 
@@ -28,7 +28,7 @@ uv sync --frozen
 
 ```sh
 npm test
-npm run rehearse -- --prototype ../../prototype/current.html --out output/rehearsal
+npm run rehearse -- --prototype ../../../../evidence/user-journey-prototypes-2026-12-08/sha256-0a1603d06717202df45bb41b9e6a8b1ee0be758a92e624dd3e516e7acb09e205.html --out output/rehearsal
 ```
 
 每次复跑先核对活动预演输入摘要，再使用新的浏览器上下文。脚本在真实控件中完成加入演示组织、发布来源小结等前置操作，再预演新流程。
@@ -47,7 +47,7 @@ npm run rehearse -- --prototype ../../prototype/current.html --out output/rehear
 ## 手动打开演示
 
 ```sh
-npm run serve -- --prototype ../../prototype/current.html --port 4173
+npm run serve -- --prototype ../../../../evidence/user-journey-prototypes-2026-12-08/sha256-0a1603d06717202df45bb41b9e6a8b1ee0be758a92e624dd3e516e7acb09e205.html --port 4173
 ```
 
 服务会输出 Alice 原型页及两个演示私聊地址。完整双角色流程使用上节复跑命令。脚本从原型的实际组织绑定读取当前组织名，核对小周绑定后再进入私聊；不硬编码组织名，不向分享链接添加假身份参数。

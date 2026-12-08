@@ -509,6 +509,39 @@ scenarios:
   shot: 仅验证
   category: 主线之外
   rule_status: 已确认
+- id: B11
+  title: Writer 加入 Acme 后单独加入设计评审群
+  actor: Alice、Writer
+  given: Alice 创建示例组织 Acme；Writer 默认属于 Acme，群内有 Alice、Research、Code、小周。
+  event: group.members.add
+  when: 编辑 Writer 的所属组织，经检查发布后重新打开，再到设计评审群添加 Writer。
+  changes:
+  - 变更组织在 cell 发布前确认内列出，发布后重载保留。
+  - 单独添加 Writer 后，群成员从四位变为五位。
+  checks:
+  - Writer 从不加入改回 Acme 后仍在群外，可从添加成员列表选择。
+  - 加入后 Writer 从待添加列表移出。
+  basis: 交接原型的 Agent 编辑页和群成员页。
+  decisions: []
+  shot: 仅验证
+  category: 分支
+  rule_status: 原型实测
+- id: B12
+  title: 同组织读者能看已取得的动态，未加入来源群
+  actor: 小周、Research
+  given: 独立的 Acme 小周视角保留已可读的 Research 动态，设计评审群成员不含小周。
+  event: feed.source_access
+  when: 阅读原帖，点击查看对话，再点击评论。
+  changes:
+  - 原帖可读；查看原群和续写分别提示群成员限制。
+  checks:
+  - 停留在同一帖。评论入口不打开输入框，群里没有新消息。
+  - 对照 H10、H11，群成员仍能续写并在原群看到引用消息。
+  basis: N01 的帖子可见性、X01 的写入前提和 F11 的来源访问分支。此用例只约定离线原型。
+  decisions: [D03, D09]
+  shot: 仅验证
+  category: 分支
+  rule_status: 原型实测；线上权限变化仍待 D09
 - id: N01
   title: 对照发布者、读者和无权查看者
   actor: Alice、小周、同组织其他读者

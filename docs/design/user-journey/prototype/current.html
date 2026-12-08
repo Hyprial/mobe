@@ -1136,7 +1136,7 @@ class Component extends DCLogic {
     this.shareRecap = (id, index) => { const m = (this.state.threads[id] || [])[index]; if (this._dec8Viewer === 'alice' && m?.recap && !m.postId) this._dec8Intent = { before: new Set(this.state.posts.map(p => p.id)), time: Date.now() }; return share(id, index); };
     const open = this.openConv.bind(this);
     this.openConv = (id, mid) => {
-      if (this._dec8Viewer !== 'alice' && (!this.state.threads[id] || (this.state.ents[id]?.kind === 'group' && !(this.state.ents[id].members || []).includes('me')))) { this.flash('当前账号无法查看这段对话。'); return; }
+      if (!this.canUseSource(id)) { this.flash('当前账号无法查看这段对话。'); return; }
       const post = this.state.posts.find(p => p.conv === id && p.mid === mid && p.dec8Remote);
       if (post && !(this.state.threads[id] || []).some(m => m.postId === post.id)) {
         const n = this.state.threads[id].length, m = { id: post.sourceMessageId || 'shared-recap:' + post.id, from: post.dec8From || 'research', text: '', recap: { title: post.title, summary: post.summary, tags: (post.tags || []).slice() }, postId: post.id, dec8Origin: post.id };
@@ -1836,7 +1836,7 @@ class Component extends DCLogic {
       const s = this.state, prior = s.posts.find((x) => x.id === p.id);
       if (!prior) {
         const entities = Object.assign({}, s.ents);
-        Object.keys(value.entities || {}).forEach((key) => { const e = value.entities[key]; if (!entities[key] && safe(key) && e && typeof e.name === 'string' && e.name.length <= 160 && ['group','person','agent'].includes(e.kind)) entities[key] = { name:e.name,kind:e.kind,cell:typeof e.cell==='string'?e.cell:'oval-amber',members:Array.isArray(e.members)?e.members.filter(safe):undefined }; });
+        Object.keys(value.entities || {}).forEach((key) => { const e = value.entities[key]; if (!entities[key] && safe(key) && e && typeof e.name === 'string' && e.name.length <= 160 && ['group','person','agent'].includes(e.kind)) entities[key] = { name:e.name,kind:e.kind,cell:typeof e.cell==='string'?e.cell:'oval-amber',members:e.kind==='group'?[]:undefined }; });
         if (!entities[p.by] || !entities[p.conv]) throw new Error('unknown source');
         const threads = Object.assign({}, s.threads), th = (threads[p.conv] || []).slice();
         let mid = th.findIndex((m) => m.postId === p.id);
@@ -2187,7 +2187,13 @@ class Component extends DCLogic {
     this._hi = setTimeout(() => this.setState({ hiMsg: null }), 2600);
   }
   goPage(view, extra) { this.setState(Object.assign({ view, m: 'main', pop: null, panel: false, settingsPage: null }, extra || {})); }
+  canUseSource(id) {
+    const entity = this.state.ents[id];
+    if (!entity || !this.state.threads[id]) return false;
+    return entity.kind !== 'group' || (entity.members || []).includes('me');
+  }
   sendReply(p) {
+    if (!this.canUseSource(p.conv)) return this.flash('只有来源群成员可以续写。');
     const t = this.state.replyDraft.trim(); if (!t) return;
     const source = (this.state.threads[p.conv] || [])[p.mid];
     const target = this.state.replyTarget;
@@ -2242,12 +2248,13 @@ class Component extends DCLogic {
     });
 
     const posts = s.posts.filter((p) => ((s.feedList || 'all') === 'all' || s.feedList === 'liked' && !!s.liked[p.id] || s.feedList === 'saved' && !!s.saved[p.id]) && (s.feedFilter === 'all' || p.conv === s.feedFilter) && (!s.feedTag || tagsOf(p).indexOf(s.feedTag) >= 0)).map((p) => {
-      const liked = !!s.liked[p.id], saved = !!s.saved[p.id], rep = !!s.reposted[p.id], ro = s.replyOpen === p.id;
+      const canReply = this.canUseSource(p.conv);
+      const liked = !!s.liked[p.id], saved = !!s.saved[p.id], rep = !!s.reposted[p.id], ro = canReply && s.replyOpen === p.id;
       const isPersonalResult = s.feedList === 'liked' || s.feedList === 'saved';
       const original = (s.threads[p.conv] || [])[p.mid];
       const target = s.replyTarget && s.replyTarget.postId === p.id ? s.replyTarget.ref : original && { conv: p.conv, id: original.id };
       const quote = this.quoteInfo(target);
-      const replyMessages = (s.threads[p.conv] || []).filter((m) => m.replyPostId === p.id).map((m) => { const q = this.quoteInfo(m.quote); return { id: m.id, by: (E[m.from] || {}).name || m.from, who: who(m.from, 24, E), text: m.text, quoteId: m.quote ? m.quote.id : '', quoteText: q ? q.text : '', quoteName: q ? q.name : '', hasQuote: !!q && !(original && m.quote && m.quote.conv === p.conv && m.quote.id === original.id), openQuote: (ev) => { if (ev) ev.stopPropagation(); this.openQuote(m.quote); }, reply: (ev) => { if (ev) ev.stopPropagation(); this.setState({ replyOpen: p.id, replyTarget: { postId: p.id, ref: { conv: p.conv, id: m.id } }, replyDraftPost: p.id, replyDraft: s.replyDraftPost === p.id ? s.replyDraft : '' }); setTimeout(() => { const el = document.querySelector('input[aria-label="续写这段对话"]'); if (el) el.focus(); }, 0); } }; });
+      const replyMessages = (canReply ? s.threads[p.conv] : []).filter((m) => m.replyPostId === p.id).map((m) => { const q = this.quoteInfo(m.quote); return { id: m.id, by: (E[m.from] || {}).name || m.from, who: who(m.from, 24, E), text: m.text, quoteId: m.quote ? m.quote.id : '', quoteText: q ? q.text : '', quoteName: q ? q.name : '', hasQuote: !!q && !(original && m.quote && m.quote.conv === p.conv && m.quote.id === original.id), openQuote: (ev) => { if (ev) ev.stopPropagation(); this.openQuote(m.quote); }, reply: (ev) => { if (ev) ev.stopPropagation(); this.setState({ replyOpen: p.id, replyTarget: { postId: p.id, ref: { conv: p.conv, id: m.id } }, replyDraftPost: p.id, replyDraft: s.replyDraftPost === p.id ? s.replyDraft : '' }); setTimeout(() => { const el = document.querySelector('input[aria-label="续写这段对话"]'); if (el) el.focus(); }, 0); } }; });
       return {
         replyMessages, showReplyQuote:!!quote && !!s.replyTarget && s.replyTarget.postId === p.id, replyQuoteName: quote ? quote.name : '', replyQuoteText: quote ? quote.text : '',
         cancelReplyQuote: (ev) => { if (ev) ev.stopPropagation(); this.setState({ replyTarget: null, replyOpen: null }); },
@@ -2263,7 +2270,7 @@ class Component extends DCLogic {
         likeStyle: ACT(liked), saveStyle: ACT(saved), repostStyle: ACT(rep), replyStyle: ACT(ro),
         open: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); this.openConv(p.conv, p.mid); }, openLabel: '在对话中查看：' + p.summary.slice(0, 20),
         like: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); toggle('liked', p.id); }, save: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); toggle('saved', p.id); }, share: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); this.shareFeedPost(p); }, repost: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); toggle('reposted', p.id); },
-        toggleReply: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); this.setState({ replyOpen: ro ? null : p.id, replyDraft: s.replyDraftPost === p.id ? s.replyDraft : '', replyDraftPost: p.id, replyTarget: null }); }, sendReply: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); this.sendReply(p); }, stop: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); },
+        toggleReply: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); if (!canReply) return this.flash('只有来源群成员可以续写。'); this.setState({ replyOpen: ro ? null : p.id, replyDraft: s.replyDraftPost === p.id ? s.replyDraft : '', replyDraftPost: p.id, replyTarget: null }); }, sendReply: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); this.sendReply(p); }, stop: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); },
         replyKey: (ev) => { if (enter(ev)) { ev.preventDefault(); this.sendReply(p); } }
       };
     });
@@ -4932,7 +4939,7 @@ class Component extends DCLogic {
     this.shareRecap = (id, index) => { const m = (this.state.threads[id] || [])[index]; if (this._dec8Viewer === 'alice' && m?.recap && !m.postId) this._dec8Intent = { before: new Set(this.state.posts.map(p => p.id)), time: Date.now() }; return share(id, index); };
     const open = this.openConv.bind(this);
     this.openConv = (id, mid) => {
-      if (this._dec8Viewer !== 'alice' && (!this.state.threads[id] || (this.state.ents[id]?.kind === 'group' && !(this.state.ents[id].members || []).includes('me')))) { this.flash('当前账号无法查看这段对话。'); return; }
+      if (!this.canUseSource(id)) { this.flash('当前账号无法查看这段对话。'); return; }
       const post = this.state.posts.find(p => p.conv === id && p.mid === mid && p.dec8Remote);
       if (post && !(this.state.threads[id] || []).some(m => m.postId === post.id)) {
         const n = this.state.threads[id].length, m = { id: post.sourceMessageId || 'shared-recap:' + post.id, from: post.dec8From || 'research', text: '', recap: { title: post.title, summary: post.summary, tags: (post.tags || []).slice() }, postId: post.id, dec8Origin: post.id };
@@ -5632,7 +5639,7 @@ class Component extends DCLogic {
       const s = this.state, prior = s.posts.find((x) => x.id === p.id);
       if (!prior) {
         const entities = Object.assign({}, s.ents);
-        Object.keys(value.entities || {}).forEach((key) => { const e = value.entities[key]; if (!entities[key] && safe(key) && e && typeof e.name === 'string' && e.name.length <= 160 && ['group','person','agent'].includes(e.kind)) entities[key] = { name:e.name,kind:e.kind,cell:typeof e.cell==='string'?e.cell:'oval-amber',members:Array.isArray(e.members)?e.members.filter(safe):undefined }; });
+        Object.keys(value.entities || {}).forEach((key) => { const e = value.entities[key]; if (!entities[key] && safe(key) && e && typeof e.name === 'string' && e.name.length <= 160 && ['group','person','agent'].includes(e.kind)) entities[key] = { name:e.name,kind:e.kind,cell:typeof e.cell==='string'?e.cell:'oval-amber',members:e.kind==='group'?[]:undefined }; });
         if (!entities[p.by] || !entities[p.conv]) throw new Error('unknown source');
         const threads = Object.assign({}, s.threads), th = (threads[p.conv] || []).slice();
         let mid = th.findIndex((m) => m.postId === p.id);
@@ -5983,7 +5990,13 @@ class Component extends DCLogic {
     this._hi = setTimeout(() => this.setState({ hiMsg: null }), 2600);
   }
   goPage(view, extra) { this.setState(Object.assign({ view, m: 'main', pop: null, panel: false, settingsPage: null }, extra || {})); }
+  canUseSource(id) {
+    const entity = this.state.ents[id];
+    if (!entity || !this.state.threads[id]) return false;
+    return entity.kind !== 'group' || (entity.members || []).includes('me');
+  }
   sendReply(p) {
+    if (!this.canUseSource(p.conv)) return this.flash('只有来源群成员可以续写。');
     const t = this.state.replyDraft.trim(); if (!t) return;
     const source = (this.state.threads[p.conv] || [])[p.mid];
     const target = this.state.replyTarget;
@@ -6038,12 +6051,13 @@ class Component extends DCLogic {
     });
 
     const posts = s.posts.filter((p) => ((s.feedList || 'all') === 'all' || s.feedList === 'liked' && !!s.liked[p.id] || s.feedList === 'saved' && !!s.saved[p.id]) && (s.feedFilter === 'all' || p.conv === s.feedFilter) && (!s.feedTag || tagsOf(p).indexOf(s.feedTag) >= 0)).map((p) => {
-      const liked = !!s.liked[p.id], saved = !!s.saved[p.id], rep = !!s.reposted[p.id], ro = s.replyOpen === p.id;
+      const canReply = this.canUseSource(p.conv);
+      const liked = !!s.liked[p.id], saved = !!s.saved[p.id], rep = !!s.reposted[p.id], ro = canReply && s.replyOpen === p.id;
       const isPersonalResult = s.feedList === 'liked' || s.feedList === 'saved';
       const original = (s.threads[p.conv] || [])[p.mid];
       const target = s.replyTarget && s.replyTarget.postId === p.id ? s.replyTarget.ref : original && { conv: p.conv, id: original.id };
       const quote = this.quoteInfo(target);
-      const replyMessages = (s.threads[p.conv] || []).filter((m) => m.replyPostId === p.id).map((m) => { const q = this.quoteInfo(m.quote); return { id: m.id, by: (E[m.from] || {}).name || m.from, who: who(m.from, 24, E), text: m.text, quoteId: m.quote ? m.quote.id : '', quoteText: q ? q.text : '', quoteName: q ? q.name : '', hasQuote: !!q && !(original && m.quote && m.quote.conv === p.conv && m.quote.id === original.id), openQuote: (ev) => { if (ev) ev.stopPropagation(); this.openQuote(m.quote); }, reply: (ev) => { if (ev) ev.stopPropagation(); this.setState({ replyOpen: p.id, replyTarget: { postId: p.id, ref: { conv: p.conv, id: m.id } }, replyDraftPost: p.id, replyDraft: s.replyDraftPost === p.id ? s.replyDraft : '' }); setTimeout(() => { const el = document.querySelector('input[aria-label="续写这段对话"]'); if (el) el.focus(); }, 0); } }; });
+      const replyMessages = (canReply ? s.threads[p.conv] : []).filter((m) => m.replyPostId === p.id).map((m) => { const q = this.quoteInfo(m.quote); return { id: m.id, by: (E[m.from] || {}).name || m.from, who: who(m.from, 24, E), text: m.text, quoteId: m.quote ? m.quote.id : '', quoteText: q ? q.text : '', quoteName: q ? q.name : '', hasQuote: !!q && !(original && m.quote && m.quote.conv === p.conv && m.quote.id === original.id), openQuote: (ev) => { if (ev) ev.stopPropagation(); this.openQuote(m.quote); }, reply: (ev) => { if (ev) ev.stopPropagation(); this.setState({ replyOpen: p.id, replyTarget: { postId: p.id, ref: { conv: p.conv, id: m.id } }, replyDraftPost: p.id, replyDraft: s.replyDraftPost === p.id ? s.replyDraft : '' }); setTimeout(() => { const el = document.querySelector('input[aria-label="续写这段对话"]'); if (el) el.focus(); }, 0); } }; });
       return {
         replyMessages, showReplyQuote:!!quote && !!s.replyTarget && s.replyTarget.postId === p.id, replyQuoteName: quote ? quote.name : '', replyQuoteText: quote ? quote.text : '',
         cancelReplyQuote: (ev) => { if (ev) ev.stopPropagation(); this.setState({ replyTarget: null, replyOpen: null }); },
@@ -6059,7 +6073,7 @@ class Component extends DCLogic {
         likeStyle: ACT(liked), saveStyle: ACT(saved), repostStyle: ACT(rep), replyStyle: ACT(ro),
         open: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); this.openConv(p.conv, p.mid); }, openLabel: '在对话中查看：' + p.summary.slice(0, 20),
         like: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); toggle('liked', p.id); }, save: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); toggle('saved', p.id); }, share: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); this.shareFeedPost(p); }, repost: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); toggle('reposted', p.id); },
-        toggleReply: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); this.setState({ replyOpen: ro ? null : p.id, replyDraft: s.replyDraftPost === p.id ? s.replyDraft : '', replyDraftPost: p.id, replyTarget: null }); }, sendReply: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); this.sendReply(p); }, stop: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); },
+        toggleReply: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); if (!canReply) return this.flash('只有来源群成员可以续写。'); this.setState({ replyOpen: ro ? null : p.id, replyDraft: s.replyDraftPost === p.id ? s.replyDraft : '', replyDraftPost: p.id, replyTarget: null }); }, sendReply: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); this.sendReply(p); }, stop: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); },
         replyKey: (ev) => { if (enter(ev)) { ev.preventDefault(); this.sendReply(p); } }
       };
     });

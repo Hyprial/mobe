@@ -8,3 +8,4 @@ docs/notes/orgfs-validity-from-journal-v2-2026-11-05.md whitespace=-blank-at-eol
 # Generated HTML includes literal whitespace in its embedded parser. Preserve recording hashes on checkout.
 docs/design/user-journey/prototype/current.html -text whitespace=-blank-at-eol
 docs/evidence/user-journey-prototypes-2026-12-08/sha256-cc5a4d3c5cf6cc7ab113684a79090dcf9c4aaad7b428827a8cbad994842dbcdf.html -text whitespace=-blank-at-eol
+docs/evidence/user-journey-prototypes-2026-12-08/sha256-0a1603d06717202df45bb41b9e6a8b1ee0be758a92e624dd3e516e7acb09e205.html -text whitespace=-blank-at-eol

@@ -4,11 +4,23 @@
 
 [下载当前原型 current.html](current.html)。在 GitHub 文件页点 **Raw / Download raw file**，保存为 `.html` 后双击；不必运行 Python。真实仓库路径为 `docs/design/user-journey/prototype/current.html`。
 
-当前公开版将同一历史示例组织名及其全部绑定统一替换为 **Acme**，其他字节不变。共替换 34 处。公开文件为 865163 字节，SHA-256：
+可点击的 current.html 包含组织与群成员验收修订。下述摘要对应保存在 evidence 中的录制输入，使用 materialize.py 的 current 版本可以恢复。
+
+12 月 8 日初次交接的公开版将同一历史示例组织名及其全部绑定统一替换为 **Acme**，其他字节不变。共替换 34 处。公开文件为 865163 字节，SHA-256：
 
 `0a1603d06717202df45bb41b9e6a8b1ee0be758a92e624dd3e516e7acb09e205`
 
-替换前的浮窗修正版为 865265 字节，原始摘要为 `1cdaf3faa9439a08ddb75f2def915714cf4b1fc14a60fda50b10a81e2abad213`。两者不能使用同一个审批摘要。新第 3 支默认从本目录的 Acme 公开版复演；旧片需要原字节时按下文还原。
+替换前的浮窗修正版为 865265 字节，原始摘要为 `1cdaf3faa9439a08ddb75f2def915714cf4b1fc14a60fda50b10a81e2abad213`。两者不能使用同一个审批摘要。新第 3 支按 rehearsal-input.json 指向的 Acme 快照复演；旧片需要原字节时按下文还原。
+
+## 组织与群成员验收
+
+从仓库根目录运行。使用已安装的 Playwright；如使用本机 Chrome，可设置 `PLAYWRIGHT_CHANNEL=chrome`。
+
+```sh
+PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node docs/design/user-journey/prototype/membership.cjs
+```
+
+[B11、B12](../README.md#b11) 使用 Acme 的 Writer 和小周。每条用例使用独立的离线浏览器上下文。群外小周夹具从已保存的同组织读者状态移除其群成员资格，保留已取得的帖子。正常小周视角另测续写回原群。
 
 ## 旧片映射
 
