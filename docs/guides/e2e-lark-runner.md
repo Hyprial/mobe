@@ -60,8 +60,12 @@ adapter 往返。测试用户的登录是交互式设备授权，托管 runner �
      --runnergroup lark-e2e --labels lark-e2e --name <runner-name> --unattended
    ```
 
-   `self-hosted` 与 `macOS` 标签由 runner 自动加上；工作流要求三者齐全：
-   `[self-hosted, macOS, lark-e2e]`。
+   runner 以自定义标签 `lark-e2e` 注册，GitHub 另外自动加上默认的 `self-hosted` 与
+   `macOS` 标签。工作流只按一个标签选择 runner：`runs-on: lark-e2e`（与仓库其他
+   自托管 runner 如 `release-macos-arm64` 相同，标签登记在
+   `tests/support/ci_download/runners.py` 的 `HOST_RUNNER_LABELS`）。只有带
+   `lark-e2e` 标签的 runner 能接这个作业，GitHub 托管 runner 永远不带这个标签。
+   不要把 `lark-e2e` 标签加到别的 runner 上。
 5. **常驻服务。** 在 runner 目录执行：
 
    ```bash
