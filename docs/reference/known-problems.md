@@ -220,7 +220,7 @@
 | KP-293 | `test_windows_import_smoke.py` 的子解释器带 `-I`，把 `src/mobe` 下的模块全部 import 一遍，往源码树写 1,924 个 `.pyc` | 已修复（子解释器加 `-B`；测试钉住一次 import 前后 `src` 下 `.pyc` 数相等） |
 | KP-295 | route-session 检查被一行它没料到的日志弄崩：非对象行抛 `AttributeError`，无时区的 `ts` 抛 `TypeError`，`mobe doctor` 整体失败 | 已修复（按 `mobe log` 的 `_is_log_entry` 同一判定跳过，`ts` 用读取器的 `_entry_timestamp`；先红 8 例后绿） |
 | KP-296 | `test_route_session.py` 自己不装 CLI 组合根，单跑这个文件时 9 例全部失败（`CLI services are not installed`） | 已修复（只改测试：文件顶层加别的文件用的同一行 `import mobe.cli.runtime.entry`；基线单跑 9 failed → 20 passed） |
-| KP-297 | 进程 umask 为 002 时，自己造 supervisor unit 文件的 4 个测试文件里 12 例失败（stop 不经 supervisor、start 自己 spawn）；umask 022 下同一批 36 例全过，CI 绿 | 待修（只登记：测试用不带 `mode` 的 `mkdir` 造 unit 目录，权限位跟进程 umask 走，产品把组可写的 unit 目录判为不安全；修法待定，见该条） |
+| KP-297 | 进程 umask 为 002 时，自己造 supervisor unit 文件的 4 个测试文件里 12 例失败（stop 不经 supervisor、start 自己 spawn）；umask 022 下同一批 36 例全过，CI 绿 | 已修复（只改测试；机理是进程 umask：夹具用不带 `mode` 的 `mkdir` 与 `write_text` 造 unit 目录与文件，umask 002 下得 0775/0664，产品判为不安全。三个夹具改按产品写法 `mkdir(mode=0o700)` + `chmod(0o644)`，不改进程 umask；umask 002 下焦点 5 个文件 14 failed → 40 passed） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -2798,8 +2798,9 @@
   - `tests/shell/cli/lifecycle/service/test_stop_unattributed_fields.py`：`test_an_attributable_unit_stopped_by_custody_has_no_restart_fields`（`[systemd]`、`[launchd]`，2 例）。
   - 失败形态：stop 一侧是 `assert [] == [('systemctl', '--user', 'stop', …)]` 或 `assert [] == [('launchctl', 'bootout', …)]`（supervisor 没被调用），以及 `DID NOT RAISE … CliError`（本应 `DAEMON_EPOCH_MISMATCH`）；start 一侧是 `the CLI spawned a daemon beside the installed supervisor`。
 - 影响：这 12 例测的是「装了 per-user 服务时 start/stop 必须经 supervisor」，在 umask 002 的开发机上读起来像路由坏了，其实是夹具造出来的 unit 目录被判为不安全。只影响这 12 例的本地读数；产品行为不受影响（见「依据」里产品自己写 unit 的方式）。这 12 例里的 9 例（`tests/shell/cli/lifecycle/service/` 下的）在 #423 的 PR 正文里已经记过：基线与分支上都是 219 passed / 9 failed，当时没有定位；`test_supervisor_routing.py` 的 3 例是这次整个 `tests/shell/cli` 目录跑下来新看到的。
-- 规避：跑测试的进程用 umask 022（`umask 022` 后再跑 pytest），这 12 例即全部通过。
-- 决定：待修，只登记不实施（t1rd 2026-12-08 裁定）。修法不在本条定，登记时看到的两个方向：测试造 unit 目录与文件时按产品自己的写法固定权限（目录 0700、文件 0644），或在夹具里固定 umask。
+- 规避：修复前，跑测试的进程用 umask 022（`umask 022` 后再跑 pytest），这 12 例即全部通过；修复后不再需要。
+- 决定：已修复，只改测试（t1rd 2026-12-08 裁定选 (a)）。登记时先只登记；随后裁定在两个方向里选「测试造 unit 目录与文件时按产品自己的写法固定权限」，不选「在夹具里固定 umask」，不改进程 umask。
+- 修复：三个夹具（`test_supervisor_routing.py` 的 `_manager`、`test_stop_routing.py` 的 `stop_env` 里的 `build`、`test_same_installation_stop.py` 的 `_install_unit`）把 `mkdir(parents=True)` 改为 `mkdir(parents=True, mode=0o700)`，`write_text` 之后加 `unit_path.chmod(0o644)`，与产品 `_atomic_write` 的写法相同。`mode=0o700` 经 umask 002 或 022 过滤后都仍是 0700，`chmod` 不受 umask 影响，所以读数不再随跑测试的进程 umask 变。`test_stop_unattributed_fields.py` 经 `_install_unit`、`tests/shell/gui/lifecycle/service/test_gui_never_installs_service.py` 经 `_manager` 一并修好（后者 2 例登记时没有列入，修复时用 `git grep` 找调用方时找到，失败原因相同）。
 - 机制（读代码并实测）：`ServiceManager.inspect()` 的 `attributed` 要求 `_ownership_reason()` 返回 None，而它在 `posix_metadata_enforced()` 为真时检查 unit 目录与 unit 文件的属主和权限位，目录或文件带组可写/其他可写位（`st_mode & 0o022`）就返回 `unit-directory-permissions-unsafe` 或 `unit-permissions-unsafe`。`installed_supervisor()`（`src/mobe/cli/commands/daemon/service.py`）遇到 `attributed is not True` 返回 None。`mobe daemon stop`（`src/mobe/cli/commands/common/daemon_stop.py` 的 `_stop_daemon_for_operator`）拿到 None 就走 IPC `shutdown` 而不调 supervisor，所以 fake runner 的 `mutations()` 是空的、`ipc == [("shutdown",)]`；带 `expected_epoch` 的调用没有 supervisor 可问，也就没有 `DAEMON_EPOCH_MISMATCH` 那条拒绝路径。start 一侧（`daemon_start.py`）拿到 None 就走 CLI 自己 spawn。`test_supervisor_routing.py`、`test_stop_routing.py`、`test_same_installation_stop.py` 三个文件用不带 `mode` 的 `mkdir(parents=True)` 和 `write_text` 造 unit 目录与文件，权限位由进程 umask 决定：umask 002 得到目录 0775、文件 0664，被判不安全；umask 022 得到 0755、0644，通过。`test_stop_unattributed_fields.py` 自己不造 unit，它从 `test_same_installation_stop.py` 导入 `_install_unit`（同一处 `mkdir(parents=True)` 与 `write_text`）造；同文件里那几例本来就期望 `attributed is False` 的（foreign unit），在 umask 002 下照样通过。
 - 与原推断的关系：登记前 t1rd 的初步线索是「powerstation 宿主有 `systemd --user` 会话，CI 没有」，这是推断。登记时写明：实测不支持这个线索。
   - 测试不碰真实会话：`status()` 里的 supervisor 命令（`systemctl --user show`、`loginctl`、`launchctl`）都经 `ServiceManager` 的 `runner` 发出，三个文件里送进 `ServiceManager` 的 `runner` 都是假的（`FakeRunner`、`ManagerFake`）。
@@ -2814,4 +2815,5 @@
   - 没有直接测到的：CI runner 进程的 umask。CI 日志里没有打印 umask 的行；仓库里唯一设 umask 的 CI 脚本是 `scripts/ci/ci-ensure-rust.sh`（E2E 构建 wheel 用，在自己的脚本进程里 `umask 077`），pytest step 的命令行是直接起 pytest，不经它。按「本地 umask 022 时 36 例全过、与 CI 结果一致」推断 CI 的 umask 是 022，这一步是推断，不是实测。
   - 宿主 umask 分布（本机 uid 的进程，2026-12-08T03:08Z）：0002 × 201、0022 × 57、0077 × 5（`kp297-host-umask.log`）；跑测试的 shell 继承的是 002。
   - 产品自己写 unit 的方式（读代码，`src/mobe/core/app/operations/service/manager.py` 的 `_atomic_write`）：目录 `mkdir(…, mode=0o700)`，文件 `os.chmod(…, 0o644)`，不随进程 umask 变，所以真实安装的 unit 不会命中这条检查；这是测试夹具依赖 umask，不是产品缺陷。
-- 负责人：测试基础设施线（`tests/shell/cli/daemon`、`tests/shell/cli/lifecycle/service`）。登记人：t26d（2026-12-08，t1rd 裁定）。
+  - 修复的先红后绿（2026-12-08，焦点 5 个文件：上面四个加 `test_gui_never_installs_service.py`，串行，`env -i`，驱动 `/var/tmp/t26d-kp294/kp297_fix_redgreen.sh`）：修复前的父提交 `ae7b2508b8`（一次性工作树）umask 002 → 14 failed / 26 passed（`kp297-fix-red-002.summary`）；修复后 umask 002 → 40 passed（`kp297-fix-green-002.summary`），umask 022 → 40 passed（`kp297-fix-green-022.summary`）。四个文件里的 12 例 → 0，另 2 例是 `test_gui_never_installs_service.py`。
+- 负责人：测试基础设施线（`tests/shell/cli/daemon`、`tests/shell/cli/lifecycle/service`）。登记人：t26d（2026-12-08，t1rd 裁定）；修复：t26d（2026-12-08，t1rd 裁定 (a)）。
