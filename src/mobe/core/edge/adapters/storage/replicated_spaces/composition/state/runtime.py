@@ -43,6 +43,8 @@ from typing import TYPE_CHECKING, Any
 from mobe.kernel import ActorCell, EffectRequest, ipc_errors
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
+from mobe.core.runtime.ports import SpaceAdmissionSnapshot
+from mobe.core.edge.adapters.storage.replicated_spaces.membership.snapshot import decode_snapshot
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.checkout import RuntimeCheckout
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.directory import RuntimeDirectory
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.lifecycle import RuntimeLifecycle
@@ -182,6 +184,22 @@ class OrgFsRuntime(
         self._directory_capacity = self._directory_mailbox_capacity()
         self._directory_deferred: list[EffectRequest[_DirectoryEffectBatch]] = []
         self._resume_space_purges()
+
+    def admission_description(self, space_id: str, requester: str) -> bytes:
+        """Read committed data for a requester authenticated by the control transport."""
+        return self.facade._admission_description(space_id, requester)
+
+    def receive_admission_description(
+        self, space_id: str, raw: bytes, *, expected_version: int | None,
+    ) -> SpaceAdmissionSnapshot:
+        """Commit data from the app's authenticated authority exchange."""
+        try:
+            snapshot = decode_snapshot(raw, space_id)
+        except (TypeError, ValueError) as error:
+            raise OrgFsError("invalid-argument", {"reason": "invalid-admission-description"}) from error
+        return self.facade._install_replica_admission_snapshot(
+            space_id, snapshot, expected_version=expected_version,
+        )
 
     def _abandon_construction(self) -> None:
         """Release what a failed startup scan already opened."""
