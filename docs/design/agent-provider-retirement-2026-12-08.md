@@ -1,6 +1,6 @@
 # `agent.provider.*` 与模型凭据旧入口退役方案（草案）
 
-状态：草案，2026-12-08。待 owner 批准；批准前不改代码、不改契约。
+状态：草案，2026-12-08。owner 2026-12-08 已定 §5 问题 1、3；其余问题定之前不改代码、不改契约。
 
 本文回答协调者 2026-12-08 的要求：给出 `agent.provider.*` 这组 daemon 方法的退役方案，包括替代方法、GUI 改法和
 Contract-Impact。事实以 `intg/magpie-c` `a0f7941c04`（`dev` `6b502332fa` 之上）为准。文中“待核”标出未实测、只读代码得出的判断。
@@ -38,7 +38,7 @@ Contract-Impact。事实以 `intg/magpie-c` `a0f7941c04`（`dev` `6b502332fa` �
 
 `mobe agent provider grant-key` 不调用上表方法，它用 `agent.secret.grant` 把 `source=user-provider` 条目授给多个 agent，
 属于同一类按 agent 授权，一起退役。设计第 6、7 条只点名了其中 5 个方法；其余 6 个（`auth.list`、`allow`、`revoke`、
-`status`、`provider-write`、`provider-list`）由第 8、13 条覆盖，这里明确列出，请 owner 一并确认。
+`status`、`provider-write`、`provider-list`）由第 8、13 条覆盖，这里明确列出；owner 2026-12-08 已定一并退役（§5 问题 1）。
 
 ### 2.2 启动路径里还在用的旧逻辑
 
@@ -76,7 +76,7 @@ Contract-Impact。事实以 `intg/magpie-c` `a0f7941c04`（`dev` `6b502332fa` �
 1. **daemon**：删除上表 11 个方法的声明、handler、例子与 HTTP 路由（`request_catalog/agent/provider.py`、`agent/provider_auth/`、`setup/{routes,probe,specs}.py` 中的对应部分、`ipc/router.py`、`request_http/{app,server}.py` 的特例、`kernel/impl/ipc/client.py` 与 `ipc/server.py` 中只为 `agent.secret.provider-test` 留的取消分支，`request_catalog/migration.py` 的迁移行）。`agents_admin/provider_credential.py`、`provider_key_management/` 与 `provider-default.json` 读写一并删除。
 2. **启动**：
    - 逻辑模型绑定成为启动的必要条件。
-   - 没有绑定的 agent 在 admission 阶段被拒，不启动 worker，错误里带 `nextSteps: ["mobe agent model configure …"]`。错误码见 §5 问题 3。
+   - 没有绑定的 agent 在 admission 阶段被拒，不启动 worker，错误里带 `nextSteps: ["mobe agent model configure …"]`。错误码复用 `MODEL_CONFIGURATION_INCOMPLETE`（owner 2026-12-08，§5 问题 3）。
    - 删除原生根、原生登录捕获，以及 `user-provider`、`default-claude` 和模型类 `agent-shared` 授权的解析与注入。
    - 非模型的 `agent-private`、`agent-shared` 密钥照旧注入，这部分不在本线范围（第 7 条）。
 3. **磁盘上的旧数据**（第 20 条）：
@@ -128,11 +128,11 @@ C2（`workerProxy`、teleport 凭据迁移、doctor 旧检查）不依赖本方�
 
 ## 5. 请 owner 决定
 
-1. **退役范围**：除设计第 6、7 条点名的 5 个方法外，`agent.provider.auth.list/allow/revoke/status`、`agent.secret.provider-write/list`、`mobe agent provider grant-key` 与 `mobe agent secret provider-write` 是否按第 8、13 条一并退役。建议：一并退役。
+1. **退役范围**：除设计第 6、7 条点名的 5 个方法外，`agent.provider.auth.list/allow/revoke/status`、`agent.secret.provider-write/list`、`mobe agent provider grant-key` 与 `mobe agent secret provider-write` 是否按第 8、13 条一并退役。建议：一并退役。**已定（owner 2026-12-08）：一并退役。**
 2. **新建 agent 的默认模型**：`agent.provider.default` 当前给 CLI、lifecycle 和 PAC 创建的 agent 提供默认凭据。退役后有两种做法：
    - A：创建时必须显式给出逻辑模型（S2 的 `agent.create` 模型配置），PAC 派单也要给。
    - B：daemon 另设“新 agent 的默认逻辑模型”（不含 Key）。
 
    B 是新的公开设置，需要另行设计。建议 A；若 PAC 不能随本方案一起改，则选 B 并另立一片。
-3. **无绑定 agent 的启动错误码**：复用 `MODEL_CONFIGURATION_INCOMPLETE`（现用于 `agent.destroy` 与 model 例子），还是新增一个冻结码。建议复用，`data` 带 `nextSteps`。
+3. **无绑定 agent 的启动错误码**：复用 `MODEL_CONFIGURATION_INCOMPLETE`（现用于 `agent.destroy` 与 model 例子），还是新增一个冻结码。建议复用，`data` 带 `nextSteps`。**已定（owner 2026-12-08）：复用 `MODEL_CONFIGURATION_INCOMPLETE`，`data` 带 `nextSteps`。**
 4. **升级后的已有 agent**：没有绑定的 agent 一律拒绝启动，直到用户配置绑定；不自动生成绑定（第 20 条禁止读取旧凭据来推断）。请确认可以接受这一中断。
