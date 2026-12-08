@@ -52,10 +52,11 @@ from mobe.kernel import (
     TARGET_KIND_AGENT,
     agent_uri_actor,
     is_agent_id_segment,
+    is_user_id_segment,
+    parse_user_uri,
     member_actor_parts,
     canonical_user_uri,
     is_own_user_uri,
-    is_user_id_segment,
     parse_agent_uri,
 )
 if TYPE_CHECKING:
@@ -360,8 +361,9 @@ class _VisibilityMixin:
     ) -> _MessageCaller:
         """Bind a message principal to its daemon-owned session.
 
-        The private local socket admits the operator identity and the user's
-        exact stable UID while it remains bound to this home.  Agent names are claims until the existing
+        The private local socket admits the exact operator identity or the UID
+        currently bound to this home.
+        Agent names are claims until the existing
         session fence proves that the same actor owns the presented opaque
         reference.  Adapter/channel identities retain their existing local
         gateway path.  The socket dispatcher supplies the Python-only ``ipc``
@@ -398,18 +400,16 @@ class _VisibilityMixin:
             return _MessageCaller(actor, actor, "session")
 
         normalized = normalize_agent_recipient(raw)
-        operator = False
-        if normalized.startswith("user:"):
+        subject = parse_user_uri(normalized)
+        operator = subject is not None and subject == self.owner
+        if is_user_id_segment(subject or ""):
+            operator = subject == self._bound_inbox_uid()
+            if not operator and method == "message.ack":
+                raise self._sender_not_authenticated(normalized)
+        elif operator and method not in _CONSUMER_METHODS:
             bound_uid = self._bound_inbox_uid()
-            subject = normalized.removeprefix("user:")
-            if is_user_id_segment(subject):
-                operator = subject == bound_uid
-                if not operator and method == "message.ack":
-                    raise self._sender_not_authenticated(normalized)
-            elif normalized == canonical_user_uri(self.owner):
-                operator = True
-                if bound_uid is not None and method not in _CONSUMER_METHODS:
-                    normalized = canonical_user_uri(bound_uid)
+            if bound_uid is not None:
+                normalized = canonical_user_uri(bound_uid)
         if operator:
             on_behalf = (
                 self._resolve_on_behalf_actor(on_behalf_raw)
@@ -522,7 +522,7 @@ class _VisibilityMixin:
         return self._resolve_agent_alias(normalized)
 
     def _consumer_read_keys(self, address: str) -> tuple[str, ...]:
-        """Read the verified operator's current and historical rows at their original addresses.
+        """Read the operator's bound and historical rows at their original addresses.
 
         The one helper behind every consumer read of an actor's rows: the
         session fetch, the headless runtime pull and the dormant wake.  No
