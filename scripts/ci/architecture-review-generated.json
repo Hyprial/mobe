@@ -3,6 +3,10 @@
     "outputs": ["contract/daemon-request/openapi.json"],
     "sources": ["src/mobe/", "scripts/verify/dump_daemon_openapi.py"]
   },
+  "declarations": {
+    "outputs": ["src/mobe/kernel/impl/contracts/daemon/request_declarations/declarations.json"],
+    "sources": ["contract/daemon-request/openapi.json", "scripts/verify/dump_daemon_request_declarations.py"]
+  },
   "gui": {
     "outputs": [
       "gui/src/client/generated/index.ts",
