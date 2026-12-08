@@ -18,8 +18,7 @@ from mobe.core.edge.adapters.platform.lark.credentials.scopes import (
 )
 from mobe.kernel import ipc_errors
 from mobe.kernel import DaemonRequestError
-from mobe.kernel import AdmissionResult, Logger
-from mobe.core.app.composition.actors import log_writer_spawn
+from mobe.kernel import Logger
 from mobe.core.app.composition  import (
     DomainCommandError,
 )
@@ -170,8 +169,7 @@ class _LarkGatewayMixin:
             logger.bind(name=gateway_name) if logger is not None
             else Logger.adapter(
                 state_dir, name=gateway_name, asynchronous=owned,
-                spawn=None if actor_host is None else log_writer_spawn(actor_host),
-                admission=AdmissionResult,
+                actor_host=actor_host,
             )
         ) if isinstance(gateway_name, str) and gateway_name else None
         notification_owner = None

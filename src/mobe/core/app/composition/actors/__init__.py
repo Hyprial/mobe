@@ -14,21 +14,13 @@
 #   every composed owner label, keeping the existing per-owner map shape
 #   without pretending each owner owns separate hardware. The caller
 #   (AgentSessionDomains.close) still propagates a false aggregate.
-# - log_writer_spawn is the actor spec of the kernel log writer (name, external-I/O
-#   supervision): kernel does not import core (design 6.1), so the daemon's
-#   loggers receive it, with the admission vocabulary, from their core/app
-#   callers. It lives here, not in the application package, because the
-#   gateway logger site in application/messaging/delivery/lark.py is loaded
-#   while that package initializes.
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable
 
 from mobe.kernel import (
     ActorEngineConfig,
     ActorHost,
-    ActorSpec,
     ActorSpawner,
     create_actor_host,
     GenerationScheduler,
@@ -39,22 +31,6 @@ def create_generation_scheduler() -> GenerationScheduler:
     """The composition root's fallback for a caller that injects none."""
 
     return GenerationScheduler()
-
-
-def log_writer_spawn(actor_host) -> Callable[[Callable[[], Callable[[object], None]], int], object]:
-    """The ``spawn`` a kernel ``Logger`` takes: its writer as an external-I/O actor on ``actor_host``."""
-
-    def spawn(handler_factory: Callable[[], Callable[[object], None]], capacity: int) -> object:
-        return actor_host.spawn(
-            ActorSpec(
-                name="log-writer",
-                handler_factory=handler_factory,
-                mailbox_capacity=capacity,
-                supervision_profile="external_io",
-            )
-        )
-
-    return spawn
 
 
 class ActorHostRegistry:
