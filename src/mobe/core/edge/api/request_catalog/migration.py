@@ -190,6 +190,8 @@ MIGRATED_METHODS = frozenset(
         'user.device.pairing.confirm',
         'user.device.pairing.join',
         'user.device.pairing.propose',
+        'user.device.receiver.select',
+        'user.device.receiver.vote',
         'user.device.registerLocal',
         'user.device.status',
         'user.provider.list',

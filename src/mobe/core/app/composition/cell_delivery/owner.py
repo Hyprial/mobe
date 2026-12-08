@@ -119,9 +119,9 @@ class OwnerDeviceDelivery:
             or registry.identity != self.runtime.identity
         ):
             raise HandoffError("serving device generation changed")
-        return self.receiver_for_registry(registry, permit)
+        return self.receiver_for_registry(registry)
 
-    def receiver_for_registry(self, registry, permit=None):
+    def receiver_for_registry(self, registry):
         return DeviceReceiver(
             self.device,
             registry,

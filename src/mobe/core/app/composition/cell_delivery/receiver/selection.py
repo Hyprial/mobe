@@ -50,4 +50,4 @@ def owner_receiver(app, action, params):
     except HandoffError as error:
         raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(error)) from error
     except (OSError, sqlite3.Error, OrgFsError, PrivateAccessUnsupported, IdentityTransactionBusy, IdentityRecordError) as error:
-        raise DaemonRequestError(ipc_errors.DAEMON_UNAVAILABLE, "Could not verify or commit the receiving selection.") from error
+        raise ipc_errors.DaemonUnavailableError("Could not verify or commit the receiving selection.") from error
