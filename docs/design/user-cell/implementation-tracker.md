@@ -105,7 +105,7 @@ Allen 在 #147（评论 `7400586808`）确认 #163 已合入。#167 调整了 `c
 
 当前已发布的唯一合并顺序为 **#357 → #370 → #433 → #434 → #438 → #444 → #445 → #446 → #447 → #402**。前四层分别验证旧安装输入、接收设备准入、原投递回执和原回复恢复，均已退出草稿。#438 保留旧安装历史读取和中继回执关联。#444 提供本机设备审批和登记。#445 由选定设备确认首次配对，其他 home 核验同一份签名记录。#446 验证指定设备的签票选择与交接，#447 验证服务端仅在确认选择后接单和恢复原回执。#402 是整体验收入口，目标分支已核对为 #447 的 `feat/uc11-signed-device-delivery`。每层轮到人工合并时，先核对目标为 dev、当前提交的 CI、独审与正式审批。#332 已关闭。[登记](https://github.com/Hyprial/mobe/pull/444) · [首次配对](https://github.com/Hyprial/mobe/pull/445) · [整体验收](https://github.com/Hyprial/mobe/pull/402#issuecomment-7508466702)
 
-**人工合并进度（12 月 8 日）**　yaosh 负责本线最终审核与手动合并。#357、#370、#433、#434 已依次进入 dev，合并提交为 `85f19371`、`4f4977e6`、`dbbe29c4`、`db69bfc7`。#433、#434 的合入树分别与独审通过的 `81427788`、`0a567840` 相同。下一项 #438 已对准 dev，试合并树与已测提交 `62233b5f` 相同。CC 独审与本机 870 项验证通过，正在核实改目标后的托管门禁。[#434 验收](https://github.com/Hyprial/mobe/pull/434#issuecomment-7509847596) · [#438 合并基线](https://github.com/Hyprial/mobe/pull/438#issuecomment-7509916573)
+**人工合并进度（12 月 8 日）**　yaosh 负责本线最终审核与手动合并。#357、#370、#433、#434 已依次进入 dev，合并提交为 `85f19371`、`4f4977e6`、`dbbe29c4`、`db69bfc7`。#433、#434 的合入树分别与独审通过的 `81427788`、`0a567840` 相同。下一项 #438 已对准 dev，试合并树与已测提交 `62233b5f` 相同。CC 独审、本机 870 项、托管 gate 和架构评审通过。dev 随后前进到 `6b502332`，新增变动与 #438 无重叠路径，试合并树 `287115e8` 复跑 79 项通过，已交 yaosh 手动合并。[#438 验收](https://github.com/Hyprial/mobe/pull/438#issuecomment-7510179222) [#434 验收](https://github.com/Hyprial/mobe/pull/434#issuecomment-7509847596) · [#438 合并基线](https://github.com/Hyprial/mobe/pull/438#issuecomment-7509916573)
 
 #438 在 `d5822fd2` 已通过独审和托管架构评审，已退出草稿，父分支仍为 #434。设备登记、首次配对、选举交接和签名投递四层已有实现与独立实测。#444 与 #445 的托管检查发现暂不可用时使用了通用异常，修复后分别复测 145、170 项，#446 和 #447 随父层更新后为 183、283 项通过。#445 的签名向导另有一次 CI 失败，本机在原提交和绿基线分别复跑两项均通过，云端结果待核。#402 仍为唯一整体验收。[历史读取](https://github.com/Hyprial/mobe/pull/438#issuecomment-7508749140) · [#444 失败分片](https://github.com/Hyprial/mobe/actions/runs/48003530377/job/147264318564) · [#445 失败分片](https://github.com/Hyprial/mobe/actions/runs/48003529859/job/147264308627)
 
@@ -145,6 +145,8 @@ Allen 在 #147（评论 `7400586808`）确认 #163 已合入。#167 调整了 `c
 | #444 `69ace073` | 本机 346 项通过。CC 在 #438 之上复核本机设备登记、写操作重试契约和原回执查询，焦点 548、resident 748、OrgFS 25、登录 9 项通过。[独审记录](https://github.com/Hyprial/mobe/pull/444#issuecomment-7509719183) |
 | #445 `e6c78b76` | 首次配对通过独审。两份 OrgFS 副本验证同一签名和撤销记录，147 项焦点、784 项相邻测试通过。本机 370 项通过。[独审记录](https://github.com/Hyprial/mobe/pull/445#issuecomment-7509764876) |
 | #446 `3b789204` | CC 验证指定设备签票、A→B→A 交接、重启后的原回执及错误修订拒绝，166 项焦点通过。本机 383 项通过。[独审记录](https://github.com/Hyprial/mobe/pull/446#issuecomment-7509981895) |
+| #447 `0e4807ad` | 签名投递独审通过。未配对的两台设备保持静默，已选中设备推送一次，重启或丢回复后取回原回执。CC 焦点 220，selected copy 与路由 27；本机 424 项。独审使用本机环回传输，无外部 IM 或双物理机。[独审记录](https://github.com/Hyprial/mobe/pull/447#issuecomment-7510121261) |
+| #402 `9d3f9ddd` 托管结果 | 四个 pytest 分片、static、gate 和 PR 正文检查通过。架构门实测手写差异 446,625 字符，上限 110,000，结论 split-required。整体验收仍未交付。[CI](https://github.com/Hyprial/mobe/actions/runs/48009870953) · [架构检查](https://github.com/Hyprial/mobe/actions/runs/48014015836) |
 | #402 `9d3f9ddd` | 以 #447 `0e4807ad` 为直接基线，纳入 #357 和 #370 合入后的 dev。1,042 项通过；隔离 daemon 的 Routine 投递到绑定 UID，按原消息 ID 读到 fetched 和 ACK_RECEIVED；真实 E2E-009 四项通过。113 路径 +1,576/−3,378，手写差异估算 450,732，上限 110,000，整片继续在制。 [本轮验收](https://github.com/Hyprial/mobe/pull/402#issuecomment-7509508145) |
 | 本机集成 | `08946744` 与 `dev@f830e44f` 试合并处理 3 处冲突，使用 Rust 1.93.1 重新构建 native 模块，隔离契约及真实隔离 daemon 的 Routine 投递、原回执均通过。另在 `0d7b7178` 验证 #402 与上述前置合在一起，焦点 151 项通过，跳过 1 个文件系统大小写用例。两次测试的提交不同。 |
 
