@@ -184,9 +184,10 @@
 | KP-203 | listener-free `request_http` 启动用例在无关 dev 提交上偶发失败 | 修复候选，本机通过，待托管 Gate |
 | KP-204 | 失败进程的 stop 保留与后续 full drain 用例偶发失败 | 修复候选，本机通过，待托管 Gate |
 | KP-205 | 已接受但未完成的 stop 用例偶发未呈现 `stopping` | 修复候选，本机通过，待托管 Gate |
-| KP-210 | 双节点会话读取测试中，第二节点显式加入并推进一个扫描周期后，会话列表偶发为空 | 暂不修，根因 UNKNOWN，保留断言并在复现时取证 |
+| KP-210 | 双节点会话读取测试中，第二节点显式加入并推进一个扫描周期后，会话列表偶发为空 | 已修复（只改测试） |
 | KP-211 | POSIX 上只改 `HOME` 跑 pytest，服务单元保护检查仍会枚举宿主账号的服务目录 | 已用夹具 home 隔离，本机与托管 Windows 红绿通过，待晋级 |
 | KP-212 | `org.join` 不验证加入者的 OIDC 身份：加入证明的两端已实现，尚未接线；权威端比较的是自报的 owner | 已分期（Org Cell C 片接线，依赖 UID 邀请栈）；接线前只把邀请发给可信设备 |
+| KP-214 | 运行时守卫在 actor turn 内观测到 7 处阻塞等待（8 行），尚未做环分析 | 已入 only-out 基线，环分析排在 KP-213 修复之后 |
 | KP-216 | org join 重试用例偶发在重试之前就抛出 `not-a-member: supplier went offline` | 已修（(b) 产品修复；(a) 用例不再依赖真实时钟） |
 | KP-218 | OrgFS 远端准入契约测试 `_pair` 偶发 `no-holder-online`：首次 join 可能赶在 owner 的空间同步建立之前 | 暂不修，候选机理与 KP-283 同类、未证；机理验证排在 KP-210 之后，再出现时取证 |
 | KP-223 | 跨设备模型服务授权依赖 Magpie 授权方在转发路径上严格鉴权，撤销与到期能否生效未证明 | 已关闭（负责人 2026-12-07：模型服务的授权由 mobe service grant 负责，Magpie key 不作授权边界，不需要上游约定；已知后果见正文） |
@@ -219,9 +220,11 @@
 | KP-285 | `mobe doctor` 有 14 处非 ok 行构造时不带 `action`，违反 sealed schema“每个非 ok 行都带可执行 action” | 已修复（13 处：文案写在产出该行的检查模块里，`commands.py` 不补默认值；原登记的 14 处里 `org_metadata` 是扫描误报，`model_catalog` 是 3 处不是 2 处） |
 | KP-289 | `mobe doctor` 有 3 条既有 action 的 `command` 把日志路径写死为 `~/.mobe/state/logs/daemon.jsonl`，非默认 home 下指向另一个文件 | 已修复（3 条命令统一改为 `mobe log`，只用它自带的过滤，不用管道；要找的错误码或事件名写进 description；只改 action，判定不变） |
 | KP-292 | `mobe doctor` 里判定依赖 daemon 数据的行（maintenance-tick、pac-gc、lark-inbound、model_catalog、zenoh、org.network）在 CLI 里判定并生成 action，daemon 只给原始数据 | 待修（结构债，只登记不实施：判定与 action 改由 daemon 在响应里给出，CLI 只渲染；离线行留在 CLI；设计另行排期） |
-| KP-294 | route-session 检查读 `<home>/state/logs/daemon.jsonl`，而日志在 `_state_dir()/logs`；state 与 home 并列时该行静默不出现 | 待修（已裁定要修：改用 `_state_dir()`，先红后绿；与 KP-295 同一个 PR、各自独立提交，排在 KP-289 之后） |
+| KP-294 | route-session 检查读 `<home>/state/logs/daemon.jsonl`，而日志在 `_state_dir()/logs`；state 与 home 并列时该行静默不出现 | 已修复（改用 `_state_dir()`，`home` 参数去掉，healed 行的 action 同一提交改成 `mobe log` 形式；先红 3 例后绿） |
 | KP-293 | `test_windows_import_smoke.py` 的子解释器带 `-I`，把 `src/mobe` 下的模块全部 import 一遍，往源码树写 1,924 个 `.pyc` | 已修复（子解释器加 `-B`；测试钉住一次 import 前后 `src` 下 `.pyc` 数相等） |
-| KP-295 | route-session 检查读到「合法 JSON 但不是对象」的日志行时抛 `AttributeError`，`mobe doctor` 整体失败 | 待修（已裁定要修：按 `mobe log` 的 `_is_log_entry` 同一判定跳过；与 KP-294 同一个 PR、独立提交） |
+| KP-295 | route-session 检查被一行它没料到的日志弄崩：非对象行抛 `AttributeError`，无时区的 `ts` 抛 `TypeError`，`mobe doctor` 整体失败 | 已修复（按 `mobe log` 的 `_is_log_entry` 同一判定跳过，`ts` 用读取器的 `_entry_timestamp`；先红 8 例后绿） |
+| KP-296 | `test_route_session.py` 自己不装 CLI 组合根，单跑这个文件时 9 例全部失败（`CLI services are not installed`） | 已修复（只改测试：文件顶层加别的文件用的同一行 `import mobe.cli.runtime.entry`；基线单跑 9 failed → 20 passed） |
+| KP-297 | 进程 umask 为 002 时，自己造 supervisor unit 文件的测试失败：第一批 `tests/shell` 下 4 个文件 12 例（stop 不经 supervisor、start 自己 spawn），第二批 `tests/daemon/application/composition/service/` 下 4 个文件 14 例（unit 判为不归属）；umask 022 下全过，CI 绿 | 已修复（只改测试；机理是进程 umask：夹具用不带 `mode` 的 `mkdir` 与 `write_text` 造 unit 目录与文件，umask 002 下得 0775/0664，产品判为不安全。夹具改按产品写法 `mkdir(mode=0o700)` + `chmod(0o644)`，不改进程 umask；umask 002 下第一批焦点 5 个文件 14 failed → 40 passed，第二批焦点 6 个文件 15 failed → 1 failed / 112 passed，剩下的 1 例与 umask 无关） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -2214,6 +2217,9 @@
 - 负责人：org-cell 线。
 - 2026-12-06 取证：#304 首轮 Gate `47605955867` 的 shard 3 job `145944483358` 再次在第 129 行取到空集合。原 dev 的受控时钟对照中，起点 `120.00000000000001` 使计算间隔为 `29.999999999999986`，原断言失败；起点 `120.0` 的精确间隔为 `30.0`，用例通过。托管运行未记录实际时钟值，不能确认这就是该次触发机制。
 - 同一 PR 的独立 CI 偶发记录（不归因于 KP-210）：Gate `47619488670` 的 shard 4 job `145987098936` 中，`test_closed_actor_backlog_cannot_starve_an_open_graph` 的 `reconciled_open.wait(0.5)` 超时。精确 dev 通过，候选和 dev 的本地隔离重复各 30 PASS；同一 head 的失败作业单次重跑 job `145993154797` 也通过。#304 未改 PAC 时钟路径；根因 UNKNOWN。
+- 2026-12-07 出现记录：dev 的 push gate `e2e74aee24`（run `47931495704`）的 pytest (1) job `147021095369` 再次出现，pytest 汇总 `1 failed / 9410 passed`；用例 `test_second_node_reads_first_nodes_conversation_only_after_an_explicit_join` 第 129 行同样是空集合（`AssertionError: assert 'c.vz3gqfa37ilunlhxjgovc6clqy' in set()`）。托管运行仍没有记录时钟值：失败输出只有断言与空集合，没有起点与计算间隔。同一 gate 的 pytest (4) 另有两条红，属于 #410 的 native 回归，不归因于 KP-210。
+- 机制验证（2026-12-08）：缺陷在测试，产品不改。`test_two_node_conversation_reads.py` 的用例把时钟钉在 `swept_at + SWEEP_S`，并把这个值当成恰好一个扫描周期之后；产品的到期比较（`src/mobe/core/domain/messaging/conversations/document.py` 的 `ConversationDocuments.known_cells`，`now - swept_at >= sweep_s`）在浮点加法把和向下舍入时判为不到期，不扫描，下一行读到空集合。这样的起点落在 2 的幂之前 30.0 秒的带里（最小的一个是 16 到 32 秒那一段，比一个扫描周期窄；再往前的带比例不同）；从那一段起，带内起点有四分之一会触发（每个 binade 实测；带外各抽样 1280128 个点，无一触发）。例如 `120.00000000000001 + 30.0 = 150.0`，差为 29.999999999999986。只固定时钟起点、其余调用原用例的对照，在 dev `20605f4246` 上确定性复现：起点 `120.0` 时 20/20 通过，起点 `120.00000000000001` 时 0/20 通过。真实单调钟读数下，比例等于这些带占运行时长的份额乘以带内比例：运行 30 天的时钟约每 20541 次读取触发一次。产品影响：探针取 2^4 到 2^50 这 47 个 binade 各自的带，共 3008 个起点，钉住时刻不到期的 750 个在下一个可表示时刻全部到期，其后 64 个 double 也全部到期；所以最坏情况是某一次列表读取没有看到刚加入的会话，下一次读取即可见，不会晚一个扫描周期。更大的量级没有算。托管那次失败是否就是这个机制仍是推断，日志没有时钟值。
+- 决定（2026-12-08）：只改测试，断言不动。用例把时钟推到严格越过区间之后（`swept_at + SWEEP_S + 1.0`）；修复后两种起点各 20 次都通过（40/40）。不采用「加一个略小的数」：在 3008 个起点里有 2236 个，加出来的值与 `swept_at + SWEEP_S` 是同一个 double，并不更安全。不采用「把起点固定成 `120.0`」：那只是绕开，用例仍然假定和是精确的。
 
 ## KP-211 只改 `HOME` 跑 pytest，服务单元保护检查仍会枚举宿主账号的服务目录
 
@@ -2237,6 +2243,24 @@
 - 依据：上面列出的定义与调用点；`tests/daemon/org/test_org_join_identity.py` 的 xfail。
 - 实测：E2E-025（`contract/e2e/run-tailcat-org-invite-join.py`）在 loopback 上不登录即可加入，PASS。staging 验收按现状记录：该提交上未实现已验证的加入身份。
 - 负责人：Org Cell 线。
+
+## KP-214 actor turn 内观测到的 7 处阻塞等待尚未做环分析
+
+- 现象：KP-213 CI 硬门的运行时守卫（`MOBE_TURN_GUARD=observe`，阈值 0.5 ms）在全量 pytest（2026-12-07，dev `d15844d4d8` 上的守卫分支，`-n 4`，42 份报告，438812 个 turn）中，在 actor turn 线程上观测到下列 7 处阻塞等待，`authority.py:276` 按 actor 分两行，共 8 行：
+  - `src/mobe/core/app/state_persistence/authority.py:276`（`StatePersistenceAuthority._call`，`Event.wait`），actor `agent-registry-authority`，命中 1295 次
+  - `src/mobe/core/app/state_persistence/authority.py:276`（同上），actor `cell-reconcile-*`，命中 116 次
+  - `src/mobe/core/domain/cells/kinds/agent/state/read_port.py:194`（`AgentReadEffectPort._call`，`Event.wait`），actor `cell-reconcile-*`，命中 1 次
+  - `src/mobe/core/app/processes/orphan_processes.py:871`（`OrphanProcessAuthority._call`，`Event.wait`），actor `harness-runtime`，命中 1 次
+  - `src/mobe/core/domain/cells/kinds/org/network/status/__init__.py:84`（`BoundedProjection.result`，`Event.wait`），actor `org-cell-*`，命中 8 次
+  - `src/mobe/core/edge/adapters/storage/replicated_spaces/composition/lifecycle.py:345`（`RuntimeLifecycle._ask_lifecycle`，`Event.wait`），actor `org-cell-*`，命中 34 次
+  - `src/mobe/core/domain/messaging/inbox/actor/internal/projection.py:41`（`_SystemReply.wait`，`Condition.wait`），actor `presence`，命中 1 次
+  - `src/mobe/core/engine/effects.py:340`（`EffectLane.close`，`Thread.join`），actor `dispatch-offers`，命中 1 次；关停路径，上限 1 s；审计 §2.5 之外新观测到的位点
+- 影响：每处都在 turn 线程上等另一方完成，均带超时（观测到的单次最长 0.273 s）。若被等的一方需要排回同一个 actor 或与它成环，等待会耗尽超时，turn 期间该 actor 的其他消息也被阻塞。目前没有证据表明这 7 处成环；也没有证据排除。
+- 规避：8 行已写入 `scripts/ci/actor-turn-waits-baseline.json`，理由为「已观测、环分析待做（KP-214）」（`effects.py:340` 另注「关停路径，上限 1 s」）。基线只出不进：这些位点可以消失，不能增长；新位点不能进入基线，除非 owner 强制合并并写 override 行。
+- 依据：kp213 审计 §2.5；守卫汇总报告（`actor_turn_waits.py aggregate`/`runtime`）；t1rd 2026-12-07 裁定 `effects.py:340` 并入本条。
+- 决定：环分析排在 KP-213 修复之后。KP-213 修复会改变 org turn 内的等待（A1、A2、A5），先修再分析，避免分析对象随修复变化。分析后逐行决定修复或保留，并更新基线行与本条目。
+- 实测：上面的命中次数取自上述全量守卫运行。环分析未做（UNKNOWN）。
+- 负责人：org-cell 线（t2dp 协调）。
 
 ## KP-216 org join 重试用例偶发在重试之前就抛出 `not-a-member: supplier went offline`
 
@@ -2580,6 +2604,7 @@
 - 进展（2026-12-07，第 1 步已实施）：新增 `scripts/ci/internal_track.py` 与 `.github/workflows/internal-track.yml`，`release_tracks.py` 未改（owner 2026-10-26 裁定与 `tests/tooling/release/track/test_stable_track_pointer.py` 的守卫保留）。dev push gate 全绿后，工作流用 release App token 把 `refs/tags/internal` 快进到该 run 的 head SHA，只前进不回拨；作业条件在方案三项之外另要求 `head_repository.full_name == github.repository`。缺口清单第 1 项（推进作业）与第 3 项（推进入口）随之关闭；第 6 项（`upgrade-tracks.md` 的过时表述）已随本条目登记的提交修正；本次改动只把该行更新为自动快进的现状。上文「现象」「方案」「规避」保留为当时的记录。第 2 项（internal wheel 重发布）、第 4 项（nightly 双 E2E 晋升）、第 5 项（Release 标题与说明）仍待修。工作流在本仓库的首次真实触发与 App 推送越过 track-tags ruleset 待合入后实测（UNKNOWN）。
 - 进展（2026-12-07，第 2 步已实施）：新增 `.github/workflows/internal-publish.yml` 与 `scripts/ci/internal_publish.py`，`attach_wheel_assets.py` 增设 Release 标题。节流为每日一次：`schedule` 在 UTC 15:50（Asia/Shanghai 23:50，该时区无夏令时）触发（GitHub 的定时触发不保证准点，高峰时段可能延迟或跳过，跳过的一天由下一次运行补上），取当时的 internal SHA；是否已发布以公网 `wheel/internal/SHA256SUMS` 里五个 wheel 名的 `+g<sha7>` 为准，与 internal 一致即 `NO-PUBLISH`、不派发，清单 404 视为尚未发布，其余读取失败、清单不成形或五个名字的 stamp 不一致一律让运行失败。脚本每轮派发 wheel-release 两次（stage、publish），`track=internal` 在源码里写死，没有参数或环境变量可改；写 R2 与 Release 的仍是 wheel-release 的 publish 作业及其既有闸门，`require_current_track` 未绕过。竞速规则：stage 之后 internal 前进（已 stage 的 SHA 是新 tag 的祖先）则按新 SHA 重新 stage；publish 失败且 internal 已前进同样重新 stage；每次运行最多 3 次 stage，超过即失败并留给次日；tag 后退或分叉立即失败；tag 从不被回拨，mover 不停用。run 以派发接口返回的 id 识别并逐字段核对，清单摘要按下载得到的 `SHA256SUMS` 文件字节计算，所有等待有上限。门例外（owner 2026-12-07 批准）：`internal-publish.yml` 的 `publish` 作业是「`actions: write` 只给手工 dev 发布」这条权限门（`tests/support/ci_download/gate_scope_policy.py`）的唯一登记例外，因每日自动发布必须由定时作业派发；例外按该文件的整体形状成立——触发恰为 `schedule` 与 `workflow_dispatch`、作业条件逐字为 `github.ref == 'refs/heads/dev'`、顶层 `permissions: contents: read`、全文不引用任何 secret、只派发 internal 轨道——既有 6 对授权（`release-tag.yml` 的 tags、releases、dispatch，`wheel-release.yml` 的 admit、publish，`pypi-publish.yml` 的 candidate）及其条件不变，仍要求触发恰为 `workflow_dispatch`。缺口清单第 2 项（internal wheel 重发布作业）随之关闭；第 5 项中 internal 的标题部分关闭：资产替换成功后 Release 名称设为 `internal @ <构建 SHA 前 8 位>`，已是该名称不改，dry-run 只打印，Release 说明正文仍不更新，nightly 标题仍为固定名称。第 4 项（nightly 双 E2E 晋升）仍待修。定时触发、由 `GITHUB_TOKEN` 派发的 run 通过 wheel-release 的 admit、以及 stage 与 publish 的真实时长和竞速，待合入后实测（UNKNOWN）。
 - 进展（2026-12-08，第 2 步首次实测假绿，已修）：现象：`internal-publish.yml` 首次 `workflow_dispatch` 的 run 显示 success，但发布步骤 0.2 秒结束、零输出、没有派发 wheel-release；没有写入发生，R2 与 Release 未变。根因：`scripts/ci/internal_publish.py` 没有 `if __name__ == "__main__":` 入口，工作流以 `python scripts/ci/internal_publish.py` 执行文件，文件只定义函数即以 0 退出；`tests/tooling/release/publish/test_internal_publish.py` 全部 import 模块后直接调 `run()`/`main()`，没有一条按工作流的方式执行文件，变异测试与审阅都看不到。修法：补上入口；新增 `tests/tooling/release/publish/verify/test_internal_publish_entry.py`，从工作流 `run:` 步骤读出命令原样以子进程执行（`gh`、公网清单、git remote 均为本地替身），无入口时红、有入口时绿；新增 `tests/tooling/ci/workflow/test_run_scripts_have_entry_points.py`，对全部工作流 `run:` 的 Python 脚本做入口结构断言（ast 判定，集合非空且含已知脚本），在 dev `99819de1` 上只报 `internal_publish.py` 一个。教训：新增被工作流执行的脚本，至少一条测试按工作流命令执行文件，import 后调函数的测试看不到缺入口；首次实测读步骤输出而非只看作业结论，success 而无预期输出行即失败。修复合入后的真实 `workflow_dispatch` 实测待补（UNKNOWN）。
+- 进展（2026-12-08，第 2 步实测 2）：internal=797721ce；stage 47955276596 与 publish 47956690154 均由 GITHUB_TOKEN 派发并过 admit、success；R2 五个 wheel `+g797721c`，Release 名 `internal @ 797721ce`，隔离 Linux 安装通过；时长 stage ≈9.5 min、publish ≈1.5 min；发布器 run 47955224980 因派发后首读 404 失败（现象：publish 派发后同一秒首读，`gh api` 读 `actions/runs/47956690154`，gh 的 stderr 为 `gh: Not Found (HTTP 404)`、退出 1，`read_run` 抛 `CalledProcessError`，发布器以 traceback 退出 1，没写 summary 与 `published=`；publish run 自身随后 success，R2 与 Release 已更新。根因：run 由派发接口返回 id，刚派发时该 id 尚不可读，而发布器把任何 gh 失败都当作立即失败，首读 404 即崩；stage 的首读恰好赢了同一竞速。修法：只对「本次等待中尚未成功读到过」的 run 容忍 HTTP 404，且仅当 gh 退出 1 且 stderr 恰为那一行；按 `POLL_SECONDS` 重读，上限 `MAX_UNSEEN_READINGS = 8`，即第 8 次 404 失败、其间 7 次等待共 3.5 分钟，计入 `MAX_POLLS`；读到过之后的 404 与其它任何失败——非 404 的 gh 失败、超时、JSON 错——照旧立即失败；gh 的 stderr 原样写回，不吞），定时触发首次实测待 2026-12-08 15:50Z（UNKNOWN）。
 - 负责人：发布线。
 
 ## KP-260 强制 DERP 时 Tailcat 服务端重绑后关闭挂起
@@ -2756,10 +2781,15 @@
 - 现象：`mobe doctor` 的 route-session 检查（`src/mobe/cli/commands/doctor/route_session.py`）用 `services._mobe_home() / "state" / "logs" / "daemon.jsonl"` 读日志；文件打不开就返回 `None`。日志实际写在 `services._state_dir() / "logs"`：`HARNESS_STATE_DIR` 设了就用它，否则才是 `<MOBE_HOME>/state`。两者不一致时检查读不到文件，route-session 这一行既不 ok 也不 fail，直接不在报告里。`mobe log` 用的是后者，同一个 `mobe doctor` 里两条路径对「日志在哪」的理解不一致。
 - 影响：state 与 home 并列是仓库的一等布局（`src/mobe/cli/commands/common/support.py` 的 `_state_dir` 文档：单元 conftest 的 autouse 夹具、E2E `IsolatedDaemon`）；`contract/cli-blackbox/run.py` 的隔离运行也把 `HARNESS_STATE_DIR` 指到独立的 state 目录。这些环境下 route-session 该报 fail 时静默不出现。默认安装（`<MOBE_HOME>/state`）不受影响。
 - 规避：把 state 目录放在 home 之内（不设 `HARNESS_STATE_DIR`），或直接运行 `mobe log --component daemon --level error`，在输出里找 `errorCode` 是 `ROUTE_IO_FAILED` 的记录。
-- 决定：待修，已裁定要修（t1rd 2026-12-08）：这是「该报 fail 却静默不出现」的真缺陷，不是测试问题。修法是检查改用与 `mobe log` 同一个 state 目录解析（`_state_dir()`，`HARNESS_STATE_DIR` 优先），不另写路径拼接；先红（外置 state 布局 + 一条新的 `ROUTE_IO_FAILED` → 必须出 fail 行）后绿；与 KP-295 在同一个 PR 里，各自独立提交，排在 KP-289 之后。登记时未实施。
+- 决定：已修复（t1rd 2026-12-08 裁定并排期，t26d 2026-12-08 修）。这是「该报 fail 却静默不出现」的真缺陷，不是测试问题。检查改用与 `mobe log` 同一个 state 目录解析（`get_services()._state_dir() / "logs" / "daemon.jsonl"`，`HARNESS_STATE_DIR` 优先），不另写路径拼接；`home` 参数去掉（产品里唯一调用 `doctor/commands.py` 本来就不传，留着它就是第二条路径解析），测试改设 `HARNESS_STATE_DIR`。healed（warn）行的 action 同一提交里改成 fail 行的形式（`mobe log --component daemon --level error`，description 点名 `ROUTE_IO_FAILED`）；它原来是 `grep 'ROUTE_IO_FAILED' <这次检查读到的文件>`。与 KP-295 在同一个 PR 里，各自独立提交。
+- 修复验证（2026-12-08，基线 `5ffd352c5e`，即 #427 的头）：
+  - 红（最终的测试文件放在干净的基线检出 `5ffd352c5e` 上，只拷两个测试文件，`src` 零改动）：12 failed / 55 passed。三例各自红在一处（两例新测试红在目录上，一例改写的测试红在命令文本上）：`test_route_session_reads_the_state_directory_the_log_command_reads`（`MOBE_HOME` 与 `HARNESS_STATE_DIR` 指向两个目录，日志里一条 `ROUTE_IO_FAILED`，不带参数调用）`assert None is not None`；`test_route_session_failure_outside_the_home_reaches_the_whole_report`（同一布局，经 `_doctor_result()`，daemon 报运行）`[] == ['fail']`；`test_route_session_healed_row_names_the_log_to_read` 在 `"grep 'ROUTE_IO_FAILED' …" == 'mobe log --component daemon --level error'` 上红。另 9 例是迁移后的旧测试（8 例在 `test_route_session.py`、1 例 fail 行 action 测试），它们现在走 `HARNESS_STATE_DIR`，基线不读它，所以没有行。只加新测试、旧测试尚未迁移时是 3 failed / 64 passed。
+  - 绿：67 passed（修复与迁移后的测试在同一棵树上）。
+  - 没有修复也通过的：`test_route_session_still_reads_the_default_layout`（不设 `HARNESS_STATE_DIR`，日志在 `<home>/state/logs`）与 `test_route_session_doctor_check_is_unjudged_without_a_log`，它们是护栏，不是红。
+  - 证据 `/var/tmp/t26d-kp294/evidence/` 下的 `kp294-red-final.summary`、`kp294-red2.summary`、`kp294-green2.summary`。
+  - 真实 CLI（隔离 home、无 daemon，`env -i`）：action 的命令 `mobe log --component daemon --level error` 在 state 与 home 并列的布局下 exit 0、2 条（其中 `errorCode` 是 `ROUTE_IO_FAILED`）；默认布局（不设 `HARNESS_STATE_DIR`）同样 2 条；对照——日志只放在 `<home>/state/logs` 而 `HARNESS_STATE_DIR` 指向别处——`entries: (none)`，这正是修复前这个检查读的位置。无 daemon 的 `mobe doctor --json` 到不了 route-session（该行只在 daemon 运行时构造，rc=1），所以整份报告的行为以测试里经 `_doctor_result()` 的那一例为准。证据 `kp294-live.log`。
 - 依据（实测，2026-12-08）：隔离 home、无 daemon、`MOBE_HOME=<root>/home`、`HARNESS_STATE_DIR=<root>/state`，真实日志里放一条当时的 `ROUTE_IO_FAILED`：doctor 的默认调用返回 `None`；同一次调用把日志所在目录当 `home` 传入（文件存在）返回 `fail`。脚本 `/var/tmp/t26d-kp285/route_state_dir_probe.sh`，输出 `/var/tmp/t26d-kp285/evidence/route-state-dir-probe.log`；同一结论在 `/var/tmp/t26d-kp289/evidence/route-probe-kp294-295.log` 的第一段。那一行不在 #423 的改动里（#423 的 head `f692c49d8a` 上它就是这样）。`contract/cli-blackbox` 下没有任何文件点名 route-session，所以没有检查因此变红。
-- 修的时候要注意的：现有 9 例测试（`test_route_session.py`）与 `test_doctor_actions.py` 的 2 例都给这个函数传一个目录并依赖它表示 home；修复要保住这个参数的含义，或在同一个 PR 里改这些调用。
-- 负责人：CLI 契约线（doctor 所在模块）。登记人：t26d（2026-12-08，t1rd 裁定）。
+- 负责人：CLI 契约线（doctor 所在模块）。登记人：t26d（2026-12-08，t1rd 裁定）；修复 t26d（2026-12-08）。
 
 ## KP-293 `test_windows_import_smoke.py` 的子解释器往源码树写 `.pyc`
 
@@ -2773,14 +2803,40 @@
 - 修复验证：新增 `test_the_import_smoke_leaves_no_bytecode_under_src`，数一次 import 前后 `src` 下的 `.pyc`。只把这条测试注入未改动的文件：1 failed，`assert 1924 == 0`；加上 `-B` 后 1 passed，`src` 下 0 个。整个文件在修复后 3 passed（两条原有测试不受 `-B` 影响），外层环境带与不带 `PYTHONDONTWRITEBYTECODE` 各跑一次：带变量时 `src` 下 before 0 / after 0；不带时 after 1,165，全部来自外层 pytest 进程（见上一条），新测试在这两种环境下都通过，因为它数的是子进程那一次 import 前后的差。证据 `/var/tmp/t26d-kp289/evidence/` 下的 `red-final-pyc.log`、`kp293-green.summary`、`kp293-file-set.summary`、`kp293-file-unset.summary`。
 - 负责人：测试基础设施线（`tests/tooling/architecture/platform`）。登记人：t26d（2026-12-08，t1rd 裁定）；修复 t26d（2026-12-08）。
 
-## KP-295 route-session 检查读到「合法 JSON 但不是对象」的日志行时抛 `AttributeError`
+## KP-295 route-session 检查被一行它没料到的日志弄崩：非对象行抛 `AttributeError`，无时区的 `ts` 抛 `TypeError`
 
-- 现象：`src/mobe/cli/commands/doctor/route_session.py` 的 `_route_session_doctor_check` 对每行做 `json.loads` 后直接 `item.get("ts")`。`json.loads` 抛错（非 JSON）与 `ts` 缺失或不是字符串这两种情况都处理了，但一行是合法 JSON 而不是对象时（裸字符串、数字、数组、`null`、`true`），`item` 没有 `.get`，抛 `AttributeError: '<type>' object has no attribute 'get'`。`mobe log` 的读取器（`src/mobe/cli/commands/log/history.py` 的 `_is_log_entry`）对这五种都返回 False 并跳过，同一个文件在两条命令里的处理不一致。
-- 影响：`_doctor_result` 只捕获 `services.CliError` 与 `ipc_errors.TransientDaemonError`，这个调用又在 `try` 之内、且只在 daemon 运行时才执行。按代码读，daemon 日志里出现这样一行之后，整条 `mobe doctor` 以 traceback 失败，其它检查的结果一并丢失。函数级行为已实测；端到端没有测（需要运行中的 daemon）。
-- 规避：从 `daemon.jsonl` 里删掉那一行。daemon 的日志写入器（`src/mobe/kernel/impl/log/__init__.py` 的 `log()`）每条记录都是先组成对象再 `json.dumps`，它自己不会写出这样的行。
-- 决定：待修，已裁定要修（t1rd 2026-12-08）：按 `mobe log` 的 `_is_log_entry` 同一判定跳过，不另写一套；先红后绿。与 KP-294 是同一个函数，放在同一个 PR 里作为独立提交，省一轮 CI。
-- 依据（函数级实测，2026-12-08）：日志目录传对之后，五种非对象行各自与一条 `ROUTE_IO_FAILED` 记录并置：五种都 `RAISES AttributeError`，`_is_log_entry` 对它们都是 False；非 JSON 行、没有 `ts` 的对象、`ts` 不是字符串的对象，现有代码都已处理；对象内字段类型不对（`event` 是列表或 `null`、`ts` 是列表、`errorCode` 是对象）不抛错。脚本 `/var/tmp/t26d-kp289/route_probe.py`，输出 `/var/tmp/t26d-kp289/evidence/route-probe-kp294-295.log` 的第二、三段。登记时未实施。
-- 负责人：CLI 契约线（doctor 所在模块）。登记人：t26d（2026-12-08，t1rd 裁定）。
+- 现象：`src/mobe/cli/commands/doctor/route_session.py` 的 `_route_session_doctor_check` 对每行做 `json.loads` 后直接 `item.get("ts")`。`json.loads` 抛错（非 JSON）与 `ts` 缺失或不是字符串这两种情况都处理了，但有两种没处理：
+  - 一行是合法 JSON 而不是对象（裸字符串、数字、数组、`null`、`true`），`item` 没有 `.get`，抛 `AttributeError: '<type>' object has no attribute 'get'`。
+  - 一行是对象、`ts` 能解析但没有时区（如 `2026-12-08T00:00:00`），检查把它和带时区的 cutoff 比较，抛 `TypeError: can't compare offset-naive and offset-aware datetimes`。这一形态登记时没写，修的时候实测到（t1rd 2026-12-08：并进 KP-295，不另登；目标是任何形状的日志行都不能让 doctor 崩）。
+  `mobe log` 的读取器（`src/mobe/cli/commands/log/history.py` 的 `_is_log_entry`）对这两类都返回 False 并跳过，同一个文件在两条命令里的处理不一致。
+- 影响：`_doctor_result` 只捕获 `services.CliError` 与 `ipc_errors.TransientDaemonError`，这个调用又在 `try` 之内、且只在 daemon 运行时才执行。按代码读，daemon 日志里出现这样一行之后，整条 `mobe doctor` 以 traceback 失败，其它检查的结果一并丢失。登记时只测到函数级；修复的测试经 `_doctor_result()`（daemon 报运行）走了一遍整份报告，真实 daemon 上的端到端没有测。
+- 规避：从 `daemon.jsonl` 里删掉那一行。daemon 的日志写入器（`src/mobe/kernel/impl/log/__init__.py` 的 `log()`）每条记录都是先组成对象再 `json.dumps`，`ts` 由 `datetime.now(UTC)` 写出，它自己不会写出这样的行。
+- 决定：已修复（t1rd 2026-12-08 裁定并排期，t26d 2026-12-08 修）。按 `mobe log` 的 `_is_log_entry` 同一判定跳过，不另写一套；`ts` 的解析与「带不带时区」也用 `mobe log` 读取器已有的 `_entry_timestamp`，不在 route-session 里另写。与 KP-294 是同一个函数、同一个 PR，各自独立提交。
+- 修法：`json.loads` 之后 `when = _entry_timestamp(item) if _is_log_entry(item) else None`，`when is None` 或早于窗口的行跳过。原来是文件里自带的一个 `parse()`。随之收敛一处：判断 heal 时 `item.get("level") in (None, "info")` 改成 `== "info"`，因为不带 `level` 的行现在整条被跳过，`None` 那一支走不到了。
+- 变窄的部分（裁定可以接受）：没有 `level` 或 `component` 的对象行以前会计入，现在不计入，route-session 数的条目与 `mobe log` 显示的条目是同一个集合。真实日志不受影响：两个事件都经 kernel 的同一个写入器，它总是写 `level` 与 `component`（`daemon.lifecycle.operation.failed` 是 error 级、`component="daemon"`；`inbox.fetch_receipt.publish_failed` 是 warn 级、`component="inbox"`）。
+- `mobe log` 自己要不要修：不用。实测 `_read_log_history()` 遇到无时区的 `ts` 不出错，`_entry_timestamp` 返回 None，该行计入 `skipped`（日志 5 行：2 条显示、3 行跳过，其中一行就是无时区 `ts`）。证据 `/var/tmp/t26d-kp294/evidence/log-naive-ts.log`。
+- 修复验证（2026-12-08，基线是 KP-294 的提交 `c979d7525a`）：
+  - 红（最终的测试文件放在干净的 `c979d7525a` 检出上，只拷两个测试文件，`src` 零改动）：8 failed / 67 passed。非对象行 5 种各红在 `AttributeError`（str、int、list、NoneType、bool）；无时区 `ts` 红在 `TypeError: can't compare offset-naive and offset-aware datetimes`；缺 `component` 的 `ROUTE_IO_FAILED` 红在出了一条 `mobe log` 不显示的 fail 行；经 `_doctor_result()` 的一例红在 `AttributeError`。
+  - 绿：75 passed。
+  - 「同一判定」写成了断言：测试里直接调 `mobe log` 的 `_read_log_history()`，断言它显示的事件与 route-session 计入的一致（非对象行与无时区行这两种：显示 1 条、计入 1 条；缺 `component`：显示 0 条、不出行）。
+  - 现有测试手写的条目原来不带 `level`、`component`（19 条都不满足 `_is_log_entry`，AST 数过），同一提交里按发出点补齐：failed 是 `error`/`daemon`，settled 是 `info`/`daemon`，inbox 是 `warn`/`inbox`；「error 级的 settled 不算 heal」那一例的 `level` 保持 `error`。补齐后的旧条目在未改动的产品文件上仍全部通过，说明补键没有改变旧测试的判定。
+  - 证据 `/var/tmp/t26d-kp294/evidence/` 下的 `kp295-red-final.summary`、`kp295-green1.summary`；崩溃形态的实测 `/var/tmp/t26d-kp289/evidence/kp295-malformed-lines.log`。
+- 依据（函数级实测，2026-12-08）：日志目录传对之后，五种非对象行各自与一条 `ROUTE_IO_FAILED` 记录并置：五种都 `RAISES AttributeError`，`_is_log_entry` 对它们都是 False；非 JSON 行、没有 `ts` 的对象、`ts` 不是字符串的对象，现有代码都已处理；对象内字段类型不对（`event` 是列表或 `null`、`ts` 是列表、`errorCode` 是对象）不抛错。脚本 `/var/tmp/t26d-kp289/route_probe.py`，输出 `/var/tmp/t26d-kp289/evidence/route-probe-kp294-295.log` 的第二、三段。
+- 负责人：CLI 契约线（doctor 所在模块）。登记人：t26d（2026-12-08，t1rd 裁定）；修复 t26d（2026-12-08）。
+
+## KP-296 `test_route_session.py` 自己不装 CLI 组合根，单跑这个文件时 9 例全部失败
+
+- 现象：`tests/shell/cli/lifecycle/doctor/test_route_session.py` 经 `_doctor_result()` 与 `_route_session_doctor_check()` 调用 `get_services()`，但文件自己不装 CLI 的组合根（`src/mobe/cli/runtime/entry.py`）。同一个 pytest 进程里只要有别的文件在模块顶层 `import mobe.cli.runtime.entry`，组合根就被顺带装上，它就是绿的（实测：与同目录的 `test_doctor_actions.py` 同一次运行）。单独运行这一个文件时 9 例全部失败，报 `RuntimeError: mobe.cli.commands.common.services: CLI services are not installed; run the composition root or install a test double`。
+- 影响：这个文件自己的 9 例能不能通过，取决于同一进程里别的文件有没有先装上组合根，而不取决于它自己。单独跑它（`pytest <这一个文件>`、按 `-k` 收窄、IDE 里点单例）得到 9 例全红，读起来像产品坏了；反过来，以后若没有别的文件再顺带装组合根，这 9 例会在同一次运行里一起变红，而失败原因指向的是哪个文件先被导入。其它文件不受影响。
+- 规避：与 `test_doctor_actions.py` 一起跑，或在同一进程里先跑任何一个在顶层导入 `mobe.cli.runtime.entry` 的测试文件。
+- 决定：已修复（t1rd 2026-12-08 裁定：登记并顺手修，作为 KP-294/295 那个 PR 里第三个独立提交，只改测试）。修法是让这个文件自己装好组合根，用的是别的文件用的同一行写法（模块顶层 `import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)`，修之前仓库里已有 195 个测试文件带这一行），不复制安装逻辑，也不另写夹具。
+- 发现经过：基线上这个文件就没有这一行（`git show 5ffd352c5e:<文件>` 里 `runtime.entry` 零命中），KP-294 与 KP-295 的提交里也没有。修 KP-295 时在工作副本里一度加过这一行，随后当成「多余的」拿掉了，文件只在与 `test_doctor_actions.py` 同一次运行里通过；单跑时 20 例全部红在同一条 `RuntimeError` 上，那一次红因此无效（`kp295-red1.summary`）。回头在干净的基线 `5ffd352c5e` 上单跑未改动的文件，才量到原本就有的 9 例。
+- 修复验证（2026-12-08）：
+  - 红（基线）：干净的基线检出 `5ffd352c5e`（`git status` 零改动），单跑未改动的 `test_route_session.py`：9 failed / 0 passed，9 例全红在 `CLI services are not installed`。证据 `/var/tmp/t26d-kp294/evidence/kp296-red-base.summary`。
+  - 红（加这一行之前）：这个提交的父提交 `f8297c738d`（即 KP-295 的提交）干净检出，单跑这个文件，20 failed / 0 passed，20 例全红在同一条 `RuntimeError` 上。证据 `kp296-red-parent.summary`。（变基之前在 `eba5cd80e5` 上量过同样的 20 failed / 0 passed，`kp296-red1.summary`。）
+  - 绿：只加这一行之后，带上本条登记的提交上单跑，20 passed（`kp296-green-final.summary`）；红与绿两个提交在测试文件上的差异恰好是这一行（`git diff`：1 insertion）。
+- 依据（实测，2026-12-08）：`git grep -l 'import mobe.cli.runtime.entry' -- tests` 在父提交 `f8297c738d` 上命中 195 个文件（加上本文件是 196 个）。`tests/shell/` 下带这一行的 conftest 只有 `tests/shell/cli/users/provider/conftest.py`，它只管那个子目录，对 `lifecycle/doctor/` 不生效；`tests/conftest.py` 里与组合根有关的夹具是给真实 daemon 用的，不是 CLI 组合根。`test_doctor_actions.py` 是同一目录里带这一行的文件之一。
+- 负责人：测试基础设施线（`tests/shell/cli/lifecycle/doctor`）。登记人：t26d（2026-12-08，t1rd 裁定）；修复 t26d（2026-12-08）。
 
 ## KP-292 `mobe doctor` 里判定依赖 daemon 数据的行在 CLI 里判定并生成 action，daemon 只给原始数据
 
@@ -2790,3 +2846,48 @@
 - 决定：待修，结构债，只登记不实施（t1rd 2026-12-08 裁定）。方向：凡是判定依赖 daemon 数据的行（maintenance-tick、pac-gc、lark-inbound、model_catalog、zenoh、org.network），判定与 action 由 daemon 在响应里给出，CLI 只渲染。离线行（`names`、`upgrade_steps` 的无 daemon 路径）留在 CLI，因为 doctor 要能在 daemon 不在时诊断。设计另行排期，不与 KP-285 同一个 PR。
 - 依据：KP-285 修复时核对的事实（doctor 检查全部在 CLI，见该条的「修复时的更正」）；t1rd 2026-12-08 裁定原话。
 - 负责人：待排期（设计阶段确定）；登记人：t26d（2026-12-08，t1rd 裁定）。
+
+## KP-297 进程 umask 为 002 时，自己造 supervisor unit 文件的测试失败（第一批 12 例、第二批 14 例）；umask 022 下全过，CI 绿
+
+- 现象：下面 12 例在 umask 为 002 的进程里稳定失败，在 umask 为 022 的进程里全部通过，同一棵树、同一条命令，只换 umask 结果就反过来（实测见「依据」）。
+  - `tests/shell/cli/daemon/test_supervisor_routing.py`：`test_start_with_installed_service_asks_the_supervisor`、`test_endpoint_overrides_cannot_reach_a_supervised_launch`、`test_daemon_stop_with_installed_service_stops_the_supervisor`（3 例）。
+  - `tests/shell/cli/lifecycle/service/test_stop_routing.py`：`test_a_loaded_unit_beside_a_detached_daemon_is_stopped_so_it_cannot_relaunch`、`test_installed_unit_with_a_supervised_daemon_stops_through_the_manager`（各 `[systemd]`、`[launchd]`，共 4 例），`test_the_epoch_fence_travels_with_the_ipc_stop_of_a_detached_daemon`（1 例）。
+  - `tests/shell/cli/lifecycle/service/test_same_installation_stop.py`：`test_stop_by_the_console_script_spelling_goes_through_the_manager`（`[systemd]`、`[launchd]`，2 例）。
+  - `tests/shell/cli/lifecycle/service/test_stop_unattributed_fields.py`：`test_an_attributable_unit_stopped_by_custody_has_no_restart_fields`（`[systemd]`、`[launchd]`，2 例）。
+  - 失败形态：stop 一侧是 `assert [] == [('systemctl', '--user', 'stop', …)]` 或 `assert [] == [('launchctl', 'bootout', …)]`（supervisor 没被调用），以及 `DID NOT RAISE … CliError`（本应 `DAEMON_EPOCH_MISMATCH`）；start 一侧是 `the CLI spawned a daemon beside the installed supervisor`。
+  - 第二批 14 例（修复第一批之后，t1rd 要求查清同一机理的范围时找到，都在 `tests/daemon/application/composition/service/` 下）：
+    - `test_service_supervision.py`（9 例）：`test_a_derived_home_addresses_its_own_unit_everywhere`、`test_a_foreign_labelled_launchd_job_is_found_and_restarted`、`test_reconcile_stops_stray_reinstalls_with_backup_and_verifies_pid`、`test_service_custody_requires_safe_filesystem_ownership`（`[unit-mode-unit-permissions-unsafe]`、`[unit-owner-unit-owner-mismatch]`）、`test_supervised_restart_can_use_a_longer_custody_timeout`、`test_supervised_restart_reports_lost_when_socket_pid_is_not_job_or_child`、`test_supervised_restart_uses_launchd_and_verifies_serving_pid`、`test_systemd_restart_rejects_a_direct_child_of_the_manager_job`。
+    - `install_startup/test_startup_progress.py`（3 例）：`test_a_job_that_ran_and_exited_is_lost_within_the_short_grace[True]`、`test_an_unchanged_install_during_a_start_waits_and_changes_nothing`、`test_rewriting_a_loaded_unit_succeeds_after_a_14_second_start`。
+    - `test_daemon_service.py`（1 例）：`test_default_and_derived_homes_own_distinct_units_and_uninstall_removes_only_its_own`。
+    - `venv_program/test_venv_program.py`（1 例）：`test_lost_custody_after_replacing_a_unit_restores_the_previous_one`。
+    - 共同原因与第一批相同：`_ownership_reason()` 因 unit 目录或 unit 文件带组可写位返回不安全原因，unit 被判为不归属。
+- 影响：这 12 例测的是「装了 per-user 服务时 start/stop 必须经 supervisor」，在 umask 002 的开发机上读起来像路由坏了，其实是夹具造出来的 unit 目录被判为不安全。只影响这 12 例的本地读数；产品行为不受影响（见「依据」里产品自己写 unit 的方式）。这 12 例里的 9 例（`tests/shell/cli/lifecycle/service/` 下的）在 #423 的 PR 正文里已经记过：基线与分支上都是 219 passed / 9 failed，当时没有定位；`test_supervisor_routing.py` 的 3 例是这次整个 `tests/shell/cli` 目录跑下来新看到的。
+- 规避：修复前，跑测试的进程用 umask 022（`umask 022` 后再跑 pytest），这 12 例即全部通过；修复后不再需要。
+- 决定：已修复，只改测试（t1rd 2026-12-08 裁定选 (a)）。登记时先只登记；随后裁定在两个方向里选「测试造 unit 目录与文件时按产品自己的写法固定权限」，不选「在夹具里固定 umask」，不改进程 umask。第二次裁定（t1rd 2026-12-08）：同一机理另有 14 例，在 `tests/daemon/application/composition/service/` 下；同法再出一个提交，只改这些测试里造 unit 的夹具（`mkdir(mode=0o700)` + `chmod(0o644)`，按产品写法），不改进程 umask。
+- 修复：三个夹具（`test_supervisor_routing.py` 的 `_manager`、`test_stop_routing.py` 的 `stop_env` 里的 `build`、`test_same_installation_stop.py` 的 `_install_unit`）把 `mkdir(parents=True)` 改为 `mkdir(parents=True, mode=0o700)`，`write_text` 之后加 `unit_path.chmod(0o644)`，与产品 `_atomic_write` 的写法相同。`mode=0o700` 经 umask 002 或 022 过滤后都仍是 0700，`chmod` 不受 umask 影响，所以读数不再随跑测试的进程 umask 变。`test_stop_unattributed_fields.py` 经 `_install_unit`、`tests/shell/gui/lifecycle/service/test_gui_never_installs_service.py` 经 `_manager` 一并修好（后者 2 例登记时没有列入，修复时用 `git grep` 找调用方时找到，失败原因相同）。
+- 第二批的修复（9 处，4 个文件，都在 `tests/daemon/application/composition/service/` 下；写法同上，新建目录加 `mode=0o700`，新写的 unit 文件之后加 `chmod(0o644)`）：
+  - `test_service_supervision.py` 5 处：`manager()` 夹具；`test_systemd_restart_rejects_a_direct_child_of_the_manager_job` 里自建的 systemd unit（它不经 `manager()`）；`test_a_foreign_labelled_launchd_job_is_found_and_restarted` 里的 `foreign_plist`（所在目录由 `manager()` 建好，只缺文件的 `chmod`）；`test_a_derived_home_addresses_its_own_unit_everywhere` 里的 `systemd_service` 与 `launchd_service` 两个 unit（`mkdir` 带 `exist_ok=True`，同样加 `mode=0o700`）。
+  - `install_startup/test_startup_progress.py` 2 处：`preinstall` 辅助函数；`test_an_unchanged_install_during_a_start_waits_and_changes_nothing` 的函数体。
+  - `test_daemon_service.py` 1 处：`test_default_and_derived_homes_own_distinct_units_and_uninstall_removes_only_its_own` 里的循环；同时删掉循环之前那一行不带 `mode` 的 `default.unit_path.parent.mkdir(parents=True, exist_ok=True)`，否则目录已按 umask 建好，循环里带 `mode` 的 `mkdir(exist_ok=True)` 不再起作用。
+  - `venv_program/test_venv_program.py` 1 处：`test_lost_custody_after_replacing_a_unit_restores_the_previous_one`。
+  - `test_service_custody_requires_safe_filesystem_ownership` 的 `[unit-owner-…]`、`[unit-mode-…]` 两例：测试先用 `manager()` 装一个正常 unit，再只弄坏它要测的那一样（文件属主或文件权限）。`_ownership_reason()` 先查目录再查文件，umask 002 下目录先被判不安全，拿到的是目录级原因；夹具修好后目录是 0700，两例回到各自期望的文件级原因。`[directory-…]` 两例由测试自己改目录，含义不变。
+  - 同一批文件里没有改的写法（不属于这 14 例，umask 002 下都通过）：`test_daemon_service.py` 的 `test_uninstall_refuses_a_mobe_home_outside_the_operating_home` 与 `_collision_manager` 的 `local_unit=True` 分支；`venv_program/test_venv_program.py` 的 `test_reverting_an_install_that_changed_nothing_touches_nothing`。后者与那个失败例写法相同，属于同一隐患，这里只记录。
+  - `test_home_isolation.py::test_failloud_environment_isolates_home_and_xdg` 在 umask 002 与 022 下都失败，原因是工作树里没有 `.venv/bin/mobe`，与 umask 无关；t1rd 裁定不处理。
+- 机制（读代码并实测）：`ServiceManager.inspect()` 的 `attributed` 要求 `_ownership_reason()` 返回 None，而它在 `posix_metadata_enforced()` 为真时检查 unit 目录与 unit 文件的属主和权限位，目录或文件带组可写/其他可写位（`st_mode & 0o022`）就返回 `unit-directory-permissions-unsafe` 或 `unit-permissions-unsafe`。`installed_supervisor()`（`src/mobe/cli/commands/daemon/service.py`）遇到 `attributed is not True` 返回 None。`mobe daemon stop`（`src/mobe/cli/commands/common/daemon_stop.py` 的 `_stop_daemon_for_operator`）拿到 None 就走 IPC `shutdown` 而不调 supervisor，所以 fake runner 的 `mutations()` 是空的、`ipc == [("shutdown",)]`；带 `expected_epoch` 的调用没有 supervisor 可问，也就没有 `DAEMON_EPOCH_MISMATCH` 那条拒绝路径。start 一侧（`daemon_start.py`）拿到 None 就走 CLI 自己 spawn。`test_supervisor_routing.py`、`test_stop_routing.py`、`test_same_installation_stop.py` 三个文件用不带 `mode` 的 `mkdir(parents=True)` 和 `write_text` 造 unit 目录与文件，权限位由进程 umask 决定：umask 002 得到目录 0775、文件 0664，被判不安全；umask 022 得到 0755、0644，通过。`test_stop_unattributed_fields.py` 自己不造 unit，它从 `test_same_installation_stop.py` 导入 `_install_unit`（同一处 `mkdir(parents=True)` 与 `write_text`）造；同文件里那几例本来就期望 `attributed is False` 的（foreign unit），在 umask 002 下照样通过。
+- 与原推断的关系：登记前 t1rd 的初步线索是「powerstation 宿主有 `systemd --user` 会话，CI 没有」，这是推断。登记时写明：实测不支持这个线索。
+  - 测试不碰真实会话：`status()` 里的 supervisor 命令（`systemctl --user show`、`loginctl`、`launchctl`）都经 `ServiceManager` 的 `runner` 发出，三个文件里送进 `ServiceManager` 的 `runner` 都是假的（`FakeRunner`、`ManagerFake`）。
+  - 把会话变量从环境里拿掉也一样红：pytest 用 `env -i` 启动，只给 `PATH`、`HOME`、`PYTHONPATH`、`PYTHONDONTWRITEBYTECODE`，子进程里 `XDG_RUNTIME_DIR`、`DBUS_SESSION_BUS_ADDRESS`、`USER`、`LOGNAME` 都没有设置（`kp297-env-i.log`），umask 002 下仍是 12 failed / 24 passed。
+  - 差别是进程 umask：这台机器上 agent 进程链的 umask 是 002。
+- 依据（实测，2026-12-08；证据在 `/var/tmp/t26d-kp294/evidence/`）：
+  - 四个文件单跑，串行，`env -i`：干净基线 `5ffd352c5e` 上 umask 002 → 12 failed / 24 passed，umask 022 → 36 passed（`kp297-base-002.summary`、`kp297-base-022.summary`）；`intg/t26d-fixes` 头 `fc3976999f`（即 dev `b2d8103010` 加 KP-294/295/296 三个提交）上同样 002 → 12 failed / 24 passed，022 → 36 passed（`kp297-umask-002.summary`、`kp297-umask-022.summary`）。
+  - CI 同款参数（`-n 4 --dist=loadfile`）：umask 002 → 12 failed / 24 passed，umask 022 → 36 passed（`kp297-xdist-002.summary`、`kp297-xdist-022.summary`），所以「本地串行、CI 并行」不是差别所在。
+  - 12 个失败用例的完整 id 在三次运行里逐一相同：umask 002 的单跑、intg 头上的单跑、干净基线上整个 `tests/shell/cli` 目录的一次运行（后者 12 failed / 1879 passed，`kp296-svc-shellcli.log`）。id 对照文件 `ids-umask002.txt`、`ids-intghead.txt`、`ids-shellcli.txt`。
+  - 机制直测：同一个探针在 umask 002 下得到目录 0775、文件 0664、`_ownership_reason` 为 `unit-directory-permissions-unsafe`、`attributed` 为 False；umask 022 下 0755、0644、None、True（`kp297-modes-002.log`、`kp297-modes-022.log`，探针 `/var/tmp/t26d-kp294/probe_dir_modes.py`）。
+  - CI 绿是直接读到的：#427 头 `bd86012e38` 的 gate 运行 `47962693939` 的 JUnit 里这 12 例全部 `passed`（分在 shard 1、2、3），四个 shard 0 failure、0 error（`ci-junit-47962693939/summary.txt`）。这次运行的四个测试文件与它们测的产品目录，和 dev 头 `b2d8103010` 上的逐字节相同（`kp297-blobs-cigreen-vs-devtip.log`）。
+  - 没有直接测到的：CI runner 进程的 umask。CI 日志里没有打印 umask 的行；仓库里唯一设 umask 的 CI 脚本是 `scripts/ci/ci-ensure-rust.sh`（E2E 构建 wheel 用，在自己的脚本进程里 `umask 077`），pytest step 的命令行是直接起 pytest，不经它。按「本地 umask 022 时 36 例全过、与 CI 结果一致」推断 CI 的 umask 是 022，这一步是推断，不是实测。
+  - 宿主 umask 分布（本机 uid 的进程，2026-12-08T03:08Z）：0002 × 201、0022 × 57、0077 × 5（`kp297-host-umask.log`）；跑测试的 shell 继承的是 002。
+  - 产品自己写 unit 的方式（读代码，`src/mobe/core/app/operations/service/manager.py` 的 `_atomic_write`）：目录 `mkdir(…, mode=0o700)`，文件 `os.chmod(…, 0o644)`，不随进程 umask 变，所以真实安装的 unit 不会命中这条检查；这是测试夹具依赖 umask，不是产品缺陷。
+  - 修复的先红后绿（2026-12-08，焦点 5 个文件：上面四个加 `test_gui_never_installs_service.py`，串行，`env -i`，驱动 `/var/tmp/t26d-kp294/kp297_fix_redgreen.sh`）：修复前的父提交 `ae7b2508b8`（一次性工作树）umask 002 → 14 failed / 26 passed（`kp297-fix-red-002.summary`）；修复后 umask 002 → 40 passed（`kp297-fix-green-002.summary`），umask 022 → 40 passed（`kp297-fix-green-022.summary`）。四个文件里的 12 例 → 0，另 2 例是 `test_gui_never_installs_service.py`。
+  - 第二批的范围（2026-12-08，在第一批修复后的 `a57733beae` 上跑 `tests/daemon/application/composition/service/`、`tests/shell/cli/daemon/startup`、`tests/shell/gui/lifecycle/service`、`tests/shell/cli/installation/restart` 四个目录）：umask 002 → 15 failed / 410 passed，umask 022 → 1 failed / 424 passed（`kp297-scope-fix-002.summary`、`kp297-scope-fix-022.summary`）。两次都失败的 1 例是上面那个 `.venv/bin/mobe`；其余 14 例只在 umask 002 下失败。
+  - 第二批修复的先红后绿（2026-12-08，焦点 6 个文件：上面 4 个，加导入 `manager()` 夹具的 `test_launchd_jobs.py`，加对照 `test_home_isolation.py`；串行，`env -i`，驱动 `/var/tmp/t26d-kp294/kp297_fix14_redgreen.sh`）：修复前的父提交 `a57733beae`（一次性工作树）umask 002 → 15 failed / 98 passed（`kp297-fix14-red-002.summary`）；修复后 umask 002 → 1 failed / 112 passed（`kp297-fix14-green2-002.summary`），umask 022 → 1 failed / 112 passed（`kp297-fix14-green2-022.summary`）。修复后两次唯一的失败都是对照 `test_home_isolation.py::test_failloud_environment_isolates_home_and_xdg`。按完整 id 对照：修复前失败、修复后通过的正好是上面 14 例，与范围运行里只在 umask 002 下失败的 14 例逐一相同；修复后没有新增失败。
+- 负责人：测试基础设施线（`tests/shell/cli/daemon`、`tests/shell/cli/lifecycle/service`、`tests/daemon/application/composition/service`）。登记人：t26d（2026-12-08，t1rd 裁定）；修复：t26d（2026-12-08，t1rd 裁定 (a)；第二批同日，t1rd 第二次裁定）。

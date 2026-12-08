@@ -1516,12 +1516,6 @@
     },
     {
       "kind": "file-mutation",
-      "path": "src/mobe/cli/commands/doctor/route_session.py",
-      "subject": "replace",
-      "count": 1
-    },
-    {
-      "kind": "file-mutation",
       "path": "src/mobe/cli/commands/log/history.py",
       "subject": "replace",
       "count": 1

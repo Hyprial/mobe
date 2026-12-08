@@ -146,6 +146,15 @@ elif endpoint.endswith("/zip"):
     sys.stdout.buffer.write(archive.getvalue())
 else:
     run_id = int(endpoint.rsplit("/", 1)[-1])
+    unseen = os.environ.get("PUBLISH_ENTRY_UNSEEN_FILE")
+    if unseen and run_id == int(os.environ["PUBLISH_ENTRY_RUN_BASE"]) + 2:
+        with open(unseen, "r+") as stream:
+            left = int(stream.read() or "0")
+            stream.seek(0)
+            stream.write(str(max(0, left - 1)))
+        if left > 0:
+            sys.stderr.write("gh: Not Found (HTTP 404)\\n")
+            sys.exit(1)
     answer(next(run for run in runs if run["id"] == run_id))
 '''
 
@@ -188,6 +197,9 @@ def publisher(repo, tmp_path):
     ``publisher(published)`` serves ``published`` as the public manifest (``None``
     answers 404) and returns ``(completed, calls, output)``: the process, every
     ``gh api`` argument list it made, and the ``GITHUB_OUTPUT`` path.
+    ``unseen`` is how many readings of the publish run answer
+    ``gh: Not Found (HTTP 404)`` before the run appears; 0 asks gh for nothing
+    of the kind and leaves the child's environment as it was.
     """
 
     checkout = tmp_path / "checkout"
@@ -202,13 +214,14 @@ def publisher(repo, tmp_path):
     site.mkdir()
     (site / "sitecustomize.py").write_text(SITECUSTOMIZE, encoding="utf-8")
     gh_log, runs, output = tmp_path / "gh.log", tmp_path / "runs.jsonl", tmp_path / "output"
+    unseen_left = tmp_path / "unseen"
     uv = shutil.which("uv")
     assert uv is not None, "uv is required to run the workflow's command"
 
-    def environment(port: int) -> dict[str, str]:
+    def environment(port: int, unseen: int = 0) -> dict[str, str]:
         """The whole environment of the child: a fixed dictionary, nothing inherited but the suite's HOME."""
 
-        return {
+        fixed = {
             "HOME": os.environ["HOME"],
             "PATH": f"{bin_dir}:{Path(sys.executable).parent}:{Path(uv).parent}:{os.defpath}",
             "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0",
@@ -220,8 +233,11 @@ def publisher(repo, tmp_path):
             "PUBLISH_ENTRY_RUN_BASE": str(RUN_BASE), "PUBLISH_ENTRY_PACKAGE": "mobe", "PUBLISH_ENTRY_VERSION": VERSION,
             "PUBLISH_ENTRY_PLATFORMS": json.dumps(PLATFORMS),
         }
+        if unseen:
+            fixed["PUBLISH_ENTRY_UNSEEN_FILE"] = str(unseen_left)
+        return fixed
 
-    def publish(published: bytes | None):
+    def publish(published: bytes | None, unseen: int = 0):
         uv_python = subprocess.run(
             ["uv", "python", "find", "3.12", "--no-project"], cwd=checkout, env=environment(0),
             text=True, capture_output=True, timeout=120,
@@ -237,11 +253,12 @@ def publisher(repo, tmp_path):
             path.unlink(missing_ok=True)
         gh_log.touch()
         runs.touch()
+        unseen_left.write_text(str(unseen), encoding="utf-8")
         server = HTTPServer(("127.0.0.1", 0), Manifest)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             completed = subprocess.run(
-                workflow_command(), cwd=checkout, env=environment(server.server_port),
+                workflow_command(), cwd=checkout, env=environment(server.server_port, unseen),
                 text=True, capture_output=True, timeout=180,
             )
         finally:
@@ -250,6 +267,15 @@ def publisher(repo, tmp_path):
         return completed, [json.loads(line) for line in gh_log.read_text(encoding="utf-8").splitlines()], output
 
     return publish
+
+
+def run_readings(calls: list[list[str]], run_id: int) -> list[list[str]]:
+    """The recorded ``gh api`` calls that read the run ``run_id``."""
+
+    return [
+        call for call in calls
+        if next(argument for argument in call if argument.startswith("repos/")) == f"repos/{REPO}/actions/runs/{run_id}"
+    ]
 
 
 def dispatches(calls: list[list[str]]) -> list[dict[str, str]]:
@@ -299,4 +325,28 @@ def test_an_absent_manifest_makes_the_process_stage_and_publish(publisher, repo)
     assert completed.returncode == 0, completed.stderr
     assert Manifest.paths == ["/wheel/internal/SHA256SUMS"]
     assert [call["inputs[sha]"] for call in dispatches(calls)] == [sha, sha]
+    assert output.read_text(encoding="utf-8") == f"published={sha}\n"
+
+
+def test_a_publish_run_that_is_not_visible_yet_is_waited_for_and_the_process_exits_zero(publisher, repo):
+    """KP-256 live test 2 (2026-12-08): the first reading of the publish run answered 404.
+
+    gh printed ``gh: Not Found (HTTP 404)`` and exited 1 in the second the run
+    was dispatched; the publisher failed with a traceback and wrote no
+    ``published=``, while the run succeeded a minute later. Here gh answers
+    the same for the first reading of the publish run and reads the run from
+    the second on. The stage is not touched: its first reading answered the
+    run in the live run too.
+    """
+
+    sha = remote(repo, "internal")
+    publish_run = RUN_BASE + 2
+    completed, calls, output = publisher(None, unseen=1)
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stderr.splitlines() == ["gh: Not Found (HTTP 404)"], "the line gh printed stays in the log"
+    assert "Traceback" not in completed.stderr
+    assert f"dispatched wheel-release.yml dry_run=false for {sha} as run {publish_run}" in completed.stdout
+    assert [call["inputs[sha]"] for call in dispatches(calls)] == [sha, sha]
+    assert len(run_readings(calls, RUN_BASE + 1)) == 1, "the stage run was visible at its first reading"
+    assert len(run_readings(calls, publish_run)) == 2, "one reading answered 404, the next one read the run"
     assert output.read_text(encoding="utf-8") == f"published={sha}\n"
