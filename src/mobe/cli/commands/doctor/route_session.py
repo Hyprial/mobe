@@ -10,20 +10,45 @@ logged at error level, so the level selects it, and the description names the
 error code to look for. A text pipe after ``mobe log`` is not used, for the
 reason given in the zenoh check's header. Only the command and the
 description changed.
+
+Decision (KP-294, t1rd 2026-12-08): the check built ``<home>/state/logs``
+on its own while ``mobe log`` reads ``_state_dir()/logs``. ``HARNESS_STATE_DIR``
+puts the state directory beside the home (the unit layout, the E2E runner, a
+child that named its own ``MOBE_HOME``), and there the check found no file
+and reported nothing about a broken session. It now reads the one state
+directory the log command reads, through the same resolver. The ``home``
+parameter is gone: no caller in the product passed it, and a second way to
+name the directory is what let the two drift apart. The healed row's action
+takes the fail row's form for the same reason (it was a ``grep`` over the
+file this check happened to read).
+
+Decision (KP-295, t1rd 2026-12-08): the check called ``.get`` on whatever
+``json.loads`` returned and compared every timestamp it could parse with
+the aware cutoff. A line that is valid JSON but not an object raised
+AttributeError; an object whose ``ts`` has no time zone raised TypeError.
+``_doctor_result`` catches neither, so one such line ended the whole
+``mobe doctor`` in a traceback and every other check with it. The target is
+that no shape of log line can make doctor fail. A line counts here exactly
+when it is an entry ``mobe log`` would show: the predicate and the timestamp
+reader are the log command's own (``_is_log_entry``, ``_entry_timestamp``),
+not a second copy. What that narrows: an object without ``level`` or
+``component`` is no longer counted, where it was before. The daemon's writer
+always writes both, so no real entry is lost. The reader's ``tz-aware``
+rule also settles the time-zone case without a comparison of its own.
 """
 
 from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 from mobe.cli.commands.common.services import get_services
 from mobe.cli.commands.common.support import JsonObject
+from mobe.cli.commands.log.history import _entry_timestamp, _is_log_entry
 from mobe.error import codes
 
 
-def _route_session_doctor_check(home: Path | None = None) -> JsonObject | None:
+def _route_session_doctor_check() -> JsonObject | None:
     """Log-level, read-only check for stale route/zenoh session handles.
 
     Main criterion: a ``daemon.lifecycle.operation.failed`` with
@@ -35,9 +60,7 @@ def _route_session_doctor_check(home: Path | None = None) -> JsonObject | None:
     make that false-positive-heavy. No worker is started.
     """
 
-    services = get_services()
-    root = Path(home) if home is not None else services._mobe_home()
-    path = root / "state" / "logs" / "daemon.jsonl"
+    path = get_services()._state_dir() / "logs" / "daemon.jsonl"
     try:
         with path.open("rb") as handle:
             handle.seek(0, 2)
@@ -46,14 +69,6 @@ def _route_session_doctor_check(home: Path | None = None) -> JsonObject | None:
             raw = handle.read().decode("utf-8", "replace")
     except OSError:
         return None
-
-    def parse(value: object) -> datetime | None:
-        if not isinstance(value, str):
-            return None
-        try:
-            return datetime.fromisoformat(value.replace("Z", "+00:00"))
-        except ValueError:
-            return None
 
     cutoff = datetime.now(timezone.utc) - timedelta(hours=1)
     fails: list[tuple[datetime, str]] = []
@@ -65,7 +80,7 @@ def _route_session_doctor_check(home: Path | None = None) -> JsonObject | None:
             item = json.loads(line)
         except (TypeError, ValueError):
             continue
-        when = parse(item.get("ts"))
+        when = _entry_timestamp(item) if _is_log_entry(item) else None
         if when is None or when < cutoff:
             continue
         saw_rows = True
@@ -82,11 +97,8 @@ def _route_session_doctor_check(home: Path | None = None) -> JsonObject | None:
             (event.endswith("operation.settled") or event.endswith("operation.succeeded"))
             and item.get("kind") == "create"
             and item.get("errorCode") is None
-            and item.get("level") in (None, "info")
+            and item.get("level") == "info"
         ):
-            # settled carries no state: success is only implied by an info
-            # level and the absence of an errorCode. Never count an errored
-            # settled as a heal.
             creates.append(when)
     if not saw_rows:
         return None
@@ -123,14 +135,16 @@ def _route_session_doctor_check(home: Path | None = None) -> JsonObject | None:
                 "healed once; watch for recurrence"
             ),
             "action": {
-                "command": f"grep 'ROUTE_IO_FAILED' {path}",
+                "command": "mobe log --component daemon --level error",
                 "description": (
                     "Route sessions failed in the last hour and recovered on "
                     "their own, so new workers were blocked only until the "
-                    "next success. Read the failed creates with this command "
-                    "and note the last timestamp. Rerun doctor in an hour: if "
-                    "the row is still a warn or has become a fail, the failure "
-                    "is recurring and the fail row's action applies."
+                    "next success. This command prints every error-level "
+                    "daemon entry; look for the entries whose errorCode is "
+                    "ROUTE_IO_FAILED and note the last timestamp. Rerun doctor "
+                    "in an hour: if the row is still a warn or has become a "
+                    "fail, the failure is recurring and the fail row's action "
+                    "applies."
                 ),
             },
             "metrics": metrics,

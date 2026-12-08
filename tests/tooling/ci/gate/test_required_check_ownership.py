@@ -173,9 +173,59 @@ def test_a_s3_no_workflow_reads_the_body_from_the_event_and_hygiene_reads_it_liv
     assert "PR_BODY" not in step["env"] and "PR_CREATED_AT" not in step["env"]
 
 
+SECRET_FINDING = "references a secret"
+
+
 def test_the_event_body_scan_reads_values_not_comments():
     text = "# never read github.event.pull_request.body here\non: pull_request\njobs: {}\n"
     assert scope.event_body_offenders(policy.load(text), "wf.yml") == []
+
+
+@pytest.mark.parametrize(
+    "case_id,mutate",
+    [
+        ("KP256-dot-in-run", lambda job, _t: job["steps"].append({"run": "echo ${{ secrets.DEPLOY_KEY }}"})),
+        ("KP256-bracket-in-run", lambda job, _t: job["steps"].append({"run": "echo ${{ secrets['DEPLOY_KEY'] }}"})),
+        (
+            "KP256-format-bracket-in-run",
+            lambda job, _t: job["steps"].append({"run": "echo ${{ secrets[format('{0}_KEY', matrix.target)] }}"}),
+        ),
+        ("KP256-whole-object-in-run", lambda job, _t: job["steps"].append({"run": "echo ${{ toJSON(secrets) }}"})),
+        ("KP256-dot-in-step-env", lambda job, _t: check_step(job)["env"].update(TOKEN="${{ secrets.DEPLOY_KEY }}")),
+        ("KP256-dot-in-job-env", lambda job, _t: job.update(env={"DEPLOY_TOKEN": "${{ secrets.DEPLOY_KEY }}"})),
+        (
+            "KP256-bracket-in-step-env",
+            lambda job, _t: check_step(job)["env"].update(TOKEN="${{ secrets['DEPLOY_KEY'] }}"),
+        ),
+        (
+            "KP256-whole-object-in-step-env",
+            lambda job, _t: check_step(job)["env"].update(ALL="${{ toJSON(secrets) }}"),
+        ),
+    ],
+)
+def test_every_spelling_of_a_secret_in_the_hygiene_file_is_reported(case_id, mutate):
+    """``secrets.NAME`` is one spelling; bracket, ``format`` and ``toJSON`` read the same values."""
+
+    tree = hygiene_tree(mutate)
+    messages = [item.message for item in scope.live_body_offenders(tree[HYGIENE], HYGIENE)]
+    assert any(SECRET_FINDING in message for message in messages), (case_id, messages)
+
+
+@pytest.mark.parametrize(
+    "case_id,mutate",
+    [
+        ("word-run", lambda job, _t: job["steps"].append({"run": "echo nosecrets_here"})),
+        ("suffix-run", lambda job, _t: job["steps"].append({"run": "echo secretsauce"})),
+        ("underscore-run", lambda job, _t: job["steps"].append({"run": "echo my_secrets"})),
+        ("word-env", lambda job, _t: check_step(job)["env"].update(X="nosecrets_here")),
+        ("suffix-env", lambda job, _t: check_step(job)["env"].update(X="secretsauce")),
+    ],
+)
+def test_a_longer_word_that_contains_secrets_is_not_a_secret_reference(case_id, mutate):
+    """The check is a whole-word match: a word that merely contains ``secrets`` reads no secret."""
+
+    tree = hygiene_tree(mutate)
+    assert scope.live_body_offenders(tree[HYGIENE], HYGIENE) == [], case_id
 
 
 @pytest.mark.parametrize(

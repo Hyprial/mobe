@@ -1,52 +1,25 @@
 """Record an operator's exact device approval for a serving, authenticated home."""
 
-from contextlib import contextmanager, nullcontext
-import hashlib
-import json
+from contextlib import contextmanager
 from pathlib import Path
 import sqlite3
 
+from mobe.core.app.composition.cells.spaces import CellSpaces
 from mobe.core.app.onboarding.lifecycle.user_cell import login_cell_status
-from mobe.core.domain.cells.kinds.user.interface import DeviceEvent, DevicePairing, DevicePairingPins
+from mobe.core.domain.cells.kinds.user.interface import DeviceEvent, DevicePairing, DevicePairingPins, OwnerDeviceApprovals
 from mobe.core.domain.cells.model import CellError
-from mobe.core.runtime.ports.interface import HandoffError
 from mobe.core.domain.cells.ports import CellIdentity
-from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
+from mobe.core.edge.adapters.storage.replicated_spaces.interface import (
+    OrgFsDeviceRecordStore, OrgFsError, PrivateApprovalFiles,
+)
 from mobe.core.edge.adapters.storage.user_delivery.interface import SqliteDeliveryRows
+from mobe.core.runtime.ports.interface import HandoffError
 from mobe.identity import (
     IdentityRecordError, IdentityTransactionBusy, IdentityTransactionLock, OIDC_IDENTITY_MODE,
     read_identity_snapshot, read_login_generation,
 )
-from mobe.kernel import DaemonRequestError, PrivateAccessUnsupported, ipc_errors, read_private_file, secure_private_directory, write_private_file_atomic
+from mobe.kernel import DaemonRequestError, PrivateAccessUnsupported, ipc_errors
 from .owner import local_signing_identity, signed_local_device_event
-from .records import OwnerDeviceRecords
-
-
-def _approval_name(event: DeviceEvent) -> str:
-    return hashlib.sha256(event.signature.encode("ascii")).hexdigest() + ".json"
-
-
-def _approved_at_home(directory: Path, identity: CellIdentity) -> frozenset[DeviceEvent]:
-    approvals = set()
-    try:
-        secure_private_directory(directory)
-    except FileNotFoundError:
-        return frozenset()
-    for path in directory.glob("*.json"):
-        data, _ = read_private_file(path, max_bytes=65536)
-        operation = json.loads(data)
-        if not isinstance(operation, dict) or set(operation) != {"loginGeneration", "event"}:
-            raise CellError("device-history-invalid", "invalid local approval record")
-        if type(operation["loginGeneration"]) is not int or operation["loginGeneration"] < 1:
-            raise CellError("device-history-invalid", "invalid local approval generation")
-        try:
-            event = DeviceEvent.read(identity, operation["event"])
-        except (CellError, ValueError, TypeError) as error:
-            raise CellError("device-history-invalid", "local approval has an invalid signed event") from error
-        if path.name != _approval_name(event):
-            raise CellError("device-history-invalid", "invalid local approval identity")
-        approvals.add(event)
-    return frozenset(approvals)
 
 
 def _current_login(app, home, state):
@@ -63,18 +36,11 @@ def _current_login(app, home, state):
     return CellIdentity("user:u." + current.user_id, current.issuer, "user:" + current.owner, True), generation
 
 
-def _records(fs, directory, identity, event=None, *, pairing=None):
-    local = _approved_at_home(directory, identity)
-    approved = local.union(pairing.events) if pairing is not None else local
-
-    def authorized_write(target):
-        if target != event or target not in local:
-            raise CellError("not-authority", "exact device operation has no local approval")
-        return nullcontext(identity)
-
-    return OwnerDeviceRecords(
-        fs, identity, authorize_write=authorized_write,
-        verify_history=lambda actor, events: actor == identity and events == approved,
+def _approvals(app, state, identity, pairing=None):
+    fs = app._require_orgfs_runtime().facade
+    return OwnerDeviceApprovals(
+        identity, PrivateApprovalFiles(state), OrgFsDeviceRecordStore(fs), CellSpaces(fs),
+        paired_events=pairing.events if pairing is not None else (),
     )
 
 
@@ -100,8 +66,6 @@ def owner_pairing(app, action, params):
             if action == "join":
                 pairing = _pins(state, identity).join(params["record"], params["fingerprint"])
             else:
-                fs = app._require_orgfs_runtime().facade
-                directory = state / "owner-device-approvals"
                 device, keys = local_signing_identity(app)
                 previous = _current_pairing(state, identity)
                 if action == "propose":
@@ -112,14 +76,16 @@ def owner_pairing(app, action, params):
                             raise HandoffError("this home is already paired to another origin")
                         pairing = previous
                     else:
-                        registry = _records(fs, directory, identity).registry()
+                        approvals = _approvals(app, state, identity)
+                        registry = approvals.records().registry()
                         if registry.signing_key(device, keys[0]) != keys[1]:
                             raise HandoffError("the local key is not active in the approved roster")
-                        pairing = DevicePairing.propose(identity, device, keys, _approved_at_home(directory, identity))
+                        pairing = DevicePairing.propose(identity, device, keys, approvals.events())
                 elif action == "confirm":
                     if previous is None:
-                        candidate = DevicePairing.propose(identity, device, keys, _approved_at_home(directory, identity))
-                        registry = _records(fs, directory, identity).registry()
+                        approvals = _approvals(app, state, identity)
+                        candidate = DevicePairing.propose(identity, device, keys, approvals.events())
+                        registry = approvals.records().registry()
                         if candidate.fingerprint != params["fingerprint"] or registry.signing_key(device, keys[0]) != keys[1]:
                             raise HandoffError("the device or approved roster has changed since the proposal")
                     pairing = _pins(state, identity).confirm(params["record"], params["fingerprint"], local_device=device, keys=keys)
@@ -143,13 +109,10 @@ def confirmed_roster(app, expected_generation):
         identity, generation = _current_login(app, home, state)
         if generation != expected_generation:
             raise CellError("login-stale", "serving device login has changed")
-        fs = app._require_orgfs_runtime().facade
-        if fs.author != identity.writer:
-            raise HandoffError("owner writer is unavailable")
         pairing = _current_pairing(state, identity)
         if pairing is None:
             raise HandoffError("owner device pairing must be confirmed before external delivery")
-        registry = _records(fs, state / "owner-device-approvals", identity, pairing=pairing).registry(pairing=pairing)
+        registry = _approvals(app, state, identity, pairing).records().registry(pairing=pairing)
         yield pairing, registry
 
 
@@ -173,11 +136,7 @@ def _state(app, *, device=None, wire=None, expected_generation=None, nomination=
     home, state = Path(app.mobe_home), Path(app.state_dir)
     with IdentityTransactionLock.acquire(home):
         identity, generation = _current_login(app, home, state)
-        fs = app._require_orgfs_runtime().facade
-        if fs.author != identity.writer:
-            raise CellError("author-mismatch", "owner writer is unavailable")
-        directory = state / "owner-device-approvals"
-        event = None
+        approvals = _approvals(app, state, identity, _current_pairing(state, identity))
         if wire is not None or nomination is not None:
             if expected_generation != generation:
                 raise CellError("login-stale", "login generation changed")
@@ -187,15 +146,10 @@ def _state(app, *, device=None, wire=None, expected_generation=None, nomination=
             except (CellError, HandoffError) as error:
                 raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(error)) from error
             device = event.device
-            secure_private_directory(directory, create=not directory.exists())
-            path = directory / _approval_name(event)
-            if not path.exists():
-                operation = {"loginGeneration": generation, "event": event.wire()}
-                write_private_file_atomic(path, json.dumps(operation, sort_keys=True).encode(), exclusive=True)
-        records = _records(fs, directory, identity, event, pairing=_current_pairing(state, identity))
-        if event is not None:
-            records.append(event.wire())
-        result = {"device": device, "state": records.registry().state(device), "scope": "local",
+            registry = approvals.register(event, generation)
+        else:
+            registry = approvals.records().registry()
+        result = {"device": device, "state": registry.state(device), "scope": "local",
                 "loginGeneration": generation}
         if nomination is not None:
             result["event"] = event.wire()

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, nullcontext
 import hashlib
 import json
 from typing import Protocol
@@ -116,3 +116,70 @@ class OwnerDeviceRecords:
                 if self._event(name, snapshot) != event:
                     raise CellError("device-record-invalid", "a different device record exists")
             return False
+
+
+class ApprovalFiles(Protocol):
+    def files(self) -> Iterable[tuple[str, bytes]]: ...
+    def create(self, name: str, content: bytes) -> None: ...
+
+
+class OwnerDeviceApprovals:
+    """Corroborate private owner approvals against replicated device history.
+
+    A write requires the current login. An accepted operation, including a
+    revocation, remains part of the same bound owner's history after relogin.
+    """
+
+    def __init__(
+        self, identity: CellIdentity, local: ApprovalFiles, replicated: DeviceRecordStore, spaces: OwnerSpaces,
+        *, paired_events: Iterable[DeviceEvent] = (),
+    ) -> None:
+        if replicated.author != identity.writer:
+            raise CellError("author-mismatch", "owner writer is unavailable")
+        self.identity = identity
+        self._local = local
+        self._paired_events = frozenset(paired_events)
+        self._replicated = replicated
+        self._spaces = spaces
+
+    @staticmethod
+    def _name(event: DeviceEvent) -> str:
+        return hashlib.sha256(event.signature.encode("ascii")).hexdigest() + ".json"
+
+    def events(self) -> frozenset[DeviceEvent]:
+        approved = set()
+        for name, data in self._local.files():
+            operation = json.loads(data)
+            if not isinstance(operation, dict) or set(operation) != {"loginGeneration", "event"}:
+                raise CellError("device-history-invalid", "invalid local approval record")
+            if type(operation["loginGeneration"]) is not int or operation["loginGeneration"] < 1:
+                raise CellError("device-history-invalid", "invalid local approval generation")
+            try:
+                event = DeviceEvent.read(self.identity, operation["event"])
+            except (CellError, ValueError, TypeError) as error:
+                raise CellError("device-history-invalid", "local approval has an invalid signed event") from error
+            if name != self._name(event):
+                raise CellError("device-history-invalid", "invalid local approval identity")
+            approved.add(event)
+        return frozenset(approved)
+
+    def records(self, event: DeviceEvent | None = None) -> OwnerDeviceRecords:
+        local = self.events()
+        approved = local | self._paired_events
+
+        def authorize(target: DeviceEvent) -> AbstractContextManager[CellIdentity]:
+            if target != event or target not in local:
+                raise CellError("not-authority", "exact device operation has no local approval")
+            return nullcontext(self.identity)
+
+        return OwnerDeviceRecords(
+            self._replicated, self.identity, spaces=self._spaces, authorize_write=authorize,
+            verify_history=lambda actor, events: actor == self.identity and events == approved,
+        )
+
+    def register(self, event: DeviceEvent, login_generation: int) -> DeviceRegistry:
+        operation = {"loginGeneration": login_generation, "event": event.wire()}
+        self._local.create(self._name(event), json.dumps(operation, sort_keys=True).encode())
+        records = self.records(event)
+        records.append(event.wire())
+        return records.registry()

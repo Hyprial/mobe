@@ -164,7 +164,7 @@ def test_corrupt_login_utf8_degrades_instead_of_raising(tmp_path) -> None:
     secrets = tmp_path / "secrets"
     secrets.mkdir()
     (secrets / "login.json").write_bytes(b"\xff\xfe-not-utf8")
-    with pytest.raises(ShortLinkUnavailable, match="SHORT_LINK_FAILED"):
+    with pytest.raises(ShortLinkUnavailable, match="SHORT_LINK_NOT_LOGGED_IN"):
         shorten_invite_link(LINK, home=tmp_path)
 
 
