@@ -248,7 +248,7 @@ _FACADE_EXPORTS = {
     'no_progress_budget_seconds': ('mobe.core.app.correlation.availability_loud', 'no_progress_budget_seconds'),
     'no_progress_notice': ('mobe.core.app.correlation.availability_loud', 'no_progress_notice'),
     'node_context': ('mobe.core.domain.pac.views.context', 'node_context'),
-    'node_owner_or_none': ('mobe.core.app.configuration.identity', 'node_owner_or_none'),
+    'node_owner_or_none': ('mobe.kernel', 'node_owner_or_none'),
     'observed_chats': ('mobe.core.edge.adapters.platform.lark.state.readers', 'observed_chats'),
     'open_identity_store': ('mobe.core.edge.adapters.platform.lark.credentials.identities', 'open_identity_store'),
     'owner_process_status': ('mobe.core.edge.api.mcp.channel.ownership', '_owner_process_status'),

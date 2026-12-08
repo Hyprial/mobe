@@ -21,8 +21,8 @@ from mobe.core.app.login.flow import (
     credential_path,
     refresh_access_token,
 )
+from mobe.kernel import node_owner_or_none
 from mobe.core.app.configuration.identity import (
-    node_owner_or_none,
     resolve_node_owner,
     write_settings_identity,
     write_settings_owner,

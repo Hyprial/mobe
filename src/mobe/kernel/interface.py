@@ -23,6 +23,7 @@ from mobe.kernel.impl.configuration.home import (
     default_mobe_home,
     MOBEHomeNotInitialized,
     initialize_mobe_home,
+    node_owner_or_none,
     require_initialized_mobe_home,
 )
 from mobe.kernel.impl.configuration.persistent_config import (
@@ -610,6 +611,7 @@ __all__ = [
     "mint_group_id",
     "mint_thread_id",
     "native_profile_environment",
+    "node_owner_or_none",
     "subject_cell_id",
     "LIFECYCLE_IPC_MARGIN_SECONDS",
     "LIFECYCLE_OPERATION_DEADLINE_SECONDS",

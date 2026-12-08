@@ -42,7 +42,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from mobe import __version__
-from mobe.daemon import daemon_catalog, node_owner_or_none
+from mobe.daemon import daemon_catalog
 from mobe.kernel import (
     PrivateAccessUnsupported,
     RequestPortError,
@@ -53,6 +53,7 @@ from mobe.kernel import (
     daemon_request_once,
     ipc_errors,
     manysys,
+    node_owner_or_none,
     resolve_node_id,
     secure_private_directory,
 )

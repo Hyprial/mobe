@@ -230,7 +230,7 @@ if TYPE_CHECKING:
         no_progress_budget_seconds as no_progress_budget_seconds, no_progress_notice as no_progress_notice,
     )
     from mobe.core.domain.pac.views.context import node_context as node_context
-    from mobe.core.app.configuration.identity import node_owner_or_none as node_owner_or_none
+    from mobe.kernel import node_owner_or_none as node_owner_or_none
     from mobe.core.edge.adapters.platform.lark.state.readers import observed_chats as observed_chats
     from mobe.core.edge.adapters.platform.lark.credentials.identities import open_identity_store as open_identity_store
     from mobe.core.edge.api.mcp.channel.ownership import _owner_process_status as owner_process_status
