@@ -2,16 +2,28 @@
  *
  * Runs the SAME mock inputs, routes, interactions and viewports against the
  * development entry and the `dist-parity` test artifact, then asserts identical
- * normalized `#root` DOM, key layout and route. The firstRun=true matrix walks
- * the first-run wizard in lockstep (its conversation step is deliberately
- * blocked in fixture composition — no mock send), the firstRun=false matrix
- * compares the full product pages and interaction results. Failures are
- * collected per page so one run records every remaining parity problem.
+ * normalized `#root` DOM, key layout and route. The product matrix compares the
+ * product pages and interaction results. Failures are collected per page so one
+ * run records every remaining parity problem.
  * Product actions use an authenticated archived fixture. Archive selectors
  * open a separate page and must not change the active empty journey.
- * The account-menu sequence watches the 用户设置 item: Agent 设置 exists only when
- * the composition has a port for one of its sections, which the product
- * scenario of this matrix does not supply.
+ * The account-menu sequence watches the 用户设置 item.
+ * Retired surfaces (GUI rework F-d1, 2026-12-08): the start page, the first-run
+ * wizard and its `firstRun=true` matrix, the `mobeFirstRun` query, the Agent
+ * 设置 menu destination and the first-run/organization scenario dimensions
+ * (j1/j5) are deleted; the matrix covers the pages that remain.
+ * Shell (GUI rework F, 2026-12-09): the same actions are driven through the new
+ * shell. The rail buttons are gone: the shell starts on the chat page, the Agent
+ * list is the ＋ menu's 通讯录 entry and 用户设置 is a button of the account
+ * menu. A page is reached when the frame carries its `data-shell-page` (the pages keep `data-page` for their own roots). At or below
+ * 820px the shell is two screens: every page but the chat home is full screen and
+ * is left with 「返回」, the only way back to the ＋ and account entries. A
+ * conversation is opened from the home list, which no slice supplies yet, so at
+ * those widths the draft round trip is not reachable and the run says so instead
+ * of passing without it. A ＋ entry's accessible name is its title plus its
+ * description, as in 「通讯录Agent · 成员」, so an entry is chosen by a pattern on
+ * its title. `goHome` returns to the home screen first: below the phone
+ * breakpoint the ＋ and account entries live there only.
  */
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
@@ -34,9 +46,9 @@ import {
 } from './support/dev-parity-browser.mjs';
 
 const VIEWPORT_WIDTHS = [375, 760, 1440];
-const WIZARD_ENTRY_BUTTON = '登录 mobe';
-const ACCOUNT_TRIGGER = '我的账号与 Agent 设置菜单';
-const PRODUCT_SCENARIO = 'j1=account-ready;j2=m04;j5=m11';
+const ACCOUNT_TRIGGER = '我的账号';
+const PHONE_WIDTH = 820;
+const PRODUCT_SCENARIO = 'j2=m04';
 
 let browser;
 let servers;
@@ -52,14 +64,14 @@ after(async () => {
   await servers?.production?.close();
 });
 
-async function openBothEntries({ width, firstRun, scenario = DEFAULT_FIXTURE_SCENARIO }) {
+async function openBothEntries({ width, scenario = DEFAULT_FIXTURE_SCENARIO }) {
   const viewport = { width, height: 900 };
   const dev = await openParityPage(browser, {
-    url: parityUrl(servers.dev.url, { scenario, firstRun }),
+    url: parityUrl(servers.dev.url, { scenario }),
     viewport,
   });
   const production = await openParityPage(browser, {
-    url: parityUrl(servers.production.url, { scenario, firstRun }),
+    url: parityUrl(servers.production.url, { scenario }),
     viewport,
   });
   return { dev, production };
@@ -69,29 +81,55 @@ async function closeEntry(entry) {
   await entry.context.close();
 }
 
-async function navigateAndSettle(page, navId, navName) {
-  await page.getByRole('button', { name: navName, exact: true }).click({ timeout: 5_000 });
-  await page.waitForFunction(
-    (id) => document.querySelector(`.nav-item[data-nav="${id}"]`)?.getAttribute('aria-current') === 'page',
-    navId,
+async function onPage(page, pageId) {
+  return page.waitForFunction(
+    (id) => document.querySelector('.app-frame')?.getAttribute('data-shell-page') === id,
+    pageId,
     { timeout: 5_000 },
   );
 }
 
-async function orgTab(page, name) {
-  const tab = page.getByRole('tab', { name, exact: true });
-  if (await tab.isVisible()) await tab.click();
-  else {
-    await page.locator('#org-sub-narrow').click();
-    await page.getByRole('option', { name, exact: true }).click();
-  }
+async function goHome(page) {
+  if (page.viewportSize().width > PHONE_WIDTH) return;
+  if (await page.locator('.app-frame--home').count()) return;
+  await page.getByRole('button', { name: '返回', exact: true }).first().click({ timeout: 5_000 });
+  await page.locator('.app-frame--home').waitFor({ timeout: 5_000 });
+}
+
+async function chooseFromNewMenu(page, entry) {
+  await goHome(page);
+  await page.getByRole('button', { name: '新建', exact: true }).click({ timeout: 5_000 });
+  const menu = page.getByRole('menu', { name: '新建' });
+  await menu.waitFor({ timeout: 5_000 });
+  await menu.getByRole('menuitem', { name: new RegExp(`^${entry}`) }).click({ timeout: 5_000 });
+  await menu.waitFor({ state: 'hidden', timeout: 5_000 });
+}
+
+async function openAgentList(page) {
+  await chooseFromNewMenu(page, '通讯录');
+  await onPage(page, 'contacts');
+}
+
+async function openChatPage(page) {
+  await goHome(page);
+  await onPage(page, 'chat');
+}
+
+async function openAccountMenu(page) {
+  await goHome(page);
+  await page.getByRole('button', { name: ACCOUNT_TRIGGER, exact: true }).click({ timeout: 5_000 });
+  const menu = page.getByRole('menu', { name: '账号' });
+  await menu.waitFor({ timeout: 5_000 });
+  return menu;
 }
 
 async function chatDraftSequence(page) {
+  if (page.viewportSize().width <= PHONE_WIDTH) return 'not reachable at this width: a conversation is opened from the home list';
   const composer = page.getByRole('textbox', { name: /Squire 的消息/ });
   await composer.fill('等价门草稿 <b>加粗</b>');
-  await navigateAndSettle(page, 'start', '开始');
-  await navigateAndSettle(page, 'chat', '聊天');
+  await openAgentList(page);
+  await page.getByRole('button', { name: '返回对话', exact: true }).first().click({ timeout: 5_000 });
+  await onPage(page, 'chat');
   return composer.inputValue();
 }
 
@@ -103,52 +141,35 @@ async function agentCreateSequence(page) {
 }
 
 async function accountMenuSequence(page) {
-  await page.getByRole('button', { name: ACCOUNT_TRIGGER, exact: true }).click({ timeout: 5_000 });
-  await page.getByRole('menuitem', { name: '用户设置', exact: true }).waitFor({ timeout: 5_000 });
+  const menu = await openAccountMenu(page);
+  await menu.getByRole('button', { name: '用户设置', exact: true }).waitFor({ timeout: 5_000 });
   await page.keyboard.press('Escape');
-  await page.getByRole('menuitem', { name: '用户设置', exact: true }).waitFor({ state: 'hidden', timeout: 5_000 });
+  await menu.waitFor({ state: 'hidden', timeout: 5_000 });
 }
 
 async function openSettingsPage(page) {
-  await page.getByRole('button', { name: ACCOUNT_TRIGGER, exact: true }).click({ timeout: 5_000 });
-  await page.getByRole('menuitem', { name: '用户设置', exact: true }).click({ timeout: 5_000 });
-  await page.getByRole('menuitem', { name: '用户设置', exact: true }).waitFor({ state: 'hidden', timeout: 5_000 });
+  const menu = await openAccountMenu(page);
+  await menu.getByRole('button', { name: '用户设置', exact: true }).click({ timeout: 5_000 });
+  await menu.waitFor({ state: 'hidden', timeout: 5_000 });
+  await onPage(page, 'settings');
 }
 
 const PARITY_PAGES = [
-  { name: '开始', nav: ['start', '开始'], interact: null },
-  { name: '聊天', nav: ['chat', '聊天'], interact: chatDraftSequence },
-  { name: 'Agent', nav: ['agents', 'Agent'], interact: agentCreateSequence },
-  { name: '组织', nav: ['org', '组织'], interact: (page) => orgTab(page, '成员') },
-  { name: '用户设置', nav: null, open: openSettingsPage, interact: accountMenuSequence },
+  { name: '聊天', open: openChatPage, interact: chatDraftSequence },
+  { name: '通讯录', open: openAgentList, interact: agentCreateSequence },
+  { name: '用户设置', open: openSettingsPage, interact: accountMenuSequence },
 ];
 
-async function collectWizardHidden(page, label, failures) {
-  const wizardButton = page.getByRole('button', { name: WIZARD_ENTRY_BUTTON, exact: true });
-  const visible = await wizardButton.isVisible().catch(() => false);
-  if (visible) {
-    const bodyText = await page.evaluate(() => document.body.innerText.slice(0, 400));
-    failures.push(`${label}: first-run wizard must stay hidden when firstRunWizardEnabled=false, but the wizard entry button is visible\nbody excerpt: ${JSON.stringify(bodyText)}`);
-  }
-}
-
 async function runProductMatrix({ width, scenario = PRODUCT_SCENARIO }) {
-  const label = `width=${width} firstRun=false`;
+  const label = `width=${width}`;
   const failures = [];
-  const { dev, production } = await openBothEntries({ width, firstRun: false, scenario });
+  const { dev, production } = await openBothEntries({ width, scenario });
   try {
-    await collectWizardHidden(dev.page, `dev ${label}`, failures);
-    await collectWizardHidden(production.page, `production ${label}`, failures);
     for (const parityPage of PARITY_PAGES) {
       const pageLabel = `${parityPage.name} ${label}`;
       try {
-        if (parityPage.open) {
-          await parityPage.open(dev.page);
-          await parityPage.open(production.page);
-        } else {
-          await navigateAndSettle(dev.page, parityPage.nav[0], parityPage.nav[1]);
-          await navigateAndSettle(production.page, parityPage.nav[0], parityPage.nav[1]);
-        }
+        await parityPage.open(dev.page);
+        await parityPage.open(production.page);
         const devSnapshot = await captureParitySnapshot(dev.page);
         const productionSnapshot = await captureParitySnapshot(production.page);
         failures.push(...snapshotMismatches(devSnapshot, productionSnapshot, `${pageLabel} initial view`));
@@ -170,112 +191,6 @@ async function runProductMatrix({ width, scenario = PRODUCT_SCENARIO }) {
         }
       } catch (error) {
         failures.push(`${pageLabel}: ${error.message?.split('\n').slice(0, 3).join(' | ') ?? error}`);
-      }
-    }
-  } finally {
-    await closeEntry(dev);
-    await closeEntry(production);
-  }
-  assert.deepEqual(failures, [], `${label}: ${failures.length} parity problems\n${failures.join('\n-----\n')}`);
-}
-
-async function waitForDomStable(page, timeoutMs = 15_000) {
-  const deadline = Date.now() + timeoutMs;
-  let previous = (await captureParitySnapshot(page)).dom;
-  while (Date.now() < deadline) {
-    await page.waitForTimeout(400);
-    const current = (await captureParitySnapshot(page)).dom;
-    if (current === previous) return;
-    previous = current;
-  }
-  throw new Error('wizard step DOM did not settle before the parity snapshot');
-}
-
-const WIZARD_STEPS = [
-  {
-    name: '登录',
-    marker: '设备',
-    act: (page) => page.getByRole('button', { name: '继续到设备', exact: true }).click({ timeout: 8_000 }),
-    prepare: async (page) => {
-      await page.getByRole('button', { name: '登录 mobe', exact: true }).click({ timeout: 8_000 });
-    },
-  },
-  {
-    name: '设备',
-    marker: '模型服务',
-    act: (page) => page.getByRole('button', { name: '继续到运行配置', exact: true }).click({ timeout: 8_000 }),
-    prepare: async (page) => {
-      await page.getByRole('button', { name: '初始化当前设备', exact: true }).click({ timeout: 8_000 });
-    },
-  },
-  {
-    name: '模型服务',
-    marker: '首次对话',
-    act: async (page) => {
-      const key = page.getByLabel('DeepSeek API Key', { exact: false });
-      await key.fill('preview-only-key');
-      await page.getByRole('button', { name: '保存并继续', exact: true }).click({ timeout: 8_000 });
-    },
-    settle: (page) => waitForDomStable(page),
-  },
-];
-
-async function assertRuntimeScroll(page, width) {
-  await page.bringToFront();
-  await page.setViewportSize({ width, height: 320 });
-  const content = page.getByRole('main');
-  await content.evaluate(element => { element.scrollTop = 0; });
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  await page.getByRole('heading', { name: '模型服务', exact: true }).focus();
-  await page.keyboard.press('PageDown');
-  await page.waitForFunction(() => {
-    const main = document.querySelector('.app-first-run main');
-    return main && main.scrollTop > 0;
-  }, undefined, { timeout: 3000 });
-  await page.keyboard.press('End');
-  const submit = page.getByRole('button', { name: '保存并继续', exact: true });
-  await page.waitForFunction(() => {
-    const main = document.querySelector('.app-first-run main');
-    return main && main.scrollTop + main.clientHeight >= main.scrollHeight - 1;
-  });
-  const bounds = await submit.boundingBox();
-  assert.ok(bounds && bounds.y >= 0 && bounds.y + bounds.height <= 320,
-    'runtime submission must be reachable by keyboard scrolling');
-  await page.setViewportSize({ width, height: 900 });
-  await content.evaluate(element => { element.scrollTop = 0; });
-}
-
-async function runWizardMatrix({ width, scenario = DEFAULT_FIXTURE_SCENARIO }) {
-  const label = `width=${width} firstRun=true`;
-  const failures = [];
-  const { dev, production } = await openBothEntries({ width, firstRun: true, scenario });
-  try {
-    for (const entry of [dev, production]) {
-      await waitForVisible(
-        entry.page,
-        entry.page.getByRole('button', { name: WIZARD_ENTRY_BUTTON, exact: true }),
-        8_000,
-        `${label}: the same first-run wizard must open on both entries when firstRunWizardEnabled=true`,
-      );
-    }
-    for (const step of WIZARD_STEPS) {
-      const stepLabel = `wizard ${step.name} ${label}`;
-      try {
-        for (const entry of [dev, production]) {
-          if (step.prepare) await step.prepare(entry.page);
-          await step.act(entry.page);
-          await entry.page.getByRole('heading', { name: step.marker, exact: true }).waitFor({ timeout: 15_000 });
-          if (step.name === '设备') await assertRuntimeScroll(entry.page, width);
-          if (step.settle) await step.settle(entry.page);
-        }
-        failures.push(...snapshotMismatches(
-          await captureParitySnapshot(dev.page),
-          await captureParitySnapshot(production.page),
-          stepLabel,
-        ));
-      } catch (error) {
-        failures.push(`${stepLabel}: ${error.message?.split('\n').slice(0, 3).join(' | ') ?? error}`);
-        break;
       }
     }
   } finally {
@@ -351,17 +266,14 @@ async function floatingToolJourney(page, width) {
 }
 
 for (const width of VIEWPORT_WIDTHS) {
-  test(`dual-entry parity ${width}px firstRun=false product matrix`, async () => {
+  test(`dual-entry parity ${width}px product matrix`, async () => {
     await runProductMatrix({ width });
-  });
-  test(`dual-entry parity ${width}px firstRun=true wizard journey`, async () => {
-    await runWizardMatrix({ width });
   });
 }
 
 test('floating dev tools default collapsed, expand, Escape, outside click, focus restore at 375px', async () => {
   const dev = await openParityPage(browser, {
-    url: parityUrl(servers.dev.url, { firstRun: false }),
+    url: parityUrl(servers.dev.url),
     viewport: { width: 375, height: 900 },
   });
   try {
@@ -373,7 +285,7 @@ test('floating dev tools default collapsed, expand, Escape, outside click, focus
 
 test('floating dev tools default collapsed, expand, Escape, outside click, focus restore at 1440px', async () => {
   const dev = await openParityPage(browser, {
-    url: parityUrl(servers.dev.url, { firstRun: false }),
+    url: parityUrl(servers.dev.url),
     viewport: { width: 1440, height: 900 },
   });
   try {
@@ -385,26 +297,25 @@ test('floating dev tools default collapsed, expand, Escape, outside click, focus
 
 test('archived tools open the same mock input separately and preserve the active journey', async () => {
   const dev = await openParityPage(browser, {
-    url: parityUrl(servers.dev.url, { scenario: 'j1=logged-in-init', firstRun: false }),
+    url: parityUrl(servers.dev.url, { scenario: 'j2=baseline' }),
     viewport: { width: 1440, height: 900 },
   });
   try {
-    await navigateAndSettle(dev.page, 'start', '开始');
+    await openChatPage(dev.page);
     const before = await captureParitySnapshot(dev.page);
     const originalUrl = dev.page.url();
     await expandTools(dev.page);
-    await dev.page.getByRole('tab', { name: '归档场景', exact: true }).click();
-    const scenarioSelect = dev.page.locator(DEV_TOOLS_PANEL_SELECTOR).getByLabel('J5 场景');
+    const scenarioSelect = dev.page.locator(DEV_TOOLS_PANEL_SELECTOR).getByLabel('J2 场景');
     await waitForVisible(
       dev.page,
       scenarioSelect,
       5_000,
-      `floating tools panel must expose the J5 场景 scenario select inside ${DEV_TOOLS_PANEL_SELECTOR}`,
+      `floating tools panel must expose the J2 场景 scenario select inside ${DEV_TOOLS_PANEL_SELECTOR}`,
     );
-    await scenarioSelect.selectOption('m11');
+    await scenarioSelect.selectOption('m04');
     const archiveLink = dev.page.getByRole('link', { name: '打开归档场景 ↗', exact: true });
     const archiveUrl = new URL(await archiveLink.getAttribute('href'), originalUrl);
-    assert.equal(archiveUrl.searchParams.get('mobeScenario'), 'j1=account-ready;j5=m11');
+    assert.equal(archiveUrl.searchParams.get('mobeScenario'), 'j2=m04');
     const opened = dev.context.waitForEvent('page');
     await archiveLink.click();
     const archived = await opened;
@@ -417,7 +328,7 @@ test('archived tools open the same mock input separately and preserve the active
       [],
       'archived selections must not replace the active journey',
     );
-    await navigateAndSettle(archived, 'org', '组织');
+    await openAgentList(archived);
     const after = await captureParitySnapshot(archived);
     const productionUrl = new URL(servers.production.url);
     productionUrl.search = archiveUrl.search;
@@ -426,9 +337,9 @@ test('archived tools open the same mock input separately and preserve the active
       viewport: { width: 1440, height: 900 },
     });
     try {
-      await navigateAndSettle(production.page, 'org', '组织');
+      await openAgentList(production.page);
       assert.deepEqual(
-        snapshotMismatches(after, await captureParitySnapshot(production.page), 'scenario j5=m11 org page'),
+        snapshotMismatches(after, await captureParitySnapshot(production.page), 'scenario j2=m04 Agent page'),
         [],
         'the archived dev entry must equal the production entry loaded with the same scenario id',
       );
@@ -440,29 +351,22 @@ test('archived tools open the same mock input separately and preserve the active
   }
 });
 
-test('production parity entry honors the canonical mobeScenario and mobeFirstRun parameters', async () => {
+test('production parity entry honors the canonical mobeScenario parameter', async () => {
   const viewport = { width: 1440, height: 900 };
   const production = await openParityPage(browser, {
-    url: parityUrl(servers.production.url, { scenario: 'j1=account-ready;j5=m11', firstRun: false }),
+    url: parityUrl(servers.production.url, { scenario: PRODUCT_SCENARIO }),
     viewport,
   });
   try {
     await waitForVisible(
       production.page,
-      production.page.locator('.nav-item[data-nav="org"]'),
+      production.page.locator('.app-frame[data-shell-page="chat"]'),
       8_000,
-      'mobeScenario/mobeFirstRun must drive the parity composition on the dist-parity entry; gui/src/main.tsx (WP1) must read mobeScenario and gate the mock entry behind __MOBE_PARITY__',
+      'mobeScenario must drive the parity composition on the dist-parity entry; gui/src/main.tsx (WP1) must read mobeScenario and gate the mock entry behind __MOBE_PARITY__',
     );
-    await navigateAndSettle(production.page, 'org', '组织');
-    const orgModel = await production.page.evaluate(() => document.querySelector('.org-workspace')?.textContent?.includes('演示组织') ?? false);
-    assert.equal(
-      orgModel,
-      true,
-      'mobeScenario=j5=m11 must select the seeded org model on the parity entry (WP1 scenario derivation)',
-    );
-    const wizardVisible = [];
-    await collectWizardHidden(production.page, 'canonical param firstRun=false', wizardVisible);
-    assert.deepEqual(wizardVisible, [], 'mobeFirstRun=false must hide the wizard on the parity entry');
+    await openAgentList(production.page);
+    const seededAgents = await production.page.locator('[data-page="contacts"]').getByText('研究者', { exact: true }).count();
+    assert.equal(seededAgents, 1, 'mobeScenario=j2=m04 must select the seeded Agent list on the parity entry (WP1 scenario derivation)');
     const bootstrapVisible = await production.page.locator('.bootstrap-page').isVisible().catch(() => false);
     assert.equal(bootstrapVisible, false, 'the parity entry must not render the bootstrap failure page');
   } finally {
@@ -472,7 +376,7 @@ test('production parity entry honors the canonical mobeScenario and mobeFirstRun
 
 test('dist-parity production entry mounts no development tools', async () => {
   const production = await openParityPage(browser, {
-    url: parityUrl(servers.production.url, { firstRun: false }),
+    url: parityUrl(servers.production.url),
     viewport: { width: 1440, height: 900 },
   });
   try {
@@ -483,7 +387,7 @@ test('dist-parity production entry mounts no development tools', async () => {
 });
 
 test('persistent dev chrome is removed from the product tree on both entries', async () => {
-  const { dev, production } = await openBothEntries({ width: 1440, firstRun: false });
+  const { dev, production } = await openBothEntries({ width: 1440 });
   try {
     await assertNoPersistentDevChromeInProductRoot(dev.page, 'dev entry');
     await assertNoPersistentDevChromeInProductRoot(production.page, 'dist-parity entry');
@@ -498,7 +402,7 @@ test('persistent dev chrome is removed from the product tree on both entries', a
 for (const width of [375, 1440]) {
   test(`dev tools ball stays the topmost clickable element over a shown toast at ${width}px`, async () => {
     const dev = await openParityPage(browser, {
-      url: parityUrl(servers.dev.url, { firstRun: false }),
+      url: parityUrl(servers.dev.url),
       viewport: { width, height: 900 },
     });
     try {

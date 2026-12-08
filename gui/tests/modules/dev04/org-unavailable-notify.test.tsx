@@ -1,10 +1,13 @@
 /*
  * Decision record (PR 1f/F2): the organization area reports an `unavailable`
  * result as one notification (subject = the control label, warning tone,
- * center source `method · CODE`) and never as page text; actions the source
+ * notice source `method · CODE`) and never as page text; actions the source
  * does not implement have no control; the 组织 destination exists only when
  * the composition has an org source; links to other destinations render only
  * when that destination is available.
+ * Decision record (GUI rework F, 2026-12-09): the local notification centre that listed each refusal's
+ * `method · CODE` is deleted. The shell cases now assert that the code is on no surface at all: the toast
+ * carries the text only and no bell exists until P5 supplies notifications.
  */
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -14,7 +17,7 @@ import { PageAvailabilityProvider } from '../../../src/app/page-availability';
 import { createBackendConnection } from '../../../src/app/backend';
 import { createConnectedGuiCapabilities } from '../../../src/app/capabilities';
 import { HttpError, TransportError, type RequestDiagnostics } from '../../../src/client';
-import { buildOrgDevPreview, type OrgDevScenario } from '../../../src/dev/org/scenarios';
+import { buildOrgDevPreview, type OrgDevScenario } from '../../support/org-scenarios';
 import { FixtureApp } from '../../../src/dev/FixtureApp';
 import { OrgDomainProvider, type OrgDomainSource } from '../../../src/features/org/impl/domain/context';
 import { createOrgLiveSource } from '../../../src/features/org/impl/domain/live-source';
@@ -71,7 +74,6 @@ function renderPreview(source: OrgDomainSource, scenario: Exclude<OrgDevScenario
     <OrgDomainProvider source={source}>
       <FixtureApp
         dataMode="fixture"
-        firstRunMode="complete"
         agentSeed={preview.agentSeed}
         agentGateway={preview.agentGateway}
         chatSeed={preview.chatSeed}
@@ -113,10 +115,8 @@ describe('an unavailable result is one notification and nothing else', () => {
     await waitFor(() => expectUnavailableToast('刷新暂不可用。'));
     expect(heading).toBeInTheDocument();
     expect(orgLive()).toBeEmptyDOMElement();
-    expect(document.body).not.toHaveTextContent(/读取失败|读取组织列表未完成/);
-    await user.click(screen.getByRole('button', { name: /通知中心/ }));
-    expect(within(screen.getByRole('dialog', { name: '通知中心' })).getByText(/org\.list · METHOD_NOT_AVAILABLE/))
-      .toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/读取失败|读取组织列表未完成|METHOD_NOT_AVAILABLE|org\.list/);
+    expect(screen.queryByRole('button', { name: /^通知/ })).toBeNull();
   });
 
   it('a failed result still lands in the page banner and raises no toast', async () => {
@@ -137,11 +137,11 @@ describe('an unavailable result is one notification and nothing else', () => {
     }));
     await openRail(user, '组织');
     await openOrgTab(user, '文件');
-    await user.click(screen.getByRole('button', { name: '新建' }));
+    await user.click(within(screen.getByRole('main')).getByRole('button', { name: '新建' }));
 
     await waitFor(() => expectUnavailableToast('新建暂不可用。'));
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(screen.getByRole('button', { name: '新建' })).toBeEnabled();
+    expect(within(screen.getByRole('main')).getByRole('button', { name: '新建' })).toBeEnabled();
     expect(orgLive()).toBeEmptyDOMElement();
   });
 
@@ -195,8 +195,7 @@ function formalApp(extraMethods: readonly string[] = [], listError?: () => Error
   });
   const capabilities = {
     ...createConnectedGuiCapabilities(connection),
-    firstRun: authenticatedTestActions(),
-    firstRunWizardEnabled: false,
+    account: authenticatedTestActions(),
   };
   return { connection, capabilities, calls };
 }
@@ -221,9 +220,7 @@ describe('formal composition over the live org source', () => {
     expect(screen.getByRole('tablist', { name: '组织子页签' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /^组织切换器/ }));
     expect(screen.getByRole('menuitem', { name: '新建组织' })).toBeEnabled();
-    await user.click(screen.getByRole('button', { name: /通知中心/ }));
-    expect(within(screen.getByRole('dialog', { name: '通知中心' })).getByText(/org\.create · WRITE_METHOD_UNVERIFIED/))
-      .toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^通知/ })).toBeNull();
   });
 
   it('renders none of the controls the live source never implements', async () => {
@@ -285,8 +282,7 @@ describe('formal composition over the live org source', () => {
     });
     const capabilities = {
       ...createConnectedGuiCapabilities(connection),
-      firstRun: authenticatedTestActions(),
-      firstRunWizardEnabled: false,
+      account: authenticatedTestActions(),
     };
     expect(capabilities.orgSource).toBeUndefined();
     render(<App capabilities={capabilities} />);
@@ -589,7 +585,7 @@ describe('a refused read or retry leaves no false state behind', () => {
     }));
     await openRail(fileRefused.user, '组织');
     await openOrgTab(fileRefused.user, '文件');
-    await fileRefused.user.click(screen.getByRole('button', { name: '新建' }));
+    await fileRefused.user.click(within(screen.getByRole('main')).getByRole('button', { name: '新建' }));
     const folderOnly = screen.getByRole('dialog', { name: '新建' });
     expect(within(folderOnly).queryByRole('radio', { name: '文件' })).toBeNull();
     expect(within(folderOnly).queryByRole('radio', { name: '文件夹' })).toBeNull();
@@ -605,7 +601,7 @@ describe('a refused read or retry leaves no false state behind', () => {
     }));
     await openRail(folderRefused.user, '组织');
     await openOrgTab(folderRefused.user, '文件');
-    await folderRefused.user.click(screen.getByRole('button', { name: '新建' }));
+    await folderRefused.user.click(within(screen.getByRole('main')).getByRole('button', { name: '新建' }));
     const fileOnly = screen.getByRole('dialog', { name: '新建' });
     expect(within(fileOnly).queryByRole('radio', { name: '文件夹' })).toBeNull();
     expect(within(fileOnly).queryByRole('radio', { name: '文件' })).toBeNull();
@@ -620,7 +616,7 @@ describe('a refused read or retry leaves no false state behind', () => {
     const { user } = renderPreview(previewSource('owner'));
     await openRail(user, '组织');
     await openOrgTab(user, '文件');
-    await user.click(screen.getByRole('button', { name: '新建' }));
+    await user.click(within(screen.getByRole('main')).getByRole('button', { name: '新建' }));
     const dialog = screen.getByRole('dialog', { name: '新建' });
     expect(within(dialog).getByRole('radio', { name: '文件' })).toBeChecked();
     expect(within(dialog).getByRole('radio', { name: '文件夹' })).not.toBeChecked();
@@ -694,7 +690,7 @@ const OPENERS: readonly OpenerCase[] = [
   { name: 'syncContext', scenario: 'owner', methods: ['syncContext'], subject: '同步组织配置',
     open: async (user) => { await inSettings('版本')(user); await user.click(screen.getByRole('button', { name: '同步组织配置' })); } },
   { name: 'createEntry', scenario: 'owner', methods: ['createEntry'], subject: '新建',
-    open: async (user) => { await openRail(user, '组织'); await openOrgTab(user, '文件'); await user.click(screen.getByRole('button', { name: '新建' })); } },
+    open: async (user) => { await openRail(user, '组织'); await openOrgTab(user, '文件'); await user.click(within(screen.getByRole('main')).getByRole('button', { name: '新建' })); } },
   { name: 'saveFile', scenario: 'owner', methods: ['saveFile'], subject: '编辑',
     open: async (user) => { await inFiles('onboarding.md')(user); await user.click(screen.getByRole('button', { name: '编辑' })); } },
   { name: 'moveEntry', scenario: 'owner', methods: ['moveEntry'], subject: '移动',

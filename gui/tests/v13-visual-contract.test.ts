@@ -4,6 +4,9 @@
 // 它只检查样式表/组件源码里的取值，不能证明任一选择器在真实页面上渲染；
 // 真实渲染验收不在本文件范围（原 v13-visual-snapshot.mjs 已删除）。
 // 不引用首次设置、workspace、onboarding 的旧断言。
+// 旧界面退场（GUI rework F-d1，2026-12-08）：开始页推荐卡（X1）随开始页删除，
+// 其取值守卫一并删除。本地通知中心的条目（`.notif-item`）随通知中心删除
+// （GUI 重构 F，2026-12-09），其取值守卫一并删除；toast 的守卫保留。
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -15,7 +18,6 @@ const chatCss = read('src/features/agent-chat/impl/chat.css');
 const notificationCss = read('src/components/notification.css');
 const agentsCss = read('src/features/agents/impl/agents.css');
 const connectionsCss = read('src/features/connections/impl/connections.css');
-const startPageCss = read('src/pages/start/start-page.css');
 const machinesCss = read('src/features/network/impl/machines.css');
 const topologyViewsCss = read('src/features/org/impl/sections/topology-views.css');
 
@@ -75,16 +77,7 @@ describe('PR-A P2 chat containers', () => {
 });
 
 describe('PR-A P3 notifications', () => {
-  it('widens and pads the notification panel', () => {
-    const rule = block(notificationCss, '.notif-panel');
-    expect(rule).toContain('width: min(360px, calc(100dvw - 72px - var(--ui-space-6)));');
-    expect(rule).toContain('padding: var(--ui-space-4);');
-    expect(rule).toContain('border-radius: var(--ui-radius-lg);');
-  });
-
-  it('rounds items and toasts to the approved values', () => {
-    expect(block(notificationCss, '.notif-item')).toContain('padding: var(--ui-space-2) var(--ui-space-3);');
-    expect(block(notificationCss, '.notif-item')).toContain('border-radius: var(--ui-radius-sm);');
+  it('rounds toasts to the approved values', () => {
     expect(block(notificationCss, '.toast')).toContain('padding: var(--ui-space-3) var(--ui-space-4);');
     expect(block(notificationCss, '.toast')).toContain('border-radius: var(--ui-radius-md);');
     expect(block(notificationCss, '.toast-tone')).toContain('font-weight: 600;');
@@ -115,12 +108,7 @@ describe('PR-A P4 agent, connections and provider login', () => {
 
 });
 
-describe('PR-A X1/X2 non-overlapping page hunks', () => {
-  it('pads only the reachable recommendation card to 24px', () => {
-    // X1 缩窄（返修 2 裁决）：只验当前生产 StartPage 可渲染的 recommendation 卡。
-    expect(block(startPageCss, '.start-page .recommendation-card.ui-card')).toContain('padding: var(--ui-space-6);');
-  });
-
+describe('PR-A X2 non-overlapping page hunks', () => {
   it('rounds the machines row and topology node', () => {
     const machines = block(machinesCss, '.org-machines-row');
     expect(machines).toContain('padding: var(--ui-space-3) 0;');

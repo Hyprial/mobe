@@ -9,7 +9,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { DomainError, MethodRefusedError } from '../../../src/client';
-import { createMockPlatformIntegrationsApi } from '../../../src/dev/mock/platform-integrations';
+import { createMockPlatformIntegrationsApi } from '../../support/platform-integrations-double';
 import { PlatformIntegrationsSection } from '../../../src/features/connections/PlatformIntegrationsSection';
 import {
   PLATFORM_PROVIDERS,

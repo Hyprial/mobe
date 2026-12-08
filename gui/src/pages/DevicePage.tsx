@@ -4,11 +4,11 @@ import { useGuiCapabilities } from '../app/capabilities';
 import { DeviceStatusSection, DiagnosticSection, LogsSection, UpgradeStatusSection } from '../features/settings';
 
 export function DevicePage() {
-  const { firstRun, localManagement, upgradeStatus, diagnostic, logs } = useGuiCapabilities();
+  const { account, localManagement, upgradeStatus, diagnostic, logs } = useGuiCapabilities();
   return <section className="page page-settings" data-page="device">
     <PageHeader title="设备" />
     <div className="settings-stack">
-      <DeviceStatusSection actions={firstRun} api={localManagement}>
+      <DeviceStatusSection actions={account} api={localManagement}>
         {upgradeStatus && <UpgradeStatusSection api={upgradeStatus} />}
         {diagnostic && <DiagnosticSection api={diagnostic} />}
         {logs && <LogsSection api={logs} />}

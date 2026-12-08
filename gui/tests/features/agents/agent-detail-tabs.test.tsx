@@ -1,4 +1,3 @@
-import { createTestAgentsApi as createAgentsApi } from '../../unified-backend/agents-test-client';
 /**
  * implG4 (2026-11-02)：四页签 Agent 详情（概览 | 接入 | 凭据 | 关联）。
  *
@@ -10,8 +9,11 @@ import { createTestAgentsApi as createAgentsApi } from '../../unified-backend/ag
  *   需要 orgSections；没有对应来源的页签不渲染，不再有禁用页签和预留卡。
  * - 概览：已移除 link.list 调用与连接记录；组织复用 dev-04
  *   AgentOrgPanel。
+ * - Retired input (GUI rework F-d1, 2026-12-08): the Agent 设置 jump callback
+ *   (onNavigateConnections) left with the connections page; the prop is gone from
+ *   AgentDetail and CredentialsTab.
  */
-
+import { createTestAgentsApi as createAgentsApi } from '../../unified-backend/agents-test-client';
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
@@ -46,6 +48,7 @@ import {
   AGENTS_LIST_ROWS_EMPTY,
   type AgentsListRowFixture,
 } from '../../fixtures/agents/agent-list';
+import { openFromPlus } from '../../support/shell-navigation';
 
 // Radix Select 在 jsdom 打开弹出层需要这些 API 存在（真实浏览器原生提供）。
 beforeAll(() => {
@@ -146,7 +149,7 @@ function renderDirectoryApp(api: AgentsApi) {
   render(
     <FixtureApp
       dataMode="fixture"
-      capabilities={{ firstRun: authenticatedTestActions(), agents: api }}
+      capabilities={{ account: authenticatedTestActions(), agents: api }}
     />,
   );
   return { user };
@@ -156,7 +159,7 @@ async function openDetail(
   user: ReturnType<typeof userEvent.setup>,
   contactId = 'contact-researcher',
 ) {
-  await user.click(screen.getAllByRole('button', { name: 'Agent' })[0]);
+  await openFromPlus(user, 'contacts');
   await user.click(await screen.findByTestId(contactId));
   return await screen.findByTestId('agent-detail-panel');
 }
@@ -175,7 +178,6 @@ function detailRender(overrides: {
   }[];
 }) {
   const user = userEvent.setup();
-  const onNavigateConnections = vi.fn();
   const api = createAgentsApi({
     async request(method) {
       throw new Error(`unexpected method ${method}`);
@@ -200,7 +202,6 @@ function detailRender(overrides: {
         ])
       }
       organizations={[]}
-      onNavigateConnections={onNavigateConnections}
       onStartChat={overrides.onStartChat}
       onRuntimeAction={overrides.withRuntime
         ? async () => ({ tone: 'status', text: '已启动', dispatched: true })
@@ -208,7 +209,7 @@ function detailRender(overrides: {
       agentsApi={overrides.withoutApi ? undefined : api}
     />,
   );
-  return { user, onNavigateConnections };
+  return { user };
 }
 
 describe('agent detail four-tab shell (implG4)', () => {
@@ -218,7 +219,7 @@ describe('agent detail four-tab shell (implG4)', () => {
     const action = vi.fn((_kind: 'start' | 'stop') => new Promise<{ tone: 'status'; text: string; dispatched: boolean; awaitingObservation: boolean }>(resolve => { finish = resolve; }));
     const refresh = vi.fn();
     const props = {
-      agent: AGENTS_DETAIL_AVAILABLE, organizations: [], onNavigateConnections: vi.fn(),
+      agent: AGENTS_DETAIL_AVAILABLE, organizations: [],
       onRuntimeAction: action, onRefreshRuntime: refresh,
     };
     const view = render(<AgentDetail {...props}
@@ -566,7 +567,6 @@ describe('agent detail four-tab shell (implG4)', () => {
         agent={AGENTS_DETAIL_AVAILABLE}
         extension={extensionWithGrantStates([])}
         organizations={[]}
-        onNavigateConnections={vi.fn()}
         orgSections={
           <AgentOrgPanel
             agentId={AGENTS_DETAIL_AVAILABLE.id}
@@ -695,7 +695,7 @@ describe('agents list regression (tabs must not break the directory)', () => {
   it('the empty directory still renders the shared empty state', async () => {
     const { api } = fixtureAgentsApi({ rows: AGENTS_LIST_ROWS_EMPTY });
     const { user } = renderDirectoryApp(api);
-    await user.click(screen.getAllByRole('button', { name: 'Agent' })[0]);
+    await openFromPlus(user, 'contacts');
     expect(await screen.findByText(/还没有 Agent/)).toBeInTheDocument();
   });
 });
@@ -713,7 +713,6 @@ describe('v13 · hierarchy header and link labelling', () => {
         } as never}
         extension={getAgentExtension(undefined, 'worker')}
         organizations={[]}
-        onNavigateConnections={() => {}}
       />,
     );
     const facts = document.querySelector('dl.agent-detail-facts') as HTMLElement;
@@ -736,7 +735,6 @@ describe('v13 · hierarchy header and link labelling', () => {
         } as never}
         extension={extension}
         organizations={[]}
-        onNavigateConnections={() => {}}
       />,
     );
     const row = screen.getByTestId('overview-harness');
@@ -761,7 +759,6 @@ describe('v13 · hierarchy header and link labelling', () => {
         } as never}
         extension={extension}
         organizations={[]}
-        onNavigateConnections={() => {}}
       />,
     );
     const row = screen.getByTestId('overview-model');
@@ -786,7 +783,6 @@ describe('start-chat availability follows the navigation callback', () => {
         agent={baseAgent}
         extension={getAgentExtension(undefined, 'worker')}
         organizations={[]}
-        onNavigateConnections={() => {}}
         onStartChat={() => {}}
       />,
     );
@@ -799,7 +795,6 @@ describe('start-chat availability follows the navigation callback', () => {
         agent={baseAgent}
         extension={getAgentExtension(undefined, 'worker')}
         organizations={[]}
-        onNavigateConnections={() => {}}
       />,
     );
     expect(screen.queryByRole('button', { name: '开始对话' })).toBeNull();
@@ -810,7 +805,7 @@ describe('start-chat availability follows the navigation callback', () => {
 it('unlocks configuration when readback settles an unknown startup and retains the refusal on remount', async () => {
   const user = userEvent.setup();
   const action = vi.fn(async () => ({ tone: 'error' as const, text: '结果未知', dispatched: true, awaitingObservation: true }));
-  const props = { agent: AGENTS_DETAIL_AVAILABLE, organizations: [], onNavigateConnections: vi.fn(),
+  const props = { agent: AGENTS_DETAIL_AVAILABLE, organizations: [],
     onSave: async () => ({ kind: 'failed' as const, message: 'unused' }),
     onDelete: async () => ({ kind: 'failed' as const, message: 'unused' }),
     onRuntimeAction: action, onRefreshRuntime: vi.fn(),

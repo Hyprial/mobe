@@ -1,0 +1,67 @@
+/**
+ * Decision record (GUI rework F, 2026-12-08; F-interfaces.md §2.3):
+ * - Merges the five route modules into one lookup per slot kind and records which module owns each key.
+ *   A key offered by two modules is a wiring error: merging throws, and the registry test fails on it.
+ * - The registry stores owners, not renderers bound to state; the shell looks up the owner and calls its
+ *   renderer with that module's own ports.
+ */
+import type { GuiPage, ObjectPanelSubject, ShellPopover } from '../../state/routes';
+import type { RouteModule, RouteModuleId, SidebarSlotName } from './types';
+
+export interface RouteRegistry {
+  readonly modules: Readonly<Partial<Record<RouteModuleId, RouteModule>>>;
+  readonly pages: Readonly<Partial<Record<GuiPage, RouteModuleId>>>;
+  readonly available: Readonly<Partial<Record<GuiPage, RouteModuleId>>>;
+  readonly popovers: Readonly<Partial<Record<ShellPopover, RouteModuleId>>>;
+  readonly panels: Readonly<Partial<Record<ObjectPanelSubject['kind'], RouteModuleId>>>;
+  readonly sidebar: Readonly<Partial<Record<SidebarSlotName, RouteModuleId>>>;
+  readonly objectOrgPill: RouteModuleId | null;
+}
+
+function claim<K extends string>(
+  table: Partial<Record<K, RouteModuleId>>,
+  slot: string,
+  keys: readonly K[],
+  owner: RouteModuleId,
+): void {
+  for (const key of keys) {
+    const existing = table[key];
+    if (existing && existing !== owner) {
+      throw new Error(`route slot ${slot}.${key} is offered by both ${existing} and ${owner}`);
+    }
+    table[key] = owner;
+  }
+}
+
+function keysOf<K extends string>(record: Partial<Record<K, unknown>> | undefined): K[] {
+  return record ? (Object.keys(record) as K[]).filter((key) => record[key] !== undefined) : [];
+}
+
+export function createRouteRegistry(modules: readonly RouteModule[]): RouteRegistry {
+  const byId: Partial<Record<RouteModuleId, RouteModule>> = {};
+  const pages: Partial<Record<GuiPage, RouteModuleId>> = {};
+  const available: Partial<Record<GuiPage, RouteModuleId>> = {};
+  const popovers: Partial<Record<ShellPopover, RouteModuleId>> = {};
+  const panels: Partial<Record<ObjectPanelSubject['kind'], RouteModuleId>> = {};
+  const sidebar: Partial<Record<SidebarSlotName, RouteModuleId>> = {};
+  let objectOrgPill: RouteModuleId | null = null;
+  for (const module of modules) {
+    if (byId[module.id]) throw new Error(`route module ${module.id} is registered twice`);
+    byId[module.id] = module;
+    claim(pages, 'pages', keysOf(module.pages), module.id);
+    claim(available, 'available', keysOf(module.available), module.id);
+    claim(popovers, 'popovers', keysOf(module.popovers), module.id);
+    claim(panels, 'panels', keysOf(module.panels), module.id);
+    claim(sidebar, 'sidebar', keysOf(module.sidebar), module.id);
+    if (module.objectOrgPill) {
+      if (objectOrgPill) throw new Error(`route slot objectOrgPill is offered by both ${objectOrgPill} and ${module.id}`);
+      objectOrgPill = module.id;
+    }
+  }
+  for (const page of keysOf(available)) {
+    if (available[page] !== pages[page]) {
+      throw new Error(`route slot available.${page} belongs to ${available[page]} but the page belongs to ${pages[page] ?? 'nobody'}`);
+    }
+  }
+  return { modules: byId, pages, available, popovers, panels, sidebar, objectOrgPill };
+}

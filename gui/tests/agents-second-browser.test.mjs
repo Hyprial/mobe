@@ -8,13 +8,25 @@
 // 没有任何已声明的 mock 用例能产生它；该外壳行为由 tests/features/agents/agents-refusals.test.tsx
 // 与 tests/app/page-availability-gating.test.tsx 覆盖。
 // 运行：npm run verify:agents-second-browser（需要 DEV01_CHROMIUM_EXECUTABLE 或已安装的 Chromium）。
+// 2026-12-09（GUI 重构 F）：主导航 tab 已随新外壳删除，Agent 列表改由侧栏 ＋ 菜单的「通讯录」进入；
+// 之后的卡片、徽章与详情页签断言不变。浏览器路径原先取自随首次设置向导删除的 dev01-onboarding-browser.mjs，
+// 现在先看 DEV01_CHROMIUM_EXECUTABLE，再用 tests/support/browser.mjs 的 browserExecutable()。
+// 已知（基线 6a7b3e902a 与 220fc2f689 上同样失败，登记在 known-problems KP-075）：Contract Mock 的 success
+// 场景下 `contact-worker` 卡片里没有 `.contact-badges .badge`，本测试在第一个 evaluate 处 8 秒超时。
+import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { chromium } from 'playwright-core';
 
 import { openContractMockView, startContractMock } from './support/contract-mock-gui.mjs';
-import { findBrowserExecutable } from './dev01-onboarding-browser.mjs';
+import { browserExecutable } from './support/browser.mjs';
+
+function findBrowserExecutable() {
+  if (process.env.DEV01_CHROMIUM_EXECUTABLE) return existsSync(process.env.DEV01_CHROMIUM_EXECUTABLE)
+    ? process.env.DEV01_CHROMIUM_EXECUTABLE : null;
+  try { return browserExecutable(); } catch { return null; }
+}
 
 const executablePath = findBrowserExecutable();
 
@@ -43,9 +55,11 @@ describe('agents second submission browser (contract mock, 1440x900)', () => {
       });
       page.setDefaultTimeout(8000);
       await page.goto(view.launchUrl());
-      await page.getByRole('heading', { name: '开始', exact: true }).waitFor();
+      await page.getByRole('heading', { name: '聊天', exact: true }).waitFor();
 
-      await page.getByRole('button', { name: 'Agent', exact: true }).first().click();
+      await page.getByRole('button', { name: '新建', exact: true }).click();
+      const newMenu = page.getByRole('menu', { name: '新建' });
+      await newMenu.getByRole('menuitem', { name: /^通讯录/ }).click();
       const card = page.getByTestId('contact-worker');
       const ownerBadge = card.locator('.contact-badges .badge').first();
       await ownerBadge.evaluate(element => {

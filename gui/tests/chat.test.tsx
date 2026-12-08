@@ -1,7 +1,12 @@
+/*
+ * Decision record (GUI rework F, 2026-12-09): the chat page is the default route, so a case that needs no other
+ * page does not navigate. The composer mounts one task after the page, so the helper that opens the chat waits
+ * for it to appear instead of for the page.
+ */
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { App } from '../src/App';
-import { createAgentJourney } from '../src/dev/journey';
+import type { GuiCapabilities } from '../src/app/capabilities';
 import { demoFixtureState, AUTHENTICATED_TEST_CAPABILITIES } from './support/demo-baseline';
 import { ChatPage } from '../src/pages/ChatPage';
 import { appReducer } from '../src/state/appReducer';
@@ -9,23 +14,23 @@ import { appReducer } from '../src/state/appReducer';
 async function openChat() {
   const user = userEvent.setup();
   render(<App capabilities={AUTHENTICATED_TEST_CAPABILITIES} initialState={demoFixtureState()} />);
-  await user.click(screen.getByRole('button', { name: '聊天' }));
+  await screen.findByRole('textbox', { name: '给 Squire 的消息' });
   return { user };
 }
 
 describe('chat fixture page', () => {
   it('places a newly created local Agent in the local chat group', async () => {
-    const journey = createAgentJourney();
-    await journey.agents.create({ name: 'agent-123', preferredHarness: 'claude', provider: null, model: null });
-    const [agent] = await journey.agents.list();
+    const localUri = 'agent:preview@example.invalid:local:agent-123';
+    const directory = {
+      list: async () => [{ uri: localUri, actor: 'agent-123', displayName: 'agent-123' }],
+    } as unknown as GuiCapabilities['agents'];
     const state = demoFixtureState();
-    render(<App capabilities={{ ...AUTHENTICATED_TEST_CAPABILITIES, agents: journey.agents }}
+    render(<App capabilities={{ ...AUTHENTICATED_TEST_CAPABILITIES, agents: directory }}
       initialState={{ ...state, targets: [{
-        id: agent.uri, kind: 'agent', displayName: agent.displayName, role: 'Agent',
+        id: localUri, kind: 'agent', displayName: 'agent-123', role: 'Agent',
         availability: 'needs-connection', avatarTone: 'green', modelLabel: '未设置', capabilities: [],
       }] }} />);
 
-    await userEvent.click(screen.getByRole('button', { name: '聊天' }));
     const local = await screen.findByRole('group', { name: '本机 Agent' });
     expect(within(local).getByRole('button', { name: /agent-123/ })).toBeInTheDocument();
     expect(screen.queryByRole('group', { name: '其他可联系' })).not.toBeInTheDocument();

@@ -1,3 +1,8 @@
+/*
+ * Decision record (GUI rework F, 2026-12-09): the chat page is the default route, so a case that needs no other
+ * page does not navigate. The composer mounts one task after the page, so the helper that opens the chat waits
+ * for it to appear instead of for the page.
+ */
 import { explicitAgentFixtureSeed } from '../../unified-backend/agents-test-client';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -51,7 +56,8 @@ function renderApp(chatSeed?: ChatSeed) {
 }
 
 async function openChat(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole('button', { name: '聊天' }));
+  await screen.findByRole('textbox', { name: '给 Squire 的消息' });
+  void user;
 }
 
 function composerInput(name = '给 Squire 的消息') {
@@ -69,34 +75,6 @@ describe('J3 three entries', () => {
     ).toBeInTheDocument();
     expect(screen.getByLabelText('聊天对象')).toBeInTheDocument();
     expect(screen.getByLabelText('对象信息')).toBeInTheDocument();
-  });
-
-  it('TC-002 TC-004 opens the most recent conversation from the start page', async () => {
-    const { user } = renderApp(replySeed);
-    await openChat(user);
-    await user.click(
-      within(screen.getByLabelText('聊天对象')).getByRole('button', {
-        name: /研究者/,
-      }),
-    );
-
-    await user.click(screen.getByRole('button', { name: '开始' }));
-    const entry = screen.getByRole('button', { name: '打开聊天' });
-    const card = entry.closest('[data-start-block="recent-chat"]');
-    expect(card).not.toBeNull();
-    expect(card).toHaveTextContent('研究者');
-
-    await user.click(entry);
-    expect(
-      screen.getByRole('heading', { level: 2, name: '研究者' }),
-    ).toBeInTheDocument();
-  });
-
-  it('TC-A05 hides the recent-conversation entry before any chat is opened', () => {
-    renderApp(replySeed);
-
-    expect(screen.queryByRole('button', { name: '打开聊天' })).toBeNull();
-    expect(document.querySelector('[data-start-block="recent-chat"]')).toBeNull();
   });
 
   it('TC-003 TC-037 does not render a quick-chat launcher in the product shell', () => {
@@ -282,19 +260,6 @@ describe('J3 manage-Agent jump and return', () => {
     const selected = document.querySelector('[data-selected="true"]');
     expect(selected).toHaveTextContent('Squire');
     expect(screen.queryByText(/agent\.manage/)).toBeNull();
-  });
-
-  it('TC-047 returns to the same conversation with its draft', async () => {
-    const { user } = renderApp(replySeed);
-    await openChat(user);
-    await user.type(composerInput(), '保留这段草稿');
-    await user.click(screen.getByRole('button', { name: '管理 Agent' }));
-
-    await user.click(screen.getByRole('button', { name: '聊天' }));
-    expect(
-      screen.getByRole('heading', { level: 2, name: 'Squire' }),
-    ).toBeInTheDocument();
-    expect(composerInput()).toHaveValue('保留这段草稿');
   });
 });
 

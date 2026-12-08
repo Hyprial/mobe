@@ -19,7 +19,7 @@ import { AGENTS_LIST_ROWS_DATA } from '../fixtures/agents/agent-list';
 import { CREATE_NEW_AGENT } from '../fixtures/agents/agent-mutations';
 import { agentsTestClient } from './agents-test-client';
 import { DEMO_BASELINE } from '../support/demo-baseline';
-import { stubFirstRunActions } from '../support/first-run-actions';
+import { stubAccountActions } from '../support/account-actions';
 
 beforeAll(() => {
   window.Element.prototype.hasPointerCapture ??= () => false;
@@ -36,7 +36,7 @@ beforeAll(() => {
 });
 
 const seed = buildAgentScenario('m04')!.seed;
-const firstRun = stubFirstRunActions();
+const account = stubAccountActions();
 
 function Page({ api, panel = { kind: 'list' }, injectedSeed = false, gateway, methodAccess }: {
   api?: AgentsApi; panel?: AppState['agentPanel'];
@@ -46,26 +46,8 @@ function Page({ api, panel = { kind: 'list' }, injectedSeed = false, gateway, me
     ...createFixtureState(DEMO_BASELINE), page: 'contacts', agentPanel: panel,
   });
   return <GuiCapabilitiesProvider value={{
-    firstRun,
+    account,
     agents: api,
-    sharedCredentials: api === undefined
-      ? undefined
-      : {
-          listKeys: async () => ([{
-              keyId: 'pk.test',
-              provider: 'anthropic',
-              label: '测试 Key',
-              state: 'active',
-              createdAt: 1,
-              lastUsedAt: null,
-              grants: [],
-            }]),
-          listSecretGrants: async () => [],
-          addKey: async () => ({ status: 'failed', message: 'unused' }),
-          replaceKey: async () => ({ status: 'failed', message: 'unused' }),
-          deleteKey: async () => ({ status: 'failed', message: 'unused' }),
-          revokeGrant: async () => ({ status: 'failed', message: 'unused' }),
-        },
     methodAccess,
   }}>
     <NotificationsProvider dispatch={dispatch}>

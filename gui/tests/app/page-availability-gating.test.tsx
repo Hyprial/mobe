@@ -1,10 +1,13 @@
 /*
  * Decision record (integration 2026-11-15): a destination with nothing to show is
- * absent from the nav, its route renders the start page, and no link anywhere points
- * at it. The device page is empty for a ready, authenticated account when the catalog
+ * absent from the nav, its route falls back to chat, and no link anywhere points at
+ * it. The device page is empty for a ready, authenticated account when the catalog
  * has none of its four cards; the Agent detail offers 开始对话 only while 聊天 is shown.
+ * Decision record (GUI rework F, 2026-12-08): chat is never hidden (P1-F8); without a
+ * chat read port the chat page shows its own empty state, so the fallback is chat and
+ * the sidebar has no chat button (the mobe card and recents are P1's).
  */
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { App } from '../../src/App';
@@ -32,7 +35,7 @@ function resultFor(method: string, authenticated: boolean): unknown {
   }
 }
 
-function mount(methods: readonly string[], initialPage: 'start' | 'device' | 'contacts', authenticated = true) {
+function mount(methods: readonly string[], initialPage: 'chat' | 'device' | 'contacts' | 'settings', authenticated = true) {
   const connection = createBackendConnection({
     async invoke<TResult>(method: string): Promise<TResult> {
       return resultFor(method, authenticated) as TResult;
@@ -51,18 +54,19 @@ function mountRecovery(message?: string) {
   }, { ...DESCRIPTOR, methods: [entry('onboarding.status')] });
   const capabilities = createConnectedGuiCapabilities(connection);
   render(<App initialPage="device" backend={{ status: 'connected', connection }}
-    capabilities={{ ...capabilities, firstRun: {
-      ...capabilities.firstRun,
+    capabilities={{ ...capabilities, account: {
+      ...capabilities.account,
       getAccountState: async () => ({ account: { status: 'authenticated' as const, owner: 'test@example.invalid' },
         device: { status: 'not-ready' as const, ...(message === undefined ? {} : { message }) } }),
     } }} />);
 }
 
 describe('device page with no card ports', () => {
-  it('has no nav entry and its route lands on Start', async () => {
+  it('has no sidebar entry and its route lands on the first shown destination', async () => {
     mount(['onboarding.status'], 'device');
 
-    expect(await screen.findByRole('heading', { level: 1, name: '开始' })).toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: '账号登录' })).toBeInTheDocument();
+    expect(document.querySelector('[data-page="settings"]')).not.toBeNull();
     expect(document.querySelector('[data-page="device"]')).toBeNull();
     expect(screen.queryByRole('button', { name: '设备' })).toBeNull();
   });
@@ -77,8 +81,17 @@ describe('device page with no card ports', () => {
   it('still hides the device destination when the recovery message is empty', async () => {
     mountRecovery();
 
-    expect(await screen.findByRole('heading', { level: 1, name: '开始' })).toBeInTheDocument();
+    expect(await waitFor(() => expect(document.querySelector('[data-page="device"]')).toBeNull())).toBeTruthy();
     expect(screen.queryByRole('button', { name: '设备' })).toBeNull();
+  });
+});
+
+describe('a hidden destination falls back to a page that is shown', () => {
+  it('lands on the settings page when settings itself is requested, and shows no chat entry without a chat port', async () => {
+    mount(['onboarding.status'], 'settings');
+
+    expect(await screen.findByRole('region', { name: '账号登录' })).toBeInTheDocument();
+    expect(document.querySelector('[data-page="settings"]')).not.toBeNull();
   });
 });
 
@@ -89,52 +102,6 @@ describe('Agent detail without a chat destination', () => {
     const user = userEvent.setup();
     await user.click(await screen.findByTestId('contact-squire'));
     expect(await screen.findByTestId('agent-detail-panel')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '聊天' })).toBeNull();
     expect(screen.queryByRole('button', { name: '开始对话' })).toBeNull();
-  });
-});
-
-describe('signed-out Start links follow the entries shown in that state', () => {
-  const SIGNED_OUT_PORTS = ['onboarding.status', 'agent.list', 'agent.secret.provider-list', 'adapter.list'];
-
-  it('shows both links when their destinations are shown, and asks for login on use', async () => {
-    mount(SIGNED_OUT_PORTS, 'start', false);
-
-    const user = userEvent.setup();
-    expect(await screen.findByRole('button', { name: '创建 Agent' })).toBeInTheDocument();
-    await user.click(await screen.findByRole('button', { name: '查看 Agent 设置' }));
-    expect(await screen.findByText('请先登录')).toBeInTheDocument();
-  });
-
-  it('omits the settings link when the connections entry is hidden, keeping the create card', async () => {
-    mount(['onboarding.status', 'agent.list'], 'start', false);
-
-    expect(await screen.findByRole('button', { name: '创建 Agent' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '查看 Agent 设置' })).toBeNull();
-  });
-
-  it('omits the create card when the Agent entry is hidden', async () => {
-    mount(['onboarding.status', 'agent.secret.provider-list'], 'start', false);
-
-    expect(await screen.findByRole('button', { name: '查看 Agent 设置' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '创建 Agent' })).toBeNull();
-  });
-});
-
-describe('Start summary rows follow their sources', () => {
-  it('leaves out Agent 状态 and 平台绑定 when their sources are absent', async () => {
-    mount(['onboarding.status'], 'start');
-
-    expect(await screen.findByRole('heading', { level: 1, name: '开始' })).toBeInTheDocument();
-    expect(document.querySelector('[data-summary="agents"]')).toBeNull();
-    expect(document.querySelector('[data-summary="platform-bindings"]')).toBeNull();
-  });
-
-  it('keeps 未确认 for a present source that has not confirmed', async () => {
-    mount(['onboarding.status', 'agent.list', 'adapter.list'], 'start', false);
-
-    expect(await screen.findByRole('heading', { level: 1, name: '开始' })).toBeInTheDocument();
-    expect(document.querySelector('[data-summary="agents"]')).toHaveTextContent('未确认');
-    expect(document.querySelector('[data-summary="platform-bindings"]')).toHaveTextContent('未确认');
   });
 });

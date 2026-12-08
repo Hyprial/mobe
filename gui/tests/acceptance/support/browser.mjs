@@ -9,6 +9,23 @@
  * - `runDevToolsBrowser` observes the full browser context (covering both the
  *   main tab and the second `/docs` tab) to assert no `Authorization` header
  *   and no bearer leakage.
+ * - Shell (GUI rework F, 2026-12-09): the rail is gone, so nothing is clicked to reach the chat page: the
+ *   shell opens on it, and `runBrowser` asserts that instead of pressing a 「聊天」 button. Where
+ *   `runDevToolsBrowser` needs the product to issue a request after the tools panel closes, it opens the ＋
+ *   menu's 通讯录 entry.
+ * - `openFromPlus`, `openContacts`, `openOrganisation` and `openChatPage` are the way the other acceptance
+ *   scripts reach a destination through the new shell (GUI rework F, 2026-12-09). The main navigation tabs are
+ *   gone: the Agent list (contacts) and the organisation page are entries of the ＋ menu, and the chat page is
+ *   where the shell opens and where its way back leads. `openOrganisation` lands on the organisation page's
+ *   邀请 tab, the only ＋ entry there until P3 builds the organisation pill; a script that needs another tab
+ *   passes its id and the helper selects it on the page's own tab list. Every helper waits until the shell
+ *   frame carries the destination, so a script does not continue on the page it came from.
+ * - Two buttons are named 新建 on the organisation page's 文件 tab: the shell's ＋ in the sidebar toolbar and
+ *   the page's own one, which opens the file dialog. `getByRole('button', { name: '新建' }).first()` now
+ *   finds the shell's ＋ first and opens the ＋ menu instead of the dialog (measured on the daemon driver:
+ *   `dialog 新建` never appeared, 20 s timeout, in `org-create` and three `org-unknown` cases). The helpers
+ *   therefore say where the button is: `openFromPlus` looks for ＋ inside the sidebar, and
+ *   `orgFilesNewButton` is the one in the files section.
  */
 
 import assert from 'node:assert/strict';
@@ -25,6 +42,37 @@ export function launchBrowser() {
     headless: true,
     args: ['--no-sandbox'],
   });
+}
+
+const SHELL_PAGE = (page, name) => page.locator(`.app-frame[data-shell-page="${name}"]`);
+
+export function orgFilesNewButton(page) {
+  return page.locator('[data-org-section="files"]').getByRole('button', { name: '新建', exact: true });
+}
+
+export async function openFromPlus(page, entry, landing) {
+  await page.locator('.app-frame').waitFor();
+  await page.locator('.app-sidebar').getByRole('button', { name: '新建', exact: true }).click();
+  const menu = page.getByRole('menu', { name: '新建' });
+  await menu.waitFor();
+  await menu.getByRole('menuitem', { name: entry }).click();
+  await menu.waitFor({ state: 'hidden' });
+  await SHELL_PAGE(page, landing).waitFor();
+}
+
+export async function openContacts(page) {
+  await openFromPlus(page, /^通讯录/, 'contacts');
+}
+
+export async function openOrganisation(page, tab) {
+  await openFromPlus(page, '邀请成员', 'org');
+  if (tab === undefined || tab === 'invites') return;
+  await page.locator(`[data-org-tab="${tab}"]`).click();
+  await page.locator(`[data-org-section="${tab}"]`).waitFor();
+}
+
+export async function openChatPage(page) {
+  await SHELL_PAGE(page, 'chat').waitFor();
 }
 
 export async function probe(origin, path) {
@@ -89,7 +137,7 @@ export async function runBrowser(handoffPath, launchUrl, origin, secrets = [], d
     await waitFor(async () => !(await exists(handoffPath)), 'consumed handoff removal', 10_000);
     assert.equal(new URL(page.url()).hash, '');
     assert.equal(page.url().includes(launchUrl.split('#')[1]), false);
-    await page.getByRole('button', { name: /^聊天/ }).click();
+    assert.equal(await page.locator('.app-frame').getAttribute('data-shell-page'), 'chat', 'the shell must open on the chat page');
     const chat = await captureChatLayout(page, `ordinary-${driver}-${scenario}`);
     await delay(500);
     const chatReceipts = (await Promise.all(receipts)).filter(Boolean);
@@ -274,7 +322,12 @@ export async function runDevToolsBrowser(gui, { layer, apiDocs, live = false }) 
       for (const secret of gui.secrets) assert.equal(docsStorage.includes(secret), false);
       const [next] = await Promise.all([
         page.waitForResponse((response) => new URL(response.url()).pathname.startsWith('/daemon/request/')),
-        page.locator('[data-dev-tools-toggle]').click().then(() => page.getByRole('button', { name: /^聊天/ }).click()),
+        page.locator('[data-dev-tools-toggle]').click().then(async () => {
+          const back = page.getByRole('button', { name: /^(返回|返回对话)$/ });
+          if (await back.count()) await back.first().click();
+          await page.getByRole('button', { name: '新建', exact: true }).click();
+          await page.getByRole('menu', { name: '新建' }).getByRole('menuitem', { name: /^通讯录/ }).click();
+        }),
       ]);
       assert.equal(next.status(), 200, "the main tab's next call still succeeds");
       assert.equal((await next.json()).ok, true);

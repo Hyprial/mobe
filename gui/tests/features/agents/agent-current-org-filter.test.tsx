@@ -5,7 +5,7 @@ import { AgentList } from '../../../src/features/agents/impl/AgentList';
 import { AgentForm } from '../../../src/features/agents/impl/AgentForm';
 import { OrgDomainProvider } from '../../../src/features/org/impl/domain/context';
 import { createUnwiredGateway } from '../../../src/features/org/impl/domain/unwired';
-import { ORG_PARTNER, ORG_TEAM, ownerSnapshot } from '../../../src/dev/org/fixture-data';
+import { ORG_PARTNER, ORG_TEAM, ownerSnapshot } from '../../support/org-fixture-data';
 import { buildManagedAgent } from '../../../src/state/agent-selectors';
 
 beforeAll(() => {

@@ -16,7 +16,7 @@ import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { launchBrowser } from '../support/browser.mjs';
+import { launchBrowser, openOrganisation } from '../support/browser.mjs';
 import {
   startActualGui,
   stopChild,
@@ -67,7 +67,7 @@ async function runOrgSurfacesBrowser(handoffPath, launchUrl, origin, orgName, sp
     await page.goto(launchUrl, { waitUntil: 'networkidle' });
     await page.locator(CONNECTED_READY).waitFor();
     await waitFor(async () => !(await exists(handoffPath)), 'consumed handoff removal', 10_000);
-    await page.getByRole('button', { name: '组织' }).first().click();
+    await openOrganisation(page, 'overview');
     const overview = page.locator('[data-org-section="overview"]');
     await overview.waitFor();
     const overviewText = (await overview.innerText()).slice(0, 400);

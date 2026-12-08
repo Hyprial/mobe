@@ -1,4 +1,5 @@
 import { appReducer } from '../src/state/appReducer';
+import { backToChatRoute } from '../src/state/routes';
 import { createFixtureState } from '../src/dev/fixtures/fixture-state';
 import type { ConversationMessage } from '../src/state/gui-view-model';
 import type { AppState } from '../src/state/types';
@@ -203,11 +204,10 @@ describe('fixture reducer', () => {
     );
     const loggedOut = appReducer(dirty, { type: 'confirm-logout' });
 
-    expect(loggedOut.page).toBe('start');
+    expect(loggedOut.page).toBe('chat');
     expect(loggedOut.drafts).toEqual({});
     expect(loggedOut.logoutDialogOpen).toBe(false);
     expect(loggedOut.notice).toBe('已清空当前会话。账号登出暂不可用。');
-    expect(loggedOut.firstRun.status).toBe('complete');
     expect(loggedOut.targets).toEqual([]);
     expect(loggedOut.connections).toEqual([]);
     expect(loggedOut.threads).toEqual({});
@@ -248,6 +248,20 @@ describe('fixture reducer', () => {
     });
     expect(getActiveDraft(sent)).toBe('');
     expect(sent.drafts['agent-researcher']).toBe('给研究者的草稿');
+  });
+
+  it('keeps the draft of a conversation across leaving the chat page and coming back', () => {
+    let state = appReducer(stateWithAvailableSquire(), { type: 'set-draft', value: '保留这段草稿' });
+    state = appReducer(state, { type: 'navigate', page: 'chat', conversationId: 'agent-squire' });
+
+    state = appReducer(state, { type: 'navigate', page: 'contacts' });
+    expect(state.page).toBe('contacts');
+    expect(state.shell?.lastChat).toEqual({ page: 'chat', conversationId: 'agent-squire' });
+
+    state = appReducer(state, { type: 'navigate', ...backToChatRoute(state.shell?.lastChat ?? null) });
+    expect(state.page).toBe('chat');
+    expect(state.activeTargetId).toBe('agent-squire');
+    expect(getActiveDraft(state)).toBe('保留这段草稿');
   });
 
   it('deduplicates replayed messages by authoritative id', () => {
@@ -388,7 +402,7 @@ describe('per-target selection and focus restoration intent', () => {
       targetId: 'agent-researcher',
       messageId: 'server-message-researcher-1',
     });
-    state = appReducer(state, { type: 'navigate', page: 'start' });
+    state = appReducer(state, { type: 'navigate', page: 'contacts' });
     state = appReducer(state, { type: 'navigate', page: 'chat' });
     state = appReducer(state, {
       type: 'select-target',

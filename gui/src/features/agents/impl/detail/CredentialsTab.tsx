@@ -55,8 +55,11 @@ import {
   type AgentProviderGrantView,
   type ProviderLoginState,
 } from '../agent-extensions';
-import { SECRET_PROVIDER_ENVIRONMENTS, type CredentialEntry, type SharedCredentialsApi } from '../../../connections';
-import { CredentialList, CredentialListItem, NativeAuthList, providerLoginFileLocation, providerLoginFileMessage, type NativeAuthApi, type NativeAuthRecord, type ProviderLoginFile } from '../../../agent-provider';
+import { SECRET_PROVIDER_ENVIRONMENTS } from '../../../connections';
+import type { CredentialEntry, SharedCredentialsApi } from './credential-api-types';
+import { CredentialList, CredentialListItem } from './credential-list';
+import { NativeAuthList, type NativeAuthApi, type NativeAuthRecord } from './native-auth';
+import { providerLoginFileLocation, providerLoginFileMessage, type ProviderLoginFile } from './provider-login-files';
 
 export interface CredentialsTabProps {
   readonly active?: boolean;
@@ -73,7 +76,6 @@ export interface CredentialsTabProps {
   ) => Promise<readonly ProviderLoginFile[]>;
   readonly preferredHarness?: string;
   readonly harness?: string;
-  readonly onNavigateConnections: () => void;
   /** agent.secret.provider-list is callable; false = no Key source and no request. */
   readonly keysReadable?: boolean;
   /** Catalog check run before an editor, dialog or busy state starts. */
@@ -137,7 +139,6 @@ export function CredentialsTab({
   nativeLoginFiles,
   preferredHarness,
   harness,
-  onNavigateConnections,
   keysReadable = true,
   checkAccess,
 }: CredentialsTabProps) {
@@ -438,11 +439,6 @@ export function CredentialsTab({
               onClick={() => void openEditor()}
             >
               编辑凭据
-            </Button>
-          )}
-          {keys.state === 'ready' && keyEntries.length === 0 && (
-            <Button variant="text" size="compact" onClick={onNavigateConnections}>
-              去设置添加 Key
             </Button>
           )}
         </div>

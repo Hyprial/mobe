@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { AgentAvatar } from '../../../components/AgentAvatar';
+import { Avatar, defaultMobeLook } from '../../../components/avatar';
 import { AvailabilityBadge } from '../../../components/Badge';
 import { Button, EmptyState, ErrorState, Icon, LoadingState } from '../../../components/primitives';
 import type { SessionTarget } from '../../../state/gui-view-model';
@@ -77,7 +77,7 @@ export function AgentTargetField({
     const roleLabel = targetRoleLabel(target);
     return <button key={target.id} data-target-id={target.id} data-highlighted={target.id === highlightedGroupId ? 'true' : undefined} type="button" className="chat-workspace__target"
       title={target.id} aria-pressed={target.id === activeTargetId} disabled={disabled} onClick={() => onValueChange(target.id)}>
-      <AgentAvatar name={target.displayName} tone={target.avatarTone} />
+      <Avatar subject={target.kind === 'group' ? { kind: 'group', name: target.displayName, members: [] } : { kind: 'agent', name: target.displayName, look: defaultMobeLook(`a.${target.id}`) }} size={48} decorative />
       <span className="chat-workspace__target-copy"><strong>{target.displayName}</strong>
         {roleLabel && <span className="chat-workspace__target-role">{roleLabel}</span>}
         {target.kind !== 'group' && <AvailabilityBadge availability={target.availability} />}

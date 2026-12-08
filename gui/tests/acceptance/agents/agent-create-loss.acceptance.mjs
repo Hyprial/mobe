@@ -8,7 +8,7 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { launchBrowser } from '../support/browser.mjs';
+import { launchBrowser, openContacts } from '../support/browser.mjs';
 import {
   startActualGui,
   stopChild,
@@ -54,7 +54,7 @@ async function runCreateUnknownBrowser(handoffPath, launchUrl, origin, proxy, un
     await page.goto(launchUrl, { waitUntil: 'networkidle' });
     await page.locator(CONNECTED_READY).waitFor();
     await waitFor(async () => !(await exists(handoffPath)), 'consumed handoff removal', 10_000);
-    await page.getByRole('button', { name: /^Agent/ }).click();
+    await openContacts(page);
     await page.getByRole('button', { name: '创建 Agent' }).first().click();
     const form = page.locator('form.agent-form');
     await form.getByLabel('名称').fill(unique);

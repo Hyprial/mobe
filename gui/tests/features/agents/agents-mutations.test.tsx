@@ -1,4 +1,3 @@
-import { createTestAgentsApi as createAgentsApi } from '../../unified-backend/agents-test-client';
 /**
  * implG2 (2026-11-02)：创建/停止走生成 client 的行为测试。
  * 数据全部来自 MethodSpec examples 派生的 fixtures；写操作 retry=never，
@@ -7,7 +6,11 @@ import { createTestAgentsApi as createAgentsApi } from '../../unified-backend/ag
  * 详情头部的启动/停止。
  * 2026-11-14：契约网关不定义 update/delete，没有对应控件；被目录拒绝的调用
  * 以 refused 结果或 outcome.refusal 返回，由页面发出通知。
+ * Retired input (GUI rework F-d1, 2026-12-08): the Agent 设置 jump callback
+ * (onNavigateConnections) left with the connections page; the prop is gone from
+ * AgentDetail.
  */
+import { createTestAgentsApi as createAgentsApi } from '../../unified-backend/agents-test-client';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
@@ -34,6 +37,7 @@ import {
   STOP_RUNNING_AGENT,
   STOP_UNSETTLED,
 } from '../../fixtures/agents/agent-mutations';
+import { openFromPlus } from '../../support/shell-navigation';
 
 beforeAll(() => {
   window.Element.prototype.hasPointerCapture ??= () => false;
@@ -159,24 +163,8 @@ function renderDirectoryApp(api: AgentsApi) {
     <FixtureApp
       dataMode="fixture"
       capabilities={{
-        firstRun: authenticatedTestActions(),
+        account: authenticatedTestActions(),
         agents: api,
-        sharedCredentials: {
-          listKeys: async () => ([{
-              keyId: 'pk.test',
-              provider: 'anthropic',
-              label: '测试 Key',
-              state: 'active',
-              createdAt: 1,
-              lastUsedAt: null,
-              grants: [],
-            }]),
-          listSecretGrants: async () => [],
-          addKey: async () => ({ status: 'failed', message: 'unused' }),
-          replaceKey: async () => ({ status: 'failed', message: 'unused' }),
-          deleteKey: async () => ({ status: 'failed', message: 'unused' }),
-          revokeGrant: async () => ({ status: 'failed', message: 'unused' }),
-        },
       }}
     />,
   );
@@ -184,7 +172,7 @@ function renderDirectoryApp(api: AgentsApi) {
 }
 
 async function openAgents(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getAllByRole('button', { name: 'Agent' })[0]);
+  await openFromPlus(user, 'contacts');
 }
 
 describe('contract mutation gateway (create wired; no update or delete)', () => {
@@ -494,7 +482,6 @@ describe('AgentDetail runtime controls (implG4 tabs)', () => {
         agent={detailAgentView()}
         extension={getAgentExtension(undefined, 'worker')}
         organizations={[]}
-        onNavigateConnections={() => {}}
       />,
     );
     return { user };
@@ -530,6 +517,7 @@ describe('agents page create/stop wiring (implG2)', () => {
     await user.type(await screen.findByLabelText('名称'), EXAMPLE_AGENT_NAME);
     fireEvent.click(screen.getByLabelText('harness'));
     fireEvent.click(await screen.findByRole('option', { name: 'claude' }));
+    expect(screen.queryByLabelText('凭据')).toBeNull();
     await user.click(screen.getAllByRole('button', { name: '创建 Agent' }).at(-1)!);
 
     await waitFor(() => {
@@ -541,10 +529,35 @@ describe('agents page create/stop wiring (implG2)', () => {
         ),
       ).toBe(true);
     });
+    expect(calls.some((call) => ['agent.secret.grant', 'agent.provider.login'].includes(call.method))).toBe(false);
     await screen.findByTestId('agent-detail-panel');
     expect(screen.queryByText('Agent 创建已完成，Key 已授权。')).toBeNull();
     expect(calls.some(call => call.method === 'agent.start')).toBe(false);
     expect(listReads()).toBeGreaterThanOrEqual(3);
+  });
+
+  it('passes the optional working directory through the generated create request', async () => {
+    const created = CREATE_NEW_AGENT.result ?? {};
+    const { api, calls } = fixtureApiWithWrites({
+      createResult: {
+        ...created,
+        agent: { ...(created.agent as Record<string, unknown>), cwd: '/tmp/synthetic-project' },
+      },
+    });
+    const { user } = renderDirectoryApp(api);
+    await openAgents(user);
+    await screen.findByTestId('contact-squire');
+
+    await user.click(screen.getAllByRole('button', { name: '创建 Agent' })[0]);
+    await user.type(await screen.findByLabelText('名称'), 'cwd-worker');
+    fireEvent.click(screen.getByLabelText('harness'));
+    fireEvent.click(await screen.findByRole('option', { name: 'claude' }));
+    await user.type(screen.getByLabelText('工作目录'), '/tmp/synthetic-project');
+    await user.click(screen.getAllByRole('button', { name: '创建 Agent' }).at(-1)!);
+
+    expect(await screen.findByTestId('agent-detail-panel')).toBeVisible();
+    expect(calls.find((call) => call.method === 'agent.create')?.params.cwd).toBe('/tmp/synthetic-project');
+    expect(screen.getByTestId('overview-cwd')).toHaveTextContent('/tmp/synthetic-project');
   });
 
   it('blocks create without a harness in directory mode', async () => {

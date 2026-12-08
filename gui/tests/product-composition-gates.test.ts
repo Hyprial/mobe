@@ -1,6 +1,22 @@
-import { readFileSync } from 'node:fs';
+/*
+ * Decision record (GUI rework F, 2026-12-08): the rail (`components/Rail*.tsx`) is replaced by the shell in
+ * `app/shell`, `components/shell` and `components/avatar` and by the route modules in `app/routes`. The gates
+ * enumerate those directories, so a file added to the shell is covered without editing this test.
+ */
+import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+
+function directoryFiles(directory: string): string[] {
+  return readdirSync(resolve(process.cwd(), 'src', directory))
+    .filter((name) => /\.tsx?$/.test(name))
+    .sort()
+    .map((name) => `${directory}/${name}`);
+}
+
+const SHELL_DIRECTORIES = ['app/shell', 'app/routes', 'components/shell', 'components/avatar'] as const;
+const SHELL_FILES = SHELL_DIRECTORIES.flatMap(directoryFiles);
+const NEW_PRIMITIVES = ['components/primitives/Controls.tsx', 'components/primitives/Menu.tsx'] as const;
 
 function source(relativePath: string): string {
   return readFileSync(
@@ -13,8 +29,8 @@ const PRODUCT_FILES = [
   'App.tsx',
   'app/AppShell.tsx',
   'app/capabilities.tsx',
-  'components/Rail.tsx',
-  'components/RailFrame.tsx',
+  ...SHELL_FILES,
+  ...NEW_PRIMITIVES,
   'state/appReducer.ts',
   'state/types.ts',
   'state/selectors.ts',
@@ -100,8 +116,9 @@ describe('product composition source gates', () => {
     ).not.toMatch(/import(?! type\b)[^;]*from ['"](?:\.\.?\/)*(?:dev|dev-mode|fixtures)\//);
   });
 
-  it('keeps the rail frames free of dev label markup', () => {
-    for (const file of ['components/Rail.tsx', 'components/RailFrame.tsx']) {
+  it('keeps the shell free of dev label markup', () => {
+    expect(SHELL_FILES.length).toBeGreaterThan(0);
+    for (const file of SHELL_FILES) {
       expect(source(file), `${file} must not render dev labels`).not.toMatch(
         /dev-nav-label|data-dev-label/,
       );

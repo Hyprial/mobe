@@ -59,7 +59,7 @@ function Harness() {
   });
   return (
     <GuiCapabilitiesProvider
-      value={{ firstRun: authenticatedTestActions(), orgSource: SOURCE }}
+      value={{ account: authenticatedTestActions(), orgSource: SOURCE }}
     >
       <AppShell state={state} dispatch={dispatch} agentSeed={SEED} />
     </GuiCapabilitiesProvider>

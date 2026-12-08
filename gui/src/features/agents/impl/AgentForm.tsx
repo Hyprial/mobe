@@ -32,9 +32,10 @@ import type { FormEvent } from 'react';
 import { methodRefusal } from '../../../client';
 import type { AgentOrganization, ManagedAgentView } from '../../../state/agent-selectors';
 import type { AgentCredentialPlan, AgentDraft } from './AgentMutationGateway';
-import { SECRET_PROVIDER_ENVIRONMENTS, type CredentialEntry, type SharedCredentialsApi } from '../../connections';
-import { providerLoginFileNames, providerLoginFileLocation, providerLoginFileMessage, type ProviderLoginFile } from '../../agent-provider';
-import { AgentAvatar } from '../../../components/AgentAvatar';
+import { SECRET_PROVIDER_ENVIRONMENTS } from '../../connections';
+import type { CredentialEntry, SharedCredentialsApi } from './detail/credential-api-types';
+import { providerLoginFileNames, providerLoginFileLocation, providerLoginFileMessage, type ProviderLoginFile } from './detail/provider-login-files';
+import { Avatar, defaultMobeLook } from '../../../components/avatar';
 import { Button, Card, InfoTip, Select } from '../../../components/primitives';
 
 export interface AgentFormProps {
@@ -624,6 +625,6 @@ export function agentDraftOf(agent: ManagedAgentView): AgentDraft {
 }
 export function AgentDetailAvatar({ agent }: { readonly agent: ManagedAgentView }) {
   return (
-    <AgentAvatar name={agent.displayName} tone={agent.avatarTone} size="lg" />
+    <Avatar subject={{ kind: 'agent', name: agent.displayName, look: defaultMobeLook(`a.${agent.id}`) }} size={48} decorative />
   );
 }

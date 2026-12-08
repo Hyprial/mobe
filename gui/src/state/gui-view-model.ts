@@ -8,15 +8,7 @@
  * business contract; no live adapter exists here.
  */
 
-export type GuiPage =
-  | 'start'
-  | 'chat'
-  | 'contacts'
-  | 'org'
-  | 'device'
-  | 'connections'
-  | 'settings'
-  | 'first-run';
+export type { GuiPage } from './routes';
 
 export type TargetAvailability =
   | 'available'

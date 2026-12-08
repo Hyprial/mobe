@@ -1,3 +1,8 @@
+/*
+ * Decision record (GUI rework F, 2026-12-09): the chat page is the default route, so a case that needs no other
+ * page does not navigate. The composer mounts one task after the page, so the helper that opens the chat waits
+ * for it to appear instead of for the page.
+ */
 import { explicitAgentFixtureSeed } from '../../unified-backend/agents-test-client';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -11,6 +16,7 @@ import {
   type AgentSeed,
 } from '../../../src/state/agent-selectors';
 import { buildAgentScenario } from '../../../src/dev/j2-scenarios';
+import { openFromPlus } from '../../support/shell-navigation';
 
 // Radix Select 在 jsdom 打开弹出层需要这些 API 存在（真实浏览器原生提供）。
 beforeAll(() => {
@@ -39,8 +45,12 @@ function renderAgents(options?: {
   return { user, view };
 }
 
+async function openChatComposer(): Promise<void> {
+  await screen.findByRole('textbox', { name: /Squire/ });
+}
+
 async function openAgents(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole('button', { name: 'Agent' }));
+  await openFromPlus(user, 'contacts');
 }
 
 function failingGateway(): AgentMutationGateway {
@@ -101,17 +111,6 @@ function countingGateway(
 }
 
 describe('J2 entries and J3 landing', () => {
-  it('TC-001 TC-003 opens the create form from the start page with no adapter call', async () => {
-    const { user } = renderAgents({ seed: M04.seed, gateway: M04.gateway });
-
-    await user.click(screen.getByRole('button', { name: '创建 Agent' }));
-
-    expect(
-      screen.getByRole('heading', { level: 2, name: '创建 Agent' }),
-    ).toBeInTheDocument();
-    expect(screen.getByLabelText('名称')).toHaveFocus();
-  });
-
   it('TC-002 TC-004 opens the same form from the Agent page', async () => {
     const { user } = renderAgents({ seed: M04.seed, gateway: M04.gateway });
     await openAgents(user);
@@ -159,10 +158,9 @@ describe('J2 entries and J3 landing', () => {
 
   it('TC-023 announces a stale Agent id through role=status', async () => {
     const { user } = renderAgents({ seed: M05.seed, gateway: M05.gateway });
-    await openAgents(user);
+    await openChatComposer();
 
     // The chat still lists a fixture Agent while the J2 seed is empty.
-    await user.click(screen.getByRole('button', { name: '聊天' }));
     await user.click(
       within(screen.getByLabelText('聊天对象')).getByRole('button', {
         name: /Squire/,

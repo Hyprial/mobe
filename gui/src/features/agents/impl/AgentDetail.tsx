@@ -13,13 +13,14 @@ import type {
 import {
   useAgentProviderStatus,
 } from './api/use-agent-directory';
-import type { SharedCredentialsApi } from '../../connections';
-import type { NativeAuthApi, ProviderLoginFile } from '../../agent-provider';
+import type { SharedCredentialsApi } from './detail/credential-api-types';
+import type { NativeAuthApi } from './detail/native-auth';
+import type { ProviderLoginFile } from './detail/provider-login-files';
 import type { AgentExtensionView, AgentProviderGrantView } from './agent-extensions';
 import { AGENT_RUNTIME_LABELS, runtimeTone } from './agent-extensions';
 import { AgentDeleteDialog } from './destroy/AgentDeleteDialog';
 import { AgentForm, agentDraftOf, agentNameError } from './AgentForm';
-import { AgentAvatar } from '../../../components/AgentAvatar';
+import { Avatar, defaultMobeLook } from '../../../components/avatar';
 import { Badge } from '../../../components/Badge';
 import { Button, Dialog } from '../../../components/primitives';
 import { useNotifyUnavailable } from '../../../components/notifications';
@@ -52,7 +53,6 @@ export interface AgentDetailProps {
   readonly agent: ManagedAgentView;
   readonly extension: AgentExtensionView;
   readonly organizations: readonly AgentOrganization[];
-  readonly onNavigateConnections: () => void;
   readonly onSave?: (draft: AgentDraft) => Promise<AgentMutationResult>;
   readonly onDelete?: (operationId: string) => Promise<AgentMutationResult>;
   /**
@@ -110,7 +110,6 @@ export function AgentDetail({
   agent,
   extension,
   organizations,
-  onNavigateConnections,
   onSave,
   onDelete,
   onStartChat,
@@ -461,10 +460,10 @@ export function AgentDetail({
     >
       <header className="agent-detail-head">
         <div className="agent-detail-who">
-          <AgentAvatar
-            name={agent.displayName}
-            tone={agent.avatarTone}
-            size="lg"
+          <Avatar
+            subject={{ kind: 'agent', name: agent.displayName, look: defaultMobeLook(`a.${agent.id}`) }}
+            size={48}
+            decorative
           />
           <div className="agent-detail-title">
             <h2 id="agent-detail-title" ref={titleRef} tabIndex={-1} className={renaming ? 'sr-only' : undefined}>
@@ -670,7 +669,6 @@ export function AgentDetail({
             agentLabels={agentLabels}
             api={adapterBindings}
             checkAccess={checkAccess}
-            onNavigateConnections={onNavigateConnections}
           />
         </div>
       )}
@@ -696,7 +694,6 @@ export function AgentDetail({
             nativeLoginFiles={nativeLoginFiles}
             preferredHarness={directoryRow?.preferredHarness ?? extension.preferredHarness}
             harness={directoryRow?.harness ?? extension.harness}
-            onNavigateConnections={onNavigateConnections}
           />
         </div>
       )}

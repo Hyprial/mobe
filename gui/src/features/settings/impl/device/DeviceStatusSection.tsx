@@ -6,14 +6,13 @@
 import type { ReactNode } from 'react';
 import { useState } from 'react';
 import { Button, Card, Notice } from '../../../../components/primitives';
-import { useAccountSettings } from '../../../account';
-import type { FirstRunActions } from '../../../onboarding';
+import { useAccountSettings, type AccountActions } from '../../../account';
 import type { LocalManagementApi } from '../api';
 import { LocalManagementSection } from '../LocalManagementSection';
 import { RefreshButton } from '../views/Readout';
 
 export function DeviceStatusSection({ actions, api, children }: {
-  readonly actions: FirstRunActions; readonly api?: LocalManagementApi; readonly children?: ReactNode;
+  readonly actions: AccountActions; readonly api?: LocalManagementApi; readonly children?: ReactNode;
 }) {
   const { snapshot, busy, run, hasDeviceInit } = useAccountSettings(actions);
   const [loginRequired, setLoginRequired] = useState(false);

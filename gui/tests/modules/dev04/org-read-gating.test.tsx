@@ -18,7 +18,7 @@ import { createConnectedGuiCapabilities } from '../../../src/app/capabilities';
 import { HttpError, type RequestDiagnostics } from '../../../src/client';
 import { authenticatedTestActions } from '../../support/demo-baseline';
 import { AgentOrgPanel, OrgDomainProvider, OrgWorkspace, useOrgDomain } from '../../../src/features/org';
-import { buildOrgDevPreview } from '../../../src/dev/org/scenarios';
+import { buildOrgDevPreview } from '../../support/org-scenarios';
 import { openOrgTab, openRail, renderOrgScenario, stubRadixPointerApis } from './org-render';
 
 beforeAll(stubRadixPointerApis);
@@ -48,8 +48,7 @@ function formalApp(extraMethods: readonly string[]) {
   });
   return {
     ...createConnectedGuiCapabilities(connection),
-    firstRun: authenticatedTestActions(),
-    firstRunWizardEnabled: false,
+    account: authenticatedTestActions(),
   };
 }
 

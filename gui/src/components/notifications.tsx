@@ -3,19 +3,23 @@
  * - Owner rule: a function that is unavailable is not explained on the page.
  *   Without a capability port the control is not rendered; with a port whose
  *   call is refused the control stays operable and the refusal is reported
- *   when the user operates it, through the regular toast and notification
- *   center (state/appReducer push-notice).
+ *   when the user operates it, through the regular toast (state/appReducer push-notice).
  * - The provider is mounted by the shared AppShell, so preview and formal
  *   entries behave identically. This module reads no build mode and no dev
  *   token and imports state/types only.
  * - The unavailable text is `${subject}暂不可用。` with warning tone; the
- *   toast leaves after the usual delay (autoDismiss) while the warning entry
- *   stays in the notification center, so it never becomes a permanent
- *   toast over the corner of the screen. A technical reason or code is
- *   never put into the toast text; it is the entry source shown by the
- *   notification center (`source · code`).
+ *   toast leaves after the usual delay (autoDismiss), so it never becomes a
+ *   permanent toast over the corner of the screen. A technical reason or code is
+ *   never put into the toast text; it travels as the notice `source`
+ *   (`source · code`).
  * - Without a provider the notify function throws: a missing provider must
  *   fail a test instead of swallowing the message.
+ * Decision record (GUI rework F, 2026-12-09): the local notification centre is deleted. Until
+ * this change a refused call also left an entry in a notification history behind the bell, and
+ * only that entry showed the `source · code`. The prototype has no such history: its bell shows
+ * daemon notifications, which P5 builds on this notice `source` (rework plan section 2; F-interfaces
+ * §7.2 and §8.8-5). Until then no surface reads `source`, so a refusal's reason reaches the user as
+ * the toast text alone.
  */
 import { createContext, useCallback, useContext, type Dispatch, type ReactNode } from 'react';
 import type { AppAction, NoticeTone } from '../state/types';

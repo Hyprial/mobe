@@ -21,7 +21,6 @@ import { GuiCapabilitiesProvider, createWebGuiCapabilities, type GuiCapabilities
 import { HttpError, MethodRefusedError, type MethodAccess } from '../../src/client';
 import { createGeneratedClient } from '../../src/client/generated';
 import { NotificationsProvider } from '../../src/components/notifications';
-import { Rail } from '../../src/components/Rail';
 import { ToastHost } from '../../src/components/ToastHost';
 import { createFixtureState } from '../../src/dev/fixtures/fixture-state';
 import {
@@ -94,8 +93,6 @@ function NotifyShell({ children }: { readonly children: ReactNode }) {
   return <NotificationsProvider dispatch={dispatch}>
     {children}
     <ToastHost notices={state.notices} dispatch={dispatch} />
-    <Rail page="chat" accountMenuOpen={false} dispatch={dispatch}
-      notifications={{ open: state.notificationCenterOpen, unread: state.centerUnread, items: state.centerNotices }} />
   </NotificationsProvider>;
 }
 

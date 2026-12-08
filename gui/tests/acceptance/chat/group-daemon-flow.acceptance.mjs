@@ -21,16 +21,23 @@
  *   `conversations.history` response and install a `MutationObserver` on
  *   `.chat-workspace__messages` so optimistic `data-delivery="sent"` / `"已发送"`
  *   is observed race-free before polling replaces it with the recorded row.
- * - Test 2 verifies 390x844 narrow viewport usability without horizontal
- *   overflow and full keyboard accessibility (Enter, initial input focus,
- *   Tab focus trap, Escape focus return) of the create-group dialog (G11).
+ * - Test 2 (GUI rework F, 2026-12-09) verifies the create-group dialog's keyboard accessibility
+ *   (Enter, initial input focus, Tab focus trap, Escape focus return) at the desktop width, G11.
+ * - Test 3 (GUI rework F, 2026-12-09) verifies the phone home screen at 390x844: the sidebar is the
+ *   home screen, the shell has no horizontal overflow and the ＋ menu opens there with its five entries
+ *   (measured over the real daemon: 新对话, 新建群聊, 创建 Agent, 通讯录, 邀请成员). Until P1 supplies the
+ *   recent list, a phone cannot open a conversation: the old chat page stays mounted on the chat route
+ *   but never writes the route's conversationId, and the shell hides the main area while the route has
+ *   none. Test 2 used to run its keyboard part at 390px on that hidden chat page; it failed on the final
+ *   shell at `openChatApp` (chat-layout resolved to hidden 44 times, 20 s) and passes on the base
+ *   220fc2f689, so the keyboard part moved to the width where the page is shown.
  */
 
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import test from 'node:test';
 import { promisify } from 'node:util';
-import { launchBrowser } from '../support/browser.mjs';
+import { launchBrowser, openChatPage, openContacts } from '../support/browser.mjs';
 import {
   startActualGui,
   stopChild,
@@ -113,7 +120,7 @@ async function openChatApp(page, handoffPath, launchUrl) {
   await page.goto(launchUrl, { waitUntil: 'networkidle' });
   await page.locator(CONNECTED_READY).waitFor();
   await waitFor(async () => !(await exists(handoffPath)), 'consumed handoff removal', 10_000);
-  await page.getByRole('button', { name: /^聊天/ }).click();
+  await openChatPage(page);
   await page.getByTestId('chat-layout').waitFor();
 }
 
@@ -134,7 +141,7 @@ async function agentRow(socketPath, name) {
 }
 
 async function openTargetChat(page, name) {
-  await page.getByRole('button', { name: /^Agent/ }).click();
+  await openContacts(page);
   const breadcrumb = page.getByRole('link', { name: 'Agent', exact: true });
   if (await breadcrumb.count()) await breadcrumb.first().click();
   await page.getByText(name, { exact: true }).first().click();
@@ -495,7 +502,7 @@ test('real-daemon group list, polling isolation, messages, reply, and departed m
 
       await page.reload({ waitUntil: 'networkidle' });
       await page.locator(CONNECTED_READY).waitFor();
-      await page.getByRole('button', { name: /^聊天/ }).click();
+      await openChatPage(page);
       await page.getByTestId('chat-layout').waitFor();
       await groupRow(page, groupId).click();
       await historyLoaded(page);
@@ -526,61 +533,73 @@ test('real-daemon group list, polling isolation, messages, reply, and departed m
   });
 });
 
-test('real-daemon group chat 390px narrow viewport and create-dialog keyboard accessibility', { timeout: 300_000 }, async () => {
+async function openNarrowGroupFixture(root) {
+  await prepareRoot(root);
+  const daemon = await startRealDaemon(root);
+  const stamp = `${process.pid}-${Date.now()}`;
+  const nameA = await createAgent(daemon.socketPath, `s6-na-${stamp}`);
+  const nameB = await createAgent(daemon.socketPath, `s6-nb-${stamp}`);
+  const rowA = await agentRow(daemon.socketPath, nameA);
+  const rowB = await agentRow(daemon.socketPath, nameB);
+  const created = await ipcCall(daemon.socketPath, 'conversations.create', {
+    from: `user:${OWNER}`,
+    title: 'G11 窄屏群',
+    members: [rowA.agentId, rowB.agentId],
+    idempotencyKey: nextKey('g11-create'),
+  });
+  return { daemon, groupId: created.conversationId };
+}
+
+async function assertCreateDialogKeyboard(page) {
+  const createButton = page.getByRole('button', { name: '新建群聊' });
+  assert.equal(await createButton.isVisible(), true);
+  await createButton.focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('dialog').filter({ hasText: '新建群聊' }).waitFor();
+  const initialFocus = await page.evaluate(() => ({
+    tag: document.activeElement?.tagName ?? null,
+    inDialog: Boolean(document.activeElement?.closest('.ui-dialog')),
+  }));
+  assert.equal(initialFocus.inDialog, true);
+  assert.equal(initialFocus.tag, 'INPUT');
+
+  for (let step = 0; step < 8; step += 1) {
+    await page.keyboard.press('Tab');
+    const insideDialog = await page.evaluate(() => Boolean(document.activeElement?.closest('.ui-dialog')));
+    assert.equal(insideDialog, true, `Tab step ${step + 1} escaped .ui-dialog`);
+  }
+
+  await page.keyboard.press('Escape');
+  await waitFor(async () => (await page.getByRole('dialog').count()) === 0, 'create dialog closed by Escape', 5_000);
+  const afterEscape = await page.evaluate(() => ({
+    label: (document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent ?? '').trim(),
+    inDialog: Boolean(document.activeElement?.closest('.ui-dialog')),
+  }));
+  assert.equal(afterEscape.inDialog, false);
+  assert.equal(afterEscape.label, '新建群聊');
+}
+
+test('real-daemon create-group dialog keyboard accessibility: Enter, initial input focus, Tab trap, Escape focus return', { timeout: 300_000 }, async () => {
   if (!driverEnabled('daemon')) {
-    recordNotRun('actual-cli group-daemon-narrow-a11y', 'filtered by MOBE_ACCEPTANCE_DRIVERS');
+    recordNotRun('actual-cli group-daemon-dialog-a11y', 'filtered by MOBE_ACCEPTANCE_DRIVERS');
     return;
   }
-  await withRoot('mobe-gui-group-s6-narrow-', async (root) => {
+  await withRoot('mobe-gui-group-s6-dialog-', async (root) => {
     let daemon = null;
     let gui = null;
     let browser = null;
     try {
-      await prepareRoot(root);
-      daemon = await startRealDaemon(root);
-      const stamp = `${process.pid}-${Date.now()}`;
-      const nameA = await createAgent(daemon.socketPath, `s6-na-${stamp}`);
-      const nameB = await createAgent(daemon.socketPath, `s6-nb-${stamp}`);
-      const rowA = await agentRow(daemon.socketPath, nameA);
-      const rowB = await agentRow(daemon.socketPath, nameB);
-      const created = await ipcCall(daemon.socketPath, 'conversations.create', {
-        from: `user:${OWNER}`,
-        title: 'G11 窄屏群',
-        members: [rowA.agentId, rowB.agentId],
-        idempotencyKey: nextKey('g11-create'),
-      });
-      const groupId = created.conversationId;
-
+      const fixture = await openNarrowGroupFixture(root);
+      daemon = fixture.daemon;
       gui = await startActualGui({ root, driver: 'daemon', ttlMs: 300_000 });
       browser = await launchBrowser();
-      const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+      const page = await browser.newPage({ viewport: { width: 1366, height: 900 } });
       page.setDefaultTimeout(20_000);
       const net = attachRecorder(page, gui.origin);
 
       await openChatApp(page, gui.handoffPath, gui.launchUrl);
-      await groupRow(page, groupId).waitFor();
-      assert.equal(await groupSection(page).isVisible(), true);
-      const rowBox = await groupRow(page, groupId).boundingBox();
-      assert.ok(rowBox && rowBox.x + rowBox.width <= 390, `group row overflows 390px: ${JSON.stringify(rowBox)}`);
-      const createButton = page.getByRole('button', { name: '新建群聊' });
-      assert.equal(await createButton.isVisible(), true);
-
-      await groupRow(page, groupId).click();
-      await historyLoaded(page);
-      assert.equal(await page.locator('.chat-workspace__heading h2', { hasText: 'G11 窄屏群' }).isVisible(), true);
-
-      const narrowText = `s6-g11-${stamp}`;
-      const postReceiptIdx = net.receipts.length;
-      await sendFromComposer(page, narrowText);
-      await page.locator('article[data-author="user"]', { hasText: narrowText }).first().waitFor({ timeout: 15_000 });
-      const postReceipt = await waitForReceipt(
-        net,
-        postReceiptIdx,
-        'conversations.post',
-        (entry) => entry.body?.ok === true,
-        'G11 conversations.post receipt',
-      );
-      assert.equal(postReceipt.body.result.ok, true);
+      await groupRow(page, fixture.groupId).waitFor();
+      await assertCreateDialogKeyboard(page);
 
       const overflow = await page.evaluate(() => ({
         scrollWidth: document.documentElement.scrollWidth,
@@ -590,37 +609,86 @@ test('real-daemon group chat 390px narrow viewport and create-dialog keyboard ac
         overflow.scrollWidth <= overflow.innerWidth,
         `expected no horizontal overflow, got scrollWidth=${overflow.scrollWidth} innerWidth=${overflow.innerWidth}`,
       );
+      assert.deepEqual(net.pageErrors, []);
+      await browser.close();
+      browser = null;
+      await terminateGuiAndCheck(gui, { daemon });
+      process.stdout.write(`PASS actual-cli group-daemon-dialog-a11y groupId=${fixture.groupId}\n`);
+    } finally {
+      if (browser !== null) await browser.close().catch(() => undefined);
+      if (gui !== null && gui.child.exitCode === null) await stopChild(gui.child);
+      if (daemon !== null) await stopChild(daemon.child);
+    }
+  });
+});
 
-      await createButton.focus();
-      await page.keyboard.press('Enter');
-      await page.getByRole('dialog').filter({ hasText: '新建群聊' }).waitFor();
-      const initialFocus = await page.evaluate(() => ({
-        tag: document.activeElement?.tagName ?? null,
-        inDialog: Boolean(document.activeElement?.closest('.ui-dialog')),
-      }));
-      assert.equal(initialFocus.inDialog, true);
-      assert.equal(initialFocus.tag, 'INPUT');
+test('real-daemon phone home at 390px: the sidebar is the home screen and no conversation can be opened before the recent list', { timeout: 300_000 }, async () => {
+  if (!driverEnabled('daemon')) {
+    recordNotRun('actual-cli group-daemon-narrow-home', 'filtered by MOBE_ACCEPTANCE_DRIVERS');
+    return;
+  }
+  await withRoot('mobe-gui-group-s6-home-', async (root) => {
+    let daemon = null;
+    let gui = null;
+    let browser = null;
+    try {
+      const fixture = await openNarrowGroupFixture(root);
+      daemon = fixture.daemon;
+      gui = await startActualGui({ root, driver: 'daemon', ttlMs: 300_000 });
+      browser = await launchBrowser();
+      const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+      page.setDefaultTimeout(20_000);
+      const net = attachRecorder(page, gui.origin);
 
-      for (let step = 0; step < 8; step += 1) {
-        await page.keyboard.press('Tab');
-        const insideDialog = await page.evaluate(() => Boolean(document.activeElement?.closest('.ui-dialog')));
-        assert.equal(insideDialog, true, `Tab step ${step + 1} escaped .ui-dialog`);
+      await page.goto(gui.launchUrl, { waitUntil: 'networkidle' });
+      await page.locator(CONNECTED_READY).waitFor();
+      await waitFor(async () => !(await exists(gui.handoffPath)), 'consumed handoff removal', 10_000);
+      await openChatPage(page);
+      const home = await page.evaluate(() => {
+        const frame = document.querySelector('.app-frame');
+        const sidebar = document.querySelector('.app-sidebar');
+        const main = document.querySelector('.app-main');
+        const rect = (node) => {
+          const box = node.getBoundingClientRect();
+          return { x: box.x, width: box.width, visible: box.width > 0 && getComputedStyle(node).display !== 'none' };
+        };
+        return {
+          home: frame.classList.contains('app-frame--home'),
+          shellPage: frame.getAttribute('data-shell-page'),
+          sidebar: rect(sidebar),
+          main: rect(main),
+          chatLayoutCount: document.querySelectorAll('[data-testid="chat-layout"]').length,
+          scrollWidth: document.documentElement.scrollWidth,
+          innerWidth: window.innerWidth,
+        };
+      });
+      assert.equal(home.shellPage, 'chat');
+      assert.equal(home.home, true, 'the chat route without a conversation is the home screen on a phone');
+      assert.equal(home.sidebar.visible, true);
+      assert.equal(home.main.visible, false, 'the main area is hidden on the home screen');
+      assert.equal(home.chatLayoutCount, 1, 'the old chat page stays mounted');
+      assert.ok(Math.abs(home.sidebar.width - 390) <= 1, `the sidebar fills the width: ${JSON.stringify(home.sidebar)}`);
+      assert.ok(home.scrollWidth <= home.innerWidth, `expected no horizontal overflow, got ${JSON.stringify(home)}`);
+
+      await page.locator('.app-sidebar').getByRole('button', { name: '新建', exact: true }).click();
+      const menu = page.getByRole('menu', { name: '新建' });
+      await menu.waitFor();
+      const entries = await menu.getByRole('menuitem').evaluateAll((nodes) => nodes.map((node) => node.textContent?.trim() ?? ''));
+      assert.equal(entries.length, 5, `the ＋ menu offers every entry over the real daemon: ${JSON.stringify(entries)}`);
+      for (const entry of ['新对话', '新建群聊', '创建 Agent', '通讯录', '邀请成员']) {
+        assert.equal(entries.some((label) => label.startsWith(entry)), true, `the ＋ menu offers ${entry}: ${JSON.stringify(entries)}`);
       }
-
+      const menuBox = await menu.boundingBox();
+      assert.ok(menuBox && menuBox.x >= 0 && menuBox.x + menuBox.width <= 390, `the ＋ menu fits the width: ${JSON.stringify(menuBox)}`);
       await page.keyboard.press('Escape');
-      await waitFor(async () => (await page.getByRole('dialog').count()) === 0, 'create dialog closed by Escape', 5_000);
-      const afterEscape = await page.evaluate(() => ({
-        label: (document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent ?? '').trim(),
-        inDialog: Boolean(document.activeElement?.closest('.ui-dialog')),
-      }));
-      assert.equal(afterEscape.inDialog, false);
-      assert.equal(afterEscape.label, '新建群聊');
+      await menu.waitFor({ state: 'hidden' });
+      assert.equal(await page.locator('.app-frame').getAttribute('data-shell-page'), 'chat');
 
       assert.deepEqual(net.pageErrors, []);
       await browser.close();
       browser = null;
       await terminateGuiAndCheck(gui, { daemon });
-      process.stdout.write(`PASS actual-cli group-daemon-narrow-a11y groupId=${groupId}\n`);
+      process.stdout.write(`PASS actual-cli group-daemon-narrow-home groupId=${fixture.groupId} home=${JSON.stringify(home)}\n`);
     } finally {
       if (browser !== null) await browser.close().catch(() => undefined);
       if (gui !== null && gui.child.exitCode === null) await stopChild(gui.child);

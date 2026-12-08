@@ -1,7 +1,8 @@
 /**
  * Decision record (M1/S1/S3/S4 browser acceptance, 2026-11-05..2026-11-22)
- * - Enters Settings through the ordinary account menu (`我的账号与 Agent 设置菜单`
- *   -> `用户设置`), never a page-level test capability.
+ * - Enters Settings through the ordinary account menu (`我的账号` -> the `用户设置`
+ *   button of the `账号` menu), never a page-level test capability. (GUI rework F,
+ *   2026-12-09: the trigger was `我的账号与 Agent 设置菜单` and 用户设置 a menu item.)
  * - Reads dispatched method names, parameters, and the pinned `/daemon/session`
  *   catalog from the wire and asserts all Settings dispatches are read-only
  *   for both `contract-mock` (`success`) and `daemon` (`empty`).
@@ -53,8 +54,8 @@ async function runSettingsBrowser(handoffPath, launchUrl, origin, secrets = []) 
     await page.goto(launchUrl, { waitUntil: 'networkidle' });
     await page.locator(CONNECTED_READY).waitFor();
     await waitFor(async () => !(await exists(handoffPath)), 'consumed handoff removal', 10_000);
-    await page.getByRole('button', { name: '我的账号与 Agent 设置菜单' }).click();
-    await page.getByRole('menuitem', { name: '用户设置' }).click();
+    await page.getByRole('button', { name: '我的账号' }).click();
+    await page.getByRole('menu', { name: '账号' }).getByRole('button', { name: '用户设置' }).click();
     await page.getByRole('heading', { level: 1, name: '用户设置' }).waitFor();
 
     await page.locator('section[aria-label="账号登录"]').waitFor();

@@ -8,7 +8,7 @@
  * - Entries do not import this file. They load `./tools` dynamically and call
  *   mountDevTools with a context, so the same layer can be mounted over the
  *   real backend composition without the fixture tools.
- * - The preview store and its URL mirror live in `./fixture-tools`.
+ * - The preview store lives in `./fixture-tools` (GUI rework F-d1: its URL mirror left).
  */
 import { createFixtureDevToolsContext } from './fixture-tools';
 import { DevToolsLayer } from './tools';

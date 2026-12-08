@@ -5,7 +5,7 @@ import { AgentChatSection, type AgentChatSectionProps } from '../../src/features
 import type { SessionTarget, ConversationMessage } from '../../src/state/gui-view-model';
 import { OrgDomainProvider } from '../../src/features/org/impl/domain/context';
 import { createUnwiredGateway } from '../../src/features/org/impl/domain/unwired';
-import { ORG_PARTNER, ownerSnapshot } from '../../src/dev/org/fixture-data';
+import { ORG_PARTNER, ownerSnapshot } from '../support/org-fixture-data';
 
 const targets: readonly SessionTarget[] = [
   { id: 'a', kind: 'agent', displayName: '研究者', role: '研究', availability: 'available', avatarTone: 'green', capabilities: ['分析资料'] },

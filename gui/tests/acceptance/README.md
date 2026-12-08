@@ -11,7 +11,7 @@ gui/tests/acceptance/
     ipc-proxy.mjs   Minimal network helper: `freePort` and `startIpcDropProxy` (fault-injection proxy on daemon AF_UNIX socket)
     cli.mjs         `mobe gui` / `mobe gui dev` launcher, startup JSON / private `launch.url` handoff checks, process-group cleanup (`terminateGuiAndCheck`, `stopChild`)
     daemon.mjs      Isolated `mobe daemon run` startup, `ipcCall`, readiness polling, `onboarding.firstRun.skip`
-    browser.mjs     Playwright Chromium launcher, HTTP `probe`, chat layout capture, ordinary App & dev-tools browser flows
+    browser.mjs     Playwright Chromium launcher, HTTP `probe`, chat layout capture, ordinary App & dev-tools browser flows, and the shell navigation helpers (`openFromPlus`, `openContacts`, `openOrganisation`, `openChatPage`, `orgFilesNewButton`)
     assertions.mjs  Built dev-tools path enumeration and Settings read-only catalog assertions
   shell/
     lifecycle.acceptance.mjs   Ordinary App driver parity, `gui dev` handoff consumption, launch expiry, SIGTERM reclamation
@@ -28,7 +28,7 @@ gui/tests/acceptance/
   chat/
     chat-mock.acceptance.mjs    Contract Mock chat workspace reads (`conversations.history`), send, and recovery state
     chat-daemon.acceptance.mjs  Real-daemon 1:1 chat happy path, reply, messageId parity, polling rate, IPC-drop recovery, legacy id, and daemon SIGTERM restart recovery
-    group-daemon-flow.acceptance.mjs  Real-daemon group chat list, polling isolation, messages, reply, departed member names (`G1–G5`, `G10`, `G12`), and 390px narrow viewport / create-dialog keyboard accessibility (`G11`)
+    group-daemon-flow.acceptance.mjs  Real-daemon group chat list, polling isolation, messages, reply, departed member names (`G1–G5`, `G10`, `G12`), create-dialog keyboard accessibility at the desktop width (`G11`), and the 390px phone home screen (sidebar is the home, no conversation can be opened before the recent list)
     group-daemon-admin.acceptance.mjs Real-daemon group chat dropped `conversations.post` recovery (`G6`), UI create + members add/remove + real `AGENT_NOT_FOUND` rejection (`G7`, `G8`), and dropped `conversations.create` retry (`G9`, `G12`)
 ```
 

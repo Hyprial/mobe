@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react';
+import { openRail } from './org-render';
 import userEvent from '@testing-library/user-event';
 import {
   DomainError,
@@ -302,10 +303,10 @@ describe('org live source', () => {
     const user = userEvent.setup();
     render(
       <OrgDomainProvider source={{ ...source, initial: store.get(), autoload: false }}>
-        <FixtureApp dataMode="fixture" firstRunMode="complete" />
+        <FixtureApp dataMode="fixture" />
       </OrgDomainProvider>,
     );
-    await user.click(screen.getByRole('button', { name: '组织' }));
+    await openRail(user, '组织');
     await user.click(screen.getByRole('tab', { name: '成员' }));
     await user.click(screen.getByRole('button', { name: /查看成员.*bob/ }));
     const association = screen.getByText('在本组织的 Agent').parentElement;
@@ -814,11 +815,11 @@ describe('org page first read failure', () => {
     const user = userEvent.setup();
     render(
       <OrgDomainProvider source={source}>
-        <FixtureApp dataMode="fixture" firstRunMode="complete" />
+        <FixtureApp dataMode="fixture" />
       </OrgDomainProvider>,
     );
 
-    await user.click(screen.getByRole('button', { name: '组织' }));
+    await openRail(user, '组织');
     expect(await screen.findByText(ORG_COPY.readFailedTitle)).toBeTruthy();
     expect(screen.getByText('组织网络请求失败。')).toBeTruthy();
 
@@ -847,11 +848,11 @@ describe('org page first read failure', () => {
     const user = userEvent.setup();
     render(
       <OrgDomainProvider source={source}>
-        <FixtureApp dataMode="fixture" firstRunMode="complete" />
+        <FixtureApp dataMode="fixture" />
       </OrgDomainProvider>,
     );
 
-    await user.click(screen.getByRole('button', { name: '组织' }));
+    await openRail(user, '组织');
     expect(await screen.findByText(ORG_COPY.readFailedTitle)).toBeTruthy();
 
     const refreshNotice = ORG_COPY.refreshFailed('组织网络请求失败。');
@@ -866,7 +867,7 @@ describe('org page first read failure', () => {
 
 describe('org page without a capability', () => {
   it('has no organization entry and never issues a request', async () => {
-    render(<FixtureApp dataMode="fixture" firstRunMode="complete" />);
+    render(<FixtureApp dataMode="fixture" />);
     expect(screen.queryByRole('button', { name: '组织' })).toBeNull();
     expect(document.querySelector('[data-org-mode]')).toBeNull();
     await expect(

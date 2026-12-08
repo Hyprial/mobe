@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { App } from '../src/App';
 import { createLocalAgentGateway } from '../src/features/agents';
 import { demoFixtureState, AUTHENTICATED_TEST_CAPABILITIES } from './support/demo-baseline';
+import { openFromPlus } from './support/shell-navigation';
 
 async function openContacts(withGateway = false) {
   const user = userEvent.setup();
@@ -18,7 +19,7 @@ async function openContacts(withGateway = false) {
         : undefined}
     />,
   );
-  await user.click(screen.getByRole('button', { name: 'Agent' }));
+  await openFromPlus(user, 'contacts');
   return { user };
 }
 

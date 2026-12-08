@@ -26,6 +26,13 @@
 // - 2026-11-15（合并 Agent 与连接两个范围）：Auth 清单读取端口取自 capabilities.nativeAuth，只看
 //   agent.provider.auth.list 是否可调用，不再依赖 sharedCredentials（后者要求 agent.secret.provider-list）。
 //   agent.secret.provider-list 被拒绝时凭据页签仍有 Auth 清单、「使用已有 Auth」与已有 Auth 检查，且没有 Key 来源。
+// - Retired input (GUI rework F-d1, 2026-12-08): the shared credentials capability, the
+//   provider login-file port and the Agent 设置 jump are deleted with the connections
+//   page (ruling Q2 = A). This page passes no credential port (Key source, Auth
+//   inventory, login-file picker) to the form or the detail any more: the create form
+//   renders no 凭据 field and submits an empty credential plan, and the "去设置添加 Key"
+//   and "查看 Agent 设置" jumps are gone. The catalog rules above now apply only to a
+//   composition that injects the ports itself (tests); no product composition does.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch } from 'react';
 import { useGuiCapabilities } from '../app/capabilities';
@@ -93,9 +100,6 @@ export function ContactsPage({
   const capabilities = useGuiCapabilities();
   const chatAvailable = usePageAvailable('chat');
   const directoryApi = capabilities.agents?.list !== undefined ? capabilities.agents : undefined;
-  const credentialsApi = capabilities.sharedCredentials;
-  const nativeLoginFiles = capabilities.agentProviderLoginFiles;
-  const loginFilePicker = capabilities.agentProviderLoginFilePicker;
   const methodAccess = capabilities.methodAccess;
   const adapterBindingsSource = adapterBindingsApi ?? capabilities.agentAdapterBindings;
   const adapterBindings = adapterBindingsSource !== undefined
@@ -104,18 +108,6 @@ export function ContactsPage({
     : undefined;
   const notifyUnavailable = useNotifyUnavailable();
   const callable = (method: string): boolean => accessRefusal(methodAccess, method) === null;
-  const createKeyCredentials = credentialsApi !== undefined
-    && directoryApi?.allowProvider !== undefined
-    && callable('agent.secret.provider-list') && callable('agent.secret.grant')
-    ? credentialsApi : undefined;
-  const createLoginFilePicker = directoryApi?.loginNative !== undefined
-    && callable('agent.provider.login') ? loginFilePicker : undefined;
-  const nativeAuthApi = accessRefusal(methodAccess, 'agent.provider.auth.list') === null
-    ? capabilities.nativeAuth ?? credentialsApi?.nativeAuth : undefined;
-  const tabCredentials = useMemo(() => credentialsApi === undefined ? undefined : {
-    ...credentialsApi,
-    nativeAuth: nativeAuthApi,
-  }, [credentialsApi, nativeAuthApi]);
   const directoryMode = directoryApi !== undefined;
   const previewMode = seed !== undefined || gateway !== undefined;
   const directory = useAgentDirectory(directoryApi);
@@ -236,10 +228,6 @@ export function ContactsPage({
   );
   const detailExtension: AgentExtensionView | undefined =
     detailAgent ? extensionViews[detailAgent.id] : undefined;
-
-  function navigateToConnections(): void {
-    dispatch({ type: 'navigate', page: 'connections' });
-  }
 
   useEffect(() => {
     if (panel.kind === 'detail' && !selectedAgent && canConfirmMissingAgent) {
@@ -546,8 +534,6 @@ export function ContactsPage({
           }}
           organizations={organizations}
           previewMode={!directoryMode}
-          credentialsApi={directoryMode ? createKeyCredentials : undefined}
-          pickLoginFiles={directoryMode ? createLoginFilePicker : undefined}
           pending={pending}
           submitDisabled={createUnknown}
           submitDisabledReason="上次创建结果未知；请先核对 Agent 列表，确认后再重新打开创建，不会自动重试。"
@@ -567,7 +553,6 @@ export function ContactsPage({
           agent={detailAgent}
           extension={detailExtension ?? getAgentExtension(undefined, detailAgent.id)}
           organizations={organizations}
-          onNavigateConnections={navigateToConnections}
           onSave={directoryMode ? (renameAgent !== undefined ? (draft) => updateAgent(detailAgent.id, draft) : undefined)
             : update !== undefined
               ? (draft) => updateAgent(detailAgent.id, draft)
@@ -594,10 +579,7 @@ export function ContactsPage({
           onRefreshRuntime={directoryMode ? directory.reload : undefined}
           agentsApi={directoryApi}
           directoryRows={directoryMode ? directory.rows : undefined}
-          credentialsApi={directoryMode ? tabCredentials : undefined}
-          nativeAuthApi={directoryMode ? nativeAuthApi : undefined}
           keysReadable={callable('agent.secret.provider-list')}
-          nativeLoginFiles={directoryMode ? nativeLoginFiles : undefined}
           showOrganization={!directoryMode}
           previewMode={!directoryMode}
           adapterBindings={adapterBindings}

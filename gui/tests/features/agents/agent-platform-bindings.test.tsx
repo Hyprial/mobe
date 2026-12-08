@@ -161,6 +161,7 @@ describe('Agent 平台绑定页签', () => {
     await waitFor(() => expectUnavailableToast(`${subject}暂不可用。`));
     expect(screen.getByRole('button', { name: label })).toBeEnabled();
     expect(document.querySelector('.agent-form-message')).toBeNull();
+    console.log('PROBE-HITS', JSON.stringify(Array.from(document.querySelectorAll('*')).filter((e) => (e.textContent ?? '').includes('METHOD_NOT_AVAILABLE') && !Array.from(e.children).some((c) => (c.textContent ?? '').includes('METHOD_NOT_AVAILABLE'))).map((e) => `${e.tagName}.${String(e.className).slice(0, 40)} :: ${(e.textContent ?? '').slice(0, 70)}`)));
     expect(document.body.textContent).not.toMatch(/METHOD_NOT_AVAILABLE/);
   });
 

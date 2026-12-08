@@ -1,19 +1,18 @@
+/*
+ * Unified transient notification surface.
+ *
+ * Every action result flows through here as a stacked toast. Info/success auto-dismiss; warning/error stay until
+ * dismissed unless the notice sets autoDismiss. The container is the polite live region (role=status); individual
+ * toasts carry no role. The host sits above modal dialogs (--ui-z-toast) so a toast raised from a dialog is seen.
+ *
+ * Decision record (GUI rework F, 2026-12-09): toasts are the only local notification surface. The notification
+ * centre that used to list an app's own warnings and errors is deleted, so nothing is mirrored into a history.
+ */
 import { useEffect } from 'react';
 import type { Dispatch } from 'react';
 import type { AppAction } from '../state/types';
 import type { NoticeItem } from '../state/types';
 import { Icon, type IconName } from './primitives/Icon';
-
-/**
- * Unified transient notification surface.
- *
- * Every action result flows through here as a stacked toast. Info/success
- * auto-dismiss; warning/error stay until dismissed unless the notice sets
- * autoDismiss, and are mirrored into the notification-center history by the
- * reducer. The container is the polite
- * live region (role=status); individual toasts carry no role. The host sits
- * above modal dialogs (--ui-z-toast) so a toast raised from a dialog is seen.
- */
 
 const AUTO_DISMISS_MS = 4000;
 

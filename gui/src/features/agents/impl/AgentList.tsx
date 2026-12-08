@@ -10,7 +10,7 @@ import {
   runtimeTone,
   type AgentExtensionView,
 } from './agent-extensions';
-import { AgentAvatar } from '../../../components/AgentAvatar';
+import { Avatar, defaultMobeLook } from '../../../components/avatar';
 import { Badge } from '../../../components/Badge';
 import { Button, Card, Icon, Select } from '../../../components/primitives';
 import { AgentOrgBadges, ALL_ORGS, AgentOrgFilter, useAgentOrgFilter, useOrgDomain } from '../../org';
@@ -353,10 +353,10 @@ export function AgentList({
                       title={`打开 ${agent.displayName} 的详情`}
                       onClick={() => onOpen(agent.id)}
                     >
-                      <AgentAvatar
-                        name={agent.displayName}
-                        tone={agent.avatarTone}
-                        size="lg"
+                      <Avatar
+                        subject={{ kind: 'agent', name: agent.displayName, look: defaultMobeLook(`a.${agent.id}`) }}
+                        size={48}
+                        decorative
                       />
                       <span className="contact-main">
                         <span className="contact-name-row">
@@ -426,10 +426,10 @@ export function AgentList({
                       data-testid={`contact-${agent.id}`}
                       onClick={() => onOpen(agent.id)}
                     >
-                      <AgentAvatar
-                        name={agent.displayName}
-                        tone={agent.avatarTone}
-                        size="sm"
+                      <Avatar
+                        subject={{ kind: 'agent', name: agent.displayName, look: defaultMobeLook(`a.${agent.id}`) }}
+                        size={40}
+                        decorative
                       />
                       <span className="agent-row-name">{agent.displayName}</span>
                       <span className="agent-row-role">

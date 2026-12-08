@@ -1,0 +1,396 @@
+/**
+ * Decision record (GUI rework F, 2026-12-08; F-interfaces.md §2, §8; replaces the rail shell):
+ * - One shell for every entry (formal, Contract Mock preview, parity): sidebar, main page, object panel, popovers
+ *   and modal hosts. Pages, popovers, panels and sidebar slots come only from the route modules; the shell
+ *   renders an entry only when a module supplies it, so nothing is faked.
+ * - Availability: every module `available` function runs each render in registry order, inside the
+ *   organisation domain and account session providers. A hidden page has no entry and a route to it shows the
+ *   first available page of `FALLBACK_ORDER` (chat first, settings last), the order the old shell used; the
+ *   optional `hiddenPages` prop lets a composition or test add pages. Two rules keep `chat` special in both
+ *   directions: a route to `chat` is never replaced, because without a chat port the chat page shows its own
+ *   empty state (P1-F8), and it is also where every other unavailable page lands. `available.chat` is only
+ *   consulted by `usePageAvailable`, so controls that would open a chat are absent without a chat port.
+ * - Signed out, every page except 用户设置 and 设备 shows the login-required page (as before).
+ * - The organisation domain provider stays at the shell (P3-F3) unless the composition already provides one.
+ * - The Agent create gate stays at the shell dispatch: open-agent-create is checked against the served catalog
+ *   before it reaches the reducer, and a refusal is one notification.
+ * - Phone (≤ 820px), as in the prototype: two screens. The sidebar (the recent-conversation list) is the home
+ *   of a chat route without a conversation and fills the width; every other page fills the screen with a
+ *   「返回」 to it. The home screen does not wait for a slice to supply the list: the sidebar is the home
+ *   while its list area is still empty, because without it a phone would have no ＋, theme or account entry
+ *   at all. Hidden sidebars are the one thing the stylesheet must never produce without a home (see
+ *   tests/app/compact-layout.test.tsx).
+ * - The shell owns the way back at every width: every page but the chat page gets a bar above its content, and
+ *   the sidebar reaches the chat page only through the recent list. While that list is still empty the bar is
+ *   the only way back, on a desktop too. It is worded as in the prototype: 「返回对话」 on a desktop, 「返回」 on
+ *   a phone. A page framed by `ShellPage` draws its own back control in its title row and the stylesheet then
+ *   hides the shell's bar for that page. Pages mounted unchanged from the previous GUI have no frame, so until
+ *   their slice rebuilds them this bar is what keeps them reachable both ways.
+ * - Avatar drafts are kept in memory only (GUI rework line ruling, 2026-12-08); they vanish on reload.
+ */
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type ReactNode } from 'react';
+import { accessRefusal } from '../../client';
+import { IconButton, type MenuItem } from '../../components/primitives';
+import { NotificationsProvider, unavailableNotice } from '../../components/notifications';
+import { ObjectOrgPillContext, ShellLayoutContext } from '../../components/shell';
+import { ToastHost } from '../../components/ToastHost';
+import '../../components/notification.css';
+import { useAccountSettings } from '../../features/account';
+import { OrgDomainProvider, UNWIRED_SNAPSHOT, UNWIRED_SOURCE, useOrgDomain } from '../../features/org';
+import {
+  backToChatRoute,
+  INITIAL_SHELL_STATE,
+  isShellModal,
+  pageRoute,
+  type GuiPage,
+  type GuiRoute,
+  type ObjectPanelSubject,
+  type ShellPopover,
+} from '../../state/routes';
+import type { AppAction, AppState } from '../../state/types';
+import { useGuiCapabilities } from '../capabilities';
+import { LoginRequiredPage } from '../LoginRequiredPage';
+import { PageAvailabilityProvider } from '../page-availability';
+import { ROUTE_REGISTRY, type AvatarDraft, type CompositionInputs, type RouteContext, type RouteModule, type ShellApi } from '../routes';
+import { ThemeProvider, useTheme } from '../theme';
+import { Sidebar } from './Sidebar';
+import { useCompactLayout } from './use-compact-layout';
+
+export interface AppShellProps {
+  readonly connected?: boolean;
+  readonly live?: CompositionInputs['chat']['live'];
+  readonly chatContract?: CompositionInputs['chat']['chatContract'];
+  readonly state: AppState;
+  readonly dispatch: Dispatch<AppAction>;
+  readonly agentSeed?: CompositionInputs['agentSeed'];
+  readonly agentGateway?: CompositionInputs['agentGateway'];
+  readonly hiddenPages?: ReadonlySet<GuiPage>;
+}
+
+const PORTS = new WeakMap<object, Map<string, unknown>>();
+const LOGIN_FREE_PAGES: readonly GuiPage[] = ['settings', 'device'];
+const FALLBACK_ORDER: readonly GuiPage[] = ['chat', 'contacts', 'org', 'device', 'settings'];
+
+function Slot({ render }: { readonly render: () => ReactNode }) {
+  return <>{render()}</>;
+}
+
+export function AppShell(props: AppShellProps) {
+  return (
+    <ThemeProvider>
+      <AccountAndDomain {...props} />
+    </ThemeProvider>
+  );
+}
+
+function AccountAndDomain(props: AppShellProps) {
+  const { dispatch: hostDispatch } = props;
+  const outerDomain = useOrgDomain();
+  const capabilities = useGuiCapabilities();
+  const methodAccess = capabilities.methodAccess;
+  const dispatch = useCallback<Dispatch<AppAction>>((action) => {
+    if (action.type === 'open-agent-create') {
+      const refusal = accessRefusal(methodAccess, 'agent.create');
+      if (refusal) {
+        hostDispatch({ type: 'push-notice', ...unavailableNotice('创建 Agent', refusal) });
+        return;
+      }
+    }
+    hostDispatch(action);
+  }, [hostDispatch, methodAccess]);
+  const account = useAccountSettings(capabilities.account, (input) => dispatch({ type: 'push-notice', ...input }));
+  const accountStatus = account.snapshot.account;
+  const authenticated = accountStatus.status === 'authenticated';
+  const sessionIdentity = accountStatus.status === 'authenticated' ? accountStatus.owner ?? ''
+    : accountStatus.status === 'unauthenticated' || account.logoutState?.status === 'logged-out' ? null : undefined;
+  useLayoutEffect(() => {
+    if (sessionIdentity !== undefined) dispatch({ type: 'session-identity', identity: sessionIdentity });
+  }, [sessionIdentity, dispatch]);
+  const orgSource = capabilities.orgSource ?? UNWIRED_SOURCE;
+  const [orgUnwired, setOrgUnwired] = useState(false);
+  const orgUnwiredNow = outerDomain.provided ? false : orgUnwired;
+  const body = (
+    <ShellBody
+      {...props}
+      dispatch={dispatch}
+      authenticated={authenticated}
+      loginConfirmed={accountStatus.status === 'unauthenticated'}
+      orgUnwired={orgUnwiredNow}
+      onRefreshAccount={() => void account.run('read')}
+    />
+  );
+  return (
+    <NotificationsProvider dispatch={dispatch}>
+      {outerDomain.provided ? body : (
+        <OrgDomainProvider
+          source={authenticated ? orgSource : UNWIRED_SOURCE}
+          externalSnapshot={authenticated ? orgSource.initial : UNWIRED_SOURCE.initial}
+        >
+          {authenticated ? <OrgUnwiredProbe onChange={setOrgUnwired} /> : null}
+          {body}
+        </OrgDomainProvider>
+      )}
+      <ToastHost notices={props.state.notices} dispatch={props.dispatch} />
+    </NotificationsProvider>
+  );
+}
+
+interface ShellBodyProps extends AppShellProps {
+  readonly authenticated: boolean;
+  readonly loginConfirmed: boolean;
+  readonly orgUnwired: boolean;
+  readonly onRefreshAccount: () => void;
+}
+
+function OrgUnwiredProbe({ onChange }: { readonly onChange: (unwired: boolean) => void }) {
+  const { snapshot } = useOrgDomain();
+  const unwired = snapshot.status === 'unwired' && snapshot !== UNWIRED_SNAPSHOT;
+  useEffect(() => {
+    onChange(unwired);
+  }, [unwired, onChange]);
+  return null;
+}
+
+function ShellBody({
+  connected = false,
+  live,
+  chatContract,
+  agentSeed,
+  agentGateway,
+  hiddenPages: composedHidden,
+  state: committedState,
+  dispatch,
+  authenticated,
+  loginConfirmed,
+  orgUnwired,
+  onRefreshAccount,
+}: ShellBodyProps) {
+  const capabilities = useGuiCapabilities();
+  const theme = useTheme();
+  const compact = useCompactLayout();
+  const registry = ROUTE_REGISTRY;
+  const portsRef = useRef<Map<string, unknown>>(new Map());
+  portsRef.current = new Map();
+  const portsOf = useCallback((module: RouteModule): unknown => {
+    let box = PORTS.get(capabilities);
+    if (!box) {
+      box = new Map();
+      PORTS.set(capabilities, box);
+    }
+    let ports = box.get(module.id);
+    if (ports === undefined && module.createPorts && capabilities.client && capabilities.methodAccess) {
+      ports = module.createPorts({ client: capabilities.client, methodAccess: capabilities.methodAccess });
+      box.set(module.id, ports);
+    }
+    return ports;
+  }, [capabilities]);
+  const methodAccess = capabilities.methodAccess;
+  const canCall = useCallback(
+    (method: string) => methodAccess !== undefined && accessRefusal(methodAccess, method) === null,
+    [methodAccess],
+  );
+  const composition = useMemo<CompositionInputs>(
+    () => ({ chat: { connected, live, chatContract }, agentSeed, agentGateway }),
+    [connected, live, chatContract, agentSeed, agentGateway],
+  );
+
+  const hidden = new Set<GuiPage>(composedHidden ?? []);
+  const domain = useOrgDomain();
+  const orgAvailable = domain.provided
+    ? domain.snapshot.status !== 'unwired'
+    : capabilities.orgSource !== undefined && capabilities.orgSource.initial.status !== 'unwired' && !(authenticated && orgUnwired);
+  if (!orgAvailable) hidden.add('org');
+  for (const module of Object.values(registry.modules)) {
+    for (const [page, available] of Object.entries(module.available ?? {})) {
+      if (!available) continue;
+      const shown = available({ capabilities, ports: portsOf(module), authenticated, canCall, composition });
+      if (!shown) hidden.add(page as GuiPage);
+    }
+  }
+  for (const page of Object.keys(registry.pages) as GuiPage[]) if (!registry.pages[page]) hidden.add(page);
+  const can = (page: GuiPage) => registry.pages[page] !== undefined && !hidden.has(page);
+
+  const committedRoute: GuiRoute = committedState.route ?? pageRoute(committedState.page);
+  const fallbackPage: GuiPage = FALLBACK_ORDER.find(can) ?? 'settings';
+  const route: GuiRoute = committedRoute.page === 'chat' || can(committedRoute.page) ? committedRoute : pageRoute(fallbackPage);
+  const state: AppState = route === committedRoute ? committedState : { ...committedState, page: route.page, route };
+  const shellState = committedState.shell ?? INITIAL_SHELL_STATE;
+
+  const drafts = useRef(new Map<string, AvatarDraft>());
+  const navigate = useCallback((next: GuiRoute) => dispatch({ type: 'navigate', ...next }), [dispatch]);
+  const openPopover = useCallback((popover: ShellPopover | null) => dispatch({ type: 'shell-popover', popover }), [dispatch]);
+  const closePopover = useCallback(() => dispatch({ type: 'shell-popover', popover: null }), [dispatch]);
+  const openPanel = useCallback((subject: ObjectPanelSubject | null) => dispatch({ type: 'shell-panel', subject }), [dispatch]);
+  const notify = useCallback((input: Parameters<ShellApi['notify']>[0]) => dispatch({ type: 'push-notice', ...input }), [dispatch]);
+
+  const shell = useMemo<ShellApi>(() => ({
+    route,
+    navigate,
+    backToChat: () => navigate(backToChatRoute(shellState.lastChat)),
+    lastChat: shellState.lastChat,
+    openPanel,
+    openPopover: (popover) => openPopover(popover),
+    closePopover,
+    compact,
+    notify,
+    toast: (message, action) => notify({ tone: 'success', text: message, autoDismiss: true, ...action }),
+    avatarDraft: {
+      get: (key) => drafts.current.get(key),
+      set: (key, draft) => { drafts.current.set(key, draft); },
+      clear: (key) => { drafts.current.delete(key); },
+    },
+    currentOrgId: shellState.currentOrgId,
+    setCurrentOrgId: (orgId) => dispatch({ type: 'shell-current-org', orgId }),
+  }), [route, navigate, shellState.lastChat, shellState.currentOrgId, openPanel, openPopover, closePopover, compact, notify, dispatch]);
+
+  const contextFor = (module: RouteModule): RouteContext => ({
+    shell,
+    capabilities,
+    ports: portsOf(module),
+    canCall,
+    authenticated,
+    state,
+    dispatch,
+    composition,
+  });
+  const owner = <K extends string>(table: Readonly<Partial<Record<K, RouteModule['id']>>> | undefined, key: K) => {
+    const id = table?.[key];
+    return id ? registry.modules[id] : undefined;
+  };
+
+  const sidebarSlot = <K extends keyof NonNullable<RouteModule['sidebar']>>(name: K) => {
+    const module = owner(registry.sidebar as Readonly<Partial<Record<K, RouteModule['id']>>>, name);
+    const fn = module?.sidebar?.[name];
+    return module && fn ? { module, fn } : null;
+  };
+  const value = <T,>(name: 'accountOrgLine' | 'accountIdentity' | 'notificationsUnread' | 'feedUnread' | 'deviceLabel', fallback: T): T => {
+    const slot = sidebarSlot(name);
+    return slot ? (slot.fn as (ctx: RouteContext) => T)(contextFor(slot.module)) : fallback;
+  };
+  const node = (name: 'mobeCard' | 'recents' | 'orgPill'): ReactNode => {
+    const slot = sidebarSlot(name);
+    if (!slot) return null;
+    const render = slot.fn as (ctx: RouteContext) => ReactNode;
+    return <Slot render={() => render(contextFor(slot.module))} />;
+  };
+
+  const accountOrgLine = value<string | null>('accountOrgLine', null);
+  const identity = value<ReturnType<NonNullable<NonNullable<RouteModule['sidebar']>['accountIdentity']>>>('accountIdentity', null);
+  const notificationsUnread = value<number | boolean>('notificationsUnread', 0);
+  const feedUnread = value<number | boolean>('feedUnread', 0);
+  const deviceLabel = value<string | null>('deviceLabel', null);
+
+  const hasPopover = (popover: ShellPopover) => registry.popovers[popover] !== undefined;
+  const renderPopover = (popover: ShellPopover): ReactNode => {
+    const module = owner(registry.popovers, popover);
+    const render = module?.popovers?.[popover];
+    return module && render ? <Slot key={popover} render={() => render(contextFor(module))} /> : null;
+  };
+
+  const go = (next: GuiRoute) => () => {
+    closePopover();
+    navigate(next);
+  };
+  const plusItems: MenuItem[] = [
+    ...(can('chat-new') ? [{ id: 'chat-new', label: '新对话', icon: 'chat-circle' as const, onSelect: go({ page: 'chat-new' }) }] : []),
+    ...(can('group-new') ? [{ id: 'group-new', label: '新建群聊', icon: 'users' as const, onSelect: go({ page: 'group-new' }) }] : []),
+    ...(can('agent-create') ? [{ id: 'agent-create', label: '创建 Agent', icon: 'robot' as const, onSelect: go({ page: 'agent-create' }) }] : []),
+    ...(can('contacts') ? [{ id: 'contacts', label: '通讯录', detail: 'Agent · 成员', icon: 'user' as const, separatorBefore: true, onSelect: go({ page: 'contacts' }) }] : []),
+    ...(can('org') ? [{ id: 'invite', label: '邀请成员', icon: 'link' as const, separatorBefore: true, onSelect: go({ page: 'org', tab: 'invites' }) }] : []),
+  ];
+
+  const panelSubject = shellState.panel;
+  const panelModule = panelSubject ? owner(registry.panels, panelSubject.kind) : undefined;
+  const panelRender = panelSubject && panelModule ? panelModule.panels?.[panelSubject.kind] : undefined;
+  const panel = panelSubject && panelModule && panelRender
+    ? <Slot render={() => panelRender({ ...contextFor(panelModule), subject: panelSubject })} />
+    : null;
+
+  const pillModule = registry.objectOrgPill ? registry.modules[registry.objectOrgPill] : undefined;
+  const pillRender = useMemo(() => {
+    const render = pillModule?.objectOrgPill;
+    if (!pillModule || !render) return null;
+    return (subject: ObjectPanelSubject) => <Slot render={() => render({ ...contextFor(pillModule), subject })} />;
+  }, [pillModule, capabilities, route, state, shellState, authenticated, connected, live, chatContract, agentSeed, agentGateway, dispatch]);
+
+  const modal = shellState.popover && isShellModal(shellState.popover) ? renderPopover(shellState.popover) : null;
+  const anchoredPopover = shellState.popover && !isShellModal(shellState.popover) ? shellState.popover : null;
+
+  useEffect(() => {
+    if (!hasPopover('search')) return undefined;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== 'k' || !(event.metaKey || event.ctrlKey)) return;
+      event.preventDefault();
+      openPopover('search');
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  });
+
+  const pageModule = owner(registry.pages, route.page);
+  const pageRender = pageModule?.pages[route.page] as ((ctx: RouteContext & { route: GuiRoute }) => ReactNode) | undefined;
+  const loginRequired = !authenticated && !LOGIN_FREE_PAGES.includes(route.page);
+  const page = loginRequired
+    ? <LoginRequiredPage key={route.page} page={route.page} confirmed={loginConfirmed}
+        onLogin={() => navigate({ page: 'settings' })} onRefresh={onRefreshAccount} />
+    : pageModule && pageRender ? <Slot key={route.page} render={() => pageRender({ ...contextFor(pageModule), route })} /> : null;
+
+  const home = compact && route.page === 'chat' && !route.conversationId;
+  const back = home || (route.page === 'chat' && !route.conversationId) ? null : () => navigate({ page: 'chat' });
+  const frameClass = [
+    'app-frame',
+    shellState.sidebarCollapsed && !compact ? 'app-frame--collapsed' : '',
+    panel ? 'app-frame--panel' : '',
+    home ? 'app-frame--home' : '',
+  ].filter(Boolean).join(' ');
+
+  return (
+    <PageAvailabilityProvider hiddenPages={hidden}>
+      <ShellLayoutContext.Provider value={{ compact, back, backLabel: compact ? '返回' : '返回对话' }}>
+        <ObjectOrgPillContext.Provider value={pillRender}>
+          <div className={frameClass} data-shell-page={route.page}>
+            <a className="skip-link" href="#main-content">跳到主要内容</a>
+            <Sidebar
+              collapsed={shellState.sidebarCollapsed && !compact}
+              collapsible={!compact}
+              onToggleCollapsed={() => dispatch({ type: 'shell-sidebar-collapsed', collapsed: !shellState.sidebarCollapsed })}
+              theme={theme.resolved}
+              onToggleTheme={theme.toggle}
+              popover={anchoredPopover}
+              onPopover={openPopover}
+              hasPopover={(popover) => !isShellModal(popover) && hasPopover(popover)}
+              renderPopover={renderPopover}
+              notificationsUnread={notificationsUnread}
+              showBellInToolbar={shellState.sidebarCollapsed && !compact}
+              plusItems={plusItems}
+              mobeCard={node('mobeCard')}
+              orgPill={node('orgPill')}
+              recents={node('recents')}
+              account={{
+                name: identity?.name ?? '我的账号',
+                image: identity?.image ?? null,
+                look: identity?.look ?? null,
+                orgLine: accountOrgLine,
+                onSettings: go({ page: 'settings' }),
+                onLogout: authenticated && hasPopover('logout-confirm') ? () => openPopover('logout-confirm') : undefined,
+              }}
+              feed={{ shown: can('feed'), current: route.page === 'feed', unread: feedUnread, onOpen: go({ page: 'feed' }) }}
+              device={{ shown: can('device'), label: deviceLabel, current: route.page === 'device', onOpen: go({ page: 'device' }) }}
+            />
+            <main className="app-main" id="main-content" tabIndex={-1}>
+              {back ? (
+                <div className="app-back-bar">
+                  <IconButton icon="arrow-left" label={compact ? '返回' : '返回对话'} onClick={back} />
+                </div>
+              ) : null}
+              {page}
+            </main>
+            {panel ? <div className="app-panel">{panel}</div> : null}
+          </div>
+          {modal}
+
+        </ObjectOrgPillContext.Provider>
+      </ShellLayoutContext.Provider>
+    </PageAvailabilityProvider>
+  );
+}
