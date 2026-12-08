@@ -4,12 +4,17 @@
 #   host_machine_identifier, open_descriptor_count, posix_runtime_bus_dir,
 #   probe_process_group_or_pid, process_cpu_sample, process_parent_pid,
 #   scoped_process_birth_marker, terminate_fenced_process).
+# - OrgFS admission section roots (2026-12-07): re-exports SERVICE_GRANTS_ROOT
+#   and DECLARABLE_SECTION_ROOTS from contracts/section_roots.py, their only
+#   definition.
 """Explicit shared contracts and primitives for the five-domain architecture."""
 
 from typing import TYPE_CHECKING
 
 import mobe.kernel.impl.contracts.channels.worker_channel as _worker_channel
 import mobe.kernel.impl.manysys.interface as manysys
+
+from mobe.kernel.impl.contracts.section_roots import DECLARABLE_SECTION_ROOTS, SERVICE_GRANTS_ROOT
 
 from mobe.kernel.impl.configuration.home import (
     child_state_environment,
@@ -384,6 +389,8 @@ from mobe.kernel.impl.primitives.uri import (
 
 
 __all__ = [
+    "DECLARABLE_SECTION_ROOTS",
+    "SERVICE_GRANTS_ROOT",
     "StdinStopWatcher",
     "apply_private_umask",
     "bind_current_process_to_parent",

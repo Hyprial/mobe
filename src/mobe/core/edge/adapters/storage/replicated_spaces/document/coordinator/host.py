@@ -39,6 +39,7 @@ from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError, NodeRef
 from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _Space, _SpaceStateCommand, _SpaceStateOutcome
 from mobe.core.edge.adapters.storage.replicated_spaces.membership import Pending
+from mobe.core.runtime.ports import SpaceAdmissionSnapshot
 
 if TYPE_CHECKING:
     from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator import LocalOrgFs
@@ -80,9 +81,16 @@ class _BlobArrived:
     digest: str
 
 
-_STATE_METHODS = frozenset(
-    {"apply_remote", "blob_arrived", "remove", "repair_frontiers", "update_space_meta"}
-)
+@dataclass(frozen=True, slots=True)
+class _InstallAdmissionSnapshot:
+    space_id: str
+    snapshot: SpaceAdmissionSnapshot
+    expected_version: int | None
+
+
+_STATE_METHODS = frozenset({
+    "apply_remote", "blob_arrived", "install_admission_snapshot", "remove", "repair_frontiers", "update_space_meta",
+})
 
 
 def state_command(method: Callable[..., Any]) -> Callable[..., Any]:
@@ -124,6 +132,12 @@ class StateDispatch:
             raw = values["values"]
             frozen = MappingProxyType(dict(raw)) if isinstance(raw, Mapping) else raw
             return _UpdateSpaceMeta(values["space_id"], frozen)
+        if name == "install_admission_snapshot":
+            snapshot = values["snapshot"]
+            expected = values["expected_version"]
+            if type(snapshot) is not SpaceAdmissionSnapshot or (expected is not None and type(expected) is not int):
+                raise OrgFsError("invalid-argument", {"reason": "invalid-admission-snapshot"})
+            return _InstallAdmissionSnapshot(values["space_id"], snapshot, expected)
         if name == "blob_arrived":
             return _BlobArrived(values["space_id"], str(values["digest"]))
         return _RepairFrontiers(values["space_id"], tuple(values["doc_ids"]))
@@ -146,6 +160,10 @@ class StateDispatch:
             return type(self).repair_frontiers.__wrapped__(self, operation.space_id, operation.doc_ids)
         if isinstance(operation, _UpdateSpaceMeta):
             return type(self).update_space_meta.__wrapped__(self, operation.space_id, operation.values)
+        if isinstance(operation, _InstallAdmissionSnapshot):
+            return type(self).install_admission_snapshot.__wrapped__(
+                self, operation.space_id, operation.snapshot, expected_version=operation.expected_version,
+            )
         if isinstance(operation, _BlobArrived):
             return type(self).blob_arrived.__wrapped__(self, operation.space_id, operation.digest)
         return super()._execute_space_operation(operation)

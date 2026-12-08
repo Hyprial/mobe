@@ -98,6 +98,8 @@ from mobe.kernel.interface import (
     DISPATCH_SERVICE_ACTOR_NAME as DISPATCH_SERVICE_ACTOR_NAME,
     export_catalog as export_catalog,
     EXPOSURE_KINDS as EXPOSURE_KINDS,
+    DECLARABLE_SECTION_ROOTS as DECLARABLE_SECTION_ROOTS,
+    SERVICE_GRANTS_ROOT as SERVICE_GRANTS_ROOT,
     HttpBinding as HttpBinding,
     project_http_params_schema as project_http_params_schema,
     HttpIdentityMode as HttpIdentityMode,

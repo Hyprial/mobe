@@ -22,10 +22,12 @@ from mobe.core.domain.cells.kinds.org.org_directory.invite import (
     validate_oidc_join,
 )
 from mobe.core.domain.cells.kinds.org.org_directory.models import (
+    DECLARABLE_SECTION_ROOTS,
     DIRECTORY_DIR,
     INVITES_DIR,
     LEAVES_DIR,
     PEOPLE_DIR,
+    SERVICE_GRANTS_ROOT,
     ORG_META_DOC,
     ORG_SPACE_PREFIX,
     DirectoryDevice,
@@ -81,6 +83,8 @@ __all__ = [
     "INVITES_DIR",
     "LEAVES_DIR",
     "PEOPLE_DIR",
+    "SERVICE_GRANTS_ROOT",
+    "DECLARABLE_SECTION_ROOTS",
     "ORG_META_DOC",
     "BootstrapStep",
     "DirectoryDevice",
