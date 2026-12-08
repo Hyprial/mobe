@@ -1,4 +1,11 @@
-"""Tests for PR-B interactive cell admission before inbox acquisition."""
+"""Tests for PR-B interactive cell admission before inbox acquisition.
+
+Decision (S9-A, the legacy ``session.*`` IPC methods are deleted): the gate
+acts on stored ``interactive_sessions`` rows (SESSION origin claimants), which
+stay until layer F.  The interactive actors are seeded as a persisted row the
+way daemon startup restores it (``restore_interactive_session``) instead of
+through ``session.register``; the gate assertions are unchanged.
+"""
 
 from __future__ import annotations
 
@@ -28,8 +35,8 @@ from tests.daemon.inbox.origin_custody.support import (
     close_app,
     make_message,
     register_managed_worker,
-    register_session,
 )
+from tests.identity.agents.registry.entity.support import restore_interactive_session
 
 
 def _snapshot(
@@ -69,7 +76,7 @@ def test_interactive_admission_unavailable_defers(
 ) -> None:
     app, _coordinator, facade = build_actor_app(tmp_path, actors=("alpha",))
     try:
-        alpha_uri = register_session(app, "alpha", "session-a")
+        alpha_uri = restore_interactive_session(app, "alpha", session_ref="session-a")
         assert facade.receive(make_message("m1", alpha_uri)).accepted
 
         if scenario == "missing-world":
@@ -183,8 +190,8 @@ def test_interactive_claim_keeps_snapshot_member_after_entry_change(
 ) -> None:
     app, _coordinator, facade = build_actor_app(tmp_path, actors=("alpha", "beta"))
     try:
-        alpha_uri = register_session(app, "alpha", "session-a")
-        beta_uri = register_session(app, "beta", "session-b")
+        alpha_uri = restore_interactive_session(app, "alpha", session_ref="session-a")
+        beta_uri = restore_interactive_session(app, "beta", session_ref="session-b")
         holder = {
             alpha_uri: _snapshot(
                 cell_id="c.alpha", state=CellActorState.ACTIVE, entry_member=alpha_uri
@@ -244,7 +251,7 @@ def test_interactive_claim_keeps_snapshot_member_after_entry_change(
 def test_blocked_cell_snapshot_does_not_block_inbox_actor(tmp_path: Path) -> None:
     app, _coordinator, facade = build_actor_app(tmp_path, actors=("alpha",))
     try:
-        alpha_uri = register_session(app, "alpha", "session-a")
+        alpha_uri = restore_interactive_session(app, "alpha", session_ref="session-a")
         assert facade.receive(make_message("m1", alpha_uri)).accepted
 
         entered = threading.Event()
@@ -356,7 +363,7 @@ def test_interactive_admission_fails_closed_when_cell_delivery_absent(
 ) -> None:
     app, _coordinator, facade = build_actor_app(tmp_path, actors=("alpha",))
     try:
-        alpha_uri = register_session(app, "alpha", "session-a")
+        alpha_uri = restore_interactive_session(app, "alpha", session_ref="session-a")
         assert facade.receive(make_message("m1", alpha_uri)).accepted
         app._cell_delivery = port_value
 
@@ -421,8 +428,8 @@ def test_interactive_cursor_replay_survives_entry_move_for_owned_rows(
 ) -> None:
     app, _coordinator, facade = build_actor_app(tmp_path, actors=("alpha", "beta"))
     try:
-        alpha_uri = register_session(app, "alpha", "session-a")
-        beta_uri = register_session(app, "beta", "session-b")
+        alpha_uri = restore_interactive_session(app, "alpha", session_ref="session-a")
+        beta_uri = restore_interactive_session(app, "beta", session_ref="session-b")
         holder = {
             "snap": _snapshot(
                 cell_id="c.alpha", state=CellActorState.ACTIVE, entry_member=alpha_uri

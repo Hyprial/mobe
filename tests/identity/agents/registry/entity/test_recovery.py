@@ -1,8 +1,16 @@
-"""agent_entity: recovery scenarios."""
+"""agent_entity: recovery scenarios.
+
+Decision (S9-A, 2026-12-08): ``session.register`` is deleted.  The stale
+heartbeat verdict uses a live member (``bring_member_online`` with
+``live=True``); the shared-verdict case also reads ``ps`` interactive session
+rows and the unknown-carrier switch needs a row's process fence, so both
+restore a persisted row the way startup does (``restore_interactive_session``).
+"""
 
 from __future__ import annotations
 
 from tests.support.agent_destroy import destroy_agent
+from tests.support.members import bring_member_online
 from pathlib import Path
 import pytest
 import mobe.core.domain.cells.kinds.agent.addressing as addressing
@@ -29,7 +37,7 @@ from .support import (
     enable_routine_coordinator,
     enable_routines,
     message_for,
-    register_interactive,
+    restore_interactive_session,
     start_headless,
 )
 
@@ -384,7 +392,7 @@ def test_an_interactive_agent_goes_offline_when_its_heartbeat_goes_stale(
     app = application(tmp_path)
     clock = {"now": 0.0}
     app._clock = lambda: clock["now"]  # type: ignore[assignment]
-    register_interactive(app, URI)
+    bring_member_online(app, "foo", "session-1", live=True)
 
     assert app.handle("targets", {"kind": "agent"})["targets"][0]["status"] == "online"
 
@@ -399,7 +407,7 @@ def test_ps_and_targets_share_one_verdict(tmp_path: Path) -> None:
     app = application(tmp_path)
     clock = {"now": 0.0}
     app._clock = lambda: clock["now"]  # type: ignore[assignment]
-    register_interactive(app, URI)
+    restore_interactive_session(app, URI)
     clock["now"] += 1000.0
 
     status = app.handle("ps", {})
@@ -435,19 +443,10 @@ def test_initial_unknown_carrier_state_is_refused(
     import mobe.core.edge.api.mcp.channel.ownership as ownership
 
     app = application(tmp_path)
-    app.handle(
-        "session.register",
-        {
-            "actor": URI,
-            "sessionRef": "interactive-sid",
-            "cwd": "/work",
-            "command": ["pi"],
-            "source": "pi-extension",
-            "runtime": "pi_interactive",
-            "processPid": 424242,
-            "processIdentity": "carrier-birth",
-            "channelConfirmed": True,
-        },
+    restore_interactive_session(
+        app, URI, session_ref="interactive-sid", source="pi-extension",
+        runtime="pi_interactive", command=("pi",),
+        process_pid=424242, process_identity="carrier-birth",
     )
     class _Status:
         value = "unknown"

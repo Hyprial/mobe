@@ -1,7 +1,18 @@
+"""Lifecycle saga compensation: reverse order, provenance, closed ports.
+
+Decisions:
+- S9-A deleted the saga's session-registration step.  The step-plan tests use
+  a sessionless spec, whose plan (agent.create, route.persona.ensure,
+  agent.bind, harness.ensure, route.managed.ensure) is the same on the tree
+  that still had the step, and the session compare-and-delete case went with
+  the step.
+"""
+
 from __future__ import annotations
 
 import sqlite3
 import stat
+from dataclasses import replace
 from pathlib import Path
 import pytest
 from mobe.kernel.impl.contracts.ports import PortAdmission
@@ -22,7 +33,11 @@ from ..support import (
 )
 
 
-@pytest.mark.parametrize("failure_index", range(6))
+def _sessionless_spec(name: str = "worker"):  # type: ignore[no-untyped-def]
+    return replace(_spec(name), session=None)
+
+
+@pytest.mark.parametrize("failure_index", range(5))
 def test_failure_at_each_create_step_compensates_completed_effects_in_reverse(
     tmp_path: Path, failure_index: int
 ) -> None:
@@ -30,7 +45,7 @@ def test_failure_at_each_create_step_compensates_completed_effects_in_reverse(
     ports = _CompletionPorts(router, fail_at=failure_index)
     manager = _manager(tmp_path / "saga.sqlite3", ports, router)
     assert (
-        manager.submit(LifecycleOperation.create("create-1", _spec()))
+        manager.submit(LifecycleOperation.create("create-1", _sessionless_spec()))
         is PortAdmission.ACCEPTED
     )
 
@@ -49,7 +64,6 @@ def test_failure_at_each_create_step_compensates_completed_effects_in_reverse(
         "DropRouteCommand",
         "ReleaseAgentCommand",
         "RemoveHarnessCommand",
-        "UnregisterSessionCommand",
         "DropRouteCommand",
     ]
     assert [type(item).__name__ for item in ports.calls[failure_index + 1 :]] == list(
@@ -62,25 +76,23 @@ def test_deactivate_preserves_agent_identity_and_persona_route(tmp_path: Path) -
     router = CorrelationEventRouter()
     ports = _CompletionPorts(router)
     manager = _manager(tmp_path / "saga.sqlite3", ports, router)
-    operation = LifecycleOperation.deactivate("deactivate", _spec())
+    operation = LifecycleOperation.deactivate("deactivate", _sessionless_spec())
     assert manager.submit(operation) is PortAdmission.ACCEPTED
     result = manager.wait("deactivate", TERMINAL_WAIT_SECONDS)
     assert result.state is LifecycleState.COMPLETED
     assert result.completed_effects == (
         "managed.ensure.drop",
-        "register.unregister",
         "ensure.remove",
         "bind.release",
     )
     assert [type(item).__name__ for item in ports.calls] == [
         "DropRouteCommand",
-        "UnregisterSessionCommand",
         "RemoveHarnessCommand",
         "ReleaseAgentCommand",
     ]
     route_drop = ports.calls[0]
     assert isinstance(route_drop, DropRouteCommand)
-    assert route_drop.owner_lease == f"managed:{_spec().actor}"
+    assert route_drop.owner_lease == f"managed:{_sessionless_spec().actor}"
     assert manager.drain(1)
 
 
@@ -148,7 +160,6 @@ def test_external_incumbent_created_at_mutation_boundary_is_never_compensated(
             (0, 1, "agent:worker", "DestroyAgentCommand"),
             (2, 3, "binding:agent:owner:node:worker", "ReleaseAgentCommand"),
             (3, 4, "harness:codex:worker", "RemoveHarnessCommand"),
-            (4, 5, "session:agent:owner:node:worker", "UnregisterSessionCommand"),
         ),
 )
 def test_compensation_compare_and_delete_preserves_external_replacement(

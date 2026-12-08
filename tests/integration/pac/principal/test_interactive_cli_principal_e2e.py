@@ -1,10 +1,20 @@
 """Real-daemon acceptance for an interactive Codex CLI workflow principal.
 
 Launching Codex itself would require a model credential and network access. This
-uses the lowest substituted carrier layer: a real ``session.register`` IPC frame
-with Codex's production source/runtime. Everything after registration is real:
+uses the lowest substituted carrier layer: a stored interactive session row
+with Codex's production source/runtime. Everything after that row is real:
 the isolated daemon process, Unix socket, CLI subprocesses, PAC fence, graph
 reactor, and inbox authority.
+
+Decision (S9-A, the legacy ``session.*`` IPC methods are deleted): the row is
+no longer written by a ``session.register`` IPC frame.  The test creates the
+agent through a running daemon (``agent.create``), stops it, writes the row
+into the home's desired state under the agent's address, and starts the daemon
+again so startup restores it, as it restores rows an older daemon persisted.
+The row's cwd is its own ``workspace`` directory: startup re-saves the agent
+with that cwd, and the agent's config directory may not lie inside it (the
+temporary root holds the home).  The ``session.heartbeat`` call before
+completion went with the method.
 """
 
 from __future__ import annotations
@@ -22,12 +32,12 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from mobe.core.runtime.agent.desired_state import DesiredStateStore, InteractiveSession
 from tests.support.runtime.environment import assert_root_local_environment, isolated_environment
 
 
 OWNER = "e2e"
 NODE = "e2e-pac-principal"
-ACTOR = f"agent:{OWNER}:{NODE}:codex-interactive"
 SESSION = "codex-interactive-session"
 OUTPUT = "interactive-principal-completion"
 
@@ -99,6 +109,44 @@ def _wait_for(predicate: Any, *, timeout: float = 20) -> Any:
     raise AssertionError(f"condition did not become true; last={last!r}")
 
 
+def _start_daemon(environment: dict[str, str], daemon_log: Path) -> subprocess.Popen[str]:
+    with daemon_log.open("a", encoding="utf-8") as log:
+        return subprocess.Popen(
+            [sys.executable, "-m", "mobe.cli", "daemon", "run", "--json"],
+            env=environment,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+
+
+def _stop_daemon(daemon: subprocess.Popen[str]) -> None:
+    if daemon.poll() is None:
+        os.kill(daemon.pid, signal.SIGTERM)
+    try:
+        daemon.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        os.kill(daemon.pid, signal.SIGKILL)
+        daemon.wait(timeout=5)
+
+
+def _store_interactive_row(state: Path, address: str, cwd: Path) -> None:
+    """Persist the Codex interactive row the daemon restores at startup."""
+
+    DesiredStateStore(state / "desired-state.json").register_interactive(
+        InteractiveSession(
+            actor=address,
+            cwd=str(cwd),
+            command=("codex", "app-server"),
+            source="codex-app-server",
+            session_ref=SESSION,
+            runtime="codex_interactive",
+            channel_confirmed=True,
+        )
+    )
+
+
 def test_interactive_codex_cli_workflow_notice_stays_with_agent() -> None:
     temp_base = "/private/tmp" if Path("/private/tmp").is_dir() else "/tmp"
     with tempfile.TemporaryDirectory(prefix="mobe-pac-principal-", dir=temp_base) as raw:
@@ -106,7 +154,8 @@ def test_interactive_codex_cli_workflow_notice_stays_with_agent() -> None:
         home = root / "home"
         mobe_home = root / "mobe"
         state = root / "state"
-        for directory in (home, mobe_home, state):
+        workspace = root / "workspace"
+        for directory in (home, mobe_home, state, workspace):
             directory.mkdir(mode=0o700)
         socket_path = state / "daemon.sock"
         daemon_log = root / "daemon.log"
@@ -132,37 +181,21 @@ def test_interactive_codex_cli_workflow_notice_stays_with_agent() -> None:
             _cli(environment, "init", "--no-service")
         finally:
             _cli(environment, "daemon", "stop")
-        with daemon_log.open("w", encoding="utf-8") as log:
-            daemon = subprocess.Popen(
-                [sys.executable, "-m", "mobe.cli", "daemon", "run", "--json"],
-                env=environment,
-                stdin=subprocess.DEVNULL,
-                stdout=log,
-                stderr=subprocess.STDOUT,
-                text=True,
-            )
+        daemon_log.write_text("", encoding="utf-8")
+        daemon = _start_daemon(environment, daemon_log)
         try:
             _wait_for(socket_path.exists)
             _cli(environment, "daemon", "status")
-            registered = _ipc(
-                socket_path,
-                "session.register",
-                {
-                    "actor": ACTOR,
-                    "sessionRef": SESSION,
-                    "cwd": str(root),
-                    "command": ["codex", "app-server"],
-                    "source": "codex-app-server",
-                    "runtime": "codex_interactive",
-                    "channelConfirmed": True,
-                },
-            )
-            record = _ipc(socket_path, "agent.get", {"name": "codex-interactive"})[
-                "agent"
-            ]
-            address = record["uri"]
+            created = _ipc(socket_path, "agent.create", {"name": "codex-interactive"})
+            address = created["agent"]["uri"]
+            _stop_daemon(daemon)
+            _store_interactive_row(state, address, workspace)
+            daemon = _start_daemon(environment, daemon_log)
+            record = _wait_for(
+                lambda: _ipc(socket_path, "agent.get", {"name": "codex-interactive"})
+            )["agent"]
+            assert record["uri"] == address
             assert address == f"agent:{OWNER}:{NODE}:{record['agentId']}"
-            assert registered["actor"] == address
 
             binding_file = root / "codex-session.ref"
             binding_file.write_text(SESSION, encoding="utf-8")
@@ -201,11 +234,6 @@ def test_interactive_codex_cli_workflow_notice_stays_with_agent() -> None:
                 return node if isinstance(node, dict) and node.get("requestId") else None
 
             node = _wait_for(requested)
-            _ipc(
-                socket_path,
-                "session.heartbeat",
-                {"actor": address, "sessionRef": SESSION},
-            )
             completed = _cli(
                 agent_environment,
                 "workflow",
@@ -265,10 +293,4 @@ def test_interactive_codex_cli_workflow_notice_stays_with_agent() -> None:
                 print(daemon_log.read_text(encoding="utf-8")[-12000:])
             raise
         finally:
-            if daemon.poll() is None:
-                os.kill(daemon.pid, signal.SIGTERM)
-            try:
-                daemon.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                os.kill(daemon.pid, signal.SIGKILL)
-                daemon.wait(timeout=5)
+            _stop_daemon(daemon)

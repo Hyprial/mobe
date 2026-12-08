@@ -4,9 +4,16 @@ Terminal cleanup completes only once the worker's desired spec has been
 deactivated, so PAC GC and the destroy recheck always observe a worker
 without a spec.  The interactive-session signal must therefore come from the
 agent record, and the guard must fail closed when presence cannot answer.
-These tests use a real ``DaemonApplication`` (registry, session register,
-destroy reservation) and the real ``DaemonActorRuntime``; presence is the
-shared stub of the registry test-suite.
+These tests use a real ``DaemonApplication`` (registry, a persisted
+interactive session row, destroy reservation) and the real
+``DaemonActorRuntime``; presence is the shared stub of the registry
+test-suite.
+
+Decision (S9-A, 2026-12-08): the guard reads the persisted interactive
+session rows (``_registered_interactive_actors``), and ``session.register``
+no longer writes them, so the tests restore the row the way daemon startup
+restores one from an upgraded home (``restore_interactive_session``).  A
+member brought online through its launch spec writes no such row.
 """
 
 from __future__ import annotations
@@ -24,7 +31,7 @@ from tests.identity.agents.registry.entity.support import (
     OWNER,
     _close_test_applications as _close_test_applications,
     application as _registry_application,
-    register_interactive,
+    restore_interactive_session,
 )
 from tests.support.identity.cell_runtime import registry_cell_runtime
 from tests.support.pac import load_authored_workflow
@@ -41,7 +48,7 @@ def _attached(tmp_path: Path, name: str = "wf-attached", *, online: bool = True)
     app.handle("agent.create", {"name": name})
     agent = app.agents.require(name)
     app._presence._online = (agent.uri,) if online else ()
-    register_interactive(app, agent.uri)
+    restore_interactive_session(app, agent.uri)
     return app, agent
 
 
@@ -126,7 +133,7 @@ def test_gc_on_the_real_runtime_skips_an_interactively_used_worker(
     finally:
         assert service.close()
     app._presence._online = (agent.uri,)
-    register_interactive(app, agent.uri)
+    restore_interactive_session(app, agent.uri)
 
     gc = PacGc(
         state_dir=state,
@@ -201,7 +208,7 @@ def test_gc_report_names_the_reason_the_destroy_recheck_refused(
     finally:
         assert service.close()
     app._presence._online = (agent.uri,)
-    register_interactive(app, agent.uri)
+    restore_interactive_session(app, agent.uri)
 
     gc = PacGc(
         state_dir=tmp_path,

@@ -10,6 +10,11 @@ Decision (2026-12-01): wait for ``relay._threads`` to drain after reading the
 error response in ``test_busy_relay_bounds_admission_and_recovers`` because
 ``BoundWorkerRelay._serve`` writes the reply before releasing ``_slots`` in its
 ``finally`` block, which can race the recovery request under single-core load.
+
+Decision (S9-A, 2026-12-08): ``session.register`` is deleted, so its relay
+refusal row and the ``interactive_only`` expiry case (a registration reusing
+the worker's ref) went with it; the ``removed`` case still pins that a
+dropped worker ref never renews.
 """
 
 from __future__ import annotations
@@ -239,7 +244,6 @@ def test_identity_and_inbox_remain_bound(isolated):
         ),
         ("orgfs.read", {"node": "/host/secret"}, "METHOD_NOT_FOUND"),
         ("secrets.list", {}, "METHOD_NOT_FOUND"),
-        ("session.register", {}, "METHOD_NOT_FOUND"),
         ("agent.member.carrier.hello", {}, "METHOD_NOT_FOUND"),
         ("agent.member.turn.started", {}, "METHOD_NOT_FOUND"),
         ("agent.member.turn.ended", {}, "METHOD_NOT_FOUND"),
@@ -266,7 +270,7 @@ def test_rejects_before_business_operation(isolated, method, params, code):
     assert "/host/secret" not in json.dumps(result)
 
 
-@pytest.mark.parametrize("change", ["epoch", "session", "removed", "interactive_only"])
+@pytest.mark.parametrize("change", ["epoch", "session", "removed"])
 def test_expired_binding_never_renews(isolated, change):
     _, app, relay, binding = isolated
     if change == "epoch":
@@ -275,17 +279,6 @@ def test_expired_binding_never_renews(isolated, change):
         app._harnesses.refs[("codex", "alice")] = "new-session"
     else:
         app._harnesses.refs.pop(("codex", "alice"))
-        if change == "interactive_only":
-            app.handle(
-                "session.register",
-                {
-                    "actor": ACTOR,
-                    "sessionRef": binding.session_ref,
-                    "cwd": str(app.mobe_home),
-                    "command": ["codex"],
-                    "source": "codex-app-server",
-                },
-            )
     result = request(relay.socket_path, frame())
     assert result["error"]["code"] == "STALE_SESSION"
     sent = request(

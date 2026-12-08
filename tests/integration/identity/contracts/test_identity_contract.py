@@ -12,6 +12,16 @@ These tests pin the contract across the three places identity is expressed
 (pins, session registration, send addressing): any spelling combination must
 either deliver to the one registered identity or fail loudly.  A silent
 queue-forever under a key nobody drains is forbidden.
+
+Decision (S9-A, the legacy ``session.*`` IPC methods are deleted): the
+registration-side spelling tests (daemon normalizes a bare ``session.register``
+actor, bare and canonical registrations supersede on one key) went with
+``session.register``.  The send- and fence-side spelling tests put the actor
+online as a daemon-launched member (``bring_member_online``), keyed canonically.
+The member's ``agent.create`` composes the cell runtime, which on this uid-less
+test daemon logs ``cell.runtime_unavailable`` at warn (``session.register`` never
+composed cells), so the offline-queue test checks for warnings only among the
+entries the send itself writes.
 """
 
 from __future__ import annotations
@@ -145,31 +155,6 @@ def application(
     return app
 
 
-def register_interactive(
-    app: DaemonApplication, actor: str, session_ref: str = "session-1"
-) -> str:
-    """Register through the real daemon method; return the stored actor key."""
-
-    result = app.handle(
-        "session.register",
-        {
-            "actor": actor,
-            "sessionRef": session_ref,
-            "cwd": "/work",
-            "command": ["claude"],
-            "source": "claude-channel",
-            "channelConfirmed": True,
-        },
-    )
-    assert result["registered"] is True
-    (stored,) = [
-        session.actor
-        for session in app.desired_state.load().interactive_sessions
-        if session.session_ref == session_ref
-    ]
-    return stored
-
-
 def wire_inbox(app: DaemonApplication, tmp_path: Path, name: str) -> _WireTransport:
     transport = _WireTransport()
     app._inbox = InboxService(tmp_path / name, transport)
@@ -207,24 +192,13 @@ def log_entries(app: DaemonApplication) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text().splitlines() if line]
 
 
-def test_daemon_normalizes_bare_session_registration_to_canonical(
-    tmp_path: Path,
-) -> None:
-    """The daemon boundary closes the raw-MCP bypass around CLI normalization."""
-
-    app = application(tmp_path)
-    registered_as = register_interactive(app, ACTOR)
-    assert registered_as == official(app)
-    assert [agent.uri for agent in app.agents.list()] == [registered_as]
-
-
 def test_old_mcp_child_can_keep_using_bare_actor_after_canonical_registration(
     tmp_path: Path,
 ) -> None:
     """Old clients keep their wire spelling; daemon state and inbox keys do not."""
 
     app = application(tmp_path)
-    registered_as = register_interactive(app, ACTOR)
+    registered_as = bring_member_online(app, ACTOR, "session-1", cwd="/work")
     transport = wire_inbox(app, tmp_path, "inbox-old-mcp.sqlite3")
     transport.set_online(registered_as, True)
 
@@ -310,7 +284,8 @@ def test_bare_target_queues_under_the_registered_key_of_offline_session(
     known and the durable queue is the designed behavior."""
 
     app = application(tmp_path)
-    register_interactive(app, CANONICAL)
+    bring_member_online(app, ACTOR, "session-1", cwd="/work")
+    before_send = len(log_entries(app))
 
     delivery = send(app, ACTOR)
 
@@ -318,7 +293,7 @@ def test_bare_target_queues_under_the_registered_key_of_offline_session(
     assert delivery["queued"] is True
     assert "code" not in delivery
     assert not [
-        entry for entry in log_entries(app) if entry["level"] == "warn"
+        entry for entry in log_entries(app)[before_send:] if entry["level"] == "warn"
     ]
 
 
@@ -398,21 +373,6 @@ def test_known_offline_provider_uri_stays_quiet(tmp_path: Path) -> None:
         entry
         for entry in log_entries(app)
         if entry["event"] == "send.target_unresolved"
-    ]
-
-
-def test_bare_and_canonical_registration_supersede_on_one_canonical_key(
-    tmp_path: Path,
-) -> None:
-    """Registration spelling can no longer create two network identities."""
-
-    app = application(tmp_path)
-    register_interactive(app, ACTOR, session_ref="session-legacy")
-    register_interactive(app, CANONICAL, session_ref="session-canonical")
-
-    sessions = app.desired_state.load().interactive_sessions
-    assert [(item.actor, item.session_ref) for item in sessions] == [
-        (official(app), "session-canonical")
     ]
 
 

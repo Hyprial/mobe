@@ -14,6 +14,12 @@ The verified principal is the address the registry record stores, the
 first and authors the permitted cell under that official address
 (``_official``); the callers keep presenting the name-composed ``KANBAN``,
 which the daemon canonicalizes at the boundary.
+
+Decision (S9-A, 2026-12-08): callers come online as members
+(``bring_member_online``); a newer member session supersedes the older ref.
+The liveness-release case is about a persisted interactive session row,
+which no request writes any more, so it restores the row the way startup
+does (``restore_interactive_session``).
 """
 
 from __future__ import annotations
@@ -29,6 +35,7 @@ from mobe.core.domain.messaging.inbox import InboxService, MemoryDeliveryTranspo
 from mobe.core.domain.pac.graphs.edits import add_node, create_graph
 from mobe.core.domain.pac.storage.store import PacGraphStore, default_database_path
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
+from tests.identity.agents.registry.entity.support import restore_interactive_session
 from tests.support.members import bring_member_online
 
 OWNER = "acme"
@@ -89,21 +96,6 @@ def _register_session(app: DaemonApplication, actor: str, ref: str) -> None:
     """Put ``actor`` online as an interactive member whose session is ``ref``."""
 
     bring_member_online(app, actor.rsplit(":", 1)[-1], ref, cwd="/work")
-
-
-def _register_legacy_session(app: DaemonApplication, actor: str, ref: str) -> None:
-    registered = app.handle(
-        "session.register",
-        {
-            "actor": actor,
-            "sessionRef": ref,
-            "cwd": "/work",
-            "command": ["mobe-test-carrier", "--actor", actor],
-            "source": "claude-channel",
-            "channelConfirmed": True,
-        },
-    )
-    assert isinstance(registered, dict) and registered.get("actor"), registered
 
 
 def _call(app: DaemonApplication, method: str, **params: Any) -> Any:
@@ -211,7 +203,12 @@ def test_workflow_rejects_forged_or_stale_interactive_binding_as_unverified(
 def test_workflow_rejects_registered_session_after_liveness_release(
     app: DaemonApplication,
 ) -> None:
-    _register_legacy_session(app, KANBAN, "session-1")
+    restore_interactive_session(
+        app,
+        KANBAN,
+        session_ref="session-1",
+        command=("mobe-test-carrier", "--actor", KANBAN),
+    )
     app._agent_liveness.release(KANBAN)
 
     denied = _call(
@@ -263,12 +260,12 @@ def test_unregistered_session_ref_is_not_authorized(graph) -> None:
 
 def test_old_generation_session_ref_is_rejected(graph) -> None:
     """mobe-developer acceptance 1: the binding is checked against the LIVE
-    session registry.  After a superseding register, the OLD sessionRef must
+    session registry.  After a superseding session, the OLD sessionRef must
     be refused -- env is not just a place to store the --actor string."""
     app, store, graph_id = graph
-    _register_legacy_session(app, KANBAN, "session-old")
+    _register_session(app, KANBAN, "session-old")
     # a newer session of the same actor supersedes it (last-writer-wins)
-    _register_legacy_session(app, KANBAN, "session-new")
+    _register_session(app, KANBAN, "session-new")
     denied = _call(
         app,
         "pac.flag.set",

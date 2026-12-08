@@ -1,4 +1,18 @@
-"""Carrier liveness, reap and interactive-to-headless switch contracts."""
+"""Carrier liveness, reap and interactive-to-headless switch contracts.
+
+Decision (S9-A, 2026-12-08): ``session.register`` and ``session.heartbeat``
+are deleted.  The switch, displacement, reap and ``ps`` cases act on a
+persisted interactive session row with its process fence, which only an
+upgraded home still carries, so they restore one the way startup does
+(``restore_interactive_session``).  The handover, session-clue, resume-ref
+and reseed cases put ``foo`` online as a member (``bring_member_online`` with
+``live=True``, the same Agent bind that records the clue); the reseed case
+probes an interactive bind through ``_bind_agent``, the running-incumbent
+guard the deleted registration went through, which refuses before any home
+preparation (a damaged home answers AGENT_ERROR from ``lifecycle.start``
+first).  The carrier-heartbeat case pinned ``session.heartbeat``
+and was deleted with it.
+"""
 
 from __future__ import annotations
 
@@ -26,10 +40,11 @@ from .support import (
     _close_test_applications as _close_test_applications,
     application,
     official_uri,
-    register_interactive,
+    restore_interactive_session,
     start_headless,
 )
 from tests.support.actor_hosts import new_actor_host
+from tests.support.members import bring_member_online
 
 
 def test_a_live_binding_is_reported_and_a_dead_one_is_not(tmp_path: Path) -> None:
@@ -75,19 +90,10 @@ def test_a_dead_interactive_carrier_does_not_block_start(
     and its stale binding must not refuse the headless start (card 706)."""
 
     app = application(tmp_path)
-    app.handle(
-        "session.register",
-        {
-            "actor": URI,
-            "sessionRef": "dead-session",
-            "cwd": "/work",
-            "command": ["pi"],
-            "source": "pi-extension",
-            "runtime": "pi_interactive",
-            "processPid": 999999,
-            "processIdentity": "0",
-            "channelConfirmed": True,
-        },
+    restore_interactive_session(
+        app, URI, session_ref="dead-session", source="pi-extension",
+        runtime="pi_interactive", command=("pi",),
+        process_pid=999999, process_identity="0",
     )
 
     assert app.handle("targets", {"kind": "agent"})["targets"][0]["status"] == "offline"
@@ -106,19 +112,10 @@ def test_replace_interactive_switches_the_same_actor_to_headless(
     """
 
     app = application(tmp_path)
-    app.handle(
-        "session.register",
-        {
-            "actor": URI,
-            "sessionRef": "interactive-sid",
-            "cwd": "/work",
-            "command": ["pi"],
-            "source": "pi-extension",
-            "runtime": "pi_interactive",
-            "processPid": 424242,
-            "processIdentity": "carrier-birth",
-            "channelConfirmed": True,
-        },
+    restore_interactive_session(
+        app, URI, session_ref="interactive-sid", source="pi-extension",
+        runtime="pi_interactive", command=("pi",),
+        process_pid=424242, process_identity="carrier-birth",
     )
     from mobe.core.app.application.actors.agents_admin import destroys
     import mobe.core.edge.api.mcp.channel.ownership as ownership
@@ -165,7 +162,7 @@ def test_replace_interactive_requires_a_resume_ref(
     tmp_path: Path,
 ) -> None:
     app = application(tmp_path)
-    register_interactive(app, URI)
+    bring_member_online(app, "foo", "session-1", live=True)
     with pytest.raises(DaemonRequestError) as raised:
         app.handle(
             "lifecycle.start",
@@ -202,19 +199,10 @@ def test_displacement_reaps_the_dead_interactive_session_directly(
     """Displacement must clear the session row even before any ps read."""
 
     app = application(tmp_path)
-    app.handle(
-        "session.register",
-        {
-            "actor": URI,
-            "sessionRef": "dead-session",
-            "cwd": "/work",
-            "command": ["pi"],
-            "source": "pi-extension",
-            "runtime": "pi_interactive",
-            "processPid": 999999,
-            "processIdentity": "0",
-            "channelConfirmed": True,
-        },
+    restore_interactive_session(
+        app, URI, session_ref="dead-session", source="pi-extension",
+        runtime="pi_interactive", command=("pi",),
+        process_pid=999999, process_identity="0",
     )
     start_headless(app, "pi", "foo")
     assert app._agent_session_domains.session.read_sessions() == ()
@@ -226,19 +214,10 @@ def test_switch_failure_leaves_no_headless_binding(
     from mobe.kernel import DaemonRequestError
 
     app = application(tmp_path)
-    app.handle(
-        "session.register",
-        {
-            "actor": URI,
-            "sessionRef": "interactive-sid",
-            "cwd": "/work",
-            "command": ["pi"],
-            "source": "pi-extension",
-            "runtime": "pi_interactive",
-            "processPid": 424242,
-            "processIdentity": "carrier-birth",
-            "channelConfirmed": True,
-        },
+    restore_interactive_session(
+        app, URI, session_ref="interactive-sid", source="pi-extension",
+        runtime="pi_interactive", command=("pi",),
+        process_pid=424242, process_identity="carrier-birth",
     )
     from mobe.core.app.application.actors.agents_admin import destroys
     import mobe.core.edge.api.mcp.channel.ownership as ownership
@@ -296,7 +275,7 @@ def test_switch_refusal_preserves_existing_headless_state(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app = application(tmp_path)
-    register_interactive(app, URI, session_ref="interactive-sid")
+    restore_interactive_session(app, URI, session_ref="interactive-sid")
     app.desired_state.upsert_harness(
         HarnessLaunchSpec("pi", "foo", True, session_ref="old-headless")
     )
@@ -329,19 +308,10 @@ def test_verify_failure_compensates_the_headless_intent(
     import mobe.core.edge.api.mcp.channel.ownership as ownership
 
     app = application(tmp_path)
-    app.handle(
-        "session.register",
-        {
-            "actor": URI,
-            "sessionRef": "interactive-sid",
-            "cwd": "/work",
-            "command": ["pi"],
-            "source": "pi-extension",
-            "runtime": "pi_interactive",
-            "processPid": 424242,
-            "processIdentity": "carrier-birth",
-            "channelConfirmed": True,
-        },
+    restore_interactive_session(
+        app, URI, session_ref="interactive-sid", source="pi-extension",
+        runtime="pi_interactive", command=("pi",),
+        process_pid=424242, process_identity="carrier-birth",
     )
     class _Status:
         def __init__(self, value: str) -> None:
@@ -391,19 +361,10 @@ def test_compensation_failure_does_not_mask_strict_resume_failed(
     import mobe.core.edge.api.mcp.channel.ownership as ownership
 
     app = application(tmp_path)
-    app.handle(
-        "session.register",
-        {
-            "actor": URI,
-            "sessionRef": "interactive-sid",
-            "cwd": "/work",
-            "command": ["pi"],
-            "source": "pi-extension",
-            "runtime": "pi_interactive",
-            "processPid": 424242,
-            "processIdentity": "carrier-birth",
-            "channelConfirmed": True,
-        },
+    restore_interactive_session(
+        app, URI, session_ref="interactive-sid", source="pi-extension",
+        runtime="pi_interactive", command=("pi",),
+        process_pid=424242, process_identity="carrier-birth",
     )
 
     class _Status:
@@ -463,19 +424,10 @@ def test_switch_poll_unknown_is_not_treated_as_exit(
     import mobe.core.edge.api.mcp.channel.ownership as ownership
 
     app = application(tmp_path)
-    app.handle(
-        "session.register",
-        {
-            "actor": URI,
-            "sessionRef": "interactive-sid",
-            "cwd": "/work",
-            "command": ["pi"],
-            "source": "pi-extension",
-            "runtime": "pi_interactive",
-            "processPid": 424242,
-            "processIdentity": "carrier-birth",
-            "channelConfirmed": True,
-        },
+    restore_interactive_session(
+        app, URI, session_ref="interactive-sid", source="pi-extension",
+        runtime="pi_interactive", command=("pi",),
+        process_pid=424242, process_identity="carrier-birth",
     )
     class _Status:
         def __init__(self, value: str) -> None:
@@ -516,7 +468,7 @@ def test_switch_without_a_process_fence_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app = application(tmp_path)
-    register_interactive(app, URI, session_ref="interactive-sid")
+    restore_interactive_session(app, URI, session_ref="interactive-sid")
     monkeypatch.setattr(app, "_require_resumable_session", lambda *_args: None)
     with pytest.raises(DaemonRequestError) as raised:
         app.handle(
@@ -539,19 +491,10 @@ def test_switch_timeout_refuses_and_keeps_the_interactive_state(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app = application(tmp_path)
-    app.handle(
-        "session.register",
-        {
-            "actor": URI,
-            "sessionRef": "interactive-sid",
-            "cwd": "/work",
-            "command": ["pi"],
-            "source": "pi-extension",
-            "runtime": "pi_interactive",
-            "processPid": 424242,
-            "processIdentity": "carrier-birth",
-            "channelConfirmed": True,
-        },
+    restore_interactive_session(
+        app, URI, session_ref="interactive-sid", source="pi-extension",
+        runtime="pi_interactive", command=("pi",),
+        process_pid=424242, process_identity="carrier-birth",
     )
     from mobe.core.app.application.actors.agents_admin import destroys
     import mobe.core.edge.api.mcp.channel.ownership as ownership
@@ -614,19 +557,10 @@ def test_ps_is_observational_for_a_dead_interactive_carrier(tmp_path: Path) -> N
     """Protocol-v4 status reads report projections without running cleanup."""
 
     app = application(tmp_path)
-    app.handle(
-        "session.register",
-        {
-            "actor": URI,
-            "sessionRef": "dead-session",
-            "cwd": "/work",
-            "command": ["pi"],
-            "source": "pi-extension",
-            "runtime": "pi_interactive",
-            "processPid": 999999,
-            "processIdentity": "0",
-            "channelConfirmed": True,
-        },
+    restore_interactive_session(
+        app, URI, session_ref="dead-session", source="pi-extension",
+        runtime="pi_interactive", command=("pi",),
+        process_pid=999999, process_identity="0",
     )
 
     status = app.handle("ps", {})
@@ -640,19 +574,10 @@ def test_ps_reaps_a_dead_interactive_carrier(tmp_path: Path) -> None:
     headless worker is not shown beside a ghost interactive carrier."""
 
     app = application(tmp_path)
-    app.handle(
-        "session.register",
-        {
-            "actor": URI,
-            "sessionRef": "dead-session",
-            "cwd": "/work",
-            "command": ["pi"],
-            "source": "pi-extension",
-            "runtime": "pi_interactive",
-            "processPid": 999999,
-            "processIdentity": "0",
-            "channelConfirmed": True,
-        },
+    restore_interactive_session(
+        app, URI, session_ref="dead-session", source="pi-extension",
+        runtime="pi_interactive", command=("pi",),
+        process_pid=999999, process_identity="0",
     )
 
     # Status reads are projection-only (f4a9e5f16); dead-carrier cleanup is owned
@@ -693,9 +618,9 @@ def test_swapping_harness_announces_the_previous_harness_and_session(
     tmp_path: Path,
 ) -> None:
     app = application(tmp_path)
-    register_interactive(app, URI, session_ref="claude-session-7")
+    bring_member_online(app, "foo", "claude-session-7", live=True)
     # The supported move: stop the current connector, then start the new one.
-    app.handle("session.unregister", {"actor": URI, "sessionRef": "claude-session-7"})
+    app.handle("down", {"target": "foo"})
 
     result = start_headless(app, "pi", "foo")
 
@@ -722,7 +647,7 @@ def test_no_handover_notice_when_the_harness_did_not_change(tmp_path: Path) -> N
 def test_the_last_session_clue_is_persisted_on_the_agent(tmp_path: Path) -> None:
     app = application(tmp_path)
 
-    register_interactive(app, URI, session_ref="claude-session-7")
+    bring_member_online(app, "foo", "claude-session-7", live=True)
 
     agent = app.agents.require("foo")
     assert agent.last_harness == "claude"
@@ -794,7 +719,7 @@ def test_bindings_are_reseeded_so_a_restart_still_refuses(tmp_path: Path, damage
     """Bindings are per daemon generation; without reseeding the guard reopens.
 
     A restarted daemon that has forgotten `foo` is on pi would accept an
-    interactive registration beside the still-running pi connector, putting two
+    interactive member start beside the still-running pi connector, putting two
     connectors back on one URI.
     """
 
@@ -810,38 +735,14 @@ def test_bindings_are_reseeded_so_a_restart_still_refuses(tmp_path: Path, damage
     assert second._agent_liveness.binding(official_uri(second)).harness == "pi"  # type: ignore[union-attr]
 
     with pytest.raises(DaemonRequestError) as failure:
-        register_interactive(second, URI)
+        second._bind_agent(
+            official_uri(second),
+            harness="claude",
+            runtime="interactive",
+            session_id="session-1",
+        )
 
     assert failure.value.code == "AGENT_ALREADY_RUNNING"
-
-
-def test_carrier_heartbeat_keeps_targets_live_without_inbox_polling(tmp_path: Path) -> None:
-    app = application(tmp_path)
-    clock = {"now": 0.0}
-    app._clock = lambda: clock["now"]  # type: ignore[assignment]
-    session_ref = "codex-thread-work"
-    register_interactive(app, URI, session_ref=session_ref, source="codex-app-server", runtime="codex_interactive")
-    params = {"actor": URI, "sessionRef": session_ref}
-
-    def status() -> str:
-        return app.handle("targets", {"kind": "agent"})["targets"][0]["status"]
-
-    assert status() == "online"
-    clock["now"] = 20.0
-    assert app.handle("identity.whoami", params)["sessionRegistered"] is True
-    assert status() == "offline", "identity lookup must not renew a carrier"
-    app.handle("session.heartbeat", params)
-    assert status() == "online"
-    for _ in range(6):
-        clock["now"] += 3.0
-        app.handle("session.heartbeat", params)
-        assert status() == "online"
-    clock["now"] += 20.0
-    assert status() == "offline"
-    register_interactive(app, URI, session_ref="codex-thread-new", source="codex-app-server", runtime="codex_interactive")
-    with pytest.raises(DaemonRequestError) as error:
-        app.handle("session.heartbeat", params)
-    assert error.value.code == "SESSION_SUPERSEDED"
 
 
 def test_agent_migration_effect_keeps_mailbox_live_and_close_pending(
