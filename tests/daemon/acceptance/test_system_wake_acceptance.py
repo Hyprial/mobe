@@ -45,6 +45,7 @@ from tests.daemon.acceptance.acceptance_support import capture_logs, send
 from tests.support.golden.app import (
     ALPHA,
     OWNER_USER,
+    OWNER_TARGET,
     GoldenDaemon,
     golden_daemon as golden_daemon,
 )
@@ -61,7 +62,7 @@ def _received(app: Any, clock_ms: int, message_id: str = RECEIVED_ID) -> Any:
             message_id=message_id,
             conversation_id="pac-golden",
             sender=DISPATCHER,
-            recipient=OWNER_USER,
+            recipient=OWNER_TARGET,
             payload=json.dumps({"message": "graph finished"}).encode(),
             intent="request",
             lifecycle=DeliveryLifecycle.DURABLE_SERVICE,
@@ -109,7 +110,7 @@ def test_system_messages_are_logged_as_would_suppress_and_still_delivered(
 ) -> None:
     logs = capture_logs(monkeypatch)
     asked = _asked_paths(monkeypatch)
-    daemon = golden_daemon()
+    daemon = golden_daemon(bound_owner=True)
     app = daemon.app
     from tests.support.golden.app import ADAPTER
     from tests.support.identity.cell_push import edit_gateway, install_cell, push_cell
@@ -121,7 +122,7 @@ def test_system_messages_are_logged_as_would_suppress_and_still_delivered(
     notified = app._pac_notification_io.deliver(
         effect_id="pac-effect-1",
         sender=DISPATCHER,
-        target=OWNER_USER,
+        target=OWNER_TARGET,
         conversation_id="pac-golden",
         text="PAC graph golden finished",
         summary="PAC graph golden finished",
@@ -132,10 +133,10 @@ def test_system_messages_are_logged_as_would_suppress_and_still_delivered(
     )
     received = _received(app, daemon.clock.ms())
 
-    interaction = send(app, ALPHA, OWNER_USER, "to-owner")
+    interaction = send(app, ALPHA, OWNER_TARGET, "to-owner")
     assert interaction["deliveries"][0]["accepted"] is True
     assert (
-        app._deliver_report_to_user(OWNER_USER, "run report", REPORT_ID, ALPHA) is True
+        app._deliver_report_to_user(OWNER_TARGET, "run report", REPORT_ID, ALPHA) is True
     )
     ordinary = _received(app, daemon.clock.ms(), ORDINARY_RECEIVED_ID)
     assert ordinary.accepted is True and ordinary.wake is True
@@ -160,7 +161,7 @@ def test_system_messages_are_logged_as_would_suppress_and_still_delivered(
         "user.orgfs-owner-notice",
         "inbox.receive",
     }
-    assert asked[interaction["messageId"]] == "user.send"
+    assert asked[interaction["messageId"]] == "inbox.receive"
     assert asked[REPORT_ID] == "user.workflow"
     assert asked[ORDINARY_RECEIVED_ID] == "inbox.receive"
     for record in observed:

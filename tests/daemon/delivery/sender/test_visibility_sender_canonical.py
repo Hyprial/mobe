@@ -212,7 +212,10 @@ def test_scope_mismatch_refuses_whole_batch_before_any_send():
     assert not app.submitted
 
 
-@pytest.mark.parametrize("target", ["user:guest", "user:op"])
+@pytest.mark.parametrize("target", [
+    "user:u.ou_11111111111111111111111111111111",
+    "user:u.ou_22222222222222222222222222222222",
+])
 def test_no_implicit_owner_or_host_owner_channel_grant(target):
     app = FakeApp()
     with pytest.raises(DaemonRequestError) as error:

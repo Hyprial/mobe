@@ -24,6 +24,8 @@ def _module():
 
 
 KEY_LOOKUP_VALID_KEY = "a" * 43
+BOUND_UID = "u.ou_" + "1" * 32
+USER_TARGET = "user:u.ou_" + "2" * 32
 
 
 def _request() -> dict[str, object]:
@@ -242,6 +244,8 @@ def _user_send_app(user_delivery) -> SimpleNamespace:
         _dispatch_without_pac_lock=Lock(),
         _dispatch_gate_conversations={},
         _user_delivery=user_delivery,
+        _bound_inbox_uid=lambda: BOUND_UID,
+        _local_delivery=None,
         _thread_bind=lambda *args, **kwargs: None,
     )
     app._ipc_message_send = MethodType(_MessageSendMixin._ipc_message_send, app)
@@ -272,13 +276,13 @@ def test_s10_user_delivery_refusal_survives_the_registry(code: str) -> None:
 
     app = _user_send_app(_Refusing())
     # replyTo skips the advisory open-request read (no inbox on this fake).
-    params = {**_request(), "to": ["user:alice"], "replyTo": "request-1"}
+    params = {**_request(), "to": [USER_TARGET], "replyTo": "request-1"}
     with pytest.raises(DaemonRequestError) as registered:
         registry.invoke(app, "message.send", params)
     assert len(seen) == 1
     assert registered.value.code == code
     assert registered.value.data == {
-        "target": "user:alice", "messageId": seen[0].message_id,
+        "target": USER_TARGET, "messageId": seen[0].message_id,
     }
 
 
@@ -296,16 +300,18 @@ def test_real_user_delivery_unavailable_keeps_its_code() -> None:
         _dispatch_without_pac_lock=Lock(),
         _dispatch_gate_conversations={},
         _user_delivery=None,
+        _bound_inbox_uid=lambda: BOUND_UID,
+        _local_delivery=None,
         # cell-model: every send binds its endpoint pair to a thread first.
         _thread_bind=lambda *args, **kwargs: None,
     )
     app._ipc_message_send = MethodType(_MessageSendMixin._ipc_message_send, app)
-    params = {**_request(), "to": ["user:alice"], "replyTo": "request-1"}
+    params = {**_request(), "to": [USER_TARGET], "replyTo": "request-1"}
     with pytest.raises(DaemonRequestError) as registered:
         registry.invoke(app, "message.send", params)
     assert registered.value.code == ipc_errors.USER_DELIVERY_UNAVAILABLE
     assert set(registered.value.data) == {"target", "messageId"}
-    assert registered.value.data["target"] == "user:alice"
+    assert registered.value.data["target"] == USER_TARGET
 
 
 def test_a_user_agent_cell_push_refusal_survives_the_registry(tmp_path) -> None:
@@ -338,13 +344,13 @@ def test_a_user_agent_cell_push_refusal_survives_the_registry(tmp_path) -> None:
 
     registry = MethodRegistry.from_bindings(_module().MESSAGE_SEND_BINDINGS)
     app = _user_send_app(SimpleNamespace(deliver=deliver))
-    params = {**_request(), "to": ["user:alice"], "replyTo": "request-1"}
+    params = {**_request(), "to": [USER_TARGET], "replyTo": "request-1"}
     with pytest.raises(DaemonRequestError) as registered:
         registry.invoke(app, "message.send", params)
     assert len(seen) == 1
     assert registered.value.code == ipc_errors.USER_DELIVERY_FAILED
     assert registered.value.data == {
-        "target": "user:alice", "messageId": seen[0].message_id,
+        "target": USER_TARGET, "messageId": seen[0].message_id,
     }
     assert receiver.ledger.get(seen[0].idempotency_key) is None
 

@@ -11,20 +11,30 @@
     "from": "agent:op:node-1:alpha",
     "sessionRef": "session-alpha",
     "to": [
-     "user:op"
+     "user:u.ou_d8014146b1045608e4abc21ddb1b2165"
     ],
     "summary": "summary user",
     "message": "body user",
     "conversationId": "conv-user",
     "idempotencyKey": "key-user"
    },
-   "error": {
-    "code": "TARGET_UNRESOLVED",
-    "message": "no copy of this message was pushed to the owner's chats",
-    "data": {
-     "target": "user:op",
-     "messageId": "798dbd4e-8285-53c9-bda1-46fcd8c8f493"
-    }
+   "result": {
+    "ok": true,
+    "actingPrincipal": "agent:op:node-1:alpha",
+    "operationId": "key-user",
+    "conversationId": "conv-user",
+    "deliveries": [
+     {
+      "target": "user:u.ou_d8014146b1045608e4abc21ddb1b2165",
+      "messageId": "0bd982bd-666d-587c-9311-79831428ffc8",
+      "accepted": true,
+      "queued": false,
+      "pushed": false,
+      "pushCode": "TARGET_UNRESOLVED",
+      "conversationId": "conv-user"
+     }
+    ],
+    "messageId": "0bd982bd-666d-587c-9311-79831428ffc8"
    }
   },
   {
@@ -36,20 +46,30 @@
     "from": "agent:op:node-1:alpha",
     "sessionRef": "session-alpha",
     "to": [
-     "user:op"
+     "user:u.ou_d8014146b1045608e4abc21ddb1b2165"
     ],
     "summary": "summary user",
     "message": "body user",
     "conversationId": "conv-user",
     "idempotencyKey": "key-user"
    },
-   "error": {
-    "code": "TARGET_UNRESOLVED",
-    "message": "no copy of this message was pushed to the owner's chats",
-    "data": {
-     "target": "user:op",
-     "messageId": "798dbd4e-8285-53c9-bda1-46fcd8c8f493"
-    }
+   "result": {
+    "ok": true,
+    "actingPrincipal": "agent:op:node-1:alpha",
+    "operationId": "key-user",
+    "conversationId": "conv-user",
+    "deliveries": [
+     {
+      "target": "user:u.ou_d8014146b1045608e4abc21ddb1b2165",
+      "messageId": "0bd982bd-666d-587c-9311-79831428ffc8",
+      "accepted": true,
+      "queued": false,
+      "pushCode": "TARGET_UNRESOLVED",
+      "pushed": false,
+      "conversationId": "conv-user"
+     }
+    ],
+    "messageId": "0bd982bd-666d-587c-9311-79831428ffc8"
    }
   },
   {
@@ -60,7 +80,7 @@
    "params": {
     "from": "agent:op:node-1:alpha",
     "sessionRef": "session-alpha",
-    "target": "user:op",
+    "target": "user:u.ou_d8014146b1045608e4abc21ddb1b2165",
     "text": "body user",
     "conversationId": "conv-user",
     "idempotencyKey": "key-user"
@@ -78,7 +98,7 @@
    "params": {
     "from": "agent:op:node-1:alpha",
     "sessionRef": "session-alpha",
-    "target": "user:op",
+    "target": "user:u.ou_d8014146b1045608e4abc21ddb1b2165",
     "text": "different text",
     "conversationId": "conv-user",
     "idempotencyKey": "key-user"
@@ -96,7 +116,7 @@
    "params": {
     "from": "agent:op:node-1:alpha",
     "sessionRef": "session-alpha",
-    "target": "user:op",
+    "target": "user:u.ou_d8014146b1045608e4abc21ddb1b2165",
     "text": "body never",
     "conversationId": "conv-never",
     "idempotencyKey": "key-never"
@@ -115,7 +135,7 @@
     "from": "agent:op:node-1:alpha",
     "sessionRef": "session-alpha",
     "to": [
-     "user:reviewer"
+     "user:u.ou_22222222222222222222222222222222"
     ],
     "summary": "summary user-other",
     "message": "body user-other",
@@ -129,8 +149,8 @@
     "conversationId": "conv-user-other",
     "deliveries": [
      {
-      "target": "user:reviewer",
-      "messageId": "9c996ae0-5e7b-5ae2-a97b-587c5471ba20",
+      "target": "user:u.ou_22222222222222222222222222222222",
+      "messageId": "5d61c7c5-d963-56f7-9d57-437b21552e58",
       "accepted": true,
       "queued": false,
       "receiverAdapter": true,
@@ -138,7 +158,7 @@
       "conversationId": "conv-user-other"
      }
     ],
-    "messageId": "9c996ae0-5e7b-5ae2-a97b-587c5471ba20"
+    "messageId": "5d61c7c5-d963-56f7-9d57-437b21552e58"
    }
   },
   {
@@ -293,7 +313,7 @@
     "sessionRef": "session-alpha",
     "to": [
      "agent:op:node-1:beta",
-     "user:op",
+     "user:u.ou_d8014146b1045608e4abc21ddb1b2165",
      "route:golden-lark:group"
     ],
     "summary": "summary fanout",
@@ -391,9 +411,9 @@
    "observe": "user-deliveries",
    "value": [
     {
-     "messageId": "9c996ae0-5e7b-5ae2-a97b-587c5471ba20",
-     "key": "key-user-other:user:reviewer",
-     "owner": "reviewer",
+     "messageId": "5d61c7c5-d963-56f7-9d57-437b21552e58",
+     "key": "key-user-other:user:u.ou_22222222222222222222222222222222",
+     "owner": "u.ou_22222222222222222222222222222222",
      "sender": "agent:op:node-1:alpha",
      "conversationId": "conv-user-other"
     }
