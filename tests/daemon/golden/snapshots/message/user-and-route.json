@@ -20,10 +20,9 @@
    },
    "error": {
     "code": "TARGET_UNRESOLVED",
-    "message": "no copy of this message was pushed to the owner's chats",
+    "message": "a user recipient requires a stable uid",
     "data": {
-     "target": "user:op",
-     "messageId": "798dbd4e-8285-53c9-bda1-46fcd8c8f493"
+     "target": "user:op"
     }
    }
   },
@@ -45,10 +44,9 @@
    },
    "error": {
     "code": "TARGET_UNRESOLVED",
-    "message": "no copy of this message was pushed to the owner's chats",
+    "message": "a user recipient requires a stable uid",
     "data": {
-     "target": "user:op",
-     "messageId": "798dbd4e-8285-53c9-bda1-46fcd8c8f493"
+     "target": "user:op"
     }
    }
   },
@@ -132,8 +130,8 @@
       "messageId": "2002bed2-6fbd-5694-a0ef-6848a78b42b1",
       "accepted": true,
       "queued": false,
-      "receiverAdapter": true,
-      "nativeMessageId": "om-user-1",
+      "pushed": false,
+      "pushCode": "TARGET_UNRESOLVED",
       "conversationId": "conv-bound-user"
      }
     ],
@@ -167,9 +165,8 @@
       "messageId": "2002bed2-6fbd-5694-a0ef-6848a78b42b1",
       "accepted": true,
       "queued": false,
-      "receiverAdapter": true,
-      "nativeMessageId": "om-user-1",
-      "duplicate": true,
+      "pushCode": "TARGET_UNRESOLVED",
+      "pushed": false,
       "conversationId": "conv-bound-user"
      }
     ],
@@ -258,7 +255,7 @@
       "accepted": true,
       "queued": false,
       "receiverAdapter": true,
-      "nativeMessageId": "om-user-2",
+      "nativeMessageId": "om-user-1",
       "conversationId": "conv-user-other"
      }
     ],
@@ -540,20 +537,6 @@
    "step": 25,
    "observe": "user-deliveries",
    "value": [
-    {
-     "messageId": "2002bed2-6fbd-5694-a0ef-6848a78b42b1",
-     "key": "key-bound-user:user:u.ou_d8014146b1045608e4abc21ddb1b2165",
-     "owner": "u.ou_d8014146b1045608e4abc21ddb1b2165",
-     "sender": "agent:op:node-1:alpha",
-     "conversationId": "conv-bound-user"
-    },
-    {
-     "messageId": "2002bed2-6fbd-5694-a0ef-6848a78b42b1",
-     "key": "key-bound-user:user:u.ou_d8014146b1045608e4abc21ddb1b2165",
-     "owner": "u.ou_d8014146b1045608e4abc21ddb1b2165",
-     "sender": "agent:op:node-1:alpha",
-     "conversationId": "conv-bound-user"
-    },
     {
      "messageId": "5d61c7c5-d963-56f7-9d57-437b21552e58",
      "key": "key-user-other:user:u.ou_22222222222222222222222222222222",

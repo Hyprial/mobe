@@ -155,7 +155,7 @@ def test_a_retired_command_that_still_runs_fails_the_scenario(
 @pytest.mark.parametrize(
     ("actor", "template", "allowed"),
     [
-        ("mobe-user", "user", True),
+        ("mobe-user", "user", False),
         ("mobe-user", "worker", False),
         ("other", "user", False),
     ],

@@ -16,16 +16,7 @@ DM, GROUP = "oc_dm_chat", "oc_group_chat"
 SAMPLES = ("agent", "operator", "on-behalf", "routes", "empty", "unreadable", "unknown", "missing", "sender-cell")
 SENDER_CELL = (True, None, "cell", ("",))
 LOCAL_INBOX_ONLY = (False, ipc_errors.TARGET_UNRESOLVED, None, ())
-INSTALLED_ROUTES = {
-    "agent": (True, None, "user-agent", ("",)),
-    "operator": (True, None, "user-agent", ("",)),
-    "on-behalf": (True, None, "user-agent", ("",)),
-    "routes": (True, None, "user-agent", ("group", "dm")),
-    "empty": (False, ipc_errors.TARGET_UNRESOLVED, None, ()),
-    "unreadable": (False, ipc_errors.USER_DELIVERY_UNAVAILABLE, None, ()),
-    "unknown": (False, ipc_errors.SUBMIT_OUTCOME_UNKNOWN, None, ("",)),
-    "sender-cell": SENDER_CELL,
-}
+INSTALLED_ROUTES = {}
 
 
 def _installed(golden_daemon, monkeypatch, case):
@@ -145,7 +136,7 @@ def test_a_bound_sender_is_never_rescued_by_the_user_agent_cell(
     assert booted.daemon.gateway.calls == []
 
 
-@pytest.mark.parametrize(("target", "entry"), [(OWNER_USER, "public"), (BOUND_TARGET, "local")])
+@pytest.mark.parametrize(("target", "entry"), [(OWNER_USER, "public"), (BOUND_TARGET, "local"), (BOUND_TARGET, "public")])
 @pytest.mark.parametrize(
     "sender",
     [f"adapter:lark:{ADAPTER}", f"adapter:lark:{ADAPTER}:oc_x"],

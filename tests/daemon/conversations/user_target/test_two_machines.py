@@ -14,7 +14,7 @@ from tests.support.golden.app import ALPHA, OWNER, OWNER_USER, SESSIONS, golden_
 SECOND_ALPHA = canonical_agent_uri(OWNER, "node-2", "alpha")
 LEGACY_CONVERSATION = "dc.274nyuw5e3t2r2mjhevbzyqpse"
 UID_CONVERSATION = "dc.xxivgiv5cp3erx6hpp555mvvwa"
-PUBLIC_RECIPIENT = OWNER_USER
+PUBLIC_RECIPIENT = BOUND_TARGET
 
 
 @pytest.fixture

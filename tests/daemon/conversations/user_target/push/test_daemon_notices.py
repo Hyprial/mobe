@@ -29,7 +29,7 @@ from tests.daemon.conversations.user_target.user_target_support import (
 from tests.support.golden.app import ADAPTER, ALPHA, OWNER_USER, golden_daemon as golden_daemon
 
 
-REPORT_TARGET = OWNER_USER
+REPORT_TARGET = BOUND_TARGET
 
 
 @pytest.fixture
@@ -187,7 +187,7 @@ def test_a_report_with_no_local_owning_agent_is_logged_and_not_sent(
     _nothing_sent(booted)
 
 
-@pytest.mark.parametrize("recipient, accepted", [(OWNER_USER, True), ("user:", False)])
+@pytest.mark.parametrize("recipient, accepted", [(BOUND_TARGET, True), (OWNER_USER, False), ("user:", False)])
 def test_a_routine_escalation_targets_the_authorized_owner(report_home, recipient, accepted) -> None:
     booted = report_home
     app = booted.app

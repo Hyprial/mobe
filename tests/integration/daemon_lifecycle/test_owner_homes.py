@@ -155,7 +155,7 @@ def _operator_agent_inventory(lifecycle, *, expect_owner_agent):
     return regular["agentId"], None
 
 
-@pytest.mark.parametrize(("installed", "expect_owner_agent"), [(False, True), (True, True)])
+@pytest.mark.parametrize(("installed", "expect_owner_agent"), [(False, False), (True, True)])
 def test_same_account_logs_in_to_the_same_process_after_an_owned_logout_preserving_agents(
     lifecycle, installed, expect_owner_agent,
 ):

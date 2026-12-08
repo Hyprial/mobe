@@ -14,7 +14,7 @@ from tests.support.golden.app import ADAPTER, ALPHA, OWNER_USER, golden_daemon a
 from tests.support.identity.cell_push import bind_user_agent, edit_gateway, fail_chats, install_cell, push_cell, user_agent_cell
 
 
-PUBLIC_RECIPIENT = OWNER_USER
+PUBLIC_RECIPIENT = BOUND_TARGET
 
 
 @pytest.fixture(params=["absent", "closed"])

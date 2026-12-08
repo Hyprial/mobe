@@ -24,7 +24,7 @@ from tests.support.identity.cell_push import bind_user_agent, edit_gateway, inst
 from tests.support.identity.receiving import propose_receiving_device
 from tests.support.members import bring_member_online
 
-OWNER_TARGET = "user:alice"
+OWNER_TARGET = BOUND_TARGET
 ACTOR_NAME = "worker"
 ACTOR = f"agent:alice:sender-mac:{ACTOR_NAME}"
 SESSION = "session-worker"
@@ -277,7 +277,7 @@ def test_selected_copy_preserves_text_receipt_if_admission_changes_before_file(g
 
 
 @pytest.mark.parametrize(("target", "expected"), [
-    ("user:alice", "user-agent"), (BOUND_TARGET, "selected-device"),
+    ("user:alice", None), (BOUND_TARGET, "selected-device"),
 ])
 def test_operator_attachment_from_an_installation_with_a_user_agent_chat(gated, target, expected):
     app, gateway = gated["app"], gated["gateway"]
@@ -289,8 +289,6 @@ def test_operator_attachment_from_an_installation_with_a_user_agent_chat(gated, 
 
     def submit(path):
         params = _attachment(_OPERATOR, path)
-        if target == BOUND_TARGET:
-            return app._send_local_user_message(target, params)
         return app.handle("message.send", {**params, "to": [target]}, _trusted_message_origin="ipc")
 
     if expected is None:

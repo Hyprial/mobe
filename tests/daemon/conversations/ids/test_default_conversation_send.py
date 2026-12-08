@@ -18,13 +18,15 @@ from mobe.core.domain.messaging.conversations.ids import (
 )
 from tests.daemon.acceptance.acceptance_support import NAMES, session
 from tests.daemon.conversations.bypass.bypass_support import Booted, stored
-from tests.daemon.conversations.user_target.user_target_support import boot_with_bound_owner
+from tests.daemon.conversations.user_target.user_target_support import (
+    BOUND_TARGET,
+    boot_with_bound_owner,
+)
 from tests.support.golden.app import (
     ADAPTER,
     ALPHA,
     BETA,
     GAMMA,
-    OWNER_USER,
     golden_daemon as golden_daemon,
 )
 
@@ -165,7 +167,7 @@ def test_a_user_target_is_handed_its_pair_default(booted: Booted) -> None:
     edit_gateway(app, defaultRoute="dm")
     install_cell(app, push_cell(alpha, {alpha.uri: ("harness", None), "im": ("adapter", ADAPTER)}))
 
-    recipient = OWNER_USER
+    recipient = BOUND_TARGET
     answer = _send(app, ALPHA, (recipient,), "external")
     replay = _send(app, ALPHA, (recipient,), "external")
     assert replay["messageId"] == answer["messageId"]

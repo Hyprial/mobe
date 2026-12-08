@@ -57,10 +57,10 @@ def _send_bound_local(app: Any, params: dict[str, Any]) -> dict[str, Any]:
     return app._send_local_user_message(BOUND_TARGET, params)
 
 
-@pytest.fixture
-def bound_sender():
-    """Exercise the internal bound-recipient entry point until the IPC cutover."""
-    return _send_bound_local
+@pytest.fixture(params=[_send_bound_local, send_bound_ipc], ids=["internal", "ipc"])
+def bound_sender(request):
+    """Exercise each supported entry point for the bound recipient with the same assertions."""
+    return request.param
 
 
 def user_agent_id_address(app: Any, machine: str | None = None) -> str:
