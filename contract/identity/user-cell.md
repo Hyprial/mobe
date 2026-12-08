@@ -234,3 +234,19 @@ The fingerprint is 64 lowercase hexadecimal digits and stays the same
 through confirmation. An unconfirmed proposal cannot be used to join.
 The IPC methods are `user.device.pairing.propose`, `user.device.pairing.confirm`
 and `user.device.pairing.join`. Selecting a receiving device is a separate operation.
+
+To select that first device as the receiver, use the current
+`userCell.localRevision` reported by `onboarding.status`. Agree on the configured
+adapter and route on the first device. Each additional voting member uses its own
+login generation and the same pairing fingerprint, route and User Cell revision.
+
+```sh
+mobe user device receiver vote --adapter "$adapter" --route "$route" --expect-revision "$revision" --fingerprint "$fingerprint" --login-generation "$local_login" --json > vote.json
+mobe user device receiver select --adapter "$adapter" --route "$route" --expect-revision "$revision" --fingerprint "$fingerprint" --login-generation "$first_login" --approval-file vote.json --json
+```
+
+Run `select` on the designated first device. It signs its own vote. For a
+single-member roster, omit `--approval-file`. For a larger roster, pass each
+additional member's vote with a separate `--approval-file` until the votes,
+including the designated device, form a majority. The IPC methods are
+`user.device.receiver.vote` and `user.device.receiver.select`.

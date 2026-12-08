@@ -5,8 +5,8 @@ from functools import partial
 from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
 
-def _object(properties):
-    return {"type": "object", "properties": properties, "required": sorted(properties), "additionalProperties": False}
+def _object(properties, *, optional=()):
+    return {"type": "object", "properties": properties, "required": sorted(properties.keys() - optional), "additionalProperties": False}
 
 
 _TEXT = {"type": "string", "minLength": 1, "maxLength": 4096}
@@ -21,12 +21,12 @@ _STATE = {"device": _TEXT, "state": {"enum": ["absent", "active", "revoked", "co
           "scope": {"const": "local"}, "loginGeneration": _GENERATION}
 
 
-def _spec(name, mutates, parameters, result=_STATE):
+def _spec(name, mutates, parameters, result=_STATE, *, optional=()):
     return MethodSpec(
         name=name, owner="daemon.identity", mode="unary", mutates=mutates,
         retry="safe", confirmation="none", audience=("local-operator",), http_exposed=False,
         idempotency=IdempotencySpec(mode="safe", scope="owner-home-device"),
-        params_schema=_object(parameters),
+        params_schema=_object(parameters, optional=optional),
         result_schema=_object(result),
         errors=tuple(MethodError(code=code, description=message) for code, message in (
             (ipc_errors.CALLER_NOT_AUTHORIZED, "A local owner operator with a current bound login is required."),
@@ -66,6 +66,24 @@ PAIRING_BINDINGS = tuple(
         ("confirm", _PROPOSAL, _CONFIRMED),
         ("join", _CONFIRMED, _CONFIRMED),
     )
+)
+
+_NAME = {"type": "string", "pattern": r"^[\w-][\w.-]{0,127}$"}
+_SELECTION = _object({"device": _DEVICE, "epoch": _GENERATION, "adapter": _NAME, "route": _NAME})
+_CHOICE = {"adapter": _NAME, "route": _NAME, "expectRevision": _GENERATION,
+           "loginGeneration": _GENERATION, "fingerprint": _FINGERPRINT}
+_APPROVALS = {"type": "object", "propertyNames": _DEVICE, "additionalProperties": _PROOF}
+
+
+def _receiver(action, app, params, *, trusted_message_origin=None):
+    return app._owner_receiver(action, params)
+
+
+RECEIVER_BINDINGS = (
+    (_spec("user.device.receiver.vote", True, _CHOICE,
+           {"selection": _SELECTION, "expectRevision": _GENERATION, "approval": _PROOF}), partial(_receiver, "vote")),
+    (_spec("user.device.receiver.select", True, {**_CHOICE, "approvals": _APPROVALS},
+           {"selection": _SELECTION, "revision": _GENERATION}, optional=("approvals",)), partial(_receiver, "select")),
 )
 
 
