@@ -37,7 +37,7 @@ class _WiringServicesMixin:
         from mobe.core.app.composition.cell_delivery.approval import local_device_state
 
         result = local_device_state(self, params)
-        if "event" in params and getattr(self, "_owner_device_endpoint", None):
+        if "loginGeneration" in params and getattr(self, "_owner_device_endpoint", None):
             self._owner_device_endpoint.current("user:u." + self.user_id)
         return result
 

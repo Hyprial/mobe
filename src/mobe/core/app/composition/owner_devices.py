@@ -1,13 +1,12 @@
 """Serve an installed receiving selection using this home's confirmed device identity."""
 
 from dataclasses import replace
-from functools import cached_property
 import sqlite3
 from threading import RLock
 
 from mobe.core.app.composition.cell_delivery.approval import verified_local_registry
 from mobe.core.app.composition.cell_delivery.owner import compose_owner_receiver
-from mobe.core.app.composition.cell_delivery.peer import compose_selected_sender
+from mobe.core.app.composition.cell_delivery.peer import compose_selected_sender, signed_sender_scope
 from mobe.core.domain.cells.kinds.user.interface import operation_identity
 from mobe.core.runtime.ports.interface import HandoffError, UserDeliveryResult
 from mobe.identity import read_login_generation
@@ -23,11 +22,17 @@ class ServingOwnerDevices:
         self.keys = keys
         self.lock = RLock()
         self.closed = False
+        self._sender = self._scope = None
         self.generation = self.service = self.listener = None
 
-    @cached_property
+    @property
     def sender(self):
-        return compose_selected_sender(self.app, self.session, self.keys)
+        with self.lock:
+            scope = signed_sender_scope(self.app)
+            if self._scope != scope:
+                self._sender = compose_selected_sender(self.app, self.session, self.keys)
+                self._scope = scope
+            return self._sender
 
     def _unbind(self):
         if self.service and self.service._installed():
@@ -83,12 +88,12 @@ class ServingOwnerDevices:
     def submit(self, request):
         return self._resolve(request, receipt_only=False)
 
-    def _original(self, request):
+    def _original(self, request, *, include_legacy):
         try:
             (self.app.state_dir / "user-push-attempts.sqlite3").stat()
         except FileNotFoundError:
             return None, None
-        original, stored = self.sender.attempts.lookup(*operation_identity(request))
+        original, stored = self.sender.attempts.lookup(*operation_identity(request), include_legacy=include_legacy)
         return original, replace(UserDeliveryResult(**stored), duplicate=True) if stored else None
 
     def _resolve(self, request, *, receipt_only):
@@ -97,7 +102,7 @@ class ServingOwnerDevices:
         if self.closed or uid is None or target != "user:" + uid or read_login_generation(self.app.mobe_home) is None:
             return None
         if receipt_only:
-            original, result = self._original(request)
+            original, result = self._original(request, include_legacy=False)
             if original is None or result is not None:
                 return result
         service = self.current(target)
@@ -107,7 +112,7 @@ class ServingOwnerDevices:
                                            local_confirmations=True, receipt_only=receipt_only)
         except (HandoffError, OSError, sqlite3.Error):
             pass
-        original, result = self._original(request)
+        original, result = self._original(request, include_legacy=not receipt_only)
         if original is not None and result is None:
             return UserDeliveryResult(request.message_id, False, code=ipc_errors.SUBMIT_OUTCOME_UNKNOWN)
         return result

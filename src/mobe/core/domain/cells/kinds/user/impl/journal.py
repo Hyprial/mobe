@@ -1,5 +1,6 @@
 """User Cell admission, fencing and transfer rules over atomic rows."""
 
+import hashlib
 import json
 from contextlib import AbstractContextManager
 from typing import Protocol
@@ -145,40 +146,43 @@ class HandoffJournal:
 class OutboundAttempts:
     tables = ("attempts",)
 
-    def __init__(self, store: Store):
+    def __init__(self, store: Store, *, scope=None):
         self.store = store
+        self._prefix = "" if scope is None else hashlib.sha256(_wire(scope).encode()).hexdigest() + ":"
 
-    def lookup(self, operation, fingerprint):
-        """Read the original destination and receipt without admitting another push."""
+    def _read(self, rows, operation, fingerprint, *, include_legacy=True):
+        key = self._prefix + operation
+        row = rows.get("attempts", key)
+        legacy = False
+        if row is None and self._prefix and include_legacy:
+            row = rows.get("attempts", operation)
+            legacy = row is not None
+        if row is None:
+            return key, None, None
+        if row[0] != fingerprint:
+            raise HandoffError("outgoing operation content conflict")
+        return key, json.loads(row[1]), json.loads(row[2]) if row[2] is not None and not legacy else None
+
+    def lookup(self, operation, fingerprint, *, include_legacy=True):
+        """A legacy destination can be queried; its unscoped result needs signed confirmation."""
         with self.store.transaction(write=False) as rows:
-            attempt = rows.get("attempts", operation)
-            if attempt is None:
-                return None, None
-            if attempt[0] != fingerprint:
-                raise HandoffError("outgoing operation content conflict")
-            return json.loads(attempt[1]), json.loads(attempt[2]) if attempt[2] is not None else None
+            _, destination, reply = self._read(rows, operation, fingerprint, include_legacy=include_legacy)
+            return destination, reply
 
     def reserve(self, operation, fingerprint, destination):
         with self.store.transaction() as rows:
-            attempt = rows.get("attempts", operation)
-            if attempt is None:
-                rows.put("attempts", operation, fingerprint, _wire(destination), None)
-                return True, destination, None
-            stored, original, reply = attempt
-            if fingerprint != stored:
-                raise HandoffError("outgoing operation content conflict")
-            return (
-                False,
-                json.loads(original),
-                json.loads(reply) if reply is not None else None,
-            )
+            key, original, reply = self._read(rows, operation, fingerprint)
+            if original is not None:
+                return False, original, reply
+            rows.put("attempts", key, fingerprint, _wire(destination), None)
+            return True, destination, None
 
     def settle(self, operation, fingerprint, reply):
         with self.store.transaction() as rows:
-            attempt = rows.get("attempts", operation)
-            if attempt is None or attempt[0] != fingerprint:
+            key, original, stored = self._read(rows, operation, fingerprint)
+            if original is None:
                 raise HandoffError("unknown outgoing operation")
-            if attempt[2] is not None:
-                return json.loads(attempt[2])
-            rows.put("attempts", operation, fingerprint, attempt[1], _wire(reply))
+            if stored is not None:
+                return stored
+            rows.put("attempts", key, fingerprint, _wire(original), _wire(reply))
             return reply
