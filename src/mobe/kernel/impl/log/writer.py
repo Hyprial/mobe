@@ -1,3 +1,9 @@
+# Decision record (file header; no inline comments by repository rule):
+# - Kernel does not import core (design 6.1). The core/app caller injects
+#   `spawn` (builds the writer's actor spec and spawns it on its actor host)
+#   and `admission` (the vocabulary the spawned cell answers with), so this
+#   module names no engine type and `import mobe.kernel` loads no `mobe.core`
+#   module. The spec stays at the caller, where the actor inventory sees it.
 """Bounded log I/O owner; producer threads only admit immutable bytes."""
 
 from __future__ import annotations
@@ -7,8 +13,6 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-
-from mobe.core.engine.contracts import ActorSpec, AdmissionResult
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,8 +38,12 @@ class LogWriter:
     through the failing writer. A timed-out drain retains the accepted queue.
     """
 
-    def __init__(self, append: Callable[[bytes], None], *, capacity: int = 4096, actor_host=None):
-        if actor_host is None:
+    def __init__(
+        self, append: Callable[[bytes], None], *, capacity: int = 4096,
+        spawn: Callable[[Callable[[], Callable[[object], None]], int], object] | None = None,
+        admission=None,
+    ):
+        if spawn is None or admission is None:
             raise ValueError("log writer requires an actor host")
         self._append = append
         self._pid = os.getpid()
@@ -44,26 +52,22 @@ class LogWriter:
         self._first_failed_sequence: int | None = None
         self._last_error: str | None = None
         self._closed = False
-        self._cell = actor_host.spawn(
-            ActorSpec(
-                name="log-writer",
-                handler_factory=lambda: self._handle_append,
-                mailbox_capacity=capacity,
-                supervision_profile="external_io",
-            )
-        )
+        self._admission = admission
+        self._cell = spawn(lambda: self._handle_append, capacity)
 
-    def submit(self, payload: bytes) -> AdmissionResult:
+    def submit(self, payload: bytes) -> object:
+        """Admit one payload; the result is a member of the injected admission vocabulary."""
+
         if os.getpid() != self._pid:
-            return AdmissionResult.CLOSED
+            return self._admission.CLOSED
         with self._guard:
             sequence = self._accepted + 1
             result = (
-                AdmissionResult.CLOSED
+                self._admission.CLOSED
                 if self._closed
                 else self._cell.tell(AppendLog(sequence, payload))
             )
-            if result is AdmissionResult.ACCEPTED:
+            if result is self._admission.ACCEPTED:
                 self._accepted = sequence
             else:
                 self._rejected += 1

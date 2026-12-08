@@ -19,7 +19,7 @@ from typing import Any
 from uuid import uuid4
 
 from mobe.core.runtime.ports.interface import Registration, UserDeliveryPort
-from mobe.core.app.composition.actors import ActorHostRegistry, create_generation_scheduler
+from mobe.core.app.composition.actors import ActorHostRegistry, create_generation_scheduler, log_writer_spawn
 from mobe.core.app.correlation.bounded_cadence  import BoundedCadence
 from mobe.core.edge.services.service_connect  import CatalogEntry
 from mobe.core.app.state_persistence  import StatePersistenceAuthority
@@ -54,7 +54,7 @@ from mobe.core.domain.messaging.inbox.batch import (
     inline_limit_from_environment as inbox_batch_inline_limit_from_environment,
 )
 from mobe.kernel import configured_mobe_home
-from mobe.kernel import Logger
+from mobe.kernel import AdmissionResult, Logger
 from mobe.core.app.operations.management_actor import RegistryManagementAuthority as RegistryManagementHandler
 from mobe.core.domain.cells.kinds.org import OrgContextMesh
 from mobe.core.domain.cells.kinds.org.network.directory import InvalidDeviceQuarantine
@@ -748,11 +748,13 @@ class DaemonApplication(
         self._lock_stream: Any | None = None
         self._logger = self._construct_or_rollback(lambda: Logger.daemon(
             self.state_dir, name=self.node_id, asynchronous=True, capacity=4096,
-            actor_host=self._agent_session_domains.actor_hosts.host_for("logs"),
+            spawn=log_writer_spawn(self._agent_session_domains.actor_hosts.host_for("logs")),
+            admission=AdmissionResult,
         ))
         self._gateway_logger = self._construct_or_rollback(lambda: Logger.adapter(
             self.state_dir, name=self.node_id, asynchronous=True, capacity=4096,
-            actor_host=self._agent_session_domains.actor_hosts.host_for("logs"),
+            spawn=log_writer_spawn(self._agent_session_domains.actor_hosts.host_for("logs")),
+            admission=AdmissionResult,
         ))
         try:
             from mobe.core.app.upgrade import upgrade_step_status

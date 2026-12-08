@@ -330,7 +330,7 @@ class Logger:
     @classmethod
     def daemon(
         cls, state_dir: Path, *, name: str, rotation_hook: RotationHook | None = None,
-        asynchronous: bool = False, capacity: int = 4096, actor_host=None,
+        asynchronous: bool = False, capacity: int = 4096, spawn=None, admission=None,
     ) -> Self:
         logger = cls(
             state_dir,
@@ -340,13 +340,15 @@ class Logger:
             rotation_hook=rotation_hook,
         )
         if asynchronous:
-            logger._writer = LogWriter(logger._append, capacity=capacity, actor_host=actor_host)
+            logger._writer = LogWriter(
+                logger._append, capacity=capacity, spawn=spawn, admission=admission
+            )
         return logger
 
     @classmethod
     def adapter(
         cls, state_dir: Path, *, name: str, rotation_hook: RotationHook | None = None,
-        asynchronous: bool = False, capacity: int = 4096, actor_host=None,
+        asynchronous: bool = False, capacity: int = 4096, spawn=None, admission=None,
     ) -> Self:
         logger = cls(
             state_dir,
@@ -356,7 +358,9 @@ class Logger:
             rotation_hook=rotation_hook,
         )
         if asynchronous:
-            logger._writer = LogWriter(logger._append, capacity=capacity, actor_host=actor_host)
+            logger._writer = LogWriter(
+                logger._append, capacity=capacity, spawn=spawn, admission=admission
+            )
         return logger
 
     @classmethod
