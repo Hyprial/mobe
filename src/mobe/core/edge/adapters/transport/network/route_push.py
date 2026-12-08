@@ -68,6 +68,7 @@ A-6 and A-7, approved 2026-11-23):
 from __future__ import annotations
 
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -124,6 +125,7 @@ _REASON_CODES = {
     "adapter-unavailable": ipc_errors.USER_DELIVERY_UNAVAILABLE,
     "provider-refused": ipc_errors.USER_DELIVERY_FAILED,
     "outcome-unknown": ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
+    "admission-changed": ipc_errors.TARGET_UNRESOLVED,
 }
 
 
@@ -217,6 +219,8 @@ def push_to_adapter_route(
     resources: tuple[RouteResource, ...] = (),
     attribute: bool = True,
     stop_at_first_failure: bool = True,
+    admitted: Callable[[], bool] | None = None,
+    expected_route: tuple | None = None,
 ) -> RoutePush:
     """Post *text* to one adapter route (its default when *route* is None)."""
 
@@ -241,6 +245,8 @@ def push_to_adapter_route(
             else "route-unconfigured"
         )
         raise PushFailure(NOT_SENT, reason, adapter=adapter, route=route_name) from error
+    if expected_route is not None and _route_snapshot(gateway_config, resolved) != expected_route:
+        raise PushFailure(NOT_SENT, "admission-changed", adapter=adapter, route=route_name)
     try:
         gateway = app._route_lark_gateway(gateway_config)
     except (NameError, ImportError):
@@ -253,6 +259,9 @@ def push_to_adapter_route(
     failures: list[tuple[str, str, Any, BaseException]] = []
     for item in resolved:
         key = f"{idempotency_key}:{item.route}" if fanout else idempotency_key
+        if admitted is not None and not admitted():
+            failures.append((NOT_SENT, "admission-changed", item, ValueError("copy admission changed")))
+            break
         try:
             native_message_id = gateway.send_chat(item.chat_id, attributed, idempotency_key=key)
         except (NameError, ImportError):
@@ -262,7 +271,7 @@ def push_to_adapter_route(
         except Exception as error:  # noqa: BLE001 - post outcome boundary
             failures.append((UNKNOWN, "outcome-unknown", item, error))
         else:
-            delivered, resource_failure = _send_resources(gateway, item, resources, key)
+            delivered, resource_failure = _send_resources(gateway, item, resources, key, admitted)
             posts.append(RoutePost(item.route, item.chat_id, key, native_message_id, delivered))
             if resource_failure is None:
                 continue
@@ -316,12 +325,14 @@ def _reported_failure(
 
 
 def _send_resources(
-    gateway: Any, item: Any, resources: tuple[RouteResource, ...], key: str,
+    gateway: Any, item: Any, resources: tuple[RouteResource, ...], key: str, admitted: Callable[[], bool] | None,
 ) -> tuple[tuple[JsonObject, ...], tuple[str, str, Any, BaseException] | None]:
     """Post each resource after the text; stop at the first that fails."""
 
     delivered: list[JsonObject] = []
     for index, resource in enumerate(resources):
+        if admitted is not None and not admitted():
+            return tuple(delivered), (NOT_SENT, "admission-changed", item, ValueError("copy admission changed"))
         try:
             delivered.append(
                 _send_resource(gateway, item.chat_id, resource, f"{key}:resource:{index}")
@@ -353,6 +364,7 @@ def push_user_copy(
     target_key: str,
     attribute: bool = True,
     resources: tuple[RouteResource, ...] = (),
+    admitted: Callable[[], bool] | None = None,
 ) -> tuple[PushOutcome, ...]:
     """Post the owner's copy to every target of one cell; one outcome per target."""
 
@@ -360,7 +372,7 @@ def push_user_copy(
         _push_one(
             app, cell_id=cell_id, target=target, text=text,
             sender=sender, target_key=target_key, attribute=attribute,
-            resources=resources,
+            resources=resources, admitted=admitted,
         )
         for target in targets
     )
@@ -376,22 +388,35 @@ def _push_one(
     target_key: str,
     attribute: bool,
     resources: tuple[RouteResource, ...] = (),
+    admitted: Callable[[], bool] | None = None,
 ) -> PushOutcome:
     if not target.is_adapter_member:
         return _not_sent(target, None, "member-not-adapter")
     if not target.adapter:
         return _not_sent(target, None, "member-adapter-missing")
-    key = f"{target_key}:push:{cell_id}:{target.member}:{target.route or ''}"
+    return _post_copy(app, cell_id, target.member, target.adapter, target.route, text, sender, target_key,
+                      resources, attribute=attribute, admitted=admitted, stop_at_first_failure=False)
+
+
+def push_selected_copy(app, cell_id, selection, text, sender, target_key, resources, admitted, expected_route):
+    """Post a direct operator's local copy to the selected device's named route."""
+    return _post_copy(app, cell_id, selection.device, selection.adapter, selection.route, text, sender, target_key,
+                      resources, attribute=True, admitted=admitted, stop_at_first_failure=True, expected_route=expected_route)
+
+
+def _post_copy(app, cell_id, member, adapter, route, text, sender, target_key, resources,
+               *, attribute, admitted, stop_at_first_failure, expected_route=None) -> PushOutcome:
+    key = f"{target_key}:push:{cell_id}:{member}:{route or ''}"
     try:
         pushed = push_to_adapter_route(
-            app, adapter=target.adapter, route=target.route, text=text,
+            app, adapter=adapter, route=route, text=text,
             sender=sender, idempotency_key=key, attribute=attribute,
-            stop_at_first_failure=False, resources=resources,
+            stop_at_first_failure=stop_at_first_failure, resources=resources, admitted=admitted, expected_route=expected_route,
         )
     except PushFailure as failure:
-        return _failed(target, target.adapter, failure)
+        return _failed(member, adapter, route, failure)
     return PushOutcome(
-        member=target.member, adapter=target.adapter, route=pushed.route, state=SENT,
+        member=member, adapter=adapter, route=pushed.route, state=SENT,
         code=None, reason=None,
         native_message_ids=tuple(post.native_message_id for post in pushed.posts),
         resource_deliveries=_posted_resources(pushed.posts),
@@ -409,9 +434,9 @@ def _not_sent(target: CopyTarget, adapter: str | None, reason: str) -> PushOutco
     )
 
 
-def _failed(target: CopyTarget, adapter: str, failure: PushFailure) -> PushOutcome:
+def _failed(member: str, adapter: str, route: str | None, failure: PushFailure) -> PushOutcome:
     if failure.reason in _UNRESOLVED_REASONS:
-        return _not_sent(target, adapter, failure.reason)
+        return PushOutcome(member, adapter, route, NOT_SENT, ipc_errors.TARGET_UNRESOLVED, failure.reason)
     code = _REASON_CODES[failure.reason]
     cause = failure.__cause__
     lark_code: int | None = None
@@ -422,7 +447,7 @@ def _failed(target: CopyTarget, adapter: str, failure: PushFailure) -> PushOutco
             cause, adapter=failure.adapter, route=failure.route, chat_id=failure.chat_id,
         ).data or {})
     return PushOutcome(
-        member=target.member, adapter=adapter, route=failure.route,
+        member=member, adapter=adapter, route=failure.route,
         state=SENT if failure.posts else failure.state, code=code,
         reason=_partial_reason(failure),
         data=data, lark_code=lark_code,
@@ -465,17 +490,32 @@ __all__ = [
     "push_to_adapter_route",
     "push_to_route_name",
     "push_user_copy",
+    "push_selected_copy",
 ]
 
 
-def selected_route_available(app, adapter: str, route: str) -> bool:
-    """Resolve a receiving device's configured route on that device."""
+def _route_snapshot(gateway, resolved):
+    return gateway.app_id, tuple((item.route, item.chat_id) for item in resolved)
+
+
+def _resolve_selection(app, adapter: str, route: str):
     configuration = app.load_persistent_configuration()
     try:
         gateway = find_gateway(configuration.channels, adapter)
-        return bool(resolve_gateway_routes(gateway, route))
+        resolved = resolve_gateway_routes(gateway, route)
     except RouteDeliveryError:
-        return False
+        return None
+    return (gateway, resolved) if resolved else None
+
+
+def selected_route_snapshot(app, adapter: str, route: str) -> tuple | None:
+    """Resolve the platform account and ordered chats of this device's named route."""
+    selection = _resolve_selection(app, adapter, route)
+    return _route_snapshot(*selection) if selection else None
+
+
+def selected_route_available(app, adapter: str, route: str) -> bool:
+    return _resolve_selection(app, adapter, route) is not None
 
 
 def push_selected_route(app, adapter, route, request):

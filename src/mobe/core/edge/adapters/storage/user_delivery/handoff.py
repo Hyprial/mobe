@@ -7,6 +7,7 @@ from pathlib import Path
 _LAYOUT = {
     "identity": ("slot INTEGER PRIMARY KEY", "scope TEXT NOT NULL"),
     "receiver": ("slot INTEGER PRIMARY KEY", "policy TEXT NOT NULL", "successor TEXT"),
+    "local_copy": ("slot INTEGER PRIMARY KEY", "policy TEXT NOT NULL", "key_id TEXT NOT NULL"),
     "bootstrap_vote": ("slot INTEGER PRIMARY KEY", "proposal TEXT NOT NULL"),
     "receipts": (
         "operation TEXT PRIMARY KEY",
