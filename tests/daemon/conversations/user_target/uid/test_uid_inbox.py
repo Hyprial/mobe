@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from mobe.core.edge.api.request_http.config import _actor as http_principal_actor
 from mobe.core.app.identity.impl.alias_resolver import (
     AliasResolver, PeopleDirectoryAliasSource, StaticAliasSource, VerifiedPeopleBinding,
 )
@@ -227,6 +228,7 @@ def test_operator_reads_before_and_after_binding_with_original_endpoints(golden_
     old = app.handle("message.send", {**params, "idempotencyKey": "old-operator-message"})
     pin_owner(app, monkeypatch)
     new = app.handle("message.send", {**params, "idempotencyKey": "bound-operator-message"})
+    assert http_principal_actor(operator, OWNER).encode() == b"user:op"
     page = app.handle("message.history", {"from": operator, "conversationId": params["conversationId"]},
                       _trusted_message_origin="ipc")
     assert {row["messageId"]: row["from"] for row in page["entries"]} == {
