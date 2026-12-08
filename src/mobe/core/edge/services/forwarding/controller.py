@@ -104,7 +104,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin):
             raise ValueError("forwarding sidecar up request must name an addressFile")
         self._timeout = timeout
         self._on_exit = on_exit
-        self._admission_provider: Callable[[str, str, str], dict[str, object] | None] | None = None
+        self._admission_source: Callable[[str, str, str], dict[str, object] | None] | None = None
         self._expose_capable = False
         self._mobile_expose_capable = False
         self._mobile_exposed_port: int | None = None

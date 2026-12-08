@@ -116,11 +116,11 @@ def _exercise(owner_app, member_app, owner, member):
     owner.fs.install_admission_snapshot(directory_id, second, expected_version=1)
     owner_controller = owner_app._forwarding_supervisor.endpoints().controller._controller
     committed = owner_app._serve_org_admission(directory_id, directory_id, member.author.removeprefix("user:"))
-    owner_controller.set_admission_description_provider(lambda *_: committed | {"digest": "0" * 64})
+    owner_controller.set_admission_description_source(lambda *_: committed | {"digest": "0" * 64})
     try:
         outcomes["badDigest"] = _refused({"invalid-argument"}, lambda: member_app.refresh_org_admission(directory_id, directory_id))
     finally:
-        owner_controller.set_admission_description_provider(owner_app._serve_org_admission)
+        owner_controller.set_admission_description_source(owner_app._serve_org_admission)
     assert member.fs.read_admission_snapshot(directory_id) == first
     assert member_app.refresh_org_admission(directory_id, directory_id) == second
     member.reopen()

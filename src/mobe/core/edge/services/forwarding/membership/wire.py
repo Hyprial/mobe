@@ -111,10 +111,10 @@ class MembershipWireMixin:
             )
         self.readiness = dict(readiness)
 
-    def set_admission_description_provider(
-        self, provider: Callable[[str, str, str], dict[str, object] | None],
+    def set_admission_description_source(
+        self, source: Callable[[str, str, str], dict[str, object] | None],
     ) -> None:
-        self._admission_provider = provider
+        self._admission_source = source
 
     def _reply_to_admission_read(self, raw: bytes) -> bool:
         if b'"org-admission-read"' not in raw or len(raw) > 1024 * 1024:
@@ -134,11 +134,11 @@ class MembershipWireMixin:
             or any(not isinstance(value, str) or not value or len(value) > 1024 for value in data.values())
         ):
             return True
-        provider = self._admission_provider
+        source = self._admission_source
         description = None
-        if provider is not None:
+        if source is not None:
             try:
-                description = provider(data["tailnetId"], data["spaceId"], data["requester"])
+                description = source(data["tailnetId"], data["spaceId"], data["requester"])
             except Exception:
                 description = None
         response = {"v": FORWARD_PROTOCOL_VERSION, "op": "org-admission-description",
