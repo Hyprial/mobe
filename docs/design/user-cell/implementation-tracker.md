@@ -107,11 +107,12 @@ yaosh 确认 #402 是整片唯一验收入口。当前顺序为 **#357 → #370 
 
 | 12 月 8 日复核对象 | 实测与待办 |
 |---|---|
-| #402 `0003f61fe04f87236b1cfa0c719e727c58b6a52d` | PAC held reminder 在登录绑定丢失后保留，恢复后按原消息 ID 确认。PAC 与 golden 本机 187 项通过。托管 static、pr-hygiene 和 pytest (1) 通过，pytest (4) 失败，同提交 CC 复核已发起。整片仍在开发。[托管运行](https://github.com/Hyprial/mobe/actions/runs/47969749285) |
+| #402 `0003f61fe04f87236b1cfa0c719e727c58b6a52d` | PAC held reminder 在登录绑定丢失后保留，恢复后按原消息 ID 确认。PAC 与 golden 本机 187 项通过。CC 在干净环境重跑 conversations，819 项通过，整片判为 BLOCKED。托管运行有 8 个失败，涉及通知权限夹具、E2E-009 的旧测试桩、CLI 清单与 agent.list 返回字段。[托管运行](https://github.com/Hyprial/mobe/actions/runs/47969749285) |
+| #402 `a16f6727444a95870f1e53e48228afa7fdd14c4f` | 已合入内部投递前置，修复上一轮 8 个失败。CLI 清单 24 项、通知 9 项、E2E-009 测试桩 8 项、Agent 字段与旧安装读取 9 项分别通过。真实隔离 daemon 在首次启动、重复启动、重启后均无隐藏 Agent，旧命令拒绝正常，E2E-009 四步通过。本提交托管 static 和 pr-hygiene 已通过。整片仍待各分片及架构门、独审与设备操作授权实测。[新托管运行](https://github.com/Hyprial/mobe/actions/runs/47973471128) |
 | 前置分支 `0653278b106b918d3e579d9dafec08e63b81f8a2` | 父层 #370 `a75af27b`，17 文件 +756/−61。内部 UID 回执从真实 SQLite 恢复，覆盖发送中断、并发重试与附件路由变化；owner-home 记录校验 writer 和显式操作授权。公开收件和 Routine 同版切换留在 #402。建 Draft 的业务 GitHub 身份收到 `createPullRequest` 权限错误，尚无 PR 号。[分支差异](https://github.com/Hyprial/mobe/compare/refactor%2Fuc11-copy-admission...fix%2Fuc11-durable-delivery) |
 | 本机集成 | `08946744` 与 `dev@f830e44f` 试合并处理 3 处冲突，使用 Rust 1.93.1 重新构建 native 模块，隔离契约及真实隔离 daemon 的 Routine 投递、原回执均通过。另在 `0d7b7178` 验证 #402 与上述前置合在一起，焦点 151 项通过，跳过 1 个文件系统大小写用例。两次测试的提交不同。 |
 
-生产设备切换仍受阻：daemon 缺少从已授权 owner 写入的持久名册加载并选择接收设备的正常入口。需确定从何处取得 owner 对其他设备的特定操作授权及最新撤销，再从正常入口验证其他设备即使持有有效签名，也不能代为换钥或撤销。真实 IM 与双物理机验收待做。[设备登记评审决定](https://github.com/Hyprial/mobe/pull/256#issuecomment-7441182397)
+生产设备切换仍受阻：从正常入口验证已登录 owner 对指定设备和代次的批准，验证仅持设备签名的调用方不能代为换钥或撤销。天翼云双机演练由操作人协调普通测试账号，在开发机和云主机分别建立隔离 home，以 loopback 隧道连接。UC08 曾在这个拓扑取回两条原回执；UC11 需在本次受测提交重新取证，外部 IM 独立记录。[设备登记评审决定](https://github.com/Hyprial/mobe/pull/256#issuecomment-7441182397) · [UC08 双机原记录](https://github.com/Hyprial/mobe/pull/293#issuecomment-7450292812)
 
 
 12 月 6 日在 `dev@0cba31eb` 按三种顺序试合四项，最终文件树均为 `ddd701ee`。组合提交 `5309b541` 的静态检查与四个测试分片通过。JUnit 共 34,135 项，失败 0、错误 0、跳过 74。本机 498 项焦点测试及 1 项跨切片入队测试通过。UC06 与 UC07 已合入 dev 并归档。当时的计划顺序是 #293 → #298；实际 dev 落地为 #293 → #322，见上表。组合 CI 运行 `47597166669`。 在两项父 PR 合入前的 `3497f69b` 按三种顺序试合，以及在实际合入后的 `05a21171` 上依序试合剩余两项，最终树均为 `50c10047`。与受测组合相比，只有 #127 的 4 份文档发生变化。
