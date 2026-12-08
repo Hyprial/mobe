@@ -36,7 +36,25 @@ class _WiringServicesMixin:
     def _local_owner_device_state(self, params):
         from mobe.core.app.composition.cell_delivery.approval import local_device_state
 
-        return local_device_state(self, params)
+        result = local_device_state(self, params)
+        if "event" in params and getattr(self, "_owner_device_endpoint", None):
+            self._owner_device_endpoint.current("user:u." + self.user_id)
+        return result
+
+    def _start_owner_device_endpoint(self, session, keys):
+        from mobe.core.app.composition.owner_devices import ServingOwnerDevices
+
+        if endpoint := getattr(self, "_owner_device_endpoint", None):
+            endpoint.close()
+        self._owner_device_endpoint = ServingOwnerDevices(self, session, keys)
+
+    def _owner_copy_policy(self, target):
+        endpoint = getattr(self, "_owner_device_endpoint", None)
+        return endpoint.policy(target) if endpoint else None
+
+    def _submit_owner_device_copy(self, request):
+        endpoint = getattr(self, "_owner_device_endpoint", None)
+        return endpoint.submit(request) if endpoint else None
 
     @cached_property
     def _user_push_attempts(self):
@@ -46,6 +64,9 @@ class _WiringServicesMixin:
 
     @property
     def _local_owner_receiver(self):
+        if endpoint := getattr(self, "_owner_device_endpoint", None):
+            uid = self._bound_inbox_uid()
+            return endpoint.current("user:" + uid) if uid is not None else None
         installation = self._owner_device_installation
         return installation.receiver if installation is not None else None
 

@@ -8,6 +8,7 @@ from pathlib import Path
 from mobe.core.app.onboarding.lifecycle.user_cell import login_cell_status
 from mobe.core.domain.cells.kinds.user.interface import DeviceEvent
 from mobe.core.domain.cells.model import CellError
+from mobe.core.runtime.ports.interface import HandoffError
 from mobe.core.domain.cells.ports import CellIdentity
 from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
 from mobe.identity import (
@@ -59,6 +60,37 @@ def _current_login(app, home, state):
     return CellIdentity("user:u." + current.user_id, current.issuer, "user:" + current.owner, True), generation
 
 
+def _records(fs, directory, identity, event=None):
+    approved = _approved_at_home(directory, identity)
+
+    def authorized_write(target):
+        if target != event or target not in approved:
+            raise CellError("not-authority", "exact device operation has no local approval")
+        return nullcontext(identity)
+
+    return OwnerDeviceRecords(
+        fs, identity, authorize_write=authorized_write,
+        verify_history=lambda actor, events: actor == identity and events == approved,
+    )
+
+
+def verified_local_registry(app, expected_generation):
+    """Verify this home's confirmations for the current login on each read."""
+    home, state = Path(app.mobe_home), Path(app.state_dir)
+    try:
+        with IdentityTransactionLock.acquire(home, timeout=0.25):
+            identity, generation = _current_login(app, home, state)
+            if generation != expected_generation:
+                raise HandoffError("serving device login has changed")
+            fs = app._require_orgfs_runtime().facade
+            if fs.author != identity.writer:
+                raise HandoffError("owner writer is unavailable")
+            return _records(fs, state / "owner-device-approvals", identity).registry()
+    except (CellError, OrgFsError, OSError, PrivateAccessUnsupported, IdentityTransactionBusy,
+            IdentityRecordError, DaemonRequestError, ValueError) as error:
+        raise HandoffError("local device history is unavailable") from error
+
+
 def _state(app, *, device=None, wire=None, expected_generation=None):
     """Project this home's corroborated state without activating a receiver.
 
@@ -87,17 +119,7 @@ def _state(app, *, device=None, wire=None, expected_generation=None):
             if not path.exists():
                 operation = {"loginGeneration": generation, "event": event.wire()}
                 write_private_file_atomic(path, json.dumps(operation, sort_keys=True).encode(), exclusive=True)
-        approved = _approved_at_home(directory, identity)
-
-        def authorized_write(target):
-            if target != event or target not in approved:
-                raise CellError("not-authority", "exact device operation has no local approval")
-            return nullcontext(identity)
-
-        records = OwnerDeviceRecords(
-            fs, identity, authorize_write=authorized_write,
-            verify_history=lambda actor, events: actor == identity and events == approved,
-        )
+        records = _records(fs, directory, identity, event)
         if event is not None:
             records.append(wire)
         return {"device": device, "state": records.registry().state(device), "scope": "local",

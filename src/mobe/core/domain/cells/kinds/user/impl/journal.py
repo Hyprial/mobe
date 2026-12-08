@@ -66,17 +66,17 @@ class HandoffJournal:
 
     def admit(self, policy, operation, fingerprint, *, local_key_id=None):
         with self.store.transaction() as rows:
+            receipt = rows.get("receipts", operation)
+            if receipt is not None:
+                if receipt[0] != fingerprint:
+                    raise HandoffError("operation content conflict")
+                return False
             if local_key_id is not None:
                 wire = _wire(policy)
                 if (rows.get("local_copy", 1) != (wire, local_key_id)
                         or rows.get("receiver", 1) != (wire, None)):
                     raise FencedBeforeAdmission("local copy selection is not accepting operations")
             current = self._receiver(rows, policy)
-            receipt = rows.get("receipts", operation)
-            if receipt is not None:
-                if receipt[0] != fingerprint:
-                    raise HandoffError("operation content conflict")
-                return False
             if current and current[0] == _wire(policy) and current[1] is not None:
                 raise FencedBeforeAdmission("original receiver fenced before admission")
             if current != (_wire(policy), None):

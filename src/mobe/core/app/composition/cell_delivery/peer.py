@@ -71,7 +71,8 @@ def _verify_request(cell, registry, device, frame, request):
 
 
 class SelectedDeviceEndpoint:
-    def __init__(self, session, keys, service):
+    def __init__(self, session, keys, service, *, local_confirmations=False):
+        self.local_confirmations = local_confirmations
         self.service = service
         owner = service.receiver.registry.identity.authority
         self.key = _key(keys, owner, service.receiver.device)
@@ -86,6 +87,8 @@ class SelectedDeviceEndpoint:
             action = frame["action"]
             receiver = self.service.receiver
             cell = self.service._cell()
+            if self.local_confirmations and frame["proof"]["device"] != receiver.device:
+                return
             _verify_request(cell, receiver.registry, receiver.device, frame, request)
             if action == "push":
                 policy = ReceivingDevice.from_cell(cell)
@@ -95,7 +98,8 @@ class SelectedDeviceEndpoint:
                     or frame["original"] != frame["destination"]
                 ):
                     return
-                result = receiver.deliver(cell, request)
+                result = (self.service.deliver_confirmed(request, destination=frame["destination"])
+                          if self.local_confirmations else receiver.deliver(cell, request))
             elif action == "receipt":
                 original = (
                     frame["original"]
@@ -127,7 +131,7 @@ class SelectedDeviceSender:
         self.timeout = timeout
 
     def deliver(
-        self, cell, registry, request: UserDeliveryRequest
+        self, cell, registry, request: UserDeliveryRequest, *, local_confirmations=False
     ) -> UserDeliveryResult:
         policy = ReceivingDevice.from_cell(cell)
         if (
@@ -157,6 +161,8 @@ class SelectedDeviceSender:
         if not first and original["device"] != policy.device:
             destinations.append(("receipt", policy.document()))
         for action, destination in destinations:
+            if local_confirmations and destination["device"] != device:
+                continue
             proof = sign(
                 registry,
                 device,
