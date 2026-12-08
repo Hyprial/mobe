@@ -48,5 +48,3 @@ def test_control_replays_a_persisted_uid_graph_using_its_original_creator(golden
     assert app.handle("workflow.start", request)["runId"] == run
     assert workflow.status(run_id=run)["sender"] == BOUND_TARGET
     app.handle("workflow.cancel", {"actor": "user:renamed", "runId": run})
-
-
