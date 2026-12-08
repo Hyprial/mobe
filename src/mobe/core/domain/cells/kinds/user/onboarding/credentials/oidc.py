@@ -3,15 +3,21 @@
 Decision: the worker receives only ``AuthProfile`` and trusted proxy/CA data,
 builds its own standard-library opener, and returns only public tokens to the
 worker state machine.  Access and refresh tokens never cross the worker frame
-boundary.  The original CLI protocol in the shell remains the legacy path until
-it is switched to a thin caller.
+boundary.  Since step 4 (t1rd 2026-12-08) this is the only OIDC client: the CLI
+refresh reaches it through the identity credential service, and the legacy
+CLI protocol module was deleted.
 
 Decision (KP-273, t1rd 2026-12-08): the opener never follows an HTTP redirect.
 Discovery, device, token and refresh requests all treat a 3xx as
 ``ISSUER_UNREACHABLE``; the redirect target is never contacted, so it can never
 supply the discovery document or a token answer that the refresh single flight
-would write back over the stored login.  The legacy login client already opens
-with ``follow_redirects=False``.
+would write back over the stored login.  The CLI refresh uses this client too,
+so a 3xx there is ``ISSUER_UNREACHABLE`` as well.
+
+Decision (step 4, t1rd 2026-12-08): the client never reads the environment.
+The proxy arrives only as ``HttpTransport.proxy``, chosen at the assembly
+points from ``derived_proxy_environment``.  A 2xx device-code answer whose body
+is not a JSON object is ``TOKEN_RESPONSE_INVALID``.
 
 Decision (logout revocation, t1rd 2026-12-08): discovery may publish an RFC
 7009 ``revocation_endpoint``.  It is optional, so an issuer without one still
@@ -360,7 +366,10 @@ class OidcClient:
                 outcome="tokens", access_token=access, refresh_token=refresh
             )
         error = _token_error(status, payload, where="device code")
-        assert error is not None
+        if error is None:
+            raise IdentityError(
+                "TOKEN_RESPONSE_INVALID", "unexpected token response"
+            )
         code = error.data.get("error")
         if code == "authorization_pending":
             return DevicePollResult(outcome="pending")
