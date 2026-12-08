@@ -18,9 +18,9 @@ from ..support import (
 
 
 def test_timezone_commands_are_dm_only_persistent_and_consumed(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, lark, harness, _routes, _events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, _routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
 
     sdk_event(
         adapter.handle_sdk_event,
@@ -50,9 +50,9 @@ def test_timezone_commands_are_dm_only_persistent_and_consumed(
 
 
 def test_fixed_offset_timezone_roundtrips_through_conversation_state(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, lark, harness, _routes, _events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, _routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
 
     sdk_event(
         adapter.handle_sdk_event,
@@ -129,9 +129,9 @@ def test_invalid_timezone_library_errors_fail_locally(
     tmp_path: Path,
     actor: ActorTarget,
     monkeypatch: pytest.MonkeyPatch,
-    error_spec: tuple[type[Exception], str],
+    error_spec: tuple[type[Exception], str], actor_host,
 ) -> None:
-    adapter, lark, harness, _routes, _events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, _routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
 
     def invalid_zone(_name: str):  # type: ignore[no-untyped-def]
         raise error_spec[0](error_spec[1])
@@ -149,9 +149,9 @@ def test_invalid_timezone_library_errors_fail_locally(
 
 
 def test_timezone_group_command_is_rejected_without_state_change(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, lark, harness, _routes, _events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, _routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
 
     sdk_event(
         adapter.handle_sdk_event,

@@ -16,9 +16,9 @@ from ..support import (
 
 
 def test_agents_lists_agent_entities_with_current_status_and_metadata(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, lark, harness, routes, _events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
     routes.agent_entries = (
         AgentDirectoryEntry(
             name="alice",
@@ -48,9 +48,9 @@ def test_agents_lists_agent_entities_with_current_status_and_metadata(
 
 
 def test_agents_empty_directory_is_friendly(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, lark, harness, _routes, _events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, _routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
 
     sdk_event(
         adapter.handle_sdk_event,
@@ -142,12 +142,12 @@ def test_org_summary_reads_meta_and_degrades_to_absent(
     tmp_path: Path,
     actor: ActorTarget,
     contents: str | None,
-    expected: str,
+    expected: str, actor_host,
 ) -> None:
     org_path = tmp_path / "org-context.md"
     if contents is not None:
         org_path.write_text(contents, encoding="utf-8")
-    adapter, lark, harness, _routes, _events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, _routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
 
     sdk_event(
         adapter.handle_sdk_event,
@@ -165,9 +165,9 @@ def test_org_summary_reads_meta_and_degrades_to_absent(
 
 
 def test_ask_exact_runtime_target_forwards_only_message_body(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, _lark, harness, routes, _events = make_adapter(tmp_path, actor)
+    adapter, _lark, harness, routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
     target = runtime_target()
     routes.runtime_targets = (target,)
 
@@ -186,9 +186,9 @@ def test_ask_exact_runtime_target_forwards_only_message_body(
 
 
 def test_ask_preserves_the_complete_multiline_message_body(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, _lark, harness, routes, _events = make_adapter(tmp_path, actor)
+    adapter, _lark, harness, routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
     target = runtime_target()
     routes.runtime_targets = (target,)
     body = "inspect the queue\nthen report verbatim"
@@ -223,9 +223,9 @@ def test_ask_unknown_or_ambiguous_target_fails_locally_without_forwarding(
     actor: ActorTarget,
     targets: tuple[RuntimeTarget, ...],
     token: str,
-    expected: str,
+    expected: str, actor_host,
 ) -> None:
-    adapter, lark, harness, routes, _events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
     routes.runtime_targets = targets
 
     sdk_event(
@@ -244,9 +244,9 @@ def test_ask_unknown_or_ambiguous_target_fails_locally_without_forwarding(
 
 
 def test_agents_and_ambiguity_replies_are_deterministic_and_byte_bounded(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, lark, harness, routes, _events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
     # Quotes and backslashes expand on the actual SDK wire even though the raw
     # reply text stays the same size.  Multibyte text exercises the other side
     # of the UTF-8 accounting boundary.
@@ -286,9 +286,9 @@ def test_agents_and_ambiguity_replies_are_deterministic_and_byte_bounded(
 
 
 def test_ask_rejects_an_unsafe_runtime_target_returned_by_directory(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, lark, harness, routes, _events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
     routes.runtime_targets = (
         RuntimeTarget(
             target_uri="agent:forged\nheader",
@@ -310,9 +310,9 @@ def test_ask_rejects_an_unsafe_runtime_target_returned_by_directory(
 
 
 def test_ask_rejects_a_control_character_target_before_directory_lookup(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, lark, harness, _routes, _events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, _routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
 
     sdk_event(
         adapter.handle_sdk_event,
@@ -327,7 +327,7 @@ def test_ask_rejects_a_control_character_target_before_directory_lookup(
 
 @pytest.mark.parametrize("text", ("/mobe agents pin worker", "/mobe agents unpin"))
 def test_pin_commands_show_the_current_binding_and_name_the_exact_cli_remedy(
-    tmp_path: Path, actor: ActorTarget, text: str
+    tmp_path: Path, actor: ActorTarget, text: str, actor_host
 ) -> None:
     """Read-only binding visibility in chat, plus the exact operator remedy.
 
@@ -336,7 +336,7 @@ def test_pin_commands_show_the_current_binding_and_name_the_exact_cli_remedy(
     adapter is bound to and how an operator edits the cell document.
     """
 
-    adapter, lark, harness, _routes, _events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, _routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
 
     sdk_event(
         adapter.handle_sdk_event,
@@ -355,9 +355,9 @@ def test_pin_commands_show_the_current_binding_and_name_the_exact_cli_remedy(
 
 @pytest.mark.parametrize("text", ("/mobe agents pin worker", "/mobe agents unpin"))
 def test_pin_commands_without_a_binding_say_so(
-    tmp_path: Path, actor: ActorTarget, text: str
+    tmp_path: Path, actor: ActorTarget, text: str, actor_host
 ) -> None:
-    adapter, lark, harness, routes, _events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
     routes.bindings.clear()
 
     sdk_event(
@@ -374,9 +374,9 @@ def test_pin_commands_without_a_binding_say_so(
 
 
 def test_route_command_is_consumed_with_explicit_unsupported_response(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, lark, harness, _routes, _events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, _routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
 
     sdk_event(
         adapter.handle_sdk_event,

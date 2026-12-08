@@ -18,9 +18,9 @@ from ..support import (
 
 
 def test_local_command_reply_replay_uses_persisted_immutable_response(
-    tmp_path: Path, actor: ActorTarget, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, actor: ActorTarget, monkeypatch: pytest.MonkeyPatch, actor_host
 ) -> None:
-    adapter, lark, harness, routes, _events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
     routes.runtime_targets = (runtime_target("agent:node-a"),)
     state = adapter._state
     original = state.complete_command_response
@@ -62,7 +62,7 @@ def test_local_command_reply_replay_uses_persisted_immutable_response(
         harness=harness,
         routes=routes,
         channel_actor_id="adapter:lark:tenant:bot",
-    )
+    actor_host=actor_host)
     monkeypatch.setattr(restarted._state, "complete_command_response", original)
     sdk_event(
         restarted.handle_sdk_event,
@@ -87,9 +87,9 @@ def test_local_command_reply_replay_uses_persisted_immutable_response(
 
 
 def test_local_command_pending_response_freezes_clock_and_timezone(
-    tmp_path: Path, actor: ActorTarget, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, actor: ActorTarget, monkeypatch: pytest.MonkeyPatch, actor_host
 ) -> None:
-    adapter, lark, harness, routes, _events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
     state = adapter._state
     original = state.complete_command_response
     monkeypatch.setattr(lark_adapter_commands, "_time_in", lambda _zone: "FIRST CLOCK")
@@ -117,7 +117,7 @@ def test_local_command_pending_response_freezes_clock_and_timezone(
         harness=harness,
         routes=routes,
         channel_actor_id="adapter:lark:tenant:bot",
-    )
+    actor_host=actor_host)
     monkeypatch.setattr(restarted._state, "complete_command_response", original)
 
     sdk_event(
@@ -136,9 +136,9 @@ def test_local_command_pending_response_freezes_clock_and_timezone(
 
 
 def test_local_command_send_failure_keeps_pending_response_for_retry(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, lark, harness, routes, _events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
     routes.runtime_targets = (runtime_target("agent:before-failure"),)
     lark.fail_reply = True
 
@@ -169,9 +169,9 @@ def test_local_command_send_failure_keeps_pending_response_for_retry(
 
 
 def test_local_command_never_sends_when_pending_state_cannot_be_written(
-    tmp_path: Path, actor: ActorTarget, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, actor: ActorTarget, monkeypatch: pytest.MonkeyPatch, actor_host
 ) -> None:
-    adapter, lark, harness, _routes, events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, _routes, events = make_adapter(tmp_path, actor, actor_host=actor_host)
     monkeypatch.setattr(
         adapter._state,
         "record_pending_command_response",
@@ -191,9 +191,9 @@ def test_local_command_never_sends_when_pending_state_cannot_be_written(
 
 
 def test_local_command_never_sends_response_at_lark_wire_limit(
-    tmp_path: Path, actor: ActorTarget, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, actor: ActorTarget, monkeypatch: pytest.MonkeyPatch, actor_host
 ) -> None:
-    adapter, lark, harness, _routes, events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, _routes, events = make_adapter(tmp_path, actor, actor_host=actor_host)
     overhead = len(encode_lark_text_content("").encode("utf-8"))
     reply = "x" * (MAX_LARK_TEXT_CONTENT_BYTES - overhead)
     assert (
@@ -223,10 +223,10 @@ def test_local_command_never_sends_response_at_lark_wire_limit(
 
 
 def test_saturated_pending_commands_fail_closed_without_provider_send(
-    tmp_path: Path, actor: ActorTarget, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, actor: ActorTarget, monkeypatch: pytest.MonkeyPatch, actor_host
 ) -> None:
     monkeypatch.setattr(lark_state_records, "MAX_PENDING_COMMAND_RESPONSES", 1)
-    adapter, lark, harness, routes, _events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
     routes.runtime_targets = (runtime_target("agent:old"),)
     lark.fail_reply = True
     sdk_event(
@@ -268,10 +268,10 @@ def test_saturated_pending_commands_fail_closed_without_provider_send(
 
 
 def test_saturated_restart_replays_original_body_with_same_provider_uuid_once(
-    tmp_path: Path, actor: ActorTarget, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, actor: ActorTarget, monkeypatch: pytest.MonkeyPatch, actor_host
 ) -> None:
     monkeypatch.setattr(lark_state_records, "MAX_PENDING_COMMAND_RESPONSES", 1)
-    adapter, lark, harness, routes, _events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
     routes.runtime_targets = (runtime_target("agent:before-restart"),)
     lark.fail_reply = True
     sdk_event(
@@ -290,7 +290,7 @@ def test_saturated_restart_replays_original_body_with_same_provider_uuid_once(
         harness=harness,
         routes=routes,
         channel_actor_id="adapter:lark:tenant:bot",
-    )
+    actor_host=actor_host)
     lark.fail_reply = False
     sdk_event(
         restarted.handle_sdk_event,
@@ -316,9 +316,9 @@ def test_saturated_restart_replays_original_body_with_same_provider_uuid_once(
 
 
 def test_exact_aggregate_byte_limit_replays_existing_body_immutably(
-    tmp_path: Path, actor: ActorTarget, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, actor: ActorTarget, monkeypatch: pytest.MonkeyPatch, actor_host
 ) -> None:
-    adapter, lark, harness, routes, _events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
     routes.runtime_targets = (runtime_target("agent:before-byte-limit"),)
     lark.fail_reply = True
     sdk_event(
@@ -341,7 +341,7 @@ def test_exact_aggregate_byte_limit_replays_existing_body_immutably(
         harness=harness,
         routes=routes,
         channel_actor_id="adapter:lark:tenant:bot",
-    )
+    actor_host=actor_host)
     assert restarted._state.pending_command_capacity().status == "full"
     lark.fail_reply = False
     sdk_event(
@@ -363,9 +363,9 @@ def test_exact_aggregate_byte_limit_replays_existing_body_immutably(
 
 
 def test_consumed_command_deduplicates_by_native_message_id(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, lark, _harness, _routes, events = make_adapter(tmp_path, actor)
+    adapter, lark, _harness, _routes, events = make_adapter(tmp_path, actor, actor_host=actor_host)
 
     sdk_event(
         adapter.handle_sdk_event,

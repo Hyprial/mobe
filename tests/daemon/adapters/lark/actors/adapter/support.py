@@ -217,7 +217,7 @@ def actor() -> ActorTarget:
 
 
 def make_adapter(
-    tmp_path: Path, actor: ActorTarget, *, logger: Logger | None = None
+    tmp_path: Path, actor: ActorTarget, *, logger: Logger | None = None, actor_host
 ):
     events: list[str] = []
     lark = FakeLark(events)
@@ -234,7 +234,7 @@ def make_adapter(
         channel_actor_id="adapter:lark:tenant:bot",
         org_context_path=tmp_path / "org-context.md",
         logger=logger,
-    )
+    actor_host=actor_host)
     return adapter, lark, harness, routes, events
 
 

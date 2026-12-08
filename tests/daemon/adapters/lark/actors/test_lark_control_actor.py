@@ -3,7 +3,7 @@ import threading
 from mobe.core.edge.adapters.platform.lark.worker.control import ControlIoOwner
 
 
-def test_control_timeout_keeps_native_receipt_custody_and_bounds_next_admission():
+def test_control_timeout_keeps_native_receipt_custody_and_bounds_next_admission(actor_host):
     entered, release = threading.Event(), threading.Event()
     calls = []
 
@@ -13,7 +13,7 @@ def test_control_timeout_keeps_native_receipt_custody_and_bounds_next_admission(
         calls.append((frame, delivery_id, threading.get_ident()))
         return True
 
-    owner = ControlIoOwner(exchange, capacity=1, timeout=0.01)
+    owner = ControlIoOwner(exchange, capacity=1, timeout=0.01, actor_host=actor_host)
     try:
         assert not owner.deliver({"text": "first"}, "one")
         assert entered.is_set()
@@ -26,11 +26,11 @@ def test_control_timeout_keeps_native_receipt_custody_and_bounds_next_admission(
     assert calls[0][2] != threading.get_ident()
 
 
-def test_concurrent_control_exchanges_never_share_native_socket():
+def test_concurrent_control_exchanges_never_share_native_socket(actor_host):
     threads = []
     owner = ControlIoOwner(
         lambda frame, delivery_id: threads.append(threading.get_ident()) or True
-    )
+    , actor_host=actor_host)
     outcomes = []
     callers = [
         threading.Thread(

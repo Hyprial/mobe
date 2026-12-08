@@ -15,9 +15,9 @@ from ..support import (
 
 
 def test_reply_accepts_before_best_effort_ack_clear_and_route_survives_restart(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, lark, harness, routes, events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, routes, events = make_adapter(tmp_path, actor, actor_host=actor_host)
     sdk_event(adapter.handle_sdk_event, event_id="evt_1", message_id="om_inbound")
 
     outcome = adapter.handle_delivery(
@@ -47,7 +47,7 @@ def test_reply_accepts_before_best_effort_ack_clear_and_route_survives_restart(
         harness=harness,
         routes=routes,
         channel_actor_id="adapter:lark:tenant:bot",
-    )
+    actor_host=actor_host)
     routes.bindings["lark:oc_dm:oc_dm"] = ActorTarget(
         actor_id="agent:bob:pi:main",
         actor_key="bob/pi/main",
@@ -64,9 +64,9 @@ def test_reply_accepts_before_best_effort_ack_clear_and_route_survives_restart(
 
 
 def test_reply_bridge_defers_reaction_cleanup_until_after_control_receipt(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, _lark, harness, _routes, events = make_adapter(tmp_path, actor)
+    adapter, _lark, harness, _routes, events = make_adapter(tmp_path, actor, actor_host=actor_host)
     sdk_event(adapter.handle_sdk_event, event_id="evt_1", message_id="om_inbound")
 
     outcome = adapter.handle_delivery(
@@ -90,7 +90,7 @@ def test_reply_bridge_defers_reaction_cleanup_until_after_control_receipt(
 
 
 def test_slow_ack_add_does_not_block_reply_and_clear_wins_race(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
     events: list[str] = []
     reply_lark = FakeLark(events)
@@ -120,7 +120,7 @@ def test_slow_ack_add_does_not_block_reply_and_clear_wins_race(
         routes=routes,
         channel_actor_id="adapter:lark:tenant:bot",
         org_context_path=tmp_path / "org-context.md",
-    )
+    actor_host=actor_host)
     inbound: list[InboundOutcome] = []
 
     def receive() -> None:
@@ -176,9 +176,9 @@ def test_slow_ack_add_does_not_block_reply_and_clear_wins_race(
 
 
 def test_failed_reply_rejects_delivery_and_keeps_onit(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, lark, harness, _routes, events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, _routes, events = make_adapter(tmp_path, actor, actor_host=actor_host)
     sdk_event(adapter.handle_sdk_event, event_id="evt_1", message_id="om_inbound")
     lark.fail_reply = True
 
@@ -200,9 +200,9 @@ def test_failed_reply_rejects_delivery_and_keeps_onit(
 
 
 def test_ack_cleanup_failure_does_not_reject_or_duplicate_delivery(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, lark, harness, _routes, _events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, _routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
     sdk_event(adapter.handle_sdk_event, event_id="evt_1", message_id="om_inbound")
     lark.fail_clear = True
 
@@ -223,9 +223,9 @@ def test_ack_cleanup_failure_does_not_reject_or_duplicate_delivery(
 
 
 def test_missing_native_route_falls_back_to_whole_dm_pin_with_quote_context(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, lark, harness, _routes, _events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, _routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
     lark.quotes["om_external"] = QuotedMessage(
         message_id="om_external",
         sender_id="ou_other",
@@ -251,9 +251,9 @@ def test_missing_native_route_falls_back_to_whole_dm_pin_with_quote_context(
 
 
 def test_known_native_route_to_unavailable_actor_fails_closed(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, lark, harness, routes, _events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
     sdk_event(adapter.handle_sdk_event, event_id="evt_1", message_id="om_inbound")
     adapter.handle_delivery(
         HarnessDelivery(
@@ -279,9 +279,9 @@ def test_known_native_route_to_unavailable_actor_fails_closed(
 
 
 def test_unresolved_reply_without_pin_returns_explicit_guidance(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, lark, harness, routes, _events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
     routes.bindings.clear()
 
     sdk_event(
@@ -297,9 +297,9 @@ def test_unresolved_reply_without_pin_returns_explicit_guidance(
 
 
 def test_group_chatter_without_mention_or_native_route_is_silent(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, _lark, harness, _routes, _events = make_adapter(tmp_path, actor)
+    adapter, _lark, harness, _routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
 
     sdk_event(
         adapter.handle_sdk_event,
@@ -313,7 +313,7 @@ def test_group_chatter_without_mention_or_native_route_is_silent(
 
 
 def test_a_native_reply_carries_the_quoted_agent_message(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
     """A quote of the agent's own message must reach the agent (2026-10-07).
 
@@ -323,7 +323,7 @@ def test_a_native_reply_carries_the_quoted_agent_message(
     Only replies that fell back to the DM pin carried the quote.
     """
 
-    adapter, lark, harness, _routes, _events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, _routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
     sdk_event(adapter.handle_sdk_event, event_id="evt_1", message_id="om_inbound")
     adapter.handle_delivery(
         HarnessDelivery(
