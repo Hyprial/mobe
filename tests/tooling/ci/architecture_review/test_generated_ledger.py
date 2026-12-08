@@ -181,7 +181,7 @@ class Repository:
         self.root = root
         root.mkdir(parents=True)
         self.git('init', '-q')
-        for name in ('architecture_review.py', 'architecture-review-generated.json', *ACTOR_SCRIPTS, *GATE_SCRIPTS):
+        for name in ('architecture_review.py', 'architecture_section.py', 'architecture-review-generated.json', *ACTOR_SCRIPTS, *GATE_SCRIPTS):
             target = root / 'scripts/ci' / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / 'scripts/ci' / name, target)
