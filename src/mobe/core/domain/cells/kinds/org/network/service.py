@@ -64,7 +64,6 @@ from mobe.core.domain.cells.kinds.org.network.directory import (
 from mobe.core.domain.cells.kinds.org.network.join import JoinAttempt, execute_join
 from mobe.core.domain.cells.kinds.org.network.policy import OrgFsDerivedPolicy
 from mobe.core.domain.cells.kinds.org.network.state import (
-    add_left_org,
     finish_org_create,
     org_create_intent,
     read_left_orgs,
@@ -82,7 +81,6 @@ from mobe.identity import (
 )
 from mobe.identity import (
     ACTION_INVITE,
-    ACTION_LEAVE,
     ACTION_REMOVE,
     ACTION_WRITE,
     DirectoryDevice,
@@ -90,7 +88,6 @@ from mobe.identity import (
     OrgPolicy,
     RESOURCE_DIRECTORY_ALL,
     RESOURCE_ORG_MEMBERS,
-    RESOURCE_ORG_SELF,
     bootstrap_yaml,
     decode_invite,
     default_bootstrap,
@@ -107,12 +104,13 @@ from .lifecycle import (
     annotate_deleted_orgs,
     annotate_unbound_org_cells,
     delete_org,
-    depart_deleted_org,
     refuse_deleted_or_unbound,
     refuse_resurrected_org,
-    require_bound_org_cell,
     require_roster_write_authority,
     skip_unbound_leave_processing,
+)
+from .lifecycle.leave import (
+    complete_leave, leave_org, prepare_leave, require_settled_departure, settle_leave,
 )
 
 JOIN_RETRY_SECONDS = 0.5
@@ -174,6 +172,10 @@ class OrgNetworkService(TailnetLifecycle):
         org_cell_bound: Callable[[str, str], bool | None] | None = None,
         owner_cell_binding: Callable[[str], Mapping[str, Any] | None] | None = None,
         encryption_key: Callable[[], Mapping[str, str] | None] | None = None,
+        discard_member_replicas: Callable[..., None] | None = None,
+        leave_authority_pin: Callable[[str], str | None] | None = None,
+        leave_clear_redemption: Callable[[str], None] | None = None,
+        leave_notice: Callable[[str, str], None] | None = None,
     ) -> None:
         self._fs = fs
         self._home = Path(home)
@@ -218,6 +220,10 @@ class OrgNetworkService(TailnetLifecycle):
         self._org_cell_bound = org_cell_bound
         self._owner_cell_binding = owner_cell_binding
         self._encryption_key = encryption_key
+        self._discard_member_replicas = discard_member_replicas
+        self._leave_authority_pin = leave_authority_pin
+        self._leave_clear_redemption = leave_clear_redemption
+        self._leave_notice = leave_notice
         self._join_tokens = JoinTokenLedger(self._home / "org" / "join-consumed.json")
 
     @serialized_create
@@ -462,6 +468,7 @@ class OrgNetworkService(TailnetLifecycle):
         return self.execute(link)
 
     def _validate_join(self, parsed: InviteLink) -> tuple[tuple[BootstrapStep, ...], DeviceRecord]:
+        require_settled_departure(self, parsed.org)
         try:
             record = self._require_device_record()
         except (OSError, ValueError) as error:
@@ -483,25 +490,21 @@ class OrgNetworkService(TailnetLifecycle):
 
     def leave(self, org: str, *, confirmed: bool = False,
               operation_id: str | None = None, device_ids: list[str] | None = None) -> dict[str, Any]:
-        """Leave ``org``: remove this device, file a leave request, unmap.
+        """Preview or confirm the member's local departure from ``org``."""
+        return leave_org(self, org, confirmed=confirmed, operation_id=operation_id, device_ids=device_ids)
 
-        Three halves of leaving: the directory row goes now, the
-        membership row goes when an owner/admin node runs
-        :meth:`process_leave_requests`, and the local decision (this node
-        stops counting the org) is recorded in ``left-orgs.json``.
-        """
+    def leave_prepare(self, org: str, *, confirmed: bool = False, operation_id: str | None = None,
+                      device_ids: list[str] | None = None) -> tuple[dict[str, Any], bool]:
+        """Preview, or persist a confirmed departure as pending; true when its notice is due."""
+        return prepare_leave(self, org, confirmed=confirmed, operation_id=operation_id, device_ids=device_ids)
 
-        self._require_allows(org=org, action=ACTION_LEAVE, resource=RESOURCE_ORG_SELF)
-        space = self._require_space(org)
-        departed = depart_deleted_org(self, org, space)
-        if departed is not None:
-            return departed
-        require_bound_org_cell(self, org, space.space_id)
-        operation = self._removal(org, self._owner, confirmed=confirmed, self_leave=True,
-                                  operation_id=operation_id, device_ids=device_ids)
-        if operation['phase'] == 'complete':
-            add_left_org(self._home, org)
-        return {'org': org, 'spaceId': space.space_id, **operation}
+    def leave_settle(self, org: str, operation_id: str, *, notice: bool) -> None:
+        """Send a due departure notice and discard the local replicas; never inside an actor turn."""
+        settle_leave(self, org, operation_id, notice=notice)
+
+    def leave_complete(self, org: str, operation_id: str) -> dict[str, Any]:
+        """Record a settled departure as complete."""
+        return complete_leave(self, org, operation_id)
 
     def remove(self, org: str, user: str, *, confirmed: bool = False,
                operation_id: str | None = None, device_ids: list[str] | None = None,

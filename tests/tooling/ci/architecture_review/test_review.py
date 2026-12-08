@@ -471,6 +471,77 @@ def test_generated_gate_evidence_is_bound_to_the_reviewed_pair(monkeypatch, prob
         assert review.verified_generated(pull) is (problem is None)
 
 
+STALE_BASE, FIRST_PARENT, BASE_TIP, MOVED_MERGE = '1' * 40, '2' * 40, '3' * 40, '4' * 40
+MOVED_PULL = {'number': 475, 'base': {'ref': 'feat/stack-1', 'sha': STALE_BASE}, 'head': {'sha': SHA},
+              'merge_commit_sha': MOVED_MERGE}
+AHEAD = {'status': 'ahead', 'ahead_by': 15, 'behind_by': 0}
+
+
+def moved_base_api(monkeypatch, *, parents, compare=AHEAD, failing=None, step_merge=MOVED_MERGE):
+    import subprocess
+
+    gate = {'id': 55, 'event': 'pull_request', 'head_sha': SHA, 'pull_requests': [MOVED_PULL]}
+    answers = {
+        'git/commits/' + MOVED_MERGE: {'parents': [{'sha': sha} for sha in parents]},
+        'git/ref/heads/feat/stack-1': {'ref': 'refs/heads/feat/stack-1', 'object': {'type': 'commit', 'sha': BASE_TIP}},
+        f'compare/{parents[0]}...{BASE_TIP}': compare,
+        'actions/runs/55/jobs': {'jobs': [{'name': 'static', 'head_sha': SHA, 'steps': [
+            {'name': f'{review.GENERATED_STEP} ({step_merge})', 'conclusion': 'success'}]}]},
+    }
+    calls = []
+
+    def api(path, **_):
+        calls.append(path)
+        if path.startswith('actions/workflows/gate.yml/runs?'):
+            return {'workflow_runs': [gate]}
+        if failing and path.startswith(failing):
+            raise subprocess.CalledProcessError(1, ['gh', 'api', path])
+        assert path in answers, path
+        return answers[path]
+
+    monkeypatch.setattr(review, 'api', api)
+    monkeypatch.setattr(review, 'changed_reproduction_inputs', lambda _: [])
+    return gate, calls
+
+
+MOVED_BASE_CASES = {
+    'first parent in the moved base history': ((FIRST_PARENT, SHA), AHEAD, None, True),
+    'first parent is the base tip': ((FIRST_PARENT, SHA), {'status': 'identical', 'ahead_by': 0, 'behind_by': 0}, None, True),
+    'first parent diverged from the base tip': ((FIRST_PARENT, SHA), {'status': 'diverged', 'ahead_by': 3, 'behind_by': 2},
+                                               None, False),
+    'first parent ahead of the base tip': ((FIRST_PARENT, SHA), {'status': 'behind', 'ahead_by': 0, 'behind_by': 3},
+                                          None, False),
+    'ahead status with commits behind': ((FIRST_PARENT, SHA), {'status': 'ahead', 'ahead_by': 1, 'behind_by': 1}, None, False),
+    'compare without a status': ((FIRST_PARENT, SHA), {'behind_by': 0}, None, False),
+    'second parent is not the head': ((FIRST_PARENT, 'e' * 40), AHEAD, None, False),
+    'single parent': ((STALE_BASE,), AHEAD, None, False),
+    'three parents': ((STALE_BASE, SHA, FIRST_PARENT), AHEAD, None, False),
+    'base ref lookup fails': ((FIRST_PARENT, SHA), AHEAD, 'git/ref/', False),
+    'compare fails': ((FIRST_PARENT, SHA), AHEAD, 'compare/', False),
+}
+
+
+@pytest.mark.parametrize('case', list(MOVED_BASE_CASES))
+def test_gate_run_accepts_a_merge_whose_base_branch_moved_only_through_its_history(monkeypatch, case):
+    parents, compare, failing, found = MOVED_BASE_CASES[case]
+    gate, calls = moved_base_api(monkeypatch, parents=parents, compare=compare, failing=failing)
+    assert review.gate_run(MOVED_PULL) == ((gate, MOVED_MERGE) if found else None)
+    if len(parents) != 2 or parents[1] != SHA:
+        assert not [call for call in calls if call.startswith(('git/ref/', 'compare/'))]
+
+
+def test_gate_run_on_the_exact_base_needs_no_history_lookup(monkeypatch):
+    gate, calls = moved_base_api(monkeypatch, parents=(STALE_BASE, SHA), failing='compare/')
+    assert review.gate_run(MOVED_PULL) == (gate, MOVED_MERGE)
+    assert not [call for call in calls if call.startswith(('git/ref/', 'compare/'))]
+
+
+@pytest.mark.parametrize(('step_merge', 'verified'), [(MOVED_MERGE, True), (STALE_BASE, False), (FIRST_PARENT, False)])
+def test_generated_evidence_after_a_base_move_stays_bound_to_the_current_merge(monkeypatch, step_merge, verified):
+    moved_base_api(monkeypatch, parents=(FIRST_PARENT, SHA), step_merge=step_merge)
+    assert review.verified_generated(MOVED_PULL) is verified
+
+
 def test_changed_reproduction_inputs_lists_every_changed_input(monkeypatch):
     import hashlib
 

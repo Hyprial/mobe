@@ -21,7 +21,7 @@ def test_first_run_http_attempt_requires_its_current_reply(isolation):
     isolation.env.pop("MOBE_OWNER")
     isolation.env.pop("MOBE_USER_ID")
     commit_test_account(isolation.home, owner=OWNER, issuer="https://issuer.example.test", user_id=UNIT_USER_ID)
-    target, advertised_status, reply_path = f"user:{OWNER}", "user-agent", {"replyPathUnavailable": True}
+    target, advertised_status, reply_path = f"user:u.{UNIT_USER_ID}", "local-inbox", {}
     write_device_record(isolation.home, DeviceRecord(
         device_id="p3-device", owner=OWNER, server_public="nodekey:server",
         client_public="nodekey:client", key_generation=1,

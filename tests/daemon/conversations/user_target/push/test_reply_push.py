@@ -12,7 +12,7 @@ from tests.support.golden.app import ADAPTER, ALPHA, OWNER_USER, golden_daemon a
 from tests.support.identity.cell_push import bind_user_agent, install_cell, push_cell
 
 
-REPLY_RECIPIENT = OWNER_USER
+REPLY_RECIPIENT = BOUND_TARGET
 
 
 def test_message_reply_to_the_owner_is_recorded_and_not_pushed(golden_daemon, monkeypatch) -> None:
@@ -34,7 +34,7 @@ def test_message_reply_to_the_owner_is_recorded_and_not_pushed(golden_daemon, mo
     assert app._inbox.pending_messages(REPLY_RECIPIENT) == ()
 
 
-@pytest.mark.parametrize("entry", ["public", "internal-uid", "empty-display"])
+@pytest.mark.parametrize("entry", ["public", "internal-uid", "empty-display", "retired-display"])
 @pytest.mark.parametrize("sender_bound", [True, False], ids=["sender-cell", "retained-user-agent"])
 def test_message_send_with_reply_to_uses_the_permitted_owner_copy_route(
     golden_daemon, monkeypatch, entry, sender_bound

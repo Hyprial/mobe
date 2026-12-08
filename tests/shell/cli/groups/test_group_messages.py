@@ -240,7 +240,7 @@ def test_reply_resolves_mentions_and_passes_no_mention(monkeypatch: pytest.Monke
 
     assert result.exit_code == 0, result.output
     assert calls == [
-        ("agent.list", {"includeUserAgent": True}),
+        ("agent.list", {}),
         (
             "message.reply",
             {
@@ -259,7 +259,6 @@ def test_reply_resolves_mentions_and_passes_no_mention(monkeypatch: pytest.Monke
 def test_reply_resolves_group_mentions_from_one_directory(monkeypatch) -> None:
     uri = "agent:op:node-1:mobe-user"
     agents = [
-        {"uri": uri, "actor": "mobe-user", "userAgent": True, "userActor": "user:op"},
         {"actor": "worker", "agentId": WORKER_ID, "displayName": "duplicate"},
         {"actor": "reviewer", "agentId": REVIEWER_ID, "displayName": "duplicate"},
     ]
@@ -277,10 +276,10 @@ def test_reply_resolves_group_mentions_from_one_directory(monkeypatch) -> None:
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout) == reply
     assert calls == [
-        ("agent.list", {"includeUserAgent": True}),
+        ("agent.list", {}),
         ("message.reply", {
             "from": WORKER_ID, "messageId": "row-1", "message": "ack", "summary": "ack",
-            "mentions": ["user:op", "user:op", "duplicate", REVIEWER_ID, "unknown", "user:op"],
+            "mentions": ["mobe-user", uri, "duplicate", REVIEWER_ID, "unknown", "user:op"],
         }),
     ]
 

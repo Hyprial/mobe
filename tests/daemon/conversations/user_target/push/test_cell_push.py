@@ -38,7 +38,7 @@ SCOPE = LarkApiError(
 )
 
 
-PUBLIC_RECIPIENT = OWNER_USER
+PUBLIC_RECIPIENT = BOUND_TARGET
 
 
 @dataclass(frozen=True)
