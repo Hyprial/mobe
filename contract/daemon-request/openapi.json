@@ -155489,6 +155489,292 @@
       },
       "mode": "unary",
       "mutates": true,
+      "name": "user.device.receiver.select",
+      "owner": "daemon.identity",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "adapter": {
+            "pattern": "^[\\w-][\\w.-]{0,127}$",
+            "type": "string"
+          },
+          "approvals": {
+            "additionalProperties": {
+              "additionalProperties": false,
+              "properties": {
+                "device": {
+                  "pattern": "^d\\.[0-9a-f]{32}$",
+                  "type": "string"
+                },
+                "keyId": {
+                  "maxLength": 4096,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "signature": {
+                  "maxLength": 4096,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "device",
+                "keyId",
+                "signature"
+              ],
+              "type": "object"
+            },
+            "propertyNames": {
+              "pattern": "^d\\.[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "expectRevision": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "fingerprint": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "loginGeneration": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "route": {
+            "pattern": "^[\\w-][\\w.-]{0,127}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "adapter",
+          "expectRevision",
+          "fingerprint",
+          "loginGeneration",
+          "route"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "selection": {
+            "additionalProperties": false,
+            "properties": {
+              "adapter": {
+                "pattern": "^[\\w-][\\w.-]{0,127}$",
+                "type": "string"
+              },
+              "device": {
+                "pattern": "^d\\.[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "epoch": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "route": {
+                "pattern": "^[\\w-][\\w.-]{0,127}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "adapter",
+              "device",
+              "epoch",
+              "route"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "revision",
+          "selection"
+        ],
+        "type": "object"
+      },
+      "retry": "safe"
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "A local owner operator with a current bound login is required."
+        },
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": "The signed device event or its subject is invalid."
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "The owner-home device history could not be confirmed."
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "safe",
+        "scope": "owner-home-device"
+      },
+      "mode": "unary",
+      "mutates": true,
+      "name": "user.device.receiver.vote",
+      "owner": "daemon.identity",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "adapter": {
+            "pattern": "^[\\w-][\\w.-]{0,127}$",
+            "type": "string"
+          },
+          "expectRevision": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "fingerprint": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "loginGeneration": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "route": {
+            "pattern": "^[\\w-][\\w.-]{0,127}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "adapter",
+          "expectRevision",
+          "fingerprint",
+          "loginGeneration",
+          "route"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "approval": {
+            "additionalProperties": false,
+            "properties": {
+              "device": {
+                "pattern": "^d\\.[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "keyId": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "signature": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "device",
+              "keyId",
+              "signature"
+            ],
+            "type": "object"
+          },
+          "expectRevision": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "selection": {
+            "additionalProperties": false,
+            "properties": {
+              "adapter": {
+                "pattern": "^[\\w-][\\w.-]{0,127}$",
+                "type": "string"
+              },
+              "device": {
+                "pattern": "^d\\.[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "epoch": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "route": {
+                "pattern": "^[\\w-][\\w.-]{0,127}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "adapter",
+              "device",
+              "epoch",
+              "route"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "approval",
+          "expectRevision",
+          "selection"
+        ],
+        "type": "object"
+      },
+      "retry": "safe"
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "A local owner operator with a current bound login is required."
+        },
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": "The signed device event or its subject is invalid."
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "The owner-home device history could not be confirmed."
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "safe",
+        "scope": "owner-home-device"
+      },
+      "mode": "unary",
+      "mutates": true,
       "name": "user.device.registerLocal",
       "owner": "daemon.identity",
       "paramsSchema": {

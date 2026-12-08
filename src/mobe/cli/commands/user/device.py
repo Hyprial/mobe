@@ -14,6 +14,7 @@ from mobe.error import codes
 
 device_app = group(help="Inspect and approve this home's device membership.", no_args_is_help=True)
 pairing_app = group(help="Pair devices with an operator-confirmed public record.", no_args_is_help=True)
+receiver_app = group(help="Approve and select the owner's first receiving device.", no_args_is_help=True)
 
 
 def _state_summary(data):
@@ -122,3 +123,63 @@ def pairing_join(
 ):
     """Pin the first device's confirmed pairing record on this device."""
     _pair_from_file("join", record_file, fingerprint, login_generation, json_output)
+
+
+_Revision = Annotated[int, typer.Option("--expect-revision", min=1, help="Current User Cell revision.")]
+_Adapter = Annotated[str, typer.Option("--adapter", help="Configured adapter name on the first device.")]
+_Route = Annotated[str, typer.Option("--route", help="Configured route name on that adapter.")]
+
+
+def _receiver_choice(adapter, route, expect_revision, fingerprint, login_generation):
+    return {"adapter": adapter, "route": route, "expectRevision": expect_revision,
+            "fingerprint": fingerprint, "loginGeneration": login_generation}
+
+
+@receiver_app.command("vote")
+def receiver_vote(
+    adapter: _Adapter, route: _Route, expect_revision: _Revision, fingerprint: _Fingerprint,
+    login_generation: _LoginGeneration, json_output: bool = typer.Option(False, "--json"),
+):
+    """Sign a vote for the paired first device and its named route at this revision."""
+    _device_request("user.device.receiver.vote", lambda: _receiver_choice(
+        adapter, route, expect_revision, fingerprint, login_generation,
+    ), json_output, _public_record)
+
+
+def _read_votes(paths, choice):
+    approvals = {}
+    for path in paths:
+        try:
+            with path.open(encoding="utf-8") as stream:
+                vote = json.load(stream)
+            selection, proof = vote["selection"], vote["approval"]
+            if vote["expectRevision"] != choice["expectRevision"] or any(
+                selection[name] != choice[name] for name in ("adapter", "route")
+            ):
+                raise ValueError
+            device = proof["device"]
+            if device in approvals and approvals[device] != proof:
+                raise ValueError
+            approvals[device] = proof
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            raise get_services().CliError(
+                codes.INVALID_ARGUMENT, "Each approval file must contain a consistent vote for the selected route and revision.",
+            ) from error
+    return approvals
+
+
+@receiver_app.command("select")
+def receiver_select(
+    adapter: _Adapter, route: _Route, expect_revision: _Revision, fingerprint: _Fingerprint,
+    login_generation: _LoginGeneration,
+    approval_file: Annotated[list[Path] | None, typer.Option("--approval-file", help="JSON output from receiver vote. Repeat for other devices.")] = None,
+    json_output: bool = typer.Option(False, "--json"),
+):
+    """Install the first receiver on the designated device with a majority of signed votes."""
+    def parameters():
+        choice = _receiver_choice(adapter, route, expect_revision, fingerprint, login_generation)
+        if approval_file:
+            choice["approvals"] = _read_votes(approval_file, choice)
+        return choice
+
+    _device_request("user.device.receiver.select", parameters, json_output, _public_record)

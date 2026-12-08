@@ -315,3 +315,60 @@ def test_pairing_cli_transports_public_records_and_explicit_fingerprints(owner_a
     worker = invoke("confirm", "--record-file", str(record_file), "--fingerprint", fingerprint, "--json")
     assert json.loads(worker.stdout)["code"] == ipc_errors.CALLER_NOT_AUTHORIZED
     assert len(calls) == 3
+
+
+@pytest.mark.parametrize("action", ["vote", "select"])
+def test_receiver_operations_reject_remote_and_claimed_operator_before_reading_votes(owner_app, action):
+    for origin, params in (("http", {}), ("worker", {}), ("ipc", {"sessionRef": "synthetic"})):
+        with pytest.raises(DaemonRequestError) as denied:
+            owner_app.handle(f"user.device.receiver.{action}", params, _trusted_message_origin=origin)
+        assert denied.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
+
+
+def test_receiver_cli_passes_the_exact_vote_for_one_route_and_revision(owner_app, tmp_path, monkeypatch):
+    import json
+    from typer.testing import CliRunner
+    from mobe.cli.commands.agent.provider.commands import OWNER_KEY_WORKER_ENV
+    from mobe.cli.commands.common.root import app as cli
+    from mobe.cli.commands.common.services import get_services
+    import mobe.cli.runtime.entry  # noqa: F401
+
+    event = signed(owner_app, "active").wire()
+    selection = {"device": PHONE, "epoch": 1, "adapter": "work", "route": "inbox"}
+    proof = {key: event[key] for key in ("device", "keyId", "signature")}
+    common = {"fingerprint": "a" * 64, "loginGeneration": 1, "expectRevision": 2, "adapter": "work", "route": "inbox"}
+    vote = {"selection": selection, "expectRevision": 2, "approval": proof}
+    result = {"selection": selection, "revision": 3}
+    calls = []
+
+    def receiver(action, params):
+        calls.append((action, params))
+        return vote if action == "vote" else result
+
+    for name in OWNER_KEY_WORKER_ENV:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(owner_app, "_owner_receiver", receiver, raising=False)
+    monkeypatch.setattr(type(get_services().runtime), "request", lambda _, method, params:
+                        owner_app.handle(method, params, _trusted_message_origin="ipc"))
+    runner = CliRunner()
+    options = ["--adapter", "work", "--route", "inbox", "--expect-revision", "2",
+               "--login-generation", "1", "--fingerprint", common["fingerprint"]]
+
+    def invoke(action, *args):
+        return runner.invoke(cli, ["user", "device", "receiver", action, *options, *args])
+
+    recorded = invoke("vote")
+    assert recorded.exit_code == 0, recorded.output
+    assert json.loads(recorded.stdout) == {"ok": True, **vote}
+    source = tmp_path / "approval.json"
+    source.write_text(recorded.stdout)
+    selected = invoke("select", "--approval-file", str(source), "--json")
+    assert selected.exit_code == 0, selected.output
+    assert json.loads(selected.stdout) == {"ok": True, **result}
+    assert calls == [("vote", common), ("select", {**common, "approvals": {PHONE: proof}})]
+    assert invoke("select", "--json").exit_code == 0
+    assert calls[-1] == ("select", common)
+    source.write_text(json.dumps({**vote, "expectRevision": 3}))
+    rejected = invoke("select", "--approval-file", str(source), "--json")
+    assert json.loads(rejected.stdout)["code"] == ipc_errors.INVALID_ARGUMENT
+    assert len(calls) == 3
