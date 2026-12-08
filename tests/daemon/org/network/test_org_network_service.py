@@ -475,8 +475,6 @@ def test_invite_returns_a_link_that_decodes_and_registers_the_pending_invite(
     assert link.inviter_device == NODE_ID
     assert link.inviter_address == OWN_ADDRESS
     assert link.workflow_yaml.startswith("steps:")
-    # hyprial.ai/join accepts only RFC 3339 ``Z`` times; ``+00:00`` was
-    # rejected as a malformed link in the 2026-10-04 live run.
     for expires in (link.expires_at, result["expiresAt"]):
         assert re.fullmatch(
             r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z", expires
@@ -535,49 +533,40 @@ def test_invite_requires_the_own_address(home: Path) -> None:
     assert raised.value.code == "DEVICE_ADDRESS_UNAVAILABLE"
 
 
-def test_invite_returns_all_three_link_forms_of_one_payload(home: Path) -> None:
-    """§5.1: link (https), deepLink, invite (bare token), one payload."""
+def test_invite_link_is_the_deep_link_and_the_command_uses_it(home: Path) -> None:
+    """link and deepLink are the same mobe:// form; invite is the bare token."""
     fs = FakeFs()
     service = _service(fs, home)
     service.create("group-acme")
     result = service.invite("group-acme", f"user:{INVITEE_OWNER}")
 
-    https = result["link"]
-    assert https.startswith("https://hyprial.ai/join#v2.")
-    assert result["deepLink"].startswith("mobe://join#v2.")
+    link = result["link"]
+    assert link.startswith("mobe://join#v2.")
+    assert result["deepLink"] == link
     assert result["invite"].startswith("mobe-invite:v2:")
-    assert result["command"] == f"mobe org join '{https}'"
-    # One payload across the three forms.
-    assert https.split("#v2.", 1)[1] == result["deepLink"].split("#v2.", 1)[1]
-    assert https.split("#v2.", 1)[1] == result["invite"].split(":v2:", 1)[1]
-    # Every form decodes to the same invite.
-    for form in (https, result["deepLink"], result["invite"]):
-        link = decode_invite(form)
-        assert link.org == "group-acme"
-        assert link.space_id == "space-group-acme"
-        assert link.inviter == OWNER
-        assert link.inviter_device == NODE_ID
-        assert link.inviter_address == OWN_ADDRESS
+    assert result["command"] == f"mobe org join '{link}'"
+    assert link.split("#v2.", 1)[1] == result["invite"].split(":v2:", 1)[1]
+    for form in (link, result["invite"]):
+        decoded = decode_invite(form)
+        assert decoded.org == "group-acme"
+        assert decoded.space_id == "space-group-acme"
+        assert decoded.inviter == OWNER
+        assert decoded.inviter_device == NODE_ID
+        assert decoded.inviter_address == OWN_ADDRESS
 
 
-def test_invite_https_form_uses_the_profile_invite_base_url(home: Path) -> None:
-    from mobe.daemon import NetworkProfile, write_profile
-
-    write_profile(
-        NetworkProfile(
-            org="acme-net",
-            issuer="https://auth.example",
-            client_id="client-1",
-            invite_base_url="https://invites.example",
-        ),
-        mobe_home=home,
+def test_invite_link_ignores_a_retired_invite_base_url_in_the_profile(home: Path) -> None:
+    (home / "profile.json").write_text(
+        '{"version": 2, "org": "acme-net", "issuer": "https://auth.example", '
+        '"clientId": "client-1", "inviteBaseUrl": "https://invites.example"}\n',
+        encoding="utf-8",
     )
     fs = FakeFs()
     service = _service(fs, home)
     service.create("group-acme")
     result = service.invite("group-acme", f"user:{INVITEE_OWNER}")
 
-    assert result["link"].startswith("https://invites.example/join#v2.")
+    assert result["link"].startswith("mobe://join#v2.")
     assert decode_invite(result["link"]).org == "group-acme"
 
 
@@ -819,14 +808,13 @@ def test_execute_rejects_a_bad_link(home: Path) -> None:
         service.execute("mobe-invite:v1:not-base64!!!")
 
 
-@pytest.mark.parametrize("form", ["token", "https", "deep"])
-def test_join_accepts_all_three_invite_forms(home: Path, form: str) -> None:
-    """``join`` is ``execute`` over every §5.1 link form (token/https/deep)."""
+@pytest.mark.parametrize("form", ["token", "deep"])
+def test_join_accepts_the_token_and_deep_link_forms(home: Path, form: str) -> None:
+    """``join`` is ``execute`` over the token and deep-link forms."""
 
     from mobe.core.domain.cells.kinds.org.org_directory import (
         INVITE_SCHEME,
         invite_deep_link,
-        invite_https_url,
         decode_invite,
     )
 
@@ -836,13 +824,8 @@ def test_join_accepts_all_three_invite_forms(home: Path, form: str) -> None:
     service = _service(fs, home, recorder=recorder)
     link = _invite_link()
     parsed = decode_invite(link)
-    if form == "https":
-        text = invite_https_url(parsed, "https://invite.example.org")
-    elif form == "deep":
-        text = invite_deep_link(parsed)
-    else:
-        text = link
-    assert text.startswith((INVITE_SCHEME, "https://", "mobe://"))
+    text = invite_deep_link(parsed) if form == "deep" else link
+    assert text.startswith((INVITE_SCHEME, "mobe://"))
     result = service.join(text)
     assert [step["kind"] for step in result["steps"]] == [
         "connect-inviter", "join-org", "register-device", "connect-members",

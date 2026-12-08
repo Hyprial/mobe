@@ -13290,7 +13290,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.profile.commands",
-      "help": "Show the current home's network profile (read-only; no daemon).\n\nThe whole non-secret record, including ``inviteBaseUrl`` — the https\nhost invite links are rendered against (§5.1).",
+      "help": "Show the current home's network profile (read-only; no daemon).\n\nThe whole non-secret record.",
       "params": [
         {
           "opts": [
@@ -13417,24 +13417,6 @@
           "hidden": false,
           "type": "str",
           "help": "Public OIDC client id for this issuer (D-U2-1: public value, not a secret; mobe login presents it to the issuer).",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--invite-base-url"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "https base URL of the invite landing page (§5.1; stored as inviteBaseUrl, validated by NetworkProfile). Omit for the built-in placeholder.",
           "nargs": 1,
           "metavar": null,
           "default": null,

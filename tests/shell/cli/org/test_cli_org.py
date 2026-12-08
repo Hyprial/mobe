@@ -400,14 +400,14 @@ def test_org_create_rejects_a_non_group_name_before_ipc(
 
 def _invite_result() -> dict[str, object]:
     """The daemon's post-§5.1 invite answer: one payload, three forms."""
-    https = "https://invite.mobe.invalid/join#v1.secretpayload"
+    link = "mobe://join#v1.secretpayload"
     return {
         "org": "group-acme",
         "spaceId": "space-1",
         "user": "bob",
-        "link": https,
-        "deepLink": "mobe://join#v1.secretpayload",
-        "command": f"mobe org join '{https}'",
+        "link": link,
+        "deepLink": link,
+        "command": f"mobe org join '{link}'",
         "invite": "mobe-invite:v1:secretpayload",
         "expiresAt": "2026-10-04T00:00:00+00:00",
     }
@@ -440,7 +440,7 @@ def test_org_invite_json_passes_the_three_link_forms_through(
     }
 
 
-def test_org_invite_human_prints_the_https_link_and_the_command(
+def test_org_invite_human_prints_the_link_and_the_command(
     monkeypatch, tmp_path: Path
 ) -> None:
     _org_ipc_env(monkeypatch, tmp_path)
@@ -453,19 +453,17 @@ def test_org_invite_human_prints_the_https_link_and_the_command(
     result = CliRunner().invoke(_cli_root_app, ["org", "invite", "group-acme", "--user", "bob"])
 
     assert result.exit_code == 0, result.output
-    https = _invite_result()["link"]
-    assert https in result.stdout
-    assert f"或在终端执行：mobe org join '{https}'" in result.stdout
-    # The https link appears exactly twice: its own line and inside the
-    # command; nothing else leaks the payload.
-    assert result.stdout.count(https) == 2
+    link = _invite_result()["link"]
+    assert link in result.stdout
+    assert f"或在终端执行：mobe org join '{link}'" in result.stdout
+    assert result.stdout.count(link) == 2
     assert "secretpayload" not in (result.stderr or "")
 
 
 def test_org_join_passes_every_link_form_through_untouched(
     monkeypatch, tmp_path: Path
 ) -> None:
-    """https / mobe:// / 裸 token / 裸 v1.：shell 不解码，原样交给 daemon。"""
+    """mobe:// / 裸 token / 裸 v1.：shell 不解码，原样交给 daemon。"""
     _org_ipc_env(monkeypatch, tmp_path)
     calls: list[dict[str, object]] = []
 
@@ -477,7 +475,6 @@ def test_org_join_passes_every_link_form_through_untouched(
     monkeypatch.setattr(_cli_support, "_daemon_request", request)
 
     forms = [
-        "https://invite.mobe.invalid/join#v1.payload",
         "mobe://join#v1.payload",
         "mobe-invite:v1:payload",
         "v1.payload",

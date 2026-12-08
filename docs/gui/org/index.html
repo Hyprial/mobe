@@ -567,7 +567,7 @@ const JOURNEYS = [
   },
   {
     id: 'j2', kicker: 'Journey 02', title: '邀请、加入与待处理',
-    intro: 'Owner 生成一次性邀请；受邀人通过 https / deep link / command 加入，GUI 按 daemon 真实步骤逐条反馈。网页接受后的“待处理邀请拾取”没有 daemon request，因此当前明确不可用。',
+    intro: 'Owner 生成一次性邀请；受邀人通过 deep link / command 加入，GUI 按 daemon 真实步骤逐条反馈。网页接受后的“待处理邀请拾取”没有 daemon request，因此当前明确不可用。',
     flowTitle: '生成邀请 → 链接加入 → 四步 bootstrap',
     flow: [
       { type: 'start', title: 'Owner 打开成员页', note: '本机 operator' },
@@ -600,7 +600,7 @@ const JOURNEYS = [
       {
         id: 'f-invite', title: '生成邀请', status: 'ready',
         kicker: 'org.invite',
-        desc: 'Owner 输入 `user:<owner>`，返回 https link、deep link、命令和 token 形式；三种形式都指向同一邀请。',
+        desc: 'Owner 输入 `user:<owner>`，返回 deep link（link 与 deepLink 同值）、命令和 token 形式；都指向同一邀请。',
         gui: '成员页 → 邀请；复制链接/命令。链接只存在对话框临时状态。',
         spec: 'org.invite（mutates, unary, retry=never）',
         api: 'POST /daemon/request/org.invite',
@@ -608,9 +608,9 @@ const JOURNEYS = [
         daemonMethod: 'OrgNetworkService.invite',
         mock: { layers: ['contract', 'fixture', 'e2e'], source: 'Contract Mock · invite-created（E2E-025 覆盖 invite/join）', sample: {
           org: 'group-mobe-dev', user: 'user:bob@example',
-          link: 'https://hyprial.ai/join#v2.example-payload',
+          link: 'mobe://join#v2.example-payload',
           deepLink: 'mobe://join#v2.example-payload',
-          command: "mobe org join 'https://hyprial.ai/join#v2.example-payload'",
+          command: "mobe org join 'mobe://join#v2.example-payload'",
           invite: 'mobe-invite:v2:example-payload',
           expiresAt: '2026-11-02T10:30:00Z',
           member: { spaceId: 'space-mobe-dev', user: 'user:bob@example', mode: 'rw' },
@@ -621,7 +621,7 @@ const JOURNEYS = [
       {
         id: 'f-join', title: '通过链接加入', status: 'ready',
         kicker: 'org.join',
-        desc: '接受 https / deep link / command 三种入口；daemon 执行四步 bootstrap，成功后才刷新组织列表。',
+        desc: '接受 deep link / command / token 入口；daemon 执行四步 bootstrap，成功后才刷新组织列表。',
         gui: '加入对话框 → 粘贴链接 → 步骤反馈 → 成功后切换/刷新。',
         spec: 'org.join（mutates, unary, retry=never）',
         api: 'POST /daemon/request/org.join',

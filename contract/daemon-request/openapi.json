@@ -53334,11 +53334,11 @@
                         "user": "user:bob@example"
                       },
                       "aclSpaceId": "space-mobe-dev-acl",
-                      "command": "mobe org join 'https://hyprial.ai/join#v2.example-payload'",
+                      "command": "mobe org join 'mobe://join#v2.example-payload'",
                       "deepLink": "mobe://join#v2.example-payload",
                       "expiresAt": "2026-11-02T10:30:00Z",
                       "invite": "mobe-invite:v2:example-payload",
-                      "link": "https://hyprial.ai/join#v2.example-payload",
+                      "link": "mobe://join#v2.example-payload",
                       "member": {
                         "mode": "rw",
                         "spaceId": "space-mobe-dev",
@@ -53810,11 +53810,11 @@
                 "user": "user:bob@example"
               },
               "aclSpaceId": "space-mobe-dev-acl",
-              "command": "mobe org join 'https://hyprial.ai/join#v2.example-payload'",
+              "command": "mobe org join 'mobe://join#v2.example-payload'",
               "deepLink": "mobe://join#v2.example-payload",
               "expiresAt": "2026-11-02T10:30:00Z",
               "invite": "mobe-invite:v2:example-payload",
-              "link": "https://hyprial.ai/join#v2.example-payload",
+              "link": "mobe://join#v2.example-payload",
               "member": {
                 "mode": "rw",
                 "spaceId": "space-mobe-dev",
@@ -53902,21 +53902,21 @@
                   "description": "the standard four-step bootstrap ran in order",
                   "summary": "all-steps-executed",
                   "value": {
-                    "link": "https://hyprial.ai/join#v2.example-payload"
+                    "link": "mobe://join#v2.example-payload"
                   }
                 },
                 "expired-link": {
                   "description": "an otherwise valid link whose expiry passed",
                   "summary": "expired-link",
                   "value": {
-                    "link": "https://hyprial.ai/join#v2.expired-payload"
+                    "link": "mobe://join#v2.expired-payload"
                   }
                 },
                 "holder-offline": {
                   "description": "no other holder of the space answered within the join budget",
                   "summary": "holder-offline",
                   "value": {
-                    "link": "https://hyprial.ai/join#v2.example-payload"
+                    "link": "mobe://join#v2.example-payload"
                   }
                 },
                 "malformed-link": {
@@ -53931,16 +53931,16 @@
                 "additionalProperties": false,
                 "examples": [
                   {
-                    "link": "https://hyprial.ai/join#v2.example-payload"
+                    "link": "mobe://join#v2.example-payload"
                   },
                   {
                     "link": "https://invite.example.org/wrong#v2.abc"
                   },
                   {
-                    "link": "https://hyprial.ai/join#v2.expired-payload"
+                    "link": "mobe://join#v2.expired-payload"
                   },
                   {
-                    "link": "https://hyprial.ai/join#v2.example-payload"
+                    "link": "mobe://join#v2.example-payload"
                   }
                 ],
                 "properties": {
@@ -54623,7 +54623,7 @@
             "kind": "success",
             "name": "all-steps-executed",
             "params": {
-              "link": "https://hyprial.ai/join#v2.example-payload"
+              "link": "mobe://join#v2.example-payload"
             },
             "result": {
               "org": "group-mobe-dev",
@@ -54683,7 +54683,7 @@
             "kind": "domain-error",
             "name": "expired-link",
             "params": {
-              "link": "https://hyprial.ai/join#v2.expired-payload"
+              "link": "mobe://join#v2.expired-payload"
             }
           },
           {
@@ -54698,7 +54698,7 @@
             "kind": "domain-error",
             "name": "holder-offline",
             "params": {
-              "link": "https://hyprial.ai/join#v2.example-payload"
+              "link": "mobe://join#v2.example-payload"
             }
           }
         ],
@@ -129953,11 +129953,11 @@
               "user": "user:bob@example"
             },
             "aclSpaceId": "space-mobe-dev-acl",
-            "command": "mobe org join 'https://hyprial.ai/join#v2.example-payload'",
+            "command": "mobe org join 'mobe://join#v2.example-payload'",
             "deepLink": "mobe://join#v2.example-payload",
             "expiresAt": "2026-11-02T10:30:00Z",
             "invite": "mobe-invite:v2:example-payload",
-            "link": "https://hyprial.ai/join#v2.example-payload",
+            "link": "mobe://join#v2.example-payload",
             "member": {
               "mode": "rw",
               "spaceId": "space-mobe-dev",
@@ -130432,7 +130432,7 @@
           "kind": "success",
           "name": "all-steps-executed",
           "params": {
-            "link": "https://hyprial.ai/join#v2.example-payload"
+            "link": "mobe://join#v2.example-payload"
           },
           "result": {
             "org": "group-mobe-dev",
@@ -130492,7 +130492,7 @@
           "kind": "domain-error",
           "name": "expired-link",
           "params": {
-            "link": "https://hyprial.ai/join#v2.expired-payload"
+            "link": "mobe://join#v2.expired-payload"
           }
         },
         {
@@ -130507,7 +130507,7 @@
           "kind": "domain-error",
           "name": "holder-offline",
           "params": {
-            "link": "https://hyprial.ai/join#v2.example-payload"
+            "link": "mobe://join#v2.example-payload"
           }
         }
       ]

@@ -537,7 +537,7 @@ def test_ipc_org_invite_replies_before_the_forwarding_reconcile(
     try:
         result = ipc_org_invite(app, {"org": "group-acme", "user": "bob"})
         assert result["user"] == "bob"
-        assert result["link"].startswith("https://")
+        assert result["link"].startswith("mobe://join#v2.")
         assert requests.pending() == 1
         assert not reconciled.is_set(), "the invite reply waited on the forwarding reconcile"
         held.set()
