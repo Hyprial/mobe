@@ -130,7 +130,6 @@ def account_home(home: Path, *, owner: str, device_id: str) -> Path:
             name=device_id,
         ),
     )
-    (home / "secrets").mkdir(mode=0o700)
     (home / "secrets" / "providers").mkdir(mode=0o700)
     return home
 
