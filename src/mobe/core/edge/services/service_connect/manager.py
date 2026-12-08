@@ -108,6 +108,7 @@ class ServiceManager:
         scheduler, actor_host=None,
         service_discovery: Callable[[], tuple[CatalogEntry, ...]] | None = None,
         derived_source=None,
+        after_reconcile: Callable[[Callable[[ServiceGrantOrigin], dict[str, object] | str]], None] | None = None,
     ) -> None:
         self._orgfs = orgfs
         self._state = state
@@ -117,6 +118,7 @@ class ServiceManager:
         self._scheduler = scheduler
         self._service_discovery = service_discovery
         self._derived = derived_source
+        self._after_reconcile = after_reconcile
         self._catalog_grant_origins: Mapping[str, ServiceGrantOrigin] = {}
         self._io = ServiceIo(actor_host=actor_host)
         self._lock = threading.RLock()
@@ -418,6 +420,8 @@ class ServiceManager:
                 return
         try:
             self.reconcile()
+            if self._after_reconcile is not None:
+                self._after_reconcile(self.active_mapping)
         finally:
             with self._lock:
                 if not self._admission_closed.is_set() and not self._closed:
