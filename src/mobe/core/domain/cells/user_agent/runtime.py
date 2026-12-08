@@ -28,21 +28,12 @@
 #   the same one the start-time ensure made for that owner.
 # - One loop per application: a trigger that arrives while a loop runs makes
 #   it run once more instead of starting a second thread.
-# - Visibility (UA1c item 4): the loop keeps its last outcome and attempt
-#   count, and ``user_agent_status`` projects them, with the live registry
-#   read, into the ``userAgent`` block of ``ps`` (the daemon status that
-#   ``mobe doctor`` already reads): ``present``, ``pending``,
-#   ``no-owner``, ``name-taken`` or ``unavailable``
-#   (attempts exhausted).  Any marked record of the owner is ``present``,
-#   whatever its id (UA4).
+# - The ensure keeps its last outcome and attempt count while running. Node
+#   and CLI health reports omit the legacy worker's creation status.
 # - UA2: an ensure that found or created the user agent binds user:<owner>
 #   to this node's local delivery (``local_target``).
-# - Listings (UA1f, 2026-11-18): agent listings and counts hide the user agent
-#   by default (``agent.list``, ``ps.agents``, the whole-node
-#   ``agent.home-census``, ``top.snapshot``, ``targets``), so merging it
-#   changes nothing a user sees.  It stays visible through the ``userAgent``
-#   block of ``ps``, ``agent.list`` with ``includeUserAgent: true``, and
-#   explicit lookups by name (``agent.get``, a census ``actor`` selector).
+# - UC11: ordinary listings hide retained user agents. The original record
+#   can still be inspected through explicit agent or home census lookup.
 #   An actor status row is hidden when it is any machine's name-form address
 #   or this machine's marked record (UA4); another machine's id form is an
 #   ordinary agent's.
@@ -162,10 +153,9 @@ _REASONS = {
 
 
 def user_agent_status(app: Any, records: Iterable[Any] | None = None) -> dict[str, Any]:
-    """The ``userAgent`` block of the daemon status for *app*.
+    """Inspect an ensure attempt and the records belonging to its owner.
 
-    *records* is the ``agents.list()`` snapshot the caller already read, if
-    any, so ``ps`` reads the registry projection once.
+    *records* is an optional registry snapshot from the caller.
     """
 
     with _STATE_LOCK:

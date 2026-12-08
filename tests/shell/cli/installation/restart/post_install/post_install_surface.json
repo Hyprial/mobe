@@ -162,7 +162,7 @@
     "mobe.kernel.impl.contracts.daemon.daemon_launch",
     "mobe.kernel.impl.contracts.ports"
   ],
-  "primedModuleCount": 460,
+  "primedModuleCount": 459,
   "primedModules": [
     "mobe",
     "mobe.biz",
@@ -226,7 +226,6 @@
     "mobe.cli.commands.doctor.checks.org_metadata",
     "mobe.cli.commands.doctor.checks.redemption",
     "mobe.cli.commands.doctor.checks.start_failures",
-    "mobe.cli.commands.doctor.checks.user_agent",
     "mobe.cli.commands.doctor.commands",
     "mobe.cli.commands.doctor.model_catalog",
     "mobe.cli.commands.doctor.route_session",
