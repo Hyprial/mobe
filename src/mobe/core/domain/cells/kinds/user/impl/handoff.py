@@ -184,11 +184,11 @@ class DeviceReceiver:
         self._local(cell, policy)
         return policy
 
-    def deliver(self, cell: Cell, request: UserDeliveryRequest) -> UserDeliveryResult:
+    def deliver(self, cell: Cell, request: UserDeliveryRequest, *, local_key_id=None) -> UserDeliveryResult:
         policy = self.local_selection(cell)
         operation, fingerprint = self._operation(request)
         try:
-            admitted = self.journal.admit(policy.document(), operation, fingerprint)
+            admitted = self.journal.admit(policy.document(), operation, fingerprint, local_key_id=local_key_id)
         except FencedBeforeAdmission:
             return self._not_admitted(request)
         if not admitted:

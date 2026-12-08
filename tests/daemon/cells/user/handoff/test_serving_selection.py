@@ -1,0 +1,234 @@
+"""Restore a signed receiver on the serving transport after a completed UC08 vote."""
+
+from types import SimpleNamespace
+
+import pytest
+
+from mobe.core.app.application import DaemonApplication
+from mobe.core.app.composition.cell_delivery.approval import local_device_state
+from mobe.core.app.onboarding.lifecycle.user_cell import ensure_login_cell
+from mobe.core.domain.cells.interface import open_identity_cache
+from mobe.core.domain.cells.kinds.user.interface import DeviceEvent, DeviceRegistry
+from mobe.core.domain.cells.kinds.user.user_key import crypto
+from mobe.kernel import ipc_errors
+from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
+from mobe.identity import IdentityTransactionLock, read_identity_snapshot
+from tests.daemon.cells.user.handoff.test_local_copy_admission import _select
+from tests.support.user_cell.handoff_peer import A, B, IDENTITY
+
+
+@pytest.fixture(autouse=True)
+def persistent_cell_binding(monkeypatch):
+    from tests.support.user_cell import handoff_peer
+    monkeypatch.setattr(handoff_peer, "CellCache", lambda path: open_identity_cache(path.parent, IDENTITY))
+
+
+def bind_local_approvals(peer):
+    peer.listener.close()
+    peer.listener = None
+    app = peer.app
+    fs = LocalOrgFs(author=IDENTITY.writer)
+    app._require_orgfs_runtime = lambda: SimpleNamespace(facade=fs)
+    with IdentityTransactionLock.acquire(app.mobe_home):
+        ensure_login_cell(app.mobe_home, app.state_dir, read_identity_snapshot(app.mobe_home))
+    local_device_state(app, {"event": peer.event.wire(), "loginGeneration": 1})
+
+
+def test_serving_transport_uses_selected_receiver_and_original_receipts(peer):
+    bind_local_approvals(peer)
+    permit = _select(peer)
+    app = peer.app
+    DaemonApplication._start_owner_device_endpoint(app, peer.net, peer.keys)
+    try:
+        assert DaemonApplication._owner_copy_policy(app, IDENTITY.authority) == permit.selection
+        request = peer.request("isolated-serving")
+        result = DaemonApplication._submit_owner_device_copy(app, request)
+        assert result.accepted and result.native_message_id == "posted-1"
+        replay = DaemonApplication._submit_owner_device_copy(app, request)
+        assert replay.duplicate and replay.native_message_id == result.native_message_id
+        peer.gateway.lose_native_reply = True
+        pending = peer.request("lost-reply")
+        assert DaemonApplication._submit_owner_device_copy(app, pending).code == ipc_errors.SUBMIT_OUTCOME_UNKNOWN
+        status = peer.service._key()
+        revoked = DeviceEvent.sign(IDENTITY, A, 2, "revoked", *status)
+        local_device_state(app, {"event": revoked.wire(), "loginGeneration": 1})
+        assert DaemonApplication._owner_copy_policy(app, IDENTITY.authority) is None
+        assert DaemonApplication._submit_owner_device_copy(app, pending).code == ipc_errors.SUBMIT_OUTCOME_UNKNOWN
+        assert DaemonApplication._submit_owner_device_copy(app, request) == replay
+        assert DaemonApplication._submit_owner_device_copy(app, peer.request("after-revocation")) is None
+        assert peer.gateway.count() == 2
+    finally:
+        app._owner_device_endpoint.close()
+    assert DaemonApplication._owner_copy_policy(app, IDENTITY.authority) is None
+
+
+def test_owner_approval_alone_cannot_install_an_initial_receiver(peer):
+    bind_local_approvals(peer)
+    app = peer.app
+    DaemonApplication._start_owner_device_endpoint(app, peer.net, peer.keys)
+    try:
+        assert DaemonApplication._owner_copy_policy(app, IDENTITY.authority) is None
+        assert DaemonApplication._submit_owner_device_copy(app, peer.request("unselected")) is None
+        assert peer.gateway.count() == 0
+        assert peer.registry.state(A) == "active"
+    finally:
+        app._owner_device_endpoint.close()
+
+
+def test_foreign_active_device_cannot_use_this_homes_confirmations(peer):
+    bind_local_approvals(peer)
+    _select(peer)
+    app = peer.app
+    other_key = crypto.generate()
+    other = DeviceEvent.sign(IDENTITY, B, 1, "active", *other_key)
+    local_device_state(app, {"event": other.wire(), "loginGeneration": 1})
+    registry = DeviceRegistry(IDENTITY, (peer.event, other))
+    cell = peer.runtime.update(peer.service.cell_id, members=registry.members(), expect_revision=2)
+    DaemonApplication._start_owner_device_endpoint(app, peer.net, peer.keys)
+    try:
+        peer.sender.signing_identity = lambda _: (B, other_key)
+        peer.sender.timeout = 0.4
+        result = peer.sender.deliver(cell, registry, peer.request("signed-by-remote"))
+        assert result.code == ipc_errors.SUBMIT_OUTCOME_UNKNOWN
+        assert peer.gateway.count() == 0
+        assert DaemonApplication._submit_owner_device_copy(app, peer.request("signed-locally")).accepted
+        assert peer.gateway.count() == 1
+    finally:
+        app._owner_device_endpoint.close()
+
+
+def test_receiver_fenced_after_admission_returns_the_original_receipt(peer):
+    bind_local_approvals(peer)
+    permit = _select(peer)
+    receiver = peer.service.receiver
+    cell = peer.service._cell()
+    request = peer.request("before-fence")
+    first = receiver.deliver(cell, request, local_key_id=permit.key_id)
+    assert first.accepted
+    peer.service.journal.release(permit.selection.document(), {**permit.selection.document(), "epoch": 2})
+    replay = receiver.deliver(cell, request, local_key_id=permit.key_id)
+    assert replay.accepted and replay.duplicate and replay.native_message_id == first.native_message_id
+    assert receiver.deliver(cell, peer.request("after-fence"), local_key_id=permit.key_id).definitely_not_sent
+    assert peer.gateway.count() == 1
+
+
+def test_serving_sender_queries_only_its_confirmed_device_for_a_transferred_receipt(peer):
+    from mobe.core.domain.cells.kinds.user.interface import operation_identity
+    from tests.support.user_cell.handoff_peer import policy
+
+    bind_local_approvals(peer)
+    _select(peer)
+    app = peer.app
+    DaemonApplication._start_owner_device_endpoint(app, peer.net, peer.keys)
+    try:
+        request = peer.request("old-device")
+        sender = app._owner_device_endpoint.sender
+        sender.session = peer.observed
+        sender.timeout = 0.25
+        sender.attempts.reserve(*operation_identity(request), policy(B, 1).document())
+        result = DaemonApplication._submit_owner_device_copy(app, request)
+        assert result.code == ipc_errors.SUBMIT_OUTCOME_UNKNOWN
+        assert peer.observed.actions == ["receipt"]
+        assert peer.gateway.count() == 0
+    finally:
+        app._owner_device_endpoint.close()
+
+
+def test_damaged_device_journal_keeps_the_daemon_available_for_local_queuing(peer):
+    bind_local_approvals(peer)
+    _select(peer)
+    app = peer.app
+    (app.state_dir / "user-receiver.sqlite3").write_bytes(b"damaged fixture db")
+    DaemonApplication._start_owner_device_endpoint(app, peer.net, peer.keys)
+    try:
+        assert DaemonApplication._owner_copy_policy(app, IDENTITY.authority) is None
+        assert DaemonApplication._submit_owner_device_copy(app, peer.request("unavailable")) is None
+        assert peer.gateway.count() == 0
+    finally:
+        app._owner_device_endpoint.close()
+
+
+def test_lookup_queries_original_only_and_cannot_admit_a_new_operation(peer):
+    from dataclasses import replace
+    from mobe.core.runtime.ports.interface import HandoffError
+    from mobe.identity import identity_credential_path
+
+    bind_local_approvals(peer)
+    _select(peer)
+    app = peer.app
+    DaemonApplication._start_owner_device_endpoint(app, peer.net, peer.keys)
+    try:
+        def receipt(request):
+            return DaemonApplication._original_owner_device_copy(app, request)
+
+        request = peer.request("receipt-only")
+        sender = app._owner_device_endpoint.sender
+        sender.session = peer.observed
+        assert receipt(request) is None
+        assert peer.observed.actions == []
+        peer.observed.drop_next_reply = True
+        assert DaemonApplication._submit_owner_device_copy(app, request).code == ipc_errors.SUBMIT_OUTCOME_UNKNOWN
+        original = receipt(request)
+        assert original.accepted and original.native_message_id == "posted-1"
+        assert receipt(request).duplicate
+        with pytest.raises(HandoffError, match="conflict"):
+            receipt(replace(request, message="changed"))
+        assert receipt(replace(request, sender="other-sender")) is None
+        assert peer.observed.actions == ["push", "receipt"] and peer.gateway.count() == 1
+        identity_credential_path(mobe_home=app.mobe_home).unlink()
+        assert receipt(request) is None
+    finally:
+        app._owner_device_endpoint.close()
+
+
+def test_cold_same_subject_different_issuer_cannot_read_original_from_shared_state(peer, tmp_path):
+    from tests.daemon.onboarding.wire.wire_support import commit_test_account
+    from mobe.identity import read_device_record, write_device_record
+
+    bind_local_approvals(peer)
+    _select(peer)
+    app = peer.app
+    request = peer.request("issuer-scoped")
+    DaemonApplication._start_owner_device_endpoint(app, peer.net, peer.keys)
+    assert DaemonApplication._submit_owner_device_copy(app, request).accepted
+    app._owner_device_endpoint.close()
+    other = SimpleNamespace(**vars(app))
+    other.mobe_home = tmp_path / "other-home"
+    other.user_issuer = "https://another-issuer.example.test"
+    commit_test_account(other.mobe_home, owner=app.owner, issuer=other.user_issuer, user_id=app.user_id)
+    write_device_record(other.mobe_home, read_device_record(app.mobe_home))
+    other._bound_inbox_uid = lambda: DaemonApplication._bound_inbox_uid(other)
+    DaemonApplication._start_owner_device_endpoint(other, peer.net, peer.keys)
+    try:
+        assert DaemonApplication._original_owner_device_copy(other, request) is None
+        assert peer.gateway.count() == 1
+    finally:
+        other._owner_device_endpoint.close()
+
+
+def test_unscoped_history_needs_the_original_signed_receipt_before_reuse(peer):
+    from dataclasses import asdict
+    from mobe.core.app.composition.cell_delivery.peer import compose_outbound_attempts
+    from mobe.core.domain.cells.kinds.user.interface import operation_identity
+    from mobe.core.runtime.ports.interface import UserDeliveryResult
+
+    bind_local_approvals(peer)
+    permit = _select(peer)
+    app = peer.app
+    request = peer.request("legacy-receipt")
+    identity = operation_identity(request)
+    legacy = compose_outbound_attempts(app)
+    legacy.reserve(*identity, permit.selection.document())
+    legacy.settle(*identity, asdict(UserDeliveryResult(request.message_id, True, native_message_id="unverified")))
+    DaemonApplication._start_owner_device_endpoint(app, peer.net, peer.keys)
+    try:
+        assert DaemonApplication._original_owner_device_copy(app, request) is None
+        assert DaemonApplication._submit_owner_device_copy(app, request).code == ipc_errors.SUBMIT_OUTCOME_UNKNOWN
+        assert peer.gateway.count() == 0
+        service = app._owner_device_endpoint.current(request.owner)
+        assert service.deliver_confirmed(request, permit.selection.document()).native_message_id == "posted-1"
+        assert DaemonApplication._submit_owner_device_copy(app, request).native_message_id == "posted-1"
+        assert DaemonApplication._original_owner_device_copy(app, request).native_message_id == "posted-1"
+        assert peer.gateway.count() == 1
+    finally:
+        app._owner_device_endpoint.close()
