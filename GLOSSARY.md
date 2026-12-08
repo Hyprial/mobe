@@ -167,3 +167,5 @@ cell 是实体如何组织，PAC 是任务如何运行（见「产品与架构�
 | 失联韧性 | 工作原则：任何关键信息不得只存在于消息通道或某人记忆里，必须落仓库 | 本仓库协作方式的第一原则 | AGENTS.md、ROADMAP.md、design.md |
 | uv 强制 | 仓内 Python 一律 `uv run`，裸 python 会被 hook 改写 | Claude/Codex 双 harness 生效 | .agents/hooks/ |
 | 五桶 | docs/{design,guides,reference,domains,evidence}（收拢目标） | 证据归 docs/notes/（WORM） | 重构方案 §5.3 |
+| 集成分支（`intg/<line>`） | 一条工作线的集成分支：从当前 origin/dev 切出，由线主维护，线内的层在本地门（焦点测试 + 静态门）通过后由线主直接合入，不等公开 CI | 不是 stacked PR 的某一层，也不是 `release/v<版本>`；`dev` 仍是唯一集成主线，层的改动只经节点 PR 进入 dev | AGENTS.md、.agents/skills/intg-workflow/SKILL.md |
+| 节点 PR | `intg/<line>` → dev 的 PR，只在线的里程碑完成、别的线要依赖它或发版切点时开；跑完整 CI 后由协调者合入，手写 diff 须在架构评审预算内（超了拆成几个节点） | 不是每层一个 PR；base 为 `intg/*` 或 feature 分支的 PR 不跑公开 CI，不算节点 PR | AGENTS.md、.agents/skills/intg-workflow/SKILL.md |
