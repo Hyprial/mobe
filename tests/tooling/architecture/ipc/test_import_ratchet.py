@@ -12,6 +12,14 @@ so the list stops matching by itself once the rename has reached the base
 branch. The #163 replay is anchored to the ledger immediately before the CLI
 move. The repository checks recover that ledger and exception manifest by
 reversing only the reviewed consumer path change.
+
+Decision (2026-12-08, workerProxy removal): the ratchet ledger may only shrink,
+so the #163 anchor is no longer compared with the working ledger.  The anchor
+is checked against the ledger committed at ``LAYOUT_LEDGER_COMMIT`` (the commit
+that pinned it), and the working ledger must be that ledger with entries
+removed or counts lowered.  The pinned constant keeps its single runtime role:
+recognising a base ledger cut before the CLI move.  CI pytest shards fetch full
+history, so the commit is reachable; a checkout without it fails closed.
 """
 from __future__ import annotations
 
@@ -681,6 +689,19 @@ class ImportRatchetTests(unittest.TestCase):
 PRE_LAYOUT_EXCEPTION_DIGEST = "c606932aa5d70058c5d8bcf96b1a613cfe4a38f654e10e4e38eaf6f8ceafd79b"
 RENAME_MERGE_PARENT = "0ca475467e"
 PRE_RENAME_REFS = ("HEAD^1", "origin/dev", RENAME_MERGE_PARENT)
+LAYOUT_LEDGER_COMMIT = "ac19c045eb17cbf472d87a9ae67c523670fac71d"
+
+
+def _layout_ledger_blob() -> bytes:
+    """The ledger committed with the #163 anchor; its pre-layout bytes are the anchor."""
+
+    result = subprocess.run(
+        ["git", "-C", str(ROOT), "show", f"{LAYOUT_LEDGER_COMMIT}:{GATE.BASELINE_RELATIVE_PATH}"],
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr.decode("utf-8", "replace")
+    return result.stdout
 
 
 def _pre_rename_blob(refs: tuple[str, ...]) -> bytes | None:
@@ -710,15 +731,20 @@ def test_the_repository_replays_the_reviewed_cli_paths_byte_for_byte() -> None:
 
     exceptions = (ROOT / GATE.EXCEPTIONS_RELATIVE_PATH).read_bytes()
     ledger = (ROOT / GATE.BASELINE_RELATIVE_PATH).read_bytes()
+    anchored = _layout_ledger_blob()
     old_path = (GATE.PRE_LAYOUT_CLI_ROOT + "/").encode()
     new_path = (GATE.CLI_ROOT + "/").encode()
     pre_layout_exceptions = exceptions.replace(b'"path": "' + new_path, b'"path": "' + old_path)
-    pre_layout_ledger = ledger.replace(b'"path":"' + new_path, b'"path":"' + old_path)
+    pre_layout_ledger = anchored.replace(b'"path":"' + new_path, b'"path":"' + old_path)
     assert hashlib.sha256(exceptions).hexdigest() == GATE.REVIEWED_EXCEPTION_DIGEST
     assert hashlib.sha256(pre_layout_exceptions).hexdigest() == PRE_LAYOUT_EXCEPTION_DIGEST
     assert hashlib.sha256(pre_layout_ledger).hexdigest() == GATE.PRE_LAYOUT_BASE_LEDGER_SHA256
     assert GATE.PRE_RENAME_EXCEPTION_DIGEST != PRE_LAYOUT_EXCEPTION_DIGEST
     assert GATE.PRE_RENAME_BASE_LEDGER_SHA256 != GATE.PRE_LAYOUT_BASE_LEDGER_SHA256
+
+    reviewed = GATE._baseline_edges(json.loads(anchored))
+    current = GATE._baseline_edges(json.loads(ledger))
+    assert {edge: count for edge, count in current.items() if count > reviewed.get(edge, 0)} == {}
 
     rules = GATE._rename_rules(ROOT)
     for raw, relative in (
