@@ -22,14 +22,15 @@ from tests.support.identity.cell_runtime import owner_authority
 BOB_TARGET = owner_authority("bob")
 
 
+@pytest.mark.parametrize("target", ("user:bob", BOB_TARGET))
 def test_cli_send_passes_user_target_to_daemon_as_a_first_class_address(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, target: str,
 ) -> None:
     calls: list[tuple[str, dict[str, object]]] = []
 
     def request(method: str, params: dict[str, object]) -> dict[str, object]:
         calls.append((method, params))
-        return {"ok": True, "deliveries": [{"target": BOB_TARGET}]}
+        return {"ok": True, "deliveries": [{"target": target}]}
 
     monkeypatch.setattr(_cli_support, "_daemon_request", request)
     result = CliRunner().invoke(
@@ -40,7 +41,7 @@ def test_cli_send_passes_user_target_to_daemon_as_a_first_class_address(
             "--from",
             "agent:alice:sender-mac:worker",
             "--to",
-            BOB_TARGET,
+            target,
             "--summary",
             "hello",
             "hello",
@@ -54,7 +55,7 @@ def test_cli_send_passes_user_target_to_daemon_as_a_first_class_address(
             "message.send",
             {
                 "from": "agent:alice:sender-mac:worker",
-                "to": [BOB_TARGET],
+                "to": [target],
                 "message": "hello",
                 "summary": "hello",
             },
