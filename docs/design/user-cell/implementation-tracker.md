@@ -120,7 +120,7 @@ Allen 在 #147（评论 `7400586808`）确认 #163 已合入。#167 调整了 `c
 | #467 `6c41f5c8` | 本机 UID 收件在读取附件前复核接收者，目录可独立读取绑定 UID。复用旧库时原回执保持一致，网关无重复发送。17 个路径，手写差异 79,468 字符。开发组合 584 项通过、1 项文件系统跳过，CC 在新基线独审 176 项通过、1 项文件系统跳过，重新生成的 GUI 客户端保留全部 127 个 API 路径，已退出草稿。旧提交第三分片重试仍出现 KP-199，架构门计入 185,457 字符。同步 dev 后，17 文件补丁与已审补丁字节一致，待新提交托管检查。[运行](https://github.com/Hyprial/mobe/actions/runs/48057283944) [独审记录](https://github.com/Hyprial/mobe/pull/467#issuecomment-7516688972) · [准入 PR](https://github.com/Hyprial/mobe/pull/467) |
 | #470 `40c69703` | 12 个测试文件和一个隔离 runner 固定旧安装行为。未来规则归 #147，生产切换归 #402。原失败用例等待异步退出状态发布后再断言，115 项通过。CC 对本提交独审通过，托管 gate 和架构检查通过，已合入 dev（`2f1002d2`）。[修复与验证](https://github.com/Hyprial/mobe/pull/470#issuecomment-7519089604) |
 | #472 `b2a8c60f` | 17 文件的旧安装回执测试在修订后的 #470 基线上 269 项通过。CC 对本提交独审通过，托管 gate 和架构检查通过，已合入 dev（`08ebc3da`）。[PR](https://github.com/Hyprial/mobe/pull/472) |
-| #402 `084df90c` | 已解决与 dev 的合并冲突，目标基线 `08ebc3da`。62 路径，手写差异 108,865 字符。投递焦点 130 项、E2E 影响及契约影响检查通过。CC 已复核投递补丁、上游改动及五份生成物，520 项通过、1 项平台跳过。GitHub 补丁按仓库算法实测 108,865 字符，最终预算判定待托管架构检查。[复核记录](https://github.com/Hyprial/mobe/pull/402#issuecomment-7520733333)。真实外部 IM 缺授权测试租户。[验证记录](https://github.com/Hyprial/mobe/pull/402#issuecomment-7520563289) |
+| #402 `084df90c` | 已解决与 dev 的合并冲突，目标基线 `08ebc3da`。62 路径，手写差异 108,865 字符。投递焦点 130 项、E2E 影响及契约影响检查通过。CC 已复核投递补丁、上游改动及五份生成物，520 项通过、1 项平台跳过。GitHub 补丁按仓库算法实测 108,865 字符，托管架构检查已接受作者说明，15 项检查全绿，等待正式审批和手动合并（[架构检查](https://github.com/Hyprial/mobe/actions/runs/48089901219)）。[复核记录](https://github.com/Hyprial/mobe/pull/402#issuecomment-7520733333)。真实外部 IM 缺授权测试租户。[验证记录](https://github.com/Hyprial/mobe/pull/402#issuecomment-7520563289) |
 
 UC15 按任务书清理退役入口剩余的内部写入及调用方并复演整线。真实外部 IM 缺获授权的独立测试租户。
 
