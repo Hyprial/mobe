@@ -90,26 +90,35 @@ def _installed_name_receiver(scenario, golden_daemon, monkeypatch, state_dir):
 
 
 _REFUSED_TARGET = (False, ipc_errors.TARGET_UNRESOLVED, True, None)
-@pytest.mark.parametrize("scenario", [
-    "direct", "empty", "refused", "unknown", "two-chats", "unreadable", "interrupted",
+
+
+@pytest.mark.parametrize(("scenario", "outcome", "calls", "recorded", "reason"), [
+    (scenario, _REFUSED_TARGET, [], False, NO_USER_AGENT_TARGET_MESSAGE)
+    for scenario in ("direct", "empty", "refused", "unknown", "two-chats", "unreadable", "interrupted")
 ])
 def test_installed_display_name_delivery_after_receiver_restart(
-    scenario, golden_daemon, monkeypatch, tmp_path,
+    scenario, outcome, calls, recorded, reason, golden_daemon, monkeypatch, tmp_path,
 ):
     booted, receiver = _installed_name_receiver(scenario, golden_daemon, monkeypatch, tmp_path)
     request = _request(booted.app.owner)
     first = receiver.handle(request)
-    assert (first.accepted, first.code, first.definitely_not_sent, first.native_message_id) == _REFUSED_TARGET
+    assert (first.accepted, first.code, first.definitely_not_sent, first.native_message_id) == outcome
     assert not first.duplicate
-    assert first.message == NO_USER_AGENT_TARGET_MESSAGE
-    assert "user proxy" not in first.message and "user-proxy" not in first.message
+    if reason is not None:
+        assert reason in first.message
+    if reason == NO_USER_AGENT_TARGET_MESSAGE:
+        assert first.message == NO_USER_AGENT_TARGET_MESSAGE
+        assert "user proxy" not in first.message and "user-proxy" not in first.message
 
     restarted = _receiver(booted.app, tmp_path, owns=receiver.owns)
-    assert restarted.ledger.get(request.idempotency_key) is None
+    assert restarted.ledger.get(request.idempotency_key) == (first if recorded else None)
     replay = restarted.handle(replace(request, attempt_id="retry"))
-    assert replay == first
-    assert restarted.ledger.by_message_id(first.message_id) is None
-    assert booted.daemon.gateway.calls == []
+    assert replay == replace(first, duplicate=recorded)
+    assert restarted.ledger.by_message_id(first.message_id) == (replay if recorded else None)
+    assert booted.daemon.gateway.calls == [
+        (chat, f"转述自 {SENDER}：\n\nhello from bob", f"xo-1:push:{booted.cell.cell_id}:im:{route}")
+        for chat, route in calls
+    ]
 
 
 def test_without_a_user_agent_on_the_receiving_node_the_push_answers_nothing(
@@ -205,8 +214,23 @@ def test_lost_signed_reply_recovers_original_native_id_after_one_post(selected_p
     assert peer.gateway.count() == 1
 
 
-def test_slow_post_and_concurrent_retry_share_one_native_receipt(selected_peer, monkeypatch, actor_host):
-    app, gateway, delivery = selected_peer.app, selected_peer.gateway, _request()
+@pytest.fixture
+def named_relay(golden_daemon, monkeypatch):
+    booted = _booted(golden_daemon, monkeypatch)
+    return booted.app, booted.daemon.gateway, _request(booted.app.owner)
+
+
+@pytest.fixture
+def uid_relay(selected_peer):
+    return selected_peer.app, selected_peer.gateway, _request()
+
+
+@pytest.mark.parametrize(("fixture", "native_id"), [
+    ("named_relay", None),
+    ("uid_relay", "posted-1"),
+])
+def test_concurrent_retry_only_posts_once_when_the_receiver_claims_the_delivery(fixture, native_id, request, monkeypatch, actor_host):
+    app, gateway, delivery = request.getfixturevalue(fixture)
     entered, release = threading.Event(), threading.Event()
     submit = Mock(wraps=gateway.send_chat)
 
@@ -219,7 +243,8 @@ def test_slow_post_and_concurrent_retry_share_one_native_receipt(selected_peer, 
     actor = UserDeliveryActor(_receiver(app), actor_host=actor_host)
     try:
         assert actor.admit(delivery) is AdmissionResult.ACCEPTED
-        assert entered.wait(4)
+        if native_id is not None:
+            assert entered.wait(4)
         assert actor.receipt(delivery.attempt_id, sender=SENDER) is None
         assert actor.admit(replace(delivery, attempt_id="retry")) is AdmissionResult.ACCEPTED
     finally:
@@ -227,6 +252,11 @@ def test_slow_post_and_concurrent_retry_share_one_native_receipt(selected_peer, 
         assert actor.close(5)
 
     first = actor.receipt(delivery.attempt_id, sender=SENDER)
-    assert first is not None and first.accepted and first.native_message_id == "posted-1"
+    if native_id is None:
+        assert first is None and actor.receipt("retry", sender=SENDER) is None
+        assert not entered.is_set()
+        submit.assert_not_called()
+        return
+    assert first is not None and first.accepted and first.native_message_id == native_id
     assert actor.receipt("retry", sender=SENDER) == replace(first, duplicate=True)
     submit.assert_called_once()
