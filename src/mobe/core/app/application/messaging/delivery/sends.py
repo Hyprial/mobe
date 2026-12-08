@@ -202,18 +202,18 @@ class _UserDeliveryMixin:
             raise InboxIoError("a report recipient requires a stable uid", permanent=True,
                                code=ipc_errors.TARGET_UNRESOLVED)
         try:
-            bound_target = self._routine_owner_notification_target()
+            local_owner = self._routine_owner_notification_target()
         except DaemonRequestError as error:
             raise InboxIoError(str(error), permanent=not preserve_message_id, code=error.code) from error
         request = UserDeliveryRequest(
             message_id=message_id,
             idempotency_key=f"workflow-escalate:{message_id}",
             owner=user_target.owner,
-            sender=sender or bound_target,
+            sender=sender or local_owner,
             message=text,
             conversation_id="workflow",
         )
-        local = user_target.uri == bound_target
+        local = user_target.uri == local_owner
         if not (local and preserve_message_id):
             observe_user_wake(
                 self, "workflow", message_id=request.message_id, sender=request.sender,
@@ -312,6 +312,7 @@ class _UserDeliveryMixin:
     ) -> bool:
         """Send one report to this node's owner as its owning agent, else log it."""
 
+        recorded_uid_report = preserve_message_id and is_user_id_segment(request.owner)
         try:
             agent = self.agents.get(sender) if sender else None
         except Exception:  # noqa: BLE001 - an unknown sender owns no report
@@ -320,9 +321,9 @@ class _UserDeliveryMixin:
             agent is None
             or agent.owner != self.owner
             or agent.machine != self.node_id
-            or (preserve_message_id and agent.uri != sender)
+            or (recorded_uid_report and agent.uri != sender)
         ):
-            if preserve_message_id:
+            if recorded_uid_report:
                 raise InboxIoError("the recorded report sender is no longer registered", permanent=False)
             self._log(
                 "warn", "daemon", "workflow.user_report.unsent", **_notice_fields(request)
@@ -345,7 +346,7 @@ class _UserDeliveryMixin:
             else:
                 sent = self.handle("message.send", {**params, "to": [target]}, _trusted_message_origin="daemon")
         except DaemonRequestError as error:
-            route_changed = preserve_message_id and error.code in (
+            route_changed = recorded_uid_report and error.code in (
                 ipc_errors.SENDER_NOT_AUTHENTICATED, ipc_errors.TARGET_UNRESOLVED,
             )
             raise InboxIoError(
