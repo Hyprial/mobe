@@ -19,6 +19,7 @@ NATIVE_ORIGINS_PART = {
     "core/app/composition/owner_devices.py": ("resident", ("new-module: serve the confirmed owner receiving selection",)),
     "core/app/composition/cell_delivery/peer.py": ("resident", ("new-module: device-addressed sender and receipt queries",)),
     "core/app/composition/cell_delivery/owner.py": ("resident", ("new-module: owner identity and receiving device daemon composition",)),
+    "core/domain/cells/kinds/user/pairing/records.py": ("resident", ("new-module: signed User Cell pairing origin and stable local confirmation",)),
     "core/domain/cells/kinds/user/impl/selection.py": ("resident", ("new-module: registered receiving device projection",)),
     "core/edge/adapters/storage/user_delivery/handoff.py": ("resident", ("new-module: atomic SQLite row transactions",)),
     "core/domain/cells/kinds/user/impl/document.py": ("resident", ("new-module: user cell validation and home identity admission",)),
