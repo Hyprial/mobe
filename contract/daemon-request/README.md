@@ -217,7 +217,7 @@ omitted it and lost the response reconciles with `message.send.key_lookup`
 
 ### Owner messaging versions
 
-This release serves **display-name recipients**. UC11 specifies the coordinated switch below.
+In this release, public sends to the local owner use a **display-name recipient**. UC11 specifies the coordinated switch below.
 
 A deployment switches Routine and PAC producers, public Messaging and owner
 Agent provisioning in the same release. The daemon selects the contract
