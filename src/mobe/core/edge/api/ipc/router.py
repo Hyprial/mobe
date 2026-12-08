@@ -28,7 +28,7 @@ from mobe.identity import (
     AgentError,
     AgentHomeError as RegistryHomeError,
 )
-from mobe.kernel import DaemonRequestError, EXPOSURE_KINDS, ipc_errors
+from mobe.kernel import DaemonRequestError, EXPOSURE_KINDS, MODEL_GATEWAY_KIND, ipc_errors
 from mobe.kernel import (
     canonical_user_uri,
     DEFAULT_PEER_PORT,
@@ -562,6 +562,11 @@ class _IpcDispatchMixin:
         if "kind" in params and (not isinstance(kind, str) or kind not in EXPOSURE_KINDS):
             raise DaemonRequestError(
                 ipc_errors.INVALID_ARGUMENT, "kind must be model-gateway or omitted"
+            )
+        if kind == MODEL_GATEWAY_KIND and proxy_protocol == "v2":
+            raise DaemonRequestError(
+                ipc_errors.MODEL_GATEWAY_PROXY_UNSUPPORTED,
+                "a model-gateway exposure takes no PROXY preface; expose it with --proxy-protocol none",
             )
         try:
             target = validate_exposure_target(target)

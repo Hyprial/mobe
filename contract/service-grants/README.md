@@ -117,7 +117,11 @@ Meaning:
   store stays at version 1) and is never sent to the sidecar. A stored record
   with an unknown kind is listed under `rejected` and is neither served nor
   replayed. Changing the kind of an exposed port requires `network.unexpose`
-  first.
+  first. A `model-gateway` exposure must set `proxyProtocol: "none"`: with
+  `"v2"`, or with `proxyProtocol` omitted (the default is `"v2"`),
+  `network.expose` returns `MODEL_GATEWAY_PROXY_UNSUPPORTED` before the sidecar
+  is called, because Magpie answers a connection that starts with a PROXY v2
+  header with HTTP 400.
 - **Grants on an exposure kind**: `service.grant` reads the exposure record of
   the requested port before the org directory. No record (or one the store
   rejected) returns `SERVICE_NOT_REGISTERED`. A record without `kind` is a

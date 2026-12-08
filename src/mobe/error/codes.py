@@ -293,6 +293,12 @@
 # attribute of the Pi adapter's trust error) becomes this code, with the same
 # `data.harness`.
 #
+# >>> MODEL_GATEWAY_PROXY_UNSUPPORTED
+# t1rd ruling 2026-12-08 (KP-223 gap B): network.expose refuses kind
+# model-gateway with proxyProtocol v2, the default included, before the sidecar
+# is called.  Magpie answers a connection that opens with a PROXY v2 header
+# with 400, so such an exposure would admit a grant and then fail every call.
+#
 # >>> ALL_CODES
 #: Every registered proto-facing code.  Membership is frozen by test; a
 #: change here must be deliberate and reviewed as a protocol change.
@@ -473,6 +479,7 @@ MEMBERSHIP_SIDECAR_TIMEOUT = "MEMBERSHIP_SIDECAR_TIMEOUT"
 ORG_ACTOR_TIMEOUT = "ORG_ACTOR_TIMEOUT"
 FORWARDING_RECONCILE_TIMEOUT = "FORWARDING_RECONCILE_TIMEOUT"
 FORWARDING_RECONCILE_FAILED = "FORWARDING_RECONCILE_FAILED"
+MODEL_GATEWAY_PROXY_UNSUPPORTED = "MODEL_GATEWAY_PROXY_UNSUPPORTED"
 ROUTINE_SCHEMA_ERROR = "ROUTINE_SCHEMA_ERROR"
 ENFORCEMENT_ERROR = "ENFORCEMENT_ERROR"
 ENFORCEMENT_SCOPE_INVALID = "ENFORCEMENT_SCOPE_INVALID"

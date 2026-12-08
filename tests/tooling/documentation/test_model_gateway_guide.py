@@ -80,3 +80,9 @@ def test_every_cited_test_file_exists():
     assert cited
     for path in cited:
         assert (ROOT / path).is_file(), path
+
+
+def test_the_expose_command_turns_the_proxy_preface_off():
+    section = _guide_section()
+    assert "--proxy-protocol none --kind model-gateway" in section
+    assert "`MODEL_GATEWAY_PROXY_UNSUPPORTED`" in section

@@ -165,7 +165,9 @@ mobe agent provider grant-key --actor <agent-a> --actor <agent-b> \
 
 #### 3a. 授权带 `kind=model-gateway`：不用手工做
 
-授权人用 `mobe org service expose <端口> --target … --kind model-gateway` 把端口标成模型网关以后，对这个端口签发的授权会在文档里记下 `service.kind: "model-gateway"`。这份授权本身就是准入：谁持有有效授权谁就能用，撤销授权就停止转发。授权人一侧不签发 Magpie Key，本机也不保存任何 Key。
+授权人用 `mobe org service expose <端口> --target … --proxy-protocol none --kind model-gateway` 把端口标成模型网关以后，对这个端口签发的授权会在文档里记下 `service.kind: "model-gateway"`。这份授权本身就是准入：谁持有有效授权谁就能用，撤销授权就停止转发。授权人一侧不签发 Magpie Key，本机也不保存任何 Key。
+
+`--proxy-protocol none` 不能省：`expose` 默认在每条连接前加 PROXY v2 头，Magpie 收到这个头会回 400。模型网关的暴露带 v2（包括不写、按默认取 v2）时，daemon 在调用 sidecar 之前以 `MODEL_GATEWAY_PROXY_UNSUPPORTED` 拒绝（**实测**：`tests/daemon/network/catalog/test_exposure_kind.py`）。
 
 做完第 1 步、映射开始监听之后，daemon 在每个 service-connect 周期（默认 5 秒）把这份授权同步成**本机 Magpie 里的一个模型 provider**：
 
@@ -200,7 +202,7 @@ mobe agent provider grant-key --actor <agent-a> --actor <agent-b> \
 
 #### 3b. 授权没有 `kind`，但指向的是模型网关：手工建一条模型连接
 
-授权人暴露端口时没有带 `--kind model-gateway`，这份授权就是普通授权，daemon 不会替你建模型 provider。要让 agent 经由它调用模型，需要自己建一条指向本机映射端口的模型连接。也可以请授权人先 `unexpose`，再带 `--kind model-gateway` 重新暴露并重新授权，改走 3a。
+授权人暴露端口时没有带 `--kind model-gateway`，这份授权就是普通授权，daemon 不会替你建模型 provider。要让 agent 经由它调用模型，需要自己建一条指向本机映射端口的模型连接。也可以请授权人先 `unexpose`，再带 `--proxy-protocol none --kind model-gateway` 重新暴露并重新授权，改走 3a。
 
 **这一步目前没有 CLI 命令。** 能力在 daemon 方法 `agent.secret.provider-configure`（本地操作员权限；GUI 的凭据管理功能经它保存自定义连接）。已核实 `mobe agent provider` 下只有 `login` / `default` / `logout` / `grant-key`，没有任何子命令调用这个方法（**读代码推断**；GUI 的这一条路径也未实测）。它需要的参数是：
 

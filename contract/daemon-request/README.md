@@ -98,6 +98,16 @@ reply. The command may still run or already have made changes. Check the
 operation's current state before deciding whether to submit it again.
 `ORG_ACTOR_TIMEOUT` is part of the frozen IPC error code set (负责人 2026-12-05 批准).
 
+### Model-gateway exposure with a PROXY preface
+
+`network.expose` returns `MODEL_GATEWAY_PROXY_UNSUPPORTED` when `kind` is
+`model-gateway` and `proxyProtocol` is `v2`, including when `proxyProtocol` is
+omitted and takes its `v2` default. The refusal comes before the forwarding
+sidecar is called, so nothing is exposed and no exposure record is written.
+Retry with `proxyProtocol: "none"`. The error carries no data.
+`MODEL_GATEWAY_PROXY_UNSUPPORTED` is part of the frozen IPC error code set
+(t1rd ruling 2026-12-08).
+
 ### Missing Agent runtime executable
 
 `agent.start` returns `HARNESS_BINARY_MISSING` when a fresh Claude, Codex or Pi
