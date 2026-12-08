@@ -48,8 +48,9 @@ plus the static gates) without waiting for public CI, and opens a node pull
 request to `dev` only at a milestone, when another line depends on the work, or
 at a release cut; the node pull request runs the full CI and is merged by the
 coordinator. See the [integration-branch workflow](../intg-workflow/SKILL.md).
-Its handwritten diff must stay within the architecture review budget; split the
-work into several nodes if it does not. Record generator inputs for generated
+When its handwritten diff exceeds the architecture review budget, the review runs
+against the node PR's declared `## Architecture` section; no split is required.
+Record generator inputs for generated
 outputs. For mechanical replay, commit the LibCST manifest and put
 `/architecture-review replay <manifest.json>` on its own line in the PR body.
 Set `baseline_commit` to the exact PR base and rerun review after retargeting.

@@ -46,6 +46,7 @@ from mobe.core.edge.adapters.platform.lark.worker.daemon_link import _ipc
 from mobe.kernel import ipc_errors
 from mobe.kernel import DaemonRequestError
 from mobe.kernel.impl.contracts.daemon.ipc_errors import DaemonRestoringError
+from mobe.core.app.composition.platform_workers.lark import LARK_WORKER_ALARMS
 
 RESTORING_MESSAGE = (
     "daemon is restoring its connectors; only the light methods "
@@ -184,7 +185,7 @@ def _make_adapter(
     harness,
     routes: PinRoutes,  # type: ignore[no-untyped-def]
     *,
-    budget: float = 2.0,
+    budget: float = 2.0, actor_host,
 ) -> tuple[LarkAdapter, FakeLark]:
     lark = FakeLark()
     adapter = LarkAdapter(
@@ -196,7 +197,7 @@ def _make_adapter(
         transient_retry_budget=budget,
         transient_retry_backoff_initial=0.01,
         transient_retry_backoff_max=0.02,
-    )
+    actor_host=actor_host, alarms=LARK_WORKER_ALARMS)
     return adapter, lark
 
 
@@ -225,10 +226,10 @@ def _dm(message_id: str, text: str = "deploy is red"):  # type: ignore[no-untype
 
 
 def test_restore_window_inbound_is_retried_not_dead_lettered(
-    tmp_path: Path,
+    tmp_path: Path, actor_host,
 ) -> None:
     harness = GateHarness(refusals=2)
-    adapter, lark = _make_adapter(tmp_path, harness, PinRoutes(_actor()))
+    adapter, lark = _make_adapter(tmp_path, harness, PinRoutes(_actor()), actor_host=actor_host)
     try:
         outcome = adapter.handle_inbound(_dm("om_restore_window"))
     finally:
@@ -249,9 +250,9 @@ def test_restore_window_inbound_is_retried_not_dead_lettered(
 # ---------------------------------------------------------------------------
 
 
-def test_daemon_restart_transport_blip_is_retried(tmp_path: Path) -> None:
+def test_daemon_restart_transport_blip_is_retried(tmp_path: Path, actor_host) -> None:
     harness = TransportBlipHarness()
-    adapter, lark = _make_adapter(tmp_path, harness, PinRoutes(_actor()))
+    adapter, lark = _make_adapter(tmp_path, harness, PinRoutes(_actor()), actor_host=actor_host)
     try:
         outcome = adapter.handle_inbound(_dm("om_restart_blip"))
     finally:
@@ -268,9 +269,9 @@ def test_daemon_restart_transport_blip_is_retried(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_permanent_error_dead_letters_and_notifies_sender(tmp_path: Path) -> None:
+def test_permanent_error_dead_letters_and_notifies_sender(tmp_path: Path, actor_host) -> None:
     harness = PermanentHarness(ipc_errors.UNSUPPORTED_TARGET)
-    adapter, lark = _make_adapter(tmp_path, harness, PinRoutes(_actor()))
+    adapter, lark = _make_adapter(tmp_path, harness, PinRoutes(_actor()), actor_host=actor_host)
     try:
         outcome = adapter.handle_inbound(_dm("om_permanent"))
     finally:
@@ -303,10 +304,10 @@ def test_permanent_error_dead_letters_and_notifies_sender(tmp_path: Path) -> Non
 
 
 def test_transient_retry_exhaustion_dead_letters_and_notifies(
-    tmp_path: Path,
+    tmp_path: Path, actor_host,
 ) -> None:
     harness = GateHarness(refusals=10**9)
-    adapter, lark = _make_adapter(tmp_path, harness, PinRoutes(_actor()), budget=0.05)
+    adapter, lark = _make_adapter(tmp_path, harness, PinRoutes(_actor()), budget=0.05, actor_host=actor_host)
     try:
         outcome = adapter.handle_inbound(_dm("om_exhausted"))
     finally:
@@ -334,12 +335,12 @@ def test_transient_retry_exhaustion_dead_letters_and_notifies(
 
 
 def test_ask_target_resolution_survives_the_restore_window(
-    tmp_path: Path,
+    tmp_path: Path, actor_host,
 ) -> None:
     actor = _actor()
     harness = GateHarness(refusals=0)
     routes = PinRoutes(actor, resolve_refusals=2)
-    adapter, lark = _make_adapter(tmp_path, harness, routes)
+    adapter, lark = _make_adapter(tmp_path, harness, routes, actor_host=actor_host)
     try:
         outcome = adapter.handle_inbound(
             _dm("om_ask_restore", text=f"/mobe ask {actor.actor_id} please deploy")

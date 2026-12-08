@@ -87,7 +87,7 @@ def test_registry_declares_the_ledger_and_the_gate_that_generates_it():
 
 @pytest.mark.parametrize('verified', [True, False])
 def test_deletions_only_ledger_diff_leaves_the_handwritten_budget(monkeypatch, verified):
-    """Undeclared, the ledger deletion is handwritten and splits the PR; declared, it is reproduction evidence."""
+    """Undeclared, the ledger deletion is handwritten and exceeds the budget; declared, it is reproduction evidence."""
 
     source = dict(filename='src/mobe/core/edge/adapters/platform/x.py', status='modified', additions=1, deletions=0,
                   patch='@@ -0,0 +1 @@\n+new')
@@ -96,7 +96,11 @@ def test_deletions_only_ledger_diff_leaves_the_handwritten_budget(monkeypatch, v
     seen = []
 
     def ask(_policy, content):
-        seen.append([json.loads(change)[1] for change in json.loads(content)['changes']])
+        payload = json.loads(content)
+        if 'changes' in payload:
+            seen.append((None, [json.loads(change)[1] for change in payload['changes']]))
+        else:
+            seen.append((payload['review'], [file['path'] for file in payload['files']]))
         return {'status': 'aligned', 'summary': 'Source reviewed.', 'findings': []}
 
     declared = review.generated_registry()
@@ -106,13 +110,13 @@ def test_deletions_only_ledger_diff_leaves_the_handwritten_budget(monkeypatch, v
     monkeypatch.setattr(review, 'verified_generated', lambda _: verified)
     monkeypatch.setattr(review, 'generated_registry', lambda: {group: spec for group, spec in declared.items() if group != GROUP})
     before = review.report_for(pull, [source, ledger])
-    assert before['status'] == 'split-required'
-    assert [finding.split(': ', 1)[1].split(' (')[0] for finding in before['findings']] == [source['filename'], LEDGER]
+    assert before == {'status': 'aligned', 'summary': 'Source reviewed.', 'findings': []}
+    assert seen.pop() == ('按声明审查', [source['filename'], LEDGER])
     monkeypatch.setattr(review, 'generated_registry', lambda: declared)
     after = review.report_for(pull, [source, ledger])
     if verified:
         assert after == {'status': 'aligned', 'summary': 'Source reviewed.', 'findings': []}
-        assert seen == [[source['filename']]]
+        assert seen == [(None, [source['filename']])]
     else:
         assert after['status'] == 'incomplete'
         assert after['findings'] == [f'{LEDGER}: reproduction not verified for this head and base']
@@ -177,7 +181,7 @@ class Repository:
         self.root = root
         root.mkdir(parents=True)
         self.git('init', '-q')
-        for name in ('architecture_review.py', 'architecture-review-generated.json', *ACTOR_SCRIPTS, *GATE_SCRIPTS):
+        for name in ('architecture_review.py', 'architecture_section.py', 'architecture-review-generated.json', *ACTOR_SCRIPTS, *GATE_SCRIPTS):
             target = root / 'scripts/ci' / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / 'scripts/ci' / name, target)

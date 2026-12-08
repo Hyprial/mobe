@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from mobe.core.edge.adapters.platform.contracts import OnboardingAttempt, VerifiedCallbackRequest
+from mobe.core.runtime.ports.platform import OnboardingAttempt, VerifiedCallbackRequest
 
 from .support import (
     APP_ID,

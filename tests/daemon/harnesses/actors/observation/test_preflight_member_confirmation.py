@@ -429,10 +429,10 @@ def test_preflight_does_not_confirm_a_member_that_is_not_running(tmp_path, monke
     runtime, process, app = _member(tmp_path, composition)
     try:
         process.alive = False
-        for _ in range(50):
-            if not _running(runtime):
-                break
+        deadline = time.monotonic() + 5
+        while _running(runtime) and time.monotonic() < deadline:
             runtime.reconcile()
+            time.sleep(0.005)
         assert not _running(runtime)
         calls: list[object] = []
         monkeypatch.setattr(

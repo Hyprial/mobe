@@ -131,8 +131,9 @@ mock 数据只有一个来源（owner 2026-11-15）：例子只在契约 `contra
   静态门为结构、模块边界（`--base-ref` 传完整 40 位 SHA）、ruff、inline `--strict`、contract-impact。
   操作见 [intg-workflow](.agents/skills/intg-workflow/SKILL.md)。
 - 只在关键节点开 `intg/<line>` → dev 的节点 PR：线的一个里程碑完成、别的线要依赖它、或发版切点。节点 PR
-  跑完整 CI，CI 绿后由协调者合入；手写 diff 须在架构评审预算内（当前 110,000 个序列化字符），超了就拆成
-  几个节点。架构评审使用节点 PR 的实际 base 计算差异；改 base 后重新运行评审。
+  跑完整 CI，CI 绿后由协调者合入。手写 diff 超过架构评审预算（当前 110,000 个序列化字符）时不再要求拆分，
+  评审改为按 PR 正文的 `## Architecture` 一节审查（owner 2026-12-08）。架构评审使用节点 PR 的实际 base
+  计算差异；改 base 后重新运行评审。
 - 公开 CI（`gate`、`pr-hygiene`）只对 base 为 dev 或 main 的 PR 触发：开到 `intg/*` 或 feature 分支的 PR
   不跑公开 CI、不出架构评审、没有生成物复现核验，这些由线主在节点 PR 上负责。报 PR 不等 CI：本地门过了就报
   协调者；已开着且 CI 已绿的 PR 照旧报，由协调者连续合入，下一次 dev gate 统一验证，红了在那一批里二分。
@@ -142,8 +143,11 @@ mock 数据只有一个来源（owner 2026-11-15）：例子只在契约 `contra
 - 改名、搬迁、codemod 和 import 重写等机械改动，提交 LibCST manifest，并在 PR 正文单独一行写
   `/architecture-review replay <仓库相对路径.json>`。参数见 [LibCST 工具链](docs/design/ast-migration-toolchain-2026-12-03.md#在-pr-中提交机械重放声明)。节点 PR 的 CI 在实际 base 上重放，
   逐字节核对可匹配的机械改动。架构评审对这些改动使用 AST 摘要，涵盖符号映射、import 重写计数、
-  模块边界和公共面变化及残余路径。残余手写 diff 仍须评审并计入预算。
+  模块边界和公共面变化及残余路径。残余手写 diff 仍须评审并计入预算，超预算时按声明审查。
 - PR 正文写动机、改动、验证命令与实测结果；未测项显式写 UNKNOWN 或 BLOCKED。
+- 架构评审会读的 PR（改 `src/mobe/`、声明的生成物或其清单，或带 replay 声明）正文须有 `## Architecture`
+  一节，含 `模块与公共面`、`边界账本`、`生成物`、`契约影响`、`actor turn 等待` 五个键，各写一行（可写「无」）；
+  `pr-hygiene` 检查，编辑正文即重跑。格式见 [PR 模板](.github/PULL_REQUEST_TEMPLATE.md)。
 - 改变已发布字段语义（JSON 键、诊断字段、事件名、错误码）须同步 `contract/`，否则 PR 正文写
   `Contract-Impact: <放行理由>`（CI 门：`scripts/verify/check_contract_impact.py`）。
 - 改变 agent 操作方式须说明 Skill-Impact 并同步相关 skill。不绕分支保护。
