@@ -11875,11 +11875,11 @@
       "echo": {},
       "mutates": true,
       "gaps": {
-        "empty": "the removal producer returns a receipt or a typed error; it has no legal empty result"
+        "empty": "the departure producer returns a receipt or a typed error; it has no legal empty result"
       },
       "examples": [
         {
-          "description": "the removal producer returns the required organization receipt",
+          "description": "a member's local departure preview that leaves the tailnet unchanged",
           "kind": "success",
           "name": "pending-confirmation",
           "params": {
@@ -11891,22 +11891,13 @@
             "deviceIds": [
               "node-1"
             ],
-            "expectedRevision": 3,
             "operationId": "00000000000000000000000000000001",
             "org": "group-mobe-dev",
             "owner": "alice",
             "phase": "pending-confirmation",
-            "reason": "operator-removal",
-            "role": "member",
-            "spaceId": "space-mobe-dev",
-            "tailnetId": "space-mobe-dev",
-            "targetIdentityDigests": {
-              "node-1": "ff0c09a66b307adf9ec40813a6e4c8d67836af263c12da35b6096ec152dfe2a2"
-            },
-            "targetKeyDigests": [
-              "35d8856a0dad8d8bef23ca0d9d9c83b1172c3eb5002ed169d22cf1045339e263",
-              "6c3e7d35f1eb9c2a438420045de6c6aa636cceb6ad52e7ca4df3af0d9816d88f"
-            ]
+            "spaceId": "5f0c7a3e-2b41-4c8e-9d6a-1e2f3a4b5c6d",
+            "tailnetId": "5f0c7a3e-2b41-4c8e-9d6a-1e2f3a4b5c6d",
+            "tailnetUnchanged": true
           }
         },
         {
@@ -11922,10 +11913,10 @@
           }
         },
         {
-          "description": "the producer refuses an authority-changing operation",
+          "description": "the pinned Tailnet authority cannot leave before a transfer",
           "error": {
             "code": "LAST_AUTHORITY_REFUSED",
-            "message": "Authority cannot be removed; use a transfer maintenance procedure."
+            "message": "Transfer the pinned Tailnet authority before leaving."
           },
           "kind": "domain-error",
           "name": "authority-refused",
