@@ -227,6 +227,10 @@
 | KP-297 | 进程 umask 为 002 时，自己造 supervisor unit 文件的测试失败：第一批 `tests/shell` 下 4 个文件 12 例（stop 不经 supervisor、start 自己 spawn），第二批 `tests/daemon/application/composition/service/` 下 4 个文件 14 例（unit 判为不归属）；umask 022 下全过，CI 绿 | 已修复（只改测试；机理是进程 umask：夹具用不带 `mode` 的 `mkdir` 与 `write_text` 造 unit 目录与文件，umask 002 下得 0775/0664，产品判为不安全。夹具改按产品写法 `mkdir(mode=0o700)` + `chmod(0o644)`，不改进程 umask；umask 002 下第一批焦点 5 个文件 14 failed → 40 passed，第二批焦点 6 个文件 15 failed → 1 failed / 112 passed，剩下的 1 例与 umask 无关） |
 | KP-298 | 交互式成员程序刚结束就 `agent.create existing=reuse`，偶发 `AGENT_ALREADY_RUNNING`：desired-state 已写 stopped，绑定与状态投影还没跟上 | 已修复（与 KP-281 同族，路径是 `_refuse_if_running`：只在活绑定是 interactive、且状态里同一成员 running 时，经 `confirm_member_observation` 确认后重读绑定；窗口用例先红 10/10 后绿，变异 5 种都被杀死） |
 | KP-299 | onboarding GUI 测试先绑端口 0 再关、把端口号交给 GUI 子进程，其间端口可被占，偶发 `GUI_PORT_IN_USE` | 已修复（只改测试：GUI 自己用 `--port 0`，端口从启动记录或会话 plan 读回；注入占用时基线 3 failed，修复后 4 passed） |
+| KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过） |
+| KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开） |
+| KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试） |
+| KP-291 | dispatch tick 测试 `test_blocked_harness_reconcile_does_not_stall_dispatch_tick` 偶发超出 0.3 s 墙钟门（CI 实测 0.726 s） | 待查（读代码的推断，未实测；倾向改为断言顺序） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -2922,3 +2926,48 @@
 - 修复验证（2026-12-08，Linux 本机，umask 0022，mobe 取自被测树）：同一插件注入时 4 passed，插件对每个用例都记 `NO-FREE-PORT`，即已没有可占的预选端口（`kp299-green-occupied.summary`）；不注入 4 passed（`kp299-green-plain.summary`）。
 - 同一写法的其他位置（未改，只记录）：`tests/daemon/application/transport/test_daemon_zenoh_failloud.py` 与 `tests/daemon/organizations/zenoh/test_org_zenoh_integration.py` 也用 `_free_port` 先绑后关，再把端口交给 zenoh 端点；没有观测到失败。
 - 负责人：GUI 启动线。登记人与修复：t26d（2026-12-08，t1rd 裁定）。
+
+## KP-287 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳
+
+- 现象：`tests/daemon/dispatch/offers/test_dispatch_offers_actor.py::test_four_hung_dispatches_do_not_starve_a_healthy_worker` 在第 152 行给健康 worker 的 `owner.offer_sync(..., timeout_ms=20)` 抛 `DispatchAgentTimeout: dispatch offer dispatch-offer-admission timed out after 20ms`（`src/mobe/core/domain/messaging/dispatch/runtime/offers.py:226`）。前面 4 个挂住的 offer 各自按预期在 20 ms 后超时。CI 上见于 #414 的 gate run 47915483472 attempt 1，pytest (2)，job 146964058338：`2 failed, 9131 passed, 20 skipped, 1 xfailed, 10 warnings in 1121.47s (0:18:41)`；同一作业的另一条失败属 KP-240，KP-240 条目已有这次的出现记录。PR head `c22ce36861`，GitHub 托管 runner；attempt 2 全绿；dev 在 `722e6df11c` 与 `b38074b904` 的 push gate 也绿。
+- 已知事实：`offer_sync` 把同一个 `timeout` 既作为 `_submit` 的准入等待（`wait_seconds=timeout`），也作为整个 offer 的期限；`_submit` 返回 None 且已过 `timeout_ms` 时抛 `dispatch-offer-admission`。所以失败点是健康 offer 在 20 ms 内没有被 actor host 接纳，而不是健康 worker 的 dispatch 本身变慢。
+- 本机对照（t2gq，2026-12-07，Linux 本机）：PR head 与冻结基线 `0c5f13c830` 上各串行跑 10 次，不加 `-n`，两边都 10/10 通过；单进程墙钟约 0.3 s；两边测试文件逐字节相同，#414 改动的函数在这几次运行里调用 0 次。
+- 推断（t2gq，未实测）：结果取决于几个约 20 ms 期限之间的先后；负载下健康 offer 的准入等待也被吃掉。机理 UNKNOWN。
+- 影响：只影响这条测试的读数；CI 上偶发卡住合并队列一轮。
+- 规避：CI 上重跑失败的作业。
+- 决定：先登记（t1rd 2026-12-08：墙钟断言，机理在 KP-286 之后看）。不放宽断言、不跳过。
+- 依据：`offers.py` 的 `offer_sync` 与 `_submit`；上面 job 日志里的 traceback 与汇总行。
+- 负责人：调度线 / CI 稳定性线。登记人：t26d（2026-12-08，t1rd 指派）。
+
+## KP-288 Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反）
+
+- 现象：`tests/daemon/adapters/lark/lifecycle/worker/configuration_and_status/test_configuration_and_status.py::test_exit_75_worker_is_restarted_with_supervisor_backoff` 第 420 行 `assert supervisor.reconcile() == 1` 得到 `assert 0 == 1`。前面的断言都过了：两个 worker 都以 75 退出，退避窗口内的 `reconcile()` 答 0，spawn 日志是两行 `spawn`；把时钟拨过 `retry_interval=0.25`（`now[0] += 0.3`）后，`reconcile()` 仍答 0，没有启动第三个 worker。CI 上见于 #414 的 gate run 47915483472 attempt 1，pytest (3)，job 146964058470：`1 failed, 8725 passed, 5 skipped, 3 xfailed, 13 warnings in 716.32s (0:11:56)`。PR head `c22ce36861`，GitHub 托管 runner；attempt 2 全绿。
+- 时钟：退避用的是注入时钟（`AdapterRuntime(..., clock=lambda: now[0])`），由测试拨动；真实时间只在子进程退出（`_process.wait(timeout=2)`）与 supervisor 观测到退出这两段里。t1rd 转达时写作“真实时钟”，按代码更正为此。
+- 与 KP-174 的关系：同一条测试，症状相反。KP-174 是退避窗口内多启动一次（`reconcile()` 答 1 而不是 0），已修复；这里是退避期过后没有启动（答 0 而不是 1）。KP-174 不重开，本条单独跟踪。
+- 本机对照（t2gq，2026-12-07，Linux 本机）：PR head 与冻结基线 `0c5f13c830` 上各串行跑 10 次，两边都 10/10 通过；单进程墙钟约 0.4 s；两边测试文件逐字节相同。
+- 推断（t2gq，未实测）：断言那次 `reconcile()` 时 supervisor 也许还没观测到第二个 worker 的退出；这样第 407 行的 0 也可能不是“在退避期内”，而是“还不知道它退出了”。机理 UNKNOWN。
+- 影响：只影响这条测试的读数；CI 上偶发卡住合并队列一轮。
+- 规避：CI 上重跑失败的作业。
+- 决定：先登记（t1rd 2026-12-08：墙钟断言，机理在 KP-286 之后看；与 KP-174 互链、不重开）。不放宽断言、不跳过。
+- 依据：本条测试第 361–422 行；`src/mobe/core/edge/adapters/platform/lark/runtime/runtime.py` 的 `AdapterRuntime.reconcile`；上面 job 日志里的 traceback 与汇总行；KP-174。
+- 负责人：Lark adapter 生命周期维护者 / CI 稳定性线。登记人：t26d（2026-12-08，t1rd 指派）。
+
+## KP-290 Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调
+
+- 现象：`tests/daemon/adapters/lark/lifecycle/worker/coordination/test_coordination.py::test_worker_main_reconnect_storm_coalesces_one_final_required_sweep` 第 103 行 `assert seam.adapter.calls == 2` 得到 `assert 1 == 2`。CI 上见于 dev `ce3f6a0df1`（#399，只改 GLOSSARY）的 push gate run 47874513931 attempt 1，pytest (4)，job 146822767074：`1 failed, 9218 passed, 19 skipped, 12 warnings in 1292.69s (0:21:32)`。CI 用 `-n 4 --dist=loadfile`。
+- 读代码得到的假设（未实测）：seam `_worker_main_callback_seam`（`tests/daemon/adapters/lark/lifecycle/worker/support.py`）把 `_recovery_timing_from_environment` 固定为 `(900.0, 3600.0, 0.02, 0.02)`，第 4 项是 `reconcile_timeout`，经 `src/mobe/core/edge/adapters/platform/lark/worker/entry.py` 传给 `ReconnectSweepCoordinator(timeout=...)`。`sweep.py` 的 `_call_once` 每轮 `completed.wait(self.timeout)`，超时按失败处理，不再跑最终那一轮（产品按设计 fail closed）。测试让第一轮停在 `release_first.wait(timeout=2)`，连发 100 次 `on_reconnect` 后才放行，这段时间全部算进 0.02 s 的期限；负载下超过 20 ms，第一轮就超时，`calls` 停在 1。读代码时其余能让 `calls == 1` 的路径只有第一轮失败一种。
+- 影响：只影响这条测试的读数；产品超时语义按设计。
+- 规避：CI 上重跑失败的作业。
+- 决定：先登记（t1rd 2026-12-08）。倾向只改测试：seam 增加 `reconcile_timeout` 关键字（默认仍 0.02，其他测试不变），本测试给足够大的值；先实测确认机理，先红后绿。不改产品超时语义。
+- 依据：`support.py` 的 `_worker_main_callback_seam`；`entry.py` 的 `_recovery_timing_from_environment` 与 `ReconnectSweepCoordinator` 构造；`sweep.py` 的 `_call_once`；上面 job 日志。
+- 负责人：Lark adapter 生命周期维护者 / CI 稳定性线。登记人：t26d（2026-12-08，t1rd 指派）。
+
+## KP-291 dispatch tick 测试 `test_blocked_harness_reconcile_does_not_stall_dispatch_tick` 偶发超出 0.3 s 墙钟门（CI 实测 0.726 s）
+
+- 现象：`tests/daemon/dispatch/runtime/test_dispatch_runtime_state_owner.py::test_blocked_harness_reconcile_does_not_stall_dispatch_tick` 第 197 行 `assert time.monotonic() - started < 0.3` 失败：`assert (1012.904095436 - 1012.177707053) < 0.3`，约 0.726 s。CI 上见于 dev `ce3f6a0df1` 的同一 push gate run 47874513931 attempt 2，pytest (4)，job 146840657836：`1 failed, 9218 passed, 19 skipped, 12 warnings in 1067.26s (0:17:47)`。attempt 1 同一分片失败的是 KP-290 那条。CI 用 `-n 4 --dist=loadfile`。
+- 读代码的推断（未实测）：测试把 harness 的 reconcile 与 inbox 的 prune 各扣住最长 2 s（`release_*.wait(2)`）。actor 模式下 `src/mobe/core/app/runtime/bridge.py` 的 `on_timer` 把 reconcile 交给 lane 后不等；若 `on_timer` 真被其中之一挡住，耗时应接近 2 s，而不是 0.73 s。`on_timer` 仍同步执行约十个阶段，0.3 s 的墙钟门把这些阶段与线程调度延迟也算了进去。同一文件第 268、346 行也有同样的 0.3 s 门。
+- 影响：只影响这条测试的读数。
+- 规避：CI 上重跑失败的作业。
+- 决定：先登记（t1rd 2026-12-08）。倾向改为确定性写法：断言 `on_timer` 返回时 reconcile 与 prune 还没有返回（各加一个 returned 事件），另给一个远小于 2 s 的宽松上限防挂死；先用受控时序实测（在一个同步阶段睡 0.5 s，旧测试应红、新测试应绿；把 reconcile 改成在 `on_timer` 内同步调用，新旧测试都应红），先红后绿。
+- 依据：`bridge.py` 的 `on_timer`；本条测试第 126–200 行；上面 job 日志。
+- 负责人：调度运行时线 / CI 稳定性线。登记人：t26d（2026-12-08，t1rd 指派）。
