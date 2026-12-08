@@ -19,9 +19,13 @@ from __future__ import annotations
 
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from mobe.core.app.application.onboarding.first_run.port import FirstRunAttemptPort
+from mobe.core.app.application.onboarding.errors import OnboardingGatewayError
+from mobe.core.edge.api.request_catalog.onboarding.state import CallContext, Surface
 from mobe.core.app.application.onboarding.first_run.selection import (
     bound_request_sender,
     reply_reader,
@@ -203,10 +207,21 @@ def test_reopen_bound_request_and_acknowledged_reply_with_verified_subject(tmp_p
         recovered.confirm(SUBJECT, trusted_sender="user:u.ou_0123456789abcdef0123456789abcdef", **confirmation)
     assert different_user.value.code == FIRST_RUN_REPLY_UNVERIFIED
     assert recovered.read(SUBJECT) == bound
+    gateway = SimpleNamespace(first_run_trusted=lambda: ("renamed-owner", SUBJECT))
+    port = FirstRunAttemptPort(gateway, recovered)
+    context = CallContext(
+        surface=Surface(
+            home_binding=str(tmp_path), host_control_session_id="host",
+            view_session_id="local-gui", transport_generation="1",
+        ),
+        phase="serving", caller="local-gui",
+    )
     if can_recover:
-        assert recovered.confirm(SUBJECT, trusted_sender=f"user:u.{OWNER_UID}", **confirmation).reply_message_id == reply_id
+        confirmed = port.confirm(context, **confirmation)
+        assert confirmed["replyMessageId"] == reply_id
+        assert port.confirm(context, **confirmation) == confirmed
     else:
-        with pytest.raises(FirstRunAuthorityError) as changed_uid:
-            recovered.confirm(SUBJECT, trusted_sender=f"user:u.{OWNER_UID}", **confirmation)
+        with pytest.raises(OnboardingGatewayError) as changed_uid:
+            port.confirm(context, **confirmation)
         assert changed_uid.value.code == FIRST_RUN_REPLY_UNVERIFIED
         assert recovered.read(SUBJECT) == bound

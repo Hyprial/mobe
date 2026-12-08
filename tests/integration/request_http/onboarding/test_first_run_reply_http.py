@@ -118,6 +118,11 @@ def test_first_run_http_attempt_requires_its_current_reply(isolation):
             )
             status, _, acknowledged = http.request("POST", "/daemon/request/onboarding.firstRun.confirm", body=params)
             assert status == 200 and acknowledged["result"] == result, acknowledged
+        daemon.stop()
+        daemon.start()
+        with running_http(isolation) as http:
+            status, _, replay = http.request("POST", "/daemon/request/onboarding.firstRun.confirm", body=params)
+            assert status == 200 and replay["result"] == result, replay
             status, _, restored = http.request("POST", "/daemon/request/onboarding.status", body={})
             assert status == 200, restored
             assert restored["result"]["firstRunAttempt"]["state"] == "confirmed"
