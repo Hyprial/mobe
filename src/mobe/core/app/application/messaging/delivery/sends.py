@@ -182,7 +182,7 @@ class _UserDeliveryMixin:
         *,
         preserve_message_id: bool = False,
     ) -> bool:
-        """Deliver an escalation to the specified user.
+        """Escalation delivery to a ``user:<owner>`` target.
 
         This node's owner gets it from the owning agent
         (``_send_report_as_owning_agent``); another owner through the
@@ -197,24 +197,22 @@ class _UserDeliveryMixin:
             raise InboxIoError(
                 str(error), permanent=True, code=ipc_errors.INVALID_ARGUMENT
             ) from error
+        local_owner = canonical_user_uri(self.owner)
         if is_user_id_segment(user_target.owner):
             try:
-                bound_target = self._routine_owner_notification_target()
+                local_owner = self._routine_owner_notification_target()
             except DaemonRequestError as error:
                 raise InboxIoError(str(error), permanent=False, code=error.code) from error
-        else:
-            bound_target = canonical_user_uri(self.owner)
-            preserve_message_id = False
         request = UserDeliveryRequest(
             message_id=message_id,
             idempotency_key=f"workflow-escalate:{message_id}",
             owner=user_target.owner,
-            sender=sender or bound_target,
+            sender=sender or local_owner,
             message=text,
             conversation_id="workflow",
         )
-        local = user_target.uri == bound_target
-        if not (local and preserve_message_id):
+        local = user_target.uri == local_owner
+        if not (local and preserve_message_id and is_user_id_segment(user_target.owner)):
             observe_user_wake(
                 self, "workflow", message_id=request.message_id, sender=request.sender,
                 recipient=recipient, text=text, conversation_id=request.conversation_id,
@@ -250,7 +248,7 @@ class _UserDeliveryMixin:
         message_id: str,
         sender: str,
     ) -> bool:
-        """Select local inbox or remote transport for run/PAC reports.
+        """Delivery-layer ``user:<owner>`` split for run/PAC reports.
 
         Wired into ``InboxDeliveryIoAdapter`` so every report consumer — run
         reports, PAC notifications, legacy workflow effects — shares the one
@@ -312,6 +310,7 @@ class _UserDeliveryMixin:
     ) -> bool:
         """Send one report to this node's owner as its owning agent, else log it."""
 
+        recorded_uid_report = preserve_message_id and is_user_id_segment(request.owner)
         try:
             agent = self.agents.get(sender) if sender else None
         except Exception:  # noqa: BLE001 - an unknown sender owns no report
@@ -320,9 +319,9 @@ class _UserDeliveryMixin:
             agent is None
             or agent.owner != self.owner
             or agent.machine != self.node_id
-            or (preserve_message_id and agent.uri != sender)
+            or (recorded_uid_report and agent.uri != sender)
         ):
-            if preserve_message_id:
+            if recorded_uid_report:
                 raise InboxIoError("the recorded report sender is no longer registered", permanent=False)
             self._log(
                 "warn", "daemon", "workflow.user_report.unsent", **_notice_fields(request)
@@ -347,7 +346,7 @@ class _UserDeliveryMixin:
             else:
                 sent = self.handle("message.send", {**params, "to": [target]}, _trusted_message_origin="daemon")
         except DaemonRequestError as error:
-            route_changed = preserve_message_id and error.code in (
+            route_changed = recorded_uid_report and error.code in (
                 ipc_errors.SENDER_NOT_AUTHENTICATED, ipc_errors.TARGET_UNRESOLVED,
             )
             raise InboxIoError(
