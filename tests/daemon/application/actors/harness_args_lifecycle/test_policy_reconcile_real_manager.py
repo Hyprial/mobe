@@ -14,6 +14,7 @@ once per desired digest, never once per unrelated revision.
 from __future__ import annotations
 
 import shutil
+import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -21,7 +22,11 @@ from typing import Any
 
 import pytest
 
-from mobe.core.domain.cells.reconcile import CellReconcileState, ReconcileMemberPhase
+from mobe.core.domain.cells.reconcile import (
+    CellReconcileState,
+    MemberEffectAction,
+    ReconcileMemberPhase,
+)
 from mobe.core.app.composition.cells import agents as cell_agents
 from mobe.core.app.composition.cells import reconcile as effects_module
 from mobe.core.app.composition.cells import close_cell_runtime
@@ -421,6 +426,7 @@ def test_a_member_kept_unacknowledged_stays_degraded_across_an_unrelated_edit_an
     assert len(launcher.launches) == launches
 
     _stop_and_start_accepted(app)
+    wait_until(lambda: _member(app, cell.cell_id).phase.value != "ready", timeout=30.0)
     wait_until(lambda: _degraded_unacknowledged(app, cell.cell_id)
                and _member(app, cell.cell_id).phase.value == "ready", timeout=30.0)
     time.sleep(1.0)
@@ -481,3 +487,84 @@ def test_a_persistent_digest_difference_restarts_once_per_desired_digest(
     assert len(launcher.launches) == 3
     assert sum(1 for _spec, _options, process in launcher.launches if process.running) == 1
     _manager_healthy(app)
+
+
+def _kept_unacknowledged(app: Any, monkeypatch: pytest.MonkeyPatch) -> tuple[dict[str, bool], Any]:
+    original = base.policy_digest
+    fault = {"on": True}
+
+    def digest(**kwargs: Any) -> str:
+        return "0" * 64 if fault["on"] and kwargs else original(**kwargs)
+
+    monkeypatch.setattr(base, "policy_digest", digest)
+    _start(app)
+    cell = _cell(app, "foo")[2]
+    wait_until(lambda: _degraded_unacknowledged(app, cell.cell_id), timeout=30.0)
+    return fault, cell
+
+
+def _restarted_mid_effect_becomes_active(
+    app: Any, fault: dict[str, bool], cell: Any, held: threading.Event, release: threading.Event
+) -> None:
+    try:
+        _stop_and_start_accepted(app)
+        wait_until(held.is_set, timeout=30.0)
+        fault["on"] = False
+        _stop_and_start_accepted(app)
+    finally:
+        release.set()
+    allow, deny = _template_rules()
+    wait_until(
+        lambda: app._cell_reconcile_coordinator.snapshot(cell.cell_id).state
+        is CellReconcileState.ACTIVE
+        and _member(app, cell.cell_id).policy_digest == _digest(allow, deny),
+        timeout=30.0,
+    )
+    _manager_healthy(app)
+
+
+def test_an_operator_restart_while_an_ensure_is_in_flight_is_rechecked_when_it_settles(
+    real_rig: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, _launcher = real_rig
+    fault, cell = _kept_unacknowledged(app, monkeypatch)
+    held, release = threading.Event(), threading.Event()
+    effects = app._cell_reconcile_effects
+    execute = effects._execute_own
+
+    def execute_own(intent: Any, harnesses: Any, own: Any) -> Any:
+        completion = execute(intent, harnesses, own)
+        if (
+            intent.action is MemberEffectAction.ENSURE
+            and not completion.succeeded
+            and not held.is_set()
+        ):
+            held.set()
+            release.wait(30.0)
+        return completion
+
+    monkeypatch.setattr(effects, "_execute_own", execute_own)
+    _restarted_mid_effect_becomes_active(app, fault, cell, held, release)
+
+
+def test_an_operator_restart_during_reconciles_own_launch_is_rechecked(
+    real_rig: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, _launcher = real_rig
+    fault, cell = _kept_unacknowledged(app, monkeypatch)
+    held, release = threading.Event(), threading.Event()
+    reconcile_starts: list[str] = []
+    start = app._ipc_lifecycle_start
+    caller = threading.current_thread()
+
+    def lifecycle_start(method: str, params: Any, **kwargs: Any) -> Any:
+        started = start(method, params, **kwargs)
+        if threading.current_thread() is not caller and not held.is_set():
+            reconcile_starts.append(method)
+            if len(reconcile_starts) == 2:
+                held.set()
+                release.wait(30.0)
+        return started
+
+    monkeypatch.setattr(app, "_ipc_lifecycle_start", lifecycle_start)
+    _restarted_mid_effect_becomes_active(app, fault, cell, held, release)
