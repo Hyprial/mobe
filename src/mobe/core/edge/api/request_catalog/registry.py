@@ -379,6 +379,7 @@ def _build_registry() -> MethodRegistry:
     from .message.directory import CHAT_DIRECTORY_BINDINGS
     from .message.progress import CHAT_PROGRESS_BINDINGS
     from .message.send import MESSAGE_SEND_BINDINGS, MESSAGE_SEND_KEY_LOOKUP_BINDINGS
+    from .mobile import MOBILE_BINDINGS
     from .network import NETWORK_BINDINGS
     from .maintenance import MAINTENANCE_BINDINGS
     from .daemon.message_lookup import MESSAGE_LOOKUP_BINDINGS
@@ -408,6 +409,7 @@ def _build_registry() -> MethodRegistry:
         BoundMethod(spec, handler, preauthorize=partial(preauthorize, spec.name))
         for spec, handler in USER_KEY_BINDINGS
     )
+    from .identity.binding import device as owner_device
     from .provider_accounts import BINDINGS as account_bindings
 
     owner_keys = (
@@ -420,6 +422,7 @@ def _build_registry() -> MethodRegistry:
         *ADAPTER_AUTHORIZATION_BINDINGS,
         *(BoundMethod(spec, handler) for spec, handler in ADAPTER_REMOVAL_BINDINGS),
         *ADAPTER_ROUTE_BINDINGS,
+        *MOBILE_BINDINGS,
         *NETWORK_BINDINGS, *MESSAGE_LOOKUP_BINDINGS,
         *MAINTENANCE_BINDINGS, *IDENTITY_PRODUCTION_READ_BINDINGS,
         MESSAGE_STATUS_BINDING, MESSAGE_HISTORY_BINDING, MESSAGE_QUERY_BINDING,
@@ -435,6 +438,10 @@ def _build_registry() -> MethodRegistry:
         *ONBOARDING_BINDINGS, *SERVICE_BINDINGS, *ROUTINE_BINDINGS, *ROUTINE_PLAN_BINDINGS, *WORKFLOW_CONTEXT_BINDINGS, *PAC_GC_BINDINGS,
         *CONVERSATION_BINDINGS, *GROUP_BINDINGS, *UPGRADE_BINDINGS, *TELEPORT_BINDINGS,
         *user_keys, *owner_keys,
+        *(BoundMethod(spec, partial(owner_device.handle, mutates=spec.mutates), preauthorize=owner_device.admit)
+          for spec in (owner_device.APPROVE_DEVICE, owner_device.DEVICE_STATUS, owner_device.REGISTER_LOCAL_DEVICE)),
+        *(BoundMethod(spec, handler, preauthorize=owner_device.admit)
+          for spec, handler in (*owner_device.PAIRING_BINDINGS, *owner_device.RECEIVER_BINDINGS)),
         BoundMethod(PROBE_SPEC, probe_handle, preauthorize=probe_admit),
         *(BoundMethod(spec, handler, preauthorize=model_admit) for spec, handler in MODEL_BINDINGS),
     ))

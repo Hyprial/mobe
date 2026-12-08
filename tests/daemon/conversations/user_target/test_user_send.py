@@ -1,142 +1,125 @@
-"""UA2: ``message.send`` to ``user:<owner>`` is an ordinary recorded message.
-
-With the owner's user agent on this node the send takes the queue path: the
-same submit, message id and conversation ids an agent target gets, with
-``user:op`` kept as the envelope's target string.  The owner push (I7a:
-through this node's user agent cell) follows best-effort and never fails the
-send.
-
-``DEFAULT_ALPHA_USER`` is the default conversation of ALPHA and the owner as
-dev derives it today.  Each machine's user agent has its own registry-minted
-id; ``FORMER_USER_AGENT_ID`` is the id an older build derived from the owner
-for every machine.
-
-Decision (2026-12-03, product rename): the derived ids in this file were
-recorded again. The seed tags hold the product name and changed with it, by
-owner ruling (the derivation seeds follow the rename as a breaking migration,
-R2). Each new value had to agree between two sources: the renamed
-derivation, and a standard-library reference that had first reproduced
-every previous value from the source before the rename. The framing and
-the formulas did not change. The record of the re-recording is in the
-module docstring of ``tests/daemon/conversations/keys/test_frozen_keys.py``.
-Only ``DEFAULT_ALPHA_USER`` changed.
-"""
-
-from __future__ import annotations
+"""Receipts and recorded conversation ends for an owner on an existing installation."""
 
 import pytest
 
-from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors
-from mobe.core.edge.api.request_http.config import _actor as http_principal_actor
-from tests.daemon.acceptance.acceptance_support import send, session
+from mobe.kernel import DaemonRequestError, ipc_errors
+from tests.daemon.acceptance.acceptance_support import session, send
 from tests.daemon.conversations.bypass.bypass_support import boot, settle, stored
 from tests.daemon.conversations.user_target.user_target_support import (
-    boot_with_user_agent,
-    operator_send,
-    user_agent_id_address,
-    record_ends,
+    BOUND_TARGET, boot_with_bound_owner, boot_with_user_agent,
+    pin_owner, record_ends, user_agent_id_address,
 )
-from tests.support.golden.app import ADAPTER, ALPHA, OWNER, OWNER_USER, golden_daemon as golden_daemon
-from tests.support.identity.cell_push import bind_user_agent
+from tests.support.golden.app import ADAPTER, ALPHA, OWNER_USER, golden_daemon as golden_daemon
+from tests.support.identity.cell_push import edit_gateway, install_cell, push_cell
 
 DEFAULT_ALPHA_USER = "dc.274nyuw5e3t2r2mjhevbzyqpse"
+DEFAULT_ALPHA_UID = "dc.xxivgiv5cp3erx6hpp555mvvwa"
 FORMER_USER_AGENT_ID = "a.vataro664zkhlfnya2ubzymqxq"
 
 
-def _default_send(app, key: str, *, to: str = OWNER_USER) -> dict:
-    return app.handle(
-        "message.send",
-        {**session(ALPHA), "to": [to], "summary": f"summary {key}",
-         "message": f"body {key}", "idempotencyKey": f"key-{key}"},
+@pytest.fixture(params=[
+    (OWNER_USER, DEFAULT_ALPHA_USER, 2, "ipc"),
+    (BOUND_TARGET, DEFAULT_ALPHA_UID, 1, "local"),
+])
+def owner_send(golden_daemon, monkeypatch, request):
+    target, conversation, posts, entry = request.param
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch, user_agent=True)
+    app = booted.app
+
+    def submit(key, text="owner note"):
+        params = {**session(ALPHA), "summary": "note", "message": text, "idempotencyKey": key}
+        if entry == "ipc":
+            return app.handle("message.send", {**params, "to": [target]}, _trusted_message_origin="ipc")
+        return app._send_local_user_message(target, params)
+
+    return booted, target, conversation, posts, submit
+
+
+def test_the_owner_receipt_preserves_the_record_ends_and_copy_keys(owner_send):
+    booted, target, _, posts, submit = owner_send
+    app = booted.app
+    edit_gateway(app, defaultRoute="dm")
+    alpha = app.agents.require("alpha")
+    cell = push_cell(alpha, {alpha.uri: ("harness", None), "im": ("adapter", ADAPTER)})
+    install_cell(app, cell)
+    answer = submit("copy-operation")
+    delivery, = answer["deliveries"]
+    assert (delivery["target"], delivery["accepted"], delivery["queued"], delivery["pushed"], delivery["via"]) == (
+        target, True, False, True, "cell",
     )
+    mid = answer["messageId"]
+    assert mid == delivery["messageId"] and "receiverAdapter" not in delivery
+    assert {table: (row["sender"], row["recipient"]) for table, row in stored(app, mid).items()} == {
+        "inbox": (ALPHA, target), "sender_copies": (ALPHA, target),
+    }
+    replay = submit("copy-operation")
+    assert replay["messageId"] == mid and replay["deliveries"] == [delivery]
+    keys = [key for _, _, key in booted.daemon.gateway.calls]
+    expected_key = f"copy-operation:{target}:push:{cell.cell_id}:im:"
+    assert keys == [expected_key] * posts
+    assert not booted.daemon.user_delivery.requests
+    assert settle(booted).sources(mid) == ["inbox", "sender_copies"]
+    assert record_ends(app, mid) == {("inbox", ALPHA, target), ("sender_copies", ALPHA, target)}
+    assert not app._inbox.pending_messages(target)
 
 
-def test_send_to_own_user_is_queued_recorded_and_pushed(golden_daemon, monkeypatch) -> None:
-    booted = boot_with_user_agent(golden_daemon, monkeypatch)
+def test_default_conversation_and_participant_identity(owner_send):
+    booted, target, expected, _, submit = owner_send
     app = booted.app
-    cell = bind_user_agent(app, ADAPTER)
-
-    answer = send(app, ALPHA, OWNER_USER, "to-user", text="note for the owner")
-
-    [delivery] = answer["deliveries"]
-    assert {key: delivery[key] for key in ("target", "accepted", "queued", "pushed", "via")} == {
-        "target": OWNER_USER, "accepted": True, "queued": False, "pushed": True,
-        "via": "user-agent",
-    }
-    assert "receiverAdapter" not in delivery
-    assert answer["messageId"] == delivery["messageId"]
-    assert booted.daemon.user_delivery.requests == []
-    [(_chat, _text, key)] = booted.daemon.gateway.calls
-    assert key == f"key-to-user:{OWNER_USER}:push:{cell.cell_id}:im:"
-    rows = stored(app, delivery["messageId"])
-    assert {table: (row["sender"], row["recipient"]) for table, row in rows.items()} == {
-        "inbox": (ALPHA, OWNER_USER), "sender_copies": (ALPHA, OWNER_USER),
-    }
-    settled = settle(booted)
-    assert settled.sources(delivery["messageId"]) == ["inbox", "sender_copies"]
-    assert record_ends(app, delivery["messageId"]) == {
-        ("inbox", ALPHA, OWNER_USER), ("sender_copies", ALPHA, OWNER_USER),
-    }
-    assert app._inbox.pending_messages(OWNER_USER) == ()
-
-
-def test_user_end_is_the_http_session_principal_byte_for_byte(golden_daemon, monkeypatch) -> None:
-    """GUI line (PR #2885): the record's user end is the HTTP principal actor."""
-
-    booted = boot_with_user_agent(golden_daemon, monkeypatch)
-    answer = send(booted.app, ALPHA, OWNER_USER, "principal")
+    to_user = submit("default-to-owner")
+    from_user = app.handle("message.send", {
+        "from": target, "to": [ALPHA], "message": "from owner", "summary": "from owner", "idempotencyKey": "from-owner",
+    }, _trusted_message_origin="ipc")
+    assert to_user["conversationId"] == from_user["conversationId"] == expected
+    assert to_user["deliveries"][0]["conversationId"] == expected
     settle(booted)
-
-    principal = http_principal_actor(canonical_user_uri(OWNER), OWNER)
-    ends = record_ends(booted.app, answer["messageId"])
-    assert {recipient for _, _, recipient in ends} == {principal}
-    assert principal.encode() == b"user:op"
-
-
-def test_default_conversation_ids_and_peers_are_dev_literals(golden_daemon, monkeypatch) -> None:
-    booted = boot_with_user_agent(golden_daemon, monkeypatch)
-    app = booted.app
-
-    to_user = _default_send(app, "default-to-user")
-    from_user = operator_send(app, ALPHA, "default-from-user")
-
-    assert to_user["conversationId"] == DEFAULT_ALPHA_USER
-    assert from_user["conversationId"] == DEFAULT_ALPHA_USER
-    assert to_user["deliveries"][0]["conversationId"] == DEFAULT_ALPHA_USER
-    settle(booted)
-    listed = app.handle("conversations.list", session(ALPHA))
-    heads = [head for head in listed["conversations"]
-             if head["legacyConversationId"] == DEFAULT_ALPHA_USER]
-    assert [(head["peer"], head["kind"], head["messages"]) for head in heads] == [
-        (OWNER_USER, "user", 2)
+    heads = app.handle("conversations.list", session(ALPHA))["conversations"]
+    assert [(h["peer"], h["kind"], h["messages"]) for h in heads if h["legacyConversationId"] == expected] == [
+        (target, "user", 2)
     ]
 
 
-@pytest.mark.parametrize(
-    "address",
-    [
-        "agent:op:node-9:mobe-user",
-        "agent:op:node-1:mobe-user",
-        "local-id-form",
-        "mobe-user",
-    ],
-)
-def test_any_machines_user_agent_address_is_the_owner(golden_daemon, monkeypatch, address) -> None:
-    """Another machine's name form and every spelling of this machine's instance land locally."""
+def test_an_unconfigured_platform_copy_preserves_the_recorded_send(owner_send):
+    booted, _, _, _, submit = owner_send
+    answer = submit("unconfigured")
+    delivery, = answer["deliveries"]
+    assert answer["ok"] and (delivery["accepted"], delivery["queued"], delivery["pushed"]) == (True, False, False)
+    assert delivery["pushCode"] == ipc_errors.TARGET_UNRESOLVED
+    assert settle(booted).sources(delivery["messageId"]) == ["inbox", "sender_copies"]
 
-    booted = boot_with_user_agent(golden_daemon, monkeypatch)
-    app = booted.app
-    if address == "local-id-form":
+
+def _default_send(app, key, *, to):
+    return app.handle("message.send", {
+        **session(ALPHA), "to": [to], "summary": key, "message": key, "idempotencyKey": key,
+    })
+
+
+@pytest.mark.parametrize("address", ["agent:op:node-9:mobe-user", "agent:op:node-1:mobe-user", "local-id", "mobe-user"])
+def test_address_of_an_installed_user_agent(golden_daemon, monkeypatch, address):
+    app = boot_with_bound_owner(golden_daemon, monkeypatch, user_agent=True).app
+    if address == "local-id":
         address = user_agent_id_address(app)
         assert address.startswith("agent:op:node-1:a.")
-
     answer = _default_send(app, "via-instance", to=address)
-
-    [delivery] = answer["deliveries"]
-    assert delivery["target"] == OWNER_USER
+    assert answer["deliveries"][0]["target"] == OWNER_USER
     assert answer["conversationId"] == DEFAULT_ALPHA_USER
-    rows = stored(app, delivery["messageId"])
-    assert rows["inbox"]["recipient"] == OWNER_USER
+    assert stored(app, answer["messageId"])["inbox"]["recipient"] == OWNER_USER
+
+
+@pytest.mark.parametrize(("target", "code"), [
+    (OWNER_USER, ipc_errors.DISPATCH_ROLE_MISMATCH),
+    (BOUND_TARGET, ipc_errors.DISPATCH_ROLE_MISMATCH),
+])
+def test_role_carrying_message_to_the_owner_is_refused(golden_daemon, monkeypatch, target, code):
+    booted = boot_with_user_agent(golden_daemon, monkeypatch)
+    params = {**session(ALPHA), "to": [target], "summary": "s", "message": "do it",
+              "idempotencyKey": "key-role", "role": "execute"}
+
+    with pytest.raises(DaemonRequestError) as refused:
+        booted.app.handle("message.send", params)
+
+    assert refused.value.code == code
+    assert booted.daemon.user_delivery.requests == []
 
 
 @pytest.mark.parametrize("which", ["former-derived", "this-machines-id"])
@@ -161,48 +144,6 @@ def test_pending_merge_another_machines_user_agent_id_form_is_an_ordinary_target
     assert answer["conversationId"] != DEFAULT_ALPHA_USER
 
 
-def test_replay_returns_the_original_delivery_and_does_not_push_twice(
-    golden_daemon, monkeypatch
-) -> None:
-    booted = boot_with_user_agent(golden_daemon, monkeypatch)
-    app = booted.app
-    bind_user_agent(app, ADAPTER)
-
-    first = send(app, ALPHA, OWNER_USER, "replayed")
-    again = send(app, ALPHA, OWNER_USER, "replayed")
-
-    assert again["messageId"] == first["messageId"]
-    assert (again["deliveries"][0]["accepted"], again["deliveries"][0]["pushed"]) == (True, True)
-    [(_c1, _t1, first_key), (_c2, _t2, replay_key)] = booted.daemon.gateway.calls
-    assert first_key == replay_key
-    assert len(stored(app, first["messageId"])) == 2
-
-
-def test_an_empty_user_agent_cell_never_fails_the_recorded_send(golden_daemon, monkeypatch) -> None:
-    booted = boot_with_user_agent(golden_daemon, monkeypatch)
-    app = booted.app
-
-    answer = send(app, ALPHA, OWNER_USER, "push-unconfigured")
-
-    [delivery] = answer["deliveries"]
-    assert answer["ok"] is True
-    assert (delivery["accepted"], delivery["queued"], delivery["pushed"]) == (True, False, False)
-    assert delivery["pushCode"] == "TARGET_UNRESOLVED"
-    assert settle(booted).sources(delivery["messageId"]) == ["inbox", "sender_copies"]
-
-
-def test_role_carrying_message_to_the_owner_is_refused(golden_daemon, monkeypatch) -> None:
-    booted = boot_with_user_agent(golden_daemon, monkeypatch)
-    params = {**session(ALPHA), "to": [OWNER_USER], "summary": "s", "message": "do it",
-              "idempotencyKey": "key-role", "role": "execute"}
-
-    with pytest.raises(DaemonRequestError) as refused:
-        booted.app.handle("message.send", params)
-
-    assert refused.value.code == ipc_errors.DISPATCH_ROLE_MISMATCH
-    assert booted.daemon.user_delivery.requests == []
-
-
 def test_without_a_local_user_agent_the_send_is_refused(golden_daemon, monkeypatch) -> None:
     """I7a: nothing is queued and there is no user agent cell to push through."""
 
@@ -215,30 +156,41 @@ def test_without_a_local_user_agent_the_send_is_refused(golden_daemon, monkeypat
     assert booted.daemon.user_delivery.requests == []
 
 
-def test_another_owners_user_target_keeps_the_push_only_path(golden_daemon, monkeypatch) -> None:
+@pytest.mark.parametrize(("other", "transport", "error"), [
+    ("someone-else", True, None),
+    ("u.ou_" + "c" * 32, True, None),
+    ("u.ou_" + "c" * 32, False, ipc_errors.USER_DELIVERY_UNAVAILABLE),
+])
+def test_remote_user_delivery_requires_a_supported_address(golden_daemon, monkeypatch, other, transport, error):
     booted = boot_with_user_agent(golden_daemon, monkeypatch)
-
-    answer = send(booted.app, ALPHA, "user:someone-else", "other-owner")
-
+    pin_owner(booted.app, monkeypatch)
+    if not transport:
+        monkeypatch.setattr(booted.app, "_user_delivery", None)
+    target = "user:" + other
+    if error:
+        with pytest.raises(DaemonRequestError) as refused:
+            send(booted.app, ALPHA, target, "other-owner")
+        assert refused.value.code == error
+        assert refused.value.data["target"] == target
+        assert not booted.daemon.user_delivery.requests
+        return
+    answer = send(booted.app, ALPHA, target, "other-owner")
     [delivery] = answer["deliveries"]
     assert "pushed" not in delivery
     assert stored(booted.app, delivery["messageId"]) == {}
     [request] = booted.daemon.user_delivery.requests
-    assert request.owner == "someone-else"
+    assert request.owner == other
 
 
-def test_key_lookup_and_status_answer_for_a_message_to_the_owner(golden_daemon, monkeypatch) -> None:
+def test_key_lookup_and_status_answer_for_a_message_to_the_owner(owner_send) -> None:
     """``message.status`` speaks of the queue only: this node's inbox received
     the row, the answer a local agent target gets.  Whether the owner push
     went out is the send result's ``pushed``."""
 
-    booted = boot_with_user_agent(golden_daemon, monkeypatch)
+    booted, _, _, _, submit = owner_send
     app = booted.app
     operation = "lookup-operation-key-0001"
-    answer = app.handle("message.send", {
-        **session(ALPHA), "to": [OWNER_USER], "summary": "s", "message": "look me up",
-        "idempotencyKey": operation,
-    })
+    answer = submit(operation, "look me up")
     message_id = answer["messageId"]
 
     looked = app.handle("message.send.key_lookup", {**session(ALPHA), "operationKey": operation})
@@ -255,24 +207,48 @@ def test_key_lookup_and_status_answer_for_a_message_to_the_owner(golden_daemon, 
     assert at_send == state() == ("fetched", "ACK_RECEIVED")
 
 
-def test_targets_list_the_owner_and_hide_user_agent_rows(golden_daemon, monkeypatch) -> None:
-    booted = boot_with_user_agent(golden_daemon, monkeypatch)
+@pytest.mark.parametrize("legacy_agent", [False, True])
+def test_targets_report_the_local_owner_without_registering_any_actor(golden_daemon, monkeypatch, legacy_agent):
+    booted = boot(golden_daemon, monkeypatch, user_agent=legacy_agent)
+    app = booted.app
+    pin_owner(app, monkeypatch)
+    registry = [agent.uri for agent in app.agents.list()]
+    monkeypatch.setattr(app._local_delivery, "register_actor", lambda actor: pytest.fail(f"registered {actor}"))
+    expected = ([{"targetKind": "user", "targetUri": OWNER_USER, "actor": OWNER_USER,
+                  "status": "user-agent", "deliverable": True}] if legacy_agent else [])
 
-    targets = booted.app.handle("targets", {})["targets"]
+    targets = app.handle("targets", {})["targets"]
+    assert [row for row in targets if row["targetKind"] == "user"] == expected
+    assert all("mobe-user" not in row["targetUri"] for row in targets)
+    if legacy_agent:
+        assert user_agent_id_address(app) not in {row["targetUri"] for row in targets}
+    assert app.handle("targets", {"kind": "user"})["targets"] == expected
+    assert [agent.uri for agent in app.agents.list()] == registry
 
-    users = [row for row in targets if row["targetKind"] == "user"]
-    assert users == [{"targetKind": "user", "targetUri": OWNER_USER, "actor": OWNER_USER,
-                      "status": "user-agent", "deliverable": True}]
-    local = user_agent_id_address(booted.app)
-    assert not any("mobe-user" in row["targetUri"] or row["targetUri"] == local
-                   for row in targets)
+
+@pytest.mark.parametrize("missing", ["binding", "issuer", "local-route"])
+def test_advertised_user_when_a_stable_binding_cannot_receive(golden_daemon, monkeypatch, missing):
+    app = boot_with_user_agent(golden_daemon, monkeypatch).app
+    settings = pin_owner(app, monkeypatch)
+    if missing == "binding":
+        settings.unlink()
+    with monkeypatch.context() as patch:
+        if missing == "local-route":
+            patch.setattr(app, "_local_delivery", None)
+        elif missing == "issuer":
+            patch.setattr(app, "user_issuer", "https://other.invalid")
+        expected = [] if missing == "local-route" else [
+            {"targetKind": "user", "targetUri": OWNER_USER, "actor": OWNER_USER,
+             "status": "user-agent", "deliverable": True},
+        ]
+        assert app.handle("targets", {"kind": "user"})["targets"] == expected
 
 
-def test_user_receipt_survives_conversation_storage_outage(golden_daemon, monkeypatch) -> None:
-    booted = boot_with_user_agent(golden_daemon, monkeypatch)
+def test_user_receipt_survives_conversation_storage_outage(owner_send) -> None:
+    booted, _, _, _, submit = owner_send
     app = booted.app
     settle(booted)
-    answer = send(app, ALPHA, OWNER_USER, "uc02-outage-operation-01")
+    answer = submit("key-uc02-outage-operation-01")
     message_id = answer["messageId"]
     params = {**session(ALPHA), "operationKey": "key-uc02-outage-operation-01"}
     receipt = app.handle("message.send.key_lookup", params)

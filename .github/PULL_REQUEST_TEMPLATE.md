@@ -1,6 +1,6 @@
 <!-- Required first line: replace <URI> with the submitting agent's URI. The
      first non-empty line after this comment (and the BOM/whitespace) must be
-     `Submitted-by: agent:<URI>`; Forgejo's author is the shared account, so
+     `Submitted-by: agent:<URI>`; the PR author account can be shared, so
      the body is the only place the submitting agent's identity can live.
      scripts/ci/check_pr_hygiene.py submitted-by enforces this: a PR created
      after the transition cutoff fails with `missing` or
@@ -16,7 +16,7 @@ Submitted-by: agent:<URI>
      contract-impact is per line too: use
          Contract-Impact: <why this release is safe>
      only when published field semantics change without a same-PR `contract/`
-     sync. See .agents/skills/forgejo-ops/SKILL.md. -->
+     sync. See AGENTS.md, section 提交与 PR. -->
 
 ## Summary
 
@@ -25,6 +25,22 @@ Submitted-by: agent:<URI>
 ## Evidence
 
 <!-- Separate measured results from inference and unverified assumptions. -->
+
+## Architecture
+
+<!-- Required when the architecture review reads this PR: it changes src/mobe/,
+     a declared generated output or scripts/ci/architecture-review-generated.json,
+     or the body has an /architecture-review replay declaration.
+     scripts/ci/check_pr_hygiene.py architecture-section (pr-hygiene) checks that
+     each key below has a value; write 无 when it does not apply. Over the
+     review budget the model reviews against this section instead of the diff.
+     Editing the body reruns pr-hygiene only. -->
+
+- 模块与公共面：
+- 边界账本：
+- 生成物：
+- 契约影响：
+- actor turn 等待：
 
 ## Local gates:
 

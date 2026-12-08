@@ -1,58 +1,95 @@
-"""A real daemon start runs the user agent ensure after ``daemon.ready``.
-
-An isolated home with an owner and no agents (the upgrade path): the ensure
-creates this machine's user agent; ``agent.list`` hides it by default and
-shows it with ``includeUserAgent: true``.  Live test: it
-starts a real daemon, so it runs in CI, not on a developer machine.
-"""
-
-from __future__ import annotations
+"""Inspect the inclusive registry and replay a self-send across two real daemon processes."""
 
 import json
-import shutil
-import tempfile
-import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from tempfile import TemporaryDirectory
 
+from mobe.core.domain.cells.kinds.agent import AgentRegistry
 from mobe.core.domain.cells.user_agent import USER_AGENT_NAME
-from tests.daemon.channels.mcp.lifecycle.test_mcp_channel_owner_migration_e2e import IsolatedHarness
+from tests.daemon.channels.mcp.lifecycle.test_mcp_channel_owner_migration_e2e import (
+    IsolatedHarness, _blocking_wait_until,
+)
+from tests.daemon.onboarding.wire.wire_support import commit_test_account
 from tests.support.runtime._tmp import mobe_test_tmp_root
 
 OWNER = "ua-owner"
+SUBJECT = "ou_" + "7" * 32
+TARGET = "user:" + OWNER
+EXPECTED_AGENTS = frozenset({USER_AGENT_NAME})
 
 
-def _events(harness: IsolatedHarness) -> list[dict[str, Any]]:
-    log = harness.state / "logs" / "daemon.jsonl"
-    if not log.exists():
-        return []
-    return [json.loads(line) for line in log.read_text().splitlines() if line.strip()]
-
-
-def test_a_started_daemon_runs_the_ensure_after_ready() -> None:
-    root = Path(tempfile.mkdtemp(dir=mobe_test_tmp_root(), prefix="mobe-user-agent-"))
-    harness = IsolatedHarness(root)
-    harness.write_owner(OWNER)
+@contextmanager
+def _serving(harness):
     try:
         harness.start_daemon()
-        deadline = time.monotonic() + 30.0
-        names: list[str] = []
-        while time.monotonic() < deadline:
-            names = [str(item.get("event")) for item in _events(harness)]
-            if any(name.startswith("user_agent.") for name in names):
-                break
-            time.sleep(0.2)
-        outcome = [name for name in names if name.startswith("user_agent.")]
-        assert outcome, names[-20:]
-        assert names.index("daemon.ready") < names.index(outcome[0])
-        assert outcome[0] == "user_agent.created"
-        assert USER_AGENT_NAME not in {
-            row["actor"] for row in harness.ipc("agent.list", {})["agents"]
-        }
-        listed = harness.ipc("agent.list", {"includeUserAgent": True})
-        rows = {row["actor"]: row for row in listed["agents"]}
-        assert rows[USER_AGENT_NAME]["capabilities"] == {"template": "user"}
+        yield
     finally:
         if harness.daemon is not None:
             harness.stop_daemon()
-        shutil.rmtree(root, ignore_errors=True)
+
+
+def _assert_registry_and_work(harness):
+    database = harness.state / "agents.sqlite3"
+    assert database.is_file()
+    assert AgentRegistry.local_names(database) == EXPECTED_AGENTS
+    assert harness.ipc("agent.list", {})["agents"] == []
+    operator = {"actor": "user:" + OWNER, "all": True}
+    assert harness.ipc("routine.list", operator)["routines"] == []
+    assert harness.ipc("workflow.list", operator)["runs"] == []
+
+
+def _events(harness):
+    log = harness.state / "logs" / "daemon.jsonl"
+    if not log.exists():
+        return []
+    return [json.loads(line)["event"] for line in log.read_text().splitlines() if line.strip()]
+
+
+def test_owner_only_home_starts_with_its_public_agent_inventory():
+    with TemporaryDirectory(dir=mobe_test_tmp_root(), prefix="uc11-") as directory:
+        harness = IsolatedHarness(Path(directory))
+        harness.write_owner(OWNER)
+        with _serving(harness):
+            _blocking_wait_until(lambda: any(e.startswith("user_agent.") for e in _events(harness)))
+            events = _events(harness)
+            first = next(e for e in events if e.startswith("user_agent."))
+            assert first == "user_agent.created" and events.index("daemon.ready") < events.index(first)
+            assert harness.ipc("agent.get", {"name": USER_AGENT_NAME})["agent"]["capabilities"] == {"template": "user"}
+            _assert_registry_and_work(harness)
+
+
+def test_a_bound_daemon_restarts_with_the_same_self_send_and_assert_registry_and_work() -> None:
+    with TemporaryDirectory(dir=mobe_test_tmp_root(), prefix="uc11-") as directory:
+        harness = IsolatedHarness(Path(directory))
+        harness.environment.pop("MOBE_USER_ID", None)
+        commit_test_account(harness.home, owner=OWNER, issuer="https://issuer.invalid", user_id=SUBJECT)
+        params = {
+            "from": TARGET, "to": [TARGET], "summary": "remember", "message": "remember",
+            "idempotencyKey": "self-send-before-restart",
+        }
+        with _serving(harness):
+            _blocking_wait_until(lambda: "user_agent.created" in _events(harness))
+            _assert_registry_and_work(harness)
+            sent = harness.ipc("message.send", params)
+            delivery, = sent["deliveries"]
+            assert delivery["target"] == TARGET and delivery["accepted"] and not delivery["queued"]
+            query = {"from": TARGET, "conversationId": sent["conversationId"]}
+            _blocking_wait_until(lambda: bool(harness.ipc("message.history", query)["entries"]))
+            entry, = harness.ipc("message.history", query)["entries"]
+            assert (entry["messageId"], entry["from"], entry["to"], entry["message"]) == (
+                delivery["messageId"], TARGET, TARGET, "remember",
+            )
+            _assert_registry_and_work(harness)
+        with _serving(harness):
+            _assert_registry_and_work(harness)
+            replay = harness.ipc("message.send", params)
+            assert replay["deliveries"] == sent["deliveries"]
+            assert replay["conversationId"] == sent["conversationId"]
+            assert harness.ipc("message.history", query)["entries"] == [entry]
+            status = harness.ipc("message.status", {"from": TARGET, "messageId": entry["messageId"]})
+            record, = status["records"]
+            assert (status["state"], record["messageId"], record["reason"]) == (
+                "fetched", entry["messageId"], "ACK_RECEIVED",
+            )
+            _assert_registry_and_work(harness)

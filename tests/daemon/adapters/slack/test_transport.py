@@ -7,12 +7,10 @@ import httpx
 import pytest
 import websockets
 
-from mobe.core.edge.adapters.platform.common.transport import (
-    HttpEffectState,
-    ResourceCloseState,
-)
+from mobe.core.runtime.ports import HttpEffectState, ResourceCloseState
 from mobe.core.edge.adapters.platform.slack import HttpxSlackTransport, SlackCredentials
 from mobe.core.edge.adapters.platform.slack.errors import SlackProtocolError
+from mobe.core.edge.adapters.platform.common.transport import HttpxTransportEffects
 
 from .support import APP_TOKEN, BOT_TOKEN, read_request, send_json
 
@@ -50,7 +48,10 @@ def test_real_loopback_http_uses_distinct_tokens_and_never_puts_them_in_urls(
 
         server = await asyncio.start_server(handler, "127.0.0.1", 0)
         port = server.sockets[0].getsockname()[1]
-        transport = HttpxSlackTransport(api_base_url=f"http://127.0.0.1:{port}/api")
+        transport = HttpxSlackTransport(
+            effects=HttpxTransportEffects(),
+            api_base_url=f"http://127.0.0.1:{port}/api",
+        )
         credentials = SlackCredentials(BOT_TOKEN, APP_TOKEN)
         try:
             assert (await transport.authenticate(credentials))["team_id"] == "T1"
@@ -95,6 +96,7 @@ def test_effecting_response_outcomes_preserve_unknown_and_retry_after_seconds(
         port = server.sockets[0].getsockname()[1]
         settled = []
         transport = HttpxSlackTransport(
+            effects=HttpxTransportEffects(),
             api_base_url=f"http://127.0.0.1:{port}/api", settle=settled.append
         )
         transport.bind_credentials(SlackCredentials(BOT_TOKEN, APP_TOKEN))
@@ -146,6 +148,7 @@ def test_post_body_read_timeout_is_unknown_and_deprecated_upload_is_forbidden(
             timeout=0.02, trust_env=False, follow_redirects=False
         )
         transport = HttpxSlackTransport(
+            effects=HttpxTransportEffects(),
             client=client, api_base_url=f"http://127.0.0.1:{port}/api"
         )
         transport.bind_credentials(SlackCredentials(BOT_TOKEN, APP_TOKEN))
@@ -183,7 +186,10 @@ def test_real_connect_failure_before_body_admission_is_retryable(
         port = server.sockets[0].getsockname()[1]
         server.close()
         await server.wait_closed()
-        transport = HttpxSlackTransport(api_base_url=f"http://127.0.0.1:{port}/api")
+        transport = HttpxSlackTransport(
+            effects=HttpxTransportEffects(),
+            api_base_url=f"http://127.0.0.1:{port}/api",
+        )
         transport.bind_credentials(SlackCredentials(BOT_TOKEN, APP_TOKEN))
         try:
             outcome = await transport.call(
@@ -218,6 +224,7 @@ def test_real_websocket_generation_ack_remote_close_and_reconnect_keeps_client_o
             url = f"ws://127.0.0.1:{port}/socket"
             client = httpx.AsyncClient(trust_env=False, follow_redirects=False)
             transport = HttpxSlackTransport(
+                effects=HttpxTransportEffects(),
                 client=client,
                 api_base_url="http://127.0.0.1:1/api",
                 allow_insecure_loopback=True,
@@ -266,6 +273,7 @@ def test_real_websocket_no_close_frame_is_normalized_as_transport_loss(
             port = server.sockets[0].getsockname()[1]
             url = f"ws://127.0.0.1:{port}/socket"
             transport = HttpxSlackTransport(
+                effects=HttpxTransportEffects(),
                 allow_insecure_loopback=True, socket_url_override=url
             )
             credentials = SlackCredentials(BOT_TOKEN, APP_TOKEN)

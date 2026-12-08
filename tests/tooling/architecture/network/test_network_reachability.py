@@ -108,6 +108,34 @@ def test_transitive_ipc_to_transport_path_is_reported(tmp_path: Path) -> None:
     assert violation["path"][-1] == violation["boundary"]
 
 
+def test_injected_orgfs_reaches_storage_implementations_with_a_common_method_name(tmp_path: Path) -> None:
+    _fixture(tmp_path)
+    _write(tmp_path, "src/mobe/core/edge/api/ipc/router.py", """
+        class _IpcDispatchMixin:
+            def handle(self):
+                return self._ipc_org_spaces()
+        """)
+    _write(tmp_path, "src/mobe/core/domain/cells/kinds/org/network/service.py", """
+        class OrgNetworkService:
+            def _ipc_org_spaces(self):
+                return self._fs.spaces()
+        """)
+    _write(tmp_path, "src/mobe/core/edge/adapters/storage/replicated_spaces/extra.py", """
+        class ExtraStorage:
+            def spaces(self):
+                return self._session.put("key", b"value")
+        """)
+    unrelated = "\n".join(f"class Other{i}:\n    def spaces(self): return ()" for i in range(9))
+    _write(tmp_path, "src/mobe/core/app/other_spaces.py", unrelated)
+
+    report = GATE.scan(tmp_path, baseline=frozenset())
+
+    assert any(
+        any(step.endswith("extra.ExtraStorage.spaces") for step in finding["path"])
+        for finding in report["violations"]
+    )
+
+
 def test_baseline_suppresses_only_the_exact_known_path(tmp_path: Path) -> None:
     _fixture(tmp_path)
     first = GATE.scan(tmp_path, baseline=frozenset())
@@ -132,6 +160,116 @@ def test_stale_baseline_entry_fails_until_review_removes_it(tmp_path: Path) -> N
     assert {row["kind"] for row in report["violations"]} == {"stale-baseline"}
 
 
+def _typed_fixture(root: Path, *, entry: str, owner: str, extra: str = "") -> None:
+    _write(root, "src/mobe/core/edge/api/ipc/router.py", """
+        class _IpcDispatchMixin:
+            def handle(self):
+                return self._ipc_release()
+        """)
+    _write(root, "src/mobe/core/app/owner.py", "from typing import Protocol\n\n" + textwrap.dedent(owner) + extra)
+    _write(root, "src/mobe/core/app/release.py", f"""
+        from dataclasses import dataclass
+        from mobe.core.app.owner import Owner
+
+        @dataclass
+        class Holder:
+            owner: Owner | None = None
+
+            def release(self):
+                self.owner.unbind("target")
+
+        def by_parameter(owner: "Owner"):
+            owner.unbind("target")
+
+        class ReleaseMixin:
+            def _ipc_release(self):
+                return {entry}
+        """)
+    _write(root, "src/mobe/core/app/endpoints.py", """
+        class Endpoints:
+            def unbind(self, peer):
+                return self._session.put("key", b"value")
+        """)
+    _write(root, "src/mobe/core/edge/adapters/transport/transport/zenoh/transport.py", """
+        class ZenohTransport:
+            def put(self, key, payload):
+                return None
+        """)
+
+
+CONCRETE_OWNER = """
+class Owner:
+    def unbind(self, target):
+        return None
+"""
+
+
+def test_annotated_receivers_resolve_to_their_class_instead_of_every_same_named_method(
+    tmp_path: Path,
+) -> None:
+    for entry in ("by_parameter(None)", "self._holder.release()"):
+        _typed_fixture(tmp_path, entry=entry, owner=CONCRETE_OWNER)
+
+        report = GATE.scan(tmp_path, baseline=frozenset())
+
+        assert report["status"] == "PASS", (entry, report["violations"])
+
+
+def test_annotated_receivers_stay_conservative_when_the_class_may_dispatch_elsewhere(
+    tmp_path: Path,
+) -> None:
+    owners = {
+        "protocol": "class Owner(Protocol):\n    def unbind(self, target):\n        ...\n",
+        "subclassed": CONCRETE_OWNER + "\n\nclass Special(Owner):\n    def unbind(self, target):\n        return 1\n",
+        "inherited": "class Owner(Base):\n    def other(self):\n        return None\n",
+        "abstract": "class Owner:\n    def unbind(self, target):\n        raise NotImplementedError\n",
+    }
+    for label, owner in owners.items():
+        for entry in ("by_parameter(None)", "self._holder.release()"):
+            _typed_fixture(tmp_path, entry=entry, owner=owner)
+
+            report = GATE.scan(tmp_path, baseline=frozenset())
+
+            boundaries = {row.get("boundary", "") for row in report["violations"]}
+            assert any(name.endswith("ZenohTransport.put") for name in boundaries), (label, entry)
+
+
+def test_annotations_follow_package_reexports_to_the_defining_class(tmp_path: Path) -> None:
+    for label, extra, expected in (
+        ("concrete", "", "PASS"),
+        ("subclassed", "\nfrom mobe.core.app.owner import Owner\n\n\nclass Special(Owner):\n"
+                       "    def unbind(self, target):\n        return 1\n", "FAIL"),
+    ):
+        case = tmp_path / label
+        for entry in ("by_parameter(None)", "self._holder.release()"):
+            _typed_fixture(case, entry=entry, owner="")
+            (case / "src/mobe/core/app/owner.py").unlink()
+            _write(case, "src/mobe/core/app/owner/__init__.py", "from .ports import Owner as Owner\n")
+            _write(case, "src/mobe/core/app/owner/ports.py", CONCRETE_OWNER)
+            _write(case, "src/mobe/core/app/special.py", extra)
+
+            report = GATE.scan(case, baseline=frozenset())
+
+            assert report["status"] == expected, (label, entry, report["violations"])
+
+
+def test_configured_boundary_without_a_definition_fails(tmp_path: Path, monkeypatch) -> None:
+    _fixture(tmp_path)
+    present = "mobe.core.edge.adapters.transport.transport.zenoh.transport.ZenohTransport.put"
+    retired = "mobe.core.domain.retired.client.RetiredClient.call"
+    monkeypatch.setattr(GATE, "BOUNDARIES", frozenset({present, retired}))
+    known = frozenset(row["fingerprint"] for row in GATE.scan(tmp_path, baseline=frozenset())["violations"])
+
+    report = GATE.scan(tmp_path, baseline=known, require_boundaries=True)
+
+    assert report["status"] == "FAIL"
+    assert report["missingBoundaryCount"] == 1
+    assert report["violations"] == [{"kind": "missing-boundary", "boundary": retired}]
+    assert GATE.scan(tmp_path, baseline=known)["status"] == "PASS"
+    monkeypatch.setattr(GATE, "BOUNDARIES", frozenset({present}))
+    assert GATE.scan(tmp_path, baseline=known, require_boundaries=True)["status"] == "PASS"
+
+
 def test_checked_in_baseline_keeps_repository_gate_green() -> None:
     completed = subprocess.run(
         [sys.executable, str(SCRIPT), "--root", str(ROOT)],
@@ -145,8 +283,10 @@ def test_checked_in_baseline_keeps_repository_gate_green() -> None:
     assert report["ipcRoots"] == ["mobe.core.edge.api.ipc.router._IpcDispatchMixin.handle"]
     functions, _, errors = GATE._load(ROOT)
     assert not errors
-    assert RETIRED_CASDOOR_BOUNDARIES.isdisjoint(functions)
-    assert report["configuredBoundaryCount"] >= 47 - len(RETIRED_CASDOOR_BOUNDARIES)
+    assert RETIRED_CASDOOR_BOUNDARIES.isdisjoint(functions.keys() | GATE.BOUNDARIES)
+    assert report["missingBoundaryCount"] == 0
+    assert report["configuredBoundaryCount"] == len(GATE.BOUNDARIES) >= 47 - len(RETIRED_CASDOOR_BOUNDARIES)
+    assert "mobe.core.edge.services.forwarding.authority.ForwardingControllerAuthority._call" in GATE.BOUNDARIES
     baseline = json.loads(BASELINE.read_text())["violations"]
     assert report["knownViolationCount"] == len(baseline) > 0
 
@@ -321,6 +461,11 @@ REVIEWED_CORE_LAYOUT_FINGERPRINTS = (
     "fe1c1a3e1e585a0622f50218b09014024627743cb6e234ade27d48a17cee7b76",
     "e71eecdb24730a9096de961f36a74f3510ced6371cff5c9c64867baea5181d64",
 )
+RETIRED_TYPED_RECEIVER_ALIASES = frozenset({
+    "7f03a354eb75535d33b4285af325888ad9004a51f2e6f92c09110c015dbdb424",
+    "b64ffa1519c722bc5e57f1a7cc13bb71ee05c682d67769c5fa7114a028061f07",
+    "e71eecdb24730a9096de961f36a74f3510ced6371cff5c9c64867baea5181d64",
+})
 BASELINE = ROOT / "scripts/ci/network-reachability-baseline.json"
 PRE_RENAME_REFS = ("HEAD^1", "origin/dev", "0ca475467e")
 
@@ -348,15 +493,19 @@ def test_the_baseline_fingerprints_follow_the_reviewed_renames() -> None:
     """Keep all 17 reviewed identities through the product rename and #163 layout move.
 
     The pre-rename anchors predate the recomputation in ``96196fd1d8``.
-    PR #166 retired the two Casdoor membership removal paths. Shallow runners
-    verify the ordered fingerprints of the 15 surviving identities. With
-    pre-rename history, both mappings must reproduce all 17 reviewed fingerprints.
+    PR #166 retired the two Casdoor membership removal paths. Typed receiver
+    resolution retired three same-name aliases: the CellMount ``owner.unbind``
+    route to the forwarding sidecar and the teleport ``receiver.abort`` route
+    to ``TeleportLink._ask``. Shallow runners verify the ordered fingerprints of
+    the 12 surviving identities. With pre-rename history, both mappings must
+    reproduce all 17 reviewed fingerprints.
     """
 
     rules = _rename_rules()
     current = json.loads(BASELINE.read_text())["violations"]
     current_fingerprints = tuple(row["fingerprint"] for row in current)
-    retired = {RETIRED_CASDOOR_ACL_REMOVAL, RETIRED_CASDOOR_ORGFS_REMOVAL}
+    retired = {RETIRED_CASDOOR_ACL_REMOVAL, RETIRED_CASDOOR_ORGFS_REMOVAL, *RETIRED_TYPED_RECEIVER_ALIASES}
+    assert RETIRED_TYPED_RECEIVER_ALIASES <= set(REVIEWED_CORE_LAYOUT_FINGERPRINTS)
 
     assert len(PRE_RENAME_FINGERPRINTS) == len(REVIEWED_CORE_LAYOUT_FINGERPRINTS) == 17
     assert current_fingerprints == tuple(

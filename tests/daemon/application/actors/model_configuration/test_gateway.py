@@ -31,7 +31,10 @@ class Provider:
 
 @pytest.fixture
 def gateway(setup):
+    from mobe.core.app.application import DaemonApplication
+
     app, agent, _, _, _ = setup
+    app.model_catalog_report = lambda: DaemonApplication.model_catalog_report(app)
     app.owner = agent.owner = "alice"
     agent.uri = "member"
     app.model_provider = Provider()
@@ -57,6 +60,240 @@ def test_invalid_or_unsupported_selection_precedes_directory_io(gateway, change,
     assert exc.value.code == code
     assert provider.lookups == 0
     assert not runtime.status().operations
+
+
+@pytest.mark.parametrize("mode", ["headless", "interactive"])
+def test_agy_refuses_logical_selection_before_catalog_or_cell_write(setup, gateway, mode):
+    app, agent, *_ = setup
+    runtime, _ = gateway_binding(app, {"name": agent.actor}, supports=lambda *_: True)
+    before = runtime.cell.read()
+    selection = {"harness": "agy", "mode": mode, "model": "group/work"}
+    with pytest.raises(DaemonRequestError) as exc:
+        runtime.configure_selection("create", 0, before[0].revision, selection)
+    assert exc.value.code == "MODEL_COMBINATION_UNSUPPORTED"
+    assert exc.value.data == {"phase": "admission", "reason": "runtime-option"}
+    assert app.model_provider.lookups == 0
+    assert not runtime.status().operations
+    assert runtime.cell.read() == before
+
+
+def test_saved_agy_logical_binding_refused_before_worker_start_or_restore(setup, gateway):
+    from dataclasses import replace
+    from mobe.core.app.application.model_binding.admission import pin, select
+    from mobe.kernel import HarnessLaunchSpec
+
+    app, agent, *_ = setup
+    runtime, *_ = gateway
+    spec = HarnessLaunchSpec("agy", agent.actor, True)
+    assert pin(app, spec) is spec
+    runtime.authorize = lambda _: None
+    receipt = runtime.configure_selection("saved", 0, 1, {"harness": "agy", "mode": "headless", "model": "group/work"})
+    saved = replace(spec, model="group/work", session_ref="previous", model_binding={
+        "bindingRef": receipt.binding_ref, "bindingRevision": receipt.result_revision,
+    })
+    for check, launch in ((pin, spec), (select, saved)):
+        with pytest.raises(DaemonRequestError) as exc:
+            check(app, launch)
+        assert exc.value.code == "MODEL_COMBINATION_UNSUPPORTED"
+        assert exc.value.data == {"phase": "admission", "reason": "runtime-option"}
+    assert app.model_provider.lookups == 0
+
+
+def test_daemon_pins_logical_model_before_worker_composition(setup, gateway):
+    from mobe.core.app.application.model_binding.admission import pin
+    from mobe.kernel import HarnessLaunchSpec
+
+    app, agent, *_ = setup
+    runtime, _, _, selection = gateway
+    receipt = runtime.configure("create", 0, 1, selection)
+    pinned = pin(app, HarnessLaunchSpec("pi", agent.actor, True))
+    assert pinned.model == selection.model
+    assert pinned.model_provider is None
+    assert pinned.model_binding == {
+        "bindingRef": receipt.binding_ref,
+        "bindingRevision": receipt.result_revision,
+    }
+
+
+def test_worker_composition_prepares_exact_logical_model(setup, gateway, tmp_path):
+    from types import SimpleNamespace
+
+    from mobe.core.app.application.model_binding.admission import pin
+    from mobe.core.app.application.netendpoints.endpoints import compose_daemon_worker_launch
+    from mobe.kernel import HarnessLaunchSpec
+
+    app, agent, *_ = setup
+    runtime, _, _, selection = gateway
+    runtime.configure("create", 0, 1, selection)
+    spec = pin(app, HarnessLaunchSpec("pi", agent.actor, True))
+    registry = SimpleNamespace(
+        secret_inventory=lambda name: (),
+        home_receipt=lambda name: SimpleNamespace(path=tmp_path / name),
+        require=lambda name: SimpleNamespace(capabilities={}),
+    )
+    channel = SimpleNamespace(actor=agent.actor, identity_environment=dict)
+    launch = compose_daemon_worker_launch(
+        registry=registry, mobe_home=tmp_path, spec=spec, channel=channel,
+        environ={"NO_PROXY": "first.test", "no_proxy": "second.test"}, app=app,
+    )
+    assert launch.model_execution == ModelExecution(selection.model, "http://127.0.0.1:9876")
+    env = launch.environment.for_exec()
+    for name in ("NO_PROXY", "no_proxy"):
+        assert set(env[name].split(",")) == {"first.test", "second.test", "127.0.0.1", "localhost", "::1"}
+    assert launch.native_auth_launch is None
+
+
+def test_adopt_committed_selection_offline_then_use_normal_launch_gate(gateway):
+    runtime, models, provider, selection = gateway
+    provider.models = None
+    snapshot = runtime.adopt_committed_selection(
+        runtime.agent_id, runtime.member, selection.model, harness="pi",
+        operation_id="land", expected_binding=0, expected_cell=1,
+    )
+    binding = runtime.active_status().binding
+    assert snapshot == {"bindingRef": binding.binding_ref, "bindingRevision": 1}
+    assert binding.configuration.model == selection.model
+    assert provider.lookups == 0
+    with pytest.raises(DaemonRequestError) as failed:
+        models.prepare_launch(runtime, binding.binding_ref, 1, resume_model=selection.model)
+    assert failed.value.code == "SERVICE_UNAVAILABLE"
+    with pytest.raises(DaemonRequestError) as stale:
+        runtime.adopt_committed_selection(
+            runtime.agent_id, runtime.member, selection.model, harness="pi",
+            operation_id="another", expected_binding=0, expected_cell=1,
+        )
+    assert stale.value.code == "MODEL_CONFIGURATION_CONFLICT"
+
+
+def test_saved_logical_binding_alone_has_no_worker_launch_intent(setup, gateway, tmp_path):
+    from mobe.core.app.application.model_binding.facts import launch_row
+
+    app, agent, *_ = setup
+    runtime, _, _, selection = gateway
+    runtime.configure("create", 0, 1, selection)
+    agent.cwd = str(tmp_path)
+    assert launch_row(app, agent, agent.uri, None) is None
+
+
+@pytest.mark.parametrize(("catalog", "reason"), [
+    (("group/work",), "available"),
+    (("group/other",), "model-not-found"),
+    (None, "catalog-unavailable"),
+])
+def test_doctor_checks_saved_binding_before_first_launch(setup, gateway, catalog, reason, monkeypatch):
+    from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+
+    app, agent, *_ = setup
+    coordinator, _, provider, selection = gateway
+    coordinator.configure("create", 0, 1, selection)
+    from mobe.core.domain.cells.model import CellMember, thaw_json
+
+    current, _ = coordinator.cell.read()
+    params = thaw_json(current.params)
+    params["cell.members"]["other"] = {"kind": "pi"}
+    app._cell_runtime.update(current.cell_id, members=(*current.members, CellMember("other", "harness")),
+                             params=params, expect_revision=current.revision)
+    app.agents.list = lambda: (agent,)
+    saved = app.desired_state.load()
+    cell = coordinator.cell.read()
+    assert saved.harnesses == ()
+    assert len(saved.model_bindings) == 1
+    provider.models = catalog
+    lookups = provider.lookups
+    def unexpected_write(*args, **kwargs):
+        pytest.fail("diagnosis attempted to prepare a launch or write configuration")
+
+    monkeypatch.setattr(provider, "prepare_model", unexpected_write)
+    monkeypatch.setattr(app.desired_state.state_db, "transaction", unexpected_write)
+    monkeypatch.setattr(app._cell_runtime, "update", unexpected_write)
+
+    result = METHOD_REGISTRY.invoke(app, "doctor.model-catalog", {}, trusted_message_origin="ipc")
+
+    assert result == {
+        "catalog": "unavailable" if catalog is None else "available",
+        "members": [
+            {"agentId": agent.agent_id, "member": "member", "reason": reason},
+            {"agentId": agent.agent_id, "member": "other", "reason": "unbound"},
+        ],
+    }
+    assert provider.lookups == lookups + 1
+    assert coordinator.cell.read() == cell
+    assert app.desired_state.load() == saved
+
+
+def test_doctor_excludes_user_cell_and_foreign_owner(setup, gateway):
+    from types import SimpleNamespace
+    from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+
+    app, agent, *_ = setup
+    coordinator, *_ = gateway
+    current, _ = coordinator.cell.read()
+    app._cell_runtime.update(current.cell_id, params={**current.params, "agent.template": "user"},
+                             expect_revision=current.revision)
+    app.agents.list = lambda: (SimpleNamespace(owner="other"), agent)
+    assert METHOD_REGISTRY.invoke(app, "doctor.model-catalog", {}, trusted_message_origin="ipc") == {
+        "catalog": "available", "members": [],
+    }
+
+
+def test_doctor_redacts_directory_timeout(setup, gateway, monkeypatch):
+    from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+
+    app, agent, *_ = setup
+    coordinator, _, directory, selection = gateway
+    coordinator.configure("create", 0, 1, selection)
+    app.agents.list = lambda: (agent,)
+
+    def timed_out():
+        raise TimeoutError("private endpoint detail")
+
+    monkeypatch.setattr(directory, "list_models", timed_out)
+    assert METHOD_REGISTRY.invoke(app, "doctor.model-catalog", {}, trusted_message_origin="ipc") == {
+        "catalog": "unavailable",
+        "members": [{"agentId": agent.agent_id, "member": "member", "reason": "catalog-unavailable"}],
+    }
+
+
+def test_doctor_redacts_unavailable_member_inventory(setup, gateway, monkeypatch):
+    import sqlite3
+    from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+
+    app, *_ = setup
+    _, _, provider, _ = gateway
+
+    def unreadable():
+        raise sqlite3.OperationalError("private inventory detail")
+
+    monkeypatch.setattr(app.desired_state, "load", unreadable)
+    with pytest.raises(DaemonRequestError) as failure:
+        METHOD_REGISTRY.invoke(app, "doctor.model-catalog", {}, trusted_message_origin="ipc")
+    assert failure.value.code == "SERVICE_UNAVAILABLE"
+    assert "private inventory detail" not in str(failure.value)
+    assert failure.value.data is None
+    assert provider.lookups == 0
+
+
+def test_pinned_spec_survives_state_command_snapshot(setup, gateway):
+    from mobe.core.app.application.model_binding.admission import pin
+    from mobe.core.app.state_persistence.commands import _snapshot_payload
+    from mobe.kernel import HarnessLaunchSpec
+
+    app, agent, *_ = setup
+    runtime, _, _, selection = gateway
+    runtime.configure("create", 0, 1, selection)
+    spec = pin(app, HarnessLaunchSpec("pi", agent.actor, True))
+    from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, HarnessLaunchProjection
+
+    projection = HarnessLaunchProjection(spec.harness, spec.name, spec.headless, model_binding=spec.model_binding)
+    command = EnsureHarnessCommand("first", projection, retained_stopped=spec)
+    from mobe.core.app.state_persistence.impl.desired_state_io import _assert_immutable
+
+    _assert_immutable(command)
+    saved = _snapshot_payload(command)
+    assert saved == command
+    for snapshot in (saved.spec, saved.retained_stopped):
+        with pytest.raises(TypeError):
+            snapshot.model_binding["bindingRevision"] = 2
 
 
 def test_directory_checked_before_prepare_and_final_receipt_replays_offline(gateway):

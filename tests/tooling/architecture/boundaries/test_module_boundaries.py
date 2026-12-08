@@ -413,6 +413,150 @@ class ModuleBoundaryTests(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout)["status"], "FAIL")
 
 
+CLIENT = "mobe.cli.commands.probe"
+KERNEL = "mobe.kernel.impl.probe"
+STORE = "mobe.core.domain.cells.kinds.user.store"
+DEBT = f"from {STORE} import Token\n"
+BYPASS = f"{STORE}:Token [from]"
+
+
+class PrunedBaselineTests(unittest.TestCase):
+    """`--write-pruned-baseline` generates the ledger, a declared generated output.
+
+    A ledger row carries a human `reason`, so a scan cannot rebuild one. The generator
+    writes the rows of the base ledger that the tree still reports, each as the base has it.
+    """
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="mobe-pruned-baseline-")
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.git("init", "-q")
+        for relative, text in GATE.mrules.SCAFFOLD.items():
+            (self.root / relative).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / relative).write_text(text)
+        self.write(CLIENT, DEBT * 2)
+        self.write(KERNEL, DEBT)
+        self.write(STORE, "Token = 1\n")
+        self.ledger = GATE.mrules.ledger_path(self.root)
+
+    def git(self, *args):
+        return subprocess.check_output(["git", "-C", str(self.root), "-c", "user.name=Boundary Fixture",
+                                        "-c", "user.email=fixture@example.invalid", *args], text=True).strip()
+
+    def write(self, module, text):
+        target = self.root / "src" / (module.replace(".", "/") + ".py")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+
+    def commit(self):
+        self.git("add", ".")
+        self.git("commit", "--no-verify", "-qm", "fixture")
+        return self.git("rev-parse", "HEAD")
+
+    def seed(self):
+        """A base ledger that holds every finding of the tree, as the first seed wrote one."""
+
+        report = GATE.audit_tree(self.root)
+        self.ledger.parent.mkdir(parents=True, exist_ok=True)
+        self.ledger.write_text(GATE.mrules.render_ledger(GATE.mrules.seed_entries(report)))
+        self.base = self.commit()
+
+    def generate(self, *extra):
+        self.ledger.unlink()
+        result = subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), "--root", str(self.root),
+                                 "--write-pruned-baseline", "--base-ref", self.base, *extra],
+                                text=True, capture_output=True)
+        self.assertEqual(json.loads(result.stdout)["status"], "PASS" if result.returncode == 0 else "FAIL", result.stderr)
+        return result
+
+    def rows(self):
+        return GATE.mrules.read_ledger(self.ledger)
+
+    def test_unchanged_tree_regenerates_the_base_ledger_byte_for_byte(self):
+        self.seed()
+        committed = self.ledger.read_bytes()
+        result = self.generate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.ledger.read_bytes(), committed)
+        self.assertEqual(json.loads(result.stdout)["baseline"], {"mode": "prune", "baseEntries": 4, "entries": 4,
+                                                                 "removed": 0, "growth": {}})
+
+    def test_prune_drops_the_rows_the_tree_no_longer_reports_and_keeps_the_rest_whole(self):
+        self.seed()
+        committed = self.rows()
+        self.write(KERNEL, "Token = None\n")
+        self.assertEqual(sorted(row["kind"] for row in GATE.scan(self.root, self.base)["violations"]),
+                         ["stale-module-boundary", "stale-module-boundary"])
+        self.assertEqual(self.generate().returncode, 0)
+        pruned = self.rows()
+        self.assertEqual(set(pruned), set(committed) - {(rule, KERNEL, BYPASS) for rule in ("public-face-bypass", "reverse-domain")})
+        self.assertEqual([pruned[key] for key in pruned], [committed[key] for key in pruned])
+        self.assertEqual(GATE.scan(self.root, self.base)["violations"], [])
+        self.assertEqual(GATE.scan(self.root)["status"], "PASS")
+
+    def test_a_dropped_occurrence_lowers_the_count_and_keeps_the_row(self):
+        self.seed()
+        self.write(CLIENT, DEBT)
+        self.assertEqual(self.generate().returncode, 0)
+        pruned = self.rows()
+        self.assertEqual(len(pruned), 4)
+        self.assertEqual(pruned["public-face-bypass", CLIENT, BYPASS]["count"], 1)
+        self.assertEqual(GATE.scan(self.root, self.base)["violations"], [])
+
+    def test_a_kept_row_keeps_its_reason_target_and_witness(self):
+        self.seed()
+        committed = self.rows()
+        self.write(KERNEL, "Token = None\n")
+        self.generate()
+        self.assertEqual(self.rows()["M1/client-core", CLIENT, "domain"], committed["M1/client-core", CLIENT, "domain"])
+
+    def test_a_finding_the_base_does_not_hold_has_no_generated_output(self):
+        self.write(KERNEL, "Token = None\n")
+        self.seed()
+        self.write(KERNEL, DEBT)
+        result = self.generate()
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse(self.ledger.exists())
+        self.assertEqual(json.loads(result.stdout)["baseline"]["growth"], {})
+        self.assertEqual(sorted(line.split(":")[0] for line in result.stderr.splitlines()
+                                if f"module-boundary {KERNEL} -> {BYPASS} ×1" in line),
+                         ["public-face-bypass", "reverse-domain"])
+
+    def test_a_tree_that_fails_the_gate_has_no_generated_output(self):
+        self.seed()
+        self.write("mobe.daemon.impl.broken", "def broken(:\n")
+        result = self.generate()
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse(self.ledger.exists())
+        self.assertIn("parse-error", result.stderr)
+
+    def test_write_mode_needs_the_exact_base(self):
+        self.seed()
+        result = self.generate("--base-ref", "HEAD")
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse(self.ledger.exists())
+
+    def test_a_drifted_target_is_written_as_the_base_has_it(self):
+        """Target drift does not fail the gate, and the generator does not sync it: the row keeps
+        the target and the witness of the base, so a sync is never part of a generated diff."""
+
+        for module in (CLIENT, KERNEL, STORE):
+            (self.root / "src" / (module.replace(".", "/") + ".py")).unlink()
+        pac, ipc, harness = "mobe.daemon.impl.pac.x", "mobe.daemon.impl.ipc.x", "mobe.daemon.impl.harnesses.claude.y"
+        self.write(pac, f"import {ipc}\n")
+        self.write(ipc, "X = 1\n")
+        self.write(harness, "Y = 1\n")
+        self.seed()
+        committed = self.rows()
+        self.assertEqual(set(committed), {("M2/domain-edge-app", pac, "edge")})
+        self.write(pac, f"import {harness}\n")
+        report = GATE.scan(self.root, self.base)
+        self.assertEqual((report["status"], len(report["mDiagnostics"])), ("PASS", 1))
+        self.assertEqual(self.generate().returncode, 0)
+        self.assertEqual(self.ledger.read_bytes(), GATE.mrules.render_ledger(list(committed.values())).encode())
+
+
 if __name__ == "__main__":
     unittest.main()
 

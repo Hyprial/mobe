@@ -56,5 +56,4 @@ PROVIDER_KEY_IMPORT_LINES = (
     ('core/edge/api/request_catalog/setup/probe.py', f'            from {_PROVIDER_KEY_MODULE}.legacy import _gate_closed'),
     ('core/edge/api/request_catalog/setup/routes.py', f'    from {_PROVIDER_KEY_MODULE}.ipc import preauthorize'),
     ('core/edge/api/request_catalog/setup/routes.py', f'    from {_PROVIDER_KEY_MODULE}.legacy import _gate_closed'),
-    ('core/engine/transfer/archive/env_credentials.py', f'    from {_PROVIDER_KEY_MODULE}.launch import export_slots'),
 )

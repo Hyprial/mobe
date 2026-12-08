@@ -74,8 +74,7 @@ class MemberTerminalConnector:
         if spec.harness == 'codex':
             from .codex import start_codex_member
 
-            return start_codex_member(self, supervisor, key, spec, row, token, channel, launch, gateway,
-                                      _launch_digest(app, agent, spec, channel))
+            return start_codex_member(self, supervisor, key, spec, row, token, channel, launch, gateway, agent)
         snapshot = supervisor.member_snapshot(key)
         if snapshot is None:
             supervisor.ensure_running()
@@ -116,6 +115,7 @@ class MemberTerminalConnector:
                 spec, key=key, channel=channel, context=context or channel.runtime_context, environment=environment,
                 cwd=cwd, session_ref=native_ref, mode='resume' if session_ref else 'fresh', digest=digest,
                 endpoint=endpoint, launch_id=launch_id, directory=directory,
+                gateway_launch=launch if getattr(launch, 'model_execution', None) is not None else None,
             )
             try:
                 custody = nullcontext() if context is None else app._agent_runtime_launch_custody(context)

@@ -14,6 +14,7 @@ from mobe.core.app.application.wiring.quota_hooks import wire_quota_hooks
 from mobe.core.app.application.wiring import reply_reminder_hooks
 from mobe.core.edge.adapters.platform.lark.runtime.runtime import AdapterRuntime
 from mobe.core.edge.adapters.platform.lark.worker.process import LarkWorkerLauncher
+from mobe.core.app.composition.platform_workers.lark import LARK_WORKER_COMMAND
 from mobe.core.edge.adapters.platform.lark.contracts.reply_bridge import LarkReplyBridgeTransport
 from mobe.kernel import DaemonStartupPhase, HOOKS_CONFIG_NAME, HookBus
 from mobe.kernel import PortAdmission
@@ -262,6 +263,11 @@ class _HarnessActorRegistration:
 
 class _WiringTransportMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
+
+    def _legacy_delivery_allowed(self) -> bool:
+        from mobe.core.app.composition.cell_delivery.approval import legacy_delivery_allowed
+
+        return legacy_delivery_allowed(self)
 
     def _start_runtime(self) -> None:
         """Compose the runtime graph in explicit semantic startup phases.
@@ -533,6 +539,7 @@ class _WiringTransportMixin:
                 socket_path=self.socket_path,
                 config_store=self.persistent_config,
                 actor_host=self._actor_hosts.host_for("lark"),
+                command=LARK_WORKER_COMMAND,
             ),
             self.load_persistent_configuration().channels,
             event_sink=lark_events,
@@ -814,6 +821,7 @@ class _WiringTransportMixin:
             node_id=self.node_id,
             ledger=UserDeliveryLedger(self.state_dir / "user-deliveries.json"),
             owner_push=self._push_owner_copy,
+            owner_receipt=self._original_owner_copy,
             owns=self._accepts_owner_copy,
             logger=lambda level, event, **fields: self._log(
                 level, "user-delivery", event, **fields
@@ -980,6 +988,7 @@ class _WiringTransportMixin:
         self._actor_token = actor_token
         self._duplicate_watch = duplicate_watch
         self._runtime = runtime
+        self._start_owner_device_endpoint(graph.transport, user_keys)
         self._startup_step(
             lambda: self._start_lifecycle_manager(
                 transport=graph.transport,

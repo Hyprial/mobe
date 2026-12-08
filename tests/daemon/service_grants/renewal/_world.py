@@ -14,6 +14,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from mobe.core.domain.cells.service_grants import ExposureRef
 from mobe.core.domain.cells.kinds.org.network.device_key import (
     EncryptionKeyCache,
     encryption_key_reader,
@@ -114,9 +115,7 @@ class World(Harness):
             owner=member.owner,
             bound_grantor=bound_grantor(self.homes[member.owner], member.owner),
             local_device_id=member.device_id,
-            exposed_ports=lambda: frozenset(
-                int(item["port"]) for item in self.exposures.list()
-            ),
+            lookup_exposure=lambda port: ExposureRef.find(self.exposures.list(), port),
             now_ms=lambda: self.clock[0],
             logger=self.log,
         )

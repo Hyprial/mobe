@@ -31,6 +31,25 @@
 # - Received status (2026-11-27): only service.grants adds keyStored, entryId,
 #   connected and serviceName to a received view. The grant document view stays
 #   unchanged, including the grant and revoke replies.
+# - Exposure reference (D4 slice 2, 2026-12-07): a grant reads the one
+#   exposure record of its port as ExposureRef(port, kind), not a set of
+#   exposed ports.
+# - Service kind (D4 slice 2; owner decision relayed by t1rd, 2026-12-07):
+#   the model gateway is authorized by the mobe grant itself, so a grant on a
+#   model-gateway exposure records service.kind = "model-gateway". The field
+#   is optional and absent for a general service, so the schema version stays
+#   1 and a general document is written byte for byte as before; there is no
+#   second version and no dual reader, as in the exposure store. A reader
+#   refuses an unknown kind or an explicit null per document. The kinds are
+#   mobe.kernel.EXPOSURE_KINDS, the one set the exposure store also reads
+#   (architecture review of #367), so a grant can record exactly the kinds an
+#   exposure can declare and there is no copy here.
+# - Unrevoked codes (D4 slice 2, architecture review of #384, 2026-12-07):
+#   network.unexpose lists grants it could not revoke with a code from
+#   mobe.kernel.UNREVOKED_CODES only, the daemon error codes revocation can
+#   raise; the set is kept in the kernel beside the exposure kinds, and there
+#   is no copy here. Any other failure is reported as SERVICE_UNAVAILABLE; an
+#   exception class name never becomes a wire code.
 """Service-grant domain models, id generation, and boundary normalization."""
 
 from __future__ import annotations
@@ -38,18 +57,26 @@ from __future__ import annotations
 import base64
 import secrets
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from mobe.core.edge.services.service_connect.models import SERVICE_NAME_PATTERN
 from mobe.identity import SealedEnvelope, directory_owner_principal, org_space_name
-from mobe.kernel import parse_user_uri
+from mobe.kernel import EXPOSURE_KINDS, UNREVOKED_CODES, ipc_errors, parse_user_uri
 
 SCHEMA_VERSION = 1
 ALL_MEMBERS = "@members"
 GRANT_PROTOCOLS = frozenset({"tcp", "http"})
 GRANT_ID_PATTERN = SealedEnvelope.GRANT_ID_PATTERN
+
+
+def unrevoked_code(error: BaseException) -> str:
+    """The code a failed revocation is reported with in ``network.unexpose``."""
+
+    code = getattr(error, "code", None)
+    return code if code in UNREVOKED_CODES else ipc_errors.SERVICE_UNAVAILABLE
+
 
 _TOP_LEVEL_KEYS = frozenset(
     {
@@ -65,6 +92,7 @@ _TOP_LEVEL_KEYS = frozenset(
 )
 _OPTIONAL_KEYS = frozenset({"updatedAtMs"})
 _SERVICE_KEYS = frozenset({"deviceId", "port", "name", "protocol", "note"})
+_SERVICE_OPTIONAL_KEYS = frozenset({"kind"})
 _RECIPIENT_KEYS = frozenset({"owner", "deviceId"})
 NOTE_MAX_CHARS = 512
 _ENVELOPE_HEADER_TYPES: dict[str, type] = {
@@ -212,6 +240,7 @@ class ServiceEndpoint:
     name: str | None = None
     protocol: str = "tcp"
     note: str | None = None
+    kind: str | None = None
 
     def __post_init__(self) -> None:
         _safe_segment(self.device_id, "service.deviceId")
@@ -220,30 +249,56 @@ class ServiceEndpoint:
         if not isinstance(self.protocol, str) or self.protocol not in GRANT_PROTOCOLS:
             raise ValueError("service.protocol must be 'tcp' or 'http'")
         _note(self.note)
+        if self.kind is not None and (not isinstance(self.kind, str) or self.kind not in EXPOSURE_KINDS):
+            raise ValueError("service.kind must be model-gateway or omitted")
 
     def as_record(self) -> dict[str, Any]:
-        return {
+        record: dict[str, Any] = {
             "deviceId": self.device_id,
             "port": self.port,
             "name": self.name,
             "protocol": self.protocol,
             "note": self.note,
         }
+        if self.kind is not None:
+            record["kind"] = self.kind
+        return record
 
     @classmethod
     def from_record(cls, value: object) -> "ServiceEndpoint":
         if not isinstance(value, Mapping):
             raise ValueError("service must be a JSON object")
         keys = set(value)
-        if keys != _SERVICE_KEYS:
+        if not _SERVICE_KEYS <= keys <= _SERVICE_KEYS | _SERVICE_OPTIONAL_KEYS:
             raise ValueError("service keys do not match schema")
+        if "kind" in value and value["kind"] is None:
+            raise ValueError("service.kind must be model-gateway or omitted")
         return cls(
             device_id=value["deviceId"],
             port=value["port"],
             name=value["name"],
             protocol=value["protocol"],
             note=value["note"],
+            kind=value.get("kind"),
         )
+
+
+@dataclass(frozen=True, slots=True)
+class ExposureRef:
+    """The exposure a grant targets: its port and, for a non-general service, its kind."""
+
+    port: int
+    kind: str | None = None
+
+    @classmethod
+    def find(cls, items: Iterable[object], port: int) -> "ExposureRef | None":
+        """The reference of the record exposing ``port`` among ``items``, or ``None``."""
+
+        for item in items:
+            if isinstance(item, Mapping) and type(item.get("port")) is int and item["port"] == port:
+                kind = item.get("kind")
+                return cls(port=port, kind=kind if isinstance(kind, str) else None)
+        return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -467,6 +522,7 @@ def received_grant_view(
 __all__ = [
     "bare_owner_or_none",
     "ALL_MEMBERS",
+    "ExposureRef",
     "GRANT_ID_PATTERN",
     "GRANT_PROTOCOLS",
     "GrantRecipient",

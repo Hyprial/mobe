@@ -1,7 +1,14 @@
 """Child-only Tryx binding hosted by the generic supervised worker.
 
-This module is never imported by the daemon. The generic worker entry imports it
+This module is never imported by the daemon. The process root imports it
 inside the spawned process, after token receipt and the generation session lock.
+
+Decision block — no process root here (boundary slice B2, 2026-12-08): this
+module only builds the driver.  The process command lives in
+``mobe.core.app.composition.platform_workers.whatsapp``, which imports
+``create_driver`` and the generic ``run``.  The driver types its argument with
+the local ``_WorkerContextView`` and ``_WorkerIdentityView`` Protocols instead
+of importing the generic worker entry.
 """
 
 from __future__ import annotations
@@ -14,9 +21,9 @@ import threading
 import time
 from collections.abc import Mapping
 from concurrent.futures import Future, TimeoutError as FutureTimeout
+from pathlib import Path
+from typing import Protocol
 from uuid import uuid4
-
-from mobe.core.edge.adapters.platform.worker.entry import WorkerContext, main
 
 from .store import NativeStore
 
@@ -118,10 +125,32 @@ def _semantic_request_digest(payload: Mapping[str, object]) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+class _WorkerIdentityView(Protocol):
+    """The two identity fields the driver puts on its wire values."""
+
+    @property
+    def instance_id(self) -> str: ...
+
+    @property
+    def generation(self) -> int: ...
+
+
+class _WorkerContextView(Protocol):
+    """What the driver reads from the generic worker context."""
+
+    @property
+    def identity(self) -> _WorkerIdentityView: ...
+
+    @property
+    def session_dir(self) -> Path: ...
+
+    def emit_callback(self, payload: object) -> bool: ...
+
+
 class TryxNativeDriver:
     """Exact accepted-pin API adapter; all native objects stay in this child."""
 
-    def __init__(self, context: WorkerContext) -> None:
+    def __init__(self, context: _WorkerContextView) -> None:
         # Import only after generic worker token/lock setup has entered factory.
         from tryx.backend import SqliteStore
         from tryx.client import Tryx
@@ -886,9 +915,5 @@ class TryxNativeDriver:
         self.store.close()
 
 
-def create_driver(context: WorkerContext) -> TryxNativeDriver:
+def create_driver(context: _WorkerContextView) -> TryxNativeDriver:
     return TryxNativeDriver(context)
-
-
-if __name__ == "__main__":
-    raise SystemExit(main(factory=create_driver))

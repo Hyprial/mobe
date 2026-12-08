@@ -1,10 +1,27 @@
+# Decision record (KP-281, t1rd ruling 2026-12-07, fix A):
+# - The status projection can still say running for a member whose
+#   process has exited: the exit poll has settled but its observation
+#   has not reached the Harness actor yet. Only when a same-member row is
+#   running does the preflight ask the harness runtime to confirm that
+#   member's observation, then it reads status() again.
+# - The wait runs on the request thread and ends at ``confirm_deadline``:
+#   agent.start sets it to its receipt time plus the lifecycle wait margin,
+#   so it never eats into the budget of the operations that follow. A
+#   member that is still running, a missed deadline, or any confirmation
+#   failure is refused with AGENT_ALREADY_RUNNING exactly as before.
 """Read member launch evidence before changing the Agent or its launch intent."""
 
+import time
 from pathlib import Path
 
 from mobe.core.runtime.harness import safe_gateway_setting
 from mobe.identity import AgentAlreadyRunning, AgentHomeError, AgentSecretStore
-from mobe.kernel import DaemonRequestError, hc_core_socket_path, ipc_errors
+from mobe.kernel import (
+    LIFECYCLE_WAIT_MARGIN_SECONDS,
+    DaemonRequestError,
+    hc_core_socket_path,
+    ipc_errors,
+)
 from mobe.core.app.terminals import HcClient, probe_socket_alive, terminal_errors
 from mobe.core.app.terminals.supervisor.environment import (
     validate_hc_socket_paths,
@@ -12,8 +29,10 @@ from mobe.core.app.terminals.supervisor.environment import (
 from mobe.core.app.terminals.supervisor.naming import parse_member_terminal_labels
 
 
-def requires_secret(app, agent, harness):
+def requires_secret(app, agent, harness, *, logical=False):
     registry = app._agent_registry
+    if logical:
+        return any(grant.logical_launch_purpose() == 'service' for grant in registry.secret_inventory(agent.actor))
     if agent is None:
         default = registry.default_claude_credential() if harness == "claude" else None
         return default is not None and default["kind"] != "native"
@@ -53,6 +72,11 @@ def check_codex_launch(app, spec, agent, receipt):
         validate_codex_member_plugins(codex_plan(load_manifest(app.mobe_home)).config_args)
     except ValueError as error:
         raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, 'Invalid plugin manifest for this member launch.') from error
+    if spec.model_binding is not None:
+        from mobe.core.app.application.model_binding.admission import select
+        from mobe.core.runtime.agent.interface import LogicalConfiguration
+        if isinstance(select(app, spec).configuration, LogicalConfiguration):
+            return
     try:
         preflight_member_credential(spec, agent, receipt)
     except AgentRuntimeError as error:
@@ -81,25 +105,80 @@ def matches_member(row, name, member):
     return target == name
 
 
-def check_member(app, agent, spec, previous_rows):
-    if not spec.headless and requires_secret(app, agent, spec.harness):
+def _running_member_message(harnesses, row, previous_rows):
+    actor = getattr(harnesses, "actor", None)
+    if actor is not None:
+        incumbent = actor.projection.read_launch_spec(row["id"])
+    else:
+        incumbent = next((spec for spec in previous_rows if spec.harness == row.get("runtime")), None)
+    if incumbent is None or not matches_member(row, incumbent.name, incumbent.member):
+        return "Member already running."
+    if not incumbent.headless:
+        return "Member already running. Use 'mobe agent tui attach' for an interactive member."
+    return (
+        f"Member {incumbent.member or incumbent.name} is already running on {incumbent.harness} (headless). "
+        f"Run 'mobe agent stop {incumbent.name}' before starting it again. "
+        "This is not a name conflict. Only one connector can run for this member identity at a time."
+    )
+
+
+_FINISHING_STATES = frozenset({"stopping", "finishing", "draining"})
+
+
+def _row_running(row):
+    return row.get("running") is True or row.get("state") == "running"
+
+
+def _confirmed_status(harnesses, spec, confirm_deadline):
+    rows = harnesses.status()
+    running = next(
+        (
+            row for row in rows
+            if matches_member(row, spec.name, spec.member)
+            and row.get("state") not in _FINISHING_STATES
+            and _row_running(row)
+        ),
+        None,
+    )
+    confirm = getattr(harnesses, "confirm_member_observation", None)
+    if running is None or not callable(confirm):
+        return rows
+    if confirm_deadline is None:
+        confirm_deadline = time.monotonic() + LIFECYCLE_WAIT_MARGIN_SECONDS
+    remaining = confirm_deadline - time.monotonic()
+    if remaining <= 0:
+        return rows
+    try:
+        confirm(
+            running.get("runtime") or spec.harness,
+            spec.name,
+            spec.member,
+            timeout=remaining,
+        )
+    except Exception:
+        return rows
+    return harnesses.status()
+
+
+def check_member(app, agent, spec, previous_rows, *, logical=False, confirm_deadline=None):
+    if not spec.headless and requires_secret(app, agent, spec.harness, logical=logical):
         raise DaemonRequestError(
             ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED,
             "Interactive launches require native authentication without injected credentials.",
         )
     if agent is not None and app._harnesses is not None:
-        for row in app._harnesses.status():
+        for row in _confirmed_status(app._harnesses, spec, confirm_deadline):
             if not matches_member(row, spec.name, spec.member):
                 continue
-            if row.get("state") in {"stopping", "finishing", "draining"}:
+            if row.get("state") in _FINISHING_STATES:
                 raise DaemonRequestError(
                     ipc_errors.TERMINAL_STILL_FINISHING,
                     "The previous member process is still exiting.",
                 )
-            if row.get("running") is True or row.get("state") == "running":
+            if _row_running(row):
                 raise DaemonRequestError(
                     AgentAlreadyRunning.code,
-                    "Member already running. Use 'mobe agent tui attach' for an interactive member.",
+                    _running_member_message(app._harnesses, row, previous_rows),
                 )
     if not spec.headless:
         with terminal_errors():

@@ -8,7 +8,7 @@ import time
 from collections.abc import Callable, Mapping
 from typing import Protocol
 
-from ..contracts import (
+from mobe.core.runtime.ports import (
     AdapterCloseOutcome,
     AdapterHealth,
     AdapterInstanceRef,

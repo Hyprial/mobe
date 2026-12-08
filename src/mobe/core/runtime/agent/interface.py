@@ -2,12 +2,13 @@
 
 from .desired_state.bindings.models import LogicalConfiguration, stored_configuration
 from .model_binding.coordinator import Coordinator, refuse
-from .model_binding.logical import GatewayModels, intent_digest, logical_configuration
+from .model_binding.logical import GatewayModels, inspect_directory, intent_digest, logical_configuration
 
 __all__ = [
     "Coordinator",
     "GatewayModels",
     "LogicalConfiguration",
+    "inspect_directory",
     "intent_digest",
     "logical_configuration",
     "refuse",

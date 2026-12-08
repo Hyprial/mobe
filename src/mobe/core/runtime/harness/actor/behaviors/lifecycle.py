@@ -171,6 +171,8 @@ class _LifecycleBehavior:
                     provenance.resource_token,
                     _launch_spec(payload.spec),
                 )
+                if payload.defer_handover:
+                    args += (True,)
             else:
                 operation = DesiredStateOperation.COMPLETE_HARNESS_LIFECYCLE
                 args = (request.attempt_token, provenance.resource_token)

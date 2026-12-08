@@ -403,6 +403,67 @@ def test_skills_add_allows_only_the_exact_public_repository_argument(monkeypatch
     assert [finding.line for finding in findings] == list(range(3, 11))
 
 
+def test_go_sidecar_import_allows_only_exact_module_subpaths_in_go_imports(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    org = OLD_LOWER.capitalize()
+    prefix = f"github.com/{org}/mobe/sidecar/mobe-tailcat/"
+    go_source = "\n".join(
+        [
+            "package mobile",
+            "",
+            "/*",
+            "#include <stdint.h>",
+            "*/",
+            'import "C"',
+            f'import "{prefix}internal/keys"',
+            f'import keysalias "{prefix}internal/engine"',
+            f'import _ "{prefix}internal/proto"',
+            f'import . "{prefix}mobile/internal/platform"',
+            "import (",
+            '    "context"',
+            f'    "{prefix}internal/outbound"',
+            f'    diag "{prefix}mobile/internal/diagnostic"',
+            f'    "{prefix}"',
+            f'    "github.com/{org}/mobe/sidecar/mobe-tailcat"',
+            f'    "github.com/{org}/other/pkg"',
+            f'    "github.com/{org}/mobe/other"',
+            f'    "github.com/{OLD_LOWER}/mobe/sidecar/mobe-tailcat/internal/keys"',
+            f'    "{prefix}internal/keys" // {org}',
+            ")",
+            "",
+            f'const badConst = "{prefix}internal/keys"',
+            f'var badRaw = `import "{prefix}internal/keys"`',
+            f"// {org} inline comment",
+            "func use() string {",
+            f'    return "{prefix}internal/keys"',
+            "}",
+        ]
+    )
+    monkeypatch.setattr(rename_gate, "_tracked_scope", lambda tree: (["sidecar/fixture.go"], "fixture"))
+    monkeypatch.setattr(rename_gate, "_read_bytes", lambda path, tree: go_source.encode())
+    findings, _ = rename_gate.scan(None, {"files": {}, "spans": {}, "released": {}})
+    assert [finding.line for finding in findings] == [15, 16, 17, 18, 19, 20, 23, 24, 25, 27]
+
+
+@pytest.mark.parametrize("relative", ["fixture.py", "fixture.md", "fixture.rs"])
+def test_go_sidecar_import_exemption_does_not_apply_to_non_go_files(
+    monkeypatch: pytest.MonkeyPatch,
+    relative: str,
+) -> None:
+    org = OLD_LOWER.capitalize()
+    content = (
+        "package mobile\n"
+        f'import "github.com/{org}/mobe/sidecar/mobe-tailcat/internal/keys"\n'
+    )
+    monkeypatch.setattr(rename_gate, "_tracked_scope", lambda tree: ([relative], "fixture"))
+    monkeypatch.setattr(rename_gate, "_read_bytes", lambda path, tree: content.encode())
+    findings, _ = rename_gate.scan(None, {"files": {}, "spans": {}, "released": {}})
+    assert [(finding.path, finding.line, finding.spelling) for finding in findings] == [
+        (relative, 2, org)
+    ]
+
+
 def test_the_repository_gate_passes_and_did_scan() -> None:
     """Exit 0 alone would also be the exit of a gate that read nothing."""
 

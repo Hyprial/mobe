@@ -110,6 +110,11 @@ attach operation as `mobe agent tui attach AGENT [--member MEMBER]`. Redirected
 I/O and `--json` return the start receipt with `attachCommand` for reconnection.
 Headless start continues to use `mode: headless`.
 
+When a managed member confirms readiness, the daemon records activity for the
+agent incarnation that started it. `agent list` reports this in `lastActiveAtMs`
+using the usual one-minute write interval. A failed, rolled-back or unconfirmed
+start leaves the timestamp unchanged.
+
 When the default member confirms startup and reports its native session ref,
 `agent.start` records the harness and ref in that agent incarnation's history.
 While the member is live, a harness-bound reuse returns `AGENT_ALREADY_RUNNING`.

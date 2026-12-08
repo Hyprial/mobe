@@ -65,13 +65,7 @@
     ".agents/skills/mobe-e2e/references/verifier-protocol.md": {
       "Hyprial": {
         "categories": [
-          "forgejo_owner_literal"
-        ],
-        "count": 1
-      },
-      "hyprial": {
-        "categories": [
-          "forgejo_hosts"
+          "github_org"
         ],
         "count": 1
       }
@@ -216,20 +210,6 @@
           "reverse_dns"
         ],
         "count": 2
-      }
-    },
-    "contract/daemon-request/credential-probe.md": {
-      "Hyprial": {
-        "categories": [
-          "company_model_service"
-        ],
-        "count": 1
-      },
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 1
       }
     },
     "contract/daemon-request/http-envelope.schema.json": {
@@ -1696,46 +1676,6 @@
         "count": 4
       }
     },
-    "edge/model-gateway/README.md": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 2
-      }
-    },
-    "edge/model-gateway/probe.sh": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 1
-      }
-    },
-    "edge/model-gateway/test/core.test.ts": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 3
-      }
-    },
-    "edge/model-gateway/test/handler.test.ts": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 3
-      }
-    },
-    "edge/model-gateway/wrangler.toml": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 4
-      }
-    },
     "gui/docs/org/interaction-design.zh-CN.md": {
       "hyprial": {
         "categories": [
@@ -1778,14 +1718,6 @@
       "harness-bridge": {
         "categories": [
           "forgejo_history"
-        ],
-        "count": 1
-      }
-    },
-    "gui/src/features/connections/credentials-view-model.ts": {
-      "Hyprial": {
-        "categories": [
-          "company_model_service"
         ],
         "count": 1
       }
@@ -2110,30 +2042,6 @@
         "count": 1
       }
     },
-    "sidecar/mobe-tailcat/cmd/mobe-tailcat-labrelay/main.go": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 1
-      }
-    },
-    "sidecar/mobe-tailcat/cmd/mobe-tailcat-labrelay/main_test.go": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 1
-      }
-    },
-    "sidecar/mobe-tailcat/cmd/mobe-tailcat/main.go": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 5
-      }
-    },
     "sidecar/mobe-tailcat/go.mod": {
       "Hyprial": {
         "categories": [
@@ -2143,253 +2051,17 @@
       }
     },
     "sidecar/mobe-tailcat/internal/contracttest/golden_test.go": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 1
-      },
       "hyprial": {
         "categories": [
           "company_domain"
         ],
         "count": 2
-      }
-    },
-    "sidecar/mobe-tailcat/internal/derpidentity/shared_client_key_test.go": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 2
-      }
-    },
-    "sidecar/mobe-tailcat/internal/engine/clients.go": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 3
-      }
-    },
-    "sidecar/mobe-tailcat/internal/engine/clients_test.go": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 3
-      }
-    },
-    "sidecar/mobe-tailcat/internal/engine/engine.go": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 5
-      }
-    },
-    "sidecar/mobe-tailcat/internal/engine/engine_test.go": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 2
-      }
-    },
-    "sidecar/mobe-tailcat/internal/engine/services.go": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 1
-      }
-    },
-    "sidecar/mobe-tailcat/internal/engine/services_test.go": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 1
-      }
-    },
-    "sidecar/mobe-tailcat/internal/labrelay/labrelay.go": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 1
-      }
-    },
-    "sidecar/mobe-tailcat/internal/membership/operations.go": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 1
-      }
-    },
-    "sidecar/mobe-tailcat/internal/membership/runtime.go": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 1
-      }
-    },
-    "sidecar/mobe-tailcat/internal/membership/store.go": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 1
-      }
-    },
-    "sidecar/mobe-tailcat/internal/membership/types.go": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 1
-      }
-    },
-    "sidecar/mobe-tailcat/internal/membershiptest/budget_test.go": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 3
-      }
-    },
-    "sidecar/mobe-tailcat/internal/membershiptest/exposure_keys_test.go": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 2
-      }
-    },
-    "sidecar/mobe-tailcat/internal/membershiptest/fallback_test.go": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 3
-      }
-    },
-    "sidecar/mobe-tailcat/internal/membershiptest/hint_test.go": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 1
-      }
-    },
-    "sidecar/mobe-tailcat/internal/membershiptest/join_scenarios_test.go": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 4
-      }
-    },
-    "sidecar/mobe-tailcat/internal/membershiptest/network_test.go": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 4
-      }
-    },
-    "sidecar/mobe-tailcat/internal/membershiptest/proxy_test.go": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 3
-      }
-    },
-    "sidecar/mobe-tailcat/internal/proto/message.go": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 3
       }
     },
     "sidecar/mobe-tailcat/internal/proto/message_test.go": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 1
-      },
       "hyprial": {
         "categories": [
           "company_domain"
-        ],
-        "count": 1
-      }
-    },
-    "sidecar/mobe-tailcat/internal/proxytest/proxy_test.go": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 1
-      }
-    },
-    "sidecar/mobe-tailcat/internal/serve/serve.go": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 5
-      }
-    },
-    "sidecar/mobe-tailcat/internal/serve/serve_test.go": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 4
-      }
-    },
-    "sidecar/mobe-tailcat/internal/serve/service.go": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 2
-      }
-    },
-    "sidecar/mobe-tailcat/internal/serve/service_test.go": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 3
-      }
-    },
-    "sidecar/mobe-tailcat/internal/servicehost/config.go": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 1
-      }
-    },
-    "sidecar/mobe-tailcat/internal/servicehost/run.go": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 1
-      }
-    },
-    "sidecar/mobe-tailcat/internal/servicehost/run_test.go": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
         ],
         "count": 1
       }
@@ -2423,7 +2095,7 @@
         "categories": [
           "company_domain"
         ],
-        "count": 2
+        "count": 1
       }
     },
     "src/mobe/core/app/operations/service/__init__.py": {
@@ -2505,22 +2177,6 @@
           "company_domain"
         ],
         "count": 1
-      }
-    },
-    "src/mobe/core/runtime/agent/model_probe/request.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 1
-      }
-    },
-    "src/mobe/core/runtime/harness/model_provider.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 2
       }
     },
     "src/mobe/gui/install/resources.py": {
@@ -2624,20 +2280,12 @@
         "count": 1
       }
     },
-    "tests/daemon/harnesses/providers/configuration/test_mobe_provider.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 3
-      }
-    },
     "tests/daemon/ipc/contracts/org/test_org_write_specs.py": {
       "hyprial": {
         "categories": [
           "company_domain"
         ],
-        "count": 15
+        "count": 14
       }
     },
     "tests/daemon/network/test_network_profile.py": {
@@ -2976,22 +2624,6 @@
           "forgejo_history"
         ],
         "count": 2
-      }
-    },
-    "tests/shell/invites/test_invite_short_cli.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 4
-      }
-    },
-    "tests/shell/invites/test_shortlink.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 5
       }
     },
     "tests/shell/packaging/test_gui_build_hook_public_remote.py": {

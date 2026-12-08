@@ -1,0 +1,464 @@
+{
+  "version": 1,
+  "policy": "Only-out ledger of blocking waits inside actor turns (KP-213 CI hard gate, owner 2026-12-07). Rows may leave or shrink, never enter or grow; helpers and wiring may only grow. A wait that must stay is released only by an owner forced merge with an override row (pr, head, reason, approvedBy owner). See scripts/ci/actor_turn_waits.py.",
+  "helpers": [
+    {
+      "pattern": "_await_*",
+      "reason": "约定：_await_ 前缀函数在调用线程上等另一方完成（A1 _await_forwarding_reconcile、A5 binding 等待）"
+    },
+    {
+      "pattern": "_open_and_lock_private_file",
+      "reason": "跨进程文件锁，取不到时自旋 time.sleep 5–10 ms（A4 exclusions）"
+    },
+    {
+      "pattern": "_run_command",
+      "reason": "actor 风格的同步命令执行器：tell 后等待结果（§4.1 _dispatch/_run_command 类执行器）"
+    },
+    {
+      "pattern": "_state_call",
+      "reason": "向自身或状态 actor tell 后在 pending.event 上等待（B3：offer 若进入 turn 即成自环）"
+    },
+    {
+      "pattern": "_submit_space_state",
+      "reason": "OrgFS facade 写操作提交给 space-state actor 后等 waiter.done，无上限（A2）"
+    },
+    {
+      "pattern": "_wait_for_effect",
+      "reason": "OrgFS facade 等 effect lane 完成（A2 同族）"
+    },
+    {
+      "pattern": "add_done_callback",
+      "reason": "future 已完成时回调在当前线程内联执行，回调里的等待落在 turn 线程（C1）"
+    },
+    {
+      "pattern": "await_org_join_bodies",
+      "reason": "join 主体等远端 body 到达，最多 JOIN_BODY_WAIT_SECONDS 5 s（A5）"
+    },
+    {
+      "pattern": "membership_request",
+      "reason": "forwarding sidecar 的同步 membership 请求，经 sidecar-io actor 和子进程往返（A3）"
+    },
+    {
+      "pattern": "stage_remote_offer",
+      "reason": "PAC graph authority 的同步 _call，在 pending.event 上等待（B2）"
+    },
+    {
+      "pattern": "wire.call",
+      "reason": "remote wire 的同步跨 daemon 调用，内部 event.wait，timeout 4 s（B1）"
+    }
+  ],
+  "wiring": [
+    {
+      "kind": "executor",
+      "target": "mobe.core.domain.cells.kinds.org.cell_actor.actor:OrgCellActor._dispatch",
+      "reason": "org cell 的 turn 执行器：交给 self._dispatch 的 op 闭包在 org turn 内运行"
+    },
+    {
+      "kind": "receiver",
+      "module": "mobe.core.domain.cells.kinds.org.cell_actor.actor",
+      "spelling": "service",
+      "target": "mobe.core.domain.cells.kinds.org.network.service:OrgNetworkService",
+      "reason": "org network 代码里的 service 是 OrgNetworkService，参数没有可解析的类型"
+    },
+    {
+      "kind": "receiver",
+      "module": "mobe.core.domain.cells.kinds.org.network.service",
+      "spelling": "service",
+      "target": "mobe.core.domain.cells.kinds.org.network.service:OrgNetworkService",
+      "reason": "org network 代码里的 service 是 OrgNetworkService，参数没有可解析的类型"
+    },
+    {
+      "kind": "receiver",
+      "module": "mobe.core.domain.cells.kinds.org.network.join",
+      "spelling": "service",
+      "target": "mobe.core.domain.cells.kinds.org.network.service:OrgNetworkService",
+      "reason": "org network 代码里的 service 是 OrgNetworkService，参数没有可解析的类型"
+    },
+    {
+      "kind": "receiver",
+      "module": "mobe.core.domain.cells.kinds.org.network.ipc",
+      "spelling": "service",
+      "target": "mobe.core.domain.cells.kinds.org.network.service:OrgNetworkService",
+      "reason": "org network 代码里的 service 是 OrgNetworkService，参数没有可解析的类型"
+    },
+    {
+      "kind": "receiver",
+      "module": "mobe.core.domain.cells.kinds.org.cell_actor.actor",
+      "spelling": "app",
+      "target": "mobe.core.app.application.*",
+      "reason": "app 是 daemon Application，方法分布在 mobe.core.app.application 的各个 mixin"
+    },
+    {
+      "kind": "receiver",
+      "module": "mobe.core.domain.cells.kinds.org.network.ipc",
+      "spelling": "app",
+      "target": "mobe.core.app.application.*",
+      "reason": "app 是 daemon Application，方法分布在 mobe.core.app.application 的各个 mixin"
+    },
+    {
+      "kind": "receiver",
+      "module": "mobe.core.domain.cells.kinds.org.cell_actor.sync",
+      "spelling": "fs",
+      "target": "mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator:LocalOrgFs",
+      "reason": "org cell 同步代码里的 fs 是 OrgFS facade LocalOrgFs（A2 路径）"
+    },
+    {
+      "kind": "receiver",
+      "module": "mobe.core.domain.cells.kinds.org.cell_actor.sub_org",
+      "spelling": "fs",
+      "target": "mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator:LocalOrgFs",
+      "reason": "org cell 同步代码里的 fs 是 OrgFS facade LocalOrgFs（A2 路径）"
+    },
+    {
+      "kind": "receiver",
+      "module": "mobe.core.edge.adapters.platform.lark.outbound.reactions",
+      "spelling": "lane",
+      "target": "mobe.core.edge.adapters.platform.lark.outbound.reactions:_NativeLane",
+      "reason": "reaction handler 里的 lane 取自 self.lanes，是 _NativeLane（C1 路径）"
+    },
+    {
+      "kind": "callback",
+      "module": "mobe.core.domain.cells.kinds.org.network.service",
+      "spelling": "self._request_redial",
+      "target": "mobe.core.domain.cells.kinds.org.network.ipc:_build_service.<locals>.request_redial",
+      "reason": "OrgNetworkService._request_redial 由 ipc._build_service 注入（盲区 3，A1 路径）"
+    },
+    {
+      "kind": "callback",
+      "module": "mobe.core.edge.adapters.platform.lark.outbound.reactions",
+      "spelling": "self.completion",
+      "target": "mobe.core.edge.adapters.platform.lark.outbound.reactions:ReactionEffectsRuntime.__init__.<locals>.completion",
+      "reason": "_NativeLane.completion 由 ReactionEffectsRuntime 注入（C1 路径）"
+    }
+  ],
+  "sites": [
+    {
+      "source": "ast",
+      "actor": "forwarding-sidecar-io",
+      "path": "src/mobe/core/edge/services/forwarding/authority.py",
+      "function": "ForwardingControllerAuthority._receive",
+      "primitive": "helper:membership_request",
+      "bounded": null,
+      "count": 1,
+      "reason": "A3 被调方：forwarding-sidecar-io 是专职 sidecar IO actor，按设计在自己的 turn 里与子进程往返，有 timeout；已裁定入基线",
+      "override": null
+    },
+    {
+      "source": "ast",
+      "actor": "lark-reaction-effects:*",
+      "path": "src/mobe/core/edge/adapters/platform/lark/outbound/reactions.py",
+      "function": "_NativeLane.submit_reserved",
+      "primitive": "helper:add_done_callback",
+      "bounded": null,
+      "count": 1,
+      "reason": "C1：future 已完成时 completion 在本 turn 内联执行，邮箱满时自旋 sleep(0.01) 最多 5 s（条件自环）；已裁定入基线",
+      "override": null
+    },
+    {
+      "source": "ast",
+      "actor": "org-cell-*",
+      "path": "src/mobe/core/domain/cells/kinds/org/cell_actor/sync.py",
+      "function": "_roster_devices",
+      "primitive": "helper:membership_request",
+      "bounded": null,
+      "count": 1,
+      "reason": "A3：org roster 读 membership-status，经 forwarding-sidecar-io 往返，timeout 1.0 s；已裁定入基线",
+      "override": null
+    },
+    {
+      "source": "ast",
+      "actor": "org-cell-*",
+      "path": "src/mobe/core/domain/cells/kinds/org/network/binding.py",
+      "function": "await_org_join_bodies",
+      "primitive": "helper:_await_*",
+      "bounded": null,
+      "count": 1,
+      "reason": "A5：join 主体在 org turn 里等远端 body；由 KP-213 修复删除，哪个 PR 先合由哪个 PR 删本行",
+      "override": null
+    },
+    {
+      "source": "ast",
+      "actor": "org-cell-*",
+      "path": "src/mobe/core/domain/cells/kinds/org/network/ipc.py",
+      "function": "_build_service.<locals>.request_redial",
+      "primitive": "helper:_await_*",
+      "bounded": null,
+      "count": 1,
+      "reason": "A1（KP-213 本体）：join 步骤在 org turn 里等 forwarding-reconcile，而 reconcile 要排到同一个 org actor；由 KP-213 修复删除",
+      "override": null
+    },
+    {
+      "source": "ast",
+      "actor": "org-cell-*",
+      "path": "src/mobe/core/domain/cells/kinds/org/network/member_agents/exclusions.py",
+      "function": "OrgAgentExclusionStore._locked_mutation",
+      "primitive": "helper:_open_and_lock_private_file",
+      "bounded": null,
+      "count": 1,
+      "reason": "A4：跨进程文件锁自旋 sleep 5–10 ms，受调用方 timeout 限制；已裁定入基线",
+      "override": null
+    },
+    {
+      "source": "ast",
+      "actor": "org-cell-*",
+      "path": "src/mobe/core/domain/cells/kinds/org/network/service.py",
+      "function": "OrgNetworkService._execute_step",
+      "primitive": "helper:await_org_join_bodies",
+      "bounded": null,
+      "count": 1,
+      "reason": "A5：join 步骤调用 binding 等待远端 body（≤ 5 s）；由 KP-213 修复删除，哪个 PR 先合由哪个 PR 删本行",
+      "override": null
+    },
+    {
+      "source": "ast",
+      "actor": "org-cell-*",
+      "path": "src/mobe/core/edge/adapters/storage/replicated_spaces/document/model.py",
+      "function": "_facade_locked.<locals>.locked",
+      "primitive": "helper:_submit_space_state",
+      "bounded": null,
+      "count": 1,
+      "reason": "A2：org turn 经 OrgFS facade 写操作提交 space-state actor，无上限等 waiter.done；由 KP-213 修复删除",
+      "override": null
+    },
+    {
+      "source": "ast",
+      "actor": "org-cell-*",
+      "path": "src/mobe/core/edge/adapters/storage/replicated_spaces/document/model.py",
+      "function": "_facade_locked.<locals>.locked",
+      "primitive": "helper:_wait_for_effect",
+      "bounded": null,
+      "count": 1,
+      "reason": "A2 同族：org turn 经 OrgFS facade 等 effect lane 完成；由 KP-213 修复删除",
+      "override": null
+    },
+    {
+      "source": "ast",
+      "actor": "remote-workflow-authority",
+      "path": "src/mobe/core/domain/messaging/dispatch/remote/__init__.py",
+      "function": "RemoteWorkflow._handle_direct",
+      "primitive": "helper:_state_call",
+      "bounded": null,
+      "count": 1,
+      "reason": "B3：读码判定不可达：offer 只在 pac-remote-rpc 线程上执行，从不进入 remote-workflow-authority 的 turn（理由见 kp213 审计 §2.3 B3 行：(1) _RemoteStateCommand 只在 src/mobe/core/domain/messaging/dispatch/remote/__init__.py:554 构造，_state_call（:549）只有 :695 handle（方法限于 :693）和 :722 stage_offer 两个调用方，turn 处理函数 _run_remote_state（注册于 :89）在 :621–622 先截走 stage_offer，:624 的 _handle_direct 收不到 offer；(2) offer 只经 handle 进入（:691→:696→:704），handle 是 RemoteWire 的 handler（:103），由 remote/wire.py:140 receive 中的 run()（wire.py:169）调用，run() 跑在 wire.py:198 为每个请求新起的 pac-remote-rpc 线程上；(3) 唯一发出 offer 的 send()（:428，:444–445 调用 wire.call）在 :429 用 remote()（:377–379）挡掉本机目标）；若 offer 改到 turn 内执行即成自环必超时；已裁定入 only-out 基线",
+      "override": null
+    },
+    {
+      "source": "ast",
+      "actor": "remote-workflow-authority",
+      "path": "src/mobe/core/domain/messaging/dispatch/remote/__init__.py",
+      "function": "RemoteWorkflow._handle_direct",
+      "primitive": "helper:stage_remote_offer",
+      "bounded": null,
+      "count": 1,
+      "reason": "B2：经 pac-graph-authority 的 _call 等待，有 _call_timeout；已裁定入基线",
+      "override": null
+    },
+    {
+      "source": "ast",
+      "actor": "remote-workflow-authority",
+      "path": "src/mobe/core/domain/messaging/dispatch/remote/__init__.py",
+      "function": "RemoteWorkflow._handle_direct",
+      "primitive": "helper:wire.call",
+      "bounded": null,
+      "count": 1,
+      "reason": "B1：跨 daemon wire.call 往返，timeout 4 s；已裁定入基线",
+      "override": null
+    },
+    {
+      "source": "runtime",
+      "actor": "agent-registry-authority",
+      "path": "src/mobe/core/app/state_persistence/authority.py",
+      "function": "StatePersistenceAuthority._call",
+      "primitive": "Event.wait",
+      "bounded": true,
+      "count": null,
+      "reason": "已观测、环分析待做（KP-214）",
+      "override": null
+    },
+    {
+      "source": "runtime",
+      "actor": "agent-registry-authority",
+      "path": "src/mobe/core/domain/cells/kinds/agent/state/read_port.py",
+      "function": "AgentReadEffectPort._call",
+      "primitive": "Event.wait",
+      "bounded": true,
+      "count": null,
+      "reason": "已观测：agent-registry-authority turn 内经 AgentReadEffectPort._call 等读通道应答（默认 5 s）；#450 第一次 CI 分片 3 命中 1 次，第二次未出现；阈值 0 的分片 3 全量扫描定位到触发测试 test_policy_reconcile.py::test_a_failed_apply_rolls_back_to_no_policy_without_reading_the_new_rules；有界等待，CI 记录的最长等待贴近 0.5 ms 阈值，播种全量运行未越过阈值所以未入种子；环分析待做（KP-214）",
+      "override": {
+        "pr": 474,
+        "head": "f7ac79ebc3fb9354696546f86b7c6f34058481d5",
+        "reason": "KP-213 账本更正：#450 两次 CI 运行时比对实测到的有界等待，阈值附近随调度时序出现，播种漏记；owner 批准入账，环分析待做（KP-214）",
+        "approvedBy": "owner"
+      }
+    },
+    {
+      "source": "runtime",
+      "actor": "cell-reconcile-*",
+      "path": "src/mobe/core/app/state_persistence/authority.py",
+      "function": "StatePersistenceAuthority._call",
+      "primitive": "Event.wait",
+      "bounded": true,
+      "count": null,
+      "reason": "已观测、环分析待做（KP-214）",
+      "override": null
+    },
+    {
+      "source": "runtime",
+      "actor": "cell-reconcile-*",
+      "path": "src/mobe/core/domain/cells/kinds/agent/state/read_port.py",
+      "function": "AgentReadEffectPort._call",
+      "primitive": "Event.wait",
+      "bounded": true,
+      "count": null,
+      "reason": "已观测、环分析待做（KP-214）",
+      "override": null
+    },
+    {
+      "source": "runtime",
+      "actor": "dispatch-offers",
+      "path": "src/mobe/core/engine/effects.py",
+      "function": "EffectLane.close",
+      "primitive": "Thread.join",
+      "bounded": true,
+      "count": null,
+      "reason": "已观测、环分析待做（KP-214）；关停路径，上限 1 s",
+      "override": null
+    },
+    {
+      "source": "runtime",
+      "actor": "forwarding-sidecar-io",
+      "path": "src/mobe/core/edge/services/forwarding/controller.py",
+      "function": "ForwardingSidecarController._next",
+      "primitive": "Queue.get",
+      "bounded": true,
+      "count": null,
+      "reason": "A3 被调方：forwarding-sidecar-io 是专职 sidecar IO actor，按设计在自己的 turn 里等子进程应答，有 timeout；已裁定入基线",
+      "override": null
+    },
+    {
+      "source": "runtime",
+      "actor": "forwarding-sidecar-io",
+      "path": "src/mobe/core/edge/services/forwarding/controller.py",
+      "function": "ForwardingSidecarController._terminate_owned_process",
+      "primitive": "Popen.wait",
+      "bounded": true,
+      "count": null,
+      "reason": "A3 被调方：sidecar IO actor 在自己的 turn 里回收自有子进程，有 timeout；已裁定入基线",
+      "override": null
+    },
+    {
+      "source": "runtime",
+      "actor": "harness-runtime",
+      "path": "src/mobe/core/app/processes/orphan_processes.py",
+      "function": "OrphanProcessAuthority._call",
+      "primitive": "Event.wait",
+      "bounded": true,
+      "count": null,
+      "reason": "已观测、环分析待做（KP-214）",
+      "override": null
+    },
+    {
+      "source": "runtime",
+      "actor": "inbox-hold-refresh",
+      "path": "src/mobe/core/domain/messaging/dispatch/runtime/state.py",
+      "function": "DispatchStateAuthority.call",
+      "primitive": "Event.wait",
+      "bounded": true,
+      "count": null,
+      "reason": "已观测：HoldRefreshCoordinator 的 EffectCompleted turn 经 settle_hold 调 DispatchStateAuthority.call，在 reply.ready 上等待（默认 5 s）；#450 第一次 CI 分片 1 命中 1 次，第二次未出现；有界等待，CI 记录的最长等待贴近 0.5 ms 阈值，播种全量运行未越过阈值所以未入种子；环分析待做（KP-214）",
+      "override": {
+        "pr": 474,
+        "head": "f7ac79ebc3fb9354696546f86b7c6f34058481d5",
+        "reason": "KP-213 账本更正：#450 两次 CI 运行时比对实测到的有界等待，阈值附近随调度时序出现，播种漏记；owner 批准入账，环分析待做（KP-214）",
+        "approvedBy": "owner"
+      }
+    },
+    {
+      "source": "runtime",
+      "actor": "org-cell-*",
+      "path": "src/mobe/core/domain/cells/kinds/org/network/status/__init__.py",
+      "function": "BoundedProjection.result",
+      "primitive": "Event.wait",
+      "bounded": true,
+      "count": null,
+      "reason": "已观测、环分析待做（KP-214）",
+      "override": null
+    },
+    {
+      "source": "runtime",
+      "actor": "org-cell-*",
+      "path": "src/mobe/core/edge/adapters/storage/replicated_spaces/composition/lifecycle.py",
+      "function": "RuntimeLifecycle._ask_lifecycle",
+      "primitive": "Event.wait",
+      "bounded": true,
+      "count": null,
+      "reason": "已观测、环分析待做（KP-214）",
+      "override": null
+    },
+    {
+      "source": "runtime",
+      "actor": "org-cell-*",
+      "path": "src/mobe/core/edge/adapters/storage/replicated_spaces/composition/state/content.py",
+      "function": "StateContent._wait_retry_interval",
+      "primitive": "Event.wait",
+      "bounded": true,
+      "count": null,
+      "reason": "A5 join 主体等待，KP-213 修复移出 turn",
+      "override": null
+    },
+    {
+      "source": "runtime",
+      "actor": "org-cell-*",
+      "path": "src/mobe/core/edge/adapters/storage/replicated_spaces/document/space_state.py",
+      "function": "FacadeSpaceState._submit_space_state",
+      "primitive": "Event.wait",
+      "bounded": false,
+      "count": null,
+      "reason": "A2 运行时实证：org turn 经 OrgFS facade 提交 space-state actor 后无上限等 waiter.done；由 KP-213 修复删除",
+      "override": null
+    },
+    {
+      "source": "runtime",
+      "actor": "pac-graph-authority",
+      "path": "src/mobe/core/domain/cells/kinds/agent/state/read_port.py",
+      "function": "AgentReadEffectPort._call",
+      "primitive": "Event.wait",
+      "bounded": true,
+      "count": null,
+      "reason": "已观测：pac-graph-authority turn 内经 AgentReadEffectPort._call 等读通道应答（默认 5 s）；#450 两次 CI 分片 3 命中 5 次与 6 次；有界等待，CI 记录的最长等待贴近 0.5 ms 阈值，播种全量运行未越过阈值所以未入种子；环分析待做（KP-214）",
+      "override": {
+        "pr": 474,
+        "head": "f7ac79ebc3fb9354696546f86b7c6f34058481d5",
+        "reason": "KP-213 账本更正：#450 两次 CI 运行时比对实测到的有界等待，阈值附近随调度时序出现，播种漏记；owner 批准入账，环分析待做（KP-214）",
+        "approvedBy": "owner"
+      }
+    },
+    {
+      "source": "runtime",
+      "actor": "presence",
+      "path": "src/mobe/core/domain/messaging/inbox/actor/internal/projection.py",
+      "function": "_SystemReply.wait",
+      "primitive": "Condition.wait",
+      "bounded": true,
+      "count": null,
+      "reason": "已观测、环分析待做（KP-214）",
+      "override": null
+    },
+    {
+      "source": "runtime",
+      "actor": "remote-workflow-authority",
+      "path": "src/mobe/core/domain/pac/actors/worktrees/git.py",
+      "function": "_run",
+      "primitive": "Popen.wait",
+      "bounded": true,
+      "count": null,
+      "reason": "已观测：remote workflow authority 的 turn 经 worktrees/git.py:_run 同步运行 git 子进程，timeout 取 deadline 余量；#450 两次 CI 分片 2 各命中 4 次；有界等待，CI 记录的最长等待贴近 0.5 ms 阈值，播种全量运行未越过阈值所以未入种子；环分析待做（KP-214）",
+      "override": {
+        "pr": 474,
+        "head": "f7ac79ebc3fb9354696546f86b7c6f34058481d5",
+        "reason": "KP-213 账本更正：#450 两次 CI 运行时比对实测到的有界等待，阈值附近随调度时序出现，播种漏记；owner 批准入账，环分析待做（KP-214）",
+        "approvedBy": "owner"
+      }
+    }
+  ]
+}

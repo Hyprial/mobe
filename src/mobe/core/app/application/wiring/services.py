@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from __future__ import annotations
 import time
+from functools import cached_property
 from typing import TYPE_CHECKING, Any
 from mobe.core.domain.pac.workflows.runtime import GraphWorkflowService
 from mobe.core.domain.messaging.dispatch.alarm import DispatchAlarm
@@ -25,11 +26,71 @@ from mobe.core.app.application.wiring.graph import (
 class _WiringServicesMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
 
+    def _admit_owner_device(self, params, origin):
+        from mobe.kernel import DaemonRequestError, ipc_errors
+
+        if not self._is_local_operator(params, origin):
+            raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "Device membership requires local operator IPC.")
+
+    def _local_owner_device_state(self, params, *, refresh_after_write):
+        from mobe.core.app.composition.cell_delivery.approval import local_device_state
+
+        result = local_device_state(self, params)
+        if refresh_after_write and (endpoint := getattr(self, "_owner_device_endpoint", None)):
+            endpoint.restore_selected()
+        return result
+
+    def _start_owner_device_endpoint(self, session, keys):
+        from mobe.core.app.composition.owner_devices import ServingOwnerDevices
+
+        if endpoint := getattr(self, "_owner_device_endpoint", None):
+            endpoint.close()
+        self._owner_device_endpoint = ServingOwnerDevices(self, session, keys)
+
+    def _owner_copy_policy(self, target):
+        endpoint = getattr(self, "_owner_device_endpoint", None)
+        return endpoint.policy(target) if endpoint else None
+
+    def _original_owner_device_copy(self, request):
+        endpoint = getattr(self, "_owner_device_endpoint", None)
+        return endpoint.receipt(request) if endpoint else None
+
+    def _submit_owner_device_copy(self, request):
+        endpoint = getattr(self, "_owner_device_endpoint", None)
+        return endpoint.submit(request) if endpoint else None
+
+    def _owner_pairing(self, action, params):
+        from mobe.core.app.composition.cell_delivery.approval import owner_pairing
+
+        return owner_pairing(self, action, params)
+
+    def _owner_receiver(self, action, params):
+        from mobe.core.app.composition.cell_delivery.receiver.selection import owner_receiver
+
+        result = owner_receiver(self, action, params)
+        if action == "select" and (endpoint := getattr(self, "_owner_device_endpoint", None)):
+            endpoint.restore_selected()
+        return result
+
+    @cached_property
+    def _user_push_attempts(self):
+        from mobe.core.app.composition.cell_delivery.peer import compose_outbound_attempts
+
+        return compose_outbound_attempts(self)
+
+    @property
+    def _local_owner_receiver(self):
+        if endpoint := getattr(self, "_owner_device_endpoint", None):
+            uid = self._bound_inbox_uid()
+            return endpoint.current("user:" + uid) if uid is not None else None
+        installation = self._owner_device_installation
+        return installation.receiver if installation is not None else None
+
     def _user_device_delivery(self, registry_for):
         """Compose the owner-bound receiving-device port for internal UID delivery."""
-        from mobe.core.app.composition.cell_delivery.owner import OwnerDeviceDelivery
+        from mobe.core.app.composition.cell_delivery.owner import compose_owner_receiver
 
-        return OwnerDeviceDelivery(self, registry_for)
+        return compose_owner_receiver(self, registry_for)
 
     def _selected_user_sender(self, session, keys):
         from mobe.core.app.composition.cell_delivery.peer import compose_selected_sender
@@ -479,6 +540,11 @@ class _WiringServicesMixin:
 
     _teleport_target: Any = None
 
+    def _teleport_source_binding(self, spec):
+        from mobe.core.app.application.model_binding.admission import select
+
+        return select(self, spec)
+
     def _start_teleport_target(self, transport: Any) -> None:
         """Purge teleport staging and register the target query handler.
 
@@ -488,6 +554,7 @@ class _WiringServicesMixin:
 
         import shutil
 
+        from mobe.core.app.application.model_binding.teleport import LandingState
         from mobe.core.engine.teleport.wiring.routines import AppTargetRoutines
         from mobe.core.engine.teleport.wiring.target import (
             RegistryTargetHost,
@@ -505,8 +572,7 @@ class _WiringServicesMixin:
                 mobe_home=self.mobe_home,
                 state_dir=self.state_dir,
                 runtime_available=lambda harness: shutil.which(harness) is not None,
-                launch=lambda params: self.handle("lifecycle.start", params),
-                down=lambda params: self.handle("down", params),
+                landing_state=LandingState(self),
                 notice_reporter=self._report_agent_runtime_notices,
             )
             self._teleport_target = start_teleport_target(

@@ -36,7 +36,15 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { Button, LoadingState } from './components/primitives';
 import brandMark from './assets/brand/mobe-mark.svg';
-import { BrowserBootstrapError, connectBrowserBackend, watchBrowserSession, type BrowserBackendBootstrap, type BackendTransition } from './app/backend';
+import {
+  BrowserBootstrapError,
+  MobileShellRoot,
+  connectBrowserBackend,
+  getMobileShellBridge,
+  watchBrowserSession,
+  type BrowserBackendBootstrap,
+  type BackendTransition,
+} from './app/backend';
 import type { GuiPage } from './state/gui-view-model';
 
 /** Declared by the build (vite define, dev tooling group); module-local on purpose. */
@@ -105,6 +113,29 @@ async function renderApp(): Promise<void> {
   if (__MOBE_PARITY__) {
     const { renderParityEntry } = await import('./dev/parity-composition');
     await renderParityEntry(root);
+    return;
+  }
+
+  const mobileBridge = getMobileShellBridge();
+  if (mobileBridge) {
+    const application = createRoot(root);
+    application.render(
+      <StrictMode>
+        <MobileShellRoot
+          bridge={mobileBridge}
+          brandMark={brandMark}
+          renderConnected={({ hostKey, connection, capabilities, initialPage, onPageChange }) => (
+            <App
+              key={hostKey}
+              backend={{ status: 'connected', connection }}
+              capabilities={capabilities}
+              initialPage={initialPage}
+              onPageChange={onPageChange}
+            />
+          )}
+        />
+      </StrictMode>,
+    );
     return;
   }
 

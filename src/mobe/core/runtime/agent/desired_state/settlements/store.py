@@ -21,7 +21,17 @@ _CAPACITY = 256
 
 
 class _HarnessSettlementStoreMixin:
-    """Store exact restore results without changing the desired document."""
+    """Persist harness handovers and bounded restore results."""
+
+    def confirm_member_handover(self, name, member, harness, attempt_token, resource_token, sources) -> bool:
+        with self._lock:
+            updated = self.load().confirmed_member_handover(
+                name, member, harness, attempt_token, resource_token, sources,
+            )
+            if updated is None:
+                return False
+            self.save(updated)
+            return True
 
     def record_harness_restore_settlement(
         self,

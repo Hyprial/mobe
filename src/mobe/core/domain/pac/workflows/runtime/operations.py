@@ -297,6 +297,15 @@ class _GraphWorkflowServiceOps:
             self.submit_timer(self.clock())
         return failed
 
+    def created_by(self, graph_id: str, principal: str) -> bool:
+        """Check the immutable creator before an operator addresses an existing graph."""
+        store = self._open(read_only=True)
+        try:
+            graph = store.graph(graph_id)
+            return graph is not None and graph["created_by"] == principal
+        finally:
+            store.close()
+
     def status(self, *, run_id: str) -> dict[str, Any]:
         store = self._open(read_only=True)
         try:

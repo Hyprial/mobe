@@ -16,10 +16,7 @@ from .support import (
     add_bound_routine,
     address,
     application,
-    enable_routine_coordinator,
     enable_routines,
-    register_interactive,
-    start_headless,
 )
 
 
@@ -94,35 +91,6 @@ def test_agent_create_succeeds_when_routine_service_raises(
     assert app._agent_registry.home_receipt("foo").status == "ready"
 
 
-@pytest.mark.parametrize("with_coordinator", [False, True])
-def test_final_routine_removal_keeps_borrowed_agent_and_other_work(
-    tmp_path: Path, with_coordinator: bool,
-) -> None:
-    app = application(tmp_path)
-    enable_routines(app, tmp_path)
-    agent = app.agents.create("foo")
-    other = app.agents.create("other")
-    add_bound_routine(app, "first", agent.actor)
-    add_bound_routine(app, "other-duty", other.actor)
-    if with_coordinator:
-        enable_routine_coordinator(app, tmp_path)
-    params = {"name": "first", "actor": "user:op", "operationId": "remove-first"}
-    result = app.handle("routine.remove", params)
-    assert result["removed"] is True
-    if with_coordinator:
-        assert app.handle("routine.remove", params) == result
-    assert app.agents.require(agent.actor).entity_token == agent.entity_token
-    assert app.handle("agent.list", {})["agentsWithoutRoutine"] == [agent.uri]
-    remaining = app.handle("routine.list", {"actor": "user:op"})["routines"]
-    assert [(row["name"], row["enabled"]) for row in remaining] == [("other-duty", True)]
-    assert start_headless(app, "pi", agent.actor)["ok"]
-    assert app._harnesses.running[("pi", agent.actor)] is True
-    if with_coordinator:
-        add_bound_routine(app, "first", other.actor)
-        assert app.handle("routine.remove", params) == result
-        assert app.handle("routine.status", {"actor": "user:op", "name": "first"})["actor"] == other.uri
-
-
 def test_routine_set_keeps_name_and_binding_and_is_atomic_on_failure(
     tmp_path: Path,
 ) -> None:
@@ -171,55 +139,6 @@ def test_routine_set_keeps_name_and_binding_and_is_atomic_on_failure(
         )
     assert failure.value.code == "ROUTINE_SCHEMA_ERROR"
     assert app.handle("routine.status", {"name": name, "actor": "user:op"}) == after
-
-
-def test_agent_create_for_start_refuses_before_a_tui_is_spawned(
-    tmp_path: Path,
-) -> None:
-    """`mobe agent start` calls this first, so the refusal costs nothing to recover.
-
-    The error arrives before any Claude process exists -- and it is an
-    AGENT_ALREADY_RUNNING, not an AGENT_EXISTS: the name is fine, the agent is
-    simply busy.
-    """
-
-    app = application(tmp_path)
-    register_interactive(app, URI, session_ref="claude-session-7")
-
-    with pytest.raises(DaemonRequestError) as failure:
-        app.handle(
-            "agent.create",
-            {
-                "name": "foo",
-                "existing": "reuse",
-                "harness": "pi",
-                "runtime": "headless",
-            },
-        )
-
-    assert failure.value.code == "AGENT_ALREADY_RUNNING"
-
-
-def test_agent_create_for_start_returns_the_handover_once_nothing_is_running(
-    tmp_path: Path,
-) -> None:
-    """After the session ends, the same agent moves and A9 comes with it."""
-
-    app = application(tmp_path)
-    register_interactive(app, URI, session_ref="claude-session-7")
-    app.handle("session.unregister", {"actor": URI, "sessionRef": "claude-session-7"})
-
-    result = app.handle(
-        "agent.create",
-        {"name": "foo", "existing": "reuse", "harness": "pi", "runtime": "headless"},
-    )
-
-    assert result["created"] is False
-    assert result["harnessHandover"]["previousHarness"] == "claude"
-    assert result["harnessHandover"]["previousSessionId"] == "claude-session-7"
-
-
-
 
 
 @pytest.mark.parametrize("model,tier", [

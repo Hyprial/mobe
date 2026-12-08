@@ -15,7 +15,7 @@ _BINDING_SERVICE = "src/mobe/core/app/application/model_binding/configure/servic
 
 A2_PROVIDER_RULES = (
     (rf"^{re.escape(_BINDING_SERVICE)}$", r"^\s*gateway = GatewayModels\(app\.model_provider, supports\)\s*$"),
-    (r"^src/mobe/core/(?:edge/adapters/provider|runtime/ports)/", r"provider"),
+    (r"^src/mobe/core/(?:edge/adapters/provider|runtime/ports(?!/platform/))/", r"provider"),
     (
         rf"^{re.escape(APP_COMPOSITION)}$",
         rf"(?x)^\s*(?:"
@@ -40,6 +40,7 @@ _ACCOUNT_REQUESTS = f"{_CATALOG}/provider_accounts/__init__.py"
 _ACCOUNT_EXAMPLES = f"{_CATALOG}/provider_accounts/examples.py"
 _ACCOUNT_TERMS = {
     APP_APPLICATION: (
+        'return model_catalog_report(self, self.model_provider.list_models)',
         'build_provider_accounts,',
         'self.provider_accounts = build_provider_accounts(self.state_dir)',
     ),

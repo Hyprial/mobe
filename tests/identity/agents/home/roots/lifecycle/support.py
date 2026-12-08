@@ -38,7 +38,7 @@ def _close_application(application: DaemonApplication) -> None:
 
 @pytest.fixture(autouse=True)
 def _isolated_environment(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, actor_host
 ):
     monkeypatch.setenv("MOBE_HOME", str(tmp_path / "process-home"))
     monkeypatch.setenv("HARNESS_STATE_DIR", str(tmp_path / "process-state"))

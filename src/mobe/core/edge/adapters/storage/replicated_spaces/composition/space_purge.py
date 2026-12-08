@@ -307,13 +307,7 @@ class RuntimeSpacePurge:
         if mesh is not None:
             mesh.close(timeout=5.0)
 
-        with self._supplier_device_lock:
-            watch = self._supplier_device_watches.pop(space_id, None)
-            self._supplier_device_owners.pop(space_id, None)
-        if watch is not None:
-            close = getattr(watch, "close", None)
-            if callable(close):
-                close()
+        self._forget_device_index(space_id)
         with self._pending_announces_lock:
             self._holders.pop(space_id, None)
             self._known_holders.pop(space_id, None)

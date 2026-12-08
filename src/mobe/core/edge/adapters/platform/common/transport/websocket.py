@@ -13,7 +13,7 @@ from websockets.exceptions import (
     InvalidURI,
 )
 
-from .types import (
+from mobe.core.runtime.ports import (
     WebSocketCloseObservation,
     WebSocketCloseOrigin,
     WebSocketLocalClose,

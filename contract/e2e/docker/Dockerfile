@@ -42,7 +42,7 @@ RUN --mount=type=secret,id=mobe_e2e_ca \
     uv sync --locked
 
 COPY sidecar/mobe-tailcat /tmp/mobe-tailcat
-RUN --mount=from=golang:1.27.1,source=/usr/local/go,target=/usr/local/go \
+RUN --mount=from=golang:1.27.4,source=/usr/local/go,target=/usr/local/go \
     --mount=type=cache,id=mobe-e2e001-gomod,target=/var/cache/mobe-e2e001/gomod \
     --mount=type=cache,id=mobe-e2e001-gobuild,target=/var/cache/mobe-e2e001/gobuild \
     --mount=type=secret,id=mobe_e2e_ca \

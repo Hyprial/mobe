@@ -314,7 +314,7 @@ daemon 完成：serving daemon 删除后请求自停并在同一进程回到 boo
 进程退出，`--json` 结果以 `daemon.stopRequested` 报告 daemon 是否请求了自停。发请求前
 要求交互确认；自动化和 `--json` 模式必须使用 `--yes`。没有登录状态时返回 `not-logged-in`
 并成功（home 目录不存在时不启动 daemon）。不要用手工删文件替代该流程。已知问题：环境里设置
-了 `MOBE_OWNER` 且已没有登录时，重复执行答 `DAEMON_NOT_READY`（KP-120）。
+了 `MOBE_OWNER` 且已没有登录时，重复执行答 `DAEMON_NOT_READY`（[KP-120a](../reference/known-problems.md#kp-120a-mobe_owner-设置时已登出的-home-上-mobe-logout-答-daemon_not_ready)）。
 
 没有账号的 home 的首次登录由 daemon 完成：`mobe login` 在没有 daemon 时先启动
 bootstrap daemon，显示验证 URL 与用户码并打开浏览器（`--no-open` 不打开），然后只等待

@@ -23,6 +23,7 @@ from tests.support.golden.app import (
     BETA,
     GAMMA,
     OWNER_USER,
+    OWNER_TARGET,
     SESSIONS,
     GoldenDaemon,
     golden_daemon as golden_daemon,
@@ -32,6 +33,7 @@ from tests.support.golden.snapshot import Golden
 GROUP = "message"
 ROUTE_GROUP = "route:golden-lark:group"
 ROUTE_DM = "route:golden-lark:dm"
+REVIEWER_TARGET = "user:u.ou_" + "2" * 32
 
 
 def _session(name: str) -> dict[str, str]:
@@ -192,27 +194,21 @@ def scenario_operator(daemon: GoldenDaemon) -> Golden:
 
 def scenario_user_and_route(daemon: GoldenDaemon) -> Golden:
     golden = daemon.golden(GROUP, "user-and-route")
-    _send(golden, "user", [OWNER_USER])
-    _send(golden, "user", [OWNER_USER], label="idempotent-replay")
-    golden.call(
-        "message.send.lookup",
-        {**_session("alpha"), "target": OWNER_USER, "text": "body user",
-         "conversationId": "conv-user", "idempotencyKey": "key-user"},
-        label="user-target-refused",
-    )
-    golden.call(
-        "message.send.lookup",
-        {**_session("alpha"), "target": OWNER_USER, "text": "different text",
-         "conversationId": "conv-user", "idempotencyKey": "key-user"},
-        label="user-target-refused-text-mismatch",
-    )
-    golden.call(
-        "message.send.lookup",
-        {**_session("alpha"), "target": OWNER_USER, "text": "body never",
-         "conversationId": "conv-never", "idempotencyKey": "key-never"},
-        label="user-target-refused-unknown",
-    )
-    _send(golden, "user-other", ["user:reviewer"], label="other-user")
+    for key, target in (("user", OWNER_USER), ("bound-user", OWNER_TARGET)):
+        _send(golden, key, [target])
+        _send(golden, key, [target], label=f"{key}-replay")
+        for lookup, text, operation in (
+            ("same", f"body {key}", key),
+            ("different", "different text", key),
+            ("missing", "body never", "never"),
+        ):
+            golden.call(
+                "message.send.lookup",
+                {**_session("alpha"), "target": target, "text": text,
+                 "conversationId": f"conv-{operation}", "idempotencyKey": f"key-{operation}"},
+                label=f"{key}-lookup-{lookup}",
+            )
+    _send(golden, "user-other", [REVIEWER_TARGET], label="other-user")
     _send(golden, "route-group", [ROUTE_GROUP])
     _send(golden, "route-group", [ROUTE_GROUP], label="idempotent-replay")
     _send(golden, "route-dm", [ROUTE_DM])
@@ -220,6 +216,7 @@ def scenario_user_and_route(daemon: GoldenDaemon) -> Golden:
     _send(golden, "route-adapter", ["route:no-such-adapter:group"], label="unknown-adapter")
     _send(golden, "route-bad", ["route:golden-lark"], label="malformed-route")
     _send(golden, "fanout", [BETA, OWNER_USER, ROUTE_GROUP], label="mixed-targets")
+    _send(golden, "uid-fanout", [BETA, OWNER_TARGET, ROUTE_GROUP], label="bound-mixed-targets")
     for label, text, key in (
         ("agent-target", "body fanout", "fanout"),
         ("agent-text-mismatch", "different text", "fanout"),
@@ -315,7 +312,7 @@ SCENARIOS: dict[str, tuple[dict[str, bool], Callable[[GoldenDaemon], Golden]]] =
     "agent-roundtrip": ({}, scenario_agent_roundtrip),
     "agent-roundtrip-enforced": ({"bypass": False}, scenario_agent_roundtrip),
     "operator": ({}, scenario_operator),
-    "user-and-route": ({}, scenario_user_and_route),
+    "user-and-route": ({"bound_owner": True}, scenario_user_and_route),
     "refusals": ({}, scenario_refusals),
 }
 

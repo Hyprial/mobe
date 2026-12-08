@@ -15,7 +15,10 @@
 # - A path's owner and document name must pass identity's grant path segment
 #   rule (SealedEnvelope.service_grant_path_segment), the rule the domain
 #   models apply, so the store never writes a path the envelope would refuse.
-#   SERVICE_GRANTS_DIR is defined here and nowhere else.
+#   SERVICE_GRANTS_DIR is the kernel's SERVICE_GRANTS_ROOT, its only
+#   definition, imported under the store's name (2026-12-07, superseding
+#   "defined here and nowhere else"): the grants directory belongs to the
+#   protected-directory layout.
 # - OrgFS protocol 3 (2026-11-27): ``unknown-doc`` is a harmless disappearance
 #   race, but every other OrgFS read failure propagates. In particular,
 #   ``content-pending`` means temporarily unreadable, never an absent grant;
@@ -30,9 +33,8 @@ from typing import Any
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFs, OrgFsError
 from mobe.identity import SealedEnvelope, directory_owner_principal, protected_directory_doc_id
-from mobe.kernel import parse_user_uri
+from mobe.kernel import SERVICE_GRANTS_ROOT as SERVICE_GRANTS_DIR, parse_user_uri
 
-SERVICE_GRANTS_DIR = "directory/service-grants"
 SERVICE_GRANT_MAX_BYTES = 64 * 1024
 
 
@@ -81,7 +83,7 @@ class ServiceGrantDocuments:
         )
 
     def read_service_grant(self, org: str, owner: str, grant_id: str) -> dict[str, Any] | None:
-        """Read one verified service-grant document, or ``None`` when absent."""
+        """Read a grant whose document ID and recorded author match its protected path."""
 
         bare, path = self._service_grant_path(owner, grant_id)
         space_id = self._space_id(org)
@@ -110,7 +112,7 @@ class ServiceGrantDocuments:
     def list_service_grants(
         self, org: str, *, owner: str | None = None
     ) -> list[tuple[str, str, dict[str, Any]]]:
-        """List verified ``(bare_owner, grant_id, record)`` tuples for one org."""
+        """List grants whose document IDs and recorded authors match their protected paths."""
 
         space_id = self._space_id(org)
         if owner is not None:
@@ -178,15 +180,18 @@ class ServiceGrantDocuments:
             if doc_id != expected:
                 self._warn_doc_id_mismatch(path, expected=expected, actual=doc_id)
                 return None
-            text, _version = self._fs.read_text(space_id, f"id:{node_id}")
-            if len(text.encode("utf-8", "surrogatepass")) > SERVICE_GRANT_MAX_BYTES:
+            snapshot = self._fs.read_text_snapshot(
+                space_id, f"id:{node_id}", include_recorded_authors=True
+            )
+            if snapshot.node.doc_id != expected or snapshot.node.path != path:
                 return None
-            record = json.loads(text)
+            if len(snapshot.content.encode("utf-8", "surrogatepass")) > SERVICE_GRANT_MAX_BYTES:
+                return None
+            record = json.loads(snapshot.content)
             if not isinstance(record, dict):
                 return None
             authors = {
-                directory_owner_principal(author)
-                for author in self._fs.document_authors(space_id, f"id:{node_id}")
+                directory_owner_principal(author) for author in snapshot.recorded_authors
             }
         except OrgFsError as error:
             if error.code == "unknown-doc":

@@ -700,6 +700,8 @@ class _DesiredBehavior:
                     provenance.resource_token,
                     confirmed_spec,
                 )
+                if request.payload.defer_handover:
+                    args += (True,)
             else:
                 operation = DesiredStateOperation.COMPLETE_HARNESS_LIFECYCLE
                 args = (request.attempt_token, provenance.resource_token)

@@ -273,7 +273,9 @@ class _RestoreMixin:
         self, specs: tuple[HarnessLaunchSpec, ...]
     ) -> tuple[HarnessLaunchSpec, ...]:
         specs = self._merge_stored_harness_args(specs)
-        return self._classify_activity_restore_specs(specs)
+        from mobe.core.app.application.model_binding.facts import pin_saved_session
+
+        return tuple(pin_saved_session(self, spec) for spec in self._classify_activity_restore_specs(specs))
 
     def _merge_stored_harness_args(
         self, specs: tuple[HarnessLaunchSpec, ...]

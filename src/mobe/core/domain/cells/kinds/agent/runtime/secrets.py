@@ -198,6 +198,11 @@ class SecretGrant:
         if self.revision < 1:
             raise ValueError("secret revision must be positive")
 
+    def logical_launch_purpose(self) -> Literal['model', 'service', 'unknown']:
+        from mobe.core.domain.cells.kinds.agent.secret_store.services import logical_launch_purpose
+
+        return logical_launch_purpose(self)
+
     def with_value(self, value: str) -> ResolvedSecret:
         """Attach an already-resolved value to this grant."""
         return ResolvedSecret(self, value)
@@ -284,11 +289,13 @@ class SecretResolver:
             in {SecretCustody.USER_PROVIDER, SecretCustody.AGENT_PRIVATE},
         )
 
-    def resolve(self, actor: str, grant_id: str) -> ResolvedSecret:
+    def resolve(self, actor: str, grant_id: str, *, expected_grant: SecretGrant | None = None) -> ResolvedSecret:
         agent = self.registry.require(actor)
         grant = self.registry.secret_grant(actor, grant_id)
         if grant is None:
             raise SecretResolutionError("grant-missing", grant_id, "authorize")
+        if expected_grant is not None and grant != expected_grant:
+            raise SecretResolutionError("grant-changed", grant_id, "authorize")
         entity_token = getattr(agent, "entity_token", None)
         if not isinstance(entity_token, str) or not entity_token:
             # A blank or absent incarnation token must never be stringified:

@@ -101,6 +101,7 @@ class EnsureHarnessCommand:
     correlation_id: str
     spec: HarnessLaunchProjection
     retained_stopped: HarnessLaunchSpec | None = None
+    defer_handover: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,6 +115,7 @@ class RemoveHarnessCommand:
     restore_stopped: HarnessLaunchSpec | None = None
     expected_launch_attempt: str | None = None
     stop_owned_runtime: bool = False
+    retire_observed_harness: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,6 +146,16 @@ class DrainHarnessFailedCommand:
 @dataclass(frozen=True, slots=True)
 class DrainHarnessReadinessCommand:
     correlation_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class ConfirmHarnessMemberObservationCommand:
+    """Observe one member's process facts now and apply them before replying."""
+
+    correlation_id: str
+    harness: str
+    name: str
+    member: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -324,6 +336,7 @@ HarnessCommand: TypeAlias = (
     | DrainHarnessFailedCommand
     | DrainHarnessReadinessCommand
     | WaitHarnessReadyCommand
+    | ConfirmHarnessMemberObservationCommand
     | DispatchHarnessDeliveryCommand
     | SteerHarnessDeliveryCommand
     | DrainHarnessResultsCommand
@@ -469,6 +482,14 @@ class HarnessReadinessDrained:
     generation: int
     version: int
     reports: tuple[ReadinessReport, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class HarnessMemberObservationConfirmed:
+    correlation_id: str
+    generation: int
+    version: int
+    harness_id: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -657,6 +678,7 @@ HarnessEvent: TypeAlias = (
     | HarnessFailedDrained
     | HarnessReadinessDrained
     | HarnessReadyObserved
+    | HarnessMemberObservationConfirmed
     | HarnessDeliveryAdmitted
     | HarnessDeliverySteered
     | HarnessProgressObserved

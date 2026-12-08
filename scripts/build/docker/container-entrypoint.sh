@@ -1,24 +1,9 @@
 #!/bin/sh
 # mobe worker container entrypoint (docs/design/design-transfer-container.md §2).
 #
-# 1. Populate the tmpfs HOME from the read-only credential volume: the
-#    runtime copy lives only in container memory-backed storage and never
-#    touches a host path ("容器停止后凭据不残留宿主", D-A).
-# 2. Fix ownership (bind-mount parents docker creates are root-owned).
-# 3. Drop to the daemon's uid and exec the harness command.
 set -eu
 
 HOME_DIR="${HOME:-/home/mobe}"
-
-if [ -d /mobe-cred ]; then
-  (cd /mobe-cred && find . -type f) | while read -r f; do
-    rel="${f#./}"
-    dest="$HOME_DIR/$rel"
-    mkdir -p "$(dirname "$dest")"
-    cp "/mobe-cred/$rel" "$dest"
-    chmod 600 "$dest"
-  done
-fi
 
 uid="${MOBE_CONTAINER_UID:-}"
 gid="${MOBE_CONTAINER_GID:-}"

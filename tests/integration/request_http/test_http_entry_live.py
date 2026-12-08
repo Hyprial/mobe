@@ -437,6 +437,31 @@ def test_daemon_down_is_not_dispatched(http_server, daemon) -> None:
     time.sleep(0.1)
 
 
+def test_model_catalog_reports_offline_and_unbound_over_http(isolation, request) -> None:
+    import socket
+    import subprocess
+    import sys
+
+    with socket.socket() as reserved:
+        reserved.bind(("127.0.0.1", 0))
+        isolation.env["MAGPIE_ADDR"] = f"127.0.0.1:{reserved.getsockname()[1]}"
+        isolation.env["XDG_CONFIG_HOME"] = str(isolation.user / "config")
+        server = request.getfixturevalue("http_server")
+        created = daemon_request_once("agent.create", {"name": "worker"}, socket_path=isolation.socket_path, timeout=10)
+        status, _, body = server.request("POST", "/daemon/request/doctor.model-catalog", body={})
+        cli = subprocess.run([sys.executable, "-m", "mobe.cli", "doctor", "--json"], env=isolation.env,
+                             capture_output=True, timeout=30, check=False)
+    assert status == 200, body
+    assert body["dispatch"] == "dispatched"
+    report = body["result"]
+    assert report["catalog"] == "unavailable"
+    assert any(row["reason"] == "unbound" and row["agentId"] == created["agent"]["agentId"]
+               for row in report["members"])
+    findings = {row["name"]: row for row in json.loads(cli.stdout)["checks"]}
+    assert findings["model-catalog"]["metrics"] == report
+    assert findings["model-catalog"]["status"] == "warn"
+
+
 def test_openapi_is_protected_and_reflects_the_live_catalog(http_server) -> None:
     status, _, body = http_server.request("GET", "/openapi.json", token="wrong")
     assert (status, body["code"]) == (401, "HTTP_UNAUTHORIZED")

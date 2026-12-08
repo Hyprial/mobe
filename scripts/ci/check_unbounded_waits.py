@@ -13,6 +13,16 @@ its file, with a reason, for example::
 
 The declaration applies only to the named method in that file.  Inline
 suppression is not recognized, and an unused declaration is stale and red.
+
+``get`` on a ``contextvars.ContextVar`` reads the calling context and never
+blocks, so it is not a wait (owner 2026-12-08, #454).  The gate exempts it
+only when the receiver is a module-level name with exactly one binding in the
+file, assigned from ``ContextVar(...)`` imported from ``contextvars`` (as
+``from contextvars import ContextVar`` or ``import contextvars``), each bound
+once at module level.  Any other receiver, including an attribute or a
+rebound or shadowed name, is still treated as a possible queue read: most
+queue receivers cannot be typed statically, so the gate keeps failing closed
+rather than flagging only receivers it can prove are queues.
 """
 
 from __future__ import annotations
@@ -35,6 +45,8 @@ SCAN_ROOTS = (
 BASELINE_RELATIVE_PATH = "scripts/ci/unbounded-waits-baseline.json"
 BASELINE_VERSION = 2
 BLOCKING_METHODS = frozenset({"wait", "get", "result", "join", "acquire"})
+CONTEXT_VAR_MODULE = "contextvars"
+CONTEXT_VAR_CLASS = "ContextVar"
 HEADER_LINES = 20
 HEADER_PREFIX = "# mobe-unbounded-wait-allow:"
 HEADER_PATTERN = re.compile(
@@ -302,6 +314,52 @@ class _LockReceivers:
         return False
 
 
+def _single_module_binding(tree: ast.Module, name: str) -> ast.AST | None:
+    bindings = _name_bindings(tree, name)
+    return bindings[0] if len(bindings) == 1 else None
+
+
+def _context_var_constructor(tree: ast.Module, func: ast.AST) -> bool:
+    if isinstance(func, ast.Name):
+        binding = _single_module_binding(tree, func.id)
+        return (
+            isinstance(binding, ast.ImportFrom) and binding in tree.body
+            and binding.level == 0 and binding.module == CONTEXT_VAR_MODULE
+            and any(
+                alias.name == CONTEXT_VAR_CLASS and (alias.asname or alias.name) == func.id
+                for alias in binding.names
+            )
+        )
+    if isinstance(func, ast.Attribute) and func.attr == CONTEXT_VAR_CLASS and isinstance(func.value, ast.Name):
+        binding = _single_module_binding(tree, func.value.id)
+        return (
+            isinstance(binding, ast.Import) and binding in tree.body
+            and any(
+                alias.name == CONTEXT_VAR_MODULE and (alias.asname or alias.name) == func.value.id
+                for alias in binding.names
+            )
+        )
+    return False
+
+
+def _context_var_receiver(tree: ast.Module, call: ast.Call) -> bool:
+    receiver = call.func.value if isinstance(call.func, ast.Attribute) else None
+    if not isinstance(receiver, ast.Name):
+        return False
+    binding = _single_module_binding(tree, receiver.id)
+    if not isinstance(binding, ast.Name):
+        return False
+    for statement in tree.body:
+        if isinstance(statement, ast.Assign) and statement.targets == [binding]:
+            value = statement.value
+        elif isinstance(statement, ast.AnnAssign) and statement.target is binding:
+            value = statement.value
+        else:
+            continue
+        return isinstance(value, ast.Call) and _context_var_constructor(tree, value.func)
+    return False
+
+
 def _blocking_calls(tree: ast.Module, relative: str) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     nodes = list(ast.walk(tree))
@@ -313,6 +371,8 @@ def _blocking_calls(tree: ast.Module, relative: str) -> list[dict[str, Any]]:
         if method not in BLOCKING_METHODS or _has_bounded_timeout(node, method):
             continue
         if method == "acquire" and locks.bounded(node):
+            continue
+        if method == "get" and _context_var_receiver(tree, node):
             continue
         rows.append(
             {

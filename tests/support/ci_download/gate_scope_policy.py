@@ -8,7 +8,97 @@ The publish job of pypi-publish.yml may hold id-token: write to exchange an
 OpenID Connect token with PyPI in the approval-gated environment pypi
 (owner 2026-12-03, D2 in docs/design/pypi-release-stable-2026-12-03.md).
 The evaluate job of architecture-review.yml may hold statuses: write to
-publish a commit status (owner approval for #222).
+publish a commit status (owner approval for #222), and actions: read to
+verify generated output checks for the exact PR head and base.
+The actor-turn-audit job of gate.yml may read statuses and actions to check,
+on a dev push, that the merged PR head carries the actor-turn-waits status
+published by an architecture-review.yml run (KP-213 CI hard gate, owner
+2026-12-07; ruling via the org-cell coordinator).  Only that job, only read.
+
+Why actions: write is granted only to a manual dispatch (release_grant_allowed):
+a human starts the publication chain. A pull request, an automatic event or an
+automatic job whose dependencies were tampered with must not be able to trigger
+a publication, so the six registered job grants of the three release workflows
+require a workflow that only workflow_dispatch can start (020d635ac1 and
+54f01b15fa, 2026-12-05). The id-token and statuses grants above are registered
+separately.
+
+The one exception is the publish job of internal-publish.yml (owner 2026-12-07,
+KP-256 step 2): the internal wheels are published once a day from a schedule,
+and nothing can start that by hand every day. It is a whole-shape exception
+rather than a row in the grants table because the danger it answers is not the
+permission itself but what could reach it: so the file, the job, the two
+triggers, the dev guard and the absence of any secret are each required, and
+the job may only dispatch wheel-release for the internal track. The secret
+context is matched as a whole word wherever a string of the file carries it:
+`secrets.NAME` is only one spelling, and `secrets['NAME']`,
+`secrets[format(...)]` and `toJSON(secrets)` read the same values. What
+writes R2 and the GitHub Release is still wheel-release's publish job and
+its gates.
+
+pr-hygiene.yml is held to the same whole-word match (KP-256 step 2
+review): it must reference no secret in any spelling, because the check
+runs with the run token only. An earlier check looked for the substring
+`secrets.` and let the bracket, format and toJSON spellings through.
+
+Decision (owner 2026-12-09, one integration branch per line): gate.yml and
+pr-hygiene.yml run for a pull request only when its base is dev or main
+(PR_BASE_BRANCHES). A pull request into any other base (intg/*, a stacked
+feature branch) starts no public CI. Inside a line, layers merge on the line
+owner's local focused tests and static gates, and the node pull request from
+intg/<line> into dev is the one that runs CI for the line.
+
+The rule this replaces was written by f581fac754 (2026-12-06, PR #314,
+"budget handwritten diffs against the actual PR base"). Until then gate.yml
+carried `branches: [dev, main]` on pull_request (since f38a014ac0, #78),
+and it was widened to `intg/mobe-0.5.5.5` on 2026-12-05 so that the release
+candidate's integration pull requests got read-only checks (9921b735f5),
+then narrowed again on 2026-12-06 when the candidate was finalized
+(90f87a3539). f581fac754 removed the filter from both files, made this
+module report any `branches` on gate.yml as "must cover all PR bases",
+taught scripts/ci/architecture_review.py to review a pull request whose base
+is not dev (budget against the actual base, tests with base feat/stack-1),
+and added the stacked-pull-request rule to AGENTS.md. Its commit message
+records no reason for the trigger change; that it served stacked pull
+requests is inferred from these changes being made together.
+
+What a gate run gives a pull request into another base, read from the
+workflows: (a) the architecture review starts by itself only on a
+workflow_run of a completed gate whose event is pull_request; (b) the
+generated-output reproduction check (architecture_review.py
+--check-generated) is a step of gate's static job, run only for
+pull_request; (c) the old-name residual gate and the module boundary gate
+compare the pull request with its own base.
+
+The new flow covers those without a run on every base. The review budget is
+computed on the node pull request intg -> dev, whose base is dev, and that
+pull request's gate run carries the complete handwritten diff of the line,
+the reproduction check, the residual gate and the boundary gate. The test
+selection is unchanged: by target, pytest_impact.py forces the complete set
+only for main and release/*, so the node pull request is selected like any
+pull request into dev, and every push event runs the complete suite.
+
+The required checks are not affected. The rulesets of dev and main
+(.github/rulesets/dev.json and main.json) require only `gate`, so a pull
+request into dev or main still gets every required check.
+
+Residual risk, accepted by t1rd (2026-12-08): a stacked pull request opened
+straight into a feature branch, outside the intg/<line> flow, no longer
+gets a gate run, so no architecture review starts for it. The accept comment
+does not open a way around that: it needs a failed review that is waiting
+for an explanation, and no review ran. A review started by hand with
+workflow_dispatch still runs, and it ends as incomplete when the pull
+request changes a declared generated output, because verified_generated()
+finds no gate run for its head commit. AGENTS.md and the intg-workflow and
+mobe-workflow skills are aligned with this flow by a separate documentation
+change.
+
+`branches` is compared as a whole set on purpose. A negated pattern
+(`!intg/**`) and a wildcard (`*`) are rejected like any other wrong set: a
+negation admits every base but the one named, which is the rule of
+f581fac754 under another spelling, and a wildcard is no filter at all.
+pr-hygiene.yml must name the same bases as gate.yml, as before, so that the
+Submitted-by check and the gate are reported for the same pull requests.
 """
 
 from __future__ import annotations
@@ -35,9 +125,10 @@ from tests.support.ci_download.github_gate_policy import (
 GATE_PR_TYPES = frozenset({"opened", "synchronize", "reopened"})
 PR_HYGIENE_PR_TYPES = GATE_PR_TYPES | {"edited"}
 BACKSTOP_BRANCHES = frozenset({"dev", "main"})
+PR_BASE_BRANCHES = frozenset({"dev", "main"})
 TRIGGER_FILTERS = ("paths", "paths-ignore", "branches-ignore")
 NIGHTLY_TRIGGER_FILTERS = ("paths", "paths-ignore", "branches", "branches-ignore", "tags", "tags-ignore")
-GATE_CANCEL_IN_PROGRESS = "${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}"
+GATE_CANCEL_IN_PROGRESS = "${{ github.event_name == 'pull_request' }}"
 REQUIRED_CONCURRENCY_GROUPS = {
     GATE_FILE: "gate-${{ github.event.pull_request.number || github.ref }}",
     PR_HYGIENE_FILE: "pr-hygiene-${{ github.event.pull_request.number }}",
@@ -182,8 +273,8 @@ def required_trigger_offenders(documents: dict[str, dict[str, Any]]) -> list[Fin
     if push_branches != BACKSTOP_BRANCHES:
         found.append(Finding(GATE_FILE, 0, f"on.push.branches is {sorted(push_branches)}, must be exactly {sorted(BACKSTOP_BRANCHES)}"))
     gate_branches = trigger_values(gate, "pull_request", "branches")
-    if gate_branches != BACKSTOP_BRANCHES:
-        found.append(Finding(GATE_FILE, 0, f"on.pull_request.branches is {sorted(gate_branches or [])}, must be {sorted(BACKSTOP_BRANCHES)}"))
+    if gate_branches != PR_BASE_BRANCHES:
+        found.append(Finding(GATE_FILE, 0, f"on.pull_request.branches is {sorted(gate_branches or [])}, must be exactly {sorted(PR_BASE_BRANCHES)}"))
     if trigger_names(hygiene) != {"pull_request"}:
         found.append(Finding(PR_HYGIENE_FILE, 0, f"triggers {sorted(trigger_names(hygiene))}, must be only pull_request"))
     hygiene_types = trigger_values(hygiene, "pull_request", "types")
@@ -237,10 +328,20 @@ def oidc_grant_allowed(name: str, job_name: str, job: dict[str, Any], scope: str
     return scope == "id-token" and level == "write" and expected is not None and environment_name(job) == expected
 
 
-def commit_status_grant_allowed(name: str, job_name: str, scope: str, level: Any) -> bool:
-    """Return whether a grant is the architecture review commit status exception."""
+def architecture_review_grant_allowed(name: str, job_name: str, scope: str, level: Any) -> bool:
+    """Permit reading gate evidence and publishing the verdict only in the trusted evaluator."""
 
-    return (name, job_name, scope, level) == ("architecture-review.yml", "evaluate", "statuses", "write")
+    return (name, job_name) == ("architecture-review.yml", "evaluate") and (scope, level) in (
+        ("statuses", "write"), ("actions", "read")
+    )
+
+
+def actor_turn_audit_grant_allowed(name: str, job_name: str, scope: str, level: Any) -> bool:
+    """Permit reading the review status and its run only in the dev-push ledger audit."""
+
+    return (name, job_name) == (GATE_FILE, "actor-turn-audit") and (scope, level) in (
+        ("statuses", "read"), ("actions", "read")
+    )
 
 
 def release_grant_allowed(document: dict[str, Any], name: str, job_name: str, job: dict[str, Any], scope: str, level: Any) -> bool:
@@ -262,6 +363,25 @@ def release_grant_allowed(document: dict[str, Any], name: str, job_name: str, jo
     return trigger_names(document) == {"workflow_dispatch"} and job.get("if") == guard
 
 
+SCHEDULED_PUBLICATION_JOB = ("internal-publish.yml", "publish")
+SCHEDULED_PUBLICATION_GRANTS = frozenset({("actions", "write"), ("actions", "read")})
+SCHEDULED_PUBLICATION_GUARD = "github.ref == 'refs/heads/dev'"
+SECRET_CONTEXT = re.compile(r"\bsecrets\b")
+
+
+def scheduled_publication_grant_allowed(document: dict[str, Any], name: str, job_name: str, job: dict[str, Any], scope: str, level: Any) -> bool:
+    """Return whether an actions grant is the registered daily internal publication."""
+
+    if (name, job_name) != SCHEDULED_PUBLICATION_JOB or (scope, level) not in SCHEDULED_PUBLICATION_GRANTS:
+        return False
+    return (
+        trigger_names(document) == {"schedule", "workflow_dispatch"}
+        and job.get("if") == SCHEDULED_PUBLICATION_GUARD
+        and document.get("permissions") == {"contents": "read"}
+        and not any(SECRET_CONTEXT.search(text) for text in strings_of(document))
+    )
+
+
 def job_permission_offenders(document: dict[str, Any], name: str) -> list[Finding]:
     found: list[Finding] = []
     for job_name, job in jobs_of(document).items():
@@ -274,9 +394,11 @@ def job_permission_offenders(document: dict[str, Any], name: str) -> list[Findin
         for scope, level in declared.items():
             if release_grant_allowed(document, name, job_name, job, scope, level):
                 continue
-            if oidc_grant_allowed(name, job_name, job, scope, level) or commit_status_grant_allowed(
+            if scheduled_publication_grant_allowed(document, name, job_name, job, scope, level):
+                continue
+            if oidc_grant_allowed(name, job_name, job, scope, level) or architecture_review_grant_allowed(
                 name, job_name, scope, level
-            ):
+            ) or actor_turn_audit_grant_allowed(name, job_name, scope, level):
                 continue
             if scope not in JOB_TOKEN_SCOPES or level != "read":
                 found.append(Finding(name, 0, f"job {job_name} permissions grants {scope}: {level}; only contents and pull-requests may be read"))
@@ -312,7 +434,7 @@ def hygiene_event_offenders(document: dict[str, Any], name: str) -> list[Finding
 
 def live_body_offenders(document: dict[str, Any], name: str) -> list[Finding]:
     found: list[Finding] = []
-    if any("secrets." in text for text in strings_of(document)):
+    if any(SECRET_CONTEXT.search(text) for text in strings_of(document)):
         found.append(Finding(name, 0, "references a secret; the hygiene check uses only the run token"))
     job = jobs_of(document).get("pr-hygiene") or {}
     if job.get("permissions") != {"contents": "read", "pull-requests": "read"}:

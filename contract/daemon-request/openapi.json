@@ -8969,15 +8969,6 @@
                           "minLength": 1,
                           "type": "string"
                         },
-                        "userActor": {
-                          "description": "Present only on a user agent: the user:<owner> every machine's instance shares.",
-                          "minLength": 1,
-                          "type": "string"
-                        },
-                        "userAgent": {
-                          "const": true,
-                          "description": "Present only on the owner's user agent: no harness; lifecycle and credential methods are refused."
-                        },
                         "workerState": {
                           "enum": [
                             "blocked",
@@ -12699,13 +12690,13 @@
                             "type": "string"
                           },
                           "userActor": {
-                            "description": "Present only on a user agent: the user:<owner> every machine's instance shares.",
+                            "description": "User address recorded for this agent.",
                             "minLength": 1,
                             "type": "string"
                           },
                           "userAgent": {
                             "const": true,
-                            "description": "Present only on the owner's user agent: no harness; lifecycle and credential methods are refused."
+                            "description": "Present on the owner's user agent in an explicit inventory read."
                           },
                           "workerState": {
                             "enum": [
@@ -19624,13 +19615,13 @@
                           "type": "string"
                         },
                         "userActor": {
-                          "description": "Present only on a user agent: the user:<owner> every machine's instance shares.",
+                          "description": "User address recorded for this agent.",
                           "minLength": 1,
                           "type": "string"
                         },
                         "userAgent": {
                           "const": true,
-                          "description": "Present only on the owner's user agent: no harness; lifecycle and credential methods are refused."
+                          "description": "Present on the owner's user agent in an explicit inventory read."
                         },
                         "workerState": {
                           "enum": [
@@ -29567,6 +29558,14 @@
                     "operationKey": "opkey-0123456789abcdef"
                   }
                 },
+                "logout-completed-revoked": {
+                  "description": "logout completed revoked",
+                  "summary": "logout-completed-revoked",
+                  "value": {
+                    "confirm": true,
+                    "operationKey": "opkey-0123456789abcdef"
+                  }
+                },
                 "logout-failed-partial-removal": {
                   "description": "logout failed partial removal",
                   "summary": "logout-failed-partial-removal",
@@ -29603,6 +29602,10 @@
               "schema": {
                 "additionalProperties": false,
                 "examples": [
+                  {
+                    "confirm": true,
+                    "operationKey": "opkey-0123456789abcdef"
+                  },
                   {
                     "confirm": true,
                     "operationKey": "opkey-0123456789abcdef"
@@ -29771,6 +29774,7 @@
                       "type": "object"
                     }
                   ],
+                  "description": "A logout operationKey whose record is terminal, or whose issuer revocation was already attempted, returns that same receipt from any later daemon generation instead of STALE_DAEMON_GENERATION; it never starts a second logout or revocation (KP-274).  Other operations keep their generation-bounded refusal.",
                   "examples": [
                     {
                       "issuerRevocation": "not-attempted",
@@ -29784,6 +29788,20 @@
                     },
                     {
                       "issuerRevocation": "not-attempted",
+                      "loggedOut": true,
+                      "nextAction": "login",
+                      "ok": true,
+                      "operationId": "op-0123456789abcdef",
+                      "receiptId": "rcpt-0123456789abcdef",
+                      "removed": [
+                        "secrets/login.json",
+                        "settings.identityMode",
+                        "settings.owner"
+                      ],
+                      "state": "completed"
+                    },
+                    {
+                      "issuerRevocation": "revoked",
                       "loggedOut": true,
                       "nextAction": "login",
                       "ok": true,
@@ -29831,7 +29849,15 @@
                   ],
                   "properties": {
                     "issuerRevocation": {
-                      "const": "not-attempted"
+                      "description": "revoked = the issuer confirmed (HTTP 200); refused = the issuer answered 4xx; unreachable = we tried to reach the issuer but got no confirmation (discovery failed, timeout, 3xx, or the POST was sent and the answer was 5xx or unknown), so the login on the server may still be valid; skipped = we deliberately sent nothing (no credential, no revocation endpoint, or withheld for safety: a pending refresh intent, the identity lock busy, or the lock_held check failing); not-attempted stays for a logout that never asked.",
+                      "enum": [
+                        "not-attempted",
+                        "revoked",
+                        "refused",
+                        "unreachable",
+                        "skipped"
+                      ],
+                      "type": "string"
                     },
                     "loggedOut": {
                       "type": "boolean"
@@ -30182,6 +30208,29 @@
             },
             "result": {
               "issuerRevocation": "not-attempted",
+              "loggedOut": true,
+              "nextAction": "login",
+              "ok": true,
+              "operationId": "op-0123456789abcdef",
+              "receiptId": "rcpt-0123456789abcdef",
+              "removed": [
+                "secrets/login.json",
+                "settings.identityMode",
+                "settings.owner"
+              ],
+              "state": "completed"
+            }
+          },
+          {
+            "description": "logout completed revoked",
+            "kind": "success",
+            "name": "logout-completed-revoked",
+            "params": {
+              "confirm": true,
+              "operationKey": "opkey-0123456789abcdef"
+            },
+            "result": {
+              "issuerRevocation": "revoked",
               "loggedOut": true,
               "nextAction": "login",
               "ok": true,
@@ -38416,6 +38465,260 @@
               "running": true,
               "version": "0.5.5.3"
             }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": false,
+        "x-mobe-retry": "safe"
+      }
+    },
+    "/daemon/request/doctor.model-catalog": {
+      "post": {
+        "operationId": "doctor.model-catalog",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "empty": {
+                  "description": "Reachable directory.",
+                  "summary": "empty",
+                  "value": {}
+                },
+                "missing": {
+                  "description": "A saved selection is absent from the directory.",
+                  "summary": "missing",
+                  "value": {}
+                },
+                "unavailable": {
+                  "description": "The member inventory cannot be read.",
+                  "summary": "unavailable",
+                  "value": {}
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {},
+                  {},
+                  {}
+                ],
+                "properties": {},
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "catalog": "available",
+                      "members": []
+                    },
+                    {
+                      "catalog": "available",
+                      "members": [
+                        {
+                          "agentId": "a.example",
+                          "member": "worker",
+                          "reason": "model-not-found"
+                        }
+                      ]
+                    }
+                  ],
+                  "properties": {
+                    "catalog": {
+                      "enum": [
+                        "available",
+                        "unavailable"
+                      ]
+                    },
+                    "members": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "agentId": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "member": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "reason": {
+                            "enum": [
+                              "available",
+                              "unbound",
+                              "model-not-found",
+                              "catalog-unavailable"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "agentId",
+                          "member",
+                          "reason"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "catalog",
+                    "members"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "doctor.model-catalog result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "CALLER_NOT_AUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SERVICE_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_ERROR"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.status: doctor.model-catalog",
+        "tags": [
+          "daemon.status"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-examples": [
+          {
+            "description": "Reachable directory.",
+            "kind": "empty",
+            "name": "empty",
+            "params": {},
+            "reason": "No owned harness members.",
+            "result": {
+              "catalog": "available",
+              "members": []
+            }
+          },
+          {
+            "description": "A saved selection is absent from the directory.",
+            "kind": "success",
+            "name": "missing",
+            "params": {},
+            "result": {
+              "catalog": "available",
+              "members": [
+                {
+                  "agentId": "a.example",
+                  "member": "worker",
+                  "reason": "model-not-found"
+                }
+              ]
+            }
+          },
+          {
+            "description": "This check accepts no parameters.",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "Unexpected parameter."
+            },
+            "kind": "invalid-params",
+            "name": "extra",
+            "params": {
+              "extra": true
+            }
+          },
+          {
+            "description": "The member inventory cannot be read.",
+            "error": {
+              "code": "SERVICE_UNAVAILABLE",
+              "message": "Member inventory unavailable."
+            },
+            "kind": "domain-error",
+            "name": "unavailable",
+            "params": {}
           }
         ],
         "x-mobe-http-binding": {
@@ -53042,6 +53345,8 @@
                         "user": "user:bob@example"
                       },
                       "org": "group-mobe-dev",
+                      "short": null,
+                      "shortLinkReason": "SHORT_LINK_NOT_LOGGED_IN",
                       "spaceId": "space-mobe-dev",
                       "user": "user:bob@example"
                     }
@@ -53127,6 +53432,36 @@
                       "minLength": 1,
                       "type": "string"
                     },
+                    "short": {
+                      "minLength": 1,
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "shortLinkReason": {
+                      "enum": [
+                        null,
+                        "SHORT_LINK_NOT_LOGGED_IN",
+                        "SHORT_LINK_RELOGIN_REQUIRED",
+                        "SHORT_LINK_TIMEOUT",
+                        "SHORT_LINK_TOO_LARGE",
+                        "SHORT_LINK_TARGET_MISMATCH",
+                        "SHORT_LINK_REDIRECT_REFUSED",
+                        "SHORT_LINK_FAILED",
+                        "SHORT_LINK_REFUSED",
+                        "SHORT_LINK_UNREACHABLE",
+                        "SHORT_LINK_INVALID_ANSWER",
+                        "SHORT_LINK_IDENTITY_BUSY",
+                        "SHORT_LINK_ISSUER_UNAVAILABLE",
+                        "SHORT_LINK_ISSUER_MISMATCH",
+                        "SHORT_LINK_IDENTITY_CHANGED"
+                      ],
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "spaceId": {
                       "minLength": 1,
                       "type": "string"
@@ -53147,7 +53482,9 @@
                     "invite",
                     "expiresAt",
                     "member",
-                    "aclMember"
+                    "aclMember",
+                    "short",
+                    "shortLinkReason"
                   ],
                   "type": "object"
                 }
@@ -53484,6 +53821,8 @@
                 "user": "user:bob@example"
               },
               "org": "group-mobe-dev",
+              "short": null,
+              "shortLinkReason": "SHORT_LINK_NOT_LOGGED_IN",
               "spaceId": "space-mobe-dev",
               "user": "user:bob@example"
             }
@@ -93992,15 +94331,6 @@
                 "minLength": 1,
                 "type": "string"
               },
-              "userActor": {
-                "description": "Present only on a user agent: the user:<owner> every machine's instance shares.",
-                "minLength": 1,
-                "type": "string"
-              },
-              "userAgent": {
-                "const": true,
-                "description": "Present only on the owner's user agent: no harness; lifecycle and credential methods are refused."
-              },
               "workerState": {
                 "enum": [
                   "blocked",
@@ -96793,15 +97123,6 @@
                 "minLength": 1,
                 "type": "string"
               },
-              "userActor": {
-                "description": "Present only on a user agent: the user:<owner> every machine's instance shares.",
-                "minLength": 1,
-                "type": "string"
-              },
-              "userAgent": {
-                "const": true,
-                "description": "Present only on the owner's user agent: no harness; lifecycle and credential methods are refused."
-              },
               "workerState": {
                 "enum": [
                   "blocked",
@@ -97513,13 +97834,13 @@
                 "type": "string"
               },
               "userActor": {
-                "description": "Present only on a user agent: the user:<owner> every machine's instance shares.",
+                "description": "User address recorded for this agent.",
                 "minLength": 1,
                 "type": "string"
               },
               "userAgent": {
                 "const": true,
-                "description": "Present only on the owner's user agent: no harness; lifecycle and credential methods are refused."
+                "description": "Present on the owner's user agent in an explicit inventory read."
               },
               "workerState": {
                 "enum": [
@@ -98454,15 +98775,6 @@
               "uri": {
                 "minLength": 1,
                 "type": "string"
-              },
-              "userActor": {
-                "description": "Present only on a user agent: the user:<owner> every machine's instance shares.",
-                "minLength": 1,
-                "type": "string"
-              },
-              "userAgent": {
-                "const": true,
-                "description": "Present only on the owner's user agent: no harness; lifecycle and credential methods are refused."
               },
               "workerState": {
                 "enum": [
@@ -99721,13 +100033,13 @@
                   "type": "string"
                 },
                 "userActor": {
-                  "description": "Present only on a user agent: the user:<owner> every machine's instance shares.",
+                  "description": "User address recorded for this agent.",
                   "minLength": 1,
                   "type": "string"
                 },
                 "userAgent": {
                   "const": true,
-                  "description": "Present only on the owner's user agent: no harness; lifecycle and credential methods are refused."
+                  "description": "Present on the owner's user agent in an explicit inventory read."
                 },
                 "workerState": {
                   "enum": [
@@ -104369,13 +104681,13 @@
                 "type": "string"
               },
               "userActor": {
-                "description": "Present only on a user agent: the user:<owner> every machine's instance shares.",
+                "description": "User address recorded for this agent.",
                 "minLength": 1,
                 "type": "string"
               },
               "userAgent": {
                 "const": true,
-                "description": "Present only on the owner's user agent: no harness; lifecycle and credential methods are refused."
+                "description": "Present on the owner's user agent in an explicit inventory read."
               },
               "workerState": {
                 "enum": [
@@ -107762,7 +108074,7 @@
             },
             "type": "object"
           },
-          "description": "The harness member is already running or belongs to another Agent. A harness-bound create refusal may supply the live binding. If Agent restoration also failed, data includes restoreError."
+          "description": "The harness member is already running or belongs to another Agent. For a running headless member, the message names its harness and gives 'mobe agent stop <name>'. For a running interactive member, it suggests 'mobe agent tui attach'. A harness-bound create refusal may supply the live binding. If Agent restoration also failed, data includes restoreError."
         },
         {
           "code": "LIFECYCLE_MANAGER_UNAVAILABLE",
@@ -111244,9 +111556,18 @@
             "type": "object"
           }
         ],
+        "description": "A logout operationKey whose record is terminal, or whose issuer revocation was already attempted, returns that same receipt from any later daemon generation instead of STALE_DAEMON_GENERATION; it never starts a second logout or revocation (KP-274).  Other operations keep their generation-bounded refusal.",
         "properties": {
           "issuerRevocation": {
-            "const": "not-attempted"
+            "description": "revoked = the issuer confirmed (HTTP 200); refused = the issuer answered 4xx; unreachable = we tried to reach the issuer but got no confirmation (discovery failed, timeout, 3xx, or the POST was sent and the answer was 5xx or unknown), so the login on the server may still be valid; skipped = we deliberately sent nothing (no credential, no revocation endpoint, or withheld for safety: a pending refresh intent, the identity lock busy, or the lock_held check failing); not-attempted stays for a logout that never asked.",
+            "enum": [
+              "not-attempted",
+              "revoked",
+              "refused",
+              "unreachable",
+              "skipped"
+            ],
+            "type": "string"
           },
           "loggedOut": {
             "type": "boolean"
@@ -111343,6 +111664,29 @@
           },
           "result": {
             "issuerRevocation": "not-attempted",
+            "loggedOut": true,
+            "nextAction": "login",
+            "ok": true,
+            "operationId": "op-0123456789abcdef",
+            "receiptId": "rcpt-0123456789abcdef",
+            "removed": [
+              "secrets/login.json",
+              "settings.identityMode",
+              "settings.owner"
+            ],
+            "state": "completed"
+          }
+        },
+        {
+          "description": "logout completed revoked",
+          "kind": "success",
+          "name": "logout-completed-revoked",
+          "params": {
+            "confirm": true,
+            "operationKey": "opkey-0123456789abcdef"
+          },
+          "result": {
+            "issuerRevocation": "revoked",
             "loggedOut": true,
             "nextAction": "login",
             "ok": true,
@@ -117085,6 +117429,154 @@
         {
           "code": "INVALID_ARGUMENT",
           "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SERVICE_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": ""
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "safe",
+        "scope": "read-only-query"
+      },
+      "mode": "unary",
+      "mutates": false,
+      "name": "doctor.model-catalog",
+      "owner": "daemon.status",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "catalog": {
+            "enum": [
+              "available",
+              "unavailable"
+            ]
+          },
+          "members": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "agentId": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "member": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "reason": {
+                  "enum": [
+                    "available",
+                    "unbound",
+                    "model-not-found",
+                    "catalog-unavailable"
+                  ]
+                }
+              },
+              "required": [
+                "agentId",
+                "member",
+                "reason"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "catalog",
+          "members"
+        ],
+        "type": "object"
+      },
+      "retry": "safe",
+      "x-mobe-examples": [
+        {
+          "description": "Reachable directory.",
+          "kind": "empty",
+          "name": "empty",
+          "params": {},
+          "reason": "No owned harness members.",
+          "result": {
+            "catalog": "available",
+            "members": []
+          }
+        },
+        {
+          "description": "A saved selection is absent from the directory.",
+          "kind": "success",
+          "name": "missing",
+          "params": {},
+          "result": {
+            "catalog": "available",
+            "members": [
+              {
+                "agentId": "a.example",
+                "member": "worker",
+                "reason": "model-not-found"
+              }
+            ]
+          }
+        },
+        {
+          "description": "This check accepts no parameters.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Unexpected parameter."
+          },
+          "kind": "invalid-params",
+          "name": "extra",
+          "params": {
+            "extra": true
+          }
+        },
+        {
+          "description": "The member inventory cannot be read.",
+          "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "message": "Member inventory unavailable."
+          },
+          "kind": "domain-error",
+          "name": "unavailable",
+          "params": {}
+        }
+      ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
           "description": "no data"
         },
         {
@@ -122137,6 +122629,488 @@
     },
     {
       "audience": [
+        "internal"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "TARGET_UNRESOLVED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_RESTORING",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PREVIEW_EXPIRED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "TARGET_NOT_FOUND",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "mode": "unary",
+      "mutates": true,
+      "name": "mobile.pair.confirm",
+      "owner": "daemon.mobile",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "clientPublic": {
+            "pattern": "^nodekey:[0-9a-f]{64}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "clientPublic"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "clientPublic": {
+            "pattern": "^nodekey:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "expiresAtMs": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "generation": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "installationName": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "status": {
+            "const": "confirmed"
+          },
+          "targetHost": {
+            "pattern": "^h\\.[a-z2-7]{26}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "targetHost",
+          "clientPublic",
+          "installationName",
+          "expiresAtMs",
+          "generation"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
+    },
+    {
+      "audience": [
+        "internal"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "TARGET_UNRESOLVED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_RESTORING",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "FORWARDING_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SIDECAR_EXPOSE_UNSUPPORTED",
+          "dataSchema": null,
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "mode": "unary",
+      "mutates": true,
+      "name": "mobile.pair.create",
+      "owner": "daemon.mobile",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "port": {
+            "maximum": 65535,
+            "minimum": 1024,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "expiresAtMs": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "generation": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "introCode": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "pairingCode": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "shortCode": {
+            "pattern": "^[1-9][0-9]{7}$",
+            "type": "string"
+          },
+          "targetHost": {
+            "pattern": "^h\\.[a-z2-7]{26}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "targetHost",
+          "expiresAtMs",
+          "generation",
+          "pairingCode",
+          "shortCode",
+          "introCode"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
+    },
+    {
+      "audience": [
+        "internal"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "TARGET_UNRESOLVED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_RESTORING",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "TARGET_NOT_FOUND",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "mode": "unary",
+      "mutates": true,
+      "name": "mobile.pair.revoke",
+      "owner": "daemon.mobile",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "bindingId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "clientPublic": {
+            "pattern": "^nodekey:[0-9a-f]{64}$",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "bindingId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "clientPublic": {
+            "pattern": "^nodekey:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "generation": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "revoked": {
+            "const": true
+          }
+        },
+        "required": [
+          "revoked",
+          "bindingId",
+          "clientPublic",
+          "generation"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
+    },
+    {
+      "audience": [
+        "internal"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "TARGET_UNRESOLVED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_RESTORING",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "mode": "unary",
+      "mutates": false,
+      "name": "mobile.pair.status",
+      "owner": "daemon.mobile",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "bindings": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "bindingId": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "clientPublic": {
+                  "pattern": "^nodekey:[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                "createdAtMs": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "installationName": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "revokedAtMs": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "status": {
+                  "enum": [
+                    "ACTIVE",
+                    "REVOKED"
+                  ]
+                }
+              },
+              "required": [
+                "bindingId",
+                "clientPublic",
+                "installationName",
+                "status",
+                "createdAtMs",
+                "revokedAtMs"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "generation": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pending": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "clientPublic": {
+                    "anyOf": [
+                      {
+                        "pattern": "^nodekey:[0-9a-f]{64}$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "expiresAtMs": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "installationName": {
+                    "anyOf": [
+                      {
+                        "maxLength": 64,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "status": {
+                    "enum": [
+                      "PENDING_CONFIRM",
+                      "CONFIRMED"
+                    ]
+                  },
+                  "targetHost": {
+                    "pattern": "^h\\.[a-z2-7]{26}$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "status",
+                  "targetHost",
+                  "expiresAtMs",
+                  "clientPublic",
+                  "installationName"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "targetHost": {
+            "anyOf": [
+              {
+                "pattern": "^h\\.[a-z2-7]{26}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "targetHost",
+          "generation",
+          "pending",
+          "bindings"
+        ],
+        "type": "object"
+      },
+      "retry": "safe"
+    },
+    {
+      "audience": [
         "local-operator"
       ],
       "confirmation": "none",
@@ -122186,6 +123160,11 @@
           ]
         },
         "properties": {
+          "kind": {
+            "enum": [
+              "model-gateway"
+            ]
+          },
           "port": {
             "type": "integer"
           },
@@ -122204,6 +123183,11 @@
           "exposure": {
             "additionalProperties": false,
             "properties": {
+              "kind": {
+                "enum": [
+                  "model-gateway"
+                ]
+              },
               "port": {
                 "maximum": 65535,
                 "minimum": 1,
@@ -122345,6 +123329,11 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "kind": {
+                  "enum": [
+                    "model-gateway"
+                  ]
+                },
                 "port": {
                   "maximum": 65535,
                   "minimum": 1,
@@ -122662,11 +123651,42 @@
           },
           "removed": {
             "const": true
+          },
+          "unrevoked": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "enum": [
+                    "SERVICE_NOT_AUTHORIZED",
+                    "SERVICE_NOT_REGISTERED",
+                    "SERVICE_UNAVAILABLE"
+                  ]
+                },
+                "grantId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "org": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "org",
+                "grantId",
+                "code"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           }
         },
         "required": [
           "port",
-          "removed"
+          "removed",
+          "unrevoked"
         ],
         "type": "object"
       },
@@ -122684,7 +123704,8 @@
           },
           "result": {
             "port": 8443,
-            "removed": true
+            "removed": true,
+            "unrevoked": []
           }
         },
         {
@@ -128856,6 +129877,36 @@
             "minLength": 1,
             "type": "string"
           },
+          "short": {
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "shortLinkReason": {
+            "enum": [
+              null,
+              "SHORT_LINK_NOT_LOGGED_IN",
+              "SHORT_LINK_RELOGIN_REQUIRED",
+              "SHORT_LINK_TIMEOUT",
+              "SHORT_LINK_TOO_LARGE",
+              "SHORT_LINK_TARGET_MISMATCH",
+              "SHORT_LINK_REDIRECT_REFUSED",
+              "SHORT_LINK_FAILED",
+              "SHORT_LINK_REFUSED",
+              "SHORT_LINK_UNREACHABLE",
+              "SHORT_LINK_INVALID_ANSWER",
+              "SHORT_LINK_IDENTITY_BUSY",
+              "SHORT_LINK_ISSUER_UNAVAILABLE",
+              "SHORT_LINK_ISSUER_MISMATCH",
+              "SHORT_LINK_IDENTITY_CHANGED"
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "spaceId": {
             "minLength": 1,
             "type": "string"
@@ -128876,7 +129927,9 @@
           "invite",
           "expiresAt",
           "member",
-          "aclMember"
+          "aclMember",
+          "short",
+          "shortLinkReason"
         ],
         "type": "object"
       },
@@ -128911,6 +129964,8 @@
               "user": "user:bob@example"
             },
             "org": "group-mobe-dev",
+            "short": null,
+            "shortLinkReason": "SHORT_LINK_NOT_LOGGED_IN",
             "spaceId": "space-mobe-dev",
             "user": "user:bob@example"
           }
@@ -151138,6 +152193,11 @@
                       "deviceId": {
                         "type": "string"
                       },
+                      "kind": {
+                        "enum": [
+                          "model-gateway"
+                        ]
+                      },
                       "name": {
                         "type": [
                           "string",
@@ -151463,6 +152523,11 @@
                         "deviceId": {
                           "type": "string"
                         },
+                        "kind": {
+                          "enum": [
+                            "model-gateway"
+                          ]
+                        },
                         "name": {
                           "type": [
                             "string",
@@ -151647,6 +152712,11 @@
                       "properties": {
                         "deviceId": {
                           "type": "string"
+                        },
+                        "kind": {
+                          "enum": [
+                            "model-gateway"
+                          ]
                         },
                         "name": {
                           "type": [
@@ -154170,6 +155240,1610 @@
           "params": {}
         }
       ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "A local owner operator with a current bound login is required."
+        },
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": "The signed device event or its subject is invalid."
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "The owner-home device history could not be confirmed."
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "owner-home-device"
+      },
+      "mode": "unary",
+      "mutates": true,
+      "name": "user.device.approve",
+      "owner": "daemon.identity",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "event": {
+            "additionalProperties": false,
+            "properties": {
+              "authority": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "device": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "generation": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "issuer": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "keyId": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "publicKey": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "purpose": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "signature": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "active",
+                  "revoked"
+                ]
+              }
+            },
+            "required": [
+              "authority",
+              "device",
+              "generation",
+              "issuer",
+              "keyId",
+              "publicKey",
+              "purpose",
+              "signature",
+              "state"
+            ],
+            "type": "object"
+          },
+          "loginGeneration": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "event",
+          "loginGeneration"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "device": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          },
+          "loginGeneration": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "scope": {
+            "const": "local"
+          },
+          "state": {
+            "enum": [
+              "absent",
+              "active",
+              "revoked",
+              "conflict"
+            ]
+          }
+        },
+        "required": [
+          "device",
+          "loginGeneration",
+          "scope",
+          "state"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "A local owner operator with a current bound login is required."
+        },
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": "The signed device event or its subject is invalid."
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "The owner-home device history could not be confirmed."
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "owner-home-device"
+      },
+      "mode": "unary",
+      "mutates": true,
+      "name": "user.device.pairing.confirm",
+      "owner": "daemon.identity",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "fingerprint": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "loginGeneration": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "record": {
+            "additionalProperties": false,
+            "properties": {
+              "authority": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "initialDevice": {
+                "pattern": "^d\\.[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "issuer": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "proof": {
+                "additionalProperties": false,
+                "properties": {
+                  "device": {
+                    "pattern": "^d\\.[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  "keyId": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "signature": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "device",
+                  "keyId",
+                  "signature"
+                ],
+                "type": "object"
+              },
+              "purpose": {
+                "const": "mobe-user-cell-pairing-v1"
+              },
+              "roster": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "authority": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "device": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "generation": {
+                      "maximum": 9007199254740991,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "issuer": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "keyId": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "publicKey": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "purpose": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "signature": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "state": {
+                      "enum": [
+                        "active",
+                        "revoked"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "authority",
+                    "device",
+                    "generation",
+                    "issuer",
+                    "keyId",
+                    "publicKey",
+                    "purpose",
+                    "signature",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "required": [
+              "authority",
+              "initialDevice",
+              "issuer",
+              "proof",
+              "purpose",
+              "roster"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "fingerprint",
+          "loginGeneration",
+          "record"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "fingerprint": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "record": {
+            "additionalProperties": false,
+            "properties": {
+              "authority": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "confirmation": {
+                "additionalProperties": false,
+                "properties": {
+                  "device": {
+                    "pattern": "^d\\.[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  "keyId": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "signature": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "device",
+                  "keyId",
+                  "signature"
+                ],
+                "type": "object"
+              },
+              "initialDevice": {
+                "pattern": "^d\\.[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "issuer": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "proof": {
+                "additionalProperties": false,
+                "properties": {
+                  "device": {
+                    "pattern": "^d\\.[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  "keyId": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "signature": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "device",
+                  "keyId",
+                  "signature"
+                ],
+                "type": "object"
+              },
+              "purpose": {
+                "const": "mobe-user-cell-pairing-v1"
+              },
+              "roster": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "authority": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "device": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "generation": {
+                      "maximum": 9007199254740991,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "issuer": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "keyId": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "publicKey": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "purpose": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "signature": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "state": {
+                      "enum": [
+                        "active",
+                        "revoked"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "authority",
+                    "device",
+                    "generation",
+                    "issuer",
+                    "keyId",
+                    "publicKey",
+                    "purpose",
+                    "signature",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "required": [
+              "authority",
+              "confirmation",
+              "initialDevice",
+              "issuer",
+              "proof",
+              "purpose",
+              "roster"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "fingerprint",
+          "record"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "A local owner operator with a current bound login is required."
+        },
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": "The signed device event or its subject is invalid."
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "The owner-home device history could not be confirmed."
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "owner-home-device"
+      },
+      "mode": "unary",
+      "mutates": true,
+      "name": "user.device.pairing.join",
+      "owner": "daemon.identity",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "fingerprint": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "loginGeneration": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "record": {
+            "additionalProperties": false,
+            "properties": {
+              "authority": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "confirmation": {
+                "additionalProperties": false,
+                "properties": {
+                  "device": {
+                    "pattern": "^d\\.[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  "keyId": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "signature": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "device",
+                  "keyId",
+                  "signature"
+                ],
+                "type": "object"
+              },
+              "initialDevice": {
+                "pattern": "^d\\.[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "issuer": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "proof": {
+                "additionalProperties": false,
+                "properties": {
+                  "device": {
+                    "pattern": "^d\\.[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  "keyId": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "signature": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "device",
+                  "keyId",
+                  "signature"
+                ],
+                "type": "object"
+              },
+              "purpose": {
+                "const": "mobe-user-cell-pairing-v1"
+              },
+              "roster": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "authority": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "device": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "generation": {
+                      "maximum": 9007199254740991,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "issuer": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "keyId": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "publicKey": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "purpose": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "signature": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "state": {
+                      "enum": [
+                        "active",
+                        "revoked"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "authority",
+                    "device",
+                    "generation",
+                    "issuer",
+                    "keyId",
+                    "publicKey",
+                    "purpose",
+                    "signature",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "required": [
+              "authority",
+              "confirmation",
+              "initialDevice",
+              "issuer",
+              "proof",
+              "purpose",
+              "roster"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "fingerprint",
+          "loginGeneration",
+          "record"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "fingerprint": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "record": {
+            "additionalProperties": false,
+            "properties": {
+              "authority": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "confirmation": {
+                "additionalProperties": false,
+                "properties": {
+                  "device": {
+                    "pattern": "^d\\.[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  "keyId": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "signature": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "device",
+                  "keyId",
+                  "signature"
+                ],
+                "type": "object"
+              },
+              "initialDevice": {
+                "pattern": "^d\\.[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "issuer": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "proof": {
+                "additionalProperties": false,
+                "properties": {
+                  "device": {
+                    "pattern": "^d\\.[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  "keyId": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "signature": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "device",
+                  "keyId",
+                  "signature"
+                ],
+                "type": "object"
+              },
+              "purpose": {
+                "const": "mobe-user-cell-pairing-v1"
+              },
+              "roster": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "authority": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "device": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "generation": {
+                      "maximum": 9007199254740991,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "issuer": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "keyId": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "publicKey": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "purpose": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "signature": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "state": {
+                      "enum": [
+                        "active",
+                        "revoked"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "authority",
+                    "device",
+                    "generation",
+                    "issuer",
+                    "keyId",
+                    "publicKey",
+                    "purpose",
+                    "signature",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "required": [
+              "authority",
+              "confirmation",
+              "initialDevice",
+              "issuer",
+              "proof",
+              "purpose",
+              "roster"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "fingerprint",
+          "record"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "A local owner operator with a current bound login is required."
+        },
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": "The signed device event or its subject is invalid."
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "The owner-home device history could not be confirmed."
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "safe",
+        "scope": "owner-home-device"
+      },
+      "mode": "unary",
+      "mutates": false,
+      "name": "user.device.pairing.propose",
+      "owner": "daemon.identity",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "device": {
+            "pattern": "^d\\.[0-9a-f]{32}$",
+            "type": "string"
+          },
+          "keyId": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          },
+          "loginGeneration": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "device",
+          "keyId",
+          "loginGeneration"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "fingerprint": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "record": {
+            "additionalProperties": false,
+            "properties": {
+              "authority": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "initialDevice": {
+                "pattern": "^d\\.[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "issuer": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "proof": {
+                "additionalProperties": false,
+                "properties": {
+                  "device": {
+                    "pattern": "^d\\.[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  "keyId": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "signature": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "device",
+                  "keyId",
+                  "signature"
+                ],
+                "type": "object"
+              },
+              "purpose": {
+                "const": "mobe-user-cell-pairing-v1"
+              },
+              "roster": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "authority": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "device": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "generation": {
+                      "maximum": 9007199254740991,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "issuer": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "keyId": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "publicKey": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "purpose": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "signature": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "state": {
+                      "enum": [
+                        "active",
+                        "revoked"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "authority",
+                    "device",
+                    "generation",
+                    "issuer",
+                    "keyId",
+                    "publicKey",
+                    "purpose",
+                    "signature",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "required": [
+              "authority",
+              "initialDevice",
+              "issuer",
+              "proof",
+              "purpose",
+              "roster"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "fingerprint",
+          "record"
+        ],
+        "type": "object"
+      },
+      "retry": "safe"
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "A local owner operator with a current bound login is required."
+        },
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": "The signed device event or its subject is invalid."
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "The owner-home device history could not be confirmed."
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "owner-home-device"
+      },
+      "mode": "unary",
+      "mutates": true,
+      "name": "user.device.receiver.select",
+      "owner": "daemon.identity",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "adapter": {
+            "description": "Configured name, using Unicode letters, numbers, underscore, hyphen, and periods after the first character.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "approvals": {
+            "additionalProperties": {
+              "additionalProperties": false,
+              "properties": {
+                "device": {
+                  "pattern": "^d\\.[0-9a-f]{32}$",
+                  "type": "string"
+                },
+                "keyId": {
+                  "maxLength": 4096,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "signature": {
+                  "maxLength": 4096,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "device",
+                "keyId",
+                "signature"
+              ],
+              "type": "object"
+            },
+            "propertyNames": {
+              "pattern": "^d\\.[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "expectRevision": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "fingerprint": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "loginGeneration": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "route": {
+            "description": "Configured name, using Unicode letters, numbers, underscore, hyphen, and periods after the first character.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "adapter",
+          "expectRevision",
+          "fingerprint",
+          "loginGeneration",
+          "route"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "selection": {
+            "additionalProperties": false,
+            "properties": {
+              "adapter": {
+                "description": "Configured name, using Unicode letters, numbers, underscore, hyphen, and periods after the first character.",
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              "device": {
+                "pattern": "^d\\.[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "epoch": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "route": {
+                "description": "Configured name, using Unicode letters, numbers, underscore, hyphen, and periods after the first character.",
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "adapter",
+              "device",
+              "epoch",
+              "route"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "revision",
+          "selection"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "A local owner operator with a current bound login is required."
+        },
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": "The signed device event or its subject is invalid."
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "The owner-home device history could not be confirmed."
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "owner-home-device"
+      },
+      "mode": "unary",
+      "mutates": true,
+      "name": "user.device.receiver.vote",
+      "owner": "daemon.identity",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "adapter": {
+            "description": "Configured name, using Unicode letters, numbers, underscore, hyphen, and periods after the first character.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "expectRevision": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "fingerprint": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "loginGeneration": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "route": {
+            "description": "Configured name, using Unicode letters, numbers, underscore, hyphen, and periods after the first character.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "adapter",
+          "expectRevision",
+          "fingerprint",
+          "loginGeneration",
+          "route"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "approval": {
+            "additionalProperties": false,
+            "properties": {
+              "device": {
+                "pattern": "^d\\.[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "keyId": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "signature": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "device",
+              "keyId",
+              "signature"
+            ],
+            "type": "object"
+          },
+          "expectRevision": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "selection": {
+            "additionalProperties": false,
+            "properties": {
+              "adapter": {
+                "description": "Configured name, using Unicode letters, numbers, underscore, hyphen, and periods after the first character.",
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              "device": {
+                "pattern": "^d\\.[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "epoch": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "route": {
+                "description": "Configured name, using Unicode letters, numbers, underscore, hyphen, and periods after the first character.",
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "adapter",
+              "device",
+              "epoch",
+              "route"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "approval",
+          "expectRevision",
+          "selection"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "A local owner operator with a current bound login is required."
+        },
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": "The signed device event or its subject is invalid."
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "The owner-home device history could not be confirmed."
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "owner-home-device"
+      },
+      "mode": "unary",
+      "mutates": true,
+      "name": "user.device.registerLocal",
+      "owner": "daemon.identity",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "device": {
+            "pattern": "^d\\.[0-9a-f]{32}$",
+            "type": "string"
+          },
+          "generation": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "keyId": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          },
+          "loginGeneration": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "active",
+              "revoked"
+            ]
+          }
+        },
+        "required": [
+          "device",
+          "generation",
+          "keyId",
+          "loginGeneration",
+          "state"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "device": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          },
+          "event": {
+            "additionalProperties": false,
+            "properties": {
+              "authority": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "device": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "generation": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "issuer": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "keyId": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "publicKey": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "purpose": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "signature": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "active",
+                  "revoked"
+                ]
+              }
+            },
+            "required": [
+              "authority",
+              "device",
+              "generation",
+              "issuer",
+              "keyId",
+              "publicKey",
+              "purpose",
+              "signature",
+              "state"
+            ],
+            "type": "object"
+          },
+          "loginGeneration": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "scope": {
+            "const": "local"
+          },
+          "state": {
+            "enum": [
+              "absent",
+              "active",
+              "revoked",
+              "conflict"
+            ]
+          }
+        },
+        "required": [
+          "device",
+          "event",
+          "loginGeneration",
+          "scope",
+          "state"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "A local owner operator with a current bound login is required."
+        },
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": "The signed device event or its subject is invalid."
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "The owner-home device history could not be confirmed."
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "safe",
+        "scope": "owner-home-device"
+      },
+      "mode": "unary",
+      "mutates": false,
+      "name": "user.device.status",
+      "owner": "daemon.identity",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "device": {
+            "pattern": "^d\\.[0-9a-f]{32}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "device"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "device": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          },
+          "loginGeneration": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "scope": {
+            "const": "local"
+          },
+          "state": {
+            "enum": [
+              "absent",
+              "active",
+              "revoked",
+              "conflict"
+            ]
+          }
+        },
+        "required": [
+          "device",
+          "loginGeneration",
+          "scope",
+          "state"
+        ],
+        "type": "object"
+      },
+      "retry": "safe"
     },
     {
       "audience": [

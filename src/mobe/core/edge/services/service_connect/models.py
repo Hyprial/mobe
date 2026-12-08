@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import math
 import re
 from dataclasses import dataclass, field
 from typing import Mapping
@@ -367,3 +368,89 @@ class RegistrySnapshot:
                 "service is not registered",
             )
         return entry
+
+
+_MAPPING_FIELDS = frozenset(
+    {
+        "name", "deviceId", "remotePort", "recordGeneration", "localPort",
+        "activeConnections", "path", "pathDetail", "observedAtMs",
+        "lastDialState", "lastDialMs", "lastError", "lastErrorAtMs",
+    }
+)
+
+
+def _observed_int(value: object, *, minimum: int, maximum: int | None = None) -> int:
+    ok = type(value) is int and value >= minimum and (
+        maximum is None or value <= maximum
+    )
+    if not ok:
+        raise ServiceConnectError(
+            ipc_errors.SERVICE_UNAVAILABLE,
+            "forwarding service returned an invalid observation",
+        )
+    return value
+
+
+def _safe_optional_text(value: object) -> str | None:
+    if value is None:
+        return None
+    if (
+        not isinstance(value, str)
+        or "nodekey:" in value
+        or _TAILCAT_MATERIAL.search(value)
+        or any(ord(character) < 32 and character != "\t" for character in value)
+    ):
+        raise ServiceConnectError(
+            ipc_errors.SERVICE_UNAVAILABLE,
+            "forwarding service returned an invalid observation",
+        )
+    return value
+
+
+def validated_mapping(value: object, entry: CatalogEntry, device: ProtectedDevice) -> dict[str, object]:
+    """The sidecar's mapping observation for one entry, refused unless it is exactly well formed."""
+
+    if not isinstance(value, Mapping) or set(value) != _MAPPING_FIELDS:
+        raise ServiceConnectError(
+            ipc_errors.SERVICE_UNAVAILABLE,
+            "forwarding service returned an invalid observation",
+        )
+    if (
+        value["name"] != entry.name
+        or value["deviceId"] != entry.device_id
+        or value["remotePort"] != entry.remote_port
+        or value["recordGeneration"] != device.generation
+    ):
+        raise ServiceConnectError(
+            ipc_errors.SERVICE_UNAVAILABLE,
+            "forwarding service returned an invalid observation",
+        )
+    _observed_int(value["localPort"], minimum=1024, maximum=65535)
+    _observed_int(value["activeConnections"], minimum=0)
+    if value["path"] not in {"direct", "relay", "unknown"}:
+        raise ServiceConnectError(
+            ipc_errors.SERVICE_UNAVAILABLE,
+            "forwarding service returned an invalid observation",
+        )
+    if value["lastDialState"] not in {"unknown", "ok", "error"}:
+        raise ServiceConnectError(
+            ipc_errors.SERVICE_UNAVAILABLE,
+            "forwarding service returned an invalid observation",
+        )
+    _safe_optional_text(value["pathDetail"])
+    _safe_optional_text(value["lastError"])
+    for key in ("observedAtMs", "lastErrorAtMs"):
+        if value[key] is not None:
+            _observed_int(value[key], minimum=0)
+    duration = value["lastDialMs"]
+    if duration is not None and (
+        not isinstance(duration, int | float)
+        or isinstance(duration, bool)
+        or not math.isfinite(duration)
+        or duration < 0
+    ):
+        raise ServiceConnectError(
+            ipc_errors.SERVICE_UNAVAILABLE,
+            "forwarding service returned an invalid observation",
+        )
+    return dict(value)

@@ -58,7 +58,9 @@ _TURN_HOOK_CLOSE_TIMEOUT = TURN_HOOK_CLOSE_TIMEOUT_SECONDS
 
 _CLOSE_UNBUDGETED_STEPS = (
     ("ipc-server", "closes a listening socket"),
+    ("mobile-admission", "closes the mobile admission listener, joins worker threads (2s), and unlinks mobile.sock"),
     ("reserve-fd", "a single os.close"),
+    ("owner-device-endpoint", "query registration drains for up to 5s, then undeclares the native listener without a shared deadline"),
     ("ipc-clients", "closes accepted sockets already marked closing"),
     ("socket-file", "one unlink"),
     ("daemon-json", "one unlink"),
@@ -411,6 +413,9 @@ class _ShutdownMixin:
         # From here on a missing user transport is teardown, not configuration:
         # workflow alerts drained during shutdown retry after restart.
         self._user_delivery_settled = False
+        if endpoint := getattr(self, "_owner_device_endpoint", None):
+            self._owner_device_endpoint = None
+            attempt(endpoint.close, "owner-device-endpoint")
         if self._teleport_target is not None:
             teleport_target = self._teleport_target
             self._teleport_target = None
@@ -439,6 +444,10 @@ class _ShutdownMixin:
             server = self._server
             self._server = None
             attempt(server.close, "ipc-server")
+        mobile_admission = getattr(self, "_mobile_admission_server", None)
+        if mobile_admission is not None:
+            self._mobile_admission_server = None
+            attempt(mobile_admission.close, "mobile-admission")
         if self._accept_reserve_fd is not None:
             reserve_fd = self._accept_reserve_fd
             self._accept_reserve_fd = None

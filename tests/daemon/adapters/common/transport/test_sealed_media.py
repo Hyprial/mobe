@@ -9,11 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from mobe.core.edge.adapters.platform.common.transport import (
-    NativeMediaDenied,
-    NativeMediaScope,
-    SealedNativeMediaAuthority,
-)
+from mobe.core.edge.adapters.platform.common.transport import SealedNativeMediaAuthority
+from mobe.core.runtime.ports import NativeMediaDenied, NativeMediaScope
 
 
 BODY = b"durable-native-media"

@@ -9,6 +9,17 @@ Decision notes (I4b, owner items Q0-a and Q0-d, 2026-11-23): the
 ``route:<adapter>:<route>`` address family is retired: ``ROUTE_URI_PREFIX``,
 ``parse_route_uri``, its ``ADDRESS_FAMILIES`` entry and the
 ``channel_route`` target kind are deleted.
+
+Decision notes (user id segments): immutable-id addressing P1 issues only
+canonical lowercase spellings, and P3 uses the same predicates while parsing
+address segments, so name admission and address interpretation cannot drift.
+User ids are the OIDC issuer's ``sub``. The shapes come from a read-only
+production reading of the former Casdoor issuer (infra-ops, 2026-10-07): 9/9
+Feishu-bound users were ``ou_`` + 32 lowercase hex and the admin-created
+account was a canonical lowercase UUID. The predicate is deliberately wider
+than the sample (org-improver ruling): a too-narrow id shape would parse a
+future valid sub as a name and break addressing; a too-broad one only refuses
+implausible names.
 """
 
 from __future__ import annotations
@@ -23,16 +34,6 @@ from urllib.parse import quote, unquote
 AGENT_URI_PREFIX = "agent:"
 _AGENT_URI_SEGMENTS = 4
 
-# Immutable-id addressing P1 issues only canonical lowercase spellings.  P3
-# will use these same predicates while parsing address segments, so name
-# admission and address interpretation cannot drift.
-# User ids are the Casdoor ``sub``. Production reading (infra-ops, read-only
-# SQL on production Casdoor, 2026-10-07): 9/9 Feishu-bound users are
-# ``ou_`` + 32 lowercase hex; the admin-created account is a canonical
-# lowercase UUID. The predicate is deliberately wider than the sample
-# (org-improver ruling): a too-narrow id shape would parse a future valid sub
-# as a name and break addressing; a too-broad one only refuses implausible
-# names.
 _FEISHU_USER_ID_SEGMENT = re.compile(r"u\.ou_[0-9a-f]{16,64}")
 _UUID_USER_ID_SEGMENT = re.compile(  # any UUID version
     r"u\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"

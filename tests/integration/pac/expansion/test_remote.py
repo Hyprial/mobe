@@ -211,7 +211,7 @@ def test_two_daemon_remote_expansion_is_preflighted_on_origin(
                 )
             assert error.value.data is None
         assert error.value.code == PAC_EXPANSION_INVALID
-        assert str(error.value) == "nodes[0].launch: codex supports model providers 'openai', 'deepseek' and 'mobe'"
+        assert str(error.value) == "nodes[0].launch: codex supports model providers 'openai' and 'deepseek'"
         assert_expansion_unpublished(origin.remote.database, graph_id, request_id)
         assert origin.remote.current(grant)["current"]
         if method == "outcome":

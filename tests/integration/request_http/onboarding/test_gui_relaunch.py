@@ -10,6 +10,11 @@ Decision (2026-11-26): the teardown signals the GUI's process group where
 ``os.killpg`` exists and the GUI process itself otherwise, waits for the daemon
 through ``pid_alive`` and hard-stops it with ``SIGKILL`` where it exists
 (``TerminateProcess`` through ``os.kill`` on Windows).
+
+Decision (KP-299, 2026-12-08): each GUI starts with ``--port 0`` and the test
+reads the bound port back from the startup record. A number picked by binding
+port 0 in the test and closing it again could be taken by another process
+before the GUI bound it, which failed the start with ``GUI_PORT_IN_USE``.
 """
 
 from __future__ import annotations
@@ -19,7 +24,6 @@ import os
 from pathlib import Path
 import select
 import signal
-import socket
 import subprocess
 import sys
 import time
@@ -42,17 +46,11 @@ root = Path(sys.argv[1])
 target_launch.installed_asset_root = lambda: root
 from mobe.cli import main
 
-sys.argv = ["mobe", "gui", "--no-open", "--json", "--port", sys.argv[2]]
+sys.argv = ["mobe", "gui", "--no-open", "--json", "--port", "0"]
 main()
 '''
 
 STARTUP_BUDGET_SECONDS = 120.0
-
-
-def _free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
 
 
 def _wheel_assets(root: Path) -> Path:
@@ -74,7 +72,7 @@ def _wheel_assets(root: Path) -> Path:
 
 def _start_gui(env: dict[str, str], assets: Path, cwd: Path, stderr: Any) -> subprocess.Popen[str]:
     return subprocess.Popen(
-        [sys.executable, "-c", GUI_CHILD, str(assets), str(_free_port())],
+        [sys.executable, "-c", GUI_CHILD, str(assets)],
         cwd=cwd,
         env=env,
         stdin=subprocess.DEVNULL,
@@ -116,6 +114,9 @@ def _assert_started(record: dict[str, Any], stderr_path: Path, started: float) -
         f"GUI start failed after {time.monotonic() - started:.1f}s: {json.dumps(record, indent=2, sort_keys=True)}\n"
         f"gui stderr tail:\n{stderr_path.read_text(encoding='utf-8', errors='replace')[-6000:]}"
     )
+    port = record.get("port")
+    assert isinstance(port, int) and port > 0, record
+    assert record.get("url") == f"http://127.0.0.1:{port}/", record
 
 
 def _signal_group(process: subprocess.Popen[str], *, hard: bool) -> None:

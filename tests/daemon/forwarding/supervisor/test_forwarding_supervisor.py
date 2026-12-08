@@ -636,3 +636,33 @@ def test_composed_supervisor_passes_the_membership_bound_to_the_io_owner(
         assert len(controller.operations) == 2
     finally:
         supervisor.close()
+
+
+def test_desired_mobile_exposure_error_is_best_effort_and_does_not_fail_start(
+    actor_host, generation_scheduler
+) -> None:
+    events: list[tuple[str, str, dict[str, object]]] = []
+    controller = _Controller()
+
+    def _boom() -> tuple[int, str] | None:
+        raise RuntimeError("mobile store unreadable")
+
+    supervisor = ForwardingSidecarSupervisor(
+        {},
+        event_log=lambda level, event, **fields: events.append((level, event, fields)),
+        controller_factory=lambda _environ, _on_exit: controller,
+        own_io=True,
+        scheduler=generation_scheduler,
+        actor_host=actor_host,
+        slots=_slots,
+        desired_mobile_exposure=_boom,
+    )
+    supervisor.ensure_started()
+    try:
+        assert supervisor.state == "running"
+        assert any(
+            level == "warn" and event == "network.mobile_exposure.resolve_failed"
+            for level, event, _fields in events
+        )
+    finally:
+        supervisor.close()

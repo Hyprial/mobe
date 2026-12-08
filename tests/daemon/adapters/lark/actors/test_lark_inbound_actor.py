@@ -23,7 +23,7 @@ def _message(index: int, *, message_id: str | None = None) -> LarkInboundMessage
     )
 
 
-def test_concurrent_duplicate_is_rejected_while_first_has_custody() -> None:
+def test_concurrent_duplicate_is_rejected_while_first_has_custody(actor_host) -> None:
     entered = threading.Event()
     release = threading.Event()
     calls: list[str] = []
@@ -35,7 +35,7 @@ def test_concurrent_duplicate_is_rejected_while_first_has_custody() -> None:
         assert release.wait(3.0)
         return InboundOutcome(status="forwarded")
 
-    runtime = LarkInboundRuntime("test", processor=process)
+    runtime = LarkInboundRuntime("test", processor=process, actor_host=actor_host)
     first: list[InboundOutcome] = []
     thread = threading.Thread(
         target=lambda: first.append(runtime.process(_message(1))),
@@ -53,7 +53,7 @@ def test_concurrent_duplicate_is_rejected_while_first_has_custody() -> None:
         runtime.close()
 
 
-def test_distinct_callbacks_preserve_actor_admission_order() -> None:
+def test_distinct_callbacks_preserve_actor_admission_order(actor_host) -> None:
     first_entered = threading.Event()
     release_first = threading.Event()
     order: list[str] = []
@@ -67,7 +67,7 @@ def test_distinct_callbacks_preserve_actor_admission_order() -> None:
         order.append(f"finish:{message.message_id}")
         return InboundOutcome(status="forwarded")
 
-    runtime = LarkInboundRuntime("test", processor=process)
+    runtime = LarkInboundRuntime("test", processor=process, actor_host=actor_host)
     results: list[InboundOutcome] = []
     first = threading.Thread(target=lambda: results.append(runtime.process(_message(1))))
     second = threading.Thread(target=lambda: results.append(runtime.process(_message(2))))
@@ -91,7 +91,7 @@ def test_distinct_callbacks_preserve_actor_admission_order() -> None:
         runtime.close()
 
 
-def test_inflight_custody_survives_actor_restart_until_old_effect_completes() -> None:
+def test_inflight_custody_survives_actor_restart_until_old_effect_completes(actor_host) -> None:
     entered = threading.Event()
     release = threading.Event()
     calls = 0
@@ -104,7 +104,7 @@ def test_inflight_custody_survives_actor_restart_until_old_effect_completes() ->
         assert release.wait(3.0)
         return InboundOutcome(status="forwarded")
 
-    runtime = LarkInboundRuntime("test", processor=process)
+    runtime = LarkInboundRuntime("test", processor=process, actor_host=actor_host)
     first: list[InboundOutcome] = []
     thread = threading.Thread(target=lambda: first.append(runtime.process(_message(1))))
     thread.start()
@@ -129,7 +129,7 @@ def test_inflight_custody_survives_actor_restart_until_old_effect_completes() ->
         runtime.close()
 
 
-def test_timeout_fails_waiter_but_keeps_dedup_custody_until_effect_finishes() -> None:
+def test_timeout_fails_waiter_but_keeps_dedup_custody_until_effect_finishes(actor_host) -> None:
     entered = threading.Event()
     release = threading.Event()
     calls = 0
@@ -142,7 +142,7 @@ def test_timeout_fails_waiter_but_keeps_dedup_custody_until_effect_finishes() ->
         assert release.wait(3.0)
         return InboundOutcome(status="forwarded")
 
-    runtime = LarkInboundRuntime("test", processor=process)
+    runtime = LarkInboundRuntime("test", processor=process, actor_host=actor_host)
     timed_out = runtime.process(_message(1), timeout=0.05)
     assert entered.is_set()
     duplicate = runtime.process(_message(1))
