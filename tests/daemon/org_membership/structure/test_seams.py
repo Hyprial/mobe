@@ -79,8 +79,6 @@ def test_the_daemon_facade_table_and_allowlist_still_agree() -> None:
 ORG_COMMANDS_ROOT = Path(__file__).resolve().parents[4] / "src/mobe/cli/commands/org"
 
 _MOVED_MEMBER_IMPORTS = Counter({
-    "mobe.core.app.invites.shortlink.ShortLinkUnavailable": 1,
-    "mobe.core.app.invites.shortlink.shorten_invite_link": 1,
     "mobe.core.app.invites.join.request_join": 1,
 })
 

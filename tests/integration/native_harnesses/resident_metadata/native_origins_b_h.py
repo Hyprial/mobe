@@ -439,6 +439,8 @@ NATIVE_ORIGINS_PART = {
     "core/edge/services/forwarding/slots/telemetry.py": ("resident", ("new-module: bounded connection telemetry parser split from forwarding controller",)),
     "core/edge/services/forwarding/slots/mobile_expose.py": ("resident", ("new-module: mobile-expose-v1 wire operations mixin for forwarding controller",)),
     "core/edge/adapters/provider/magpie/grants.py": ("resident", ("new-module: recipient Magpie provider for a model-gateway service grant (D4 slice 4)",)),
+    "core/app/application/invites/__init__.py": ("resident", ("new-module: org.invite short-link package face (step 5 L1); no credentials",)),
+    "core/app/application/invites/short_link.py": ("resident", ("new-module: org.invite short link asked of the identity port (step 5 L1); no credentials, no token",)),
     "core/domain/cells/kinds/user/impl/records.py": ("resident", ("new-module: project signed and owner-approved User Cell device records",)),
     "core/edge/adapters/storage/replicated_spaces/storage/owner_records.py": ("resident", ("new-module: read and create immutable owner-home device files",)),
     "core/app/composition/cell_delivery/approval.py": ("resident", ("new-module: corroborate owner approvals against the bound login and owner-home device records",)),
