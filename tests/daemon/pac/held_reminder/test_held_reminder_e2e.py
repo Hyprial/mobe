@@ -32,7 +32,7 @@ from mobe.core.app.daemon_wiring import daemon_dependencies
 
 from .support import HOUR_MS, Clock, fail_node, reminder_rows
 from tests.daemon.conversations.user_target.user_target_support import BOUND_TARGET, pin_owner
-from tests.support.golden.app import OWNER_USER, golden_daemon as golden_daemon
+from tests.support.golden.app import ALPHA, OWNER_USER, golden_daemon as golden_daemon
 from tests.support.actor_hosts import new_actor_host
 from tests.support.pac import load_authored_workflow
 
@@ -50,9 +50,65 @@ def test_pac_notification_from_human_preserves_the_recorded_addresses(golden_dae
         receipt = pac.send(recipient=BOUND_TARGET, sender=original_sender, idempotency_key=f"notice-{index}", **request)
         rows = [row for row in app._inbox.pending_messages(BOUND_TARGET) if row.message_id == receipt]
         assert [(row.sender, row.recipient) for row in rows] == [(original_sender, BOUND_TARGET)]
+
     with pytest.raises(InboxIoError) as retired:
         pac.send(recipient=OWNER_USER, sender=OWNER_USER, idempotency_key="retired", **request)
     assert retired.value.code == "TARGET_UNRESOLVED"
+
+
+def test_report_from_live_agent_uses_the_stored_uid_without_reselecting_the_owner(golden_daemon, monkeypatch):
+    daemon = golden_daemon()
+    app = daemon.app
+    pin_owner(app, monkeypatch)
+    request = dict(recipient=BOUND_TARGET, sender=ALPHA, idempotency_key="persisted-agent-report",
+                   text="agent report", conversation_id="pac-workflow", summary="agent report")
+    pac = DaemonPacNotificationSender(app)
+    reference = pac.send(**request)
+    assert pac.send(**request) == reference
+    message, = app._inbox.pending_messages(BOUND_TARGET)
+    assert (message.sender, message.recipient, message.message_id) == (ALPHA, BOUND_TARGET, reference)
+    assert app.agents.destroy("alpha")
+    assert pac.send(**request) == reference
+    assert [row.message_id for row in app._inbox.pending_messages(BOUND_TARGET)] == [reference]
+    assert not app._inbox.pending_messages(OWNER_USER) and not daemon.user_delivery.requests
+
+
+def test_persisted_graph_reminder_retries_only_its_recorded_uid_destination(golden_daemon, monkeypatch):
+    daemon = golden_daemon()
+    workflow = daemon.enable_workflows()
+    app = daemon.app
+    reviewer = app.agents.require("beta").uri
+    run = workflow.start(
+        sender=BOUND_TARGET, operation_key="persisted-user-creator",
+        yaml_text=f"version: 2\nname: held\non_failure: hold\nnodes:\n  - id: review\n    role: review\n    owner: {reviewer}\n    task: review",
+    )["runId"]
+    daemon.workflow_tick()
+    fail_node(workflow, run, "review")
+    app._compose_held_reminder()
+    reminder = app._held_reminder
+    reminder._clock = daemon.clock.ms
+    reminder._wake_delivery = None
+    daemon.clock.advance(7 * HOUR_MS)
+    try:
+        notice, = reminder.run_once()
+    finally:
+        reminder.close()
+    daemon.workflow_tick()
+    waiting, = reminder_rows(workflow, run)
+    assert waiting["message_id"] is None and waiting["failed_at"] is None
+    assert not app._inbox.pending_messages(BOUND_TARGET)
+    assert not app._inbox.pending_messages(OWNER_USER) and not daemon.user_delivery.requests
+    pin_owner(app, monkeypatch, "renamed")
+    daemon.workflow_tick()
+    row, = reminder_rows(workflow, run)
+    deliveries = app._inbox.pending_messages(BOUND_TARGET)
+    message, = [item for item in deliveries if item.message_id == row["message_id"]]
+    assert (message.sender, message.recipient) == (BOUND_TARGET, BOUND_TARGET)
+    assert (row["event_id"], row["message_id"]) == (notice, message.message_id)
+    assert b"PAC held-reminder:" in message.payload and run in message.conversation_id
+    daemon.workflow_tick()
+    assert app._inbox.pending_messages(BOUND_TARGET) == deliveries
+    assert not app._inbox.pending_messages(OWNER_USER) and not daemon.user_delivery.requests
 
 
 @pytest.mark.parametrize("reused_name", [False, True])
