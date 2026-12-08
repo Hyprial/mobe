@@ -4,8 +4,6 @@ import json
 import threading
 import pytest
 
-from mobe.core.app.composition.actors import log_writer_spawn
-from mobe.core.engine import AdmissionResult
 from mobe.kernel.impl.log import Logger
 
 
@@ -26,7 +24,7 @@ def test_disk_stall_does_not_block_log_admission_and_overflow_is_visible(tmp_pat
 
     logger = factory(
         tmp_path, name="test", rotation_hook=rotate, asynchronous=True, capacity=1,
-        spawn=log_writer_spawn(actor_host), admission=AdmissionResult
+        actor_host=actor_host
     )
     try:
         logger.info("first")
@@ -52,8 +50,7 @@ def test_append_failure_is_counted_without_recursive_logging(tmp_path, actor_hos
         raise OSError("disk unavailable")
 
     logger = Logger.daemon(
-        tmp_path, name="test", rotation_hook=rotate, asynchronous=True,
-        spawn=log_writer_spawn(actor_host), admission=AdmissionResult,
+        tmp_path, name="test", rotation_hook=rotate, asynchronous=True, actor_host=actor_host
     )
     logger.info("fails", token="synthetic-secret")
     assert logger.close(timeout=3)
@@ -71,8 +68,7 @@ def test_async_log_freezes_redacted_payload_before_admission(tmp_path, actor_hos
         assert release.wait(3)
 
     logger = Logger.daemon(
-        tmp_path, name="test", rotation_hook=rotate, asynchronous=True,
-        spawn=log_writer_spawn(actor_host), admission=AdmissionResult,
+        tmp_path, name="test", rotation_hook=rotate, asynchronous=True, actor_host=actor_host
     )
     fields = {"value": "before", "secret": "synthetic-secret"}
     try:

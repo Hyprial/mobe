@@ -1,9 +1,12 @@
 # Decision record (file header; no inline comments by repository rule):
-# - Kernel does not import core (design 6.1). The core/app caller injects
-#   `spawn` (builds the writer's actor spec and spawns it on its actor host)
-#   and `admission` (the vocabulary the spawned cell answers with), so this
-#   module names no engine type and `import mobe.kernel` loads no `mobe.core`
-#   module. The spec stays at the caller, where the actor inventory sees it.
+# - Kernel does not import core (design 6.1): `import mobe.kernel` loads no
+#   `mobe.core` module. The writer takes `ActorSpec` and `AdmissionResult` from
+#   the kernel face when it is constructed, not at module level, so the engine
+#   module loads only when a writer is built on an actor host.
+# - The log-writer `ActorSpec` is built here with `lambda: self._handle_append`,
+#   so the actor turn wait scan resolves its handler and the actor inventory
+#   counts the site. A spec built at a core/app caller with the handler factory
+#   as a parameter is an unresolved entry (2026-12-08).
 """Bounded log I/O owner; producer threads only admit immutable bytes."""
 
 from __future__ import annotations
@@ -13,6 +16,10 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from mobe.kernel import AdmissionResult
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,13 +45,12 @@ class LogWriter:
     through the failing writer. A timed-out drain retains the accepted queue.
     """
 
-    def __init__(
-        self, append: Callable[[bytes], None], *, capacity: int = 4096,
-        spawn: Callable[[Callable[[], Callable[[object], None]], int], object] | None = None,
-        admission=None,
-    ):
-        if spawn is None or admission is None:
+    def __init__(self, append: Callable[[bytes], None], *, capacity: int = 4096, actor_host=None):
+        if actor_host is None:
             raise ValueError("log writer requires an actor host")
+        from mobe.kernel import ActorSpec, AdmissionResult
+
+        self._admission = AdmissionResult
         self._append = append
         self._pid = os.getpid()
         self._guard = threading.Condition()
@@ -52,12 +58,16 @@ class LogWriter:
         self._first_failed_sequence: int | None = None
         self._last_error: str | None = None
         self._closed = False
-        self._admission = admission
-        self._cell = spawn(lambda: self._handle_append, capacity)
+        self._cell = actor_host.spawn(
+            ActorSpec(
+                name="log-writer",
+                handler_factory=lambda: self._handle_append,
+                mailbox_capacity=capacity,
+                supervision_profile="external_io",
+            )
+        )
 
-    def submit(self, payload: bytes) -> object:
-        """Admit one payload; the result is a member of the injected admission vocabulary."""
-
+    def submit(self, payload: bytes) -> AdmissionResult:
         if os.getpid() != self._pid:
             return self._admission.CLOSED
         with self._guard:
