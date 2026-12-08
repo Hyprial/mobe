@@ -10,7 +10,7 @@ from mobe.kernel import ipc_errors
 from tests.daemon.acceptance.acceptance_support import send, session
 from tests.daemon.conversations.bypass.bypass_support import recorded, settle, stored
 from tests.daemon.conversations.user_target.user_target_support import (
-    BOUND_TARGET, boot_with_bound_owner, boot_with_user_agent, bound_sender as bound_sender,
+    BOUND_TARGET, boot_with_bound_owner, bound_sender as bound_sender,
 )
 from tests.support.golden.app import ADAPTER, ALPHA, OWNER_USER, golden_daemon as golden_daemon
 from tests.support.identity.cell_push import bind_user_agent, edit_gateway, fail_chats, install_cell, push_cell
@@ -47,42 +47,36 @@ def _replay_after_failure(booted, target, submit, monkeypatch, failed_push):
     return original, replay, gateway.calls
 
 
-def test_uid_replay_returns_the_failed_platform_receipt_without_another_push(
-    golden_daemon, monkeypatch, bound_sender, failed_push,
-):
-    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
+@pytest.mark.parametrize(("target", "post_count"), [(OWNER_USER, 2), (BOUND_TARGET, 1)])
+def test_replay_after_a_failed_platform_post(golden_daemon, monkeypatch, bound_sender, failed_push, target, post_count):
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch, user_agent=True)
     app = booted.app
     agent = app.agents.require("alpha")
     edit_gateway(app, defaultRoute="dm")
     install_cell(app, push_cell(agent, {agent.uri: ("harness", None), "im": ("adapter", ADAPTER)}))
     params = {**session(ALPHA), "message": "flaky push", "summary": "flaky push", "idempotencyKey": "flaky-push"}
-    original, replay, calls = _replay_after_failure(
-        booted, BOUND_TARGET, lambda: bound_sender(app, params), monkeypatch, failed_push,
-    )
-    assert replay == original
-    [(chat, _, _)] = calls
-    assert chat == DM
 
+    def submit():
+        if target == BOUND_TARGET:
+            return bound_sender(app, params)
+        return app.handle("message.send", {**params, "to": [target]})
 
-def test_a_failed_push_answers_ok_and_the_same_key_replay_pushes_again(golden_daemon, monkeypatch, failed_push):
-    booted = boot_with_user_agent(golden_daemon, monkeypatch)
-    bind_user_agent(booted.app, ADAPTER)
-    _, replay, calls = _replay_after_failure(
-        booted, OWNER_USER, lambda: send(booted.app, ALPHA, OWNER_USER, "flaky-push"), monkeypatch, failed_push,
-    )
-    assert replay["pushed"] is True
-    [(_, _, first_key), (_, _, replay_key)] = calls
-    assert first_key == replay_key
+    original, replay, calls = _replay_after_failure(booted, target, submit, monkeypatch, failed_push)
+    assert [chat for chat, _, _ in calls] == [DM] * post_count
+    assert len({key for _, _, key in calls}) == 1
+    assert replay["pushed"] is (post_count > 1)
+    if post_count == 1:
+        assert replay == original
 
 
 def test_an_exception_reading_the_user_agent_cell_answers_unavailable(
     golden_daemon, monkeypatch
 ) -> None:
-    booted = boot_with_user_agent(golden_daemon, monkeypatch)
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch, user_agent=True)
     app = booted.app
     bind_user_agent(app, ADAPTER)
 
-    def broken(_app):
+    def broken(*args):
         raise RuntimeError("cell index is gone")
 
     monkeypatch.setattr(user_target, "_user_agent_cell", broken)

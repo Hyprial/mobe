@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from mobe.core.edge.api.request_http.config import _actor as http_principal_actor
 from mobe.core.app.identity.impl.alias_resolver import (
     AliasResolver, PeopleDirectoryAliasSource, StaticAliasSource, VerifiedPeopleBinding,
 )
@@ -133,6 +134,30 @@ def test_uid_send_records_once_and_replays_the_original_receipt(golden_daemon, m
     assert not booted.daemon.user_delivery.requests
 
 
+def test_local_socket_history_requires_the_current_bound_uid(golden_daemon, monkeypatch):
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
+    app = booted.app
+    settings = app.mobe_home / "settings.json"
+    sent = app._send_local_user_message(TARGET, _params("uid-history"))
+    settle(booted)
+
+    def history(participant):
+        return app.handle("message.history", {"from": participant, "conversationId": sent["conversationId"]},
+                          _trusted_message_origin="ipc")
+
+    entry, = history(TARGET)["entries"]
+    assert (entry["messageId"], entry["to"]) == (sent["messageId"], TARGET)
+    with pytest.raises(DaemonRequestError) as foreign:
+        history("user:u.ou_" + "d" * 32)
+    assert foreign.value.code == ipc_errors.SENDER_NOT_AUTHENTICATED
+    data = json.loads(settings.read_text())
+    del data["homeAccount"]
+    settings.write_text(json.dumps(data))
+    with pytest.raises(DaemonRequestError) as unbound:
+        history(TARGET)
+    assert unbound.value.code == ipc_errors.SENDER_NOT_AUTHENTICATED
+
+
 def test_uid_send_refuses_lost_binding_without_remote_fallback(golden_daemon, monkeypatch, bound_sender):
     booted = boot_with_bound_owner(golden_daemon, monkeypatch)
     app = booted.app
@@ -153,6 +178,26 @@ def test_public_send_cannot_select_the_internal_uid_path(golden_daemon, monkeypa
     assert answer["deliveries"][0]["target"] == TARGET
     assert booted.daemon.user_delivery.requests or not answer["ok"]
     assert not booted.app._inbox.pending_messages(TARGET)
+
+
+def test_operator_reads_before_and_after_binding_with_original_endpoints(golden_daemon, monkeypatch):
+    booted = boot(golden_daemon, monkeypatch)
+    app = booted.app
+    operator = f"user:{OWNER}"
+    params = {"from": operator, "to": [ALPHA], "conversationId": "across-cutover",
+              "message": "recorded by operator", "summary": "recorded by operator"}
+    old = app.handle("message.send", {**params, "idempotencyKey": "old-operator-message"})
+    pin_owner(app, monkeypatch)
+    new = app.handle("message.send", {**params, "idempotencyKey": "bound-operator-message"})
+    assert http_principal_actor(operator, OWNER).encode() == b"user:op"
+    page = app.handle("message.history", {"from": operator, "conversationId": params["conversationId"]},
+                      _trusted_message_origin="ipc")
+    assert {row["messageId"]: row["from"] for row in page["entries"]} == {
+        old["messageId"]: operator, new["messageId"]: operator,
+    }
+    own = app.handle("message.history", {"from": TARGET, "conversationId": params["conversationId"]},
+                     _trusted_message_origin="ipc")
+    assert own["entries"] == []
 
 
 @pytest.mark.parametrize("legacy_agent", [False, True])
