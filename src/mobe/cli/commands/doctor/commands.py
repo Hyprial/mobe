@@ -1,4 +1,15 @@
-"""``mobe doctor`` diagnostic checks."""
+"""``mobe doctor`` diagnostic checks.
+
+Decision (KP-289, t1rd 2026-12-08): the lark-inbound fail for a lifecycle
+transition held past the deadline already had an action that grepped the
+correlation id in the default home's daemon log file at a fixed path. Doctor
+is run against other homes, where that command reads another installation's
+log or no file. The command is now ``mobe log --component daemon
+--correlation-id <id>``, which reads the state directory doctor was pointed
+at, works without a daemon, and filters on the structured field instead of
+matching the id wherever it appears in a line. Only the command and the
+sentence of the description that named the old command changed.
+"""
 
 from __future__ import annotations
 
@@ -768,11 +779,11 @@ def _lark_inbound_doctor_check(result: JsonObject) -> JsonObject | None:
                 f"{lark_lifecycle.START_DEADLINE_SECONDS:.0f}s deadline"
             ),
             "action": {
-                "command": f"grep '{correlation}' ~/.mobe/state/logs/daemon.jsonl",
+                "command": f"mobe log --component daemon --correlation-id {correlation}",
                 "description": (
                     "The daemon fails loud at the deadline and releases the "
-                    "lock; grep the locking correlation in daemon.jsonl to "
-                    "see which command wrote it and where its completion "
+                    "lock; read the daemon log entries with this correlation "
+                    "id to see which command wrote it and where its completion "
                     "settled, then re-run start."
                 ),
             },

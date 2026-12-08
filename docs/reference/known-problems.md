@@ -214,8 +214,11 @@
 | KP-283 | OrgFS 成员契约测试 `_joined` 偶发 `no-holder-online`：首次 join 赶在 owner 的空间同步建立之前 | 已修复（只改测试：首次 join 前等 owner 的空间同步） |
 | KP-284 | cli-blackbox 的 live doctor 检查只认三态与退出码 0/1，产品 doctor 有第四态 `unknown` 与退出码 10 | 已修复（契约写入四态与 exit 10，runner 同步） |
 | KP-285 | `mobe doctor` 有 14 处非 ok 行构造时不带 `action`，违反 sealed schema“每个非 ok 行都带可执行 action” | 已修复（13 处：文案写在产出该行的检查模块里，`commands.py` 不补默认值；原登记的 14 处里 `org_metadata` 是扫描误报，`model_catalog` 是 3 处不是 2 处） |
-| KP-289 | `mobe doctor` 有 3 条既有 action 的 `command` 把日志路径写死为 `~/.mobe/state/logs/daemon.jsonl`，非默认 home 下指向另一个文件 | 待修（登记；KP-285 只顺带换了 zenoh 重建卡住那一处，其余 3 处是既有代码，不在该 PR 范围） |
+| KP-289 | `mobe doctor` 有 3 条既有 action 的 `command` 把日志路径写死为 `~/.mobe/state/logs/daemon.jsonl`，非默认 home 下指向另一个文件 | 已修复（3 条命令统一改为 `mobe log`，只用它自带的过滤，不用管道；要找的错误码或事件名写进 description；只改 action，判定不变） |
 | KP-292 | `mobe doctor` 里判定依赖 daemon 数据的行（maintenance-tick、pac-gc、lark-inbound、model_catalog、zenoh、org.network）在 CLI 里判定并生成 action，daemon 只给原始数据 | 待修（结构债，只登记不实施：判定与 action 改由 daemon 在响应里给出，CLI 只渲染；离线行留在 CLI；设计另行排期） |
+| KP-294 | route-session 检查读 `<home>/state/logs/daemon.jsonl`，而日志在 `_state_dir()/logs`；state 与 home 并列时该行静默不出现 | 待修（已裁定要修：改用 `_state_dir()`，先红后绿；与 KP-295 同一个 PR、各自独立提交，排在 KP-289 之后） |
+| KP-293 | `test_windows_import_smoke.py` 的子解释器带 `-I`，把 `src/mobe` 下的模块全部 import 一遍，往源码树写 1,924 个 `.pyc` | 已修复（子解释器加 `-B`；测试钉住一次 import 前后 `src` 下 `.pyc` 数相等） |
+| KP-295 | route-session 检查读到「合法 JSON 但不是对象」的日志行时抛 `AttributeError`，`mobe doctor` 整体失败 | 待修（已裁定要修：按 `mobe log` 的 `_is_log_entry` 同一判定跳过；与 KP-294 同一个 PR、独立提交） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -2701,11 +2704,48 @@
 ## KP-289 `mobe doctor` 有 3 条既有 action 的 `command` 把日志路径写死为 `~/.mobe/state/logs/daemon.jsonl`
 
 - 现象：`mobe doctor` 有 3 条既有 action 的 `command` 直接写了 `~/.mobe/state/logs/daemon.jsonl`：`route_session.py` 的 fail 行（`grep 'ROUTE_IO_FAILED' …`）、`commands.py` 里 lark-inbound「生命周期转换超过期限」的 fail 行（`grep '<correlation>' …`）、`zenoh.py` 里 session 关闭的 fail 行（`grep 'zenoh.session' …`）。检查本身读的是当前 home 下的数据（`route_session` 读 `services._mobe_home()` 下的 `state/logs/daemon.jsonl`；另外两条读 daemon 返回的 `ps` 报告），但让用户执行的命令写的是固定路径。
-- 影响：用非默认 home（`MOBE_HOME` 或隔离环境）运行时，这 3 条 action 的命令读的是默认 home 的日志，或者报文件不存在，用户按 action 执行后看不到 doctor 依据的那批事件。默认 home 下不受影响。这一条是读代码所得，没有在非默认 home 下实跑命令验证。
+- 影响：用非默认 home（`MOBE_HOME` 或隔离环境）运行时，这 3 条 action 的命令读的是默认 home 的日志，或者报文件不存在，用户按 action 执行后看不到 doctor 依据的那批事件。默认 home 下不受影响。
 - 规避：直接运行 `mobe log --component daemon`，按级别、时间窗或 `--correlation-id` 过滤，在输出里找要查的事件。`mobe log` 读的是 `_state_dir()/logs`（`HARNESS_STATE_DIR` 优先，否则 `<MOBE_HOME>/state`），不需要 daemon 在运行。不要把命令里的 `~/.mobe` 换成当前 home：state 目录与 home 并列时，`<home>/state/logs` 里没有日志。也不要在 `mobe log` 后面接 `| grep`：输出变宽后它只留下一个字段行（见 KP-285 的「二次修正」）。
-- 决定：待修，单独一个小 PR（t1rd 2026-12-08 裁定）。KP-285 修复时只顺带换了 zenoh「重建卡住」那一处，因为它的相邻行是本次新增的 action、两条应给同一个命令；其余 3 处是既有代码，不在 KP-285 的范围内，改它们会让该 PR 从「只补缺失的 action」变成「改既有 action」。修法：3 条命令统一改成 `mobe log`，只用它自带的过滤，要找的事件或错误码写进 description（lark 那条用 `--correlation-id`；`ROUTE_IO_FAILED` 是 error 级，用 `--level error`；zenoh session 事件是 info 级，现有过滤里最窄的是 `--level info`，按 event 过滤另出 PR），先红（非默认 home 下断言 action 不含写死路径）后绿。
-- 依据：KP-285 修复时逐输入对比原模块与新版，差异清单里出现 zenoh 一条既有 action 的变更，据此核对了全部 doctor 模块里的写死路径（`git grep '~/\.mobe' -- src/mobe/cli/commands/doctor`）。
-- 负责人：CLI 契约线（doctor 所在模块）。登记人：t26d（2026-12-08）。
+- 决定：已修复（t1rd 2026-12-08 裁定：单独一个小 PR，只改这 3 条命令；不用管道，也不引入 `jq`，action 只用 `mobe log` 自带的过滤，要找的事件名或错误码写进 description）。3 条命令分别是：lark 生命周期超期 `mobe log --component daemon --correlation-id <id>`（按结构化字段过滤）；route-session fail `mobe log --component daemon --level error`（`ROUTE_IO_FAILED` 的生命周期失败是 error 级）；zenoh session 关闭或降级 `mobe log --component daemon --level info`（session 事件是 info 级，`mobe log` 现有的 8 个过滤里没有按 event 的，级别是现有选项里最窄的一个）。3 条的 description 都改了：写明命令输出的是哪个级别的全部记录，并点名要找的 correlation id、`ROUTE_IO_FAILED`、`zenoh.session.closed`。按 event 前缀过滤另出 PR，合入后 zenoh 的 action 再换成那个形式。route-session「自愈过」的 warn 行不在这 3 条之内，没有动：它的命令是检查实际读到的文件路径，不写死 home。
+- 修复验证（2026-12-08，改动前的代码取自 #423 的 head `f692c49d8a`）：
+  - 测试：`tests/shell/cli/lifecycle/doctor/test_doctor_actions.py` 从 51 例变成 55 例。新增 6 例：扫描式断言「没有任何 action 命令写死默认 home」、lark、route-session fail、zenoh closed 与 degraded 各一例、route-session healed 行；去掉原来的 2 例参数化测试（fail 与 healed 共用一条 `startswith("grep ")` 断言，它对写死 home 的命令也是绿的）。最终的测试文件放到未改动的 #423 头 `f692c49d8a` 上：5 failed / 50 passed，5 例各红在一处写死路径上（扫描式那例抽到 3 条命令；lark、route-session、zenoh 两例红在旧命令不等于新命令）；改动后该文件 55 passed。
+  - 只改 action 的证明：3 个模块新旧逐输入对比（旧版取自 `f692c49d8a`），`action` 以外的键零差异。原本带写死命令的行全部换成新命令：lark 81 例、route-session 6 例、zenoh 100 例，合计 187 例；同一次对比里原本不带写死命令的 757 行 action 逐字不变；非 ok 行都带非空 `command` 与 `description`，ok 行不带 action，没有一条命令含管道。
+  - 实测（隔离 home、state 与 home 并列、无 daemon；日志 7 条 daemon 记录，其中 3 条带 140 个字符的 `detail`，另有 6 行不是日志条目）：3 条命令退出码都是 0，命中记录逐条完整输出，`ts`、`correlationId`、`detail` 都在；`--correlation-id` 输出 1 条，`--level error` 2 条，`--level info` 5 条。
+  - doctor 源码目录里 `~/.mobe` 零命中（`git grep '~/\.mobe' -- src/mobe/cli/commands/doctor`），由扫描全部 action 命令字面量的测试守住。
+- 首次 CI 红（PR #427，头 `5ffd352c5e`）：分片 1 `1 failed, 9383 passed, 33 skipped`，失败的是 `tests/daemon/adapters/lark/lifecycle/test_lark_lifecycle_guards.py::test_t4_doctor_diagnoses_an_over_deadline_lock`。它断言超期诊断的 `repr` 里含 `daemon.jsonl`，即拿旧命令的文件名当「给出了下一步」的标志；命令换成 `mobe log …` 后标志不在了。本地复现同一断言：改动前（`f692c49d8a`）该测试 1 passed，KP-289 之后 1 failed。漏在验证范围：焦点集只跑了 doctor 目录、术语 lint 与 CLI 输出，没有跑 doctor 目录之外调用这三个检查的测试文件。补一个提交把断言改成 action 的命令本身（`mobe log --component daemon --correlation-id lark:start:abc123`），低于期限的那一半断言不含 `mobe log`；改写后的测试配旧产品（`f692c49d8a` 的 `commands.py`）1 failed，红在 `grep …` 不等于新命令，配 KP-289 的产品 1 passed。之后把调用这三个检查的测试文件全部跑一遍：`test_lark_lifecycle_guards.py`、`tests/shell/cli/lifecycle/test_cli_doctor.py`、`tests/shell/cli/lifecycle/doctor/`，148 passed。证据 `/var/tmp/t26d-kp289/evidence/` 下的 `ci-repro-1.summary`、`ci-fix-red-old-product.summary`、`ci-fix-green-1.summary`、`ci-fix-producers.summary`。
+- 依据：KP-285 修复时逐输入对比原模块与新版，差异清单里出现 zenoh 一条既有 action 的变更，据此核对了全部 doctor 模块里的写死路径（`git grep '~/\.mobe' -- src/mobe/cli/commands/doctor`）。事件级别读自发出点：`core/app/application/actors/lifecycle_ops.py` 的 `daemon.lifecycle.operation.failed` 是 error 级，`transport/zenoh/transport.py` 的 `_emit_diagnostic` 是 info 级。
+- 负责人：CLI 契约线（doctor 所在模块）。登记人：t26d（2026-12-08）；修复 t26d（2026-12-08）。
+
+## KP-294 route-session 检查读 `<home>/state/logs/daemon.jsonl`，而日志在 `_state_dir()/logs`；state 与 home 并列时该行静默不出现
+
+- 现象：`mobe doctor` 的 route-session 检查（`src/mobe/cli/commands/doctor/route_session.py`）用 `services._mobe_home() / "state" / "logs" / "daemon.jsonl"` 读日志；文件打不开就返回 `None`。日志实际写在 `services._state_dir() / "logs"`：`HARNESS_STATE_DIR` 设了就用它，否则才是 `<MOBE_HOME>/state`。两者不一致时检查读不到文件，route-session 这一行既不 ok 也不 fail，直接不在报告里。`mobe log` 用的是后者，同一个 `mobe doctor` 里两条路径对「日志在哪」的理解不一致。
+- 影响：state 与 home 并列是仓库的一等布局（`src/mobe/cli/commands/common/support.py` 的 `_state_dir` 文档：单元 conftest 的 autouse 夹具、E2E `IsolatedDaemon`）；`contract/cli-blackbox/run.py` 的隔离运行也把 `HARNESS_STATE_DIR` 指到独立的 state 目录。这些环境下 route-session 该报 fail 时静默不出现。默认安装（`<MOBE_HOME>/state`）不受影响。
+- 规避：把 state 目录放在 home 之内（不设 `HARNESS_STATE_DIR`），或直接运行 `mobe log --component daemon --level error`，在输出里找 `errorCode` 是 `ROUTE_IO_FAILED` 的记录。
+- 决定：待修，已裁定要修（t1rd 2026-12-08）：这是「该报 fail 却静默不出现」的真缺陷，不是测试问题。修法是检查改用与 `mobe log` 同一个 state 目录解析（`_state_dir()`，`HARNESS_STATE_DIR` 优先），不另写路径拼接；先红（外置 state 布局 + 一条新的 `ROUTE_IO_FAILED` → 必须出 fail 行）后绿；与 KP-295 在同一个 PR 里，各自独立提交，排在 KP-289 之后。登记时未实施。
+- 依据（实测，2026-12-08）：隔离 home、无 daemon、`MOBE_HOME=<root>/home`、`HARNESS_STATE_DIR=<root>/state`，真实日志里放一条当时的 `ROUTE_IO_FAILED`：doctor 的默认调用返回 `None`；同一次调用把日志所在目录当 `home` 传入（文件存在）返回 `fail`。脚本 `/var/tmp/t26d-kp285/route_state_dir_probe.sh`，输出 `/var/tmp/t26d-kp285/evidence/route-state-dir-probe.log`；同一结论在 `/var/tmp/t26d-kp289/evidence/route-probe-kp294-295.log` 的第一段。那一行不在 #423 的改动里（#423 的 head `f692c49d8a` 上它就是这样）。`contract/cli-blackbox` 下没有任何文件点名 route-session，所以没有检查因此变红。
+- 修的时候要注意的：现有 9 例测试（`test_route_session.py`）与 `test_doctor_actions.py` 的 2 例都给这个函数传一个目录并依赖它表示 home；修复要保住这个参数的含义，或在同一个 PR 里改这些调用。
+- 负责人：CLI 契约线（doctor 所在模块）。登记人：t26d（2026-12-08，t1rd 裁定）。
+
+## KP-293 `test_windows_import_smoke.py` 的子解释器往源码树写 `.pyc`
+
+- 现象：跑 `tests/tooling/architecture/platform/test_windows_import_smoke.py` 之后，`src/mobe` 下出现 1,924 个 `.pyc`（`core` 1,612、`cli` 175、`kernel` 89、`gui` 35、`skills` 1，`biz`、`daemon`、`error`、`identity`、`shell` 与顶层模块各 2 个）。外层 pytest 设了 `PYTHONDONTWRITEBYTECODE=1` 也一样。`.pyc` 被 gitignore，`git status` 看不出来。
+- 影响：被钉住的树（需要核对文件清单的证据树、导出的基线树）被污染，而 `git status` 不显示。对产品运行没有影响。
+- 规避：跑完这个文件后清掉 `src` 下的 `.pyc`；需要保持干净的树不要跑这个文件。
+- 决定：已修复（t1rd 2026-12-08 裁定：登记并顺手修，并入 KP-289 的 PR）。子解释器命令从 `sys.executable -I -c …` 改成 `sys.executable -I -B -c …`，两处（`_import_failures` 与 `test_the_simulation_does_break_a_module_level_posix_access`）。
+- 机理（实测，2026-12-08）：该测试用 `sys.executable -I -c _SMOKE` 起子解释器，把 `src/mobe` 下除 `_gui` 与 `__main__` 之外的全部模块 import 一遍，共 1,924 个模块（`src/mobe` 下 1,928 个 `.py`）。`-I`（隔离模式）让解释器忽略包括 `PYTHONDONTWRITEBYTECODE` 在内的环境变量，所以外层设了也无效；`-B` 是解释器自己的开关，`-I -B` 下不写。只跑一次不带 `-B` 的 plain 模式就写出 1,924 个（对应 1,924 个不同的 `.py`），之后同一批文件被反复覆盖，所以数字不再增长（`/var/tmp/t26d-kp289/evidence/kp293-one-run-1924.log`）。验证用一个私有的三模块替身包（`env -i`、`PYTHONDONTWRITEBYTECODE=1`）：无标志 0 个，`-I` 3 个，`-I -B` 0 个，对照 `-I` 且不带变量 3 个。证据 `/var/tmp/t26d-kp289/evidence/pyc-mechanism.log`。
+- 归属：17 个嫌疑测试文件逐个单独跑，只有这一个写 `.pyc`，其余 16 个为 0（`/var/tmp/t26d-kp285/evidence/pyc-attrib2.log`）。线索里点名的 `tests/daemon/network/test_network_isolated.py` 不在其中：两次归属运行都没有跑那个文件。`tests/support/runtime/environment.py` 的 `isolated_environment()` 是 `dict(os.environ)` 起步、只删 `MOBE_`、`HARNESS_`、`DBUS_` 前缀，它本身不丢 `PYTHONDONTWRITEBYTECODE`。
+- 另一个来源，不是缺陷：外层 pytest 进程自己的 import 也会写字节码。环境里不带 `PYTHONDONTWRITEBYTECODE` 时（CI runner 就是这样），任何测试文件、甚至只做 `--collect-only`，都会在 `src` 下写出 1,165 个 `.pyc`；带上这个变量或给外层解释器加 `-B` 就是 0 个（`/var/tmp/t26d-kp289/evidence/kp293-outer-process.log`）。这是 Python 的默认行为，与 KP-293 的 `-I` 子进程是两回事，数字也不同（1,924 对 1,165）。
+- 修复验证：新增 `test_the_import_smoke_leaves_no_bytecode_under_src`，数一次 import 前后 `src` 下的 `.pyc`。只把这条测试注入未改动的文件：1 failed，`assert 1924 == 0`；加上 `-B` 后 1 passed，`src` 下 0 个。整个文件在修复后 3 passed（两条原有测试不受 `-B` 影响），外层环境带与不带 `PYTHONDONTWRITEBYTECODE` 各跑一次：带变量时 `src` 下 before 0 / after 0；不带时 after 1,165，全部来自外层 pytest 进程（见上一条），新测试在这两种环境下都通过，因为它数的是子进程那一次 import 前后的差。证据 `/var/tmp/t26d-kp289/evidence/` 下的 `red-final-pyc.log`、`kp293-green.summary`、`kp293-file-set.summary`、`kp293-file-unset.summary`。
+- 负责人：测试基础设施线（`tests/tooling/architecture/platform`）。登记人：t26d（2026-12-08，t1rd 裁定）；修复 t26d（2026-12-08）。
+
+## KP-295 route-session 检查读到「合法 JSON 但不是对象」的日志行时抛 `AttributeError`
+
+- 现象：`src/mobe/cli/commands/doctor/route_session.py` 的 `_route_session_doctor_check` 对每行做 `json.loads` 后直接 `item.get("ts")`。`json.loads` 抛错（非 JSON）与 `ts` 缺失或不是字符串这两种情况都处理了，但一行是合法 JSON 而不是对象时（裸字符串、数字、数组、`null`、`true`），`item` 没有 `.get`，抛 `AttributeError: '<type>' object has no attribute 'get'`。`mobe log` 的读取器（`src/mobe/cli/commands/log/history.py` 的 `_is_log_entry`）对这五种都返回 False 并跳过，同一个文件在两条命令里的处理不一致。
+- 影响：`_doctor_result` 只捕获 `services.CliError` 与 `ipc_errors.TransientDaemonError`，这个调用又在 `try` 之内、且只在 daemon 运行时才执行。按代码读，daemon 日志里出现这样一行之后，整条 `mobe doctor` 以 traceback 失败，其它检查的结果一并丢失。函数级行为已实测；端到端没有测（需要运行中的 daemon）。
+- 规避：从 `daemon.jsonl` 里删掉那一行。daemon 的日志写入器（`src/mobe/kernel/impl/log/__init__.py` 的 `log()`）每条记录都是先组成对象再 `json.dumps`，它自己不会写出这样的行。
+- 决定：待修，已裁定要修（t1rd 2026-12-08）：按 `mobe log` 的 `_is_log_entry` 同一判定跳过，不另写一套；先红后绿。与 KP-294 是同一个函数，放在同一个 PR 里作为独立提交，省一轮 CI。
+- 依据（函数级实测，2026-12-08）：日志目录传对之后，五种非对象行各自与一条 `ROUTE_IO_FAILED` 记录并置：五种都 `RAISES AttributeError`，`_is_log_entry` 对它们都是 False；非 JSON 行、没有 `ts` 的对象、`ts` 不是字符串的对象，现有代码都已处理；对象内字段类型不对（`event` 是列表或 `null`、`ts` 是列表、`errorCode` 是对象）不抛错。脚本 `/var/tmp/t26d-kp289/route_probe.py`，输出 `/var/tmp/t26d-kp289/evidence/route-probe-kp294-295.log` 的第二、三段。登记时未实施。
+- 负责人：CLI 契约线（doctor 所在模块）。登记人：t26d（2026-12-08，t1rd 裁定）。
 
 ## KP-292 `mobe doctor` 里判定依赖 daemon 数据的行在 CLI 里判定并生成 action，daemon 只给原始数据
 

@@ -20,6 +20,15 @@ as soon as one entry of the result is wider than the terminal table, and a
 text filter after it then keeps a single field line without the timestamp.
 The session events are logged at info level, and the log command has no
 filter on the event, so the level is the narrowest option it offers here.
+
+Decision (KP-289, t1rd 2026-12-08): the closed/degraded fail already had an
+action whose command named the default home's daemon log file by a fixed
+path. Doctor is run against other homes, where that command reads another
+installation's log or no file. The command is now the same ``_SESSION_LOG``
+the two rebuild actions use, because ``mobe log`` reads the state directory
+doctor was pointed at and works without a daemon. Only the command and the
+description changed; the status, the detail and the metrics are the ones
+this module produced before.
 """
 
 from __future__ import annotations
@@ -149,12 +158,12 @@ def _zenoh_doctor_check(result: JsonObject) -> JsonObject:
                 "detail": detail,
                 "metrics": _metrics(result, session),
                 "action": {
-                    "command": (
-                        "grep 'zenoh.session' ~/.mobe/state/logs/daemon.jsonl"
-                    ),
+                    "command": _SESSION_LOG,
                     "description": (
-                        "Inspect the session close/rebuild events; deploy the "
-                        "session-reacquire fix or restart the daemon."
+                        "This command prints every info-level daemon entry; "
+                        "look for the zenoh.session.closed entry and read its "
+                        "reason. Deploy the session-reacquire fix or restart "
+                        "the daemon."
                     ),
                 },
             }
