@@ -1,4 +1,12 @@
-"""cli_codex_interactive: settlement scenarios."""
+"""cli_codex_interactive: settlement scenarios.
+
+Decisions (S9): the carrier runs in member mode only, so these tests build it
+with ``member_carrier``. A rebuilt carrier keeps a cached delivery only when the
+bound submission ledger holds its confirmed row, so the rebuild tests share one
+``SubmissionPort`` (or seed it). A staged delivery carries a frozen batch cursor
+that the carrier replays through the daemon, so the fake keeps listing it until
+it is acked.
+"""
 
 from __future__ import annotations
 from contextlib import closing
@@ -10,6 +18,7 @@ import pytest
 from mobe.core.app.api import HarnessDelivery
 from mobe.core.edge.adapters.harness import codex
 from mobe.core.runtime.harness.carrier.codex_carrier_store import CodexCarrierStore
+from tests.daemon.harnesses.codex.whole_terminal.support import SubmissionPort, member_carrier
 
 from .support import (
     batch_route,
@@ -40,7 +49,7 @@ def test_codex_interactive_carrier_retries_unsettled_final_without_second_turn(
         def __init__(self) -> None:
             self.prompts: list[str] = []
 
-        def start_turn(self, prompt: str) -> str:
+        def start_turn(self, prompt: str, **_: object) -> str:
             self.prompts.append(prompt)
             return "turn-1"
 
@@ -75,8 +84,6 @@ def test_codex_interactive_carrier_retries_unsettled_final_without_second_turn(
         hinted = _hint(method, params)
         if hinted is not None:
             return hinted
-        if method in {"session.refresh", "session.heartbeat"}:
-            return {"ok": True}
         if method == "message.pending.list":
             return {"messages": [] if len(replies) >= 2 else [message]}
         if method == "message.ack":
@@ -86,12 +93,10 @@ def test_codex_interactive_carrier_retries_unsettled_final_without_second_turn(
             return {"ok": True, "acknowledged": True}
         raise AssertionError(method)
 
-    carrier = codex.CodexInteractiveCarrier(
+    carrier = member_carrier(
         server,
         actor=ACTOR,
         session_ref=THREAD_ID,
-        cwd=Path("/tmp/codex-pr1"),
-        command=["codex", "--remote"],
         daemon_request=batch_route(daemon_request),
         state_path=tmp_path / "carrier.sqlite3",
         poll_seconds=0.01,
@@ -124,7 +129,7 @@ def test_codex_interactive_carrier_recovers_final_after_process_rebuild(
         def __init__(self) -> None:
             self.prompts: list[str] = []
 
-        def start_turn(self, prompt: str) -> str:
+        def start_turn(self, prompt: str, **_: object) -> str:
             self.prompts.append(prompt)
             return "turn-rebuild"
 
@@ -156,13 +161,12 @@ def test_codex_interactive_carrier_recovers_final_after_process_rebuild(
     replies: list[dict[str, object]] = []
     first_attempt = threading.Event()
     settled = threading.Event()
+    port = SubmissionPort()
 
     def daemon_request(method: str, params: dict[str, object]) -> dict[str, object]:
         hinted = _hint(method, params)
         if hinted is not None:
             return hinted
-        if method in {"session.refresh", "session.heartbeat"}:
-            return {"ok": True}
         if method == "message.pending.list":
             return {"messages": [] if settled.is_set() else [message]}
         if method == "message.ack":
@@ -174,15 +178,14 @@ def test_codex_interactive_carrier_recovers_final_after_process_rebuild(
             return {"ok": True, "acknowledged": True}
         raise AssertionError(method)
 
-    first = codex.CodexInteractiveCarrier(
+    first = member_carrier(
         server,
         actor=ACTOR,
         session_ref=THREAD_ID,
-        cwd=tmp_path,
-        command=["codex", "--remote"],
         daemon_request=batch_route(daemon_request),
         poll_seconds=0.01,
         state_path=state_path,
+        port=port,
         settlement_retry_seconds=5.0,
     )
     _delay_actor_turn_projection(first, monkeypatch)
@@ -214,15 +217,14 @@ def test_codex_interactive_carrier_recovers_final_after_process_rebuild(
         ).fetchone()
     assert row == expected
 
-    second = codex.CodexInteractiveCarrier(
+    second = member_carrier(
         server,
         actor=ACTOR,
         session_ref=THREAD_ID,
-        cwd=tmp_path,
-        command=["codex", "--remote"],
         daemon_request=batch_route(daemon_request),
         poll_seconds=0.01,
         state_path=state_path,
+        port=port,
     )
     try:
         second.start()
@@ -234,11 +236,7 @@ def test_codex_interactive_carrier_recovers_final_after_process_rebuild(
         _prompt(message, sender="adapter:lark:test")
     ]
     assert len(replies) == 2
-    assert replies[0] == replies[1] == {
-        "actor": ACTOR,
-        "sessionRef": THREAD_ID,
-        "messageId": "m-rebuild",
-    }
+    assert replies[0] == replies[1] == {"messageId": "m-rebuild"}
     assert state_path.stat().st_mode & 0o777 == 0o600
     with closing(sqlite3.connect(state_path)) as database:
         assert database.execute(
@@ -256,7 +254,11 @@ def test_codex_interactive_carrier_reconciles_persisted_turn_after_rebuild(
         sender="adapter:lark:test",
         recipient=ACTOR,
         message="not duplicated",
+        batch_cursor="c-persisted-turn",
+        message_ids=("m-persisted-turn",),
     )
+    port = SubmissionPort()
+    port.seed("m-persisted-turn", ["m-persisted-turn"], "c-persisted-turn", turn_id="turn-persisted")
     store = CodexCarrierStore(state_path)
     store.record_fetched(ACTOR, THREAD_ID, delivery, "request")
     store.record_turn_started(ACTOR, delivery.delivery_id, "turn-persisted")
@@ -268,7 +270,7 @@ def test_codex_interactive_carrier_reconciles_persisted_turn_after_rebuild(
         def __init__(self) -> None:
             self.turn_starts = 0
 
-        def start_turn(self, prompt: str) -> str:
+        def start_turn(self, prompt: str, **_: object) -> str:
             self.turn_starts += 1
             raise AssertionError("persisted turn must not be started again")
 
@@ -297,8 +299,6 @@ def test_codex_interactive_carrier_reconciles_persisted_turn_after_rebuild(
         hinted = _hint(method, params)
         if hinted is not None:
             return hinted
-        if method in {"session.refresh", "session.heartbeat"}:
-            return {"ok": True}
         if method == "message.pending.list":
             # The durable correlation outlives pending-list visibility/TTL.
             return {"messages": []}
@@ -308,15 +308,14 @@ def test_codex_interactive_carrier_reconciles_persisted_turn_after_rebuild(
             return {"ok": True, "acknowledged": True}
         raise AssertionError(method)
 
-    carrier = codex.CodexInteractiveCarrier(
+    carrier = member_carrier(
         server,
         actor=ACTOR,
         session_ref=THREAD_ID,
-        cwd=tmp_path,
-        command=["codex", "--remote"],
         daemon_request=batch_route(daemon_request),
         poll_seconds=0.01,
         state_path=state_path,
+        port=port,
     )
     carrier.start()
     assert settled.wait(timeout=2.0)
@@ -324,11 +323,7 @@ def test_codex_interactive_carrier_reconciles_persisted_turn_after_rebuild(
 
     assert server.turn_starts == 0
     assert replies == [
-        {
-            "actor": ACTOR,
-            "sessionRef": THREAD_ID,
-            "messageId": "m-persisted-turn",
-        }
+        {"messageId": "m-persisted-turn"}
     ]
 
 
@@ -341,7 +336,7 @@ def test_codex_interactive_carrier_logs_rpc_error_and_retries_same_final(
         def __init__(self) -> None:
             self.prompts: list[str] = []
 
-        def start_turn(self, prompt: str) -> str:
+        def start_turn(self, prompt: str, **_: object) -> str:
             self.prompts.append(prompt)
             return "turn-rpc"
 
@@ -378,8 +373,6 @@ def test_codex_interactive_carrier_logs_rpc_error_and_retries_same_final(
         hinted = _hint(method, params)
         if hinted is not None:
             return hinted
-        if method in {"session.refresh", "session.heartbeat"}:
-            return {"ok": True}
         if method == "message.pending.list":
             return {"messages": [] if replies else [message]}
         if method == "message.ack":
@@ -390,12 +383,10 @@ def test_codex_interactive_carrier_logs_rpc_error_and_retries_same_final(
             return {"ok": True, "acknowledged": True}
         raise AssertionError(method)
 
-    carrier = codex.CodexInteractiveCarrier(
+    carrier = member_carrier(
         server,
         actor=ACTOR,
         session_ref=THREAD_ID,
-        cwd=Path("/tmp/codex-pr1"),
-        command=["codex", "--remote"],
         daemon_request=batch_route(daemon_request),
         state_path=tmp_path / "carrier.sqlite3",
         poll_seconds=0.01,
@@ -410,11 +401,7 @@ def test_codex_interactive_carrier_logs_rpc_error_and_retries_same_final(
     assert attempts == 2
     assert server.prompts == [_prompt(message, sender="adapter:lark:test")]
     assert replies == [
-        {
-            "actor": ACTOR,
-            "sessionRef": THREAD_ID,
-            "messageId": "m-rpc",
-        }
+        {"messageId": "m-rpc"}
     ]
     assert any(
         level == "warn"
@@ -452,7 +439,7 @@ def test_codex_interactive_carrier_reconciles_captured_completed_turn(
         def __init__(self) -> None:
             self.prompts: list[str] = []
 
-        def start_turn(self, prompt: str) -> str:
+        def start_turn(self, prompt: str, **_: object) -> str:
             self.prompts.append(prompt)
             return "turn-captured"
 
@@ -498,8 +485,6 @@ def test_codex_interactive_carrier_reconciles_captured_completed_turn(
         hinted = _hint(method, params)
         if hinted is not None:
             return hinted
-        if method in {"session.refresh", "session.heartbeat"}:
-            return {"ok": True}
         if method == "message.pending.list":
             return {"messages": [] if replies else [message]}
         if method == "message.ack":
@@ -507,12 +492,10 @@ def test_codex_interactive_carrier_reconciles_captured_completed_turn(
             return {"ok": True, "acknowledged": True}
         raise AssertionError(method)
 
-    carrier = codex.CodexInteractiveCarrier(
+    carrier = member_carrier(
         server,
         actor=ACTOR,
         session_ref=THREAD_ID,
-        cwd=Path("/tmp/codex-pr1"),
-        command=["codex", "--remote"],
         daemon_request=batch_route(daemon_request),
         state_path=tmp_path / "carrier.sqlite3",
         poll_seconds=0.01,
@@ -530,11 +513,7 @@ def test_codex_interactive_carrier_reconciles_captured_completed_turn(
     assert carrier._pump.idle
     assert server.prompts == [_prompt(message, sender="adapter:lark:test")]
     assert replies == [
-        {
-            "actor": ACTOR,
-            "sessionRef": THREAD_ID,
-            "messageId": "m-captured",
-        }
+        {"messageId": "m-captured"}
     ]
 
 
@@ -597,7 +576,7 @@ def test_codex_interactive_carrier_settlement_releases_pump_observer(
         def __init__(self) -> None:
             self.prompts: list[str] = []
 
-        def start_turn(self, prompt: str) -> str:
+        def start_turn(self, prompt: str, **_: object) -> str:
             self.prompts.append(prompt)
             return "turn-release"
 
@@ -626,21 +605,17 @@ def test_codex_interactive_carrier_settlement_releases_pump_observer(
         hinted = _hint(method, params)
         if hinted is not None:
             return hinted
-        if method in {"session.refresh", "session.heartbeat"}:
-            return {"ok": True}
         if method == "message.pending.list":
-            return {"ok": True, "messages": []}
+            return {"ok": True, "messages": [] if replies else [{"messageId": "m-release"}]}
         if method == "message.ack":
             replies.append(params)
             return {"ok": True, "acknowledged": True}
         raise AssertionError(method)
 
-    carrier = codex.CodexInteractiveCarrier(
+    carrier = member_carrier(
         server,
         actor=ACTOR,
         session_ref=THREAD_ID,
-        cwd=tmp_path,
-        command=["codex", "--remote"],
         daemon_request=batch_route(daemon_request),
         state_path=tmp_path / "carrier.sqlite3",
         poll_seconds=0.01,
@@ -651,6 +626,8 @@ def test_codex_interactive_carrier_settlement_releases_pump_observer(
         sender="adapter:lark:test",
         recipient=ACTOR,
         message="question",
+        batch_cursor="c-release",
+        message_ids=("m-release",),
     )
     try:
         _drive_to_final_observed(carrier, delivery)
@@ -663,7 +640,7 @@ def test_codex_interactive_carrier_settlement_releases_pump_observer(
 
     assert len(server.prompts) == 1
     assert replies == [
-        {"actor": ACTOR, "sessionRef": THREAD_ID, "messageId": "m-release"}
+        {"messageId": "m-release"}
     ]
 
 
@@ -685,7 +662,7 @@ def test_codex_interactive_carrier_deferred_settlement_waits_for_retry_time(
     class FakeServer:
         pid = 123
 
-        def start_turn(self, prompt: str) -> str:
+        def start_turn(self, prompt: str, **_: object) -> str:
             return "turn-deferred"
 
         def read_turn(self, turn_id: str) -> dict[str, object]:
@@ -710,10 +687,8 @@ def test_codex_interactive_carrier_deferred_settlement_waits_for_retry_time(
         hinted = _hint(method, params)
         if hinted is not None:
             return hinted
-        if method in {"session.refresh", "session.heartbeat"}:
-            return {"ok": True}
         if method == "message.pending.list":
-            return {"ok": True, "messages": []}
+            return {"ok": True, "messages": [{"messageId": "m-deferred"}]}
         if method == "message.ack":
             acks.append(params)
             if len(acks) == 1:
@@ -721,12 +696,10 @@ def test_codex_interactive_carrier_deferred_settlement_waits_for_retry_time(
             return {"ok": True, "acknowledged": True}
         raise AssertionError(method)
 
-    carrier = codex.CodexInteractiveCarrier(
+    carrier = member_carrier(
         FakeServer(),
         actor=ACTOR,
         session_ref=THREAD_ID,
-        cwd=tmp_path,
-        command=["codex", "--remote"],
         daemon_request=batch_route(daemon_request),
         state_path=tmp_path / "carrier.sqlite3",
         poll_seconds=0.01,
@@ -749,6 +722,8 @@ def test_codex_interactive_carrier_deferred_settlement_waits_for_retry_time(
         sender="adapter:lark:test",
         recipient=ACTOR,
         message="question",
+        batch_cursor="c-deferred",
+        message_ids=("m-deferred",),
     )
     try:
         _drive_to_final_observed(carrier, delivery)

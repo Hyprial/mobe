@@ -1,4 +1,9 @@
-"""cli_codex_interactive: ipc scenarios."""
+"""cli_codex_interactive: ipc scenarios.
+
+Decisions (S9): the carrier runs in member mode only. Both carrier generations
+share one ``SubmissionPort`` so the rebuilt carrier keeps the confirmed
+delivery; worker requests carry no signed actor or sessionRef.
+"""
 
 from __future__ import annotations
 from tests.support.runtime._tmp import mobe_test_tmp_root
@@ -11,6 +16,7 @@ import time
 from pathlib import Path
 import pytest
 from mobe.core.edge.adapters.harness import codex
+from tests.daemon.harnesses.codex.whole_terminal.support import SubmissionPort, member_carrier
 
 from .support import (
     batch_route,
@@ -30,7 +36,7 @@ def test_codex_interactive_carrier_settles_through_public_unix_ipc(
         def __init__(self) -> None:
             self.prompts: list[str] = []
 
-        def start_turn(self, prompt: str) -> str:
+        def start_turn(self, prompt: str, **_: object) -> str:
             self.prompts.append(prompt)
             return "turn-ipc"
 
@@ -85,14 +91,10 @@ def test_codex_interactive_carrier_settles_through_public_unix_ipc(
                 frame = json.loads(raw)
                 frames.append(frame)
                 method = frame["method"]
-                if method in {"session.refresh", "session.heartbeat"}:
-                    result = {"ok": True}
-                elif method == "message.pending.list":
+                if method == "message.pending.list":
                     result = {"ok": True, "messages": [] if settled.is_set() else [message]}
                 elif method == "message.settle_hint":
                     result = {"ok": True, "hint": "ack", "pending": True}
-                elif method in {"session.turn.started", "session.turn.ended"}:
-                    result = {"ok": True}
                 elif method == "message.ack":
                     reply_attempts = sum(
                         frame.get("method") == "message.ack" for frame in frames
@@ -150,12 +152,12 @@ def test_codex_interactive_carrier_settles_through_public_unix_ipc(
 
     server = FakeServer()
     state_path = root / "carrier.sqlite3"
-    first = codex.CodexInteractiveCarrier(
+    port = SubmissionPort()
+    first = member_carrier(
         server,
         actor=ACTOR,
         session_ref=THREAD_ID,
-        cwd=root,
-        command=["codex", "--remote"],
+        port=port,
         daemon_request=batch_route(daemon_request),
         poll_seconds=0.01,
         state_path=state_path,
@@ -168,12 +170,11 @@ def test_codex_interactive_carrier_settles_through_public_unix_ipc(
         assert first_attempt.wait(timeout=2.0)
         first.stop()
 
-        second = codex.CodexInteractiveCarrier(
+        second = member_carrier(
             server,
             actor=ACTOR,
             session_ref=THREAD_ID,
-            cwd=root,
-            command=["codex", "--remote"],
+            port=port,
             daemon_request=batch_route(daemon_request),
             poll_seconds=0.01,
             state_path=state_path,
@@ -200,8 +201,4 @@ def test_codex_interactive_carrier_settles_through_public_unix_ipc(
     assert server.prompts == [_prompt(message, sender="adapter:lark:test")]
     replies = [frame for frame in frames if frame["method"] == "message.ack"]
     assert len(replies) == 2
-    assert replies[0]["params"] == replies[1]["params"] == {
-        "actor": ACTOR,
-        "sessionRef": THREAD_ID,
-        "messageId": "m-ipc",
-    }
+    assert replies[0]["params"] == replies[1]["params"] == {"messageId": "m-ipc"}

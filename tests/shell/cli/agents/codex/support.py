@@ -78,8 +78,6 @@ def _hint(method: str, params: dict[str, object]) -> dict[str, object] | None:
 
     if method == "message.settle_hint":
         return {"ok": True, "hint": "ack", "pending": True}
-    if method in {"session.turn.started", "session.turn.ended"}:
-        return {"ok": True}
     return None
 
 
