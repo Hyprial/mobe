@@ -240,7 +240,7 @@ def test_reply_resolves_mentions_and_passes_no_mention(monkeypatch: pytest.Monke
 
     assert result.exit_code == 0, result.output
     assert calls == [
-        ("agent.list", {"includeUserAgent": True}),
+        ("agent.list", {}),
         (
             "message.reply",
             {
@@ -254,6 +254,37 @@ def test_reply_resolves_mentions_and_passes_no_mention(monkeypatch: pytest.Monke
         ),
     ]
     assert json.loads(result.stdout) == replied
+
+
+@pytest.mark.parametrize("name", ["mobe-user", "agent:op:n:a.aaaaaaaaaaaaaaaaaaaaaaaaaa"])
+def test_reply_preserves_explicit_user_agent_mentions(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    retained = {"actor": "mobe-user", "uri": "agent:op:n:a.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "userAgent": True, "userActor": "user:op"}
+    replied = {"ok": True, "messageId": "r-1", "replied": True, "acknowledged": True, "queued": False}
+    calls = record(monkeypatch, {
+        "agent.list": {"agents": []}, "agent.get": {"agent": retained}, "message.reply": replied,
+    })
+    result = invoke_message("reply", "row-1", "checking", "--from", WORKER_ID, "--summary", "checked",
+                            "--mention", name, "--json")
+
+    assert result.exit_code == 0, result.output
+    assert calls[:2] == [("agent.list", {}), ("agent.get", {"name": name})]
+    assert calls[2][1]["mentions"] == ["user:op"]
+
+
+def test_an_unknown_reply_mention_is_sent_as_typed(monkeypatch: pytest.MonkeyPatch) -> None:
+    def absent(_params: dict) -> Any:
+        raise CliError("AGENT_NOT_FOUND", "No matching agent")
+
+    replied = {"ok": True, "messageId": "r-1", "replied": True, "acknowledged": True, "queued": False}
+    calls = record(monkeypatch, {
+        "agent.list": {"agents": []}, "agent.get": absent, "message.reply": replied,
+    })
+    result = invoke_message("reply", "row-1", "checking", "--from", WORKER_ID, "--summary", "checked",
+                            "--mention", "unknown", "--json")
+
+    assert result.exit_code == 0, result.output
+    assert calls[-1][1]["mentions"] == ["unknown"]
 
 
 def test_reply_with_member_id_mentions_skips_agent_list(monkeypatch: pytest.MonkeyPatch) -> None:

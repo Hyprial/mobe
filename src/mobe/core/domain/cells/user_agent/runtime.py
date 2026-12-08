@@ -41,8 +41,8 @@
 #   by default (``agent.list``, ``ps.agents``, the whole-node
 #   ``agent.home-census``, ``top.snapshot``, ``targets``), so merging it
 #   changes nothing a user sees.  It stays visible through the ``userAgent``
-#   block of ``ps``, ``agent.list`` with ``includeUserAgent: true``, and
-#   explicit lookups by name (``agent.get``, a census ``actor`` selector).
+#   block of ``ps`` and explicit lookups by name (``agent.get``, a census
+#   ``actor`` selector).
 #   An actor status row is hidden when it is any machine's name-form address
 #   or this machine's marked record (UA4); another machine's id form is an
 #   ordinary agent's.

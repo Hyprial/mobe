@@ -1,12 +1,4 @@
-"""Read models that list or count agents for a person: the user agent is hidden by default.
-
-Agent listings and counts (``agent.list``, ``ps.agents``, the whole-node
-``agent.home-census``, ``top.snapshot``, ``targets``) leave it out, so a user
-who created no agents sees exactly what they saw before the user agent
-existed.  It stays visible through the ``userAgent`` state of ``ps``, through
-``agent.list`` with ``includeUserAgent: true`` (marked), and through explicit
-lookups by name (``agent.get``, a census ``actor`` selector).
-"""
+"""Ordinary listings exclude a legacy user agent; explicit inventory lookups retain its record."""
 
 from __future__ import annotations
 
@@ -38,18 +30,14 @@ def test_the_default_list_of_a_user_with_no_agents_is_empty(tmp_path: Path) -> N
     assert app.handle("agent.list", {"includeUserAgent": "yes"})["agents"] == []
 
 
-def test_the_opt_in_list_shows_the_marked_row_and_never_offers_a_routine(
-    tmp_path: Path,
-) -> None:
+def test_retired_opt_in_does_not_expose_the_legacy_registry_record(tmp_path: Path) -> None:
     app, agent = _ensured(tmp_path)
-
-    listed = app.handle("agent.list", {"includeUserAgent": True})
-    rows = {row["actor"]: row for row in listed["agents"]}
-    assert set(rows) == {USER_AGENT_NAME, "plain"}
-    assert rows[USER_AGENT_NAME]["userAgent"] is True
-    assert rows[USER_AGENT_NAME]["userActor"] == "user:op"
-    assert agent.uri not in listed["agentsWithoutRoutine"]
-    assert {row["actor"] for row in app.handle("agent.list", {})["agents"]} == {"plain"}
+    visible = app.handle("agent.list", {})
+    obsolete = app.handle("agent.list", {"includeUserAgent": True})
+    for listing in (visible, obsolete):
+        assert {row["actor"] for row in listing["agents"]} == {"plain"}
+        assert agent.uri not in listing["agentsWithoutRoutine"]
+    assert USER_AGENT_NAME in {record.actor for record in app.agents.list()}
 
 
 def test_the_inactive_listing_leaves_the_user_agent_out_even_on_opt_in(
