@@ -188,8 +188,10 @@
 | KP-211 | POSIX 上只改 `HOME` 跑 pytest，服务单元保护检查仍会枚举宿主账号的服务目录 | 已用夹具 home 隔离，本机与托管 Windows 红绿通过，待晋级 |
 | KP-212 | `org.join` 不验证加入者的 OIDC 身份：加入证明的两端已实现，尚未接线；权威端比较的是自报的 owner | 已分期（Org Cell C 片接线，依赖 UID 邀请栈）；接线前只把邀请发给可信设备 |
 | KP-214 | 运行时守卫在 actor turn 内观测到 7 处阻塞等待（8 行），尚未做环分析 | 已入 only-out 基线，环分析排在 KP-213 修复之后 |
+| KP-215 | 本机离开停在 `orgfs-pending` 后，重新打开的离开对话框预览被判过期，GUI 无法续完离开 | 暂不修（读代码推出，未复现），排期待定 |
 | KP-216 | org join 重试用例偶发在重试之前就抛出 `not-a-member: supplier went offline` | 已修（(b) 产品修复；(a) 用例不再依赖真实时钟） |
 | KP-218 | OrgFS 远端准入契约测试 `_pair` 偶发 `no-holder-online`：首次 join 可能赶在 owner 的空间同步建立之前 | 暂不修，候选机理与 KP-283 同类、未证；机理验证排在 KP-210 之后，再出现时取证 |
+| KP-219 | 离开已删除的组织时，离开预览请求就完成了本机离开，GUI 却显示报错 | 暂不修（既有，读代码推出，未复现），排期待定 |
 | KP-223 | 跨设备模型服务授权依赖 Magpie 授权方在转发路径上严格鉴权，撤销与到期能否生效未证明 | 已关闭（负责人 2026-12-07：模型服务的授权由 mobe service grant 负责，Magpie key 不作授权边界，不需要上游约定；已知后果见正文） |
 | KP-224 | `service.grant` 与同端口的 `network.unexpose` 并发时，grant 可能在撤销之后写入，端口以同一 kind 重新暴露后该 grant 重新生效 | 暂不修（读码推断，未复现）；unexpose 后按端口核对 grant |
 | KP-234 | 并发 `agent start` 不同 agent 时误报 `AGENT_VERSION_CONFLICT` 并丢失 `lastSessionId` | 已修复（快照交换改为按 agent 判定；8 路并发启动回归测试） |
@@ -2262,6 +2264,26 @@
 - 实测：上面的命中次数取自上述全量守卫运行。环分析未做（UNKNOWN）。
 - 负责人：org-cell 线（t2dp 协调）。
 
+## KP-215 本机离开停在 `orgfs-pending` 后，重新打开的离开对话框预览被判过期，GUI 无法续完离开
+
+- 来源：本机离开的改动（提交 `fix: complete member org departure locally`）引入。行号按登记本条的提交。
+- 现象：
+  - 成员确认 `org.leave` 后，daemon 先把离开记录写成 `phase: orgfs-pending`，再调 `_finish` 丢弃本机副本（`src/mobe/core/domain/cells/kinds/org/network/lifecycle/leave.py:155-160`）。`_finish` 失败时（例如副本清理不可用，`leave.py:97-98` 抛 `unavailable`），或进程在两步之间中断时，记录停在 `orgfs-pending`。
+  - 记录停在 `orgfs-pending` 时，不带确认的预览（`confirmed=false`）一律被判 `REMOVAL_CONFIRMATION_STALE`（`leave.py:136-139`）。只有同一节点带同一 `operationId` 和 `deviceIds` 的确认才会续完。
+  - GUI 把预览返回的过期错误当作失败（`gui/src/features/org/impl/domain/live-source.ts:199-204`、`612-615`）。离开对话框的 `loadPreview` 只显示消息、不设预览（`gui/src/features/org/impl/dialogs/SettingsDialogs.tsx:374-382`），没有预览时确认按钮禁用（同文件 `:427`）。所以关掉对话框再打开，无法续完离开。
+  - 不关对话框、直接再点确认，会带着原 `operationId` 再确认，可以续完。
+  - 原 `operationId` 只存在 GUI 进程内存里（`gui/src/features/org/impl/api/org-request-api.ts:598`）。GUI 重启后，本地也没有可以再次确认的预览。
+- 影响：
+  - 离开没有完成，组织没有记入 `leftOrgs`。
+  - 重新加入同一组织会被 `require_settled_departure` 拒绝（`leave.py:47-52`，由 `src/mobe/core/domain/cells/kinds/org/network/service.py:467` 在加入校验时调用）。
+  - `mobe org leave` 同样先预览、再确认（`src/mobe/cli/commands/org/member/commands.py:145`）；按同一段代码推断，预览同样会被判过期，未实测。
+  - daemon 重启后是否会续完这条离开记录：未核对（UNKNOWN）。
+- 规避：确认失败时不要关对话框，直接再点确认。对话框已关掉时，目前没有经过验证的规避。
+- 依据：上面列出的代码位置。本条由读代码推出，没有在真实 daemon 上复现。
+- 决定：暂不修（2026-12-08），排期待负责人决定。
+- 实测：未复现（UNKNOWN）。
+- 负责人：org-cell 线。
+
 ## KP-216 org join 重试用例偶发在重试之前就抛出 `not-a-member: supplier went offline`
 
 - 用例 `tests/daemon/orgfs/join/test_supplier_presence.py::test_org_join_retries_mid_page_presence_loss_without_half_joined_state[callbacks-incomplete-2]`。
@@ -2286,6 +2308,19 @@
 - 影响：已观察到的只有这一个测试。产品侧 join 是否会因同一时序失败为 UNKNOWN；按 KP-283 的结论，没有在线 holder 时 join 失败本身符合设计。
 - 规避：CI 上重跑失败的作业。
 - 决定：暂不修（2026-12-07）。机理验证排在 KP-210 之后；再次出现时取证（失败那次的耗时、owner 端空间同步是否已建立），确认机理后再决定是否按 KP-283 的做法只改测试。不靠放宽断言或只加大超时来消除失败。
+- 负责人：org-cell 线。
+
+## KP-219 离开已删除的组织时，离开预览请求就完成了本机离开，GUI 却显示报错
+
+- 来源：既有，本机离开的改动之前就有这条路径。行号按登记本条的提交。
+- 现象：
+  - `leave_org` 在检查确认之前先调 `depart_deleted_org`（`src/mobe/core/domain/cells/kinds/org/network/lifecycle/leave.py:143`）。如果组织已有 `deleted` 标记，或者它的 tailnet 已关闭，这个函数直接把组织记入 `leftOrgs`，并返回不带 `operationId` 的 `{org, spaceId, phase: 'complete', reason: 'org-deleted'}`（`src/mobe/core/domain/cells/kinds/org/network/lifecycle/deletion.py:503-510`、`521-526`）。预览请求（`confirmed=false`）也走这条路径。
+  - GUI 的 `leavePreview` 要求 `operationId` 等字段，缺字段时抛 `bad('leavePreview')`（`gui/src/features/org/impl/api/org-request-api.ts:519-529`）。用户看到的是报错，实际上本机已经离开。
+- 影响：只在离开已删除、或 tailnet 已关闭的组织时出现。离开本身已完成，界面给出的提示却相反。`mobe org leave` 的表现未核对（UNKNOWN）。
+- 规避：出现报错后刷新组织列表，以列表为准（未实测）。
+- 依据：上面列出的代码位置。本条由读代码推出，没有在真实 daemon 上复现。
+- 决定：暂不修（2026-12-08），排期待负责人决定。
+- 实测：未复现（UNKNOWN）。
 - 负责人：org-cell 线。
 
 ## KP-220 pytest shard 1 在 99% 时超时，缺少四个用例的完成记录
