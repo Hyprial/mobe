@@ -5,9 +5,9 @@
 #   and `__getattr__`: importing the package loads the same modules as before, and
 #   `bootstrap.gui` loads only when one of its names is first used.
 # - `serve` is defined here and is not in `__all__`. The boundary gate requires every
-#   `__all__` name of a core face to be in `_EXPORTS`, and a row that names this
-#   module itself does not resolve (`missing-export-provider`). Its callers are this
-#   package's `__main__` and tests; both import it by name.
+#   `__all__` name of a core face to be in `_EXPORTS`, and an `_EXPORTS` row that names
+#   this module itself does not resolve (the gate reports the export as unresolved). Its
+#   callers are this package's `__main__` and tests; both import it by name.
 """Local HTTP request entry: one explicit config, one daemon, safe unary reads."""
 
 from __future__ import annotations
