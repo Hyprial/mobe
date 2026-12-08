@@ -1,4 +1,4 @@
-"""Committed local member rows and their space revision."""
+"""Committed space members and owner-file snapshots."""
 
 from dataclasses import dataclass
 from typing import Literal
@@ -29,3 +29,11 @@ class SpaceMembersSnapshot:
     owner: str
     revision: str
     rows: tuple[SpaceMember, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class OwnerFileSnapshot:
+    path: str
+    content: str
+    modified_by: str
+    recorded_authors: tuple[str, ...]
