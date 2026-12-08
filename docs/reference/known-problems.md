@@ -214,6 +214,9 @@
 | KP-283 | OrgFS 成员契约测试 `_joined` 偶发 `no-holder-online`：首次 join 赶在 owner 的空间同步建立之前 | 已修复（只改测试：首次 join 前等 owner 的空间同步） |
 | KP-284 | cli-blackbox 的 live doctor 检查只认三态与退出码 0/1，产品 doctor 有第四态 `unknown` 与退出码 10 | 已修复（契约写入四态与 exit 10，runner 同步） |
 | KP-285 | `mobe doctor` 有 14 处非 ok 行构造时不带 `action`，违反 sealed schema“每个非 ok 行都带可执行 action” | 待修（产品逐项补 action，文案由各检查所在模块产出；排在 live5 runner PR 之后） |
+| KP-300 | Pi 成员在 daemon epoch 变更后不重新注入 kept 消息 | 待修（S9 之后的回归层，先红后绿；投递正确性，不排到发版后） |
+| KP-301 | Codex 成员：被拒的 turn report 无限重试，unavailable ack 直接记为 STATUS_UNKNOWN，日志 stage 名过时 | 待修（S9 之后的回归层：重试设上限，按已发布错误码终止） |
+| KP-302 | 空闲 Codex 成员没有 doorbell，每 0.5 秒列一次待收消息（约每分钟 120 次） | 只登记，发版后排（需要成员侧 doorbell 设计） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -2676,3 +2679,38 @@
 - 决定：待修（t1rd 2026-12-07 裁定：产品逐项补 action，不放宽契约）。每个非 ok 行都告诉用户下一步做什么；action 文案由各检查所在模块产出（daemon 侧），CLI 只呈现。单独一个 PR，排在 live5 runner PR 之后。
 - 依据：`contract/cli-blackbox/README.md`（每个非 ok 行必须带可执行 action）；`contract/cli-blackbox/run.py` 的 `live_doctor_contract`；清单 `live5-cli-blackbox-inventory-2026-12-07.md` 的 L3a。
 - 负责人：doctor 各检查所在模块的负责线；本线（t26d）出 PR。登记人：t26d（2026-12-07，t1rd 裁定）。
+
+## KP-300 Pi 成员在 daemon epoch 变更后不重新注入 kept 消息
+
+- 现象：Pi 扩展对一条消息得到 settle hint `keep` 后不再注入它（`pi_harness_attach.ts` 的 `kept` 集合）。按设计，daemon epoch 变更允许把 kept 的消息再注入一次（`applyChangeRows` 在 `rewakeReason` 非空时清空 `kept`）。成员模式下这一次不会发生。探针（2026-12-08，基于 `tests/daemon/harnesses/pi/extension/_pi_attach_support.py` 的成员模式 rig）：在 `epoch-1` 让 `m-1` 得到 `keep`，确认只注入过 1 次，然后把 daemon epoch 改为 `epoch-2`。10 秒内仍只注入 1 次（`sent_after_epoch=1`），而扩展已在新 epoch 发出 private turn refresh。S9 之前的源码上同样失败，所以这是既有缺口；S9 把成员模式定为唯一模式后，它就是生产行为。
+- 影响：一条被 harness 判为 `keep` 的消息，在 daemon 重启或 epoch 变更后不再交给 Pi 处理，而只停留在 pending 里，直到别的消息引起一次新的注入，或者成员重启。这是投递正确性问题。
+- 规避：重启该 Pi 成员（`mobe agent stop` 后 `mobe agent start`）。新扩展进程会重新捕获该消息。
+- 决定：待修（t1rd 2026-12-08 裁定）。进 S9 之后的回归层，不排到发版后。先红后绿：上述探针作为失败用例，修复后转绿。`test_pi_carrier_contract.py` 的 P7 现在只钉同 epoch 这一半，文件头写明了这一点；修复时把跨 epoch 那一半补回 P7。
+- 依据：探针用例 `test_probe_kept_message_reinjected_after_epoch_change` 在成员模式下给出 `assert 1 == 2`。成员 re-wake 不重放 cursor，后继捕获也排除了 kept 批次（`pi_inbox_watch.ts` 的 `rewakeReason` 与 `pi_harness_attach.ts` 的 `applyChangeRows`）。
+- 负责人：hc-terminal-backend 线（S9 之后的回归层）。登记人：hc-next（2026-12-08，t1rd 裁定）。
+
+## KP-301 Codex 成员：被拒的 turn report 无限重试，unavailable ack 直接记为 STATUS_UNKNOWN，日志 stage 名过时
+
+- 现象：S9 起交互 Codex 载体只剩成员模式（`src/mobe/core/edge/adapters/harness/codex/carrier.py`），随之有三处行为：
+  1. `TurnReportRelay.flush`（`src/mobe/core/runtime/harness/carrier/codex_carrier_support.py`）发送 turn report 时，任何异常都保留该 report，并按指数退避重试（上限 5 秒）。daemon 以已发布错误码明确拒绝的 report 也一样，所以会无限重试，并且挡住后面的 report。
+  2. 成员模式下，`message.ack` 答 unavailable 的单条消息由 `_settle_ack_unavailable`（`src/mobe/core/edge/adapters/harness/codex/settlement.py`）直接记为 STATUS_UNKNOWN。旧模式的 `message.status` 查询预算与 settled-elsewhere 判定已随 S9 删除。
+  3. `_settle_status_unknown` 的日志仍写 `stage="message.status"` 和 `limit`（status 查询预算），但成员模式已不发 `message.status`。
+- 影响：
+  1. 第 1 处：一条永远会被拒的 report（例如成员已被接替）让 relay 每 5 秒重试一次并写一行 warn，直到成员结束，之后的 turn report 也送不出去。
+  2. 第 2 处：一次瞬时的 ack 不可用就把消息终结为 STATUS_UNKNOWN，不再确认它实际是否已被结算。
+  3. 第 3 处：日志的 stage 与 limit 会误导排障。
+- 规避：重启该 Codex 成员。排障时按 `daemonCode` 判断，不看 `stage`。
+- 决定：待修（t1rd 2026-12-08 裁定）。进 S9 之后的回归层，先红后绿：
+  - turn report 重试设上限，遇到已发布错误码的拒绝时终止并记录，不新增错误码；
+  - unavailable ack 的处理与日志字段同层修正。
+- 依据：上述三处源码，交互 Codex 载体 S9 层 `3ceea0c525`（intg/hc-terminal-backend）。
+- 负责人：hc-terminal-backend 线（S9 之后的回归层）。登记人：hc-next（2026-12-08，t1rd 裁定）。
+
+## KP-302 空闲 Codex 成员没有 doorbell，每 0.5 秒列一次待收消息
+
+- 现象：交互 Codex 成员载体不持有 `message.pending.wait`。S9 删除了旧模式，成员侧又没有等价的 doorbell，所以载体的轮询线程（`carrier.py` 的 `_poll_main`，`poll_seconds` 默认 0.5）在空闲时每 0.5 秒向成员通道列一次待收消息，约每分钟 120 次。
+- 影响：每个在线 Codex 成员给 daemon 带来固定的空闲 IPC 负载，与成员数成正比。没有观察到功能错误。
+- 规避：无需操作。
+- 决定：只登记，发版后排（t1rd 2026-12-08 裁定）。需要先做成员侧 doorbell 设计，由 daemon 在有新消息时唤醒成员，然后才能去掉固定轮询。
+- 依据：`carrier.py` 中 `poll_seconds=0.5` 与 `_poll_main`。S9 Codex 载体层删除了 `message.pending.wait` 的持有（`3ceea0c525`）。
+- 负责人：hc-terminal-backend 线（发版后排期）。登记人：hc-next（2026-12-08，t1rd 裁定）。
