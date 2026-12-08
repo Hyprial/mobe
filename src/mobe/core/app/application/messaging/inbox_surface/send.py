@@ -107,7 +107,7 @@ from mobe.core.app.application.messaging.inbox_surface.send_targets.user import 
     original_owner_copy,
     push_owner_copy,
     push_recorded_uid_message,
-    push_recorded_user_message,
+    push_recorded_display_name_message,
     send_to_user_target,
 )
 from mobe.core.domain.cells.user_agent.naming import is_user_agent_target
@@ -424,7 +424,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
             replay = self._replay_delivery(message_id, target=target)
             push_copy = (
                 partial(push_recorded_uid_message, replay=replay is not None)
-                if local_uid else push_recorded_user_message
+                if local_uid else push_recorded_display_name_message
             )
             if replay is not None:
                 if user_queued and replay["accepted"]:
