@@ -29,10 +29,16 @@ gate = importlib.util.module_from_spec(GATE_SPEC)
 sys.modules[GATE_SPEC.name] = gate
 GATE_SPEC.loader.exec_module(gate)
 
+
+@pytest.fixture(autouse=True)
+def untouched_actor_turn(monkeypatch):
+    monkeypatch.setattr(review, 'actor_turn', lambda *_: review.actor_check.Verdict())
+
 LEDGER = 'scripts/ci/module-boundary-baseline.json'
 GROUP = 'module-boundary-ledger'
 BASE = 'b' * 40
 HEAD = 'a' * 40
+ACTOR_SCRIPTS = ('architecture_review_actor.py', 'actor_turn_waits.py', 'actor_turn_waits_ast.py')
 GATE_SCRIPTS = ('check_module_boundaries.py', 'module_boundaries_legacy.py', 'module_boundaries_mrules.py',
                 'module_boundaries_rules.py', 'module_boundaries_scan.py')
 REGENERATE = ('uv', 'run', '--locked', '--no-sync', 'python', '-I', 'scripts/ci/check_module_boundaries.py',
@@ -171,7 +177,7 @@ class Repository:
         self.root = root
         root.mkdir(parents=True)
         self.git('init', '-q')
-        for name in ('architecture_review.py', 'architecture-review-generated.json', *GATE_SCRIPTS):
+        for name in ('architecture_review.py', 'architecture-review-generated.json', *ACTOR_SCRIPTS, *GATE_SCRIPTS):
             target = root / 'scripts/ci' / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / 'scripts/ci' / name, target)
