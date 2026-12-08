@@ -96998,15 +96998,6 @@
                 "minLength": 1,
                 "type": "string"
               },
-              "userActor": {
-                "description": "Historical user address recorded for the retained agent.",
-                "minLength": 1,
-                "type": "string"
-              },
-              "userAgent": {
-                "const": true,
-                "description": "Marks a retained user agent from an earlier installation."
-              },
               "workerState": {
                 "enum": [
                   "blocked",
@@ -97718,13 +97709,13 @@
                 "type": "string"
               },
               "userActor": {
-                "description": "Historical user address recorded for the retained agent.",
+                "description": "User address recorded for this agent.",
                 "minLength": 1,
                 "type": "string"
               },
               "userAgent": {
                 "const": true,
-                "description": "Marks a retained user agent from an earlier installation."
+                "description": "Present on the owner's user agent in an explicit inventory read."
               },
               "workerState": {
                 "enum": [
@@ -98659,15 +98650,6 @@
               "uri": {
                 "minLength": 1,
                 "type": "string"
-              },
-              "userActor": {
-                "description": "Historical user address recorded for the retained agent.",
-                "minLength": 1,
-                "type": "string"
-              },
-              "userAgent": {
-                "const": true,
-                "description": "Marks a retained user agent from an earlier installation."
               },
               "workerState": {
                 "enum": [

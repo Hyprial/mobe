@@ -16,6 +16,8 @@ UC09 人工演练需要分别核对已投递、本机或远端无法确认推送
 
 冷启动输入取自未修改的 `1e91582f9b3c20c103618b2604c24b144ee24fbd`，只含合成消息及其对照消息。要复取，先设置 `EXPORTER` 为本版 `tests/integration/upgrades/user_cell/historical_delivery.py` 的绝对路径，在该旧提交的干净 checkout 中运行 `PYTHONPATH="$PWD" uv run --locked --extra test python "$EXPORTER" /tmp/uc01-new-sample`（输出目录须不存在）。导出器先重跑旧版断言；单次运行的内部关联 ID 不作为跨次验收字段。
 
+[旧 Agent 登记表](../../../tests/fixtures/user_cell/uc01/owner-agent.sql)来自同一旧提交。在临时 home 中由 `AgentRegistry` 和 `ensure_user_agent` 创建后，导出表结构与合成记录。GUI 契约测试先装入该表，再启动 daemon，分别核对默认查询和显式请求。
+
 推送未知的用例仍使用隔离接收端和本机 ledger；访客用例重开本地用户目录。账号、设备和授权均为合成数据，含一条已撤销授权。上述用例不验证真实用户 home、远端设备或真实 IM。
 
 改名后的新投递使用 `mobe:send:` 派生消息 ID。同一个合成操作在原样本中的消息 ID 是 `9f11a202-be4b-5d84-bdd8-b0a4b3adbb87`，新盘点中为 `8051c145-b351-52ed-9955-1aae3457504f`。UC09 对照已落盘历史时按原回执中的 ID 查询。

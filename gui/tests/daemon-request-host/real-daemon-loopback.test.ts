@@ -9,7 +9,7 @@
 - The assertions cover served ready/catalog identity, browser session framing,
   a real agent read, a real message read, org refresh and an upstream request id.
 
- * UC11 reads the same empty Agent directory after login through both clients.
+ * Load the installed registry before daemon startup so both clients observe the same saved owner agent.
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -19,6 +19,7 @@ import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promise
 import { createServer, request as httpRequest, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
+import { DatabaseSync } from 'node:sqlite';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -30,8 +31,8 @@ import { HOST_TEST_TIMEOUT_MS, startPythonHost, type PythonHostOptions } from '.
 vi.setConfig({ testTimeout: HOST_TEST_TIMEOUT_MS });
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
-const OWNER = 'm1-real-owner';
-const NODE = 'm1-real-node';
+const OWNER = 'z2-owner@example.test';
+const NODE = 'z2-node';
 const ACTOR = `user:${OWNER}`;
 const GRANT = 'm1-real-launch-grant-'.padEnd(64, 'r');
 const cleanups: Array<() => Promise<void>> = [];
@@ -151,6 +152,12 @@ async function startRealServices(): Promise<{ readonly endpoint: string; readonl
   cleanups.push(() => rm(root, { recursive: true, force: true }));
   for (const name of ['home', 'state', 'user', 'runtime']) {
     await mkdir(join(root, name), { recursive: true, mode: 0o700 });
+  }
+  const registry = new DatabaseSync(join(root, 'state', 'agents.sqlite3'));
+  try {
+    registry.exec(await readFile(join(REPO_ROOT, 'tests/fixtures/user_cell/uc01/owner-agent.sql'), 'utf8'));
+  } finally {
+    registry.close();
   }
   await writeFile(join(root, 'home', 'settings.json'), JSON.stringify({ version: 1, owner: OWNER }));
   const configPath = join(root, 'request-http.json');

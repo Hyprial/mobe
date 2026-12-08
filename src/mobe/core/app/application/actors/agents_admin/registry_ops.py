@@ -1,4 +1,4 @@
-# UC11: list ordinary agents. Explicit lookups can inspect a record retained from an older install.
+# Directory and routine discovery exclude the owner agent by default. Explicit lookups retain its record.
 """Agent administration: registry verbs, migration, destroy/stop and runtime-launch custody."""
 from __future__ import annotations
 import contextlib
@@ -519,7 +519,7 @@ class _AgentRegistryOpsMixin:
                 from mobe.core.domain.cells.user_agent.naming import is_user_agent
 
                 agents = []
-                visible_actors: list[str] = []
+                routine_candidates: list[str] = []
                 for agent in self.agents.list():
                     if is_user_agent(agent):
                         continue
@@ -535,7 +535,7 @@ class _AgentRegistryOpsMixin:
                     ):
                         continue
                     agents.append(self._agent_status_json(agent, activity_hints=hints))
-                    visible_actors.append(agent.uri)
+                    routine_candidates.append(agent.uri)
                 bound_actors = {
                     self._routine_actor_key(binding)
                     for routine in (
@@ -551,7 +551,7 @@ class _AgentRegistryOpsMixin:
                     "agents": agents,
                     "agentsWithoutRoutine": [
                         actor
-                        for actor in visible_actors
+                        for actor in routine_candidates
                         if self._routine_actor_key(actor) not in bound_actors
                     ],
                 }

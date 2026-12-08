@@ -65,6 +65,19 @@ def test_closed_agent_row_equals_producer_keys(app, monkeypatch):
     assert set(row["properties"]["hostedBy"]["enum"]) == {*HOSTED_BY_VALUES, None}
 
 
+def test_hidden_agent_status_fields_only_belong_to_reads_that_can_return_them(app):
+    from mobe.core.edge.api.request_catalog.agent import harness_args, lifecycle
+
+    assert run_user_agent_ensure(app) == "created"
+    read = app.handle("agent.harness-args.get", {"name": USER_AGENT_NAME})
+    Draft202012Validator(harness_args.GET_SPEC.result_schema).validate(read)
+    assert read["agent"]["userActor"] == f"user:{app.owner}"
+    assert read["agent"]["userAgent"] is True
+    for spec in (lifecycle.AGENT_CREATE_SPEC, harness_args.SET_SPEC, harness_args.CLEAR_SPEC):
+        row = spec.result_schema["properties"]["agent"]
+        assert {"userActor", "userAgent"}.isdisjoint(row["properties"])
+
+
 def test_run_state_shape_and_enum_sources(app):
     app.agents.create("shape-run")
     result = app._handle_agent("agent.list", {})["agents"][0]["runState"]

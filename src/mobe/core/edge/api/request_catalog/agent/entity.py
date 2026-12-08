@@ -311,13 +311,14 @@ AGENT_IDENTITY_SNAPSHOT = {
 }
 
 
-def agent_status_row(*, with_activity: bool, retained_user: bool = False) -> dict[str, Any]:
+def agent_status_row(*, with_activity: bool, include_user_agent: bool = False) -> dict[str, Any]:
     """The ``_agent_status_json`` row shape.
 
     ``with_activity=True`` is the ``agent.list`` row (activity hints always
     attached, ``lastActiveAtMs`` always present).  ``with_activity=False`` is
-    the create-result row: no activity hints, and ``lastActiveAtMs`` only when
-    a restore projection emits it.
+    used for individual rows: no activity hints, and ``lastActiveAtMs`` only when
+    a restore projection emits it. Include the owner-agent fields only for
+    methods which can return a stored owner-agent row.
     """
 
     properties: dict[str, Any] = {
@@ -401,15 +402,15 @@ def agent_status_row(*, with_activity: bool, retained_user: bool = False) -> dic
         "sessionId",
         "heartbeatAgeSeconds",
     ]
-    if retained_user:
+    if include_user_agent:
         properties["userAgent"] = {
             "const": True,
-            "description": "Marks a retained user agent from an earlier installation.",
+            "description": "Present on the owner's user agent in an explicit inventory read.",
         }
         properties["userActor"] = {
             "type": "string",
             "minLength": 1,
-            "description": "Historical user address recorded for the retained agent.",
+            "description": "User address recorded for this agent.",
         }
     if not with_activity:
         del properties["activityHints"]

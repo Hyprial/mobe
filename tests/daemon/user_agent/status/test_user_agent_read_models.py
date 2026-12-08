@@ -11,7 +11,7 @@ from tests.identity.agents.registry.entity.support import (
     _close_test_applications as _close_test_applications,
     application,
 )
-from tests.support.golden.app import ALPHA, OWNER_USER, golden_daemon as golden_daemon
+from tests.support.golden.app import ALPHA, OWNER_TARGET, OWNER_USER, golden_daemon as golden_daemon
 
 
 def _ensured(tmp_path: Path, *, plain: bool = True):  # type: ignore[no-untyped-def]
@@ -31,14 +31,15 @@ def test_the_default_list_of_a_user_with_no_agents_is_empty(tmp_path: Path) -> N
     assert app.handle("agent.list", {"includeUserAgent": "yes"})["agents"] == []
 
 
-def test_retired_opt_in_does_not_expose_the_legacy_registry_record(tmp_path: Path) -> None:
+def test_default_and_opt_in_list_with_an_installed_owner_agent(tmp_path: Path) -> None:
     app, agent = _ensured(tmp_path)
-    visible = app.handle("agent.list", {})
-    obsolete = app.handle("agent.list", {"includeUserAgent": True})
-    for listing in (visible, obsolete):
-        assert {row["actor"] for row in listing["agents"]} == {"plain"}
-        assert agent.uri not in listing["agentsWithoutRoutine"]
-    assert USER_AGENT_NAME in {record.actor for record in app.agents.list()}
+    default = app.handle("agent.list", {})
+    listed = app.handle("agent.list", {"includeUserAgent": True})
+    assert [row["actor"] for row in default["agents"]] == ["plain"]
+    assert default["agentsWithoutRoutine"] == listed["agentsWithoutRoutine"] == [app.agents.get("plain").uri]
+    assert app.agents.get(USER_AGENT_NAME).uri == agent.uri
+    rows = {row["actor"]: row for row in listed["agents"]}
+    assert set(rows) == {"plain"}
 
 
 def test_the_inactive_listing_leaves_the_user_agent_out_even_on_opt_in(
@@ -91,14 +92,22 @@ def test_the_activity_view_leaves_the_user_agent_out(tmp_path: Path) -> None:
 
 
 def test_target_inventory_does_not_claim_a_delivery_address(golden_daemon, monkeypatch) -> None:
-    from tests.daemon.conversations.bypass.bypass_support import boot
+    from tests.daemon.acceptance.acceptance_support import boot_like_services
 
-    app = boot(golden_daemon, monkeypatch).app
+    daemon, _ = boot_like_services(golden_daemon(bound_owner=True), monkeypatch)
+    app = daemon.app
     assert run_user_agent_ensure(app) == "created"
-    assert app._local_delivery._local_receiver(OWNER_USER) is None
+    for target in (OWNER_USER, OWNER_TARGET):
+        assert app._local_delivery._local_receiver(target) is None
 
     agents = app.handle("targets", {"kind": "agent"})["targets"]
     assert ALPHA in {row["targetUri"] for row in agents}
     assert app._local_delivery._local_receiver(OWNER_USER) is None
-    app.handle("targets", {"kind": "user"})
+    monkeypatch.setattr(app, "_build_worker_status_snapshot",
+                        lambda **kwargs: pytest.fail("a user lookup inspected worker status"))
+    monkeypatch.setattr(app.agents, "list", lambda: pytest.fail("a bound inbox read the Agent directory"))
+    users = app.handle("targets", {"kind": "user"})["targets"]
+    assert users == [{"targetKind": "user", "targetUri": OWNER_TARGET, "actor": OWNER_TARGET,
+                      "status": "local-inbox", "deliverable": True}]
     assert app._local_delivery._local_receiver(OWNER_USER) is None
+    assert app._local_delivery._local_receiver(OWNER_TARGET) is None
