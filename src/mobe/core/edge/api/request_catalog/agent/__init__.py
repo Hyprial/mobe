@@ -138,7 +138,7 @@ _AGENT_SECRET_LIST_PARAMS = {
     "additionalProperties": _ANY_JSON,
 }
 
-_AGENT_ROW = agent_status_row(with_activity=True)
+_AGENT_ROW = agent_status_row(with_activity=True, include_user_agent=True)
 
 _AGENT_LIST_RESULT = {
     "type": "object",

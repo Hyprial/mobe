@@ -287,6 +287,7 @@ def scenario_workflows_live(daemon: GoldenDaemon) -> Golden:
     reply = golden.call("message.reply", {**worker, "messageId": dispatch,
                                           "summary": "worker answer",
                                           "message": "worker answer"}, label="pac-worker")
+    assert isinstance(reply, dict), reply
     golden.call("message.reply", {**worker, "messageId": dispatch, "summary": "worker answer",
                                   "message": "worker answer"}, label="pac-worker-repeat")
     golden.call("message.status", {**worker, "messageId": dispatch}, label="dispatch")
@@ -397,7 +398,7 @@ SCENARIOS: dict[str, tuple[dict[str, bool], Callable[[GoldenDaemon], Golden]]] =
     "sessions": ({}, scenario_sessions),
     "routines": ({}, scenario_routines),
     "workflows": ({}, scenario_workflows),
-    "workflows-live": ({}, scenario_workflows_live),
+    "workflows-live": ({"bound_owner": True}, scenario_workflows_live),
     "agents": ({}, scenario_agents),
 }
 

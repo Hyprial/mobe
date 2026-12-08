@@ -29,6 +29,14 @@ the two rebuild actions use, because ``mobe log`` reads the state directory
 doctor was pointed at and works without a daemon. Only the command and the
 description changed; the status, the detail and the metrics are the ones
 this module produced before.
+
+Decision (t1rd 2026-12-08): the three log actions select the session events
+by name (``--event zenoh.session``) and no longer by level. ``mobe log`` now
+has the event filter the KP-285 review lacked, so the reason for narrowing
+by level is gone. The command keeps ``--component daemon``, because the
+worker log has entries under the same event stem. The descriptions still
+name the entry to look for: the filter returns every session event, and only
+the row knows which one carries the cause.
 """
 
 from __future__ import annotations
@@ -44,7 +52,7 @@ from mobe.cli.commands.common.support import JsonObject
 #: a stuck rebuild still surfaces.
 _ZENOH_REBUILD_WARN_AFTER_MS = 60_000
 
-_SESSION_LOG = "mobe log --component daemon --level info"
+_SESSION_LOG = "mobe log --component daemon --event zenoh.session"
 
 
 def _metrics(result: JsonObject, base: dict[str, object]) -> dict[str, object]:
@@ -160,10 +168,10 @@ def _zenoh_doctor_check(result: JsonObject) -> JsonObject:
                 "action": {
                     "command": _SESSION_LOG,
                     "description": (
-                        "This command prints every info-level daemon entry; "
-                        "look for the zenoh.session.closed entry and read its "
-                        "reason. Deploy the session-reacquire fix or restart "
-                        "the daemon."
+                        "This command prints every daemon zenoh.session "
+                        "entry; look for the zenoh.session.closed entry "
+                        "and read its reason. Deploy the session-reacquire "
+                        "fix or restart the daemon."
                     ),
                 },
             }
@@ -185,9 +193,10 @@ def _zenoh_doctor_check(result: JsonObject) -> JsonObject:
                         "description": (
                             "The daemon reports a Zenoh session rebuild but "
                             "no start time for it, so its age cannot be "
-                            "judged. This command prints every info-level "
-                            "daemon entry; look for the zenoh.session.rebuilt "
-                            "and zenoh.session.reopened entries, then rerun "
+                            "judged. This command prints every daemon "
+                            "zenoh.session entry; look for the "
+                            "zenoh.session.rebuilt and "
+                            "zenoh.session.reopened entries, then rerun "
                             "doctor; if the row stays, restart the daemon so "
                             "the session is opened afresh."
                         ),
@@ -220,9 +229,10 @@ def _zenoh_doctor_check(result: JsonObject) -> JsonObject:
                     "description": (
                         f"The Zenoh session has been rebuilding for "
                         f"{seconds:.0f}s, well past a normal redial. This "
-                        "command prints every info-level daemon entry; look "
-                        "for the zenoh.session.rebuilt, zenoh.session.reopened "
-                        "and zenoh.session.replay_failed entries and read the "
+                        "command prints every daemon zenoh.session entry; "
+                        "look for the zenoh.session.rebuilt, "
+                        "zenoh.session.reopened and "
+                        "zenoh.session.replay_failed entries and read the "
                         "last one. Restart the daemon with `mobe daemon "
                         "restart` if the session has not returned to open by "
                         "the time you look."

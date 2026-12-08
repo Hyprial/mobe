@@ -56,6 +56,29 @@
 #   job's timeout (360) is what ends an unlucky run: the script reports its own
 #   error first whenever a run is merely slow, and a run killed by the job
 #   timeout is reported as a failure by the runner, never as success.
+# - A run that was dispatched a moment ago can answer HTTP 404 on its first
+#   reading (2026-12-08, KP-256 live test 2): the publish run 47956690154 was
+#   read in the second it was dispatched, gh printed "gh: Not Found (HTTP
+#   404)" and exited 1, and the publisher failed with a traceback and no
+#   summary and no published=, while that run succeeded a minute later. The
+#   stage's first reading won the same race. A 404 is tolerated only while
+#   the run has not been read once in this wait, and only when it is all gh
+#   said: exit status 1 and that one line on stderr. gh's exit status alone
+#   cannot tell it from a bad credential or a refused call, so the line is
+#   what is matched, and it is still written to stderr: an answer that is
+#   tolerated is reported, never swallowed. Once the run has been read, a 404
+#   means a run that existed has become unreadable and waiting cannot help,
+#   so it fails as before, like every other gh failure, a timeout and a
+#   malformed record. The allowance is MAX_UNSEEN_READINGS readings, 8, taken
+#   from the MAX_POLLS of the wait and not added to them: the eighth 404 ends
+#   the wait, so a run has seven waits of 30 s, three and a half minutes, to
+#   become visible, far longer than the second the live race lasted and short
+#   enough that a run dispatched wrongly is reported as such. An invisible
+#   reading counts against the wait so that a run that appears late cannot
+#   push the wait past its budget: 300 - 8 readings still cover 146 minutes,
+#   more than the 113 a stage may take. Past the allowance the run fails with
+#   the run id, the number of readings and the reason, and nothing is
+#   dispatched over it.
 # - The entry point at the end of this file is what the workflow runs
 #   (2026-12-07, KP-256 step 2). internal-publish.yml executes
 #   `python scripts/ci/internal_publish.py`, and a file that only defines
@@ -91,6 +114,8 @@ WORKFLOW = "wheel-release.yml"
 MAX_STAGES = 3
 POLL_SECONDS = 30
 MAX_POLLS = 300
+MAX_UNSEEN_READINGS = 8
+NOT_FOUND = "gh: Not Found (HTTP 404)\n"
 SHA = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 WHEEL_NAME = re.compile(r"mobe-[0-9][A-Za-z0-9.!+_]*\+g([0-9a-f]{7})-cp312-abi3-[A-Za-z0-9_.]+\.whl")
@@ -99,9 +124,37 @@ STAMPED_NAME = re.compile(r"mobe-[0-9][A-Za-z0-9.!+_]*\+g([0-9A-Fa-f]*)-(?:py3-n
 
 
 def gh(*argv: str) -> str:
-    """Run one ``gh api`` call from an argument list and return its stdout as text."""
+    """Run one ``gh api`` call from an argument list and return its stdout as text.
 
-    return subprocess.check_output(["gh", "api", *argv], text=True, timeout=120).strip()
+    gh's stderr is captured, so that a 404 can be told from any other failure
+    by what gh said, and written to this process's stderr before a failure
+    is raised: the run log shows what gh printed, as it did before. A call
+    that times out is not retried and its stderr is written back as well.
+    """
+
+    try:
+        return subprocess.check_output(["gh", "api", *argv], text=True, timeout=120, stderr=subprocess.PIPE).strip()
+    except subprocess.TimeoutExpired as error:
+        _echo(error.stderr)
+        raise
+    except subprocess.CalledProcessError as error:
+        _echo(error.stderr)
+        raise
+
+
+def _echo(stderr: str | bytes | None) -> None:
+    """Write what gh printed on stderr to this process's stderr, decoded if it is bytes."""
+
+    if isinstance(stderr, bytes):
+        stderr = stderr.decode("utf-8", "replace")
+    sys.stderr.write(stderr or "")
+    sys.stderr.flush()
+
+
+def is_not_found(error: subprocess.CalledProcessError) -> bool:
+    """Whether gh failed because the endpoint answered 404 and said nothing else."""
+
+    return error.returncode == 1 and error.stderr == NOT_FOUND
 
 
 def gh_bytes(*argv: str) -> bytes:
@@ -209,10 +262,33 @@ def read_run(run_id: int) -> dict:
 
 
 def wait_for(run_id: int) -> dict:
-    """Poll one run until it completes or MAX_POLLS readings have passed."""
+    """Poll one run until it completes or MAX_POLLS readings have passed.
 
+    A reading that answers 404 before the run was read once is followed by
+    the next reading after POLL_SECONDS, at most MAX_UNSEEN_READINGS times.
+    """
+
+    seen = False
+    unseen = 0
     for reading in range(MAX_POLLS):
-        run = read_run(run_id)
+        if not seen:
+            try:
+                run = read_run(run_id)
+            except subprocess.CalledProcessError as error:
+                if not is_not_found(error):
+                    raise
+                unseen += 1
+                if unseen >= MAX_UNSEEN_READINGS:
+                    raise PublishError(
+                        f"run {run_id} was never visible after dispatch: "
+                        f"{unseen} readings answered HTTP 404"
+                    ) from error
+                if reading < MAX_POLLS - 1:
+                    sleep(POLL_SECONDS)
+                continue
+            seen = True
+        else:
+            run = read_run(run_id)
         if run.get("id") != run_id:
             raise PublishError(f"run {run_id} returned a record with id {run.get('id')!r}")
         if run.get("status") == "completed":

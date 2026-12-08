@@ -46,6 +46,8 @@ from mobe.kernel import (
     DaemonRequestError,
     ipc_errors,
     is_group_id_segment,
+    is_user_id_segment,
+    parse_user_uri,
     reply_message_id,
 )
 from mobe.core.domain.messaging.inbox import (
@@ -71,6 +73,7 @@ from mobe.core.edge.api.ipc.params import (
     _required_string,
 )
 from mobe.core.domain.cells.user_agent.local_target import canonical_user_end
+from ..send_targets.uid import bound_inbox_target, inbox_route
 from mobe.core.app.application.messaging.delivery.sends import (
     _undeliverable_outbox_recipient,
 )
@@ -226,6 +229,8 @@ class _MessageReplyMixin:
             self._resolve_agent_alias(normalize_agent_recipient(original.sender)),
             self.agents,
         )
+        uid_recipient = (recipient,) if is_user_id_segment(parse_user_uri(recipient) or "") else ()
+        local_target = bound_inbox_target(self, uid_recipient)
         if classify_target_identity(recipient) == TARGET_KIND_HOST:
             raise DaemonRequestError(
                 ipc_errors.TARGET_IS_NODE,
@@ -270,7 +275,8 @@ class _MessageReplyMixin:
         if thread_id is not None:
             reply = reply.with_envelope(thread_id=thread_id)
         try:
-            submitted = self._inbox.submit(reply)
+            with inbox_route(self, recipient, bound_target=local_target):
+                submitted = self._inbox.submit(reply)
         except (InboxAuthorityTimeout, InboxAuthorityUnavailable) as error:
             if isinstance(error, InboxAuthorityUnavailable) and str(error).startswith(
                 "SUBMISSION_RECEIPT_CONFLICT"

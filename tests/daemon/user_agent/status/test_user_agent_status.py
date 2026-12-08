@@ -1,9 +1,4 @@
-"""The user agent's state where operators look: ``ps`` (daemon status) and doctor.
-
-A machine that cannot get its user agent (name held by an ordinary agent,
-every create attempt failed) reports it through the ``ps``
-``userAgent`` block, and ``mobe doctor`` turns that block into one row.
-"""
+"""Inspection of retained user-agent records and their creation state."""
 
 from __future__ import annotations
 
@@ -19,7 +14,6 @@ from mobe.core.domain.cells.user_agent import (
 )
 from mobe.core.domain.cells.user_agent import runtime
 from mobe.core.domain.cells.kinds.agent import AgentRegistry
-from mobe.cli.commands.doctor.checks.user_agent import user_agent_doctor_check
 from tests.identity.agents.registry.entity.support import (
     OWNER,
     _close_test_applications as _close_test_applications,
@@ -40,12 +34,13 @@ def test_before_any_attempt_the_state_is_pending(tmp_path: Path) -> None:
     assert user_agent_status(app) == {"state": "pending", "address": None, "attempts": 0}
 
 
-def test_ps_reports_the_present_user_agent(tmp_path: Path) -> None:
+def test_the_legacy_record_can_be_inspected_after_cutover(tmp_path: Path) -> None:
     app = application(tmp_path)
     _run_loop(app)
 
     agent = app.agents.get(USER_AGENT_NAME)
-    block = app.handle("ps", {})["userAgent"]
+    block = user_agent_status(app)
+    assert "userAgent" not in app.handle("ps", {})
     assert block == {"state": "present", "address": agent.uri, "attempts": 1}
 
 
@@ -117,32 +112,3 @@ def test_a_marked_record_is_present_whatever_its_id(tmp_path: Path, token: str |
 def test_run_once_still_answers_the_outcome(tmp_path: Path) -> None:
     app = application(tmp_path)
     assert run_user_agent_ensure(app) == "created"
-
-
-
-def _ps(block: object) -> dict[str, object]:
-    return {"daemon": {"running": True}, "userAgent": block}
-
-
-def test_doctor_has_no_row_against_an_older_daemon() -> None:
-    assert user_agent_doctor_check({"daemon": {"running": True}}) is None
-
-
-@pytest.mark.parametrize("state", ["present", "pending", "no-owner"])
-def test_doctor_is_quiet_while_the_user_agent_is_fine_or_on_its_way(state: str) -> None:
-    check = user_agent_doctor_check(_ps({"state": state, "address": None, "attempts": 0}))
-    assert check is not None and check["status"] == "ok"
-
-
-@pytest.mark.parametrize(
-    "state", ["name-taken", "unavailable"]
-)
-def test_doctor_warns_when_the_machine_has_no_usable_user_agent(state: str) -> None:
-    check = user_agent_doctor_check(
-        _ps({"state": state, "address": None, "attempts": 6, "reason": "why"})
-    )
-    assert check is not None
-    assert check["name"] == "user-agent"
-    assert check["status"] == "warn"
-    assert "why" in check["detail"]
-    assert check["action"]["command"]

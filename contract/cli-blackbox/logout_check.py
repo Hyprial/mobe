@@ -3,7 +3,7 @@
 Decision: L1 (owner 2026-11-21).  Split out of ``run.py`` (1000-line budget)
 when logout became one daemon request.  The check now needs a daemon, so it
 writes a node-id sentinel, runs logout without ``MOBE_OWNER`` (as a
-logged-in home runs; KP-120 records the env-owner case), then stops the
+logged-in home runs; KP-120a records the env-owner case), then stops the
 isolated daemon and removes the sentinel so later checks still see a
 non-running daemon.  Before the repeated logout it waits for the daemon that
 logged out to answer again (it returns to bootstrap in the same process), so

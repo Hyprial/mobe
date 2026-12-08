@@ -14,11 +14,11 @@ from mobe.core.app.configuration.network_profile import (
     DEFAULT_PROFILE,
     NetworkProfile,
 )
-from mobe.core.app.login.flow import (
+from mobe.identity import (
     CREDENTIAL_VERSION,
-    LoginCredential,
-    _write_credential,
-    credential_path,
+    IdentityCredential,
+    identity_credential_path,
+    write_identity_credential,
 )
 
 _SRC_ROOT = Path(__file__).resolve().parents[4] / 'src'
@@ -76,9 +76,9 @@ def _seed_credential(
     refresh_token: str = "fake-refresh-token-1",
     identity_generation: int = 1,
 ) -> Path:
-    target = credential_path({"MOBE_HOME": str(home)}, mobe_home=home)
-    _write_credential(
-        LoginCredential(
+    target = identity_credential_path({"MOBE_HOME": str(home)}, mobe_home=home)
+    write_identity_credential(
+        IdentityCredential(
             version=CREDENTIAL_VERSION,
             issuer=issuer,
             refresh_token=refresh_token,
@@ -98,44 +98,6 @@ _FORBIDDEN = re.compile(
     r"(?:from\s+mobe\.login\s+import|import\s+mobe\.login|from\s+mobe\s+import\s+login|"
     r"login\.json|SECRETS_DIRNAME|read_login_credential|refresh_access_token|run_login)"
 )
-
-
-# -- Transport errors during the device-code poll ---------------------------------
-#
-# Observed on a member's macOS host while cutting over to self-hosted
-# headscale: after the user had already authorised, a poll hit
-# "[SSL: UNEXPECTED_EOF_WHILE_READING]" or "[Errno 54] Connection reset by
-# peer" (the issuer sits behind Cloudflare; IPv4 reachability 2/6-4/6) and
-# the whole login ended ISSUER_UNREACHABLE with a still-valid device code.
-# Only access_denied / expired_token / invalid_client are terminal; a
-# transport error while the code is unexpired is retried at the server's
-# interval, bounded by the code's own expires_in.
-
-
-def _fail_token_polls(monkeypatch, failures: dict[int, BaseException]) -> list[int]:
-    """Make chosen token-endpoint polls (1-based) fail at the socket boundary."""
-
-    from mobe.core.app.login import oidc
-
-    real_url_opener = oidc.url_opener
-    seen: list[int] = []
-
-    def url_opener(*args, **kwargs):
-        open_url, route = real_url_opener(*args, **kwargs)
-
-        def wrapped(request, *call_args, **call_kwargs):
-            url = request.full_url if hasattr(request, "full_url") else str(request)
-            if url.endswith("/api/token"):
-                seen.append(len(seen) + 1)
-                failure = failures.get(len(seen))
-                if failure is not None:
-                    raise failure
-            return open_url(request, *call_args, **call_kwargs)
-
-        return wrapped, route
-
-    monkeypatch.setattr(oidc, "url_opener", url_opener)
-    return seen
 
 
 # -- An ALL_PROXY-only shell routes the login through the proxy -------------------

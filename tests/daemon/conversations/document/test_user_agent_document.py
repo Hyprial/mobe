@@ -18,21 +18,23 @@ from tests.daemon.conversations.document.document_support import (
     ids,
     record_daemon,
 )
-from tests.support.golden.app import BETA, OWNER_USER, golden_daemon as golden_daemon
+from tests.daemon.conversations.user_target.user_target_support import BOUND_TARGET, pin_owner
+from tests.support.golden.app import BETA, golden_daemon as golden_daemon
 
 
 def test_owner_and_agent_read_the_same_ordered_history_from_the_document(
     golden_daemon, monkeypatch
 ) -> None:
     booted = record_daemon(golden_daemon, monkeypatch)
-    question = booted.send(OWNER_USER, BETA, "conv-owner", "question")
+    pin_owner(booted.app, monkeypatch)
+    question = booted.send(BOUND_TARGET, BETA, "conv-owner", "question")
     answer = booted.reply(BETA, question, "answer")
-    follow_up = booted.send(OWNER_USER, BETA, "conv-owner", "follow-up")
+    follow_up = booted.send(BOUND_TARGET, BETA, "conv-owner", "follow-up")
     booted.settle()
     booted.forget(question, answer, follow_up)
-    cell = cell_of(OWNER_USER, BETA, "conv-owner")
+    cell = cell_of(BOUND_TARGET, BETA, "conv-owner")
     pages = {}
-    for reader in (OWNER_USER, BETA):
+    for reader in (BOUND_TARGET, BETA):
         listed = booted.listed(reader)
         assert listed["recordAvailable"] is True
         [head] = [row for row in listed["conversations"] if row["conversationId"] == cell]
@@ -41,9 +43,9 @@ def test_owner_and_agent_read_the_same_ordered_history_from_the_document(
         page = booted.history(reader, cell)
         assert page["recordAvailable"] is True
         pages[reader] = page
-    assert ids(pages[OWNER_USER]) == ids(pages[BETA]) == [question, answer, follow_up]
-    assert pages[OWNER_USER]["entries"] == pages[BETA]["entries"]
-    assert [entry["from"] for entry in pages[BETA]["entries"]] == [OWNER_USER, BETA, OWNER_USER]
+    assert ids(pages[BOUND_TARGET]) == ids(pages[BETA]) == [question, answer, follow_up]
+    assert pages[BOUND_TARGET]["entries"] == pages[BETA]["entries"]
+    assert [entry["from"] for entry in pages[BETA]["entries"]] == [BOUND_TARGET, BETA, BOUND_TARGET]
     assert [entry["message"] for entry in pages[BETA]["entries"]] == [
         "body question", "reply answer", "body follow-up",
     ]

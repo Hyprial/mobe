@@ -114,6 +114,7 @@ from .platform.transport.types import (
     WebSocketLocalClose,
 )
 from .storage import (
+    OwnerFileSnapshot,
     SpaceAdmissionSnapshot,
     SpaceMember,
     SpaceMembersSnapshot,
@@ -179,6 +180,7 @@ __all__ = [
     "ModelProviderPort",
     "PI_CONNECTION_KEY_ENV",
     "SpaceAdmissionSnapshot",
+    "OwnerFileSnapshot",
     "SpaceMember",
     "SpaceMembersSnapshot",
     "SpaceProtectedDocument",

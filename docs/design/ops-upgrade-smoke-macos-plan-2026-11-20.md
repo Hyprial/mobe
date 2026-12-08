@@ -29,7 +29,7 @@ that date and were not revised afterwards; where they disagree with this section
     [docs/notes/ops-upgrade-smoke-macos-evidence-2026-11-22.md](../notes/ops-upgrade-smoke-macos-evidence-2026-11-22.md);
     macOS verification status table added to `scripts/ops/README.md`; F4 (`mobe gui --stdin-stop` killed via
     `SIGHUP` leaving its frontend child in an orphan session; stdin close cleans up) deferred and registered
-    as `KP-120` in `docs/reference/known-problems.md`; F5 documented in `scripts/ops/README.md` and automated in
+    as [KP-120b](../reference/known-problems.md#kp-120b-mobe-gui---stdin-stop-收到-sighup-时前端子进程留在孤立会话) in `docs/reference/known-problems.md`; F5 documented in `scripts/ops/README.md` and automated in
     throwaway `cold-home` (`70c912e3c2`).
 - **Owner decisions & handover:** 2026-11-20 the owner accepted every recommendation in section 7 (Q1 to Q9).
   2026-11-21 the owner handed the remaining work and real-host drills to the Mac packaging line, and accepted
@@ -45,7 +45,7 @@ that date and were not revised afterwards; where they disagree with this section
   `--gui-hold-minutes` + SSH tunnel, headless SSH session without console login (`SERVICE_MANAGER_FAILED`),
   macOS `rollback.raw-stop` / stop-timeout / `DAEMON_START_TIMEOUT` recovery, post-drill `708df4c438` /
   `bf39b0648a` error-path guards on real macOS (`socketPathLimit` `BLOCKED`, `lsof` `timed_out=True` / SIP),
-  and verification of any future `KP-120` fix.
+  and verification of any future [KP-120b](../reference/known-problems.md#kp-120b-mobe-gui---stdin-stop-收到-sighup-时前端子进程留在孤立会话) fix.
 
 ---
 

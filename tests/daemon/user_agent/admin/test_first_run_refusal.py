@@ -63,6 +63,7 @@ def _service(tmp_path: Path):  # type: ignore[no-untyped-def]
         receipts=FirstRunStore(root),
         login_epoch=lambda _home: 1,
         select_agent=agent_selection_reader(registry),
+        original_sender=lambda _attempt: None,
         send_binding=lambda *_args: None,
         reply_for=lambda *_args: None,
     )

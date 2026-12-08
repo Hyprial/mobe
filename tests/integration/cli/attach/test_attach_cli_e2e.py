@@ -23,10 +23,12 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from tests.daemon.onboarding.wire.wire_support import commit_test_account
 from tests.support.runtime._tmp import mobe_test_tmp_root
 from tests.support.runtime.environment import UNIT_USER_ID
 
 OWNER = "s8-owner"
+OPERATOR = f"user:u.{UNIT_USER_ID}"
 NODE = "s8-node"
 EXT = f"agent:{OWNER}:{NODE}:ext"
 
@@ -34,9 +36,7 @@ EXT = f"agent:{OWNER}:{NODE}:ext"
 def _environment(root: Path) -> dict[str, str]:
     for name in ("home", "state", "user", "tmp"):
         (root / name).mkdir(parents=True, mode=0o700)
-    (root / "home" / "settings.json").write_text(
-        json.dumps({"version": 1, "owner": OWNER}), encoding="utf-8"
-    )
+    commit_test_account(root / "home", owner=OWNER, issuer="https://issuer.example.test", user_id=UNIT_USER_ID)
     env = {
         key: value
         for key, value in os.environ.items()
@@ -52,8 +52,6 @@ def _environment(root: Path) -> dict[str, str]:
             "MOBE_ZENOH_LISTEN": "",
             "MOBE_ZENOH_CONNECT": "",
             "MOBE_PEER_DISCOVERY": "0",
-            "MOBE_OWNER": OWNER,
-            "MOBE_USER_ID": UNIT_USER_ID,
             "MOBE_NODE_ID": NODE,
             "MOBE_LINKS_BYPASS": "0",
         }
@@ -169,7 +167,7 @@ def test_attach_send_read_reply_ack_detach_on_a_real_daemon() -> None:
             assert row["harness"] is None
 
             sent = _ok(env, "message", "send", "hello external", "--from",
-                       f"user:{OWNER}", "--to", "ext", "--summary", "greeting")
+                       OPERATOR, "--to", "ext", "--summary", "greeting")
             request = str(sent["messageId"])
             batch = _ok(env, "message", "batch", "--from", "ext")
             assert [str(item["messageId"]) for item in batch["items"]] == [request]
@@ -178,7 +176,7 @@ def test_attach_send_read_reply_ack_detach_on_a_real_daemon() -> None:
                           "--summary", "answer")
             assert replied["replyMessageId"]
 
-            second = str(_ok(env, "message", "send", "ack me", "--from", f"user:{OWNER}",
+            second = str(_ok(env, "message", "send", "ack me", "--from", OPERATOR,
                              "--to", "ext", "--summary", "second")["messageId"])
             assert second in _batch_ids(env) and request not in _batch_ids(env)
             _ok(env, "message", "ack", second, "--from", "ext")

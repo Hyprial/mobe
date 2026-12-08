@@ -36,7 +36,7 @@ class _RoutinesMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
 
     def _routine_owner_notification_target(self) -> str:
-        """Prepare the bound owner's uid target; do not change existing Routine delivery."""
+        """Return the current owner's verified destination for Routine and PAC reports."""
         uid = bound_user_uid(self.mobe_home, self.owner, self.user_id, self.user_issuer)
         if uid is None:
             raise DaemonRequestError(ipc_errors.TARGET_UNRESOLVED, "routine owner has no trusted uid binding")

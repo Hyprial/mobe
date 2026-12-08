@@ -218,8 +218,9 @@ def test_lost_custody_after_replacing_a_unit_restores_the_previous_one(
 ) -> None:
     manager, runner = _launchd_manager(tmp_path, layout["venv"])
     previous = manager._rendered().replace("ThrottleInterval", "ThrottleIntervalOld")
-    manager.unit_path.parent.mkdir(parents=True)
+    manager.unit_path.parent.mkdir(parents=True, mode=0o700)
     manager.unit_path.write_text(previous, encoding="utf-8")
+    manager.unit_path.chmod(0o644)
     runner.loaded = True
     state = manager.capture_unit_state()
     assert state == (previous, True)
