@@ -19,14 +19,15 @@ from mobe.cli.commands.common.root import app as _cli_root_app
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
 
 
+@pytest.mark.parametrize("target", ("user:bob", "user:u.ou_" + "2" * 32))
 def test_cli_send_passes_user_target_to_daemon_as_a_first_class_address(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, target: str,
 ) -> None:
     calls: list[tuple[str, dict[str, object]]] = []
 
     def request(method: str, params: dict[str, object]) -> dict[str, object]:
         calls.append((method, params))
-        return {"ok": True, "deliveries": [{"target": "user:bob"}]}
+        return {"ok": True, "deliveries": [{"target": target}]}
 
     monkeypatch.setattr(_cli_support, "_daemon_request", request)
     result = CliRunner().invoke(
@@ -37,7 +38,7 @@ def test_cli_send_passes_user_target_to_daemon_as_a_first_class_address(
             "--from",
             "agent:alice:sender-mac:worker",
             "--to",
-            "user:bob",
+            target,
             "--summary",
             "hello",
             "hello",
@@ -51,7 +52,7 @@ def test_cli_send_passes_user_target_to_daemon_as_a_first_class_address(
             "message.send",
             {
                 "from": "agent:alice:sender-mac:worker",
-                "to": ["user:bob"],
+                "to": [target],
                 "message": "hello",
                 "summary": "hello",
             },

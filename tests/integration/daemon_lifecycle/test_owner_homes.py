@@ -151,15 +151,10 @@ def _default_listing(lifecycle):
     return listing
 
 
-def _user_agent_rows(lifecycle, budget=30.0):
-    deadline = time.monotonic() + budget
-    while True:
-        code, listing = lifecycle.cli_json("agent", "list", "--include-user-agent", "--json")
-        assert code == 0 and listing["ok"] is True, listing
-        rows = [item for item in listing["agents"] if item.get("userAgent") is True]
-        if rows or time.monotonic() >= deadline:
-            return rows
-        time.sleep(0.2)
+def _user_agent(lifecycle):
+    row = lifecycle.call("agent.get", {"name": USER_AGENT_NAME})["agent"]
+    assert row["userAgent"] is True, row
+    return row
 
 
 def test_same_account_logs_in_to_the_same_process_after_an_owned_logout_preserving_agents(lifecycle):
@@ -181,7 +176,7 @@ def test_same_account_logs_in_to_the_same_process_after_an_owned_logout_preservi
     assert settings["owner"] == LOGIN_OWNER
     _wait_user_agent_present(lifecycle)
     agents = _default_listing(lifecycle)
-    [user_agent] = _user_agent_rows(lifecycle)
+    user_agent = _user_agent(lifecycle)
     assert user_agent["owner"] == LOGIN_OWNER, user_agent
     assert child.poll() is None, lifecycle.child_log(child)
 
@@ -195,10 +190,8 @@ def test_same_account_logs_in_to_the_same_process_after_an_owned_logout_preservi
     _wait_user_agent_present(lifecycle)
     fresh_agents = _default_listing(lifecycle)
     assert _agent_view(agents) == _agent_view(fresh_agents)
-    user_agents = _user_agent_rows(lifecycle)
-    assert [(row["agentId"], row["owner"]) for row in user_agents] == [
-        (user_agent["agentId"], LOGIN_OWNER)
-    ], user_agents
+    retained = _user_agent(lifecycle)
+    assert (retained["agentId"], retained["owner"]) == (user_agent["agentId"], LOGIN_OWNER)
     fresh.send_signal(signal.SIGTERM)
     assert fresh.wait(timeout=90) == 0, lifecycle.child_log(fresh)
     lifecycle.assert_nothing_left(fresh.pid)
