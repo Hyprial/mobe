@@ -1,0 +1,629 @@
+{
+  "fps": 25,
+  "width": 1920,
+  "height": 1080,
+  "durationInFrames": 2151,
+  "cues": [
+    {
+      "id": "original",
+      "startFrame": 11,
+      "endFrame": 86,
+      "text": "Alice 已发布的小结下，\n已有小周的留言。"
+    },
+    {
+      "id": "cancel-first",
+      "startFrame": 132,
+      "endFrame": 232,
+      "text": "先看清删除影响，\n再取消。"
+    },
+    {
+      "id": "cancelled",
+      "startFrame": 270,
+      "endFrame": 358,
+      "text": "取消后，原文仍在。\n小周的留言也保留。"
+    },
+    {
+      "id": "deleted",
+      "startFrame": 445,
+      "endFrame": 533,
+      "text": "确认删除，\n原帖退出“全部”列表。"
+    },
+    {
+      "id": "zhou-handoff",
+      "startFrame": 561,
+      "endFrame": 636,
+      "text": "换到小周，\n核对收藏和旧链接。"
+    },
+    {
+      "id": "saved-deleted",
+      "startFrame": 667,
+      "endFrame": 762,
+      "text": "从收藏打开原帖，\n只见“已删除”占位。"
+    },
+    {
+      "id": "link-deleted",
+      "startFrame": 763,
+      "endFrame": 863,
+      "text": "事先保存的旧链接，\n也只显示“已删除”。"
+    },
+    {
+      "id": "source-kept",
+      "startFrame": 897,
+      "endFrame": 1022,
+      "text": "原群小结和留言保留，\n原卡不可再发布。"
+    },
+    {
+      "id": "new-progress",
+      "startFrame": 1096,
+      "endFrame": 1196,
+      "text": "Alice 补充\n本轮的新进展。"
+    },
+    {
+      "id": "new-card",
+      "startFrame": 1338,
+      "endFrame": 1426,
+      "text": "Research 生成新小结，\n仍需手动发布。"
+    },
+    {
+      "id": "published",
+      "startFrame": 1445,
+      "endFrame": 1533,
+      "text": "Alice 从新卡\n手动发布新动态。"
+    },
+    {
+      "id": "new-source",
+      "startFrame": 1545,
+      "endFrame": 1645,
+      "text": "新动态来自新小结，\n原卡仍不可发布。"
+    },
+    {
+      "id": "old-favorite",
+      "startFrame": 1704,
+      "endFrame": 1792,
+      "text": "原收藏仍指向\n已删除的旧动态。"
+    },
+    {
+      "id": "old-link-stays",
+      "startFrame": 1812,
+      "endFrame": 1900,
+      "text": "旧链接仍指向\n已删除的旧动态。"
+    },
+    {
+      "id": "independent-new-post",
+      "startFrame": 1955,
+      "endFrame": 2105,
+      "text": "新动态没有继承\n旧帖的回复和收藏。"
+    }
+  ],
+  "events": [
+    {
+      "event": "original.visible",
+      "actor": "Alice",
+      "t": 0.05569911003112793,
+      "frame": 2,
+      "box": {
+        "x": 742,
+        "y": 107,
+        "width": 736,
+        "height": 295.390625
+      },
+      "postId": "film5-initial-post",
+      "commentId": "film5-original-feedback",
+      "priorShareLinkSaved": true,
+      "zhouSaved": true
+    },
+    {
+      "event": "delete.more",
+      "actor": "Alice",
+      "t": 3.8677992820739746,
+      "frame": 97,
+      "box": {
+        "x": 1426,
+        "y": 127,
+        "width": 44,
+        "height": 44
+      },
+      "endFrame": 98
+    },
+    {
+      "event": "delete.request",
+      "actor": "Alice",
+      "t": 4.867699146270752,
+      "frame": 122,
+      "box": {
+        "x": 1348,
+        "y": 177,
+        "width": 116,
+        "height": 44
+      },
+      "endFrame": 123
+    },
+    {
+      "event": "delete.confirmation.visible",
+      "actor": "Alice",
+      "t": 4.914499044418335,
+      "frame": 123,
+      "box": {
+        "x": 700,
+        "y": 216,
+        "width": 520,
+        "height": 322.78125
+      }
+    },
+    {
+      "event": "delete.cancel",
+      "actor": "Alice",
+      "t": 10.367898941040039,
+      "frame": 260,
+      "box": {
+        "x": 1016,
+        "y": 470.78125,
+        "width": 68,
+        "height": 44
+      },
+      "endFrame": 261
+    },
+    {
+      "event": "cancel.original.preserved",
+      "actor": "Alice",
+      "t": 10.42159914970398,
+      "frame": 261,
+      "box": {
+        "x": 742,
+        "y": 107,
+        "width": 736,
+        "height": 295.390625
+      }
+    },
+    {
+      "event": "delete.more.again",
+      "actor": "Alice",
+      "t": 14.367599248886108,
+      "frame": 360,
+      "box": {
+        "x": 1426,
+        "y": 127,
+        "width": 44,
+        "height": 44
+      },
+      "endFrame": 361
+    },
+    {
+      "event": "delete.request.again",
+      "actor": "Alice",
+      "t": 14.73409914970398,
+      "frame": 369,
+      "box": {
+        "x": 1348,
+        "y": 177,
+        "width": 116,
+        "height": 44
+      },
+      "endFrame": 370
+    },
+    {
+      "event": "delete.confirm",
+      "actor": "Alice",
+      "t": 17.369899034500122,
+      "frame": 435,
+      "box": {
+        "x": 1096,
+        "y": 470.78125,
+        "width": 100,
+        "height": 44
+      },
+      "endFrame": 436
+    },
+    {
+      "event": "all.deleted_post.absent",
+      "actor": "Alice",
+      "t": 17.41659927368164,
+      "frame": 436,
+      "box": null,
+      "postId": "film5-initial-post",
+      "renderedCount": 0
+    },
+    {
+      "event": "actor.zhou.visible",
+      "actor": "小周",
+      "t": 22.069499254226685,
+      "frame": 552,
+      "box": {
+        "x": 0,
+        "y": 0,
+        "width": 1920,
+        "height": 44
+      }
+    },
+    {
+      "event": "filter.open",
+      "actor": "小周",
+      "t": 25.87399911880493,
+      "frame": 647,
+      "box": {
+        "x": 1400.03125,
+        "y": 56,
+        "width": 69.96875,
+        "height": 40
+      },
+      "endFrame": 648
+    },
+    {
+      "event": "filter.我的收藏",
+      "actor": "小周",
+      "t": 26.240199089050293,
+      "frame": 657,
+      "box": {
+        "x": 1326,
+        "y": 194,
+        "width": 138,
+        "height": 44
+      },
+      "endFrame": 657
+    },
+    {
+      "event": "saved.old_deleted.visible",
+      "actor": "小周",
+      "t": 26.28589916229248,
+      "frame": 658,
+      "box": {
+        "x": 742,
+        "y": 107,
+        "width": 736,
+        "height": 155.390625
+      },
+      "postId": "film5-initial-post",
+      "bodyVisible": false,
+      "commentEditorVisible": false
+    },
+    {
+      "event": "old_link.open",
+      "actor": "小周",
+      "t": 30.036999225616455,
+      "frame": 751,
+      "box": null,
+      "method": "browser navigation to the exact previously copied URL"
+    },
+    {
+      "event": "old_link.deleted.visible",
+      "actor": "小周",
+      "t": 30.14189910888672,
+      "frame": 754,
+      "box": {
+        "x": 742,
+        "y": 107,
+        "width": 736,
+        "height": 155.390625
+      },
+      "postId": "film5-initial-post",
+      "bodyVisible": false,
+      "commentEditorVisible": false
+    },
+    {
+      "event": "actor.alice.visible",
+      "actor": "Alice",
+      "t": 35.04069900512695,
+      "frame": 877,
+      "box": {
+        "x": 0,
+        "y": 0,
+        "width": 1920,
+        "height": 44
+      }
+    },
+    {
+      "event": "source.group.open",
+      "actor": "Alice",
+      "t": 35.383299112319946,
+      "frame": 885,
+      "box": {
+        "x": 12,
+        "y": 305.1875,
+        "width": 276,
+        "height": 62
+      },
+      "endFrame": 886
+    },
+    {
+      "event": "source.readonly.visible",
+      "actor": "Alice",
+      "t": 35.488099336624146,
+      "frame": 888,
+      "box": {
+        "x": 750,
+        "y": 666.375,
+        "width": 720,
+        "height": 130.515625
+      },
+      "sourceId": "seed:design:11"
+    },
+    {
+      "event": "source.original_comment.visible",
+      "actor": "Alice",
+      "t": 35.49869918823242,
+      "frame": 888,
+      "box": {
+        "x": 750,
+        "y": 816.890625,
+        "width": 720,
+        "height": 127.5625
+      },
+      "commentId": "film5-original-feedback",
+      "text": "设计评审群 · Recap\n群里对齐了 memory 架构：per-agent + 共享 blackboard，Code 预估 2 天，明早过原型。\n小周\n这份小结我已看过。\n回复"
+    },
+    {
+      "event": "new_progress.focus",
+      "actor": "Alice",
+      "t": 42.366799116134644,
+      "frame": 1060,
+      "box": {
+        "x": 786,
+        "y": 1014,
+        "width": 600,
+        "height": 40
+      },
+      "endFrame": 1061
+    },
+    {
+      "event": "new_progress.first.sent",
+      "actor": "Alice",
+      "t": 43.44979929924011,
+      "frame": 1087,
+      "box": null,
+      "text": "新的进展：键盘导航检查已完成。"
+    },
+    {
+      "event": "new_progress.second.focus",
+      "actor": "Alice",
+      "t": 47.38309931755066,
+      "frame": 1185,
+      "box": {
+        "x": 786,
+        "y": 1014,
+        "width": 600,
+        "height": 40
+      },
+      "endFrame": 1186
+    },
+    {
+      "event": "new_progress.second.sent",
+      "actor": "Alice",
+      "t": 48.55249905586243,
+      "frame": 1214,
+      "box": null,
+      "text": "下一步补充焦点顺序和错误提示的验证。"
+    },
+    {
+      "event": "summary.request",
+      "actor": "Alice",
+      "t": 52.38249921798706,
+      "frame": 1310,
+      "box": {
+        "x": 730,
+        "y": 962,
+        "width": 93,
+        "height": 36
+      },
+      "endFrame": 1311
+    },
+    {
+      "event": "summary.busy.visible",
+      "actor": "Alice",
+      "t": 52.429999113082886,
+      "frame": 1311,
+      "box": {
+        "x": 730,
+        "y": 962,
+        "width": 90.390625,
+        "height": 36
+      }
+    },
+    {
+      "event": "new_card.unpublished.visible",
+      "actor": "Alice",
+      "t": 53.13619899749756,
+      "frame": 1329,
+      "box": {
+        "x": 750,
+        "y": 791.828125,
+        "width": 720,
+        "height": 168.0625
+      },
+      "sourceId": "msg:mxem7whb:3"
+    },
+    {
+      "event": "new_card.publish",
+      "actor": "Alice",
+      "t": 57.36599922180176,
+      "frame": 1435,
+      "box": {
+        "x": 1355,
+        "y": 885.890625,
+        "width": 103,
+        "height": 36
+      },
+      "endFrame": 1436
+    },
+    {
+      "event": "new_post.persisted",
+      "actor": "Alice",
+      "t": 57.42289900779724,
+      "frame": 1436,
+      "box": {
+        "x": 750,
+        "y": 791.828125,
+        "width": 720,
+        "height": 168.0625
+      },
+      "postId": "pe57ae8d6-71eb-4915-bc51-7de8cdd6dc4e",
+      "sourceId": "msg:mxem7whb:3",
+      "oldPostId": "film5-initial-post"
+    },
+    {
+      "event": "new_post.view",
+      "actor": "Alice",
+      "t": 61.36579918861389,
+      "frame": 1535,
+      "box": {
+        "x": 1367,
+        "y": 885.890625,
+        "width": 91,
+        "height": 36
+      },
+      "endFrame": 1536
+    },
+    {
+      "event": "new_post.visible",
+      "actor": "Alice",
+      "t": 61.41379928588867,
+      "frame": 1536,
+      "box": {
+        "x": 742,
+        "y": 107,
+        "width": 736,
+        "height": 185
+      },
+      "postId": "pe57ae8d6-71eb-4915-bc51-7de8cdd6dc4e"
+    },
+    {
+      "event": "filter.open",
+      "actor": "小周",
+      "t": 67.37509894371033,
+      "frame": 1685,
+      "box": {
+        "x": 1400.03125,
+        "y": 56,
+        "width": 69.96875,
+        "height": 40
+      },
+      "endFrame": 1686
+    },
+    {
+      "event": "filter.我的收藏",
+      "actor": "小周",
+      "t": 67.74179887771606,
+      "frame": 1694,
+      "box": {
+        "x": 1326,
+        "y": 194,
+        "width": 138,
+        "height": 44
+      },
+      "endFrame": 1695
+    },
+    {
+      "event": "saved.still_points_to_original",
+      "actor": "小周",
+      "t": 67.78759908676147,
+      "frame": 1695,
+      "box": {
+        "x": 742,
+        "y": 107,
+        "width": 736,
+        "height": 155.390625
+      },
+      "postId": "film5-initial-post",
+      "bodyVisible": false,
+      "commentEditorVisible": false
+    },
+    {
+      "event": "old_link.reopen",
+      "actor": "小周",
+      "t": 72.03569912910461,
+      "frame": 1801,
+      "box": null,
+      "method": "browser navigation to the exact previously copied URL"
+    },
+    {
+      "event": "old_link.still_points_to_original",
+      "actor": "小周",
+      "t": 72.11249923706055,
+      "frame": 1803,
+      "box": {
+        "x": 742,
+        "y": 107,
+        "width": 736,
+        "height": 155.390625
+      },
+      "postId": "film5-initial-post",
+      "bodyVisible": false,
+      "commentEditorVisible": false
+    },
+    {
+      "event": "filter.open",
+      "actor": "小周",
+      "t": 77.3660991191864,
+      "frame": 1935,
+      "box": {
+        "x": 1400.03125,
+        "y": 56,
+        "width": 69.96875,
+        "height": 40
+      },
+      "endFrame": 1936
+    },
+    {
+      "event": "filter.全部",
+      "actor": "小周",
+      "t": 77.73289895057678,
+      "frame": 1944,
+      "box": {
+        "x": 1326,
+        "y": 106,
+        "width": 138,
+        "height": 44
+      },
+      "endFrame": 1945
+    },
+    {
+      "event": "new_post.no_old_relations",
+      "actor": "小周",
+      "t": 77.8026990890503,
+      "frame": 1946,
+      "box": {
+        "x": 742,
+        "y": 107,
+        "width": 736,
+        "height": 163.390625
+      },
+      "postId": "pe57ae8d6-71eb-4915-bc51-7de8cdd6dc4e",
+      "oldPostId": "film5-initial-post",
+      "replyCount": 0,
+      "saved": false
+    },
+    {
+      "event": "recording.end",
+      "actor": "小周",
+      "t": 86.03729891777039,
+      "frame": 2151,
+      "box": {
+        "x": 742,
+        "y": 107,
+        "width": 736,
+        "height": 163.390625
+      }
+    }
+  ],
+  "observedIds": {
+    "p1": "film5-initial-post",
+    "r1": "seed:design:11",
+    "m1": "film5-original-feedback",
+    "originalSummary": "群里对齐了 memory 架构：per-agent + 共享 blackboard，Code 预估 2 天，明早过原型。",
+    "oldLinkSha256": "33e2efa616995b13ecd6aad2af10fc520ce23952884d58ad36a4089b015d7430",
+    "r2": "msg:mxem7whb:3",
+    "p2": "pe57ae8d6-71eb-4915-bc51-7de8cdd6dc4e"
+  },
+  "source": {
+    "prototype": "preview.html",
+    "prototypeSha256": "2cffd8f34a72f15f7e2988306a717bd7e0927b89acbe22da57464271a900b10e",
+    "planSha256": "2fa0c3a8c645e261b9a3036c5ebcaaf2f3775bb16bf2cdf35bd7e8dd2898c17a",
+    "recordingScriptSha256": "e4a0ce182cf95e03ac5c1c36167cb989b9f254222d741bb5d1c993f0eb87a7e6",
+    "mode": "real CDP capture",
+    "camera": "fixed full viewport",
+    "roleHandoff": "actual Alice and Zhou pages in the same isolated browser",
+    "offlineBoundary": "same-browser prototype state; no remote revocation service",
+    "assetSha256": "a93224af46806ae43de62a58154e91385d17ae486fa6a106cfc545d876d66e73",
+    "capturedFrames": 3527
+  },
+  "pageErrors": []
+}
