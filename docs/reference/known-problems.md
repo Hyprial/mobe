@@ -189,7 +189,7 @@
 | KP-212 | `org.join` 不验证加入者的 OIDC 身份：加入证明的两端已实现，尚未接线；权威端比较的是自报的 owner | 已分期（Org Cell C 片接线，依赖 UID 邀请栈）；接线前只把邀请发给可信设备 |
 | KP-214 | 运行时守卫在 actor turn 内观测到 7 处阻塞等待（8 行），尚未做环分析 | 已入 only-out 基线，环分析排在 KP-213 修复之后 |
 | KP-216 | org join 重试用例偶发在重试之前就抛出 `not-a-member: supplier went offline` | 已修（(b) 产品修复；(a) 用例不再依赖真实时钟） |
-| KP-218 | OrgFS 远端准入契约测试 `_pair` 偶发 `no-holder-online`：首次 join 可能赶在 owner 的空间同步建立之前 | 暂不修，候选机理与 KP-283 同类、未证；机理验证排在 KP-210 之后，再出现时取证 |
+| KP-218 | OrgFS 远端准入契约测试 `_pair` 偶发 `no-holder-online`：首次 join 可能赶在 owner 的空间同步建立之前 | 机理已证、已修（只改测试：两个 `_pair` 首次 join 前等 owner 的空间同步，`7a07f18825`） |
 | KP-223 | 跨设备模型服务授权依赖 Magpie 授权方在转发路径上严格鉴权，撤销与到期能否生效未证明 | 已关闭（负责人 2026-12-07：模型服务的授权由 mobe service grant 负责，Magpie key 不作授权边界，不需要上游约定；已知后果见正文） |
 | KP-224 | `service.grant` 与同端口的 `network.unexpose` 并发时，grant 可能在撤销之后写入，端口以同一 kind 重新暴露后该 grant 重新生效 | 暂不修（读码推断，未复现）；unexpose 后按端口核对 grant |
 | KP-234 | 并发 `agent start` 不同 agent 时误报 `AGENT_VERSION_CONFLICT` 并丢失 `lastSessionId` | 已修复（快照交换改为按 agent 判定；8 路并发启动回归测试） |
@@ -210,7 +210,7 @@
 | KP-270 | 登录刷新在锁外读凭据、发请求，并发两次会重放同一 refresh token | 修复中（本 PR：读→请求→写回整段持身份事务锁） |
 | KP-271 | issuer 已轮换但应答未写回时，本机留着旧 refresh token | 修复中（本 PR：刷新意图 + 请求预算与短链展示解耦） |
 | KP-274 | daemon 换代后重放登出会新开一次登出 | 已修复（登出 `operationKey` 跨代返回既有结果） |
-| KP-275 | CLI 进程内仍有 OIDC 刷新（`mobe org member invite` 的短链） | 待修（另起 ⑤ 迁入 daemon） |
+| KP-275 | CLI 进程内仍有 OIDC 刷新（`mobe org member invite` 的短链） | 修复中（⑤ L1 已迁入 daemon；L2 删除剩余的 CLI 刷新包装） |
 | KP-276 | 设备 tailnet 重试测试 `test_post_send_interrupt_…[KeyboardInterrupt-retire]` 偶发 `AUTHORITY_UNAVAILABLE`：夹具登记阶段对本机假 authority 的 TLS 握手未在 1 s 内完成 | 暂不修，只登记（t1rd 2026-12-08）；机理未查，再出现时取证 |
 | KP-280 | 隔离 `HOME` 下 `mobe doctor` 恒为退出码 1：`daemon-service` 按契约报 `service-account-home-mismatch` | 不修（按契约设计；隔离环境按 `--json` 的逐项检查判定） |
 | KP-281 | 交互式 Codex 成员刚退出就恢复，偶发 `AGENT_ALREADY_RUNNING`：harness actor 先发应答、后发布状态投影 | 已修复（预检看到同成员 running 时先确认观测；原因已更正，见条目） |
@@ -2278,14 +2278,16 @@
 
 ## KP-218 OrgFS 远端准入契约测试 `_pair` 偶发 `no-holder-online`：首次 join 可能赶在 owner 的空间同步建立之前
 
-- 用例 `tests/daemon/orgfs/contracts/multinode/test_remote_admission.py::test_writes_of_a_member_removed_while_apart_do_not_change_the_owner[state]`。
+- 用例 `tests/daemon/orgfs/contracts/multinode/test_remote_admission.py::test_writes_of_a_member_removed_while_apart_do_not_change_the_owner[state]`。同一文件的 `test_a_read_only_member_cannot_change_the_owner_state[state]` 和 `multinode/test_convergence.py` 的 7 个用例经过同一种 `_pair`，有同样的风险。
 - 现象：辅助函数 `_pair` 在 `owner.facade.create_space` 和 `invite` 之后立即调用 `member.facade.join`，这次 join 抛出 `OrgFsError: no-holder-online: no holder of the space is online`（经 `composition/lifecycle.py` 的 `_ask_lifecycle` 转抛），用例在写入和分区之前就失败了。
 - 依据：2026-12-07 #415（不改 OrgFS）的 Gate `47940295532` 第 1 次尝试，`pytest (4)` job `147051966690`，头 `369092df9be1`：本分片 1 failed、9071 passed。
 - 本地对照（2026-12-07，Linux 本机，dev `bf80fa7b0a`，隔离的 home、临时目录与网络命名空间，无代理变量，不写字节码）：整个文件（3 个用例，其中一个是 strict xfail）串行跑 20 遍，每遍 2 passed、1 xfailed，合计 40 passed、20 xfailed、0 failed；`-n 4` 跑 10 遍，合计 20 passed、10 xfailed、0 failed。失败的用例 30 次全部通过，没有复现。登记前另有一次本机对照，3/3 通过。
-- 候选机理（未证）：`_pair` 与 KP-283 修复前的 `_joined` 是同一种写法，join 前没有等 owner 回答 holder 查询所用的空间同步建立；负载下 join 先到时，成员端按设计报 `no-holder-online`。与 KP-283、KP-230、KP-232 同类。本条没有做注入验证，不能据此认定。
-- 影响：已观察到的只有这一个测试。产品侧 join 是否会因同一时序失败为 UNKNOWN；按 KP-283 的结论，没有在线 holder 时 join 失败本身符合设计。
-- 规避：CI 上重跑失败的作业。
-- 决定：暂不修（2026-12-07）。机理验证排在 KP-210 之后；再次出现时取证（失败那次的耗时、owner 端空间同步是否已建立），确认机理后再决定是否按 KP-283 的做法只改测试。不靠放宽断言或只加大超时来消除失败。
+- 原因（2026-12-08 已证）：owner 回答成员 holder 查询所用的常驻空间同步，由 post-commit 网络效果（`document/coordinator/commit.py` 的 `_execute_network_effect` → `_mesh`）在 owner 的 lifecycle actor 上异步建立，`invite` 不等它。`_pair` 紧接着 join；owner 的同步还没建时，成员的 `sync_from` 立刻得到「supplier did not answer」，`_fill_joined_space` 抛出默认的 `no-holder-online: no holder of the space is online`，即 CI 的文本。与 KP-283、KP-230、KP-232 同类。
+- 机制验证（2026-12-08，Linux 本机，每组整个文件串行，umask 0022，不写字节码，无代理变量；探针是仓库外的 pytest 插件，只在 owner 的 `_create_mesh_sync` 前睡 2.0 s）：CI 源码树（`369092df9b`）不注入 10 遍中 10 遍「2 passed, 1 xfailed」，注入后 10 遍中 10 遍「2 failed, 1 xfailed」；removed 用例的 E 行和整条帧 `:92 > :31 > model.py:301 > spaces.py:251 > lifecycle.py:467 > lifecycle.py:364` 10/10 与 CI 逐字一致；成员第一次查询得到「supplier did not answer」30/30，查询时 owner 的同步未建 30/30。dev `6b502332fa` 上注入 10/10 同样失败。同样的延迟只加在成员节点：10/10 全过。join 前先断言 owner 的同步已建、延迟不变：10/10 全过，余量为负 0/30。不注入时的自然余量（30 次 join）：min 0.009 s、median 0.011 s、max 0.023 s，没有负值。
+- 修复验证（2026-12-08，基 `17a8c900d3`，同样的探针）：修复前 `test_remote_admission.py` 10 遍中 10 遍「2 failed, 1 xfailed, 2 warnings」，`test_convergence.py` 10 遍中 10 遍「7 failed, 2 warnings」，共 90 条 E 行，全是上面的 CI 文本，第一帧都是 `_pair` 里的 join（第 31 行）。修复（`7a07f18825`）后注入 10 遍中 10 遍「2 passed, 1 xfailed, 2 warnings」与「7 passed, 2 warnings」；不注入各 10 遍「2 passed, 1 xfailed, 2 warnings」与「7 passed, 2 warnings」。
+- 影响：只影响 `multinode/` 下经过 `_pair` 的用例。产品行为符合设计：没有在线 holder 时，join 应当失败。
+- 规避：修复后不再需要；修复前在 CI 上重跑失败的作业。
+- 决定：已修复（2026-12-08 裁定只改测试）。两个 `_pair` 在第一次 join 前先断言 `owner.runtime._mesh(space.space_id) is not None`，写法同 KP-283 修复后的 `members/test_members.py`；不改产品的 holder 查询语义，不靠放宽断言或加大超时。
 - 负责人：org-cell 线。
 
 ## KP-220 pytest shard 1 在 99% 时超时，缺少四个用例的完成记录
@@ -2622,7 +2624,7 @@
 - 影响：BetterAuth（`@better-auth/oauth-provider` 1.7.28，`refreshTokenReuseInterval` 为默认 0）对已轮换 token 的第二次使用回 `invalid_grant`，并按 `(clientId, userId)` 吊销该用户在 `mobe` 客户端下的全部 refresh token，所有设备都要重新登录。现实触发路径是 `mobe org member invite`：短链线程在 3 s 后被放弃但刷新仍在后台跑，用户再发一次邀请即形成并发。
 - 规避：修复前避免短时间内连续执行邀请命令。
 - 决定：修复中。读凭据、discovery、token 请求、写回整段在 `IdentityTransactionLock` 内进行；等锁有上限（`lock_timeout` 默认 10 s，且不超过调用方预算），拿不到锁时报 `CREDENTIAL_BUSY`，不发任何请求。写回前的比较保留为最后一道防线；比较不一致时报 `CREDENTIAL_WRITE_CONFLICT`，不静默丢弃。持锁时长从原来的毫秒级变为一次网络往返，最长约 30 s；期间以 `timeout=0` 取锁的首次运行身份栅栏和 bootstrap 锁会直接失败，属已知代价。
-- 依据：`tests/shell/login/refresh/test_single_flight.py`，假 issuer 按 BetterAuth 语义实现单次使用、轮换和重放后整族吊销。修复前两路并发时 issuer 收到 `['rt-0', 'rt-0']`；修复后收到两个不同的值，本地与 issuer 当前值一致，没有整族吊销。锁在同一进程的线程之间也互斥，只在 macOS 上实测过；Linux 由公开 CI 覆盖，Windows 未测。
+- 依据：`tests/shell/login/refresh/test_single_flight.py`，假 issuer 按 BetterAuth 语义实现单次使用、轮换和重放后整族吊销。修复前两路并发时 issuer 收到 `['rt-0', 'rt-0']`；修复后收到两个不同的值，本地与 issuer 当前值一致，没有整族吊销。⑤ L1（2026-12-08）把邀请短链的刷新迁进 daemon 后，现实触发路径变成 daemon 内的线程互斥：`tests/daemon/identity/invite_short_link/test_refresh_semantics.py` 钉住两个并发短链、短链与 mint 并发时发出的 refresh token 不同，锁忙时什么都不发。锁在同一进程的线程之间也互斥，只在 macOS 上实测过；Linux 由公开 CI 覆盖，Windows 未测。
 - 负责人：User Cell 身份线。
 
 ## KP-271 issuer 已轮换但应答未写回时，本机留着旧 refresh token
@@ -2631,7 +2633,7 @@
 - 影响：与 KP-270 相同，下次刷新会触发整族吊销，该用户所有设备都要重新登录；用户只看到“短链不可用”。
 - 规避：修复前遇到短链超时后，在本机重新登录一次，不再用旧值刷新。
 - 决定：修复中，分两部分。(1) token 请求有自己的预算（30 s），短链的 3 s 只决定是否显示短链；刷新在独立线程跑，首次刷新时注册退出钩子，CLI 输出结果后在退出前最多再等 30 s，等刷新写回。(2) 发请求前把要花掉的 token 的 SHA-256（不存 token 本身）持久写进 `secrets/refresh-intent.json`。只有应答能证明结果时才删除：写回成功、确实未轮换，或 4xx 的 OAuth 错误 JSON。传输错误、5xx、非 JSON 应答和写盘失败都保留意图。下次刷新若发现意图仍指向当前 token，不再发送，报 `REFRESH_INTERRUPTED` 并提示 `mobe login`；邀请命令把它显示为 `SHORT_LINK_RELOGIN_REQUIRED`。意图指向别的 token（新登录或已写回）时视为过期并删除。discovery 失败时还没写意图，离线不会废掉本机登录。代价：issuer 前面的网关返回一次 5xx，本机也要重新登录。
-- 依据：`tests/shell/login/refresh/`。应答丢失、5xx、写盘失败三种情况下，第二次刷新不发请求，issuer 只收到一次，没有整族吊销。慢响应按比例缩小到 0.5 s 预算、1.0 s 应答，在进程内和真实 CLI 子进程里都验证了本地最终等于 issuer 当前值。修复前这些用例全部按断言失败。BetterAuth 1.7.28 支持 `refreshTokenReuseInterval`：在这个秒数内，用已轮换 token 发同样的请求会拿回存档的同一份应答，可从服务端缓解本问题。本仓库的 BetterAuth 配置未设置该项（为 0），本修复不依赖也不修改它。该结论只读了 dist 源码，未实测。
+- 依据：`tests/shell/login/refresh/`。应答丢失、5xx、写盘失败三种情况下，第二次刷新不发请求，issuer 只收到一次，没有整族吊销。慢响应按比例缩小到 0.5 s 预算、1.0 s 应答，在进程内和真实 CLI 子进程里都验证了本地最终等于 issuer 当前值。⑤ L1（2026-12-08）删除了 CLI 短链逻辑及其退出前等待，也删除了验证它的 `tests/shell/invites/test_shortlink.py` 与 `tests/shell/login/refresh/test_shortlink_budget.py`：短链改由 daemon 刷新，刷新线程在常驻进程里跑完 30 s 预算并写回，不再需要退出钩子。对应用例迁到 `tests/daemon/identity/invite_short_link/`：`test_budget_and_proxy.py` 的慢响应（0.5 s 显示预算、1.0 s 应答，之后本地等于 issuer 当前值），`test_refresh_semantics.py` 的应答丢失与 5xx（首次即 `SHORT_LINK_RELOGIN_REQUIRED`，第二次不重放）。修复前这些用例全部按断言失败。BetterAuth 1.7.28 支持 `refreshTokenReuseInterval`：在这个秒数内，用已轮换 token 发同样的请求会拿回存档的同一份应答，可从服务端缓解本问题。本仓库的 BetterAuth 配置未设置该项（为 0），本修复不依赖也不修改它。该结论只读了 dist 源码，未实测。
 - 负责人：User Cell 身份线。
 
 ## KP-280 隔离 `HOME` 下 `mobe doctor` 恒为退出码 1：`daemon-service` 按契约报 `service-account-home-mismatch`
@@ -2700,7 +2702,7 @@
 - 影响：本机登录被换成不可用或外来的 refresh token，之后刷新失败或要求重新登录。旧版 CLI 登录客户端（`core/app/login/oidc.py`）早已以 `follow_redirects=False` 打开，CLI 刷新不受影响；受影响的是 daemon 内经身份凭据服务的 mint 与设备码登录。
 - 规避：无需用户操作；修复前 issuer 源不应返回重定向。
 - 决定：已修复（t1rd 2026-12-08）。`OidcClient` 一律不跟随重定向，3xx 报 `ISSUER_UNREACHABLE`，重定向目标不会被访问。token 请求收到 3xx 时按「结果未知」处理：refresh 意图保留，下次刷新报 `REFRESH_INTERRUPTED` 要求重新登录（与 KP-271 一致）。「验签前写回轮换值」保持不变：issuer 一旦轮换，旧值在服务端已作废，不写回只会丢掉登录；理由写在 `credentials/mint.py` 文件头。成员端 mint 在 refresh 意图已落盘后失败（token 3xx、5xx、超时、应答丢失）时，首次即报 `NotLoggedIn("relogin-required")` 要求重新登录，不再先报「稍后重试」：依据 KP-271 的意图语义，下一次必是 `REFRESH_INTERRUPTED`（t1rd 2026-12-08）；意图未落盘的失败（discovery 失败含 3xx、连不上、锁忙）仍是 `IssuerUnavailable`。CLI 刷新也已走同一客户端（步骤 ④ 删除了旧 CLI 客户端，t1rd 2026-12-08 Q1），3xx 同样报 `ISSUER_UNREACHABLE`。
-- 依据：`tests/daemon/identity/oidc_client/test_no_redirect.py`：discovery 与 token 请求遇 302 都报错且重定向目标未被访问；mint 经 token 端点 302 时失败，本机 refresh 仍是原值。修复前三条按断言失败。CLI 刷新见 `tests/shell/login/oidc_merge/test_refresh_redirect.py`。mint 映射见 `tests/daemon/identity/org_join_mint/test_mint_errors.py` 的 `test_token_redirect_is_relogin_required`、`test_token_timeout_is_relogin_required`、`test_server_error_is_relogin_required`、`test_lost_answer_is_never_replayed` 与 `test_discovery_redirect_is_issuer_unavailable`。
+- 依据：`tests/daemon/identity/oidc_client/test_no_redirect.py`：discovery 与 token 请求遇 302 都报错且重定向目标未被访问；mint 经 token 端点 302 时失败，本机 refresh 仍是原值。修复前三条按断言失败。CLI 刷新见 `tests/shell/login/oidc_merge/test_refresh_redirect.py`（⑤ L2 随 CLI 刷新包装删除）；daemon 内的邀请短链见 `tests/daemon/identity/invite_short_link/test_refresh_semantics.py` 的 `test_kp273_a_token_redirect_is_not_followed_and_is_relogin`，`/j` 自身的 3xx 见 `test_outcomes.py` 的 `test_a_redirect_is_refused_and_the_token_is_not_forwarded`。mint 映射见 `tests/daemon/identity/org_join_mint/test_mint_errors.py` 的 `test_token_redirect_is_relogin_required`、`test_token_timeout_is_relogin_required`、`test_server_error_is_relogin_required`、`test_lost_answer_is_never_replayed` 与 `test_discovery_redirect_is_issuer_unavailable`。
 - 负责人：User Cell 身份线。
 
 ## KP-284 cli-blackbox 的 live doctor 检查只认三态与退出码 0/1，产品 doctor 有第四态 `unknown` 与退出码 10
@@ -2748,8 +2750,11 @@
 - 现象：`mobe org member invite` 生成短链时，CLI 进程经 `core/app/invites/shortlink.py` 调 `core/app/login/flow.py::refresh_access_token`，在 CLI 进程里读本机凭据，并向 issuer 发 discovery 与 refresh grant。步骤 ④ 之后它用的是身份凭据服务里唯一的 OIDC 客户端，但仍在 CLI 进程里运行。登录、重登、登出、mint 与吊销都已是 daemon 操作。
 - 影响：与「daemon 拥有业务逻辑，CLI 只请求与呈现」的裁定不一致。CLI 进程需要读凭据和访问 issuer；代理由 CLI 自己的环境推导，而不是 daemon 的环境；刷新在后台线程跑，CLI 退出时最多再等 30 s（KP-271）。
 - 规避：无需用户操作。刷新仍持身份事务锁、写刷新意图，与 daemon 内的刷新互斥，不会重放同一 refresh token（KP-270、KP-271）。
-- 决定：另起 ⑤ 迁入 daemon（t1rd 2026-12-08）：新增 daemon 方法并同步契约，CLI 改为请求。④ 只登记现状。
-- 依据：施工图 ④ 的 Q3 裁定；调用链 `cli/commands/org/member/commands.py` → `shortlink.py::_access_token` → `flow.refresh_access_token`。
+- 决定：另起 ⑤ 迁入 daemon（t1rd 2026-12-08）。④ 只登记现状。⑤ 的裁定（t1rd 2026-12-08）：不新增 daemon 方法，短链并入 `org.invite` 的应答（`short`、`shortLinkReason`），默认开启；access token 不出 daemon 的凭据包。
+- 修复中（2026-12-08）：
+  - ⑤ L1 已迁入 daemon。daemon 在 `ipc_org_invite` 返回后、org actor 之外，经身份凭据端口的 `mint_invite_short_link` 刷新并 POST `/j`，只交回短链或 14 个固定原因码之一（契约 `contract/wire/org-invite-short-link.md`）。CLI 只透传并在 stderr 呈现原因码，不再读凭据，也不访问 issuer 与 `/j`；`core/app/invites/shortlink.py` 缩成只剩端点常量 `SHORT_LINK_ENDPOINT`（rename allowlist 只减不增，t257 2026-12-08）。
+  - L2 删除剩余的 CLI 刷新包装：`flow.refresh_access_token` 与 `IdentityCredentialService.refresh_access_token`。L1 末尾它们在 src 内已没有短链调用方，只剩测试使用。
+- 依据：施工图 ④ 的 Q3 裁定；原调用链 `cli/commands/org/member/commands.py` → `shortlink.py::_access_token` → `flow.refresh_access_token`。L1 的先红测试：`tests/daemon/identity/invite_short_link/`、`tests/daemon/org/invite_short_link/`、`tests/shell/invites/test_invite_daemon_short.py`（CLI 子进程绊线：不打开登录凭据，不发起任何网络连接）。
 - 负责人：BA 身份线。
 
 ## KP-276 设备 tailnet 重试测试 `test_post_send_interrupt_…[KeyboardInterrupt-retire]` 偶发 `AUTHORITY_UNAVAILABLE`：夹具登记阶段对本机假 authority 的 TLS 握手未在 1 s 内完成
