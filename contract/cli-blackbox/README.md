@@ -25,8 +25,12 @@ JSON output and exit semantics. It has no Node or Python package dependencies.
   isolated home's node id is only its `node-id` file, which the runner
   controls; an inherited `MOBE_NODE_ID` would let the check above start a real
   isolated daemon.
-- The default suite also runs ambient `ps`, `doctor`, and `targets`. These are
-  read-only observations of the currently installed TS daemon and network.
+- The default suite also runs live `daemon status`, `doctor`, `message targets`
+  and `host list`. They read a daemon the runner starts in its temporary home
+  (with a synthetic `node-id` sentinel, after the no-node-id check), never an
+  installed or production daemon. `ps` is retired; `daemon status --json`
+  carries only the daemon portion, and status refresh, forwarding and zenoh
+  counters are checked by `contract/daemon-lifecycle`.
 - Apart from the logout check below, the isolated checks (`--isolated-only`)
   never start a daemon: they never call `init`, `start`, `attach`, `down`,
   `upgrade`, track mutation, channel mutation, agent mutation, or inbox
@@ -105,14 +109,18 @@ home (KP-086). Check the selection before running, with the same
 ```
 
 The live checks are environmental schema checks: `doctor.ok` may be either
-true or false. In sealed schema v1 it means zero `fail` rows and every non-ok
-row must carry an executable action; in the legacy schema it equals the
-conjunction of check results. This keeps registry or network outages from being
-mistaken for a JSON contract regression.
+true or false. In sealed schema v1 every row has one of four statuses, `ok`,
+`warn`, `fail` or `unknown` (a check that could not be asked at all; it never
+counts as `ok`). `summary` always counts all four, every non-ok row must carry
+an executable action, and the exit status (also reported as `exitCode`) is 1
+when any row fails, otherwise 10 when any row is `unknown`, otherwise 0.
+`doctor.ok` is true exactly when the exit status is 0. In the legacy schema
+`ok` equals the conjunction of check results and the exit is 0 or 1. This keeps
+registry or network outages from being mistaken for a JSON contract regression.
 
-Every command's exit status agrees with `ok`: `ok:false` exits 1 (doctor included,
-so a failing check row makes `doctor --json` exit 1), argument errors exit 2,
-and success exits 0.
+Every other command's exit status agrees with `ok`: `ok:false` exits 1,
+argument errors exit 2, and success exits 0. Doctor's 10 (incomplete: nothing
+failed but not every check could be asked) is the one documented exception.
 
 Interactive Codex credential failures expose the typed remediation envelope in
 [`codex-credential-preflight.md`](codex-credential-preflight.md).
