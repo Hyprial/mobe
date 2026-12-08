@@ -35,7 +35,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from mobe.daemon import AlarmEmitter
 from mobe.core.edge.adapters.platform.lark.contracts.reply_bridge import lark_reply_adapter
@@ -74,6 +74,10 @@ from mobe.core.edge.adapters.platform.lark.inbound.reconcile import (
 from mobe.core.edge.adapters.platform.lark.runtime.health import (
     DEFAULT_RECONCILE_LOOKBACK_SECONDS,
 )
+
+if TYPE_CHECKING:
+    from mobe.kernel import ActorHost
+
 OperatorNotifier = Callable[[str, str], bool]
 DEFAULT_INLINE_BACKFILL_SECONDS = 25.0
 
@@ -211,7 +215,7 @@ class LarkAdapter(
         utcnow: Callable[[], datetime] | None = None,
         org_context_path: Path | None = None,
         inline_backfill_budget: float | None = None,
-        actor_host: Any | None = None,
+        actor_host: ActorHost,
     ) -> None:
         if dead_letter_alert_threshold < 1:
             raise ValueError("dead-letter alert threshold must be positive")
@@ -264,9 +268,6 @@ class LarkAdapter(
             if self._logger is not None
             else None
         )
-        # P7: the worker entry creates one host per process; the inbound
-        # runtime borrows it. Standalone/test construction without a host
-        # keeps the custody's private-host fallback.
         self._inbound = LarkInboundRuntime(
             self._adapter_name,
             processor=self._process_inbound,

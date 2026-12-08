@@ -132,7 +132,7 @@ class LarkWorkerProcess:
         drainer: threading.Thread | None = None,
         control_socket: socket.socket | None = None,
         logger: Logger | None = None,
-        actor_host: ActorHost | None = None,
+        actor_host: ActorHost,
     ) -> None:
         self._process = process
         self._name = name
@@ -625,7 +625,7 @@ class LarkWorkerLauncher:
         command: Sequence[str] | None = None,
         env: Mapping[str, str] | None = None,
         startup_timeout: float = 20.0,
-        actor_host: ActorHost | None = None,
+        actor_host: ActorHost,
     ) -> None:
         self.mobe_home = Path(mobe_home)
         self.state_dir = Path(state_dir)
@@ -641,7 +641,7 @@ class LarkWorkerLauncher:
     @classmethod
     def from_environment(
         cls, *, mobe_home: Path, state_dir: Path, socket_path: Path,
-        config_store: PersistentConfigStore, actor_host: ActorHost | None = None,
+        config_store: PersistentConfigStore, actor_host: ActorHost,
     ) -> LarkWorkerLauncher:
         raw = os.environ.get("MOBE_LARK_WORKER_COMMAND")
         command = None
