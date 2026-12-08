@@ -13,11 +13,14 @@ custody facade's ``receive``, so same-node mail lands in the durable inbox,
 with the production ``CorrelatedInboxEventRouter``, hold policy, logger and a
 human-alarm leg, and the same ``InboxDeliveryIoAdapter`` PAC notifications
 use.  Presence is the production ``_LocalPresence`` over ``RegisteredRoutes``
-(the raw tokens a node publishes for its registered session routes), so a
-registered local actor is present, as on a real node.
+(the raw persona-route tokens a node publishes for its registered agents)
+and the ``AgentLiveness`` verdict, so a live local member is present, as on
+a real node.
 
-The initial session fixtures have existing managed identities and workspaces.
-They enter through the registry before a scenario attaches its OrgFS source.
+The initial agents have existing managed identities and workspaces.  They
+enter through the registry before a scenario attaches its OrgFS source, and
+come online as daemon-launched members (``bring_member_online``) holding the
+``SESSIONS`` refs, not as legacy ``session.register`` interactive sessions.
 The control goldens exercise new IPC creation after setup.
 
 Harness artifacts, i.e. recorded values that differ from a production home
@@ -84,6 +87,7 @@ from tests.support.orgfs_fakes.app import OrgFsWithMeta
 from tests.support.actor_hosts import new_actor_host
 from tests.support.runtime.cell_delivery import AdmittingCellDelivery
 from tests.support.pac import load_authored_workflow
+from tests.support.members import bring_member_online
 
 OWNER = "op"
 NODE = "node-1"
@@ -121,23 +125,29 @@ __all__ = [
 
 
 class RegisteredRoutes:
-    """The raw liveliness directory a registered daemon would publish.
+    """The raw liveliness directory a daemon publishes for its agents.
 
-    Production declares one actor liveliness token per registered session
-    route (``route_maintenance``); the real ``_LocalPresence`` then trusts
-    the node token and folds in the heartbeat-freshness verdict.  This
-    double answers the raw half from the application's own session table, so
-    a registered local actor is present exactly as it would be on a node.
+    Production declares one persona route per registered agent
+    (``_restore_persona_routes`` at start, ``_declare_persona_route`` on
+    create and settle), so the raw directory names every agent the node
+    keeps.  The real ``_LocalPresence`` then trusts the node token and takes
+    the ``interactive_liveness`` verdict (``AgentLiveness``), which a member
+    brought online with ``live=True`` answers from its interactive binding
+    and fresh heartbeat.  This double answers the raw half from the agent
+    registry, not from the interactive-session table.
     """
 
     def __init__(self, app: DaemonApplication) -> None:
         self._app = app
 
+    def _declared(self) -> frozenset[str]:
+        return frozenset(agent.uri for agent in self._app.agents.list())
+
     def online_actors(self) -> tuple[str, ...]:
-        return tuple(sorted(self._app._registered_interactive_actors()))
+        return tuple(sorted(self._declared()))
 
     def actor_online(self, actor: str) -> bool:
-        return actor in self._app._registered_interactive_actors()
+        return actor in self._declared()
 
     def online_mailboxes(self) -> tuple[str, ...]:
         return ()
@@ -434,18 +444,19 @@ def _write_home(home: Path) -> None:
     )
 
 
-def _register(app: DaemonApplication, name: str, root: Path) -> None:
-    app.handle(
-        "session.register",
-        {
-            "actor": name,
-            "sessionRef": SESSIONS[name],
-            "cwd": str(root / "work"),
-            "command": ["golden-carrier"],
-            "source": "claude-channel",
-            "runtime": "claude_interactive",
-        },
-    )
+def _bring_online(app: DaemonApplication, name: str, root: Path) -> None:
+    """Bring ``name`` up as a live interactive claude member in ``root/work``.
+
+    A daemon launch records the member's runtime facts and launch cwd on the
+    agent through ``_ensure_agent`` (``lifecycle_ops`` after a create,
+    ``_seed_agent_bindings`` on restart); ``bring_member_online`` writes only
+    the harness spec, the projected ref and the binding, so this step is
+    taken here as the launch takes it.
+    """
+
+    work = root / "work"
+    app._ensure_agent(name, harness="claude", interactive=True, cwd=str(work))
+    bring_member_online(app, name, SESSIONS[name], cwd=work, create=False, live=True)
 
 
 def build_golden_daemon(
@@ -572,7 +583,7 @@ def build_golden_daemon(
             assert run_user_agent_ensure(app) in (CREATED, PRESENT)
             assert bind_local_user_target(app)
         for name in SESSIONS:
-            _register(app, name, tmp_path)
+            _bring_online(app, name, tmp_path)
     except BaseException:
         close_golden_daemon(app)
         raise

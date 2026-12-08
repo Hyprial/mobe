@@ -21,7 +21,7 @@ from ..support import (
     FakeInbox,
     _close_application_domains as _close_application_domains,
     application,
-    register,
+    register_member,
 )
 
 
@@ -58,7 +58,7 @@ def test_an_over_budget_reply_summary_is_refused_and_leaves_the_request_pending(
 ) -> None:
     inbox = FakeInbox(_pending())
     app = application(tmp_path, inbox)
-    register(app)
+    register_member(app)
 
     with pytest.raises(DaemonRequestError) as error:
         _reply(app, summary="a" * 513)
@@ -72,7 +72,7 @@ def test_an_over_budget_reply_summary_is_refused_and_leaves_the_request_pending(
 def test_identical_reply_retries_join_one_receipt(tmp_path: Path) -> None:
     inbox = DurableReplyInbox(_pending())
     app = application(tmp_path, inbox)
-    register(app)
+    register_member(app)
 
     first = _reply(app, summary="S1")
     retried = _reply(app, summary="S1")
@@ -86,7 +86,7 @@ def test_identical_reply_retries_join_one_receipt(tmp_path: Path) -> None:
 def test_a_reply_retry_with_a_different_summary_conflicts(tmp_path: Path) -> None:
     inbox = DurableReplyInbox(_pending())
     app = application(tmp_path, inbox)
-    register(app)
+    register_member(app)
     assert _reply(app, summary="S1")["replied"] is True
 
     conflicted = _reply(app, summary="S2")
@@ -101,7 +101,7 @@ def test_a_reply_retry_with_a_different_summary_conflicts(tmp_path: Path) -> Non
 def test_a_reply_retry_with_different_text_conflicts(tmp_path: Path) -> None:
     inbox = DurableReplyInbox(_pending())
     app = application(tmp_path, inbox)
-    register(app)
+    register_member(app)
     assert _reply(app, summary="S1", message="first")["replied"] is True
 
     conflicted = _reply(app, summary="S1", message="second")
@@ -117,7 +117,7 @@ def test_a_reply_saves_the_original_id_in_its_payload(tmp_path: Path) -> None:
 
     inbox = DurableReplyInbox(_pending())
     app = application(tmp_path, inbox)
-    register(app)
+    register_member(app)
     assert _reply(app, summary="S")["replied"] is True
 
     (reply,) = inbox.submitted

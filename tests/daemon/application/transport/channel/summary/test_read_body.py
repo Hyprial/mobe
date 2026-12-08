@@ -27,6 +27,7 @@ from ..support import (
     pending_message,
     register,
     register_actor,
+    register_member,
 )
 
 READER = "agent:op:node-1:reader"
@@ -79,7 +80,7 @@ def _read(app, message_id: str, **extra: object) -> dict[str, object]:  # type: 
 
 def test_read_body_stamps_one_row_and_keeps_the_first_stamp(tmp_path: Path) -> None:
     app = durable_application(tmp_path)
-    register_actor(app, "reader")
+    register_member(app, "reader")
     _seed(app, message_id="x", summary="SX", body="BX")
     _seed(app, message_id="y", summary="SY", body="BY")
 
@@ -116,7 +117,7 @@ def test_read_body_stamps_one_row_and_keeps_the_first_stamp(tmp_path: Path) -> N
 
 def test_read_body_refuses_another_consumers_row_without_stamping(tmp_path: Path) -> None:
     app = durable_application(tmp_path)
-    register_actor(app, "reader")
+    register_member(app, "reader")
     _seed(app, message_id="theirs", recipient=DRIVER, sender=READER)
 
     with pytest.raises(DaemonRequestError) as error:
@@ -129,7 +130,7 @@ def test_read_body_refuses_another_consumers_row_without_stamping(tmp_path: Path
 
 def test_read_body_refuses_an_unknown_id(tmp_path: Path) -> None:
     app = durable_application(tmp_path)
-    register_actor(app, "reader")
+    register_member(app, "reader")
 
     with pytest.raises(DaemonRequestError) as error:
         _read(app, "no-such-message")
@@ -153,7 +154,7 @@ def test_read_body_keeps_the_existing_fence_codes(tmp_path: Path) -> None:
 
 def test_read_body_returns_a_consumed_row_read_only(tmp_path: Path) -> None:
     app = durable_application(tmp_path)
-    register_actor(app, "reader")
+    register_member(app, "reader")
     _seed(app, message_id="x", summary="SX", body="BX")
     assert app.handle(
         "message.ack", {"actor": "reader", "sessionRef": "session-1", "messageId": "x"}
@@ -174,7 +175,7 @@ def test_a_daemon_internal_forward_is_readable(
     """B1: a dispatch-coordinator forward is an ordinary readable row."""
 
     app = durable_application(tmp_path)
-    register_actor(app, "reader")
+    register_member(app, "reader")
     _seed(app, message_id="forward", sender=app._dispatch_service_actor)
 
     body = _read(app, "forward")
@@ -186,7 +187,7 @@ def test_a_daemon_internal_forward_is_readable(
 
 def test_owner_and_self_traffic_is_readable(tmp_path: Path) -> None:
     app = durable_application(tmp_path)
-    register_actor(app, "reader")
+    register_member(app, "reader")
     _seed(app, message_id="from-owner", sender="user:op")
     reader = app.agents.require("reader").uri
     _seed(app, message_id="self", sender=reader, recipient=reader)
@@ -217,7 +218,7 @@ def _ipc_read(app, params: dict[str, object]):  # type: ignore[no-untyped-def]
 def test_read_body_over_ipc_rejects_an_unauthenticated_caller(tmp_path: Path) -> None:
     inbox = FakeInbox(pending_message())
     app = application(tmp_path, inbox)
-    register(app)
+    register_member(app)
     app._sender_auth_enforced = True
     publisher = _CountingPublisher()
     app._fetch_receipt_publisher = publisher  # type: ignore[assignment]
@@ -235,7 +236,7 @@ def test_read_body_over_ipc_requires_a_fence_even_in_observe_mode(
 ) -> None:
     inbox = FakeInbox(pending_message())
     app = application(tmp_path, inbox)
-    register(app)
+    register_member(app)
     app._sender_auth_enforced = False
     publisher = _CountingPublisher()
     app._fetch_receipt_publisher = publisher  # type: ignore[assignment]
@@ -293,7 +294,7 @@ def test_read_body_over_ipc_rejects_a_superseded_fence(tmp_path: Path) -> None:
 def test_read_body_over_ipc_accepts_a_valid_worker_fence(tmp_path: Path) -> None:
     inbox = FakeInbox(pending_message())
     app = application(tmp_path, inbox)
-    register(app, "session-1")
+    register_member(app)
     publisher = _CountingPublisher()
     app._fetch_receipt_publisher = publisher  # type: ignore[assignment]
 
@@ -313,7 +314,7 @@ def test_owner_on_behalf_of_reads_only_the_named_consumers_body(
 ) -> None:
     inbox = FakeInbox(pending_message())
     app = application(tmp_path, inbox)
-    register(app, "session-1")
+    register_member(app)
 
     body = _ipc_read(
         app,

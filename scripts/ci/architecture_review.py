@@ -22,6 +22,10 @@
 # characters, so the 4096-character body cut never removes it. pr-hygiene requires the section exactly
 # when section_required is true, i.e. when this review would hand the PR to the model. The model may
 # still return split-required when implementation and normative changes are mixed.
+# Decision 2026-12-08: the PR API refreshes base.sha only when the PR is pushed, while GitHub recomputes
+# merge_commit_sha on the current base tip. gate_run therefore accepts a two-parent merge whose second
+# parent is the head and whose first parent is base.sha or lies in the history of the base branch tip
+# (compare behind_by 0). A failed ref or compare lookup counts as no gate run, never as an accept.
 """Trusted GitHub event driver. PR code is data: no PR checkout or artifact execution."""
 
 from __future__ import annotations
@@ -186,10 +190,24 @@ def gate_run(pull):
     merge = pull.get('merge_commit_sha')
     if not run or not merge:
         return None
-    parents = api('git/commits/' + merge)['parents']
-    if [parent['sha'] for parent in parents] != [pull['base']['sha'], pull['head']['sha']]:
+    parents = [parent['sha'] for parent in api('git/commits/' + merge)['parents']]
+    if len(parents) != 2 or parents[1] != pull['head']['sha']:
+        return None
+    if parents[0] != pull['base']['sha'] and not in_base_history(pull, parents[0]):
         return None
     return run, merge
+
+
+def in_base_history(pull, commit):
+    """Whether commit is in the history of the current tip of the PR's base branch; any lookup failure is False."""
+    try:
+        tip = api('git/ref/heads/' + quote(pull['base']['ref'], safe='/'))['object']
+        if tip['type'] != 'commit' or not all(re.fullmatch(r'[0-9a-f]{40}', sha) for sha in (commit, tip['sha'])):
+            return False
+        compare = api(f'compare/{commit}...{tip["sha"]}')
+        return compare['status'] in {'ahead', 'identical'} and compare['behind_by'] == 0
+    except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError):
+        return False
 
 
 def verified_generated(pull):

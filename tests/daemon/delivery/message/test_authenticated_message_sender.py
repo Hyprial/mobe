@@ -19,6 +19,7 @@ from mobe.core.edge.api.mcp import StatelessDaemonProxy, create_mcp_server
 from mobe.kernel import canonical_agent_uri
 from mobe.cli.commands.workflow.control import _WorkflowNotificationSender
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
+from tests.support.members import bring_member_online
 from mobe.cli.commands.common import support as _cli_support
 
 
@@ -59,7 +60,7 @@ class _LoopbackTransport(MemoryDeliveryTransport):
 
 
 def _assemble_app(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, legacy_sessions: bool = False
 ) -> tuple[DaemonApplication, InboxService, Path]:
     """A disposable application/state pair; no request reaches a live daemon."""
 
@@ -81,6 +82,17 @@ def _assemble_app(
     app._harnesses = _Harnesses()  # type: ignore[assignment]
     app.handle("agent.create", {"name": ACTOR_NAME})
     app.handle("agent.create", {"name": "reader"})
+    if legacy_sessions:
+        _register_legacy_sessions(app, workspace)
+        return app, inbox, workspace
+    for actor, session_ref in ((ACTOR_NAME, SESSION), ("reader", "session-reader")):
+        bring_member_online(app, actor, session_ref, cwd=workspace)
+    return app, inbox, workspace
+
+
+def _register_legacy_sessions(app: DaemonApplication, workspace: Path) -> None:
+    """The pre-S9 carrier registration that only the legacy-path tests still pin."""
+
     for actor, session_ref in ((ACTOR_NAME, SESSION), ("reader", "session-reader")):
         app.handle(
             "session.register",
@@ -93,7 +105,6 @@ def _assemble_app(
                 "runtime": "claude_interactive",
             },
         )
-    return app, inbox, workspace
 
 
 def _address(app: DaemonApplication, name: str) -> str:
@@ -124,7 +135,22 @@ def _close_app(app: DaemonApplication) -> None:
 def isolated_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """A disposable application/state pair; no request reaches a live daemon."""
 
-    app, inbox, _workspace = _assemble_app(tmp_path, monkeypatch)
+    yield from _seeded_app(tmp_path, monkeypatch, legacy_sessions=False)
+
+
+@pytest.fixture
+def legacy_session_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """The same pair with ``session.register`` carriers, for the legacy-path tests."""
+
+    yield from _seeded_app(tmp_path, monkeypatch, legacy_sessions=True)
+
+
+def _seeded_app(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, legacy_sessions: bool
+):
+    app, inbox, _workspace = _assemble_app(
+        tmp_path, monkeypatch, legacy_sessions=legacy_sessions
+    )
     try:
         pending = InboxMessage(
             message_id="pending-for-worker-b",
@@ -579,14 +605,14 @@ def test_rollout_defaults_to_observe(
 
 
 def test_registered_agent_claim_with_its_session_can_send(
-    isolated_app: DaemonApplication,
+    legacy_session_app: DaemonApplication,
 ) -> None:
-    result = isolated_app.handle(
+    result = legacy_session_app.handle(
         "message.send",
         {
             "from": ACTOR_NAME,
             "sessionRef": SESSION,
-            "to": [_reader(isolated_app)],
+            "to": [_reader(legacy_session_app)],
             "summary": "authenticated",
             "message": "authenticated",
         },
@@ -594,16 +620,16 @@ def test_registered_agent_claim_with_its_session_can_send(
     )
 
     assert result["ok"] is True
-    assert result["actingPrincipal"] == _actor(isolated_app)
+    assert result["actingPrincipal"] == _actor(legacy_session_app)
 
 
 def test_message_rejects_registered_session_after_liveness_release(
-    isolated_app: DaemonApplication,
+    legacy_session_app: DaemonApplication,
 ) -> None:
-    isolated_app._agent_liveness.release(ACTOR)
+    legacy_session_app._agent_liveness.release(ACTOR)
 
     with pytest.raises(DaemonRequestError) as refused:
-        isolated_app.handle(
+        legacy_session_app.handle(
             "message.send",
             {
                 "from": ACTOR,
@@ -621,13 +647,10 @@ def test_message_rejects_registered_session_after_liveness_release(
 def test_message_keeps_managed_worker_session_authority(
     isolated_app: DaemonApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    isolated_app.handle("agent.create", {"name": "managed"})
-    managed = _address(isolated_app, "managed")
-    monkeypatch.setattr(
-        isolated_app,
-        "_worker_session_ref",
-        lambda actor: "managed-session" if actor == managed else None,
+    managed = bring_member_online(
+        isolated_app, "managed", "managed-session", headless=True
     )
+    assert managed == _address(isolated_app, "managed")
 
     result = isolated_app.handle(
         "message.send",
@@ -645,15 +668,15 @@ def test_message_keeps_managed_worker_session_authority(
 
 
 def test_another_actors_session_cannot_authenticate_the_claim(
-    isolated_app: DaemonApplication,
+    legacy_session_app: DaemonApplication,
 ) -> None:
-    isolated_app.handle("agent.create", {"name": "worker-a"})
-    isolated_app.handle(
+    legacy_session_app.handle("agent.create", {"name": "worker-a"})
+    legacy_session_app.handle(
         "session.register",
         {
             "actor": "worker-a",
             "sessionRef": "session-worker-a",
-            "cwd": str(isolated_app.state_dir.parent / "workspace"),
+            "cwd": str(legacy_session_app.state_dir.parent / "workspace"),
             "command": ["test-carrier"],
             "source": "claude-channel",
             "runtime": "claude_interactive",
@@ -661,7 +684,7 @@ def test_another_actors_session_cannot_authenticate_the_claim(
     )
 
     with pytest.raises(DaemonRequestError) as refused:
-        isolated_app.handle(
+        legacy_session_app.handle(
             "message.send",
             {
                 "from": ACTOR,
