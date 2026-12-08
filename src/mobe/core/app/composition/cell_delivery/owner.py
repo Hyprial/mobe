@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from mobe.core.app.composition.cells import cell_runtime
 from mobe.core.app.user_key.ipc import signer_for
@@ -18,10 +18,11 @@ from mobe.core.edge.adapters.storage.user_delivery.interface import SqliteDelive
 from mobe.core.edge.adapters.transport.network.interface import (
     push_selected_route,
     selected_route_available,
+    selected_route_snapshot,
 )
-from mobe.core.runtime.ports.interface import HandoffError
-from mobe.identity import read_device_record
-from mobe.kernel import subject_cell_id
+from mobe.core.runtime.ports.interface import FencedBeforeAdmission, HandoffError
+from mobe.identity import read_device_record, read_login_generation
+from mobe.kernel import ipc_errors, subject_cell_id
 
 
 def local_signing_identity(app):
@@ -40,6 +41,30 @@ def local_signing_identity(app):
         record.public_key,
         record.private_key,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class LocalCopyPermit:
+    selection: ReceivingDevice
+    key_id: str
+    generation: int
+    route_snapshot: tuple
+
+
+@dataclass(slots=True)
+class _ReceiverInstallation:
+    receiver: OwnerDeviceDelivery | None = None
+
+
+def compose_owner_receiver(app, registry_for):
+    """Invalidate the previous admission before reading the new serving roster."""
+    installation = _ReceiverInstallation()
+    app._owner_device_installation = installation
+    receiver = OwnerDeviceDelivery(app, registry_for)
+    installation.receiver = receiver
+    if app._owner_device_installation is not installation:
+        raise HandoffError("receiver installation superseded")
+    return receiver
 
 
 class OwnerDeviceDelivery:
@@ -74,11 +99,14 @@ class OwnerDeviceDelivery:
             local_device,
         )
 
+    def _installed(self):
+        return self.app._owner_device_installation.receiver is self
+
     @property
     def receiver(self):
         registry = self.registry_for()
         if (
-            cell_runtime(self.app) is not self.runtime
+            not self._installed() or cell_runtime(self.app) is not self.runtime
             or registry.identity != self.runtime.identity
         ):
             raise HandoffError("serving device generation changed")
@@ -118,14 +146,16 @@ class OwnerDeviceDelivery:
         self, policy: ReceivingDevice, approvals: dict, *, expect_revision: int
     ):
         cell = self._cell()
-        self.receiver.check_initial(
-            cell, policy, expect_revision=expect_revision, approvals=approvals
+        replay = cell.revision == expect_revision + 1 and ReceivingDevice.from_cell(cell) == policy
+        before = (replace(cell, revision=expect_revision,
+                          params={k: v for k, v in cell.params.items() if k != "user.delivery"})
+                  if replay else cell)
+        self.receiver.check_initial(before, policy, expect_revision=expect_revision, approvals=approvals)
+        selected = cell if replay else self.runtime.update(
+            cell.cell_id, params={**cell.params, "user.delivery": policy.document()}, expect_revision=expect_revision,
         )
-        return self.runtime.update(
-            cell.cell_id,
-            params={**cell.params, "user.delivery": policy.document()},
-            expect_revision=expect_revision,
-        )
+        self.journal.install(policy.document(), (), local_key_id=approvals[self.device]["keyId"])
+        return selected
 
     def offer(self, successor: ReceivingDevice, *, expect_revision: int) -> dict:
         return self.receiver.offer(
@@ -172,8 +202,70 @@ class OwnerDeviceDelivery:
             or current.members != before.members
         ):
             raise HandoffError("local cell changed during handoff")
-        self.receiver.journal.install(successor.document(), rows)
+        self.journal.install(successor.document(), rows, local_key_id=self._key()[0])
         return current
+
+    def local_copy_permit(self, target: str) -> LocalCopyPermit | None:
+        """Read the live roster, committed selection and this receiver's installation."""
+        generation = read_login_generation(self.app.mobe_home)
+        if (generation is None or not self._installed()
+                or target != self.runtime.identity.authority or target.removeprefix("user:") != self.app._bound_inbox_uid()):
+            return None
+        try:
+            receiver = self.receiver
+            selection = receiver.local_selection(self._cell())
+        except HandoffError:
+            return None
+        device = read_device_record(self.app.mobe_home)
+        store = signer_for(self.app).store
+        if (device is None or not device.device_uid or device.owner != self.app.owner
+                or "d." + device.device_uid != self.device or store.device_uid != device.device_uid
+                or store.subject != self.app.user_id or store.owner != self.app.owner):
+            return None
+        key = store.status()
+        if (not key.get("keyId") or key["state"] in {"absent", "quarantined", "retired"}
+                or receiver.registry.signing_key(self.device, key["keyId"]) != key["publicKey"]
+                or not self.journal.permits_local_copy(selection.document(), key["keyId"])):
+            return None
+        route = selected_route_snapshot(self.app, selection.adapter, selection.route)
+        return None if route is None else LocalCopyPermit(selection, key["keyId"], generation, route)
+
+    def original_local_copy(self, target, selection, operation, fingerprint):
+        if (selection.get("device") != self.device or not self._installed()
+                or self.runtime.identity.authority != target or self.app._bound_inbox_uid() != target.removeprefix("user:")):
+            return None
+        try:
+            return self.journal.receipt(operation, fingerprint)
+        except HandoffError:
+            return None
+
+    def submit_local_copy(self, target, permit, operation, fingerprint, post):
+        """Fence local attachment and text posts with the same journal as device handoff."""
+        refused = {"pushed": False, "pushCode": ipc_errors.TARGET_UNRESOLVED}
+        unknown = {"pushed": False, "pushCode": ipc_errors.SUBMIT_OUTCOME_UNKNOWN}
+        still_admitted = True
+
+        def admitted():
+            nonlocal still_admitted
+            if still_admitted:
+                try:
+                    still_admitted = self.local_copy_permit(target) == permit
+                except Exception:
+                    still_admitted = False
+            return still_admitted
+
+        if not admitted():
+            return refused
+        try:
+            first = self.journal.admit(permit.selection.document(), operation, fingerprint, local_key_id=permit.key_id)
+        except FencedBeforeAdmission:
+            return refused
+        if not first:
+            return self.journal.receipt(operation, fingerprint) or unknown
+        receipt = post(admitted)
+        if receipt.get("pushCode") != ipc_errors.SUBMIT_OUTCOME_UNKNOWN:
+            self.journal.settle(operation, fingerprint, receipt)
+        return receipt
 
     def deliver(self, request):
         return self.receiver.deliver(self._cell(), request)

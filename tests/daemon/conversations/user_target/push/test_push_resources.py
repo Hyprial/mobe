@@ -25,7 +25,7 @@ from mobe.core.edge.adapters.platform.lark.outbound.sdk_base import LarkApiError
 from mobe.kernel import DaemonRequestError
 from tests.daemon.acceptance.acceptance_support import session
 from tests.daemon.conversations.bypass.bypass_support import boot, stored
-from tests.daemon.conversations.user_target.user_target_support import boot_with_user_agent
+from tests.daemon.conversations.user_target.user_target_support import BOUND_TARGET, boot_with_bound_owner, boot_with_user_agent
 from tests.support.golden.app import ADAPTER, ALPHA, BETA, OWNER_USER, golden_daemon as golden_daemon
 from tests.support.identity.cell_push import (
     edit_gateway,
@@ -112,11 +112,19 @@ def _image(work: Path) -> dict[str, str]:
     return {"path": str(path), "kind": "image", "mediaType": "image/png"}
 
 
-def _send(app: Any, to: list[str], key: str, **extra: Any) -> dict[str, Any]:
-    return app.handle("message.send", {
-        **session(ALPHA), "to": to, "summary": f"summary {key}", "message": f"body {key}",
+def _message_params(key: str, **extra: Any) -> dict[str, Any]:
+    return {
+        **session(ALPHA), "summary": f"summary {key}", "message": f"body {key}",
         "conversationId": f"conv-{key}", "idempotencyKey": f"key-{key}", **extra,
-    })
+    }
+
+
+def _send(app: Any, to: list[str], key: str, **extra: Any) -> dict[str, Any]:
+    return app.handle("message.send", {"to": to, **_message_params(key, **extra)})
+
+
+def _bound_send(app: Any, key: str, **extra: Any) -> dict[str, Any]:
+    return app._send_local_user_message(BOUND_TARGET, _message_params(key, **extra))
 
 
 def _refusal(app: Any, to: list[str], key: str, **extra: Any) -> DaemonRequestError:
@@ -125,8 +133,14 @@ def _refusal(app: Any, to: list[str], key: str, **extra: Any) -> DaemonRequestEr
     return raised.value
 
 
-def _pushed_key(cell: Any, key: str, route: str | None = None) -> str:
-    return f"key-{key}:{OWNER_USER}:push:{cell.cell_id}:im:{route or ''}"
+def _pushed_key(cell: Any, key: str, route: str | None = None, *, target: str = OWNER_USER) -> str:
+    return f"key-{key}:{target}:push:{cell.cell_id}:im:{route or ''}"
+
+
+def _bound_posts(golden_daemon, monkeypatch):
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
+    edit_gateway(booted.app, routes=FANOUT_ROUTES, defaultRoute="dm")
+    return booted, Posts(booted.daemon.gateway, monkeypatch)
 
 
 def test_a_file_follows_the_text_to_the_user_agent_cells_chat(
@@ -152,17 +166,19 @@ def test_a_file_follows_the_text_to_the_user_agent_cells_chat(
 def test_a_bound_senders_cell_receives_a_file_and_an_image_in_order(
     golden_daemon, monkeypatch
 ) -> None:
-    booted, posts = _booted(golden_daemon, monkeypatch)
+    booted, posts = _bound_posts(golden_daemon, monkeypatch)
     app = booted.app
     work = _work(booted)
     cell = _sender_binds(app)
+    resources = [_file(work), _image(work)]
+    [delivery] = _bound_send(app, "both-kinds", resourcePaths=resources)["deliveries"]
+    replay = _bound_send(app, "both-kinds", resourcePaths=resources)
 
-    [delivery] = _send(
-        app, [OWNER_USER], "both-kinds", resourcePaths=[_file(work), _image(work)]
-    )["deliveries"]
-
+    assert replay["deliveries"] == [delivery]
+    assert delivery["accepted"] and not delivery["queued"] and delivery["target"] == BOUND_TARGET
+    assert set(stored(app, delivery["messageId"])) == {"inbox", "sender_copies"}
     assert (delivery["pushed"], delivery["via"]) == (True, "cell")
-    base = _pushed_key(cell, "both-kinds")
+    base = _pushed_key(cell, "both-kinds", target=BOUND_TARGET)
     assert posts.files == [(DM, "proof.txt", b"proof\n", "text/plain", f"{base}:resource:0")]
     assert posts.images == [(DM, "pixel.png", b"png-bytes", "image/png", f"{base}:resource:1")]
     assert posts.order == [f"text:{DM}", f"file:{DM}", f"image:{DM}"]
@@ -172,17 +188,18 @@ def test_a_bound_senders_cell_receives_a_file_and_an_image_in_order(
 def test_every_chat_of_a_fanout_receives_the_resource_under_its_member_key(
     golden_daemon, monkeypatch
 ) -> None:
-    booted, posts = _booted(golden_daemon, monkeypatch, default_route=None)
+    booted, posts = _bound_posts(golden_daemon, monkeypatch)
     app = booted.app
+    edit_gateway(app, defaultRoute=None)
     work = _work(booted)
     agent = app.agents.require("alpha")
     cell = _sender_binds(app, connections=(
         {"from": agent.uri, "on": "user", "to": "im", "route": "both"},
     ))
 
-    [delivery] = _send(app, [OWNER_USER], "fan", resourcePaths=[_file(work)])["deliveries"]
+    [delivery] = _bound_send(app, "fan", resourcePaths=[_file(work)])["deliveries"]
 
-    base = _pushed_key(cell, "fan", "both")
+    base = _pushed_key(cell, "fan", "both", target=BOUND_TARGET)
     assert [(call[0], call[4]) for call in posts.files] == [
         (DM, f"{base}:dm:resource:0"), (GROUP, f"{base}:group:resource:0"),
     ]
@@ -192,17 +209,84 @@ def test_every_chat_of_a_fanout_receives_the_resource_under_its_member_key(
 def test_a_text_that_the_platform_refuses_posts_no_resource(
     golden_daemon, monkeypatch
 ) -> None:
-    booted, posts = _booted(golden_daemon, monkeypatch)
+    booted, posts = _bound_posts(golden_daemon, monkeypatch)
     app = booted.app
     work = _work(booted)
-    _user_agent_binds(app)
+    _sender_binds(app)
     fail_chats(booted.daemon.gateway, monkeypatch, {DM: LarkApiError("send message", 230002, "x")})
 
-    [delivery] = _send(app, [OWNER_USER], "refused", resourcePaths=[_file(work)])["deliveries"]
+    [delivery] = _bound_send(app, "refused", resourcePaths=[_file(work)])["deliveries"]
 
     assert delivery["pushed"] is False
     assert posts.files == []
     assert not delivery.get("resourceDeliveries")
+
+
+def test_unknown_uid_attachment_push_keeps_the_local_receipt_without_reposting(golden_daemon, monkeypatch):
+    booted, posts = _bound_posts(golden_daemon, monkeypatch)
+    _sender_binds(booted.app)
+    gateway = booted.daemon.gateway
+    send_text = gateway.send_chat
+
+    def lost(chat_id, body, *, idempotency_key):
+        send_text(chat_id, body, idempotency_key=idempotency_key)
+        raise TimeoutError("no receipt")
+
+    monkeypatch.setattr(gateway, "send_chat", lost)
+    resources = [_file(_work(booted))]
+    first = _bound_send(booted.app, "ambiguous", resourcePaths=resources)
+    delivery, = first["deliveries"]
+    assert delivery["accepted"] and not delivery["queued"] and not delivery["pushed"]
+    assert delivery["pushCode"] == "SUBMIT_OUTCOME_UNKNOWN"
+    assert stored(booted.app, delivery["messageId"])["inbox"]["recipient"] == BOUND_TARGET
+    assert _bound_send(booted.app, "ambiguous", resourcePaths=resources)["deliveries"] == [delivery]
+    assert len(gateway.calls) == 1 and not posts.files
+
+
+def test_lost_local_push_receipt_never_reposts_to_a_changed_route(golden_daemon, monkeypatch):
+    booted, posts = _bound_posts(golden_daemon, monkeypatch)
+    app = booted.app
+    _sender_binds(app)
+    resources = [_file(_work(booted))]
+    with monkeypatch.context() as fault:
+        def interrupted(*args):
+            raise OSError("interrupted after the platform post")
+
+        fault.setattr(app._user_push_attempts, "settle", interrupted)
+        first = _bound_send(app, "interrupted", resourcePaths=resources)
+    edit_gateway(app, defaultRoute="group")
+    del app._user_push_attempts
+    second = _bound_send(app, "interrupted", resourcePaths=resources)
+
+    assert second["deliveries"] == first["deliveries"]
+    [delivery] = first["deliveries"]
+    assert delivery["accepted"] and delivery["pushCode"] == "SUBMIT_OUTCOME_UNKNOWN"
+    assert stored(app, delivery["messageId"])["inbox"]["recipient"] == BOUND_TARGET
+    assert posts.order == [f"text:{DM}", f"file:{DM}"]
+
+
+def test_partial_copy_replay_returns_posted_resources_without_sending_again(golden_daemon, monkeypatch) -> None:
+    booted, posts = _bound_posts(golden_daemon, monkeypatch)
+    app = booted.app
+    work = _work(booted)
+    cell = _sender_binds(app)
+    gateway = booted.daemon.gateway
+    succeed = gateway.send_chat_file
+    _fail_files(gateway, posts, monkeypatch)
+    resources = [_image(work), _file(work)]
+    first = _bound_send(app, "again", resourcePaths=resources)
+    monkeypatch.setattr(gateway, "send_chat_file", succeed, raising=False)
+    edit_gateway(app, defaultRoute="group")
+    replay = _bound_send(app, "again", resourcePaths=resources)
+
+    assert first["deliveries"] == replay["deliveries"]
+    [delivery] = replay["deliveries"]
+    base = _pushed_key(cell, "again", target=BOUND_TARGET)
+    assert [key for _chat, _text, key in gateway.calls] == [base]
+    assert [call[4] for call in posts.images] == [f"{base}:resource:0"]
+    assert not posts.files
+    assert (delivery["pushed"], delivery["pushCode"]) == (True, "USER_DELIVERY_FAILED")
+    assert [r["kind"] for r in delivery["resourceDeliveries"]] == ["image"]
 
 
 def _fail_files(gateway: Any, posts: Posts, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -216,14 +300,14 @@ def _fail_files(gateway: Any, posts: Posts, monkeypatch: pytest.MonkeyPatch) -> 
 def test_an_attachment_refused_after_the_text_landed_reports_what_was_posted(
     golden_daemon, monkeypatch
 ) -> None:
-    booted, posts = _booted(golden_daemon, monkeypatch)
+    booted, posts = _bound_posts(golden_daemon, monkeypatch)
     app = booted.app
     work = _work(booted)
-    _user_agent_binds(app)
+    _sender_binds(app)
     _fail_files(booted.daemon.gateway, posts, monkeypatch)
 
-    [delivery] = _send(
-        app, [OWNER_USER], "half", resourcePaths=[_image(work), _file(work)]
+    [delivery] = _bound_send(
+        app, "half", resourcePaths=[_image(work), _file(work)]
     )["deliveries"]
 
     assert posts.order == [f"text:{DM}", f"image:{DM}", f"file:{DM}"]
@@ -277,11 +361,11 @@ def test_the_push_only_send_reports_the_text_when_an_attachment_is_refused(
 
 
 def test_a_send_without_resources_has_no_resource_deliveries(golden_daemon, monkeypatch) -> None:
-    booted, posts = _booted(golden_daemon, monkeypatch)
+    booted, posts = _bound_posts(golden_daemon, monkeypatch)
     app = booted.app
-    _user_agent_binds(app)
+    _sender_binds(app)
 
-    [delivery] = _send(app, [OWNER_USER], "plain")["deliveries"]
+    [delivery] = _bound_send(app, "plain")["deliveries"]
 
     assert delivery["pushed"] is True
     assert "resourceDeliveries" not in delivery

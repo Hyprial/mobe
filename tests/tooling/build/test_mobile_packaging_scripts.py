@@ -1,0 +1,150 @@
+"""Fail-closed CLI, isolation, and toolchain validation tests for mobile packaging scripts.
+
+Decisions (W4c feat/mobile-packaging-verify, 2026-12-07):
+- Verifies package-android-apk.sh and package-ios-app.sh usage, required/missing
+  toolchain checks, HOME/ancestor MOBE_*_OUT rejection, iOS keychain-identity
+  rejection (KP-100: the iOS script signs ad hoc only), explicit keystore
+  fail-closed behavior, semantic build-tools selection, NDK tool checks, and
+  zero writes to ~/.android or ~/Library/Android.
+"""
+
+from __future__ import annotations
+
+import os
+import stat
+import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+ANDROID_SCRIPT = ROOT / "scripts" / "build" / "package-android-apk.sh"
+IOS_SCRIPT = ROOT / "scripts" / "build" / "package-ios-app.sh"
+
+
+def _env(tmp_path: Path, extra: dict[str, str] | None = None) -> dict[str, str]:
+    home = tmp_path / "home"
+    home.mkdir(parents=True, exist_ok=True)
+    return {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(home), **(extra or {})}
+
+
+def _run(script: Path, env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["bash", str(script), *args], capture_output=True, text=True, env=env, check=False)
+
+
+def _exec(path: Path, script: str = "exit 0\n") -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"#!/bin/sh\n{script}", encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+
+
+def _fake_android(tmp_path: Path) -> tuple[Path, Path, Path, Path]:
+    out, sdk, ndk, jdk = tmp_path / "android-out", tmp_path / "sdk", tmp_path / "ndk", tmp_path / "jdk"
+    for d in (sdk, ndk, jdk):
+        d.mkdir(parents=True, exist_ok=True)
+    _exec(jdk / "bin" / "javac")
+    _exec(jdk / "bin" / "keytool")
+    return out, sdk, ndk, jdk
+
+
+def test_android_packaging_script_help_and_required_env_fail_closed(tmp_path: Path) -> None:
+    """Android packaging script prints usage and rejects missing or invalid required env vars."""
+
+    env = _env(tmp_path)
+    help_run = _run(ANDROID_SCRIPT, env, "--help")
+    assert help_run.returncode == 0
+    for token in ("MOBE_ANDROID_OUT", "ANDROID_SDK_ROOT", "CARGO_HOME"):
+        assert token in help_run.stdout
+
+    out, sdk, ndk, jdk = _fake_android(tmp_path)
+    cases = [
+        ({}, "MOBE_ANDROID_OUT"),
+        ({"MOBE_ANDROID_OUT": str(out)}, "ANDROID_SDK_ROOT"),
+        ({"MOBE_ANDROID_OUT": str(out), "ANDROID_SDK_ROOT": str(sdk)}, "ANDROID_NDK_ROOT"),
+        ({"MOBE_ANDROID_OUT": str(out), "ANDROID_SDK_ROOT": str(sdk), "ANDROID_NDK_ROOT": str(ndk)}, "JAVA_HOME"),
+        ({"MOBE_ANDROID_OUT": str(out), "ANDROID_SDK_ROOT": str(tmp_path / "no-sdk"), "ANDROID_NDK_ROOT": str(ndk), "JAVA_HOME": str(jdk)}, "ANDROID_SDK_ROOT does not exist"),
+        ({"MOBE_ANDROID_OUT": str(out), "ANDROID_SDK_ROOT": str(sdk), "ANDROID_NDK_ROOT": str(tmp_path / "no-ndk"), "JAVA_HOME": str(jdk)}, "ANDROID_NDK_ROOT does not exist"),
+        ({"MOBE_ANDROID_OUT": str(out), "ANDROID_SDK_ROOT": str(sdk), "ANDROID_NDK_ROOT": str(ndk), "JAVA_HOME": str(tmp_path / "no-jdk")}, "JAVA_HOME does not exist"),
+    ]
+    for extra, expected in cases:
+        res = _run(ANDROID_SCRIPT, _env(tmp_path, extra))
+        assert res.returncode != 0 and expected in res.stderr
+
+    bad_abi = _run(ANDROID_SCRIPT, _env(tmp_path, {"MOBE_ANDROID_OUT": str(out)}), "mips64")
+    assert bad_abi.returncode != 0 and "unsupported target ABI mode" in bad_abi.stderr
+    assert list(Path(env["HOME"]).iterdir()) == []
+
+
+def test_android_packaging_rejects_home_out_missing_keystore_and_validates_sdk_ndk(tmp_path: Path) -> None:
+    """Android script rejects HOME/ancestor out dirs, missing explicit keystore, and NDK gaps."""
+
+    out, sdk, ndk, jdk = _fake_android(tmp_path)
+    base = {"MOBE_ANDROID_OUT": str(out), "ANDROID_SDK_ROOT": str(sdk), "ANDROID_NDK_ROOT": str(ndk), "JAVA_HOME": str(jdk)}
+    home = tmp_path / "home"
+    home.mkdir(parents=True, exist_ok=True)
+
+    for unsafe in (home, tmp_path):
+        res = _run(ANDROID_SCRIPT, _env(tmp_path, {**base, "MOBE_ANDROID_OUT": str(unsafe)}))
+        assert res.returncode != 0 and "unsafe MOBE_ANDROID_OUT" in res.stderr
+
+    ks_res = _run(ANDROID_SCRIPT, _env(tmp_path, {**base, "MOBE_ANDROID_KEYSTORE": str(tmp_path / "missing.p12")}))
+    assert ks_res.returncode != 0 and "explicit MOBE_ANDROID_KEYSTORE does not exist" in ks_res.stderr
+
+    jar_res = _run(ANDROID_SCRIPT, _env(tmp_path, base))
+    assert jar_res.returncode != 0 and "missing Android platform jar" in jar_res.stderr
+
+    jar = sdk / "platforms" / "android-34" / "android.jar"
+    jar.parent.mkdir(parents=True, exist_ok=True)
+    jar.write_bytes(b"")
+    for ver in ("9.0.0", "30.0.3"):
+        (sdk / "build-tools" / ver).mkdir(parents=True, exist_ok=True)
+    for tool in ("zipalign", "apksigner", "dexdump"):
+        _exec(sdk / "build-tools" / "34.0.0" / tool)
+
+    ndk_bin = ndk / "toolchains" / "llvm" / "prebuilt" / "darwin-x86_64" / "bin"
+    _exec(ndk_bin / "aarch64-linux-android26-clang")
+    _exec(ndk_bin / "llvm-ar")
+
+    strip_res = _run(ANDROID_SCRIPT, _env(tmp_path, base))
+    assert strip_res.returncode != 0 and "missing NDK llvm-strip" in strip_res.stderr
+
+    _exec(ndk_bin / "llvm-strip")
+    readobj_res = _run(ANDROID_SCRIPT, _env(tmp_path, base))
+    assert readobj_res.returncode != 0 and "missing NDK llvm-readobj" in readobj_res.stderr
+    assert list(home.iterdir()) == []
+
+
+def test_ios_packaging_script_help_and_fail_closed_env(tmp_path: Path) -> None:
+    """iOS packaging script prints usage and rejects missing/unsafe MOBE_IOS_OUT, bad mode or a keychain identity.
+
+    The identity rejection is asserted on the real host and behind a fake ``uname`` that reports ``Linux``: a
+    platform-independent argument check must give the same fail-closed message before the script looks at the host,
+    so macOS and Linux CI agree on it.
+    """
+
+    env = _env(tmp_path)
+    help_run = _run(IOS_SCRIPT, env, "--help")
+    assert help_run.returncode == 0
+    for token in ("MOBE_IOS_OUT", "simulator|device", "default: 15.0", "CARGO_HOME"):
+        assert token in help_run.stdout
+
+    missing = _run(IOS_SCRIPT, env, "simulator")
+    assert missing.returncode != 0 and "MOBE_IOS_OUT" in missing.stderr
+
+    home = Path(env["HOME"])
+    for unsafe in (home, tmp_path):
+        res = _run(IOS_SCRIPT, _env(tmp_path, {"MOBE_IOS_OUT": str(unsafe)}), "simulator")
+        assert res.returncode != 0 and "unsafe MOBE_IOS_OUT" in res.stderr
+
+    bad_mode = _run(IOS_SCRIPT, _env(tmp_path, {"MOBE_IOS_OUT": str(tmp_path / "ios-out")}), "tvos")
+    assert bad_mode.returncode != 0 and "unsupported iOS target mode" in bad_mode.stderr
+
+    identity_env = {"MOBE_IOS_OUT": str(tmp_path / "ios-out"), "MOBE_IOS_SIGN_IDENTITY": "Apple Development: Test"}
+    keychain_identity = _run(IOS_SCRIPT, _env(tmp_path, identity_env), "simulator")
+    assert keychain_identity.returncode != 0 and "ad-hoc signing (-) only" in keychain_identity.stderr
+
+    fake_bin = tmp_path / "fake-bin"
+    _exec(fake_bin / "uname", "printf 'Linux\\n'\n")
+    linux_env = _env(tmp_path, identity_env)
+    linux_env["PATH"] = f"{fake_bin}:{linux_env['PATH']}"
+    linux_identity = _run(IOS_SCRIPT, linux_env, "simulator")
+    assert linux_identity.returncode != 0 and "ad-hoc signing (-) only" in linux_identity.stderr
+    assert list(home.iterdir()) == []

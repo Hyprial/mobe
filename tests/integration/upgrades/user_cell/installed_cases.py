@@ -11,16 +11,20 @@ from mobe.core.edge.adapters.storage.user_delivery.ledger import UserDeliveryLed
 from mobe.core.runtime.ports.interface import UserDeliveryRequest
 from mobe.core.domain.messaging.user_delivery.receiver import ReceiverUserDelivery
 from mobe.identity import UserStore, read_home_binding
-from tests.daemon.acceptance.acceptance_support import send
-from tests.daemon.conversations.bypass.bypass_support import settle, stored
+from tests.daemon.acceptance.acceptance_support import session
+from tests.daemon.conversations.bypass.bypass_support import stored
 from tests.support.golden.app import (
     ADAPTER,
     ALPHA,
     OWNER,
     OWNER_USER,
+    build_golden_daemon,
+    close_golden_daemon,
+    release_determinism,
 )
-from tests.support.identity.cell_push import bind_user_agent, fail_chats
+from tests.support.identity.cell_push import bind_user_agent, edit_gateway, fail_chats
 
+from .historical_delivery import archive, check_archived_bodies, install_databases, install_segments
 from .installed_home import installed_grants, installed_identity
 
 
@@ -31,8 +35,20 @@ def check_sample(name: str, actual: dict) -> None:
     assert actual == json.loads((SAMPLES / f"{name}.json").read_text(encoding="utf-8"))
 
 
-def delivered_installation(booted) -> None:
-    app = booted.app
+def delivered_installation(root, monkeypatch) -> None:
+    home = root / "home"
+    install_databases(home)
+    install_segments(home)
+    daemon = build_golden_daemon(root, monkeypatch, bypass=False, links=False, user_agent=True)
+    try:
+        _check_delivered(daemon.app)
+        assert not daemon.gateway.calls and not daemon.user_delivery.requests
+    finally:
+        close_golden_daemon(daemon.app)
+        release_determinism()
+
+
+def _check_delivered(app) -> None:
     inventory = installed_identity(app.mobe_home)
     inventory["effectiveGrantIds"] = installed_grants(app.mobe_home)
     normal = app.handle("agent.list", {})["agents"]
@@ -46,15 +62,22 @@ def delivered_installation(booted) -> None:
             if r.get("userAgent")
         ],
     }
-    bind_user_agent(app, ADAPTER)
-    answer = send(app, ALPHA, OWNER_USER, "uc01-delivered")
-    [delivery] = answer["deliveries"]
-    message_id = answer["messageId"]
-    assert delivery["messageId"] == message_id
-    assert delivery["conversationId"] == answer["conversationId"]
-    rows = stored(app, message_id)
-    [push] = booted.logs.named("send.user_push")
+    original = archive()
+    edit_gateway(app, defaultRoute=original["defaultRoute"])
+    delivery, push = original["delivery"], original["push"]
+    message_id = delivery["messageId"]
     assert push["messageId"] == message_id
+    [entry] = app.handle("message.history", {**session(ALPHA), "conversationId": delivery["conversationId"]})["entries"]
+    assert (entry["messageId"], entry["from"], entry["to"], entry["message"]) == (
+        message_id, ALPHA, OWNER_USER, "body uc01-delivered ☃",
+    )
+    [receipt] = app.handle("message.status", {**session(ALPHA), "messageId": message_id})["records"]
+    assert receipt == original["status"]
+    assert (receipt["state"], receipt["reason"], receipt["idempotencyKey"]) == (
+        "fetched", "ACK_RECEIVED", "key-uc01-delivered:user:op:0",
+    )
+    rows = stored(app, message_id)
+    sources = check_archived_bodies(app.mobe_home, message_id)
     check_sample(
         "delivered",
         {
@@ -80,7 +103,7 @@ def delivered_installation(booted) -> None:
                 name: {"sender": row["sender"], "recipient": row["recipient"]}
                 for name, row in rows.items()
             },
-            "historySources": settle(booted).sources(message_id),
+            "historySources": sources,
             "perTarget": push["targets"],
         },
     )

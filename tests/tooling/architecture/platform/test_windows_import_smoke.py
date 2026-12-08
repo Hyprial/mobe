@@ -16,6 +16,15 @@ cause must be a ``(path, "W016")`` key in
 ``scripts/ci/windows-portability-baseline.json`` with ``count`` = the number of
 modules it breaks -- a new root cause or a new importer of a broken module is
 red, a fixed one is stale (only-out ratchet, like the AST gate).
+
+Decision (KP-293, t1rd 2026-12-08): the child interpreter runs with ``-I -B``.
+``-I`` keeps the smoke isolated from the user's site and environment
+variables, and for that same reason it makes the interpreter ignore
+``PYTHONDONTWRITEBYTECODE``; importing every module under ``src/mobe`` then
+wrote 1,924 ``.pyc`` files into the source tree even when the outer pytest
+was told not to write any. ``-B`` is the interpreter's own switch and is not
+affected by ``-I``. ``test_the_import_smoke_leaves_no_bytecode_under_src``
+pins it by counting the files before and after one import run.
 """
 
 from __future__ import annotations
@@ -111,9 +120,28 @@ print(json.dumps(failures))
 '''
 
 
+def _pyc_under_src() -> int:
+    return sum(1 for _ in (ROOT / "src").rglob("*.pyc"))
+
+
+def test_the_import_smoke_leaves_no_bytecode_under_src() -> None:
+    """The smoke imports every module; it must not write ``.pyc`` into the tree.
+
+    ``-I`` makes the interpreter ignore ``PYTHONDONTWRITEBYTECODE``, so one
+    import run of this file filled ``src`` with 1,924 bytecode files even when
+    the outer pytest was told not to write any (KP-293).
+    """
+
+    before = _pyc_under_src()
+
+    _import_failures("plain")
+
+    assert _pyc_under_src() == before
+
+
 def _import_failures(mode: str) -> dict[str, dict[str, str]]:
     completed = subprocess.run(
-        [sys.executable, "-I", "-c", _SMOKE, str(ROOT), mode],
+        [sys.executable, "-I", "-B", "-c", _SMOKE, str(ROOT), mode],
         capture_output=True,
         text=True,
         timeout=600,
@@ -165,7 +193,7 @@ def test_the_simulation_does_break_a_module_level_posix_access(tmp_path: Path) -
         "try:\n    import probe\nexcept AttributeError as e:\n    print('blocked', e)\n"
     )
     completed = subprocess.run(
-        [sys.executable, "-I", "-c", script, str(ROOT), "windows", str(tmp_path)],
+        [sys.executable, "-I", "-B", "-c", script, str(ROOT), "windows", str(tmp_path)],
         capture_output=True, text=True, timeout=120, check=False,
     )
     assert "blocked" in completed.stdout, completed.stderr[-2000:]
