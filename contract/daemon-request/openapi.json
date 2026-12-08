@@ -155216,6 +155216,1610 @@
         {
           "code": "CALLER_NOT_AUTHORIZED",
           "dataSchema": null,
+          "description": "A local owner operator with a current bound login is required."
+        },
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": "The signed device event or its subject is invalid."
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "The owner-home device history could not be confirmed."
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "owner-home-device"
+      },
+      "mode": "unary",
+      "mutates": true,
+      "name": "user.device.approve",
+      "owner": "daemon.identity",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "event": {
+            "additionalProperties": false,
+            "properties": {
+              "authority": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "device": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "generation": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "issuer": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "keyId": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "publicKey": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "purpose": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "signature": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "active",
+                  "revoked"
+                ]
+              }
+            },
+            "required": [
+              "authority",
+              "device",
+              "generation",
+              "issuer",
+              "keyId",
+              "publicKey",
+              "purpose",
+              "signature",
+              "state"
+            ],
+            "type": "object"
+          },
+          "loginGeneration": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "event",
+          "loginGeneration"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "device": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          },
+          "loginGeneration": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "scope": {
+            "const": "local"
+          },
+          "state": {
+            "enum": [
+              "absent",
+              "active",
+              "revoked",
+              "conflict"
+            ]
+          }
+        },
+        "required": [
+          "device",
+          "loginGeneration",
+          "scope",
+          "state"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "A local owner operator with a current bound login is required."
+        },
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": "The signed device event or its subject is invalid."
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "The owner-home device history could not be confirmed."
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "owner-home-device"
+      },
+      "mode": "unary",
+      "mutates": true,
+      "name": "user.device.pairing.confirm",
+      "owner": "daemon.identity",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "fingerprint": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "loginGeneration": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "record": {
+            "additionalProperties": false,
+            "properties": {
+              "authority": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "initialDevice": {
+                "pattern": "^d\\.[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "issuer": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "proof": {
+                "additionalProperties": false,
+                "properties": {
+                  "device": {
+                    "pattern": "^d\\.[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  "keyId": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "signature": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "device",
+                  "keyId",
+                  "signature"
+                ],
+                "type": "object"
+              },
+              "purpose": {
+                "const": "mobe-user-cell-pairing-v1"
+              },
+              "roster": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "authority": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "device": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "generation": {
+                      "maximum": 9007199254740991,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "issuer": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "keyId": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "publicKey": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "purpose": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "signature": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "state": {
+                      "enum": [
+                        "active",
+                        "revoked"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "authority",
+                    "device",
+                    "generation",
+                    "issuer",
+                    "keyId",
+                    "publicKey",
+                    "purpose",
+                    "signature",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "required": [
+              "authority",
+              "initialDevice",
+              "issuer",
+              "proof",
+              "purpose",
+              "roster"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "fingerprint",
+          "loginGeneration",
+          "record"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "fingerprint": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "record": {
+            "additionalProperties": false,
+            "properties": {
+              "authority": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "confirmation": {
+                "additionalProperties": false,
+                "properties": {
+                  "device": {
+                    "pattern": "^d\\.[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  "keyId": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "signature": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "device",
+                  "keyId",
+                  "signature"
+                ],
+                "type": "object"
+              },
+              "initialDevice": {
+                "pattern": "^d\\.[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "issuer": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "proof": {
+                "additionalProperties": false,
+                "properties": {
+                  "device": {
+                    "pattern": "^d\\.[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  "keyId": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "signature": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "device",
+                  "keyId",
+                  "signature"
+                ],
+                "type": "object"
+              },
+              "purpose": {
+                "const": "mobe-user-cell-pairing-v1"
+              },
+              "roster": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "authority": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "device": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "generation": {
+                      "maximum": 9007199254740991,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "issuer": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "keyId": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "publicKey": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "purpose": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "signature": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "state": {
+                      "enum": [
+                        "active",
+                        "revoked"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "authority",
+                    "device",
+                    "generation",
+                    "issuer",
+                    "keyId",
+                    "publicKey",
+                    "purpose",
+                    "signature",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "required": [
+              "authority",
+              "confirmation",
+              "initialDevice",
+              "issuer",
+              "proof",
+              "purpose",
+              "roster"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "fingerprint",
+          "record"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "A local owner operator with a current bound login is required."
+        },
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": "The signed device event or its subject is invalid."
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "The owner-home device history could not be confirmed."
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "owner-home-device"
+      },
+      "mode": "unary",
+      "mutates": true,
+      "name": "user.device.pairing.join",
+      "owner": "daemon.identity",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "fingerprint": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "loginGeneration": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "record": {
+            "additionalProperties": false,
+            "properties": {
+              "authority": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "confirmation": {
+                "additionalProperties": false,
+                "properties": {
+                  "device": {
+                    "pattern": "^d\\.[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  "keyId": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "signature": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "device",
+                  "keyId",
+                  "signature"
+                ],
+                "type": "object"
+              },
+              "initialDevice": {
+                "pattern": "^d\\.[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "issuer": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "proof": {
+                "additionalProperties": false,
+                "properties": {
+                  "device": {
+                    "pattern": "^d\\.[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  "keyId": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "signature": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "device",
+                  "keyId",
+                  "signature"
+                ],
+                "type": "object"
+              },
+              "purpose": {
+                "const": "mobe-user-cell-pairing-v1"
+              },
+              "roster": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "authority": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "device": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "generation": {
+                      "maximum": 9007199254740991,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "issuer": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "keyId": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "publicKey": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "purpose": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "signature": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "state": {
+                      "enum": [
+                        "active",
+                        "revoked"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "authority",
+                    "device",
+                    "generation",
+                    "issuer",
+                    "keyId",
+                    "publicKey",
+                    "purpose",
+                    "signature",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "required": [
+              "authority",
+              "confirmation",
+              "initialDevice",
+              "issuer",
+              "proof",
+              "purpose",
+              "roster"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "fingerprint",
+          "loginGeneration",
+          "record"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "fingerprint": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "record": {
+            "additionalProperties": false,
+            "properties": {
+              "authority": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "confirmation": {
+                "additionalProperties": false,
+                "properties": {
+                  "device": {
+                    "pattern": "^d\\.[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  "keyId": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "signature": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "device",
+                  "keyId",
+                  "signature"
+                ],
+                "type": "object"
+              },
+              "initialDevice": {
+                "pattern": "^d\\.[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "issuer": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "proof": {
+                "additionalProperties": false,
+                "properties": {
+                  "device": {
+                    "pattern": "^d\\.[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  "keyId": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "signature": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "device",
+                  "keyId",
+                  "signature"
+                ],
+                "type": "object"
+              },
+              "purpose": {
+                "const": "mobe-user-cell-pairing-v1"
+              },
+              "roster": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "authority": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "device": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "generation": {
+                      "maximum": 9007199254740991,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "issuer": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "keyId": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "publicKey": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "purpose": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "signature": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "state": {
+                      "enum": [
+                        "active",
+                        "revoked"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "authority",
+                    "device",
+                    "generation",
+                    "issuer",
+                    "keyId",
+                    "publicKey",
+                    "purpose",
+                    "signature",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "required": [
+              "authority",
+              "confirmation",
+              "initialDevice",
+              "issuer",
+              "proof",
+              "purpose",
+              "roster"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "fingerprint",
+          "record"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "A local owner operator with a current bound login is required."
+        },
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": "The signed device event or its subject is invalid."
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "The owner-home device history could not be confirmed."
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "safe",
+        "scope": "owner-home-device"
+      },
+      "mode": "unary",
+      "mutates": false,
+      "name": "user.device.pairing.propose",
+      "owner": "daemon.identity",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "device": {
+            "pattern": "^d\\.[0-9a-f]{32}$",
+            "type": "string"
+          },
+          "keyId": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          },
+          "loginGeneration": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "device",
+          "keyId",
+          "loginGeneration"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "fingerprint": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "record": {
+            "additionalProperties": false,
+            "properties": {
+              "authority": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "initialDevice": {
+                "pattern": "^d\\.[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "issuer": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "proof": {
+                "additionalProperties": false,
+                "properties": {
+                  "device": {
+                    "pattern": "^d\\.[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  "keyId": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "signature": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "device",
+                  "keyId",
+                  "signature"
+                ],
+                "type": "object"
+              },
+              "purpose": {
+                "const": "mobe-user-cell-pairing-v1"
+              },
+              "roster": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "authority": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "device": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "generation": {
+                      "maximum": 9007199254740991,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "issuer": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "keyId": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "publicKey": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "purpose": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "signature": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "state": {
+                      "enum": [
+                        "active",
+                        "revoked"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "authority",
+                    "device",
+                    "generation",
+                    "issuer",
+                    "keyId",
+                    "publicKey",
+                    "purpose",
+                    "signature",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "required": [
+              "authority",
+              "initialDevice",
+              "issuer",
+              "proof",
+              "purpose",
+              "roster"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "fingerprint",
+          "record"
+        ],
+        "type": "object"
+      },
+      "retry": "safe"
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "A local owner operator with a current bound login is required."
+        },
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": "The signed device event or its subject is invalid."
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "The owner-home device history could not be confirmed."
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "owner-home-device"
+      },
+      "mode": "unary",
+      "mutates": true,
+      "name": "user.device.receiver.select",
+      "owner": "daemon.identity",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "adapter": {
+            "description": "Configured name, using Unicode letters, numbers, underscore, hyphen, and periods after the first character.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "approvals": {
+            "additionalProperties": {
+              "additionalProperties": false,
+              "properties": {
+                "device": {
+                  "pattern": "^d\\.[0-9a-f]{32}$",
+                  "type": "string"
+                },
+                "keyId": {
+                  "maxLength": 4096,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "signature": {
+                  "maxLength": 4096,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "device",
+                "keyId",
+                "signature"
+              ],
+              "type": "object"
+            },
+            "propertyNames": {
+              "pattern": "^d\\.[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "expectRevision": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "fingerprint": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "loginGeneration": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "route": {
+            "description": "Configured name, using Unicode letters, numbers, underscore, hyphen, and periods after the first character.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "adapter",
+          "expectRevision",
+          "fingerprint",
+          "loginGeneration",
+          "route"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "selection": {
+            "additionalProperties": false,
+            "properties": {
+              "adapter": {
+                "description": "Configured name, using Unicode letters, numbers, underscore, hyphen, and periods after the first character.",
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              "device": {
+                "pattern": "^d\\.[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "epoch": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "route": {
+                "description": "Configured name, using Unicode letters, numbers, underscore, hyphen, and periods after the first character.",
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "adapter",
+              "device",
+              "epoch",
+              "route"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "revision",
+          "selection"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "A local owner operator with a current bound login is required."
+        },
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": "The signed device event or its subject is invalid."
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "The owner-home device history could not be confirmed."
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "owner-home-device"
+      },
+      "mode": "unary",
+      "mutates": true,
+      "name": "user.device.receiver.vote",
+      "owner": "daemon.identity",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "adapter": {
+            "description": "Configured name, using Unicode letters, numbers, underscore, hyphen, and periods after the first character.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "expectRevision": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "fingerprint": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "loginGeneration": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "route": {
+            "description": "Configured name, using Unicode letters, numbers, underscore, hyphen, and periods after the first character.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "adapter",
+          "expectRevision",
+          "fingerprint",
+          "loginGeneration",
+          "route"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "approval": {
+            "additionalProperties": false,
+            "properties": {
+              "device": {
+                "pattern": "^d\\.[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "keyId": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "signature": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "device",
+              "keyId",
+              "signature"
+            ],
+            "type": "object"
+          },
+          "expectRevision": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "selection": {
+            "additionalProperties": false,
+            "properties": {
+              "adapter": {
+                "description": "Configured name, using Unicode letters, numbers, underscore, hyphen, and periods after the first character.",
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              "device": {
+                "pattern": "^d\\.[0-9a-f]{32}$",
+                "type": "string"
+              },
+              "epoch": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "route": {
+                "description": "Configured name, using Unicode letters, numbers, underscore, hyphen, and periods after the first character.",
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "adapter",
+              "device",
+              "epoch",
+              "route"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "approval",
+          "expectRevision",
+          "selection"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "A local owner operator with a current bound login is required."
+        },
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": "The signed device event or its subject is invalid."
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "The owner-home device history could not be confirmed."
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "owner-home-device"
+      },
+      "mode": "unary",
+      "mutates": true,
+      "name": "user.device.registerLocal",
+      "owner": "daemon.identity",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "device": {
+            "pattern": "^d\\.[0-9a-f]{32}$",
+            "type": "string"
+          },
+          "generation": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "keyId": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          },
+          "loginGeneration": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "active",
+              "revoked"
+            ]
+          }
+        },
+        "required": [
+          "device",
+          "generation",
+          "keyId",
+          "loginGeneration",
+          "state"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "device": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          },
+          "event": {
+            "additionalProperties": false,
+            "properties": {
+              "authority": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "device": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "generation": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "issuer": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "keyId": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "publicKey": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "purpose": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "signature": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "active",
+                  "revoked"
+                ]
+              }
+            },
+            "required": [
+              "authority",
+              "device",
+              "generation",
+              "issuer",
+              "keyId",
+              "publicKey",
+              "purpose",
+              "signature",
+              "state"
+            ],
+            "type": "object"
+          },
+          "loginGeneration": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "scope": {
+            "const": "local"
+          },
+          "state": {
+            "enum": [
+              "absent",
+              "active",
+              "revoked",
+              "conflict"
+            ]
+          }
+        },
+        "required": [
+          "device",
+          "event",
+          "loginGeneration",
+          "scope",
+          "state"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "A local owner operator with a current bound login is required."
+        },
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": "The signed device event or its subject is invalid."
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "The owner-home device history could not be confirmed."
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "safe",
+        "scope": "owner-home-device"
+      },
+      "mode": "unary",
+      "mutates": false,
+      "name": "user.device.status",
+      "owner": "daemon.identity",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "device": {
+            "pattern": "^d\\.[0-9a-f]{32}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "device"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "device": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          },
+          "loginGeneration": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "scope": {
+            "const": "local"
+          },
+          "state": {
+            "enum": [
+              "absent",
+              "active",
+              "revoked",
+              "conflict"
+            ]
+          }
+        },
+        "required": [
+          "device",
+          "loginGeneration",
+          "scope",
+          "state"
+        ],
+        "type": "object"
+      },
+      "retry": "safe"
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
           "description": ""
         },
         {
