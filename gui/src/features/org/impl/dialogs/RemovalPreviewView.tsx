@@ -1,16 +1,17 @@
 import { Stepper, type StepDefinition } from '../../../../components/primitives';
-import type { RemovalPreview } from '../domain/types';
+import type { LeavePreview, RemovalPreview } from '../domain/types';
 
 /**
  * 移除成员与离开组织共用的预览：受影响的设备、tailnet、authority、断连影响。
  * 预览变化后重新读取时传入上一次的预览，新出现的设备单独标出，便于核对。
+ * 离开组织的预览没有修订号（本机离开不改 tailnet），不显示“预览版本”一行。
  */
 export function RemovalPreviewView({
   preview,
   previous,
 }: {
-  readonly preview: RemovalPreview;
-  readonly previous?: RemovalPreview | null;
+  readonly preview: RemovalPreview | LeavePreview;
+  readonly previous?: RemovalPreview | LeavePreview | null;
 }) {
   const isNew = (device: string) => Boolean(previous) && !previous?.devices.includes(device);
   return (
@@ -44,10 +45,12 @@ export function RemovalPreviewView({
         <dt>断连影响</dt>
         <dd>{preview.impact}</dd>
       </div>
-      <div>
-        <dt>预览版本</dt>
-        <dd>{preview.revision}</dd>
-      </div>
+      {'revision' in preview ? (
+        <div>
+          <dt>预览版本</dt>
+          <dd>{preview.revision}</dd>
+        </div>
+      ) : null}
     </dl>
   );
 }

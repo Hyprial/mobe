@@ -1,10 +1,24 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { connectBrowserBackend } from '../../../src/app/backend';
+import { createConnectedGuiCapabilities } from '../../../src/app/capabilities';
 import type { OrgDomainSnapshot } from '../../../src/features/org/impl/domain/types';
+import {
+  MOCK_ORIGIN,
+  createContractMock,
+  createContractMockFetch,
+  projectContract,
+  withDigest,
+} from '../../../contract-mock/index.ts';
 import { createOrgLiveSourceForPort } from '../../support/org-backend';
 import type { OrgStore } from '../../../src/features/org/impl/domain/context';
 import type { OrgRequestPort } from '../../../src/features/org/impl/api/org-request-api';
 
 const ORG = 'group-x';
+const CONTRACT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../contract/daemon-request');
+const contractFile = (name: string) => JSON.parse(readFileSync(resolve(CONTRACT, name), 'utf8'));
 const SPACE = 'space-x';
 // Opaque base64 version as the real daemon emits it; parseInt would collapse
 // it to 0, so this catches accidental numeric comparison in the adapter.
@@ -53,6 +67,19 @@ const REMOVAL = (confirmed: boolean) => ({
   expectedRevision: 4,
   tailnetId: 'tailnet-1',
   authorityDeviceId: 'dev-1',
+  phase: confirmed ? 'complete' : 'pending-confirmation',
+  confirmed,
+});
+
+const LEAVE = (confirmed: boolean, operationId = 'op-1') => ({
+  org: ORG,
+  spaceId: SPACE,
+  tailnetId: 'tailnet-1',
+  owner: 'alice',
+  deviceIds: ['dev-1'],
+  tailnetUnchanged: true,
+  authorityDeviceId: 'dev-authority',
+  operationId,
   phase: confirmed ? 'complete' : 'pending-confirmation',
   confirmed,
 });
@@ -149,18 +176,24 @@ function storeAndGateway(port: OrgRequestPort) {
 }
 
 describe('org all-method gateway', () => {
-  it('previews leave and confirms with the exact operation/device set', async () => {
+  it('previews the local leave without a revision and confirms with the exact operation/device set', async () => {
     const port = fakePort({
-      'org.leave': (params: Record<string, unknown>) => REMOVAL(params.confirmed === true),
+      'org.leave': (params: Record<string, unknown>) => LEAVE(params.confirmed === true),
     });
     const gateway = gatewayFor(port);
     const preview = await gateway.previewLeave(ORG);
-    expect(preview).toMatchObject({
+    expect(preview).toEqual({
       kind: 'ok',
-      value: { revision: 4, devices: ['dev-1'], tailnet: 'tailnet-1' },
+      value: {
+        operationId: 'op-1',
+        devices: ['dev-1'],
+        tailnet: 'tailnet-1',
+        authority: 'dev-authority',
+        impact: '将影响 1 台设备；确认后提交，不自动重试。',
+      },
     });
     if (preview.kind !== 'ok') throw new Error('preview failed');
-    const result = await gateway.leaveOrg(ORG, preview.value.revision);
+    const result = await gateway.leaveOrg(ORG, preview.value.operationId);
     expect(result).toEqual({ kind: 'ok', value: undefined });
     expect(port.calls.filter((call) => call.method === 'org.leave')).toEqual([
       { method: 'org.leave', params: { org: ORG } },
@@ -185,11 +218,54 @@ describe('org all-method gateway', () => {
     expect(port.calls.filter((call) => call.method === 'org.remove')).toHaveLength(1);
   });
 
-  it('requires a fresh preview after a daemon revision conflict without retrying confirmation', async () => {
-    let revision = 3;
+  it('refuses a stale leave operation without calling the daemon', async () => {
+    const port = fakePort({ 'org.leave': () => LEAVE(false) });
+    const gateway = gatewayFor(port);
+    await gateway.previewLeave(ORG);
+    const result = await gateway.leaveOrg(ORG, 'op-other');
+    expect(result).toMatchObject({ kind: 'failed', code: 'stale' });
+    expect(port.calls.filter((call) => call.method === 'org.leave')).toHaveLength(1);
+  });
+
+  it('requires a fresh leave preview after a stale confirmation without retrying it', async () => {
+    let operation = 'op-1';
     let confirmations = 0;
     const port = fakePort({
       'org.leave': (params: Record<string, unknown>) => {
+        if (params.confirmed !== true) return LEAVE(false, operation);
+        confirmations += 1;
+        if (confirmations === 1) {
+          operation = 'op-2';
+          throw Object.assign(new Error('Preview this departure and confirm its exact operation.'), {
+            code: 'REMOVAL_CONFIRMATION_STALE',
+          });
+        }
+        return LEAVE(true, operation);
+      },
+    });
+    const gateway = gatewayFor(port);
+    const first = await gateway.previewLeave(ORG);
+    if (first.kind !== 'ok') throw new Error('first preview failed');
+    await expect(gateway.leaveOrg(ORG, first.value.operationId)).resolves.toMatchObject({
+      kind: 'failed',
+      code: 'stale',
+    });
+    expect(confirmations).toBe(1);
+    const second = await gateway.previewLeave(ORG);
+    if (second.kind !== 'ok') throw new Error('second preview failed');
+    expect(second.value.operationId).toBe('op-2');
+    await expect(gateway.leaveOrg(ORG, second.value.operationId)).resolves.toEqual({
+      kind: 'ok',
+      value: undefined,
+    });
+    expect(confirmations).toBe(2);
+  });
+
+  it('requires a fresh removal preview after a daemon revision conflict without retrying confirmation', async () => {
+    let revision = 3;
+    let confirmations = 0;
+    const port = fakePort({
+      'org.remove': (params: Record<string, unknown>) => {
         if (params.confirmed !== true) return { ...REMOVAL(false), expectedRevision: revision };
         confirmations += 1;
         if (confirmations === 1) {
@@ -202,17 +278,17 @@ describe('org all-method gateway', () => {
       },
     });
     const gateway = gatewayFor(port);
-    const first = await gateway.previewLeave(ORG);
+    const first = await gateway.previewRemoveMember(ORG, 'user:bob');
     if (first.kind !== 'ok') throw new Error('first preview failed');
-    await expect(gateway.leaveOrg(ORG, first.value.revision)).resolves.toMatchObject({
+    await expect(gateway.removeMember(ORG, 'user:bob', first.value.revision)).resolves.toMatchObject({
       kind: 'failed',
       code: 'stale',
     });
     expect(confirmations).toBe(1);
-    const second = await gateway.previewLeave(ORG);
+    const second = await gateway.previewRemoveMember(ORG, 'user:bob');
     if (second.kind !== 'ok') throw new Error('second preview failed');
     expect(second.value.revision).toBe(4);
-    await expect(gateway.leaveOrg(ORG, second.value.revision)).resolves.toEqual({
+    await expect(gateway.removeMember(ORG, 'user:bob', second.value.revision)).resolves.toEqual({
       kind: 'ok',
       value: undefined,
     });
@@ -487,5 +563,44 @@ describe('org all-method gateway', () => {
     expect('addLink' in gateway).toBe(false);
     expect('revokeLink' in gateway).toBe(false);
     expect(port.calls).toEqual([]);
+  });
+});
+
+describe('org.leave preview against Contract Mock', () => {
+  it('previews the local leave from the contract example', async () => {
+    const table = withDigest(projectContract(contractFile('openapi.json'), contractFile('http-envelope.schema.json')));
+    const mock = createContractMock(table, { preset: 'success' });
+    const memory = new Map<string, string>();
+    const bootstrap = await connectBrowserBackend({
+      fetch: createContractMockFetch(mock),
+      storage: {
+        getItem: (key) => memory.get(key) ?? null,
+        setItem: (key, value) => { memory.set(key, value); },
+        removeItem: (key) => { memory.delete(key); },
+      },
+      location: { origin: MOCK_ORIGIN, hash: '#grant=contract-mock-launch', pathname: '/', search: '' },
+      history: { replaceState() {} },
+    });
+    const source = createConnectedGuiCapabilities(bootstrap.connection).orgSource;
+    expect(source).toBeDefined();
+    let current: OrgDomainSnapshot = source!.initial;
+    const gateway = source!.createGateway({
+      get: () => current,
+      update: (next) => {
+        current = next(current);
+      },
+    });
+    const preview = await gateway.previewLeave('group-mobe-dev');
+    expect(preview).toMatchObject({
+      kind: 'ok',
+      value: {
+        operationId: '00000000000000000000000000000001',
+        devices: ['node-1'],
+        authority: 'node-authority',
+      },
+    });
+    if (preview.kind !== 'ok') throw new Error('preview failed');
+    expect(preview.value.tailnet).not.toBe('');
+    expect('revision' in preview.value).toBe(false);
   });
 });

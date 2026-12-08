@@ -4,9 +4,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { LeaveOrgDialog } from '../../../src/features/org/impl/dialogs/SettingsDialogs';
 import { ORG_COPY } from '../../../src/features/org/impl/domain/copy';
 import type {
+  LeavePreview,
   OrgResult,
   OrgSummary,
-  RemovalPreview,
 } from '../../../src/features/org/impl/domain/types';
 import type { WorkspaceApi } from '../../../src/features/org/impl/workspace/api';
 
@@ -21,8 +21,8 @@ const ORG: OrgSummary = {
   deviceCount: 1,
 };
 
-const PREVIEW: RemovalPreview = {
-  revision: 1,
+const PREVIEW: LeavePreview = {
+  operationId: 'op-leave-1',
   devices: ['this-device'],
   tailnet: 'tailnet-x',
   authority: 'this-device',
@@ -32,7 +32,7 @@ const PREVIEW: RemovalPreview = {
 const RAW_REFUSAL = 'the daemon refused the request';
 
 function makeApi(
-  preview: OrgResult<RemovalPreview>,
+  preview: OrgResult<LeavePreview>,
   leave: OrgResult = { kind: 'ok', value: undefined },
 ) {
   const leaveOrg = vi.fn(async () => leave);
@@ -41,6 +41,23 @@ function makeApi(
   const api = { gateway, labelled: () => gateway, notify } as unknown as WorkspaceApi;
   return { api, leaveOrg, notify };
 }
+
+describe('离开组织对话框：本机离开的预览', () => {
+  it('预览成功后显示设备与影响、不显示预览版本，确认时提交预览的 operationId', async () => {
+    const user = userEvent.setup();
+    const { api, leaveOrg } = makeApi({ kind: 'ok', value: PREVIEW });
+    render(<LeaveOrgDialog api={api} org={ORG} onClose={() => undefined} />);
+
+    await screen.findByText(PREVIEW.impact);
+    expect(screen.getByText('this-device', { selector: 'li' })).toBeTruthy();
+    expect(screen.queryByText('预览版本')).toBeNull();
+    await user.type(screen.getByLabelText(/输入组织名/), ORG.name);
+    await user.click(screen.getByRole('button', { name: '确认离开' }));
+
+    expect(leaveOrg).toHaveBeenCalledTimes(1);
+    expect(leaveOrg).toHaveBeenCalledWith(ORG.id, 'op-leave-1');
+  });
+});
 
 describe('离开组织对话框：authority 拒绝', () => {
   it('预览返回 LAST_AUTHORITY_REFUSED 时显示 authority 说明，不显示原始 daemon 错误', async () => {
