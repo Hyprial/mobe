@@ -1,6 +1,6 @@
 # `agent.provider.*` 与模型凭据旧入口退役方案
 
-状态：owner 2026-12-08 已定 §5 全部 4 个问题，裁定原文见 §1。实施按 §4 顺序排在 #347（S2）合入之后；§3.2 第 8 项中标“待核”“待定”的点，实施前由协调者定。
+状态：owner 2026-12-08 已定 §5 全部 4 个问题，裁定原文见 §1。实施按 §4 顺序排在 #347（S2）合入之后；§3.2 第 8 项的实施细节已由协调者 2026-12-08 定。
 
 本文回答协调者 2026-12-08 的要求：给出 `agent.provider.*` 这组 daemon 方法的退役方案，包括替代方法、GUI 改法和
 Contract-Impact。事实以 `intg/magpie-c` `a0f7941c04`（`dev` `6b502332fa` 之上）为准。文中“待核”标出未实测、只读代码得出的判断。
@@ -20,6 +20,7 @@ Contract-Impact。事实以 `intg/magpie-c` `a0f7941c04`（`dev` `6b502332fa` �
   - 问题 2：「agent cell 创建时可以没有 harness（空 cell，不需要模型）；往 agent cell 里加 harness 成员时才必须同时给 harness 类型与逻辑模型（绑定挂在 member 上，agent.model.configure 已按 member）」；方案措辞改为「加 harness 成员时必须绑定；无绑定成员启动拒绝（MODEL_CONFIGURATION_INCOMPLETE）」。
   - 问题 3：「复用 MODEL_CONFIGURATION_INCOMPLETE，data 带 nextSteps」
   - 问题 4：「接受：升级后已有但无模型绑定的 harness 成员一律拒绝启动，用户按迁移指南给成员配置模型；agent cell 本身不受影响；daemon 不自动推断绑定。」
+- 协调者 2026-12-08 对 §3.2 第 8 项实施细节的裁定：缺 `modelConfiguration` 报 `INVALID_ARGUMENT`；保留 create-on-start，`agent.start` 新建时透传 `modelConfiguration` 并走同一条校验路径，PAC 派单带逻辑模型；`agent.create` 顶层 `provider`/`model` 与 agent 记录上的旧 vendor 字段随本变更删除、不留兼容；与 #347 的对齐由本变更在 #347 合入后做；空 agent cell 的影响在实施时用测试实证。
 
 ## 2. 现状
 
@@ -120,20 +121,25 @@ Contract-Impact。事实以 `intg/magpie-c` `a0f7941c04`（`dev` `6b502332fa` �
    - `contract/e2e/run-hosted-start.py` 与 `run-real-harness-loopback.py` 改为先 `mobe provider login` 再配置绑定。
    - `docs/guides/migration-provider-magpie.md` 增加一节：哪些命令已删除，以及怎样在 Magpie 里重新录入凭据、给每个 agent 配置绑定。
 8. **创建与加成员**（owner 2026-12-08，§5 问题 2；现状见 §2.4）：
-   - 不带 `harness` 的 `agent.create` 建空 agent cell：`agent_cell_spec` 不再默认放 harness 成员，也不需要模型。待核：空 agent cell 对路由、入口成员、投递、`ps` 和 cell reconcile 的影响。
-   - 带 `harness` 的 `agent.create` 必须带 `modelConfiguration`，且 `modelConfiguration.harness` 等于 `harness`；不满足时在建 agent 之前拒绝（建议 `INVALID_ARGUMENT`，因为是请求参数不全）。`member` 写进参数声明，并原样传给 `agent.model.configure`。
+   - 不带 `harness` 的 `agent.create` 建空 agent cell：`agent_cell_spec` 不再默认放 harness 成员，也不需要模型。它对路由、入口成员、投递、`ps` 和 cell reconcile 的影响在实施时用测试实证，列为 §3.4 验收项（协调者 2026-12-08）。
+   - 带 `harness` 的 `agent.create` 必须带 `modelConfiguration`，且 `modelConfiguration.harness` 等于 `harness`；不满足时在建 agent 之前拒绝，错误码 `INVALID_ARGUMENT`（协调者 2026-12-08）。`member` 写进参数声明，并原样传给 `agent.model.configure`。
    - 绑定失败沿用 #347 的部分结果：agent 和成员保留，结果带 `operationId`；该成员在绑定完成前启动被拒（`MODEL_CONFIGURATION_INCOMPLETE`，`nextSteps` 指向用同一 `operationId` 重试 `agent.model.configure`）。
    - `agent.cell.update` 新增 harness 成员时必须同时给 kind 与 model，否则拒绝；成员加入后同样要等绑定完成才能启动。
-   - `agent.start` 的 create-on-start 与 PAC worker 启动（`_ensure_agent`）都要给出逻辑模型，否则在建成员前拒绝。待核：`agent.start` 是加 `modelConfiguration` 透传，还是要求先 create 再 start；PAC 派单格式随之修改。
+   - 保留 create-on-start：`agent.start` 新建 agent 时必须透传 `modelConfiguration`，走与 `agent.create` 同一条校验路径，不另写一份；PAC 派单随之带逻辑模型，PAC worker 启动（`_ensure_agent`）缺逻辑模型时在建成员前拒绝（协调者 2026-12-08）。
    - `agent.create` 结果删除 `providerDefault` 与 `providerDefaultError`，它们随 `agent.provider.default` 退役。
-   - 待定：`agent.create` 顶层的 `provider`/`model`，以及 `_ensure_agent` 写到 agent 记录上的同名字段，都是旧的 vendor 事实，不是绑定。是否随本变更删除，由协调者定。
-   - 与 #347 对齐：上面的 `member` 透传、harness 一致性检查和 `providerDefault` 删除，要么由 S2 线在 #347 合入前改，要么由本变更做，由协调者定。
+   - `agent.create` 顶层的 `provider`/`model`，以及 `_ensure_agent` 写到 agent 记录上的同名旧 vendor 字段，随本变更删除，不留兼容（协调者 2026-12-08）。
+   - 与 #347 对齐由本变更在 #347 合入后做，不要求 S2 线改（协调者 2026-12-08）。对齐项：
+     1. `member` 写进 `agent.create` 参数声明，并原样传给 `agent.model.configure`；
+     2. 带 `harness` 时 `modelConfiguration` 必填，且 `modelConfiguration.harness` 等于 `harness`，否则 `INVALID_ARGUMENT`；
+     3. 删除结果里的 `providerDefault`、`providerDefaultError`；
+     4. 删除顶层 `provider`/`model` 参数；
+     5. `agent.start` 透传 `modelConfiguration`，复用第 2 项的校验。
 
 ### 3.3 Contract-Impact
 
 这次变更删除公开方法、HTTP 路由、CLI 命令和 JSON 字段，属于不兼容变更，契约文件在同一 PR 内同步，PR 正文写：
 
-`Contract-Impact: 退役 agent.provider.{login,logout,default,auth.list,allow,revoke,status} 与 agent.secret.provider-{configure,test,write,list}（owner 2026-11-27 第 6、7、8、13、20 条；owner 2026-12-08 对本方案 §5 的裁定）；替代为 user.provider.* 与 agent.model.*；openapi、GUI 客户端、contract-mock、CLI surface 与清单已按生成器重生成。`
+`Contract-Impact: 退役 agent.provider.{login,logout,default,auth.list,allow,revoke,status} 与 agent.secret.provider-{configure,test,write,list}（owner 2026-11-27 第 6、7、8、13、20 条；owner 2026-12-08 对本方案 §5 的裁定）；agent.create 删除 provider/model 参数与 providerDefault/providerDefaultError 结果字段，带 harness 时必须给 modelConfiguration；替代为 user.provider.* 与 agent.model.*；openapi、GUI 客户端、contract-mock、CLI surface 与清单已按生成器重生成。`
 
 错误码：退役方法独有的错误码只从声明里消失，不从 `FROZEN_CODES` 删除；冻结集不改。
 
@@ -149,7 +155,10 @@ Contract-Impact。事实以 `intg/magpie-c` `a0f7941c04`（`dev` `6b502332fa` �
   - 带 `harness`、不带 `modelConfiguration`，或两处 harness 不一致的 `agent.create` 被拒，且没有建 agent；
   - `member` 指定的成员得到绑定，缺省成员不受影响；
   - 无绑定成员的启动被拒为 `MODEL_CONFIGURATION_INCOMPLETE`，`data.nextSteps` 非空；
-  - `agent.cell.update` 加 harness 成员却不给 kind 与 model 时被拒。
+  - `agent.cell.update` 加 harness 成员却不给 kind 与 model 时被拒；
+  - `agent.start` 新建 agent 时缺 `modelConfiguration` 被拒为 `INVALID_ARGUMENT`，与 `agent.create` 走同一校验函数；
+  - `agent.create` 的参数声明里没有 `provider`、`model`，agent 记录里也不再写这两个字段。
+- 空 agent cell 实证：路由、入口成员、投递、`ps` 和 cell reconcile 各有测试，覆盖没有 harness 成员的 agent cell。
 - GUI：typecheck 与 `check:module-boundaries` 通过；G2、G3 页面在预览和正式两种宿主下都能进入；`check_gui_request_paths`、`check_gui_mock_source` 的清单只减不增。
 - 真实 harness：沿用 D3 的四个 harness 与 DeepSeek 场景重跑首轮和恢复；Agy 维持明确拒绝。未跑的项写 UNKNOWN 或 BLOCKED。
 
