@@ -2,6 +2,10 @@
 # core/edge/adapters/provider. In core/app, the A2 allowance is limited to
 # application/__init__.py and composition/__init__.py, scoped to
 # build_model_provider, model_provider and the MagpieProvider import/construction.
+# owner 2026-12-08 批准 (owner approved): the generated Daemon Request declaration projection
+# kernel/impl/contracts/daemon/request_declarations/declarations.json copies published wire names
+# byte for byte from contract/daemon-request/openapi.json; one exact-path rule admits "provider"
+# there, as for migration-support-matrix.json. The scan scope is unchanged.
 
 """Terminology lint (design §4-2): actual src/mobe sources may only
 hit whitelisted wire keys / wire-format prose or the explicit model-vendor
@@ -444,6 +448,7 @@ _RULES: tuple[tuple[str, str], ...] = (
     # §3), reusing squire's RuntimeCapability(harness, provider, model)
     # vocabulary rather than inventing a second word for the same thing.
     (r"^(?:src/mobe/core/domain/cells/kinds/agent/__init__\.py|src/mobe/core/domain/cells/kinds/agent/actor/__init__\.py|src/mobe/core/domain/cells/kinds/agent/actor/_base\.py|src/mobe/core/domain/cells/kinds/agent/actor/_core\.py|src/mobe/core/domain/cells/kinds/agent/actor/_generation_dispatch\.py|src/mobe/core/domain/cells/kinds/agent/actor/_generation_ops\.py|src/mobe/core/domain/cells/kinds/agent/actor/ports\.py|src/mobe/core/runtime/agent/home/__init__\.py|src/mobe/core/runtime/agent/home/config\.py|src/mobe/core/runtime/agent/home/environment\.py|src/mobe/core/runtime/agent/home/provisioner\.py|src/mobe/core/domain/cells/kinds/agent/migration/__init__\.py|src/mobe/core/domain/cells/kinds/agent/migration/_base\.py|src/mobe/core/domain/cells/kinds/agent/migration/_bindings\.py|src/mobe/core/domain/cells/kinds/agent/migration/actor\.py|src/mobe/core/domain/cells/kinds/agent/migration/coordinator\.py|src/mobe/core/domain/cells/kinds/agent/migration/entry\.py|src/mobe/core/domain/cells/kinds/agent/migration/migration-support-matrix\.json|src/mobe/core/domain/cells/kinds/agent/registry/__init__\.py|src/mobe/core/domain/cells/kinds/agent/registry/_base\.py|src/mobe/core/domain/cells/kinds/agent/registry/_core\.py|src/mobe/core/domain/cells/kinds/agent/registry/_home_create\.py|src/mobe/core/domain/cells/kinds/agent/registry/_lifecycle\.py|src/mobe/core/domain/cells/kinds/agent/registry/_records\.py|src/mobe/core/domain/cells/kinds/agent/runtime/__init__\.py|src/mobe/core/domain/cells/kinds/agent/runtime/capabilities\.py|src/mobe/core/domain/cells/kinds/agent/runtime/context\.py|src/mobe/core/domain/cells/kinds/agent/runtime/enforcement\.py|src/mobe/core/domain/cells/kinds/agent/runtime/grants\.py|src/mobe/core/domain/cells/kinds/agent/runtime/secrets\.py|src/mobe/core/domain/cells/kinds/agent/runtime/visibility\.py|src/mobe/core/domain/cells/kinds/agent/state/__init__\.py|src/mobe/core/domain/cells/kinds/agent/state/activity\.py|src/mobe/core/domain/cells/kinds/agent/state/keep_actor\.py|src/mobe/core/domain/cells/kinds/agent/state/liveness\.py|src/mobe/core/domain/cells/kinds/agent/state/read_port\.py|src/mobe/core/domain/cells/kinds/agent/state/worker_proxy\.py|src/mobe/core/domain/cells/kinds/agent/state/worker_state\.py)$", r"provider"),
+    (r"^src/mobe/kernel/impl/contracts/daemon/request_declarations/declarations\.json$", r"provider"),
     # Composition projects that same Agent model-vendor field without changing
     # its meaning.
     (r"^(?:src/mobe/core/app/composition/views\.py)$", r"provider"),
