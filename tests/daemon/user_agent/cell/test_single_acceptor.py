@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 from dataclasses import replace
+import sqlite3
 from unittest.mock import Mock, call
 
 import pytest
@@ -252,3 +254,11 @@ def test_paired_receiver_cannot_reopen_the_old_group_after_losing_its_route(
     assert _admit_once(app, replace(delivery, attempt_id="retry"), actor_host).native_message_id == "posted-1"
     assert selected.gateway.count() == 1
     assert old.gateway.calls == []
+
+    with closing(sqlite3.connect(app.state_dir / "user-device-pairing.sqlite3")) as db:
+        with db:
+            updated = db.execute("UPDATE owner_pairing SET record = ? WHERE slot = 1", ("invalid record",))
+            assert updated.rowcount == 1
+    assert not user.accepts_owner_copy(app, app.owner)
+    assert user.push_owner_copy(app, replace(delivery, owner=app.owner, attempt_id="after-corruption")) is None
+    assert selected.gateway.count() == 1
