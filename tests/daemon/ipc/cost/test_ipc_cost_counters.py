@@ -56,6 +56,7 @@ from mobe.core.edge.api.ipc.router import _IPC_STATS_METHODS
 
 
 from mobe.core.app.daemon_wiring import daemon_dependencies as _app_injections
+from tests.support.members import bring_member_online
 
 LEASE = "ipc-cost-lease-token-" + "0" * 24
 
@@ -173,6 +174,16 @@ def _heartbeat(app: DaemonApplication) -> dict:
         "session.heartbeat",
         {"actor": "alice", "sessionRef": "session-1", "channelLeaseToken": LEASE},
     )
+
+
+def _member_online(app: DaemonApplication) -> None:
+    bring_member_online(app, "alice", "session-1", cwd="/work/alice")
+
+
+def _member_call(app: DaemonApplication) -> dict:
+    """One fenced IPC call as the member: the steady load after S9."""
+
+    return _ipc(app, "identity.whoami", {"actor": "alice", "sessionRef": "session-1"})
 
 
 # -- the aggregate itself ----------------------------------------------------
@@ -347,8 +358,8 @@ def test_instrumented_cpu_never_exceeds_process_cpu(app: DaemonApplication) -> N
     import threading
     import time
 
-    _register(app)
-    _heartbeat(app)
+    _member_online(app)
+    _member_call(app)
     stop = threading.Event()
     burned: list[float] = []
 
@@ -366,7 +377,7 @@ def test_instrumented_cpu_never_exceeds_process_cpu(app: DaemonApplication) -> N
     burner.start()
     try:
         for index in range(20):
-            assert "error" not in _heartbeat(app)
+            assert "error" not in _member_call(app)
             # Agent-actor-heavy work too (registry insert + projection
             # rebuild on that thread), so every side has spans long enough
             # to absorb the burner if it read the wrong clock.
@@ -473,8 +484,8 @@ def test_background_state_work_is_not_folded_into_ipc_path(
 
 
 def test_totals_are_the_sums_of_their_sides(app: DaemonApplication) -> None:
-    _register(app)
-    _heartbeat(app)
+    _member_online(app)
+    _member_call(app)
     _ipc(app, "agent.create", {"name": "bob"})
     block = _stats_once_agent_recorded(app, "CreateAgentCommand/other")
 

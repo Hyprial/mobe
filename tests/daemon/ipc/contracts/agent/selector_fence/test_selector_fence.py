@@ -13,8 +13,8 @@ reviewer evidence 647c820f76, base #2270 @ 95ed848f0e)
   claim-free request keeps the accepted ``agent.secret.list`` operator
   posture; the ``user:<owner>`` positive control still answers.
 - These tests run the real DaemonApplication with the real RoutineService,
-  GraphWorkflowService and session fence; the live binding is minted through
-  the real ``session.register`` path, never a mock, mirroring the reviewer's
+  GraphWorkflowService and session fence; the live binding is a member's
+  harness-projected session ref (the S9 member path), never a mock, mirroring the reviewer's
   isolated-socket evidence through the same ``handle`` entry the AF_UNIX
   server dispatches to (real-socket harnesses are environment-BLOCKED on this
   machine, see docs/notes/gui-agents-relations-methods-2026-11-02.md).
@@ -42,6 +42,7 @@ from mobe.identity import PAC_PRINCIPAL_UNVERIFIED
 from mobe.kernel import DaemonRequestError, ipc_errors
 from mobe.core.app.daemon_wiring import daemon_dependencies
 from mobe.core.app.daemon_wiring.routine_service import RoutineServiceAdapter
+from tests.support.members import bring_member_online
 from tests.support.pac import load_authored_routine, load_authored_workflow
 
 OWNER = "spec-owner"
@@ -172,18 +173,7 @@ def _routed(app: DaemonApplication, method: str, params: dict[str, Any]) -> Any:
 
 
 def _register_live_session(app: DaemonApplication, actor: str, ref: str) -> None:
-    app.handle(
-        "session.register",
-        {
-            "actor": actor,
-            "sessionRef": ref,
-            "cwd": "/work",
-            "command": ["test"],
-            "source": "channel-test",
-            "runtime": "pi_interactive",
-            "channelConfirmed": True,
-        },
-    )
+    bring_member_online(app, actor, ref, harness="pi", cwd="/work")
 
 
 def _base_refusal(

@@ -34,6 +34,7 @@ from mobe.core.domain.messaging.inbox import (
     MemoryDeliveryTransport,
 )
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
+from tests.support.members import bring_member_online
 from mobe.cli.commands.common import support as _cli_support
 from mobe.cli.commands.common.root import app as _cli_root_app
 import subprocess as _cli_subprocess
@@ -286,7 +287,7 @@ def test_bare_target_delivers_to_canonical_registered_session(
     bare actor name."""
 
     app = application(tmp_path)
-    registered_as = register_interactive(app, CANONICAL)
+    registered_as = bring_member_online(app, ACTOR, "session-1", cwd="/work")
     assert registered_as == official(app)
     app._presence = _Presence((registered_as,))
     transport = wire_inbox(app, tmp_path, "inbox-canonical.sqlite3")

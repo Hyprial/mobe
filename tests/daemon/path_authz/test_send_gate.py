@@ -18,6 +18,7 @@ from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daem
 from mobe.core.domain.cells.user_agent import CREATED, PRESENT, run_user_agent_ensure
 from tests.daemon.routing.test_route_outbound import FakeChatGateway, FakeInbox, _home
 from tests.support.identity.cell_push import bind_user_agent
+from tests.support.members import bring_member_online
 
 OWNER_TARGET = "user:alice"
 ACTOR_NAME = "worker"
@@ -57,18 +58,7 @@ def gated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     )
     assert run_user_agent_ensure(app) in (CREATED, PRESENT)
     bind_user_agent(app, "alicesmith-mobe-e2e", default_route="py-test")
-    app.handle("agent.create", {"name": ACTOR_NAME})
-    app.handle(
-        "session.register",
-        {
-            "actor": ACTOR_NAME,
-            "sessionRef": SESSION,
-            "cwd": str(repo),
-            "command": ["test-carrier"],
-            "source": "claude-channel",
-            "runtime": "claude_interactive",
-        },
-    )
+    bring_member_online(app, ACTOR_NAME, SESSION, cwd=repo)
     app_homes: dict[str, Path] = {}
     for name, session_ref, app_dir in (
         (APP_NAME, APP_SESSION, APP_NAME),
@@ -79,18 +69,7 @@ def gated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         reports = home / "apps" / app_dir / "reports"
         agent_home.mkdir(parents=True, exist_ok=True)
         reports.mkdir(parents=True, exist_ok=True)
-        app.handle("agent.create", {"name": name})
-        app.handle(
-            "session.register",
-            {
-                "actor": name,
-                "sessionRef": session_ref,
-                "cwd": str(agent_home),
-                "command": ["test-app-carrier"],
-                "source": "claude-channel",
-                "runtime": "claude_interactive",
-            },
-        )
+        bring_member_online(app, name, session_ref, cwd=agent_home)
         app_homes[name] = agent_home
     workspace = home / "agents" / ACTOR_NAME / "workspace"
     workspace.mkdir(parents=True, exist_ok=True)
