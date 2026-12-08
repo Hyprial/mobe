@@ -235,6 +235,7 @@
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开） |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试） |
 | KP-291 | dispatch tick 测试 `test_blocked_harness_reconcile_does_not_stall_dispatch_tick` 偶发超出 0.3 s 墙钟门（CI 实测 0.726 s） | 待查（读代码的推断，未实测；倾向改为断言顺序） |
+| KP-303 | `test_worker_workflow_notification_stays_from_the_worker_session` 依赖执行顺序：单文件运行失败 | 只登记，不修、不阻塞 |
 | KP-360 | Tailcat closecheck 子测试 `TestPublicServerCloseRelayRestart/restored-no-rogue` 偶发 `stopped relay still listening` | 不修，待观察（非 org 离开改动引入：两点测试二进制逐字节相同，复现率都是 1/10；原因未证明） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
@@ -3054,6 +3055,17 @@
 - 依据：`bridge.py` 的 `on_timer`；本条测试第 126–200 行；上面 job 日志。
 - 负责人：调度运行时线 / CI 稳定性线。登记人：t26d（2026-12-08，t1rd 指派）。
 
+## KP-303 `test_worker_workflow_notification_stays_from_the_worker_session` 依赖执行顺序：单文件运行失败
+
+- 现象：`tests/daemon/delivery/message/test_authenticated_message_sender.py` 中的该用例，单独运行或只跑本文件时失败，报 `RuntimeError: mobe.cli.commands.common.services: CLI services are not installed`。随更大的焦点集运行时可能为绿。
+- 影响：只影响测试结论的可复现性：同一用例的结果取决于同一 pytest 进程里先跑了什么。产品行为不受影响。
+- 规避：判定时不单独以本文件的结果为准；需要单独复跑时，与会导入 `mobe.cli.runtime.entry` 的测试一起跑，或在同一进程先安装 CLI services 测试替身。
+- 决定：只登记，不修、不阻塞（t1rd 2026-12-08）。
+- 依据：
+  1. 用例经 `_WorkflowNotificationSender.send`（`src/mobe/cli/commands/workflow/control.py`）调用 `get_services()`；该进程级全局只由 `install_services` 设置，未设置时抛上述错误（`src/mobe/cli/commands/common/services.py`）。
+  2. 用例只替换了 `_cli_support._daemon_request`，没有安装 CLI services。生产中 `src/mobe/cli/runtime/entry.py` 在模块导入时调用 `install_services(runtime)`，所以只有同一 worker 进程里此前有测试导入过该模块，用例才转绿。
+  3. 复现（intg/hc-terminal-backend `9984d2201e`，umask 0022，剔除 CLAUDE*/ANTHROPIC* 环境变量）：`-k` 单跑 1 failed；整文件 `-n 4` 为 1 failed, 28 passed；整文件 `-n 0` 也是 1 failed, 28 passed。随 S9-A 第 1 层的 19 项焦点集运行时为绿（539 passed, 1 xfailed）。
+- 负责人：hc-terminal-backend 线（只登记）。登记人：hc-next（2026-12-08，t1rd 裁定）。
 ## KP-360 Tailcat closecheck 子测试 `TestPublicServerCloseRelayRestart/restored-no-rogue` 偶发 `stopped relay still listening`
 
 - 现象：`sidecar/mobe-tailcat/internal/closecheck` 的 `TestPublicServerCloseRelayRestart` 偶发失败，失败都在子测试 `restored-no-rogue`：`server_test.go:223: stopped relay still listening`，子进程 `exit status 1`，随后打印 `server_test.go:141: server UDP socket rebinds: 0 at reader startup, 0 at test end`。没有 panic，也没有协程栈。失败的那一轮耗时约 26.2 s，通过的轮约 32 s。

@@ -25,6 +25,7 @@ from mobe.core.domain.messaging.inbox import (
     MemoryDeliveryTransport,
 )
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
+from tests.support.members import bring_member_online
 from tests.support.runtime.cell_delivery import AdmittingCellDelivery
 
 READER = {
@@ -95,27 +96,9 @@ def _app(tmp_path: Path) -> DaemonApplication:
     app._cell_delivery = AdmittingCellDelivery()
     if app.agents.get("driver") is None:
         app.handle("agent.create", {"name": "driver"})
-    app.handle(
-        "session.register",
-        {
-            "actor": "driver",
-            "sessionRef": "session-driver",
-            "cwd": str(workspace),
-            "command": ["test"],
-            "source": "claude-channel",
-            "runtime": "claude_interactive",
-        },
-    )
-    app.handle(
-        "session.register",
-        {
-            "actor": "reader",
-            "sessionRef": "session-reader",
-            "cwd": str(workspace),
-            "command": ["test"],
-            "source": "claude-channel",
-            "runtime": "claude_interactive",
-        },
+    bring_member_online(app, "driver", "session-driver", cwd=workspace)
+    bring_member_online(
+        app, "reader", "session-reader", harness="pi", headless=True, cwd=workspace
     )
     return app
 

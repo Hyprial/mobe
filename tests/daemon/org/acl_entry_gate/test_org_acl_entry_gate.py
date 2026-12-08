@@ -23,13 +23,13 @@ Red against base 381acfa10 (readings recorded with the dispatch):
 
 Identity model used here (the design's「已认证调用方」):
 - the owner terminal is the operator identity ``user:<owner>``;
-- a normal agent session is a fenced interactive registration
-  (``agent.create`` + ``session.register``) or a daemon-managed worker
-  (desired-state ``HarnessLaunchSpec`` + the harness supervisor's session
-  projection — the only place the daemon itself registers a harness kind);
-- the liar in ② is an interactive registration that merely carries the
-  NAME ``user-proxy``; there is no such harness kind (I7b-2), so the name
-  admits nothing.
+- a normal agent session is a daemon-launched member, interactive or a
+  headless worker (``agent.create`` + desired-state ``HarnessLaunchSpec`` +
+  the harness supervisor's session projection — the only place the daemon
+  itself registers a harness kind);
+- the liar in ② is an interactive member that merely carries the NAME
+  ``user-proxy``; there is no such harness kind (I7b-2), so the name admits
+  nothing.
 
 The ``--until`` deadline is itself the injected clock: absolute moments far
 in the past and far in the future make the expiry comparison deterministic
@@ -49,7 +49,8 @@ import pytest
 
 from mobe.core.app.application import DaemonApplication
 from tests.support.tailnet_daemon import membership_services
-from mobe.kernel import DaemonRequestError, HarnessLaunchSpec
+from mobe.kernel import DaemonRequestError
+from tests.support.members import bring_member_online
 from mobe.core.app.daemon_wiring import (
     daemon_dependencies as _deep_module_daemon_dependencies,
 )
@@ -136,29 +137,17 @@ def _build_app(
 def _interactive_agent(
     app: DaemonApplication, root: Path, name: str, session_ref: str
 ) -> dict[str, str]:
-    """A fenced interactive registration: the ordinary agent session of ①."""
+    """A fenced interactive member: the ordinary agent session of ①."""
 
     cwd = root / "workspaces" / name
     cwd.mkdir(parents=True, exist_ok=True)
     _ipc(app, "agent.create", {"name": name})
-    _ipc(
-        app,
-        "session.register",
-        {
-            "actor": name,
-            "sessionRef": session_ref,
-            "cwd": str(cwd),
-            "command": ["mobe-entry-gate-carrier"],
-            "source": "claude-channel",
-            "runtime": "claude_interactive",
-        },
-    )
+    bring_member_online(app, name, session_ref, cwd=cwd, create=False)
     return {"from": name, "sessionRef": session_ref}
 
 
 def _managed_worker(
     app: DaemonApplication,
-    harnesses: _FakeHarnesses,
     *,
     harness_kind: str,
     name: str,
@@ -166,12 +155,9 @@ def _managed_worker(
 ) -> dict[str, str]:
     """A daemon-managed worker: the only registration the daemon itself makes."""
 
-    app.desired_state.upsert_harness(
-        HarnessLaunchSpec(
-            harness=harness_kind, name=name, headless=True, session_ref=session_ref
-        )
+    bring_member_online(
+        app, name, session_ref, harness=harness_kind, headless=True, create=False
     )
-    harnesses.refs[(harness_kind, name)] = session_ref
     return {"from": f"agent:{OWNER}:{NODE}:{name}", "sessionRef": session_ref}
 
 
@@ -224,7 +210,7 @@ def gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, own_daemon_application
     root = Path(os.path.realpath(tmp_path))
     monkeypatch.setenv("MOBE_HOME", str(root / "home"))
     monkeypatch.setenv("HARNESS_STATE_DIR", str(root / "state"))
-    app, harnesses = _build_app(
+    app, _harnesses = _build_app(
         own_daemon_application,
         state=root / "state",
         home=root / "home",
@@ -252,7 +238,6 @@ def gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, own_daemon_application
     gate["liar"] = _interactive_agent(app, root, "user-proxy", "session-liar")
     gate["runner"] = _managed_worker(
         app,
-        harnesses,
         harness_kind="claude",
         name="runner",
         session_ref="runner-session",

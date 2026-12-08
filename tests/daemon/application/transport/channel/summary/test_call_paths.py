@@ -34,7 +34,7 @@ from ..support import (
     _close_application_domains as _close_application_domains,
     application,
     pending_message,
-    register,
+    register_member,
 )
 
 TARGET = "agent:op:node-1:bob"
@@ -189,7 +189,7 @@ def test_the_two_new_methods_are_routed_and_counted(tmp_path: Path) -> None:
     assert IPC_MESSAGE_SETTLE_HINT in _CONSUMER_METHODS
 
     app = application(tmp_path, FakeInbox(pending_message()))
-    register(app)
+    register_member(app)
 
     with pytest.raises(DaemonRequestError) as error:
         app.handle(
