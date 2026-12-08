@@ -1,0 +1,116 @@
+schema_version: 1
+journey: 小周用上 Alice 的 Research，再带自己的 Code 接力
+status: 设计与验收脚本已拟定，跨账号旅程待实测。
+baseline:
+  pull_request: 272
+  commit: c0609ca22e863b2904820e8acef7d8cd62d3ad76
+  existing_contract: docs/design/user-journey/group-feed.yaml
+  coverage: 现有影片从成员已经在群里开始。原型没有指定 Research 和 Code 分别属于谁。
+  implementation_commit: 7c08378f2a8678c9e1559151b9a6b5cb9144c06e
+  evidence:
+    - path: src/mobe/core/domain/cells/kinds/org/network/member_agents/__init__.py
+      finding: publish_for_app 在组织目录记录 owner、deviceId、agentId 和 Agent 地址。
+    - path: src/mobe/core/app/application/messaging/inbox_surface/groups/members.py
+      finding: 普通群聊的 resolve_member 拒绝另一个所有者的用户或 Agent 地址。建群和添加成员都调用该函数。
+    - path: src/mobe/core/app/application/messaging/inbox_surface/groups/requests.py
+      finding: add_member 检查发起者的群成员管理权限。普通成员不能直接把 Agent 加入群。
+    - path: tests/daemon/conversations/group_requests/test_group_create.py
+      finding: test_another_owners_agent_or_user_is_unsupported 覆盖建群时的拒绝。这项测试不验证跨账号接力成功。
+actors:
+  alice: Acme 组织的创建者，Research 的所有者。
+  zhou: 受邀加入 Acme 的小周，Code 的所有者。
+  reader: 阿宁，有权看这篇组织动态，从未加入设计评审群。
+ui_requirements:
+  - 在选择 Agent 和查看群成员时，能看到“Research · Alice 的 Agent”和“Code · 小周的 Agent”。
+  - 从 Agent 资料查看运行设备。添加记录写明谁把哪个 Agent 加进群。消息仍由实际发言者署名。
+  - 原型走查记录为模拟演示。产品验收使用两个独立登录的账号和各自可工作的 Agent。
+steps:
+  - id: J01
+    stage: 进入
+    actor: Alice、小周
+    action: Alice 创建 Acme，创建“设计评审群”，把本机已能回答请求的 Research 加入群。小周接受组织邀请。Alice 再把小周加入群。
+    observable: 小周先出现在 Acme 成员中。入群成功后，小周能从自己的账号打开同一个群。
+    acceptance:
+      - 保存组织、群及两个账号的标识。接受组织邀请与加入设计评审群有各自的成功结果。
+      - 用群成员表核对 Research 的标识与 Alice 设备上试用的 Agent 相同。Code 此时不在群里。
+    coverage: 有单项入口。两个账号连续完成整段仍待验，当前普通群聊会拒绝另一账号的成员地址。
+  - id: J02
+    stage: 首次交付
+    actor: 小周、Research
+    action: 小周在群内提及 Research，问“小团队该怎么设计 memory 架构？”
+    observable: Alice 的 Research 在原群回答小周。示例结论是各 Agent 保留自己的记忆，再通过共享 blackboard 交换结果。
+    acceptance:
+      - 两端看到同一个问题和同一份回答。记录本次问题 M0、对应结果 M1 及实际回答的 Agent 标识。
+      - 从空白对话记录开始，换一个问题再跑。回复必须针对新输入，预置群历史和定时出现的示例消息不能作为产品验收证据。
+    coverage: 第 1 支是 Alice 提问。小周本人发出请求并收到 Alice 的 Research 的结果，待验。
+  - id: J03
+    stage: 带入另一位成员的 Agent
+    actor: 小周
+    action: 群里提出“实现成本是多少？”。小周说明自己的 Code 可以估算，从自己的 Agent 列表选择 Code。按 Q3 完成授权后，Code 加入当前群。
+    observable: 群成员显示同一个 Code 和所属账号小周。Alice 与小周两端都看到这次入群记录。
+    acceptance:
+      - Code 加入前已经有 M1。加入后仍使用小周设备上的 Agent 标识。Research 仍归 Alice。
+      - 同一成员反复打开群后，成员表仍只有一个 Code。Code 可读取的入群前内容按 Q1 验证。
+    coverage: 两个 Agent 各自回答 Alice 的镜头未覆盖这个动作。
+  - id: J04
+    stage: 跨成员接力
+    actor: 小周、Code
+    action: 小周在群内选中 Research 的原回答 M1，提及 Code，写“基于这个方案估算实现成本”。小周不用复制或复述方案。
+    observable: Code 在同一群发出估算 M2。例如“共享 blackboard 用 Postgres 一张表就够，预计 2 天。”
+    acceptance:
+      - 核对 Code 本次收到的授权输入与 M1 的关联，并核对 M2 的作者是小周的 Code。界面上能从这次请求找回 M1。
+      - 对照跑一次新的 M1，增加“只允许内存存储”约束。保持给 Code 的问题不变，估算须响应新约束并给理由。单次命中示例台词不能证明接力。
+      - 用群里另一条无关历史作对照，按 Q1 确认允许读取的范围。验收材料只保留演示消息标识和必要片段。
+    coverage: 待原型补出可辨认的引用与归属。产品验收另需跨账号群成员和真实 Agent 输入、输出证据。
+  - id: J05
+    stage: 发布
+    actor: 小周、Alice、Research
+    action: 小周约明早过原型。Alice 点击“总结新消息”，核对 Research 生成的小结后，从卡片点“分享到动态”。
+    observable: 小结包含刚讨论的方案、估算和约定。Alice 点击发布后才出现动态。
+    reuse: [H02, H04]
+    coverage: 第 1 支已有手动总结和发布镜头。新旅程联测时核对小结取自本轮群消息。
+  - id: J06
+    stage: 继续协作
+    actor: 小周、Alice
+    action: 小周从动态入口的小点读到结论。Alice 在帖下续写“明早看原型时，也看一下共享记忆怎么更新”，点“查看对话”回原群。
+    observable: 群里同一条 Alice 留言引用原小结。结论后来改变时，另发接续动态。原帖和旧回复仍能找回。
+    reuse: [H07, H09, H10, H11, X01, X07, X08]
+    coverage: 第 1、2、4 支分别展示这些动作。整段联测须沿用 J05 的帖子、群和小结标识。
+decisions:
+  - id: Q1
+    status: 待定
+    question: Code 在 M1 之后才入群。成员点名请 Code 接手时，可以交给 Code 哪些入群前的内容？
+    recommendation: 先让小周显式引用 M1，只交付有权分享的原回答和本次请求。其他入群前的历史不随引用传入。
+  - id: Q2
+    status: 待定，关联原清单 D09
+    question: 能看组织动态的群外成员，能否打开来源群、在帖下续写、看到后续群回复？
+    recommendation: 保留动态正文。查看来源群先申请加入。首版将会写回群的续写限于群成员。有意开放仅帖内评论时另定可见范围。
+  - id: Q3
+    status: 待定
+    question: 普通群成员能否自行带入自己的 Agent，还是需要群管理员批准？
+    recommendation: 小周选择自己的 Code，Alice 确认加入。录制前按选定规则走一遍，记录所有者、申请人和批准人。
+permission_cases:
+  - id: G01
+    actor: 阿宁
+    event: 打开已获准阅读的帖子，点“查看对话”，再直接打开同一来源群链接。
+    checks: 分别记录帖子、群历史的可见性及群成员表。两种群入口执行同一权限规则。仅浏览帖子不能使阿宁静默入群。
+    decision: Q2
+  - id: G02
+    actor: 阿宁
+    event: 尝试在帖子下续写，再由 Alice 在来源群回复。
+    checks: 分别记录能否发送、原帖和群中各新增哪条消息、阿宁能看哪条回复，以及成员身份是否变化。拒绝写入时两处均无新增。已在群里的小周作对照。
+    decision: Q2
+film:
+  number: 7
+  title: 小周带自己的 Code 接过 Alice 的 Research
+  status: 待录
+  chapters:
+    - title: 第一次拿到同事 Agent 的交付
+      shots: [J01, J02]
+      end_on: 小周的提问和 Research 对这次问题的回答同时可见。
+    - title: 接过另一位成员 Agent 的结果
+      shots: [J03, J04]
+      end_on: Code 的估算和引用来源 M1 同屏可辨。第 2 次变更条件留作验收对照。
+  recording_gate: 先走通两章。模拟画面标“原型演示”。对外表述实机已跑通前，须保存两个账号、两个 Agent 及变更输入的联测证据。
+  existing_films: 第 1、2、4 支接续讲发布与回群。第 3 支继续讲分享与找回。第 5、6 支保留撤回、失败重试的原计划。
+  outside_group: G01、G02 先作为验收用例。Q2 确认后再判断是否单独成片。
