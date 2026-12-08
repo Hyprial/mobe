@@ -42,6 +42,8 @@ GATE_WORKFLOW = '.github/workflows/gate.yml'
 REPRODUCTION_INPUTS = (GATE_WORKFLOW, GENERATED_REGISTRY, 'scripts/ci/architecture_review.py')
 REGENERATE = {
     'openapi': ('uv', 'run', '--locked', '--no-sync', 'python', 'scripts/verify/dump_daemon_openapi.py', '--write'),
+    'declarations': ('uv', 'run', '--locked', '--no-sync', 'python',
+                     'scripts/verify/dump_daemon_request_declarations.py', '--write'),
     'gui': ('node', 'gui/scripts/generate-reference-client.mjs'),
     'cli': ('uv', 'run', '--locked', '--no-sync', 'python', 'scripts/verify/check_cli_help_inventory.py', '--write'),
 }

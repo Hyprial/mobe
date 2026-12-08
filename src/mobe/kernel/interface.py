@@ -7,6 +7,10 @@
 # - OrgFS admission section roots (2026-12-07): re-exports SERVICE_GRANTS_ROOT
 #   and DECLARABLE_SECTION_ROOTS from contracts/section_roots.py, their only
 #   definition.
+# - Daemon Request declarations (boundary-gui-host move-A, 2026-12-08):
+#   re-exports daemon_request_declarations and daemon_request_examples, the
+#   packaged projection of the Daemon Request contract that the HTTP request
+#   entry and GUI admission read instead of the daemon's method registry.
 """Explicit shared contracts and primitives for the five-domain architecture."""
 
 from typing import TYPE_CHECKING
@@ -99,6 +103,10 @@ from mobe.kernel.impl.contracts.daemon.legacy_error_codes import (
     is_declared_error_code,
 )
 from mobe.kernel.impl.contracts.daemon.http_params import project_http_params_schema
+from mobe.kernel.impl.contracts.daemon.request_declarations import (
+    daemon_request_declarations,
+    daemon_request_examples,
+)
 from mobe.kernel.impl.contracts.daemon.method_spec import (
     HttpBinding,
     HttpIdentityMode,
@@ -482,6 +490,8 @@ __all__ = [
     "DaemonStartupPhase",
     "daemon_request",
     "daemon_request_once",
+    "daemon_request_declarations",
+    "daemon_request_examples",
     "RequestCancellation",
     "current_request_cancellation",
     "request_cancellation",

@@ -42,7 +42,6 @@ from pathlib import Path
 from typing import Any, Literal
 
 from mobe import __version__
-from mobe.daemon import daemon_catalog
 from mobe.kernel import (
     PrivateAccessUnsupported,
     RequestPortError,
@@ -50,6 +49,7 @@ from mobe.kernel import (
     configured_harness_state_dir,
     configured_mobe_home,
     daemon_socket_path,
+    daemon_request_declarations,
     daemon_request_once,
     ipc_errors,
     manysys,
@@ -576,7 +576,7 @@ def verify_ready_daemon(
             ping,
             catalog,
             socket_path=str(socket_path),
-            local_entries=daemon_catalog()["methods"],
+            local_entries=daemon_request_declarations(),
         )
     except CatalogProblem as error:
         raise GuiError(
@@ -651,7 +651,7 @@ def verify_bootstrap_daemon(
             ping,
             catalog,
             socket_path=str(socket_path),
-            local_entries=daemon_catalog()["methods"],
+            local_entries=daemon_request_declarations(),
         )
     except CatalogProblem as error:
         raise GuiError(
