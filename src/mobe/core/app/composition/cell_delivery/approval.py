@@ -123,8 +123,8 @@ def local_device_state(app, params):
     except CellError as error:
         if error.code == "login-stale":
             raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, error.message) from error
-        raise DaemonRequestError(ipc_errors.DAEMON_UNAVAILABLE, error.message) from error
+        raise ipc_errors.DaemonUnavailableError(error.message) from error
     except (
         OSError, PrivateAccessUnsupported, OrgFsError, IdentityTransactionBusy, IdentityRecordError, ValueError,
     ) as error:
-        raise DaemonRequestError(ipc_errors.DAEMON_UNAVAILABLE, "Owner-home device approval is unavailable.") from error
+        raise ipc_errors.DaemonUnavailableError("Owner-home device approval is unavailable.") from error
