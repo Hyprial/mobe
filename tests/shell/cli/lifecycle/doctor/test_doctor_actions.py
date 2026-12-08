@@ -9,6 +9,7 @@ the reachable non-ok rows guards against a new row regressing.
 
 from __future__ import annotations
 
+import ast
 import json
 import time
 from pathlib import Path
@@ -221,20 +222,112 @@ def test_zenoh_log_actions_use_only_the_log_commands_own_filters(zenoh_payload, 
     assert all(event in description for event in events)
 
 
-@pytest.mark.parametrize("kind", ["fail", "healed"])
-def test_route_session_non_ok_rows_name_the_next_step(tmp_path: Path, kind: str) -> None:
+def test_route_session_healed_row_names_the_log_to_read(tmp_path: Path) -> None:
     logs = tmp_path / "state" / "logs"
     logs.mkdir(parents=True)
     when = time.time()
-    rows = [{"ts": _ts(when), "event": "daemon.lifecycle.operation.failed", "errorCode": "ROUTE_IO_FAILED"}]
-    if kind == "healed":
-        rows.append({"ts": _ts(when + 1), "event": "daemon.lifecycle.operation.settled", "kind": "create"})
+    rows = [
+        {"ts": _ts(when), "event": "daemon.lifecycle.operation.failed", "errorCode": "ROUTE_IO_FAILED"},
+        {"ts": _ts(when + 1), "event": "daemon.lifecycle.operation.settled", "kind": "create"},
+    ]
     (logs / "daemon.jsonl").write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
 
     command, description = _action(route_session._route_session_doctor_check(tmp_path))
 
-    assert command.startswith("grep ")
+    assert command == f"grep 'ROUTE_IO_FAILED' {tmp_path / 'state' / 'logs' / 'daemon.jsonl'}"
     assert description
+
+
+_DOCTOR_SOURCE = Path(__file__).parents[5] / "src" / "mobe" / "cli" / "commands" / "doctor"
+_MIN_ACTION_COMMANDS = 48
+
+
+def _action_commands() -> list[tuple[str, str]]:
+    """Literal text of every ``command`` of every action dict in the doctor modules.
+
+    Three forms can be read without running the module: a string constant, a
+    name bound to a string constant at module level, and an f-string (its
+    placeholder becomes ``<expr>``). Anything else is skipped; three commands
+    are built by a call or a variable and are not covered.
+    """
+
+    found: list[tuple[str, str]] = []
+    for path in sorted(_DOCTOR_SOURCE.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        constants = {
+            node.targets[0].id: node.value.value
+            for node in tree.body
+            if isinstance(node, ast.Assign) and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name) and isinstance(node.value, ast.Constant)
+            and isinstance(node.value.value, str)
+        }
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Dict):
+                continue
+            keys = [key.value if isinstance(key, ast.Constant) else None for key in node.keys]
+            if "command" not in keys or "description" not in keys:
+                continue
+            value = node.values[keys.index("command")]
+            if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                found.append((path.name, value.value))
+            elif isinstance(value, ast.Name) and value.id in constants:
+                found.append((path.name, constants[value.id]))
+            elif isinstance(value, ast.JoinedStr):
+                found.append((path.name, "".join(
+                    part.value if isinstance(part, ast.Constant) else "<expr>" for part in value.values
+                )))
+    return found
+
+
+def test_no_doctor_action_command_hardcodes_the_default_home() -> None:
+    """A command that names ``~/.mobe`` reads another home's log, or no file.
+
+    doctor reads the log of the home it was pointed at. A non-default
+    ``MOBE_HOME`` (the E2E runner, a contract runner, a second account) gets a
+    command that cannot show the events the row is about. KP-289.
+    """
+
+    commands = _action_commands()
+
+    assert len(commands) >= _MIN_ACTION_COMMANDS
+    assert [item for item in commands if "~/.mobe" in item[1]] == []
+
+
+def test_lark_lifecycle_over_deadline_action_uses_the_structured_log_filter() -> None:
+    adapters = [{
+        "provider": "lark", "desired": True, "name": "fe", "online": None, "status": "starting",
+        "lifecycleCorrelationId": "corr-77", "lifecycleAgeSeconds": 10 ** 6,
+    }]
+
+    command, description = _action(_lark_inbound_doctor_check({"adapters": adapters}))
+
+    assert command == "mobe log --component daemon --correlation-id corr-77"
+    assert description
+
+
+def test_route_session_fail_action_reads_the_log_command(tmp_path: Path) -> None:
+    """The failure is logged at error level, so the level is the filter."""
+
+    logs = tmp_path / "state" / "logs"
+    logs.mkdir(parents=True)
+    rows = [{"ts": _ts(time.time()), "event": "daemon.lifecycle.operation.failed", "errorCode": "ROUTE_IO_FAILED"}]
+    (logs / "daemon.jsonl").write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
+
+    command, description = _action(route_session._route_session_doctor_check(tmp_path))
+
+    assert command == "mobe log --component daemon --level error"
+    assert "ROUTE_IO_FAILED" in description
+
+
+@pytest.mark.parametrize("state", ["closed", "degraded"])
+def test_zenoh_closed_session_action_reads_the_log_command(state: str) -> None:
+    """The session events are logged at info level and the log command has no
+    filter on the event, so the description has to name the entry to find."""
+
+    row = _zenoh_row({"session": {"state": state}}, forwarding=None)
+
+    assert row["action"]["command"] == "mobe log --component daemon --level info"
+    assert "zenoh.session.closed" in row["action"]["description"]
 
 
 def _step_services(answer: object) -> SimpleNamespace:
