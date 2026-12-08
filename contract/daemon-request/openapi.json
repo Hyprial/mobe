@@ -154599,7 +154599,7 @@
       "httpExposed": false,
       "idempotency": {
         "keyField": null,
-        "mode": "safe",
+        "mode": "never",
         "scope": "owner-home-device"
       },
       "mode": "unary",
@@ -154717,7 +154717,7 @@
         ],
         "type": "object"
       },
-      "retry": "safe"
+      "retry": "never"
     },
     {
       "audience": [
@@ -154745,7 +154745,7 @@
       "httpExposed": false,
       "idempotency": {
         "keyField": null,
-        "mode": "safe",
+        "mode": "never",
         "scope": "owner-home-device"
       },
       "mode": "unary",
@@ -154887,7 +154887,7 @@
         ],
         "type": "object"
       },
-      "retry": "safe"
+      "retry": "never"
     },
     {
       "audience": [

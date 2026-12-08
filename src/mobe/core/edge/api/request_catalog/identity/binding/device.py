@@ -15,10 +15,11 @@ _EVENT = _object({
 })
 
 def _spec(name, mutates, parameters, *, public_event=False):
+    retry = "never" if mutates else "safe"
     return MethodSpec(
         name=name, owner="daemon.identity", mode="unary", mutates=mutates,
-        retry="safe", confirmation="none", audience=("local-operator",), http_exposed=False,
-        idempotency=IdempotencySpec(mode="safe", scope="owner-home-device"),
+        retry=retry, confirmation="none", audience=("local-operator",), http_exposed=False,
+        idempotency=IdempotencySpec(mode=retry, scope="owner-home-device"),
         params_schema=_object(parameters),
         result_schema=_object({"device": _TEXT, "state": {"enum": ["absent", "active", "revoked", "conflict"]},
                                "scope": {"const": "local"}, "loginGeneration": _GENERATION,
