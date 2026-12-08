@@ -1,4 +1,16 @@
-"""Read-only route/zenoh session staleness probe for ``mobe doctor``."""
+"""Read-only route/zenoh session staleness probe for ``mobe doctor``.
+
+Decision (KP-289, t1rd 2026-12-08): the fail action already told the user to
+grep the default home's daemon log file at a fixed path. Doctor is run against
+other homes, where that command reads another installation's log or no file.
+The command is now ``mobe log --component daemon --level error``, because
+``mobe log`` reads the state directory doctor was pointed at and works
+without a daemon. It uses only the log command's own options: the failure is
+logged at error level, so the level selects it, and the description names the
+error code to look for. A text pipe after ``mobe log`` is not used, for the
+reason given in the zenoh check's header. Only the command and the
+description changed.
+"""
 
 from __future__ import annotations
 
@@ -110,6 +122,17 @@ def _route_session_doctor_check(home: Path | None = None) -> JsonObject | None:
                 "but a kind=create operation succeeded afterwards: it "
                 "healed once; watch for recurrence"
             ),
+            "action": {
+                "command": f"grep 'ROUTE_IO_FAILED' {path}",
+                "description": (
+                    "Route sessions failed in the last hour and recovered on "
+                    "their own, so new workers were blocked only until the "
+                    "next success. Read the failed creates with this command "
+                    "and note the last timestamp. Rerun doctor in an hour: if "
+                    "the row is still a warn or has become a fail, the failure "
+                    "is recurring and the fail row's action applies."
+                ),
+            },
             "metrics": metrics,
         }
     return {
@@ -123,7 +146,11 @@ def _route_session_doctor_check(home: Path | None = None) -> JsonObject | None:
         ),
         "metrics": metrics,
         "action": {
-            "command": "grep 'ROUTE_IO_FAILED' ~/.mobe/state/logs/daemon.jsonl",
-            "description": "Inspect the failed creates; deploy the route-session reacquire fix.",
+            "command": "mobe log --component daemon --level error",
+            "description": (
+                "This command prints every error-level daemon entry; look for "
+                "the entries whose errorCode is ROUTE_IO_FAILED and read the "
+                "last one. Deploy the route-session reacquire fix."
+            ),
         },
     }
