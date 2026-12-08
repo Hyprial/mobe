@@ -22,6 +22,7 @@ from mobe.core.domain.messaging.inbox import (
 from mobe.core.domain.messaging.inbox.links.io import (
     CorrelatedInboxEventRouter,
     InboxDeliveryIoAdapter,
+    InboxIoError,
 )
 from mobe.core.domain.messaging.inbox.links.local_link import LocalFirstDeliveryTransport
 from mobe.core.domain.pac.actors.daemon import DaemonPacNotificationSender
@@ -49,6 +50,10 @@ def test_pac_notification_from_human_preserves_the_recorded_addresses(golden_dae
         receipt = pac.send(recipient=BOUND_TARGET, sender=original_sender, idempotency_key=f"notice-{index}", **request)
         rows = [row for row in app._inbox.pending_messages(BOUND_TARGET) if row.message_id == receipt]
         assert [(row.sender, row.recipient) for row in rows] == [(original_sender, BOUND_TARGET)]
+
+    with pytest.raises(InboxIoError) as retired:
+        pac.send(recipient=OWNER_USER, sender=OWNER_USER, idempotency_key="retired", **request)
+    assert retired.value.code == "TARGET_UNRESOLVED"
 
 
 def test_report_from_live_agent_uses_the_stored_uid_without_reselecting_the_owner(golden_daemon, monkeypatch):

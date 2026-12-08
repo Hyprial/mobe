@@ -89,9 +89,9 @@ def _pending(app, recipient) -> list[str]:
 
 
 @pytest.mark.parametrize(("operator", "recipient", "installed", "listed_status"), [
-    (OWNER_USER, OWNER_USER, True, "user-agent"),
-    (BOUND_TARGET, BOUND_TARGET, False, None),
-    (BOUND_TARGET, BOUND_TARGET, True, None),
+    (OWNER_USER, BOUND_TARGET, True, "local-inbox"),
+    (BOUND_TARGET, BOUND_TARGET, False, "local-inbox"),
+    (BOUND_TARGET, BOUND_TARGET, True, "local-inbox"),
 ])
 def test_first_run_confirms_the_reply_delivered_to_the_owner(
     golden_daemon, monkeypatch, tmp_path, operator, recipient, installed, listed_status

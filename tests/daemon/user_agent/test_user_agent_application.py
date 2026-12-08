@@ -215,11 +215,8 @@ def test_owner_agent_inventory_and_routines_after_restore(
     assert app._restore_done.is_set() and "daemon.ready" in events
     assert app.handle("routine.list", {"actor": "user:op"})["routines"] == []
 
-    thread = app._user_agent_ensure_state["thread"]
-    if thread is not None:
-        thread.join(10.0)
-    assert events.index("daemon.ready") < events.index("user_agent.created")
-    assert local_user_agent(app.agents.list(), OWNER) is not None
+    assert not hasattr(app, "_user_agent_ensure_state")
+    assert app.agents.list() == ()
 
 
 def test_agent_create_cannot_choose_the_entity_token(tmp_path: Path) -> None:

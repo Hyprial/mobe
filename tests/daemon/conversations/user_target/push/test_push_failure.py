@@ -5,7 +5,6 @@ from __future__ import annotations
 import pytest
 
 from mobe.core.edge.adapters.platform.lark.outbound.sdk_base import LarkApiError, LarkSdkError
-from mobe.core.app.application.messaging.inbox_surface.send_targets import user as user_target
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.acceptance.acceptance_support import send, session
 from tests.daemon.conversations.bypass.bypass_support import recorded, settle, stored
@@ -16,7 +15,7 @@ from tests.support.golden.app import ADAPTER, ALPHA, OWNER_USER, golden_daemon a
 from tests.support.identity.cell_push import bind_user_agent, edit_gateway, fail_chats, install_cell, push_cell
 
 DM = "oc_dm_chat"
-PUBLIC_RECIPIENT = OWNER_USER
+PUBLIC_RECIPIENT = BOUND_TARGET
 
 
 def _expect_refusal(submit, daemon):
@@ -97,17 +96,6 @@ def test_an_exception_reading_the_user_agent_cell_answers_unavailable(
     def broken(*args):
         raise RuntimeError("cell index is gone")
 
-    if not retained:
-        _expect_refusal(lambda: send(app, ALPHA, OWNER_USER, "broken-cell"), booted.daemon)
-        return
-
-    monkeypatch.setattr(user_target, "_user_agent_cell", broken)
-    [delivery] = send(app, ALPHA, OWNER_USER, "broken-cell")["deliveries"]
-
-    assert (delivery["accepted"], delivery["pushed"], delivery["pushCode"]) == (
-        True, False, ipc_errors.USER_DELIVERY_UNAVAILABLE,
-    )
-    assert [row.message_id for row in app._inbox.pending_messages(OWNER_USER)] == [delivery["messageId"]]
-    assert booted.daemon.gateway.calls == []
-    [record] = booted.logs.named("send.user_push")
-    assert (record["pushSkipped"], record["errorType"]) == ("cell-unavailable", "RuntimeError")
+    if retained:
+        monkeypatch.setattr(app.agents, "list", broken)
+    _expect_refusal(lambda: send(app, ALPHA, OWNER_USER, "broken-cell"), booted.daemon)

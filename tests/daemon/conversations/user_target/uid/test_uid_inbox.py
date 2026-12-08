@@ -11,7 +11,7 @@ from mobe.core.app.identity.impl.alias_resolver import (
 from mobe.core.domain.messaging.dispatch.alarm import DispatchAlarm
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.acceptance.acceptance_support import boot_like_services, session
-from tests.daemon.conversations.bypass.bypass_support import boot, settle, stored
+from tests.daemon.conversations.bypass.bypass_support import QUEUE_TABLES, boot, queue_rows, settle, stored
 from tests.daemon.conversations.user_target.user_target_support import (
     BOUND_TARGET as TARGET, boot_with_bound_owner, bound_sender as bound_sender, pin_owner, send_bound_ipc,
 )
@@ -135,6 +135,19 @@ def test_uid_send_records_once_and_replays_the_original_receipt(golden_daemon, m
     assert not booted.daemon.user_delivery.requests
 
 
+@pytest.mark.parametrize("legacy", ["user:" + OWNER, "user:former-owner"])
+def test_public_send_rejects_legacy_recipient_before_writing_any_target(golden_daemon, monkeypatch, legacy):
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
+    app = booted.app
+    before = {table: queue_rows(app, table) for table in QUEUE_TABLES}
+    with pytest.raises(DaemonRequestError) as error:
+        app.handle("message.send", {**_params("mixed"), "to": [TARGET, legacy]})
+    assert error.value.code == ipc_errors.TARGET_UNRESOLVED
+    assert error.value.data == {"target": legacy}
+    assert {table: queue_rows(app, table) for table in QUEUE_TABLES} == before
+    assert not booted.daemon.user_delivery.requests
+
+
 def test_routine_alarm_and_report_replay_share_one_owner_receipt(golden_daemon, monkeypatch):
     booted = boot_with_bound_owner(golden_daemon, monkeypatch)
     app = booted.app
@@ -151,7 +164,7 @@ def test_routine_alarm_and_report_replay_share_one_owner_receipt(golden_daemon, 
     assert not booted.daemon.user_delivery.requests
 
 
-@pytest.mark.parametrize(("address", "permanent"), [(TARGET, False), ("user:" + OWNER, True)])
+@pytest.mark.parametrize(("address", "permanent"), [(TARGET, True), ("user:" + OWNER, True)])
 def test_routine_alarm_refuses_lost_binding_or_legacy_address(golden_daemon, monkeypatch, address, permanent):
     booted = boot_with_bound_owner(golden_daemon, monkeypatch)
     app = booted.app
@@ -215,7 +228,7 @@ def test_public_uid_send_uses_exactly_one_delivery_path(golden_daemon, monkeypat
     message_id = delivery["messageId"]
     inbox = [(row.message_id, row.sender) for row in app._inbox.pending_messages(TARGET)]
     relay = [(request.message_id, request.sender) for request in booted.daemon.user_delivery.requests]
-    assert (inbox, relay) == ([], [(message_id, ALPHA)])
+    assert (inbox, relay) == ([(message_id, ALPHA)], [])
 
 
 def test_operator_reads_before_and_after_binding_with_original_endpoints(golden_daemon, monkeypatch):
@@ -228,7 +241,7 @@ def test_operator_reads_before_and_after_binding_with_original_endpoints(golden_
     pin_owner(app, monkeypatch)
     new = app.handle("message.send", {**params, "idempotencyKey": "bound-operator-message"})
     assert http_principal_actor(operator, OWNER).encode() == b"user:op"
-    expected_senders = {old["messageId"]: operator, new["messageId"]: operator}
+    expected_senders = {old["messageId"]: operator, new["messageId"]: TARGET}
     for reader in (operator, TARGET):
         page = app.handle("message.history", {"from": reader, "conversationId": params["conversationId"]},
                           _trusted_message_origin="ipc")

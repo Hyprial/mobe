@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from threading import current_thread
 
 import pytest
 
@@ -39,9 +40,7 @@ def test_default_and_opt_in_list_with_an_installed_owner_agent(tmp_path: Path) -
     assert default["agentsWithoutRoutine"] == listed["agentsWithoutRoutine"] == [app.agents.get("plain").uri]
     assert app.agents.get(USER_AGENT_NAME).uri == agent.uri
     rows = {row["actor"]: row for row in listed["agents"]}
-    assert set(rows) == {"plain", USER_AGENT_NAME}
-    assert rows[USER_AGENT_NAME]["userAgent"] is True
-    assert rows[USER_AGENT_NAME]["userActor"] == "user:op"
+    assert set(rows) == {"plain"}
 
 
 def test_the_inactive_listing_leaves_the_user_agent_out_even_on_opt_in(
@@ -107,8 +106,16 @@ def test_target_inventory_does_not_claim_a_delivery_address(golden_daemon, monke
     assert app._local_delivery._local_receiver(OWNER_USER) is None
     monkeypatch.setattr(app, "_build_worker_status_snapshot",
                         lambda **kwargs: pytest.fail("a user lookup inspected worker status"))
+    request_thread = current_thread()
+    list_agents = app.agents.list
+
+    def list_outside_request():
+        assert current_thread() is not request_thread, "a bound inbox read the Agent directory"
+        return list_agents()
+
+    monkeypatch.setattr(app.agents, "list", list_outside_request)
     users = app.handle("targets", {"kind": "user"})["targets"]
-    assert users == [{"targetKind": "user", "targetUri": OWNER_USER, "actor": OWNER_USER,
-                      "status": "user-agent", "deliverable": True}]
+    assert users == [{"targetKind": "user", "targetUri": OWNER_TARGET, "actor": OWNER_TARGET,
+                      "status": "local-inbox", "deliverable": True}]
     assert app._local_delivery._local_receiver(OWNER_USER) is None
     assert app._local_delivery._local_receiver(OWNER_TARGET) is None

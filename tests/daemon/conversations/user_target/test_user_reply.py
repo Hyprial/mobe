@@ -111,7 +111,7 @@ def _spy_expired_notices(monkeypatch) -> list[str]:
 
 @pytest.mark.parametrize(("sender", "binding_available", "recipient"), [
     (BOUND_TARGET, True, BOUND_TARGET), (BOUND_TARGET, False, None),
-    ("agent:op:node-9:mobe-user", True, OWNER_USER),
+    ("agent:op:node-9:mobe-user", True, None),
 ])
 def test_reply_to_a_durable_request_from_the_owners_other_machine(
     golden_daemon, monkeypatch, sender, binding_available, recipient
@@ -216,7 +216,7 @@ def test_a_failed_ack_is_retried_on_the_next_pass(golden_daemon, monkeypatch) ->
     assert app._inbox.pending_messages(BOUND_TARGET) == ()
 
 
-@pytest.mark.parametrize(("operator", "recipient"), [(OWNER_USER, OWNER_USER)])
+@pytest.mark.parametrize(("operator", "recipient"), [(OWNER_USER, BOUND_TARGET), (BOUND_TARGET, BOUND_TARGET)])
 def test_a_message_from_the_owner_to_the_owner_is_recorded_and_acked(
     golden_daemon, monkeypatch, operator, recipient
 ) -> None:
