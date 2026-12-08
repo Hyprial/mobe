@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Protocol, runtime_checkable
 
 from mobe.kernel import AdmissionResult, canonical_user_uri, parse_user_uri
@@ -44,8 +44,17 @@ class UserDeliveryRequest:
 
     @property
     def operation_key(self) -> str:
-        wire = json.dumps([self.owner, self.sender, self.idempotency_key], ensure_ascii=False, separators=(",", ":"))
-        return hashlib.sha256(wire.encode()).hexdigest()
+        return _digest([self.owner, self.sender, self.idempotency_key])
+
+    @property
+    def fingerprint(self) -> str:
+        """The immutable request content stored by the handoff journal across transport retries."""
+        return _digest(asdict(replace(self, attempt_id=None)))
+
+
+def _digest(value: object) -> str:
+    wire = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(wire.encode()).hexdigest()
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,7 +104,7 @@ class UserDeliveryReceipts(Protocol):
 
 class UserDeliveryIngress(Protocol):
     def admit(self, request: UserDeliveryRequest) -> AdmissionResult: ...
-    def receipt(self, attempt: str) -> UserDeliveryResult | None: ...
+    def receipt(self, attempt: str, *, sender: str) -> UserDeliveryResult | None: ...
     def close(self) -> bool: ...
 
 

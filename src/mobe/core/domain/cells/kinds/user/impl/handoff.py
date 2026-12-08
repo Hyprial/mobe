@@ -23,10 +23,7 @@ _PURPOSE = "mobe-user-delivery-handoff-v1"
 
 
 def operation_identity(request: UserDeliveryRequest) -> tuple[str, str]:
-    return (
-        request.operation_key,
-        digest(asdict(replace(request, attempt_id=None))),
-    )
+    return request.operation_key, request.fingerprint
 
 
 class DeviceReceiver:
