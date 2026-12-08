@@ -96,7 +96,7 @@ from mobe.core.app.application.messaging.inbox_surface.send_targets.user import 
     accepts_owner_copy,
     original_owner_copy,
     push_owner_copy,
-    push_recorded_user_message,
+    push_recorded_uid_message,
     send_to_user_target,
 )
 from mobe.core.domain.cells.user_agent.naming import is_user_agent_target
@@ -402,7 +402,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
             replay = self._replay_delivery(message_id, target=target)
             if replay is not None:
                 if bound_recipient and replay["accepted"]:
-                    replay.update(push_recorded_user_message(
+                    replay.update(push_recorded_uid_message(
                         self, caller=caller, target=target, operation_id=operation_id,
                         message_id=message_id, source=source, text=text,
                         conversation=conversation, resources=resources, replay=True,
@@ -537,7 +537,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
                     ),
                     **({"code": code} if code else {}),
                     **(
-                        push_recorded_user_message(
+                        push_recorded_uid_message(
                             self, caller=caller, target=target,
                             operation_id=operation_id, message_id=message.message_id,
                             source=source, text=text, conversation=conversation,
