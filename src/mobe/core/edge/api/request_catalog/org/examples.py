@@ -354,6 +354,8 @@ _ORG_INVITE = MethodExampleSet(
                     "user": "user:bob@example",
                     "mode": "ro",
                 },
+                "short": None,
+                "shortLinkReason": "SHORT_LINK_NOT_LOGGED_IN",
             },
         ),
         MethodExample(

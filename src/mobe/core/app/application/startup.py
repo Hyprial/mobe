@@ -314,6 +314,8 @@ class _StartupMixin:
             if identity_transaction_stream is not None:
                 identity_transaction_stream.close()
                 identity_transaction_stream = None
+            if endpoint := getattr(self, "_owner_device_endpoint", None):
+                endpoint.restore_selected()
             self._serve()
             # A restore step that escapes its own recovery must still fail the
             # daemon, as it did when restore ran inline -- just through the

@@ -24,5 +24,16 @@
   "cli": {
     "outputs": ["docs/reference/cli-command-inventory.json"],
     "sources": ["src/mobe/cli/", "scripts/verify/check_cli_help_inventory.py"]
+  },
+  "module-boundary-ledger": {
+    "outputs": ["scripts/ci/module-boundary-baseline.json"],
+    "sources": [
+      "src/mobe/",
+      "scripts/ci/check_module_boundaries.py",
+      "scripts/ci/module_boundaries_legacy.py",
+      "scripts/ci/module_boundaries_mrules.py",
+      "scripts/ci/module_boundaries_rules.py",
+      "scripts/ci/module_boundaries_scan.py"
+    ]
   }
 }

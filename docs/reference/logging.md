@@ -38,8 +38,11 @@ assertion.
 
 `mobe log` recursively queries all of these routes. It supports exact
 `--component`, `--name`, and `--level` filters in addition to actor,
-conversation, correlation ID, `--since`, and `--until`; `--json` emits the
-machine-readable result.
+conversation, correlation ID, `--since`, and `--until`. `--event` keeps the
+entries whose `event` starts with the given text (a plain prefix match, so
+`--event zenoh.session` keeps every event name that begins with
+`zenoh.session`); an empty value is rejected with
+`INVALID_ARGUMENT`. `--json` emits the machine-readable result.
 
 ### Lark dead-letter visibility
 

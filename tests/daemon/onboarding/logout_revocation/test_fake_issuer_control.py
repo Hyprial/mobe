@@ -25,15 +25,13 @@ from pathlib import Path
 
 import pytest
 
-from mobe.core.app.login.flow import LoginError
-
 from .support import (
     CLIENT_ID,
     FIRST_REFRESH,
     ForeignLockHolder,
     RevokingIssuer,
-    cli_refresh,
     seed_home,
+    short_link_refresh,
 )
 
 
@@ -72,10 +70,9 @@ def test_refresh_with_a_revoked_token_is_invalid_grant_and_revokes_the_family(
         home = seed_home(tmp_path, issuer.issuer)
         assert _post(issuer.revocation_endpoint, _revoke_form(FIRST_REFRESH))[0] == 200
 
-        with pytest.raises(LoginError) as refused:
-            cli_refresh(issuer, home)
+        refused = short_link_refresh(issuer, home)
 
-        assert refused.value.code == "REFRESH_FAILED"
+        assert refused.reason == "SHORT_LINK_RELOGIN_REQUIRED"
         assert issuer.refresh_requests == [FIRST_REFRESH]
         assert issuer.family_revoked is True
 

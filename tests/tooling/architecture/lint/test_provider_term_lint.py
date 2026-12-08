@@ -555,12 +555,6 @@ _RULES: tuple[tuple[str, str], ...] = (
     # §9.6). This is the opposite of a provider regression: the module must
     # be able to name the retired flag while explaining its replacement.
     (r"^src/mobe/core/app/login/flow\.py$", r"--provider"),
-    # OIDC calls the remote issuer the identity provider. ROUND 5 requires
-    # this exact operator-facing diagnosis when its ``sub`` shape is unknown.
-    (
-        r"^src/mobe/core/app/login/oidc\.py$",
-        r"identity provider returned an id format mobe does not recognise",
-    ),
     # `agent provider login` (Allen 2026-10-14): the feature's public surface
     # names the model vendor with the Squire/Agent vocabulary, exactly as
     # `agent tiers probe` and squire's own modules already do. The command

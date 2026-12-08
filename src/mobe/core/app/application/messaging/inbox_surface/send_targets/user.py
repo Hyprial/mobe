@@ -1,112 +1,39 @@
-"""message.send to one ``user:<owner>`` target, and the owner push.
+"""Platform copies of messages to users.
 
-Decision notes:
+For a local bound UID, the inbox owns the message and its acknowledgement.
+The sender Cell supplies targets for a separate platform copy. A direct
+operator send can instead use its selected receiving device; an inbound
+adapter message does not go back out. The daemon reserves the copy before
+posting, including for text without attachments. A same-operation retry
+reads its receipt rather than choosing a new chat or uploading again.
 
-- Split out of ``_ipc_message_send`` (conversation plan slice P2) as a pure
-  move.  It is a function over the application rather than a mixin method so
-  the composed class gains no attribute and callers that bind
-  ``_ipc_message_send`` onto a partial application keep working.
-- The caller owns the ``deliveries`` list; this function appends to it at the
-  same points the inline branch did.
-- UA2: ``send_to_user_target`` is the path only for a ``user:`` target that
-  is not queued here (another owner, or no local user agent).  A message to
-  the own owner with the user agent on this node takes the ordinary queue
-  block of ``message.send``; ``push_recorded_user_message`` then pushes the
-  owner's copy under the same ``target_key`` and message id this function
-  uses.
-- R2 (design ``user-im-binding-removal-tier2`` 8.1 to 8.3, owner rulings 7.2
-  and 7.5), I3 and I7a (contract i7-0 v2 sections 3.2 and 4, owner items
-  A-1, A-6, A-7 and A-8): the copy for this node's owner is decided on this
-  node from the sender's own cell, never from any IM account of the person.
-  The sender's cell is bound when its structure has an adapter-role member,
-  with or without an ``adapter`` datum:
+The existing cross-owner transport callbacks are separate from this local
+sender Cell path. A local attachment never enters a cross-owner request.
 
-  ===================================  ======================================
-  sender                               copy
-  ===================================  ======================================
-  a local agent whose cell is bound    pushed by the daemon to that cell's
-  (the subject is the agent address,   targets (``user_push_targets`` of the
-  so the entry member, or a member     emitting member), ``via: cell``.  The
-  address ``<name>@<member>``)         cell's data says who pushes, so no
-                                       target (another member's ``user``
-                                       connection, no entry member) is
-                                       ``TARGET_UNRESOLVED`` and never a
-                                       fall-back to the user agent cell
-  a local agent whose cell cannot be   none: ``USER_DELIVERY_UNAVAILABLE``;
-  read (no cell runtime, cell not      an unknown binding must not choose a
-  loaded)                              chat
-  unbound (an agent without adapter    pushed by the daemon to the targets of
-  members, the operator, an operator   this node's user agent cell
-  ``onBehalfOf`` such an agent)        (``cell_push_targets``), ``via:
-                                       user-agent``; an empty user agent cell
-                                       is ``TARGET_UNRESOLVED`` with no wait,
-                                       an unreadable one
-                                       ``USER_DELIVERY_UNAVAILABLE``
-  an adapter address (any ``adapter:``  none: a message that came in through
-  URI, with or without a chat          an adapter is never pushed back out
-  segment, the prefix the caller       (``pushSkipped: sender-is-adapter``)
-  check admits as an adapter caller)
-  ===================================  ======================================
-
-  A non-entry member launch speaks under its own address
-  ``<name>@<member>`` (``agents_registry`` mints it from the launch's
-  member), so the plain agent address always means the entry member.
-- I3 and I7a, A-7: the push of a queued message is best-effort.  It is one
-  inline attempt per target and never raises; the entry folds the targets:
-  any sent is ``pushed: true`` (with the first other target's code as
-  ``pushCode`` when one was not sent), none sent with an unknown outcome is
-  ``SUBMIT_OUTCOME_UNKNOWN``, otherwise the first target's code.  A caller's
-  own same-key replay pushes again under the same per-target keys.  The
-  push-only path (nothing queued here) has the push as its only copy, so an
-  unknown outcome raises ``SUBMIT_OUTCOME_UNKNOWN`` and no sent target is a
-  refusal with the first code; no user agent on this node is a refusal
-  with ``TARGET_UNRESOLVED``.  Both log ``send.user_push`` with one
-  ``targets[]`` row per target and ``pushSkipped`` when there was none.
-- UA2b item 2, unchanged: the message stays queued and recorded whatever
-  the push does.
-- The push-only path keeps another owner's ``user:`` target on the Zenoh
-  hand-off to the machine that owns that person (owner ruling: unchanged
-  until the cross-owner work); its entry still carries ``receiverAdapter``.
-  On that machine ``push_owner_copy`` posts to its own user agent cell's
-  targets (contract section 4): any sent is accepted, all not sent is a
-  refusal that is not recorded, and none sent with an unknown outcome is
-  ``USER_DELIVERY_FAILED`` that the receiver records, so a retry never
-  posts again; an unexpected error there is the same ``USER_DELIVERY_FAILED``,
-  because a post may already have gone out.
-- I7b-2 removed the user-proxy worker and its forward mark: every queued
-  ``user:<owner>`` send is pushed.
-- I4b (2026-11-24): attachments ride the owner's copy.  Each pushed chat gets
-  the text, then every resource under ``<push key>:resource:<i>``, and the
-  entry lists the posted resources as ``resourceDeliveries``.  Another
-  owner's ``user:`` target never carries attachments (``message.send``
-  refuses them before this module runs).
-- S3c (coordinator ruling, 2026-11-24): with the users profile gone, the
-  machine that accepts another owner's hand-off is decided by
-  ``accepts_owner_copy``: the request's owner is this node's owner (strict
-  key equality) and this node's user agent cell names at least one push
-  target.  Every other machine stays silent, so the sender's receipt wait
-  ends with ``USER_DELIVERY_TIMEOUT`` as it did for a home without a
-  profile.  One acceptor is the owner's configuration: an adapter member in
-  the user agent cell of one machine only.  An unreadable cell is silent
-  rather than answering, so it never races the machine that does accept.
+Unpaired installations still support a display-name address. Their adapter
+targets come from the sender's Cell or the existing user agent Cell. The
+first sent target or an uncertain result is recorded; a definite refusal
+can be attempted again. Pairing disables the old incoming display name.
+The recorded UID path uses a separate operation and signed original receipt.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import hashlib
+from dataclasses import asdict, dataclass
 from typing import Any
-from uuid import NAMESPACE_URL, uuid5
 
 from mobe.kernel import (
     ADAPTER_URI_PREFIX,
     DaemonRequestError,
     canonical_agent_uri,
     canonical_user_uri,
+    is_user_id_segment,
     ipc_errors,
-    is_own_user_uri,
     member_actor_parts,
     parse_agent_uri,
 )
+from mobe.core.edge.adapters.transport.network.interface import push_selected_copy
 from mobe.core.edge.adapters.transport.network.route_delivery import RouteResource
 from mobe.core.edge.adapters.transport.network.route_push import (
     CopyTarget,
@@ -120,9 +47,15 @@ from mobe.core.domain.cells.structure.parse import (
     CellStructure,
     parse_structure,
 )
+from mobe.core.app.application.messaging.inbox_surface.send_targets import incoming
+from mobe.core.app.application.messaging.inbox_surface.send_targets.incoming import (
+    original_owner_copy as original_owner_copy,
+)
 from mobe.core.app.composition.cells import cell_runtime
+from mobe.core.domain.cells.kinds.user.interface import delivery_digest
 from mobe.core.app.application.messaging.delivery.wake import observe_user_request
 from mobe.core.runtime.ports.interface import (
+    HandoffError,
     UserDeliveryRequest,
     UserDeliveryResult,
     UserDeliveryTarget,
@@ -134,55 +67,37 @@ from mobe.core.domain.cells.user_agent.local_target import note_user_pushed
 _NO_COPY_MESSAGE = "no copy of this message was pushed to the owner's chats"
 
 
-def send_to_user_target(
-    app: Any,
-    deliveries: list[JsonObject],
-    *,
-    caller: Any,
-    target: str,
-    index: int,
-    operation_id: str,
-    source: str,
-    text: str,
-    reply_to: str | None,
-    conversation: str,
-    resources: tuple[RouteResource, ...] = (),
-) -> None:
-    """Deliver one message.send to a ``user:`` target and record its delivery."""
-
-    target_key = f"{operation_id}:{target}"
-    message_id = str(
-        uuid5(NAMESPACE_URL, f"mobe:send:{target_key}:{index}")
-    )
+def user_delivery_request(
+    target: str, *, message_id: str, target_key: str, source: str, text: str, conversation: str,
+) -> UserDeliveryRequest:
     try:
-        user_target = UserDeliveryTarget.parse(target)
+        owner = UserDeliveryTarget.parse(target).owner
     except ValueError as error:
-        raise DaemonRequestError(
-            ipc_errors.INVALID_ARGUMENT, str(error)
-        ) from error
-    if is_own_user_uri(target, getattr(app, "owner", None)):
-        _hand_off_unqueued(
-            app, deliveries, caller=caller, target=target, owner=user_target.owner,
-            target_key=target_key, message_id=message_id, source=source, text=text,
-            reply_to=reply_to, conversation=conversation, resources=resources,
-        )
+        raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(error)) from error
+    return UserDeliveryRequest(
+        message_id=message_id, idempotency_key=target_key, owner=owner, sender=source,
+        message=text, conversation_id=conversation,
+    )
+
+
+def send_to_user_target(
+    app: Any, deliveries: list[JsonObject], request: UserDeliveryRequest,
+    *, caller: Any, resources: tuple[RouteResource, ...],
+) -> None:
+    """Deliver a user request and record the transport's original receipt."""
+
+    target = canonical_user_uri(request.owner)
+    if request.owner == getattr(app, "owner", None):
+        _hand_off_unqueued(app, deliveries, request, caller=caller, resources=resources)
         return
     if app._user_delivery is None:
         raise DaemonRequestError(
             ipc_errors.USER_DELIVERY_UNAVAILABLE,
             "user delivery transport is unavailable",
-            {"target": target, "messageId": message_id},
+            {"target": target, "messageId": request.message_id},
         )
-    user_request = UserDeliveryRequest(
-        message_id=message_id,
-        idempotency_key=target_key,
-        owner=user_target.owner,
-        sender=source,
-        message=text,
-        conversation_id=conversation,
-    )
-    observe_user_request(app, "send", user_request)
-    outcome = app._user_delivery.deliver(user_request)
+    observe_user_request(app, "send", request)
+    outcome = app._user_delivery.deliver(request)
     if not outcome.accepted:
         raise DaemonRequestError(
             outcome.code or ipc_errors.USER_DELIVERY_FAILED,
@@ -211,8 +126,8 @@ def send_to_user_target(
         messageId=outcome.message_id,
         correlationId=outcome.message_id,
         node="daemon-send",
-        conversationId=conversation,
-        sender=source,
+        conversationId=request.conversation_id,
+        sender=request.sender,
         target=target,
         **(
             {"nativeMessageId": outcome.native_message_id}
@@ -225,47 +140,33 @@ def send_to_user_target(
 def _hand_off_unqueued(
     app: Any,
     deliveries: list[JsonObject],
+    request: UserDeliveryRequest,
     *,
     caller: Any,
-    target: str,
-    owner: str,
-    target_key: str,
-    message_id: str,
-    source: str,
-    text: str,
-    reply_to: str | None,
-    conversation: str,
-    resources: tuple[RouteResource, ...] = (),
+    resources: tuple[RouteResource, ...],
 ) -> None:
     """This owner's push-only send: the push is the only copy."""
 
-    del reply_to
-    copy_source = _copy_source(app, caller.subject, source)
-    outcomes, skipped, pushed, code = _cell_copy(
-        app, copy_source, owner=owner, target_key=target_key,
-        message_id=message_id, source=source, text=text, conversation=conversation,
-        resources=resources,
-    )
-    _log_user_push(
-        app, message_id=message_id, conversation=conversation, source=source,
-        target=target, pushed=pushed, code=code, skipped=skipped, outcomes=outcomes,
-    )
+    target = canonical_user_uri(request.owner)
+    copy_source = _copy_source(app, caller.subject, request.sender)
+    outcomes, skipped, pushed, code = _cell_copy(app, copy_source, request, resources)
+    _log_user_push(app, request, pushed=pushed, code=code, skipped=skipped, outcomes=outcomes)
     if not pushed:
         unknown = code == ipc_errors.SUBMIT_OUTCOME_UNKNOWN
         raise DaemonRequestError(
             str(code),
             "the owner push may have arrived; retry with the same key" if unknown
             else _NO_COPY_MESSAGE,
-            {"target": target, "messageId": message_id},
+            {"target": target, "messageId": request.message_id},
         )
     deliveries.append({
-        "target": target, "messageId": message_id, "accepted": True,
+        "target": target, "messageId": request.message_id, "accepted": True,
         "queued": False, "via": _VIA[copy_source.kind], **({"pushCode": code} if code else {}),
         **_resource_fields(outcomes),
     })
     app._log(
-        "info", "daemon", "send.received", messageId=message_id, correlationId=message_id,
-        node="daemon-send", conversationId=conversation, sender=source, target=target,
+        "info", "daemon", "send.received", messageId=request.message_id, correlationId=request.message_id,
+        node="daemon-send", conversationId=request.conversation_id, sender=request.sender, target=target,
     )
 
 
@@ -378,6 +279,7 @@ def agent_cell_names_a_chat(app: Any) -> bool:
 
 _SKIPPED = {
     _UNAVAILABLE: ("cell-unavailable", ipc_errors.USER_DELIVERY_UNAVAILABLE),
+    _UNBOUND: ("sender-cell-unbound", ipc_errors.TARGET_UNRESOLVED),
     _NO_USER_AGENT: ("no-user-agent-target", ipc_errors.TARGET_UNRESOLVED),
     _ADAPTER_SENDER: ("sender-is-adapter", ipc_errors.TARGET_UNRESOLVED),
 }
@@ -386,14 +288,8 @@ _SKIPPED = {
 def _cell_copy(
     app: Any,
     sender_cell: _SenderCell,
-    *,
-    owner: str,
-    target_key: str,
-    message_id: str,
-    source: str,
-    text: str,
-    conversation: str,
-    resources: tuple[RouteResource, ...] = (),
+    request: UserDeliveryRequest,
+    resources: tuple[RouteResource, ...],
 ) -> tuple[tuple[PushOutcome, ...], str | None, bool, str | None]:
     """Push the owner's copy to the targets of the cell that decides it.
 
@@ -401,31 +297,39 @@ def _cell_copy(
     was no target, and the folded ``(pushed, pushCode)``.
     """
 
-    observe_user_request(app, "send", UserDeliveryRequest(
-        message_id=message_id, idempotency_key=target_key, owner=owner,
-        sender=source, message=text, conversation_id=conversation,
-    ))
-    if sender_cell.kind in _SKIPPED:
-        skipped, code = _SKIPPED[sender_cell.kind]
-        return (), skipped, False, code
-    structure = sender_cell.structure
-    assert structure is not None and sender_cell.cell_id is not None
-    if sender_cell.kind == _USER_AGENT:
-        targets = cell_push_targets(structure)
-        if not targets:
-            return (), "no-user-agent-target", False, ipc_errors.TARGET_UNRESOLVED
-    elif sender_cell.member is None:
-        return (), "sender-member-unknown", False, ipc_errors.TARGET_UNRESOLVED
-    else:
-        targets = user_push_targets(structure, sender_cell.member)
-        if not targets:
-            return (), "sender-cell-silent", False, ipc_errors.TARGET_UNRESOLVED
+    observe_user_request(app, "send", request)
+    targets, skipped, failure = _copy_targets_for_cell(sender_cell)
+    if skipped is not None:
+        return (), skipped, False, failure
     outcomes = push_user_copy(
-        app, cell_id=sender_cell.cell_id, targets=_copy_targets(structure, targets),
-        text=text, sender=source, target_key=target_key, resources=resources,
+        app, cell_id=sender_cell.cell_id, targets=targets,
+        text=request.message, sender=request.sender, target_key=request.idempotency_key, resources=resources,
     )
     pushed, code = fold_outcomes(outcomes)
     return outcomes, None, pushed, code
+
+
+def _copy_targets_for_cell(cell: _SenderCell) -> tuple[tuple[CopyTarget, ...], str | None, str | None]:
+    if cell.kind != _USER_AGENT:
+        return _sender_copy_targets(cell)
+    assert cell.structure is not None and cell.cell_id is not None
+    targets = cell_push_targets(cell.structure)
+    if not targets:
+        return (), "no-user-agent-target", ipc_errors.TARGET_UNRESOLVED
+    return _copy_targets(cell.structure, targets), None, None
+
+
+def _sender_copy_targets(cell: _SenderCell) -> tuple[tuple[CopyTarget, ...], str | None, str | None]:
+    if cell.kind in _SKIPPED:
+        skipped, code = _SKIPPED[cell.kind]
+        return (), skipped, code
+    assert cell.structure is not None and cell.cell_id is not None
+    if cell.member is None:
+        return (), "sender-member-unknown", ipc_errors.TARGET_UNRESOLVED
+    targets = _copy_targets(cell.structure, user_push_targets(cell.structure, cell.member))
+    if not targets:
+        return (), "sender-cell-silent", ipc_errors.TARGET_UNRESOLVED
+    return targets, None, None
 
 
 def _resource_fields(outcomes: tuple[PushOutcome, ...] | None) -> JsonObject:
@@ -458,12 +362,16 @@ def push_owner_copy(app: Any, request: UserDeliveryRequest) -> UserDeliveryResul
     is recorded and never posted again.
     """
 
+    if is_user_id_segment(request.owner):
+        return incoming.push_owner_copy(app, request)
+    if not request.owner or request.owner != app.owner or not app._legacy_delivery_allowed():
+        return None
+
     try:
         return _push_owner_copy(app, request)
     except Exception as error:
         _log_user_push(
-            app, message_id=request.message_id, conversation=request.conversation_id,
-            source=request.sender, target=canonical_user_uri(request.owner), pushed=False,
+            app, request, pushed=False,
             code=ipc_errors.USER_DELIVERY_FAILED, skipped=None, outcomes=None,
             error_type=type(error).__name__,
         )
@@ -484,7 +392,9 @@ def accepts_owner_copy(app: Any, owner: str) -> bool:
     this node.
     """
 
-    if not owner or owner != getattr(app, "owner", None):
+    if isinstance(owner, str) and is_user_id_segment(owner):
+        return incoming.accepts_owner_copy(app, owner)
+    if not owner or owner != getattr(app, "owner", None) or not app._legacy_delivery_allowed():
         return False
     try:
         source = _user_agent_cell(app)
@@ -526,8 +436,7 @@ def _push_owner_copy(app: Any, request: UserDeliveryRequest) -> UserDeliveryResu
     )
     pushed, code = fold_outcomes(outcomes)
     _log_user_push(
-        app, message_id=request.message_id, conversation=request.conversation_id,
-        source=request.sender, target=canonical_user_uri(request.owner), pushed=pushed,
+        app, request, pushed=pushed,
         code=code, skipped=None, outcomes=outcomes,
     )
     if pushed:
@@ -551,11 +460,8 @@ def _push_owner_copy(app: Any, request: UserDeliveryRequest) -> UserDeliveryResu
 
 def _log_user_push(
     app: Any,
+    request: UserDeliveryRequest,
     *,
-    message_id: str,
-    conversation: str,
-    source: str,
-    target: str,
     pushed: bool,
     code: str | None,
     skipped: str | None,
@@ -566,10 +472,10 @@ def _log_user_push(
         "info" if pushed and code is None else "warn",
         "daemon",
         "send.user_push",
-        messageId=message_id,
-        conversationId=conversation,
-        sender=source,
-        target=target,
+        messageId=request.message_id,
+        conversationId=request.conversation_id,
+        sender=request.sender,
+        target=canonical_user_uri(request.owner),
         pushed=pushed,
         **({} if code is None else {"code": code}),
         **({} if skipped is None else {"pushSkipped": skipped}),
@@ -578,17 +484,12 @@ def _log_user_push(
     )
 
 
-def push_recorded_user_message(
+def push_recorded_display_name_message(
     app: Any,
+    request: UserDeliveryRequest,
     *,
     caller: Any,
-    target: str,
-    operation_id: str,
-    message_id: str,
-    source: str,
-    text: str,
-    conversation: str,
-    resources: tuple[RouteResource, ...] = (),
+    resources: tuple[RouteResource, ...],
 ) -> JsonObject:
     """Push the owner's copy of a queued ``user:`` message (UA2, R2, I3, I7a).
 
@@ -600,34 +501,123 @@ def push_recorded_user_message(
     its type is logged as ``errorType``.
     """
 
-    owner = UserDeliveryTarget.parse(target).owner
-    target_key = f"{operation_id}:{target}"
     error_type: str | None = None
     try:
-        copy_source = _copy_source(app, caller.subject, source)
+        copy_source = _copy_source(app, caller.subject, request.sender)
     except Exception as error:  # noqa: BLE001 - A-7: the queued send never fails on its copy
         copy_source, error_type = _SenderCell(_UNAVAILABLE), type(error).__name__
     try:
-        outcomes, skipped, pushed, push_code = _cell_copy(
-            app, copy_source, owner=owner, target_key=target_key,
-            message_id=message_id, source=source, text=text, conversation=conversation,
-            resources=resources,
-        )
+        outcomes, skipped, pushed, push_code = _cell_copy(app, copy_source, request, resources)
     except Exception as error:  # noqa: BLE001 - A-7: the queued send never fails on its copy
         outcomes, skipped, pushed, push_code = (
             (), "cell-unavailable", False, ipc_errors.USER_DELIVERY_UNAVAILABLE,
         )
         error_type = type(error).__name__
     _log_user_push(
-        app, message_id=message_id, conversation=conversation, source=source,
-        target=target, pushed=pushed, code=push_code, skipped=skipped, outcomes=outcomes,
+        app, request, pushed=pushed, code=push_code, skipped=skipped, outcomes=outcomes,
         error_type=error_type,
     )
     if not pushed:
         return {"pushed": False, "pushCode": push_code}
-    note_user_pushed(app, message_id)
+    note_user_pushed(app, request.message_id)
     return {
         "pushed": True, "via": _VIA[copy_source.kind],
         **({"pushCode": push_code} if push_code else {}),
         **_resource_fields(outcomes),
     }
+
+
+def _original_copy_reply(app, attempts, operation, fingerprint, target, destination, stored):
+    if stored is not None:
+        return stored
+    receiver = app._local_owner_receiver
+    if receiver is not None and destination and "selection" in destination:
+        receipt = receiver.original_local_copy(target, destination["selection"], operation, fingerprint)
+        if receipt is not None:
+            return attempts.settle(operation, fingerprint, receipt)
+    return {"pushed": False, "pushCode": ipc_errors.SUBMIT_OUTCOME_UNKNOWN}
+
+
+def push_recorded_uid_message(
+    app: Any,
+    request: UserDeliveryRequest,
+    *,
+    caller: Any,
+    resources: tuple[RouteResource, ...] = (),
+    replay: bool = False,
+) -> JsonObject:
+    """Return the sender Cell's optional platform copy receipt, never an inbox ACK."""
+    if caller.via == "adapter" or _is_adapter_address(caller.subject) or _is_adapter_address(request.sender):
+        return {}
+    owner = request.owner
+    target = canonical_user_uri(owner)
+    operation = f"local-copy:{request.message_id}"
+    fingerprint = delivery_digest([
+        target, caller.subject, request.sender, request.conversation_id, request.message,
+        [[r.kind, r.name, r.media_type, hashlib.sha256(r.data).hexdigest()] for r in resources],
+    ])
+    code = ipc_errors.USER_DELIVERY_UNAVAILABLE
+    try:
+        if app._bound_inbox_uid() != owner:
+            return {"pushed": False, "pushCode": ipc_errors.TARGET_UNRESOLVED}
+        attempts = app._user_push_attempts
+        if replay:
+            code = ipc_errors.SUBMIT_OUTCOME_UNKNOWN
+            return _original_copy_reply(app, attempts, operation, fingerprint, target, *attempts.lookup(operation, fingerprint))
+        cell = _sender_cell(app, caller.subject)
+        targets, skipped, push_code = _sender_copy_targets(cell)
+        cell_id = cell.cell_id
+        direct_operator = caller.via == "operator" and caller.on_behalf_of is None
+        receiver = app._local_owner_receiver if direct_operator and cell.kind == _UNBOUND else None
+        permit = receiver.local_copy_permit(target) if receiver is not None else None
+        if permit is not None:
+            cell_id = receiver.cell_id
+            skipped, push_code = None, None
+        destination = {"cell": cell_id, "member": cell.member, "targets": [asdict(t) for t in targets]}
+        if permit is not None:
+            destination["selection"] = permit.selection.document()
+        first, original, stored = attempts.reserve(operation, fingerprint, destination)
+        if not first:
+            code = ipc_errors.SUBMIT_OUTCOME_UNKNOWN
+            return _original_copy_reply(app, attempts, operation, fingerprint, target, original, stored)
+        if app._bound_inbox_uid() != owner:
+            return {"pushed": False, "pushCode": ipc_errors.TARGET_UNRESOLVED}
+        key = request.idempotency_key
+        outcomes = ()
+
+        def post(admitted):
+            nonlocal outcomes
+            if permit is not None:
+                outcomes = (push_selected_copy(
+                    app, cell_id, permit.selection, request.message, request.sender, key,
+                    resources, admitted, permit.route_snapshot,
+                ),)
+            else:
+                outcomes = push_user_copy(
+                    app, cell_id=cell_id, targets=targets, text=request.message, sender=request.sender,
+                    target_key=key, resources=resources, admitted=admitted,
+                )
+            sent, failure = fold_outcomes(outcomes)
+            native = next((mid for o in outcomes for mid in o.native_message_ids), None) if permit else None
+            return {"pushed": sent, **({"via": "selected-device" if permit else "cell"} if sent else {}),
+                    **({"nativeMessageId": native} if native else {}),
+                    **({"pushCode": failure} if failure else {}), **_resource_fields(outcomes)}
+
+        if targets or permit is not None:
+            code = ipc_errors.SUBMIT_OUTCOME_UNKNOWN
+            if permit is not None:
+                result = receiver.submit_local_copy(target, permit, operation, fingerprint, post)
+            else:
+                result = post(lambda: app._bound_inbox_uid() == owner)
+        else:
+            result = {"pushed": False, "pushCode": push_code}
+        receipt = attempts.settle(operation, fingerprint, result)
+        pushed, push_code = receipt["pushed"], receipt.get("pushCode")
+    except HandoffError as error:
+        raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(error), {"messageId": request.message_id}) from error
+    except Exception as error:
+        _log_user_push(app, request, pushed=False, code=code, skipped=None, outcomes=None,
+                       error_type=type(error).__name__)
+        return {"pushed": False, "pushCode": code}
+    _log_user_push(app, request, pushed=pushed, code=push_code, skipped=skipped, outcomes=outcomes)
+    return receipt

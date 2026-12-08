@@ -3,27 +3,47 @@
 Decision: the worker receives only ``AuthProfile`` and trusted proxy/CA data,
 builds its own standard-library opener, and returns only public tokens to the
 worker state machine.  Access and refresh tokens never cross the worker frame
-boundary.  The original CLI protocol in the shell remains the legacy path until
-it is switched to a thin caller.
+boundary.  Since step 4 (t1rd 2026-12-08) this is the only OIDC client: the CLI
+refresh reaches it through the identity credential service, and the legacy
+CLI protocol module was deleted.
 
 Decision (KP-273, t1rd 2026-12-08): the opener never follows an HTTP redirect.
 Discovery, device, token and refresh requests all treat a 3xx as
 ``ISSUER_UNREACHABLE``; the redirect target is never contacted, so it can never
 supply the discovery document or a token answer that the refresh single flight
-would write back over the stored login.  The legacy login client already opens
-with ``follow_redirects=False``.
+would write back over the stored login.  The CLI refresh uses this client too,
+so a 3xx there is ``ISSUER_UNREACHABLE`` as well.
+
+Decision (step 4, t1rd 2026-12-08): the client never reads the environment.
+The proxy arrives only as ``HttpTransport.proxy``, chosen at the assembly
+points from ``derived_proxy_environment``.  A 2xx device-code answer whose body
+is not a JSON object is ``TOKEN_RESPONSE_INVALID``.
 
 Decision (logout revocation, t1rd 2026-12-08): discovery may publish an RFC
 7009 ``revocation_endpoint``.  It is optional, so an issuer without one still
 completes discovery; a value on another origin than the issuer is treated as
 missing.  ``revoke_refresh_token`` posts the RFC 7009 form through the same
 redirect-refusing opener and returns only the HTTP status.
+
+Decision (step 5 L1, t1rd 2026-12-08, Q9): ``post_text`` is the one plain-text
+POST the invite short link needs.  It goes through the same opener as the
+issuer requests, so the short-link POST shares the proxy, the CA bundle and the
+refusal of redirects.  It reads at most ``limit`` bytes in chunks against an
+absolute ``deadline`` so a service that drips its answer cannot outlive the
+caller's budget.  A non-2xx answer is closed unread and only its status is
+returned; failures are ``IdentityError`` codes (``HTTP_REDIRECT_REFUSED``,
+``HTTP_TIMEOUT``, ``HTTP_RESPONSE_TOO_LARGE``, ``HTTP_UNREACHABLE``) whose
+messages never contain the request headers, and the underlying exception is
+never chained because the request carries a bearer token.
 """
 
 from __future__ import annotations
 
+import http.client
 import json
+import socket
 import ssl
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -179,6 +199,49 @@ class OidcClient:
             return status, json.loads(raw)
         except json.JSONDecodeError:
             return status, {"_raw": raw.decode("utf-8", "replace")}
+
+    def post_text(
+        self,
+        url: str,
+        body: str,
+        *,
+        headers: Mapping[str, str],
+        deadline: float,
+        limit: int,
+    ) -> tuple[int, bytes]:
+        """POST ``body`` as UTF-8 text; return the status and at most ``limit`` bytes."""
+
+        request_headers = dict(headers)
+        request_headers.setdefault("User-Agent", USER_AGENT)
+        request_headers.setdefault("Content-Type", "text/plain; charset=utf-8")
+        request = urllib.request.Request(
+            url, data=body.encode("utf-8"), headers=request_headers, method="POST"
+        )
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise IdentityError("HTTP_TIMEOUT", f"no time left to reach {url}")
+        failure: str | None = None
+        try:
+            with self._opener.open(request, timeout=remaining) as response:
+                status = response.status
+                if response.geturl() != url:
+                    raise IdentityError(
+                        "HTTP_REDIRECT_REFUSED", f"{url} answered from another URL"
+                    )
+                if not 200 <= status < 300:
+                    return status, b""
+                return status, _read_bounded(response, deadline, limit, url)
+        except IdentityError:
+            raise
+        except urllib.error.HTTPError as error:
+            error.close()
+            if 300 <= error.code < 400:
+                failure = "HTTP_REDIRECT_REFUSED"
+            else:
+                return error.code, b""
+        except (urllib.error.URLError, OSError, http.client.HTTPException):
+            failure = "HTTP_TIMEOUT" if time.monotonic() >= deadline else "HTTP_UNREACHABLE"
+        raise IdentityError(failure, f"POST {url} failed ({failure})")
 
     def fetch_endpoints(
         self, profile: AuthProfile, *, timeout: float | None = None
@@ -360,7 +423,10 @@ class OidcClient:
                 outcome="tokens", access_token=access, refresh_token=refresh
             )
         error = _token_error(status, payload, where="device code")
-        assert error is not None
+        if error is None:
+            raise IdentityError(
+                "TOKEN_RESPONSE_INVALID", "unexpected token response"
+            )
         code = error.data.get("error")
         if code == "authorization_pending":
             return DevicePollResult(outcome="pending")
@@ -434,6 +500,37 @@ class OidcClient:
                 "before this identity can log in, and nothing was written",
             )
         return username.strip(), subject
+
+
+def _read_bounded(response: Any, deadline: float, limit: int, url: str) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    read = getattr(response, "read1", response.read)
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise IdentityError("HTTP_TIMEOUT", f"{url} answered too slowly")
+        _set_socket_timeout(response, remaining)
+        try:
+            chunk = read(min(1024, limit + 1 - total))
+        except (TimeoutError, socket.timeout):
+            raise IdentityError("HTTP_TIMEOUT", f"{url} answered too slowly") from None
+        if not chunk:
+            return b"".join(chunks)
+        total += len(chunk)
+        if total > limit:
+            raise IdentityError("HTTP_RESPONSE_TOO_LARGE", f"{url} answered over {limit} bytes")
+        chunks.append(chunk)
+
+
+def _set_socket_timeout(response: Any, remaining: float) -> None:
+    raw = getattr(getattr(response, "fp", None), "raw", None)
+    sock = getattr(raw, "_sock", None)
+    if sock is not None:
+        try:
+            sock.settimeout(remaining)
+        except OSError:
+            return
 
 
 def interval_after_slow_down(current: float) -> float:

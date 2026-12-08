@@ -2,6 +2,11 @@
 # - Rollback in write_login_credential restores prior bytes atomically via
 #   tempfile.mkstemp + os.replace inside MOBE_HOME/secrets instead of
 #   in-place write_bytes + os.chmod.
+# Decision record (step 5 L1, t257 ruling 3, 2026-12-08):
+# - A login.json that is not UTF-8 is CREDENTIAL_UNREADABLE, like any other
+#   read failure, instead of a bare UnicodeDecodeError; no caller relied on the
+#   bare exception, and the mint and the invite short link both treat it as
+#   "log in again" without contacting the issuer.
 """The single credential-record store used by the isolated identity worker.
 
 Decision: the credential file format, path rule, read validation, and
@@ -96,7 +101,7 @@ def read_login_credential(
             "NOT_LOGGED_IN",
             f"no login credential at {path}: run mobe login first",
         ) from error
-    except OSError as error:
+    except (OSError, UnicodeDecodeError) as error:
         raise IdentityError(
             "CREDENTIAL_UNREADABLE", f"cannot read {path}: {error}"
         ) from error

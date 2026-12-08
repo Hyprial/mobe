@@ -10,6 +10,7 @@ from mobe.core.domain.messaging.inbox import AckResult, InboxMessage, Submission
 from mobe.core.runtime.ports.interface import UserDeliveryRequest, UserDeliveryResult
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
 from tests.support.runtime.environment import UNIT_USER_ID
+from tests.support.identity.cell_runtime import owner_authority
 
 
 _TEST_APPLICATIONS: list[DaemonApplication] = []
@@ -122,6 +123,8 @@ def _application(tmp_path: Path, delivery: FakeUserDelivery) -> tuple[DaemonAppl
     app._harnesses = object()  # type: ignore[assignment]
     app._presence = object()  # type: ignore[assignment]
     app._user_delivery = delivery
+    app._bound_inbox_uid = lambda: owner_authority("alice").removeprefix("user:")
+    app._routine_owner_notification_target = lambda: owner_authority("alice")
     # resolve-or-reject (Allen b): the sender persona is a registered identity.
     app.handle("agent.create", {"name": "worker"})
     return app, inbox

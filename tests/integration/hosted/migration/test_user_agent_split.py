@@ -56,6 +56,18 @@ def test_the_rest_is_exactly_p4_and_the_user_agent_part_is_checked(root: Path) -
         split.check_user_agent(own, "other-owner", "host-node", registry_mod.agent_id_for)
 
 
+def test_retired_status_still_checks_the_captured_owner_agent(root: Path, monkeypatch) -> None:
+    original = registry_mod.snapshot(root)
+    _start(root)
+    monkeypatch.setattr(split, "ps", lambda _: {"agents": []})
+    args = (None, registry_mod.snapshot, root, "host-owner", "host-node", registry_mod.agent_id_for)
+    assert split.settled_snapshot(*args) == registry_mod.after_p4(original)
+    with sqlite3.connect(root / "state/agents.sqlite3") as db:
+        db.execute("UPDATE agents SET capabilities = '{}' WHERE actor = 'mobe-user'")
+    with pytest.raises(AssertionError):
+        split.settled_snapshot(*args)
+
+
 def test_any_other_change_still_fails_the_comparison(root: Path) -> None:
     old = registry_mod.snapshot(root)
     _start(root)

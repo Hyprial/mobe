@@ -392,11 +392,17 @@ def revoke(
     )
 
 
-def cli_refresh(issuer: RevokingIssuer, home: Path, *, timeout: float = 5.0) -> str:
-    from mobe.core.app.login.flow import refresh_access_token
+def short_link_refresh(issuer: RevokingIssuer, home: Path, *, timeout: float = 5.0):
+    """Spend the stored refresh through the invite short link; ``/j`` is unreachable."""
 
-    return refresh_access_token(
-        issuer.profile(), environ=env_for(home), mobe_home=home, timeout=timeout
+    from tests.daemon.identity.invite_short_link.support import UNREACHABLE, short_link
+
+    return short_link(
+        home,
+        issuer=issuer.issuer,
+        endpoint=UNREACHABLE,
+        client_id=CLIENT_ID,
+        refresh_timeout=timeout,
     )
 
 
