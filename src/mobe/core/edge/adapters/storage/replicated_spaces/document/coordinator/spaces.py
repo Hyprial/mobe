@@ -106,6 +106,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.membership import (
     put_member,
     read_member_rows,
     read_space,
+    readded_at,
     vector_covers,
     write_space,
 )
@@ -117,7 +118,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.membership.snapshot impor
     write_refusal,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.state import MemoryBacking, MemoryStateStore, StateStore
-from mobe.core.runtime.ports import SpaceAdmissionSnapshot, SpaceMembersSnapshot
+from mobe.core.runtime.ports import SpaceAdmissionSnapshot, SpaceMember, SpaceMembersSnapshot
 
 
 def timestamp() -> str:
@@ -421,14 +422,18 @@ class StateSpaces:
         }
         space.removed_members = {user for user, row in rows.items() if not row.is_member}
 
-    @_facade_locked
-    def invite(self, space_id: str, user: str, mode: MemberMode = "rw") -> MemberInfo:
+    def _owner_invite_space(self, space_id: str, user: str, mode: MemberMode) -> _Space:
         space = self._space(space_id)
         require_space_owner(self.author, space.info)
         if mode not in ("ro", "rw") or not isinstance(user, str) or not user:
             raise OrgFsError("invalid-argument")
         if self.space_meta(space_id).get("kind") == OWNER_HOME_KIND and user != space.info.owner:
             raise OrgFsError("invalid-argument", {"message": "owner home admits only its owner"})
+        return space
+
+    @_facade_locked
+    def invite(self, space_id: str, user: str, mode: MemberMode = "rw") -> MemberInfo:
+        space = self._owner_invite_space(space_id, user, mode)
         written: list[Any] = []
 
         def operation() -> None:
@@ -439,6 +444,37 @@ class StateSpaces:
         self._commit(space, "meta", operation)
         row = written[0]
         return MemberInfo(space_id, user, row.mode, row.added_by, row.added_at)
+
+    @state_command
+    def invite_if_member_row(
+        self, space_id: str, user: str, mode: MemberMode, *, expected: SpaceMember | None, added_at: str,
+    ) -> SpaceMember:
+        """Compare the target's committed row and write an exact new membership generation."""
+        space = self._owner_invite_space(space_id, user, mode)
+        try:
+            proposed = datetime.fromisoformat(added_at.replace("Z", "+00:00"))
+        except ValueError as error:
+            raise OrgFsError("invalid-argument", {"reason": "invalid-added-at"}) from error
+        if proposed.utcoffset() is None or (expected is not None and expected.principal != user):
+            raise OrgFsError("invalid-argument")
+
+        row = read_member_rows(space.meta).get(user)
+        current = None if row is None else SpaceMember(user, row.mode, row.added_by, row.added_at, row.removed_at)
+        if current != expected or (row is not None and row.is_member):
+            raise OrgFsError("stale-write", {"spaceId": space_id, "reason": "member-row-mismatch"})
+        if row is not None:
+            try:
+                later = readded_at(row.added_at, added_at)
+            except (ValueError, OverflowError):
+                later = None
+            if later != added_at:
+                raise OrgFsError("stale-write", {"spaceId": space_id, "reason": "member-generation-conflict"})
+
+        def operation() -> None:
+            put_member(space.meta, user, mode=mode, added_by=self.author, added_at=added_at)
+
+        self._commit(space, "meta", operation)
+        return SpaceMember(user, mode, self.author, added_at, None)
 
     @state_command
     def update_space_meta(
