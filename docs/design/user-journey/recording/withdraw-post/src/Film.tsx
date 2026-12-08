@@ -47,10 +47,10 @@ const CaptionLayer = ({timeline}: {timeline: Timeline}) => {
   </AbsoluteFill>;
 };
 
-export const DeletePost = (timeline: Timeline) => {
+export const recordingComponent = (filename: string) => function ScreenRecording(timeline: Timeline) {
   useCaptionFont(timeline);
   return <AbsoluteFill>
-    <Video name="真实界面" src={staticFile('withdraw-post.webm')} muted objectFit="contain"
+    <Video name="真实界面" src={staticFile(filename)} muted objectFit="contain"
       style={{position: 'absolute', left: 0, top: 0, width: 1920, height: 1080}}/>
     <CaptionLayer timeline={timeline}/>
   </AbsoluteFill>;

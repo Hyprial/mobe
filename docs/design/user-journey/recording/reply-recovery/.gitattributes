@@ -1,0 +1,2 @@
+# Keep the hash of the approved prototype stable across systems.
+preview.html -text whitespace=-blank-at-eol

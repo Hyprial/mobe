@@ -1,0 +1,25 @@
+{
+ "entry":"preview.html",
+ "defaultActor":"小周",
+ "postId":"film5-initial-post",
+ "sourceConv":"design",
+ "sourceMessageId":"seed:design:11",
+ "originalReplyId":"film5-original-feedback",
+ "controls":{
+  "menu":"[data-recovery-controls] summary",
+  "mode":"select[data-recovery-mode]",
+  "disconnect":"[data-recovery-disconnect]",
+  "reconnect":"[data-recovery-reconnect]",
+  "composer":"input[aria-label=\"续写这段对话\"]",
+  "send":"[data-recovery-send]",
+  "status":"article[data-post-id=\"film5-initial-post\"] [data-recovery-status]",
+  "query":"[data-recovery-query]",
+  "retry":"[data-recovery-retry]",
+  "submissionId":"[data-submission-id]",
+  "reset":"[data-recovery-reset]"
+ },
+ "modes":["lost-ack","not-written","unverifiable","normal"],
+ "readOnlyEvidence":"window.MobeReplyRecovery.snapshot()",
+ "runtimeIds":"attempts[postId].id为同次提交ID；messageId为动态和原群共同消息ID。重连/查询/手动重试复用ID。",
+ "scope":"仅本机模拟连接；不向真实服务请求。必须独立审查后录制。"
+}

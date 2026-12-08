@@ -6,10 +6,11 @@ import {createRequire} from 'node:module';
 import assert from 'node:assert/strict';
 import {parseTimeline} from './timeline';
 
-const root = process.cwd();
-const input = path.join(root, 'public', 'withdraw-post.webm');
+const [rootArg, composition = 'DeletePost', mediaName = 'withdraw-post.webm', outputName = 'delete-post.mp4', entry = 'src/index.ts'] = process.argv.slice(2);
+const root = path.resolve(rootArg ?? process.cwd());
+const input = path.join(root, 'public', mediaName);
 const timelinePath = path.join(root, 'timeline.json');
-const output = path.join(root, 'out', 'delete-post.mp4');
+const output = path.join(root, 'out', outputName);
 const hash = (file: string) => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const probe = (file: string) => {
   const result = spawnSync('ffprobe', ['-v', 'error', '-count_frames', '-show_streams', '-show_format', '-of', 'json', file], {encoding: 'utf8'});
@@ -31,8 +32,8 @@ assert.equal(Number(video.nb_read_frames), timeline.durationInFrames);
 fs.mkdirSync(path.dirname(output), {recursive: true});
 const require = createRequire(import.meta.url);
 const cli = path.join(path.dirname(require.resolve('@remotion/cli/package.json')), 'remotion-cli.js');
-const result = spawnSync(process.execPath, [cli, 'render', 'src/index.ts', 'DeletePost', output,
-  '--props=timeline.json', '--codec=h264', '--muted', '--pixel-format=yuv420p', '--concurrency=2', '--is-production=false'], {stdio: 'inherit'});
+const result = spawnSync(process.execPath, [cli, 'render', entry, composition, output,
+  `--props=${timelinePath}`, `--public-dir=${path.join(root, 'public')}`, '--codec=h264', '--muted', '--pixel-format=yuv420p', '--concurrency=2', '--is-production=false'], {stdio: 'inherit'});
 if (result.error) throw result.error;
 assert.equal(result.status, 0, 'Remotion render failed.');
 const rendered = probe(output);
@@ -45,7 +46,7 @@ assert.equal(Number(rendered.streams[0].nb_read_frames), timeline.durationInFram
 assert.equal(hash(input), sourceHash, 'Source changed while rendering.');
 assert.equal(hash(timelinePath), timelineHash, 'Timeline changed while rendering.');
 fs.writeFileSync(path.join(root, 'out', 'render-verification.json'), JSON.stringify({
-  composition: 'DeletePost', sourceSha256: sourceHash, timelineSha256: timelineHash,
+  composition, sourceSha256: sourceHash, timelineSha256: timelineHash,
   outputSha256: hash(output), fps: 25, width: 1920, height: 1080,
   durationInFrames: timeline.durationInFrames, cueCount: timeline.cues.length,
   audioStreams: 0, probe: rendered,

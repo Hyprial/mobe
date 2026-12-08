@@ -13,7 +13,8 @@
     "test": "tsx --test src/*.test.ts",
     "test:deletion": "node deleted-post.test.cjs",
     "render": "tsx src/render.ts",
-    "rehearse": "node record.cjs --trial"
+    "rehearse": "node record.cjs --trial",
+    "studio:film": "remotion studio"
   },
   "dependencies": {
     "@fontsource/noto-sans-sc": "5.3.2",
