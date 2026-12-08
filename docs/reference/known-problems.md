@@ -237,6 +237,7 @@
 | KP-291 | dispatch tick 测试 `test_blocked_harness_reconcile_does_not_stall_dispatch_tick` 偶发超出 0.3 s 墙钟门（CI 实测 0.726 s） | 待查（读代码的推断，未实测；倾向改为断言顺序） |
 | KP-360 | Tailcat closecheck 子测试 `TestPublicServerCloseRelayRestart/restored-no-rogue` 偶发 `stopped relay still listening` | 不修，待观察（非 org 离开改动引入：两点测试二进制逐字节相同，复现率都是 1/10；原因未证明） |
 | KP-361 | org-cell actor turn 内同步调用边车成员接口（`membership-status`、`invite-create`、`member-revoke` 等），运行时 turn guard 因测试替身看不到 | 发版后修（按 `org.leave` 的两段 turn 改） |
+| KP-362 | 成员离开的本地副本清理有两份持久记录：域侧 `member-leave` journal（`orgfs-pending`）与存储适配器 `orgfs/member-departures/<目录空间>.json`，各自恢复 | 发版后修（收成域侧 journal 驱动、适配器无状态） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -3091,4 +3092,16 @@
 - 决定：0.5.5.5 发版后修（2026-12-08）。按 `991c696d60` 中 `org.leave` 的做法拆成两段 turn：turn 内只校验并持久化待办，边车往返在 actor 外执行，再投一个 actor 操作记录结果。修时逐入口进行，`org.join` / `org.execute`（占用最长，105 s）先做；每个入口补一条钉住「turn 内不调边车」的测试，写法同 `tests/daemon/org/network/lifecycle/departure/test_self_leave.py::test_ipc_self_leave_sends_its_notice_and_discards_replicas_outside_the_org_cell_turn`。
 - 守卫盲区：替身帧被当作 `test-double` 丢弃不是 org-cell 独有的问题，已转 turn guard 的负责线评估（例如允许替身声明自己代表一次边车往返，仍计入报告）。本条只负责 org-cell 各入口的修复。
 - 依据：#475 首轮 CI（run 48073786984）的运行时 turn guard 报告；`991c696d60` 对 `org.leave` 的修复与本地 `MOBE_TURN_GUARD=observe` 复核；协调者 2026-12-08 的决定。
+- 负责人：org-cell 线。
+
+## KP-362 成员离开的本地副本清理有两份持久记录、两条恢复路径
+
+- 现象：以下按 dev `a2e110dcf8` 读代码得出。
+  - 域侧：`src/mobe/core/domain/cells/kinds/org/network/lifecycle/leave.py` 把确认的离开写进 `<home>/state/org/member-leave/<摘要>.json`（`_path`，第 21–24 行），`phase` 为 `orgfs-pending`。用同一 `operationId` 重发确认的 `org.leave` 时续做：`prepare_leave` 返回已存的回执（第 181–184 行），`settle_leave` 再调清理，`complete_leave` 记 `complete`。`orgfs-pending` 期间重新加入被拒（`require_settled_departure`，经 `network/service.py:471`）。域侧没有 daemon 启动时的自动续做。
+  - 存储适配器：`src/mobe/core/edge/adapters/storage/replicated_spaces/composition/member_departure/__init__.py` 的 `discard_member_replicas` 先写 `<state_dir>/orgfs/member-departures/<目录空间 id>.json`（按 `operationId` 幂等），删完目录与 ACL 两份副本后写 `complete: true`。daemon 启动时 `_resume_member_departures`（经 `composition/state/runtime.py:190`）独立把未完成的记录做完。
+  - 适配器只校验绑定（目录/ACL 空间 id、owner、组织名），不判断成员是否已离开；离开的决定只在域侧。
+- 影响：同一次离开有两份持久状态，各自恢复。可能出现适配器在启动时已删完副本、域侧 journal 仍为 `orgfs-pending` 的情况，直到用户用同一 `operationId` 重发确认；期间重新加入被拒。两份记录之间没有一致性检查，以后改其中一边的格式或恢复规则时容易漏掉另一边。中途崩溃的窗口未实测（UNKNOWN）。
+- 规避：离开中断后，用同一 `operationId` 重发确认的 `org.leave`。适配器记录已是 `complete` 时直接返回，不会重复删除。
+- 决定：0.5.5.5 发版后修（2026-12-08）。收成域侧 journal 驱动：`orgfs-pending` 是唯一的待办记录，由域侧负责重试（含 daemon 启动时续做）；适配器的清理改为无状态、可重复执行的幂等指令，删除 `member-departures` 记录与 `_resume_member_departures`。修时补测试：清理中途中断后，只靠域侧 journal 续做就能删完两份副本并记 `complete`。
+- 依据：#475 架构审查（run 48094337786）的 A6/M6 意见，逐项核对后部分成立：两份持久记录属实；「适配器判断成员资格」不属实。协调者 2026-12-08 的决定。
 - 负责人：org-cell 线。
