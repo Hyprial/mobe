@@ -361,8 +361,8 @@ class _VisibilityMixin:
     ) -> _MessageCaller:
         """Bind a message principal to its daemon-owned session.
 
-        The private local socket admits the exact operator identity. Consumer
-        methods also accept the UID currently bound to this home.
+        The private local socket admits the exact operator identity or the UID
+        currently bound to this home.
         Agent names are claims until the existing
         session fence proves that the same actor owns the presented opaque
         reference.  Adapter/channel identities retain their existing local
@@ -402,7 +402,7 @@ class _VisibilityMixin:
         normalized = normalize_agent_recipient(raw)
         operator = normalized == canonical_user_uri(self.owner)
         subject = parse_user_uri(normalized)
-        if method in _CONSUMER_METHODS and is_user_id_segment(subject or ""):
+        if is_user_id_segment(subject or ""):
             operator = subject == self._bound_inbox_uid()
             if not operator and method == "message.ack":
                 raise self._sender_not_authenticated(normalized)
