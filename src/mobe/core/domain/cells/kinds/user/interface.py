@@ -15,6 +15,7 @@ from .impl.proofs import (
     sign as sign_device_proof,
     verify as verify_device_proof,
 )
+from .impl.records import OwnerDeviceRecords
 from .impl.selection import ReceivingDevice
 
 __all__ = [
@@ -24,6 +25,7 @@ __all__ = [
     "HandoffJournal",
     "OIDC_IDENTITY_MODE",
     "OutboundAttempts",
+    "OwnerDeviceRecords",
     "ReceivingDevice",
     "delivery_digest",
     "is_user_home",
