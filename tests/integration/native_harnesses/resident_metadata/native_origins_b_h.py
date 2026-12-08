@@ -439,4 +439,5 @@ NATIVE_ORIGINS_PART = {
     "core/domain/cells/kinds/user/impl/records.py": ("resident", ("new-module: project signed and owner-approved User Cell device records",)),
     "core/edge/adapters/storage/replicated_spaces/storage/owner_records.py": ("resident", ("new-module: read and create immutable owner-home device files",)),
     "core/app/composition/cell_delivery/records.py": ("resident", ("new-module: persist and verify owner device events in User Cell homes",)),
+    "core/app/application/netendpoints/org_admission.py": ("resident", ("new-module: serve and install OrgFS admission descriptions over the fixed Tailcat authority",)),
 }
