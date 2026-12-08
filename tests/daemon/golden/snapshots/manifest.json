@@ -405,6 +405,10 @@
    "covered": false,
    "reason": "slice GC2 new group conversation method (no pre-change behaviour to record); pinned by tests/daemon/conversations/group_requests"
   },
+  "conversations.find": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+  },
   "conversations.get": {
    "covered": false,
    "reason": "slice GC2 new group conversation method (no pre-change behaviour to record); pinned by tests/daemon/conversations/group_requests"
@@ -429,6 +433,34 @@
    "covered": false,
    "reason": "slice GH new group post method over HTTP (no pre-change behaviour to record); pinned by tests/daemon/conversations/group_surfaces"
   },
+  "conversations.read.mark": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+  },
+  "conversations.recap.request": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+  },
+  "conversations.recap.status": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+  },
+  "conversations.recap.tags.add": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+  },
+  "conversations.recaps.list": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+  },
+  "conversations.title.set": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+  },
+  "conversations.unread.list": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+  },
   "daemon.catalog": {
    "covered": false,
    "reason": "Pinned byte for byte by scripts/verify/dump_daemon_openapi.py --check and tests/daemon/ipc/contracts/test_daemon_catalog.py."
@@ -448,6 +480,46 @@
   "down": {
    "covered": false,
    "reason": "Daemon/harness shutdown control; not touched by S2-S7."
+  },
+  "feed.get": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+  },
+  "feed.like.set": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+  },
+  "feed.list": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+  },
+  "feed.publish": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+  },
+  "feed.read": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+  },
+  "feed.ref.resolve": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+  },
+  "feed.related.list": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+  },
+  "feed.replies.list": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+  },
+  "feed.save.set": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+  },
+  "feed.status": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
   },
   "hosts": {
    "covered": false,
@@ -1194,30 +1266,6 @@
    "covered": false,
    "reason": "Release tooling; not touched by phase A."
   },
-  "user.provider.list": {
-   "covered": false,
-   "reason": "User provider credentials were added after G0; the golden harness has no external provider account."
-  },
-  "user.provider.login": {
-   "covered": false,
-   "reason": "User provider credentials were added after G0; the golden harness has no external provider account."
-  },
-  "user.provider.logout": {
-   "covered": false,
-   "reason": "User provider credentials were added after G0; the golden harness has no external provider account."
-  },
-  "user.provider.login.callback": {
-   "covered": false,
-   "reason": "User provider credentials were added after G0; the golden harness has no external provider account."
-  },
-  "user.provider.login.cancel": {
-   "covered": false,
-   "reason": "User provider credentials were added after G0; the golden harness has no external provider account."
-  },
-  "user.provider.login.status": {
-   "covered": false,
-   "reason": "User provider credentials were added after G0; the golden harness has no external provider account."
-  },
   "user.device.approve": {
    "covered": false,
    "reason": "The golden harness has no bound operator login and authenticated owner-home device history; the serving catalog is exercised by test_device_operator."
@@ -1234,10 +1282,6 @@
    "covered": false,
    "reason": "Pairing requires an admitted device roster and its local key. test_device_operator exercises the local CLI and IPC."
   },
-  "user.device.registerLocal": {
-   "covered": false,
-   "reason": "The golden daemon has no provisioned owner device key. test_device_operator checks registration against the confirmed local key and login generation."
-  },
   "user.device.receiver.select": {
    "covered": false,
    "reason": "Receiver selection requires a confirmed pairing, its operator and signed votes. test_device_operator exercises the CLI and IPC."
@@ -1246,9 +1290,37 @@
    "covered": false,
    "reason": "Receiver voting requires a confirmed pairing and the member's local key. test_device_operator exercises the CLI and IPC."
   },
+  "user.device.registerLocal": {
+   "covered": false,
+   "reason": "The golden daemon has no provisioned owner device key. test_device_operator checks registration against the confirmed local key and login generation."
+  },
   "user.device.status": {
    "covered": false,
    "reason": "The golden harness has no bound operator login and authenticated owner-home device history; the serving catalog is exercised by test_device_operator."
+  },
+  "user.provider.list": {
+   "covered": false,
+   "reason": "User provider credentials were added after G0; the golden harness has no external provider account."
+  },
+  "user.provider.login": {
+   "covered": false,
+   "reason": "User provider credentials were added after G0; the golden harness has no external provider account."
+  },
+  "user.provider.login.callback": {
+   "covered": false,
+   "reason": "User provider credentials were added after G0; the golden harness has no external provider account."
+  },
+  "user.provider.login.cancel": {
+   "covered": false,
+   "reason": "User provider credentials were added after G0; the golden harness has no external provider account."
+  },
+  "user.provider.login.status": {
+   "covered": false,
+   "reason": "User provider credentials were added after G0; the golden harness has no external provider account."
+  },
+  "user.provider.logout": {
+   "covered": false,
+   "reason": "User provider credentials were added after G0; the golden harness has no external provider account."
   },
   "userKey.renew": {
    "covered": false,

@@ -399,6 +399,9 @@ def _build_registry() -> MethodRegistry:
     from .teleport import TELEPORT_BINDINGS
     from .conversations import CONVERSATION_BINDINGS
     from .conversations.groups import GROUP_BINDINGS
+    from .conversations.recap import BINDINGS as RECAP_BINDINGS
+    from .conversations.surface import BINDINGS as CONVERSATION_SURFACE_BINDINGS
+    from .feed import BINDINGS as FEED_BINDINGS
 
     from mobe.core.app.user_key.ipc import USER_KEY_BINDINGS, preauthorize
     from mobe.core.edge.adapters.provider.provider_key_management.ipc import (
@@ -437,6 +440,7 @@ def _build_registry() -> MethodRegistry:
         BoundMethod(ROUTE_SPEC, route_handle, preauthorize=route_admit),
         *ONBOARDING_BINDINGS, *SERVICE_BINDINGS, *ROUTINE_BINDINGS, *ROUTINE_PLAN_BINDINGS, *WORKFLOW_CONTEXT_BINDINGS, *PAC_GC_BINDINGS,
         *CONVERSATION_BINDINGS, *GROUP_BINDINGS, *UPGRADE_BINDINGS, *TELEPORT_BINDINGS,
+        *RECAP_BINDINGS, *CONVERSATION_SURFACE_BINDINGS, *FEED_BINDINGS,
         *user_keys, *owner_keys,
         *(BoundMethod(spec, partial(owner_device.handle, mutates=spec.mutates), preauthorize=owner_device.admit)
           for spec in (owner_device.APPROVE_DEVICE, owner_device.DEVICE_STATUS, owner_device.REGISTER_LOCAL_DEVICE)),
@@ -533,6 +537,9 @@ def daemon_openapi() -> JsonObject:
     from .setup.routes import EXAMPLES as ROUTE_EXAMPLES
     from .setup.probe import EXAMPLES as PROBE_EXAMPLES
     from .conversations.examples import CONVERSATION_EXAMPLES
+    from .conversations.recap.examples import EXAMPLES as RECAP_EXAMPLES
+    from .conversations.surface.examples import EXAMPLES as CONVERSATION_SURFACE_EXAMPLES
+    from .feed.examples import EXAMPLES as FEED_EXAMPLES
 
     return export_openapi(
         METHOD_REGISTRY.specs,
@@ -550,5 +557,6 @@ def daemon_openapi() -> JsonObject:
             *PAC_GC_EXAMPLES, *WORKFLOW_HISTORY_EXAMPLES,
             *CONVERSATION_EXAMPLES, *PROVIDER_KEY_EXAMPLES, *ACCOUNT_EXAMPLES,
             *MODEL_EXAMPLES,
+            *RECAP_EXAMPLES, *CONVERSATION_SURFACE_EXAMPLES, *FEED_EXAMPLES,
         ),
     )

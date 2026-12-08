@@ -19,6 +19,7 @@ from jsonschema import Draft202012Validator
 from mobe.core.app.application import DaemonApplication
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY, MIGRATED_FAMILIES
 from mobe.core.edge.api.request_catalog import agent as agent_catalog
+from mobe.core.edge.api.request_catalog.daemon.declared import declared_only_names
 from mobe.identity import SecretSource
 from mobe.kernel import DaemonRequestError, ipc_errors
 from mobe.core.app.daemon_wiring import daemon_dependencies
@@ -121,7 +122,7 @@ def test_the_two_reads_are_declared_by_exact_name_and_the_family_stays_open() ->
         "agent.rename",
         "agent.provider.revoke",
         "agent.provider.status",
-    }
+    } | {name for name in declared_only_names() if name.startswith("agent.")}
     assert METHOD_REGISTRY.get("agent.get") is None
     for name in ("agent.secret.grant", "agent.secret.provider-write"):
         assert METHOD_REGISTRY.get(name).spec.mutates is True

@@ -62,6 +62,11 @@ docs/design/cell-thread-conversation-model-2026-11-03.md（11-03 的原始设计
 | PAC | programmatic agent calling：任务如何运行。声明式派单与跟踪层（任务图、条件、等待规则），**不替 worker 执行**；workflow（编写形态）、graph（编译后的运行形态）、routine（周期触发）都属于 PAC | 不是 workflow 引擎；workflow CLI 只是它的编译前端；与 cell、conversation 互不相关，任务图不是 cell（Allen 2026-11-16）；现状：OrgFS 侧的 `graph` cell 种类与 `composition/pac_mirror` 镜像已删除，任务图只存在于 PAC 自己的本地库 | src/mobe/core/domain/pac/ |
 | agent | 由一个或多个 harness 组成的 cell，有持久身份（`a.` id）/配置/存活 | 不等于 harness 进程（进程可重启，身份长存）；今天实现为单成员 | src/mobe/core/domain/cells/kinds/agent/ |
 | 组织 Agent 目录 | 当前组织成员各设备发布的 Agent 最小清单，`org.member-agents.list` 从已同步 OrgFS 文档汇总，供组织视图展示 | 清单可见性不等于 Agent 已显式加入组织，也不授予组织级操作权限；缺少成员清单时状态为 `partial` | src/mobe/core/domain/cells/kinds/org/network/member_agents/、docs/design/org-member-agent-directory-2026-11-18.md |
+| Recap（对话小结） | 成员请求后由对话中的 agent 生成、以卡片发进 conversation 的新消息摘要；属 conversation；可加标签，分享后标签固定；同一 recap 只有最新一张可分享（`conversations.recap.*`，目前只声明） | 不是 biz 的 turn recap（`biz_hooks/recap`，每个 agent home 的 `state/recaps.jsonl` 回合记录） | src/mobe/core/edge/api/request_catalog/conversations/recap/ |
+| 动态（feed） | 人把 recap 分享到组织后形成的帖子，存放在组织 OrgFS 空间，组织成员可见；记录来源对话与卡片位置（`feed.*`，目前只声明） | 发布者是人；不是通知 | src/mobe/core/edge/api/request_catalog/feed/ |
+| 新进展 | 动态入口上的小点：有未读的新动态（`feed.status.hasUnreadPosts`） | 不计数 | 同上 |
+| 与我有关 | 回复我的动态或评论、@ 我的事件；按事件 × 接收人计数（`feed.related.list`、`feed.status.relatedUnread`） | 喜欢不计，自己的动作不计 | 同上 |
+| 动态引用（`mobe://`） | `mobe://<spaceId>/feed/<postId>`，指向动态在组织 OrgFS 空间中的位置，由本人 daemon 按权限解析（`feed.ref.resolve`） | 组织段是稳定的 `spaceId`，不是可变的组织名；与 GUI 端口、主机无关 | 同上 |
 | agent status | Agent 运行状态：只由 `agent.list` 的 `runState` 得出，UI 归并为运行中 / 未运行 / 状态未确认；unavailable 详情显示“暂无运行信息”，stale 显示“运行信息已过期”，partial 显示“运行信息不完整” | 新建后没有运行观测不等于未运行或故障；不是凭据可用性、不是 adapter 在线/离线；推断仍带标记 | gui/src/features/agents/impl/api/index.ts::runStateFactsOf、src/mobe/core/domain/cells/observability/model.py::RunState |
 | Agent harness | 创建表单选择并由 `preferredHarness` 保存；GUI 启动及导入 Auth 沿用此值，概览仅显示一行“harness”（已有运行绑定时取 `harness`，否则取 `preferredHarness`） | 不拆“运行/创建时”两行，不提供临时切换；底层 start 的显式覆盖能力仍存在。不是缺少安装时的兜底，安装缺失应返回错误 | gui/src/features/agents/impl/AgentDetail.tsx |
 | Agent 空闲 | `agent.list.runState.state=idle`：有当前且完整的运行观测，进程运行且没有开放中的 turn | 不等于 Auth 已验证或模型调用成功；`in-turn` 表示处理任务中 | src/mobe/core/domain/cells/observability/reducer.py |
@@ -158,6 +163,7 @@ cell 是实体如何组织，PAC 是任务如何运行（见「产品与架构�
 | gate | CI 中 fail-closed 的门禁（不进白名单即红） | 白名单条目必须带理由 | tests/support/ci/ci_workflow_policy.py |
 | PASS / FAIL / BLOCKED | 验证三态；BLOCKED = 未执行任何断言 | **BLOCKED 不是 PASS，skip 不是结论** | ROADMAP.md |
 | WORM | write-once-read-many：证据只追加不篡改 | notes/evidence 适用 | docs/notes/ |
+| 只声明方法（declared-only） | 契约里已有 `MethodSpec` 与例子、daemon 尚未实现的方法：handler 绑定为 `DeclaredOnly`，`daemon.catalog` 报 `unsupported`/`DECLARED_ONLY`，HTTP 入口不建路由，IPC 调用答 `METHOD_NOT_FOUND`（`data.reason` 为 `DECLARED_ONLY`） | Contract Mock 照常按例子作答，不代表 daemon 已实现；实现时换掉绑定即可 | src/mobe/core/edge/api/request_catalog/daemon/declared.py |
 
 ## 仓库治理
 
