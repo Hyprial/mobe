@@ -1,6 +1,6 @@
 # DELIVERY · mobe GUI 原型 v4（含 v4.1 provider 细化稿）
 
-按 [原型交付规范](../../guides/gui-prototype-handoff/prototype-contract.md) N7 填写。设计师原件未附 DELIVERY.md，本文件由接入方根据原件整理。
+按 [原型交付规范](../../guides/gui-prototype-handoff/prototype-contract.md) N7 填写。本页记录 12 月 5 日的设计交接。12 月 8 日群聊和动态的演示原型、录制版本与步骤见[旅程入口](../user-journey/README.md)。
 
 | 项 | 内容 |
 | --- | --- |
@@ -23,7 +23,7 @@
    - 「添加 provider → OpenAI → 开始登录 → 打开登录网址」，应走到「已登录」。
    - 「DeepSeek → 查看 → 删除 deepseek-1 → 删除 Key」，应出现「最后一把 Key」冲突。
    - 勾选「显示接线说明」，查看每个动作对应的方法。
-4. 原件 SHA256 与 [README.md §1](README.md#1-原件) 一致：`sha256sum prototype/mobe-prototype-v4*.html`。
+4. 仓库内三份 v4 副本的 SHA-256 与 [README.md §1](README.md#1-原件) 一致：`sha256sum prototype/mobe-prototype-v4*.html`。
 
 ## 无秘密声明
 

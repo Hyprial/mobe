@@ -51,9 +51,10 @@
 | `cell.create` | 业务 | ＋ →「建立 cell」 | 待对齐 | 原件把对话叫 cell，与术语表冲突，见 README §3.1 |
 | `agent.create` | 业务 | ＋ →「创建 Agent」 | `agent.create` | |
 | `contacts.open` | UI | ＋ →「通讯录」 | `identity.users.list`、`agent.list` | |
-| `deliverable.share` | 业务 | 「分享到动态」 | 无 | recap/动态没有 daemon 方法（GLOSSARY：recap 属 biz） |
+| `deliverable.share` | 业务 | 小结卡「分享到动态」 | 无 | 从小结发布一篇动态；重复操作打开已发原帖。recap/动态没有 daemon 方法（GLOSSARY：recap 属 biz） |
 | `deliverable.edit` | 业务 | 交付成果「成果（可编辑）」 | 无 | 同上 |
 | `feed.open` / `feed.filter` | UI | `feed` / `feedFilter` | 无 | 「我的收藏」「我赞过的」需要存储方 |
+| `post.share_link` | UI | 帖子底部第 2 项「分享」 | 无 | 复制已有原帖链接。接收人打开同一篇动态；成员关系和帖子数量不变。见[旅程 B08](../user-journey/README.md#b08)。 |
 | `feed.like` / `feed.save` | 业务 | `like` / `save` | 无 | |
 | `feed.reply` | 业务 | `reply` / `sendReply` | `conversations.post`（续写原对话） | 需要 recap → conversation 的引用 |
 | `account.menu.open` | UI | `pop` me | — | |

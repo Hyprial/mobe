@@ -4,3 +4,7 @@ desktop/sidecar/*.patch -whitespace
 docs/notes/daemon-request-examples-2026-11-03/integration/current-target-checks/target-packaging.log -whitespace
 docs/notes/daemon-request-examples-2026-11-03/integration/current-target-checks/target-packaging-baseline.log -whitespace
 docs/notes/orgfs-validity-from-journal-v2-2026-11-05.md whitespace=-blank-at-eol
+
+# Generated HTML includes literal whitespace in its embedded parser. Preserve recording hashes on checkout.
+docs/design/user-journey/prototype/current.html -text whitespace=-blank-at-eol
+docs/evidence/user-journey-prototypes-2026-12-08/sha256-cc5a4d3c5cf6cc7ab113684a79090dcf9c4aaad7b428827a8cbad994842dbcdf.html -text whitespace=-blank-at-eol

@@ -1,0 +1,73 @@
+{
+  "kind": "历史录制文件索引，不是当前产品规则或新录制审批",
+  "sourceCommit": "287127d65a60a592ce0944a58a9f5a83f8bf3db9",
+  "archivePrefix": "docs/design/user-journey/recording/",
+  "retrieve": "git archive 287127d65a60a592ce0944a58a9f5a83f8bf3db9 docs/design/user-journey/recording/ | tar -x -C \"$HISTORY_DIR\"",
+  "files": [
+    {
+      "path": "docs/design/user-journey/recording/prepare-alice.py",
+      "sha256": "d7369b3eb07a95609d9bd8efa06663f78b4fe6e9fd5562db4f5c3ba8c89637eb",
+      "bytes": 8476
+    },
+    {
+      "path": "docs/design/user-journey/recording/share-and-find/record.cjs",
+      "sha256": "d9c1e13683ebd17eab5a9ba7520835459f14a0cda61e8fdf18279113fd16d37c",
+      "bytes": 11989
+    },
+    {
+      "path": "docs/design/user-journey/recording/share-and-find/recording-plan.json",
+      "sha256": "c6fd93387555435b35b5908f29d1b66046ab6bbf0db65fcde0619d46f9d06b77",
+      "bytes": 2354
+    },
+    {
+      "path": "docs/design/user-journey/recording/share-and-find/approval.json",
+      "sha256": "e936f15fa3256fd80fd38b031819299d3a3d0d965793a6643d43e8ee86892de3",
+      "bytes": 482
+    },
+    {
+      "path": "docs/design/user-journey/recording/share-and-find/build-film.cjs",
+      "sha256": "b6b68c1ffdc2206f2e8b91c99cd02dc5de6ed045110e289691b185bf8655f67a",
+      "bytes": 2860
+    },
+    {
+      "path": "docs/design/user-journey/recording/update-conclusion/record.cjs",
+      "sha256": "663242def022bb72e106e4a010537a0759b662d20af6684afb3abd3b6ed62bcf",
+      "bytes": 16701
+    },
+    {
+      "path": "docs/design/user-journey/recording/update-conclusion/capture-used.cjs",
+      "sha256": "45aaf6203297c8d7b0a29ad3e8e77c6a4b5c22fe897113a71f8c8763f10000ed",
+      "bytes": 17355
+    },
+    {
+      "path": "docs/design/user-journey/recording/update-conclusion/recording-plan.json",
+      "sha256": "a749e856fa4a19fc47cf1a87373c8e26f318872bc60d961c58acae77cabf35da",
+      "bytes": 6839
+    },
+    {
+      "path": "docs/design/user-journey/recording/update-conclusion/approval.json",
+      "sha256": "d3aabcb74a0c9b13652320ed06983be14dcc113c3c4985df47a987a1dc658710",
+      "bytes": 295
+    },
+    {
+      "path": "docs/design/user-journey/recording/update-conclusion/build-film.cjs",
+      "sha256": "2a8eff734117c2afc6cbab07d2c1cfcf3f59d9bfeee9e2042570989fbd600b7b",
+      "bytes": 3960
+    },
+    {
+      "path": "docs/design/user-journey/recording/update-conclusion/encode-frames.cjs",
+      "sha256": "592b68fa8550e07a5012d37f321e455609e4c6480fbd1313f49181df946b5f6c",
+      "bytes": 1580
+    }
+  ],
+  "limitations": [
+    "录制输入按 input_index 还原。使用原始版本模式可核对成片所记的文件摘要。",
+    "第4支影片记录的准拍摘要为75595da44650330a2a8a080e1f663c6772fe317972238768cd6c5a00598be4f6；原提交的approval.json摘要为d3aabcb74a0c9b13652320ed06983be14dcc113c3c4985df47a987a1dc658710，二者不是同一记录。不得替换影片中的摘要。"
+  ],
+  "input_index": "../../design/user-journey/prototype/manifest.json",
+  "recorded_approval": {
+    "file": "update-conclusion-approval.json",
+    "sha256": "75595da44650330a2a8a080e1f663c6772fe317972238768cd6c5a00598be4f6",
+    "composition_id": "UpdateConclusion"
+  }
+}

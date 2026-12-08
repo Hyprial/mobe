@@ -1,9 +1,14 @@
 """Prepare an offline Alice recording with staged messages. Requires Python 3.
 
-Usage: python3 prepare-alice.py INPUT.html OUTPUT.html --sha256 REVIEWED_SHA256
+Usage: uv run --no-project --python 3.12 python prepare-alice.py INPUT.html OUTPUT.html --sha256 REVIEWED_SHA256
+Organization comes from the prototype default unless --org is supplied.
+The generated scene is a new artifact and needs its own recording review.
 Open OUTPUT.html?sceneRun=NAME in a fresh browser context for each take.
 """
 import argparse
+import ast
+import json
+import re
 import hashlib
 from pathlib import Path
 
@@ -33,7 +38,7 @@ SCENE_ADAPTER = r'''/* Recording-only data adapter. The approved Main rendering 
           this.state = Object.assign({}, this.state, {
             threads: Object.assign({}, this.state.threads, { design: empty ? [] : history }),
             posts: this.state.posts.filter(p => empty ? p.conv !== 'design' : p.summary !== '群里对齐了 memory 架构：per-agent + 共享 blackboard，Code 预估 2 天，明早过原型。'),
-            org: 'Hyprial', view: 'chat', conv: 'design', m: 'main', draft: '',
+            org: this.state.org || __SCENE_ORG__, view: 'chat', conv: 'design', m: 'main', draft: '',
             times: Object.assign({}, this.state.times, { design: empty ? '' : '昨天' }),
             unread: Object.assign({}, this.state.unread, { design: empty ? 0 : this.state.unread.design }),
             liveDiscussion: { version: 2, run, aliceSentAt: null }
@@ -108,6 +113,7 @@ def main():
     parser.add_argument("input", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--sha256", default=BASELINE_EXPORT, help="Reviewed integrated export SHA-256")
+    parser.add_argument("--org", help="Recording organization; otherwise read the prototype default")
     args = parser.parse_args()
     source = args.input.read_bytes()
     if hashlib.sha256(source).hexdigest() != args.sha256.lower():
@@ -117,6 +123,14 @@ def main():
     html = source.decode("utf-8")
     if "DEC8_EXPLICIT_RECAP_V1" not in html:
         parser.error("Integrated explicit recap product patch is required.")
+    literals = re.findall(r"org:\s*props\s*&&\s*props\.startWithOrg\s*\?\s*('(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\")\s*:\s*null", html)
+    defaults = {ast.literal_eval(value) for value in literals}
+    if args.org is None and len(defaults) != 1:
+        parser.error("Cannot uniquely read the prototype organization; pass --org explicitly.")
+    scene_org = args.org if args.org is not None else next(iter(defaults))
+    if not scene_org.strip() or len(scene_org) > 160:
+        parser.error("Organization must contain 1 to 160 characters.")
+    adapter = SCENE_ADAPTER.replace("__SCENE_ORG__", json.dumps(scene_org.strip(), ensure_ascii=False).replace("<", "\\u003c"))
     # Keep this take's saved records and browser communication isolated from the real prototype.
     take = "encodeURIComponent(new URLSearchParams(location.search).get('sceneRun') || 'take-1')"
     for suffix in ("role-v1:", "inbox-v1:", "publication-requests-v1"):
@@ -130,7 +144,7 @@ def main():
     marker = "];</script><script>window.__resources="
     if html.count(marker) != 1:
         parser.error("Cannot uniquely locate the compiled main component.")
-    replacement = '];</script><script id="mobe-live-discussion-adapter">' + SCENE_ADAPTER + '</script><script>window.__resources='
+    replacement = '];</script><script id="mobe-live-discussion-adapter">' + adapter + '</script><script>window.__resources='
     output = html.replace(marker, replacement).encode("utf-8")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_bytes(output)

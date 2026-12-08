@@ -18,7 +18,9 @@ journey:
   - 陈瑞华于 2026-12-08 确认 D01–D04、帖子分享和个人点赞收藏筛选。
   - 本轮确认的提及、手动总结、发布提示原帖入口及普通评论展示。
   - 84 秒全屏无声版中的演示数据
-  target_pr: https://github.com/Hyprial/mobe/pull/272
+  target_pr: 272
+  recording_prototypes: prototype/manifest.json
+  workflow: 流程.md
   handoff_checks:
   - B08
   - B09
@@ -460,15 +462,16 @@ scenarios:
   actor: Alice、小周
   given: P1、P2 同标签且正文相近。小周有权查看两帖。记录 P1 标识。
   event: post.share_link
-  when: Alice 点 P1 底部第 2 个按钮“分享”。小周在另一个窗口打开复制的链接。
+  when: Alice 点 P1 底部第 2 个按钮“分享”。Alice 粘贴到与小周的飞书演示对话并发送。小周点击消息中的链接。
   changes:
-  - 帖子底部依次为评论、分享、点赞、收藏。分享复制 P1 的完整链接；剪贴板拒绝时展示可手动复制的完整链接。
+  - 帖子底部依次为评论、分享、点赞、收藏。复制成功显示“已复制链接”。无法自动复制时，弹窗提供完整链接和“复制链接”。
   checks:
   - 自动复制和手动复制两种路径都实际打开链接，核对目标标识为 P1，能看到 P1 的正文。
-  - 重复分享仍打开 P1。动态数量不增加，界面不显示转发数。
+  - 弹窗位于动态上方，底层元素不能接收点击或键盘焦点。关闭后可继续操作原帖。
+  - 重复分享仍打开 P1。动态数量、组织成员和群成员均不变。
   basis: 陈瑞华确认的每次 GUI 原型交接固定验收项。
   decisions: []
-  shot: 仅验证
+  shot: 分支演示
   category: 主线之外
   rule_status: 已确认
 - id: B09
@@ -485,7 +488,7 @@ scenarios:
   - 切回“全部”仍能打开这些原帖。
   basis: 陈瑞华确认的每次 GUI 原型交接固定验收项。
   decisions: []
-  shot: 仅验证
+  shot: 分支演示
   category: 主线之外
   rule_status: 已确认
 - id: B10
@@ -1554,6 +1557,10 @@ scenarios:
   category: 主线之外
   rule_status: 部分已确认
 recordings:
+  script_source:
+    commit: 287127d65a60a592ce0944a58a9f5a83f8bf3db9
+    root: docs/design/user-journey
+    applies_to: 已录四支影片。历史脚本路径以此提交中的旅程目录为起点；新预演使用当前工作树。
   prototype_sha256: 0bfa68c486d61b6b906ee9941f61d3031b68d109e096b11c6529bc1d079d18a9
   format:
     width: 1920
@@ -1590,7 +1597,7 @@ recordings:
     setup_steps:
     - type: navigate
       url: OUTPUT.html?sceneRun=take-1
-      semantic: 已加入Hyprial的Alice打开空白设计评审群
+      semantic: 已加入演示组织的 Alice 打开空白设计评审群
     - type: assert
       semantic: 本轮消息及小结尚未出现
       condition: MobeDemoScene.status().messages.length === 0
@@ -2778,16 +2785,18 @@ recordings:
     observed_ids:
       recap_id: seed:design:11
       post_id: p1796707537083
+    replay_bindings:
+      org_name: 读取演示原型创建组织输入框示例中的组织名；创建后两个角色使用同一名称。
     pages:
       alice: ''
-      zhou: ?viewer=zhou&org=Hyprial
+      zhou: '?viewer=zhou&org={org_name}'
     setup_steps:
     - type: click
       selector: button:has-text("加入 / 创建组织")
       page: alice
     - type: type
-      selector: '[role=dialog] input[placeholder="例如 Hyprial"]'
-      text: Hyprial
+      selector: '[role=dialog] input[placeholder^="例如 "]'
+      text_from: org_name
       page: alice
     - type: click
       role: button
@@ -2921,6 +2930,10 @@ recordings:
       visible: false
     prototype_sha256: f6fd2adfba1a82858bb178757387b43d2aa7a74324abe9215cb4f55c251537b3
   - id: share-and-find
+    next_take:
+      status: 飞书演示对话已预演，待重录
+      protocol: recording/share-via-feishu/README.md
+      scope: 同一台电脑演示分享。真实飞书客户端、原生应用唤起和跨设备访问尚未验证。
     composition_id: ShareAndFind
     remotion_project: remotion/package.json
     viewer: Alice → 小周

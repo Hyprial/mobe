@@ -1,0 +1,65 @@
+{
+  "status": "author verified; pending coordinator independent review",
+  "base_commit": "287127d65a60a592ce0944a58a9f5a83f8bf3db9",
+  "current_original_sha256": "1cdaf3faa9439a08ddb75f2def915714cf4b1fc14a60fda50b10a81e2abad213",
+  "current_public_sha256": "0a1603d06717202df45bb41b9e6a8b1ee0be758a92e624dd3e516e7acb09e205",
+  "normalization_count": 34,
+  "neutral_and_original_versions_verified": [
+    "alice-input",
+    "alice-capture",
+    "zhou-30",
+    "share-54",
+    "update-108",
+    "current"
+  ],
+  "tests": {
+    "unittest": {
+      "passed": 8,
+      "failed": 0
+    },
+    "ruff": "passed",
+    "browser": {
+      "widths": [
+        1440,
+        390
+      ],
+      "modes": [
+        "neutral",
+        "original control"
+      ],
+      "offline": true,
+      "page_errors": 0,
+      "paths": [
+        "create organization",
+        "publish recap",
+        "share exact original post",
+        "second role enters same organization",
+        "like and bookmark",
+        "refresh and reselect saved filter"
+      ]
+    },
+    "old_name_gate": {
+      "command": "uv run --no-project --python 3.12 python scripts/verify/check_mobe_merge_residuals.py --base-ref 287127d65a60a592ce0944a58a9f5a83f8bf3db9 --json",
+      "ok": true,
+      "findings": 0,
+      "failures": 0
+    }
+  },
+  "existing_behavior": "A retained share URL fragment reopens the target and resets the list to all after refresh. The bookmark relation remains; reselecting saved finds the post. This matched both modes.",
+  "files": {
+    "smoke.cjs": "26057cc006bcd042bb72df392d37124226def85cffcca91683564faec234ec8a",
+    "current.html": "0a1603d06717202df45bb41b9e6a8b1ee0be758a92e624dd3e516e7acb09e205",
+    "README.md": "b9a7ada81a35d1db4832aae442c5aa93e6010271c251a40d623dbc80602faad2",
+    "materialize.py": "edfd7214ef402373e46d4b6eb43a9c1bc296d3989930d5c875196f86ef34746b",
+    "manifest.json": "c94ca03029d5aa9734b0871ef9d3c348fde1d7d199b3d41043afe22cb10216fa",
+    "test_materialize.py": "16f527fe46f62ea2327dfbce02a8ef549a0568f6e5eefc76d7f34c58f4ec79cb"
+  },
+  "evidence_files": {
+    "docs/evidence/user-journey-prototypes-2026-12-08/README.md": "3b388e9c52adb6532236432ed0ee2673dae2e38e7218de75bcf04f1da7ca7df2",
+    "docs/evidence/user-journey-prototypes-2026-12-08/sha256-9a923c88c52c19d3d0b3f695e80cc3c6d7eb9d5bcb81d02679f5ebb450065938.delta.json": "7820ae15f324ab899bd3dbec0f682837b2f759c1ac555695db85d2e7e472ed7d",
+    "docs/evidence/user-journey-prototypes-2026-12-08/sha256-c5d3032d4257d58982d42185e0883663798cc741c47e93185e07fa13917a9bf7.delta.json": "b8d939a5cd14a6d4b16a4ee8b17ac047376b0df38e125d3377b61704c9db1de3",
+    "docs/evidence/user-journey-prototypes-2026-12-08/sha256-993e5afac868bc09891fc2b292d105fd7f8e76e322239135024a56d7712c608c.delta.json": "1981bdae6539da336d97c2a91d688233e0c2ebe2ecd7556729293c68852c37c4",
+    "docs/evidence/user-journey-prototypes-2026-12-08/sha256-de78bfc0a724c95c8d7443290bb421a3c794531dd368d30e0e96f0b6d8ce67aa.delta.json": "f3e61498b864dead32b85745a533a9fd80c396cff6dca7ed784cc3fc85a057a1",
+    "docs/evidence/user-journey-prototypes-2026-12-08/sha256-cc5a4d3c5cf6cc7ab113684a79090dcf9c4aaad7b428827a8cbad994842dbcdf.html": "cc5a4d3c5cf6cc7ab113684a79090dcf9c4aaad7b428827a8cbad994842dbcdf"
+  }
+}

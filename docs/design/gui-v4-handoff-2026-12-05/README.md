@@ -1,6 +1,6 @@
 # GUI v4 设计稿交接：分析与实施说明（2026-12-05）
 
-设计师交付了 v4 样式调整后的三份可离线打开的 demo。本目录把原件按字节归档，记录检查结论，并为实施补齐细节：
+设计师交付了 v4 样式调整后的三份可离线打开的 demo。本目录保留交接稿，记录检查结论，并为实施补齐细节。仓库稿已替换示例组织名，原 ZIP 摘要与逐项差异见第 1 节：
 重点是「Agent 设置 · 模型 provider」页，已按 Magpie 方向重做（[provider-settings.md](provider-settings.md)）。
 
 本目录是设计与交接材料，不是 GUI 实现，不改变任何运行时 API 或契约。正式实现仍在根 `gui/` 的 React 主线上进行，
@@ -13,10 +13,10 @@
 | [provider-settings.md](provider-settings.md) | 模型 provider 页的实施细节：状态、方法、错误码文案、秘密处理、代码去留、待对齐问题 |
 | [gaps.md](gaps.md) | 除 provider 页外的功能缺口清单（G-xx），以及每项如何核对代码、出方案、与开发者确认、交设计师讨论 |
 | [decisions-2026-12-06.md](decisions-2026-12-06.md) | 2026-12-06 已确认的界面决定：recap 归属、动态卡片、mobé 头像、对象面板、创建与编辑 Agent、子组织 |
-| `prototype/mobe-prototype-v4*.html` | 设计师原件，未改一个字节 |
+| `prototype/mobe-prototype-v4*.html` | 设计师交接稿，示例组织名已替换；原件摘要保留在第 1 节 |
 | `prototype/provider-settings-v4.1.html` | 研发补齐的 provider 页细化稿（DEV-UI-001，待产品规范设计） |
 
-## 1. 原件
+## 1. 原 ZIP 与仓库稿
 
 来源：设计师上传的 `mobe-v4-demo.zip`（SHA256 `a6e208913f553ac70f0d01dce42f280629bb2bfcaf2d26c4398306b79823f307`），解压得到三个单文件 HTML。
 图片与字体以 data URI 内嵌，不依赖本仓库其他文件。
@@ -26,6 +26,20 @@
 | `mobe-prototype-v4.html` | 544676 | `ae1a369c4e5d754448ea1f36dca1a04142b4853f11db2072bfe3c58c6e7d622b` | 已有组织的日常使用：对话、交付成果、动态、Agent 设置 |
 | `mobe-prototype-v4-first-use.html` | 544721 | `6cacb41985c3defe949ccf864d02fae5cda0c0362d9c46348c2a2ec51db36c5f` | 首次使用：加入/创建组织、第一个任务、带引导提示 |
 | `mobe-prototype-v4-invitee.html` | 247330 | `40e662b1fff4722b1b25de33ba64961d38f033737c07eac93f07f912288f6632` | 受邀人：打开分享的 recap，注册并加入组织 |
+
+### 仓库稿与原 ZIP 的差异核对（2026-12-08）
+
+上表保留原 ZIP 内三个文件的原始字节数和 SHA256，不代表仓库稿当前摘要。2026-12-08 重新读取原 ZIP，ZIP 摘要与上文一致，三个原件摘要均与上表一致。
+
+仓库稿仅作“原示例组织名 → `Acme`”替换。逐字节核对确认，原件只替换该组织名即可得到仓库稿，三个文件均无其他字节差异。
+
+| 仓库文件 | 当前字节数 | 当前 SHA256 | 替换次数 |
+| --- | --- | --- | --- |
+| `mobe-prototype-v4.html` | 544667 | `171e269bb46484e19a36ec9b090dd172fab16d76f2a0310bcc1d0a3946a2b244` | 3 |
+| `mobe-prototype-v4-first-use.html` | 544712 | `84f1c1736f6728abaff2149db8ef7f5c69e26ec1125a6a740c757a79026cf9e6` | 3 |
+| `mobe-prototype-v4-invitee.html` | 247327 | `e08cf05814df2620c0ae53d84c3bc51209be39d29d1cd115952e5faa41d67b4e` | 1 |
+
+当前可见 Git 历史首次纳入这三个文件的提交是 `ed6cb6d860b107ffa37357dde8d88ed67d71ad10`，该提交中的文件已是上述替换版。现有记录不能确定替换的具体执行者或时刻。本次只修正文档说明，未改历史 HTML、原 ZIP 或 provider 细化稿；本节不替代当前产品规则或新版本审查。
 
 ## 2. v4 的主要变化
 

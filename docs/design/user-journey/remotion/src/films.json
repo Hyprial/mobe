@@ -906,8 +906,13 @@
         },
         "post_id": "p1796715372627",
         "viewer": "zhou",
-        "org": "Hyprial",
-        "frame": 303
+        "frame": 303,
+        "org_role": "same-organization participant",
+        "org_evidence": {
+          "commit": "287127d65a60a592ce0944a58a9f5a83f8bf3db9",
+          "path": "docs/design/user-journey/remotion/src/films.json",
+          "jsonPointer": "/2/steps/7/org"
+        }
       },
       {
         "event": "post.like",
