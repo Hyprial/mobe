@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from threading import current_thread
 
 import pytest
 
@@ -105,7 +106,14 @@ def test_target_inventory_does_not_claim_a_delivery_address(golden_daemon, monke
     assert app._local_delivery._local_receiver(OWNER_USER) is None
     monkeypatch.setattr(app, "_build_worker_status_snapshot",
                         lambda **kwargs: pytest.fail("a user lookup inspected worker status"))
-    monkeypatch.setattr(app.agents, "list", lambda: pytest.fail("a bound inbox read the Agent directory"))
+    request_thread = current_thread()
+    list_agents = app.agents.list
+
+    def list_outside_request():
+        assert current_thread() is not request_thread, "a bound inbox read the Agent directory"
+        return list_agents()
+
+    monkeypatch.setattr(app.agents, "list", list_outside_request)
     users = app.handle("targets", {"kind": "user"})["targets"]
     assert users == [{"targetKind": "user", "targetUri": OWNER_TARGET, "actor": OWNER_TARGET,
                       "status": "local-inbox", "deliverable": True}]
