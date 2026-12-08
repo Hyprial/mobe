@@ -32,7 +32,9 @@
 #   running; that one is the forwarding layer's. The revocation is best
 #   effort: the enforcer reports a failure as one log event and never raises
 #   into the caller, which is already past the point where the port should
-#   stay open.
+#   stay open. Since D4 slice 2 (t1rd 2026-12-07) unexpose_port returns the
+#   grants it could not revoke, as ``{org, grantId, code}`` entries, so that
+#   network.unexpose can list them instead of leaving them in the log.
 # - A trigger reports whether the tick it offered reached the cadence. It never
 #   raises, because the change that triggered it is already durable, but it
 #   returns what happened and the caller logs it: a grant whose re-derivation
@@ -195,13 +197,16 @@ def retire(app: Any) -> None:
     app._service_admission_enforcer = None
 
 
-def unexpose_port(app: Any, port: int, remove: Callable[[], Any]) -> Any:
+def unexpose_port(app: Any, port: int, remove: Callable[[], Any]) -> list[dict[str, Any]]:
     """Take a port off the sidecar, then revoke its grants, without reopening it.
 
     ``remove`` is the caller's own step that takes the port off the sidecar
-    and out of the exposure store; its result or exception is passed through
+    and out of the exposure store; its exception is passed through
     unchanged. Only after it succeeded is the port forgotten, which revokes
-    this device's grants for it and never raises.
+    this device's grants for it and never raises. The return value lists the
+    grants that revocation could not revoke, each as ``{org, grantId, code}``
+    (``grantId`` null when an org's grants could not be listed, ``org`` "*"
+    when the whole step failed); it is empty when nothing was left.
 
     There are two waits, and this function owns the first.
 
@@ -236,7 +241,8 @@ def unexpose_port(app: Any, port: int, remove: Callable[[], Any]) -> Any:
 
     enforcer = getattr(app, "_service_admission_enforcer", None)
     if enforcer is None:
-        return remove()
+        remove()
+        return []
     try:
         free = enforcer.begin_removal(port)
     except ValueError as error:
@@ -246,12 +252,11 @@ def unexpose_port(app: Any, port: int, remove: Callable[[], Any]) -> Any:
             f"port {port} is being pushed to the sidecar; unexpose it again"
         )
     try:
-        result = remove()
+        remove()
     except BaseException:
         enforcer.cancel_removal(port)
         raise
-    enforcer.forget_port(port)
-    return result
+    return list(enforcer.forget_port(port).get("failed", []))
 
 
 __all__ = [

@@ -28,4 +28,4 @@
 4. 匹配 `auth.logout` 错误码 `DAEMON_STOP_UNPROVEN` 或 reason `stop-unproven` 的客户端：删除该分支（daemon 从未返回）。
 
 已知问题：设置了 `MOBE_OWNER` 且已没有登录的 home 上重复登出答 `DAEMON_NOT_READY`，见
-[KP-120](../reference/known-problems.md#kp-120-mobe_owner-设置时已登出的-home-上-mobe-logout-答-daemon_not_ready)。
+[KP-120a](../reference/known-problems.md#kp-120a-mobe_owner-设置时已登出的-home-上-mobe-logout-答-daemon_not_ready)。

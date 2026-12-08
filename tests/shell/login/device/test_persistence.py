@@ -84,7 +84,9 @@ def test_t12_rotation_replace_failure_leaves_file_intact(tmp_path: Path) -> None
         before = target.read_bytes()
         real_replace = _os.replace
 
-        def failing_replace(*_args: object, **_kwargs: object) -> None:
+        def failing_replace(source: object, target: object, *args: object, **kwargs: object) -> None:
+            if Path(str(target)).name != "login.json":
+                return real_replace(source, target, *args, **kwargs)
             raise OSError("replace failed")
 
         _os.replace = failing_replace
@@ -98,8 +100,10 @@ def test_t12_rotation_replace_failure_leaves_file_intact(tmp_path: Path) -> None
         finally:
             _os.replace = real_replace
         assert target.read_bytes() == before
-        # No temp files left behind.
-        assert sorted(p.name for p in target.parent.iterdir()) == ["login.json"]
+        assert sorted(p.name for p in target.parent.iterdir()) == [
+            "login.json",
+            "refresh-intent.json",
+        ]
 
 
 def test_t12_refresh_failure_reports_rerun_and_keeps_file(tmp_path: Path) -> None:
@@ -156,14 +160,14 @@ def test_t12_refresh_interleaved_with_a_login_never_rolls_the_generation_back(
     """A login commits generation N+1 while a refresh (read at N) is on the
     wire: the rotated token is discarded, not written over the new identity."""
 
-    from mobe.core.app.login import flow as login_flow
+    from mobe.core.domain.cells.kinds.user.onboarding.credentials.oidc import OidcClient
 
     home = _home(tmp_path)
     path = credential_path({"MOBE_HOME": str(home)}, mobe_home=home)
     with fake_oidc() as server:
         _seed_credential(home, server.issuer)
         first = read_login_credential({"MOBE_HOME": str(home)}, mobe_home=home)
-        real_request = login_flow._request_json
+        real_request = OidcClient.request_json
 
         def request_while_a_login_commits(*args: object, **kwargs: object):
             answer = real_request(*args, **kwargs)
@@ -175,7 +179,7 @@ def test_t12_refresh_interleaved_with_a_login_never_rolls_the_generation_back(
                 path.write_text(json.dumps(record), encoding="utf-8")
             return answer
 
-        monkeypatch.setattr(login_flow, "_request_json", request_while_a_login_commits)
+        monkeypatch.setattr(OidcClient, "request_json", request_while_a_login_commits)
         with pytest.raises(LoginError) as raised:
             refresh_access_token(
                 _profile_for(server),

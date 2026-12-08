@@ -496,9 +496,42 @@ def test_logout_result_encodes_the_lifecycle_boundary() -> None:
     assert not validator.is_valid({**unknown, "nextAction": "login"})
     # nothing but the bounded allowlist may appear in removed
     assert not validator.is_valid({**completed, "removed": ["~/.ssh/id_ed25519"]})
-    # issuer revocation status is not a caller-controlled field
-    assert not validator.is_valid({**completed, "issuerRevocation": "revoked"})
+    assert validator.is_valid({**completed, "issuerRevocation": "revoked"})
     assert not validator.is_valid({**completed, "refreshToken": "nope"})
+
+
+@pytest.mark.parametrize(
+    "value", ["revoked", "unreachable", "refused", "skipped", "not-attempted"]
+)
+def test_logout_result_accepts_every_declared_issuer_revocation(value: str) -> None:
+    validator = Draft202012Validator(LOGOUT_RESULT)
+    completed = {
+        "ok": True,
+        "operationId": "op-0123456789abcdef",
+        "receiptId": "rcpt-0123456789abcdef",
+        "state": "completed",
+        "loggedOut": True,
+        "removed": ["secrets/login.json"],
+        "nextAction": "login",
+        "issuerRevocation": value,
+    }
+    assert validator.is_valid(completed)
+
+
+@pytest.mark.parametrize("value", ["attempted", "failed", "", "REVOKED", None])
+def test_logout_result_rejects_undeclared_issuer_revocation(value: object) -> None:
+    validator = Draft202012Validator(LOGOUT_RESULT)
+    completed = {
+        "ok": True,
+        "operationId": "op-0123456789abcdef",
+        "receiptId": "rcpt-0123456789abcdef",
+        "state": "completed",
+        "loggedOut": True,
+        "removed": ["secrets/login.json"],
+        "nextAction": "login",
+        "issuerRevocation": value,
+    }
+    assert not validator.is_valid(completed)
 
 
 def test_logout_removal_labels_are_bounded_and_login_owned() -> None:

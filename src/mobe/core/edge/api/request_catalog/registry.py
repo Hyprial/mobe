@@ -379,6 +379,7 @@ def _build_registry() -> MethodRegistry:
     from .message.directory import CHAT_DIRECTORY_BINDINGS
     from .message.progress import CHAT_PROGRESS_BINDINGS
     from .message.send import MESSAGE_SEND_BINDINGS, MESSAGE_SEND_KEY_LOOKUP_BINDINGS
+    from .mobile import MOBILE_BINDINGS
     from .network import NETWORK_BINDINGS
     from .maintenance import MAINTENANCE_BINDINGS
     from .daemon.message_lookup import MESSAGE_LOOKUP_BINDINGS
@@ -421,6 +422,7 @@ def _build_registry() -> MethodRegistry:
         *ADAPTER_AUTHORIZATION_BINDINGS,
         *(BoundMethod(spec, handler) for spec, handler in ADAPTER_REMOVAL_BINDINGS),
         *ADAPTER_ROUTE_BINDINGS,
+        *MOBILE_BINDINGS,
         *NETWORK_BINDINGS, *MESSAGE_LOOKUP_BINDINGS,
         *MAINTENANCE_BINDINGS, *IDENTITY_PRODUCTION_READ_BINDINGS,
         MESSAGE_STATUS_BINDING, MESSAGE_HISTORY_BINDING, MESSAGE_QUERY_BINDING,

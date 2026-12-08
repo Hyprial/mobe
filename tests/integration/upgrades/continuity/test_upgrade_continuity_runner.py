@@ -126,17 +126,177 @@ def _commit_channel_contract(work: Path, protocol: int, message: str) -> str:
     return git(work, "rev-parse", "HEAD")
 
 
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+CANONICAL = "agent:alice:node-1:a.aaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+
+def _channel_entry(listings):  # type: ignore[no-untyped-def]
+    polls = iter(listings)
+    last: list[object] = []
+
+    def ps(_env):  # type: ignore[no-untyped-def]
+        nonlocal last
+        last = next(polls, last)
+        return {"interactiveSessions": last}
+
+    return {"ps": ps, "time": _Clock()}
+
+
+def test_channel_actor_is_the_registry_address_once_the_session_is_listed() -> None:
+    identity = load_runner()._identity_impl
+    reads: list[str] = []
+    entry = _channel_entry([[], [{"sessionRef": "ref-1", "actor": CANONICAL}]])
+
+    def read_identity():  # type: ignore[no-untyped-def]
+        reads.append("read")
+        return {"uri": CANONICAL}
+
+    actor = identity.registered_channel_actor(
+        entry, {}, session_ref="ref-1", read_identity=read_identity
+    )
+
+    assert actor == CANONICAL
+    assert reads == ["read"]
+
+
+def test_channel_listed_under_another_address_is_refused() -> None:
+    identity = load_runner()._identity_impl
+    entry = _channel_entry([[{"sessionRef": "ref-1", "actor": "agent:alice:node-1:channel-probe"}]])
+
+    with pytest.raises(AssertionError, match="not its registry address"):
+        identity.registered_channel_actor(
+            entry, {}, session_ref="ref-1", read_identity=lambda: {"uri": CANONICAL}
+        )
+
+
+def test_channel_never_listed_fails_without_reading_the_registry() -> None:
+    identity = load_runner()._identity_impl
+    entry = _channel_entry([[{"sessionRef": "other", "actor": CANONICAL}]])
+
+    def read_identity():  # type: ignore[no-untyped-def]
+        raise AssertionError("registry read before the session was listed")
+
+    with pytest.raises(AssertionError, match="never listed the Channel session ref-1"):
+        identity.registered_channel_actor(
+            entry, {}, session_ref="ref-1", read_identity=read_identity, timeout=1.0
+        )
+
+
+OLD = {"pid": 2809, "epoch": "e-old", "version": "0.4.0.dev0"}
+
+
+def _isolation_refusal(**changes):  # type: ignore[no-untyped-def]
+    restart = {
+        "attempted": True, "restarted": False, "before": dict(OLD),
+        "supervision": "lost", "supervisionReason": "service-account-home-mismatch",
+    }
+    data = {
+        "upgradeCompleted": True, "upgraded": True, "resolvedTag": "v0.4.0",
+        "resolvedCommit": "c" * 40, "restart": restart,
+    }
+    upgrade = {"ok": False, "code": "UPGRADE_RESTART_FAILED", "data": data}
+    for path, value in changes.items():
+        target = upgrade
+        *parents, leaf = path.split("__")
+        for key in parents:
+            target = target[key]
+        if value is _DROP:
+            target.pop(leaf)
+        else:
+            target[leaf] = value
+    return upgrade
+
+
+_DROP = object()
+
+
+def _refusal(upgrade):  # type: ignore[no-untyped-def]
+    return load_runner().restart_blocked_by_isolation(
+        upgrade, old_pid=OLD["pid"], old_epoch=OLD["epoch"], old_version=OLD["version"]
+    )
+
+
+def test_a_restarted_upgrade_is_not_an_isolation_block() -> None:
+    assert _refusal({"ok": True, "upgraded": True, "restart": {"restarted": True}}) is None
+
+
+def test_only_the_supervisor_home_mismatch_after_a_completed_upgrade_is_blocked() -> None:
+    upgrade = _isolation_refusal()
+
+    assert _refusal(upgrade) is upgrade["data"]
+
+
+@pytest.mark.parametrize("changes", [
+    {"code": "UPGRADE_FAILED"},
+    {"data__upgradeCompleted": False},
+    {"data__upgradeCompleted": _DROP},
+    {"data__upgraded": False},
+    {"data__restart__supervisionReason": "service-manager-unavailable"},
+    {"data__restart__supervisionReason": _DROP},
+    {"data__restart__attempted": False},
+    {"data__restart__restarted": True},
+    {"data__restart__after": {"pid": 3000, "version": "0.4.0"}},
+    {"data__restart__before": {**OLD, "pid": 1}},
+    {"data__restart__before": {**OLD, "epoch": "e-other"}},
+    {"data__restart__before": {**OLD, "version": "0.3.9"}},
+    {"data": _DROP},
+])
+def test_every_other_upgrade_failure_still_fails(changes) -> None:  # type: ignore[no-untyped-def]
+    with pytest.raises(AssertionError):
+        _refusal(_isolation_refusal(**changes))
+
+
+def _live(**changes):  # type: ignore[no-untyped-def]
+    return {"running": True, "phase": "serving", "pid": 3100, "epoch": "e-new",
+            "version": "0.4.0", **changes}
+
+
+def test_runner_restart_reports_the_fresh_serving_daemon() -> None:
+    assert load_runner().verify_runner_restart(
+        _live(), old_pid=OLD["pid"], old_epoch=OLD["epoch"], new_version="0.4.0"
+    ) == (3100, "e-new")
+
+
+@pytest.mark.parametrize("changes", [
+    {"running": False}, {"phase": "starting"}, {"pid": OLD["pid"]}, {"pid": True},
+    {"epoch": OLD["epoch"]}, {"epoch": ""}, {"version": OLD["version"]},
+])
+def test_runner_restart_refuses_a_stale_or_unready_daemon(changes) -> None:  # type: ignore[no-untyped-def]
+    with pytest.raises(AssertionError):
+        load_runner().verify_runner_restart(
+            _live(**changes), old_pid=OLD["pid"], old_epoch=OLD["epoch"], new_version="0.4.0"
+        )
+
+
+def test_default_upgrade_start_is_the_first_release_after_the_rename() -> None:
+    runner = load_runner()
+
+    assert runner.UPGRADE_FROM_DEFAULT == "v0.5.5.5"
+    assert runner.UPGRADE_FROM_ENV == "MOBE_E2E_UPGRADE_FROM"
+
+
 def test_upgrade_from_reads_the_promoted_tag_from_the_remote(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     runner = load_runner()
     _origin, work = _repo_with_origin(tmp_path)
+    tag = runner.UPGRADE_FROM_DEFAULT
     promoted = _commit_channel_contract(work, 2, "promoted")
-    git(work, "tag", "v0.5.1", promoted)
-    git(work, "push", "-q", "origin", "dev", "refs/tags/v0.5.1")
+    git(work, "tag", tag, promoted)
+    git(work, "push", "-q", "origin", "dev", f"refs/tags/{tag}")
     _commit_channel_contract(work, 2, "candidate")
     # The remote's tag is the authority: a stale local tag must not win.
-    git(work, "tag", "-f", "v0.5.1", "HEAD")
+    git(work, "tag", "-f", tag, "HEAD")
     seed = tmp_path / "seed"
     subprocess.run(["git", "clone", "-q", "--no-local", str(work), str(seed)], check=True)
     monkeypatch.setattr(runner, "ROOT", work)
@@ -144,7 +304,7 @@ def test_upgrade_from_reads_the_promoted_tag_from_the_remote(
 
     source, commit = runner.resolve_upgrade_from(seed, dict(os.environ))
 
-    assert (source, commit) == ("v0.5.1", promoted)
+    assert (source, commit) == (tag, promoted)
 
 
 def test_no_upgrade_delta_when_the_promoted_tree_is_the_candidate(
@@ -152,9 +312,10 @@ def test_no_upgrade_delta_when_the_promoted_tree_is_the_candidate(
 ) -> None:
     runner = load_runner()
     _origin, work = _repo_with_origin(tmp_path)
+    tag = runner.UPGRADE_FROM_DEFAULT
     candidate = _commit_channel_contract(work, 2, "only")
-    git(work, "tag", "v0.5.1", candidate)
-    git(work, "push", "-q", "origin", "dev", "refs/tags/v0.5.1")
+    git(work, "tag", tag, candidate)
+    git(work, "push", "-q", "origin", "dev", f"refs/tags/{tag}")
     monkeypatch.setattr(runner, "ROOT", work)
     monkeypatch.delenv(runner.UPGRADE_FROM_ENV, raising=False)
     root = tmp_path / "scenario"

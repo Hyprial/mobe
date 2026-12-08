@@ -1,6 +1,8 @@
-"""Committed space members and owner-file snapshots."""
+"""Local, per-space storage admission contracts; not a wire or freshness proof."""
 
 from dataclasses import dataclass
+from hashlib import sha256
+import json
 from typing import Literal
 
 
@@ -29,6 +31,105 @@ class SpaceMembersSnapshot:
     owner: str
     revision: str
     rows: tuple[SpaceMember, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class SpaceProtectedDocument:
+    """Additional author restriction on one existing protected text document."""
+
+    path: str
+    node_id: str
+    doc_id: str
+    authors: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        if any(not isinstance(value, str) or not value for value in (self.path, self.node_id, self.doc_id)):
+            raise ValueError("invalid protected document binding")
+        object.__setattr__(self, "authors", _protected_authors(self.authors))
+
+
+def _protected_authors(authors: tuple[str, ...]) -> tuple[str, ...]:
+    if not isinstance(authors, (tuple, list)) or any(
+        not isinstance(author, str) or not author for author in authors
+    ) or len(set(authors)) != len(authors):
+        raise ValueError("invalid protected authors")
+    return tuple(sorted(authors))
+
+
+@dataclass(frozen=True, slots=True)
+class SpaceProtectedSection:
+    """Bind a protected directory root and restrict its descendants' writers."""
+
+    root_path: str
+    root_node_id: str
+    root_author: str
+    authors: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        if any(not isinstance(value, str) or not value for value in (
+            self.root_path, self.root_node_id, self.root_author,
+        )):
+            raise ValueError("invalid protected section binding")
+        object.__setattr__(self, "authors", _protected_authors(self.authors))
+
+
+@dataclass(frozen=True, slots=True)
+class SpaceAdmissionSnapshot:
+    """One complete replacement of the local space's member access modes.
+
+    Omitted principals are not admitted by this description. An installed
+    description can narrow but not widen committed membership. Protection
+    rules independent of these modes still apply.
+    """
+
+    space_id: str
+    owner: str
+    version: int
+    member_revision: str
+    members: tuple[tuple[str, AccessMode], ...]
+    documents: tuple[SpaceProtectedDocument, ...] = ()
+    sections: tuple[SpaceProtectedSection, ...] = ()
+
+    def __post_init__(self) -> None:
+        if any(not isinstance(value, str) or not value for value in (
+            self.space_id, self.owner, self.member_revision,
+        )) or type(self.version) is not int or self.version <= 0:
+            raise ValueError("invalid admission snapshot identity or revision")
+        modes: dict[str, AccessMode] = {}
+        for principal, mode in self.members:
+            if not isinstance(principal, str) or not principal or principal in modes:
+                raise ValueError("invalid or duplicate admission principal")
+            if mode not in ("ro", "rw"):
+                raise ValueError("invalid admission mode")
+            modes[principal] = mode
+        object.__setattr__(self, "members", tuple(sorted(modes.items())))
+        documents = tuple(self.documents)
+        if any(type(rule) is not SpaceProtectedDocument for rule in documents) or any(
+            len({getattr(rule, key) for rule in documents}) != len(documents)
+            for key in ("path", "node_id", "doc_id")
+        ):
+            raise ValueError("invalid or duplicated protected document binding")
+        object.__setattr__(self, "documents", tuple(sorted(documents, key=lambda rule: rule.path)))
+        sections = tuple(self.sections)
+        if any(type(rule) is not SpaceProtectedSection for rule in sections) or any(
+            len({getattr(rule, key) for rule in sections}) != len(sections)
+            for key in ("root_path", "root_node_id")
+        ):
+            raise ValueError("invalid or duplicated protected section binding")
+        object.__setattr__(self, "sections", tuple(sorted(sections, key=lambda rule: rule.root_path)))
+
+    @property
+    def digest(self) -> str:
+        """Identify the locally installed description after a lost reply."""
+        fields = (self.space_id, self.owner, self.version, self.member_revision, self.members)
+        if self.documents:
+            fields += (tuple((rule.path, rule.node_id, rule.doc_id, rule.authors) for rule in self.documents),)
+        if self.sections:
+            fields += ({"sections": tuple(
+                (rule.root_path, rule.root_node_id, rule.root_author, rule.authors) for rule in self.sections
+            )},)
+        encoded = json.dumps(fields, separators=(",", ":")).encode("ascii")
+        return sha256(encoded).hexdigest()
 
 
 @dataclass(frozen=True, slots=True)

@@ -5,7 +5,14 @@ from typing import Protocol
 
 from .model_projection import binding_directory, execution_directory, write_settings
 from .member_terminal import MemberTerminalKey, ObservedTerminal, TerminalEvidence
-from .storage import OwnerFileSnapshot, SpaceMember, SpaceMembersSnapshot
+from .storage import (
+    OwnerFileSnapshot,
+    SpaceAdmissionSnapshot,
+    SpaceMember,
+    SpaceMembersSnapshot,
+    SpaceProtectedDocument,
+    SpaceProtectedSection,
+)
 from .user_delivery import (
     FencedBeforeAdmission,
     HandoffError,
@@ -64,9 +71,12 @@ __all__ = [
     "ModelProviderError",
     "ModelProviderPort",
     "PI_CONNECTION_KEY_ENV",
+    "SpaceAdmissionSnapshot",
     "OwnerFileSnapshot",
     "SpaceMember",
     "SpaceMembersSnapshot",
+    "SpaceProtectedDocument",
+    "SpaceProtectedSection",
     "FencedBeforeAdmission",
     "HandoffError",
     "ReceivingJournal",

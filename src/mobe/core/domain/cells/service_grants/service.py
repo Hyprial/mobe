@@ -53,6 +53,19 @@
 #   from the existing Key ledger and an existing manager's snapshot/bindings.
 #   No listing starts service-connect. Without a manager, connected is false
 #   and serviceName is null because no new derivation is done for display.
+# - Exposure kind (D4 slice 2; owner decision relayed by t1rd, 2026-12-07):
+#   service.grant looks its port up through lookup_exposure before the org
+#   directory is read. No record is SERVICE_NOT_REGISTERED, as before, and so
+#   is a kind the grant documents do not know. A model-gateway exposure is
+#   granted like any other: the grant is the authorization, Magpie keys are
+#   not, and the kind is copied into service.kind. An effective grant is
+#   rewritten in place only by a grant of the same kind; under another kind
+#   the same recipient gets a new document, because a grant admits only to an
+#   exposure of its own kind.
+# - revoke_all_for_port reports each grant it could not revoke with its org,
+#   grantId and code, and carries on with the next one; an org whose grants
+#   could not be listed is reported with grantId null. The unexpose that
+#   calls it returns that list instead of swallowing it (t1rd 2026-12-07).
 """Service-grant domain service: ``service.grant``, ``service.revoke``, ``service.grants``."""
 
 from __future__ import annotations
@@ -60,7 +73,7 @@ from __future__ import annotations
 import base64
 import dataclasses
 import time
-from collections.abc import Callable, Mapping, Set as AbstractSet
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -73,11 +86,12 @@ from mobe.identity import (
     org_space_name,
     read_user_provider_value,
 )
-from mobe.kernel import DaemonRequestError, ipc_errors
+from mobe.kernel import EXPOSURE_KINDS, DaemonRequestError, ipc_errors
 
 from .consumer.keys import stored_key
 from .models import (
     ALL_MEMBERS,
+    ExposureRef,
     GRANT_PROTOCOLS,
     SCHEMA_VERSION,
     GrantRecipient,
@@ -199,7 +213,7 @@ class ServiceGrantService:
         home: Path,
         owner: str,
         local_device_id: str,
-        exposed_ports: Callable[[], AbstractSet[int]],
+        lookup_exposure: Callable[[int], ExposureRef | None],
         now_ms: Callable[[], int] | None = None,
         logger: Callable[..., None] | None = None,
         status: Callable[[], Mapping[ServiceGrantOrigin, Mapping[str, Any]]] | None = None,
@@ -210,7 +224,7 @@ class ServiceGrantService:
         if not isinstance(local_device_id, str) or not local_device_id:
             raise ValueError("local_device_id must be a non-empty string")
         self._local_device_id = local_device_id
-        self._exposed_ports = exposed_ports
+        self._lookup_exposure = lookup_exposure
         self._now_ms = now_ms or _now_ms
         self._logger = logger
         self._status = status
@@ -284,11 +298,18 @@ class ServiceGrantService:
                 )
             cred_ref = _parse_credential_ref(credential)
 
-        if port not in self._exposed_ports():
+        exposure = self._lookup_exposure(port)
+        if exposure is None:
             raise DaemonRequestError(
                 ipc_errors.SERVICE_NOT_REGISTERED,
                 f"port {port} is not currently exposed on this device",
             )
+        if exposure.kind is not None and exposure.kind not in EXPOSURE_KINDS:
+            raise DaemonRequestError(
+                ipc_errors.SERVICE_NOT_REGISTERED,
+                f"port {port} is exposed as a kind of service that grants do not know",
+            )
+        endpoint = dataclasses.replace(endpoint, kind=exposure.kind)
 
         try:
             devices = self._store.list_devices(org)
@@ -347,7 +368,7 @@ class ServiceGrantService:
                         "recipient device encryption public key is invalid",
                     ) from None
 
-        current = self._current(org, port=port, recipient=recipient, now=now)
+        current = self._current(org, port=port, kind=endpoint.kind, recipient=recipient, now=now)
         self._clean(org, now)
         if current is None:
             self._check_room(org)
@@ -419,7 +440,7 @@ class ServiceGrantService:
         }
 
     def _current(
-        self, org: str, *, port: int, recipient: GrantRecipient | str, now: int
+        self, org: str, *, port: int, kind: str | None, recipient: GrantRecipient | str, now: int
     ) -> ServiceGrant | None:
         """The effective grant to rewrite for this target; extra ones a race left are revoked."""
 
@@ -428,6 +449,8 @@ class ServiceGrantService:
                 item.grant
                 for item in self._own_effective(org, port=port, now=now)
                 if item.grant.recipient == recipient
+                and item.grant.service is not None
+                and item.grant.service.kind == kind
             ),
             key=lambda grant: (grant.granted_at_ms or 0, grant.grant_id),
         )
@@ -569,7 +592,9 @@ class ServiceGrantService:
         exposure is removed. Only grants authored by the caller whose
         ``service.deviceId`` is this device are touched. A failure in one org
         is reported in ``failed`` with its error code and does not stop the
-        other orgs.
+        other orgs, and so is one grant that could not be revoked, with its
+        ``grantId``; an org whose grants could not be listed has ``grantId``
+        ``None``.
         """
 
         if type(port) is not int or not (1 <= port <= 65535):
@@ -582,14 +607,20 @@ class ServiceGrantService:
         except OrgFsError as error:
             raise _translate_orgfs_error(error, context="list orgs") from None
         revoked: list[dict[str, str]] = []
-        failed: list[dict[str, str]] = []
+        failed: list[dict[str, str | None]] = []
         for org in orgs:
             try:
-                for item in self._own_effective(org, port=port, now=now):
-                    if self._revoke(org, item.grant.grant_id)["revoked"]:
-                        revoked.append({"org": org, "grantId": item.grant.grant_id})
+                effective = self._own_effective(org, port=port, now=now)
             except DaemonRequestError as error:
-                failed.append({"org": org, "code": error.code})
+                failed.append({"org": org, "grantId": None, "code": error.code})
+                effective = []
+            for item in effective:
+                grant_id = item.grant.grant_id
+                try:
+                    if self._revoke(org, grant_id)["revoked"]:
+                        revoked.append({"org": org, "grantId": grant_id})
+                except DaemonRequestError as error:
+                    failed.append({"org": org, "grantId": grant_id, "code": error.code})
             self._clean(org, now)
         return {"port": port, "revoked": revoked, "failed": failed}
 

@@ -18,6 +18,7 @@ from typing import Any, Iterator
 import pytest
 
 import mobe.identity as identity
+from mobe.core.domain.cells.service_grants import ExposureRef
 from mobe.core.edge.services.forwarding.store import ExposureStore
 from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
@@ -149,7 +150,7 @@ def harness(tmp_path: Path) -> Iterator[dict[str, Any]]:
         home=home,
         owner="user:alice",
         local_device_id="device-a",
-        exposed_ports=lambda: frozenset(int(item["port"]) for item in exposures.list()),
+        lookup_exposure=lambda port: ExposureRef.find(exposures.list(), port),
         now_ms=clock,
         logger=logger,
     )
@@ -352,7 +353,7 @@ def test_revoke_clears_credential_keeps_document_and_refuses_other_owners_grant(
         home=harness["home"],
         owner="bob",
         local_device_id="device-b",
-        exposed_ports=lambda: frozenset({8447}),
+        lookup_exposure=lambda port: ExposureRef(port) if port == 8447 else None,
         now_ms=clock,
     )
     with _as(harness["runtime"], "bob"):
@@ -392,7 +393,7 @@ def test_grants_lists_granted_and_received_readonly_without_decrypting(
         home=harness["home"],
         owner="bob",
         local_device_id="device-b",
-        exposed_ports=lambda: frozenset(),
+        lookup_exposure=lambda port: None,
         now_ms=clock,
     )
     bob_view = bob_service.grants(org=ORG)
@@ -408,7 +409,7 @@ def test_grants_lists_granted_and_received_readonly_without_decrypting(
         home=harness["home"],
         owner="carol",
         local_device_id="device-c",
-        exposed_ports=lambda: frozenset(),
+        lookup_exposure=lambda port: None,
         now_ms=clock,
     )
     carol_view = carol_service.grants(org=ORG)

@@ -102,7 +102,6 @@ AGENT = "w1"
 OPERATION_ID = "op-5"
 SOURCE_URI = "agent://owner-1/node-a/w1"
 TARGET_URI = "agent://owner-1/node-b/w1"
-PUBLIC_KEY = bytes(range(32))
 MANIFEST_DIGEST = "ab" * 32
 STREAM_SHA256 = "cd" * 32
 STREAM_TOTAL = 4096
@@ -181,9 +180,9 @@ class FakeHost:
         self._maybe_fail("restart")
 
     def export_stream(
-        self, agent: Any, *, recipient_public_key: bytes, workdir: Path
+        self, agent: Any, *, workdir: Path
     ) -> Any:
-        self.events.append(("export", agent.name, recipient_public_key, workdir))
+        self.events.append(("export", agent.name, workdir))
         self.workdirs.append(Path(workdir))
         stream = Path(workdir) / "bundle.tar"
         stream.write_bytes(b"\0" * STREAM_TOTAL)
@@ -193,6 +192,7 @@ class FakeHost:
             total=STREAM_TOTAL,
             sha256=STREAM_SHA256,
             manifest_digest=MANIFEST_DIGEST,
+            session_ref=agent.session_ref,
         )
 
     def remove(self, agent: Any) -> None:
@@ -245,7 +245,6 @@ class FakeLink:
         return PrepareReply(
             operation_id=request.operation_id,
             target_node=target_node,
-            recipient_public_key=PUBLIC_KEY,
             dry_run=request.dry_run,
         )
 

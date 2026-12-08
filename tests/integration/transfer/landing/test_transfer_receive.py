@@ -24,6 +24,7 @@ def _source_home(tmp_path: Path) -> Path:
     (home / "config").mkdir(parents=True)
     (home / "config" / "agent.json").write_text('{"actor": "demo"}\n')
     (home / "notes.md").write_text("hello bundle\n")
+    (home / "notes.md").chmod(0o600)
     (home / "secrets").mkdir()
     secret = home / "secrets" / "private.json"
     secret.write_text('{"token": "synthetic"}\n')
@@ -61,16 +62,15 @@ def test_receive_roundtrip_into_empty_destination(tmp_path: Path) -> None:
     assert result.actor == "codex-sw"
     assert result.owner == "owner@example.com"
     assert result.source_machine == "devusr-dev"
-    assert result.files == 3
+    assert result.files == 2
     assert result.bytes == sum(
         entry.size for entry in result.manifest.entries
     )
 
     assert (destination / "notes.md").read_text() == "hello bundle\n"
     assert (destination / "config" / "agent.json").exists()
-    landed_secret = destination / "secrets" / "private.json"
-    assert landed_secret.exists()
-    assert stat.S_IMODE(landed_secret.stat().st_mode) == 0o600
+    assert stat.S_IMODE((destination / "notes.md").stat().st_mode) == 0o600
+    assert not (destination / "secrets").exists()
 
 
 def test_receive_into_existing_empty_directory_keeps_the_directory(
@@ -100,7 +100,7 @@ def test_receive_dry_run_writes_nothing(tmp_path: Path) -> None:
     )
 
     assert result.dry_run is True
-    assert result.files == 3
+    assert result.files == 2
     assert not destination.exists()
 
 

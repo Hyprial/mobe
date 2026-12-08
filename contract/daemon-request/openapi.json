@@ -29567,6 +29567,14 @@
                     "operationKey": "opkey-0123456789abcdef"
                   }
                 },
+                "logout-completed-revoked": {
+                  "description": "logout completed revoked",
+                  "summary": "logout-completed-revoked",
+                  "value": {
+                    "confirm": true,
+                    "operationKey": "opkey-0123456789abcdef"
+                  }
+                },
                 "logout-failed-partial-removal": {
                   "description": "logout failed partial removal",
                   "summary": "logout-failed-partial-removal",
@@ -29603,6 +29611,10 @@
               "schema": {
                 "additionalProperties": false,
                 "examples": [
+                  {
+                    "confirm": true,
+                    "operationKey": "opkey-0123456789abcdef"
+                  },
                   {
                     "confirm": true,
                     "operationKey": "opkey-0123456789abcdef"
@@ -29771,6 +29783,7 @@
                       "type": "object"
                     }
                   ],
+                  "description": "A logout operationKey whose record is terminal, or whose issuer revocation was already attempted, returns that same receipt from any later daemon generation instead of STALE_DAEMON_GENERATION; it never starts a second logout or revocation (KP-274).  Other operations keep their generation-bounded refusal.",
                   "examples": [
                     {
                       "issuerRevocation": "not-attempted",
@@ -29784,6 +29797,20 @@
                     },
                     {
                       "issuerRevocation": "not-attempted",
+                      "loggedOut": true,
+                      "nextAction": "login",
+                      "ok": true,
+                      "operationId": "op-0123456789abcdef",
+                      "receiptId": "rcpt-0123456789abcdef",
+                      "removed": [
+                        "secrets/login.json",
+                        "settings.identityMode",
+                        "settings.owner"
+                      ],
+                      "state": "completed"
+                    },
+                    {
+                      "issuerRevocation": "revoked",
                       "loggedOut": true,
                       "nextAction": "login",
                       "ok": true,
@@ -29831,7 +29858,15 @@
                   ],
                   "properties": {
                     "issuerRevocation": {
-                      "const": "not-attempted"
+                      "description": "revoked = the issuer confirmed (HTTP 200); refused = the issuer answered 4xx; unreachable = we tried to reach the issuer but got no confirmation (discovery failed, timeout, 3xx, or the POST was sent and the answer was 5xx or unknown), so the login on the server may still be valid; skipped = we deliberately sent nothing (no credential, no revocation endpoint, or withheld for safety: a pending refresh intent, the identity lock busy, or the lock_held check failing); not-attempted stays for a logout that never asked.",
+                      "enum": [
+                        "not-attempted",
+                        "revoked",
+                        "refused",
+                        "unreachable",
+                        "skipped"
+                      ],
+                      "type": "string"
                     },
                     "loggedOut": {
                       "type": "boolean"
@@ -30182,6 +30217,29 @@
             },
             "result": {
               "issuerRevocation": "not-attempted",
+              "loggedOut": true,
+              "nextAction": "login",
+              "ok": true,
+              "operationId": "op-0123456789abcdef",
+              "receiptId": "rcpt-0123456789abcdef",
+              "removed": [
+                "secrets/login.json",
+                "settings.identityMode",
+                "settings.owner"
+              ],
+              "state": "completed"
+            }
+          },
+          {
+            "description": "logout completed revoked",
+            "kind": "success",
+            "name": "logout-completed-revoked",
+            "params": {
+              "confirm": true,
+              "operationKey": "opkey-0123456789abcdef"
+            },
+            "result": {
+              "issuerRevocation": "revoked",
               "loggedOut": true,
               "nextAction": "login",
               "ok": true,
@@ -111498,9 +111556,18 @@
             "type": "object"
           }
         ],
+        "description": "A logout operationKey whose record is terminal, or whose issuer revocation was already attempted, returns that same receipt from any later daemon generation instead of STALE_DAEMON_GENERATION; it never starts a second logout or revocation (KP-274).  Other operations keep their generation-bounded refusal.",
         "properties": {
           "issuerRevocation": {
-            "const": "not-attempted"
+            "description": "revoked = the issuer confirmed (HTTP 200); refused = the issuer answered 4xx; unreachable = we tried to reach the issuer but got no confirmation (discovery failed, timeout, 3xx, or the POST was sent and the answer was 5xx or unknown), so the login on the server may still be valid; skipped = we deliberately sent nothing (no credential, no revocation endpoint, or withheld for safety: a pending refresh intent, the identity lock busy, or the lock_held check failing); not-attempted stays for a logout that never asked.",
+            "enum": [
+              "not-attempted",
+              "revoked",
+              "refused",
+              "unreachable",
+              "skipped"
+            ],
+            "type": "string"
           },
           "loggedOut": {
             "type": "boolean"
@@ -111597,6 +111664,29 @@
           },
           "result": {
             "issuerRevocation": "not-attempted",
+            "loggedOut": true,
+            "nextAction": "login",
+            "ok": true,
+            "operationId": "op-0123456789abcdef",
+            "receiptId": "rcpt-0123456789abcdef",
+            "removed": [
+              "secrets/login.json",
+              "settings.identityMode",
+              "settings.owner"
+            ],
+            "state": "completed"
+          }
+        },
+        {
+          "description": "logout completed revoked",
+          "kind": "success",
+          "name": "logout-completed-revoked",
+          "params": {
+            "confirm": true,
+            "operationKey": "opkey-0123456789abcdef"
+          },
+          "result": {
+            "issuerRevocation": "revoked",
             "loggedOut": true,
             "nextAction": "login",
             "ok": true,
@@ -122539,6 +122629,488 @@
     },
     {
       "audience": [
+        "internal"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "TARGET_UNRESOLVED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_RESTORING",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PREVIEW_EXPIRED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "TARGET_NOT_FOUND",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "mode": "unary",
+      "mutates": true,
+      "name": "mobile.pair.confirm",
+      "owner": "daemon.mobile",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "clientPublic": {
+            "pattern": "^nodekey:[0-9a-f]{64}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "clientPublic"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "clientPublic": {
+            "pattern": "^nodekey:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "expiresAtMs": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "generation": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "installationName": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "status": {
+            "const": "confirmed"
+          },
+          "targetHost": {
+            "pattern": "^h\\.[a-z2-7]{26}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "targetHost",
+          "clientPublic",
+          "installationName",
+          "expiresAtMs",
+          "generation"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
+    },
+    {
+      "audience": [
+        "internal"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "TARGET_UNRESOLVED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_RESTORING",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "FORWARDING_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SIDECAR_EXPOSE_UNSUPPORTED",
+          "dataSchema": null,
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "mode": "unary",
+      "mutates": true,
+      "name": "mobile.pair.create",
+      "owner": "daemon.mobile",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "port": {
+            "maximum": 65535,
+            "minimum": 1024,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "expiresAtMs": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "generation": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "introCode": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "pairingCode": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "shortCode": {
+            "pattern": "^[1-9][0-9]{7}$",
+            "type": "string"
+          },
+          "targetHost": {
+            "pattern": "^h\\.[a-z2-7]{26}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "targetHost",
+          "expiresAtMs",
+          "generation",
+          "pairingCode",
+          "shortCode",
+          "introCode"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
+    },
+    {
+      "audience": [
+        "internal"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "TARGET_UNRESOLVED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_RESTORING",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "TARGET_NOT_FOUND",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "mode": "unary",
+      "mutates": true,
+      "name": "mobile.pair.revoke",
+      "owner": "daemon.mobile",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "bindingId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "clientPublic": {
+            "pattern": "^nodekey:[0-9a-f]{64}$",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "bindingId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "clientPublic": {
+            "pattern": "^nodekey:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "generation": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "revoked": {
+            "const": true
+          }
+        },
+        "required": [
+          "revoked",
+          "bindingId",
+          "clientPublic",
+          "generation"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
+    },
+    {
+      "audience": [
+        "internal"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "TARGET_UNRESOLVED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_RESTORING",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "mode": "unary",
+      "mutates": false,
+      "name": "mobile.pair.status",
+      "owner": "daemon.mobile",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "bindings": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "bindingId": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "clientPublic": {
+                  "pattern": "^nodekey:[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                "createdAtMs": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "installationName": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "revokedAtMs": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "status": {
+                  "enum": [
+                    "ACTIVE",
+                    "REVOKED"
+                  ]
+                }
+              },
+              "required": [
+                "bindingId",
+                "clientPublic",
+                "installationName",
+                "status",
+                "createdAtMs",
+                "revokedAtMs"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "generation": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pending": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "clientPublic": {
+                    "anyOf": [
+                      {
+                        "pattern": "^nodekey:[0-9a-f]{64}$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "expiresAtMs": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "installationName": {
+                    "anyOf": [
+                      {
+                        "maxLength": 64,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "status": {
+                    "enum": [
+                      "PENDING_CONFIRM",
+                      "CONFIRMED"
+                    ]
+                  },
+                  "targetHost": {
+                    "pattern": "^h\\.[a-z2-7]{26}$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "status",
+                  "targetHost",
+                  "expiresAtMs",
+                  "clientPublic",
+                  "installationName"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "targetHost": {
+            "anyOf": [
+              {
+                "pattern": "^h\\.[a-z2-7]{26}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "targetHost",
+          "generation",
+          "pending",
+          "bindings"
+        ],
+        "type": "object"
+      },
+      "retry": "safe"
+    },
+    {
+      "audience": [
         "local-operator"
       ],
       "confirmation": "none",
@@ -122588,6 +123160,11 @@
           ]
         },
         "properties": {
+          "kind": {
+            "enum": [
+              "model-gateway"
+            ]
+          },
           "port": {
             "type": "integer"
           },
@@ -122606,6 +123183,11 @@
           "exposure": {
             "additionalProperties": false,
             "properties": {
+              "kind": {
+                "enum": [
+                  "model-gateway"
+                ]
+              },
               "port": {
                 "maximum": 65535,
                 "minimum": 1,
@@ -122747,6 +123329,11 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "kind": {
+                  "enum": [
+                    "model-gateway"
+                  ]
+                },
                 "port": {
                   "maximum": 65535,
                   "minimum": 1,
@@ -123064,11 +123651,42 @@
           },
           "removed": {
             "const": true
+          },
+          "unrevoked": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "enum": [
+                    "SERVICE_NOT_AUTHORIZED",
+                    "SERVICE_NOT_REGISTERED",
+                    "SERVICE_UNAVAILABLE"
+                  ]
+                },
+                "grantId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "org": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "org",
+                "grantId",
+                "code"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           }
         },
         "required": [
           "port",
-          "removed"
+          "removed",
+          "unrevoked"
         ],
         "type": "object"
       },
@@ -123086,7 +123704,8 @@
           },
           "result": {
             "port": 8443,
-            "removed": true
+            "removed": true,
+            "unrevoked": []
           }
         },
         {
@@ -151540,6 +152159,11 @@
                       "deviceId": {
                         "type": "string"
                       },
+                      "kind": {
+                        "enum": [
+                          "model-gateway"
+                        ]
+                      },
                       "name": {
                         "type": [
                           "string",
@@ -151865,6 +152489,11 @@
                         "deviceId": {
                           "type": "string"
                         },
+                        "kind": {
+                          "enum": [
+                            "model-gateway"
+                          ]
+                        },
                         "name": {
                           "type": [
                             "string",
@@ -152049,6 +152678,11 @@
                       "properties": {
                         "deviceId": {
                           "type": "string"
+                        },
+                        "kind": {
+                          "enum": [
+                            "model-gateway"
+                          ]
                         },
                         "name": {
                           "type": [

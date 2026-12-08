@@ -42,6 +42,16 @@
 #   of at most 16 characters. A grantor with no slug character gets an
 #   8-hex-digit SHA-256 digest of its owner instead, and a shortened name
 #   that would read back as the name itself falls back to that digest.
+# - Active mapping (D4 slice 3, 2026-12-07): active_mapping(origin) is the
+#   internal answer to "where does this grant's service listen on this device
+#   now". It is {loopbackHost, actualPort, generation} only while exactly one
+#   wanted connection carries the origin, its binding is live, its row is
+#   listening and no teardown is outstanding; anything else is "pending", so
+#   a caller never points at a port that may be closing or reused. The host
+#   is the sidecar's fixed service listener address. generation counts
+#   successful mappings in this manager and changes whenever the binding is
+#   made again (sidecar restart, device record change, reconnect); it is not
+#   persisted, so after a restart a caller compares the origin and the port.
 """Second source for service-connect: entries and devices derived from grants."""
 
 from __future__ import annotations
@@ -51,7 +61,7 @@ import hashlib
 import re
 from collections.abc import Collection, Mapping
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from mobe.core.runtime.agent.desired_state import ServiceGrantOrigin
 
@@ -134,6 +144,30 @@ def grant_statuses(
         name = names.get(origin)
         statuses[origin] = {"serviceName": name, "connected": name is not None and origin in binding_origins}
     return statuses
+
+
+PENDING = "pending"
+LOOPBACK_HOST = "127.0.0.1"
+
+
+def active_mapping(
+    bindings: Mapping[str, Any],
+    rows: Mapping[str, Mapping[str, object]],
+    desired: Collection[str],
+    teardowns: Collection[str],
+    origin: ServiceGrantOrigin | None,
+) -> dict[str, object] | str:
+    """The one listening binding that carries ``origin``, or ``PENDING``."""
+
+    names = [name for name, binding in bindings.items() if origin is not None and binding.grant_origin == origin]
+    if len(names) != 1:
+        return PENDING
+    name = names[0]
+    row = rows.get(name)
+    if name in teardowns or name not in desired or row is None or row.get("state") != "listening":
+        return PENDING
+    binding = bindings[name]
+    return {"loopbackHost": LOOPBACK_HOST, "actualPort": binding.local_port, "generation": binding.generation}
 
 
 def merge_entries(snapshot: RegistrySnapshot, source: DerivedSource) -> RegistrySnapshot:
@@ -239,7 +273,10 @@ def refresh_quietly(source: DerivedSource | None) -> None:
 
 
 __all__ = [
+    "LOOPBACK_HOST",
+    "PENDING",
     "DerivedEntry",
+    "active_mapping",
     "DerivedSource",
     "alternative_name",
     "derived_access",

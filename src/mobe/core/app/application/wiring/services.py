@@ -502,6 +502,11 @@ class _WiringServicesMixin:
 
     _teleport_target: Any = None
 
+    def _teleport_source_binding(self, spec):
+        from mobe.core.app.application.model_binding.admission import select
+
+        return select(self, spec)
+
     def _start_teleport_target(self, transport: Any) -> None:
         """Purge teleport staging and register the target query handler.
 
@@ -511,6 +516,7 @@ class _WiringServicesMixin:
 
         import shutil
 
+        from mobe.core.app.application.model_binding.teleport import LandingState
         from mobe.core.engine.teleport.wiring.routines import AppTargetRoutines
         from mobe.core.engine.teleport.wiring.target import (
             RegistryTargetHost,
@@ -528,8 +534,7 @@ class _WiringServicesMixin:
                 mobe_home=self.mobe_home,
                 state_dir=self.state_dir,
                 runtime_available=lambda harness: shutil.which(harness) is not None,
-                launch=lambda params: self.handle("lifecycle.start", params),
-                down=lambda params: self.handle("down", params),
+                landing_state=LandingState(self),
                 notice_reporter=self._report_agent_runtime_notices,
             )
             self._teleport_target = start_teleport_target(

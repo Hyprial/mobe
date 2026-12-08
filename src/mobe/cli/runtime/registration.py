@@ -94,6 +94,7 @@ from mobe.cli.commands.work import work_app
 from mobe.cli.commands.message.group import group_app, members_app as group_members_app
 from mobe.cli.commands.message.group import groups as _message_groups  # noqa: F401
 from mobe.cli.commands.message.group import members as _message_group_members  # noqa: F401
+from mobe.cli.commands.mobile.commands import mobile_app
 
 
 _ASSEMBLED = False
@@ -165,6 +166,7 @@ def build_app(runtime: CliRuntime) -> typer.Typer:
     runtime.add_family(conversation_app, name="conversation", parent=message_app)
     runtime.add_family(group_members_app, name="members", parent=group_app)
     runtime.add_family(group_app, name="group", parent=message_app)
+    runtime.add_family(mobile_app, name="mobile")
 
     _ASSEMBLED = True
     return runtime.app

@@ -69,9 +69,11 @@ v2 出现后台提醒需求时，在海外或香港独立部署单节点 TLS 443
 
 PC 保留 Go Tailcat sidecar，移动包内嵌最小 Go 客户端库，由 Rust 管理启停与句柄。锁定版用 `wgengine.NewUserspaceEngine` 与 gVisor `netstack` 承载 App 自身流量，无需 iOS Network Extension。DERP、打洞和成员控制面归网络引擎，OrgFS → Zenoh → Tailcat 的依赖方向不变。见 `sidecar/mobe-tailcat/internal/engine/clients.go` 与 `contract/sidecar-tailcat/README.md`。
 
-隔离探针在 `darwin/arm64` 以 C 宿主完成回环 DERP 下的 WireGuard TCP echo，未获准 peer 被拒。iOS 托管 arm64 模拟器已实际装载 App 和 Go 库，完成握手、双端公钥校验、双向流、TCP half-close/EOF 与客户端关闭；停 relay 的未建连负对照通过，iPhone 真机未测。Android 以 NDK `c-shared` 构建的已签名 `arm64-v8a` APK 已在 macOS HVF 原生 `arm64-v8a` Android 34 模拟器以普通 App UID、SELinux Enforcing 实际装载并通过同类验证，Android 真机未测。强制 DERP 的 receive 从 11 增至 29、send 从 7 增至 25；停 relay 后 Ping 失败且成功会话数保持 1。上述回环探针不代表 LAN 或公网全场景验收。
+前期 G0 隔离短探针在 `darwin/arm64` 以 C 宿主完成回环 DERP 下的 WireGuard TCP echo，未获准 peer 被拒。前期 G0 的 iOS 托管 arm64 模拟器已实际装载 App 和 Go 库，完成握手、双端公钥校验、双向流、TCP half-close/EOF 与客户端关闭；停 relay 的未建连负对照通过，iPhone 真机未测。前期 G0 的 Android 以 NDK `c-shared` 构建的已签名 `arm64-v8a` APK 已在 macOS HVF 原生 `arm64-v8a` Android 34 模拟器以普通 App UID、SELinux Enforcing 实际装载并通过同类验证，Android 真机未测。强制 DERP 的 receive 从 11 增至 29、send 从 7 增至 25；停 relay 后 Ping 失败且成功会话数保持 1。上述前期 G0 回环探针仅证明装载与握手可行性，不构成 WP5 当前源冻结的正式验收证据，也不代表 LAN 或公网全场景验收；WP5 各端正式结论均以绑定当前源冻结 SHA-256 的实测为准。
 
-Android stock 路径的 `NETLINK_ROUTE` 被拒，出现 `netlinkrib: permission denied`。WP5 必须使用公开的 `netmon.RegisterInterfaceGetter` 适配：App 的 UDP 路由查询失败时仍返回合成 `lo`，包含 `127.0.0.1/8`、`::1/128` 和 `UP|LOOPBACK`。测试宿主的 `tailcat.Server.Close` 经 `closeBindLocked` 卡住，属于独立修复线 KP-260；服务端 `CLOSED` 日志不证明进程正常退出，也不属于移动客户端 G0 门。
+移动 `Open` 比较引介固定的目标公钥、派生每服务端客户端私钥，并在实时 `Ping` 后返回该固定公钥；`Ping` 本身不是对端身份认证。身份认证由 `DialTCPPort` 使用该固定公钥完成 WireGuard 隧道握手来建立。错误引介在无 relay 流量时本地返回 key mismatch；引介正确但派生客户端未获准入则是 relay 交互后的超时拒绝，两种证据不得混用。
+
+Android stock 路径的 `NETLINK_ROUTE` 被拒，出现 `netlinkrib: permission denied`。WP5 使用公开的 `netmon.RegisterInterfaceGetter` 适配：普通 App UID 通过 Java `NetworkInterface` 获取进程可读的接口快照，经 JNI 和 C ABI 同步复制为顶层 JSON 数组；只需要 `ACCESS_NETWORK_STATE` 级权限，不改路由、不提权，也不查询固定公网地址来猜测接口。Go 视图始终先返回合成 `lo`（`127.0.0.1/8`、`::1/128`、`UP|LOOPBACK`），再追加实际可用的 IPv4/IPv6 LAN 地址。未注入快照时明确降级为 loopback-only，不能把它表述成真实 LAN 发现。LAN 无默认路由、IPv6-only 与无 LAN 分别留真实平台证据；不可构造的拓扑记 **BLOCKED**，解析器 fixture 不代替平台验收。测试宿主早期的 `tailcat.Server.Close` 卡住由 KP-260 / #345 独立修复，服务端 `CLOSED` 日志仍不证明移动客户端关闭。
 
 ### 4.2 A · 后续安全加固的 mobe-identity-protocol
 
@@ -155,4 +157,6 @@ WP5 短探针 G0 已在 iOS 和 Android 模拟器上通过，WP5 放行；可按
 
 桌面中转退出仍须独立证明 §4.3 本机等价：安装包和 wheel、bootstrap/换绑、发送与回执、关窗后继续执行，浏览器跨源与非内置页面调用被拒。二期 WP6 单独验真实 provider 投递与点击；身份、网关和 IPC 加固各按 §4.2、§4.4 验收。
 
-**当前证据。** G0 双端移动客户端 **PASS**。iOS GitHub 托管 arm64 模拟器 run `47675904120` 实测 App 装载、双方公钥、握手、双向流、half-close/EOF、客户端关闭及停 relay 负对照；iPhone 真机未测。Android 在 macOS HVF 原生 `arm64-v8a` Android 34 模拟器以普通 UID、SELinux Enforcing 运行已签名 APK，完成 §4.1 所述正负对照；Android 真机未测。早先的 Android ARM64 启动阻塞已由本次复验解除。Android 测试宿主服务端进程退出失败另由 KP-260 独立修复，未宣称已修复。已建立连接断网后的客户端关闭、G1–G3 产品闭环、桌面等价、实际功耗及二期推送均为 **UNKNOWN**。
+**前期 G0 短探针证据（历史先行门，非 WP5 当前冻结结论）。** 前期 G0 短探针双端移动客户端 **PASS**：iOS GitHub 托管 arm64 模拟器历史 run `47675904120` 实测 App 装载、双方公钥、握手、双向流、half-close/EOF、客户端关闭及停 relay 负对照（iPhone 真机未测）；Android 在 macOS HVF 原生 `arm64-v8a` Android 34 模拟器以普通 UID、SELinux Enforcing 运行已签名 APK，完成 §4.1 所述正负对照（Android 真机未测）。早先的 Android ARM64 启动阻塞已由该轮 G0 复验解除；Android 测试宿主服务端进程退出失败另由 KP-260 独立修复，未宣称由探针修复。以上均为前期 G0 短探针结论，**不作为 WP5 当前源冻结的各端正式验收证据**；WP5 host、Rust、Android 与 iOS 各端正式结论一律以绑定当前源冻结与产物 SHA-256 的独立实测为准。G1–G3 产品闭环、桌面等价、实际功耗及二期推送均为 **UNKNOWN**。
+
+**WP5 实施证据与边界。** 每轮 host、Rust、Android 与 iOS 结果必须绑定该轮源冻结和产物 SHA-256；源字节变化后不得沿用旧轮 PASS。真实 ABI 提供 `MobeTailcatDiagnosticPing` 与 `MobeTailcatDiagnosticRecord`：移动 runner 在 App 进程内依次记录 `open`、`dial`、`close_before`、`close_after` 四阶段 JSONL，包含 registry client/stream 计数与移除所有调用参数值后的 Go 栈；保留 goroutine ID/状态、函数名和源码位置。受支持 Unix 平台使用 no-follow 打开、基于描述符的常规文件检查与 `0600` 权限，其他平台显式返回不支持。Close 验收须有 pending Read 的栈内证据和 `open ∪ close_before` 引擎 goroutine 正向对照，再比较 Close 后同 ID 引擎是否消失，并以 Dial-only 负对照证明检查器会失败；父 Go 进程或宿主线程日志不能替代移动进程观测。`/proc/<pid>/stat` 与 meminfo 仅为点采样，不证明持续负载、功耗或所有资源零泄漏。真实 LAN-without-default-route、IPv6-only 和无 LAN 拓扑在相应平台不可构造时记 **BLOCKED**，解析器测试不代替这些平台结论。真机、蜂窝切换、G1/G3 与功耗仍须独立实测。

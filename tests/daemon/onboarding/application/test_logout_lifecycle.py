@@ -181,7 +181,7 @@ def test_a_logout_removes_login_artifacts_and_completes(tmp_path: Path) -> None:
         "settings.username",
     ]
     assert result["nextAction"] == "login"
-    assert result["issuerRevocation"] == "not-attempted"
+    assert result["issuerRevocation"] == "skipped"
     assert json.loads((harness.home / "settings.json").read_text(encoding="utf-8")) == {
         "unrelated": {"keep": True}
     }

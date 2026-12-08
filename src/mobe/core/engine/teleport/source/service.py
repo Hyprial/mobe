@@ -164,8 +164,11 @@ class AgentTeleportService:
             dry_run=dry_run,
         )
         try:
-            prepared = self._link.prepare(to, request)
+            self._link.prepare(to, request)
         except TeleportError as error:
+            if error.code == "TELEPORT_ROUTINE_CONFLICT" and request.routines:
+                raise TeleportRunError(error.code, "Target routine name conflict. Check these routines: "
+                                       + ", ".join(request.routines)) from error
             raise _run_error(error) from error
         result = _result(
             agent, self._host.node_id, to, operation_id, migrating, dry_run
@@ -178,7 +181,6 @@ class AgentTeleportService:
                 agent,
                 to,
                 operation_id,
-                prepared.recipient_public_key,
                 workdir,
                 result,
                 migrating,
@@ -191,7 +193,6 @@ class AgentTeleportService:
         agent: SourceAgent,
         to: str,
         operation_id: str,
-        recipient_public_key: bytes,
         workdir: Path,
         result: dict[str, Any],
         migrating: tuple[RoutineRef, ...],
@@ -199,7 +200,7 @@ class AgentTeleportService:
         plan = self._quiet_routines(to, operation_id, migrating)
         self._stop(agent, to, operation_id, plan)
         exported = self._export(
-            agent, to, operation_id, recipient_public_key, workdir, plan
+            agent, to, operation_id, workdir, plan
         )
         sent = self._send(agent, to, operation_id, exported, plan)
         landed = self._receive(agent, to, operation_id, exported, sent, plan)
@@ -221,20 +222,20 @@ class AgentTeleportService:
                 if item.enabled:
                     self._routines.pause(item.name)
                     paused.append(item.name)
-        except Exception as error:
+        except Exception:
             self._routines_failed(
                 to,
                 operation_id,
                 paused,
                 "TELEPORT_SOURCE_NOT_QUIESCED",
-                f"could not pause routine: {str(error) or type(error).__name__}",
+                "could not pause routine",
             )
         try:
             busy = list(self._routines.wait_drained(names, self._drain_timeout))
             cause = ""
-        except Exception as error:
+        except Exception:
             busy = []
-            cause = str(error) or type(error).__name__
+            cause = "operation failed"
         if busy or cause:
             detail = (
                 f"routines still have work in flight: {', '.join(busy)}"
@@ -248,14 +249,13 @@ class AgentTeleportService:
         for item in migrating:
             try:
                 exported = self._routines.export(item.name)
-            except Exception as error:
+            except Exception:
                 self._routines_failed(
                     to,
                     operation_id,
                     paused,
                     "TELEPORT_SOURCE_NOT_QUIESCED",
-                    f"could not export routine {item.name!r}: "
-                    f"{str(error) or type(error).__name__}",
+                    f"could not export routine {item.name!r}",
                 )
             payloads.append(RoutinePayload(item.name, exported.yaml, item.enabled))
         return _Plan(tuple(paused), tuple(payloads))
@@ -295,8 +295,8 @@ class AgentTeleportService:
         try:
             quiescent = self._host.quiesce(agent)
             cause = "" if quiescent else "no proof that it stopped"
-        except Exception as error:
-            cause = str(error) or type(error).__name__
+        except Exception:
+            cause = "operation failed"
         if cause:
             self._restored(
                 agent,
@@ -313,22 +313,20 @@ class AgentTeleportService:
         agent: SourceAgent,
         to: str,
         operation_id: str,
-        recipient_public_key: bytes,
         workdir: Path,
         plan: _Plan,
     ) -> ExportedStream:
         try:
             return self._host.export_stream(
-                agent, recipient_public_key=recipient_public_key, workdir=workdir
+                agent, workdir=workdir
             )
-        except Exception as error:
+        except Exception:
             self._restored(
                 agent,
                 to,
                 operation_id,
                 "TELEPORT_SOURCE_NOT_QUIESCED",
-                f"could not export agent {agent.name!r}: "
-                f"{str(error) or type(error).__name__}",
+                f"could not export agent {agent.name!r}",
                 plan,
                 abort=True,
             )
@@ -347,13 +345,13 @@ class AgentTeleportService:
             self._restored(
                 agent, to, operation_id, error.code, error.message, plan, abort=True
             )
-        except Exception as error:
+        except Exception:
             self._restored(
                 agent,
                 to,
                 operation_id,
                 "TELEPORT_INCOMPLETE",
-                f"sending to {to!r} failed: {str(error) or type(error).__name__}",
+                f"sending to {to!r} failed",
                 plan,
                 abort=True,
             )
@@ -383,13 +381,15 @@ class AgentTeleportService:
             manifest_digest=exported.manifest_digest,
             stream_sha256=exported.sha256,
             harness=agent.harness,
-            session_ref=agent.session_ref,
+            session_ref=exported.session_ref,
             routines=plan.payloads,
-            args=tuple(agent.args),
             strict_timeout_seconds=STRICT_TIMEOUT_SECONDS,
         )
         try:
-            return self._link.receive(to, request)
+            reply = self._link.receive(to, request)
+            if reply.operation_id != operation_id or reply.session_ref != exported.session_ref:
+                raise TeleportError("TELEPORT_UNRESOLVED", "Receive reply does not identify the exported session")
+            return reply
         except TeleportError as error:
             if error.code != "TELEPORT_UNRESOLVED":
                 self._restored(
@@ -406,7 +406,7 @@ class AgentTeleportService:
             ) from error
         except Exception as error:
             raise self._unresolved(
-                agent, to, operation_id, sent, plan, str(error) or type(error).__name__
+                agent, to, operation_id, sent, plan, "receive failed"
             ) from error
 
     def _remove_source(
@@ -425,11 +425,10 @@ class AgentTeleportService:
             what = "the stopped source copy"
             self._host.remove(agent)
         except Exception as error:
-            cause = str(error) or type(error).__name__
             raise TeleportRunError(
                 "TELEPORT_SOURCE_CLEANUP_FAILED",
-                f"agent {agent.name!r} now runs on {to!r} as {landed.agent_uri}, "
-                f"but removing {what} failed: {cause}; the target routines "
+                f"agent {agent.name!r} landed stopped on {to!r} as {landed.agent_uri}, "
+                f"but removing {what} failed; the target routines "
                 "stay paused",
                 {
                     "operationId": operation_id,
@@ -465,10 +464,9 @@ class AgentTeleportService:
     ) -> NoReturn:
         try:
             self._host.restart(agent)
-        except Exception as error:
+        except Exception:
             message += (
-                f"; the source agent could not be restarted "
-                f"({str(error) or type(error).__name__}), start it with "
+                "; the source agent could not be restarted, start it with "
                 f"`mobe agent start {agent.name}`"
             )
         message += self._resume_routines(plan.paused)

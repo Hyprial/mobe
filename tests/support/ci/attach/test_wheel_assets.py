@@ -386,3 +386,161 @@ def test_main_reuses_exact_local_artifacts_on_retry(monkeypatch, tmp_path):
     assert {obj["name"]: obj["body"] for obj in assets} == {
         path.name: path.read_bytes() for path in tmp_path.iterdir()
     }
+
+
+TITLE_REPO = "owner/mobe"
+TITLE_SHA = "1234567" + "0" * 33
+TITLE_VERSION = "0.5.5.5+g1234567"
+TITLE_NAME = f"internal @ {TITLE_SHA[:8]}"
+OTHER_BUILD_NAME = "internal @ " + TITLE_SHA[:7] + ("9" if TITLE_SHA[7] != "9" else "8")
+
+
+def _release_api(assets, *, title, answer=200):
+    """The asset stand-in plus the release endpoints a rename needs.
+
+    The release of whichever tag is asked for has id 77, the given ``title``
+    and ``assets``. Every PATCH to the release itself is recorded by its
+    payload in ``edits`` and answers with ``answer``; only 200 renames.
+    """
+
+    edits = []
+    inner = _asset_api(assets, [], [])
+    state = {"title": title}
+
+    def http(url, *, method="GET", data=None, headers=None):
+        if "/releases/tags/" in url and method == "GET":
+            listed = [{k: v for k, v in item.items() if k != "body"} for item in assets]
+            return 200, json.dumps({"id": 77, "name": state["title"], "tag_name": url.rsplit("/", 1)[-1],
+                                    "upload_url": "https://upload.invalid", "assets": listed}).encode(), {}
+        if url.endswith("/releases/77"):
+            edits.append(json.loads(data or b"{}"))
+            if answer == 200:
+                state["title"] = json.loads(data)["name"]
+            return answer, b"{}", {}
+        return inner(url, method=method, data=data, headers=headers)
+
+    return http, edits, state
+
+
+def _older_build():
+    """The Release while an older build is selected: five retired wheels under a manifest."""
+
+    wheels = [{"id": 90 + index, "name": f"retired-0.5.4-{index}.whl", "body": b"old",
+               "url": f"https://asset.invalid/{90 + index}"} for index in range(5)]
+    return [*wheels, {"id": 99, "name": "SHA256SUMS", "body": b"previous", "url": "https://asset.invalid/99"}]
+
+
+def _this_build(directory):
+    """The Release once this very build is selected: the bytes of ``directory``, with a fresh id each."""
+
+    rows = [{"id": 90 + index, "name": path.name, "body": path.read_bytes(),
+             "url": f"https://asset.invalid/{90 + index}"}
+            for index, path in enumerate(sorted(directory.glob("*.whl")))]
+    return [*rows, {"id": 99, "name": "SHA256SUMS", "body": (directory / "SHA256SUMS").read_bytes(),
+                    "url": "https://asset.invalid/99"}]
+
+
+def _attach(monkeypatch, tmp_path, *, track="internal", version=TITLE_VERSION, sha=TITLE_SHA, title, assets, answer=200):
+    """Run ``main`` once on a valid wheel set against the release stand-in; return (exit, edits, state).
+
+    ``assets`` is the asset list of the stand-in Release, or a function of the wheel
+    directory that returns it. A function is called after the wheels are written: a
+    wheel is a zip archive, and its bytes carry the time of writing, so bytes read
+    before the write are those of another build whenever the clock steps in between.
+    """
+
+    module = _module()
+    write_artifacts(tmp_path, version, commit=sha)
+    monkeypatch.setenv("GH_TOKEN", "fixture")
+    monkeypatch.setattr(sys, "argv", [
+        str(SCRIPT), "--tag", track, "--source-sha", sha, "--version", version,
+        "--directory", str(tmp_path), "--github-repo", TITLE_REPO,
+    ])
+    monkeypatch.setattr(module, "require_current_track", lambda *args: None)
+    http, edits, state = _release_api(assets(tmp_path) if callable(assets) else assets, title=title, answer=answer)
+    monkeypatch.setattr(module, "_http", http)
+    return module.main(), edits, state
+
+
+@pytest.mark.parametrize("title", ["internal", OTHER_BUILD_NAME])
+def test_the_internal_release_is_named_for_the_build_once_its_manifest_is_swapped_in(monkeypatch, tmp_path, title) -> None:
+    """After the pointer swap the name carries the build SHA: the tag rolls, so the name is the
+    only thing on the Releases page that says which build is published."""
+
+    code, edits, state = _attach(monkeypatch, tmp_path, title=title, assets=_older_build())
+    assert code == 0
+    assert state["title"] == TITLE_NAME
+    assert edits == [{"name": TITLE_NAME}]
+
+
+def test_the_internal_release_is_named_for_the_build_when_it_was_already_selected(monkeypatch, tmp_path) -> None:
+    """A rerun of a publication whose wheels are all in place still brings the name up to date."""
+
+    code, edits, state = _attach(monkeypatch, tmp_path, title="internal", assets=_this_build)
+    assert code == 0
+    assert state["title"] == TITLE_NAME
+    assert edits == [{"name": TITLE_NAME}]
+
+
+def test_the_internal_release_name_keeps_the_eighth_character(monkeypatch, tmp_path) -> None:
+    """Two builds whose SHAs share their first seven characters must not share a name."""
+
+    sha = "1234567a" + "b" * 32
+    code, edits, state = _attach(monkeypatch, tmp_path, sha=sha, title="internal", assets=_older_build())
+    assert code == 0
+    assert state["title"] == "internal @ 1234567a"
+
+
+def test_an_internal_release_already_bearing_its_name_is_not_patched(monkeypatch, tmp_path) -> None:
+    code, edits, state = _attach(monkeypatch, tmp_path, title=TITLE_NAME, assets=_this_build)
+    assert code == 0
+    assert state["title"] == TITLE_NAME
+    assert edits == []
+
+
+@pytest.mark.parametrize("track,version,title", [
+    ("stable", "0.5.5.5", "stable (v0.5.5.5)"),
+    ("nightly", "0.5.5.5+g1234567", "mobe nightly (rolling)"),
+])
+def test_stable_and_nightly_release_names_are_never_changed(monkeypatch, tmp_path, track, version, title) -> None:
+    code, edits, state = _attach(monkeypatch, tmp_path, track=track, version=version, title=title, assets=_this_build)
+    assert code == 0
+    assert state["title"] == title
+    assert edits == []
+
+
+def test_a_release_that_refuses_the_new_name_fails_the_run_and_keeps_every_asset(monkeypatch, tmp_path) -> None:
+    """The wheels are published by then: the refusal is reported, not retried and not undone."""
+
+    assets = _older_build()
+    code, edits, state = _attach(monkeypatch, tmp_path, title="internal", assets=assets, answer=500)
+    assert code != 0
+    assert edits == [{"name": TITLE_NAME}]
+    assert state["title"] == "internal"
+    assert len(assets) == 6 and [item["name"] for item in assets].count("SHA256SUMS") == 1
+
+
+def _dry_run(monkeypatch, tmp_path, *, track, version):
+    module = _module()
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.setattr(sys, "argv", [
+        str(SCRIPT), "--tag", track, "--source-sha", TITLE_SHA, "--version", version,
+        "--directory", str(tmp_path), "--github-repo", TITLE_REPO, "--dry-run",
+    ])
+    write_artifacts(tmp_path, version)
+    monkeypatch.setattr(module, "_http", lambda *a, **kw: pytest.fail("GitHub called from a dry run"))
+    return module.main()
+
+
+def test_a_dry_run_prints_the_name_it_would_set_and_calls_no_one(monkeypatch, tmp_path, capsys) -> None:
+    """No credential, no GitHub call: the name follows from ``--source-sha`` alone."""
+
+    assert _dry_run(monkeypatch, tmp_path, track="internal", version=TITLE_VERSION) == 0
+    assert f'would name the internal release "{TITLE_NAME}"' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("track,version", [("stable", "0.5.5.5"), ("nightly", "0.5.5.5+g1234567")])
+def test_a_dry_run_names_no_stable_or_nightly_release(monkeypatch, tmp_path, capsys, track, version) -> None:
+    assert _dry_run(monkeypatch, tmp_path, track=track, version=version) == 0
+    assert "would name" not in capsys.readouterr().out

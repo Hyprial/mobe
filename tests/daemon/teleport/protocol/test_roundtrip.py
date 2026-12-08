@@ -14,8 +14,6 @@ from .samples import (
     KINDS,
     MANIFEST_DIGEST,
     OPERATION_ID,
-    PUBLIC_KEY,
-    PUBLIC_KEY_B64,
     SOURCE_URI,
     STREAM_SHA256,
     TARGET_URI,
@@ -71,18 +69,19 @@ def test_prepare_request_wire_header() -> None:
         "harness": "claude",
         "routines": ["nightly", "weekly"],
         "dryRun": True,
+        "landingMode": "stopped",
     }
 
 
-def test_prepare_reply_wire_header_carries_base64_key() -> None:
+def test_prepare_reply_wire_header() -> None:
     assert _header("prepare_reply") == {
         "v": 1,
         "op": "prepare",
         "operationId": OPERATION_ID,
         "ok": True,
         "targetNode": "node-b",
-        "recipientPublicKey": PUBLIC_KEY_B64,
         "dryRun": True,
+        "landingMode": "stopped",
     }
 
 
@@ -152,10 +151,9 @@ def test_abort_wire_headers() -> None:
     }
 
 
-def test_prepare_reply_decodes_raw_key_bytes() -> None:
+def test_prepare_reply_decodes_without_key() -> None:
     _, decode = codec("prepare_reply")
     reply = decode(teleport().encode_frame(base_headers()["prepare_reply"]))
-    assert reply.recipient_public_key == PUBLIC_KEY
     assert reply.target_node == "node-b"
     assert reply.dry_run is False
 

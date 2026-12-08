@@ -169,6 +169,7 @@ def test_source_cleanup_failure_skips_commit(tmp_path: Path) -> None:
         "pausedRoutines": [],
     }
     assert TARGET_URI in error.message
+    assert 'home busy' not in error.message
     assert r.leftovers() == []
 
 

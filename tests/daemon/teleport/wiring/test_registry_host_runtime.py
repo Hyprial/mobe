@@ -1,178 +1,157 @@
-"""``RegistryTargetHost.start``/``stop`` and a full receive over a real registry.
+"""Receive through the registry, Cell registrar and state store with an offline gateway."""
 
-No harness binary exists on the development machine, so the daemon's
-``lifecycle.start`` and ``down`` entries are replaced by recording callables.
-What this pins: the params the host sends, how failures map to codes, that a
-missing collaborator is refused instead of faked, and that the service undoes a
-failed start against a real registry and home (nothing left behind).
-What it cannot pin: that the real lifecycle accepts these params and that a
-real harness resumes on the landed home (protocol section 8, UNKNOWN).
-"""
-
-from __future__ import annotations
-
-from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from mobe.core.domain.cells.kinds.agent.registry._core import AgentRegistry
+from mobe.core.app.application.model_binding.teleport import LandingState
+from mobe.core.app.application.model_binding.admission import (
+    saved_session_model,
+    select,
+)
+from mobe.core.app.application.model_binding.configure.service import gateway_binding
+from mobe.core.app.composition.cells.agents import AgentCellRegistrar
 from mobe.core.edge.adapters.storage.bundle_stream.interface import unpack_stream
-
-from ..stream.samples import stream
+from mobe.core.engine.teleport.stream.sessions import TRANSCRIPT
+from mobe.core.engine.transfer.archive.bundle import export_bundle
+from mobe.core.engine.transfer.archive.session_files import claude_session_file
+from mobe.core.runtime.agent.desired_state.store import DesiredStateStore
+from mobe.core.runtime.ports import ModelProviderError
+from mobe.core.runtime.ports.interface import binding_directory
+from mobe.kernel import DaemonRequestError
+from tests.daemon.cells.runtime.cell_runtime_support import org_fs, runtime
+from ..stream.samples import make_home, stream
 from ..support import teleport
 from ..target.support import (
     AGENT,
-    NODE,
     OWNER,
     SESSION,
+    Packed,
     error_code,
     feed,
-    Packed,
     manifest_digest,
     prepare_request,
     receive_request,
-    staging_entries,
     target,
 )
-from .test_registry_host import _bundle
-
-WIRING = "mobe.core.engine.teleport.wiring.target"
-
-_OPENED: list[AgentRegistry] = []
-
-
-@pytest.fixture(autouse=True)
-def _close_registries():
-    yield
-    while _OPENED:
-        _OPENED.pop().close()
+from .test_registry_host import (
+    HOME_FILES,
+    _host,
+    _close_registries as _close_registries,
+)
 
 
-def _packed(tmp_path: Path) -> Packed:
-    bundle = _bundle(tmp_path, name="stream-bundle")
-    result = stream().pack_bundle(bundle, tmp_path / "stream-bundle.tar")
-    return Packed(bundle, result.path, result.total, result.sha256, manifest_digest(bundle))
+class Offline:
+    def __init__(self):
+        self.lookups = 0
+
+    def prepare_model(self, model_id):
+        self.lookups += 1
+        raise ModelProviderError("gateway_offline")
+
+    def list_models(self):
+        self.lookups += 1
+        raise ModelProviderError("gateway_offline")
 
 
-class Recorder:
-    def __init__(self, result=None, failure: BaseException | None = None) -> None:
-        self.result = result
-        self.failure = failure
-        self.calls: list[dict] = []
-
-    def __call__(self, params: dict):
-        self.calls.append(dict(params))
-        if self.failure is not None:
-            raise self.failure
-        return self.result
-
-
-def _host(tmp_path: Path, **collaborators):
-    import importlib
-
-    home = tmp_path / "target-home"
-    home.mkdir()
-    registry = AgentRegistry(home / "agents.sqlite3", owner=OWNER, machine=NODE, mobe_home=home)
-    _OPENED.append(registry)
-    host = importlib.import_module(WIRING).RegistryTargetHost(
-        node_id=NODE,
+@pytest.fixture
+def landing(tmp_path):
+    host, registry, home = _host(tmp_path)
+    cells, _ = runtime(tmp_path / "cells", org_fs(f"user:{OWNER}")[0])
+    registrar = AgentCellRegistrar(cells, registry, None)
+    store = DesiredStateStore(tmp_path / "desired.json")
+    app = SimpleNamespace(
+        agents=registry,
+        _agent_registry=registry,
         owner=OWNER,
-        registry=registry,
-        mobe_home=home,
-        runtime_available=lambda _harness: True,
-        **collaborators,
+        desired_state=store,
+        _agent_cell_registrar=registrar,
+        _cell_runtime=cells,
+        model_provider=Offline(),
     )
-    return host, registry, home
-
-
-def test_start_sends_the_resume_launch_and_returns_the_established_ref(tmp_path: Path) -> None:
-    launch = Recorder(result={"ok": True, "sessionRef": SESSION})
-    host, _registry, _home = _host(tmp_path, launch=launch)
-    landed = host.land(_bundle(tmp_path), name=AGENT, harness="claude")
-    assert host.start(landed, args=("--model", "m-1"), session_ref=SESSION, timeout=5.0) == SESSION
-    (params,) = launch.calls
-    assert params["provider"] == "claude"
-    assert params["name"] == AGENT
-    assert params["headless"] is True
-    assert params["args"] == ["--model", "m-1"]
-    assert params["cwd"] == str(landed.cwd)
-    assert params["sessionRef"] == SESSION
-    assert params["operationId"].startswith("teleport-start:")
-
-
-def test_start_without_a_session_ref_sends_none_and_echoes_none(tmp_path: Path) -> None:
-    launch = Recorder(result={"ok": True})
-    host, _registry, _home = _host(tmp_path, launch=launch)
-    landed = host.land(_bundle(tmp_path), name=AGENT, harness="claude")
-    assert host.start(landed, args=(), session_ref=None, timeout=5.0) is None
-    assert "sessionRef" not in launch.calls[0]
-
-
-def test_start_failures_map_to_codes(tmp_path: Path) -> None:
-    error = teleport().TeleportError
-    host, _registry, _home = _host(tmp_path, launch=Recorder(failure=RuntimeError("no resume")))
-    landed = host.land(_bundle(tmp_path), name=AGENT, harness="claude")
-    assert error_code(host.start, landed, args=(), session_ref=SESSION, timeout=1.0) == (
-        "TELEPORT_STRICT_RESUME_FAILED"
-    )
-    keep = Recorder(failure=error("TELEPORT_AGENT_EXISTS", "kept"))
-    host._launch = keep
-    assert error_code(host.start, landed, args=(), session_ref=None, timeout=1.0) == (
-        "TELEPORT_AGENT_EXISTS"
-    )
-
-
-def test_missing_collaborators_are_refused_not_faked(tmp_path: Path) -> None:
-    host, _registry, _home = _host(tmp_path)
-    landed = host.land(_bundle(tmp_path), name=AGENT, harness="claude")
-    assert error_code(host.start, landed, args=(), session_ref=None, timeout=1.0) == (
-        "TELEPORT_RUNTIME_UNSUPPORTED"
-    )
-    assert error_code(host.stop, landed) == "TELEPORT_RUNTIME_UNSUPPORTED"
-
-
-def test_stop_sends_the_down_request(tmp_path: Path) -> None:
-    down = Recorder(result={"ok": True})
-    host, _registry, _home = _host(tmp_path, down=down)
-    landed = host.land(_bundle(tmp_path), name=AGENT, harness="codex")
-    host.stop(landed)
-    assert down.calls == [{"target": AGENT, "provider": "codex"}]
-
-
-def test_service_receive_over_a_real_registry(tmp_path: Path) -> None:
-    launch = Recorder(result={"ok": True, "sessionRef": SESSION})
-    down = Recorder(result={"ok": True})
-    host, registry, home = _host(tmp_path, launch=launch, down=down)
-    receiver = teleport().StagingReceiver(teleport().staging_root(home))
+    host._landing_state = LandingState(app)
     service = target().TeleportTargetService(
-        host=host, receiver=receiver, unpack_stream=unpack_stream
+        host=host,
+        receiver=teleport().StagingReceiver(teleport().staging_root(home)),
+        unpack_stream=unpack_stream,
     )
-    packed = _packed(tmp_path)
-    service.prepare(prepare_request("op-1"))
+    yield app, service, home
+    service.close()
+    registrar.detach()
+    cells.close()
+
+
+def prepare_stream(tmp_path, service, member=None):
+    selection = {"harness": "claude", "model": "group/work", "transcript": {}}
+    if member:
+        selection["member"] = member
+    source = make_home(tmp_path / "source", HOME_FILES)
+    bundle = tmp_path / "bundle"
+    export_bundle(
+        source,
+        bundle,
+        owner=OWNER,
+        actor=AGENT,
+        source_machine="source",
+        created_at="2026-12-06",
+        session_refs=[SESSION],
+        identity={"selection": selection},
+        extra_files={TRANSCRIPT: (b'{"turn":1}\n', 0o600)},
+    )
+    result = stream().pack_bundle(bundle, tmp_path / "bundle.tar")
+    packed = Packed(
+        bundle, result.path, result.total, result.sha256, manifest_digest(bundle)
+    )
+    service.prepare(prepare_request())
     feed(service, "op-1", packed)
-    reply = service.receive(receive_request("op-1", packed))
-    assert reply.agent_uri == registry.require(AGENT).uri
+    return receive_request("op-1", packed, args=())
+
+
+@pytest.mark.parametrize("member", [None, "reviewer"])
+def test_receive_offline_then_prepare_explicit_resume(tmp_path, landing, member):
+    app, service, home = landing
+    request = prepare_stream(tmp_path, service, member)
+    reply = service.receive(request)
+    assert service.receive(request) == reply
     assert reply.session_ref == SESSION
-    assert registry.exists(AGENT) is True
-    assert down.calls == []
-    assert service.state("op-1") == "received"
-
-
-def test_service_undoes_a_failed_start_against_a_real_registry(tmp_path: Path) -> None:
-    launch = Recorder(failure=RuntimeError("worker never became ready"))
-    down = Recorder(result={"ok": True})
-    host, registry, home = _host(tmp_path, launch=launch, down=down)
-    receiver = teleport().StagingReceiver(teleport().staging_root(home))
-    service = target().TeleportTargetService(
-        host=host, receiver=receiver, unpack_stream=unpack_stream
+    (row,) = app.desired_state.load().harnesses
+    assert row.status == "stopped"
+    assert row.member == (member or AGENT)
+    binding = select(app, row)
+    assert binding.binding_ref == row.model_binding["bindingRef"]
+    assert binding.member_id == (member or reply.agent_uri)
+    model = saved_session_model(app.desired_state.load().harnesses, row)
+    assert model == "group/work"
+    root = binding_directory(row, home / "agents" / AGENT)
+    assert (
+        claude_session_file(root / "claude", row.cwd, SESSION).read_bytes()
+        == b'{"turn":1}\n'
     )
-    packed = _packed(tmp_path)
-    service.prepare(prepare_request("op-1"))
-    feed(service, "op-1", packed)
-    code = error_code(service.receive, receive_request("op-1", packed))
-    assert code == "TELEPORT_STRICT_RESUME_FAILED"
-    assert down.calls == [{"target": AGENT, "provider": "claude"}]
-    assert registry.exists(AGENT) is False
+    assert not (home / "agents" / AGENT / TRANSCRIPT).exists()
+    assert app.model_provider.lookups == 0
+    runtime, models = gateway_binding(
+        app, {"name": AGENT, "member": binding.member_id}, supports=lambda *_: True
+    )
+    with pytest.raises(DaemonRequestError) as failed:
+        models.prepare_launch(
+            runtime, binding.binding_ref, binding.binding_revision, resume_model=model
+        )
+    assert failed.value.code == "SERVICE_UNAVAILABLE"
+    assert app.model_provider.lookups == 1
+
+
+def test_rejected_stopped_write_removes_landed_binding_and_home(
+    tmp_path, landing, monkeypatch
+):
+    app, service, home = landing
+    request = prepare_stream(tmp_path, service)
+
+    def fail(*args, **kwargs):
+        raise OSError("stopped write unavailable")
+
+    monkeypatch.setattr(app.desired_state, "upsert_harness", fail)
+    assert error_code(service.receive, request) == "TELEPORT_LANDING_FAILED"
+    assert not app.agents.exists(AGENT)
     assert not (home / "agents" / AGENT).exists()
-    assert service.state("op-1") is None
-    assert staging_entries(receiver) == []
+    assert not app.desired_state.load().model_bindings
+    assert not app.desired_state.load().harnesses
