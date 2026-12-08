@@ -5,7 +5,7 @@
   written to the daemon log at warn level with their full text and
   idempotency key, and nothing is sent or queued to ``user:<owner>``.
 - A routine or workflow report to the owner is sent by its owning agent as
-  an ordinary agent -> ``user:<owner>`` message (queued, recorded in that
+  an ordinary agent-to-owner message (queued, recorded in that
   agent's default conversation with the owner, case 3 push).  With no local
   owning agent (the owner's own action, a remote origin, no actor) it is
   logged as ``workflow.user_report.unsent`` and nothing is sent.
@@ -23,7 +23,7 @@ from mobe.core.domain.messaging.dispatch.alarm import DispatchAlarm
 from tests.daemon.conversations.bypass.bypass_support import settle
 from tests.daemon.conversations.user_target.user_target_support import (
     BOUND_TARGET,
-    boot_with_user_agent,
+    boot_with_bound_owner,
     record_ends,
 )
 from tests.support.golden.app import ADAPTER, ALPHA, OWNER_USER, golden_daemon as golden_daemon
@@ -34,7 +34,7 @@ REPORT_TARGET = OWNER_USER
 
 @pytest.fixture
 def report_home(golden_daemon, monkeypatch):
-    return boot_with_user_agent(golden_daemon, monkeypatch)
+    return boot_with_bound_owner(golden_daemon, monkeypatch, user_agent=True)
 
 
 def _nothing_sent(booted) -> None:
@@ -187,16 +187,26 @@ def test_a_report_with_no_local_owning_agent_is_logged_and_not_sent(
     _nothing_sent(booted)
 
 
-def test_a_routine_escalation_is_sent_by_the_routine_agent(report_home) -> None:
+@pytest.mark.parametrize("recipient, accepted", [(OWNER_USER, True), ("user:", False)])
+def test_a_routine_escalation_targets_the_authorized_owner(report_home, recipient, accepted) -> None:
     booted = report_home
     app = booted.app
     alarm = DispatchAlarm(app._inbox.alarm_emitter, app._workflow_deliver_user, app._logger)
 
-    result = alarm.escalate(
-        to=REPORT_TARGET, text="routine r1 timed out", reason="ROUTINE_ALARM",
-        conversation_id="routine:r1", idempotency_key="routine-alarm:r1:1", sender=ALPHA,
-    )
+    def escalate():
+        return alarm.escalate(
+            to=recipient, text="routine r1 timed out", reason="ROUTINE_ALARM",
+            conversation_id="routine:r1", idempotency_key="routine-alarm:r1:1", sender=ALPHA,
+        )
 
-    assert result.status == "delivered"
-    [row] = app._inbox.pending_messages(REPORT_TARGET)
+    first = escalate()
+    if not accepted:
+        assert first.status == "failed"
+        _nothing_sent(booted)
+        assert not booted.daemon.gateway.calls
+        return
+    assert first.status == "delivered"
+    row, = app._inbox.pending_messages(recipient)
     assert row.sender == ALPHA
+    assert escalate().status == "delivered"
+    assert [message.message_id for message in app._inbox.pending_messages(recipient)] == [row.message_id]
