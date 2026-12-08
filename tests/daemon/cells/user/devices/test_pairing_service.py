@@ -55,6 +55,7 @@ def test_confirmation_pins_the_authenticated_proposal_and_survives_reopen(owner_
     assert confirmed["record"] != proposal["record"]
     restarted = Application(owner_app.mobe_home, owner_app.fs)
     assert pairing(restarted, "confirm", {**proposal, "loginGeneration": 1}) == confirmed
+    assert local_state(restarted, nominated["device"])["state"] == "active"
     assert verified_local_registry(restarted, 1).state(nominated["device"]) == "active"
 
 def test_joined_home_requires_confirmed_pairing_and_replicated_owner_history(owner_app, tmp_path, storage_peers):
@@ -72,6 +73,8 @@ def test_joined_home_requires_confirmed_pairing_and_replicated_owner_history(own
         pairing(joining, "join", {**proposed, "loginGeneration": 1})
     confirmed = pairing(owner_app, "confirm", {**proposed, "loginGeneration": 1})
     assert pairing(joining, "join", {**confirmed, "loginGeneration": 1}) == confirmed
+    with pytest.raises(DaemonRequestError):
+        local_state(joining, nominated["device"])
     with pytest.raises(HandoffError):
         verified_local_registry(joining, 1)
     space, = first.fs.spaces()
@@ -80,15 +83,19 @@ def test_joined_home_requires_confirmed_pairing_and_replicated_owner_history(own
     for _ in range(3):
         storage_peers.pull_all(space.space_id)
     reopened = Application(home, second.fs)
+    assert local_state(reopened, nominated["device"])["state"] == "active"
     assert verified_local_registry(reopened, 1).state(nominated["device"]) == "active"
     revoked = owner_app.handle("user.device.registerLocal", {
         **nominated, "generation": 1, "state": "revoked",
     }, _trusted_message_origin="ipc")
     for _ in range(3):
         storage_peers.pull_all(space.space_id)
+    with pytest.raises(DaemonRequestError):
+        local_state(reopened, nominated["device"])
     with pytest.raises(HandoffError):
         verified_local_registry(reopened, 1)
     reopened.handle("user.device.approve", {
         "event": revoked["event"], "loginGeneration": 1,
     }, _trusted_message_origin="ipc")
+    assert local_state(reopened, nominated["device"])["state"] == "revoked"
     assert verified_local_registry(reopened, 1).state(nominated["device"]) == "revoked"
