@@ -123,15 +123,7 @@ def test_agent_list_filters_and_other_fields_are_preserved(monkeypatch):
     assert "agent:o:n:a" in result.stdout
 
 
-def test_agent_list_sends_the_user_agent_opt_in_only_when_asked(monkeypatch):
-    seen = []
-
-    def request(method, params):
-        seen.append((method, params))
-        return {"ok": True, "agents": [], "agentsWithoutRoutine": []}
-
-    monkeypatch.setattr(cli_support, "_daemon_request", request)
-    for args in (["agent", "list"], ["agent", "list", "--include-user-agent"]):
-        result = CliRunner().invoke(cli.app, args)
-        assert result.exit_code == 0, result.output
-    assert seen == [("agent.list", {}), ("agent.list", {"includeUserAgent": True})]
+def test_agent_list_rejects_retired_hidden_agent_option() -> None:
+    result = CliRunner().invoke(cli.app, ["agent", "list", "--include-user-agent"])
+    assert result.exit_code == 2
+    assert "No such option" in result.output
