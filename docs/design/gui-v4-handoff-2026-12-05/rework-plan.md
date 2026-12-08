@@ -89,7 +89,8 @@ owner 2026-12-08：先按原型完成整个界面的重构，再逐个接 daemon
 ### 4.2 第一段：界面重构（前端）
 
 页面一律写成「视图 + 视图模型 + 动作端口」：视图只吃视图模型和回调，不知道数据从哪来。dev 已有方法的页面由现有控制器或 Contract Mock 供数；
-dev 没有方法的页面（第 2 节「缺的方法」列）在产品组合里因缺能力端口而隐藏（规范 §4.7），在预览里的供数方式见第 5 节 R6。
+dev 没有方法的页面（第 2 节「缺的方法」列）按第 5 节 R6 契约先行：daemon 先声明方法与例子，预览经 Contract Mock 供数；真实 daemon 下返回不可用，界面按规范 §4.7 处理。
+声明这些方法的工作是第一段的 C 片（daemon 与 `contract/`），与 F、P 片并行。
 
 | 片 | 文件范围（互不重叠） | 内容 |
 | --- | --- | --- |
@@ -123,8 +124,8 @@ dev 没有方法的页面（第 2 节「缺的方法」列）在产品组合里�
 | --- | --- | --- |
 | R1 | 旧 GUI 有、原型没有的界面 | 已定（owner 2026-12-08）：全部删除，见第 3 节 |
 | R2 | 首次使用与受邀人 | 已定：随 R1 删除，以后再做 |
-| R3 | provider 登录放在哪里，「Auth 登录文件」怎么办 | 建议，待 owner 确认：provider 登录放在设备页，只对**当前设备**可操作，接 `user.provider.*`（dev 上只作用于本机 Magpie 网关，没有跨设备转发）；其他设备只显示在线状态与「到该设备上管理」。「Auth 登录文件」删除：它依赖的 `agent.provider.login/logout/auth.list` 按 Magpie 第 6、7、13、14、20、22 条要删除，Claude Code、Codex 订阅改为 `user.provider.login` `kind=subscription` 的 provider 账号 |
+| R3 | provider 登录放在哪里，「Auth 登录文件」怎么办 | 已定（owner 2026-12-08 同意建议）：provider 登录放在设备页，只对**当前设备**可操作，接 `user.provider.*`（dev 上只作用于本机 Magpie 网关，没有跨设备转发）；其他设备只显示在线状态与「到该设备上管理」。「Auth 登录文件」删除：它依赖的 `agent.provider.login/logout/auth.list` 按 Magpie 第 6、7、13、14、20、22 条要删除，Claude Code、Codex 订阅改为 `user.provider.login` `kind=subscription` 的 provider 账号 |
 | R4 | 多组织与子组织 | 已定（owner 2026-12-08）：一个账号可加入多个组织，组织内有子组织可加入。界面按原型做；dev 上与原型不同之处在接线段按 `org-cell-next` 线的结论对齐：`org.use` 未开放给 GUI；org cell 以 OrgFS 为准，没有用户可编辑的版本化写入；设备只属于根组织；邀请、移除仅所有者可做；加入子组织须持子组织所有者的邀请；群聊不属于组织；邀请链接格式以 `org.invite` 返回为准 |
 | R5 | 搜索 | 已定：最简方案，本地匹配对话名与预览，以后再改 |
-| R6 | 第一段里 dev 没有方法的页面在预览中如何供数 | 待 owner 选择：(a) 契约先行，daemon 先声明方法与例子、暂返回不可用；(b) 批准临时 fixture 例外；(c) 只做组件测试，接线前预览中不可见 |
+| R6 | 第一段里 dev 没有方法的页面在预览中如何供数 | 已定（owner 2026-12-08 选 a）：契约先行。daemon 先为第 2 节「缺的方法」声明 MethodSpec 与契约例子，实现前返回已登记的不可用错误；GUI 预览经 Contract Mock 回放这些例子。不放开 fixture 清单 |
 | — | 原有待定项延续：G-A1–A4、G-B1、G-B8，provider-settings.md Q1–Q7，旅程 D05–D10、D12，以及 #455 | 见各项 |
