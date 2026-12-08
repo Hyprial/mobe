@@ -93,6 +93,12 @@ def _is_agent_mutation(event: object) -> bool:
     return isinstance(event, AgentMutationCompleted)
 
 
+def _mutated_actor(event: object) -> str | None:
+    payload = event.payload if isinstance(event, LifecycleMutationCompleted) else event
+    actor = getattr(getattr(payload, "agent", None), "actor", None)
+    return actor if isinstance(actor, str) and actor else None
+
+
 class AgentSessionDomains:
     """Own the private Agent registry and the Agent/Session actor fan-out."""
 
@@ -140,7 +146,7 @@ class AgentSessionDomains:
             if session is not None:
                 session.accept_agent_event(event)
             if _is_agent_mutation(event):
-                self._notify_mutation()
+                self._notify_mutation(_mutated_actor(event))
 
         def session_originated(correlation_id: str) -> bool:
             session = self._session
@@ -179,12 +185,17 @@ class AgentSessionDomains:
         self.agents = AgentDirectoryFacade(self)
         self.liveness = AgentLivenessProjectionFacade(self)
 
-    def on_agent_mutation(self, listener: Callable[[], None]) -> Callable[[], None]:
+    def on_agent_mutation(
+        self, listener: Callable[[str | None], None]
+    ) -> Callable[[], None]:
         """Call *listener* after each completed agent mutation; returns the unregister.
 
         The listener runs on the agent actor thread after the projection
-        moved, takes no arguments (it re-reads ``agents.list()``), must be
-        quick, and is fenced: a raising listener never reaches the actor.
+        moved and receives the mutated agent's actor, or ``None`` when the
+        event names no agent (then it re-reads ``agents.list()``).  It must
+        be quick: its cost is paid by every agent command queued behind the
+        mutation (KP-235).  It is fenced: a raising listener never reaches
+        the actor.
         """
 
         with self._listeners_lock:
@@ -198,10 +209,10 @@ class AgentSessionDomains:
 
         return unregister
 
-    def _notify_mutation(self) -> None:
+    def _notify_mutation(self, actor: str | None) -> None:
         for listener in self._mutation_listeners:
             try:
-                listener()
+                listener(actor)
             except Exception:  # noqa: BLE001 - a listener never breaks the agent actor
                 pass
 

@@ -7,6 +7,7 @@ import time
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from mobe.kernel import (
@@ -59,6 +60,19 @@ class _ExposeSidecar:
 
 @dataclass(frozen=True, slots=True)
 class _UnexposeSidecar:
+    operation_id: str
+    port: int
+
+
+@dataclass(frozen=True, slots=True)
+class _MobileExposeSidecar:
+    operation_id: str
+    port: int
+    target: str
+
+
+@dataclass(frozen=True, slots=True)
+class _MobileUnexposeSidecar:
     operation_id: str
     port: int
 
@@ -202,9 +216,33 @@ class ForwardingControllerAuthority:
     def server_public(self) -> str | None:
         return getattr(self._controller, "server_public", None)
 
+    def live_address(self) -> str | None:
+        fn = getattr(self._controller, "live_address", None)
+        if callable(fn):
+            val = fn()
+            return val.strip() or None if isinstance(val, str) else None
+        up = getattr(self._controller, "_up", None)
+        addr_file = up.get("addressFile") if isinstance(up, Mapping) else None
+        if isinstance(addr_file, str) and addr_file:
+            try:
+                return Path(addr_file).read_text(encoding="utf-8").strip() or None
+            except (OSError, UnicodeDecodeError):
+                return None
+        addr = getattr(self._controller, "address", None)
+        return addr.strip() or None if isinstance(addr, str) else None
+
     @property
     def supports_service_connect(self) -> bool:
         return getattr(self._controller, "supports_service_connect", False) is True
+
+    @property
+    def mobile_expose_capable(self) -> bool:
+        return getattr(self._controller, "mobile_expose_capable", False) is True
+
+    @property
+    def mobile_exposed_port(self) -> int | None:
+        value = getattr(self._controller, "mobile_exposed_port", None)
+        return value if type(value) is int else None
 
     def _require_service_capability(self) -> None:
         if not self.supports_service_connect:
@@ -283,6 +321,10 @@ class ForwardingControllerAuthority:
                 )
             elif isinstance(command, _UnexposeSidecar):
                 value = self._exposure_control.unexpose(command.port)
+            elif isinstance(command, _MobileExposeSidecar):
+                value = self._controller.mobile_expose(command.port, command.target)
+            elif isinstance(command, _MobileUnexposeSidecar):
+                value = self._controller.mobile_unexpose(command.port)
             elif isinstance(command, _PeerKeySidecar):
                 value = self._controller.peer_key(command.address)
             elif isinstance(command, _MembershipSidecar):
@@ -369,6 +411,14 @@ class ForwardingControllerAuthority:
 
     def unexpose(self, port: int) -> None:
         self._call(_UnexposeSidecar(uuid.uuid4().hex, port))
+
+    def mobile_expose(self, port: int, target: str) -> dict[str, object]:
+        result = self._call(_MobileExposeSidecar(uuid.uuid4().hex, port, target))
+        assert isinstance(result, dict)
+        return result
+
+    def mobile_unexpose(self, port: int) -> None:
+        self._call(_MobileUnexposeSidecar(uuid.uuid4().hex, port))
 
     def peer_key(self, address: str) -> dict[str, object]:
         result = self._call(_PeerKeySidecar(uuid.uuid4().hex, address))

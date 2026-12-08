@@ -67,7 +67,13 @@ def _grant_status(grant: Mapping[str, Any]) -> str:
     return "effective"
 
 
-def _render_grant_row(grant: Mapping[str, Any]) -> str:
+def _kind_suffix(grant: Mapping[str, Any]) -> str:
+    service = grant.get("service")
+    kind = service.get("kind") if isinstance(service, Mapping) else None
+    return f"\tkind={kind}" if isinstance(kind, str) else ""
+
+
+def _render_grant_row(grant: Mapping[str, Any], *, with_kind: bool = True) -> str:
     service = grant.get("service") if isinstance(grant.get("service"), Mapping) else {}
     endpoint = f"{service.get('deviceId', '-')}:{service.get('port', '-')}"
     name = service.get("name") or "-"
@@ -81,6 +87,7 @@ def _render_grant_row(grant: Mapping[str, Any]) -> str:
         f"{_format_recipient(grant.get('recipient'))}\t"
         f"cred={cred}\t"
         f"{_grant_status(grant)}"
+        f"{_kind_suffix(grant) if with_kind else ''}"
     )
 
 
@@ -89,11 +96,12 @@ def _render_received_grant_row(grant: Mapping[str, Any]) -> str:
     entry_id = grant.get("entryId")
     service_name = grant.get("serviceName")
     return (
-        f"{_render_grant_row(grant)}\t"
+        f"{_render_grant_row(grant, with_kind=False)}\t"
         f"keyStored={'yes' if key_stored else 'no'}\t"
         f"entry={entry_id if isinstance(entry_id, str) else '-'}\t"
         f"connected={'yes' if grant.get('connected') is True else 'no'}\t"
         f"service={service_name if isinstance(service_name, str) else '-'}"
+        f"{_kind_suffix(grant)}"
     )
 
 

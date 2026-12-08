@@ -31,7 +31,7 @@ import pytest
 
 from mobe.core.domain.cells.service_grants.enforcement import wiring
 from mobe.core.domain.cells.service_grants.service import ServiceGrantService
-from mobe.kernel import AdmissionResult
+from mobe.kernel import AdmissionResult, ipc_errors
 from tests.daemon.service_grants.enforcement._support import (
     ALICE_NODE,
     BOB_NODE,
@@ -165,7 +165,11 @@ def test_unexpose_revokes_the_ports_grants_and_keeps_other_ports_grants(
     kept = _grant(daemon, BOB_NODE, port=OTHER_PORT)["grantId"]
     _grant(daemon, CAROL_NODE)
 
-    assert daemon.app.handle("network.unexpose", {"port": PORT}) == {"port": PORT, "removed": True}
+    assert daemon.app.handle("network.unexpose", {"port": PORT}) == {
+        "port": PORT,
+        "removed": True,
+        "unrevoked": [],
+    }
 
     granted = daemon.app.handle("service.grants", {"org": ORG})["granted"]
     assert [item["grantId"] for item in granted] == [kept]
@@ -185,11 +189,17 @@ def test_a_failing_revoke_during_unexpose_is_logged_and_the_unexpose_still_succe
 
     monkeypatch.setattr(ServiceGrantService, "revoke_all_for_port", refused)
 
-    assert daemon.app.handle("network.unexpose", {"port": PORT}) == {"port": PORT, "removed": True}
+    assert daemon.app.handle("network.unexpose", {"port": PORT}) == {
+        "port": PORT,
+        "removed": True,
+        "unrevoked": [{"org": "*", "grantId": None, "code": ipc_errors.SERVICE_UNAVAILABLE}],
+    }
     assert daemon.app.handle("network.exposures", {})["exposures"] == []
     [(level, fields)] = daemon.logged("service.grant.unexpose_revoke_failed")
     assert level == "warn"
-    assert (fields["port"], fields["org"], fields["code"]) == (PORT, "*", "OSError")
+    assert (fields["port"], fields["org"], fields["code"], fields["errorType"]) == (
+        PORT, "*", ipc_errors.SERVICE_UNAVAILABLE, "OSError",
+    )
 
 
 def test_a_granted_device_without_a_roster_key_is_reported_not_silently_dropped(
@@ -251,7 +261,7 @@ def test_an_unexpose_during_a_derivation_is_not_undone_by_its_push(make_daemon: 
     unexposer.join(10.0)
     daemon.settle()
 
-    assert outcome == [{"port": PORT, "removed": True}]
+    assert outcome == [{"port": PORT, "removed": True, "unrevoked": []}]
     assert daemon.wire_ops(PORT)[-1] == "unexpose"
     assert daemon.app.handle("network.exposures", {})["exposures"] == []
     assert daemon.app.handle("service.grants", {"org": ORG})["granted"] == []

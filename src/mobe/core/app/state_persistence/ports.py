@@ -353,7 +353,10 @@ class _Generation:
                 result = self.desired.shelve_terminal_launch(command.spec, command.resource_token)
                 self.projection.publish(self.desired.published_state())
             elif isinstance(command, UpsertHarness):
-                result = self.desired.upsert_harness(command.spec)
+                if command.require_absent:
+                    result = self.desired.upsert_harness(command.spec, require_absent=True)
+                else:
+                    result = self.desired.upsert_harness(command.spec)
                 self.projection.publish(self.desired.published_state())
             elif isinstance(command, RemoveHarness):
                 result = self.desired.remove_harness(command.harness, command.name, command.member)
@@ -803,11 +806,11 @@ class _DesiredPort(ServiceDesiredPortMixin):
             f"state-terminal-ended-{uuid4().hex}", _snapshot_payload(spec), resource_token,
         ))
 
-    def upsert_harness(self, spec: HarnessLaunchSpec) -> DesiredState:
+    def upsert_harness(self, spec: HarnessLaunchSpec, *, require_absent: bool = False) -> DesiredState:
         return self._owner._call(
             UpsertHarness(
                 f"state-harness-upsert-{uuid4().hex}",
-                _snapshot_payload(spec),  # type: ignore[arg-type]
+                _snapshot_payload(spec), require_absent,  # type: ignore[arg-type]
             )
         )
 

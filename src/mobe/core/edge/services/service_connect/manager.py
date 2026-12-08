@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import math
 import logging
-import re
 import threading
 import time
 from collections.abc import Callable
@@ -30,6 +28,7 @@ from mobe.kernel import (
 )
 
 from .derived import (
+    active_mapping,
     derived_access,
     entry_for_origin,
     grant_statuses,
@@ -46,6 +45,7 @@ from .models import (
     SERVICE_CODES,
     ServiceConnectError,
     failed_row,
+    validated_mapping,
 )
 from .registry import CatalogRegistry
 from .resolver import ProtectedResolver
@@ -57,14 +57,6 @@ _METHOD_FIELDS = {
     "service.guide": frozenset({"name"}),
     "service.list": frozenset(),
 }
-_MAPPING_FIELDS = frozenset(
-    {
-        "name", "deviceId", "remotePort", "recordGeneration", "localPort",
-        "activeConnections", "path", "pathDetail", "observedAtMs",
-        "lastDialState", "lastDialMs", "lastError", "lastErrorAtMs",
-    }
-)
-_PRIVATE_ADDRESS_TEXT = re.compile(r"(?:^|[^A-Za-z0-9])tc[A-Za-z0-9_-]{8,}")
 _LOG = logging.getLogger(__name__)
 
 
@@ -83,6 +75,7 @@ class _Binding:
     local_port: int
     controller_id: int
     grant_origin: ServiceGrantOrigin | None
+    generation: int = 0
 
 
 @dataclass(slots=True)
@@ -95,81 +88,6 @@ class _PersistenceWaiter:
 
 def _invalid_request() -> ServiceConnectError:
     return ServiceConnectError(ipc_errors.INVALID_ARGUMENT, "service request is invalid")
-
-
-def _strict_int(value: object, *, minimum: int, maximum: int | None = None) -> int:
-    ok = type(value) is int and value >= minimum and (
-        maximum is None or value <= maximum
-    )
-    if not ok:
-        raise ServiceConnectError(
-            ipc_errors.SERVICE_UNAVAILABLE,
-            "forwarding service returned an invalid observation",
-        )
-    return value
-
-
-def _safe_optional_text(value: object) -> str | None:
-    if value is None:
-        return None
-    if (
-        not isinstance(value, str)
-        or "nodekey:" in value
-        or _PRIVATE_ADDRESS_TEXT.search(value)
-        or any(ord(character) < 32 and character != "\t" for character in value)
-    ):
-        raise ServiceConnectError(
-            ipc_errors.SERVICE_UNAVAILABLE,
-            "forwarding service returned an invalid observation",
-        )
-    return value
-
-
-def _mapping(value: object, entry: CatalogEntry, device: ProtectedDevice) -> dict[str, object]:
-    if not isinstance(value, Mapping) or set(value) != _MAPPING_FIELDS:
-        raise ServiceConnectError(
-            ipc_errors.SERVICE_UNAVAILABLE,
-            "forwarding service returned an invalid observation",
-        )
-    if (
-        value["name"] != entry.name
-        or value["deviceId"] != entry.device_id
-        or value["remotePort"] != entry.remote_port
-        or value["recordGeneration"] != device.generation
-    ):
-        raise ServiceConnectError(
-            ipc_errors.SERVICE_UNAVAILABLE,
-            "forwarding service returned an invalid observation",
-        )
-    _strict_int(value["localPort"], minimum=1024, maximum=65535)
-    _strict_int(value["activeConnections"], minimum=0)
-    if value["path"] not in {"direct", "relay", "unknown"}:
-        raise ServiceConnectError(
-            ipc_errors.SERVICE_UNAVAILABLE,
-            "forwarding service returned an invalid observation",
-        )
-    if value["lastDialState"] not in {"unknown", "ok", "error"}:
-        raise ServiceConnectError(
-            ipc_errors.SERVICE_UNAVAILABLE,
-            "forwarding service returned an invalid observation",
-        )
-    _safe_optional_text(value["pathDetail"])
-    _safe_optional_text(value["lastError"])
-    for field in ("observedAtMs", "lastErrorAtMs"):
-        if value[field] is not None:
-            _strict_int(value[field], minimum=0)
-    duration = value["lastDialMs"]
-    if duration is not None and (
-        not isinstance(duration, int | float)
-        or isinstance(duration, bool)
-        or not math.isfinite(duration)
-        or duration < 0
-    ):
-        raise ServiceConnectError(
-            ipc_errors.SERVICE_UNAVAILABLE,
-            "forwarding service returned an invalid observation",
-        )
-    return dict(value)
 
 
 def _row(mapping: Mapping[str, object], *, state: str, error_code: str | None) -> dict[str, object]:
@@ -211,6 +129,7 @@ class ServiceManager:
         self._closed = False
         self._drained = False
         self._generation = 1
+        self._mapping_generation = 0
         self._version = 0
         self._persist_waiters: dict[tuple[str, int], _PersistenceWaiter] = {}
         self._reload_desired = False
@@ -467,6 +386,12 @@ class ServiceManager:
             origins = {binding.grant_origin for binding in self._bindings.values()}
             return grant_statuses(self._derived, self._catalog_grant_origins, origins)
 
+    def active_mapping(self, origin: ServiceGrantOrigin) -> dict[str, object] | str:
+        """Where the grant's service listens on this device now, or ``"pending"``."""
+
+        with self._lock:
+            return active_mapping(self._bindings, self._rows, self._desired, self._teardowns, origin)
+
     def _require_open(self) -> None:
         if self._admission_closed.is_set() or self._closed:
             raise RuntimeError("service manager is closed")
@@ -685,7 +610,7 @@ class ServiceManager:
                 ),
                 SERVICE_CONTROL_TIMEOUT_SECONDS,
             )
-            mapped = _mapping(value, entry, device)
+            mapped = validated_mapping(value, entry, device)
         except ServiceConnectError as error:
             self._emit_transition(
                 f"mapping:{entry.name}:map",
@@ -720,7 +645,9 @@ class ServiceManager:
             int(mapped["localPort"]),
             id(controller),
             grant_origin,
+            self._mapping_generation + 1,
         )
+        self._mapping_generation += 1
         return row
 
     def _connect_result(

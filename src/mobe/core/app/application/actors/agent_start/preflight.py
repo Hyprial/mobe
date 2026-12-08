@@ -1,10 +1,27 @@
+# Decision record (KP-281, t1rd ruling 2026-12-07, fix A):
+# - The status projection can still say running for a member whose
+#   process has exited: the exit poll has settled but its observation
+#   has not reached the Harness actor yet. Only when a same-member row is
+#   running does the preflight ask the harness runtime to confirm that
+#   member's observation, then it reads status() again.
+# - The wait runs on the request thread and ends at ``confirm_deadline``:
+#   agent.start sets it to its receipt time plus the lifecycle wait margin,
+#   so it never eats into the budget of the operations that follow. A
+#   member that is still running, a missed deadline, or any confirmation
+#   failure is refused with AGENT_ALREADY_RUNNING exactly as before.
 """Read member launch evidence before changing the Agent or its launch intent."""
 
+import time
 from pathlib import Path
 
 from mobe.core.runtime.harness import safe_gateway_setting
 from mobe.identity import AgentAlreadyRunning, AgentHomeError, AgentSecretStore
-from mobe.kernel import DaemonRequestError, hc_core_socket_path, ipc_errors
+from mobe.kernel import (
+    LIFECYCLE_WAIT_MARGIN_SECONDS,
+    DaemonRequestError,
+    hc_core_socket_path,
+    ipc_errors,
+)
 from mobe.core.app.terminals import HcClient, probe_socket_alive, terminal_errors
 from mobe.core.app.terminals.supervisor.environment import (
     validate_hc_socket_paths,
@@ -105,22 +122,60 @@ def _running_member_message(harnesses, row, previous_rows):
     )
 
 
-def check_member(app, agent, spec, previous_rows, *, logical=False):
+_FINISHING_STATES = frozenset({"stopping", "finishing", "draining"})
+
+
+def _row_running(row):
+    return row.get("running") is True or row.get("state") == "running"
+
+
+def _confirmed_status(harnesses, spec, confirm_deadline):
+    rows = harnesses.status()
+    running = next(
+        (
+            row for row in rows
+            if matches_member(row, spec.name, spec.member)
+            and row.get("state") not in _FINISHING_STATES
+            and _row_running(row)
+        ),
+        None,
+    )
+    confirm = getattr(harnesses, "confirm_member_observation", None)
+    if running is None or not callable(confirm):
+        return rows
+    if confirm_deadline is None:
+        confirm_deadline = time.monotonic() + LIFECYCLE_WAIT_MARGIN_SECONDS
+    remaining = confirm_deadline - time.monotonic()
+    if remaining <= 0:
+        return rows
+    try:
+        confirm(
+            running.get("runtime") or spec.harness,
+            spec.name,
+            spec.member,
+            timeout=remaining,
+        )
+    except Exception:
+        return rows
+    return harnesses.status()
+
+
+def check_member(app, agent, spec, previous_rows, *, logical=False, confirm_deadline=None):
     if not spec.headless and requires_secret(app, agent, spec.harness, logical=logical):
         raise DaemonRequestError(
             ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED,
             "Interactive launches require native authentication without injected credentials.",
         )
     if agent is not None and app._harnesses is not None:
-        for row in app._harnesses.status():
+        for row in _confirmed_status(app._harnesses, spec, confirm_deadline):
             if not matches_member(row, spec.name, spec.member):
                 continue
-            if row.get("state") in {"stopping", "finishing", "draining"}:
+            if row.get("state") in _FINISHING_STATES:
                 raise DaemonRequestError(
                     ipc_errors.TERMINAL_STILL_FINISHING,
                     "The previous member process is still exiting.",
                 )
-            if row.get("running") is True or row.get("state") == "running":
+            if _row_running(row):
                 raise DaemonRequestError(
                     AgentAlreadyRunning.code,
                     _running_member_message(app._harnesses, row, previous_rows),

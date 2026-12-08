@@ -341,47 +341,6 @@ def channel_client_mode(_entry: dict[str, Any], /, argv):
     return 0
 
 
-def fake_claude_mode(_entry: dict[str, Any], /, argv):
-    """Exercise the generated MCP config while keeping all traffic isolated."""
-
-    import anyio
-
-    config_path = _entry['Path'](argv[argv.index("--mcp-config") + 1])
-    config = _entry['json'].loads(config_path.read_text(encoding="utf-8"))
-    server = config["mcpServers"]["mobe"]
-    args = list(server["args"])
-    actor = args[args.index("--actor") + 1]
-    owner_pid = args[args.index("--owner-pid") + 1]
-    facts_path = _entry['Path'](_entry['os'].environ["MOBE_E2E_CHANNEL_FACTS"])
-    facts = {
-        "actor": actor,
-        # #362 F1: the launch persists the BARE name; the daemon mints the
-        # canonical agent:<owner>:<node>:<name> from the current owner and node
-        # at every connect, so an owner migration can never strand a running
-        # session on a frozen URI.  The stability this fence guards therefore
-        # lives daemon-side now; the config must carry the bare name and no
-        # `agent:` prefix (the golden test on #362 asserts the same).
-        "bareActor": actor == _entry['CHANNEL_NAME'] and not actor.startswith("agent:"),
-        "ownerPidPresent": bool(owner_pid),
-        "ownerPidMatchesLauncher": owner_pid == str(_entry['os'].getppid()),
-        "ownerIdentityPresent": bool(args[args.index("--owner-identity") + 1]),
-    }
-    child_env = {**_entry['os'].environ, **server.get("env", {})}
-    anyio.run(
-        _entry['partial'](
-            _entry['_run_stdio_client'],
-            command=str(server["command"]),
-            args=args,
-            child_env=child_env,
-            ready=facts_path,
-            stop=None,
-            phase=_entry['Path'](_entry['os'].environ["MOBE_E2E_CHANNEL_PHASE"]),
-            facts=facts,
-        )
-    )
-    return 0
-
-
 def wait_for_path(_entry: dict[str, Any], /, path, process, error_log, *, stage, timeout):
     deadline = _entry['time'].monotonic() + timeout
     while _entry['time'].monotonic() < deadline:
@@ -588,14 +547,3 @@ def wait_for_new_tool_call(_entry: dict[str, Any], /, path, previous, *, daemon_
         f"code={process.poll()}, document={document}, "
         f"diagnostic={_entry['_channel_diagnostic'](error_log)})"
     )
-
-
-def write_fake_claude_launcher(_entry: dict[str, Any], /, path, *, facts, phase):
-    path.write_text(
-        "#!/bin/sh\n"
-        f"export MOBE_E2E_CHANNEL_FACTS='{facts}'\n"
-        f"export MOBE_E2E_CHANNEL_PHASE='{phase}'\n"
-        f'exec "{_entry['sys'].executable}" "{_entry['Path'](_entry['__file__']).resolve()}" --fake-claude "$@"\n',
-        encoding="utf-8",
-    )
-    path.chmod(0o700)

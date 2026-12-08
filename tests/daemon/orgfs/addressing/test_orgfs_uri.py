@@ -250,6 +250,7 @@ _RELAYS = {
     ("composition/state/sync.py", "OrgFsError", "code"),
     ("document/coordinator/commit.py", "OrgFsError", "str(code)"),
     ("document/coordinator/spaces.py", "OrgFsError", "refused[0]"),
+    ("document/coordinator/spaces.py", "OrgFsError", "refusal"),
     ("document/space_state.py", "OrgFsError", "error.code"),
     ("document/space_state.py", "StoreError", "error.code"),
     ("sync/blobs.py", "SyncError", "code"),

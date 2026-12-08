@@ -65,7 +65,7 @@ def test_expose_unexpose_and_peer_key_keep_side_effects(tmp_path):
     host = _Host(tmp_path / "exposures.json")
     exposure = {"port": 8443, "target": "tcp:127.0.0.1:9443", "proxyProtocol": "none"}
     assert host.handle("network.expose", {**exposure, "ignored": True}) == {"exposure": exposure}
-    assert host.handle("network.unexpose", {"port": 8444}) == {"port": 8444, "removed": True}
+    assert host.handle("network.unexpose", {"port": 8444}) == {"port": 8444, "removed": True, "unrevoked": []}
     address = "192.0.2.8:54321"
     assert host.handle("network.peerKey", {"addr": address}) == {"addr": address, "found": False}
     host._forwarding_supervisor.key_result = {"addr": address, "found": True, "key": {"raw": 1}}
@@ -151,7 +151,7 @@ def test_four_methods_over_isolated_unix_socket(tmp_path, monkeypatch):
         assert call("network.expose", exposure) == {"exposure": exposure}
         assert call("network.exposures", {"ignored": True})["exposures"] == [exposure]
         assert call("network.peerKey", {"addr": "192.0.2.8:54321"})["found"] is False
-        assert call("network.unexpose", {"port": 8443}) == {"port": 8443, "removed": True}
+        assert call("network.unexpose", {"port": 8443}) == {"port": 8443, "removed": True, "unrevoked": []}
         with pytest.raises(RequestPortError) as caught:
             call("network.expose", {"port": True})
         assert caught.value.code == ipc_errors.INVALID_ARGUMENT

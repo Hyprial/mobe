@@ -46,6 +46,10 @@ hold (the driver holds the lock across a device registration).  The driver, not
 this class, makes sure ``promote`` is signalled only after it left the lock (see
 the driver's header), so no barrier is needed here.  ``close`` ends every driver
 before it interrupts the runtime.  Every wait is bounded by the caller's seconds.
+
+Decision: step 4 OIDC client merge (t1rd 2026-12-08, Q2).  The bootstrap
+gateway's default issuer transport is ``issuer_transport(os.environ)``, the
+shared proxy rule; ``gateway_options`` still override it.
 """
 
 from __future__ import annotations
@@ -66,6 +70,7 @@ from mobe import __version__
 from mobe.core.app.onboarding.runtime import BootstrapRuntime
 from mobe.core.edge.api.request_catalog.onboarding import CallContext, Surface
 from mobe.core.edge.api.request_catalog.onboarding.specs import AUTH_OPERATION_GET_SPEC
+from mobe.core.app.configuration.network_profile import issuer_transport
 from mobe.kernel import (
     DaemonRequestError,
     ipc_errors,
@@ -236,7 +241,8 @@ class BootstrapDispatcher:
                 caller="local-bootstrap",
             )
             gateway = BootstrapOnboardingGateway(
-                runtime=runtime, **dict(gateway_options or {})
+                runtime=runtime,
+                **{"transport": issuer_transport(os.environ), **dict(gateway_options or {})},
             )
             app.install_onboarding(gateway)
             dispatcher = cls(app=app, runtime=runtime, context=context, policy=policy)

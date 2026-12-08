@@ -1,3 +1,12 @@
+# Decision record (file header; no inline comments by repository rule):
+# - KP-240 (t1rd 2026-12-07): the budget-zero test waits, per round, for the
+#   runtime to launch a new process before it marks that one exited, under a
+#   10 s wall-clock deadline. An exit is observed only when the process
+#   owner's facts poll settles on its I/O worker, after reconcile returns; a
+#   fixed ten reconciles with 1 ms sleeps gave each round about 10 ms of wall
+#   time, so a slow poll re-marked the same process and the run counted 2 or
+#   3 restarts. The restart count itself is no longer asserted: every round
+#   must produce a new process or fail at the deadline.
 """A successful launch must not replenish the budget of a crash loop."""
 import time
 
@@ -110,12 +119,14 @@ def test_budget_zero_keeps_the_infinite_retry_opt_in(tmp_path):
     try:
         runtime.start(HarnessLaunchSpec("pi", "offline", True))
         for _ in range(6):
-            processes[-1].running = False
-            for _ in range(10):
+            exited = processes[-1]
+            exited.running = False
+            deadline = time.monotonic() + 10.0
+            while processes[-1] is exited:
+                assert time.monotonic() < deadline, "budget 0 must keep restarting"
                 runtime.reconcile()
                 now[0] += 0.2
                 time.sleep(0.001)
-        assert len(processes) >= 4, "budget 0 must keep restarting"
         assert runtime.status()[0].get("state") != "failed"
         assert runtime.drain_failed_events() == ()
     finally:

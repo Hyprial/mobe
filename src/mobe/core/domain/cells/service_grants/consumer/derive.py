@@ -27,6 +27,11 @@
 #   grantor only after normalize_bare_owner, the one owner normalization of
 #   service grants, so "user:alice" and "alice" are one owner. A row whose
 #   owner cannot be normalized matches no grant.
+# - Model gateway (D4 slice 3; owner decision relayed by t1rd, 2026-12-07):
+#   the grant itself authorizes a model gateway, so a grant whose
+#   service.kind is model-gateway never takes the Key path, even when the
+#   grantor attached a credential. takes_key is the one test for that; its
+#   "auth" says the grant admits this device and no Key is kept here.
 """Turn verified grants and device rows into service-connect entries and devices."""
 
 from __future__ import annotations
@@ -58,9 +63,18 @@ NAME_CONFLICT = "name-conflict"
 KEY_GRANTED = "granted"
 KEY_UNAVAILABLE_STATE = "unavailable"
 KEY_NONE = "none"
+KEY_GATEWAY = "gateway"
 KEY_FIELD = "KEY"
 KEY_ABSENT_TEXT = "none granted; the service admits this device by its own rules."
 KEY_UNAVAILABLE_TEXT = "granted, but not available on this device; see service.grant.rejected events."
+KEY_GATEWAY_TEXT = "model gateway: this grant admits this device; no Key is kept on this device."
+
+
+def takes_key(stored: StoredServiceGrant) -> bool:
+    """Whether a grant's credential becomes a Key entry on the recipient."""
+
+    service = stored.grant.service
+    return stored.grant.credential is not None and (service is None or service.kind is None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,8 +120,13 @@ class DerivedGrant:
         return self.entry.device_id
 
     @property
-    def has_credential(self) -> bool:
-        return self.stored.grant.credential is not None
+    def takes_key(self) -> bool:
+        return takes_key(self.stored)
+
+    @property
+    def kind(self) -> str | None:
+        service = self.stored.grant.service
+        return None if service is None else service.kind
 
     def with_key_state(self, state: str, entry_id: str | None) -> DerivedGrant:
         """The same grant with ``auth`` naming where its Key is, or why there is none.
@@ -124,6 +143,7 @@ class DerivedGrant:
                 f"--environment-name <ENV> --grant-id <grant-id> --revision 1"
             ),
             KEY_UNAVAILABLE_STATE: KEY_UNAVAILABLE_TEXT,
+            KEY_GATEWAY: KEY_GATEWAY_TEXT,
         }.get(state, KEY_ABSENT_TEXT)
         return dataclasses.replace(self, entry=dataclasses.replace(self.entry, auth=auth))
 

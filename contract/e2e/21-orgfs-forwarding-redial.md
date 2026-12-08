@@ -26,7 +26,11 @@ PYTHONPATH=$PWD/src MOBE_BIN=$PWD/.venv/bin/mobe \
   uv run --no-sync python contract/e2e/run-orgfs-forwarding-redial.py
 ```
 
-The runner has a 240-second overall deadline. Every individual wait is bounded,
+The runner has a 240-second overall deadline and starts the 65 members
+eight at a time (KP-235 records why this once needed serial starts and 420
+seconds). After B restarts, the runner
+waits up to 60 seconds for the daemon to finish restoring its started member
+before it reads the Zenoh endpoints. Every individual wait is bounded,
 and teardown addresses only PIDs read from its disposable daemon metadata and
 sidecar PID files. SIGINT, SIGTERM, timeout and assertion failures all unwind
 through cleanup. An exited zombie is distinguished from a running process;
@@ -41,15 +45,18 @@ an interrupted TERM grace still escalates to KILL and confirms process exit.
 1. Start daemon A with a protocol-v7 forwarding fixture and one fixed slot, then create
    an orgfs space plus the `group-redialnet` directory space. Invite B's user
    before B starts, so A's orgfs mesh and
-   liveliness observer already exist when B appears. Register a bounded set of
-   64 local interactive fixture actors through public `session.register` IPC so session replay
+   liveliness observer already exist when B appears. Create a bounded set of
+   64 local agents and start each one with `agent start codex --headless` on
+   the deterministic fake codex, so their liveliness replay
    exercises callback-channel pressure while remaining below the fixed
    transport's 4096-entry handoff capacity. Preserve every returned official
    `a.<id>` URI and verify all 64 identities against the public agent list.
+   An identity recorded with `agent.attach` would not serve: it declares no
+   liveliness and lists as offline.
 2. Start B with its own private Unix listener and publish an explicit leased
    roster connecting the two nodes through daemon-selected slots.
-   Register a real interactive actor on B and require A's public `targets`
-   output to report it online. Join B to A's orgfs space and require
+   Start a real headless member on B the same way and require A's public
+   `targets` output to report it online. Join B to A's orgfs space and require
    product-visible membership plus an A-authored orgfs update reaching B.
 3. Require the first leased peer to bind slot 0 without a redial. Write an
    owner-authored fixture-device row through the public fs CLI and require
