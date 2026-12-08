@@ -14,8 +14,12 @@ Decisions recorded here instead of inline:
 * The RSA keys are generated once per process; ``keys_provider`` is the
   ``KeysProvider`` a caller passes as ``keys`` (``issuer -> {kid: public key}``).
 * ``seed_home`` writes ``<home>/secrets/login.json`` through the public
-  ``write_identity_credential``; ``refresh_access_token`` and the mint must
+  ``write_identity_credential``; the invite short link and the mint must
   read the same file.
+* ``short_link_access`` refreshes through the invite short link (step 5 L2:
+  the CLI refresh wrapper is gone) and returns the access token the ``/j``
+  service received as Bearer; ``invite_short_link/support.py`` imports this
+  module, so the import is local to the function.
 * ``mint`` builds a fresh ``IdentityCredentialService`` for every call and
   looks the method up at call time, so a missing implementation fails each
   test on its own instead of breaking collection.
@@ -326,9 +330,9 @@ def env_for(home: Path) -> dict[str, str]:
 
 
 def local_refresh(home: Path) -> str:
-    from mobe.core.app.login.flow import read_login_credential
+    from mobe.identity import read_identity_credential
 
-    return read_login_credential(env_for(home), mobe_home=home).refresh_token
+    return read_identity_credential(env_for(home), mobe_home=home).refresh_token
 
 
 def mint(home: Path, *, issuer: str, keys, uid: str = UID, timeout: float = 10.0):
@@ -345,12 +349,17 @@ def mint(home: Path, *, issuer: str, keys, uid: str = UID, timeout: float = 10.0
     )
 
 
-def cli_refresh(issuer: MintingIssuer, home: Path, *, timeout: float = 10.0) -> str:
-    from mobe.core.app.login.flow import refresh_access_token
+def short_link_access(issuer: MintingIssuer, home: Path, *, timeout: float = 10.0) -> str | None:
+    """Refresh through the invite short link; the Bearer ``/j`` received, if any."""
 
-    return refresh_access_token(
-        issuer.profile(), environ=env_for(home), mobe_home=home, timeout=timeout
-    )
+    from tests.daemon.identity.invite_short_link.support import JServer, short_link
+
+    with JServer() as j:
+        short_link(home, issuer=issuer.issuer, endpoint=j.endpoint, refresh_timeout=timeout)
+        posted = j.posted()
+    if not posted:
+        return None
+    return posted[0][2]["authorization"].removeprefix("Bearer ")
 
 
 def org_errors():

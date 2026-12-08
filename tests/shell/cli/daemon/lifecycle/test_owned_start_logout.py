@@ -27,7 +27,7 @@ import mobe.core.app.daemon_wiring.onboarding.launch as _wiring_launch
 from mobe.identity import EXPECTED_IDENTITY_GENERATION_ENV
 from mobe.cli.commands.common.root import app as _cli_root_app
 from mobe.cli.commands.common.services import get_services as _cli_get_services
-from mobe.core.app.login.flow import credential_path
+from mobe.identity import identity_credential_path
 from mobe.core.app.login.generation import IDENTITY_GENERATION_STALE_EXIT_CODE
 
 OWNED = {"interpreterOwned": True}
@@ -89,7 +89,7 @@ class _Setup:
 
     def logout(self) -> None:
         (self.home / "settings.json").write_text(json.dumps({"version": 1}))
-        credential_path(mobe_home=self.home).unlink(missing_ok=True)
+        identity_credential_path(mobe_home=self.home).unlink(missing_ok=True)
 
 
 @pytest.fixture
@@ -173,7 +173,7 @@ def test_a_surviving_owner_after_logout_ends_the_process(monkeypatch, owned):
 
 
 def test_the_expected_generation_is_not_checked_again_after_logout(monkeypatch, owned):
-    credential = credential_path(mobe_home=owned.home)
+    credential = identity_credential_path(mobe_home=owned.home)
     credential.parent.mkdir(parents=True, exist_ok=True)
     credential.write_text(json.dumps({"identityGeneration": 3}))
     monkeypatch.setenv(EXPECTED_IDENTITY_GENERATION_ENV, "3")
