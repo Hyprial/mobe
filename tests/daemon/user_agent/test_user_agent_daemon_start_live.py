@@ -6,7 +6,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from mobe.core.domain.cells.kinds.agent import AgentRegistry
-from mobe.core.domain.cells.user_agent import USER_AGENT_NAME
 from tests.daemon.channels.mcp.lifecycle.test_mcp_channel_owner_migration_e2e import (
     IsolatedHarness, _blocking_wait_until,
 )
@@ -15,8 +14,8 @@ from tests.support.runtime._tmp import mobe_test_tmp_root
 
 OWNER = "ua-owner"
 SUBJECT = "ou_" + "7" * 32
-TARGET = "user:" + OWNER
-EXPECTED_AGENTS = frozenset({USER_AGENT_NAME})
+TARGET = "user:u." + SUBJECT
+EXPECTED_AGENTS = frozenset()
 
 
 @contextmanager
@@ -51,11 +50,8 @@ def test_owner_only_home_starts_with_its_public_agent_inventory():
         harness = IsolatedHarness(Path(directory))
         harness.write_owner(OWNER)
         with _serving(harness):
-            _blocking_wait_until(lambda: any(e.startswith("user_agent.") for e in _events(harness)))
-            events = _events(harness)
-            first = next(e for e in events if e.startswith("user_agent."))
-            assert first == "user_agent.created" and events.index("daemon.ready") < events.index(first)
-            assert harness.ipc("agent.get", {"name": USER_AGENT_NAME})["agent"]["capabilities"] == {"template": "user"}
+            assert "daemon.ready" in _events(harness)
+            assert "user_agent.created" not in _events(harness)
             _assert_registry_and_work(harness)
 
 
@@ -69,7 +65,6 @@ def test_a_bound_daemon_restarts_with_the_same_self_send_and_assert_registry_and
             "idempotencyKey": "self-send-before-restart",
         }
         with _serving(harness):
-            _blocking_wait_until(lambda: "user_agent.created" in _events(harness))
             _assert_registry_and_work(harness)
             sent = harness.ipc("message.send", params)
             delivery, = sent["deliveries"]

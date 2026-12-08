@@ -18,7 +18,7 @@ FORMER_USER_AGENT_ID = "a.vataro664zkhlfnya2ubzymqxq"
 
 
 @pytest.fixture(params=[
-    (OWNER_USER, DEFAULT_ALPHA_USER, 2, "ipc"),
+    (BOUND_TARGET, DEFAULT_ALPHA_UID, 1, "ipc"),
     (BOUND_TARGET, DEFAULT_ALPHA_UID, 1, "local"),
 ])
 def owner_send(golden_daemon, monkeypatch, request):
@@ -100,14 +100,14 @@ def test_address_of_an_installed_user_agent(golden_daemon, monkeypatch, address)
     if address == "local-id":
         address = user_agent_id_address(app)
         assert address.startswith("agent:op:node-1:a.")
-    answer = _default_send(app, "via-instance", to=address)
-    assert answer["deliveries"][0]["target"] == OWNER_USER
-    assert answer["conversationId"] == DEFAULT_ALPHA_USER
-    assert stored(app, answer["messageId"])["inbox"]["recipient"] == OWNER_USER
+    with pytest.raises(DaemonRequestError) as refused:
+        _default_send(app, "via-instance", to=address)
+    assert refused.value.code == ipc_errors.TARGET_UNRESOLVED
+    assert not app._inbox.pending_messages(BOUND_TARGET)
 
 
 @pytest.mark.parametrize(("target", "code"), [
-    (OWNER_USER, ipc_errors.DISPATCH_ROLE_MISMATCH),
+    (OWNER_USER, ipc_errors.TARGET_UNRESOLVED),
     (BOUND_TARGET, ipc_errors.DISPATCH_ROLE_MISMATCH),
 ])
 def test_role_carrying_message_to_the_owner_is_refused(golden_daemon, monkeypatch, target, code):
@@ -157,7 +157,7 @@ def test_without_a_local_user_agent_the_send_is_refused(golden_daemon, monkeypat
 
 
 @pytest.mark.parametrize(("other", "transport", "error"), [
-    ("someone-else", True, None),
+    ("someone-else", True, ipc_errors.TARGET_UNRESOLVED),
     ("u.ou_" + "c" * 32, True, None),
     ("u.ou_" + "c" * 32, False, ipc_errors.USER_DELIVERY_UNAVAILABLE),
 ])
@@ -214,14 +214,15 @@ def test_targets_report_the_local_owner_without_registering_any_actor(golden_dae
     pin_owner(app, monkeypatch)
     registry = [agent.uri for agent in app.agents.list()]
     monkeypatch.setattr(app._local_delivery, "register_actor", lambda actor: pytest.fail(f"registered {actor}"))
-    expected = ([{"targetKind": "user", "targetUri": OWNER_USER, "actor": OWNER_USER,
-                  "status": "user-agent", "deliverable": True}] if legacy_agent else [])
+    expected = [{"targetKind": "user", "targetUri": BOUND_TARGET, "actor": BOUND_TARGET,
+                 "status": "local-inbox", "deliverable": True}]
 
     targets = app.handle("targets", {})["targets"]
     assert [row for row in targets if row["targetKind"] == "user"] == expected
     assert all("mobe-user" not in row["targetUri"] for row in targets)
     if legacy_agent:
         assert user_agent_id_address(app) not in {row["targetUri"] for row in targets}
+    pin_owner(app, monkeypatch, "renamed")
     assert app.handle("targets", {"kind": "user"})["targets"] == expected
     assert [agent.uri for agent in app.agents.list()] == registry
 
@@ -237,11 +238,7 @@ def test_advertised_user_when_a_stable_binding_cannot_receive(golden_daemon, mon
             patch.setattr(app, "_local_delivery", None)
         elif missing == "issuer":
             patch.setattr(app, "user_issuer", "https://other.invalid")
-        expected = [] if missing == "local-route" else [
-            {"targetKind": "user", "targetUri": OWNER_USER, "actor": OWNER_USER,
-             "status": "user-agent", "deliverable": True},
-        ]
-        assert app.handle("targets", {"kind": "user"})["targets"] == expected
+        assert app.handle("targets", {"kind": "user"})["targets"] == []
 
 
 def test_user_receipt_survives_conversation_storage_outage(owner_send) -> None:

@@ -11914,13 +11914,6 @@
                   "summary": "registry-unavailable",
                   "value": {}
                 },
-                "user-agent-opt-in": {
-                  "description": "alice created no agents; includeUserAgent adds her user agent, which is never offered a routine",
-                  "summary": "user-agent-opt-in",
-                  "value": {
-                    "includeUserAgent": true
-                  }
-                },
                 "zero-duration": {
                   "description": "the legacy handler rejects a non-positive duration",
                   "summary": "zero-duration",
@@ -11946,9 +11939,6 @@
                     "inactiveSince": null
                   },
                   {
-                    "includeUserAgent": true
-                  },
-                  {
                     "inactiveSince": 0
                   },
                   {}
@@ -11969,17 +11959,6 @@
                       "number",
                       "string",
                       "null"
-                    ]
-                  },
-                  "includeUserAgent": {
-                    "description": "Only true adds this machine's user agent (the owner's own agent, no harness) to agents, marked userAgent: true and userActor: user:<owner>; omitted or any other value hides it. It is never in agentsWithoutRoutine nor in an inactiveSince listing.",
-                    "type": [
-                      "string",
-                      "number",
-                      "boolean",
-                      "null",
-                      "array",
-                      "object"
                     ]
                   }
                 },
@@ -12033,47 +12012,6 @@
                     },
                     {
                       "agents": [],
-                      "agentsWithoutRoutine": [],
-                      "ok": true
-                    },
-                    {
-                      "agents": [
-                        {
-                          "activityHints": {
-                            "agentHomeMtimeMs": null,
-                            "createdAtMs": 1760000000000,
-                            "hasLastSessionId": false
-                          },
-                          "actor": "mobe-user",
-                          "agentId": "a.jdabi7xber55h2fgqxbmhajhw4",
-                          "capabilities": {
-                            "template": "user"
-                          },
-                          "config": null,
-                          "createdAtMs": 1760000000000,
-                          "cwd": null,
-                          "displayName": null,
-                          "harness": null,
-                          "harnessArgs": {},
-                          "heartbeatAgeSeconds": null,
-                          "hosted": false,
-                          "hostedBy": null,
-                          "lastActiveAtMs": null,
-                          "lastHarness": null,
-                          "lastSessionId": null,
-                          "machine": "node",
-                          "model": null,
-                          "owner": "alice",
-                          "preferredHarness": null,
-                          "provider": null,
-                          "runtime": null,
-                          "sessionId": null,
-                          "status": "offline",
-                          "uri": "agent:alice:node:a.jdabi7xber55h2fgqxbmhajhw4",
-                          "userActor": "user:alice",
-                          "userAgent": true
-                        }
-                      ],
                       "agentsWithoutRoutine": [],
                       "ok": true
                     }
@@ -12689,15 +12627,6 @@
                             "minLength": 1,
                             "type": "string"
                           },
-                          "userActor": {
-                            "description": "User address recorded for this agent.",
-                            "minLength": 1,
-                            "type": "string"
-                          },
-                          "userAgent": {
-                            "const": true,
-                            "description": "Present on the owner's user agent in an explicit inventory read."
-                          },
                           "workerState": {
                             "enum": [
                               "blocked",
@@ -12862,55 +12791,6 @@
             "reason": "an empty agent registry is a legal successful read",
             "result": {
               "agents": [],
-              "agentsWithoutRoutine": [],
-              "ok": true
-            }
-          },
-          {
-            "description": "alice created no agents; includeUserAgent adds her user agent, which is never offered a routine",
-            "kind": "success",
-            "name": "user-agent-opt-in",
-            "params": {
-              "includeUserAgent": true
-            },
-            "result": {
-              "agents": [
-                {
-                  "activityHints": {
-                    "agentHomeMtimeMs": null,
-                    "createdAtMs": 1760000000000,
-                    "hasLastSessionId": false
-                  },
-                  "actor": "mobe-user",
-                  "agentId": "a.jdabi7xber55h2fgqxbmhajhw4",
-                  "capabilities": {
-                    "template": "user"
-                  },
-                  "config": null,
-                  "createdAtMs": 1760000000000,
-                  "cwd": null,
-                  "displayName": null,
-                  "harness": null,
-                  "harnessArgs": {},
-                  "heartbeatAgeSeconds": null,
-                  "hosted": false,
-                  "hostedBy": null,
-                  "lastActiveAtMs": null,
-                  "lastHarness": null,
-                  "lastSessionId": null,
-                  "machine": "node",
-                  "model": null,
-                  "owner": "alice",
-                  "preferredHarness": null,
-                  "provider": null,
-                  "runtime": null,
-                  "sessionId": null,
-                  "status": "offline",
-                  "uri": "agent:alice:node:a.jdabi7xber55h2fgqxbmhajhw4",
-                  "userActor": "user:alice",
-                  "userAgent": true
-                }
-              ],
               "agentsWithoutRoutine": [],
               "ok": true
             }
@@ -19613,15 +19493,6 @@
                         "uri": {
                           "minLength": 1,
                           "type": "string"
-                        },
-                        "userActor": {
-                          "description": "User address recorded for this agent.",
-                          "minLength": 1,
-                          "type": "string"
-                        },
-                        "userAgent": {
-                          "const": true,
-                          "description": "Present on the owner's user agent in an explicit inventory read."
                         },
                         "workerState": {
                           "enum": [
@@ -84177,6 +84048,13 @@
           "content": {
             "application/json": {
               "examples": {
+                "bound-user-inbox": {
+                  "description": "the serving account has a bound local UID inbox, without an IM route or Agent",
+                  "summary": "bound-user-inbox",
+                  "value": {
+                    "kind": "user"
+                  }
+                },
                 "deliverable-agent": {
                   "description": "the daemon lists alice's two deliverable agents, ordered by address; they are the members of the group examples",
                   "summary": "deliverable-agent",
@@ -84207,6 +84085,9 @@
                   },
                   {
                     "kind": "agent"
+                  },
+                  {
+                    "kind": "user"
                   },
                   {
                     "kind": "user"
@@ -84276,6 +84157,17 @@
                           "status": "unknown",
                           "targetKind": "agent",
                           "targetUri": "agent:bob:node:a.bbbbbbbbbbbbbbbbbbbbbbbbbb"
+                        }
+                      ]
+                    },
+                    {
+                      "targets": [
+                        {
+                          "actor": "user:u.ou_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                          "deliverable": true,
+                          "status": "local-inbox",
+                          "targetKind": "user",
+                          "targetUri": "user:u.ou_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
                         }
                       ]
                     },
@@ -84504,13 +84396,32 @@
             }
           },
           {
+            "description": "the serving account has a bound local UID inbox, without an IM route or Agent",
+            "kind": "success",
+            "name": "bound-user-inbox",
+            "params": {
+              "kind": "user"
+            },
+            "result": {
+              "targets": [
+                {
+                  "actor": "user:u.ou_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "deliverable": true,
+                  "status": "local-inbox",
+                  "targetKind": "user",
+                  "targetUri": "user:u.ou_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                }
+              ]
+            }
+          },
+          {
             "description": "a target kind has no configured recipients",
             "kind": "empty",
             "name": "no-targets",
             "params": {
               "kind": "user"
             },
-            "reason": "no user agent on this node is a valid directory state",
+            "reason": "no verified account binding or no local inbox route",
             "result": {
               "targets": []
             }
@@ -99272,17 +99183,6 @@
               "string",
               "null"
             ]
-          },
-          "includeUserAgent": {
-            "description": "Only true adds this machine's user agent (the owner's own agent, no harness) to agents, marked userAgent: true and userActor: user:<owner>; omitted or any other value hides it. It is never in agentsWithoutRoutine nor in an inactiveSince listing.",
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null",
-              "array",
-              "object"
-            ]
           }
         },
         "type": "object"
@@ -99900,15 +99800,6 @@
                   "minLength": 1,
                   "type": "string"
                 },
-                "userActor": {
-                  "description": "User address recorded for this agent.",
-                  "minLength": 1,
-                  "type": "string"
-                },
-                "userAgent": {
-                  "const": true,
-                  "description": "Present on the owner's user agent in an explicit inventory read."
-                },
                 "workerState": {
                   "enum": [
                     "blocked",
@@ -100017,55 +99908,6 @@
           "reason": "an empty agent registry is a legal successful read",
           "result": {
             "agents": [],
-            "agentsWithoutRoutine": [],
-            "ok": true
-          }
-        },
-        {
-          "description": "alice created no agents; includeUserAgent adds her user agent, which is never offered a routine",
-          "kind": "success",
-          "name": "user-agent-opt-in",
-          "params": {
-            "includeUserAgent": true
-          },
-          "result": {
-            "agents": [
-              {
-                "activityHints": {
-                  "agentHomeMtimeMs": null,
-                  "createdAtMs": 1760000000000,
-                  "hasLastSessionId": false
-                },
-                "actor": "mobe-user",
-                "agentId": "a.jdabi7xber55h2fgqxbmhajhw4",
-                "capabilities": {
-                  "template": "user"
-                },
-                "config": null,
-                "createdAtMs": 1760000000000,
-                "cwd": null,
-                "displayName": null,
-                "harness": null,
-                "harnessArgs": {},
-                "heartbeatAgeSeconds": null,
-                "hosted": false,
-                "hostedBy": null,
-                "lastActiveAtMs": null,
-                "lastHarness": null,
-                "lastSessionId": null,
-                "machine": "node",
-                "model": null,
-                "owner": "alice",
-                "preferredHarness": null,
-                "provider": null,
-                "runtime": null,
-                "sessionId": null,
-                "status": "offline",
-                "uri": "agent:alice:node:a.jdabi7xber55h2fgqxbmhajhw4",
-                "userActor": "user:alice",
-                "userAgent": true
-              }
-            ],
             "agentsWithoutRoutine": [],
             "ok": true
           }
@@ -104547,15 +104389,6 @@
               "uri": {
                 "minLength": 1,
                 "type": "string"
-              },
-              "userActor": {
-                "description": "User address recorded for this agent.",
-                "minLength": 1,
-                "type": "string"
-              },
-              "userAgent": {
-                "const": true,
-                "description": "Present on the owner's user agent in an explicit inventory read."
               },
               "workerState": {
                 "enum": [
@@ -153791,13 +153624,32 @@
           }
         },
         {
+          "description": "the serving account has a bound local UID inbox, without an IM route or Agent",
+          "kind": "success",
+          "name": "bound-user-inbox",
+          "params": {
+            "kind": "user"
+          },
+          "result": {
+            "targets": [
+              {
+                "actor": "user:u.ou_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "deliverable": true,
+                "status": "local-inbox",
+                "targetKind": "user",
+                "targetUri": "user:u.ou_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            ]
+          }
+        },
+        {
           "description": "a target kind has no configured recipients",
           "kind": "empty",
           "name": "no-targets",
           "params": {
             "kind": "user"
           },
-          "reason": "no user agent on this node is a valid directory state",
+          "reason": "no verified account binding or no local inbox route",
           "result": {
             "targets": []
           }

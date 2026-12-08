@@ -132,7 +132,7 @@
    },
    "error": {
     "code": "UNSUPPORTED_TARGET",
-    "message": "attachments are pushed only to user:<owner> of this node, not to 'agent:op:node-1:beta'; no message was queued or sent",
+    "message": "attachments are pushed only to this node's bound user UID, not to 'agent:op:node-1:beta'; no message was queued or sent",
     "data": {
      "target": "agent:op:node-1:beta"
     }

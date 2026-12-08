@@ -23,8 +23,8 @@
   "message/agent-roundtrip-enforced.json": "d032ea7838cb0635a9c51b3466eafc3334c6433e3858d650c54d51f8e3be4d3b",
   "message/agent-roundtrip.json": "90a5cc96249d4e523d76b7a577243c4dbea06143fec3a94a1ce16dd6339d4837",
   "message/operator.json": "d28ba33d8b9b69155ff01265fd5f04de2753ceaebd07cc2d3c9c9b4b5b3840ba",
-  "message/refusals.json": "17e18e86a83f4c83a776728abd4471816990b1f57be20b177bbf239dd9afe79b",
-  "message/user-and-route.json": "43a0ec688ab2182235f8e5e1fb3a39104708fbec9f93a697c2ece51f6168bf47",
+  "message/refusals.json": "d5af1b073d4a516c121e9f73225266c5969541f3191d434256e363fc60148322",
+  "message/user-and-route.json": "fad405b264e239dbd6a2cdaa5103055c3033150c123c9dbb9892808daffee93d",
   "request_methods/grant-simulations.json": "89241b36264bd0fc711129aa3c3085b464a83a61d581fcf4ecb7c77f88c0d271",
   "request_methods/pac-gc-preview.json": "540c5aa1dcc38af91c9a38199b485e90e3719290d6e2d3c234fc21f730633c93",
   "request_methods/routine-plan.json": "c587a0a79491b514ab55e1faee9132ea059324c8d7ef51907bf7c96b7f4dfde6",
@@ -1220,7 +1220,7 @@
   },
   "user.device.registerLocal": {
    "covered": false,
-   "reason": "The golden daemon has no provisioned owner device key. test_device_operator checks registration against the confirmed local key and login generation."
+   "reason": "Registering requires a provisioned device key and bound local operator. test_device_operator exercises the serving catalog."
   },
   "user.device.status": {
    "covered": false,

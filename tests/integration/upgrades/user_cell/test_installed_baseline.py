@@ -68,8 +68,8 @@ def _installed_receiver(app, ledger):
 
 
 @pytest.mark.parametrize(("installed_receipt", "expect_original", "expect_push"), [
-    (False, True, True),
-    (True, True, False),
+    (False, False, False),
+    (True, False, False),
 ], ids=["empty-ledger", "archived-receipt"])
 def test_display_name_broadcast_on_an_installed_home(
     golden_daemon, monkeypatch, actor_host, installed_receipt, expect_original, expect_push,

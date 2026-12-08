@@ -26,7 +26,7 @@ def _module():
 KEY_LOOKUP_VALID_KEY = "a" * 43
 BOUND_UID = "u.ou_" + "1" * 32
 USER_TARGET = "user:u.ou_" + "2" * 32
-REMOTE_TARGETS = ("user:alice", USER_TARGET)
+REMOTE_TARGETS = (USER_TARGET,)
 
 
 def _request() -> dict[str, object]:
@@ -345,6 +345,7 @@ def test_a_user_agent_cell_push_refusal_survives_the_registry(tmp_path, target: 
 
 @pytest.mark.parametrize(("target", "code"), [
     ("user:", ipc_errors.UNSUPPORTED_TARGET),
+    ("user:alice", ipc_errors.TARGET_UNRESOLVED),
 ])
 def test_invalid_owner_address_is_refused_before_the_remote_delivery_port(target, code) -> None:
     registry = MethodRegistry.from_bindings(_module().MESSAGE_SEND_BINDINGS)

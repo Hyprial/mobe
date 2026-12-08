@@ -184,9 +184,12 @@ def test_wire_uid_forwarding_requires_bound_selected_device_and_recovers_origina
     DaemonApplication._start_owner_device_endpoint(app, peer.net, peer.keys)
     try:
         assert user.accepts_owner_copy(app, uid)
-        assert not user.accepts_owner_copy(app, "u.99999999-9999-4999-8999-999999999999")
+        foreign_uid = "u.99999999-9999-4999-8999-999999999999"
+        assert not user.accepts_owner_copy(app, app.owner)
+        assert not user.accepts_owner_copy(app, foreign_uid)
         assert user.original_owner_copy(app, request) is None
-        assert user.push_owner_copy(app, replace(request, owner="u.99999999-9999-4999-8999-999999999999")) is None
+        assert user.push_owner_copy(app, replace(request, owner=app.owner)) is None
+        assert user.push_owner_copy(app, replace(request, owner=foreign_uid)) is None
         receipt = user.push_owner_copy(app, request)
         assert receipt.accepted and receipt.native_message_id == "posted-1"
         assert user.original_owner_copy(app, request).native_message_id == receipt.native_message_id

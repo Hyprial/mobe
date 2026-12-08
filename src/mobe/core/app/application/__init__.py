@@ -490,6 +490,7 @@ class DaemonApplication(
         self._interactive_route_versions: dict[tuple[str, str | None], int] = {}
         self._directory: LivelinessDirectory | None = None
         self._inbox: DeliveryCustodyFacade | None = None
+        self._local_delivery = None
         self._owner_device_installation = None
         self._owner_device_endpoint = None
         self._outbox_recipient_wakes = _BoundedRecipientWakes()

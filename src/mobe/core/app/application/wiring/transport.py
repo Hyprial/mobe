@@ -264,11 +264,6 @@ class _HarnessActorRegistration:
 class _WiringTransportMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
 
-    def _legacy_delivery_allowed(self) -> bool:
-        from mobe.core.app.composition.cell_delivery.approval import legacy_delivery_allowed
-
-        return legacy_delivery_allowed(self)
-
     def _start_runtime(self) -> None:
         """Compose the runtime graph in explicit semantic startup phases.
 
