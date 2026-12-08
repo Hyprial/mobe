@@ -20,6 +20,7 @@
 {"v":7,"op":"roster-fetch","requestId":"fetch","params":{"tailnetId":"org-space"}}
 {"v":7,"op":"membership-status","requestId":"members","params":{}}
 {"v":7,"op":"org-admission-fetch","requestId":"description","params":{"tailnetId":"org-space","spaceId":"org-space"}}
+{"v":7,"op":"org-leave-notice","requestId":"notice","params":{"tailnetId":"org-space","spaceId":"org-space"}}
 {"v":7,"op":"member-announce","requestId":"announce","params":{"operationId":"announce-1","tailnetId":"org-space","address":"tcPlaceholderAddressNotASecret","clientPublicByServer":{}}}
 {"v":7,"op":"member-revoke","requestId":"revoke","params":{"operationId":"remove-1","tailnetId":"org-space","deviceIds":["phone"],"expectedRevision":1,"confirmed":true,"reason":"operator removal"}}
 {"v":7,"op":"invite-create","requestId":"invite","params":{"operationId":"invite-1","tailnetId":"org-space","owner":"bob","expiresAtMs":1793076000000}}

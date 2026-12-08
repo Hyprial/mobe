@@ -227,6 +227,7 @@ for both request-path and background membership commands:
 | --- | ---: | --- |
 | `invite-redeem` | 65 | Redeem plus roster fetch: two Go exchanges, each up to 30s |
 | `member-announce`, `roster-fetch`, `member-revoke`, `org-admission-fetch` | 35 | One Go control exchange |
+| `org-leave-notice` | 4 | One best-effort notice write to the pinned authority |
 | `membership-init`, `membership-status`, `invite-create`, `authority-repin`, `tailnet-shutdown`, `tailnet-forget` | 10 | Local command |
 | Join | 105 | Shared monotonic deadline across membership and bootstrap |
 | CLI join / pending autojoin / login autojoin | 120 | Outer IPC wait, including reply margin |

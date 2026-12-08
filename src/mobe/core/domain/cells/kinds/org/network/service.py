@@ -173,6 +173,7 @@ class OrgNetworkService(TailnetLifecycle):
         discard_member_replicas: Callable[..., None] | None = None,
         leave_authority_pin: Callable[[str], str | None] | None = None,
         leave_clear_redemption: Callable[[str], None] | None = None,
+        leave_notice: Callable[[str, str], None] | None = None,
     ) -> None:
         self._fs = fs
         self._home = Path(home)
@@ -220,6 +221,7 @@ class OrgNetworkService(TailnetLifecycle):
         self._discard_member_replicas = discard_member_replicas
         self._leave_authority_pin = leave_authority_pin
         self._leave_clear_redemption = leave_clear_redemption
+        self._leave_notice = leave_notice
         self._join_tokens = JoinTokenLedger(self._home / "org" / "join-consumed.json")
 
     @serialized_create

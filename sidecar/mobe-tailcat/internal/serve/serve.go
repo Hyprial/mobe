@@ -49,6 +49,10 @@ func Run(ctx context.Context, input io.Reader, output io.Writer, diag io.Writer)
 
 	descriptions := &admissionDescriptionBroker{writer: writer, pending: make(map[string]chan json.RawMessage)}
 	eng.AdmissionDescription = descriptions.read
+	eng.OrgLeaveNotice = func(spaceID string) {
+		logf("org-leave-notice received space=%q", spaceID)
+	}
+
 	lines := make(chan []byte)
 	scanErr := make(chan error, 1)
 	go scanLines(input, lines, scanErr, descriptions.consume)

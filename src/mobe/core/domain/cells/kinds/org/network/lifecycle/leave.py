@@ -157,6 +157,8 @@ def leave_org(
             _stale()
         operation = {"receipt": {**previous, "phase": "orgfs-pending", "confirmed": True}, "binding": binding}
         _save(path, operation)
+        if service._leave_notice is not None:
+            service._leave_notice(receipt["tailnetId"], receipt["spaceId"])
         return _finish(service, path, operation)
     if unchanged:
         return previous

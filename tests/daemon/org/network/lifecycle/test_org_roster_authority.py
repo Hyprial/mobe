@@ -448,6 +448,15 @@ def test_ipc_self_leave_offline_completes_without_a_replicating_request(
         assert [next(row.mode for row in rows if row.user == user) for rows in original_seats] == [
             "rw", "ro",
         ]
+        notices = []
+
+        def notify(tailnet_id, space_id):
+            notices.append((tailnet_id, space_id))
+            path, = (bob.mobe_home / "state" / "org" / "member-leave").glob("*.json")
+            assert json.loads(path.read_text())["receipt"]["phase"] == "orgfs-pending"
+            assert {space.space_id for space in member_fs.spaces()}.issuperset(spaces)
+
+        monkeypatch.setattr(bob, "_org_leave_notice", notify, raising=False)
         leave_path = f"directory/leaves/{BOB_OWNER}.json"
         member_fs = bob._require_orgfs_runtime().facade
         payload = b"one blob referenced by two local orgs"
@@ -493,6 +502,7 @@ def test_ipc_self_leave_offline_completes_without_a_replicating_request(
             receipt = ipc_org_leave(bob, confirm)
             assert receipt["phase"] == "complete"
             assert ipc_org_leave(bob, confirm) == receipt
+            assert notices == [(spaces[0], spaces[0])]
             assert org in ipc_org_list(bob, {})["leftOrgs"]
             remaining = {space.space_id for space in member_fs.spaces()}
             assert other_id in remaining

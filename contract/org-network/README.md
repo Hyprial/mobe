@@ -186,7 +186,9 @@ binding has changed since, is refused with `REMOVAL_CONFIRMATION_STALE`.
 A confirmed leave discards this node's local replicas of the org's directory
 and ACL spaces, records the org in `leftOrgs` and completes with
 `phase: complete`. If the discard is interrupted, the same confirmation finishes
-it, and the OrgFS runtime resumes it when it starts. A node that is the
+it, and the OrgFS runtime resumes it when it starts. After the confirmation is
+recorded, the node sends one departure notice to the pinned Tailnet authority,
+which only logs it; a failed notice does not fail the leave. A node that is the
 org's Tailnet authority, live or pinned, is refused with
 `LAST_AUTHORITY_REFUSED` ("Transfer the pinned Tailnet authority before
 leaving."). The organization owner is refused with the same code and must
