@@ -1,33 +1,45 @@
-"""Cross-owner relay uses the selected UID device and recovers its original receipt."""
+"""Adapter delivery, replay and failure across display-name and signed UID receivers."""
+
 
 from __future__ import annotations
 
 import threading
 from dataclasses import replace
+from typing import Any
+
+import pytest
 from unittest.mock import Mock
 
+from mobe.core.edge.adapters.platform.lark.outbound.sdk_base import LarkApiError, LarkSdkError
 from mobe.core.app.application import DaemonApplication
 from mobe.core.app.application.messaging.inbox_surface.send_targets import user
-from mobe.core.domain.messaging.user_delivery.actor import UserDeliveryActor
-from mobe.core.domain.messaging.user_delivery.receiver import ReceiverUserDelivery
-from mobe.core.edge.adapters.platform.lark.outbound.sdk_base import LarkApiError
-from mobe.core.edge.adapters.storage.user_delivery.ledger import UserDeliveryLedger
 from mobe.core.engine import AdmissionResult
+from mobe.core.domain.messaging.user_delivery.actor import UserDeliveryActor
+from mobe.core.edge.adapters.storage.user_delivery.ledger import UserDeliveryLedger
 from mobe.core.runtime.ports.interface import UserDeliveryRequest
+from mobe.core.domain.messaging.user_delivery.receiver import NO_USER_AGENT_TARGET_MESSAGE, ReceiverUserDelivery
 from mobe.kernel import ipc_errors
+from tests.daemon.conversations.user_target.user_target_support import boot_with_user_agent
+from tests.support.golden.app import ADAPTER, golden_daemon as golden_daemon
+from tests.support.identity.cell_push import (
+    edit_gateway,
+    fail_chats,
+    install_cell,
+    user_agent_cell,
+)
+
 from tests.support.user_cell.handoff_peer import IDENTITY
 from tests.support.user_cell.serving import selected_peer as selected_peer
 
-
 UID = IDENTITY.authority.removeprefix("user:")
+DM, GROUP = "oc_dm_chat", "oc_group_chat"
 SENDER = "agent:bob:bob-mac:helper"
 
 
-def _receiver(app):
+def _receiver(app, state_dir=None, *, owns=None):
     return ReceiverUserDelivery(
-        node_id=app.state_dir.name,
-        ledger=UserDeliveryLedger(app.state_dir / "user-deliveries.json"),
-        owns=lambda owner: user.accepts_owner_copy(app, owner),
+        node_id=app.state_dir.name, ledger=UserDeliveryLedger((state_dir or app.state_dir) / "user-deliveries.json"),
+        owns=owns or (lambda owner: user.accepts_owner_copy(app, owner)),
         owner_push=lambda request: user.push_owner_copy(app, request),
         owner_receipt=lambda request: user.original_owner_copy(app, request),
     )
@@ -38,6 +50,76 @@ def _request(owner=UID, key="xo-1"):
         message_id=f"m-{key}", idempotency_key=key, owner=owner, sender=SENDER,
         message="hello from bob", conversation_id="conv-xo", attempt_id=key,
     )
+
+
+def _booted(golden_daemon: Any, monkeypatch: pytest.MonkeyPatch, **cell: Any) -> Any:
+    booted = boot_with_user_agent(golden_daemon, monkeypatch)
+    edit_gateway(booted.app, defaultRoute="dm")
+    members = cell.pop("members", {"im": ADAPTER})
+    document = user_agent_cell(booted.app, members, **cell)
+    install_cell(booted.app, document)
+    booted.cell = document
+    return booted
+
+
+def _installed_name_receiver(scenario, golden_daemon, monkeypatch, state_dir):
+    cell = {}
+    if scenario == "empty":
+        cell["members"] = {}
+    elif scenario == "two-chats":
+        cell["connections"] = (
+            {"from": "im", "on": "user", "to": "im", "route": "group"},
+            {"from": "im", "on": "user", "to": "im", "route": "dm"},
+        )
+    booted = _booted(golden_daemon, monkeypatch, **cell)
+    app = booted.app
+    gateway = booted.daemon.gateway
+    receiver = _receiver(app, state_dir)
+    if scenario == "refused":
+        fail_chats(gateway, monkeypatch, {DM: LarkApiError("send message", 230002, "refused")})
+    elif scenario in ("unknown", "two-chats"):
+        chat = DM if scenario == "unknown" else GROUP
+        fail_chats(gateway, monkeypatch, {chat: LarkSdkError("returned no message id")})
+    elif scenario == "unreadable":
+        lookup = app._cell_runtime.lookup
+        monkeypatch.setattr(app._cell_runtime, "lookup", lambda key: None if key == booted.cell.cell_id else lookup(key))
+        receiver = _receiver(app, state_dir, owns=lambda owner: owner == app.owner)
+    elif scenario == "interrupted":
+        monkeypatch.setattr(user, "fold_outcomes", Mock(side_effect=RuntimeError("interrupted after post")))
+    return booted, receiver
+
+
+_REFUSED_TARGET = (False, ipc_errors.TARGET_UNRESOLVED, True, None)
+@pytest.mark.parametrize("scenario", [
+    "direct", "empty", "refused", "unknown", "two-chats", "unreadable", "interrupted",
+])
+def test_installed_display_name_delivery_after_receiver_restart(
+    scenario, golden_daemon, monkeypatch, tmp_path,
+):
+    booted, receiver = _installed_name_receiver(scenario, golden_daemon, monkeypatch, tmp_path)
+    request = _request(booted.app.owner)
+    first = receiver.handle(request)
+    assert (first.accepted, first.code, first.definitely_not_sent, first.native_message_id) == _REFUSED_TARGET
+    assert not first.duplicate
+    assert first.message == NO_USER_AGENT_TARGET_MESSAGE
+    assert "user proxy" not in first.message and "user-proxy" not in first.message
+
+    restarted = _receiver(booted.app, tmp_path, owns=receiver.owns)
+    assert restarted.ledger.get(request.idempotency_key) is None
+    replay = restarted.handle(replace(request, attempt_id="retry"))
+    assert replay == first
+    assert restarted.ledger.by_message_id(first.message_id) is None
+    assert booted.daemon.gateway.calls == []
+
+
+def test_without_a_user_agent_on_the_receiving_node_the_push_answers_nothing(
+    golden_daemon, monkeypatch
+) -> None:
+    from tests.daemon.conversations.bypass.bypass_support import boot
+
+    app = boot(golden_daemon, monkeypatch).app
+
+    assert app._push_owner_copy(_request(app.owner)) is None
 
 
 def test_receiving_device_posts_once_and_returns_original_after_restart(selected_peer, monkeypatch):
@@ -124,28 +206,27 @@ def test_lost_signed_reply_recovers_original_native_id_after_one_post(selected_p
 
 
 def test_slow_post_and_concurrent_retry_share_one_native_receipt(selected_peer, monkeypatch, actor_host):
-    peer = selected_peer
+    app, gateway, delivery = selected_peer.app, selected_peer.gateway, _request()
     entered, release = threading.Event(), threading.Event()
-    send_chat = peer.gateway.send_chat
+    submit = Mock(wraps=gateway.send_chat)
 
     def slow(chat_id, text, *, idempotency_key):
         entered.set()
         assert release.wait(5)
-        return send_chat(chat_id, text, idempotency_key=idempotency_key)
+        return submit(chat_id, text, idempotency_key=idempotency_key)
 
-    monkeypatch.setattr(peer.gateway, "send_chat", slow)
-    actor = UserDeliveryActor(_receiver(peer.app), actor_host=actor_host)
-    request = _request()
+    monkeypatch.setattr(gateway, "send_chat", slow)
+    actor = UserDeliveryActor(_receiver(app), actor_host=actor_host)
     try:
-        assert actor.admit(request) is AdmissionResult.ACCEPTED
+        assert actor.admit(delivery) is AdmissionResult.ACCEPTED
         assert entered.wait(4)
-        assert actor.receipt(request.attempt_id, sender=SENDER) is None
-        assert actor.admit(replace(request, attempt_id="retry")) is AdmissionResult.ACCEPTED
+        assert actor.receipt(delivery.attempt_id, sender=SENDER) is None
+        assert actor.admit(replace(delivery, attempt_id="retry")) is AdmissionResult.ACCEPTED
     finally:
         release.set()
         assert actor.close(5)
 
-    first = actor.receipt(request.attempt_id, sender=SENDER)
+    first = actor.receipt(delivery.attempt_id, sender=SENDER)
     assert first is not None and first.accepted and first.native_message_id == "posted-1"
     assert actor.receipt("retry", sender=SENDER) == replace(first, duplicate=True)
-    assert peer.gateway.count() == 1
+    submit.assert_called_once()
