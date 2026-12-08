@@ -66,6 +66,7 @@ from mobe import __version__
 from mobe.core.app.onboarding.runtime import BootstrapRuntime
 from mobe.core.edge.api.request_catalog.onboarding import CallContext, Surface
 from mobe.core.edge.api.request_catalog.onboarding.specs import AUTH_OPERATION_GET_SPEC
+from mobe.identity import HttpTransport
 from mobe.kernel import (
     DaemonRequestError,
     ipc_errors,
@@ -236,7 +237,8 @@ class BootstrapDispatcher:
                 caller="local-bootstrap",
             )
             gateway = BootstrapOnboardingGateway(
-                runtime=runtime, **dict(gateway_options or {})
+                runtime=runtime,
+                **{"transport": HttpTransport(), **dict(gateway_options or {})},
             )
             app.install_onboarding(gateway)
             dispatcher = cls(app=app, runtime=runtime, context=context, policy=policy)
