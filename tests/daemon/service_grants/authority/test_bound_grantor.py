@@ -7,7 +7,7 @@ import pytest
 from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
 from mobe.core.domain.cells.service_grants import service as grant_service
 from mobe.kernel import DaemonRequestError, ipc_errors
-from tests.daemon.service_grants.binding import SUBJECTS
+from tests.daemon.service_grants.binding import SUBJECTS, commit_login
 from tests.daemon.service_grants.fixes.test_ipc_hardening import _publish_local_device, routed as routed
 from tests.daemon.service_grants.test_service_grants_core import ORG, _write_user_provider
 
@@ -221,3 +221,18 @@ def test_renewal_stops_revoking_duplicates_when_grantor_logs_out(routed, monkeyp
     assert refused.value.code == ipc_errors.SERVICE_NOT_AUTHORIZED
     assert store.read_service_grant(ORG, "alice", original) == document
     assert sum(store.read_service_grant(ORG, "alice", gid)["revokedAtMs"] is not None for gid in duplicates) == 1
+
+
+def test_same_account_relogin_during_key_read_cannot_publish(routed, monkeypatch):
+    app, store = routed["app"], routed["store"]
+    _publish_local_device(routed)
+
+    def relogin(*_args):
+        commit_login(app.mobe_home, 2)
+        return b"isolated-key"
+
+    monkeypatch.setattr(grant_service, "_read_secret", relogin)
+    with pytest.raises(DaemonRequestError) as refused:
+        app.handle("service.grant", PARAMS)
+    assert refused.value.code == ipc_errors.SERVICE_NOT_AUTHORIZED
+    assert store.list_service_grants(ORG) == []

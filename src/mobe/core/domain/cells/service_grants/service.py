@@ -220,7 +220,7 @@ class ServiceGrantService:
         owner: str,
         local_device_id: str,
         lookup_exposure: Callable[[int], ExposureRef | None],
-        bound_grantor: Callable[[str], tuple[str, str] | None] | None = None,
+        bound_grantor: Callable[[str], tuple[str, str, int] | None] | None = None,
         now_ms: Callable[[], int] | None = None,
         logger: Callable[..., None] | None = None,
         status: Callable[[], Mapping[ServiceGrantOrigin, Mapping[str, Any]]] | None = None,
@@ -237,7 +237,7 @@ class ServiceGrantService:
         self._logger = logger
         self._status = status
 
-    def _require_bound_grantor(self, expected: tuple[str, str] | None = None) -> tuple[str, str]:
+    def _require_bound_grantor(self, expected: tuple[str, str, int] | None = None) -> tuple[str, str, int]:
         current = self._bound_grantor(self._owner) if self._bound_grantor is not None else None
         if current is None or (expected is not None and current != expected):
             raise DaemonRequestError(ipc_errors.SERVICE_NOT_AUTHORIZED, "grantor has no matching login binding")
@@ -457,7 +457,7 @@ class ServiceGrantService:
         }
 
     def _current(
-        self, org: str, *, port: int, kind: str | None, recipient: GrantRecipient | str, now: int, grantor: tuple[str, str]
+        self, org: str, *, port: int, kind: str | None, recipient: GrantRecipient | str, now: int, grantor: tuple[str, str, int]
     ) -> ServiceGrant | None:
         """The effective grant to rewrite for this target; extra ones a race left are revoked."""
 
@@ -490,7 +490,7 @@ class ServiceGrantService:
                 "revoke grants you no longer use; they are deleted 7 days later",
             )
 
-    def _clean(self, org: str, now: int, *, grantor: tuple[str, str] | None = None) -> None:
+    def _clean(self, org: str, now: int, *, grantor: tuple[str, str, int] | None = None) -> None:
         """Delete long-dead documents; an implicit cleanup must still match the initiating grantor."""
 
         try:
@@ -551,7 +551,7 @@ class ServiceGrantService:
         self._clean(org, self._now_ms())
         return result
 
-    def _revoke(self, org: str, grant_id: str, *, grantor: tuple[str, str] | None = None) -> dict[str, Any]:
+    def _revoke(self, org: str, grant_id: str, *, grantor: tuple[str, str, int] | None = None) -> dict[str, Any]:
         try:
             raw_doc = self._store.read_service_grant(org, self._owner, grant_id)
             exists = raw_doc is not None or self._store.service_grant_exists(
