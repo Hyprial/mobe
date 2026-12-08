@@ -7,25 +7,10 @@ import pytest
 from mobe.core.app.identity.impl.alias_resolver import (
     AliasResolver, PeopleDirectoryAliasSource, StaticAliasSource, VerifiedPeopleBinding,
 )
-from mobe.identity import OIDC_IDENTITY_MODE
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.conversations.bypass.bypass_support import boot, settle, stored
+from tests.daemon.conversations.user_target.user_target_support import BOUND_TARGET as TARGET, pin_owner
 from tests.support.golden.app import ADAPTER, ALPHA, OWNER, OWNER_UID, golden_daemon as golden_daemon
-
-ISSUER = "https://issuer.test"
-TARGET = "user:u." + OWNER_UID
-
-
-def _pin(app, monkeypatch, owner=OWNER):
-    monkeypatch.setattr(app, "owner", owner)
-    monkeypatch.setattr(app, "user_issuer", ISSUER)
-    settings = app.mobe_home / "settings.json"
-    data = json.loads(settings.read_text()) if settings.exists() else {}
-    data.update(owner=owner, userId=OWNER_UID, identityMode=OIDC_IDENTITY_MODE, identityIssuer=ISSUER,
-                homeAccount={"issuer": ISSUER, "owner": owner, "userId": OWNER_UID})
-    settings.write_text(json.dumps(data))
-    return settings
-
 
 def _params(key):
     return {"from": ALPHA, "message": "hello", "summary": "hello", "idempotencyKey": key}
@@ -34,7 +19,7 @@ def _params(key):
 def test_durable_local_receipt_and_history_survive_owner_rename(golden_daemon, monkeypatch):
     booted = boot(golden_daemon, monkeypatch)
     app = booted.app
-    _pin(app, monkeypatch)
+    pin_owner(app, monkeypatch)
 
     def send(selection, key):
         return app._send_local_user_message(selection, {**_params(key), "from": f"adapter:lark:{ADAPTER}"})
@@ -47,7 +32,7 @@ def test_durable_local_receipt_and_history_survive_owner_rename(golden_daemon, m
     assert settle(booted).sources(entry["messageId"]) == ["inbox", "sender_copies"]
     assert not app._inbox.pending_messages(TARGET)
 
-    _pin(app, monkeypatch, "renamed")
+    pin_owner(app, monkeypatch, "renamed")
     for choice in ("renamed", TARGET):
         replay = send(choice, "same-operation")
         assert replay["deliveries"] == first["deliveries"]
@@ -63,7 +48,7 @@ def test_durable_local_receipt_and_history_survive_owner_rename(golden_daemon, m
 @pytest.mark.parametrize("choice", ["guest-12345678", "user:u.invalid", "user:u.ou_" + "a" * 32, "user:op"])
 def test_unresolved_selection_has_no_delivery(golden_daemon, monkeypatch, choice):
     booted = boot(golden_daemon, monkeypatch)
-    _pin(booted.app, monkeypatch)
+    pin_owner(booted.app, monkeypatch)
     peer = PeopleDirectoryAliasSource(
         lambda: [{"user": choice}], verify=lambda row: VerifiedPeopleBinding(choice, OWNER_UID),
     )
@@ -78,7 +63,7 @@ def test_unresolved_selection_has_no_delivery(golden_daemon, monkeypatch, choice
 def test_two_verified_subjects_with_same_name_are_ambiguous(golden_daemon, monkeypatch):
     booted = boot(golden_daemon, monkeypatch)
     app = booted.app
-    _pin(app, monkeypatch)
+    pin_owner(app, monkeypatch)
     peer = PeopleDirectoryAliasSource(lambda: [{"user": OWNER}],
                                      verify=lambda row: VerifiedPeopleBinding(OWNER, "ou_" + "d" * 32))
     monkeypatch.setattr(app, "_alias_resolver", AliasResolver(StaticAliasSource(), sources=[peer]))
@@ -94,7 +79,7 @@ def test_two_verified_subjects_with_same_name_are_ambiguous(golden_daemon, monke
 def test_pinned_identity_mismatch_refuses_even_an_exact_uid(golden_daemon, monkeypatch, field, value):
     booted = boot(golden_daemon, monkeypatch)
     app = booted.app
-    settings = _pin(app, monkeypatch)
+    settings = pin_owner(app, monkeypatch)
     data = json.loads(settings.read_text())
     data["homeAccount"][field] = value
     settings.write_text(json.dumps(data))
@@ -107,7 +92,7 @@ def test_pinned_identity_mismatch_refuses_even_an_exact_uid(golden_daemon, monke
 
 def test_public_send_cannot_select_the_internal_uid_path(golden_daemon, monkeypatch):
     booted = boot(golden_daemon, monkeypatch)
-    _pin(booted.app, monkeypatch)
+    pin_owner(booted.app, monkeypatch)
     answer = booted.app.handle("message.send", {**_params("public"), "to": [TARGET]})
     assert answer["deliveries"][0]["target"] == TARGET
     assert booted.daemon.user_delivery.requests or not answer["ok"]
@@ -120,7 +105,7 @@ def test_pending_uid_receipts_survive_binding_loss_and_retry_eviction(golden_dae
 
     booted = boot(golden_daemon, monkeypatch, user_agent=legacy_agent)
     app = booted.app
-    settings = _pin(app, monkeypatch)
+    settings = pin_owner(app, monkeypatch)
     settle(booted)
     ids = {
         app._send_local_user_message(TARGET, {**_params(key), "from": f"adapter:lark:{ADAPTER}"})["messageId"]

@@ -4,17 +4,22 @@ Item 5: a failed acknowledgement (a refusal, or the daemon still restoring)
 is remembered by row and retried on later passes; no pass rescans the inbox
 feed from position 0, and the failures count toward the recorder's backoff.
 
-Item 6: while the observer cannot know what it awaits yet (no user agent on
-this node at the first pass), the replay of already recorded rows is not
-marked done; it runs once the principal is known.
+The observer waits for the serving UID binding, not a hidden Agent. A temporary
+loss of that binding does not acknowledge a row or exhaust its retry budget.
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
+
+import pytest
+
 from mobe.kernel import ipc_errors
 from tests.daemon.conversations.user_target.user_target_support import (
-    boot_with_user_agent,
+    BOUND_TARGET,
+    boot_with_bound_owner,
     operator_send,
+    pin_owner,
 )
 from tests.support.golden.app import ALPHA, OWNER_USER, golden_daemon as golden_daemon
 
@@ -27,8 +32,12 @@ def _reply(app, message_id: str) -> str:
     })["replyMessageId"]
 
 
+def _question(app, key):
+    return operator_send(app, ALPHA, key, sender=BOUND_TARGET)["messageId"]
+
+
 def _pending(app) -> list[str]:
-    return [m.message_id for m in app._inbox.pending_messages(OWNER_USER)]
+    return [m.message_id for m in app._inbox.pending_messages(BOUND_TARGET)]
 
 
 def _drain(recorder) -> None:
@@ -53,10 +62,10 @@ def _feed_reads(monkeypatch, recorder) -> list[tuple[str, int]]:
 def test_a_failing_ack_is_retried_by_row_with_backoff_and_no_rescan(
     golden_daemon, monkeypatch
 ) -> None:
-    booted = boot_with_user_agent(golden_daemon, monkeypatch)
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
     app, recorder = booted.app, booted.recorder
     _drain(recorder)
-    reply_id = _reply(app, operator_send(app, ALPHA, "restoring-ack")["messageId"])
+    reply_id = _reply(app, _question(app, "restoring-ack"))
     real_handle = app.handle
     refusals: list[str] = []
 
@@ -85,10 +94,10 @@ def test_a_failing_ack_is_retried_by_row_with_backoff_and_no_rescan(
 def test_a_row_acknowledged_elsewhere_is_dropped_from_the_retry(
     golden_daemon, monkeypatch
 ) -> None:
-    booted = boot_with_user_agent(golden_daemon, monkeypatch)
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
     app, recorder = booted.app, booted.recorder
     _drain(recorder)
-    reply_id = _reply(app, operator_send(app, ALPHA, "acked-elsewhere")["messageId"])
+    reply_id = _reply(app, _question(app, "acked-elsewhere"))
     real_handle = app.handle
     acks: list[str] = []
 
@@ -100,7 +109,7 @@ def test_a_row_acknowledged_elsewhere_is_dropped_from_the_retry(
 
     monkeypatch.setattr(app, "handle", refuse)
     assert recorder.run_once().failed is True
-    real_handle("message.ack", {"from": OWNER_USER, "messageId": reply_id},
+    real_handle("message.ack", {"from": BOUND_TARGET, "messageId": reply_id},
                 _trusted_message_origin="daemon")
 
     assert recorder.run_once().failed is False
@@ -109,23 +118,25 @@ def test_a_row_acknowledged_elsewhere_is_dropped_from_the_retry(
 
 
 def test_replay_waits_until_the_principal_is_known(golden_daemon, monkeypatch) -> None:
-    booted = boot_with_user_agent(golden_daemon, monkeypatch)
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
     app, recorder = booted.app, booted.recorder
     observer = recorder._observer
     monkeypatch.setattr(recorder, "_observer", None)
-    reply_id = _reply(app, operator_send(app, ALPHA, "early-replay")["messageId"])
+    reply_id = _reply(app, _question(app, "early-replay"))
     _drain(recorder)
     assert _pending(app) == [reply_id]
     monkeypatch.setattr(recorder, "_observer", observer)
     monkeypatch.setattr(recorder, "_replayed", False)
-    principal = observer._principal
-    monkeypatch.setattr(observer, "_principal", lambda: None)
-
+    with monkeypatch.context() as lost:
+        lost.setattr(app, "user_issuer", None)
+        recorder.run_once()
+        assert _pending(app) == [reply_id]
+        assert not recorder._replayed
     recorder.run_once()
-    assert _pending(app) == [reply_id]
-    monkeypatch.setattr(observer, "_principal", principal)
+    assert recorder._replayed
+    reads = _feed_reads(monkeypatch, recorder)
     recorder.run_once()
-
+    assert all(after > 0 for _, after in reads), reads
     assert _pending(app) == []
 
 
@@ -142,10 +153,10 @@ def test_a_permanently_refused_ack_gives_up_after_the_attempt_cap(
 ) -> None:
     from mobe.core.domain.messaging.conversations.record import recorder as recorder_module
 
-    booted = boot_with_user_agent(golden_daemon, monkeypatch)
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
     app, recorder = booted.app, booted.recorder
     _drain(recorder)
-    reply_id = _reply(app, operator_send(app, ALPHA, "never-acked")["messageId"])
+    reply_id = _reply(app, _question(app, "never-acked"))
     real_handle = app.handle
     acks: list[str] = []
 
@@ -173,10 +184,10 @@ def test_a_permanently_refused_ack_gives_up_after_the_attempt_cap(
 def test_a_long_restore_does_not_use_up_the_attempt_cap(golden_daemon, monkeypatch) -> None:
     from mobe.core.domain.messaging.conversations.record import recorder as recorder_module
 
-    booted = boot_with_user_agent(golden_daemon, monkeypatch)
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
     app, recorder = booted.app, booted.recorder
     _drain(recorder)
-    reply_id = _reply(app, operator_send(app, ALPHA, "long-restore")["messageId"])
+    reply_id = _reply(app, _question(app, "long-restore"))
     real_handle = app.handle
     restoring = recorder_module.OBSERVER_ATTEMPT_MAX + 3
     refusals: list[str] = []
@@ -194,3 +205,83 @@ def test_a_long_restore_does_not_use_up_the_attempt_cap(golden_daemon, monkeypat
 
     assert refusals == [reply_id] * restoring
     assert _pending(app) == []
+
+
+@pytest.mark.parametrize("receipt", ["legacy", "other-uid", "placeholder", "sender-copy"])
+def test_recorder_never_acknowledges_unowned_or_incomplete_rows(golden_daemon, monkeypatch, receipt):
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
+    app, recorder = booted.app, booted.recorder
+    message_id = _reply(app, _question(app, "inspect-before-ack"))
+    page = app._inbox.interaction_rows_after("inbox", 0, limit=32)
+    row, = (item for item in page.rows if item.message.message_id == message_id)
+    if receipt in {"legacy", "other-uid"}:
+        recipient = OWNER_USER if receipt == "legacy" else "user:u.ou_" + "d" * 32
+        row = replace(row, message=replace(row.message, recipient=recipient))
+    elif receipt == "sender-copy":
+        row = replace(row, source="sender_copies")
+    with monkeypatch.context() as unused:
+        unused.setattr(app, "handle", lambda *a, **kw: pytest.fail("unexpected ack"))
+        recorder._observer.recorded(row, intact=receipt != "placeholder")
+    assert _pending(app) == [message_id]
+
+
+def test_binding_recovery_finds_pending_rows_evicted_from_the_bounded_retry_buffer(golden_daemon, monkeypatch):
+    from mobe.core.domain.messaging.conversations.record import recorder as recorder_module
+
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
+    app, recorder = booted.app, booted.recorder
+    _drain(recorder)
+    ids = {_reply(app, _question(app, key)) for key in ("before-logout-a", "before-logout-b")}
+    monkeypatch.setattr(recorder_module, "OBSERVER_RETRY_MAX", 1)
+    with monkeypatch.context() as lost:
+        lost.setattr(app, "user_issuer", None)
+        recorder.run_once()
+        assert len(recorder._observe_retry) <= 1
+        assert set(_pending(app)) == ids
+    _drain(recorder)
+    assert _pending(app) == []
+    assert not recorder._observe_retry and recorder._replayed
+
+
+def test_binding_lost_at_ack_leaves_intact_row_pending_until_binding_returns(golden_daemon, monkeypatch):
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
+    app, recorder = booted.app, booted.recorder
+    _drain(recorder)
+    reply_id = _reply(app, _question(app, "logout-at-ack"))
+    original = app.handle
+
+    def logout_at_ack(method, params, **kwargs):
+        if method == "message.ack":
+            with monkeypatch.context() as lost:
+                lost.setattr(app, "user_issuer", None)
+                return original(method, params, **kwargs)
+        return original(method, params, **kwargs)
+
+    with monkeypatch.context() as change:
+        change.setattr(app, "handle", logout_at_ack)
+        assert recorder.run_once().failed
+    assert _pending(app) == [reply_id]
+    _drain(recorder)
+    assert _pending(app) == []
+
+
+def test_already_recording_recorder_retains_an_intact_row_across_binding_loss(golden_daemon, monkeypatch):
+    from mobe.core.domain.messaging.conversations.record.recorder import OBSERVER_ATTEMPT_MAX
+
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
+    app, recorder = booted.app, booted.recorder
+    _drain(recorder)
+    reply_id = _reply(app, _question(app, "lose-binding"))
+    settings = pin_owner(app, monkeypatch)
+    original = settings.read_bytes()
+    settings.write_text("{}")
+    events = _log_events(monkeypatch, recorder)
+    for _ in range(OBSERVER_ATTEMPT_MAX + 2):
+        recorder.run_once()
+        assert _pending(app) == [reply_id]
+    assert not any(event == "conversation.observer_gave_up" for event, _ in events)
+    reads = _feed_reads(monkeypatch, recorder)
+    settings.write_bytes(original)
+    _drain(recorder)
+    assert _pending(app) == []
+    assert all(after > 0 for _, after in reads), reads

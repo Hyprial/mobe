@@ -123,6 +123,7 @@ from mobe.core.app.application.messaging.visibility import (
     _message_origin,
     report_unparsable_platform_created_at,
 )
+from .send_targets.uid import inbox_route
 from mobe.core.edge.api.ipc.params import (
     JsonObject,
     _optional_string_param,
@@ -492,15 +493,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
                     else {}
                 ),
             )
-            if local_uid:
-                if self._bound_inbox_uid() != local_uid.removeprefix("user:"):
-                    raise DaemonRequestError(ipc_errors.TARGET_UNRESOLVED, "local user binding changed")
-                registration = self._local_delivery.register_actor(local_uid)
-                try:
-                    result = self._inbox.submit(message)
-                finally:
-                    registration.close()
-            else:
+            with inbox_route(self, target, bound_target=local_uid):
                 result = self._inbox.submit(message)
             if result.accepted and not user_queued:
                 self._wake_dormant_agent(target, reason="pending-work")
