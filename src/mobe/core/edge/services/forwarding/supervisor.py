@@ -24,7 +24,7 @@ from mobe.kernel import (
     PROCESS_LIFECYCLE,
     SupervisionPolicy,
 )
-from mobe.kernel import ActorSpec, AdmissionResult
+from mobe.kernel import ActorSpec, AdmissionResult, fsync_directory
 from mobe.core.app.bootstrap.discovery import ForwardingEndpoints, ForwardingExposureControl
 
 from .authority import ExposureControl
@@ -468,6 +468,25 @@ class ForwardingSidecarSupervisor:
         if backend is None:
             raise ForwardingSidecarError("forwarding sidecar is not running")
         return backend.controller.peer_key(address)
+
+    @staticmethod
+    def org_leave_authority_pin(home, tailnet_id: str) -> str | None:
+        from .membership.settings import tailnet_settings
+
+        pin = tailnet_settings(home)["authorities"].get(tailnet_id)
+        if isinstance(pin, dict) and isinstance(pin.get("deviceId"), str):
+            return pin["deviceId"]
+        return None
+
+    @staticmethod
+    def org_leave_clear_redemption(home, tailnet_id: str) -> None:
+        from .membership.migration import clear_degraded_redemption, receipt_path
+
+        path = receipt_path(home, tailnet_id)
+        if path.exists():
+            path.unlink()
+            fsync_directory(path.parent)
+        clear_degraded_redemption(home, tailnet_id=tailnet_id)
 
     def membership_request(
         self, op: str, params: Mapping[str, Any], *, timeout: float | None = None

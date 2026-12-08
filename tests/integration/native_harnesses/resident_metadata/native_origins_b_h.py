@@ -440,4 +440,6 @@ NATIVE_ORIGINS_PART = {
     "core/edge/adapters/storage/replicated_spaces/storage/owner_records.py": ("resident", ("new-module: read and create immutable owner-home device files",)),
     "core/app/composition/cell_delivery/records.py": ("resident", ("new-module: persist and verify owner device events in User Cell homes",)),
     "core/app/application/netendpoints/org_admission.py": ("resident", ("new-module: serve and install OrgFS admission descriptions over the fixed Tailcat authority",)),
+    "core/domain/cells/kinds/org/network/lifecycle/leave.py": ("resident", ("new-module: member self-departure confirmation, journal and local recovery for org leave",)),
+    "core/edge/adapters/storage/replicated_spaces/composition/member_departure/__init__.py": ("resident", ("new-module: OrgFS runtime discard of a left org's directory and ACL replicas, with restart resume",)),
 }

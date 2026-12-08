@@ -501,6 +501,12 @@ class _ForwardingOpsMixin:
 
         process_leave_requests_for_app(self)
 
+    def _org_leave_authority_pin(self, tailnet_id: str) -> str | None:
+        return ForwardingSidecarSupervisor.org_leave_authority_pin(self.mobe_home, tailnet_id)
+
+    def _org_leave_clear_redemption(self, tailnet_id: str) -> None:
+        ForwardingSidecarSupervisor.org_leave_clear_redemption(self.mobe_home, tailnet_id)
+
     def _retry_degraded_redemption_throttled(self) -> None:
         """Finish a degraded pending invite redemption once its backoff allows.
 
