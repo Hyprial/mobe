@@ -244,7 +244,10 @@ def test_help_inventory_matches_registered_top_level_tree() -> None:
     assert "set" in routine.commands
     user = root.commands["user"]
     assert hasattr(user, "commands")
-    assert {"add", "key", "list", "provider", "show"} == set(user.commands)
+    assert {"add", "key", "list", "show"} == set(user.commands)
+    provider = root.commands["provider"]
+    assert hasattr(provider, "commands")
+    assert {"list", "login", "logout"} == set(provider.commands)
     key = user.commands["key"]
     assert hasattr(key, "commands")
     assert set(key.commands) == {"renew", "revoke", "rotate", "status"}

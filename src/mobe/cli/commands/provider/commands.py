@@ -1,8 +1,28 @@
-"""Operator CLI for the model account requests."""
+# Decision record (C1, provider-magpie line, 2026-12-08):
+# - ``mobe provider`` replaces ``mobe user provider``; the old family is deleted
+#   without an alias (t1rd ruling 2026-12-08).  The daemon owns every account
+#   operation; this module only builds the request and renders the answer.
+# - A key never reaches argv.  A terminal gets a hidden prompt naming the
+#   provider; a pipe needs ``--stdin`` and the shared one-line reader.  The hidden
+#   answer is checked by the same rules as stdin (non-empty, at most
+#   OWNER_SECRET_CAP_BYTES UTF-8 bytes, no line break).
+# - The worker-shell refusal runs before any request and before reading stdin,
+#   for every command here.
+# - The shared helpers stay in ``agent/provider/commands.py``: moving them would
+#   add a new dynamic-method row to the daemon-request architecture baseline,
+#   which may only shrink.  ``mobe agent provider`` stays until the
+#   ``agent.provider.*`` methods are retired (pending owner approval).
+"""``mobe provider list|login|logout``: the model accounts in the gateway."""
+
+from __future__ import annotations
+
+from getpass import getpass
+from typing import Any
 
 import typer
 
 from mobe.cli.commands.agent.provider.commands import (
+    OWNER_SECRET_CAP_BYTES,
     read_owner_secret,
     run_owner_key_request,
 )
@@ -10,10 +30,10 @@ from mobe.cli.commands.common.groups import group
 from mobe.cli.output import confirm
 from mobe.error import codes
 
-provider_app = group(help="Manage model service accounts.", no_args_is_help=True)
+provider_app = group(help="Manage model service accounts and keys.", no_args_is_help=True)
 
 
-def _render_list(data):
+def _render_list(data: dict[str, Any]) -> str:
     lines = []
     for row in data["providers"]:
         lines.append(row["provider"] + (" (disabled)" if not row["enabled"] else ""))
@@ -24,6 +44,28 @@ def _render_list(data):
                     + (" (disabled)" if not item["enabled"] else "")
                 )
     return "\n".join(lines) or "No model providers configured."
+
+
+def _read_key(services: Any, provider: str, *, from_stdin: bool) -> str:
+    if from_stdin:
+        return read_owner_secret(services, requested=True, flag="--stdin")
+    if not services._stdin_isatty():
+        raise services.CliError(
+            codes.INVALID_ARGUMENT,
+            "stdin is not a terminal; pass --stdin to read the API key from it",
+        )
+    answer = getpass(f"API key for {provider} (input hidden): ")
+    if (
+        not answer
+        or len(answer.encode("utf-8")) > OWNER_SECRET_CAP_BYTES
+        or "\n" in answer
+        or "\r" in answer
+    ):
+        raise services.CliError(
+            codes.INVALID_ARGUMENT,
+            f"the API key must be one non-empty line of at most {OWNER_SECRET_CAP_BYTES} bytes",
+        )
+    return answer
 
 
 @provider_app.command("list")
@@ -47,25 +89,20 @@ def login(
     provider: str = typer.Argument(
         ..., help="Gateway preset ID or configured provider ID."
     ),
-    api_key_stdin: bool = typer.Option(
-        False, "--api-key-stdin", help="Read one API key from non-interactive stdin."
+    from_stdin: bool = typer.Option(
+        False, "--stdin", help="Read one API key line from non-interactive stdin."
     ),
     json_output: bool = typer.Option(False, "--json", help="Print the result as JSON."),
 ) -> None:
-    """Import one API key from non-TTY stdin, creating its preset on first use."""
-
-    def build(services):
-        return {
-            "provider": provider,
-            "kind": "api-key",
-            "secret": read_owner_secret(
-                services, requested=api_key_stdin, flag="--api-key-stdin"
-            ),
-        }
+    """Add an API key from a hidden prompt or from one stdin line with --stdin."""
 
     run_owner_key_request(
         "user.provider.login",
-        build,
+        lambda services: {
+            "provider": provider,
+            "kind": "api-key",
+            "secret": _read_key(services, provider, from_stdin=from_stdin),
+        },
         lambda data: f"{data['provider']} {data['state']}",
         json_output,
     )
@@ -89,7 +126,7 @@ def logout(
 ) -> None:
     """Remove a single key or subscription account from a provider."""
 
-    def build(services):
+    def build(services: Any) -> dict[str, Any]:
         if (key_id is None) == (account_id is None):
             raise services.CliError(
                 codes.INVALID_ARGUMENT,
