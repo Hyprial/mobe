@@ -1,4 +1,4 @@
-'Layer-1 client-side contract: the Channel owner fence vs marker environments.\n\nSibling of tests/daemon/sessions/test_session_carrier_protocol_contract.py: same layer (no\nreal TUI, no PTY, no terminal), but pinned on the *client* side of the carrier\n(``mobe.mcp.channel``) instead of the daemon-side verdicts.\n\nThe defect this file pinned (measured on Darwin, E2E-008/E2E-010 family): the\nmanaged-launch owner fence compared a process-birth marker captured by the\nlauncher (``mobe agent start`` / the probe) against markers re-read by the stdio\nchild. On macOS the marker came from ``ps -o lstart=``, whose output is\n**local-time text** -- it changes with the reader\'s TZ/LC environment:\n\n    $ ps -o lstart= -p $$                      -> Tue Aug 18 11:56:43 2026\n    $ TZ=UTC ps -o lstart= -p $$               -> Tue Aug 18 03:56:43 2026\n    $ TZ=America/New_York ps -o lstart= -p $$  -> Mon Aug 17 23:56:43 2026\n\nThe launcher and the Claude-Code-spawned child do not share one environment\n(GUI-launched apps carry no shell TZ; Claude Code sanitizes what it passes to\nMCP children), so the same live owner read as two different "identities".\nThe fence then classified IDENTITY_MISMATCH, and after the grace window it\nunregistered and force-exited a child whose owner was still alive -- the\n"Channel client exited before current-generation confirmation" /\n"CC TUI exited before registration" symptom.\n\nThe fix this file now guards:\n\n* markers are **multi-component** (``scheme:value`` joined by ``;``) and every\n  component source is environment-invariant (native ``proc_pidinfo`` start\n  time on Darwin, procfs ticks on Linux, and a TZ/LC-pinned ps fallback), so\n  the marker is a function of the process birth alone;\n* comparison is **component-wise**: shared precise Darwin births must agree; otherwise compatible\n  shared components preserve legacy matching, and no shared component -- including "could not read" -- is UNKNOWN (fail-safe),\n  never mismatch evidence. "Unreadable" and "different" travel different\n  paths: the first must not reap a live owner, the second must.\n\nThe session-level test drives the exact production wiring\n(``run_channel_session`` over in-memory MCP streams, a fake daemon on a real\nUnix socket -- the harness from tests/daemon/channels/mcp/lifecycle/test_mcp_channel_restart.py) with a\ngenuinely alive owner; the unit-level tests pin marker stability across\nTZ/LC environments and the unreadable-vs-mismatch verdict split.\n'
+'Layer-1 client-side contract: the Channel owner fence vs marker environments.\n\nSibling of tests/daemon/sessions/test_session_carrier_protocol_contract.py: same layer (no\nreal TUI, no PTY, no terminal), but pinned on the *client* side of the carrier\n(``mobe.mcp.channel``) instead of the daemon-side verdicts.\n\nThe defect this file pinned (measured on Darwin, E2E-008/E2E-010 family): the\nmanaged-launch owner fence compared a process-birth marker captured by the\nlauncher (``mobe agent start`` / the probe) against markers re-read by the stdio\nchild. On macOS the marker came from ``ps -o lstart=``, whose output is\n**local-time text** -- it changes with the reader\'s TZ/LC environment:\n\n    $ ps -o lstart= -p $$                      -> Tue Aug 18 11:56:43 2026\n    $ TZ=UTC ps -o lstart= -p $$               -> Tue Aug 18 03:56:43 2026\n    $ TZ=America/New_York ps -o lstart= -p $$  -> Mon Aug 17 23:56:43 2026\n\nThe launcher and the Claude-Code-spawned child do not share one environment\n(GUI-launched apps carry no shell TZ; Claude Code sanitizes what it passes to\nMCP children), so the same live owner read as two different "identities".\nThe fence then classified IDENTITY_MISMATCH, and after the grace window it\nunregistered and force-exited a child whose owner was still alive -- the\n"Channel client exited before current-generation confirmation" /\n"CC TUI exited before registration" symptom.\n\nThe fix this file now guards:\n\n* markers are **multi-component** (``scheme:value`` joined by ``;``) and every\n  component source is environment-invariant (native ``proc_pidinfo`` start\n  time on Darwin, procfs ticks on Linux, and a TZ/LC-pinned ps fallback), so\n  the marker is a function of the process birth alone;\n* comparison is **component-wise**: shared precise Darwin births must agree; otherwise compatible\n  shared components preserve legacy matching, and no shared component -- including "could not read" -- is UNKNOWN (fail-safe),\n  never mismatch evidence. "Unreadable" and "different" travel different\n  paths: the first must not reap a live owner, the second must.\n\nThe session-level test drives the exact production wiring\n(``run_channel_session`` over in-memory MCP streams, a fake daemon on a real\nUnix socket -- the harness from tests/daemon/channels/mcp/lifecycle/test_mcp_channel_restart.py) with a\ngenuinely alive owner; the unit-level tests pin marker stability across\nTZ/LC environments and the unreadable-vs-mismatch verdict split.\n\nS9 decision: the Channel runs in member mode only, so the session-level test\nhands it a member report double and waits for the member hello; member mode\nnever unregisters, so only the reaper verdict is asserted.\n'
 
 from __future__ import annotations
 
@@ -33,6 +33,7 @@ from mobe.core.edge.api.mcp.channel.ownership import (
     _OwnerProcessStatus,
     _read_process_identity,
 )
+from tests.daemon.channels.member_rig import HELLO, FakeMemberReports
 
 
 class FakeDaemon:
@@ -98,14 +99,6 @@ class FakeDaemon:
             conn.close()
 
     def _dispatch(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
-        if method == "session.register":
-            return {"ok": True, "registered": True, "actor": params.get("actor")}
-        if method == "session.refresh":
-            return {"ok": True, "refreshed": True, "actor": params.get("actor")}
-        if method == "session.heartbeat":
-            return {"ok": True, "alive": True, "actor": params.get("actor")}
-        if method == "session.unregister":
-            return {"ok": True, "unregistered": True, "actor": params.get("actor")}
         if method == "message.pending.list":
             return {"ok": True, "messages": [dict(item) for item in self.pending]}
         if method == "message.pending.batch":
@@ -214,6 +207,7 @@ async def test_live_owner_is_not_reaped_when_identity_reads_cross_environments(
     )
     daemon.start()
     proxy = StatelessDaemonProxy(UnixDaemonConnectionFactory(sock_path))
+    reports = FakeMemberReports()
     parent_death = anyio.Event()
     try:
         async with create_client_server_memory_streams() as (
@@ -233,6 +227,7 @@ async def test_live_owner_is_not_reaped_when_identity_reads_cross_environments(
                         cwd="/work/coordinator",
                         command=("claude",),
                         poll_interval=0.02,
+                        member_reports=reports,
                         on_error=lambda _error, _n: None,
                         owner_pid=owner_pid,
                         owner_identity=owner_identity,
@@ -246,7 +241,7 @@ async def test_live_owner_is_not_reaped_when_identity_reads_cross_environments(
                 )
                 async with ClientSession(client_read, client_write) as client:
                     await client.initialize()
-                    await _until(lambda: "session.register" in daemon.methods)
+                    await _until(lambda: HELLO in reports.methods)
 
                     # Several mismatch-grace windows with a provably live owner.
                     await anyio.sleep(1.0)
@@ -254,11 +249,6 @@ async def test_live_owner_is_not_reaped_when_identity_reads_cross_environments(
                     assert not parent_death.is_set(), (
                         "owner fence reaped a child whose owner is still alive: "
                         "the identity marker changed across process environments"
-                    )
-                    assert "session.unregister" not in daemon.methods, (
-                        "reaper unregistered a live-owner session; the daemon now "
-                        "routes a dead route and the next start sees a phantom "
-                        "'already has a live connector'"
                     )
 
                     # The held-open session must still serve daemon truth (the

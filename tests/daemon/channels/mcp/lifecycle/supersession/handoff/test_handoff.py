@@ -1,5 +1,19 @@
+"""Supersede quietness and parent-death teardown of the Claude channel child.
+
+Decisions (S9, docs/design/hc-terminal-backend-plan-2026-11-27.md):
+- Deleted with the legacy channel mode: the real-socket steal, which needs the
+  channel's own registration. The daemon-side register tests and the
+  ``--owner-pid`` birth-fence tests of ``_watch_parent`` stay while that code is
+  live; they go with the daemon ``session.*`` methods and the owner fence.
+- Parent death ends a member session without an unregister (member mode sends
+  none); the orphan subprocess launches with ``--member``/``--member-relay`` and
+  relies on ppid drift alone; supersede comes from the member relay when its
+  current launch binding changes.
+"""
+
 from __future__ import annotations
 
+import dataclasses
 import os
 import shutil
 import subprocess
@@ -12,20 +26,20 @@ import pytest
 from mcp.client.session import ClientSession
 from mcp.shared.memory import create_client_server_memory_streams
 from mobe.core.app.application import DaemonRequestError
-from tests.support.agent_destroy import destroy_agent
 from mobe.core.app.inbox_watch import Ok, Rejected, Unreachable
-from mobe.core.edge.api.mcp import SESSION_SUPERSEDED_CODE, DaemonRequestRejected, StatelessDaemonProxy, UnixDaemonConnectionFactory, run_channel_session
+from mobe.core.edge.api.mcp import SESSION_SUPERSEDED_CODE, DaemonRequestRejected, run_channel_session
 from mobe.core.edge.api.mcp.channel import ownership as channel_module
 from mobe.core.edge.api.mcp.channel.ownership import _owner_process_alive, _read_process_identity
 from mobe.core.edge.api.mcp.channel.loops import _run_channel_heartbeat_loop, _run_channel_poll_loop, _watch_parent
+from tests.support.agent_destroy import destroy_agent
+from tests.daemon.channels.member_rig import HELLO, FakeMemberReports, MemberRelayRig
 
 from ..support import (
-    FakeSupersedeDaemon,
+    _MessageProxy,
     _ScriptedAdapter,
-    _adapter_for,
     _daemon_app,
-    _pid_alive,
     _register,
+    _pid_alive,
     _until_async,
     pytestmark as pytestmark,
     sock_path as sock_path,
@@ -35,23 +49,26 @@ from ..support import (
 async def test_daemon_supersedes_prior_session_with_distinct_code(
     tmp_path: Path, own_daemon_application,
 ) -> None:
+    """Last writer wins, keyed by actor; the loser gets the terminal code.
+
+    Exactly one session survives in desired state and the live one reads
+    fine. The superseded session is fenced with the terminal supersede code,
+    not the transient STALE_SESSION: that is what tells its child to stop
+    re-registering rather than steal the actor back.
+    """
+
     app = _daemon_app(tmp_path, own_daemon_application)
 
     _register(app, "session-A")
-    _register(app, "session-B")  # last writer wins, keyed by actor
+    _register(app, "session-B")
 
-    # Exactly one session survives in desired state, and it is B.
     sessions = app.desired_state.load().interactive_sessions
     assert [s.session_ref for s in sessions] == ["session-B"]
 
-    # The live (new) session reads fine.
     assert app.handle(
         "message.pending.list", {"actor": "hq-adjutant", "sessionRef": "session-B"}
     ) == {"ok": True, "messages": [], "daemonEpoch": app.epoch}
 
-    # The superseded (old) session is fenced with the terminal supersede code,
-    # NOT the transient STALE_SESSION -- that is what tells its child to stop
-    # re-registering rather than steal the actor back.
     with pytest.raises(DaemonRequestError) as rejected:
         app.handle(
             "message.pending.list",
@@ -80,11 +97,11 @@ async def test_same_session_ref_rename_retires_old_actor_registration(
     """One harness session moves to a new name; the old name is destroyed later.
 
     The ref the old name's destroy retires is still held by new-name's own
-    live session history, so new-name keeps the session (NF1 H1).
+    live session history, so new-name keeps the session (NF1 H1). Both are
+    local agents, whose live Agent bindings #1753 authenticates.
     """
 
     app = _daemon_app(tmp_path, own_daemon_application)
-    # These are local agents: #1753 authenticates their live Agent bindings.
     old_actor = f"agent:{app.owner}:{app.node_id}:old-name"
     new_actor = f"agent:{app.owner}:{app.node_id}:new-name"
 
@@ -248,50 +265,6 @@ async def test_poll_loop_keeps_reregistering_on_non_supersede_envelope() -> None
         tasks.cancel_scope.cancel()
 
 
-async def test_superseded_loop_cannot_steal_the_actor_back(sock_path: Path) -> None:
-    daemon = FakeSupersedeDaemon(sock_path)
-    daemon.start()
-    actor = "hq-adjutant"
-    adapter_a = _adapter_for(sock_path, actor, "ref-a")
-    adapter_b = _adapter_for(sock_path, actor, "ref-b")
-    a_quiet = anyio.Event()
-    try:
-        async with anyio.create_task_group() as tasks:
-
-            async def run_a() -> None:
-                try:
-                    await _run_channel_poll_loop(
-                        adapter_a, poll_interval=0.02, on_error=lambda *_: None
-                    )
-                finally:
-                    a_quiet.set()
-
-            tasks.start_soon(run_a)
-            await _until_async(lambda: daemon.current.get(actor) == "ref-a")
-
-            tasks.start_soon(
-                lambda: _run_channel_poll_loop(
-                    adapter_b, poll_interval=0.02, on_error=lambda *_: None
-                )
-            )
-            await _until_async(lambda: daemon.current.get(actor) == "ref-b")
-
-            # The losing loop A goes quiet (its loop returns) and never steals.
-            with anyio.fail_after(5):
-                await a_quiet.wait()
-
-            # No flap: B remains the sole owner across a sustained window, and A
-            # never re-registered (register_counts['ref-a'] stays at 1).
-            for _ in range(25):
-                assert daemon.current.get(actor) == "ref-b"
-                await anyio.sleep(0.02)
-            assert daemon.register_counts["ref-a"] == 1
-
-            tasks.cancel_scope.cancel()
-    finally:
-        daemon.stop()
-
-
 async def test_watch_parent_reports_orphan_on_ppid_drift() -> None:
     calls = [0]
 
@@ -373,7 +346,13 @@ def test_owner_process_identity_rejects_a_missing_pid() -> None:
 async def test_real_owner_birth_marker_survives_in_place_package_swap(
     tmp_path: Path,
 ) -> None:
-    """Replacing the owner's package tree must not look like PID reuse."""
+    """Replacing the owner's package tree must not look like PID reuse.
+
+    ``observe_birth`` models the short inconsistent observation seen while uv
+    swaps an installed tool tree; the kernel evidence is asserted separately
+    and stays stable throughout. Real owner death stays immediate even though
+    identity-mismatch confirmation has a debounce window.
+    """
 
     package = tmp_path / "tool-current"
     package.mkdir()
@@ -388,9 +367,6 @@ async def test_real_owner_birth_marker_survives_in_place_package_swap(
             swapping = True
 
             def observe_birth(pid: int) -> str | None:
-                # Model the short inconsistent observation seen while uv swaps
-                # an installed tool tree. The kernel evidence is asserted
-                # separately below and remains stable throughout.
                 if swapping:
                     return "transient-swap-observation"
                 return _read_process_identity(pid)
@@ -426,8 +402,6 @@ async def test_real_owner_birth_marker_survives_in_place_package_swap(
             await anyio.sleep(0.08)
             assert outcome == []
 
-            # Real owner death remains immediate even though identity mismatch
-            # confirmation now has a debounce window.
             owner.terminate()
             owner.wait(timeout=5)
             with anyio.fail_after(2):
@@ -492,10 +466,12 @@ async def test_watch_parent_default_owner_probe_uses_kernel_not_os_kill(
 
 
 async def test_watch_parent_waits_for_the_same_live_owner_after_reparenting() -> None:
+    """Reparenting to an unrelated subreaper (ppid 9999) is not owner death."""
+
     with pytest.raises(TimeoutError):
         with anyio.fail_after(0.3):
             await _watch_parent(
-                getppid=lambda: 9999,  # an unrelated subreaper
+                getppid=lambda: 9999,
                 poll_interval=0.01,
                 owner_pid=1234,
                 owner_identity="original-start",
@@ -595,98 +571,105 @@ async def test_watch_parent_missing_pid_exits_with_safe_reason(
     assert "secret-birth-marker" not in caplog.text
 
 
-async def test_parent_death_forces_channel_session_shutdown(sock_path: Path) -> None:
-    """Wiring: on ppid drift the session best-effort unregisters then exits.
+async def test_parent_death_forces_channel_session_shutdown() -> None:
+    """Wiring: on ppid drift a running member session exits.
 
     Uses an injected ``on_parent_death`` in place of ``os._exit`` (which the
     real path calls) so the teardown can be observed in-process. A real
     subprocess exercises the ``os._exit`` path in the test below.
     """
 
-    daemon = FakeSupersedeDaemon(sock_path)
-    daemon.start()
-    proxy = StatelessDaemonProxy(UnixDaemonConnectionFactory(sock_path))
+    proxy = _MessageProxy()
+    reports = FakeMemberReports()
     ppid = [5000]
     exited = anyio.Event()
-    try:
-        async with create_client_server_memory_streams() as (
-            _client_streams,
-            server_streams,
-        ):
-            server_read, server_write = server_streams
-            async with anyio.create_task_group() as tasks:
+    async with create_client_server_memory_streams() as (
+        _client_streams,
+        server_streams,
+    ):
+        server_read, server_write = server_streams
+        async with anyio.create_task_group() as tasks:
 
-                def on_death() -> None:
-                    exited.set()
-                    tasks.cancel_scope.cancel()
+            def on_death() -> None:
+                exited.set()
+                tasks.cancel_scope.cancel()
 
-                async def flip() -> None:
-                    await anyio.sleep(0.1)
-                    ppid[0] = 1  # parent died
+            async def flip() -> None:
+                await anyio.sleep(0.1)
+                ppid[0] = 1
 
-                tasks.start_soon(flip)
-                tasks.start_soon(
-                    lambda: run_channel_session(
-                        server_read,
-                        server_write,
-                        proxy,
-                        actor="hq-adjutant",
-                        session_ref="mine",
-                        cwd="/work",
-                        command=("claude",),
-                        poll_interval=0.05,
-                        on_error=lambda *_: None,
-                        getppid=lambda: ppid[0],
-                        parent_poll_interval=0.02,
-                        on_parent_death=on_death,
-                    )
+            tasks.start_soon(flip)
+            tasks.start_soon(
+                lambda: run_channel_session(
+                    server_read,
+                    server_write,
+                    proxy,  # type: ignore[arg-type]
+                    actor="hq-adjutant",
+                    session_ref="mine",
+                    cwd="/work",
+                    command=("claude",),
+                    member_reports=reports,  # type: ignore[arg-type]
+                    poll_interval=0.05,
+                    on_error=lambda *_: None,
+                    getppid=lambda: ppid[0],
+                    parent_poll_interval=0.02,
+                    on_parent_death=on_death,
                 )
-                with anyio.fail_after(5):
-                    await exited.wait()
-
-            # The best-effort unregister ran before the exit hook.
-            assert "session.unregister" in daemon.methods
-    finally:
-        daemon.stop()
+            )
+            with anyio.fail_after(5):
+                await exited.wait()
 
 
 def test_orphaned_channel_subprocess_exits_despite_inherited_stdin(
-    tmp_path: Path,
+    tmp_path: Path, sock_path: Path
 ) -> None:
     """The definitive orphan-reaping proof against a real ``mobe`` child process.
 
     Reproduces the production accumulation: a *sibling* process holds the WRITE
     end of the channel child's stdin pipe open, so the child never sees EOF when
     its parent (Claude Code) dies. stdin EOF therefore cannot reap it -- only
-    ``getppid`` drift can. With the watcher this orphan shuts itself down; the
-    mutation-verification run confirms it lingers forever without it.
+    ``getppid`` drift can.
+
+    The child is a member launch with no owner fence, so the parent stays until
+    the child's first member report reaches the relay socket: by then its parent
+    watch is running.  A parent that dies before that watch starts is not
+    covered in member mode (no ``--owner-pid``); see the S9 migration report.
+    stderr is kept so a startup failure cannot pass for a reaped orphan.
     """
 
     state_dir = tmp_path / "state"
     state_dir.mkdir()
+    stderr_path = tmp_path / "child.stderr"
+    relay = sock_path.parent / "member.sock"
     parent_src = textwrap.dedent(
         """
-        import os, subprocess, sys
-        from mobe.core.edge.api.mcp.channel.ownership import _read_process_identity
-        state_dir = sys.argv[1]
+        import json, os, socket, subprocess, sys
+        state_dir, stderr_path, relay = sys.argv[1:4]
         env = dict(os.environ)
         env["MOBE_HOME"] = state_dir
         env["HARNESS_STATE_DIR"] = state_dir
+        env["MOBE_MEMBER_REPORT_TOKEN"] = "0" * 64
         env.pop("MOBE_ZENOH_LISTEN", None)
         read_fd, write_fd = os.pipe()
-        owner_pid = os.getpid()
-        owner_identity = _read_process_identity(owner_pid)
-        assert owner_identity is not None
-        child = subprocess.Popen(
-            [sys.executable, "-m", "mobe.core.edge.api.mcp.entry", "claude-channel",
-             "--actor", "orphan-probe", "--session-ref", "orphan-ref",
-             "--cwd", state_dir, "--command", "claude", "--poll-interval", "0.1",
-             "--owner-pid", str(owner_pid), "--owner-identity", owner_identity],
-            stdin=read_fd, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, env=env,
-        )
-        # A sibling that keeps the child's stdin WRITE end open, so the child
-        # never sees EOF even after we (the parent) die.
+        for frame in (
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                "protocolVersion": "2025-06-18", "capabilities": {},
+                "clientInfo": {"name": "orphan-probe", "version": "0"}}},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        ):
+            os.write(write_fd, (json.dumps(frame) + "\\n").encode())
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(relay)
+        server.listen(1)
+        server.settimeout(30)
+        with open(stderr_path, "wb") as stderr:
+            child = subprocess.Popen(
+                [sys.executable, "-m", "mobe.core.edge.api.mcp.entry", "claude-channel",
+                 "--actor", "orphan-probe", "--session-ref", "orphan-ref",
+                 "--member", "editor", "--member-relay", relay,
+                 "--cwd", state_dir, "--command", "claude", "--poll-interval", "0.1"],
+                stdin=read_fd, stdout=subprocess.DEVNULL, stderr=stderr, env=env,
+            )
         sibling = subprocess.Popen(
             [sys.executable, "-c", "import time; time.sleep(120)"],
             pass_fds=[write_fd],
@@ -695,25 +678,26 @@ def test_orphaned_channel_subprocess_exits_despite_inherited_stdin(
         os.close(write_fd)
         sys.stdout.write(f"{child.pid} {sibling.pid}\\n")
         sys.stdout.flush()
-        # Die immediately.  The channel's Python/MCP imports may still be in
-        # progress, so the watcher can start only after the child has already
-        # been reparented.  This is the startup edge the production reaper must
-        # cover; waiting here would hide it.
-        os._exit(0)  # parent dies -> child orphaned, but stdin never EOFs
+        server.accept()
+        sys.stdout.write("serving\\n")
+        sys.stdout.flush()
+        os._exit(0)
         """
     )
     parent = subprocess.Popen(
-        [sys.executable, "-c", parent_src, str(state_dir)],
+        [sys.executable, "-c", parent_src, str(state_dir), str(stderr_path), str(relay)],
         stdout=subprocess.PIPE,
     )
     assert parent.stdout is not None
-    child_pid, sibling_pid = (
-        int(value) for value in parent.stdout.readline().decode().split()
-    )
-    parent.wait(timeout=10)  # intermediate parent exits -> child orphaned
+    with parent.stdout:
+        child_pid, sibling_pid = (
+            int(value) for value in parent.stdout.readline().decode().split()
+        )
+        serving = parent.stdout.readline().decode().strip()
+    parent.wait(timeout=40)
 
     try:
-        # Up to the parent-watch interval (1.0s) + the unregister timeout + margin.
+        assert serving == "serving", stderr_path.read_text(encoding="utf-8", errors="replace")
         deadline = time.time() + 12.0
         exited = False
         while time.time() < deadline:
@@ -722,6 +706,8 @@ def test_orphaned_channel_subprocess_exits_despite_inherited_stdin(
                 break
             time.sleep(0.1)
         assert exited, "orphaned channel child did not exit after its parent died"
+        stderr = stderr_path.read_text(encoding="utf-8", errors="replace")
+        assert "Traceback" not in stderr and "usage:" not in stderr, stderr
     finally:
         for pid in (child_pid, sibling_pid):
             if _pid_alive(pid):
@@ -734,12 +720,16 @@ def test_orphaned_channel_subprocess_exits_despite_inherited_stdin(
 async def test_supersede_alone_does_not_tear_down_a_live_parent_child(
     sock_path: Path,
 ) -> None:
-    daemon = FakeSupersedeDaemon(sock_path)
-    daemon.start()
-    actor = "hq-adjutant"
-    proxy = StatelessDaemonProxy(UnixDaemonConnectionFactory(sock_path))
+    rig = MemberRelayRig(sock_path.parent, actor="hq-adjutant", session_ref="mine")
+    frames: list[tuple[str, dict[str, object]]] = []
+    rig.record(frames, {})
+    proxy = _MessageProxy()
     errors: list[BaseException] = []
-    try:
+
+    def hellos() -> int:
+        return sum(1 for method, _ in frames if method == HELLO)
+
+    with rig.serve("epoch-1", inbox=None):
         async with create_client_server_memory_streams() as (
             client_streams,
             server_streams,
@@ -754,14 +744,14 @@ async def test_supersede_alone_does_not_tear_down_a_live_parent_child(
                         await run_channel_session(
                             server_read,
                             server_write,
-                            proxy,
-                            actor=actor,
+                            proxy,  # type: ignore[arg-type]
+                            actor="hq-adjutant",
                             session_ref="mine",
                             cwd="/work",
                             command=("claude",),
+                            member_reports=rig.client,
                             poll_interval=0.02,
                             on_error=lambda error, _n: errors.append(error),
-                            # Parent stays alive for the whole test.
                             getppid=lambda: 999_999,
                             parent_poll_interval=100.0,
                         )
@@ -771,13 +761,10 @@ async def test_supersede_alone_does_not_tear_down_a_live_parent_child(
                 tasks.start_soon(run)
                 async with ClientSession(client_read, client_write) as client:
                     await client.initialize()
-                    await _until_async(lambda: daemon.current.get(actor) == "mine")
-                    registers_when_owned = daemon.register_counts.get("mine", 0)
+                    await _until_async(lambda: hellos() >= 1)
 
-                    # A newer session takes over: mine is now superseded.
-                    daemon.set_owner(actor, "other")
+                    rig.current = dataclasses.replace(rig.binding, launch_id="launch-2")
 
-                    # The poll loop observes the supersede verdict...
                     await _until_async(
                         lambda: any(
                             isinstance(e, DaemonRequestRejected)
@@ -785,13 +772,9 @@ async def test_supersede_alone_does_not_tear_down_a_live_parent_child(
                             for e in errors
                         )
                     )
-                    # ...and goes quiet: it must NOT tear the child down (parent
-                    # is alive) and must NOT re-register (no steal of 'other').
+                    seen = hellos()
                     await anyio.sleep(0.3)
                     assert not session_done.is_set()
-                    assert daemon.register_counts.get("mine", 0) == registers_when_owned
-                    assert daemon.current.get(actor) == "other"
+                    assert hellos() == seen
 
                 tasks.cancel_scope.cancel()
-    finally:
-        daemon.stop()

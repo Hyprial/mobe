@@ -6,6 +6,10 @@ the next list runs when the daemon says something changed or the hold ends.
 The wait decides only when the next poll runs, never whether -- the lesson of
 the refresh gate that silenced wakes for hours on 0.5.0 -- so a refused or
 failed wait falls back to the ordinary interval and never stops polling.
+
+S9: the channel speaks member mode only, so the handshake goes to a member
+report double whose hello names the proxy's current daemon epoch; the proxy
+answers ``message.*`` only.
 """
 
 from __future__ import annotations
@@ -32,6 +36,7 @@ from mobe.core.edge.api.mcp.api import DaemonRequestRejected
 from mobe.core.edge.api.mcp.channel.adapter import ClaudeChannelAdapter
 from mobe.core.edge.api.mcp.channel.loops import _run_channel_poll_loop
 from mobe.kernel import ipc_errors
+from tests.daemon.channels.member_rig import HELLO, FakeMemberReports
 
 
 class _DoorbellAdapter:
@@ -186,8 +191,6 @@ class _Proxy:
             return _batch_answer(
                 [{"messageId": "m-1", "deliveryId": "m-1"}], cursor="m-1"
             )
-        if method in ("session.register", "session.refresh"):
-            return {"ok": True, "daemonEpoch": self.epoch}
         if isinstance(self.wait, BaseException):
             raise self.wait
         return self.wait
@@ -222,6 +225,16 @@ class _Wakes:
         return []
 
 
+def _reports(proxy: _Proxy) -> FakeMemberReports:
+    """A member hello that names the proxy's current daemon epoch."""
+
+    reports = FakeMemberReports()
+    reports.script[HELLO] = lambda _params: {
+        "ok": True, "daemonEpoch": proxy.epoch, "ready": True, "refreshRequired": False,
+    }
+    return reports
+
+
 def _adapter(proxy: _Proxy, *, poll_interval_ms: int = 500) -> ClaudeChannelAdapter:
     return ClaudeChannelAdapter(
         proxy,  # type: ignore[arg-type]
@@ -230,6 +243,7 @@ def _adapter(proxy: _Proxy, *, poll_interval_ms: int = 500) -> ClaudeChannelAdap
         session_ref="ref",
         cwd="/tmp",
         command=("claude",),
+        member_reports=_reports(proxy),  # type: ignore[arg-type]
         poll_interval_ms=poll_interval_ms,
     )
 
@@ -336,6 +350,7 @@ async def test_a_malformed_row_is_skipped_and_the_good_row_still_wakes() -> None
         session_ref="ref",
         cwd="/tmp",
         command=("claude",),
+        member_reports=_reports(proxy),  # type: ignore[arg-type]
     )
     errors: list[BaseException] = []
     with anyio.move_on_after(0.3):
