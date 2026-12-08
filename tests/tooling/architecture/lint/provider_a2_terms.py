@@ -45,9 +45,10 @@ _ACCOUNT_TERMS = {
         'self.provider_accounts = build_provider_accounts(self.state_dir)',
     ),
     APP_COMPOSITION: (
-        'from mobe.core.edge.adapters.provider.magpie.interface import MagpieAccounts, MagpieManagement, MagpieProvider',
+        'from mobe.core.edge.adapters.provider.magpie.interface import MagpieAccounts, MagpieGrantGateways, MagpieManagement, MagpieProvider',
         'def build_provider_accounts(state_dir: Path) -> MagpieAccounts:',
         'return MagpieAccounts(MagpieManagement(MagpieProvider(state_dir / "model-provider")))',
+        'return MagpieGrantGateways(MagpieManagement(MagpieProvider(state_dir / "model-provider")), ledger)',
         '"build_provider_accounts",',
     ),
     f"{_CATALOG}/migration.py": tuple(
