@@ -53,6 +53,7 @@ import pytest
 
 from mobe.core.app.composition.conversations import compose_conversation_recorder
 from mobe.core.domain.messaging.delivery import DEFAULT_BODY_RETENTION_MS
+from tests.daemon.conversations.user_target.user_target_support import bound_sender as bound_sender
 from tests.daemon.acceptance.acceptance_support import (
     DAY_MS,
     OUTAGE_MODES,
@@ -61,6 +62,7 @@ from tests.daemon.acceptance.acceptance_support import (
     body_columns,
     pending_ids,
     send,
+    send_params,
     session,
 )
 from tests.daemon.conversations.conversation_support import home_space, record_lines
@@ -81,7 +83,7 @@ def _delivered(response: dict[str, Any]) -> str:
 
 @pytest.mark.parametrize("mode", OUTAGE_MODES)
 def test_messages_flow_with_orgfs_down_and_records_catch_up(
-    golden_daemon, monkeypatch, mode: str
+    bound_sender, golden_daemon, monkeypatch, mode: str
 ) -> None:
     daemon = golden_daemon(bypass=False, bound_owner=True)
     app = daemon.app
@@ -95,7 +97,7 @@ def test_messages_flow_with_orgfs_down_and_records_catch_up(
     daemon.tick()
 
     request = _delivered(send(app, ALPHA, BETA, "down-request"))
-    to_user = _delivered(send(app, ALPHA, OWNER_TARGET, "down-user"))
+    to_user = _delivered(bound_sender(app, send_params(ALPHA, "down-user")))
     assert b"body down-user" in body_columns(app)[to_user]["payload"]
     from_user = _delivered(send(app, OWNER_TARGET, BETA, "down-owner"))
     assert sorted(pending_ids(app, BETA)) == sorted([request, from_user])

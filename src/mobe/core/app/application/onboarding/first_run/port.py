@@ -56,7 +56,7 @@ class FirstRunAttemptPort:
         operation_key: str,
         agent_uri: str,
     ) -> dict[str, Any]:
-        subject = self._trusted(context)
+        _owner, subject = self._trusted(context)
         attempt = self._call(
             lambda: self._service.begin(
                 subject,
@@ -76,11 +76,12 @@ class FirstRunAttemptPort:
         conversation_id: str,
         request_message_id: str,
     ) -> dict[str, Any]:
-        subject = self._trusted(context)
+        owner, subject = self._trusted(context)
         attempt = self._call(
             lambda: self._service.bind(
                 subject,
                 trusted_sender=_sender(subject.user_id),
+                legacy_sender=canonical_user_uri(owner) if owner else None,
                 attempt_id=attempt_id,
                 expected_revision=expected_revision,
                 operation_key=operation_key,
@@ -99,7 +100,7 @@ class FirstRunAttemptPort:
         expected_receipt_revision: int,
         operation_key: str,
     ) -> dict[str, Any]:
-        subject = self._trusted(context)
+        _owner, subject = self._trusted(context)
         result = self._call(
             lambda: self._service.confirm(
                 subject,
@@ -126,7 +127,7 @@ class FirstRunAttemptPort:
         expected_revision: int,
         operation_key: str,
     ) -> dict[str, Any]:
-        subject = self._trusted(context)
+        _owner, subject = self._trusted(context)
         attempt = self._call(
             lambda: self._service.cancel(
                 subject,
@@ -144,7 +145,7 @@ class FirstRunAttemptPort:
         expected_revision: int,
         operation_key: str,
     ) -> dict[str, Any]:
-        subject = self._trusted(context)
+        _owner, subject = self._trusted(context)
         receipt = self._call(
             lambda: self._service.skip(
                 subject,
@@ -181,15 +182,15 @@ class FirstRunAttemptPort:
             return None
         return None if subject is None else self.status_for(subject)
 
-    def _trusted(self, context: CallContext) -> OnboardingSubject:
+    def _trusted(self, context: CallContext) -> tuple[str, OnboardingSubject]:
         _require_context(context, "serving", _SERVING_CALLERS)
-        _owner, subject = self._gateway.first_run_trusted()
+        owner, subject = self._gateway.first_run_trusted()
         if subject is None:
             raise OnboardingGatewayError(
                 FIRST_RUN_SUBJECT_REQUIRED,
                 "a stable onboarding subject is required for the first-run attempt",
             )
-        return subject
+        return owner, subject
 
     @staticmethod
     def _call(action: Callable[[], Any]) -> Any:

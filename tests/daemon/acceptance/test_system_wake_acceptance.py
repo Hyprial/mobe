@@ -38,7 +38,8 @@ from mobe.core.domain.messaging.delivery import WOULD_SUPPRESS_EVENT, ObserveWak
 from mobe.core.domain.messaging.inbox import DeliveryLifecycle, InboxMessage
 from mobe.core.domain.pac.actors.daemon import DaemonPacNotificationSender
 from mobe.kernel import DISPATCH_MESSAGE_PREFIX
-from tests.daemon.acceptance.acceptance_support import capture_logs, send
+from tests.daemon.conversations.user_target.user_target_support import bound_sender as bound_sender
+from tests.daemon.acceptance.acceptance_support import capture_logs, send_params
 from tests.support.identity.cell_runtime import owner_authority
 from tests.support.golden.app import (
     ALPHA,
@@ -104,7 +105,7 @@ def _alarm_and_notice(daemon: GoldenDaemon, logs: Any) -> list[str]:
 
 
 def test_system_messages_are_logged_as_would_suppress_and_still_delivered(
-    golden_daemon, monkeypatch
+    bound_sender, golden_daemon, monkeypatch
 ) -> None:
     logs = capture_logs(monkeypatch)
     asked = _asked_paths(monkeypatch)
@@ -137,7 +138,7 @@ def test_system_messages_are_logged_as_would_suppress_and_still_delivered(
     )
     received = _received(app, daemon.clock.ms())
 
-    interaction = send(app, ALPHA, OWNER_TARGET, "to-owner")
+    interaction = bound_sender(app, send_params(ALPHA, "to-owner"))
     assert interaction["deliveries"][0]["accepted"] is True
     assert (
         app._deliver_report_to_user(OWNER_TARGET, "run report", REPORT_ID, ALPHA) is True

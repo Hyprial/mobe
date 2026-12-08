@@ -16,7 +16,7 @@ from mobe.core.edge.adapters.platform.lark import LarkSdkGateway
 from mobe.core.app.application import DaemonApplication, DaemonRequestError
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
 from mobe.core.domain.messaging.inbox import LocalFirstDeliveryTransport, MemoryDeliveryTransport
-from tests.daemon.conversations.user_target.user_target_support import BOUND_TARGET, pin_owner
+from tests.daemon.conversations.user_target.user_target_support import BOUND_TARGET, bound_sender as bound_sender, pin_owner
 from tests.daemon.routing.test_route_outbound import FakeChatGateway, FakeInbox, _home
 from tests.support.golden.app import OWNER_UID
 from tests.support.identity.cell_push import edit_gateway, install_cell, push_cell
@@ -121,19 +121,16 @@ def gated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     app._cell_runtime = live_runtime
 
 
+def _attachment(sender: dict[str, str], path: Path):
+    return {
+        **sender,
+        "summary": "see attachment", "message": "see attachment", "idempotencyKey": f"op-{path.name}",
+        "resourcePaths": [{"path": str(path), "kind": "file"}],
+    }
+
+
 def _ipc_send(app: DaemonApplication, sender: dict[str, str], path: Path):
-    return app.handle(
-        "message.send",
-        {
-            **sender,
-            "to": [OWNER_TARGET],
-            "summary": "see attachment",
-            "message": "see attachment",
-            "idempotencyKey": f"op-{path.name}",
-            "resourcePaths": [{"path": str(path), "kind": "file"}],
-        },
-        _trusted_message_origin="ipc",
-    )
+    return app.handle("message.send", {**_attachment(sender, path), "to": [OWNER_TARGET]}, _trusted_message_origin="ipc")
 
 
 _SESSION = {"from": ACTOR_NAME, "sessionRef": SESSION}
@@ -194,7 +191,7 @@ def _select_receiving_device(gated):
 
     app = gated["app"]
     runtime = app._cell_runtime = gated["live_runtime"]
-    assert runtime.identity.authority == OWNER_TARGET
+    assert runtime.identity.authority == BOUND_TARGET
     service, registry, policy, approvals, revision = propose_receiving_device(
         app, runtime, "alicesmith-mobe-e2e", "py-test",
     )
@@ -204,41 +201,41 @@ def _select_receiving_device(gated):
     return service, registry, policy
 
 
-def test_operator_text_send_with_reply_to_posts_once_to_the_selected_device(gated):
+def test_operator_text_send_with_reply_to_posts_once_to_the_selected_device(gated, bound_sender):
     app = gated["app"]
-    request = {**_OPERATOR, "to": [OWNER_TARGET], "message": "question", "summary": "question",
+    request = {**_OPERATOR, "message": "question", "summary": "question",
                "idempotencyKey": "question-before-selection"}
-    original = app.handle("message.send", request, _trusted_message_origin="ipc")
+    original = bound_sender(app, request)
     assert original["deliveries"][0]["accepted"] and not gated["gateway"].calls
     _select_receiving_device(gated)
 
     answer = {**request, "message": "answer", "summary": "answer",
               "replyTo": original["messageId"], "idempotencyKey": "selected-answer"}
-    first = app.handle("message.send", answer, _trusted_message_origin="ipc")
-    replay = app.handle("message.send", answer, _trusted_message_origin="ipc")
+    first = bound_sender(app, answer)
+    replay = bound_sender(app, answer)
     delivery, = first["deliveries"]
-    assert (delivery["target"], delivery["via"], delivery["pushed"]) == (OWNER_TARGET, "selected-device", True)
+    assert (delivery["target"], delivery["via"], delivery["pushed"]) == (BOUND_TARGET, "selected-device", True)
     assert replay["deliveries"] == first["deliveries"]
     assert [chat for chat, _, _ in gated["gateway"].calls] == ["oc_group_chat"]
 
 
-def test_default_adapter_route_alone_does_not_select_a_receiving_device(gated):
+def test_default_adapter_route_alone_does_not_select_a_receiving_device(gated, bound_sender):
     path = gated["outside"] / "not-selected.txt"
     path.write_text("no external copy")
-    [delivery] = _ipc_send(gated["app"], _OPERATOR, path)["deliveries"]
+    [delivery] = bound_sender(gated["app"], _attachment(_OPERATOR, path))["deliveries"]
     assert delivery["accepted"] and not delivery["pushed"]
     assert not gated["gateway"].calls and not gated["gateway"].file_calls
 
 
 @pytest.mark.parametrize("sender", [_OPERATOR, {**_OPERATOR, "onBehalfOf": ACTOR_NAME}], ids=["own-route", "sender-cell"])
-def test_operator_attaches_anywhere_but_the_mobe_home(gated, sender) -> None:
+def test_bound_uid_operator_attaches_anywhere_but_the_mobe_home(gated, bound_sender, sender) -> None:
     if sender == _OPERATOR:
         _select_receiving_device(gated)
     path = gated["outside"] / "notes.txt"
     path.write_text("operator bytes")
 
-    first = _ipc_send(gated["app"], sender, path)
-    replay = _ipc_send(gated["app"], sender, path)
+    first = bound_sender(gated["app"], _attachment(sender, path))
+    replay = bound_sender(gated["app"], _attachment(sender, path))
     assert replay["deliveries"] == first["deliveries"]
     assert first["deliveries"][0]["accepted"] and first["deliveries"][0]["pushed"]
     assert first["deliveries"][0]["via"] == ("selected-device" if sender == _OPERATOR else "cell")
@@ -247,25 +244,25 @@ def test_operator_attaches_anywhere_but_the_mobe_home(gated, sender) -> None:
 
     gated["gateway"].calls.clear()
     gated["gateway"].file_calls.clear()
-    error = _refused(
-        gated, sender, gated["home"] / "secrets" / "lark-alicesmith-mobe-e2e.json"
-    )
-    assert error.data["reason"] == "mobe-home"
+    with pytest.raises(DaemonRequestError) as failure:
+        bound_sender(gated["app"], _attachment(sender, gated["home"] / "secrets" / "lark-alicesmith-mobe-e2e.json"))
+    assert failure.value.code == "ATTACHMENT_PATH_REFUSED" and failure.value.data["reason"] == "mobe-home"
+    assert not gated["gateway"].calls and not gated["gateway"].file_calls
 
 
-def test_selected_operator_route_is_not_a_fallback_for_an_unbound_agent(gated):
+def test_selected_operator_route_is_not_a_fallback_for_an_unbound_agent(gated, bound_sender):
     app = gated["app"]
     _select_receiving_device(gated)
     app.handle("agent.create", {"name": "no-adapter"})
     path = gated["outside"] / "no-agent-route.txt"
     path.write_text("operator acting for an agent")
-    [delivery] = _ipc_send(app, {**_OPERATOR, "onBehalfOf": "no-adapter"}, path)["deliveries"]
+    [delivery] = bound_sender(app, _attachment({**_OPERATOR, "onBehalfOf": "no-adapter"}, path))["deliveries"]
     assert delivery["accepted"] and not delivery["pushed"]
     assert not gated["gateway"].calls and not gated["gateway"].file_calls
 
 
 @pytest.mark.parametrize("interrupt", ["login", "generation", "roster", "fence"])
-def test_selected_copy_preserves_text_receipt_if_admission_changes_before_file(gated, monkeypatch, interrupt):
+def test_selected_copy_preserves_text_receipt_if_admission_changes_before_file(gated, bound_sender, monkeypatch, interrupt):
     from mobe.core.domain.cells.kinds.user.interface import DeviceRegistry
     from mobe.core.runtime.ports.interface import HandoffError
     from mobe.identity import IdentityCredential, identity_credential_path, write_identity_credential
@@ -291,7 +288,7 @@ def test_selected_copy_preserves_text_receipt_if_admission_changes_before_file(g
     monkeypatch.setattr(gateway, "send_chat", after_text)
     path = gated["outside"] / "not-posted.txt"
     path.write_text("not a confirmed upload")
-    [delivery] = _ipc_send(app, _OPERATOR, path)["deliveries"]
+    [delivery] = bound_sender(app, _attachment(_OPERATOR, path))["deliveries"]
     assert delivery["accepted"] and delivery["pushed"] and delivery["pushCode"] == "TARGET_UNRESOLVED"
     assert "resourceDeliveries" not in delivery
     assert len(gateway.calls) == 1 and not gateway.file_calls

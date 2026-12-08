@@ -111,14 +111,18 @@ def test_persisted_graph_reminder_retries_only_its_recorded_uid_destination(gold
     assert not app._inbox.pending_messages(OWNER_USER) and not daemon.user_delivery.requests
 
 
-@pytest.mark.parametrize("reused_name", [False, True])
-def test_missing_graph_creator_reminds_the_bound_uid_when_it_becomes_available(golden_daemon, monkeypatch, reused_name):
+@pytest.mark.parametrize(("reused_name", "previously_bound"), [(False, False), (True, False), (True, True)])
+def test_missing_graph_creator_reminds_the_bound_uid_when_it_becomes_available(
+    golden_daemon, monkeypatch, reused_name, previously_bound,
+):
     daemon = golden_daemon(id_form=True)
     app = daemon.app
     workflow = daemon.enable_workflows()
     creator = "agent:op:node-1:former-creator"
     if reused_name:
         assert app.agents.create("former-creator").uri != creator
+    if previously_bound:
+        pin_owner(app, monkeypatch)
     monkeypatch.setattr(app, "user_id", None)
     reviewer = app.agents.require("beta").uri
     graph = workflow.start(
