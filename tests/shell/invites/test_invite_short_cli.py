@@ -119,4 +119,4 @@ def test_org_invite_corrupt_login_still_prints_the_long_link(
 
     assert result.exit_code == 0, result.output
     assert _invite_result()["link"] in result.stdout
-    assert "SHORT_LINK_FAILED" in (result.stderr or "")
+    assert "SHORT_LINK_NOT_LOGGED_IN" in (result.stderr or "")

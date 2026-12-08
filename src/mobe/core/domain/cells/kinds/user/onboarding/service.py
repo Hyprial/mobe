@@ -33,6 +33,12 @@
 # - Nothing is sent and the answer is ``skipped`` when the lock is busy, the
 #   lock_held check fails or the home is missing.  The method never raises; an
 #   unexpected failure is ``unreachable`` because a POST may have left.
+# Decision record (invite short link, step 5 L1, t1rd 2026-12-08 ruling (B)):
+# - mint_invite_short_link has the shape of mint_org_join_proof: it takes the
+#   home's IdentityTransactionLock itself (the wait is capped by the refresh
+#   budget) and delegates to credentials/mint.py, which spends the refresh
+#   token, posts the invite link and returns only the short link or a fixed
+#   code.  The port still offers no access token.
 """In-process identity-credential service behind the public onboarding port."""
 
 from __future__ import annotations
@@ -317,6 +323,40 @@ class IdentityCredentialService(IdentityCredentialPort):
             busy=IdentityTransactionBusy,
             transport=transport,
             timeout=timeout,
+        )
+
+    def mint_invite_short_link(
+        self,
+        home: Path,
+        link: str,
+        *,
+        issuer: str,
+        client_id: str,
+        transport: HttpTransport,
+        endpoint: str,
+        display_timeout: float = 3.0,
+        refresh_timeout: float = 30.0,
+    ) -> Any:
+        """Shorten ``link`` with this home's login; answer ``short`` or a fixed ``reason``."""
+
+        from mobe.identity import IdentityTransactionBusy, IdentityTransactionLock
+
+        from .credentials.mint import mint_invite_short_link
+
+        target = Path(home)
+        return mint_invite_short_link(
+            target,
+            link,
+            issuer=issuer,
+            client_id=client_id,
+            transport=transport,
+            endpoint=endpoint,
+            acquire_lock=lambda wait: IdentityTransactionLock.acquire(
+                target, timeout=refresh_timeout if wait is None else wait
+            ),
+            busy=IdentityTransactionBusy,
+            display_timeout=display_timeout,
+            refresh_timeout=refresh_timeout,
         )
 
     def revoke_refresh_token(

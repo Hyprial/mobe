@@ -69,10 +69,18 @@ def test_owner_approves_exact_operation_reloads_and_refuses_stale_generation(own
     assert approve(restarted, revoked)["state"] == "revoked"
     assert approve(restarted, active)["state"] == "revoked"
     generation = read_login_generation(app.mobe_home)
+    approval_files = app.state_dir / "owner-device-approvals"
+    original_approvals = {p.name: p.read_bytes() for p in approval_files.glob("*.json")}
+    assert len(original_approvals) == 2
     commit(app.mobe_home)
+    assert local_state(restarted) == {
+        "device": PHONE, "state": "revoked", "scope": "local",
+        "loginGeneration": read_login_generation(app.mobe_home),
+    }
     with pytest.raises(DaemonRequestError):
         approve(app, signed(app, "active", generation=2), loginGeneration=generation)
     assert approve(app, revoked)["state"] == "revoked"
+    assert {p.name: p.read_bytes() for p in approval_files.glob("*.json")} == original_approvals
 
 
 @pytest.mark.parametrize("origin,extra", [("worker", {}), ("http", {}), (None, {}), ("ipc", {"actor": "user:alice"}), ("ipc", {"sessionRef": "s"})])
