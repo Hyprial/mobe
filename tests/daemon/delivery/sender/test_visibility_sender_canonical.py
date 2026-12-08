@@ -212,16 +212,17 @@ def test_scope_mismatch_refuses_whole_batch_before_any_send():
     assert not app.submitted
 
 
-@pytest.mark.parametrize("target", [
-    "user:guest", "user:op",
-    "user:u.ou_11111111111111111111111111111111",
-    "user:u.ou_22222222222222222222222222222222",
+@pytest.mark.parametrize(("target", "code"), [
+    ("user:guest", ipc_errors.TARGET_UNRESOLVED),
+    ("user:op", ipc_errors.TARGET_UNRESOLVED),
+    ("user:u.ou_11111111111111111111111111111111", ipc_errors.TARGET_NOT_AUTHORIZED),
+    ("user:u.ou_22222222222222222222222222222222", ipc_errors.TARGET_NOT_AUTHORIZED),
 ])
-def test_no_implicit_owner_or_host_owner_channel_grant(target):
+def test_no_implicit_owner_or_host_owner_channel_grant(target, code):
     app = FakeApp()
     with pytest.raises(DaemonRequestError) as error:
         app.send([target])
-    assert error.value.code == ipc_errors.TARGET_NOT_AUTHORIZED
+    assert error.value.code == code
     assert not app.submitted
 
 
