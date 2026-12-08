@@ -438,7 +438,7 @@ def _build_registry() -> MethodRegistry:
         *ONBOARDING_BINDINGS, *SERVICE_BINDINGS, *ROUTINE_BINDINGS, *ROUTINE_PLAN_BINDINGS, *WORKFLOW_CONTEXT_BINDINGS, *PAC_GC_BINDINGS,
         *CONVERSATION_BINDINGS, *GROUP_BINDINGS, *UPGRADE_BINDINGS, *TELEPORT_BINDINGS,
         *user_keys, *owner_keys,
-        *(BoundMethod(spec, owner_device.handle, preauthorize=owner_device.admit)
+        *(BoundMethod(spec, partial(owner_device.handle, mutates=spec.mutates), preauthorize=owner_device.admit)
           for spec in (owner_device.APPROVE_DEVICE, owner_device.DEVICE_STATUS, owner_device.REGISTER_LOCAL_DEVICE)),
         *(BoundMethod(spec, handler, preauthorize=owner_device.admit)
           for spec, handler in (*owner_device.PAIRING_BINDINGS, *owner_device.RECEIVER_BINDINGS)),

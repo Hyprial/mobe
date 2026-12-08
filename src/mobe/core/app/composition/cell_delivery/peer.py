@@ -17,6 +17,7 @@ from mobe.core.runtime.ports.interface import (
     UserDeliveryRequest,
     UserDeliveryResult,
 )
+from mobe.identity import normalize_issuer, read_device_record
 from mobe.kernel import ipc_errors
 
 from .owner import local_signing_identity
@@ -71,7 +72,8 @@ def _verify_request(cell, registry, device, frame, request):
 
 
 class SelectedDeviceEndpoint:
-    def __init__(self, session, keys, service):
+    def __init__(self, session, keys, service, *, local_confirmations=False):
+        self.local_confirmations = local_confirmations
         self.service = service
         owner = service.receiver.registry.identity.authority
         self.key = _key(keys, owner, service.receiver.device)
@@ -86,6 +88,8 @@ class SelectedDeviceEndpoint:
             action = frame["action"]
             receiver = self.service.receiver
             cell = self.service._cell()
+            if self.local_confirmations and frame["proof"]["device"] != receiver.device:
+                return
             _verify_request(cell, receiver.registry, receiver.device, frame, request)
             if action == "push":
                 policy = ReceivingDevice.from_cell(cell)
@@ -95,7 +99,8 @@ class SelectedDeviceEndpoint:
                     or frame["original"] != frame["destination"]
                 ):
                     return
-                result = receiver.deliver(cell, request)
+                result = (self.service.deliver_confirmed(request, destination=frame["destination"])
+                          if self.local_confirmations else receiver.deliver(cell, request))
             elif action == "receipt":
                 original = (
                     frame["original"]
@@ -127,7 +132,7 @@ class SelectedDeviceSender:
         self.timeout = timeout
 
     def deliver(
-        self, cell, registry, request: UserDeliveryRequest
+        self, cell, registry, request: UserDeliveryRequest, *, local_confirmations=False, receipt_only=False
     ) -> UserDeliveryResult:
         policy = ReceivingDevice.from_cell(cell)
         if (
@@ -148,15 +153,21 @@ class SelectedDeviceSender:
             or registry.signing_key(device, signing_key[0]) != signing_key[1]
         ):
             raise HandoffError("request signer is not an active owner device")
-        first, original, stored = self.attempts.reserve(
-            operation, fingerprint, policy.document()
-        )
+        if receipt_only:
+            first = False
+            original, stored = self.attempts.lookup(operation, fingerprint)
+            if original is None:
+                raise HandoffError("unknown outgoing operation")
+        else:
+            first, original, stored = self.attempts.reserve(operation, fingerprint, policy.document())
         if stored:
             return replace(UserDeliveryResult(**stored), duplicate=True)
         destinations = [("push" if first else "receipt", original)]
         if not first and original["device"] != policy.device:
             destinations.append(("receipt", policy.document()))
         for action, destination in destinations:
+            if local_confirmations and destination["device"] != device:
+                continue
             proof = sign(
                 registry,
                 device,
@@ -207,9 +218,16 @@ class SelectedDeviceSender:
         return None
 
 
-def compose_outbound_attempts(app):
+def signed_sender_scope(app):
+    device = read_device_record(app.mobe_home)
+    if device is None or not device.device_uid or device.owner != app.owner or not app.user_id or not app.user_issuer:
+        raise HandoffError("serving device identity is unavailable")
+    return "user:u." + app.user_id, normalize_issuer(app.user_issuer), "d." + device.device_uid
+
+
+def compose_outbound_attempts(app, *, scope=None):
     return OutboundAttempts(
-        SqliteDeliveryRows(app.state_dir / "user-push-attempts.sqlite3", OutboundAttempts.tables)
+        SqliteDeliveryRows(app.state_dir / "user-push-attempts.sqlite3", OutboundAttempts.tables), scope=scope,
     )
 
 
@@ -223,6 +241,6 @@ def compose_selected_sender(app, session, keys):
     return SelectedDeviceSender(
         session,
         keys,
-        compose_outbound_attempts(app),
+        compose_outbound_attempts(app, scope=signed_sender_scope(app)),
         signing_identity,
     )

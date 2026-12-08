@@ -24,11 +24,18 @@ from mobe.core.domain.messaging.user_delivery.receiver import ReceiverUserDelive
 from mobe.core.app.application.messaging.inbox_surface.send_targets.user import (
     accepts_owner_copy,
 )
+from mobe.core.app.application.messaging.inbox_surface.send_targets import user
 from mobe.core.domain.cells.model import CellMember
+from mobe.kernel import ipc_errors
 from mobe.core.engine import AdmissionResult
 from tests.daemon.conversations.user_target.user_target_support import boot_with_user_agent
 from tests.support.golden.app import ADAPTER, golden_daemon as golden_daemon
 from tests.support.identity.cell_push import edit_gateway, install_cell, user_agent_cell
+
+from tests.daemon.onboarding.wire.wire_support import commit_test_account
+from tests.daemon.user_agent.cell.test_cross_owner_receive import UID, _uid_receiver, _uid_request
+from tests.support.user_cell.handoff_peer import IDENTITY, SUB
+from tests.support.user_cell.serving import selected_peer as selected_peer
 
 DM = "oc_dm_chat"
 SENDER = "agent:bob:bob-mac:helper"
@@ -262,3 +269,75 @@ def test_prepare_delivery_passes_the_owner_through_without_profiles(
         assert actor._execute(PrepareDelivery(Command)) == DeliveryPrepared(None)
     finally:
         assert actor.close(3)
+
+
+def _admit_once(app, request, actor_host):
+    actor = UserDeliveryActor(_uid_receiver(app), actor_host=actor_host)
+    try:
+        assert actor.admit(request) is AdmissionResult.ACCEPTED
+    finally:
+        assert actor.close(5)
+    return actor.receipt(request.attempt_id, sender=request.sender)
+
+
+def test_same_account_with_an_old_multitarget_agent_stays_silent_on_broadcast(
+    selected_peer, golden_daemon, monkeypatch, actor_host, request
+):
+    selected = selected_peer
+    other = golden_daemon(user_agent=True)
+    commit_test_account(other.app.mobe_home, owner=selected.app.owner, issuer=IDENTITY.issuer, user_id=SUB)
+    monkeypatch.setattr(other.app, "owner", selected.app.owner)
+    monkeypatch.setattr(other.app, "user_issuer", IDENTITY.issuer)
+    monkeypatch.setattr(other.app, "user_id", SUB)
+    edit_gateway(other.app, defaultRoute="group")
+    install_cell(other.app, user_agent_cell(other.app, {"im": ADAPTER}, connections=(
+        {"from": "im", "on": "user", "to": "im", "route": "group"},
+        {"from": "im", "on": "user", "to": "im", "route": "dm"},
+    )))
+    other.app._start_owner_device_endpoint(selected.net, selected.keys)
+    request.addfinalizer(other.app._owner_device_endpoint.close)
+    assert other.app._bound_inbox_uid() == selected.app._bound_inbox_uid() == UID
+    assert user.accepts_owner_copy(selected.app, UID)
+    assert not user.accepts_owner_copy(other.app, UID)
+
+    delivery = _uid_request()
+    assert _admit_once(other.app, delivery, actor_host) is None
+    receipt = _admit_once(selected.app, delivery, actor_host)
+    assert receipt.accepted and receipt.native_message_id == "posted-1"
+    replay = replace(delivery, attempt_id="retry")
+    assert _admit_once(other.app, replay, actor_host) is None
+    assert _admit_once(selected.app, replay, actor_host) == replace(receipt, duplicate=True)
+    assert other.gateway.calls == []
+    assert selected.gateway.count() == 1
+
+
+def test_unavailable_route_answers_only_for_its_original_sender_and_operation(selected_peer, actor_host):
+    app = selected_peer.app
+    request = _uid_request()
+    original = _admit_once(app, request, actor_host)
+    assert original.accepted and original.native_message_id == "posted-1"
+    gateway, = app.load_persistent_configuration().channels.gateways
+    gateway.routes = ()
+    assert not user.accepts_owner_copy(app, UID)
+
+    assert _admit_once(app, replace(request, attempt_id="retry"), actor_host) == replace(original, duplicate=True)
+    assert _admit_once(app, replace(request, sender="another-sender"), actor_host) is None
+    assert _admit_once(app, _uid_request(key="new"), actor_host) is None
+    assert selected_peer.gateway.count() == 1
+
+
+def test_unreadable_signed_history_prevents_a_second_post(selected_peer, monkeypatch, actor_host):
+    app = selected_peer.app
+    request = _uid_request()
+    original = _admit_once(app, request, actor_host)
+    assert original.accepted
+
+    def unreadable(_request):
+        raise OSError("receipt database unreadable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(app, "_original_owner_device_copy", unreadable)
+        replay = _admit_once(app, replace(request, attempt_id="uncertain"), actor_host)
+    assert not replay.accepted and not replay.definitely_not_sent and replay.code == ipc_errors.SUBMIT_OUTCOME_UNKNOWN
+    assert _admit_once(app, replace(request, attempt_id="restored"), actor_host) == replace(original, duplicate=True)
+    assert selected_peer.gateway.count() == 1

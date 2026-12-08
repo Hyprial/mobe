@@ -151,6 +151,33 @@ def test_earlier_vote_cannot_authorize_a_different_roster_or_stale_local_key(dev
     assert ReceivingDevice.from_cell(cell(initial)) is None
 
 
+def test_serving_daemon_delivers_only_after_the_paired_operator_selection(tmp_path, monkeypatch):
+    from mobe.core.app.application import DaemonApplication
+    from tests.support.user_cell import handoff_peer
+    from tests.support.user_cell.serving import bind_local_approvals, isolated_peer
+
+    monkeypatch.setattr(handoff_peer, "CellCache", lambda path: open_identity_cache(path.parent, handoff_peer.IDENTITY))
+    with isolated_peer(tmp_path, monkeypatch) as peer:
+        bind_local_approvals(peer)
+        app = peer.app
+        origin = owner_pairing(app, "propose", {"device": peer.device, "keyId": peer.event.key_id, "loginGeneration": 1})
+        DaemonApplication._start_owner_device_endpoint(app, peer.net, peer.keys)
+        try:
+            request = peer.request("operator-selected")
+            assert DaemonApplication._submit_owner_device_copy(app, request) is None
+            assert app._owner_device_endpoint.listener is None
+            selected = DaemonApplication._owner_receiver(app, "select", command(origin))
+            committed = ReceivingDevice.from_cell(peer.runtime.lookup(peer.service.cell_id))
+            assert selected["selection"] == committed.document()
+            assert app._owner_device_endpoint.listener is not None
+            delivered = DaemonApplication._submit_owner_device_copy(app, request)
+            assert delivered.accepted and delivered.native_message_id == "posted-1"
+            assert DaemonApplication._original_owner_device_copy(app, request).native_message_id == "posted-1"
+            assert peer.gateway.count() == 1
+        finally:
+            app._owner_device_endpoint.close()
+
+
 @pytest.mark.parametrize("epoch", (1, 2))
 def test_joined_home_with_unproven_old_epoch_keeps_receipts_and_refuses_new_posts(devices, epoch):
     from mobe.core.app.composition.cell_delivery.approval import verified_local_registry

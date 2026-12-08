@@ -16,6 +16,7 @@ NATIVE_ORIGINS_PART = {
     "core/domain/cells/kinds/user/impl/journal.py": ("resident", ("new-module: User Cell admission, fencing and receipts",)),
     "core/domain/cells/kinds/user/impl/proofs.py": ("resident", ("new-module: device-scoped handoff and receipt proofs",)),
     "core/domain/cells/kinds/user/impl/handoff.py": ("resident", ("new-module: registered recipient handoff and admission",)),
+    "core/app/composition/owner_devices.py": ("resident", ("new-module: serve the confirmed owner receiving selection",)),
     "core/app/composition/cell_delivery/peer.py": ("resident", ("new-module: device-addressed sender and receipt queries",)),
     "core/app/composition/cell_delivery/owner.py": ("resident", ("new-module: owner identity and receiving device daemon composition",)),
     "core/domain/cells/kinds/user/pairing/transfer.py": ("resident", ("new-module: verify signed receiving handoffs from the pinned pairing",)),

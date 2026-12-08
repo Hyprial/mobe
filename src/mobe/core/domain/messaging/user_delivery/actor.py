@@ -1,8 +1,8 @@
 """User-delivery claims and receipts owned by a bounded actor.
 
 Ownership resolution, durable ledger calls and native channel operations execute
-on isolated workers. One canonical owner/idempotency key has one active delivery;
-other requests join its completion instead of repeating native effects.
+on isolated workers. Exact UID retries share one in-flight operation and read
+the signed receipt. Each sender queries its own transport attempt.
 """
 
 from __future__ import annotations
@@ -16,10 +16,10 @@ from uuid import uuid4
 
 from mobe.kernel import ActorSpec, AdmissionResult
 from mobe.kernel import EffectCompleted, EffectRequest
-from mobe.kernel import ipc_errors
+from mobe.kernel import ipc_errors, is_user_id_segment
 from mobe.core.domain.messaging.user_delivery.ledger_actor import LedgerOutcomeUnknown, UserDeliveryLedgerAuthority
 from mobe.core.runtime.ports.interface import UserDeliveryRequest, UserDeliveryResult
-from mobe.core.domain.messaging.user_delivery.receiver import ReceiverUserDelivery
+from mobe.core.domain.messaging.user_delivery.receiver import DeliveryPrepared, ReceiverUserDelivery
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,11 +34,6 @@ class DeliverToUser:
 @dataclass(frozen=True, slots=True)
 class PrepareDelivery:
     command: DeliverToUser
-
-
-@dataclass(frozen=True, slots=True)
-class DeliveryPrepared:
-    canonical_owner: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,7 +86,7 @@ class UserDeliveryActor:
         self._generation = 1
         self._rejected = self._failed = 0
         self._pending: dict[tuple[str, str], DeliverToUser] = {}
-        self._claims: dict[tuple[str, str], tuple[str, str]] = {}
+        self._claims: dict[tuple[str, str] | str, tuple[str, str]] = {}
         self._claim_keys = {}
         self._followers: dict[tuple[str, str], list[tuple[str, str]]] = {}
         self._leader_results = {}
@@ -146,13 +141,18 @@ class UserDeliveryActor:
 
     def _execute(self, effect):
         request = effect.command.request
+        scoped = self._ledger_owner is not None and is_user_id_segment(request.owner)
         if isinstance(effect, PrepareDelivery):
+            if scoped:
+                return self._receiver.prepare_uid(request)
             if not self._receiver.owns(request.owner):
                 return DeliveryPrepared(None)
             return DeliveryPrepared(request.owner)
         if isinstance(effect, ExecuteDelivery):
             if self._ledger_owner is None:
                 return self._receiver.handle(request)
+            if scoped:
+                return self._receiver._push_owned(request)
             result = self._receiver._deliver_unrecorded(request)
             # This bounded I/O slot retains the native result and canonical
             # claim until durability succeeds. Retrying a ledger commit must
@@ -178,6 +178,8 @@ class UserDeliveryActor:
                 definitely_not_sent=False,
             )
         if isinstance(effect, MarkJoinedDelivery):
+            if scoped:
+                return self._receiver.prepare_uid(request, receipt_only=True).receipt
             stored = (
                 self._ledger_owner.mark_duplicate(request.idempotency_key)
                 if self._ledger_owner is not None
@@ -196,15 +198,14 @@ class UserDeliveryActor:
             with self._guard:
                 self._rejected += 1
                 pending = self._pending[operation]
-            self._finish(
-                operation,
-                UserDeliveryResult(
-                    pending.request.message_id,
-                    False,
-                    code="USER_DELIVERY_OVERLOADED",
-                    message="receiver delivery capacity exhausted",
-                ),
+            overloaded = UserDeliveryResult(
+                pending.request.message_id, False, code="USER_DELIVERY_OVERLOADED",
+                message="receiver delivery capacity exhausted",
             )
+            if isinstance(effect, MarkJoinedDelivery):
+                self._finish_joined(operation, effect.result, overloaded)
+            else:
+                self._finish(operation, overloaded)
 
     def _receive(self, command):
         if isinstance(command, DeliverToUser):
@@ -239,12 +240,13 @@ class UserDeliveryActor:
             return
         if phase == "joined":
             original = self._leader_results.pop(operation)
-            duplicate = (
-                command.result
-                if command.error is None
-                else replace(original, duplicate=True)
-            )
-            self._finish(operation, original, duplicate)
+            if command.error is None:
+                duplicate = command.result
+            elif is_user_id_segment(pending.request.owner):
+                duplicate = UserDeliveryResult(pending.request.message_id, False, code=ipc_errors.SUBMIT_OUTCOME_UNKNOWN)
+            else:
+                duplicate = replace(original, duplicate=True)
+            self._finish_joined(operation, original, duplicate)
             return
         if command.error is not None:
             self._finish(
@@ -262,10 +264,17 @@ class UserDeliveryActor:
             if canonical_owner is None:
                 self._finish(operation, None)
                 return
-            key = (canonical_owner, pending.request.idempotency_key)
+            key = (
+                pending.fingerprint
+                if is_user_id_segment(canonical_owner)
+                else (canonical_owner, pending.request.idempotency_key)
+            )
             leader = self._claims.get(key)
             if leader is not None:
                 self._followers.setdefault(leader, []).append(operation)
+                return
+            if command.result.receipt is not None:
+                self._finish(operation, command.result.receipt)
                 return
             self._claims[key] = operation
             self._claim_keys[operation] = key
@@ -278,7 +287,12 @@ class UserDeliveryActor:
         else:
             self._finish(operation, result)
 
-    def _finish(self, operation, result, duplicate=None):
+    def _finish_joined(self, operation, original, duplicate):
+        for token in self._followers.pop(operation, []):
+            self._finish(token, duplicate)
+        self._finish(operation, original)
+
+    def _finish(self, operation, result):
         key = self._claim_keys.pop(operation, None)
         if key is not None and self._claims.get(key) == operation:
             self._claims.pop(key)
@@ -290,12 +304,7 @@ class UserDeliveryActor:
             if pending is None:
                 continue
             if result is not None:
-                receipt = (
-                    result
-                    if index == 0
-                    else (duplicate or replace(result, duplicate=True))
-                )
-                self._publish(pending, receipt)
+                self._publish(pending, result if index == 0 else replace(result, duplicate=True))
             self._slots.release()
 
     def _publish(self, command, result):
