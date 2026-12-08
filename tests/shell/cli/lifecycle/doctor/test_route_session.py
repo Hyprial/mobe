@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 import mobe.cli.commands.doctor.commands as doctor_module
+import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
 from tests.shell.cli.lifecycle.doctor.doctor_support import doctor as run_doctor
 from tests.shell.cli.lifecycle.doctor.doctor_support import running_ps
 

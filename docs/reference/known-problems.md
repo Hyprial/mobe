@@ -219,6 +219,7 @@
 | KP-294 | route-session 检查读 `<home>/state/logs/daemon.jsonl`，而日志在 `_state_dir()/logs`；state 与 home 并列时该行静默不出现 | 已修复（改用 `_state_dir()`，`home` 参数去掉，healed 行的 action 同一提交改成 `mobe log` 形式；先红 3 例后绿） |
 | KP-293 | `test_windows_import_smoke.py` 的子解释器带 `-I`，把 `src/mobe` 下的模块全部 import 一遍，往源码树写 1,924 个 `.pyc` | 已修复（子解释器加 `-B`；测试钉住一次 import 前后 `src` 下 `.pyc` 数相等） |
 | KP-295 | route-session 检查被一行它没料到的日志弄崩：非对象行抛 `AttributeError`，无时区的 `ts` 抛 `TypeError`，`mobe doctor` 整体失败 | 已修复（按 `mobe log` 的 `_is_log_entry` 同一判定跳过，`ts` 用读取器的 `_entry_timestamp`；先红 8 例后绿） |
+| KP-296 | `test_route_session.py` 自己不装 CLI 组合根，单跑这个文件时 9 例全部失败（`CLI services are not installed`） | 已修复（只改测试：文件顶层加别的文件用的同一行 `import mobe.cli.runtime.entry`；基线单跑 9 failed → 20 passed） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -2763,6 +2764,20 @@
   - 证据 `/var/tmp/t26d-kp294/evidence/` 下的 `kp295-red-final.summary`、`kp295-green1.summary`；崩溃形态的实测 `/var/tmp/t26d-kp289/evidence/kp295-malformed-lines.log`。
 - 依据（函数级实测，2026-12-08）：日志目录传对之后，五种非对象行各自与一条 `ROUTE_IO_FAILED` 记录并置：五种都 `RAISES AttributeError`，`_is_log_entry` 对它们都是 False；非 JSON 行、没有 `ts` 的对象、`ts` 不是字符串的对象，现有代码都已处理；对象内字段类型不对（`event` 是列表或 `null`、`ts` 是列表、`errorCode` 是对象）不抛错。脚本 `/var/tmp/t26d-kp289/route_probe.py`，输出 `/var/tmp/t26d-kp289/evidence/route-probe-kp294-295.log` 的第二、三段。
 - 负责人：CLI 契约线（doctor 所在模块）。登记人：t26d（2026-12-08，t1rd 裁定）；修复 t26d（2026-12-08）。
+
+## KP-296 `test_route_session.py` 自己不装 CLI 组合根，单跑这个文件时 9 例全部失败
+
+- 现象：`tests/shell/cli/lifecycle/doctor/test_route_session.py` 经 `_doctor_result()` 与 `_route_session_doctor_check()` 调用 `get_services()`，但文件自己不装 CLI 的组合根（`src/mobe/cli/runtime/entry.py`）。同一个 pytest 进程里只要有别的文件在模块顶层 `import mobe.cli.runtime.entry`，组合根就被顺带装上，它就是绿的（实测：与同目录的 `test_doctor_actions.py` 同一次运行）。单独运行这一个文件时 9 例全部失败，报 `RuntimeError: mobe.cli.commands.common.services: CLI services are not installed; run the composition root or install a test double`。
+- 影响：这个文件自己的 9 例能不能通过，取决于同一进程里别的文件有没有先装上组合根，而不取决于它自己。单独跑它（`pytest <这一个文件>`、按 `-k` 收窄、IDE 里点单例）得到 9 例全红，读起来像产品坏了；反过来，以后若没有别的文件再顺带装组合根，这 9 例会在同一次运行里一起变红，而失败原因指向的是哪个文件先被导入。其它文件不受影响。
+- 规避：与 `test_doctor_actions.py` 一起跑，或在同一进程里先跑任何一个在顶层导入 `mobe.cli.runtime.entry` 的测试文件。
+- 决定：已修复（t1rd 2026-12-08 裁定：登记并顺手修，作为 KP-294/295 那个 PR 里第三个独立提交，只改测试）。修法是让这个文件自己装好组合根，用的是别的文件用的同一行写法（模块顶层 `import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)`，修之前仓库里已有 195 个测试文件带这一行），不复制安装逻辑，也不另写夹具。
+- 发现经过：基线上这个文件就没有这一行（`git show 5ffd352c5e:<文件>` 里 `runtime.entry` 零命中），KP-294 与 KP-295 的提交里也没有。修 KP-295 时在工作副本里一度加过这一行，随后当成「多余的」拿掉了，文件只在与 `test_doctor_actions.py` 同一次运行里通过；单跑时 20 例全部红在同一条 `RuntimeError` 上，那一次红因此无效（`kp295-red1.summary`）。回头在干净的基线 `5ffd352c5e` 上单跑未改动的文件，才量到原本就有的 9 例。
+- 修复验证（2026-12-08）：
+  - 红（基线）：干净的基线检出 `5ffd352c5e`（`git status` 零改动），单跑未改动的 `test_route_session.py`：9 failed / 0 passed，9 例全红在 `CLI services are not installed`。证据 `/var/tmp/t26d-kp294/evidence/kp296-red-base.summary`。
+  - 红（加这一行之前）：这个提交的父提交 `f8297c738d`（即 KP-295 的提交）干净检出，单跑这个文件，20 failed / 0 passed，20 例全红在同一条 `RuntimeError` 上。证据 `kp296-red-parent.summary`。（变基之前在 `eba5cd80e5` 上量过同样的 20 failed / 0 passed，`kp296-red1.summary`。）
+  - 绿：只加这一行之后，带上本条登记的提交上单跑，20 passed（`kp296-green-final.summary`）；红与绿两个提交在测试文件上的差异恰好是这一行（`git diff`：1 insertion）。
+- 依据（实测，2026-12-08）：`git grep -l 'import mobe.cli.runtime.entry' -- tests` 在父提交 `f8297c738d` 上命中 195 个文件（加上本文件是 196 个）。`tests/shell/` 下带这一行的 conftest 只有 `tests/shell/cli/users/provider/conftest.py`，它只管那个子目录，对 `lifecycle/doctor/` 不生效；`tests/conftest.py` 里与组合根有关的夹具是给真实 daemon 用的，不是 CLI 组合根。`test_doctor_actions.py` 是同一目录里带这一行的文件之一。
+- 负责人：测试基础设施线（`tests/shell/cli/lifecycle/doctor`）。登记人：t26d（2026-12-08，t1rd 裁定）；修复 t26d（2026-12-08）。
 
 ## KP-292 `mobe doctor` 里判定依赖 daemon 数据的行在 CLI 里判定并生成 action，daemon 只给原始数据
 
