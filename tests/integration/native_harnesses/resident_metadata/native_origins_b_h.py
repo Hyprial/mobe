@@ -19,6 +19,8 @@ NATIVE_ORIGINS_PART = {
     "core/app/composition/owner_devices.py": ("resident", ("new-module: serve the confirmed owner receiving selection",)),
     "core/app/composition/cell_delivery/peer.py": ("resident", ("new-module: device-addressed sender and receipt queries",)),
     "core/app/composition/cell_delivery/owner.py": ("resident", ("new-module: owner identity and receiving device daemon composition",)),
+    "core/domain/cells/kinds/user/pairing/transfer.py": ("resident", ("new-module: verify signed receiving handoffs from the pinned pairing",)),
+    "core/domain/cells/kinds/user/pairing/records.py": ("resident", ("new-module: signed User Cell pairing origin and stable local confirmation",)),
     "core/domain/cells/kinds/user/impl/selection.py": ("resident", ("new-module: registered receiving device projection",)),
     "core/edge/adapters/storage/user_delivery/handoff.py": ("resident", ("new-module: atomic SQLite row transactions",)),
     "core/domain/cells/kinds/user/impl/document.py": ("resident", ("new-module: user cell validation and home identity admission",)),
@@ -421,7 +423,7 @@ NATIVE_ORIGINS_PART = {
     "core/edge/adapters/storage/replicated_spaces/membership/snapshot/__init__.py": ("resident", ("new-module: compute committed OrgFS member rows and revision (db853e4cac)",)),
     "core/runtime/ports/storage.py": ("resident", ("new-module: committed OrgFS member snapshot types (db853e4cac)",)),
     "core/app/composition/cell_delivery/approval.py": ("resident", ("new-module: corroborate owner approvals against the bound login and owner-home device records",)),
-    "core/app/identity/operator.py": ("resident", ("new-module: shared local operator IPC and process ancestry admission",)),
     "core/edge/api/request_catalog/identity/binding/device.py": ("resident", ("new-module: local operator device status and approval methods",)),
+    "core/app/composition/cell_delivery/receiver/selection.py": ("resident", ("new-module: apply paired owner votes to the first UC08 receiving selection",)),
     "core/app/composition/cell_delivery/records.py": ("resident", ("new-module: persist and verify owner device events in User Cell homes",)),
 }

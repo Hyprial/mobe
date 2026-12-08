@@ -1,6 +1,5 @@
 """Operator projection and CAS authorization; the inbox owns all delivery state."""
 
-from mobe.core.app.identity.operator import is_local_operator
 from mobe.kernel import DaemonRequestError, ipc_errors, parse_agent_uri
 
 _PAGE = 50
@@ -21,7 +20,7 @@ def _local_actor(app, actor):
 class _MemberDeliveryRecoveryMixin:
     def _project_member_deliveries(self, params, origin, result):
         if (result["view"] != "inbox" or origin != "ipc" or not _local_actor(self, result["actor"])
-                or not is_local_operator(self, params, origin)):
+                or not self._is_local_operator(params, origin)):
             return result
         rows = self._inbox.member_deliveries(result["actor"], after=params.get("deliveryAfter", 0), limit=_PAGE + 1)
         result["memberDeliveries"] = [{k: row[k] for k in _PUBLIC_FIELDS} for row in rows[:_PAGE]]
@@ -30,7 +29,7 @@ class _MemberDeliveryRecoveryMixin:
         return result
 
     def _admit_member_delivery_retry(self, params, origin):
-        if not is_local_operator(self, params, origin):
+        if not self._is_local_operator(params, origin):
             raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "Delivery retry requires local operator IPC.")
 
     def _ipc_member_delivery_retry(self, params):

@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mobe.core.app.composition.cell_delivery.approval import local_device_state
+from mobe.core.app.composition.cell_delivery.approval import local_device_state, owner_pairing
 from mobe.core.app.onboarding.lifecycle.user_cell import ensure_login_cell
 from mobe.core.domain.cells.interface import open_identity_cache
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
@@ -47,6 +47,8 @@ def bind_local_approvals(peer):
     with IdentityTransactionLock.acquire(app.mobe_home):
         ensure_login_cell(app.mobe_home, app.state_dir, read_identity_snapshot(app.mobe_home))
     local_device_state(app, {"event": peer.event.wire(), "loginGeneration": 1})
+    proposal = owner_pairing(app, "propose", {"device": peer.event.device, "keyId": peer.event.key_id, "loginGeneration": 1})
+    owner_pairing(app, "confirm", {**proposal, "loginGeneration": 1})
 
 
 def select_receiver(peer):
