@@ -9,11 +9,9 @@
   标题「mobe 原型（交给设计师 · 2026-12-07）」，配色 Radix olive + mauve。界面规则以
   [decisions-2026-12-06.md](decisions-2026-12-06.md)（D1–D13）与
   [群聊与动态旅程](../user-journey/README.md)（B/H/X/F 事件、D01–D12）为准。
-- `current.html` 没有画的三处，暂以旧稿为参考，只取流程不取样式，等设计师按新样式补画：
-  首次使用（[`mobe-prototype-v4-first-use.html`](prototype/mobe-prototype-v4-first-use.html)）、
-  受邀人（[`mobe-prototype-v4-invitee.html`](prototype/mobe-prototype-v4-invitee.html)）、
-  provider 页细节（[`provider-settings-v4.1.html`](prototype/provider-settings-v4.1.html) 与
-  [provider-settings.md](provider-settings.md)；入口按 D10 改在「设备 → 模型服务商 Key」）。
+- owner 2026-12-08 补充：先完成整个界面的重构，再逐个接 daemon request（第 4 节）；旧 GUI 中有、原型中没有的内容全部删除（第 3 节）。
+- `current.html` 中 provider 页只有列表，细节参考 [`provider-settings-v4.1.html`](prototype/provider-settings-v4.1.html) 与
+  [provider-settings.md](provider-settings.md)，入口按 D10 在「设备 → 模型服务商 Key」。旧稿的首次使用与受邀人页不实现（第 3 节）。
 - 已被取代：v4 原件的浮动吉祥物（`.pet-stage`）、「部门」、空间名「本机工作室」、交付成果首页、对象面板「组织」页签与「关系与路由」，
   以及 provider-settings.md 第 2 节「头像菜单 → Agent 设置」的入口位置。
 
@@ -58,54 +56,75 @@
 | 通知：铃铛弹层与通知页 | `components/NotificationCenter`（本地通知） | 重写视图 | — | 通知来源与已读（D01、D02） |
 | 设备弹层与设备页：状态、Agent、重启 daemon、移除设备、更新记录、运行诊断 | `pages/DevicePage`、`features/settings`、`features/network` | 重写视图 | `user.device.status`、`daemon.status`、`autoupdate.status` | 远端重启、移除前迁移、诊断内容 |
 | 设备 → 模型服务商 Key | `features/model`、`connections` | 重写视图，按 provider-settings.md | `user.provider.list/login/login.status/login.callback/login.cancel/logout` | provider-settings.md Q1–Q4 |
-| 设备 → Auth 登录文件 | `features/agent-provider`（`NativeAuthList`、登录文件） | 待定（见第 5 节 R3） | `agent.provider.*` | — |
+| 设备 → Auth 登录文件 | `features/agent-provider`（`NativeAuthList`、登录文件） | 删除（第 5 节 R3） | — | — |
 | 设备 → 平台接入 | `features/connections` | 重写视图 | `adapter.*`、`management.adapter.remove.preview/remove` | — |
 | 用户设置：显示名称、外观、语言与时区、账号与登录 | `pages/SettingsPage`、`features/settings` | 重写视图 | `identity.whoami`、`auth.logout`；外观只存本机 | 显示名称修改、语言等账号偏好的存放 |
-| 组织：加入 / 创建对话框、组织切换、组织概览（概览、成员、子组织、机器、拓扑、文件、邀请） | `pages/OrgPage`、`pages/org`、`features/org`、`features/network` | 重写视图 | `org.create/join/list/use/invite/remove`、`org.network`、`orgfs.spaces/ls` | 邀请审批（G-A4） |
-| 管理组织：基础信息、成员名册、子组织；检查并发布 | `features/org` | 重写视图 | `org.invite`、`org.remove`、`org.publish` | 带版本的 org cell 读写（G-B8） |
-| 首次使用（旧稿流程） | `pages/FirstRunPage`、`features/onboarding` | 重写视图，等设计师补画 | `auth.login.begin`、`auth.operation.get`、`org.create/join` | — |
-| 受邀人落地（旧稿流程） | `features/onboarding` | 新建，等设计师补画 | `auth.login.begin`、`org.join` | 入组前能看到多少 recap（`invite.preview`） |
+| 组织：加入 / 创建对话框、组织切换、组织概览（概览、成员、子组织、机器、拓扑、文件、邀请） | `pages/OrgPage`、`pages/org`、`features/org`、`features/network` | 重写视图 | `org.list/create/join/invite/remove/leave`、`org.network`、`orgfs.spaces/ls` | 组织切换（`org.use` 未开放给 GUI）、拓扑、邀请列表（第 5 节 R4） |
+| 管理组织：基础信息、成员名册、子组织；检查并发布 | `features/org` | 重写视图 | `org.create {parent}`（子组织）、`org.invite`、`org.remove` | 改名、名册与子组织编辑、版本化发布（G-B8，第 5 节 R4） |
 | 语音输入、语音模式、添加附件 | — | 不做入口 | — | 附件与语音（G-A3、G-B6） |
 
-## 3. 原型里没有位置的现有界面
+## 3. 删除的现有界面
 
-现有界面中，原型没有对应位置的有以下几处。按 owner「完整替换」的决定，默认在最后一片删除；第 5 节的待定项确认前不删。
+owner 2026-12-08：旧 GUI 中有、原型中没有的内容**全部删除**，以后需要时再做。删除在第一段（F 片）完成，不保留开关或隐藏入口。
 
-| 现有界面 | 原型里的替代 |
+| 删除 | 说明 |
 | --- | --- |
-| `pages/StartPage`（起始页与计数） | 没有：桌面端打开即对话页，手机端打开即最近对话列表 |
-| `features/network` 的拓扑图 | 组织概览「拓扑」页签，原型是文字列表 |
-| `pages/ConnectionsPage`（独立的连接页） | 设备 → 平台接入 |
-| `features/agent-provider` 按 Agent 授权的凭据 | 本机网关账号由全部 Agent 共用（Magpie 第 7、8 条） |
-| `src/dev` 中对应旧页面的场景与 fixture | 随各片删除，mock 只来自契约例子 |
+| `pages/StartPage` 与 `pages/start`（起始页与计数） | 桌面端打开即对话页，手机端打开即最近对话列表 |
+| `pages/FirstRunPage` 与 `features/onboarding` 的首次使用向导 | `current.html` 没有首次使用流程；未登录仍由现有 `app/LoginRequiredPage` 处理 |
+| 受邀人落地页（旧稿） | `current.html` 没有；分享链接落地与「加入组织」对话框是原型里的入口 |
+| `features/network` 的拓扑图 | 组织概览「拓扑」页签按原型做文字列表 |
+| `pages/ConnectionsPage`（独立的连接页） | 平台接入改在设备页 |
+| `features/agent-provider`、`features/model` 中按 Agent 授权凭据与原生登录文件的视图 | 见第 5 节 R3：provider 登录只在设备页，走 `user.provider.*` |
+| `src/dev` 中只服务于以上页面的场景与 fixture | 清单行随之删除，只减不增 |
 
-## 4. 切片顺序与验收
+## 4. 推进方式：先做完全部前端，再逐个接线
 
-每一片都单独提 PR 到 dev，依次合入，替换旧视图时不留两套展示实现。
-「验收」指双入口（Contract Mock 与真实 daemon）都看到同一视图且操作结果正确，未接的项写 BLOCKED。
+owner 2026-12-08：先按原型完成整个界面的重构，再逐个接 daemon request。以最大并行度推进，由 hc session 并发开发。
 
-| 片 | 内容 | 依赖 | 验收 |
-| --- | --- | --- | --- |
-| R0 | 主题 token 换成 Radix olive + mauve 浅深两套，加主题切换；共享头像组件（mobé 4×4、Agent 角标、群聊方形、动态状态与「减少动态效果」） | 无 | 产物门、等价门通过；浅深两套在 1440 与 390 宽截图 |
-| R1 | 外壳：新侧栏、工具条、账号菜单、手机端的列表即首页；删除 StartPage 与旧 Rail | R0 | 全部现有路由可从新侧栏到达；隐藏页规则（`page-availability`）不变 |
-| R2 | 对话页、引用回复、@ 提及、新对话、新建群聊、群成员、通讯录、对象面板（不含资料库） | R1 | 真实 daemon 下单聊、群聊收发与历史续载；发送失败与结果未知态 |
-| R3 | 创建 / 编辑 Agent 的 cell 编辑页、头像页（只用 mobé）、重命名、删除 | R1；G-B1 对齐 | `agent.cell.update` 版本冲突提示并保留草稿 |
-| R4 | 设备弹层与设备页、模型服务商 Key（provider-settings.md）、平台接入；删除 ConnectionsPage 与旧 provider 视图 | R1；Q1–Q4 未到前按 provider-settings.md 的降级做 | 订阅登录、添加 Key、删除最后一把 Key 冲突；离线设备显示「上线后才能读取」 |
-| R5 | 用户设置、组织（加入 / 创建、切换、概览、管理组织）、首次使用、受邀人 | R1；设计师补画首次使用与受邀人；G-B8 | 真实登录与入组；无 owner 的 home 上首次使用 |
-| R6 | Recap、动态、通知 | daemon 先提供方法；D05–D10、D12 定案 | 按旅程 YAML 的 H/X/F 事件验收，6 支视频的场景在真实 daemon 上复演 |
-| R7 | 收尾：删除第 3 节剩余旧界面与 dev fixture，各清单收紧 | R2–R6 | 等价门、产物门、模块边界门、请求路径门通过，清单行数不增 |
+### 4.1 分支
 
-R2–R5 互不依赖，可以并行；R6 等后端。
+- 从 dev 新建集成分支 `intg/gui-rework`。各片从它切短分支、提 PR 合回它；本地焦点测试与 GUI 门禁通过即可合入。
+- 关键节点（第一段完成、第二段每批接线完成）把 `intg/gui-rework` 合入 dev，此时跑完整 CI。
 
-## 5. 待定
+### 4.2 第一段：界面重构（前端）
 
-本计划合入不需要以下各项先定案，但对应的片开工前要定。
+页面一律写成「视图 + 视图模型 + 动作端口」：视图只吃视图模型和回调，不知道数据从哪来。dev 已有方法的页面由现有控制器或 Contract Mock 供数；
+dev 没有方法的页面（第 2 节「缺的方法」列）在产品组合里因缺能力端口而隐藏（规范 §4.7），在预览里的供数方式见第 5 节 R6。
 
-| 编号 | 问题 | 影响的片 |
+| 片 | 文件范围（互不重叠） | 内容 |
 | --- | --- | --- |
-| R1 | 起始页、网络拓扑图、独立连接页是否按第 3 节直接删除 | R1、R4、R7 |
-| R2 | 首次使用与受邀人由设计师按新样式补画，还是先按旧稿流程实现 | R5 |
-| R3 | 「设备 → Auth 登录文件」与 Magpie 第 6、20 条（移除原生登录文件）冲突：保留，还是从设备页删除 | R4 |
-| R4 | 一个账号能否加入多个组织（受邀人旧稿写只能一个，原型的组织切换列出多个） | R5 |
-| R5 | 搜索是只匹配对话名与预览，还是需要 daemon 提供正文搜索 | R2 |
-| — | 原有待定项延续：G-A1–A4、G-B1、G-B8，provider-settings.md Q1–Q7，旅程 D05–D10、D12，以及 #455（第 7 支视频与群外读者两条用例） | 见各项 |
+| F 地基 | `styles/`、`components/`（头像、外壳、侧栏、账号菜单、通知弹层骨架）、`app/`、`App.tsx`、`state/gui-view-model.ts` 的路由类型、第 3 节的删除 | Radix olive + mauve 浅深两套 token 与主题切换；共享头像组件（D4、D11、D12）；新侧栏与工具条；全部新路由的占位页；删除第 3 节各项 |
+| P1 对话 | `pages/ChatPage*`、`features/chat`、`agent-chat`、`chat-channels` | 对话页、引用回复、@ 提及、Recap 卡片视图、新对话、新建群聊、群聊对象面板与编辑、人的对象面板、⌘K 搜索（最简：本地匹配对话名与预览） |
+| P2 Agent | `features/agents` | 创建 / 编辑 Agent 的 cell 编辑页（四个页签、检查并发布）、Agent 对象面板、重命名、删除、头像页 |
+| P3 组织与通讯录 | `pages/OrgPage`、`pages/org`、`features/org`、`pages/ContactsPage`、`features/account` 的通讯录部分 | 加入 / 创建对话框、组织切换、组织概览七个页签、管理组织、子组织、通讯录 |
+| P4 设备与设置 | `pages/DevicePage`、`pages/SettingsPage`、`features/settings`、`connections`、`model` | 设备弹层与设备页、模型服务商 Key（provider-settings.md）、平台接入、更新记录、用户设置、退出登录 |
+| P5 动态与通知 | 新 `features/feed`、新 `features/notifications` | 动态页、筛选、喜欢与收藏、评论续写、分享对话框与分享链接落地、通知弹层与通知页 |
+
+- F 先做并合入；P1–P5 在 F 进行期间只读原型与代码、出施工图，F 合入后同时开工。
+- 每片：一个 `planer` 负责，可再起 `tester` / `drafter`；合入前由 `critic` 只读审查。
+- 片间共享的东西（token、头像、外壳插槽、路由类型）只在 F 改；P 片需要改时报告给协调者，由 F 的负责人统一改。
+
+### 4.3 第二段：逐个接线
+
+按 daemon 方法是否就绪分批接线，每批一个 PR。
+
+| 批 | 接线 | 依赖 |
+| --- | --- | --- |
+| W1 | 对话、群聊、通讯录、Agent 编辑（`agent.cell.*`）、平台接入、provider Key、组织列表 / 创建 / 加入 / 邀请 / 机器 / 文件 | dev 已有方法 |
+| W2 | Agent 模型选择（公开的网关模型绑定与模型清单）、provider-settings.md Q1–Q4 | Magpie 线 |
+| W3 | 组织切换（`org.use` 开放给 GUI）、改名、名册与子组织编辑、邀请列表 | `org-cell-next` 线与 BetterAuth 邀请改造 |
+| W4 | Recap、动态、通知、资料库、头像图片、显示名称与账号偏好 | daemon 新增方法；旅程 D05–D10、D12 定案 |
+
+验收：双入口（Contract Mock 与真实 daemon）看到同一视图且操作结果正确；未接的项写 BLOCKED。
+
+## 5. 决定与待定
+
+| 编号 | 问题 | 结论 |
+| --- | --- | --- |
+| R1 | 旧 GUI 有、原型没有的界面 | 已定（owner 2026-12-08）：全部删除，见第 3 节 |
+| R2 | 首次使用与受邀人 | 已定：随 R1 删除，以后再做 |
+| R3 | provider 登录放在哪里，「Auth 登录文件」怎么办 | 建议，待 owner 确认：provider 登录放在设备页，只对**当前设备**可操作，接 `user.provider.*`（dev 上只作用于本机 Magpie 网关，没有跨设备转发）；其他设备只显示在线状态与「到该设备上管理」。「Auth 登录文件」删除：它依赖的 `agent.provider.login/logout/auth.list` 按 Magpie 第 6、7、13、14、20、22 条要删除，Claude Code、Codex 订阅改为 `user.provider.login` `kind=subscription` 的 provider 账号 |
+| R4 | 多组织与子组织 | 已定（owner 2026-12-08）：一个账号可加入多个组织，组织内有子组织可加入。界面按原型做；dev 上与原型不同之处在接线段按 `org-cell-next` 线的结论对齐：`org.use` 未开放给 GUI；org cell 以 OrgFS 为准，没有用户可编辑的版本化写入；设备只属于根组织；邀请、移除仅所有者可做；加入子组织须持子组织所有者的邀请；群聊不属于组织；邀请链接格式以 `org.invite` 返回为准 |
+| R5 | 搜索 | 已定：最简方案，本地匹配对话名与预览，以后再改 |
+| R6 | 第一段里 dev 没有方法的页面在预览中如何供数 | 待 owner 选择：(a) 契约先行，daemon 先声明方法与例子、暂返回不可用；(b) 批准临时 fixture 例外；(c) 只做组件测试，接线前预览中不可见 |
+| — | 原有待定项延续：G-A1–A4、G-B1、G-B8，provider-settings.md Q1–Q7，旅程 D05–D10、D12，以及 #455 | 见各项 |
