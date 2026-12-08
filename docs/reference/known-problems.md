@@ -184,9 +184,10 @@
 | KP-203 | listener-free `request_http` 启动用例在无关 dev 提交上偶发失败 | 修复候选，本机通过，待托管 Gate |
 | KP-204 | 失败进程的 stop 保留与后续 full drain 用例偶发失败 | 修复候选，本机通过，待托管 Gate |
 | KP-205 | 已接受但未完成的 stop 用例偶发未呈现 `stopping` | 修复候选，本机通过，待托管 Gate |
-| KP-210 | 双节点会话读取测试中，第二节点显式加入并推进一个扫描周期后，会话列表偶发为空 | 暂不修，根因 UNKNOWN，保留断言并在复现时取证 |
+| KP-210 | 双节点会话读取测试中，第二节点显式加入并推进一个扫描周期后，会话列表偶发为空 | 已修复（只改测试） |
 | KP-211 | POSIX 上只改 `HOME` 跑 pytest，服务单元保护检查仍会枚举宿主账号的服务目录 | 已用夹具 home 隔离，本机与托管 Windows 红绿通过，待晋级 |
 | KP-212 | `org.join` 不验证加入者的 OIDC 身份：加入证明的两端已实现，尚未接线；权威端比较的是自报的 owner | 已分期（Org Cell C 片接线，依赖 UID 邀请栈）；接线前只把邀请发给可信设备 |
+| KP-214 | 运行时守卫在 actor turn 内观测到 7 处阻塞等待（8 行），尚未做环分析 | 已入 only-out 基线，环分析排在 KP-213 修复之后 |
 | KP-216 | org join 重试用例偶发在重试之前就抛出 `not-a-member: supplier went offline` | 已修（(b) 产品修复；(a) 用例不再依赖真实时钟） |
 | KP-218 | OrgFS 远端准入契约测试 `_pair` 偶发 `no-holder-online`：首次 join 可能赶在 owner 的空间同步建立之前 | 暂不修，候选机理与 KP-283 同类、未证；机理验证排在 KP-210 之后，再出现时取证 |
 | KP-223 | 跨设备模型服务授权依赖 Magpie 授权方在转发路径上严格鉴权，撤销与到期能否生效未证明 | 已关闭（负责人 2026-12-07：模型服务的授权由 mobe service grant 负责，Magpie key 不作授权边界，不需要上游约定；已知后果见正文） |
@@ -2214,6 +2215,9 @@
 - 负责人：org-cell 线。
 - 2026-12-06 取证：#304 首轮 Gate `47605955867` 的 shard 3 job `145944483358` 再次在第 129 行取到空集合。原 dev 的受控时钟对照中，起点 `120.00000000000001` 使计算间隔为 `29.999999999999986`，原断言失败；起点 `120.0` 的精确间隔为 `30.0`，用例通过。托管运行未记录实际时钟值，不能确认这就是该次触发机制。
 - 同一 PR 的独立 CI 偶发记录（不归因于 KP-210）：Gate `47619488670` 的 shard 4 job `145987098936` 中，`test_closed_actor_backlog_cannot_starve_an_open_graph` 的 `reconciled_open.wait(0.5)` 超时。精确 dev 通过，候选和 dev 的本地隔离重复各 30 PASS；同一 head 的失败作业单次重跑 job `145993154797` 也通过。#304 未改 PAC 时钟路径；根因 UNKNOWN。
+- 2026-12-07 出现记录：dev 的 push gate `e2e74aee24`（run `47931495704`）的 pytest (1) job `147021095369` 再次出现，pytest 汇总 `1 failed / 9410 passed`；用例 `test_second_node_reads_first_nodes_conversation_only_after_an_explicit_join` 第 129 行同样是空集合（`AssertionError: assert 'c.vz3gqfa37ilunlhxjgovc6clqy' in set()`）。托管运行仍没有记录时钟值：失败输出只有断言与空集合，没有起点与计算间隔。同一 gate 的 pytest (4) 另有两条红，属于 #410 的 native 回归，不归因于 KP-210。
+- 机制验证（2026-12-08）：缺陷在测试，产品不改。`test_two_node_conversation_reads.py` 的用例把时钟钉在 `swept_at + SWEEP_S`，并把这个值当成恰好一个扫描周期之后；产品的到期比较（`src/mobe/core/domain/messaging/conversations/document.py` 的 `ConversationDocuments.known_cells`，`now - swept_at >= sweep_s`）在浮点加法把和向下舍入时判为不到期，不扫描，下一行读到空集合。这样的起点落在 2 的幂之前 30.0 秒的带里（最小的一个是 16 到 32 秒那一段，比一个扫描周期窄；再往前的带比例不同）；从那一段起，带内起点有四分之一会触发（每个 binade 实测；带外各抽样 1280128 个点，无一触发）。例如 `120.00000000000001 + 30.0 = 150.0`，差为 29.999999999999986。只固定时钟起点、其余调用原用例的对照，在 dev `20605f4246` 上确定性复现：起点 `120.0` 时 20/20 通过，起点 `120.00000000000001` 时 0/20 通过。真实单调钟读数下，比例等于这些带占运行时长的份额乘以带内比例：运行 30 天的时钟约每 20541 次读取触发一次。产品影响：探针取 2^4 到 2^50 这 47 个 binade 各自的带，共 3008 个起点，钉住时刻不到期的 750 个在下一个可表示时刻全部到期，其后 64 个 double 也全部到期；所以最坏情况是某一次列表读取没有看到刚加入的会话，下一次读取即可见，不会晚一个扫描周期。更大的量级没有算。托管那次失败是否就是这个机制仍是推断，日志没有时钟值。
+- 决定（2026-12-08）：只改测试，断言不动。用例把时钟推到严格越过区间之后（`swept_at + SWEEP_S + 1.0`）；修复后两种起点各 20 次都通过（40/40）。不采用「加一个略小的数」：在 3008 个起点里有 2236 个，加出来的值与 `swept_at + SWEEP_S` 是同一个 double，并不更安全。不采用「把起点固定成 `120.0`」：那只是绕开，用例仍然假定和是精确的。
 
 ## KP-211 只改 `HOME` 跑 pytest，服务单元保护检查仍会枚举宿主账号的服务目录
 
@@ -2237,6 +2241,24 @@
 - 依据：上面列出的定义与调用点；`tests/daemon/org/test_org_join_identity.py` 的 xfail。
 - 实测：E2E-025（`contract/e2e/run-tailcat-org-invite-join.py`）在 loopback 上不登录即可加入，PASS。staging 验收按现状记录：该提交上未实现已验证的加入身份。
 - 负责人：Org Cell 线。
+
+## KP-214 actor turn 内观测到的 7 处阻塞等待尚未做环分析
+
+- 现象：KP-213 CI 硬门的运行时守卫（`MOBE_TURN_GUARD=observe`，阈值 0.5 ms）在全量 pytest（2026-12-07，dev `d15844d4d8` 上的守卫分支，`-n 4`，42 份报告，438812 个 turn）中，在 actor turn 线程上观测到下列 7 处阻塞等待，`authority.py:276` 按 actor 分两行，共 8 行：
+  - `src/mobe/core/app/state_persistence/authority.py:276`（`StatePersistenceAuthority._call`，`Event.wait`），actor `agent-registry-authority`，命中 1295 次
+  - `src/mobe/core/app/state_persistence/authority.py:276`（同上），actor `cell-reconcile-*`，命中 116 次
+  - `src/mobe/core/domain/cells/kinds/agent/state/read_port.py:194`（`AgentReadEffectPort._call`，`Event.wait`），actor `cell-reconcile-*`，命中 1 次
+  - `src/mobe/core/app/processes/orphan_processes.py:871`（`OrphanProcessAuthority._call`，`Event.wait`），actor `harness-runtime`，命中 1 次
+  - `src/mobe/core/domain/cells/kinds/org/network/status/__init__.py:84`（`BoundedProjection.result`，`Event.wait`），actor `org-cell-*`，命中 8 次
+  - `src/mobe/core/edge/adapters/storage/replicated_spaces/composition/lifecycle.py:345`（`RuntimeLifecycle._ask_lifecycle`，`Event.wait`），actor `org-cell-*`，命中 34 次
+  - `src/mobe/core/domain/messaging/inbox/actor/internal/projection.py:41`（`_SystemReply.wait`，`Condition.wait`），actor `presence`，命中 1 次
+  - `src/mobe/core/engine/effects.py:340`（`EffectLane.close`，`Thread.join`），actor `dispatch-offers`，命中 1 次；关停路径，上限 1 s；审计 §2.5 之外新观测到的位点
+- 影响：每处都在 turn 线程上等另一方完成，均带超时（观测到的单次最长 0.273 s）。若被等的一方需要排回同一个 actor 或与它成环，等待会耗尽超时，turn 期间该 actor 的其他消息也被阻塞。目前没有证据表明这 7 处成环；也没有证据排除。
+- 规避：8 行已写入 `scripts/ci/actor-turn-waits-baseline.json`，理由为「已观测、环分析待做（KP-214）」（`effects.py:340` 另注「关停路径，上限 1 s」）。基线只出不进：这些位点可以消失，不能增长；新位点不能进入基线，除非 owner 强制合并并写 override 行。
+- 依据：kp213 审计 §2.5；守卫汇总报告（`actor_turn_waits.py aggregate`/`runtime`）；t1rd 2026-12-07 裁定 `effects.py:340` 并入本条。
+- 决定：环分析排在 KP-213 修复之后。KP-213 修复会改变 org turn 内的等待（A1、A2、A5），先修再分析，避免分析对象随修复变化。分析后逐行决定修复或保留，并更新基线行与本条目。
+- 实测：上面的命中次数取自上述全量守卫运行。环分析未做（UNKNOWN）。
+- 负责人：org-cell 线（t2dp 协调）。
 
 ## KP-216 org join 重试用例偶发在重试之前就抛出 `not-a-member: supplier went offline`
 
