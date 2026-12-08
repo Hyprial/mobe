@@ -16,6 +16,7 @@ from tests.daemon.acceptance.acceptance_support import session
 from tests.daemon.conversations.bypass.bypass_support import stored
 from tests.support.golden.app import (
     ADAPTER,
+    FROZEN_MS,
     ALPHA,
     OWNER,
     OWNER_USER,
@@ -113,7 +114,7 @@ def _check_delivered(app) -> None:
     )
 
 
-def unknown_installation(booted, monkeypatch) -> None:
+def produce_unknown_installation(booted, monkeypatch) -> None:
     app = booted.app
     bind_user_agent(app, ADAPTER)
     fail_chats(
@@ -178,6 +179,32 @@ def unknown_installation(booted, monkeypatch) -> None:
             "queueTables": sorted(stored(app, result.message_id)),
         },
     )
+
+
+def unknown_installation(booted) -> None:
+    """Reopen the original unknown receipt emitted by the pinned UC01 installation."""
+    app = booted.app
+    sample = json.loads((SAMPLES / "unknown.json").read_text(encoding="utf-8"))
+    request = sample["request"]
+    path = app.mobe_home / "state" / "user-deliveries.json"
+    assert not path.exists()
+    original = (SAMPLES / "unknown-install" / path.name).read_bytes()
+    with path.open("xb") as stream:
+        stream.write(original)
+    ledger = UserDeliveryLedger(path, clock_ms=lambda: FROZEN_MS)
+    receipt = ledger.get(request["idempotencyKey"])
+    assert receipt and ledger.by_message_id(request["messageId"]) == receipt
+    assert receipt.message_id == request["messageId"]
+    assert {
+        "accepted": receipt.accepted,
+        "code": receipt.code,
+        "definitelyNotSent": receipt.definitely_not_sent,
+        "nativeMessageId": receipt.native_message_id,
+        "replayDuplicate": receipt.duplicate,
+    } == sample["receipt"]
+    assert sorted(stored(app, receipt.message_id)) == sample["queueTables"]
+    assert not booted.daemon.gateway.calls
+    assert path.read_bytes() == original
 
 
 def guest_installation(home: Path) -> str:
