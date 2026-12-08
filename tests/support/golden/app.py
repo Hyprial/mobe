@@ -225,10 +225,24 @@ class ChatGateway:
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, str, str]] = []
+        self.files: list[tuple[str, str, bytes, str, str]] = []
+        self.images: list[tuple[str, str, bytes, str, str]] = []
+        self.order: list[str] = []
 
     def send_chat(self, chat_id: str, text: str, *, idempotency_key: str) -> str:
+        self.order.append(f"text:{chat_id}")
         self.calls.append((chat_id, text, idempotency_key))
         return f"om-route-{len(self.calls)}"
+
+    def send_chat_file(self, chat_id: str, name: str, data: bytes, *, media_type: str, idempotency_key: str):
+        self.order.append(f"file:{chat_id}")
+        self.files.append((chat_id, name, data, media_type, idempotency_key))
+        return {"kind": "file", "fileName": name, "nativeMessageId": f"om-file-{len(self.files)}"}
+
+    def send_chat_image(self, chat_id: str, name: str, data: bytes, *, media_type: str, idempotency_key: str):
+        self.order.append(f"image:{chat_id}")
+        self.images.append((chat_id, name, data, media_type, idempotency_key))
+        return {"kind": "image", "fileName": name, "nativeMessageId": f"om-image-{len(self.images)}"}
 
 
 class UserDelivery:

@@ -104,9 +104,10 @@ from mobe.core.app.application.messaging.inbox_surface.send_receipts import (
 )
 from mobe.core.app.application.messaging.inbox_surface.send_targets.user import (
     accepts_owner_copy,
+    original_owner_copy,
     push_owner_copy,
     push_recorded_uid_message,
-    push_recorded_user_message,
+    push_recorded_display_name_message,
     send_to_user_target,
 )
 from mobe.core.domain.cells.user_agent.naming import is_user_agent_target
@@ -149,6 +150,10 @@ class _MessageSendMixin(_SendReceiptsMixin):
         """Post another owner's message to this node's user agent cell (I7a)."""
 
         return push_owner_copy(self, request)
+
+    def _original_owner_copy(self, request: Any) -> Any:
+        """Recover the original UID copy without another platform post."""
+        return original_owner_copy(self, request)
 
     def _accepts_owner_copy(self, owner: str) -> bool:
         """Whether this node accepts another node's hand-off for *owner* (S3c)."""
@@ -212,10 +217,10 @@ class _MessageSendMixin(_SendReceiptsMixin):
             "operator": AliasSurface.CLI,
             "session": AliasSurface.MCP,
         }[caller.via]
-        self._queue_agent_activity(caller.subject)
         if is_group_id_segment(str(params.get("conversationId") or "")):
             from .groups.messages import send_to_group
 
+            self._queue_agent_activity(caller.subject)
             return send_to_group(self, params, sender=caller.sender, summary=summary)
         if params.get("mentions") is not None:
             raise DaemonRequestError(
@@ -245,6 +250,11 @@ class _MessageSendMixin(_SendReceiptsMixin):
             # Keep #956's authenticated caller intact for message origin.
             visibility_caller = self._visibility_identity(source)
             self._enforce_send_to(visibility_caller, requested_targets)
+        if params.get("role") is not None:
+            for target in requested_targets:
+                if is_user_target(target):
+                    dispatch_gate(target=target, capabilities=USER_TARGET_FACTS,
+                                  role=params["role"], emit=self._log, source="message.send")
         raw_resources = params.get("resourcePaths")
         if isinstance(raw_resources, list) and raw_resources:
             if params.get("replyTo") is not None:
@@ -275,6 +285,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
         except RouteDeliveryError as error:
             raise DaemonRequestError(error.code, str(error), error.data) from error
         text = _required_string(params.get("message"), "message")
+        self._queue_agent_activity(caller.subject)
         reply_to = self._link_reply_to_param(params.get("replyTo"))
         metadata = params.get("providerMetadata")
         sender_open_id = (
@@ -364,11 +375,6 @@ class _MessageSendMixin(_SendReceiptsMixin):
                         sender=source,
                         error=type(error).__name__,
                     )
-        if params.get("role") is not None:
-            for target in requested_targets:
-                if is_user_target(target):
-                    dispatch_gate(target=target, capabilities=USER_TARGET_FACTS,
-                                  role=params.get("role"), emit=self._log, source="message.send")
         spans: list[tuple[int, str]] = []
         for index, target in enumerate(requested_targets):
             _require_deliverable_send_target(target)
@@ -418,7 +424,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
             replay = self._replay_delivery(message_id, target=target)
             push_copy = (
                 partial(push_recorded_uid_message, replay=replay is not None)
-                if local_uid else push_recorded_user_message
+                if local_uid else push_recorded_display_name_message
             )
             if replay is not None:
                 if user_queued and replay["accepted"]:

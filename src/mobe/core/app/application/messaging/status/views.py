@@ -37,7 +37,6 @@ from mobe.core.edge.api.ipc.ipc_stats  import ipc_stats_payload
 from mobe.core.app.operations.top  import build_top_snapshot
 from mobe.core.domain.cells.user_agent.runtime import (
     listed_agents,
-    user_agent_status,
     without_user_agents,
 )
 if TYPE_CHECKING:
@@ -350,7 +349,6 @@ class _StatusViewsMixin:
                     "isolation": self._network_isolation_status(),
                 },
                 "duplicateInstance": self._duplicate_instance_payload(),
-                "userAgent": user_agent_status(self, local_agents),
                 "maintenance": self._maintenance_watchdog.status(),
                 "storageHealth": self._storage_health_status(),
                 "orphanPersistence": (
@@ -695,7 +693,8 @@ class _StatusViewsMixin:
                                 rows[uri][field] = row[field]
                     else:
                         rows[uri] = row
-            rows.update(own_user_target_rows(self))
+            if kind != TARGET_KIND_AGENT:
+                rows.update(own_user_target_rows(self, local_agents.values()))
             targets = [rows[uri] for uri in sorted(rows)]
             if kind is not None:
                 targets = [item for item in targets if item["targetKind"] == kind]

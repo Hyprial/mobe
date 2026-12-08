@@ -108,7 +108,8 @@ def test_bind_and_confirm_derive_the_sender_from_the_verified_owner():
         conversation_id="c.1",
         request_message_id="m.request",
     )
-    assert service.calls[0][1]["trusted_sender"] == "user:alice"
+    assert service.calls[0][1]["trusted_sender"] == f"user:u.{SUBJECT.user_id}"
+    assert service.calls[0][1]["legacy_sender"] == "user:alice"
 
     port.confirm(
         _context(),

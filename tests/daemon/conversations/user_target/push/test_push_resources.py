@@ -43,34 +43,6 @@ FANOUT_ROUTES = [
 ]
 
 
-class Posts:
-    """Records the file and image posts a golden chat gateway receives."""
-
-    def __init__(self, gateway: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.files: list[tuple[str, str, bytes, str, str]] = []
-        self.images: list[tuple[str, str, bytes, str, str]] = []
-        self.order: list[str] = []
-        send_chat = gateway.send_chat
-
-        def text(chat_id: str, body: str, *, idempotency_key: str) -> str:
-            self.order.append(f"text:{chat_id}")
-            return send_chat(chat_id, body, idempotency_key=idempotency_key)
-
-        def file(chat_id: str, name: str, data: bytes, *, media_type: str, idempotency_key: str):
-            self.order.append(f"file:{chat_id}")
-            self.files.append((chat_id, name, data, media_type, idempotency_key))
-            return {"kind": "file", "fileName": name, "nativeMessageId": f"om-file-{len(self.files)}"}
-
-        def image(chat_id: str, name: str, data: bytes, *, media_type: str, idempotency_key: str):
-            self.order.append(f"image:{chat_id}")
-            self.images.append((chat_id, name, data, media_type, idempotency_key))
-            return {"kind": "image", "fileName": name, "nativeMessageId": f"om-image-{len(self.images)}"}
-
-        monkeypatch.setattr(gateway, "send_chat", text)
-        monkeypatch.setattr(gateway, "send_chat_file", file, raising=False)
-        monkeypatch.setattr(gateway, "send_chat_image", image, raising=False)
-
-
 def _work(booted: Any) -> Path:
     """The golden agents' working directory, the one root their attachments may come from."""
 
@@ -84,7 +56,7 @@ def _booted(golden_daemon: Any, monkeypatch: pytest.MonkeyPatch, *, default_rout
     edit_gateway(booted.app, routes=FANOUT_ROUTES)
     if default_route is not None:
         edit_gateway(booted.app, defaultRoute=default_route)
-    return booted, Posts(booted.daemon.gateway, monkeypatch)
+    return booted, booted.daemon.gateway
 
 
 def _user_agent_binds(app: Any, **cell: Any) -> Any:
@@ -133,14 +105,14 @@ def _refusal(app: Any, to: list[str], key: str, **extra: Any) -> DaemonRequestEr
     return raised.value
 
 
-def _pushed_key(cell: Any, key: str, route: str | None = None, *, target: str = OWNER_USER) -> str:
+def _pushed_key(cell: Any, key: str, route: str | None = None, *, target: str) -> str:
     return f"key-{key}:{target}:push:{cell.cell_id}:im:{route or ''}"
 
 
 def _bound_posts(golden_daemon, monkeypatch):
     booted = boot_with_bound_owner(golden_daemon, monkeypatch)
     edit_gateway(booted.app, routes=FANOUT_ROUTES, defaultRoute="dm")
-    return booted, Posts(booted.daemon.gateway, monkeypatch)
+    return booted, booted.daemon.gateway
 
 
 @pytest.fixture(params=["public", "internal-uid"])
@@ -179,7 +151,7 @@ def test_a_file_follows_the_text_to_the_user_agent_cells_chat(
 
     assert (delivery["accepted"], delivery["pushed"], delivery["via"]) == (True, True, "user-agent")
     assert "pushCode" not in delivery
-    base = _pushed_key(cell, "file")
+    base = _pushed_key(cell, "file", target=OWNER_USER)
     assert [(chat, key) for chat, _text, key in booted.daemon.gateway.calls] == [(DM, base)]
     assert posts.files == [(DM, "proof.txt", b"proof\n", "text/plain", f"{base}:resource:0")]
     assert posts.order == [f"text:{DM}", f"file:{DM}"]
@@ -296,10 +268,10 @@ def test_partial_copy_replay_returns_posted_resources_without_sending_again(gold
     cell = _sender_binds(app)
     gateway = booted.daemon.gateway
     succeed = gateway.send_chat_file
-    _fail_files(gateway, posts, monkeypatch)
+    _fail_files(gateway, monkeypatch)
     resources = [_image(work), _file(work)]
     first = _bound_send(app, "again", resourcePaths=resources)
-    monkeypatch.setattr(gateway, "send_chat_file", succeed, raising=False)
+    monkeypatch.setattr(gateway, "send_chat_file", succeed)
     edit_gateway(app, defaultRoute="group")
     replay = _bound_send(app, "again", resourcePaths=resources)
 
@@ -313,12 +285,12 @@ def test_partial_copy_replay_returns_posted_resources_without_sending_again(gold
     assert [r["kind"] for r in delivery["resourceDeliveries"]] == ["image"]
 
 
-def _fail_files(gateway: Any, posts: Posts, monkeypatch: pytest.MonkeyPatch) -> None:
+def _fail_files(gateway: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     def refused(chat_id: str, name: str, data: bytes, *, media_type: str, idempotency_key: str):
-        posts.order.append(f"file:{chat_id}")
+        gateway.order.append(f"file:{chat_id}")
         raise LarkApiError("send file", 230002, "x")
 
-    monkeypatch.setattr(gateway, "send_chat_file", refused, raising=False)
+    monkeypatch.setattr(gateway, "send_chat_file", refused)
 
 
 def test_an_attachment_refused_after_the_text_landed_reports_what_was_posted(
@@ -328,7 +300,7 @@ def test_an_attachment_refused_after_the_text_landed_reports_what_was_posted(
     app = booted.app
     work = _work(booted)
     _sender_binds(app)
-    _fail_files(booted.daemon.gateway, posts, monkeypatch)
+    _fail_files(booted.daemon.gateway, monkeypatch)
 
     [delivery] = _bound_send(
         app, "half", resourcePaths=[_image(work), _file(work)]
@@ -349,14 +321,14 @@ def test_a_retry_with_the_same_key_reposts_under_the_same_keys(golden_daemon, mo
     cell = _user_agent_binds(app)
     gateway = booted.daemon.gateway
     succeed = gateway.send_chat_file
-    _fail_files(gateway, posts, monkeypatch)
+    _fail_files(gateway, monkeypatch)
     resources = [_image(work), _file(work)]
     _send(app, [OWNER_USER], "again", resourcePaths=resources)
-    monkeypatch.setattr(gateway, "send_chat_file", succeed, raising=False)
+    monkeypatch.setattr(gateway, "send_chat_file", succeed)
 
     [delivery] = _send(app, [OWNER_USER], "again", resourcePaths=resources)["deliveries"]
 
-    base = _pushed_key(cell, "again")
+    base = _pushed_key(cell, "again", target=OWNER_USER)
     assert [key for _chat, _text, key in gateway.calls] == [base, base]
     assert [call[4] for call in posts.images] == [f"{base}:resource:0", f"{base}:resource:0"]
     assert [call[4] for call in posts.files] == [f"{base}:resource:1"]
@@ -369,10 +341,10 @@ def test_the_push_only_send_reports_the_text_when_an_attachment_is_refused(
     booted = boot(golden_daemon, monkeypatch)
     app = booted.app
     edit_gateway(app, routes=FANOUT_ROUTES, defaultRoute="dm")
-    posts = Posts(booted.daemon.gateway, monkeypatch)
+    posts = booted.daemon.gateway
     work = _work(booted)
     _sender_binds(app)
-    _fail_files(booted.daemon.gateway, posts, monkeypatch)
+    _fail_files(booted.daemon.gateway, monkeypatch)
 
     [delivery] = _send(
         app, [OWNER_USER], "push-only-half", resourcePaths=[_image(work), _file(work)]

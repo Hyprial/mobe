@@ -46,7 +46,7 @@ from __future__ import annotations
 
 import threading
 from collections import OrderedDict
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from types import MappingProxyType
 from typing import Any
 
@@ -218,18 +218,21 @@ def user_target_capabilities(app: Any) -> dict[str, Any]:
     return dict(facts) if hasattr(facts, "items") else dict(USER_TARGET_FACTS)
 
 
-def own_user_target_rows(app: Any) -> dict[str, dict[str, Any]]:
+def own_user_target_rows(app: Any, records: Iterable[Any]) -> dict[str, dict[str, Any]]:
     """The ``targets`` row of ``user:<owner>`` while it is queued to this node.
 
     Status ``user-agent``: a message to the owner is queued and recorded on
     this node.  Empty otherwise.
     """
 
+    owner = str(getattr(app, "owner", "") or "")
     try:
-        own = canonical_user_uri(str(getattr(app, "owner", "") or ""))
+        own = canonical_user_uri(owner)
     except ValueError:
         return {}
-    if not local_user_target(app, own):
+    if getattr(app, _DELIVERY, None) is None or not recording_available(app):
+        return {}
+    if local_user_agent(records, owner) is None:
         return {}
     return {own: {"targetKind": TARGET_KIND_USER, "targetUri": own, "actor": own,
                   "status": "user-agent", "deliverable": True}}

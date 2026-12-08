@@ -252,12 +252,13 @@ def test_managed_expansion_checks_live_identity_at_preflight_and_commit(world, m
     world.service.admit = world.app._workflow_admit
     if fault is None:
         pin_owner(world.app, monkeypatch, "owner-probe")
-    parent = world.service.start(
-        yaml_text=yaml.safe_dump({"version": 2, "name": "managed-expansion", "nodes": [
+    parent = world.app.handle("workflow.start", {
+        "yaml": yaml.safe_dump({"version": 2, "name": "managed-expansion", "nodes": [
             {"id": "planner", "role": "plan", "expands": "slot", "task": "plan"},
             {"id": "slot", "kind": "expansion", "task": "child", "after": ["planner"]},
-        ]}), sender=BOUND_TARGET if fault is None else "user:owner-probe", operation_key="expansion-owner-probe",
-    )["graphId"]
+        ]}), "actor": "user:owner-probe", "operationKey": "expansion-owner-probe",
+    }, _trusted_message_origin="ipc")["graphId"]
+    assert world.store.graph(parent)["created_by"] == (BOUND_TARGET if fault is None else "user:owner-probe")
     world.coordinator.reconcile_all()
     if world.app._pac_graph_authority is None:
         world.service._tick()

@@ -28,6 +28,7 @@ from tests.daemon.conversations.group_messages.group_message_support import (
     make_group,
     send,
 )
+from tests.daemon.conversations.user_target.user_target_support import BOUND_TARGET, pin_owner
 from tests.support.golden.app import SESSIONS, golden_daemon as golden_daemon
 
 
@@ -42,9 +43,10 @@ def _group_traffic(booted: GroupDaemon, traffic: bool) -> None:
     history(booted, group, "alpha", mode="tail", limit=1)
 
 
-def _direct_script(booted: GroupDaemon) -> list[dict[str, Any]]:
+def _direct_script(booted: GroupDaemon, monkeypatch) -> list[dict[str, Any]]:
+    pin_owner(booted.app, monkeypatch)
     answers: list[dict[str, Any]] = []
-    sent = handle(booted, "message.send", to=[booted.address("alpha")],
+    sent = handle(booted, "message.send", BOUND_TARGET, to=[booted.address("alpha")],
                   message="hello alpha", summary="hello alpha", idempotencyKey="direct-1")
     answers.append(sent)
     booted.advance()
@@ -60,14 +62,13 @@ def _direct_script(booted: GroupDaemon) -> list[dict[str, Any]]:
                       idempotencyKey="direct-2")
     answers.append(explicit)
     booted.advance()
-    listed = handle(booted, "conversations.list")
+    listed = handle(booted, "conversations.list", BOUND_TARGET)
     answers.append(listed)
     for head in listed["conversations"]:
-        answers.append(handle(booted, "conversations.history",
-                              conversationId=head["conversationId"]))
-        answers.append(handle(booted, "conversations.history",
+        answers.append(handle(booted, "conversations.history", BOUND_TARGET, conversationId=head["conversationId"]))
+        answers.append(handle(booted, "conversations.history", BOUND_TARGET,
                               conversationId=head["conversationId"], mode="tail", limit=1))
-    answers.append(handle(booted, "message.history", conversationId=sent["conversationId"]))
+    answers.append(handle(booted, "message.history", BOUND_TARGET, conversationId=sent["conversationId"]))
     answers.append(handle(booted, "conversations.list", "alpha"))
     return answers
 
@@ -82,10 +83,10 @@ def test_direct_answers_are_the_same_bytes_with_groups(
 ) -> None:
     # One daemon after the other: each build pins the process clock to its
     # own frozen clock, so the second build starts the script at the same time.
-    without = _direct_script(group_daemon(golden_daemon, monkeypatch))
+    without = _direct_script(group_daemon(golden_daemon, monkeypatch), monkeypatch)
     grouped = group_daemon(golden_daemon, monkeypatch)
     _group_traffic(grouped, traffic)
-    with_groups = _direct_script(grouped)
+    with_groups = _direct_script(grouped, monkeypatch)
 
     assert len(without[3]["conversations"]) == 1
     assert len(without[-1]["conversations"]) == 2

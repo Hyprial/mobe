@@ -313,6 +313,7 @@ def test_a_user_agent_cell_push_refusal_survives_the_registry(tmp_path, target: 
     receiver = ReceiverUserDelivery(
         node_id="node", owns=lambda owner: True,
         ledger=UserDeliveryLedger(tmp_path / "user-deliveries.json"),
+        owner_receipt=lambda request: None,
         owner_push=lambda request: UserDeliveryResult(
             message_id=request.message_id, accepted=False,
             code=ipc_errors.USER_DELIVERY_FAILED,

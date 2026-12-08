@@ -91,6 +91,29 @@
 #   `module-boundary`. With `--base-ref` the ledger of that git ref is a growth
 #   ceiling as well (`ledger-growth`), so a PR cannot add ledger entries to
 #   make itself green. The ledger is compared by identity, never by count.
+# - THE LEDGER IS A DECLARED GENERATED OUTPUT (owner decision 2026-12-08). Its
+#   rows carry a human `reason`, so a scan cannot rebuild them from nothing,
+#   and the gate refuses growth against the base. The generator is therefore
+#   PRUNE-ONLY: the gate's `write_pruned_baseline` writes, through
+#   `pruned_entries`, the rows of the base ledger whose identity the current
+#   audit still reports, in full, each one exactly as the
+#   base has it, with `render_ledger`. A row is kept whole, so a kept row keeps
+#   the `target`, the `witness` and the `count` the base committed. The PR
+#   gate (`architecture_review.py --check-generated`) deletes the file, runs
+#   this, and compares the bytes, which makes "the ledger only shrinks" a
+#   CI-proved property: an added row, an edited `reason` or a kept stale row
+#   cannot reproduce. On the unchanged tree the prune is the identity (checked
+#   on the real tree: 5256 rows, byte for byte).
+# - TARGET SYNC IS NOT PART OF THE GENERATOR. `--sync-baseline-targets`
+#   rewrites the `target` and `witness` of every drifted row; the real tree
+#   carries 107 drifted rows today, and a sync rewrites 107 lines. No commit of
+#   the dev line ever changed the `target` or the `witness` of a kept row (472
+#   first-parent commits), and target drift does not fail the gate. So the
+#   targets a PR commits are the ones it inherited. With a sync in the
+#   generator, a deletions-only PR would not reproduce, or would carry 107
+#   unrelated changed lines. A count that drops is still a prune: a row whose
+#   identity stays and loses an occurrence is `stale-module-boundary`, and the
+#   generator writes it with the count the scan reports.
 # - THE NEW TREE `mobe.core.*` is judged by `core_edge` with the same strength
 #   as the five-domain rule, because that rule is silent for a source it does
 #   not map: across two logical modules an import must take the public face
@@ -127,6 +150,8 @@ Public entry points for the gate and for tests:
 ``split(report, rule_id=None)`` -> ``{'hits': M violations, 'others': the rest, 'red': bool}``;
 ``ledger_diff(root, report, base_ref, sync_targets, audit_tree)`` -> ledger violations and
 updates to the scan report; ``compare(hits, ledger, base)`` -> the ledger diff;
+``live_occurrences(report)`` -> ledger identities an ``audit_tree`` report holds, with counts;
+``pruned_entries(ledger, live)`` -> the generated ledger rows: the base rows still live, kept whole;
 ``parse_ledger(document, where)`` / ``read_ledger(path)`` / ``read_git_ledger(root, ref)``.
 """
 
@@ -504,6 +529,24 @@ def ledger_diff(root: Path, report: dict, base_ref: str | None, sync_targets: bo
         except OSError as error:
             violations.append({"kind": INVALID_LEDGER, "detail": f"cannot sync {path}: {error}"})
     return violations
+
+
+def pruned_entries(ledger: dict, live: Counter) -> list[dict]:
+    """The generated ledger rows: every base row whose identity still occurs, as the base has it.
+
+    A row stays whole, so it keeps the ``reason``, the ``target`` and the ``witness`` the base
+    committed. A counted row that lost occurrences is written with the count the tree reports.
+    An identity the base does not hold is not a generated row: the caller refuses it first.
+    """
+
+    return [{**row, "count": live[key]} if "count" in row else row
+            for key, row in ledger.items() if live[key]]
+
+
+def live_occurrences(report: dict) -> Counter:
+    """``{identity: occurrences}`` of the findings a ledger holds, from a bare ``audit_tree`` report."""
+
+    return Counter(map(identity, baseline_hits(report)))
 
 
 SCAFFOLD = {"src/mobe/__init__.py": ""} | {

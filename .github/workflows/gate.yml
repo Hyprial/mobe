@@ -111,6 +111,7 @@ name: gate
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+    branches: [dev, main]
   push:
     branches: [dev, main]
 
