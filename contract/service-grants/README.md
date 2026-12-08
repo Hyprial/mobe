@@ -149,7 +149,9 @@ Meaning:
   any other, and its `auth` text says that no Key is kept. `service.grants`
   rows show `kind=model-gateway` as their last field.
 - **Unexpose**: `network.unexpose` revokes this device's effective grants for
-  the port after the port is removed. The result is
+  the port after the port is removed. Each automatic revocation and cleanup write
+  requires the original grantor binding. If it changes, prior revocations stand
+  and the remaining effective grants are reported as unrevoked. The result is
   `{port, removed: true, unrevoked}`; `unrevoked` lists each grant the
   revocation could not revoke as `{org, grantId, code}`, with `grantId` null
   when an org's grants could not be listed and `org` `*` when the whole step

@@ -629,6 +629,7 @@ class ServiceGrantService:
             raise DaemonRequestError(
                 ipc_errors.INVALID_ARGUMENT, "port must be an integer in 1..65535"
             )
+        grantor = self._require_bound_grantor()
         now = self._now_ms()
         try:
             orgs = self._store.orgs()
@@ -645,11 +646,14 @@ class ServiceGrantService:
             for item in effective:
                 grant_id = item.grant.grant_id
                 try:
-                    if self._revoke(org, grant_id)["revoked"]:
+                    if self._revoke(org, grant_id, grantor=grantor)["revoked"]:
                         revoked.append({"org": org, "grantId": grant_id})
                 except DaemonRequestError as error:
                     failed.append({"org": org, "grantId": grant_id, "code": error.code})
-            self._clean(org, now)
+            try:
+                self._clean(org, now, grantor=grantor)
+            except DaemonRequestError as error:
+                self._cleanup_failed(org, None, error)
         return {"port": port, "revoked": revoked, "failed": failed}
 
     def _own_effective(

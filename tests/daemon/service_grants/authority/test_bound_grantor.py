@@ -171,3 +171,53 @@ def test_binding_loss_mid_cleanup_refuses_and_reports_what_it_removed(routed, mo
     assert cleaned == [("info", "service", "service.grant.cleaned", {
         "org": ORG, "grantor": "alice", "grantIds": removed,
     })]
+
+
+def test_port_withdrawal_keeps_remaining_documents_after_binding_loss(routed, monkeypatch):
+    from mobe.core.domain.cells.service_grants.ipc import build_service
+
+    app, store = routed["app"], routed["store"]
+    _publish_local_device(routed)
+    ids = {
+        app.handle("service.grant", {"org": ORG, "port": 8447, "device": target})["grant"]["grantId"]
+        for target in ("@members", "bob/device-b")
+    }
+    put = OrgFsDirectoryStore.put_service_grant
+
+    def write_then_logout(self, org, owner, grant_id, document):
+        outcome = put(self, org, owner, grant_id, document)
+        app.user_id = None
+        return outcome
+
+    monkeypatch.setattr(OrgFsDirectoryStore, "put_service_grant", write_then_logout)
+    result = build_service(app).revoke_all_for_port(8447)
+    assert len(result["revoked"]) == 1
+    remaining, = ids - {result["revoked"][0]["grantId"]}
+    assert result["failed"] == [{"org": ORG, "grantId": remaining, "code": ipc_errors.SERVICE_NOT_AUTHORIZED}]
+    assert store.read_service_grant(ORG, "alice", remaining)["revokedAtMs"] is None
+
+
+def test_renewal_stops_revoking_duplicates_when_grantor_logs_out(routed, monkeypatch):
+    app, store = routed["app"], routed["store"]
+    _publish_local_device(routed)
+    params = {"org": ORG, "port": 8447, "device": "@members"}
+    original = app.handle("service.grant", params)["grant"]["grantId"]
+    document = store.read_service_grant(ORG, "alice", original)
+    duplicates = [grant_service.generate_grant_id() for _ in range(2)]
+    for duplicate in duplicates:
+        store.put_service_grant(ORG, "alice", duplicate, {
+            **document, "grantId": duplicate, "grantedAtMs": document["grantedAtMs"] + 1,
+        })
+    put = OrgFsDirectoryStore.put_service_grant
+
+    def write_then_logout(self, org, owner, grant_id, record):
+        outcome = put(self, org, owner, grant_id, record)
+        app.user_id = None
+        return outcome
+
+    monkeypatch.setattr(OrgFsDirectoryStore, "put_service_grant", write_then_logout)
+    with pytest.raises(DaemonRequestError) as refused:
+        app.handle("service.grant", params)
+    assert refused.value.code == ipc_errors.SERVICE_NOT_AUTHORIZED
+    assert store.read_service_grant(ORG, "alice", original) == document
+    assert sum(store.read_service_grant(ORG, "alice", gid)["revokedAtMs"] is not None for gid in duplicates) == 1
