@@ -8969,15 +8969,6 @@
                           "minLength": 1,
                           "type": "string"
                         },
-                        "userActor": {
-                          "description": "Present only on a user agent: the user:<owner> every machine's instance shares.",
-                          "minLength": 1,
-                          "type": "string"
-                        },
-                        "userAgent": {
-                          "const": true,
-                          "description": "Present only on the owner's user agent: no harness; lifecycle and credential methods are refused."
-                        },
                         "workerState": {
                           "enum": [
                             "blocked",
@@ -12699,13 +12690,13 @@
                             "type": "string"
                           },
                           "userActor": {
-                            "description": "Present only on a user agent: the user:<owner> every machine's instance shares.",
+                            "description": "User address recorded for this agent.",
                             "minLength": 1,
                             "type": "string"
                           },
                           "userAgent": {
                             "const": true,
-                            "description": "Present only on the owner's user agent: no harness; lifecycle and credential methods are refused."
+                            "description": "Present on the owner's user agent in an explicit inventory read."
                           },
                           "workerState": {
                             "enum": [
@@ -19624,13 +19615,13 @@
                           "type": "string"
                         },
                         "userActor": {
-                          "description": "Present only on a user agent: the user:<owner> every machine's instance shares.",
+                          "description": "User address recorded for this agent.",
                           "minLength": 1,
                           "type": "string"
                         },
                         "userAgent": {
                           "const": true,
-                          "description": "Present only on the owner's user agent: no harness; lifecycle and credential methods are refused."
+                          "description": "Present on the owner's user agent in an explicit inventory read."
                         },
                         "workerState": {
                           "enum": [
@@ -94304,15 +94295,6 @@
                 "minLength": 1,
                 "type": "string"
               },
-              "userActor": {
-                "description": "Present only on a user agent: the user:<owner> every machine's instance shares.",
-                "minLength": 1,
-                "type": "string"
-              },
-              "userAgent": {
-                "const": true,
-                "description": "Present only on the owner's user agent: no harness; lifecycle and credential methods are refused."
-              },
               "workerState": {
                 "enum": [
                   "blocked",
@@ -97105,15 +97087,6 @@
                 "minLength": 1,
                 "type": "string"
               },
-              "userActor": {
-                "description": "Present only on a user agent: the user:<owner> every machine's instance shares.",
-                "minLength": 1,
-                "type": "string"
-              },
-              "userAgent": {
-                "const": true,
-                "description": "Present only on the owner's user agent: no harness; lifecycle and credential methods are refused."
-              },
               "workerState": {
                 "enum": [
                   "blocked",
@@ -97825,13 +97798,13 @@
                 "type": "string"
               },
               "userActor": {
-                "description": "Present only on a user agent: the user:<owner> every machine's instance shares.",
+                "description": "User address recorded for this agent.",
                 "minLength": 1,
                 "type": "string"
               },
               "userAgent": {
                 "const": true,
-                "description": "Present only on the owner's user agent: no harness; lifecycle and credential methods are refused."
+                "description": "Present on the owner's user agent in an explicit inventory read."
               },
               "workerState": {
                 "enum": [
@@ -98766,15 +98739,6 @@
               "uri": {
                 "minLength": 1,
                 "type": "string"
-              },
-              "userActor": {
-                "description": "Present only on a user agent: the user:<owner> every machine's instance shares.",
-                "minLength": 1,
-                "type": "string"
-              },
-              "userAgent": {
-                "const": true,
-                "description": "Present only on the owner's user agent: no harness; lifecycle and credential methods are refused."
               },
               "workerState": {
                 "enum": [
@@ -100033,13 +99997,13 @@
                   "type": "string"
                 },
                 "userActor": {
-                  "description": "Present only on a user agent: the user:<owner> every machine's instance shares.",
+                  "description": "User address recorded for this agent.",
                   "minLength": 1,
                   "type": "string"
                 },
                 "userAgent": {
                   "const": true,
-                  "description": "Present only on the owner's user agent: no harness; lifecycle and credential methods are refused."
+                  "description": "Present on the owner's user agent in an explicit inventory read."
                 },
                 "workerState": {
                   "enum": [
@@ -104681,13 +104645,13 @@
                 "type": "string"
               },
               "userActor": {
-                "description": "Present only on a user agent: the user:<owner> every machine's instance shares.",
+                "description": "User address recorded for this agent.",
                 "minLength": 1,
                 "type": "string"
               },
               "userAgent": {
                 "const": true,
-                "description": "Present only on the owner's user agent: no harness; lifecycle and credential methods are refused."
+                "description": "Present on the owner's user agent in an explicit inventory read."
               },
               "workerState": {
                 "enum": [
