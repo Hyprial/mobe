@@ -729,7 +729,6 @@ def push_recorded_uid_message(
         if app._bound_inbox_uid() != owner:
             return {"pushed": False, "pushCode": ipc_errors.TARGET_UNRESOLVED}
         key = f"{operation_id}:{target}"
-        observe_user_request(app, "send", UserDeliveryRequest(message_id, key, owner, source, text, conversation))
         outcomes = ()
 
         def post(admitted):

@@ -6,6 +6,7 @@ from collections.abc import Mapping
 import time
 from types import MappingProxyType
 from typing import Any, TYPE_CHECKING
+from mobe.identity import IdentityRecordError, read_home_binding
 from mobe.kernel import ipc_errors
 from mobe.kernel import DaemonRequestError
 from mobe.core.domain.pac.workflows.runtime.types import WorkflowServiceError
@@ -586,10 +587,15 @@ class _WorkflowSurfaceMixin:
             return True
 
     def _held_reminder_operator_route(self) -> str | None:
+        uid = self._bound_inbox_uid()
+        if uid is not None:
+            return canonical_user_uri(uid)
         try:
-            return canonical_user_uri(self.owner)
-        except ValueError:
+            if read_home_binding(self.mobe_home, pinned_only=True) is None:
+                return canonical_user_uri(self.owner)
+        except (IdentityRecordError, OSError, ValueError):
             return None
+        return None
 
     def _pac_user_inbox_route(self, recipient: str, sender: str):
         """Keep the planned sender in local custody when no local agent owns the notification."""
