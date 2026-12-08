@@ -152,7 +152,7 @@ class DeviceReceiver:
                                         pairing_fingerprint=pairing.fingerprint, resume=current is not None)
         return before, approval
 
-    def holds_local_selection(self, cell_id, selection, key_id, *, accepting=True):
+    def holds_local_selection(self, cell, selection, key_id, *, accepting=True):
         pairing = self.registry.pairing
         origin = None
         if pairing is not None:
@@ -163,7 +163,9 @@ class DeviceReceiver:
                 origin = pairing.fingerprint
                 try:
                     lineage = self.journal.receiving_lineage(selection.document(), key_id, origin)
-                    verify_predecessors(self.registry, cell_id, lineage, selection, key_id)
+                    revision = verify_predecessors(self.registry, cell.cell_id, lineage, selection, key_id)
+                    if cell.revision <= revision:
+                        return False
                 except (HandoffError, TypeError, ValueError):
                     return False
         return self.journal.holds_local_copy(selection.document(), key_id, accepting=accepting, pairing_fingerprint=origin)
@@ -295,7 +297,7 @@ class DeviceReceiver:
         pairing = self.registry.pairing
         if pairing is not None and (
             self.registry.signing_key(old.device, signing_key[0]) != signing_key[1]
-            or not self.holds_local_selection(cell.cell_id, old, signing_key[0], accepting=False)
+            or not self.holds_local_selection(cell, old, signing_key[0], accepting=False)
         ):
             raise HandoffError("the original receiver has no installation for this pairing")
         if pairing is None:

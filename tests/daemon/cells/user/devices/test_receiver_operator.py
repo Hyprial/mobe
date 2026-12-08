@@ -1,5 +1,6 @@
 """A pinned device selects a real named route from the committed login cell."""
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -266,6 +267,15 @@ def test_paired_handoff_verifies_destination_key_and_persists_origin_across_rest
         third.accept(dict(onward, handoff={**onward["handoff"], "origin": origin}))
     third.accept(onward)
     assert third.local_copy_permit(base.authority).selection == policy
+    cache = open_identity_cache(returning.state_dir, returning._cell_runtime.identity)
+    try:
+        cache.put(replace(cell(returning), revision=active_second.revision), dirty=False)
+    finally:
+        cache.close()
+    stale, _ = devices(PHONE)
+    stale._bound_inbox_uid = lambda: "u." + stale.user_id
+    rolled_back = compose_owner_receiver(stale, lambda: verified_local_registry(stale, 1))
+    assert rolled_back.local_copy_permit(base.authority) is None
     rows = SqliteDeliveryRows(returning.state_dir / "user-receiver.sqlite3", HandoffJournal.tables)
     with rows.transaction() as tx:
         values = tx.get("receiving_origin", 1)
