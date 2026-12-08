@@ -25,6 +25,23 @@ def event(device=PHONE, generation=1, state="active", keys=None):
     return DeviceEvent.sign(OWNER, device, generation, state, *(keys or crypto.generate()))
 
 
+LEGACY_NAME = (
+    "user-device.c.oy6rf2dbkbaoc66o2k2vupqroa.d.11111111111111111"
+    "111111111111111.00c6ceb0a40aa1459909e93ba799ff6620ee07e2041dfc7d6ebea821ad99a803.json"
+)
+LEGACY_EVENT = (
+    '{"authority":"user:u.12345678-1234-4321-8123-123456789abc",'
+    '"device":"d.11111111111111111111111111111111",'
+    '"generation":1,'
+    '"issuer":"https://id.example",'
+    '"keyId":"ed25519:33e9cddb6fffab144a54fc5118805b8b",'
+    '"publicKey":"s0i1hVog/1ac/qZgsnx/doh50fcGsMQJ7MUYZGLnNBg=",'
+    '"purpose":"mobe-user-device-membership-v1",'
+    '"signature":"BcVOm6HEQbWXVejQOr+Hq0nRokQL38Y0hqDQy93U/KhxCBMPYfQuZ6uDYF6c33/Wp7K2k7RtHo7UUYfiCoXLBw==",'
+    '"state":"active"}'
+)
+
+
 class OwnerOperations:
     def __init__(self):
         self.authorized = set()
@@ -68,6 +85,52 @@ def test_reads_union_and_writes_only_the_lowest_private_space():
     private_doc, = fs.listdir(first.space_id, "")
     fs.write_text(shared.space_id, private_doc.path, json.dumps(event().wire()), create_only=True)
     assert operations.store(fs).registry().members() == (phone.member, laptop.member)
+
+
+def test_old_orgfs_device_file_reopens_and_new_writes_keep_its_bytes():
+    fs = LocalOrgFs(author=OWNER.writer)
+    home = CellSpaces(fs).private_space(OWNER.writer)
+    fs.write_text(home.space_id, LEGACY_NAME, LEGACY_EVENT, create_only=True)
+    record = DeviceEvent.read(OWNER, json.loads(LEGACY_EVENT))
+    operations = OwnerOperations()
+    operations.authorized.add(record)
+    assert operations.store(fs).registry().signing_key(record.device, record.key_id) == record.public_key
+    assert operations.store(fs).append(record.wire()) is False
+
+    new_fs = LocalOrgFs(author=OWNER.writer)
+    assert operations.store(new_fs).append(record.wire())
+    first, = CellSpaces(new_fs).home_spaces(OWNER.writer)
+    node, = new_fs.listdir(first.space_id, "")
+    assert node.path == LEGACY_NAME
+    assert new_fs.read_text(first.space_id, node.path)[0] == LEGACY_EVENT
+
+
+def test_domain_rechecks_home_membership_before_approving_a_projection():
+    from mobe.core.domain.cells.kinds.user.interface import OwnerDeviceRecords as DeviceHistory
+    from mobe.core.domain.cells.ports import SpaceRef
+
+    first = SpaceRef("a", OWNER.writer, "owner-home")
+    second = SpaceRef("b", OWNER.writer, "owner-home")
+    homes = iter(((first,), (first, second)))
+
+    class ChangedMembership:
+        author = OWNER.writer
+
+        def home_spaces(self, writer):
+            assert writer == OWNER.writer
+            return next(homes)
+
+        def files(self, space_id, prefix):
+            assert space_id == first.space_id and LEGACY_NAME.startswith(prefix)
+            return ()
+
+    operations = OwnerOperations()
+    projection = ChangedMembership()
+    records = DeviceHistory(projection, OWNER, spaces=projection, authorize_write=operations.write,
+                            verify_history=lambda *_: pytest.fail("partial history was submitted"))
+    with pytest.raises(CellError) as refused:
+        records.registry()
+    assert refused.value.code == "space-mismatch"
 
 
 def test_concurrent_retry_and_stale_replay_do_not_revive_revoked_key():
