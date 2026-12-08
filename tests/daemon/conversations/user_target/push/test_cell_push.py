@@ -14,30 +14,49 @@ Decision notes (I3, contract i7-0 v2 sections 3.2 to 3.5, owner items A-6 and A-
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+import time
 from typing import Any
 
 import pytest
 
 from mobe.core.edge.adapters.platform.lark.outbound.sdk_base import LarkApiError, LarkSdkError
 from mobe.core.app.application.messaging.inbox_surface.send_targets import user as user_target
-from mobe.kernel import ipc_errors
-from tests.daemon.acceptance.acceptance_support import send, session
-from tests.daemon.conversations.bypass.bypass_support import settle, stored
+from mobe.kernel import DaemonRequestError, ipc_errors
+from tests.daemon.acceptance.acceptance_support import send, send_params
+from tests.daemon.conversations.bypass.bypass_support import boot, settle, stored
 from tests.daemon.conversations.user_target.user_target_support import (
-    BOUND_TARGET,
-    boot_with_bound_owner,
-    operator_send,
-    pin_owner,
+    BOUND_TARGET, boot_with_bound_owner, operator_send, pin_owner,
 )
-from tests.support.golden.app import ADAPTER, ALPHA, golden_daemon as golden_daemon
+from tests.support.golden.app import ADAPTER, ALPHA, OWNER_USER, golden_daemon as golden_daemon
 from tests.support.identity.cell_push import edit_gateway, fail_chats, install_cell, push_cell
 
 DM, GROUP = "oc_dm_chat", "oc_group_chat"
-OWNER_USER = BOUND_TARGET
 SCOPE = LarkApiError(
     "send message", 99991679, "scope", missing_scopes=("im:message",),
     authorization_url="https://open.example/auth",
 )
+
+
+PUBLIC_RECIPIENT = BOUND_TARGET
+
+
+@dataclass(frozen=True)
+class OwnerRoute:
+    address: str
+    internal: bool
+
+    def send(self, app, sender, key, **fields):
+        params = {**send_params(sender, key), **fields}
+        if self.internal:
+            return app._send_local_user_message(self.address, params)
+        return app.handle("message.send", {**params, "to": [self.address]})
+
+
+@pytest.fixture(params=[OwnerRoute(PUBLIC_RECIPIENT, False), OwnerRoute(BOUND_TARGET, True)],
+                ids=["public", "internal-uid"])
+def owner_route(request):
+    return request.param
 
 
 def _alpha(app: Any) -> Any:
@@ -55,14 +74,14 @@ def _bind(app: Any, members: dict[str, tuple[str, str | None]] | None = None, **
 
 
 def _booted(golden_daemon: Any, monkeypatch: pytest.MonkeyPatch, *, default_route: str | None = "dm"):
-    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch, user_agent=True)
     if default_route is not None:
         edit_gateway(booted.app, defaultRoute=default_route)
     return booted
 
 
-def _key(cell: Any, member: str, route: str | None, key: str) -> str:
-    return f"key-{key}:{OWNER_USER}:push:{cell.cell_id}:{member}:{route or ''}"
+def _key(route_to_owner: OwnerRoute, cell: Any, member: str, route: str | None, key: str) -> str:
+    return f"key-{key}:{route_to_owner.address}:push:{cell.cell_id}:{member}:{route or ''}"
 
 
 def _push_log(booted: Any) -> dict[str, Any]:
@@ -70,17 +89,17 @@ def _push_log(booted: Any) -> dict[str, Any]:
     return record
 
 
-def test_a_bound_sender_is_pushed_to_its_adapters_default_route(golden_daemon, monkeypatch) -> None:
+def test_a_bound_sender_is_pushed_to_its_adapters_default_route(golden_daemon, monkeypatch, owner_route) -> None:
     booted = _booted(golden_daemon, monkeypatch)
     app = booted.app
     cell = _bind(app)
 
-    [delivery] = send(app, ALPHA, OWNER_USER, "bound")["deliveries"]
+    [delivery] = owner_route.send(app, ALPHA, "bound")["deliveries"]
 
     assert (delivery["accepted"], delivery["pushed"], delivery["via"]) == (True, True, "cell")
     assert "pushCode" not in delivery
     assert booted.daemon.gateway.calls == [
-        (DM, f"转述自 {ALPHA}：\n\nbody bound ☃", _key(cell, "im", None, "bound")),
+        (DM, f"转述自 {ALPHA}：\n\nbody bound ☃", _key(owner_route, cell, "im", None, "bound")),
     ]
     assert set(stored(app, delivery["messageId"])) == {"inbox", "sender_copies"}
     record = _push_log(booted)
@@ -92,7 +111,7 @@ def test_a_bound_sender_is_pushed_to_its_adapters_default_route(golden_daemon, m
 
 
 def test_explicit_user_connections_choose_the_chats_in_document_order(
-    golden_daemon, monkeypatch
+    golden_daemon, monkeypatch, owner_route
 ) -> None:
     booted = _booted(golden_daemon, monkeypatch, default_route=None)
     app = booted.app
@@ -102,12 +121,12 @@ def test_explicit_user_connections_choose_the_chats_in_document_order(
         {"from": agent.uri, "on": "user", "to": "im", "route": "dm"},
     ))
 
-    [delivery] = send(app, ALPHA, OWNER_USER, "two")["deliveries"]
+    [delivery] = owner_route.send(app, ALPHA, "two")["deliveries"]
 
     assert (delivery["pushed"], delivery["via"]) == (True, "cell")
     assert [(chat, key) for chat, _text, key in booted.daemon.gateway.calls] == [
-        (GROUP, _key(cell, "im", "group", "two")),
-        (DM, _key(cell, "im", "dm", "two")),
+        (GROUP, _key(owner_route, cell, "im", "group", "two")),
+        (DM, _key(owner_route, cell, "im", "dm", "two")),
     ]
 
 
@@ -121,7 +140,7 @@ def test_one_failing_chat_of_two_answers_pushed_with_its_code(golden_daemon, mon
     ))
     fail_chats(booted.daemon.gateway, monkeypatch, {GROUP: LarkApiError("send message", 230002, "x")})
 
-    [delivery] = send(app, ALPHA, OWNER_USER, "half")["deliveries"]
+    [delivery] = send(app, ALPHA, PUBLIC_RECIPIENT, "half")["deliveries"]
 
     assert (delivery["pushed"], delivery["via"], delivery["pushCode"]) == (
         True, "cell", ipc_errors.USER_DELIVERY_FAILED,
@@ -140,7 +159,7 @@ def test_a_user_connection_on_another_member_silences_this_one(golden_daemon, mo
         connections=({"from": "w2", "on": "user", "to": "im"},),
     )
 
-    [delivery] = send(app, ALPHA, OWNER_USER, "silent")["deliveries"]
+    [delivery] = send(app, ALPHA, PUBLIC_RECIPIENT, "silent")["deliveries"]
 
     assert (delivery["accepted"], delivery["pushed"], delivery["pushCode"]) == (
         True, False, ipc_errors.TARGET_UNRESOLVED,
@@ -155,7 +174,7 @@ def test_a_bound_cell_without_an_entry_member_pushes_nothing(golden_daemon, monk
     agent = _alpha(app)
     _bind(app, {agent.uri: ("harness", None), "w2": ("harness", None), "im": ("adapter", ADAPTER)})
 
-    [delivery] = send(app, ALPHA, OWNER_USER, "no-entry")["deliveries"]
+    [delivery] = send(app, ALPHA, PUBLIC_RECIPIENT, "no-entry")["deliveries"]
 
     assert (delivery["pushed"], delivery["pushCode"]) == (False, ipc_errors.TARGET_UNRESOLVED)
     assert booted.daemon.gateway.calls == []
@@ -176,13 +195,31 @@ def test_a_queued_send_without_a_cell_runtime_answers_ok_and_hands_nothing_off(
     app = booted.app
     monkeypatch.setattr(user_target, "cell_runtime", lambda _app: None)
 
-    [delivery] = send(app, ALPHA, OWNER_USER, "no-runtime")["deliveries"]
+    [delivery] = send(app, ALPHA, PUBLIC_RECIPIENT, "no-runtime")["deliveries"]
 
     assert (delivery["accepted"], delivery["pushed"], delivery["pushCode"]) == (
         True, False, ipc_errors.USER_DELIVERY_UNAVAILABLE,
     )
     assert booted.daemon.gateway.calls == []
     assert _push_log(booted)["pushSkipped"] == "cell-unavailable"
+
+
+def test_old_recipient_remains_refused_after_a_failed_composition(
+    golden_daemon, monkeypatch
+) -> None:
+    booted = _booted(golden_daemon, monkeypatch)
+    app = booted.app
+    monkeypatch.setattr(app, "_cell_runtime", None, raising=False)
+    monkeypatch.setattr(app, "_cell_runtime_failed_at", time.monotonic(), raising=False)
+
+    with pytest.raises(DaemonRequestError) as refused:
+        send(app, ALPHA, OWNER_USER, "composition-failed")
+
+    assert refused.value.code == ipc_errors.TARGET_UNRESOLVED
+    assert refused.value.data["target"] == OWNER_USER
+    assert app._inbox.pending_messages(OWNER_USER) == ()
+    assert booted.daemon.gateway.calls == []
+    assert booted.logs.named("send.user_push") == []
 
 
 def test_a_cell_structure_that_cannot_be_parsed_never_fails_the_queued_send(
@@ -197,7 +234,7 @@ def test_a_cell_structure_that_cannot_be_parsed_never_fails_the_queued_send(
 
     monkeypatch.setattr(user_target, "parse_structure", unparsable)
 
-    [delivery] = send(app, ALPHA, OWNER_USER, "unparsable")["deliveries"]
+    [delivery] = send(app, ALPHA, PUBLIC_RECIPIENT, "unparsable")["deliveries"]
 
     assert (delivery["accepted"], delivery["pushed"], delivery["pushCode"]) == (
         True, False, ipc_errors.USER_DELIVERY_UNAVAILABLE,
@@ -221,7 +258,7 @@ def test_an_unparsable_agent_cell_leaves_the_reply_path_hint_false(golden_daemon
 
 
 def test_an_exception_while_pushing_the_copy_never_fails_the_queued_send(
-    golden_daemon, monkeypatch
+    golden_daemon, monkeypatch, owner_route
 ) -> None:
     booted = _booted(golden_daemon, monkeypatch)
     app = booted.app
@@ -232,7 +269,7 @@ def test_an_exception_while_pushing_the_copy_never_fails_the_queued_send(
 
     monkeypatch.setattr(user_target, "user_push_targets", broken)
 
-    [delivery] = send(app, ALPHA, OWNER_USER, "broken")["deliveries"]
+    [delivery] = owner_route.send(app, ALPHA, "broken")["deliveries"]
 
     assert (delivery["accepted"], delivery["pushed"], delivery["pushCode"]) == (
         True, False, ipc_errors.USER_DELIVERY_UNAVAILABLE,
@@ -240,6 +277,7 @@ def test_an_exception_while_pushing_the_copy_never_fails_the_queued_send(
     assert booted.daemon.gateway.calls == []
     record = _push_log(booted)
     assert (record["code"], record["errorType"]) == (ipc_errors.USER_DELIVERY_UNAVAILABLE, "ValueError")
+    assert record.get("pushSkipped") == ("cell-unavailable" if owner_route.address == OWNER_USER else None)
 
 
 def test_an_adapter_member_without_its_datum_is_unresolved_not_handed_off(
@@ -249,12 +287,35 @@ def test_an_adapter_member_without_its_datum_is_unresolved_not_handed_off(
     app = booted.app
     _bind(app, {_alpha(app).uri: ("harness", None), "im": ("adapter", None)})
 
-    [delivery] = send(app, ALPHA, OWNER_USER, "datum-less")["deliveries"]
+    [delivery] = send(app, ALPHA, PUBLIC_RECIPIENT, "datum-less")["deliveries"]
 
     assert (delivery["pushed"], delivery["pushCode"]) == (False, ipc_errors.TARGET_UNRESOLVED)
     assert booted.daemon.gateway.calls == []
     [target] = _push_log(booted)["targets"]
     assert (target["state"], target["reason"]) == ("not-sent", "member-adapter-missing")
+
+
+def test_a_user_hop_between_harness_members_is_still_unbound(golden_daemon, monkeypatch, owner_route) -> None:
+    from tests.support.identity.cell_push import user_agent_cell
+
+    booted = _booted(golden_daemon, monkeypatch)
+    app = booted.app
+    agent = _alpha(app)
+    install_cell(app, user_agent_cell(app, {"im": ADAPTER}))
+    _bind(
+        app,
+        {agent.uri: ("harness", None), "w2": ("harness", None)},
+        entry=agent.uri,
+        connections=({"from": agent.uri, "on": "user", "to": "w2"},),
+    )
+
+    [delivery] = owner_route.send(app, ALPHA, "hop")["deliveries"]
+
+    legacy = owner_route.address == OWNER_USER
+    assert (delivery["pushed"], delivery.get("via"), delivery.get("pushCode")) == (
+        (True, "user-agent", None) if legacy else (False, None, ipc_errors.TARGET_UNRESOLVED)
+    )
+    assert [call[0] for call in booted.daemon.gateway.calls] == ([DM] if legacy else [])
 
 
 @pytest.mark.parametrize(
@@ -276,7 +337,7 @@ def test_configuration_gaps_are_unresolved_per_target(golden_daemon, monkeypatch
     else:
         _bind(app, connections=({"from": agent.uri, "on": "user", "to": "im", "route": "nope"},))
 
-    [delivery] = send(app, ALPHA, OWNER_USER, setup)["deliveries"]
+    [delivery] = send(app, ALPHA, PUBLIC_RECIPIENT, setup)["deliveries"]
 
     assert (delivery["accepted"], delivery["pushed"], delivery["pushCode"]) == (
         True, False, ipc_errors.TARGET_UNRESOLVED,
@@ -301,7 +362,7 @@ def test_a_failure_before_any_request_is_unavailable(golden_daemon, monkeypatch,
     else:
         (app.mobe_home / "channels.json").write_text("{not json", encoding="utf-8")
 
-    [delivery] = send(app, ALPHA, OWNER_USER, cause)["deliveries"]
+    [delivery] = send(app, ALPHA, PUBLIC_RECIPIENT, cause)["deliveries"]
 
     assert (delivery["accepted"], delivery["pushed"], delivery["pushCode"]) == (
         True, False, ipc_errors.USER_DELIVERY_UNAVAILABLE,
@@ -330,7 +391,7 @@ def test_a_provider_refusal_is_failed_and_logged_with_its_data(
     _bind(app)
     fail_chats(booted.daemon.gateway, monkeypatch, {DM: failure})
 
-    [delivery] = send(app, ALPHA, OWNER_USER, "refused")["deliveries"]
+    [delivery] = send(app, ALPHA, PUBLIC_RECIPIENT, "refused")["deliveries"]
 
     assert (delivery["accepted"], delivery["pushed"], delivery["pushCode"]) == (
         True, False, ipc_errors.USER_DELIVERY_FAILED,
@@ -350,13 +411,13 @@ def test_a_provider_refusal_is_failed_and_logged_with_its_data(
     [RuntimeError("socket closed"), LarkSdkError("send message returned no message id")],
     ids=["transport", "no-message-id"],
 )
-def test_an_unknown_outcome_never_fails_the_queued_send(golden_daemon, monkeypatch, failure) -> None:
+def test_an_unknown_outcome_never_fails_the_queued_send(golden_daemon, monkeypatch, owner_route, failure) -> None:
     booted = _booted(golden_daemon, monkeypatch)
     app = booted.app
     _bind(app)
     fail_chats(booted.daemon.gateway, monkeypatch, {DM: failure})
 
-    [delivery] = send(app, ALPHA, OWNER_USER, "unknown")["deliveries"]
+    [delivery] = owner_route.send(app, ALPHA, "unknown")["deliveries"]
 
     assert (delivery["accepted"], delivery["pushed"], delivery["pushCode"]) == (
         True, False, ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
@@ -377,29 +438,29 @@ def test_sent_and_unknown_answers_pushed_with_the_unknown_code(golden_daemon, mo
     ))
     fail_chats(booted.daemon.gateway, monkeypatch, {GROUP: RuntimeError("timeout")})
 
-    [delivery] = send(app, ALPHA, OWNER_USER, "mixed")["deliveries"]
+    [delivery] = send(app, ALPHA, PUBLIC_RECIPIENT, "mixed")["deliveries"]
 
     assert (delivery["pushed"], delivery["pushCode"]) == (True, ipc_errors.SUBMIT_OUTCOME_UNKNOWN)
 
 
-@pytest.mark.parametrize("with_reply", [False, True], ids=["new", "reply-to-request"])
-def test_a_same_key_replay_returns_the_original_cell_push(golden_daemon, monkeypatch, with_reply) -> None:
+@pytest.mark.parametrize("reply", [False, True], ids=["message", "reply-to-request"])
+def test_replayed_cell_push_uses_its_original_destination_and_receipt(golden_daemon, monkeypatch, owner_route, reply) -> None:
     booted = _booted(golden_daemon, monkeypatch)
     app = booted.app
     _bind(app)
 
-    params = {**session(ALPHA), "to": [OWNER_USER], "message": "answer",
-              "summary": "answer", "idempotencyKey": "replay"}
-    if with_reply:
-        params["replyTo"] = operator_send(app, ALPHA, "question", sender=OWNER_USER)["messageId"]
-    first = app.handle("message.send", params)["deliveries"][0]
-    again = app.handle("message.send", params)["deliveries"][0]
+    extra = {}
+    if reply:
+        extra["replyTo"] = operator_send(app, ALPHA, "question", sender=owner_route.address)["messageId"]
+    first = owner_route.send(app, ALPHA, "replay", **extra)["deliveries"][0]
+    again = owner_route.send(app, ALPHA, "replay", **extra)["deliveries"][0]
 
     assert first == again
     assert (again["pushed"], again["via"]) == (True, "cell")
     keys = [key for _chat, _text, key in booted.daemon.gateway.calls]
-    assert len(keys) == 1
-    assert len(app._inbox.pending_messages(OWNER_USER)) == 1
+    assert len(keys) == (2 if owner_route.address == OWNER_USER else 1)
+    assert len(set(keys)) == 1
+    assert len(app._inbox.pending_messages(owner_route.address)) == 1
 
 
 def test_a_workflow_report_from_a_bound_agent_is_pushed_once_even_when_unreachable(
@@ -410,11 +471,30 @@ def test_a_workflow_report_from_a_bound_agent_is_pushed_once_even_when_unreachab
     _bind(app)
     fail_chats(booted.daemon.gateway, monkeypatch, {DM: RuntimeError("offline")})
 
-    assert app._workflow_deliver_user(OWNER_USER, "graph g1 node n9 completed", "workflow-9", ALPHA)
+    assert app._workflow_deliver_user(PUBLIC_RECIPIENT, "graph g1 node n9 completed", "workflow-9", ALPHA)
 
     assert [call[0] for call in booted.daemon.gateway.calls] == [DM]
-    [row] = app._inbox.pending_messages(OWNER_USER)
+    [row] = app._inbox.pending_messages(PUBLIC_RECIPIENT)
     assert row.sender == ALPHA
+
+
+@pytest.mark.parametrize("failure, expected", [
+    (None, ipc_errors.TARGET_UNRESOLVED),
+    (RuntimeError("offline"), ipc_errors.TARGET_UNRESOLVED),
+    (LarkApiError("send message", 230002, "x"), ipc_errors.TARGET_UNRESOLVED),
+], ids=["posted", "unknown", "provider-refused"])
+def test_unbound_home_routes_the_legacy_recipient(golden_daemon, monkeypatch, failure, expected):
+    booted = boot(golden_daemon, monkeypatch)
+    app = booted.app
+    edit_gateway(app, defaultRoute="dm")
+    _bind(app)
+    if failure is not None:
+        fail_chats(booted.daemon.gateway, monkeypatch, {DM: failure})
+    with pytest.raises(DaemonRequestError) as refused:
+        send(app, ALPHA, OWNER_USER, "push-only")
+    assert refused.value.code == expected
+    assert refused.value.data["target"] == OWNER_USER
+    assert not booted.daemon.gateway.calls and not booted.daemon.user_delivery.requests
 
 
 def test_a_reply_path_to_the_owner_is_available_when_an_agent_cell_binds_an_adapter(
@@ -423,11 +503,11 @@ def test_a_reply_path_to_the_owner_is_available_when_an_agent_cell_binds_an_adap
     booted = _booted(golden_daemon, monkeypatch)
     app = booted.app
     install_cell(app, push_cell(_alpha(app), {_alpha(app).uri: ("harness", None)}))
-    assert app._reply_path_unavailable(OWNER_USER) is False
+    assert app._reply_path_unavailable(PUBLIC_RECIPIENT) is (PUBLIC_RECIPIENT == OWNER_USER)
 
     _bind(app)
 
-    assert app._reply_path_unavailable(OWNER_USER) is False
+    assert app._reply_path_unavailable(PUBLIC_RECIPIENT) is False
 
 
 def test_a_member_address_is_decided_by_that_member_and_the_plain_address_by_the_entry(
@@ -458,7 +538,7 @@ def test_a_member_address_is_decided_by_that_member_and_the_plain_address_by_the
 
 
 def test_under_id_form_a_bound_sender_is_pushed_and_its_member_address_resolves(
-    golden_daemon, monkeypatch
+    golden_daemon, monkeypatch, owner_route
 ) -> None:
     """Id-form minting (the release default): the agent's address is its ``a.`` id,
     while a member launch keeps ``<name>@<member>`` (``_canonical_harness_uri``)."""
@@ -474,7 +554,7 @@ def test_under_id_form_a_bound_sender_is_pushed_and_its_member_address_resolves(
     spec = HarnessLaunchSpec(harness="claude", name="alpha", member="w2", headless=True)
     member_address = app._canonical_harness_uri("alpha", spec)
 
-    [delivery] = send(app, agent.uri, OWNER_USER, "id-form")["deliveries"]
+    [delivery] = owner_route.send(app, agent.uri, "id-form")["deliveries"]
 
     assert agent.uri != ALPHA
     assert (delivery["accepted"], delivery["queued"], delivery["via"]) == (True, False, "cell")
@@ -492,17 +572,17 @@ FANOUT_ROUTES = [
 ]
 
 
-def test_a_fanout_route_posts_each_chat_under_its_member_key(golden_daemon, monkeypatch) -> None:
+def test_a_fanout_route_posts_each_chat_under_its_member_key(golden_daemon, monkeypatch, owner_route) -> None:
     booted = _booted(golden_daemon, monkeypatch, default_route=None)
     app = booted.app
     edit_gateway(app, routes=FANOUT_ROUTES)
     agent = _alpha(app)
     cell = _bind(app, connections=({"from": agent.uri, "on": "user", "to": "im", "route": "both"},))
 
-    [delivery] = send(app, ALPHA, OWNER_USER, "fan")["deliveries"]
+    [delivery] = owner_route.send(app, ALPHA, "fan")["deliveries"]
 
     assert (delivery["pushed"], delivery["via"]) == (True, "cell")
-    base = _key(cell, "im", "both", "fan")
+    base = _key(owner_route, cell, "im", "both", "fan")
     assert [(chat, key) for chat, _text, key in booted.daemon.gateway.calls] == [
         (DM, f"{base}:dm"), (GROUP, f"{base}:group"),
     ]
@@ -518,7 +598,7 @@ def test_a_fanout_that_fails_after_a_posted_chat_is_sent_with_its_code(
     _bind(app, connections=({"from": agent.uri, "on": "user", "to": "im", "route": "both"},))
     fail_chats(booted.daemon.gateway, monkeypatch, {GROUP: LarkApiError("send message", 230002, "x")})
 
-    [delivery] = send(app, ALPHA, OWNER_USER, "fan-partial")["deliveries"]
+    [delivery] = send(app, ALPHA, PUBLIC_RECIPIENT, "fan-partial")["deliveries"]
 
     assert (delivery["pushed"], delivery["pushCode"]) == (True, ipc_errors.USER_DELIVERY_FAILED)
     [target] = _push_log(booted)["targets"]
@@ -526,7 +606,7 @@ def test_a_fanout_that_fails_after_a_posted_chat_is_sent_with_its_code(
 
 
 def test_a_failing_first_chat_of_a_fanout_does_not_hide_the_next_one(
-    golden_daemon, monkeypatch
+    golden_daemon, monkeypatch, owner_route
 ) -> None:
     """Contract 3.3 row 10: every chat of a fanout is attempted, whatever the order."""
 
@@ -537,12 +617,12 @@ def test_a_failing_first_chat_of_a_fanout_does_not_hide_the_next_one(
     cell = _bind(app, connections=({"from": agent.uri, "on": "user", "to": "im", "route": "both"},))
     fail_chats(booted.daemon.gateway, monkeypatch, {DM: LarkApiError("send message", 230002, "x")})
 
-    [delivery] = send(app, ALPHA, OWNER_USER, "fan-first")["deliveries"]
+    [delivery] = owner_route.send(app, ALPHA, "fan-first")["deliveries"]
 
     assert (delivery["pushed"], delivery["via"], delivery["pushCode"]) == (
         True, "cell", ipc_errors.USER_DELIVERY_FAILED,
     )
-    base = _key(cell, "im", "both", "fan-first")
+    base = _key(owner_route, cell, "im", "both", "fan-first")
     assert [(chat, key) for chat, _text, key in booted.daemon.gateway.calls] == [
         (DM, f"{base}:dm"), (GROUP, f"{base}:group"),
     ]
@@ -562,7 +642,7 @@ def test_a_fanout_with_no_posted_chat_is_unknown_when_any_chat_is_unknown(
         DM: LarkApiError("send message", 230002, "x"), GROUP: RuntimeError("offline"),
     })
 
-    [delivery] = send(app, ALPHA, OWNER_USER, "fan-none")["deliveries"]
+    [delivery] = send(app, ALPHA, PUBLIC_RECIPIENT, "fan-none")["deliveries"]
 
     assert (delivery["pushed"], delivery["pushCode"]) == (False, ipc_errors.SUBMIT_OUTCOME_UNKNOWN)
     assert [call[0] for call in booted.daemon.gateway.calls] == [DM, GROUP]
@@ -579,7 +659,7 @@ def test_a_fanout_with_an_invalid_member_is_unresolved(golden_daemon, monkeypatc
     agent = _alpha(app)
     _bind(app, connections=({"from": agent.uri, "on": "user", "to": "im", "route": "nested"},))
 
-    [delivery] = send(app, ALPHA, OWNER_USER, "fan-invalid")["deliveries"]
+    [delivery] = send(app, ALPHA, PUBLIC_RECIPIENT, "fan-invalid")["deliveries"]
 
     assert (delivery["pushed"], delivery["pushCode"]) == (False, ipc_errors.TARGET_UNRESOLVED)
     assert booted.daemon.gateway.calls == []
