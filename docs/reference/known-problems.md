@@ -236,6 +236,7 @@
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试） |
 | KP-291 | dispatch tick 测试 `test_blocked_harness_reconcile_does_not_stall_dispatch_tick` 偶发超出 0.3 s 墙钟门（CI 实测 0.726 s） | 待查（读代码的推断，未实测；倾向改为断言顺序） |
 | KP-360 | Tailcat closecheck 子测试 `TestPublicServerCloseRelayRestart/restored-no-rogue` 偶发 `stopped relay still listening` | 不修，待观察（非 org 离开改动引入：两点测试二进制逐字节相同，复现率都是 1/10；原因未证明） |
+| KP-361 | org-cell actor turn 内同步调用边车成员接口（`membership-status`、`invite-create`、`member-revoke` 等），运行时 turn guard 因测试替身看不到 | 发版后修（按 `org.leave` 的两段 turn 改） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -3068,4 +3069,25 @@
 - 原因：未证明。端口复用（停掉的中继端口被别的监听占用）或关闭延迟只是未验证的假设。
 - 规避：单次失败时重跑该测试，并与基线的复现率对照，不直接判为回归。
 - 决定：不修，待观察（2026-12-08）。再出现时保留完整的 `-v` 输出与失败轮次。
+- 负责人：org-cell 线。
+
+## KP-361 org-cell actor turn 内同步调用边车成员接口，运行时 turn guard 看不到
+
+- 现象：多个 org 操作在 org-cell actor 的 turn 内同步调用 Tailcat 边车的成员接口（经 `supervisor.membership_request`，等待按操作预算封顶，预算见 `src/mobe/kernel/impl/contracts/channels/forwarding.py` 的 `MEMBERSHIP_BUDGETS`）。turn 被占住期间，同一 org 的其他命令只能排队。以下按 `2e76237fbc` 读代码得出，未在真实边车上实测：
+  - `org.leave` 预览与确认：`network/lifecycle/leave.py:63` 的 `_binding` 查 `membership-status`（10 s）。
+  - `org.remove`：`network/tailnet/__init__.py:149` 的 `_removal` 把边车调用交给 `RemovalJournal` 做撤销（`member-revoke`，35 s）。
+  - 同一模式的其他入口：
+    - `org.invite`：`network/service.py:391` 的 `invite-create`（10 s）。
+    - `org.create`：`network/tailnet/__init__.py:42` 的 `membership-status`、`:61–62` 的初始化与 `member-announce`（35 s）。
+    - `org.delete`：`network/lifecycle/deletion.py:135`、`:226`、`:400`、`:424`。
+    - `org.join` / `org.execute`：`network/join/__init__.py:113` 的 `member-announce`（join 整体预算 105 s）。
+    - `org.network`：`network/service.py:690`、`:694`、`:835` 的 `_tailnet_candidates`。
+    - 名册写入前的权威检查：`network/service.py:665` 的 `require_roster_write_authority`，经 `cell_actor/actor.py:259` 进入。
+    - 封闭 tailnet 探测：`network/lifecycle/binding.py:123`（调用方未逐一追）。
+  - 以上路径都在 `src/mobe/core/domain/cells/kinds/org/` 下。
+- 为何守卫未报：turn guard 把一次等待归到调用栈上第一个落在 `tests/` 或 `src/` 的帧（`tests/support/turn_guard/__init__.py:120–123`），落在 `tests/` 的归为 `test-double` 并丢弃。org 测试用 `tests/support/tailnet_membership.py` 的 `FakeMembershipSidecar` 代替边车：替身要么不等待，要么等待帧在 `tests/` 下被丢弃。两种情况下，生产中 `src/mobe/core/edge/services/forwarding/` 的 supervisor 等待都不会出现在报告里。`org.leave` 确认时的退组通知（`org-leave-notice`）就是这样漏报的，已在 `991c696d60` 与副本清理一起移出 turn。
+- 影响：边车慢或无响应时，该 org 的 actor 被占住，最长到对应预算（10–35 s，join 105 s）。期间同 org 的其他请求排队，可能得到 `ORG_ACTOR_TIMEOUT`。未在真实边车上实测（UNKNOWN）。
+- 规避：等待都有预算上限，不会无限挂住。出现 `ORG_ACTOR_TIMEOUT` 时先查边车状态，再重试。
+- 决定：0.5.5.5 发版后修（2026-12-08）。按 `991c696d60` 中 `org.leave` 的做法拆成两段 turn：turn 内只校验并持久化待办，边车往返在 actor 外执行，再投一个 actor 操作记录结果。修时每个入口补一条钉住「turn 内不调边车」的测试，写法同 `tests/daemon/org/network/lifecycle/departure/test_self_leave.py::test_ipc_self_leave_sends_its_notice_and_discards_replicas_outside_the_org_cell_turn`。
+- 依据：#475 首轮 CI（run 48073786984）的运行时 turn guard 报告；`991c696d60` 对 `org.leave` 的修复与本地 `MOBE_TURN_GUARD=observe` 复核；协调者 2026-12-08 的决定。
 - 负责人：org-cell 线。
