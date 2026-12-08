@@ -64,7 +64,6 @@ SUBJECT = OnboardingSubject(
     user_id=OWNER_UID,
     device_uid="12345678123442348234123456789abc",
 )
-OWNER_USER = BOUND_TARGET
 SELECTION = AgentSelection(
     agent_uri=ALPHA,
     agent_created_at_ms=1_760_000_000_000,
@@ -94,32 +93,34 @@ def _service(inbox, root: Path) -> FirstRunAttemptService:
     )
 
 
-def _pending(app) -> list[str]:
-    listed = app.handle("message.pending.list", {"from": OWNER_USER})["messages"]
+def _pending(app, recipient) -> list[str]:
+    listed = app.handle("message.pending.list", {"from": recipient})["messages"]
     return [str(item["messageId"]) for item in listed]
 
 
+@pytest.mark.parametrize("installed", [False, True], ids=["fresh-home", "retained-agent"])
 def test_first_run_confirms_the_reply_delivered_to_the_owner(
-    golden_daemon, monkeypatch, tmp_path
+    golden_daemon, monkeypatch, tmp_path, installed
 ) -> None:
-    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch, user_agent=installed)
+    recipient = BOUND_TARGET
     app = booted.app
     service = _service(app._inbox, tmp_path)
     attempt = service.begin(SUBJECT, operation_key="p3-http-probe-0123456789", agent_uri=ALPHA)
     assert attempt.state == "pending"
 
     sent = app.handle("message.send", {
-        "from": OWNER_USER, "to": [ALPHA],
+        "from": recipient, "to": [ALPHA],
         "message": "P3 controlled request", "summary": "P3 controlled request",
         "idempotencyKey": attempt.send_key, "conversationId": "p3-probe-conversation",
     })
     attempt = service.bind(
-        SUBJECT, trusted_sender=OWNER_USER, attempt_id=attempt.attempt_id,
+        SUBJECT, trusted_sender=recipient, attempt_id=attempt.attempt_id,
         expected_revision=attempt.revision, operation_key=attempt.operation_key,
         conversation_id=sent["conversationId"], request_message_id=sent["messageId"],
     )
 
-    def confirm(sender=OWNER_USER):
+    def confirm(sender=recipient):
         return service.confirm(
             SUBJECT, trusted_sender=sender, attempt_id=attempt.attempt_id,
             expected_attempt_revision=attempt.revision, expected_receipt_revision=0,
@@ -131,7 +132,7 @@ def test_first_run_confirms_the_reply_delivered_to_the_owner(
     assert premature.value.code == FIRST_RUN_REPLY_UNVERIFIED
 
     owner_rows = [row for row in app.handle("targets", {"kind": "user"})["targets"]
-                  if row["targetUri"] == OWNER_USER]
+                  if row["targetUri"] == recipient]
     assert [row["status"] for row in owner_rows] == ["local-inbox"]
     replied = app.handle("message.reply", {
         **session(ALPHA), "messageId": sent["messageId"],
@@ -140,7 +141,7 @@ def test_first_run_confirms_the_reply_delivered_to_the_owner(
     assert "replyPathUnavailable" not in sent
     assert replied["replied"] is True
     assert replied["queued"] is False
-    assert _pending(app) == [replied["replyMessageId"]]
+    assert _pending(app, recipient) == [replied["replyMessageId"]]
 
     service = _service(app._inbox, tmp_path)
     current_sender = f"user:u.{SUBJECT.user_id}"
@@ -162,7 +163,7 @@ def test_first_run_confirms_the_reply_delivered_to_the_owner(
     assert confirmed.first_run.confirmed == ("configuration", "reply")
     assert confirmed.attempt.state == "confirmed"
     settle(booted)
-    assert _pending(app) == []
+    assert _pending(app, recipient) == []
     assert confirm(current_sender) == confirmed
 
 
