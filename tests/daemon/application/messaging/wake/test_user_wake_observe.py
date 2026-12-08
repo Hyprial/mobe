@@ -25,6 +25,7 @@ import pytest
 import mobe.core.app.application.messaging.delivery.wake as wake_module
 from mobe.core.app.application.messaging.delivery.sends import _UserDeliveryMixin
 from mobe.core.domain.messaging.delivery import WOULD_SUPPRESS_EVENT
+from mobe.core.domain.messaging.inbox.links.io import InboxIoError
 from mobe.core.runtime.ports.interface import UserDeliveryRequest, UserDeliveryResult
 from mobe.kernel import DISPATCH_MESSAGE_PREFIX
 from tests.support.identity.cell_runtime import owner_authority
@@ -87,16 +88,19 @@ class _App(_UserDeliveryMixin):
 
 def test_workflow_user_delivery_observes_a_system_message_and_still_delivers() -> None:
     app = _App()
-    assert app._deliver_report_to_user(OWNER_TARGET, "done", DISPATCH_ID, "pac:graph")
-    assert [params["idempotencyKey"] for params in app.notices()] == [
-        f"workflow-escalate:{DISPATCH_ID}"
-    ]
+    remote = owner_authority("other")
+    sender = app._dispatch_service_actor
+    assert app._deliver_report_to_user(remote, "done", DISPATCH_ID, sender)
+    request, = app._user_delivery.requests
+    assert (request.sender, request.owner, request.message_id, request.idempotency_key) == (
+        sender, remote.removeprefix("user:"), DISPATCH_ID, f"workflow-escalate:{DISPATCH_ID}",
+    )
     assert app.would_suppress() == [
         {
             "level": "info",
             "component": "delivery",
             "messageId": DISPATCH_ID,
-            "recipient": OWNER_TARGET,
+            "recipient": remote,
             "path": "user.workflow",
             "messageClass": "system",
             "mode": "observe",
@@ -109,6 +113,15 @@ def test_an_interaction_wake_logs_nothing() -> None:
     assert app._workflow_deliver_user(OWNER_TARGET, "hi", "m-plain", OWNER_TARGET)
     assert len(app.notices()) == 1
     assert app.would_suppress() == []
+
+
+def test_recorded_local_report_with_an_unregistered_sender_stays_retryable() -> None:
+    app = _App()
+    app.agents = {}
+    with pytest.raises(InboxIoError) as error:
+        app._deliver_report_to_user(OWNER_TARGET, "done", DISPATCH_ID, "pac:graph")
+    assert not error.value.permanent
+    assert not app.sent and not app._user_delivery.requests
 
 
 def test_a_failing_gate_never_blocks_a_wake(monkeypatch: pytest.MonkeyPatch) -> None:

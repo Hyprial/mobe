@@ -189,7 +189,8 @@ class _UserDeliveryMixin:
         user-delivery transport.  True when accepted.  An outcome that may still change (a receipt that never
         arrived, a transport or inbox not wired yet, an unknown submit) is
         raised as a non-permanent ``InboxIoError`` so the report path can
-        retry; a definite refusal raises a permanent error with its code."""
+        retry; a definite refusal raises a permanent error with its code.
+        The receiving inbox observes a local report that retains its message ID."""
 
         try:
             user_target = UserDeliveryTarget.parse(recipient)
@@ -212,12 +213,14 @@ class _UserDeliveryMixin:
             message=text,
             conversation_id="workflow",
         )
-        observe_user_wake(
-            self, "workflow", message_id=request.message_id, sender=request.sender,
-            recipient=recipient, text=text, conversation_id=request.conversation_id,
-            idempotency_key=request.idempotency_key,
-        )
-        if user_target.uri == bound_target:
+        local = user_target.uri == bound_target
+        if not (local and preserve_message_id):
+            observe_user_wake(
+                self, "workflow", message_id=request.message_id, sender=request.sender,
+                recipient=recipient, text=text, conversation_id=request.conversation_id,
+                idempotency_key=request.idempotency_key,
+            )
+        if local:
             return self._send_report_as_owning_agent(request, sender, preserve_message_id=preserve_message_id)
         if self._user_delivery is None:
             raise InboxIoError(
