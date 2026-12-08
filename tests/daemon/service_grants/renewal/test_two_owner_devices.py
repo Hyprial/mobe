@@ -8,7 +8,7 @@ import pytest
 
 from mobe.core.domain.cells.kinds.org.network.device_key import ensure_encryption_key
 from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
-from mobe.core.domain.cells.service_grants import ServiceGrantService
+from mobe.core.domain.cells.service_grants import ExposureRef, ServiceGrantService
 from mobe.core.domain.cells.service_grants.consumer import GrantConsumer, entry_id_for_grant
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.identity import read_user_provider_value
@@ -58,7 +58,8 @@ def test_registration_and_grant_lifecycle_are_specific_to_each_device(tmp_path: 
         service = ServiceGrantService(
             store=store, home=homes["device-a"], owner="alice", local_device_id="device-a",
             bound_grantor=bound_grantor(homes["device-a"], "alice"),
-            exposed_ports=lambda: {PORT}, now_ms=clock,
+            lookup_exposure=lambda port: ExposureRef(port) if port == PORT else None,
+            now_ms=clock,
         )
 
         def issue(node: str) -> dict[str, Any]:

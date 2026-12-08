@@ -27,6 +27,7 @@ from mobe.core.runtime.agent.desired_state import ServiceGrantOrigin
 from mobe.cli.commands.service.grants import _render_grant_row, _render_received_grant_row
 from mobe.kernel import MODEL_GATEWAY_KIND
 from tests.daemon.service_connect.support import FakeController, FakeStatePort
+from tests.daemon.service_grants.binding import bound_grantor
 from tests.daemon.service_grants.consumer.support import (
     ORG,
     OTHER_PORT,
@@ -70,6 +71,7 @@ def alice(world: dict[str, Any]) -> ServiceGrantService:
         home=world["alice_home"],
         owner="alice",
         local_device_id="device-a",
+        bound_grantor=bound_grantor(world["alice_home"], "alice"),
         lookup_exposure=lambda port: ExposureRef(port, kinds[port]) if port in kinds else None,
         now_ms=world["clock"],
     )

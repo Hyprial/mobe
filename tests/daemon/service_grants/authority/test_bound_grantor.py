@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
 from mobe.core.domain.cells.service_grants import service as grant_service
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.service_grants.binding import SUBJECTS
@@ -138,3 +139,35 @@ def test_renewal_does_not_revoke_duplicates_after_binding_loss(routed, monkeypat
         app.handle("service.grant", params)
     assert refused.value.code == ipc_errors.SERVICE_NOT_AUTHORIZED
     assert store.list_service_grants(ORG) == before
+
+
+def test_binding_loss_mid_cleanup_refuses_and_reports_what_it_removed(routed, monkeypatch):
+    app, store = routed["app"], routed["store"]
+    _publish_local_device(routed)
+    clock = [100]
+    monkeypatch.setattr(grant_service, "_now_ms", lambda: clock[0])
+    params = {"org": ORG, "port": 8447, "device": "bob/device-b"}
+    first = app.handle("service.grant", {**params, "expiresAtMs": 101})["grant"]["grantId"]
+    document = store.read_service_grant(ORG, "alice", first)
+    second = grant_service.generate_grant_id()
+    store.put_service_grant(ORG, "alice", second, {**document, "grantId": second})
+    clock[0] = 101 + grant_service.CLEANUP_AFTER_MS + 1
+    remove = OrgFsDirectoryStore.remove_service_grant
+    removed: list[str] = []
+
+    def remove_then_unbind(self, org, owner, grant_id):
+        outcome = remove(self, org, owner, grant_id)
+        removed.append(grant_id)
+        app.user_id = None
+        return outcome
+
+    monkeypatch.setattr(OrgFsDirectoryStore, "remove_service_grant", remove_then_unbind)
+    with pytest.raises(DaemonRequestError) as refused:
+        app.handle("service.grant", params)
+    assert refused.value.code == ipc_errors.SERVICE_NOT_AUTHORIZED
+    assert len(removed) == 1
+    assert store.service_grant_ids(ORG, "alice") == [second if removed[0] == first else first]
+    cleaned = [event for event in app.events if event[2] == "service.grant.cleaned"]
+    assert cleaned == [("info", "service", "service.grant.cleaned", {
+        "org": ORG, "grantor": "alice", "grantIds": removed,
+    })]

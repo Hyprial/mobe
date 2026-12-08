@@ -66,6 +66,12 @@
 #   grantId and code, and carries on with the next one; an org whose grants
 #   could not be listed is reported with grantId null. The unexpose that
 #   calls it returns that list instead of swallowing it (t1rd 2026-12-07).
+# - Implicit cleanup started by a create or renewal re-checks the bound
+#   grantor before every document it deletes. If the binding is lost part
+#   way through, that request is refused, but the documents already deleted
+#   are still reported in the one service.grant.cleaned event before the
+#   refusal leaves (UC12 review of #328, 2026-12-08): a deletion must never
+#   happen without its event.
 """Service-grant domain service: ``service.grant``, ``service.revoke``, ``service.grants``."""
 
 from __future__ import annotations
@@ -493,12 +499,17 @@ class ServiceGrantService:
             self._cleanup_failed(org, None, error)
             return
         removed: list[str] = []
+        refusal: DaemonRequestError | None = None
         for item in loaded:
             died_at = _died_at(item.grant)
             if died_at is None or now - died_at <= CLEANUP_AFTER_MS:
                 continue
             if grantor is not None:
-                self._require_bound_grantor(grantor)
+                try:
+                    self._require_bound_grantor(grantor)
+                except DaemonRequestError as error:
+                    refusal = error
+                    break
             try:
                 if self._store.remove_service_grant(org, self._owner, item.grant.grant_id):
                     removed.append(item.grant.grant_id)
@@ -506,6 +517,8 @@ class ServiceGrantService:
                 self._cleanup_failed(org, item.grant.grant_id, error)
         if removed:
             self._emit("info", CLEANED_EVENT, org=org, grantor=self._owner, grantIds=removed)
+        if refusal is not None:
+            raise refusal
 
     def _cleanup_failed(self, org: str, grant_id: str | None, error: Exception) -> None:
         code = getattr(error, "code", None)
