@@ -2689,7 +2689,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.provider.commands",
-      "help": "Add an API key from a hidden prompt or from one stdin line with --stdin.",
+      "help": "Add an API key (hidden prompt or --stdin) or sign in to a subscription.",
       "params": [
         {
           "opts": [
@@ -2720,6 +2720,24 @@
           "hidden": false,
           "type": "boolean",
           "help": "Read one API key line from non-interactive stdin.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--subscription"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Sign in to a subscription account; shows a link and a code and waits.",
           "nargs": 1,
           "metavar": null,
           "default": false,

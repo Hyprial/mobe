@@ -42,6 +42,24 @@ PROVIDER = obj(
     {"provider": NAME, "enabled": FLAG, "keys": items(KEY), "accounts": items(ACCOUNT)}
 )
 OP = obj({"operationId": NAME})
+STATUS = obj(
+    {
+        "operationId": NAME,
+        "waitSeconds": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 900,
+            "x-mobe-http-forbidden": True,
+            "description": (
+                "Local IPC only. Park the read for up to this many seconds. It"
+                " answers at a terminal state, when verificationUrl or userCode"
+                " differs from the start of this wait, or when the wait runs out;"
+                " a client that disconnects ends it. Omitted or 0 reads once."
+            ),
+        },
+    },
+    ["operationId"],
+)
 FLOW = obj(
     {
         "operationId": NAME,
@@ -95,7 +113,7 @@ METHODS = {
         },
     ),
     "user.provider.logout": (TARGET, REMOVED),
-    "user.provider.login.status": (OP, FLOW),
+    "user.provider.login.status": (STATUS, FLOW),
     "user.provider.login.cancel": (OP, obj({"operationId": NAME, "accepted": {"const": True}})),
     "user.provider.login.callback": (obj({"operationId": NAME, "callbackUrl": SECRET}), FLOW),
 }
@@ -160,7 +178,7 @@ def handle(action, app, params, *, trusted_message_origin=None):
             return accounts.callback(operation, params["callbackUrl"])
         if action == "login.cancel":
             return accounts.cancel(operation)
-        return accounts.status(operation)
+        return accounts.status(operation, wait_seconds=params.get("waitSeconds", 0))
     except ModelProviderError as error:
         code, message = _ERRORS.get(error.reason, _UNAVAILABLE)
     except Exception:

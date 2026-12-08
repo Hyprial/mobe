@@ -322,7 +322,7 @@ _RULES: tuple[tuple[str, str], ...] = (
     (
         r"^(?:src/mobe/core/edge/adapters/provider/provider_keys/records\.py"
         r"|src/mobe/core/edge/adapters/provider/provider_key_management/(?:[a-z_]+/)?[a-z_]+\.py"
-        r"|src/mobe/cli/commands/provider/(?:__init__|commands)\.py"
+        r"|src/mobe/cli/commands/provider/(?:__init__|commands|signin)\.py"
         r"|src/mobe/cli/commands/agent/provider/access\.py)$",
         r"provider",
     ),
@@ -693,7 +693,6 @@ _RULES: tuple[tuple[str, str], ...] = (
 
 _PROBE_TRANSPORT_LINES = (
     ('src/mobe/kernel/impl/ipc/client.py', '    cancellation = current_request_cancellation() if method == "agent.secret.provider-test" else None'),
-    ('src/mobe/core/edge/api/ipc/server.py', '                if method == "agent.secret.provider-test":'),
     ('src/mobe/core/edge/api/request_http/app.py', '            if name == "agent.secret.provider-test":'),
     ('src/mobe/core/edge/api/request_http/server.py', '        if name == "agent.secret.provider-test" and "timeoutSeconds" in params:'),
 )

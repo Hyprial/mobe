@@ -16,6 +16,7 @@ from .conftest import KEY_ID, SENTINEL, WORKER_ENV, FakeDaemon, invoke
 
 COMMANDS = [
     ["provider", "login", "openai", "--stdin"],
+    ["provider", "login", "codex", "--subscription"],
     ["provider", "list"],
     ["provider", "logout", "openai", "--key-id", KEY_ID, "--yes"],
     ["agent", "provider", "allow", "--actor", "pi-a", "--provider", "openai"],
