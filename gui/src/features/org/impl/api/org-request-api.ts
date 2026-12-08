@@ -58,6 +58,7 @@ import type {
   OrgRepairResult,
   TopSnapshotResult,
 } from '../../../../client/generated/types';
+import { ORG_COPY } from '../domain/copy';
 import { orgNameFromId } from '../domain/selectors';
 import type {
   InviteResult,
@@ -541,7 +542,7 @@ function leaveView(state: LeavePreviewState): LeavePreview {
     devices: [...state.deviceIds],
     tailnet: state.tailnet,
     authority: state.authority,
-    impact: `将影响 ${state.deviceIds.length} 台设备；确认后提交，不自动重试。`,
+    impact: ORG_COPY.leaveImpact,
   };
 }
 

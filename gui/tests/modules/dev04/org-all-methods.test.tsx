@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { connectBrowserBackend } from '../../../src/app/backend';
 import { createConnectedGuiCapabilities } from '../../../src/app/capabilities';
+import { ORG_COPY } from '../../../src/features/org/impl/domain/copy';
 import type { OrgDomainSnapshot } from '../../../src/features/org/impl/domain/types';
 import {
   MOCK_ORIGIN,
@@ -189,7 +190,7 @@ describe('org all-method gateway', () => {
         devices: ['dev-1'],
         tailnet: 'tailnet-1',
         authority: 'dev-authority',
-        impact: '将影响 1 台设备；确认后提交，不自动重试。',
+        impact: ORG_COPY.leaveImpact,
       },
     });
     if (preview.kind !== 'ok') throw new Error('preview failed');
@@ -207,6 +208,15 @@ describe('org all-method gateway', () => {
         },
       },
     ]);
+  });
+
+  it('describes a leave without devices as a local departure, not as a device count', async () => {
+    const port = fakePort({ 'org.leave': () => ({ ...LEAVE(false), deviceIds: [] }) });
+    const preview = await gatewayFor(port).previewLeave(ORG);
+    if (preview.kind !== 'ok') throw new Error('preview failed');
+    expect(preview.value.devices).toEqual([]);
+    expect(preview.value.impact).toBe(ORG_COPY.leaveImpact);
+    expect(preview.value.impact).not.toContain('台设备');
   });
 
   it('refuses a stale removal revision without calling the daemon', async () => {

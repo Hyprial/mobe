@@ -412,7 +412,11 @@ export function createFixtureGateway(
       const me = detail?.people?.find((item) => item.isMe);
       const hosts = (me?.machineIds ?? []).map((id) => findMachine(id)?.hostname ?? id);
       const { revision, ...view } = removalPreview(orgId, `leave:${orgId}`, hosts);
-      const value: LeavePreview = { ...view, operationId: `fixture-leave-${orgId}-${revision}` };
+      const value: LeavePreview = {
+        ...view,
+        impact: ORG_COPY.leaveImpact,
+        operationId: `fixture-leave-${orgId}-${revision}`,
+      };
       return { kind: 'ok', value };
     },
 
