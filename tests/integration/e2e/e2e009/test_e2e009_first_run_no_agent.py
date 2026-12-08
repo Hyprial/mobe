@@ -152,13 +152,27 @@ def test_a_retired_command_that_still_runs_fails_the_scenario(
         )
 
 
-def test_a_reserved_user_agent_is_also_forbidden_on_a_fresh_home(runner, tmp_path) -> None:
+@pytest.mark.parametrize(
+    ("actor", "template", "allowed"),
+    [
+        ("mobe-user", "user", False),
+        ("mobe-user", "worker", False),
+        ("other", "user", False),
+    ],
+)
+def test_registry_checks_both_actor_and_template(runner, tmp_path, actor, template, allowed) -> None:
     daemon = FakeDaemon(tmp_path, [])
     with sqlite3.connect(tmp_path / "state" / "agents.sqlite3") as connection:
-        connection.execute("INSERT INTO agents (actor, capabilities) VALUES (?, ?)",
-                           ("mobe-user", json.dumps({"template": "user"})))
-    with pytest.raises(AssertionError, match="mobe-user"):
+        connection.execute(
+            "INSERT INTO agents (actor, capabilities) VALUES (?, ?)",
+            (actor, json.dumps({"template": template})),
+        )
+
+    if allowed:
         runner._assert_nothing_was_created(daemon, "first init")
+    else:
+        with pytest.raises(AssertionError, match=f"agent registry contains.*{actor}"):
+            runner._assert_nothing_was_created(daemon, "first init")
 
 
 def test_an_old_step_id_that_is_still_accepted_fails_the_scenario(

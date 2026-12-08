@@ -217,7 +217,7 @@ omitted it and lost the response reconciles with `message.send.key_lookup`
 
 ### Owner messaging versions
 
-This release serves **bound UID recipients**. The display-name rules below describe older installations.
+In this release, public sends to the local owner use a **bound UID recipient**. The display-name rules below describe older installations.
 
 A deployment switches Routine and PAC producers, public Messaging and owner
 Agent provisioning in the same release. The daemon selects the contract
