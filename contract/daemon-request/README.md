@@ -545,9 +545,14 @@ The declared-only methods are `conversations.recaps.list`,
 `conversations.recap.status`, `conversations.recap.request`,
 `conversations.recap.tags.add`, `conversations.unread.list`,
 `conversations.read.mark`, `conversations.title.set`, `conversations.find`,
-the `feed.*` and `notifications.*` families, `user.device.list`,
-`user.profile.get`, `user.profile.set`, `daemon.restart` and
-`autoupdate.history`.
+the `feed.*`, `notifications.*` and `avatar.*` families, `agent.library.list`,
+`user.device.list`, `user.profile.get`, `user.profile.set`, `daemon.restart`
+and `autoupdate.history`.
+
+Avatar pictures move in chunks (`avatar.image.upload.begin/append/commit`,
+`avatar.image.read`; 64 KiB per chunk) because the GUI session host caps a
+request body at 128 KiB. The examples' picture bytes are the synthetic sentinel
+text, so the sensitive-material scan applies to them unchanged.
 
 ## First login driven by the daemon
 

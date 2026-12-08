@@ -71,7 +71,7 @@ ALLOWED = REVOKES | frozenset({
     "agent.destroy",
     "agent.get", "agent.grant.check", "agent.grant.visibility", "agent.grants",
     "agent.harness-args.get", "agent.harness-args.validate", "agent.home-census",
-    "agent.list", "agent.provider.auth.list", "agent.provider.default",
+    "agent.library.list", "agent.list", "agent.provider.auth.list", "agent.provider.default",
     "agent.provider.status", "agent.readiness", "agent.resolve", "agent.restore-threshold",
     "agent.runtime-launch.acquire", "agent.runtime-launch.custody",
     "agent.runtime-launch.release", "agent.secret.list", "agent.secret.provider-configure",

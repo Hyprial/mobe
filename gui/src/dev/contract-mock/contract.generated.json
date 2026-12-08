@@ -2849,6 +2849,149 @@
         }
       ]
     },
+    "agent.library.list": {
+      "path": "/daemon/request/agent.library.list",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "limit": 20,
+            "name": "worker"
+          },
+          {
+            "limit": 1,
+            "name": "worker"
+          },
+          {
+            "name": "reviewer"
+          },
+          {
+            "name": "release-bot"
+          }
+        ],
+        "properties": {
+          "cursor": {
+            "description": "The nextCursor of the previous page.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "limit": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {},
+      "examples": [
+        {
+          "description": "a file, a folder and a link, newest first",
+          "kind": "success",
+          "name": "three-items",
+          "params": {
+            "limit": 20,
+            "name": "worker"
+          },
+          "result": {
+            "items": [
+              {
+                "id": "library-notes",
+                "kind": "file",
+                "locator": "space-mobe-dev/docs/release-notes-v1.4.0.md",
+                "source": "orgfs",
+                "title": "release notes v1.4.0",
+                "updatedAtMs": 1790000600000
+              },
+              {
+                "id": "library-scripts",
+                "kind": "folder",
+                "locator": "scripts/release",
+                "source": "workspace",
+                "title": "release scripts",
+                "updatedAtMs": 1789997000000
+              },
+              {
+                "id": "library-changelog",
+                "kind": "link",
+                "locator": "https://example.com/changelog",
+                "source": "web",
+                "title": "changelog",
+                "updatedAtMs": 1789914200000
+              }
+            ],
+            "nextCursor": null
+          }
+        },
+        {
+          "description": "one at a time",
+          "kind": "success",
+          "name": "first-page",
+          "params": {
+            "limit": 1,
+            "name": "worker"
+          },
+          "result": {
+            "items": [
+              {
+                "id": "library-notes",
+                "kind": "file",
+                "locator": "space-mobe-dev/docs/release-notes-v1.4.0.md",
+                "source": "orgfs",
+                "title": "release notes v1.4.0",
+                "updatedAtMs": 1790000600000
+              }
+            ],
+            "nextCursor": "library-after-1"
+          }
+        },
+        {
+          "description": "reviewer has no library yet",
+          "kind": "empty",
+          "name": "no-items",
+          "params": {
+            "name": "reviewer"
+          },
+          "reason": "nothing added to this agent's library",
+          "result": {
+            "items": [],
+            "nextCursor": null
+          }
+        },
+        {
+          "description": "name is required",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "name is required"
+          },
+          "kind": "invalid-params",
+          "name": "missing-name",
+          "params": {}
+        },
+        {
+          "description": "no agent has this name",
+          "error": {
+            "code": "AGENT_NOT_FOUND",
+            "message": "no agent named release-bot"
+          },
+          "kind": "domain-error",
+          "name": "unknown-agent",
+          "params": {
+            "name": "release-bot"
+          }
+        }
+      ]
+    },
     "agent.list": {
       "path": "/daemon/request/agent.list",
       "paramsSchema": {
@@ -7323,6 +7466,808 @@
           "kind": "domain-error",
           "name": "unavailable",
           "params": {}
+        }
+      ]
+    },
+    "avatar.image.read": {
+      "path": "/daemon/request/avatar.image.read",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "imageId": "im.alicepictureaaaaaaaaaaaaaa"
+          },
+          {
+            "imageId": "im.unknownaaaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "properties": {
+          "imageId": {
+            "pattern": "^im\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "length": {
+            "maximum": 65536,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "imageId"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "offset"
+      ],
+      "echo": {},
+      "mutates": false,
+      "gaps": {
+        "empty": "a read answers a slice or is refused"
+      },
+      "examples": [
+        {
+          "description": "the picture fits one slice",
+          "kind": "success",
+          "name": "whole-picture",
+          "params": {
+            "imageId": "im.alicepictureaaaaaaaaaaaaaa"
+          },
+          "result": {
+            "contentType": "image/png",
+            "dataBase64": "ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs",
+            "offset": 0,
+            "sha256": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+            "totalBytes": 24
+          }
+        },
+        {
+          "description": "a slice is 1-65536 bytes",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "length is less than 1"
+          },
+          "kind": "invalid-params",
+          "name": "zero-length",
+          "params": {
+            "imageId": "im.alicepictureaaaaaaaaaaaaaa",
+            "length": 0
+          }
+        },
+        {
+          "description": "no committed image has this id",
+          "error": {
+            "code": "IMAGE_NOT_FOUND",
+            "data": {
+              "imageId": "im.unknownaaaaaaaaaaaaaaaaaaa"
+            },
+            "message": "no committed image has this id"
+          },
+          "kind": "domain-error",
+          "name": "unknown-image",
+          "params": {
+            "imageId": "im.unknownaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      ]
+    },
+    "avatar.image.upload.append": {
+      "path": "/daemon/request/avatar.image.upload.append",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "dataBase64": "ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs",
+            "offset": 0,
+            "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+          },
+          {
+            "dataBase64": "ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs",
+            "offset": 64,
+            "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+          },
+          {
+            "dataBase64": "ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs",
+            "offset": 0,
+            "uploadId": "up.unknownaaaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "properties": {
+          "dataBase64": {
+            "maxLength": 87384,
+            "minLength": 4,
+            "pattern": "^[A-Za-z0-9+/]+={0,2}$",
+            "type": "string"
+          },
+          "offset": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "uploadId": {
+            "pattern": "^up\\.[a-z2-7]{26}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dataBase64",
+          "offset",
+          "uploadId"
+        ],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "an append answers the bytes received"
+      },
+      "examples": [
+        {
+          "description": "the whole picture in one chunk",
+          "kind": "success",
+          "name": "one-chunk",
+          "params": {
+            "dataBase64": "ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs",
+            "offset": 0,
+            "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+          },
+          "result": {
+            "received": 24
+          }
+        },
+        {
+          "description": "an offset is at least 0",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "offset is less than 0"
+          },
+          "kind": "invalid-params",
+          "name": "negative-offset",
+          "params": {
+            "dataBase64": "ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs",
+            "offset": -1,
+            "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "the upload holds 24 bytes; a chunk at 64 does not follow it",
+          "error": {
+            "code": "UPLOAD_OFFSET_MISMATCH",
+            "data": {
+              "received": 24
+            },
+            "message": "the chunk does not start where the upload ends"
+          },
+          "kind": "domain-error",
+          "name": "offset-mismatch",
+          "params": {
+            "dataBase64": "ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs",
+            "offset": 64,
+            "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "the upload expired",
+          "error": {
+            "code": "UPLOAD_NOT_FOUND",
+            "data": {
+              "uploadId": "up.unknownaaaaaaaaaaaaaaaaaaa"
+            },
+            "message": "no open upload has this id"
+          },
+          "kind": "domain-error",
+          "name": "unknown-upload",
+          "params": {
+            "dataBase64": "ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs",
+            "offset": 0,
+            "uploadId": "up.unknownaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      ]
+    },
+    "avatar.image.upload.begin": {
+      "path": "/daemon/request/avatar.image.upload.begin",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "bytes": 24,
+            "contentType": "image/png",
+            "idempotencyKey": "example-avatar-upload-alice-01",
+            "sha256": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1"
+          },
+          {
+            "bytes": 6000000,
+            "contentType": "image/png",
+            "idempotencyKey": "example-avatar-upload-alice-02",
+            "sha256": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1"
+          }
+        ],
+        "properties": {
+          "bytes": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "contentType": {
+            "enum": [
+              "image/jpeg",
+              "image/png",
+              "image/webp",
+              "image/gif"
+            ]
+          },
+          "idempotencyKey": {
+            "description": "Makes a retry of this call answer the first call.",
+            "maxLength": 128,
+            "minLength": 22,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bytes",
+          "contentType",
+          "idempotencyKey",
+          "sha256"
+        ],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {
+        "idempotencyKey": "operationId"
+      },
+      "mutates": true,
+      "gaps": {
+        "empty": "a begin opens an upload or is refused"
+      },
+      "examples": [
+        {
+          "description": "alice announces a 24-byte PNG",
+          "kind": "success",
+          "name": "begin",
+          "params": {
+            "bytes": 24,
+            "contentType": "image/png",
+            "idempotencyKey": "example-avatar-upload-alice-01",
+            "sha256": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1"
+          },
+          "result": {
+            "chunkBytes": 65536,
+            "expiresAtMs": 1790001100000,
+            "operationId": "example-avatar-upload-alice-01",
+            "replayed": false,
+            "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "pictures are JPEG, PNG, WebP or GIF",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "contentType is not one of the declared values"
+          },
+          "kind": "invalid-params",
+          "name": "svg",
+          "params": {
+            "bytes": 24,
+            "contentType": "image/svg+xml",
+            "idempotencyKey": "example-avatar-upload-alice-01",
+            "sha256": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1"
+          }
+        },
+        {
+          "description": "a picture is at most 5 MB",
+          "error": {
+            "code": "PAYLOAD_TOO_LARGE",
+            "data": {
+              "maxBytes": 5242880
+            },
+            "message": "the picture is larger than 5 MB"
+          },
+          "kind": "domain-error",
+          "name": "too-large",
+          "params": {
+            "bytes": 6000000,
+            "contentType": "image/png",
+            "idempotencyKey": "example-avatar-upload-alice-02",
+            "sha256": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1"
+          }
+        }
+      ]
+    },
+    "avatar.image.upload.commit": {
+      "path": "/daemon/request/avatar.image.upload.commit",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+          },
+          {
+            "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+          },
+          {
+            "uploadId": "up.alicegifaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "uploadId": "up.unknownaaaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "properties": {
+          "uploadId": {
+            "pattern": "^up\\.[a-z2-7]{26}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "uploadId"
+        ],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "a commit answers the image id or is refused"
+      },
+      "examples": [
+        {
+          "description": "the digest and the PNG magic match",
+          "kind": "success",
+          "name": "commit",
+          "params": {
+            "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+          },
+          "result": {
+            "imageId": "im.alicepictureaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "uploadId is required",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "uploadId is required"
+          },
+          "kind": "invalid-params",
+          "name": "missing-upload",
+          "params": {}
+        },
+        {
+          "description": "the bytes do not have the announced digest",
+          "error": {
+            "code": "UPLOAD_DIGEST_MISMATCH",
+            "data": {
+              "actual": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+              "expected": "b9d31a5e951e7342d974a2491e41fe4e04624c0a685364d94412e43c4b31f878"
+            },
+            "message": "the bytes received do not have the announced digest"
+          },
+          "kind": "domain-error",
+          "name": "digest-mismatch",
+          "params": {
+            "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "announced as a GIF but the bytes are a PNG",
+          "error": {
+            "code": "AVATAR_IMAGE_INVALID",
+            "data": {
+              "contentType": "image/gif"
+            },
+            "message": "the bytes are not a picture of the announced type"
+          },
+          "kind": "domain-error",
+          "name": "not-a-picture",
+          "params": {
+            "uploadId": "up.alicegifaaaaaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "the upload expired",
+          "error": {
+            "code": "UPLOAD_NOT_FOUND",
+            "data": {
+              "uploadId": "up.unknownaaaaaaaaaaaaaaaaaaa"
+            },
+            "message": "no open upload has this id"
+          },
+          "kind": "domain-error",
+          "name": "unknown-upload",
+          "params": {
+            "uploadId": "up.unknownaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      ]
+    },
+    "avatar.list": {
+      "path": "/daemon/request/avatar.list",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "subjects": [
+              "user:alice",
+              "a.workeraaaaaaaaaaaaaaaaaaaa",
+              "a.revieweraaaaaaaaaaaaaaaaaa"
+            ]
+          },
+          {
+            "subjects": [
+              "a.revieweraaaaaaaaaaaaaaaaaa"
+            ]
+          }
+        ],
+        "properties": {
+          "subjects": {
+            "items": {
+              "description": "A person (user:<owner>), an agent (a.<id>) or a group (g.<id>).",
+              "pattern": "^(user:[^\\s:]+|a\\.[a-z2-7]{26}|g\\.[a-z2-7]{26})$",
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "subjects"
+        ],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {
+        "domainErrors": "every well-formed subject has an avatar, the default one included"
+      },
+      "examples": [
+        {
+          "description": "a picture, a look only and nothing set",
+          "kind": "success",
+          "name": "three-subjects",
+          "params": {
+            "subjects": [
+              "user:alice",
+              "a.workeraaaaaaaaaaaaaaaaaaaa",
+              "a.revieweraaaaaaaaaaaaaaaaaa"
+            ]
+          },
+          "result": {
+            "avatars": [
+              {
+                "image": {
+                  "bytes": 24,
+                  "contentType": "image/png",
+                  "imageId": "im.alicepictureaaaaaaaaaaaaaa",
+                  "sha256": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+                  "updatedAtMs": 1790000500000
+                },
+                "look": null,
+                "revision": 3,
+                "subject": "user:alice"
+              },
+              {
+                "image": null,
+                "look": {
+                  "hue": "blue",
+                  "shape": "bean"
+                },
+                "revision": 1,
+                "subject": "a.workeraaaaaaaaaaaaaaaaaaaa"
+              },
+              {
+                "image": null,
+                "look": null,
+                "revision": 0,
+                "subject": "a.revieweraaaaaaaaaaaaaaaaaa"
+              }
+            ]
+          }
+        },
+        {
+          "description": "reviewer has no avatar; the GUI derives the default look",
+          "kind": "empty",
+          "name": "never-set",
+          "params": {
+            "subjects": [
+              "a.revieweraaaaaaaaaaaaaaaaaa"
+            ]
+          },
+          "reason": "a subject never set has no look and no picture",
+          "result": {
+            "avatars": [
+              {
+                "image": null,
+                "look": null,
+                "revision": 0,
+                "subject": "a.revieweraaaaaaaaaaaaaaaaaa"
+              }
+            ]
+          }
+        },
+        {
+          "description": "the list names 1-100 subjects",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "subjects is too short"
+          },
+          "kind": "invalid-params",
+          "name": "no-subjects",
+          "params": {
+            "subjects": []
+          }
+        }
+      ]
+    },
+    "avatar.set": {
+      "path": "/daemon/request/avatar.set",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "expectedRevision": 1,
+            "look": {
+              "hue": "amber",
+              "shape": "droplet"
+            },
+            "subject": "a.workeraaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "expectedRevision": 2,
+            "imageId": "im.alicepictureaaaaaaaaaaaaaa",
+            "subject": "user:alice"
+          },
+          {
+            "expectedRevision": 3,
+            "imageId": null,
+            "subject": "user:alice"
+          },
+          {
+            "expectedRevision": 0,
+            "look": {
+              "hue": "pink",
+              "shape": "oval"
+            },
+            "subject": "a.workeraaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "expectedRevision": 0,
+            "look": {
+              "hue": "pink",
+              "shape": "oval"
+            },
+            "subject": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          },
+          {
+            "expectedRevision": 0,
+            "look": {
+              "hue": "pink",
+              "shape": "oval"
+            },
+            "subject": "a.unknownaaaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "properties": {
+          "expectedRevision": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "imageId": {
+            "oneOf": [
+              {
+                "pattern": "^im\\.[a-z2-7]{26}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "look": {
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "hue": {
+                    "enum": [
+                      "amber",
+                      "blue",
+                      "purple",
+                      "pink"
+                    ]
+                  },
+                  "shape": {
+                    "enum": [
+                      "oval",
+                      "triangle",
+                      "bean",
+                      "droplet"
+                    ]
+                  }
+                },
+                "required": [
+                  "hue",
+                  "shape"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "subject": {
+            "description": "A person (user:<owner>), an agent (a.<id>) or a group (g.<id>).",
+            "pattern": "^(user:[^\\s:]+|a\\.[a-z2-7]{26}|g\\.[a-z2-7]{26})$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expectedRevision",
+          "subject"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "imageId",
+        "look",
+        "subject"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "a set answers the stored avatar"
+      },
+      "examples": [
+        {
+          "description": "alice gives worker an amber droplet",
+          "kind": "success",
+          "name": "set-look",
+          "params": {
+            "expectedRevision": 1,
+            "look": {
+              "hue": "amber",
+              "shape": "droplet"
+            },
+            "subject": "a.workeraaaaaaaaaaaaaaaaaaaa"
+          },
+          "result": {
+            "avatar": {
+              "image": null,
+              "look": {
+                "hue": "amber",
+                "shape": "droplet"
+              },
+              "revision": 2,
+              "subject": "a.workeraaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        },
+        {
+          "description": "alice uses her uploaded picture",
+          "kind": "success",
+          "name": "set-picture",
+          "params": {
+            "expectedRevision": 2,
+            "imageId": "im.alicepictureaaaaaaaaaaaaaa",
+            "subject": "user:alice"
+          },
+          "result": {
+            "avatar": {
+              "image": {
+                "bytes": 24,
+                "contentType": "image/png",
+                "imageId": "im.alicepictureaaaaaaaaaaaaaa",
+                "sha256": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+                "updatedAtMs": 1790000500000
+              },
+              "look": null,
+              "revision": 3,
+              "subject": "user:alice"
+            }
+          }
+        },
+        {
+          "description": "alice removes her picture and keeps the default look",
+          "kind": "success",
+          "name": "remove-picture",
+          "params": {
+            "expectedRevision": 3,
+            "imageId": null,
+            "subject": "user:alice"
+          },
+          "result": {
+            "avatar": {
+              "image": null,
+              "look": null,
+              "revision": 4,
+              "subject": "user:alice"
+            }
+          }
+        },
+        {
+          "description": "a set is a compare-and-set",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "expectedRevision is required"
+          },
+          "kind": "invalid-params",
+          "name": "missing-revision",
+          "params": {
+            "imageId": "im.alicepictureaaaaaaaaaaaaaa",
+            "subject": "user:alice"
+          }
+        },
+        {
+          "description": "another device changed worker's avatar first",
+          "error": {
+            "code": "AVATAR_REVISION_CONFLICT",
+            "data": {
+              "avatar": {
+                "image": null,
+                "look": {
+                  "hue": "blue",
+                  "shape": "bean"
+                },
+                "revision": 1,
+                "subject": "a.workeraaaaaaaaaaaaaaaaaaaa"
+              }
+            },
+            "message": "the avatar changed since revision 0"
+          },
+          "kind": "domain-error",
+          "name": "stale-revision",
+          "params": {
+            "expectedRevision": 0,
+            "look": {
+              "hue": "pink",
+              "shape": "oval"
+            },
+            "subject": "a.workeraaaaaaaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "bob manages the release group",
+          "error": {
+            "code": "CALLER_NOT_AUTHORIZED",
+            "message": "only a group's manager sets its avatar"
+          },
+          "kind": "domain-error",
+          "name": "not-group-manager",
+          "params": {
+            "expectedRevision": 0,
+            "look": {
+              "hue": "pink",
+              "shape": "oval"
+            },
+            "subject": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          }
+        },
+        {
+          "description": "no agent has this id",
+          "error": {
+            "code": "AGENT_NOT_FOUND",
+            "message": "no agent has this id"
+          },
+          "kind": "domain-error",
+          "name": "unknown-agent",
+          "params": {
+            "expectedRevision": 0,
+            "look": {
+              "hue": "pink",
+              "shape": "oval"
+            },
+            "subject": "a.unknownaaaaaaaaaaaaaaaaaaa"
+          }
         }
       ]
     },

@@ -221,6 +221,10 @@
    "covered": false,
    "reason": "Agent lifecycle, credential and launch surface; S3 adds Agent.cell_id internally only. agent.create/list/get/resolve are recorded as the canary for that change."
   },
+  "agent.library.list": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+  },
   "agent.list": {
    "covered": true,
    "coverage": "result",
@@ -404,6 +408,30 @@
   "autoupdate.trigger": {
    "covered": false,
    "reason": "Release tooling; not touched by phase A."
+  },
+  "avatar.image.read": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+  },
+  "avatar.image.upload.append": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+  },
+  "avatar.image.upload.begin": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+  },
+  "avatar.image.upload.commit": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+  },
+  "avatar.list": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+  },
+  "avatar.set": {
+   "covered": false,
+   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
   },
   "conversations.create": {
    "covered": false,

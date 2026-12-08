@@ -58,7 +58,16 @@ ACCOUNT = {
     "daemon.restart",
     "autoupdate.history",
 }
-EXPECTED = RECAP | CONVERSATION_SURFACE | FEED | NOTIFICATIONS | ACCOUNT
+AVATAR = {
+    "avatar.list",
+    "avatar.set",
+    "avatar.image.upload.begin",
+    "avatar.image.upload.append",
+    "avatar.image.upload.commit",
+    "avatar.image.read",
+}
+LIBRARY = {"agent.library.list"}
+EXPECTED = RECAP | CONVERSATION_SURFACE | FEED | NOTIFICATIONS | ACCOUNT | AVATAR | LIBRARY
 PING = {
     "version": __version__,
     "nodeId": "node",

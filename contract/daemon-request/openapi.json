@@ -11899,6 +11899,451 @@
         "x-mobe-retry": "safe"
       }
     },
+    "/daemon/request/agent.library.list": {
+      "post": {
+        "operationId": "agent.library.list",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "first-page": {
+                  "description": "one at a time",
+                  "summary": "first-page",
+                  "value": {
+                    "limit": 1,
+                    "name": "worker"
+                  }
+                },
+                "no-items": {
+                  "description": "reviewer has no library yet",
+                  "summary": "no-items",
+                  "value": {
+                    "name": "reviewer"
+                  }
+                },
+                "three-items": {
+                  "description": "a file, a folder and a link, newest first",
+                  "summary": "three-items",
+                  "value": {
+                    "limit": 20,
+                    "name": "worker"
+                  }
+                },
+                "unknown-agent": {
+                  "description": "no agent has this name",
+                  "summary": "unknown-agent",
+                  "value": {
+                    "name": "release-bot"
+                  }
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {
+                    "limit": 20,
+                    "name": "worker"
+                  },
+                  {
+                    "limit": 1,
+                    "name": "worker"
+                  },
+                  {
+                    "name": "reviewer"
+                  },
+                  {
+                    "name": "release-bot"
+                  }
+                ],
+                "properties": {
+                  "cursor": {
+                    "description": "The nextCursor of the previous page.",
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "limit": {
+                    "maximum": 100,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "items": [
+                        {
+                          "id": "library-notes",
+                          "kind": "file",
+                          "locator": "space-mobe-dev/docs/release-notes-v1.4.0.md",
+                          "source": "orgfs",
+                          "title": "release notes v1.4.0",
+                          "updatedAtMs": 1790000600000
+                        },
+                        {
+                          "id": "library-scripts",
+                          "kind": "folder",
+                          "locator": "scripts/release",
+                          "source": "workspace",
+                          "title": "release scripts",
+                          "updatedAtMs": 1789997000000
+                        },
+                        {
+                          "id": "library-changelog",
+                          "kind": "link",
+                          "locator": "https://example.com/changelog",
+                          "source": "web",
+                          "title": "changelog",
+                          "updatedAtMs": 1789914200000
+                        }
+                      ],
+                      "nextCursor": null
+                    },
+                    {
+                      "items": [
+                        {
+                          "id": "library-notes",
+                          "kind": "file",
+                          "locator": "space-mobe-dev/docs/release-notes-v1.4.0.md",
+                          "source": "orgfs",
+                          "title": "release notes v1.4.0",
+                          "updatedAtMs": 1790000600000
+                        }
+                      ],
+                      "nextCursor": "library-after-1"
+                    },
+                    {
+                      "items": [],
+                      "nextCursor": null
+                    }
+                  ],
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "kind": {
+                            "enum": [
+                              "file",
+                              "link",
+                              "folder"
+                            ]
+                          },
+                          "locator": {
+                            "description": "A space path, a workspace path or a URL, by source.",
+                            "maxLength": 2048,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "source": {
+                            "enum": [
+                              "orgfs",
+                              "workspace",
+                              "web"
+                            ]
+                          },
+                          "title": {
+                            "maxLength": 200,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "updatedAtMs": {
+                            "minimum": 0,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "kind",
+                          "locator",
+                          "source",
+                          "title",
+                          "updatedAtMs"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "nextCursor": {
+                      "description": "Pass as cursor for the next page; null on the last page.",
+                      "minLength": 1,
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "nextCursor"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "agent.library.list result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "field": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "maxBytes": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "maxLength": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "reason": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "unexpectedFields": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AGENT_NOT_FOUND"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "METHOD_NOT_FOUND"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "method": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "reason": {
+                              "const": "DECLARED_ONLY"
+                            }
+                          },
+                          "required": [
+                            "method",
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.agent: agent.library.list",
+        "tags": [
+          "daemon.agent"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-examples": [
+          {
+            "description": "a file, a folder and a link, newest first",
+            "kind": "success",
+            "name": "three-items",
+            "params": {
+              "limit": 20,
+              "name": "worker"
+            },
+            "result": {
+              "items": [
+                {
+                  "id": "library-notes",
+                  "kind": "file",
+                  "locator": "space-mobe-dev/docs/release-notes-v1.4.0.md",
+                  "source": "orgfs",
+                  "title": "release notes v1.4.0",
+                  "updatedAtMs": 1790000600000
+                },
+                {
+                  "id": "library-scripts",
+                  "kind": "folder",
+                  "locator": "scripts/release",
+                  "source": "workspace",
+                  "title": "release scripts",
+                  "updatedAtMs": 1789997000000
+                },
+                {
+                  "id": "library-changelog",
+                  "kind": "link",
+                  "locator": "https://example.com/changelog",
+                  "source": "web",
+                  "title": "changelog",
+                  "updatedAtMs": 1789914200000
+                }
+              ],
+              "nextCursor": null
+            }
+          },
+          {
+            "description": "one at a time",
+            "kind": "success",
+            "name": "first-page",
+            "params": {
+              "limit": 1,
+              "name": "worker"
+            },
+            "result": {
+              "items": [
+                {
+                  "id": "library-notes",
+                  "kind": "file",
+                  "locator": "space-mobe-dev/docs/release-notes-v1.4.0.md",
+                  "source": "orgfs",
+                  "title": "release notes v1.4.0",
+                  "updatedAtMs": 1790000600000
+                }
+              ],
+              "nextCursor": "library-after-1"
+            }
+          },
+          {
+            "description": "reviewer has no library yet",
+            "kind": "empty",
+            "name": "no-items",
+            "params": {
+              "name": "reviewer"
+            },
+            "reason": "nothing added to this agent's library",
+            "result": {
+              "items": [],
+              "nextCursor": null
+            }
+          },
+          {
+            "description": "name is required",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "name is required"
+            },
+            "kind": "invalid-params",
+            "name": "missing-name",
+            "params": {}
+          },
+          {
+            "description": "no agent has this name",
+            "error": {
+              "code": "AGENT_NOT_FOUND",
+              "message": "no agent named release-bot"
+            },
+            "kind": "domain-error",
+            "name": "unknown-agent",
+            "params": {
+              "name": "release-bot"
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": false,
+        "x-mobe-retry": "safe"
+      }
+    },
     "/daemon/request/agent.list": {
       "post": {
         "operationId": "agent.list",
@@ -33323,6 +33768,2671 @@
         "x-mobe-mode": "unary",
         "x-mobe-mutates": false,
         "x-mobe-retry": "safe"
+      }
+    },
+    "/daemon/request/avatar.image.read": {
+      "post": {
+        "operationId": "avatar.image.read",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "unknown-image": {
+                  "description": "no committed image has this id",
+                  "summary": "unknown-image",
+                  "value": {
+                    "imageId": "im.unknownaaaaaaaaaaaaaaaaaaa"
+                  }
+                },
+                "whole-picture": {
+                  "description": "the picture fits one slice",
+                  "summary": "whole-picture",
+                  "value": {
+                    "imageId": "im.alicepictureaaaaaaaaaaaaaa"
+                  }
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {
+                    "imageId": "im.alicepictureaaaaaaaaaaaaaa"
+                  },
+                  {
+                    "imageId": "im.unknownaaaaaaaaaaaaaaaaaaa"
+                  }
+                ],
+                "properties": {
+                  "imageId": {
+                    "pattern": "^im\\.[a-z2-7]{26}$",
+                    "type": "string"
+                  },
+                  "length": {
+                    "maximum": 65536,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "offset": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "imageId"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "contentType": "image/png",
+                      "dataBase64": "ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs",
+                      "offset": 0,
+                      "sha256": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+                      "totalBytes": 24
+                    }
+                  ],
+                  "properties": {
+                    "contentType": {
+                      "enum": [
+                        "image/jpeg",
+                        "image/png",
+                        "image/webp",
+                        "image/gif"
+                      ]
+                    },
+                    "dataBase64": {
+                      "maxLength": 87384,
+                      "minLength": 4,
+                      "pattern": "^[A-Za-z0-9+/]+={0,2}$",
+                      "type": "string"
+                    },
+                    "offset": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "sha256": {
+                      "pattern": "^[0-9a-f]{64}$",
+                      "type": "string"
+                    },
+                    "totalBytes": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "contentType",
+                    "dataBase64",
+                    "offset",
+                    "sha256",
+                    "totalBytes"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "avatar.image.read result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "field": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "maxBytes": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "maxLength": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "reason": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "unexpectedFields": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "IMAGE_NOT_FOUND"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "imageId": {
+                              "pattern": "^im\\.[a-z2-7]{26}$",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "imageId"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "METHOD_NOT_FOUND"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "method": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "reason": {
+                              "const": "DECLARED_ONLY"
+                            }
+                          },
+                          "required": [
+                            "method",
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.avatar: avatar.image.read",
+        "tags": [
+          "daemon.avatar"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-example-gaps": {
+          "empty": "a read answers a slice or is refused"
+        },
+        "x-mobe-examples": [
+          {
+            "description": "the picture fits one slice",
+            "kind": "success",
+            "name": "whole-picture",
+            "params": {
+              "imageId": "im.alicepictureaaaaaaaaaaaaaa"
+            },
+            "result": {
+              "contentType": "image/png",
+              "dataBase64": "ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs",
+              "offset": 0,
+              "sha256": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+              "totalBytes": 24
+            }
+          },
+          {
+            "description": "a slice is 1-65536 bytes",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "length is less than 1"
+            },
+            "kind": "invalid-params",
+            "name": "zero-length",
+            "params": {
+              "imageId": "im.alicepictureaaaaaaaaaaaaaa",
+              "length": 0
+            }
+          },
+          {
+            "description": "no committed image has this id",
+            "error": {
+              "code": "IMAGE_NOT_FOUND",
+              "data": {
+                "imageId": "im.unknownaaaaaaaaaaaaaaaaaaa"
+              },
+              "message": "no committed image has this id"
+            },
+            "kind": "domain-error",
+            "name": "unknown-image",
+            "params": {
+              "imageId": "im.unknownaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": false,
+        "x-mobe-retry": "safe"
+      }
+    },
+    "/daemon/request/avatar.image.upload.append": {
+      "post": {
+        "operationId": "avatar.image.upload.append",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "offset-mismatch": {
+                  "description": "the upload holds 24 bytes; a chunk at 64 does not follow it",
+                  "summary": "offset-mismatch",
+                  "value": {
+                    "dataBase64": "ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs",
+                    "offset": 64,
+                    "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+                  }
+                },
+                "one-chunk": {
+                  "description": "the whole picture in one chunk",
+                  "summary": "one-chunk",
+                  "value": {
+                    "dataBase64": "ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs",
+                    "offset": 0,
+                    "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+                  }
+                },
+                "unknown-upload": {
+                  "description": "the upload expired",
+                  "summary": "unknown-upload",
+                  "value": {
+                    "dataBase64": "ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs",
+                    "offset": 0,
+                    "uploadId": "up.unknownaaaaaaaaaaaaaaaaaaa"
+                  }
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {
+                    "dataBase64": "ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs",
+                    "offset": 0,
+                    "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+                  },
+                  {
+                    "dataBase64": "ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs",
+                    "offset": 64,
+                    "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+                  },
+                  {
+                    "dataBase64": "ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs",
+                    "offset": 0,
+                    "uploadId": "up.unknownaaaaaaaaaaaaaaaaaaa"
+                  }
+                ],
+                "properties": {
+                  "dataBase64": {
+                    "maxLength": 87384,
+                    "minLength": 4,
+                    "pattern": "^[A-Za-z0-9+/]+={0,2}$",
+                    "type": "string"
+                  },
+                  "offset": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "uploadId": {
+                    "pattern": "^up\\.[a-z2-7]{26}$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "dataBase64",
+                  "offset",
+                  "uploadId"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "received": 24
+                    }
+                  ],
+                  "properties": {
+                    "received": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "received"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "avatar.image.upload.append result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "field": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "maxBytes": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "maxLength": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "reason": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "unexpectedFields": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "UPLOAD_NOT_FOUND"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "uploadId": {
+                              "pattern": "^up\\.[a-z2-7]{26}$",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "uploadId"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "UPLOAD_OFFSET_MISMATCH"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "received": {
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "received"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "METHOD_NOT_FOUND"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "method": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "reason": {
+                              "const": "DECLARED_ONLY"
+                            }
+                          },
+                          "required": [
+                            "method",
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.avatar: avatar.image.upload.append",
+        "tags": [
+          "daemon.avatar"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-example-gaps": {
+          "empty": "an append answers the bytes received"
+        },
+        "x-mobe-examples": [
+          {
+            "description": "the whole picture in one chunk",
+            "kind": "success",
+            "name": "one-chunk",
+            "params": {
+              "dataBase64": "ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs",
+              "offset": 0,
+              "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+            },
+            "result": {
+              "received": 24
+            }
+          },
+          {
+            "description": "an offset is at least 0",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "offset is less than 0"
+            },
+            "kind": "invalid-params",
+            "name": "negative-offset",
+            "params": {
+              "dataBase64": "ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs",
+              "offset": -1,
+              "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+            }
+          },
+          {
+            "description": "the upload holds 24 bytes; a chunk at 64 does not follow it",
+            "error": {
+              "code": "UPLOAD_OFFSET_MISMATCH",
+              "data": {
+                "received": 24
+              },
+              "message": "the chunk does not start where the upload ends"
+            },
+            "kind": "domain-error",
+            "name": "offset-mismatch",
+            "params": {
+              "dataBase64": "ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs",
+              "offset": 64,
+              "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+            }
+          },
+          {
+            "description": "the upload expired",
+            "error": {
+              "code": "UPLOAD_NOT_FOUND",
+              "data": {
+                "uploadId": "up.unknownaaaaaaaaaaaaaaaaaaa"
+              },
+              "message": "no open upload has this id"
+            },
+            "kind": "domain-error",
+            "name": "unknown-upload",
+            "params": {
+              "dataBase64": "ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs",
+              "offset": 0,
+              "uploadId": "up.unknownaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": true,
+        "x-mobe-retry": "never"
+      }
+    },
+    "/daemon/request/avatar.image.upload.begin": {
+      "post": {
+        "operationId": "avatar.image.upload.begin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "begin": {
+                  "description": "alice announces a 24-byte PNG",
+                  "summary": "begin",
+                  "value": {
+                    "bytes": 24,
+                    "contentType": "image/png",
+                    "idempotencyKey": "example-avatar-upload-alice-01",
+                    "sha256": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1"
+                  }
+                },
+                "too-large": {
+                  "description": "a picture is at most 5 MB",
+                  "summary": "too-large",
+                  "value": {
+                    "bytes": 6000000,
+                    "contentType": "image/png",
+                    "idempotencyKey": "example-avatar-upload-alice-02",
+                    "sha256": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1"
+                  }
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {
+                    "bytes": 24,
+                    "contentType": "image/png",
+                    "idempotencyKey": "example-avatar-upload-alice-01",
+                    "sha256": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1"
+                  },
+                  {
+                    "bytes": 6000000,
+                    "contentType": "image/png",
+                    "idempotencyKey": "example-avatar-upload-alice-02",
+                    "sha256": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1"
+                  }
+                ],
+                "properties": {
+                  "bytes": {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "contentType": {
+                    "enum": [
+                      "image/jpeg",
+                      "image/png",
+                      "image/webp",
+                      "image/gif"
+                    ]
+                  },
+                  "idempotencyKey": {
+                    "description": "Makes a retry of this call answer the first call.",
+                    "maxLength": 128,
+                    "minLength": 22,
+                    "pattern": "^[A-Za-z0-9_-]+$",
+                    "type": "string"
+                  },
+                  "sha256": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "bytes",
+                  "contentType",
+                  "idempotencyKey",
+                  "sha256"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "chunkBytes": 65536,
+                      "expiresAtMs": 1790001100000,
+                      "operationId": "example-avatar-upload-alice-01",
+                      "replayed": false,
+                      "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+                    }
+                  ],
+                  "properties": {
+                    "chunkBytes": {
+                      "const": 65536
+                    },
+                    "expiresAtMs": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "operationId": {
+                      "description": "The idempotencyKey of the call.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "replayed": {
+                      "description": "True when this answer replays the first call with the same idempotencyKey.",
+                      "type": "boolean"
+                    },
+                    "uploadId": {
+                      "pattern": "^up\\.[a-z2-7]{26}$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "chunkBytes",
+                    "expiresAtMs",
+                    "operationId",
+                    "replayed",
+                    "uploadId"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "avatar.image.upload.begin result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "field": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "maxBytes": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "maxLength": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "reason": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "unexpectedFields": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "PAYLOAD_TOO_LARGE"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "maxBytes": {
+                              "minimum": 1,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "maxBytes"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "METHOD_NOT_FOUND"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "method": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "reason": {
+                              "const": "DECLARED_ONLY"
+                            }
+                          },
+                          "required": [
+                            "method",
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.avatar: avatar.image.upload.begin",
+        "tags": [
+          "daemon.avatar"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-example-gaps": {
+          "empty": "a begin opens an upload or is refused"
+        },
+        "x-mobe-examples": [
+          {
+            "description": "alice announces a 24-byte PNG",
+            "kind": "success",
+            "name": "begin",
+            "params": {
+              "bytes": 24,
+              "contentType": "image/png",
+              "idempotencyKey": "example-avatar-upload-alice-01",
+              "sha256": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1"
+            },
+            "result": {
+              "chunkBytes": 65536,
+              "expiresAtMs": 1790001100000,
+              "operationId": "example-avatar-upload-alice-01",
+              "replayed": false,
+              "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+            }
+          },
+          {
+            "description": "pictures are JPEG, PNG, WebP or GIF",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "contentType is not one of the declared values"
+            },
+            "kind": "invalid-params",
+            "name": "svg",
+            "params": {
+              "bytes": 24,
+              "contentType": "image/svg+xml",
+              "idempotencyKey": "example-avatar-upload-alice-01",
+              "sha256": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1"
+            }
+          },
+          {
+            "description": "a picture is at most 5 MB",
+            "error": {
+              "code": "PAYLOAD_TOO_LARGE",
+              "data": {
+                "maxBytes": 5242880
+              },
+              "message": "the picture is larger than 5 MB"
+            },
+            "kind": "domain-error",
+            "name": "too-large",
+            "params": {
+              "bytes": 6000000,
+              "contentType": "image/png",
+              "idempotencyKey": "example-avatar-upload-alice-02",
+              "sha256": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1"
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mock-echo": {
+          "idempotencyKey": "operationId"
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": true,
+        "x-mobe-retry": "never"
+      }
+    },
+    "/daemon/request/avatar.image.upload.commit": {
+      "post": {
+        "operationId": "avatar.image.upload.commit",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "commit": {
+                  "description": "the digest and the PNG magic match",
+                  "summary": "commit",
+                  "value": {
+                    "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+                  }
+                },
+                "digest-mismatch": {
+                  "description": "the bytes do not have the announced digest",
+                  "summary": "digest-mismatch",
+                  "value": {
+                    "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+                  }
+                },
+                "not-a-picture": {
+                  "description": "announced as a GIF but the bytes are a PNG",
+                  "summary": "not-a-picture",
+                  "value": {
+                    "uploadId": "up.alicegifaaaaaaaaaaaaaaaaaa"
+                  }
+                },
+                "unknown-upload": {
+                  "description": "the upload expired",
+                  "summary": "unknown-upload",
+                  "value": {
+                    "uploadId": "up.unknownaaaaaaaaaaaaaaaaaaa"
+                  }
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {
+                    "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+                  },
+                  {
+                    "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+                  },
+                  {
+                    "uploadId": "up.alicegifaaaaaaaaaaaaaaaaaa"
+                  },
+                  {
+                    "uploadId": "up.unknownaaaaaaaaaaaaaaaaaaa"
+                  }
+                ],
+                "properties": {
+                  "uploadId": {
+                    "pattern": "^up\\.[a-z2-7]{26}$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "uploadId"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "imageId": "im.alicepictureaaaaaaaaaaaaaa"
+                    }
+                  ],
+                  "properties": {
+                    "imageId": {
+                      "pattern": "^im\\.[a-z2-7]{26}$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "imageId"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "avatar.image.upload.commit result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "field": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "maxBytes": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "maxLength": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "reason": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "unexpectedFields": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "UPLOAD_NOT_FOUND"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "uploadId": {
+                              "pattern": "^up\\.[a-z2-7]{26}$",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "uploadId"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "UPLOAD_DIGEST_MISMATCH"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "actual": {
+                              "pattern": "^[0-9a-f]{64}$",
+                              "type": "string"
+                            },
+                            "expected": {
+                              "pattern": "^[0-9a-f]{64}$",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "actual",
+                            "expected"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AVATAR_IMAGE_INVALID"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "contentType": {
+                              "enum": [
+                                "image/jpeg",
+                                "image/png",
+                                "image/webp",
+                                "image/gif"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "contentType"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "METHOD_NOT_FOUND"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "method": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "reason": {
+                              "const": "DECLARED_ONLY"
+                            }
+                          },
+                          "required": [
+                            "method",
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.avatar: avatar.image.upload.commit",
+        "tags": [
+          "daemon.avatar"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-example-gaps": {
+          "empty": "a commit answers the image id or is refused"
+        },
+        "x-mobe-examples": [
+          {
+            "description": "the digest and the PNG magic match",
+            "kind": "success",
+            "name": "commit",
+            "params": {
+              "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+            },
+            "result": {
+              "imageId": "im.alicepictureaaaaaaaaaaaaaa"
+            }
+          },
+          {
+            "description": "uploadId is required",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "uploadId is required"
+            },
+            "kind": "invalid-params",
+            "name": "missing-upload",
+            "params": {}
+          },
+          {
+            "description": "the bytes do not have the announced digest",
+            "error": {
+              "code": "UPLOAD_DIGEST_MISMATCH",
+              "data": {
+                "actual": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+                "expected": "b9d31a5e951e7342d974a2491e41fe4e04624c0a685364d94412e43c4b31f878"
+              },
+              "message": "the bytes received do not have the announced digest"
+            },
+            "kind": "domain-error",
+            "name": "digest-mismatch",
+            "params": {
+              "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+            }
+          },
+          {
+            "description": "announced as a GIF but the bytes are a PNG",
+            "error": {
+              "code": "AVATAR_IMAGE_INVALID",
+              "data": {
+                "contentType": "image/gif"
+              },
+              "message": "the bytes are not a picture of the announced type"
+            },
+            "kind": "domain-error",
+            "name": "not-a-picture",
+            "params": {
+              "uploadId": "up.alicegifaaaaaaaaaaaaaaaaaa"
+            }
+          },
+          {
+            "description": "the upload expired",
+            "error": {
+              "code": "UPLOAD_NOT_FOUND",
+              "data": {
+                "uploadId": "up.unknownaaaaaaaaaaaaaaaaaaa"
+              },
+              "message": "no open upload has this id"
+            },
+            "kind": "domain-error",
+            "name": "unknown-upload",
+            "params": {
+              "uploadId": "up.unknownaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": true,
+        "x-mobe-retry": "never"
+      }
+    },
+    "/daemon/request/avatar.list": {
+      "post": {
+        "operationId": "avatar.list",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "never-set": {
+                  "description": "reviewer has no avatar; the GUI derives the default look",
+                  "summary": "never-set",
+                  "value": {
+                    "subjects": [
+                      "a.revieweraaaaaaaaaaaaaaaaaa"
+                    ]
+                  }
+                },
+                "three-subjects": {
+                  "description": "a picture, a look only and nothing set",
+                  "summary": "three-subjects",
+                  "value": {
+                    "subjects": [
+                      "user:alice",
+                      "a.workeraaaaaaaaaaaaaaaaaaaa",
+                      "a.revieweraaaaaaaaaaaaaaaaaa"
+                    ]
+                  }
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {
+                    "subjects": [
+                      "user:alice",
+                      "a.workeraaaaaaaaaaaaaaaaaaaa",
+                      "a.revieweraaaaaaaaaaaaaaaaaa"
+                    ]
+                  },
+                  {
+                    "subjects": [
+                      "a.revieweraaaaaaaaaaaaaaaaaa"
+                    ]
+                  }
+                ],
+                "properties": {
+                  "subjects": {
+                    "items": {
+                      "description": "A person (user:<owner>), an agent (a.<id>) or a group (g.<id>).",
+                      "pattern": "^(user:[^\\s:]+|a\\.[a-z2-7]{26}|g\\.[a-z2-7]{26})$",
+                      "type": "string"
+                    },
+                    "maxItems": 100,
+                    "minItems": 1,
+                    "type": "array",
+                    "uniqueItems": true
+                  }
+                },
+                "required": [
+                  "subjects"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "avatars": [
+                        {
+                          "image": {
+                            "bytes": 24,
+                            "contentType": "image/png",
+                            "imageId": "im.alicepictureaaaaaaaaaaaaaa",
+                            "sha256": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+                            "updatedAtMs": 1790000500000
+                          },
+                          "look": null,
+                          "revision": 3,
+                          "subject": "user:alice"
+                        },
+                        {
+                          "image": null,
+                          "look": {
+                            "hue": "blue",
+                            "shape": "bean"
+                          },
+                          "revision": 1,
+                          "subject": "a.workeraaaaaaaaaaaaaaaaaaaa"
+                        },
+                        {
+                          "image": null,
+                          "look": null,
+                          "revision": 0,
+                          "subject": "a.revieweraaaaaaaaaaaaaaaaaa"
+                        }
+                      ]
+                    },
+                    {
+                      "avatars": [
+                        {
+                          "image": null,
+                          "look": null,
+                          "revision": 0,
+                          "subject": "a.revieweraaaaaaaaaaaaaaaaaa"
+                        }
+                      ]
+                    }
+                  ],
+                  "properties": {
+                    "avatars": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "image": {
+                            "oneOf": [
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "bytes": {
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "contentType": {
+                                    "enum": [
+                                      "image/jpeg",
+                                      "image/png",
+                                      "image/webp",
+                                      "image/gif"
+                                    ]
+                                  },
+                                  "imageId": {
+                                    "pattern": "^im\\.[a-z2-7]{26}$",
+                                    "type": "string"
+                                  },
+                                  "sha256": {
+                                    "pattern": "^[0-9a-f]{64}$",
+                                    "type": "string"
+                                  },
+                                  "updatedAtMs": {
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "bytes",
+                                  "contentType",
+                                  "imageId",
+                                  "sha256",
+                                  "updatedAtMs"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "look": {
+                            "oneOf": [
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "hue": {
+                                    "enum": [
+                                      "amber",
+                                      "blue",
+                                      "purple",
+                                      "pink"
+                                    ]
+                                  },
+                                  "shape": {
+                                    "enum": [
+                                      "oval",
+                                      "triangle",
+                                      "bean",
+                                      "droplet"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "hue",
+                                  "shape"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "revision": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "subject": {
+                            "description": "A person (user:<owner>), an agent (a.<id>) or a group (g.<id>).",
+                            "pattern": "^(user:[^\\s:]+|a\\.[a-z2-7]{26}|g\\.[a-z2-7]{26})$",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "image",
+                          "look",
+                          "revision",
+                          "subject"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "avatars"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "avatar.list result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "field": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "maxBytes": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "maxLength": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "reason": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "unexpectedFields": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "METHOD_NOT_FOUND"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "method": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "reason": {
+                              "const": "DECLARED_ONLY"
+                            }
+                          },
+                          "required": [
+                            "method",
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.avatar: avatar.list",
+        "tags": [
+          "daemon.avatar"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-example-gaps": {
+          "domainErrors": "every well-formed subject has an avatar, the default one included"
+        },
+        "x-mobe-examples": [
+          {
+            "description": "a picture, a look only and nothing set",
+            "kind": "success",
+            "name": "three-subjects",
+            "params": {
+              "subjects": [
+                "user:alice",
+                "a.workeraaaaaaaaaaaaaaaaaaaa",
+                "a.revieweraaaaaaaaaaaaaaaaaa"
+              ]
+            },
+            "result": {
+              "avatars": [
+                {
+                  "image": {
+                    "bytes": 24,
+                    "contentType": "image/png",
+                    "imageId": "im.alicepictureaaaaaaaaaaaaaa",
+                    "sha256": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+                    "updatedAtMs": 1790000500000
+                  },
+                  "look": null,
+                  "revision": 3,
+                  "subject": "user:alice"
+                },
+                {
+                  "image": null,
+                  "look": {
+                    "hue": "blue",
+                    "shape": "bean"
+                  },
+                  "revision": 1,
+                  "subject": "a.workeraaaaaaaaaaaaaaaaaaaa"
+                },
+                {
+                  "image": null,
+                  "look": null,
+                  "revision": 0,
+                  "subject": "a.revieweraaaaaaaaaaaaaaaaaa"
+                }
+              ]
+            }
+          },
+          {
+            "description": "reviewer has no avatar; the GUI derives the default look",
+            "kind": "empty",
+            "name": "never-set",
+            "params": {
+              "subjects": [
+                "a.revieweraaaaaaaaaaaaaaaaaa"
+              ]
+            },
+            "reason": "a subject never set has no look and no picture",
+            "result": {
+              "avatars": [
+                {
+                  "image": null,
+                  "look": null,
+                  "revision": 0,
+                  "subject": "a.revieweraaaaaaaaaaaaaaaaaa"
+                }
+              ]
+            }
+          },
+          {
+            "description": "the list names 1-100 subjects",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "subjects is too short"
+            },
+            "kind": "invalid-params",
+            "name": "no-subjects",
+            "params": {
+              "subjects": []
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": false,
+        "x-mobe-retry": "safe"
+      }
+    },
+    "/daemon/request/avatar.set": {
+      "post": {
+        "operationId": "avatar.set",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "not-group-manager": {
+                  "description": "bob manages the release group",
+                  "summary": "not-group-manager",
+                  "value": {
+                    "expectedRevision": 0,
+                    "look": {
+                      "hue": "pink",
+                      "shape": "oval"
+                    },
+                    "subject": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                  }
+                },
+                "remove-picture": {
+                  "description": "alice removes her picture and keeps the default look",
+                  "summary": "remove-picture",
+                  "value": {
+                    "expectedRevision": 3,
+                    "imageId": null,
+                    "subject": "user:alice"
+                  }
+                },
+                "set-look": {
+                  "description": "alice gives worker an amber droplet",
+                  "summary": "set-look",
+                  "value": {
+                    "expectedRevision": 1,
+                    "look": {
+                      "hue": "amber",
+                      "shape": "droplet"
+                    },
+                    "subject": "a.workeraaaaaaaaaaaaaaaaaaaa"
+                  }
+                },
+                "set-picture": {
+                  "description": "alice uses her uploaded picture",
+                  "summary": "set-picture",
+                  "value": {
+                    "expectedRevision": 2,
+                    "imageId": "im.alicepictureaaaaaaaaaaaaaa",
+                    "subject": "user:alice"
+                  }
+                },
+                "stale-revision": {
+                  "description": "another device changed worker's avatar first",
+                  "summary": "stale-revision",
+                  "value": {
+                    "expectedRevision": 0,
+                    "look": {
+                      "hue": "pink",
+                      "shape": "oval"
+                    },
+                    "subject": "a.workeraaaaaaaaaaaaaaaaaaaa"
+                  }
+                },
+                "unknown-agent": {
+                  "description": "no agent has this id",
+                  "summary": "unknown-agent",
+                  "value": {
+                    "expectedRevision": 0,
+                    "look": {
+                      "hue": "pink",
+                      "shape": "oval"
+                    },
+                    "subject": "a.unknownaaaaaaaaaaaaaaaaaaa"
+                  }
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {
+                    "expectedRevision": 1,
+                    "look": {
+                      "hue": "amber",
+                      "shape": "droplet"
+                    },
+                    "subject": "a.workeraaaaaaaaaaaaaaaaaaaa"
+                  },
+                  {
+                    "expectedRevision": 2,
+                    "imageId": "im.alicepictureaaaaaaaaaaaaaa",
+                    "subject": "user:alice"
+                  },
+                  {
+                    "expectedRevision": 3,
+                    "imageId": null,
+                    "subject": "user:alice"
+                  },
+                  {
+                    "expectedRevision": 0,
+                    "look": {
+                      "hue": "pink",
+                      "shape": "oval"
+                    },
+                    "subject": "a.workeraaaaaaaaaaaaaaaaaaaa"
+                  },
+                  {
+                    "expectedRevision": 0,
+                    "look": {
+                      "hue": "pink",
+                      "shape": "oval"
+                    },
+                    "subject": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                  },
+                  {
+                    "expectedRevision": 0,
+                    "look": {
+                      "hue": "pink",
+                      "shape": "oval"
+                    },
+                    "subject": "a.unknownaaaaaaaaaaaaaaaaaaa"
+                  }
+                ],
+                "properties": {
+                  "expectedRevision": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "imageId": {
+                    "oneOf": [
+                      {
+                        "pattern": "^im\\.[a-z2-7]{26}$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "look": {
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "hue": {
+                            "enum": [
+                              "amber",
+                              "blue",
+                              "purple",
+                              "pink"
+                            ]
+                          },
+                          "shape": {
+                            "enum": [
+                              "oval",
+                              "triangle",
+                              "bean",
+                              "droplet"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "hue",
+                          "shape"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "subject": {
+                    "description": "A person (user:<owner>), an agent (a.<id>) or a group (g.<id>).",
+                    "pattern": "^(user:[^\\s:]+|a\\.[a-z2-7]{26}|g\\.[a-z2-7]{26})$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "expectedRevision",
+                  "subject"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "avatar": {
+                        "image": null,
+                        "look": {
+                          "hue": "amber",
+                          "shape": "droplet"
+                        },
+                        "revision": 2,
+                        "subject": "a.workeraaaaaaaaaaaaaaaaaaaa"
+                      }
+                    },
+                    {
+                      "avatar": {
+                        "image": {
+                          "bytes": 24,
+                          "contentType": "image/png",
+                          "imageId": "im.alicepictureaaaaaaaaaaaaaa",
+                          "sha256": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+                          "updatedAtMs": 1790000500000
+                        },
+                        "look": null,
+                        "revision": 3,
+                        "subject": "user:alice"
+                      }
+                    },
+                    {
+                      "avatar": {
+                        "image": null,
+                        "look": null,
+                        "revision": 4,
+                        "subject": "user:alice"
+                      }
+                    }
+                  ],
+                  "properties": {
+                    "avatar": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "image": {
+                          "oneOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "bytes": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "contentType": {
+                                  "enum": [
+                                    "image/jpeg",
+                                    "image/png",
+                                    "image/webp",
+                                    "image/gif"
+                                  ]
+                                },
+                                "imageId": {
+                                  "pattern": "^im\\.[a-z2-7]{26}$",
+                                  "type": "string"
+                                },
+                                "sha256": {
+                                  "pattern": "^[0-9a-f]{64}$",
+                                  "type": "string"
+                                },
+                                "updatedAtMs": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "bytes",
+                                "contentType",
+                                "imageId",
+                                "sha256",
+                                "updatedAtMs"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "look": {
+                          "oneOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "hue": {
+                                  "enum": [
+                                    "amber",
+                                    "blue",
+                                    "purple",
+                                    "pink"
+                                  ]
+                                },
+                                "shape": {
+                                  "enum": [
+                                    "oval",
+                                    "triangle",
+                                    "bean",
+                                    "droplet"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "hue",
+                                "shape"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "revision": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "subject": {
+                          "description": "A person (user:<owner>), an agent (a.<id>) or a group (g.<id>).",
+                          "pattern": "^(user:[^\\s:]+|a\\.[a-z2-7]{26}|g\\.[a-z2-7]{26})$",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "image",
+                        "look",
+                        "revision",
+                        "subject"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "avatar"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "avatar.set result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "field": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "maxBytes": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "maxLength": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "reason": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "unexpectedFields": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AGENT_NOT_FOUND"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "CALLER_NOT_AUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AVATAR_REVISION_CONFLICT"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "avatar": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "image": {
+                                  "oneOf": [
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "bytes": {
+                                          "minimum": 0,
+                                          "type": "integer"
+                                        },
+                                        "contentType": {
+                                          "enum": [
+                                            "image/jpeg",
+                                            "image/png",
+                                            "image/webp",
+                                            "image/gif"
+                                          ]
+                                        },
+                                        "imageId": {
+                                          "pattern": "^im\\.[a-z2-7]{26}$",
+                                          "type": "string"
+                                        },
+                                        "sha256": {
+                                          "pattern": "^[0-9a-f]{64}$",
+                                          "type": "string"
+                                        },
+                                        "updatedAtMs": {
+                                          "minimum": 0,
+                                          "type": "integer"
+                                        }
+                                      },
+                                      "required": [
+                                        "bytes",
+                                        "contentType",
+                                        "imageId",
+                                        "sha256",
+                                        "updatedAtMs"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "look": {
+                                  "oneOf": [
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "hue": {
+                                          "enum": [
+                                            "amber",
+                                            "blue",
+                                            "purple",
+                                            "pink"
+                                          ]
+                                        },
+                                        "shape": {
+                                          "enum": [
+                                            "oval",
+                                            "triangle",
+                                            "bean",
+                                            "droplet"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "hue",
+                                        "shape"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "revision": {
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "subject": {
+                                  "description": "A person (user:<owner>), an agent (a.<id>) or a group (g.<id>).",
+                                  "pattern": "^(user:[^\\s:]+|a\\.[a-z2-7]{26}|g\\.[a-z2-7]{26})$",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "image",
+                                "look",
+                                "revision",
+                                "subject"
+                              ],
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "avatar"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AVATAR_SUBJECT_FORBIDDEN"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "subject": {
+                              "description": "A person (user:<owner>), an agent (a.<id>) or a group (g.<id>).",
+                              "pattern": "^(user:[^\\s:]+|a\\.[a-z2-7]{26}|g\\.[a-z2-7]{26})$",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "subject"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "IMAGE_NOT_FOUND"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "imageId": {
+                              "pattern": "^im\\.[a-z2-7]{26}$",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "imageId"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "METHOD_NOT_FOUND"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "method": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "reason": {
+                              "const": "DECLARED_ONLY"
+                            }
+                          },
+                          "required": [
+                            "method",
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.avatar: avatar.set",
+        "tags": [
+          "daemon.avatar"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-example-gaps": {
+          "empty": "a set answers the stored avatar"
+        },
+        "x-mobe-examples": [
+          {
+            "description": "alice gives worker an amber droplet",
+            "kind": "success",
+            "name": "set-look",
+            "params": {
+              "expectedRevision": 1,
+              "look": {
+                "hue": "amber",
+                "shape": "droplet"
+              },
+              "subject": "a.workeraaaaaaaaaaaaaaaaaaaa"
+            },
+            "result": {
+              "avatar": {
+                "image": null,
+                "look": {
+                  "hue": "amber",
+                  "shape": "droplet"
+                },
+                "revision": 2,
+                "subject": "a.workeraaaaaaaaaaaaaaaaaaaa"
+              }
+            }
+          },
+          {
+            "description": "alice uses her uploaded picture",
+            "kind": "success",
+            "name": "set-picture",
+            "params": {
+              "expectedRevision": 2,
+              "imageId": "im.alicepictureaaaaaaaaaaaaaa",
+              "subject": "user:alice"
+            },
+            "result": {
+              "avatar": {
+                "image": {
+                  "bytes": 24,
+                  "contentType": "image/png",
+                  "imageId": "im.alicepictureaaaaaaaaaaaaaa",
+                  "sha256": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+                  "updatedAtMs": 1790000500000
+                },
+                "look": null,
+                "revision": 3,
+                "subject": "user:alice"
+              }
+            }
+          },
+          {
+            "description": "alice removes her picture and keeps the default look",
+            "kind": "success",
+            "name": "remove-picture",
+            "params": {
+              "expectedRevision": 3,
+              "imageId": null,
+              "subject": "user:alice"
+            },
+            "result": {
+              "avatar": {
+                "image": null,
+                "look": null,
+                "revision": 4,
+                "subject": "user:alice"
+              }
+            }
+          },
+          {
+            "description": "a set is a compare-and-set",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "expectedRevision is required"
+            },
+            "kind": "invalid-params",
+            "name": "missing-revision",
+            "params": {
+              "imageId": "im.alicepictureaaaaaaaaaaaaaa",
+              "subject": "user:alice"
+            }
+          },
+          {
+            "description": "another device changed worker's avatar first",
+            "error": {
+              "code": "AVATAR_REVISION_CONFLICT",
+              "data": {
+                "avatar": {
+                  "image": null,
+                  "look": {
+                    "hue": "blue",
+                    "shape": "bean"
+                  },
+                  "revision": 1,
+                  "subject": "a.workeraaaaaaaaaaaaaaaaaaaa"
+                }
+              },
+              "message": "the avatar changed since revision 0"
+            },
+            "kind": "domain-error",
+            "name": "stale-revision",
+            "params": {
+              "expectedRevision": 0,
+              "look": {
+                "hue": "pink",
+                "shape": "oval"
+              },
+              "subject": "a.workeraaaaaaaaaaaaaaaaaaaa"
+            }
+          },
+          {
+            "description": "bob manages the release group",
+            "error": {
+              "code": "CALLER_NOT_AUTHORIZED",
+              "message": "only a group's manager sets its avatar"
+            },
+            "kind": "domain-error",
+            "name": "not-group-manager",
+            "params": {
+              "expectedRevision": 0,
+              "look": {
+                "hue": "pink",
+                "shape": "oval"
+              },
+              "subject": "g.5nwm5tv7i6fkxiryphjufinzvu"
+            }
+          },
+          {
+            "description": "no agent has this id",
+            "error": {
+              "code": "AGENT_NOT_FOUND",
+              "message": "no agent has this id"
+            },
+            "kind": "domain-error",
+            "name": "unknown-agent",
+            "params": {
+              "expectedRevision": 0,
+              "look": {
+                "hue": "pink",
+                "shape": "oval"
+              },
+              "subject": "a.unknownaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": true,
+        "x-mobe-retry": "never"
       }
     },
     "/daemon/request/conversations.create": {
@@ -112459,6 +115569,285 @@
     },
     {
       "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxBytes": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "maxLength": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "reason": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "unexpectedFields": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "params rejected"
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "the stored state cannot be read or written now; retry the same call"
+        },
+        {
+          "code": "AGENT_NOT_FOUND",
+          "dataSchema": null,
+          "description": "no agent has this name"
+        },
+        {
+          "code": "METHOD_NOT_FOUND",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "method": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "reason": {
+                "const": "DECLARED_ONLY"
+              }
+            },
+            "required": [
+              "method",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "the method is declared but this daemon does not implement it yet"
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "safe",
+        "scope": "agent-library"
+      },
+      "mode": "unary",
+      "mutates": false,
+      "name": "agent.library.list",
+      "owner": "daemon.agent",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "description": "The nextCursor of the previous page.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "limit": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "file",
+                    "link",
+                    "folder"
+                  ]
+                },
+                "locator": {
+                  "description": "A space path, a workspace path or a URL, by source.",
+                  "maxLength": 2048,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "source": {
+                  "enum": [
+                    "orgfs",
+                    "workspace",
+                    "web"
+                  ]
+                },
+                "title": {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "updatedAtMs": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "locator",
+                "source",
+                "title",
+                "updatedAtMs"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "description": "Pass as cursor for the next page; null on the last page.",
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "type": "object"
+      },
+      "retry": "safe",
+      "x-mobe-examples": [
+        {
+          "description": "a file, a folder and a link, newest first",
+          "kind": "success",
+          "name": "three-items",
+          "params": {
+            "limit": 20,
+            "name": "worker"
+          },
+          "result": {
+            "items": [
+              {
+                "id": "library-notes",
+                "kind": "file",
+                "locator": "space-mobe-dev/docs/release-notes-v1.4.0.md",
+                "source": "orgfs",
+                "title": "release notes v1.4.0",
+                "updatedAtMs": 1790000600000
+              },
+              {
+                "id": "library-scripts",
+                "kind": "folder",
+                "locator": "scripts/release",
+                "source": "workspace",
+                "title": "release scripts",
+                "updatedAtMs": 1789997000000
+              },
+              {
+                "id": "library-changelog",
+                "kind": "link",
+                "locator": "https://example.com/changelog",
+                "source": "web",
+                "title": "changelog",
+                "updatedAtMs": 1789914200000
+              }
+            ],
+            "nextCursor": null
+          }
+        },
+        {
+          "description": "one at a time",
+          "kind": "success",
+          "name": "first-page",
+          "params": {
+            "limit": 1,
+            "name": "worker"
+          },
+          "result": {
+            "items": [
+              {
+                "id": "library-notes",
+                "kind": "file",
+                "locator": "space-mobe-dev/docs/release-notes-v1.4.0.md",
+                "source": "orgfs",
+                "title": "release notes v1.4.0",
+                "updatedAtMs": 1790000600000
+              }
+            ],
+            "nextCursor": "library-after-1"
+          }
+        },
+        {
+          "description": "reviewer has no library yet",
+          "kind": "empty",
+          "name": "no-items",
+          "params": {
+            "name": "reviewer"
+          },
+          "reason": "nothing added to this agent's library",
+          "result": {
+            "items": [],
+            "nextCursor": null
+          }
+        },
+        {
+          "description": "name is required",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "name is required"
+          },
+          "kind": "invalid-params",
+          "name": "missing-name",
+          "params": {}
+        },
+        {
+          "description": "no agent has this name",
+          "error": {
+            "code": "AGENT_NOT_FOUND",
+            "message": "no agent named release-bot"
+          },
+          "kind": "domain-error",
+          "name": "unknown-agent",
+          "params": {
+            "name": "release-bot"
+          }
+        }
+      ]
+    },
+    {
+      "audience": [
         "local-operator",
         "bound-agent"
       ],
@@ -126915,6 +130304,1771 @@
           "kind": "domain-error",
           "name": "unavailable",
           "params": {}
+        }
+      ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxBytes": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "maxLength": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "reason": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "unexpectedFields": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "params rejected"
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "the stored state cannot be read or written now; retry the same call"
+        },
+        {
+          "code": "IMAGE_NOT_FOUND",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "imageId": {
+                "pattern": "^im\\.[a-z2-7]{26}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "imageId"
+            ],
+            "type": "object"
+          },
+          "description": "no committed image has this id"
+        },
+        {
+          "code": "METHOD_NOT_FOUND",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "method": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "reason": {
+                "const": "DECLARED_ONLY"
+              }
+            },
+            "required": [
+              "method",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "the method is declared but this daemon does not implement it yet"
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "safe",
+        "scope": "avatar"
+      },
+      "mode": "unary",
+      "mutates": false,
+      "name": "avatar.image.read",
+      "owner": "daemon.avatar",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "imageId": {
+            "pattern": "^im\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "length": {
+            "maximum": 65536,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "imageId"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "contentType": {
+            "enum": [
+              "image/jpeg",
+              "image/png",
+              "image/webp",
+              "image/gif"
+            ]
+          },
+          "dataBase64": {
+            "maxLength": 87384,
+            "minLength": 4,
+            "pattern": "^[A-Za-z0-9+/]+={0,2}$",
+            "type": "string"
+          },
+          "offset": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "totalBytes": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "contentType",
+          "dataBase64",
+          "offset",
+          "sha256",
+          "totalBytes"
+        ],
+        "type": "object"
+      },
+      "retry": "safe",
+      "x-mobe-example-gaps": {
+        "empty": "a read answers a slice or is refused"
+      },
+      "x-mobe-examples": [
+        {
+          "description": "the picture fits one slice",
+          "kind": "success",
+          "name": "whole-picture",
+          "params": {
+            "imageId": "im.alicepictureaaaaaaaaaaaaaa"
+          },
+          "result": {
+            "contentType": "image/png",
+            "dataBase64": "ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs",
+            "offset": 0,
+            "sha256": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+            "totalBytes": 24
+          }
+        },
+        {
+          "description": "a slice is 1-65536 bytes",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "length is less than 1"
+          },
+          "kind": "invalid-params",
+          "name": "zero-length",
+          "params": {
+            "imageId": "im.alicepictureaaaaaaaaaaaaaa",
+            "length": 0
+          }
+        },
+        {
+          "description": "no committed image has this id",
+          "error": {
+            "code": "IMAGE_NOT_FOUND",
+            "data": {
+              "imageId": "im.unknownaaaaaaaaaaaaaaaaaaa"
+            },
+            "message": "no committed image has this id"
+          },
+          "kind": "domain-error",
+          "name": "unknown-image",
+          "params": {
+            "imageId": "im.unknownaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxBytes": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "maxLength": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "reason": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "unexpectedFields": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "params rejected"
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "the stored state cannot be read or written now; retry the same call"
+        },
+        {
+          "code": "UPLOAD_NOT_FOUND",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "uploadId": {
+                "pattern": "^up\\.[a-z2-7]{26}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "uploadId"
+            ],
+            "type": "object"
+          },
+          "description": "no open upload has this id; it expired or was committed"
+        },
+        {
+          "code": "UPLOAD_OFFSET_MISMATCH",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "received": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "received"
+            ],
+            "type": "object"
+          },
+          "description": "the chunk does not start where the upload ends"
+        },
+        {
+          "code": "METHOD_NOT_FOUND",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "method": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "reason": {
+                "const": "DECLARED_ONLY"
+              }
+            },
+            "required": [
+              "method",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "the method is declared but this daemon does not implement it yet"
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "avatar"
+      },
+      "mode": "unary",
+      "mutates": true,
+      "name": "avatar.image.upload.append",
+      "owner": "daemon.avatar",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "dataBase64": {
+            "maxLength": 87384,
+            "minLength": 4,
+            "pattern": "^[A-Za-z0-9+/]+={0,2}$",
+            "type": "string"
+          },
+          "offset": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "uploadId": {
+            "pattern": "^up\\.[a-z2-7]{26}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dataBase64",
+          "offset",
+          "uploadId"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "received": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "received"
+        ],
+        "type": "object"
+      },
+      "retry": "never",
+      "x-mobe-example-gaps": {
+        "empty": "an append answers the bytes received"
+      },
+      "x-mobe-examples": [
+        {
+          "description": "the whole picture in one chunk",
+          "kind": "success",
+          "name": "one-chunk",
+          "params": {
+            "dataBase64": "ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs",
+            "offset": 0,
+            "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+          },
+          "result": {
+            "received": 24
+          }
+        },
+        {
+          "description": "an offset is at least 0",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "offset is less than 0"
+          },
+          "kind": "invalid-params",
+          "name": "negative-offset",
+          "params": {
+            "dataBase64": "ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs",
+            "offset": -1,
+            "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "the upload holds 24 bytes; a chunk at 64 does not follow it",
+          "error": {
+            "code": "UPLOAD_OFFSET_MISMATCH",
+            "data": {
+              "received": 24
+            },
+            "message": "the chunk does not start where the upload ends"
+          },
+          "kind": "domain-error",
+          "name": "offset-mismatch",
+          "params": {
+            "dataBase64": "ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs",
+            "offset": 64,
+            "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "the upload expired",
+          "error": {
+            "code": "UPLOAD_NOT_FOUND",
+            "data": {
+              "uploadId": "up.unknownaaaaaaaaaaaaaaaaaaa"
+            },
+            "message": "no open upload has this id"
+          },
+          "kind": "domain-error",
+          "name": "unknown-upload",
+          "params": {
+            "dataBase64": "ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs",
+            "offset": 0,
+            "uploadId": "up.unknownaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxBytes": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "maxLength": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "reason": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "unexpectedFields": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "params rejected"
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "the stored state cannot be read or written now; retry the same call"
+        },
+        {
+          "code": "PAYLOAD_TOO_LARGE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "maxBytes": {
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "maxBytes"
+            ],
+            "type": "object"
+          },
+          "description": "the picture is larger than 5 MB"
+        },
+        {
+          "code": "METHOD_NOT_FOUND",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "method": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "reason": {
+                "const": "DECLARED_ONLY"
+              }
+            },
+            "required": [
+              "method",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "the method is declared but this daemon does not implement it yet"
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "avatar"
+      },
+      "mode": "unary",
+      "mutates": true,
+      "name": "avatar.image.upload.begin",
+      "owner": "daemon.avatar",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "bytes": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "contentType": {
+            "enum": [
+              "image/jpeg",
+              "image/png",
+              "image/webp",
+              "image/gif"
+            ]
+          },
+          "idempotencyKey": {
+            "description": "Makes a retry of this call answer the first call.",
+            "maxLength": 128,
+            "minLength": 22,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bytes",
+          "contentType",
+          "idempotencyKey",
+          "sha256"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "chunkBytes": {
+            "const": 65536
+          },
+          "expiresAtMs": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "operationId": {
+            "description": "The idempotencyKey of the call.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "replayed": {
+            "description": "True when this answer replays the first call with the same idempotencyKey.",
+            "type": "boolean"
+          },
+          "uploadId": {
+            "pattern": "^up\\.[a-z2-7]{26}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "chunkBytes",
+          "expiresAtMs",
+          "operationId",
+          "replayed",
+          "uploadId"
+        ],
+        "type": "object"
+      },
+      "retry": "never",
+      "x-mobe-example-gaps": {
+        "empty": "a begin opens an upload or is refused"
+      },
+      "x-mobe-examples": [
+        {
+          "description": "alice announces a 24-byte PNG",
+          "kind": "success",
+          "name": "begin",
+          "params": {
+            "bytes": 24,
+            "contentType": "image/png",
+            "idempotencyKey": "example-avatar-upload-alice-01",
+            "sha256": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1"
+          },
+          "result": {
+            "chunkBytes": 65536,
+            "expiresAtMs": 1790001100000,
+            "operationId": "example-avatar-upload-alice-01",
+            "replayed": false,
+            "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "pictures are JPEG, PNG, WebP or GIF",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "contentType is not one of the declared values"
+          },
+          "kind": "invalid-params",
+          "name": "svg",
+          "params": {
+            "bytes": 24,
+            "contentType": "image/svg+xml",
+            "idempotencyKey": "example-avatar-upload-alice-01",
+            "sha256": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1"
+          }
+        },
+        {
+          "description": "a picture is at most 5 MB",
+          "error": {
+            "code": "PAYLOAD_TOO_LARGE",
+            "data": {
+              "maxBytes": 5242880
+            },
+            "message": "the picture is larger than 5 MB"
+          },
+          "kind": "domain-error",
+          "name": "too-large",
+          "params": {
+            "bytes": 6000000,
+            "contentType": "image/png",
+            "idempotencyKey": "example-avatar-upload-alice-02",
+            "sha256": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1"
+          }
+        }
+      ],
+      "x-mobe-mock-echo": {
+        "idempotencyKey": "operationId"
+      }
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxBytes": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "maxLength": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "reason": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "unexpectedFields": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "params rejected"
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "the stored state cannot be read or written now; retry the same call"
+        },
+        {
+          "code": "UPLOAD_NOT_FOUND",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "uploadId": {
+                "pattern": "^up\\.[a-z2-7]{26}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "uploadId"
+            ],
+            "type": "object"
+          },
+          "description": "no open upload has this id; it expired or was committed"
+        },
+        {
+          "code": "UPLOAD_DIGEST_MISMATCH",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "actual": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "expected": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "actual",
+              "expected"
+            ],
+            "type": "object"
+          },
+          "description": "the bytes received do not have the announced digest"
+        },
+        {
+          "code": "AVATAR_IMAGE_INVALID",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "contentType": {
+                "enum": [
+                  "image/jpeg",
+                  "image/png",
+                  "image/webp",
+                  "image/gif"
+                ]
+              }
+            },
+            "required": [
+              "contentType"
+            ],
+            "type": "object"
+          },
+          "description": "the bytes are not a picture of the announced type"
+        },
+        {
+          "code": "METHOD_NOT_FOUND",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "method": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "reason": {
+                "const": "DECLARED_ONLY"
+              }
+            },
+            "required": [
+              "method",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "the method is declared but this daemon does not implement it yet"
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "avatar"
+      },
+      "mode": "unary",
+      "mutates": true,
+      "name": "avatar.image.upload.commit",
+      "owner": "daemon.avatar",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "uploadId": {
+            "pattern": "^up\\.[a-z2-7]{26}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "uploadId"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "imageId": {
+            "pattern": "^im\\.[a-z2-7]{26}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "imageId"
+        ],
+        "type": "object"
+      },
+      "retry": "never",
+      "x-mobe-example-gaps": {
+        "empty": "a commit answers the image id or is refused"
+      },
+      "x-mobe-examples": [
+        {
+          "description": "the digest and the PNG magic match",
+          "kind": "success",
+          "name": "commit",
+          "params": {
+            "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+          },
+          "result": {
+            "imageId": "im.alicepictureaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "uploadId is required",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "uploadId is required"
+          },
+          "kind": "invalid-params",
+          "name": "missing-upload",
+          "params": {}
+        },
+        {
+          "description": "the bytes do not have the announced digest",
+          "error": {
+            "code": "UPLOAD_DIGEST_MISMATCH",
+            "data": {
+              "actual": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+              "expected": "b9d31a5e951e7342d974a2491e41fe4e04624c0a685364d94412e43c4b31f878"
+            },
+            "message": "the bytes received do not have the announced digest"
+          },
+          "kind": "domain-error",
+          "name": "digest-mismatch",
+          "params": {
+            "uploadId": "up.alicepictureaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "announced as a GIF but the bytes are a PNG",
+          "error": {
+            "code": "AVATAR_IMAGE_INVALID",
+            "data": {
+              "contentType": "image/gif"
+            },
+            "message": "the bytes are not a picture of the announced type"
+          },
+          "kind": "domain-error",
+          "name": "not-a-picture",
+          "params": {
+            "uploadId": "up.alicegifaaaaaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "the upload expired",
+          "error": {
+            "code": "UPLOAD_NOT_FOUND",
+            "data": {
+              "uploadId": "up.unknownaaaaaaaaaaaaaaaaaaa"
+            },
+            "message": "no open upload has this id"
+          },
+          "kind": "domain-error",
+          "name": "unknown-upload",
+          "params": {
+            "uploadId": "up.unknownaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxBytes": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "maxLength": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "reason": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "unexpectedFields": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "params rejected"
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "the stored state cannot be read or written now; retry the same call"
+        },
+        {
+          "code": "METHOD_NOT_FOUND",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "method": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "reason": {
+                "const": "DECLARED_ONLY"
+              }
+            },
+            "required": [
+              "method",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "the method is declared but this daemon does not implement it yet"
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "safe",
+        "scope": "avatar"
+      },
+      "mode": "unary",
+      "mutates": false,
+      "name": "avatar.list",
+      "owner": "daemon.avatar",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "subjects": {
+            "items": {
+              "description": "A person (user:<owner>), an agent (a.<id>) or a group (g.<id>).",
+              "pattern": "^(user:[^\\s:]+|a\\.[a-z2-7]{26}|g\\.[a-z2-7]{26})$",
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "subjects"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "avatars": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "image": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "bytes": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "contentType": {
+                          "enum": [
+                            "image/jpeg",
+                            "image/png",
+                            "image/webp",
+                            "image/gif"
+                          ]
+                        },
+                        "imageId": {
+                          "pattern": "^im\\.[a-z2-7]{26}$",
+                          "type": "string"
+                        },
+                        "sha256": {
+                          "pattern": "^[0-9a-f]{64}$",
+                          "type": "string"
+                        },
+                        "updatedAtMs": {
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "bytes",
+                        "contentType",
+                        "imageId",
+                        "sha256",
+                        "updatedAtMs"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "look": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "hue": {
+                          "enum": [
+                            "amber",
+                            "blue",
+                            "purple",
+                            "pink"
+                          ]
+                        },
+                        "shape": {
+                          "enum": [
+                            "oval",
+                            "triangle",
+                            "bean",
+                            "droplet"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "hue",
+                        "shape"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "revision": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "subject": {
+                  "description": "A person (user:<owner>), an agent (a.<id>) or a group (g.<id>).",
+                  "pattern": "^(user:[^\\s:]+|a\\.[a-z2-7]{26}|g\\.[a-z2-7]{26})$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "image",
+                "look",
+                "revision",
+                "subject"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "avatars"
+        ],
+        "type": "object"
+      },
+      "retry": "safe",
+      "x-mobe-example-gaps": {
+        "domainErrors": "every well-formed subject has an avatar, the default one included"
+      },
+      "x-mobe-examples": [
+        {
+          "description": "a picture, a look only and nothing set",
+          "kind": "success",
+          "name": "three-subjects",
+          "params": {
+            "subjects": [
+              "user:alice",
+              "a.workeraaaaaaaaaaaaaaaaaaaa",
+              "a.revieweraaaaaaaaaaaaaaaaaa"
+            ]
+          },
+          "result": {
+            "avatars": [
+              {
+                "image": {
+                  "bytes": 24,
+                  "contentType": "image/png",
+                  "imageId": "im.alicepictureaaaaaaaaaaaaaa",
+                  "sha256": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+                  "updatedAtMs": 1790000500000
+                },
+                "look": null,
+                "revision": 3,
+                "subject": "user:alice"
+              },
+              {
+                "image": null,
+                "look": {
+                  "hue": "blue",
+                  "shape": "bean"
+                },
+                "revision": 1,
+                "subject": "a.workeraaaaaaaaaaaaaaaaaaaa"
+              },
+              {
+                "image": null,
+                "look": null,
+                "revision": 0,
+                "subject": "a.revieweraaaaaaaaaaaaaaaaaa"
+              }
+            ]
+          }
+        },
+        {
+          "description": "reviewer has no avatar; the GUI derives the default look",
+          "kind": "empty",
+          "name": "never-set",
+          "params": {
+            "subjects": [
+              "a.revieweraaaaaaaaaaaaaaaaaa"
+            ]
+          },
+          "reason": "a subject never set has no look and no picture",
+          "result": {
+            "avatars": [
+              {
+                "image": null,
+                "look": null,
+                "revision": 0,
+                "subject": "a.revieweraaaaaaaaaaaaaaaaaa"
+              }
+            ]
+          }
+        },
+        {
+          "description": "the list names 1-100 subjects",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "subjects is too short"
+          },
+          "kind": "invalid-params",
+          "name": "no-subjects",
+          "params": {
+            "subjects": []
+          }
+        }
+      ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxBytes": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "maxLength": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "reason": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "unexpectedFields": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "params rejected"
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "the stored state cannot be read or written now; retry the same call"
+        },
+        {
+          "code": "AGENT_NOT_FOUND",
+          "dataSchema": null,
+          "description": "no agent has this id"
+        },
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "only a group's manager sets its avatar"
+        },
+        {
+          "code": "AVATAR_REVISION_CONFLICT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "avatar": {
+                "additionalProperties": false,
+                "properties": {
+                  "image": {
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "bytes": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "contentType": {
+                            "enum": [
+                              "image/jpeg",
+                              "image/png",
+                              "image/webp",
+                              "image/gif"
+                            ]
+                          },
+                          "imageId": {
+                            "pattern": "^im\\.[a-z2-7]{26}$",
+                            "type": "string"
+                          },
+                          "sha256": {
+                            "pattern": "^[0-9a-f]{64}$",
+                            "type": "string"
+                          },
+                          "updatedAtMs": {
+                            "minimum": 0,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "bytes",
+                          "contentType",
+                          "imageId",
+                          "sha256",
+                          "updatedAtMs"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "look": {
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "hue": {
+                            "enum": [
+                              "amber",
+                              "blue",
+                              "purple",
+                              "pink"
+                            ]
+                          },
+                          "shape": {
+                            "enum": [
+                              "oval",
+                              "triangle",
+                              "bean",
+                              "droplet"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "hue",
+                          "shape"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "revision": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "subject": {
+                    "description": "A person (user:<owner>), an agent (a.<id>) or a group (g.<id>).",
+                    "pattern": "^(user:[^\\s:]+|a\\.[a-z2-7]{26}|g\\.[a-z2-7]{26})$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "image",
+                  "look",
+                  "revision",
+                  "subject"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "avatar"
+            ],
+            "type": "object"
+          },
+          "description": "expectedRevision is not the current revision"
+        },
+        {
+          "code": "AVATAR_SUBJECT_FORBIDDEN",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "subject": {
+                "description": "A person (user:<owner>), an agent (a.<id>) or a group (g.<id>).",
+                "pattern": "^(user:[^\\s:]+|a\\.[a-z2-7]{26}|g\\.[a-z2-7]{26})$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "subject"
+            ],
+            "type": "object"
+          },
+          "description": "the caller cannot set this subject's avatar"
+        },
+        {
+          "code": "IMAGE_NOT_FOUND",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "imageId": {
+                "pattern": "^im\\.[a-z2-7]{26}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "imageId"
+            ],
+            "type": "object"
+          },
+          "description": "no committed image has this id"
+        },
+        {
+          "code": "METHOD_NOT_FOUND",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "method": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "reason": {
+                "const": "DECLARED_ONLY"
+              }
+            },
+            "required": [
+              "method",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "the method is declared but this daemon does not implement it yet"
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "avatar"
+      },
+      "mode": "unary",
+      "mutates": true,
+      "name": "avatar.set",
+      "owner": "daemon.avatar",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "expectedRevision": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "imageId": {
+            "oneOf": [
+              {
+                "pattern": "^im\\.[a-z2-7]{26}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "look": {
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "hue": {
+                    "enum": [
+                      "amber",
+                      "blue",
+                      "purple",
+                      "pink"
+                    ]
+                  },
+                  "shape": {
+                    "enum": [
+                      "oval",
+                      "triangle",
+                      "bean",
+                      "droplet"
+                    ]
+                  }
+                },
+                "required": [
+                  "hue",
+                  "shape"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "subject": {
+            "description": "A person (user:<owner>), an agent (a.<id>) or a group (g.<id>).",
+            "pattern": "^(user:[^\\s:]+|a\\.[a-z2-7]{26}|g\\.[a-z2-7]{26})$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expectedRevision",
+          "subject"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "avatar": {
+            "additionalProperties": false,
+            "properties": {
+              "image": {
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "bytes": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "contentType": {
+                        "enum": [
+                          "image/jpeg",
+                          "image/png",
+                          "image/webp",
+                          "image/gif"
+                        ]
+                      },
+                      "imageId": {
+                        "pattern": "^im\\.[a-z2-7]{26}$",
+                        "type": "string"
+                      },
+                      "sha256": {
+                        "pattern": "^[0-9a-f]{64}$",
+                        "type": "string"
+                      },
+                      "updatedAtMs": {
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "bytes",
+                      "contentType",
+                      "imageId",
+                      "sha256",
+                      "updatedAtMs"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "look": {
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "hue": {
+                        "enum": [
+                          "amber",
+                          "blue",
+                          "purple",
+                          "pink"
+                        ]
+                      },
+                      "shape": {
+                        "enum": [
+                          "oval",
+                          "triangle",
+                          "bean",
+                          "droplet"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "hue",
+                      "shape"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "revision": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "subject": {
+                "description": "A person (user:<owner>), an agent (a.<id>) or a group (g.<id>).",
+                "pattern": "^(user:[^\\s:]+|a\\.[a-z2-7]{26}|g\\.[a-z2-7]{26})$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "image",
+              "look",
+              "revision",
+              "subject"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "avatar"
+        ],
+        "type": "object"
+      },
+      "retry": "never",
+      "x-mobe-example-gaps": {
+        "empty": "a set answers the stored avatar"
+      },
+      "x-mobe-examples": [
+        {
+          "description": "alice gives worker an amber droplet",
+          "kind": "success",
+          "name": "set-look",
+          "params": {
+            "expectedRevision": 1,
+            "look": {
+              "hue": "amber",
+              "shape": "droplet"
+            },
+            "subject": "a.workeraaaaaaaaaaaaaaaaaaaa"
+          },
+          "result": {
+            "avatar": {
+              "image": null,
+              "look": {
+                "hue": "amber",
+                "shape": "droplet"
+              },
+              "revision": 2,
+              "subject": "a.workeraaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        },
+        {
+          "description": "alice uses her uploaded picture",
+          "kind": "success",
+          "name": "set-picture",
+          "params": {
+            "expectedRevision": 2,
+            "imageId": "im.alicepictureaaaaaaaaaaaaaa",
+            "subject": "user:alice"
+          },
+          "result": {
+            "avatar": {
+              "image": {
+                "bytes": 24,
+                "contentType": "image/png",
+                "imageId": "im.alicepictureaaaaaaaaaaaaaa",
+                "sha256": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+                "updatedAtMs": 1790000500000
+              },
+              "look": null,
+              "revision": 3,
+              "subject": "user:alice"
+            }
+          }
+        },
+        {
+          "description": "alice removes her picture and keeps the default look",
+          "kind": "success",
+          "name": "remove-picture",
+          "params": {
+            "expectedRevision": 3,
+            "imageId": null,
+            "subject": "user:alice"
+          },
+          "result": {
+            "avatar": {
+              "image": null,
+              "look": null,
+              "revision": 4,
+              "subject": "user:alice"
+            }
+          }
+        },
+        {
+          "description": "a set is a compare-and-set",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "expectedRevision is required"
+          },
+          "kind": "invalid-params",
+          "name": "missing-revision",
+          "params": {
+            "imageId": "im.alicepictureaaaaaaaaaaaaaa",
+            "subject": "user:alice"
+          }
+        },
+        {
+          "description": "another device changed worker's avatar first",
+          "error": {
+            "code": "AVATAR_REVISION_CONFLICT",
+            "data": {
+              "avatar": {
+                "image": null,
+                "look": {
+                  "hue": "blue",
+                  "shape": "bean"
+                },
+                "revision": 1,
+                "subject": "a.workeraaaaaaaaaaaaaaaaaaaa"
+              }
+            },
+            "message": "the avatar changed since revision 0"
+          },
+          "kind": "domain-error",
+          "name": "stale-revision",
+          "params": {
+            "expectedRevision": 0,
+            "look": {
+              "hue": "pink",
+              "shape": "oval"
+            },
+            "subject": "a.workeraaaaaaaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "bob manages the release group",
+          "error": {
+            "code": "CALLER_NOT_AUTHORIZED",
+            "message": "only a group's manager sets its avatar"
+          },
+          "kind": "domain-error",
+          "name": "not-group-manager",
+          "params": {
+            "expectedRevision": 0,
+            "look": {
+              "hue": "pink",
+              "shape": "oval"
+            },
+            "subject": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          }
+        },
+        {
+          "description": "no agent has this id",
+          "error": {
+            "code": "AGENT_NOT_FOUND",
+            "message": "no agent has this id"
+          },
+          "kind": "domain-error",
+          "name": "unknown-agent",
+          "params": {
+            "expectedRevision": 0,
+            "look": {
+              "hue": "pink",
+              "shape": "oval"
+            },
+            "subject": "a.unknownaaaaaaaaaaaaaaaaaaa"
+          }
         }
       ]
     },

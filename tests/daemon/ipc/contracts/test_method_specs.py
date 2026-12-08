@@ -206,6 +206,7 @@ def test_agent_family_stays_partially_migrated() -> None:
     } == set(agent_catalog.PARTIAL_MIGRATED_METHODS) | {
         "agent.model.configure", "agent.model.status", "agent.model.cancel",
         "agent.grant.check", "agent.grant.visibility",
+        "agent.library.list",
         "agent.provider.allow", "agent.provider.auth.list",
         "agent.provider.default",
         "agent.provider.login",
@@ -246,6 +247,7 @@ def test_every_declared_name_is_served_before_any_legacy_fallback() -> None:
         'agent',
         'auth',
         'autoupdate',
+        'avatar',
         'conversations',
         'daemon',
         'doctor',
