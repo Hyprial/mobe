@@ -9,17 +9,7 @@
 - The assertions cover served ready/catalog identity, browser session framing,
   a real agent read, a real message read, org refresh and an upstream request id.
 
- * Decision record (UA1f, 2026-11-18; PR 2941 second review)
-- The daemon creates the owner's user agent (mobe-user) on its own thread
-  after start, but agent.list hides it unless the request sets
-  includeUserAgent: true. The GUI agent read sends no such flag, so the agent
-  list of this owner, who created no agents, stays exactly [] and the
-  assertion also guards that default.
-- That guard holds only once the user agent exists: before it does, [] proves
-  nothing. ps is not HTTP exposed and daemon.status has a closed three-key
-  result, so the test waits through the existing agent.list route with
-  includeUserAgent: true (bounded, USER_AGENT_SETTLE_MS) for the marked row,
-  and only then reads the default list.
+ * UC11 reads the same empty Agent directory after login through both clients.
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -52,22 +42,6 @@ afterEach(async () => {
 
 function delay(milliseconds: number): Promise<void> {
   return new Promise((resolveDelay) => setTimeout(resolveDelay, milliseconds));
-}
-
-const USER_AGENT_SETTLE_MS = 30_000;
-
-async function waitForUserAgent(origin: string, headers: Record<string, string>): Promise<void> {
-  const deadline = Date.now() + USER_AGENT_SETTLE_MS;
-  let last: unknown = null;
-  while (Date.now() < deadline) {
-    const listed = await call(origin, '/daemon/request/agent.list', 'POST',
-      { includeUserAgent: true }, headers);
-    last = listed.json;
-    const result = listed.json.result as { agents?: Array<Record<string, unknown>> } | undefined;
-    if (listed.status === 200 && result?.agents?.some((row) => row.userAgent === true)) return;
-    await delay(200);
-  }
-  throw new Error(`the daemon never reported its user agent: ${JSON.stringify(last)}`);
 }
 
 function cleanEnvironment(root: string): NodeJS.ProcessEnv {
@@ -433,8 +407,11 @@ describe('real isolated daemon loopback', () => {
     expect(rawRead.status).toBe(200);
     expect(rawRead.json).toMatchObject({ method: 'agent.list', dispatch: 'dispatched' });
     expect(rawRead.json.requestId).toMatch(/^http-/);
+    const oldClient = await call(origin, '/daemon/request/agent.list', 'POST',
+      { includeUserAgent: true }, authenticated);
+    expect(oldClient.status).toBe(200);
+    expect(oldClient.json.result).toEqual(rawRead.json.result);
 
-    await waitForUserAgent(origin, authenticated);
     const capabilities = createConnectedGuiCapabilities(bootstrap.connection);
     await expect(capabilities.agents?.list?.()).resolves.toEqual([]);
     await expect(capabilities.messageRead?.query('outbox')).resolves.toEqual([]);

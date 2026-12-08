@@ -113,7 +113,7 @@ _CLEAR_PARAMS = {
     "additionalProperties": False,
 }
 
-_AGENT_ROW = agent_status_row(with_activity=False)
+_AGENT_ROW = agent_status_row(with_activity=False, retained_user=True)
 _GET_RESULT = {
     "type": "object",
     "properties": {
