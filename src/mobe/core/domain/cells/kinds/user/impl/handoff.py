@@ -15,6 +15,7 @@ from mobe.core.runtime.ports.interface import (
 )
 from mobe.kernel import ipc_errors
 
+from ..pairing.transfer import accepted_lineage, release_origin, verify_predecessors
 from .devices import DeviceRegistry
 from .proofs import digest, sign, verify
 from .selection import ReceivingDevice
@@ -151,6 +152,22 @@ class DeviceReceiver:
                                         pairing_fingerprint=pairing.fingerprint, resume=current is not None)
         return before, approval
 
+    def holds_local_selection(self, cell_id, selection, key_id, *, accepting=True):
+        pairing = self.registry.pairing
+        origin = None
+        if pairing is not None:
+            if selection.epoch == 1:
+                if (selection.device, key_id) != (pairing.initial_device, pairing.initial_key_id):
+                    return False
+            else:
+                origin = pairing.fingerprint
+                try:
+                    lineage = self.journal.receiving_lineage(selection.document(), key_id, origin)
+                    verify_predecessors(self.registry, cell_id, lineage, selection, key_id)
+                except (HandoffError, TypeError, ValueError):
+                    return False
+        return self.journal.holds_local_copy(selection.document(), key_id, accepting=accepting, pairing_fingerprint=origin)
+
     def _operation(self, request: UserDeliveryRequest) -> tuple[str, str]:
         if request.owner != self.registry.identity.authority or not all(
             isinstance(value, str) and value
@@ -275,12 +292,23 @@ class DeviceReceiver:
         verify(
             self.registry, successor.device, ready, self._offer_header(cell, successor)
         )
-        rows = self.journal.release(old.document(), successor.document())
+        pairing = self.registry.pairing
+        if pairing is not None and (
+            self.registry.signing_key(old.device, signing_key[0]) != signing_key[1]
+            or not self.holds_local_selection(cell.cell_id, old, signing_key[0], accepting=False)
+        ):
+            raise HandoffError("the original receiver has no installation for this pairing")
+        if pairing is None:
+            rows = self.journal.release(old.document(), successor.document())
+        else:
+            rows = self.journal.release(old.document(), successor.document(), pairing_fingerprint=pairing.fingerprint,
+                                        successor_key_id=ready["keyId"])
         header = self._header(cell, old, successor, rows)
-        return {
-            "receipts": rows,
-            "proof": sign(self.registry, self.device, signing_key, header),
-        }
+        evidence = {"receipts": rows, "proof": sign(self.registry, self.device, signing_key, header)}
+        if pairing is not None:
+            previous = [] if old.epoch == 1 else self.journal.receiving_lineage(old.document(), signing_key[0], pairing.fingerprint)
+            evidence["origin"] = release_origin(self.registry, signing_key, header, ready["keyId"], previous)
+        return evidence
 
     def _header(self, cell, old, successor, rows) -> dict:
         return {
@@ -294,7 +322,11 @@ class DeviceReceiver:
             "receiptsDigest": digest(rows),
         }
 
-    def check_handoff(self, before: Cell, after: Cell, handoff: dict) -> list:
+    def check_handoff(self, before: Cell, after: Cell, handoff: dict, *, local_key_id=None) -> list:
+        rows, _ = self.verified_transfer(before, after, handoff, local_key_id=local_key_id)
+        return rows
+
+    def verified_transfer(self, before: Cell, after: Cell, handoff: dict, *, local_key_id=None):
         self._owner(before)
         old = ReceivingDevice.from_cell(before)
         new = ReceivingDevice.from_cell(after)
@@ -315,15 +347,19 @@ class DeviceReceiver:
         rows = handoff.get("receipts")
         if not isinstance(rows, list):
             raise HandoffError("missing handoff receipts")
-        verify(
-            self.registry,
-            old.device,
-            handoff.get("proof"),
-            self._header(before, old, new, rows),
-        )
-        return rows
+        header = self._header(before, old, new, rows)
+        verify(self.registry, old.device, handoff.get("proof"), header)
+        pairing = self.registry.pairing
+        lineage = (accepted_lineage(self.registry, self.journal, header, handoff, old, new, local_key_id)
+                   if pairing is not None else None)
+        return rows, lineage
 
-    def activate(self, before: Cell, after: Cell, handoff: dict) -> None:
-        rows = self.check_handoff(before, after, handoff)
+    def activate(self, before: Cell, after: Cell, handoff: dict, *, local_key_id=None) -> None:
+        rows, lineage = self.verified_transfer(before, after, handoff, local_key_id=local_key_id)
         selection = ReceivingDevice.from_cell(after)
-        self.journal.install(selection.document(), rows)
+        pairing = self.registry.pairing
+        if pairing is None:
+            self.journal.install(selection.document(), rows)
+        else:
+            self.journal.install(selection.document(), rows, local_key_id=local_key_id,
+                                 pairing_fingerprint=pairing.fingerprint, lineage=lineage)

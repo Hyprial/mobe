@@ -149,7 +149,7 @@ def confirmed_roster(app, expected_generation):
         pairing = _current_pairing(state, identity)
         if pairing is None:
             raise HandoffError("owner device pairing must be confirmed before external delivery")
-        registry = _records(fs, state / "owner-device-approvals", identity, pairing=pairing).registry()
+        registry = _records(fs, state / "owner-device-approvals", identity, pairing=pairing).registry(pairing=pairing)
         yield pairing, registry
 
 
