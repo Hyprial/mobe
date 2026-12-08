@@ -1,7 +1,8 @@
 # CI integration routes and staged execution
 
-`scripts/ci/ci-plan.mjs` is the common workflow planner. It enforces the dev-source
-route before dependency installation, then delegates Python subset eligibility
+`scripts/ci/ci-plan.mjs` is the common workflow planner. It reads the dev-first
+policy of `.github/git-flow.json` and verifies the comparison before dependency
+installation (it refuses no source branch), then delegates Python subset eligibility
 to the existing audited classifier/consumer map. A missing PR comparison is a
 failure, never permission to skip checks. There are no PR-number exceptions.
 
@@ -9,7 +10,7 @@ failure, never permission to skip checks. There are no PR-number exceptions.
 
 The `pull_request` triggers of `gate.yml` and `pr-hygiene.yml` fire only for a
 base of `dev` or `main`. A pull request opened against `intg/*` or any feature
-branch runs no public CI, produces no architecture review and gets no
+branch runs neither `gate` nor `pr-hygiene`, produces no architecture review and gets no
 generated-artifact reproduction. The required check `gate` is demanded only by
 the rulesets of `dev` and `main`.
 
@@ -20,43 +21,56 @@ release cut. That node pull request carries the full CI, the architecture
 review and the generated-artifact check. The flow is in
 `.agents/skills/intg-workflow/SKILL.md`.
 
-The branch table below predates this split. Its `pull_request` rows describe
-planner output for events that reach the workflows; read them as what the
-planner would select for a `dev`/`main`-based pull request, not as a promise
-that a pull request into `intg/*` or `release/*` is checked at all. `push` rows
-for `dev` and `main` are unchanged.
+The branch table below lists only events that reach a workflow on `dev`. A pull
+request into `intg/*`, `release/*` or another non-`dev`/`main` base is not
+checked by `gate` or `pr-hygiene` at all; its evidence is the line's local gates.
 
 ## Branch flow
 
-| Event | GUI/sidecar behavior | Python behavior |
+Git flow is dev-first (`.github/git-flow.json`): `dev` is the integration
+branch and a pull request into it may come from any source branch
+(`pullRequestSources: "any"`). `release/*` branches are preparation-only and
+target `dev`; `main` is historical and publishes nothing on push. Releases start
+from the `release-tag.yml` dispatch on a full commit SHA from dev history.
+
+| Event | Public workflows that run | What is checked |
 |---|---|---|
-| PAC workflow replacement via `intg/pac-v2-full-impl` | GUI workbench and Python checks run | Full or audited Python checks |
-| Feature PR into `intg/gui*` | GUI checks run | Audited GUI integration subset or conservative full |
-| Feature PR into `intg/sidecar*` | Sidecar checks run | Full when code changes; preserves Python consumers |
-| Component PR into `release/*` | No source-branch restriction since 2026-11-03; suites follow integration branch names | Audited selection or full fallback |
-| Unrelated backend PR into `release/*` | Only cheap route/plan jobs; no GUI/Go dependency installation | Python tests; stale/unmapped consumer map falls back to full |
-| Promotion PR `release/*` or `hotfix/*` into `dev` | Suites of every promoted component still run | Audited selection or full fallback |
-| Any other PR into `dev` | Refused: `CI_ROUTE: dev accepts only release/* and hotfix/* PRs` | — |
-| Pure prose PR | Cheap route/plan checks; integration branch names still force their component suite | No empty pytest command |
-| Direct push to `intg/gui*` / `intg/sidecar*` | Corresponding component suite | Same planning policy; no publication authority |
-| Push to `dev` | Do not repeat GUI/sidecar suites after landing | Full Python, including Python GUI/sidecar integration tests |
-| PR into `main`, push to `main`, manual full validation | Full component checks | Full Python |
-| `tsnet-v*` tag | Full sidecar release workflow | Independent release namespace |
+| PR into `dev` from any source branch (feature, fix, docs, `intg/<line>` node PR, `release/*`, `hotfix/*`) | `gate`, `pr-hygiene`; `windows-smoke` and `magpie-accounts` when their paths change | `gate`: static gates, Ruff, the generated-artifact check against the PR base, and pytest over four shards with files chosen by `scripts/ci/pytest_impact.py` (a non-code PR runs no pytest). `pr-hygiene`: the PR body, again on every `edited`. A finished `gate` run of a PR starts the architecture review. |
+| PR into `main` | Same as a PR into `dev` | Same; `pytest_impact.py` runs the full suite for a `main` target |
+| PR into `intg/*`, `release/*` or any other base | No `gate`, no `pr-hygiene`, no `windows-smoke`; only `magpie-accounts` when its paths change (it has no base filter) | Nothing else in public CI. The line's local gates are the evidence; the node PR `intg/<line>` → `dev` carries the full CI |
+| Push to `dev` | `gate`; then `internal-track` after a successful push run | Full pytest suite. A push never cancels a running dev gate; the newest pending dev head runs next |
+| Push to `main` | `gate` | Full pytest suite |
+| Push to `intg/*` (including `intg/gui*`, `intg/sidecar*`, `intg/pac-v2-full-impl`) or any other branch | None | — |
+| Any tag push, including `tsnet-v*` | None; no workflow has a tag trigger | — |
+| Schedule or manual dispatch | `nightly-full` and `windows-suite` (full suites); `internal-publish` (daily internal wheels); release workflows by dispatch only | `nightly-full` is the independent full-suite backstop |
 
-The PAC migration route is an exact branch name, covering the user-approved
-daemon/CLI plus GUI replacement. It is not a PR-number or arbitrary `intg/pac*`
-exception.
+The 2026-11-02 (Allen) rule that `dev` accepts only `release/*` and `hotfix/*`
+PRs is superseded by the 2026-11-08 dev-first flow
+([dev-first PR targeting](../guides/dev-source-branch-rule.md),
+`.github/git-flow.json`). Since #442 the `pull_request` triggers of `gate.yml`
+and `pr-hygiene.yml` name only `dev` and `main` as bases, which ends both
+checks for pull requests into `intg/*` and `release/*`.
 
-The prefixes are literal starts-with rules: `intg/gui-next` and
-`intg/gui/topic` qualify; `feature/intg/gui-next` and legacy `intg/<member>-gui`
-do not. Targeting an integration branch permits ordinary feature source names.
-Since 2026-11-02 (Allen) `dev` accepts only `release/*` and `hotfix/*` PRs.
-Since 2026-11-03 (Allen) the component-source restriction is removed: GUI and
-sidecar product changes no longer have to come from `intg/*` sources; the
-integration branch names only select component suites.
+No workflow on `dev` calls `scripts/ci/ci-plan.mjs`. The GUI, sidecar and native
+suites it selects belonged to internal workflows (`gate-python.yml`,
+`gate-gui.yml`) that the public repository does not carry, so the lanes below
+describe the planner's code, not a check that runs today. Its only `CI_ROUTE`
+refusals are missing event metadata, a checkout mismatch, an unverifiable
+comparison and an invalid `.github/git-flow.json`; it has no source-branch rule.
 
-Integration pushes use the complete branch difference against an independent
-dev merge base, rather than the push's before/after interval. Merging dev back
+The PAC migration lane is an exact branch name, `intg/pac-v2-full-impl`,
+covering the user-approved daemon/CLI plus GUI replacement. It is not a
+PR-number or arbitrary `intg/pac*` exception.
+
+The integration prefixes are literal starts-with rules: `intg/gui-next` and
+`intg/gui/topic` select the GUI suites; `feature/intg/gui-next` and legacy
+`intg/<member>-gui` do not. Since 2026-11-03 (Allen) the component-source
+restriction is removed: GUI and sidecar product changes no longer have to come
+from `intg/*` sources; the integration branch names only add component suites.
+
+For a push to `intg/gui*`, `intg/sidecar*` or the PAC branch, the planner uses
+the complete branch difference against an independent dev merge base, rather
+than the push's before/after interval. Merging dev back
 into a sidecar branch can legitimately import GUI fixes already accepted on dev
 (run #6565); those imported changes are not new GUI work on the sidecar branch.
 Foreign-component edits in the merge resolution, earlier branch-only commits,
@@ -138,8 +152,9 @@ this change does not mutate global runner configuration or hide download errors.
 PR checks report a route violation; enforcing merge refusal requires the repo's
 required status-check policy. The observed dev protection has status checks
 disabled. This change does not mutate server policy or prevent an administrator
-from overriding CI. Direct pushes to dev cannot prove their former source branch;
-the intended enforcement boundary is the PR plus protected-branch permissions.
+from overriding CI. Any source branch may open a PR into dev, so no source
+branch is enforced; the intended enforcement boundary is the PR plus
+protected-branch permissions.
 
 Skipping repeated component suites on dev is the agreed branch workflow, not
 cryptographic reuse of prior test evidence. Conflicts or bypassed checks can
