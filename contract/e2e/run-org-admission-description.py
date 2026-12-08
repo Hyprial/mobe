@@ -11,6 +11,7 @@ import json
 import os
 import select
 import subprocess
+import sys
 import tempfile
 import time
 from contextlib import ExitStack
@@ -28,7 +29,11 @@ from mobe.daemon import ensure_device_key
 from mobe.identity import address_path, device_key_path
 from mobe.kernel import FORWARDING_COMMAND_ENV, FORWARDING_UP_ENV
 from mobe.core.edge.services.forwarding.policy import FORWARD_PROTOCOL_VERSION
-from tests.daemon.orgfs.mesh.replication.state_support import StatePeers
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from tests.daemon.orgfs.mesh.replication.state_support import StatePeers  # noqa: E402
 
 
 def _close_app(app):
