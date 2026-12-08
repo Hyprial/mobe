@@ -129,3 +129,12 @@ dev 没有方法的页面（第 2 节「缺的方法」列）按第 5 节 R6 契
 | R5 | 搜索 | 已定：最简方案，本地匹配对话名与预览，以后再改 |
 | R6 | 第一段里 dev 没有方法的页面在预览中如何供数 | 已定（owner 2026-12-08 选 a）：契约先行。daemon 先为第 2 节「缺的方法」声明 MethodSpec 与契约例子，实现前返回已登记的不可用错误；GUI 预览经 Contract Mock 回放这些例子。不放开 fixture 清单 |
 | — | 原有待定项延续：G-A1–A4、G-B1、G-B8，provider-settings.md Q1–Q7，旅程 D05–D10、D12，以及 #455 | 见各项 |
+
+## 6. 施工图阶段的决定（2026-12-08）
+
+- P1–P5 施工图提出的 40 项待定，owner 2026-12-08 全部按建议定案，逐条见 [rework-decisions-2026-12-08.md](rework-decisions-2026-12-08.md)。
+- 第 40 项修订（owner）：分享动态复制的是 mobe 内部引用 `mobe://<spaceId>/feed/<postId>`，由接收人自己的 daemon 按 OrgFS 权限解析，与 GUI 的地址、端口无关。
+  GUI 会话 host 只监听本机回环地址、端口每次随机且需一次性启动凭证，所以 GUI 地址不能作为分享链接。从外部应用点击 `mobe://` 需要原生壳注册该 scheme，以后再做。
+- 契约先行的落地方式：未实现的新方法在 daemon catalog 中标为 `unsupported`（reason `DECLARED_ONLY`），IPC 调用返回新码 `METHOD_NOT_IMPLEMENTED`；
+  HTTP 不建路由，GUI 收到 `METHOD_NOT_FOUND` 后不渲染对应入口；预览经 Contract Mock 回放其例子。领域错误码在第一次真正抛出时登记。
+- 跨线顺序交 t1rd 决定：`agent.create` 的显示名（第 13 项）排在 Magpie 退役之后；多组织与子组织的契约例子归 org-cell 线；P2 与 #350 的 `features/agents` 重叠。
