@@ -165,9 +165,11 @@ def test_serving_daemon_delivers_only_after_the_paired_operator_selection(tmp_pa
         try:
             request = peer.request("operator-selected")
             assert DaemonApplication._submit_owner_device_copy(app, request) is None
-            selected = owner_receiver(app, "select", command(origin))
+            assert app._owner_device_endpoint.listener is None
+            selected = DaemonApplication._owner_receiver(app, "select", command(origin))
             committed = ReceivingDevice.from_cell(peer.runtime.lookup(peer.service.cell_id))
             assert selected["selection"] == committed.document()
+            assert app._owner_device_endpoint.listener is not None
             delivered = DaemonApplication._submit_owner_device_copy(app, request)
             assert delivered.accepted and delivered.native_message_id == "posted-1"
             assert DaemonApplication._original_owner_device_copy(app, request).native_message_id == "posted-1"

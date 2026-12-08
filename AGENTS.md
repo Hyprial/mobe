@@ -130,6 +130,7 @@ mock 数据只有一个来源（owner 2026-11-15）：例子只在契约 `contra
   架构评审使用各 PR 的实际 base 计算差异。改 base 后重新运行评审。
 - [声明的生成物](scripts/ci/architecture-review-generated.json) 由同一 PR 的生成器或契约输入改动复现，
   CI 核对生成结果与提交字节一致。这些输出不计入手写预算；新增清单路径须接受评审，合入后才生效。
+  模块边界账本 `scripts/ci/module-boundary-baseline.json` 也是声明的生成物，只能用 `check_module_boundaries.py --write-pruned-baseline --base-ref <PR base 完整 SHA>` 从 base 账本剪除不再出现的行，不手改。
 - 改名、搬迁、codemod 和 import 重写等机械改动，提交 LibCST manifest，并在 PR 正文单独一行写
   `/architecture-review replay <仓库相对路径.json>`。参数见 [LibCST 工具链](docs/design/ast-migration-toolchain-2026-12-03.md#在-pr-中提交机械重放声明)。CI 在实际 base 上重放，
   逐字节核对可匹配的机械改动。架构评审对这些改动使用 AST 摘要，涵盖符号映射、import 重写计数、

@@ -47,6 +47,11 @@ class ServingOwnerDevices:
             self.closed = True
             self._unbind()
 
+    def restore_selected(self):
+        uid = self.app._bound_inbox_uid()
+        if uid is not None:
+            self.current("user:" + uid)
+
     def current(self, target):
         with self.lock:
             if self.closed:
