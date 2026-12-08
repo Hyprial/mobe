@@ -284,11 +284,3 @@ interruption, repeat the original select on the designated device with the
 same votes, fingerprint, login generation and expected revision. The daemon
 can recover the original selection. The IPC methods are
 `user.device.receiver.vote` and `user.device.receiver.select`.
-
-The sending device scopes its local signed-hop journal operations to the
-bound issuer, subject and device. Retrying within that same scope can use the
-settled original result across restarts. An older row without a scope can
-identify the original destination for a receipt query. Its cached result
-requires confirmation by that destination or the admitted successor holding
-the transferred receipt. The sender never repeats the push to establish this
-confirmation.
