@@ -158,3 +158,23 @@ existing `escalate_to` values still drive delivery. The [isolated escalation
 check](../../scripts/verify/user_cell_routine_escalation.py) reads the legacy
 owner's history and the sending agent's receipt for the same message ID.
 The receipt records local queue delivery, not an external push or a human read.
+
+## Owner approval of a device event
+
+A local operator runs `mobe user device status <device> --json` on the serving
+owner home to read its current login generation and the locally corroborated
+membership state. After checking the signed event's issuer, subject, device,
+public key, generation and requested state, the operator submits that event
+with `mobe user device approve --event-file <event.json> --login-generation <generation> --json`.
+The IPC methods are `user.device.status` and `user.device.approve`. Both require
+the local operator peer and the current committed login and pinned owner
+binding. A login generation change requires a new status check.
+
+Approval records the exact signed operation in the private local state
+directory and appends its public event in the owner's private OrgFS space.
+A retry of that event repairs an interrupted append. Status reports a device's
+state only when the visible owner-home events match the locally approved
+history. A missing revocation or an event approved solely on another home
+leaves that corroboration unavailable. The returned `scope` is `local`.
+Receiver selection, authorization for an external push and transfer to another
+device retain their separate admission checks.

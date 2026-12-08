@@ -118,7 +118,7 @@ def _validate_values(values: dict[str, object], identity: CellIdentity) -> None:
     generation = values.get("generation")
     if type(generation) is not int or generation < 1:
         raise CellError("device-record-invalid", "device generation is invalid")
-    if values.get("state") not in _STATES:
+    if not isinstance(values.get("state"), str) or values["state"] not in _STATES:
         raise CellError("device-record-invalid", "device state is invalid")
     if values.get("purpose") != DEVICE_MEMBERSHIP_PURPOSE:
         raise CellError("device-record-invalid", "device signature purpose is invalid")
