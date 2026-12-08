@@ -1,25 +1,49 @@
 {
- "entry":"preview.html",
- "defaultActor":"小周",
- "postId":"film5-initial-post",
- "sourceConv":"design",
- "sourceMessageId":"seed:design:11",
- "originalReplyId":"film5-original-feedback",
- "controls":{
-  "menu":"[data-recovery-controls] summary",
-  "mode":"select[data-recovery-mode]",
-  "disconnect":"[data-recovery-disconnect]",
-  "reconnect":"[data-recovery-reconnect]",
-  "composer":"input[aria-label=\"续写这段对话\"]",
-  "send":"[data-recovery-send]",
-  "status":"article[data-post-id=\"film5-initial-post\"] [data-recovery-status]",
-  "query":"[data-recovery-query]",
-  "retry":"[data-recovery-retry]",
-  "submissionId":"[data-submission-id]",
-  "reset":"[data-recovery-reset]"
- },
- "modes":["lost-ack","not-written","unverifiable","normal"],
- "readOnlyEvidence":"window.MobeReplyRecovery.snapshot()",
- "runtimeIds":"attempts[postId].id为同次提交ID；messageId为动态和原群共同消息ID。重连/查询/手动重试复用ID。",
- "scope":"仅本机模拟连接；不向真实服务请求。必须独立审查后录制。"
+  "entry": "preview.html",
+  "defaultActor": "小周",
+  "postId": "film5-initial-post",
+  "sourceConv": "design",
+  "sourceMessageId": "seed:design:11",
+  "originalReplyId": "film5-original-feedback",
+  "controls": {
+    "menu": "[data-recovery-controls] summary",
+    "mode": "select[data-recovery-mode]",
+    "disconnect": "[data-recovery-disconnect]",
+    "reconnect": "[data-recovery-reconnect]",
+    "composer": "input[aria-label=\"续写这段对话\"]",
+    "send": "[data-recovery-send]",
+    "status": "article[data-post-id=\"film5-initial-post\"] [data-recovery-status]",
+    "query": "[data-recovery-query]",
+    "retry": "[data-recovery-retry]",
+    "submissionId": "[data-submission-id]",
+    "reset": "[data-recovery-reset]",
+    "commentActions": ".feed-reply [data-comment-action]",
+    "focusedComment": "[data-comment-focused]"
+  },
+  "modes": [
+    "lost-ack",
+    "not-written",
+    "unverifiable",
+    "normal"
+  ],
+  "readOnlyEvidence": "window.MobeReplyRecovery.snapshot()",
+  "runtimeIds": "attempts[postId].id为同次提交ID；messageId为动态和原群共同消息ID。重连/查询/手动重试复用ID。",
+  "scope": "仅本机模拟连接；不向真实服务请求。批准画面保持不变。",
+  "approvedSHA256": "43a19c05f99de32f11e33bf24e742d63833c7ee10e7c8297ba876f59fb935267",
+  "automaticRecovery": {
+    "mode": "lost-ack",
+    "delayMs": 8000,
+    "behavior": "待确认提交按原提交ID自动查询；草稿不自动发送。"
+  },
+  "visibleStates": {
+    "pending": "连接中断，正在等待确认",
+    "sent": "状态框移除，提示已确认发送；真实评论只显示一次。"
+  },
+  "commentActionValues": [
+    "reply",
+    "share",
+    "like",
+    "save"
+  ],
+  "submissionIdVisibility": "待确认或受阻时可读取data-submission-id；成功后状态区移除，提交ID仍保存在只读snapshot。"
 }

@@ -68,6 +68,7 @@ class RecoveryMethods {
     if (changed && this.rrStore(next)) this.forceUpdate();
   }
   rrMount() {
+    this.rrAutoRestore();
     this.rrProject();
     window.MobeReplyRecovery = Object.freeze({
       snapshot: () =>
@@ -175,9 +176,9 @@ class RecoveryMethods {
     if (a.status === "sent") {
       this.setState(
         { replyDraft: "", replyOpen: null, replyTarget: null },
-        () => this.rrProject(),
+        () => {this.rrProject();this.flash("已确认发送");},
       );
-    } else this.forceUpdate();
+    } else {this.forceUpdate();this.rrAutoRestore();}
   }
   rrQuery(postId) {
     const next = this.rrClone(),
@@ -209,9 +210,14 @@ class RecoveryMethods {
     if (a.status === "sent")
       this.setState(
         { replyOpen: null, replyDraft: "", replyTarget: null },
-        () => this.rrProject(),
+        () => {this.rrProject();this.flash("已确认发送");},
       );
     else this.forceUpdate();
+  }
+  rrAutoRestore() {
+    clearTimeout(this._rrTimer);
+    const pending=Object.values(this._rr.attempts).some(a=>a.status==="pending" && a.mode==="lost-ack");
+    if(pending&&!this._rr.online)this._rrTimer=setTimeout(()=>this.rrReconnect(),8000);
   }
   rrReconnect() {
     const next = this.rrClone();
@@ -235,7 +241,7 @@ class RecoveryMethods {
     if (this.rrStore(next))
       this.setState(
         { replyDraft: "", replyOpen: null, replyTarget: null },
-        () => this.rrProject(),
+        () => {this.rrProject();this.flash("已确认发送");},
       );
   }
   rrSetMode(mode) {
@@ -271,7 +277,7 @@ class RecoveryMethods {
           ? "确认未写入，可手动重试。"
           : a.status === "blocked"
             ? a.reason
-            : "发送结果待确认。原文已保留，暂不能重发。";
+            : "连接中断，正在等待确认";
     vals.recoveryOnline = !!this._rr?.online;
     vals.recoveryConnection = vals.recoveryOnline
       ? "模拟连接正常"
@@ -281,7 +287,7 @@ class RecoveryMethods {
     vals.recoveryDisconnect = () => this.rrDisconnect();
     vals.recoveryReconnect = () => this.rrReconnect();
     vals.recoveryRevoke = () => this.rrRevoke();
-    vals.recoveryHasAttempt = !!a;
+    vals.recoveryHasAttempt = !!a && a.status !== "sent";
     vals.recoveryGlobalText = a && a.status !== "sent" ? a.text : "";
     vals.recoveryGlobalStatus = a ? describe(a) : "尚未提交回复。";
     vals.recoveryGlobalId = a?.id || "";
@@ -308,8 +314,8 @@ class RecoveryMethods {
         });
       };
       return Object.assign({}, p, {
-        recoveryVisible: !!a,
-        recoveryHasText: !!a && a.status !== "sent",
+        recoveryVisible: !!a && a.status !== "sent",
+        recoveryHasText: !!a && a.status !== "sent" && a.status !== "pending",
         recoveryStatus: a ? describe(a) : "",
         recoveryText: a?.text || "",
         recoveryId: a?.id || "",

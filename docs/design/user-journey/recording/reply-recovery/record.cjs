@@ -17,6 +17,9 @@ const argv = process.argv.slice(2);
 const arg = (name) =>
   argv.includes(name) ? argv[argv.indexOf(name) + 1] : null;
 const record = argv.includes("--record");
+const encodeExisting = arg("--encode-existing");
+if (encodeExisting)
+  assert(record, "Re-encoding requires --record and the approved prototype.");
 assert(!(record && argv.includes("--trial")), "Choose --record or --trial.");
 const hash = (file) =>
   crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
@@ -47,11 +50,13 @@ if (approvedSha)
     approvedSha,
     "Prototype differs from the approved recording version.",
   );
-const work = arg("--work-dir")
-  ? path.resolve(arg("--work-dir"))
-  : fs.mkdtempSync(path.join(os.tmpdir(), "mobe-reply-recovery-"));
+const work = encodeExisting
+  ? path.resolve(encodeExisting)
+  : arg("--work-dir")
+    ? path.resolve(arg("--work-dir"))
+    : fs.mkdtempSync(path.join(os.tmpdir(), "mobe-reply-recovery-"));
 assert(
-  !fs.existsSync(work) || fs.readdirSync(work).length === 0,
+  encodeExisting || !fs.existsSync(work) || fs.readdirSync(work).length === 0,
   "Use an empty work directory.",
 );
 fs.mkdirSync(work, { recursive: true });
@@ -143,6 +148,11 @@ const move = async (page, x, y) => {
 };
 const click = async (page, loc, event) => {
   assert.equal(await loc.count(), 1, event + " requires one control");
+  assert.equal(
+    await loc.evaluate((node) => !!node.closest("[data-recovery-controls]")),
+    false,
+    "Recording must never operate the debug panel.",
+  );
   await loc.scrollIntoViewIfNeeded();
   const box = await loc.boundingBox();
   assert(box);
@@ -214,15 +224,6 @@ const currentPost = (page) =>
 const status = (page) => page.locator("[data-recovery-status]");
 const photo = (page, name) =>
   page.screenshot({ path: path.join(work, name + ".png") });
-async function controls(page, open) {
-  const panel = page.locator("[data-recovery-controls]");
-  if ((await panel.evaluate((element) => element.open)) !== open)
-    await click(
-      page,
-      panel.locator("summary"),
-      open ? "recovery.controls.open" : "recovery.controls.close",
-    );
-}
 async function runStory(page, base) {
   await page.goto(base, { waitUntil: "domcontentloaded" });
   await currentPost(page).waitFor();
@@ -235,9 +236,8 @@ async function runStory(page, base) {
     0,
     "Use a fresh isolated browser context.",
   );
-  await controls(page, true);
-  await page.locator("[data-recovery-mode]").selectOption("lost-ack");
-  await controls(page, false);
+  assert.equal((await recovery(page)).mode, "lost-ack");
+  assert.equal(await page.locator("[data-recovery-controls][open]").count(), 0);
   await currentPost(page)
     .getByRole("button", { name: /^在对话中查看：/ })
     .click();
@@ -285,6 +285,7 @@ async function runStory(page, base) {
     currentPost(page).locator("[data-recovery-send]"),
     "reply.send",
   );
+  await move(page, 1780, 830);
   await page.waitForFunction(() =>
     Object.values(MobeReplyRecovery.snapshot().attempts).some(
       (x) => x.status === "pending",
@@ -312,7 +313,7 @@ async function runStory(page, base) {
   });
   cue("pending", observed, "发送结果待确认，\n原文仍然保留。", 4);
   await photo(page, "01-pending");
-  await waitUntil(16);
+  await waitUntil(13);
   await mark("page.refresh", page, null, {
     submissionId: ids.submissionId,
     postId: ids.postId,
@@ -341,14 +342,11 @@ async function runStory(page, base) {
   );
   cue("refresh", observed, "刷新后回到原帖，\n待确认记录还在。", 4);
   await photo(page, "02-refresh-pending");
-  await waitUntil(23);
-  await controls(page, true);
-  await waitUntil(25);
-  await click(
-    page,
-    page.locator("[data-recovery-reconnect]"),
-    "connection.recover_and_query",
-  );
+  await mark("connection.auto_recovery.wait", page, status(page), {
+    submissionId: ids.submissionId,
+    recoveryDelayMs: 8000,
+    userTriggered: false,
+  });
   await page.waitForFunction(() =>
     Object.values(MobeReplyRecovery.snapshot().attempts).some(
       (x) => x.status === "sent",
@@ -364,15 +362,24 @@ async function runStory(page, base) {
   assert.equal(Object.keys((await recovery(page)).ledger).length, 1);
   assert.equal(sent.id, ids.submissionId);
   assert.equal(sent.messageId, ids.messageId);
-  await controls(page, false);
-  observed = await visible("reply.sent.visible", page, status(page), {
+  const toast = page.getByRole("status").filter({ hasText: "已确认发送" });
+  observed = await visible("reply.sent_toast.visible", page, toast, {
     submissionId: sent.id,
     messageId: sent.messageId,
     status: sent.status,
   });
-  cue("confirmed", observed, "恢复连接后核查，\n这条回复已发送。", 4);
+  cue("confirmed", observed, "连接恢复后，\n确认这条回复已发送。", 4);
   await photo(page, "03-confirmed");
-  await waitUntil(31);
+  await toast.waitFor({ state: "hidden" });
+  await mark("reply.sent_toast.dismissed", page, null, {
+    messageId: ids.messageId,
+  });
+  assert.equal(
+    await status(page).count(),
+    0,
+    "Confirmed state must not leave a permanent banner.",
+  );
+  await waitUntil(26);
   const reply = currentPost(page).locator(
     '.feed-reply[data-message-id="' + ids.messageId + '"]',
   );
@@ -398,7 +405,7 @@ async function runStory(page, base) {
   });
   cue("same-reply", observed, "核查找回原回复，\n没有重复发送。", 4);
   await photo(page, "04-original-reply");
-  await waitUntil(37);
+  await waitUntil(31);
   await click(
     page,
     currentPost(page).getByRole("button", { name: /^在对话中查看：/ }),
@@ -424,227 +431,267 @@ async function runStory(page, base) {
   cue("group", observed, "群里仍是同一条，\n引用原来的小结。", 5);
   await photo(page, "05-group-same-reply");
   await move(page, 1780, 830);
-  await waitUntil(46);
+  if (!record) await page.waitForTimeout(600);
+  await waitUntil(40);
   await mark("recording.end", page, message, {
     messageId: ids.messageId,
     quoteId: ids.sourceMessageId,
   });
 }
 
-(async () => {
-  const bytes = fs.readFileSync(source);
-  server = http.createServer((req, res) => {
-    if (new URL(req.url, "http://localhost").pathname !== "/preview.html")
-      return res.writeHead(404).end();
-    res.writeHead(200, {
-      "Content-Type": "text/html;charset=utf-8",
-      "Cache-Control": "no-store",
-    });
-    res.end(bytes);
-  });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const base = "http://127.0.0.1:" + server.address().port + "/preview.html";
-  browser = await chromium.launch({
-    args: [
-      "--disable-background-timer-throttling",
-      "--disable-renderer-backgrounding",
+function encodeCaptured(evidence, capturedFrames) {
+  const { durationInFrames } = evidence;
+  evidence.source.captureScriptSha256 ||= evidence.source.recordingScriptSha256;
+  evidence.source.recordingScriptSha256 = hash(__filename);
+  evidence.source.encoding = {
+    filter: "fps=25,tpad=stop_mode=clone:stop_duration=0.1",
+    frameLimit: durationInFrames,
+    retimed: false,
+  };
+  const raw = path.join(work, "reply-recovery.webm");
+  const encoded = spawnSync(
+    "ffmpeg",
+    [
+      "-y",
+      "-v",
+      "error",
+      "-f",
+      "concat",
+      "-safe",
+      "0",
+      "-i",
+      path.join(work, "frames.ffconcat"),
+      "-vf",
+      "fps=25,tpad=stop_mode=clone:stop_duration=0.1",
+      "-frames:v",
+      String(durationInFrames),
+      "-c:v",
+      "libvpx-vp9",
+      "-b:v",
+      "0",
+      "-crf",
+      "22",
+      "-cpu-used",
+      "4",
+      "-row-mt",
+      "1",
+      "-threads",
+      "4",
+      "-pix_fmt",
+      "yuv420p",
+      "-an",
+      raw,
     ],
-  });
-  const context = await browser.newContext({
-    viewport: { width, height },
-    deviceScaleFactor: 1,
-    locale: "zh-CN",
-    timezoneId: "Asia/Singapore",
-  });
-  await context.route("**/*", (route) =>
-    new URL(route.request().url()).hostname === "127.0.0.1"
-      ? route.continue()
-      : route.abort(),
+    { stdio: "inherit" },
   );
-  await context.addInitScript(cursor);
-  const page = await context.newPage();
-  page.setDefaultTimeout(10000);
-  page.on("pageerror", (error) => errors.push(error.message));
-  activePage = page;
-  try {
-    await runStory(page, base);
-    const end = await now(page);
-    if (session) {
-      await session.send("Page.stopScreencast");
-      await session.detach();
-      session = null;
-    }
-    await Promise.all(writes);
-    assert.deepEqual(errors, []);
-    assert.equal(hash(source), sourceSha);
-    for (const [name, sha] of Object.entries(planHashes))
-      assert.equal(
-        hash(path.join(__dirname, name)),
-        sha,
-        "Recording plan changed during capture.",
-      );
-    const durationInFrames = Math.ceil((end - origin) * fps);
-    for (let i = 0; i < cues.length; i++) {
-      cues[i].endFrame = Math.min(
-        cues[i].endFrame,
-        cues[i + 1]?.startFrame || durationInFrames,
+  assert.equal(encoded.status, 0);
+  const probe = JSON.parse(
+    spawnSync(
+      "ffprobe",
+      [
+        "-v",
+        "error",
+        "-count_frames",
+        "-show_streams",
+        "-show_format",
+        "-of",
+        "json",
+        raw,
+      ],
+      { encoding: "utf8" },
+    ).stdout,
+  );
+  assert.equal(probe.streams.length, 1);
+  const video = probe.streams[0];
+  assert.equal(video.codec_type, "video");
+  assert.equal(video.width, width);
+  assert.equal(video.height, height);
+  assert.equal(video.r_frame_rate, "25/1");
+  assert.equal(Number(video.nb_read_frames), durationInFrames);
+  evidence.source.assetSha256 = hash(raw);
+  evidence.source.capturedFrames = capturedFrames;
+  fs.mkdirSync(path.join(__dirname, "public"), { recursive: true });
+  fs.copyFileSync(raw, path.join(__dirname, "public/reply-recovery.webm"));
+  fs.writeFileSync(
+    path.join(__dirname, "timeline.json"),
+    JSON.stringify(evidence, null, 2) + "\n",
+  );
+  console.log(
+    JSON.stringify(
+      {
+        asset: "public/reply-recovery.webm",
+        sha256: hash(raw),
         durationInFrames,
-      );
-      assert(cues[i].startFrame < cues[i].endFrame);
-      for (const line of cues[i].text.split("\n"))
-        assert(
-          [...line].length <= 11,
-          "Caption line exceeds 11 characters: " + line,
-        );
-    }
-    const evidence = {
-      fps,
-      width,
-      height,
-      durationInFrames,
-      cues,
-      events,
-      observedIds: ids,
-      source: {
-        prototype: path.basename(source),
-        prototypeSha256: sourceSha,
-        planSha256: planHashes,
-        recordingScriptSha256: hash(__filename),
-        mode: record ? "real CDP capture" : "UI rehearsal only",
-        camera: "fixed full viewport",
-        fault:
-          "prototype's local acknowledgement-loss simulation; no real service outage",
+        seconds: durationInFrames / fps,
+        timelineSha256: hash(path.join(__dirname, "timeline.json")),
+        work,
       },
-      pageErrors: errors,
-    };
-    fs.writeFileSync(
-      path.join(work, "events.json"),
-      JSON.stringify(evidence, null, 2) + "\n",
+      null,
+      2,
+    ),
+  );
+}
+if (encodeExisting) {
+  const evidence = JSON.parse(fs.readFileSync(path.join(work, "events.json")));
+  const captured = JSON.parse(fs.readFileSync(path.join(work, "frames.json")));
+  assert.equal(evidence.source.prototypeSha256, sourceSha);
+  assert.equal(evidence.source.mode, "real CDP capture");
+  assert.equal(evidence.fps, fps);
+  assert.equal(evidence.width, width);
+  assert.equal(evidence.height, height);
+  assert.deepEqual(evidence.source.planSha256, planHashes);
+  assert.equal(evidence.pageErrors.length, 0);
+  assert(captured.frames.length > 100);
+  encodeCaptured(evidence, captured.frames.length);
+} else
+  (async () => {
+    const bytes = fs.readFileSync(source);
+    server = http.createServer((req, res) => {
+      if (new URL(req.url, "http://localhost").pathname !== "/preview.html")
+        return res.writeHead(404).end();
+      res.writeHead(200, {
+        "Content-Type": "text/html;charset=utf-8",
+        "Cache-Control": "no-store",
+      });
+      res.end(bytes);
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const base = "http://127.0.0.1:" + server.address().port + "/preview.html";
+    browser = await chromium.launch({
+      args: [
+        "--disable-background-timer-throttling",
+        "--disable-renderer-backgrounding",
+      ],
+    });
+    const context = await browser.newContext({
+      viewport: { width, height },
+      deviceScaleFactor: 1,
+      locale: "zh-CN",
+      timezoneId: "Asia/Singapore",
+    });
+    await context.route("**/*", (route) =>
+      new URL(route.request().url()).hostname === "127.0.0.1"
+        ? route.continue()
+        : route.abort(),
     );
-    if (record) {
-      assert(frames.length > 100, "Continuous UI frames are required.");
-      const ordered = frames.slice().sort((a, b) => a.epoch_s - b.epoch_s),
-        concat = ["ffconcat version 1.0"];
-      for (let i = 0; i < ordered.length; i++) {
-        const dt = (ordered[i + 1]?.epoch_s || end) - ordered[i].epoch_s;
-        if (dt > 0)
-          concat.push(
-            "file '" + ordered[i].file + "'",
-            "option framerate 1000",
-            "duration " + dt.toFixed(6),
+    await context.addInitScript(cursor);
+    const page = await context.newPage();
+    page.setDefaultTimeout(10000);
+    page.on("pageerror", (error) => errors.push(error.message));
+    activePage = page;
+    try {
+      await runStory(page, base);
+      const end = await now(page);
+      if (session) {
+        await session.send("Page.stopScreencast");
+        await session.detach();
+        session = null;
+      }
+      await Promise.all(writes);
+      assert.equal(
+        await page.locator("[data-recovery-controls][open]").count(),
+        0,
+      );
+      assert(
+        !events.some(
+          (event) =>
+            event.event.startsWith("recovery.controls") ||
+            event.event === "connection.recover_and_query",
+        ),
+      );
+      assert.deepEqual(errors, []);
+      assert.equal(hash(source), sourceSha);
+      for (const [name, sha] of Object.entries(planHashes))
+        assert.equal(
+          hash(path.join(__dirname, name)),
+          sha,
+          "Recording plan changed during capture.",
+        );
+      const durationInFrames = Math.ceil((end - origin) * fps);
+      for (let i = 0; i < cues.length; i++) {
+        cues[i].endFrame = Math.min(
+          cues[i].endFrame,
+          cues[i + 1]?.startFrame || durationInFrames,
+          durationInFrames,
+        );
+        assert(cues[i].startFrame < cues[i].endFrame);
+        for (const line of cues[i].text.split("\n"))
+          assert(
+            [...line].length <= 11,
+            "Caption line exceeds 11 characters: " + line,
           );
       }
-      concat.push(
-        "file '" + ordered.at(-1).file + "'",
-        "option framerate 1000",
-      );
+      const evidence = {
+        fps,
+        width,
+        height,
+        durationInFrames,
+        cues,
+        events,
+        observedIds: ids,
+        source: {
+          prototype: "preview.html",
+          prototypeSha256: sourceSha,
+          planSha256: planHashes,
+          recordingScriptSha256: hash(__filename),
+          mode: record ? "real CDP capture" : "UI rehearsal only",
+          camera: "fixed full viewport",
+          fault:
+            "prototype's local acknowledgement-loss simulation; no real service outage",
+        },
+        pageErrors: errors,
+      };
       fs.writeFileSync(
-        path.join(work, "frames.ffconcat"),
-        concat.join("\n") + "\n",
-      );
-      fs.writeFileSync(
-        path.join(work, "frames.json"),
-        JSON.stringify({ origin, end, frames: ordered }, null, 2),
-      );
-      const raw = path.join(work, "reply-recovery.webm");
-      const encoded = spawnSync(
-        "ffmpeg",
-        [
-          "-y",
-          "-v",
-          "error",
-          "-f",
-          "concat",
-          "-safe",
-          "0",
-          "-i",
-          path.join(work, "frames.ffconcat"),
-          "-vf",
-          "fps=25",
-          "-frames:v",
-          String(durationInFrames),
-          "-c:v",
-          "libvpx-vp9",
-          "-b:v",
-          "0",
-          "-crf",
-          "22",
-          "-cpu-used",
-          "4",
-          "-row-mt",
-          "1",
-          "-threads",
-          "4",
-          "-pix_fmt",
-          "yuv420p",
-          "-an",
-          raw,
-        ],
-        { stdio: "inherit" },
-      );
-      assert.equal(encoded.status, 0);
-      const probe = JSON.parse(
-        spawnSync(
-          "ffprobe",
-          [
-            "-v",
-            "error",
-            "-count_frames",
-            "-show_streams",
-            "-show_format",
-            "-of",
-            "json",
-            raw,
-          ],
-          { encoding: "utf8" },
-        ).stdout,
-      );
-      assert.equal(probe.streams.length, 1);
-      const video = probe.streams[0];
-      assert.equal(video.codec_type, "video");
-      assert.equal(video.width, width);
-      assert.equal(video.height, height);
-      assert.equal(video.r_frame_rate, "25/1");
-      assert.equal(Number(video.nb_read_frames), durationInFrames);
-      evidence.source.assetSha256 = hash(raw);
-      evidence.source.capturedFrames = frames.length;
-      fs.mkdirSync(path.join(__dirname, "public"), { recursive: true });
-      fs.copyFileSync(raw, path.join(__dirname, "public/reply-recovery.webm"));
-      fs.writeFileSync(
-        path.join(__dirname, "timeline.json"),
+        path.join(work, "events.json"),
         JSON.stringify(evidence, null, 2) + "\n",
       );
-      console.log(
+      if (record) {
+        assert(frames.length > 100, "Continuous UI frames are required.");
+        const ordered = frames.slice().sort((a, b) => a.epoch_s - b.epoch_s),
+          concat = ["ffconcat version 1.0"];
+        for (let i = 0; i < ordered.length; i++) {
+          const dt = (ordered[i + 1]?.epoch_s || end) - ordered[i].epoch_s;
+          if (dt > 0)
+            concat.push(
+              "file '" + ordered[i].file + "'",
+              "option framerate 1000",
+              "duration " + dt.toFixed(6),
+            );
+        }
+        concat.push(
+          "file '" + ordered.at(-1).file + "'",
+          "option framerate 1000",
+        );
+        fs.writeFileSync(
+          path.join(work, "frames.ffconcat"),
+          concat.join("\n") + "\n",
+        );
+        fs.writeFileSync(
+          path.join(work, "frames.json"),
+          JSON.stringify({ origin, end, frames: ordered }, null, 2),
+        );
+        encodeCaptured(evidence, frames.length);
+      } else console.log("TRIAL PASSED " + work);
+    } catch (error) {
+      await activePage
+        ?.screenshot({ path: path.join(work, "failure.png") })
+        .catch(() => {});
+      fs.writeFileSync(
+        path.join(work, "failure.json"),
         JSON.stringify(
-          {
-            asset: "public/reply-recovery.webm",
-            sha256: hash(raw),
-            durationInFrames,
-            seconds: durationInFrames / fps,
-            timelineSha256: hash(path.join(__dirname, "timeline.json")),
-            work,
-          },
+          { error: error.stack, events, observedIds: ids },
           null,
           2,
         ),
       );
-    } else console.log("TRIAL PASSED " + work);
-  } catch (error) {
-    await activePage
-      ?.screenshot({ path: path.join(work, "failure.png") })
-      .catch(() => {});
-    fs.writeFileSync(
-      path.join(work, "failure.json"),
-      JSON.stringify({ error: error.stack, events, observedIds: ids }, null, 2),
-    );
-    throw error;
-  } finally {
-    if (session) await session.send("Page.stopScreencast").catch(() => {});
-    await Promise.allSettled(writes);
-    await browser.close();
-    server.close();
-  }
-})().catch((error) => {
-  console.error(error.stack);
-  process.exitCode = 1;
-});
+      throw error;
+    } finally {
+      if (session) await session.send("Page.stopScreencast").catch(() => {});
+      await Promise.allSettled(writes);
+      await browser.close();
+      server.close();
+    }
+  })().catch((error) => {
+    console.error(error.stack);
+    process.exitCode = 1;
+  });

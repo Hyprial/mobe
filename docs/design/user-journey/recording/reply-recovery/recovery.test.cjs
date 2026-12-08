@@ -58,6 +58,8 @@ async function assertOnce(p, attempt) {
   try {
     for (const width of [1440, 390]) {
       for (const scenario of [
+        "automatic",
+        "comment-actions",
         "lost-ack",
         "not-written",
         "unverifiable",
@@ -86,7 +88,115 @@ async function assertOnce(p, attempt) {
           "模拟连接控件必须可见",
         );
         assert.equal((await state(p)).viewer, "zhou");
-        if (scenario === "draft") {
+        if (scenario === "automatic") {
+          await compose(p);
+          await submit(p);
+          const attempt = (await state(p)).attempts[id];
+          assert.equal(attempt.status, "pending");
+          assert.equal(
+            await p.locator('input[aria-label="续写这段对话"]').inputValue(),
+            text,
+          );
+          assert.equal(
+            await article(p)
+              .locator("[data-recovery-status] strong")
+              .innerText(),
+            "连接中断，正在等待确认",
+          );
+          await p.waitForFunction(
+            () =>
+              MobeReplyRecovery.snapshot().attempts["film5-initial-post"]
+                .status === "sent",
+            null,
+            { timeout: 11000 },
+          );
+          assert.equal((await state(p)).attempts[id].id, attempt.id);
+          await assertOnce(p, attempt);
+          assert.equal(
+            await article(p).locator("[data-recovery-status]").count(),
+            0,
+          );
+          await p.reload();
+          await assertOnce(p, attempt);
+        } else if (scenario === "comment-actions") {
+          await mode(p, "normal");
+          await compose(p);
+          await submit(p);
+          const attempt = (await state(p)).attempts[id];
+          const row = article(p).locator(
+            '.feed-reply[data-message-id="' + attempt.messageId + '"]',
+          );
+          for (const action of ["reply", "share", "like", "save"])
+            assert.equal(
+              await row
+                .locator('[data-comment-action="' + action + '"]')
+                .count(),
+              1,
+            );
+          await row.locator("[data-comment-action=like]").click();
+          await row.locator("[data-comment-action=save]").click();
+          await p.reload();
+          assert.equal(
+            await row
+              .locator("[data-comment-action=like]")
+              .getAttribute("aria-pressed"),
+            "true",
+          );
+          assert.equal(
+            await row
+              .locator("[data-comment-action=save]")
+              .getAttribute("aria-pressed"),
+            "true",
+          );
+          for (const label of ["我赞过的", "我的收藏"]) {
+            await p.locator('summary[aria-label="筛选"]').click();
+            await p.getByRole("button", { name: label, exact: true }).click();
+            assert.equal(await article(p).count(), 1);
+          }
+          await row.locator("[data-comment-action=share]").click();
+          const link = await p
+            .locator('textarea[aria-label="分享链接"]')
+            .inputValue();
+          const url = new URL(link);
+          assert.equal(url.searchParams.get("comment"), attempt.messageId);
+          await p
+            .getByRole("button", { name: "关闭分享", exact: true })
+            .click();
+          const target = await ctx.newPage();
+          await target.goto(link);
+          await target.locator("[data-comment-focused]").waitFor();
+          assert.equal(
+            await target
+              .locator("[data-comment-focused]")
+              .getAttribute("data-message-id"),
+            attempt.messageId,
+          );
+          assert.equal(
+            await target
+              .locator("[data-comment-focused] .message-quote")
+              .count(),
+            0,
+          );
+          await target
+            .locator("[data-comment-focused] [data-comment-action=reply]")
+            .click();
+          assert.equal(
+            await target
+              .locator('[aria-label="续写引用"] .message-quote-text')
+              .count(),
+            0,
+          );
+          await target
+            .locator('input[aria-label="续写这段对话"]')
+            .fill("接着这条评论再问一句。");
+          await submit(target);
+          const follow = (await state(target)).attempts[id];
+          const snap = await target.evaluate(() => MobeAliceFeed.snapshot());
+          assert.equal(
+            snap.threads.design.find((m) => m.id === follow.messageId).quote.id,
+            attempt.messageId,
+          );
+        } else if (scenario === "draft") {
           await compose(p, "还没有发送的草稿");
           await p.reload();
           assert.equal(
@@ -210,11 +320,9 @@ async function assertOnce(p, attempt) {
             assert.equal(attempt.status, "sent");
             await assertOnce(p, attempt);
             assert.equal(
-              (
-                await article(p).locator("[data-recovery-status]").innerText()
-              ).includes(text),
-              false,
-              "已确认状态不得复写评论正文",
+              await article(p).locator("[data-recovery-status]").count(),
+              0,
+              "已确认后移除状态框",
             );
           } else {
             assert.equal(attempt.status, "pending");

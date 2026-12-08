@@ -2,42 +2,42 @@
   "fps": 25,
   "width": 1920,
   "height": 1080,
-  "durationInFrames": 1151,
+  "durationInFrames": 1002,
   "cues": [
     {
       "id": "context",
-      "startFrame": 10,
-      "endFrame": 85,
+      "startFrame": 11,
+      "endFrame": 86,
       "text": "小周想补充\n原型检查内容。"
     },
     {
       "id": "pending",
-      "startFrame": 269,
-      "endFrame": 369,
+      "startFrame": 277,
+      "endFrame": 337,
       "text": "发送结果待确认，\n原文仍然保留。"
     },
     {
       "id": "refresh",
-      "startFrame": 411,
-      "endFrame": 511,
+      "startFrame": 337,
+      "endFrame": 437,
       "text": "刷新后回到原帖，\n待确认记录还在。"
     },
     {
       "id": "confirmed",
-      "startFrame": 654,
-      "endFrame": 754,
-      "text": "恢复连接后核查，\n这条回复已发送。"
+      "startFrame": 537,
+      "endFrame": 637,
+      "text": "连接恢复后，\n确认这条回复已发送。"
     },
     {
       "id": "same-reply",
-      "startFrame": 785,
-      "endFrame": 885,
+      "startFrame": 661,
+      "endFrame": 761,
       "text": "核查找回原回复，\n没有重复发送。"
     },
     {
       "id": "group",
-      "startFrame": 945,
-      "endFrame": 1070,
+      "startFrame": 796,
+      "endFrame": 921,
       "text": "群里仍是同一条，\n引用原来的小结。"
     }
   ],
@@ -45,8 +45,8 @@
     {
       "event": "source_recap.visible",
       "actor": "小周",
-      "t": 0.02568221092224121,
-      "frame": 1,
+      "t": 0.05159306526184082,
+      "frame": 2,
       "box": {
         "x": 750,
         "y": 647.375,
@@ -59,50 +59,50 @@
     {
       "event": "source_recap.open_post",
       "actor": "小周",
-      "t": 3.3351821899414062,
-      "frame": 84,
+      "t": 3.3762929439544678,
+      "frame": 85,
       "box": {
         "x": 1367,
         "y": 721.296875,
         "width": 91,
         "height": 36
       },
-      "endFrame": 85
+      "endFrame": 86
     },
     {
       "event": "post.visible",
       "actor": "小周",
-      "t": 3.380582094192505,
-      "frame": 85,
+      "t": 3.41929292678833,
+      "frame": 86,
       "box": {
         "x": 742,
         "y": 107,
         "width": 736,
-        "height": 273.78125
+        "height": 261.78125
       },
       "postId": "film5-initial-post"
     },
     {
       "event": "reply.compose.open",
       "actor": "小周",
-      "t": 5.335182189941406,
-      "frame": 134,
+      "t": 5.37639307975769,
+      "frame": 135,
       "box": {
         "x": 790,
         "y": 209.390625,
         "width": 51.234375,
         "height": 36
       },
-      "endFrame": 135
+      "endFrame": 136
     },
     {
       "event": "reply.input.begin",
       "actor": "小周",
-      "t": 5.377182245254517,
-      "frame": 135,
+      "t": 5.41929292678833,
+      "frame": 136,
       "box": {
         "x": 818,
-        "y": 373.78125,
+        "y": 361.78125,
         "width": 602,
         "height": 36
       },
@@ -111,11 +111,11 @@
     {
       "event": "reply.input.complete",
       "actor": "小周",
-      "t": 6.955082178115845,
-      "frame": 174,
+      "t": 7.018893003463745,
+      "frame": 176,
       "box": {
         "x": 818,
-        "y": 373.78125,
+        "y": 361.78125,
         "width": 602,
         "height": 36
       },
@@ -124,124 +124,108 @@
     {
       "event": "reply.send",
       "actor": "小周",
-      "t": 10.334182262420654,
-      "frame": 259,
+      "t": 10.37609314918518,
+      "frame": 260,
       "box": {
         "x": 1428,
-        "y": 373.78125,
+        "y": 361.78125,
         "width": 36,
         "height": 36
       },
-      "endFrame": 260
+      "endFrame": 261
     },
     {
       "event": "reply.pending.visible",
       "actor": "小周",
-      "t": 10.375882148742676,
-      "frame": 260,
+      "t": 10.715492963790894,
+      "frame": 268,
       "box": {
-        "x": 800,
-        "y": 371.78125,
-        "width": 670,
-        "height": 124.78125
+        "x": 804,
+        "y": 361.78125,
+        "width": 662,
+        "height": 44
       },
-      "submissionId": "submit-976ca6aa-2e94-4664-8461-f980154acd35",
-      "messageId": "reply-submit-976ca6aa-2e94-4664-8461-f980154acd35",
+      "submissionId": "submit-b9d100e2-c63d-4866-8d6a-85c829675eef",
+      "messageId": "reply-submit-b9d100e2-c63d-4866-8d6a-85c829675eef",
       "text": "明早过原型时，也看一下共享记忆怎么更新。",
       "authoritativeWritten": true
     },
     {
       "event": "page.refresh",
       "actor": "小周",
-      "t": 16.01208209991455,
-      "frame": 401,
+      "t": 13.04239296913147,
+      "frame": 327,
       "box": null,
-      "submissionId": "submit-976ca6aa-2e94-4664-8461-f980154acd35",
+      "submissionId": "submit-b9d100e2-c63d-4866-8d6a-85c829675eef",
       "postId": "film5-initial-post"
     },
     {
       "event": "reply.pending_restored.visible",
       "actor": "小周",
-      "t": 16.070682287216187,
-      "frame": 402,
+      "t": 13.112893104553223,
+      "frame": 328,
       "box": {
-        "x": 800,
-        "y": 371.78125,
-        "width": 670,
-        "height": 124.78125
+        "x": 804,
+        "y": 361.78125,
+        "width": 662,
+        "height": 44
       },
-      "submissionId": "submit-976ca6aa-2e94-4664-8461-f980154acd35",
-      "messageId": "reply-submit-976ca6aa-2e94-4664-8461-f980154acd35",
+      "submissionId": "submit-b9d100e2-c63d-4866-8d6a-85c829675eef",
+      "messageId": "reply-submit-b9d100e2-c63d-4866-8d6a-85c829675eef",
       "text": "明早过原型时，也看一下共享记忆怎么更新。",
       "viewer": "zhou",
       "postId": "film5-initial-post"
     },
     {
-      "event": "recovery.controls.open",
+      "event": "connection.auto_recovery.wait",
       "actor": "小周",
-      "t": 23.343382120132446,
-      "frame": 584,
+      "t": 13.150793075561523,
+      "frame": 329,
       "box": {
-        "x": 1012.4375,
-        "y": -0.5,
-        "width": 82.890625,
+        "x": 804,
+        "y": 361.78125,
+        "width": 662,
         "height": 44
       },
-      "endFrame": 585
+      "submissionId": "submit-b9d100e2-c63d-4866-8d6a-85c829675eef",
+      "recoveryDelayMs": 8000,
+      "userTriggered": false
     },
     {
-      "event": "connection.recover_and_query",
+      "event": "reply.sent_toast.visible",
       "actor": "小周",
-      "t": 25.343981981277466,
-      "frame": 634,
+      "t": 21.10779309272766,
+      "frame": 528,
       "box": {
-        "x": 771.328125,
-        "y": 207.5,
-        "width": 308,
-        "height": 44
+        "x": 909.3984375,
+        "y": 941.609375,
+        "width": 101.203125,
+        "height": 38.390625
       },
-      "endFrame": 635
-    },
-    {
-      "event": "recovery.controls.close",
-      "actor": "小周",
-      "t": 25.727182149887085,
-      "frame": 644,
-      "box": {
-        "x": 1006.515625,
-        "y": -0.5,
-        "width": 82.890625,
-        "height": 44
-      },
-      "endFrame": 645
-    },
-    {
-      "event": "reply.sent.visible",
-      "actor": "小周",
-      "t": 25.766682147979736,
-      "frame": 645,
-      "box": {
-        "x": 800,
-        "y": 482.171875,
-        "width": 670,
-        "height": 46.390625
-      },
-      "submissionId": "submit-976ca6aa-2e94-4664-8461-f980154acd35",
-      "messageId": "reply-submit-976ca6aa-2e94-4664-8461-f980154acd35",
+      "submissionId": "submit-b9d100e2-c63d-4866-8d6a-85c829675eef",
+      "messageId": "reply-submit-b9d100e2-c63d-4866-8d6a-85c829675eef",
       "status": "sent"
+    },
+    {
+      "event": "reply.sent_toast.dismissed",
+      "actor": "小周",
+      "t": 23.948792934417725,
+      "frame": 599,
+      "box": null,
+      "messageId": "reply-submit-b9d100e2-c63d-4866-8d6a-85c829675eef"
     },
     {
       "event": "reply.original.visible",
       "actor": "小周",
-      "t": 31.0344820022583,
-      "frame": 776,
+      "t": 26.056792974472046,
+      "frame": 652,
       "box": {
         "x": 800,
-        "y": 359.78125,
+        "y": 347.78125,
         "width": 670,
-        "height": 110.390625
+        "height": 98.390625
       },
-      "messageId": "reply-submit-976ca6aa-2e94-4664-8461-f980154acd35",
+      "messageId": "reply-submit-b9d100e2-c63d-4866-8d6a-85c829675eef",
       "text": "明早过原型时，也看一下共享记忆怎么更新。",
       "quoteId": "seed:design:11",
       "author": "me",
@@ -250,44 +234,44 @@
     {
       "event": "reply.open_conversation",
       "actor": "小周",
-      "t": 37.360082149505615,
-      "frame": 935,
+      "t": 31.374992847442627,
+      "frame": 785,
       "box": {
         "x": 1376,
         "y": 209.390625,
         "width": 94,
         "height": 36
       },
-      "endFrame": 936
+      "endFrame": 786
     },
     {
       "event": "conversation.same_reply.visible",
       "actor": "小周",
-      "t": 37.432981967926025,
-      "frame": 936,
+      "t": 31.44869303703308,
+      "frame": 787,
       "box": {
         "x": 750,
         "y": 815.671875,
         "width": 720,
         "height": 128.375
       },
-      "messageId": "reply-submit-976ca6aa-2e94-4664-8461-f980154acd35",
-      "submissionId": "submit-976ca6aa-2e94-4664-8461-f980154acd35",
+      "messageId": "reply-submit-b9d100e2-c63d-4866-8d6a-85c829675eef",
+      "submissionId": "submit-b9d100e2-c63d-4866-8d6a-85c829675eef",
       "quoteId": "seed:design:11",
       "text": "明早过原型时，也看一下共享记忆怎么更新。"
     },
     {
       "event": "recording.end",
       "actor": "小周",
-      "t": 46.01208209991455,
-      "frame": 1151,
+      "t": 40.04079294204712,
+      "frame": 1002,
       "box": {
         "x": 750,
         "y": 815.671875,
         "width": 720,
         "height": 128.375
       },
-      "messageId": "reply-submit-976ca6aa-2e94-4664-8461-f980154acd35",
+      "messageId": "reply-submit-b9d100e2-c63d-4866-8d6a-85c829675eef",
       "quoteId": "seed:design:11"
     }
   ],
@@ -296,23 +280,29 @@
     "postId": "film5-initial-post",
     "sourceMessageId": "seed:design:11",
     "conv": "design",
-    "submissionId": "submit-976ca6aa-2e94-4664-8461-f980154acd35",
-    "messageId": "reply-submit-976ca6aa-2e94-4664-8461-f980154acd35",
+    "submissionId": "submit-b9d100e2-c63d-4866-8d6a-85c829675eef",
+    "messageId": "reply-submit-b9d100e2-c63d-4866-8d6a-85c829675eef",
     "author": "me"
   },
   "source": {
     "prototype": "preview.html",
-    "prototypeSha256": "8b60b4a1153e61266d7b8df9e2e97c1c4bd5ed80056bd48ebd1ca4678e8bcaa1",
+    "prototypeSha256": "43a19c05f99de32f11e33bf24e742d63833c7ee10e7c8297ba876f59fb935267",
     "planSha256": {
-      "journey.yaml": "94102260ec33904d798fac5bd9d9929e25f990a6b475622e2a842013c09dcb2d",
-      "SCRIPT.md": "f2c81e6fac115a3716ad32c08cc82e3a44610e19d94e17ce0a45e4352471d7b4"
+      "journey.yaml": "23f87949499f8d8f6614702752c9c6ff6cdd1258ea44eaaa62d435be2f5851d7",
+      "SCRIPT.md": "c67e8a410c60dd7a8d2f7ad1ee94593cc13232f8e05c1099ad4cb0e580437039"
     },
-    "recordingScriptSha256": "fac8d2d85d5c6fe725787b2179dad66dad8ffe9147aea64cba3766781cb4867e",
+    "recordingScriptSha256": "99140498a60e6b2b1ce7a070275ae9226ce4afe6495a8c0efbffcc7260229cb2",
     "mode": "real CDP capture",
     "camera": "fixed full viewport",
     "fault": "prototype's local acknowledgement-loss simulation; no real service outage",
-    "assetSha256": "a41bbbd0d3a109718579e77f6ecf743f0ef65a0afd7d46574b87b7e4f31630f6",
-    "capturedFrames": 1171
+    "captureScriptSha256": "10cb632018bde938315a620eed563a8cd2357d7459be951c72fadd8f229001ba",
+    "encoding": {
+      "filter": "fps=25,tpad=stop_mode=clone:stop_duration=0.1",
+      "frameLimit": 1002,
+      "retimed": false
+    },
+    "assetSha256": "524f4da78a726ed973eeb15eaf95fe952549ec2cd1a54b538c17f0bddaaa7fdf",
+    "capturedFrames": 1128
   },
   "pageErrors": []
 }
