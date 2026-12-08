@@ -114,7 +114,7 @@ def test_installed_display_name_delivery_after_receiver_restart(
     assert not first.duplicate
     if reason is not None:
         assert reason in first.message
-    if scenario == "empty":
+    if reason == NO_USER_AGENT_TARGET_MESSAGE:
         assert first.message == NO_USER_AGENT_TARGET_MESSAGE
         assert "user proxy" not in first.message and "user-proxy" not in first.message
 
@@ -237,7 +237,7 @@ def uid_relay(selected_peer):
     ("named_relay", "om-route-1"),
     ("uid_relay", "posted-1"),
 ])
-def test_slow_post_and_concurrent_retry_share_one_native_receipt(fixture, native_id, request, monkeypatch, actor_host):
+def test_concurrent_retry_only_posts_once_when_the_receiver_claims_the_delivery(fixture, native_id, request, monkeypatch, actor_host):
     app, gateway, delivery = request.getfixturevalue(fixture)
     entered, release = threading.Event(), threading.Event()
     submit = Mock(wraps=gateway.send_chat)
@@ -251,7 +251,8 @@ def test_slow_post_and_concurrent_retry_share_one_native_receipt(fixture, native
     actor = UserDeliveryActor(_receiver(app), actor_host=actor_host)
     try:
         assert actor.admit(delivery) is AdmissionResult.ACCEPTED
-        assert entered.wait(4)
+        if native_id is not None:
+            assert entered.wait(4)
         assert actor.receipt(delivery.attempt_id, sender=SENDER) is None
         assert actor.admit(replace(delivery, attempt_id="retry")) is AdmissionResult.ACCEPTED
     finally:
@@ -259,6 +260,11 @@ def test_slow_post_and_concurrent_retry_share_one_native_receipt(fixture, native
         assert actor.close(5)
 
     first = actor.receipt(delivery.attempt_id, sender=SENDER)
+    if native_id is None:
+        assert first is None and actor.receipt("retry", sender=SENDER) is None
+        assert not entered.is_set()
+        submit.assert_not_called()
+        return
     assert first is not None and first.accepted and first.native_message_id == native_id
     assert actor.receipt("retry", sender=SENDER) == replace(first, duplicate=True)
     submit.assert_called_once()
