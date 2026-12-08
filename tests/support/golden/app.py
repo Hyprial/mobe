@@ -76,7 +76,7 @@ from mobe.core.domain.cells.user_agent import CREATED, PRESENT, run_user_agent_e
 from mobe.core.domain.cells.user_agent.local_target import bind_local_user_target
 from mobe.core.runtime.ports.interface import UserDeliveryRequest, UserDeliveryResult
 from mobe.core.domain.cells.kinds.agent import addressing
-from mobe.identity import AgentConfig, org_space_name
+from mobe.identity import AgentConfig, HomeBinding, OIDC_IDENTITY_MODE, org_space_name, write_settings_identity
 from mobe.kernel import canonical_agent_uri
 from mobe.core.app.daemon_wiring import daemon_dependencies
 from tests.support.golden.snapshot import Golden
@@ -440,6 +440,7 @@ def build_golden_daemon(
     links: bool = True,
     id_form: bool = False,
     user_agent: bool = False,
+    bound_issuer: str | None = None,
     node: str = NODE,
 ) -> GoldenDaemon:
     """Assemble one isolated golden daemon; the caller closes ``app``.
@@ -468,14 +469,21 @@ def build_golden_daemon(
     )
     home = tmp_path / "home"
     _write_home(home)
+    if bound_issuer is not None:
+        monkeypatch.delenv("MOBE_OWNER", raising=False)
+        monkeypatch.delenv("MOBE_USER_ID", raising=False)
+        write_settings_identity(
+            OWNER, mode=OIDC_IDENTITY_MODE, issuer=bound_issuer, user_id=OWNER_UID,
+            home_account=HomeBinding(bound_issuer, OWNER_UID, OWNER), mobe_home=home,
+        )
     (tmp_path / "work").mkdir(exist_ok=True)
     state = home / "state"
     app = DaemonApplication(
         state_dir=state,
         socket_path=state / "daemon.sock",
         node_id=node,
-        owner=OWNER,
-        user_id=OWNER_UID,
+        owner=OWNER if bound_issuer is None else None,
+        user_id=OWNER_UID if bound_issuer is None else None,
         mobe_home=home,
         **daemon_dependencies(),
     )

@@ -112,3 +112,31 @@ def test_public_send_cannot_select_the_internal_uid_path(golden_daemon, monkeypa
     assert answer["deliveries"][0]["target"] == TARGET
     assert booted.daemon.user_delivery.requests or not answer["ok"]
     assert not booted.app._inbox.pending_messages(TARGET)
+
+
+@pytest.mark.parametrize("legacy_agent", [False, True])
+def test_pending_uid_receipts_survive_binding_loss_and_retry_eviction(golden_daemon, monkeypatch, legacy_agent):
+    from mobe.core.domain.messaging.conversations.record import recorder as recorder_module
+
+    booted = boot(golden_daemon, monkeypatch, user_agent=legacy_agent)
+    app = booted.app
+    settings = _pin(app, monkeypatch)
+    settle(booted)
+    ids = {
+        app._send_local_user_message(TARGET, {**_params(key), "from": f"adapter:lark:{ADAPTER}"})["messageId"]
+        for key in ("before-logout-a", "before-logout-b")
+    }
+    monkeypatch.setattr(recorder_module, "OBSERVER_RETRY_MAX", 1)
+    original = settings.read_bytes()
+    with monkeypatch.context() as unbound:
+        unbound.setattr(app, "user_id", "ou_" + "d" * 32)
+        settings.write_text("{}")
+        for _ in range(recorder_module.OBSERVER_ATTEMPT_MAX + 2):
+            booted.recorder.run_once()
+            assert {row.message_id for row in app._inbox.pending_messages(TARGET)} == ids
+            assert len(booted.recorder._observe_retry) <= 1
+
+    settings.write_bytes(original)
+    settle(booted)
+    assert not app._inbox.pending_messages(TARGET)
+    assert not booted.recorder._observe_retry

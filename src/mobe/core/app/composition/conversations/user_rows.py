@@ -26,7 +26,9 @@ Decision notes (UA2, 2026-11-18):
   (UA2b item 5), so one failed ack is retried instead of being left to the
   TTL.  A daemon still restoring refuses ``message.ack`` the same way.
 - UA2b item 6: replay remains open while the owner's legacy agent is restoring.
-  Pending uid rows can be acknowledged during that interval.
+  Pending uid rows can be acknowledged during that interval. A pending UID
+  row without a verified binding keeps replay open across an eviction. Only
+  recipient names participate in that check; they confer no authority to ack.
 """
 
 from __future__ import annotations
@@ -38,7 +40,7 @@ from mobe.core.domain.cells.user_agent.local_target import (
     bind_local_user_target,
     hold_unpushed_placeholder,
 )
-from mobe.kernel import canonical_user_uri, is_user_id_segment
+from mobe.kernel import canonical_user_uri, is_user_id_segment, parse_user_uri
 
 __all__ = ["UserRowConsumer"]
 
@@ -58,23 +60,36 @@ class UserRowConsumer:
 
     def awaiting(self) -> tuple[frozenset[str], bool]:
         if not self._app.owner:
-            return frozenset(), True
+            return frozenset(), False
         legacy = self._principal()
         uid = self._app._bound_inbox_uid()
         principals = {legacy, canonical_user_uri(uid) if uid else None} - {None}
+        complete = True
+        if uid is None or legacy is None:
+            owner_recipient = canonical_user_uri(self._app.owner)
+            complete = not any(
+                (legacy is None and recipient == owner_recipient)
+                or (uid is None and is_user_id_segment(parse_user_uri(recipient) or ""))
+                for recipient, _ in self._app._inbox.pending_recipient_counts()
+            )
         return frozenset(
             message.message_id for principal in principals
             for message in self._app._inbox.pending_messages(principal)
-        ), legacy is not None
+        ), complete
 
-    def recorded(self, row: InteractionRow, *, intact: bool) -> None:
+    def recorded(self, row: InteractionRow, *, intact: bool) -> bool | None:
         message = row.message
         principal = message.recipient
-        if row.source != SOURCE_INBOX or not principal.startswith("user:"):
+        subject = parse_user_uri(principal)
+        if row.source != SOURCE_INBOX or subject is None:
             return
-        subject = principal.removeprefix("user:")
         if is_user_id_segment(subject):
-            if subject != self._app._bound_inbox_uid() or not intact:
+            if not intact:
+                return
+            uid = self._app._bound_inbox_uid()
+            if uid is None:
+                return False
+            if subject != uid:
                 return
         elif principal != self._principal() or (
             not intact and not hold_unpushed_placeholder(self._app, message.message_id)
