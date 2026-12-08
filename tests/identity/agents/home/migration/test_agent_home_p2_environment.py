@@ -29,60 +29,10 @@ from mobe.core.domain.cells.kinds.agent.runtime.context import (
 )
 from mobe.core.runtime.harness.worker_channel import build_worker_channel
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
-from mobe.cli.commands.common import support as _cli_support
-from mobe.cli.commands.common.services import get_services as _cli_get_services
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
 from tests.support.identity.tool_profile import TEST_TOOL_PROFILE
 
 _FORGEJO_HOST = urlsplit(_FORGEJO_GIT_URL).hostname
-
-
-def test_cli_runtime_context_environment_preserves_validated_projection_mode(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    projection = {
-        "ok": True,
-        "mode": "agent-home-p2",
-        "environment": {"HOME": str(tmp_path / "tool-home")},
-        "projectionRoot": str(tmp_path / "projection"),
-        "nativeRoot": str(tmp_path / "native"),
-        "sessionRoot": str(tmp_path / "sessions"),
-    }
-    monkeypatch.setattr(_cli_support, "_daemon_request", lambda method, params, **kw: {"projection": projection})
-
-    environment = _cli_get_services()._runtime_context_environment(
-        name="worker", harness="pi", cwd=tmp_path, json_output=False
-    )
-    full_projection = _cli_get_services()._runtime_context_environment(
-        name="worker",
-        harness="pi",
-        cwd=tmp_path,
-        json_output=False,
-        include_projection=True,
-    )
-
-    assert environment == projection["environment"]
-    assert full_projection == projection
-    assert full_projection is not projection
-
-
-def test_cli_runtime_context_environment_rejects_relative_projection_roots(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    projection = {
-        "ok": True,
-        "mode": "agent-home-p2",
-        "environment": {"HOME": str(tmp_path / "tool-home")},
-        "projectionRoot": "relative-projection",
-        "nativeRoot": str(tmp_path / "native"),
-        "sessionRoot": str(tmp_path / "sessions"),
-    }
-    monkeypatch.setattr(_cli_support, "_daemon_request", lambda method, params, **kw: {"projection": projection})
-
-    with pytest.raises(_cli_get_services().CliError, match="invalid agent runtime projectionRoot"):
-        _cli_get_services()._runtime_context_environment(
-            name="worker", harness="pi", cwd=tmp_path, json_output=False
-        )
 
 
 def _config(root: Path) -> Path:
