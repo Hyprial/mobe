@@ -38,11 +38,14 @@
  *   daemon instead.
  * - No ＋ button means not offered (GUI rework F, critic-486 m8, 2026-12-09):
  *   the shell draws no ＋ while a composition reaches no destination through
- *   it, and in the preview composition that is now every scenario (新对话,
- *   新建群聊 and 创建 Agent offer no entry until their slices take them over,
- *   and no organization or Agent source is injected). The guard answers
- *   `false` without opening a menu that does not exist. It still fails a j5,
- *   j6, j7 or linked phase the moment a ＋ menu offers 邀请成员 again.
+ *   it. That is the case in the form these gates open (measured, both
+ *   entries): 新对话, 新建群聊 and 创建 Agent offer no entry until their
+ *   slices take them over, and the `mobeScenario=default` page injects no
+ *   organization or Agent source. The same development server opened without
+ *   the scenario parameter does reach 通讯录 and draws ＋ with that one
+ *   entry. The guard answers `false` without opening a menu that does not
+ *   exist. It still fails a j5, j6, j7 or linked phase the moment a ＋ menu
+ *   offers 邀请成员 again.
  * - The final shell (GUI rework F, 2026-12-09): the main navigation tabs are
  *   gone, so the ready signal is the shell's own frame
  *   `.app-frame[data-shell-page="chat"]`, and the way from 用户设置 back to the
@@ -171,7 +174,7 @@ export async function verifySharedViews(feature) {
           const orgJourney = !organisationEntry
             ? 'not part of this journey'
             : organisationEntryState === 'no ＋ button'
-              ? 'not reachable in the preview composition: the shell draws no ＋ button, because no destination can be reached through it (the preview composition injects no organization or Agent source and the placeholder pages offer no entry)'
+              ? 'not reachable in the preview composition: the shell draws no ＋ button on this page, because no destination can be reached through it (the mobeScenario=default page injects no organization or Agent source and the placeholder pages offer no entry)'
               : 'not reachable in the preview composition: the ＋ menu offers no 邀请成员, because the preview composition injects no organization source';
           const chatJourney = (feature === 'j3' || feature === 'linked') ? await checkChat(page) : 'not part of this journey';
           assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no root horizontal overflow');
