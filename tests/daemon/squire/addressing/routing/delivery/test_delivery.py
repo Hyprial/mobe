@@ -24,6 +24,7 @@ from mobe.core.edge.adapters.transport.transport import ZenohConfig, ZenohTransp
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
 from tests.support.golden.app import golden_daemon as golden_daemon
 from tests.support.identity.cell_runtime import owner_authority
+from tests.support.user_cell.serving import selected_peer as selected_peer
 
 from ..support import (
     FakeInbox,
@@ -342,35 +343,21 @@ def test_display_sender_cannot_fake_message_structure(sender: str, shown: str) -
         pytest.param("x" * 300, id="over-long"),
     ],
 )
-def test_another_owners_message_is_posted_through_the_user_agent_cell_attributed(
-    golden_daemon, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sender: str
-) -> None:
-    """I7a: the receiver's owner push posts to the user agent cell's chat.
+def test_selected_device_attributes_a_remote_message(selected_peer, monkeypatch, sender):
+    from mobe.core.app.application.messaging.inbox_surface.send_targets.user import push_owner_copy
 
-    Whatever the sender string, the chat line names it only through
-    ``display_sender``, so it cannot fake the message structure.
-    """
+    peer = selected_peer
+    messages = []
+    post = peer.gateway.send_chat
 
-    from tests.daemon.conversations.user_target.user_target_support import boot_with_user_agent
-    from tests.support.golden.app import ADAPTER
-    from tests.support.identity.cell_push import bind_user_agent
+    def record(chat, text, *, idempotency_key):
+        messages.append((chat, text))
+        return post(chat, text, idempotency_key=idempotency_key)
 
-    booted = boot_with_user_agent(golden_daemon, monkeypatch)
-    app = booted.app
-    bind_user_agent(app, ADAPTER)
-    receiver = ReceiverUserDelivery(
-        node_id=app.node_id,
-        owns=app._accepts_owner_copy,
-        ledger=UserDeliveryLedger(tmp_path / "user-deliveries.json"),
-        owner_push=app._push_owner_copy,
-    )
-    request = replace(_request(owner=app.owner), sender=sender)
-
-    result = receiver.handle(request)
-
-    assert result.accepted
-    [(_chat, text, _key)] = booted.daemon.gateway.calls
-    assert text == f"转述自 {display_sender(sender)}：\n\n{request.message}"
+    monkeypatch.setattr(peer.gateway, "send_chat", record)
+    request = replace(peer.request("attributed"), owner=peer.app._bound_inbox_uid(), sender=sender)
+    assert push_owner_copy(peer.app, request).accepted
+    assert messages == [("fixture-private", f"转述自 {display_sender(sender)}：\n\n{request.message}")]
 
 
 def test_daemon_generated_user_alert_defaults_to_the_verified_owner(

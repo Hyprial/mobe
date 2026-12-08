@@ -6,16 +6,13 @@ import json
 import re
 from pathlib import Path
 
-from mobe.core.edge.adapters.platform.lark.outbound.sdk_base import LarkSdkError
 from mobe.core.edge.adapters.storage.user_delivery.ledger import UserDeliveryLedger
-from mobe.core.runtime.ports.interface import UserDeliveryRequest
 from mobe.core.domain.cells.user_agent import is_user_agent
-from mobe.core.domain.messaging.user_delivery.receiver import ReceiverUserDelivery
 from mobe.identity import UserStore, read_home_binding
 from tests.daemon.acceptance.acceptance_support import session
 from tests.daemon.conversations.bypass.bypass_support import stored
 from tests.support.golden.app import (
-    ADAPTER,
+    FROZEN_MS,
     ALPHA,
     OWNER,
     OWNER_USER,
@@ -23,7 +20,7 @@ from tests.support.golden.app import (
     close_golden_daemon,
     release_determinism,
 )
-from tests.support.identity.cell_push import bind_user_agent, edit_gateway, fail_chats
+from tests.support.identity.cell_push import edit_gateway
 
 from .historical_delivery import archive, check_archived_bodies, install_databases, install_segments
 from .installed_home import installed_grants, installed_identity
@@ -113,71 +110,30 @@ def _check_delivered(app) -> None:
     )
 
 
-def unknown_installation(booted, monkeypatch) -> None:
+def unknown_installation(booted) -> None:
+    """Reopen the original unknown receipt emitted by the pinned UC01 installation."""
     app = booted.app
-    bind_user_agent(app, ADAPTER)
-    fail_chats(
-        booted.daemon.gateway,
-        monkeypatch,
-        {"oc_dm_chat": LarkSdkError("no message id")},
-    )
+    sample = json.loads((SAMPLES / "unknown.json").read_text(encoding="utf-8"))
+    request = sample["request"]
     path = app.mobe_home / "state" / "user-deliveries.json"
-    request = UserDeliveryRequest(
-        message_id="m-uc01-unknown",
-        idempotency_key="uc01-unknown",
-        owner=OWNER,
-        sender="agent:peer:node-2:helper",
-        message="sample",
-        conversation_id="conv-uc01-unknown",
-    )
-    first = ReceiverUserDelivery(
-        node_id=app.node_id,
-        owns=app._accepts_owner_copy,
-        ledger=UserDeliveryLedger(path),
-        owner_push=app._push_owner_copy,
-    )
-    result = first.handle(request)
-    reopened = UserDeliveryLedger(path)
-    assert (
-        reopened.by_message_id(request.message_id)
-        == result
-        == reopened.get(request.idempotency_key)
-    )
-    replay = ReceiverUserDelivery(
-        node_id=app.node_id,
-        owns=app._accepts_owner_copy,
-        ledger=reopened,
-        owner_push=app._push_owner_copy,
-    ).handle(request)
-    [push] = booted.logs.named("send.user_push")
-    assert (
-        push["messageId"]
-        == replay.message_id
-        == result.message_id
-        == request.message_id
-    )
-    check_sample(
-        "unknown",
-        {
-            "request": {
-                "from": request.sender,
-                "target": OWNER_USER,
-                "conversationId": request.conversation_id,
-                "idempotencyKey": request.idempotency_key,
-                "messageId": request.message_id,
-            },
-            "receipt": {
-                "accepted": result.accepted,
-                "code": result.code,
-                "definitelyNotSent": result.definitely_not_sent,
-                "nativeMessageId": result.native_message_id,
-                "replayDuplicate": replay.duplicate,
-            },
-            "pushAttempts": len(booted.daemon.gateway.calls),
-            "perTarget": push["targets"],
-            "queueTables": sorted(stored(app, result.message_id)),
-        },
-    )
+    assert not path.exists()
+    original = (SAMPLES / "unknown-install" / path.name).read_bytes()
+    with path.open("xb") as stream:
+        stream.write(original)
+    ledger = UserDeliveryLedger(path, clock_ms=lambda: FROZEN_MS)
+    receipt = ledger.get(request["idempotencyKey"])
+    assert receipt and ledger.by_message_id(request["messageId"]) == receipt
+    assert receipt.message_id == request["messageId"]
+    assert {
+        "accepted": receipt.accepted,
+        "code": receipt.code,
+        "definitelyNotSent": receipt.definitely_not_sent,
+        "nativeMessageId": receipt.native_message_id,
+        "replayDuplicate": receipt.duplicate,
+    } == sample["receipt"]
+    assert sorted(stored(app, receipt.message_id)) == sample["queueTables"]
+    assert not booted.daemon.gateway.calls
+    assert path.read_bytes() == original
 
 
 def guest_installation(home: Path) -> str:

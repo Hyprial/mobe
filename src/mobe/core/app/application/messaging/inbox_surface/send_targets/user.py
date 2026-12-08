@@ -14,7 +14,7 @@ sender Cell path. A local attachment never enters a cross-owner request.
 from __future__ import annotations
 
 import hashlib
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
@@ -24,6 +24,7 @@ from mobe.kernel import (
     canonical_agent_uri,
     canonical_user_uri,
     ipc_errors,
+    is_user_id_segment,
     member_actor_parts,
     parse_agent_uri,
 )
@@ -35,7 +36,7 @@ from mobe.core.edge.adapters.transport.network.route_push import (
     fold_outcomes,
     push_user_copy,
 )
-from mobe.core.domain.cells.structure.lookup import cell_push_targets, user_push_targets
+from mobe.core.domain.cells.structure.lookup import user_push_targets
 from mobe.core.domain.cells.structure.parse import (
     ADAPTER_ROLE,
     CellStructure,
@@ -51,7 +52,6 @@ from mobe.core.runtime.ports.interface import (
     UserDeliveryTarget,
 )
 from mobe.core.edge.api.ipc.params import JsonObject
-from mobe.core.domain.cells.user_agent.ensure import local_user_agent
 
 
 def send_to_user_target(
@@ -135,8 +135,6 @@ def send_to_user_target(
 _BOUND = "bound"
 _UNBOUND = "unbound"
 _UNAVAILABLE = "unavailable"
-_USER_AGENT = "user-agent"
-_NO_USER_AGENT = "no-user-agent"
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,24 +176,6 @@ def _sender_cell(app: Any, subject: str) -> _SenderCell:
         return _SenderCell(_UNBOUND)
     member = structure.entry if parts is None else parts[1]
     return _SenderCell(_BOUND, cell.cell_id, structure, member)
-
-
-def _user_agent_cell(app: Any) -> _SenderCell:
-    """This node's user agent cell as the source of an unbound sender's copy (I7a)."""
-
-    agent = local_user_agent(app.agents.list(), str(getattr(app, "owner", "") or ""))
-    if agent is None:
-        return _SenderCell(_NO_USER_AGENT)
-    cell = _lookup_cell(app, agent.cell_id)
-    if cell is None or cell.kind != "agent" or cell.retired:
-        return _SenderCell(_UNAVAILABLE)
-    try:
-        structure = parse_structure(cell)
-    except Exception:  # noqa: BLE001 - an unparsable cell is an unknown binding
-        return _SenderCell(_UNAVAILABLE)
-    if any(member.role != ADAPTER_ROLE for member in structure.members):
-        return _SenderCell(_UNAVAILABLE)
-    return _SenderCell(_USER_AGENT, cell.cell_id, structure)
 
 
 def _lookup_cell(app: Any, cell_id: str) -> Any:
@@ -263,107 +243,32 @@ def _copy_target(structure: CellStructure, name: str, route: str | None) -> Copy
     )
 
 
-def push_owner_copy(app: Any, request: UserDeliveryRequest) -> UserDeliveryResult | None:
-    """Post another owner's message to this node's user agent cell (contract section 4).
-
-    None when the user agent cell names no target (the receiver answers
-    ``TARGET_UNRESOLVED``).  Never raises for one target: any sent is
-    accepted, none sent with an unknown outcome is ``USER_DELIVERY_FAILED``
-    that may have arrived (the receiver records it, so it is not attempted
-    again), and the rest is a refusal that was definitely not sent.  An
-    unexpected error is ``USER_DELIVERY_FAILED`` that may have arrived, so it
-    is recorded and never posted again.
-    """
-
-    try:
-        return _push_owner_copy(app, request)
-    except Exception as error:
-        _log_user_push(
-            app, message_id=request.message_id, conversation=request.conversation_id,
-            source=request.sender, target=canonical_user_uri(request.owner), pushed=False,
-            code=ipc_errors.USER_DELIVERY_FAILED, skipped=None, outcomes=None,
-            error_type=type(error).__name__,
-        )
-        return UserDeliveryResult(
-            message_id=request.message_id, accepted=False,
-            code=ipc_errors.USER_DELIVERY_FAILED,
-            message="the push on the receiving node failed unexpectedly; it is not attempted again",
-            definitely_not_sent=False,
-        )
+def _bound_owner_target(app: Any, owner: str) -> str | None:
+    if not isinstance(owner, str) or not is_user_id_segment(owner) or owner != app._bound_inbox_uid():
+        return None
+    return canonical_user_uri(owner)
 
 
 def accepts_owner_copy(app: Any, owner: str) -> bool:
-    """Whether this node accepts another node's hand-off for *owner* (S3c).
-
-    The wire answer stays silent when it does not; an own-owner refusal
-    because the user agent cell cannot be read is logged as
-    ``user-delivery.not-accepted`` so the sender's timeout has a cause on
-    this node.
-    """
-
-    if not owner or owner != getattr(app, "owner", None):
-        return False
-    try:
-        source = _user_agent_cell(app)
-    except Exception as error:  # noqa: BLE001 - an unreadable cell never accepts
-        _log_not_accepted(app, owner, type(error).__name__)
-        return False
-    if source.kind == _UNAVAILABLE:
-        _log_not_accepted(app, owner, None)
-    if source.kind != _USER_AGENT or source.structure is None:
-        return False
-    return bool(cell_push_targets(source.structure))
+    """Only the selected device accepts new deliveries to this bound UID."""
+    target = _bound_owner_target(app, owner)
+    return target is not None and app._owner_copy_policy(target) is not None
 
 
-def _log_not_accepted(app: Any, owner: str, error_type: str | None) -> None:
-    app._log(
-        "warn", "user-delivery", "user-delivery.not-accepted",
-        owner=owner, reason="cell-unavailable",
-        **({} if error_type is None else {"errorType": error_type}),
-    )
-
-
-def _push_owner_copy(app: Any, request: UserDeliveryRequest) -> UserDeliveryResult | None:
-    source = _user_agent_cell(app)
-    if source.kind == _UNAVAILABLE:
-        return UserDeliveryResult(
-            message_id=request.message_id, accepted=False,
-            code=ipc_errors.USER_DELIVERY_UNAVAILABLE,
-            message="the user agent cell of the receiving node cannot be read",
-            definitely_not_sent=True,
-        )
-    if source.kind != _USER_AGENT or source.structure is None or source.cell_id is None:
+def original_owner_copy(app: Any, request: UserDeliveryRequest) -> UserDeliveryResult | None:
+    """Read a signed receipt in the receiving home's current identity scope."""
+    target = _bound_owner_target(app, request.owner)
+    if target is None:
         return None
-    targets = cell_push_targets(source.structure)
-    if not targets:
+    return app._original_owner_device_copy(replace(request, owner=target))
+
+
+def push_owner_copy(app: Any, request: UserDeliveryRequest) -> UserDeliveryResult | None:
+    """Forward an outer UID request through the selected owner's signed hop."""
+    target = _bound_owner_target(app, request.owner)
+    if target is None:
         return None
-    outcomes = push_user_copy(
-        app, cell_id=source.cell_id, targets=_copy_targets(source.structure, targets),
-        text=request.message, sender=request.sender, target_key=request.idempotency_key,
-    )
-    pushed, code = fold_outcomes(outcomes)
-    _log_user_push(
-        app, message_id=request.message_id, conversation=request.conversation_id,
-        source=request.sender, target=canonical_user_uri(request.owner), pushed=pushed,
-        code=code, skipped=None, outcomes=outcomes,
-    )
-    if pushed:
-        native = next((nid for item in outcomes for nid in item.native_message_ids), None)
-        return UserDeliveryResult(
-            message_id=request.message_id, accepted=True, native_message_id=native,
-        )
-    if code == ipc_errors.SUBMIT_OUTCOME_UNKNOWN:
-        return UserDeliveryResult(
-            message_id=request.message_id, accepted=False,
-            code=ipc_errors.USER_DELIVERY_FAILED,
-            message="the push outcome on the receiving node is unknown; it is not attempted again",
-            definitely_not_sent=False,
-        )
-    return UserDeliveryResult(
-        message_id=request.message_id, accepted=False, code=code,
-        message="no copy was pushed to the user agent cell's chats",
-        definitely_not_sent=True,
-    )
+    return app._submit_owner_device_copy(replace(request, owner=target))
 
 
 def _log_user_push(

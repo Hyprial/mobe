@@ -94,6 +94,7 @@ from mobe.core.app.application.messaging.inbox_surface.send_targets.uid import (
 )
 from mobe.core.app.application.messaging.inbox_surface.send_targets.user import (
     accepts_owner_copy,
+    original_owner_copy,
     push_owner_copy,
     push_recorded_user_message,
     send_to_user_target,
@@ -132,9 +133,13 @@ class _MessageSendMixin(_SendReceiptsMixin):
     """Application cluster mixin; the state owner is DaemonApplication."""
 
     def _push_owner_copy(self, request: Any) -> Any:
-        """Post another owner's message to this node's user agent cell (I7a)."""
+        """Forward an admitted UID copy to the selected receiving device."""
 
         return push_owner_copy(self, request)
+
+    def _original_owner_copy(self, request: Any) -> Any:
+        """Recover the original UID copy without another platform post."""
+        return original_owner_copy(self, request)
 
     def _accepts_owner_copy(self, owner: str) -> bool:
         """Whether this node accepts another node's hand-off for *owner* (S3c)."""

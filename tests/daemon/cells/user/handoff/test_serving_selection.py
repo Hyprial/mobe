@@ -1,37 +1,23 @@
 """Restore a signed receiver on the serving transport after a completed UC08 vote."""
 
-from types import SimpleNamespace
 
 import pytest
 
 from mobe.core.app.application import DaemonApplication
 from mobe.core.app.composition.cell_delivery.approval import local_device_state
-from mobe.core.app.onboarding.lifecycle.user_cell import ensure_login_cell
 from mobe.core.domain.cells.interface import open_identity_cache
 from mobe.core.domain.cells.kinds.user.interface import DeviceEvent, DeviceRegistry
 from mobe.core.domain.cells.kinds.user.user_key import crypto
 from mobe.kernel import ipc_errors
-from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
-from mobe.identity import IdentityTransactionLock, read_identity_snapshot
 from tests.daemon.cells.user.handoff.test_local_copy_admission import _select
 from tests.support.user_cell.handoff_peer import A, B, IDENTITY
+from tests.support.user_cell.serving import bind_local_approvals
 
 
 @pytest.fixture(autouse=True)
 def persistent_cell_binding(monkeypatch):
     from tests.support.user_cell import handoff_peer
     monkeypatch.setattr(handoff_peer, "CellCache", lambda path: open_identity_cache(path.parent, IDENTITY))
-
-
-def bind_local_approvals(peer):
-    peer.listener.close()
-    peer.listener = None
-    app = peer.app
-    fs = LocalOrgFs(author=IDENTITY.writer)
-    app._require_orgfs_runtime = lambda: SimpleNamespace(facade=fs)
-    with IdentityTransactionLock.acquire(app.mobe_home):
-        ensure_login_cell(app.mobe_home, app.state_dir, read_identity_snapshot(app.mobe_home))
-    local_device_state(app, {"event": peer.event.wire(), "loginGeneration": 1})
 
 
 def test_serving_transport_uses_selected_receiver_and_original_receipts(peer):
@@ -177,5 +163,32 @@ def test_lookup_queries_original_only_and_cannot_admit_a_new_operation(peer):
         assert peer.observed.actions == ["push", "receipt"] and peer.gateway.count() == 1
         identity_credential_path(mobe_home=app.mobe_home).unlink()
         assert receipt(request) is None
+    finally:
+        app._owner_device_endpoint.close()
+
+
+def test_wire_uid_forwarding_requires_bound_selected_device_and_recovers_original(peer):
+    from dataclasses import replace
+    from mobe.core.app.application.messaging.inbox_surface.send_targets import user
+
+    bind_local_approvals(peer)
+    _select(peer)
+    app = peer.app
+    uid = app._bound_inbox_uid()
+    request = replace(peer.request("external-origin"), owner=uid)
+    app._owner_copy_policy = lambda target: DaemonApplication._owner_copy_policy(app, target)
+    app._submit_owner_device_copy = lambda inner: DaemonApplication._submit_owner_device_copy(app, inner)
+    app._original_owner_device_copy = lambda inner: DaemonApplication._original_owner_device_copy(app, inner)
+    DaemonApplication._start_owner_device_endpoint(app, peer.net, peer.keys)
+    try:
+        assert user.accepts_owner_copy(app, uid)
+        assert not user.accepts_owner_copy(app, app.owner)
+        assert user.original_owner_copy(app, request) is None
+        assert user.push_owner_copy(app, replace(request, owner=app.owner)) is None
+        receipt = user.push_owner_copy(app, request)
+        assert receipt.accepted and receipt.native_message_id == "posted-1"
+        assert user.original_owner_copy(app, request).native_message_id == receipt.native_message_id
+        assert user.original_owner_copy(app, replace(request, sender="other-origin")) is None
+        assert peer.gateway.count() == 1
     finally:
         app._owner_device_endpoint.close()

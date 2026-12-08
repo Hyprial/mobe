@@ -30,7 +30,7 @@ def test_history_index_must_identify_the_archived_record(tmp_path, column):
 
 
 def test_unknown_push_reopens_original_receipt(golden_daemon, monkeypatch) -> None:
-    unknown_installation(boot_with_user_agent(golden_daemon, monkeypatch), monkeypatch)
+    unknown_installation(boot_with_user_agent(golden_daemon, monkeypatch))
 
 
 def test_guest_has_no_trusted_home_binding(tmp_path) -> None:
