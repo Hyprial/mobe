@@ -14,7 +14,9 @@
     "build": "remotion bundle src/index.ts && node scripts/font-license.mjs",
     "compositions": "remotion compositions src/index.ts",
     "render:alice": "remotion render src/index.ts Alice out/alice.mp4 --codec=h264 --muted",
-    "render:zhou": "remotion render src/index.ts Zhou out/zhou.mp4 --codec=h264 --muted"
+    "render:zhou": "remotion render src/index.ts Zhou out/zhou.mp4 --codec=h264 --muted",
+    "render:share": "remotion render src/index.ts ShareAndFind out/share-and-find.mp4 --codec=h264 --muted",
+    "render:update": "remotion render src/index.ts UpdateConclusion out/update-conclusion.mp4 --codec=h264 --muted"
   },
   "dependencies": {
     "@fontsource/noto-sans-sc": "5.3.2",

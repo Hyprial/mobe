@@ -1,0 +1,10 @@
+{
+  "verdict": "通过",
+  "prototype_sha256": "f4bd226416beb5734f5dc80e48d9afb0ba1f27ef2b6cfcd306234417928b4702",
+  "recording_allowed": true,
+  "reviewer": "UI独立Reviewer",
+  "date": "2026-12-08",
+  "scope": "第3支B08/B09录制原型及录制计划；不含D03/D04或最终成片",
+  "recording_plan_sha256": "c6fd93387555435b35b5908f29d1b66046ab6bbf0db65fcde0619d46f9d06b77",
+  "recording_script_sha256": "d9c1e13683ebd17eab5a9ba7520835459f14a0cda61e8fdf18279113fd16d37c"
+}

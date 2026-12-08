@@ -33,7 +33,7 @@ export const captionSchema = z.object({
 export type Caption = z.infer<typeof captionSchema>;
 const sceneSchema = z.object({id: z.string().min(1), from: z.number().int().min(0), to: z.number().int().positive(), title: z.string()});
 export const filmSchema = z.object({
-  id: z.enum(['Alice', 'Zhou']), title: z.string(),
+  id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]*$/), title: z.string(),
   asset: z.string().regex(/^[a-z0-9][a-z0-9._-]*\.(webm|mp4)$/i, '素材必须是 public 内的本地文件名。'),
   fps: z.number().positive(), width: z.number().int().positive(), height: z.number().int().positive(), durationInFrames: z.number().int().positive(),
   captions: z.array(captionSchema), scenes: z.array(sceneSchema),
@@ -43,6 +43,6 @@ export const filmSchema = z.object({
   });
 });
 export type Film = z.infer<typeof filmSchema>;
-export const filmListSchema = z.array(filmSchema).length(2).superRefine((films, context) => {
-  if (new Set(films.map(film => film.id)).size !== 2) context.addIssue({code: z.ZodIssueCode.custom, message: '影片必须分别为 Alice 和 Zhou。'});
+export const filmListSchema = z.array(filmSchema).min(1).superRefine((films, context) => {
+  if (new Set(films.map(film => film.id)).size !== films.length) context.addIssue({code: z.ZodIssueCode.custom, message: '每支影片需要独立的标识。'});
 });

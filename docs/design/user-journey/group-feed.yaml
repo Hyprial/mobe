@@ -2920,3 +2920,135 @@ recordings:
       target: author_dot
       visible: false
     prototype_sha256: f6fd2adfba1a82858bb178757387b43d2aa7a74324abe9215cb4f55c251537b3
+  - id: share-and-find
+    composition_id: ShareAndFind
+    remotion_project: remotion/package.json
+    viewer: Alice → 小周
+    file: mobe-分享原帖与找回.mp4
+    duration_s: 54.0
+    sha256: 5aaf92fd49938e6a7268a5c9cb81c1a1f1a4fc7a82f3fdcca77774bf58a5f5b1
+    prototype_sha256: f4bd226416beb5734f5dc80e48d9afb0ba1f27ef2b6cfcd306234417928b4702
+    asset: remotion/public/share.webm
+    asset_sha256: 3f90e7622b536e0f814c62e342c35e43a134701b6c7fa4ddefdc75ba72d4ecaf
+    format:
+      width: 1920
+      height: 1080
+      fps: 25
+      audio: false
+    events:
+    - B08
+    - B09
+    timeline: remotion/src/films.json
+    recording_script: recording/share-and-find/record.cjs
+    observed_ids:
+      post_id: p1796715372627
+      source_card_id: seed:design:11
+      source_conversation_id: design
+    shots:
+    - id: share-01
+      start_s: 0.0
+      duration_s: 3.0
+      story: Alice 的已发布原帖
+    - id: share-02
+      start_s: 3.0
+      duration_s: 8.0
+      story: 第 2 个按钮分享完整原帖链接
+    - id: share-03
+      start_s: 11.0
+      duration_s: 6.0
+      story: 小周按真实链接打开同帖
+    - id: share-04
+      start_s: 17.0
+      duration_s: 9.0
+      story: 点赞并收藏
+    - id: share-05
+      start_s: 26.0
+      duration_s: 6.0
+      story: 刷新后关系保留
+    - id: share-06
+      start_s: 32.0
+      duration_s: 10.0
+      story: 从我赞过的找回原帖全文
+    - id: share-07
+      start_s: 42.0
+      duration_s: 12.0
+      story: 从我的收藏找回同一原帖全文
+  - id: update-conclusion
+    composition_id: UpdateConclusion
+    remotion_project: remotion/package.json
+    viewer: Alice
+    file: mobe-已有回复时更新结论.mp4
+    duration_s: 108.0
+    sha256: 8ccaa668e9a8d0f171da6826da2b58a5d47a1c491a6fbbb31abd23b9d4860d53
+    prototype_sha256: 1ffaa7a13229073af1357f8b4158d2ab6fde7bee538508bcb32f58c498575fbf
+    asset: remotion/public/update-conclusion.webm
+    asset_sha256: c40ae53c74661b25a7f2625530d3817faf8b1d13cce0966cc3f2f3d57799e8d5
+    format:
+      width: 1920
+      height: 1080
+      fps: 25
+      audio: false
+    events:
+    - X01
+    - X02
+    - X03
+    - X07
+    - X08
+    timeline: remotion/src/films.json
+    recording_script: recording/update-conclusion/record.cjs
+    observed_ids:
+      r1: seed:design:11
+      p1: p1796716543361
+      original_summary: 群里对齐了 memory 架构：per-agent + 共享 blackboard，Code 预估 2 天，明早过原型。
+      original_tags:
+      - Agent 记忆架构
+      m2: message:zhou:2c4fb25b-cc0b-4624-9be4-20fade04ac1b
+      m3: message:alice:c56c82c3-098f-4f31-8580-e344c2e78623
+      m4: message:alice:c8553f6f-222a-4539-9f86-a57267785fa2
+      request: message:alice:86ea17bc-008b-420c-aae9-3d0429e03c34
+      k2: recap-revise:mxeeo6tf:1
+      p2: p1796716622490
+    shots:
+    - id: update-01
+      start_s: 0.0
+      duration_s: 7.52
+      story: 原帖保留 Code 的 2 天估计
+    - id: update-02
+      start_s: 7.52
+      duration_s: 7.8
+      story: 小周从另一真实页面补充联调，Alice 看见留言
+    - id: update-03
+      start_s: 15.32
+      duration_s: 13.0
+      story: Alice 普通评论回应原小结
+    - id: update-04
+      start_s: 28.32
+      duration_s: 14.0
+      story: Alice 定向回复小周，保留作者与原话
+    - id: update-05
+      start_s: 42.32
+      duration_s: 8.0
+      story: 点击引用，定位群里的小周原话，再回原帖
+    - id: update-06
+      start_s: 50.32
+      duration_s: 18.68
+      story: Alice 在原帖请求 Research 按 3 天重整
+    - id: update-07
+      start_s: 69.0
+      duration_s: 9.4
+      story: 群里显示未发布的新卡，原帖仍为 2 天
+    - id: update-08
+      start_s: 78.4
+      duration_s: 9.0
+      story: Alice 手动发布新卡
+    - id: update-09
+      start_s: 87.4
+      duration_s: 9.64
+      story: 新动态注明接续来源，能回到原帖
+    - id: update-10
+      start_s: 97.04
+      duration_s: 10.96
+      story: 原帖的 2 天与全部旧回复仍在
+    capture_script: recording/update-conclusion/capture-used.cjs
+    encoder: recording/update-conclusion/encode-frames.cjs
+    encoding: 保留录制起点至结束标记之前的实录帧；截止时刻之后到达的帧不进入视频。

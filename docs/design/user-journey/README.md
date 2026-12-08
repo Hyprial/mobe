@@ -1,12 +1,12 @@
 # 群聊与动态 · 事件与验收清单 v1.4
 
-Alice 在设计评审群把一张小结发成动态。读者可以从动态继续讨论，回到同一群后找到原小结和刚发送的那句话。Alice 主片 · 84 秒（mobe-Alice-群聊与动态-提及与小结.mp4） 展示 Alice 提及成员、请求总结、从提示打开新帖，以及评论后回到原群的过程。小周短片 · 30 秒（mobe-小周-发现新动态.mp4） 展示接收和阅读。两片均为全屏无声录制。
+Alice 在设计评审群把一张小结发成动态。读者可以从动态继续讨论，回到同一群后找到原小结和刚发送的那句话。Alice 主片 · 84 秒（mobe-Alice-群聊与动态-提及与小结.mp4） 展示 Alice 提及成员、请求总结、从提示打开新帖，以及评论后回到原群的过程。小周短片 · 30 秒（mobe-小周-发现新动态.mp4） 展示接收和阅读。另两支分别演示分享后找回原帖，以及群里有新结论后怎样接续原动态。四支都采用全屏无声实录。
 
 **阅读顺序**　先读主线和下方两项固定交接验收，再看[规则表](#规则表)。共 10 个主线场景、56 个其他场景。D01–D04、D11 已确认。D05–D10、D12 共 7 项待决定。[完整 YAML 清单](group-feed.yaml) · 制作流程（本地交接文件） · 空白模板（本地交接文件）
 
 ## 视频后期
 
-[Alice 与小周的 Remotion 工程](remotion/package.json)包含两支独立影片。Alice 长 84 秒，小周长 30 秒。两支影片都保留全屏实录和单独的中文字幕。原始素材放在 `remotion/public/`，字幕与场景时间放在 [films.json](remotion/src/films.json)。时间以帧为单位，区间含起始帧，截止到结束帧之前。
+[Remotion 工程](remotion/package.json)内有四支影片，每支均可单独编辑字幕和镜头。原始素材放在 `remotion/public/`，字幕与场景时间放在 [films.json](remotion/src/films.json)。时间以帧为单位，区间含起始帧，截止到结束帧之前。
 
 使用 Node.js 22 或更新版本，从仓库根目录运行以下命令。
 
@@ -16,24 +16,53 @@ npm ci
 npm run studio
 ```
 
-在 Studio 中选择 `Alice` 或 `Zhou`。[Root.tsx](remotion/src/Root.tsx) 保存两支影片的默认镜头参数。以 Alice 的“总结新消息”为例，可以在点击前保留全屏，在下一关键帧提高 `zoom`，再把 `centerX`、`centerY` 移到小结卡。中心坐标从 0 到 1，默认值 `0.5, 0.5` 为画面中央。字幕固定在屏幕上。
+在 Studio 中选择下表中的影片。[Root.tsx](remotion/src/Root.tsx) 保存每支影片的默认镜头参数。以 Alice 的“总结新消息”为例，可以在点击前保留全屏，在下一关键帧提高 `zoom`，再把 `centerX`、`centerY` 移到小结卡。中心坐标从 0 到 1，默认值 `0.5, 0.5` 为画面中央。字幕固定在屏幕上。
 
-在同一目录运行 `npm run render:alice` 或 `npm run render:zhou`，分别导出 `out/alice.mp4` 和 `out/zhou.mp4`。Git 保存工程及无字幕素材，忽略导出的 MP4。YAML 中的成片摘要对应已验收的发布版本。
+| 影片 | Studio 名称 | 导出命令 | 时长 |
+|---|---|---|---|
+| 群聊与动态 | `Alice` | `npm run render:alice` | 84 秒 |
+| 小周发现新动态 | `Zhou` | `npm run render:zhou` | 30 秒 |
+| 分享原帖与找回 | `ShareAndFind` | `npm run render:share` | 54 秒 |
+| 已有回复时更新结论 | `UpdateConclusion` | `npm run render:update` | 108 秒 |
+
+导出文件位于 `remotion/out/`。Git 保存无字幕素材、字幕时间和镜头参数，忽略 MP4。要重录第 3、4 支，使用下方各自的录制脚本和匹配的原型版本。每支片的采集版本和成片摘要见 [group-feed.yaml](group-feed.yaml)。
+
+### 重录第 3、4 支
+
+要调整字幕或运镜，直接打开 Studio。要重新操作原型，可在装有 FFmpeg 和 Node.js 的电脑上使用录制脚本。在仓库根目录设置 `PROTOTYPE` 为这一支影片对应的 HTML 文件路径。脚本会核对原型摘要，并在全新的浏览器会话里操作。
+
+```sh
+tools_dir=$(mktemp -d)
+npm install --prefix "$tools_dir" playwright@1.64.1
+"$tools_dir/node_modules/.bin/playwright" install chromium
+export PLAYWRIGHT_MODULE="$tools_dir/node_modules/playwright"
+scene=docs/design/user-journey/recording/share-and-find
+node "$scene/record.cjs" --prototype "$PROTOTYPE" --out "$tools_dir/take" --approval "$scene/approval.json" --record
+```
+
+重录第 4 支时，将 `scene` 的目录名改为 `update-conclusion`，并使用该片对应的原型文件。采集过程会生成无字幕 WebM 和实际操作时间。
+
+**把新录制导入 Remotion**
+
+1. 继续使用刚才的 `scene` 和 `tools_dir`。运行 `node "$scene/build-film.cjs" "$tools_dir/take"`。脚本核对素材帧数和时长，然后把根据这次操作时间生成的字幕和场景写入 `$tools_dir/take/film.json`。
+2. 打开新生成的 `film.json`，读取 `asset` 文件名。把本次录制目录里的同名 WebM 复制到 `docs/design/user-journey/remotion/public/`。第 3 支使用 `share.webm`，第 4 支使用 `update-conclusion.webm`。
+3. 打开 `remotion/src/films.json`。按 `id` 找到 `ShareAndFind` 或 `UpdateConclusion`，用刚生成的完整对象替换该条目并保存。其余三支影片沿用原来的素材和字幕。
+4. 进入 `docs/design/user-journey/remotion`，运行 `npm run typecheck`，再用 `npm run studio` 核对字幕与动作。第 3 支运行 `npm run render:share`，得到 `out/share-and-find.mp4`；第 4 支运行 `npm run render:update`，得到 `out/update-conclusion.mp4`。成片验收通过后，在 `group-feed.yaml` 的对应影片条目更新实际时间、录制版本和文件摘要。
 
 ## 视频计划
 
-第 1、2 支已验收。第 3–6 支是候选题目，范围和排期供讨论。已确认的规则只引用事件编号；修订前的画面与时间见已归档的主线差异清单。
+第 1–4 支已验收。第 5、6 支待规则确认后录制。已确认的规则只引用事件编号；修订前的画面与时间见已归档的主线差异清单。
 
 | 顺序与故事 | 观众看到的起点和终点 | 录制所需的原型条件 | 待决定事项 |
 |---|---|---|---|
 | **1 · Alice 把群里的结论带到动态，再把讨论带回群** | Alice 提及 Research 和 Code。群成员依次回复，Alice 点击“总结新消息”，再从 Research 的小结卡发帖。Alice 在帖下续写，再回到群里看见同一句话引用原小结。 | 已验证本人发布保持已读、从原卡定位帖子、帖下与群里共用引用消息。Alice 以 Hyprial 成员身份开始。主片 H01、H02、H04、H08、H10、H11；H05 单独验证。 | 无。示例按录制节奏送达群成员的发言。Alice 手动请求总结并发布。 |
 | **2 · 小周发现同事发来的新进展** | 小周正在另一个群。铃铛保持原数，动态入口出现小点。小周打开动态，找到作者旁带同色点的新帖并阅读。 | 已验证同组织的独立接收视角、入口小点和逐帖已读。H06、H07 已入镜，两篇分别已读另按 H09 验收。 | 无。按 D01、D02。 |
-| **3 · 把帖子发给同事，过几天再找回** | Alice 传出原帖链接，小周打开后点赞、收藏。刷新后，小周分别从两个筛选找回原帖。 | B08、B09 的分享、赞藏筛选和刷新找回已验收。拍摄时可展示打开原帖和分别取消的过程。 | 正常有权访问的路径已确认。 |
-| **4 · 已有人回复时，怎样讨论和更新结论** | Alice 先回应小结，再定向回复小周；排期改变后，在原帖请 Research 重整。Alice 手动发布接续动态，旧回复留在原帖。 | 先按 X01–X03、X05–X08 走查引用目标、新卡替代和前后两帖的关联，再补缺口。发布前多次修订可用测试验证。 | 正常路径按 D03、D04。并发修订另见 D08。 |
+| **3 · 把帖子发给同事，过几天再找回** | Alice 传出原帖链接，小周打开后点赞、收藏。刷新后，小周分别从两个筛选找回原帖。 | 实拍第二个按钮分享、接收者打开原帖、点赞和收藏，以及刷新后分别从两个筛选打开同一篇帖子。取消和账号隔离另做测试。[录制脚本](recording/share-and-find/record.cjs) | 正常有权访问的路径已确认。 |
+| **4 · 已有人回复时，怎样讨论和更新结论** | Alice 先回应小结，再定向回复小周；排期改变后，在原帖请 Research 重整。Alice 手动发布接续动态，旧回复留在原帖。 | 实拍普通评论与定向回复、新卡手动发布、从新动态回到保留原回复的旧动态。未发布卡失效另做测试。同一浏览器中的两个角色页面演示评论同步。[录制脚本](recording/update-conclusion/record.cjs) | 正常路径按 D03、D04。并发修订另见 D08。 |
 | **5 · 一篇已发布动态需要撤回** | Alice 撤回误发的动态；同事从旧链接或收藏回来，能理解帖子的状态，原群讨论按选定规则处理。 | 规则确定后走查撤回确认、旧入口、原群记录及重新发布。对应 X10–X15。 | D05、D06：能否撤回、谁有权、旧内容及重发怎样处理。 |
 | **6 · 回复发送后，用户不确定是否成功** | 小周输入了一条回复，发送时连接中断。恢复后能确认结果，找回原文，并核对群里最终有几条消息。 | 规则确定后准备可复现的失败和结果未知状态，再走查草稿、重试、核查结果及去重。对应 F02–F04、F09、F12。 | D07、D10；若加入权限变化或多人并发，再定 D09、D08。 |
 
-主片展示成员手动请求总结。D12（助手能否代发）留到演示代发时再定。其他分支先保留验收用例，有独立故事时再排片。片中出现的帖子操作栏须符合 B08；B09 的个人筛选在交接时验证，可放在第 3 支演示。
+主片展示成员手动请求总结。D12（助手能否代发）留到演示代发时再定。其他分支先保留验收用例，有独立故事时再排片。片中出现的帖子操作栏须符合 B08；B09 的个人筛选在交接时验证，见第 3 支。
 
 ## 产品主线速读
 
