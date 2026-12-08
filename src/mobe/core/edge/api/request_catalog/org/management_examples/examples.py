@@ -11,6 +11,10 @@ Decision record (daemon-request examples, 2026-11-03)
   already-deleted refusals.
 - Package F7 (2026-11-25, ruling 7): an OrgFS error without an explanation
   shows only its code, so ``org.network``'s unknown-space message is the code.
+- ``org.leave`` is a member's local departure (2026-12-08): the preview leaves
+  the tailnet unchanged, carries no revision, role, reason or target digests,
+  and the pinned authority is refused with the transfer message.  It has its
+  own example set; ``org.remove`` keeps the shared removal set unchanged.
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ from mobe.kernel import (
 
 _ORG = "group-mobe-dev"
 _SPACE = "space-mobe-dev"
+_LEAVE_SPACE = "5f0c7a3e-2b41-4c8e-9d6a-1e2f3a4b5c6d"
 _ACTOR = "agent:acme:node-1:worker"
 _PEER = "agent:acme:node-2:worker"
 
@@ -308,6 +313,43 @@ def _removal_set(method: str, *, user: str | None = None) -> MethodExampleSet:
     )
 
 
+_LEAVE_SET = MethodExampleSet(
+    method="org.leave",
+    empty_not_applicable="the departure producer returns a receipt or a typed error; it has no legal empty result",
+    cases=(
+        MethodExample(
+            name="pending-confirmation",
+            kind="success",
+            description="a member's local departure preview that leaves the tailnet unchanged",
+            params={"org": _ORG},
+            result={
+                "org": _ORG,
+                "spaceId": _LEAVE_SPACE,
+                "tailnetId": _LEAVE_SPACE,
+                "owner": "alice",
+                "deviceIds": ["node-1"],
+                "tailnetUnchanged": True,
+                "authorityDeviceId": "node-authority",
+                "operationId": "00000000000000000000000000000001",
+                "phase": "pending-confirmation",
+                "confirmed": False,
+            },
+        ),
+        _invalid("org.leave", {"org": 4}),
+        MethodExample(
+            name="authority-refused",
+            kind="domain-error",
+            description="the pinned Tailnet authority cannot leave before a transfer",
+            params={"org": _ORG},
+            error=MethodExampleError(
+                "LAST_AUTHORITY_REFUSED",
+                "Transfer the pinned Tailnet authority before leaving.",
+            ),
+        ),
+    ),
+)
+
+
 _ORG_DELETE = MethodExampleSet(
     method="org.delete",
     empty_not_applicable="org.delete has no legal empty result",
@@ -459,7 +501,7 @@ ORG_MANAGEMENT_EXAMPLES = (
     _TOP,
     _ORG_DELETE,
     _ORG_EXECUTE,
-    _removal_set("org.leave"),
+    _LEAVE_SET,
     _ORG_NETWORK,
     _ORG_PUBLISH,
     _removal_set("org.remove", user="user:alex"),

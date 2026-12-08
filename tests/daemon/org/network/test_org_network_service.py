@@ -18,7 +18,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from tests.support.tailnet_membership import confirm_removal
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError, SpaceStatus
 from mobe.kernel import ORGFS_CONTENT_PENDING
@@ -780,23 +779,17 @@ def test_directory_sync_cannot_override_the_roster_address(home: Path) -> None:
     assert not (home / "org-network" / "bootstrap-peers.json").exists()
 
 
-def test_confirmed_leave_revokes_without_bootstrap_peer_cache(home: Path) -> None:
-
+def test_directory_owner_cannot_leave_when_another_device_is_pinned(home: Path) -> None:
     fs = FakeFs()
     _create_org_spaces(fs)
-    recorder = Recorder()
-    unmapped: list[str] = []
-    service = _service(fs, home, recorder=recorder, unmap_peer=unmapped.append)
+    service = _service(fs, home, recorder=Recorder())
     service.execute(_invite_link())
     assert service.directory_peers() == {"node-b": INVITER_ADDRESS}
 
-    pending = service.leave("group-acme")
-    assert pending["phase"] == "pending-confirmation"
-    result = confirm_removal(service.leave, "group-acme")
-    assert result["phase"] == "complete"
-    assert result["deviceIds"] == [NODE_ID]
-    assert service.directory_peers() == {}
-    assert unmapped == []  # The sidecar closes gates; Python does not replay mappings.
+    with pytest.raises(OrgNetworkError) as refused:
+        service.leave("group-acme")
+    assert refused.value.code == "LAST_AUTHORITY_REFUSED"
+    assert service.directory_peers() == {"node-b": INVITER_ADDRESS}
 
 
 def test_execute_rejects_a_bad_link(home: Path) -> None:

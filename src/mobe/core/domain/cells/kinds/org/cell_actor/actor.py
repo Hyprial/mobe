@@ -17,6 +17,12 @@
 #   `spaceId`, not by a post-delete ownership snapshot: a `deleted` marker
 #   makes the org read as not writable, and `retire_owner_org_cell` only
 #   touches the cell keyed by this node's own authority.
+# - org_leave spans two turns (KP-213 runtime guard, 2026-12-08): the first
+#   validates and persists the confirmed departure as `orgfs-pending`; the
+#   departure notice (a sidecar round trip) and the replica discard (blob
+#   authority calls, effect lane joins) run on the caller's thread between
+#   the turns; the second turn records `complete`. The caller still gets
+#   `complete` from one org.leave call.
 """Per-org ``OrgCellActor`` wrapping org membership/network services and roster state."""
 
 from __future__ import annotations
@@ -366,17 +372,28 @@ class OrgCellActor:
         operation_id: str | None = None,
         device_ids: list[str] | None = None,
     ) -> dict[str, Any]:
-        def _op() -> dict[str, Any]:
-            result = self._service_factory().leave(
+        def _prepare() -> tuple[dict[str, Any], bool]:
+            result, notice = self._service_factory().leave_prepare(
                 self._org,
                 confirmed=confirmed,
                 operation_id=operation_id,
                 device_ids=device_ids,
             )
-            self._refresh_snapshot(retired=result.get("phase") == "complete")
-            return result
+            if result.get("phase") != "orgfs-pending":
+                self._refresh_snapshot(retired=result.get("phase") == "complete")
+            return result, notice
 
-        return self._dispatch(_op)
+        result, notice = self._dispatch(_prepare)
+        if result.get("phase") != "orgfs-pending":
+            return result
+        self._service_factory().leave_settle(self._org, result["operationId"], notice=notice)
+
+        def _complete() -> dict[str, Any]:
+            receipt = self._service_factory().leave_complete(self._org, result["operationId"])
+            self._refresh_snapshot(retired=True)
+            return receipt
+
+        return self._dispatch(_complete)
 
     def org_remove(
         self,

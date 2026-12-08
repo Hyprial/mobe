@@ -586,10 +586,15 @@ def test_org_leave_and_remove_pass_their_arguments_through(
         _cli_root_app, ["org", "leave", "group-acme", "--yes", "--json"]
     )
     assert left.exit_code == 0, left.output
+    assert json.loads(left.stdout)["phase"] == "complete"
+    assert "on this machine" in left.stderr
+    assert "administrator" in left.stderr
+    assert "global propagation" not in left.stderr
     removed = CliRunner().invoke(
         _cli_root_app, ["org", "remove", "group-acme", "bob", "--yes", "--json"]
     )
     assert removed.exit_code == 0, removed.output
+    assert "global propagation" in removed.stderr
     assert calls == [
         {"method": "org.leave", "params": {"org": "group-acme", "confirmed": False}},
         {"method": "org.leave", "params": {"org": "group-acme", "confirmed": True,
@@ -598,6 +603,38 @@ def test_org_leave_and_remove_pass_their_arguments_through(
         {"method": "org.remove", "params": {"org": "group-acme", "user": "bob", "confirmed": True,
                                             "operationId": "preview-id", "deviceIds": ["b1"]}},
     ]
+
+
+def test_org_leave_help_describes_local_departure() -> None:
+    result = CliRunner().invoke(_cli_root_app, ["org", "leave", "--help"])
+
+    assert result.exit_code == 0, result.output
+    assert "on this machine" in result.stdout
+    assert "Confirm local departure" in result.stdout
+
+
+def test_org_leave_confirmation_failure_does_not_direct_members_to_authority(
+    monkeypatch, tmp_path: Path
+) -> None:
+    _org_ipc_env(monkeypatch, tmp_path)
+
+    def request(method, params=None, **_kwargs):
+        return {"operationId": "preview-id", "deviceIds": [],
+                "phase": "tailnet-pending" if params["confirmed"] else "pending-confirmation"}
+
+    monkeypatch.setattr(_cli_support, "_daemon_request", request)
+    runner = CliRunner()
+    args = ["org", "leave", "group-acme", "--json"]
+    unconfirmed = runner.invoke(_cli_root_app, args)
+    assert unconfirmed.exit_code == 1
+    assert json.loads(unconfirmed.stdout)["code"] == "CONFIRMATION_REQUIRED"
+    assert "local departure" in unconfirmed.stdout
+
+    pending = runner.invoke(_cli_root_app, [*args, "--yes"])
+    assert pending.exit_code == 1
+    assert json.loads(pending.stdout)["code"] == "INVALID_RESPONSE"
+    assert "local departure" in pending.stdout
+    assert "execute/retry on the pinned authority" not in pending.stdout
 
 
 def test_org_list_asks_the_daemon_for_this_nodes_orgs(

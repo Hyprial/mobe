@@ -108,7 +108,8 @@ def _build_service(
 ) -> OrgNetworkService:
     """Use operation budgets, optionally constrained by the caller's bound."""
 
-    fs = app._require_orgfs_runtime().facade
+    runtime = app._require_orgfs_runtime()
+    fs = runtime.facade
 
     def bounded_membership_request(op: str, params: dict, bound: float | None) -> dict:
         app._start_forwarding_supervisor()
@@ -265,6 +266,10 @@ def _build_service(
         owner_cell_roster=owner_cell_roster,
         org_cell_bound=org_cell_bound,
         owner_cell_binding=owner_cell_binding,
+        discard_member_replicas=getattr(runtime, "discard_member_replicas", None),
+        leave_authority_pin=getattr(app, "_org_leave_authority_pin", None),
+        leave_clear_redemption=getattr(app, "_org_leave_clear_redemption", None),
+        leave_notice=getattr(app, "_org_leave_notice", None),
         network_isolated=bool(getattr(app, "network_isolated", False)),
         logger=lambda level, domain, event, **fields: app._log(
             level, domain, event, **fields
