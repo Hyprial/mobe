@@ -45,6 +45,8 @@ GATE_WORKFLOW = '.github/workflows/gate.yml'
 REPRODUCTION_INPUTS = (GATE_WORKFLOW, GENERATED_REGISTRY, 'scripts/ci/architecture_review.py')
 REGENERATE = {
     'openapi': ('uv', 'run', '--locked', '--no-sync', 'python', 'scripts/verify/dump_daemon_openapi.py', '--write'),
+    'declarations': ('uv', 'run', '--locked', '--no-sync', 'python',
+                     'scripts/verify/dump_daemon_request_declarations.py', '--write'),
     'gui': ('node', 'gui/scripts/generate-reference-client.mjs'),
     'cli': ('uv', 'run', '--locked', '--no-sync', 'python', 'scripts/verify/check_cli_help_inventory.py', '--write'),
     'module-boundary-ledger': ('uv', 'run', '--locked', '--no-sync', 'python', '-I', 'scripts/ci/check_module_boundaries.py',
@@ -371,7 +373,7 @@ def report_for(pull, files):
             label = 'Patch exceeds budget' if contribution > LIMIT else 'Patch contribution'
             findings.append(f'{label}: {path} ({contribution} serialized characters)')
         return {'status': 'split-required',
-                'summary': f'Handwritten diff is {size} characters (budget {LIMIT}); split the PR into a stack. Base each layer on the previous branch and merge from the bottom up.',
+                'summary': f'Handwritten diff is {size} characters (budget {LIMIT}); split the PR into several node pull requests intg/<line> -> dev, each within the budget. Layers merge into intg/<line> after local gates; they do not get a pull request each.',
                 'findings': findings}
     if generated:
         paths = {file['filename'] for file in files}
