@@ -29,17 +29,17 @@
     "workflow"
   ],
   "counts": {
-    "nodes": 262,
-    "rootInclusiveNodes": 263,
-    "leaves": 209,
-    "groups": 53,
-    "groupsIncludingRoot": 54,
+    "nodes": 265,
+    "rootInclusiveNodes": 266,
+    "leaves": 211,
+    "groups": 54,
+    "groupsIncludingRoot": 55,
     "executableGroups": 4,
-    "entries": 213,
+    "entries": 215,
     "hiddenNodes": 6,
     "directHiddenNodes": 3,
     "hiddenEntries": 4,
-    "visibleEntries": 209,
+    "visibleEntries": 211,
     "rootParams": 0
   },
   "commands": [
@@ -16025,6 +16025,131 @@
           "hidden": false,
           "type": "boolean",
           "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "user device",
+      "family": "user",
+      "kind": "group",
+      "hidden": false,
+      "directHidden": false,
+      "executable": false,
+      "callbackModule": null,
+      "help": "Inspect and approve this home's device membership.",
+      "params": []
+    },
+    {
+      "path": "user device status",
+      "family": "user",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.user.device",
+      "help": "Read this device's locally corroborated state and current login generation.",
+      "params": [
+        {
+          "opts": [
+            "device"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": null,
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": null,
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "user device approve",
+      "family": "user",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.user.device",
+      "help": "Approve the exact device, key, generation and state in the signed event.",
+      "params": [
+        {
+          "opts": [
+            "--event-file"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "path",
+          "help": "Signed public device membership event, in JSON.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--login-generation"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "int range",
+          "help": "Generation from user device status.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": 1,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": null,
           "nargs": 1,
           "metavar": null,
           "default": false,

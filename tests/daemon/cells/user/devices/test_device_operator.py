@@ -1,0 +1,220 @@
+"""Serving local-operator admissions pin the device operation and the current login."""
+
+from dataclasses import replace
+from threading import Event
+from types import SimpleNamespace
+
+import pytest
+
+from mobe.core.app.application.wiring.services import _WiringServicesMixin
+from mobe.core.app.onboarding.lifecycle.user_cell import ensure_login_cell
+from mobe.core.domain.cells.kinds.user.interface import DeviceEvent
+from mobe.core.domain.cells.kinds.user.user_key import crypto
+from mobe.core.domain.cells.ports import CellIdentity
+from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
+from mobe.core.edge.api.ipc.router import _IpcDispatchMixin
+from mobe.identity import IdentityTransactionLock, read_identity_snapshot, read_login_generation
+from mobe.kernel import DaemonRequestError, ipc_errors
+from tests.daemon.cells.user.test_login_recovery import commit
+
+PHONE = "d." + "1" * 32
+
+
+class Application(_IpcDispatchMixin, _WiringServicesMixin):
+    def __init__(self, home, fs):
+        self.mobe_home = home
+        self.state_dir = home / "state"
+        self.fs = fs
+        self.owner, self.user_issuer, self.user_id = "alice", "https://issuer.example.test", "12345678-1234-4321-8123-123456789abc"
+        self._restore_done = Event()
+        self._restore_done.set()
+        self._inbox = self._harnesses = self._presence = object()
+        self._ipc_peer = SimpleNamespace(pid=1003)
+        self.desired_state = SimpleNamespace(load=lambda: SimpleNamespace(interactive_sessions=[]))
+
+    def _require_orgfs_runtime(self):
+        return SimpleNamespace(facade=self.fs)
+
+
+@pytest.fixture
+def owner_app(tmp_path, monkeypatch):
+    from mobe.core.app.identity import operator
+
+    home = tmp_path / "owner"
+    commit(home)
+    app = Application(home, LocalOrgFs(author="user:alice"))
+    with IdentityTransactionLock.acquire(home):
+        ensure_login_cell(home, app.state_dir, read_identity_snapshot(home))
+    monkeypatch.setattr(operator, "process_parent_pid", {1003: 1002, 1002: 1}.get)
+    return app
+
+
+def signed(app, state, *, generation=1, keys=None):
+    return DeviceEvent.sign(CellIdentity("user:u." + app.user_id, app.user_issuer, "user:alice", True),
+                            PHONE, generation, state, *(keys or crypto.generate()))
+
+
+def approve(app, event, *, origin="ipc", **overrides):
+    params = {"event": event.wire(), "loginGeneration": read_login_generation(app.mobe_home), **overrides}
+    return app.handle("user.device.approve", params, _trusted_message_origin=origin)
+
+
+def test_owner_approves_exact_operation_reloads_and_refuses_stale_generation(owner_app):
+    app = owner_app
+    key = crypto.generate()
+    active = signed(app, "active", keys=key)
+    revoked = signed(app, "revoked", keys=key)
+    assert approve(app, active) == {"device": PHONE, "state": "active", "scope": "local", "loginGeneration": 1}
+    restarted = Application(app.mobe_home, app.fs)
+    assert approve(restarted, revoked)["state"] == "revoked"
+    assert approve(restarted, active)["state"] == "revoked"
+    generation = read_login_generation(app.mobe_home)
+    commit(app.mobe_home)
+    with pytest.raises(DaemonRequestError):
+        approve(app, signed(app, "active", generation=2), loginGeneration=generation)
+    assert approve(app, revoked)["state"] == "revoked"
+
+
+@pytest.mark.parametrize("origin,extra", [("worker", {}), ("http", {}), (None, {}), ("ipc", {"actor": "user:alice"}), ("ipc", {"sessionRef": "s"})])
+def test_signed_event_cannot_authorize_a_relay_or_claimed_operator(owner_app, origin, extra):
+    with pytest.raises(DaemonRequestError) as refused:
+        approve(owner_app, signed(owner_app, "active"), origin=origin, **extra)
+    assert refused.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
+    assert owner_app.fs.spaces() == ()
+
+
+def test_registered_agent_shell_cannot_approve_even_via_ipc(owner_app, monkeypatch):
+    owner_app.desired_state.load = lambda: SimpleNamespace(interactive_sessions=[SimpleNamespace(process_pid=1002)])
+    monkeypatch.setattr(owner_app, "_interactive_identity_binding_peer", lambda pid: pid == 1002)
+    with pytest.raises(DaemonRequestError) as refused:
+        approve(owner_app, signed(owner_app, "active"))
+    assert refused.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
+    assert owner_app.fs.spaces() == ()
+
+
+def test_foreign_subject_or_lost_revocation_evidence_keeps_projection_closed(owner_app):
+    app = owner_app
+    event = signed(app, "revoked")
+    with pytest.raises(DaemonRequestError):
+        approve(app, replace(event, authority="user:u.other"))
+    assert approve(app, event)["state"] == "revoked"
+    detached = Application(app.mobe_home, LocalOrgFs(author="user:alice"))
+    with pytest.raises(DaemonRequestError):
+        approve(detached, signed(app, "active"))
+
+
+def local_state(app, device=PHONE):
+    return app.handle("user.device.status", {"device": device}, _trusted_message_origin="ipc")
+
+
+def test_status_reads_local_records_without_writing_or_selecting_a_receiver(owner_app):
+    app = owner_app
+    before = local_state(app)
+    assert before == {"device": PHONE, "state": "absent", "scope": "local", "loginGeneration": 1}
+    assert app.fs.spaces() == ()
+    assert not (app.state_dir / "owner-device-approvals").exists()
+    approve(app, signed(app, "active"), loginGeneration=before["loginGeneration"])
+    restarted = Application(app.mobe_home, app.fs)
+    assert local_state(restarted) == {**before, "state": "active"}
+    assert getattr(restarted, "_owner_device_installation", None) is None
+    detached = Application(app.mobe_home, LocalOrgFs(author="user:alice"))
+    with pytest.raises(DaemonRequestError) as refused:
+        local_state(detached)
+    assert refused.value.code == ipc_errors.DAEMON_UNAVAILABLE
+
+
+def test_operator_cli_reads_status_and_submits_exact_event(owner_app, monkeypatch, tmp_path):
+    import json
+    from typer.testing import CliRunner
+    from mobe.cli.commands.common.root import app as cli
+    from mobe.cli.commands.common.services import get_services
+    from mobe.cli.commands.agent.provider.commands import OWNER_KEY_WORKER_ENV
+    import mobe.cli.runtime.entry  # noqa: F401
+
+    requests = []
+
+    def request(_self, method, params):
+        requests.append((method, params))
+        return owner_app.handle(method, params, _trusted_message_origin="ipc")
+
+    for name in OWNER_KEY_WORKER_ENV:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(type(get_services().runtime), "request", request)
+    invoke = CliRunner().invoke
+    result = invoke(cli, ["user", "device", "status", PHONE, "--json"])
+    assert result.exit_code == 0, result.output
+    generation = json.loads(result.stdout)["loginGeneration"]
+    wire = signed(owner_app, "revoked").wire()
+    source = tmp_path / "signed-event.json"
+    source.write_text(json.dumps(wire))
+    command = ["user", "device", "approve", "--event-file", str(source), "--login-generation", str(generation), "--json"]
+    result = invoke(cli, command)
+    assert result.exit_code == 0, result.output
+    assert requests[-1] == ("user.device.approve", {"event": wire, "loginGeneration": generation})
+    assert json.loads(result.stdout)["state"] == "revoked"
+    monkeypatch.setenv("MOBE_WORKER_ACTOR", "synthetic-worker")
+    refused = invoke(cli, command)
+    assert json.loads(refused.stdout)["code"] == ipc_errors.CALLER_NOT_AUTHORIZED
+    assert len(requests) == 2
+
+
+def test_interrupted_orgfs_append_retries_only_the_original_event(owner_app, monkeypatch):
+    app = owner_app
+    event = signed(app, "revoked")
+    write = app.fs.write_text
+    writes = []
+
+    def interrupt(space_id, path, *args, **kwargs):
+        if path.startswith("user-device.") and not writes:
+            writes.append(path)
+            raise OSError("isolated simulated interruption")
+        return write(space_id, path, *args, **kwargs)
+
+    monkeypatch.setattr(app.fs, "write_text", interrupt)
+    with pytest.raises(DaemonRequestError) as failure:
+        approve(app, event)
+    assert failure.value.code == ipc_errors.DAEMON_UNAVAILABLE
+    restarted = Application(app.mobe_home, app.fs)
+    with pytest.raises(DaemonRequestError):
+        local_state(restarted)
+    assert approve(restarted, event)["state"] == "revoked"
+    assert local_state(restarted)["state"] == "revoked"
+    for space in app.fs.spaces():
+        assert [node.name for node in app.fs.listdir(space.space_id, "")] == writes
+
+
+def test_serving_application_composes_owner_orgfs_from_the_bound_home(tmp_path, monkeypatch):
+    from mobe.core.app.identity import operator
+    from tests.daemon.onboarding.wire.wire_support import commit_test_account
+    from tests.support.golden.app import build_golden_daemon, close_golden_daemon, release_determinism
+
+    built = build_golden_daemon(tmp_path, monkeypatch, bound_issuer="https://issuer.example.test")
+    app = built.app
+    try:
+        commit_test_account(app.mobe_home, owner=app.owner, issuer=app.user_issuer, user_id=app.user_id)
+        with IdentityTransactionLock.acquire(app.mobe_home):
+            ensure_login_cell(app.mobe_home, app.state_dir, read_identity_snapshot(app.mobe_home))
+        app._ipc_peer.pid = 1003
+        monkeypatch.setattr(operator, "process_parent_pid", {1003: 1}.get)
+        previous = local_state(app)
+        assert previous["state"] == "absent"
+        identity = CellIdentity("user:u." + app.user_id, app.user_issuer, "user:" + app.owner, True)
+        authorized = DeviceEvent.sign(identity, PHONE, 1, "revoked", *crypto.generate())
+        assert approve(app, authorized, loginGeneration=previous["loginGeneration"])["state"] == "revoked"
+        assert local_state(app)["state"] == "revoked"
+    finally:
+        close_golden_daemon(app)
+        release_determinism()
+
+
+def test_corrupt_replicated_event_fails_as_unavailable(owner_app):
+    import json
+
+    event = signed(owner_app, "active")
+    approve(owner_app, event)
+    space, = owner_app.fs.spaces()
+    node, = owner_app.fs.listdir(space.space_id, "")
+    owner_app.fs.write_text(space.space_id, node.path, json.dumps({**event.wire(), "state": ["active"]}))
+    with pytest.raises(DaemonRequestError) as refused:
+        local_state(owner_app)
+    assert refused.value.code == ipc_errors.DAEMON_UNAVAILABLE
