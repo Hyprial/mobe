@@ -16,13 +16,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from mobe.kernel import canonical_user_uri
+from mobe.kernel import OnboardingGatewayError, canonical_user_uri
 
 from mobe.core.app.application.onboarding.account_lifecycle import (
     _SERVING_CALLERS,
     _require_context,
 )
-from mobe.core.app.application.onboarding.errors import OnboardingGatewayError
 from mobe.core.app.onboarding.first_run import (
     FirstRunStoreError,
     FirstRunVerificationError,

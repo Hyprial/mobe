@@ -89,16 +89,16 @@ from typing import Any
 
 from mobe.identity import read_identity_snapshot
 from mobe.kernel import (
+    DaemonOwnershipBusy,
+    OnboardingGatewayError,
     DaemonRequestError,
     RequestPortError,
     daemon_request_once,
     ipc_errors,
 )
 
-from mobe.core.app.configuration.ownership import DaemonOwnershipBusy
 
 from .account_lifecycle import startup_decision
-from .errors import OnboardingGatewayError
 
 #: The four methods a GUI runtime host serves in both phases (A4 freeze).
 METHODS = frozenset(

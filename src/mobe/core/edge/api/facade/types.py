@@ -44,7 +44,8 @@ if TYPE_CHECKING:
         OwnerStoreUnavailable as OwnerStoreUnavailable,
     )
     from mobe.core.app.application.onboarding.bootstrap.wire import BootstrapWireHost as BootstrapWireHost
-    from mobe.core.app.application.onboarding.errors import OnboardingGatewayError as OnboardingGatewayError
+    from mobe.kernel import DaemonOwnershipBusy as DaemonOwnershipBusy
+    from mobe.kernel import OnboardingGatewayError as OnboardingGatewayError
     from mobe.core.app.application.onboarding.gui_host import GuiRuntimeHost as GuiRuntimeHost
     from mobe.core.app.onboarding.operations import OperationReceiptError as OperationReceiptError
     from mobe.core.edge.adapters.platform.lark.credentials.authorization import create_lark_authorization_service as create_lark_authorization_service
@@ -96,7 +97,7 @@ if TYPE_CHECKING:
     from mobe.core.app.application.start_backoff import read_start_failures as read_start_failures
     from mobe.core.edge.services.forwarding.membership.migration import read_degraded_redemption as read_degraded_redemption
     from mobe.core.app.configuration.ownership import (
-        DaemonOwnershipBusy as DaemonOwnershipBusy, DaemonStateOwnershipFence as DaemonStateOwnershipFence, wait_for_state_ownership as wait_for_state_ownership,
+        DaemonStateOwnershipFence as DaemonStateOwnershipFence, wait_for_state_ownership as wait_for_state_ownership,
     )
     from mobe.core.runtime.agent.desired_state.store import DesiredStateStore as DesiredStateStore
     from mobe.core.app.configuration.impl.forwarding_config import (

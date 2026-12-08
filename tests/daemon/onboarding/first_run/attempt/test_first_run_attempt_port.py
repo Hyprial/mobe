@@ -6,7 +6,7 @@ import pytest
 
 from mobe.identity import OnboardingSubject
 
-from mobe.core.app.application.onboarding.errors import OnboardingGatewayError
+from mobe.kernel import OnboardingGatewayError
 from mobe.core.app.application.onboarding.first_run.port import (
     FirstRunAttemptPort,
 )

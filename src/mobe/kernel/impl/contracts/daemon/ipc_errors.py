@@ -1,3 +1,10 @@
+# Decision (boundary-gui-host move-B step 1, 2026-12-08): the onboarding wire
+# failure ``OnboardingGatewayError`` and ``DaemonOwnershipBusy`` live here,
+# beside the other IPC exception types.  Both are raised and caught on the daemon
+# side and on the GUI runtime host side, which may import only kernel; their
+# names, ``code`` values, messages and ``data`` are unchanged.  ``mobe.error``
+# keeps only wire code vocabulary, and ``kernel/impl/contracts/daemon`` already
+# holds seven direct files, so a separate module was not added.
 """Daemon IPC exception types and the transient-code registry.
 
 The wire error-code constants and ``ALL_CODES`` live in
@@ -273,6 +280,27 @@ class SubmitOutcomeUnknownError(DaemonRequestError):
 
     def __init__(self, message: str, data: Any | None = None) -> None:
         super().__init__(SUBMIT_OUTCOME_UNKNOWN, message, data)
+
+
+class OnboardingGatewayError(Exception):
+    """A refused onboarding call carrying a public wire code and data.
+
+    The port chooses a code from the MethodSpec's declared error set.  The
+    handler still verifies the declaration and downgrades an undeclared code to
+    ``DAEMON_ERROR``; internal receipt/recovery/store errors are never assigned
+    a new wire code here.
+    """
+
+    def __init__(
+        self, code: str, message: str, data: Any | None = None
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.data = data
+
+
+class DaemonOwnershipBusy(RuntimeError):
+    code = "DAEMON_OWNERSHIP_BUSY"
 
 
 #: Wire code -> registered transient class (PR #332 F4②).  Populated

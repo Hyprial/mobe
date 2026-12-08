@@ -89,8 +89,10 @@ from mobe.kernel.impl.contracts.daemon.daemon_teardown import (
     TURN_HOOK_CLOSE_TIMEOUT_SECONDS,
 )
 from mobe.kernel.impl.contracts.daemon.ipc_errors import (
+    DaemonOwnershipBusy,
     DaemonRequestError,
     ORGFS_CONTENT_PENDING,
+    OnboardingGatewayError,
 )
 from mobe.kernel.impl.contracts.daemon.legacy_error_codes import (
     LEGACY_KEBAB_CODES,
@@ -475,6 +477,7 @@ __all__ = [
     "DaemonLaunchResult",
     "SERVICE_MANAGED_ENV",
     "DAEMON_LAUNCH_ID_ENV",
+    "DaemonOwnershipBusy",
     "DaemonRequestError",
     "DaemonStartupPhase",
     "daemon_request",
@@ -643,6 +646,7 @@ __all__ = [
     "OFFICIAL_GIT_URL",
     "ObserverHook",
     "ORGFS_CONTENT_PENDING",
+    "OnboardingGatewayError",
     "ORGFS_URI_PREFIX",
     "orgfs_web_url",
     "OrgfsWebNetwork",

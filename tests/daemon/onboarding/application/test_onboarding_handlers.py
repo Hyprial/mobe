@@ -12,9 +12,6 @@ from __future__ import annotations
 
 import pytest
 
-from mobe.core.app.application.onboarding.errors import (
-    OnboardingGatewayError,
-)
 from mobe.core.edge.api.request_catalog.onboarding import (
     CallContext,
     Surface,
@@ -40,7 +37,7 @@ from mobe.core.edge.api.request_catalog.onboarding.specs import (
     ONBOARDING_SPECS,
     REGISTRATION_UNAVAILABLE,
 )
-from mobe.kernel import DaemonRequestError, ipc_errors
+from mobe.kernel import DaemonRequestError, OnboardingGatewayError, ipc_errors
 
 SURFACE = Surface("home-binding", "host-control", "view", "generation-1")
 CONTEXT = CallContext(
