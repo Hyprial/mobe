@@ -116,7 +116,7 @@ LARK_SECRET_PATH = Path.home() / ".mobe" / "secrets" / "lark-allenwoods-mobe-e2e
 #: the production secret file; a wrong injected id blocks loudly.
 LARK_APP_ID_ENV_VAR = "MOBE_E2E_LARK_APP_ID"
 LARK_APP_SECRET_ENV_VAR = "MOBE_E2E_LARK_APP_SECRET"
-LARK_CLI = Path("/opt/homebrew/bin/lark-cli")
+LARK_CLI = Path(os.environ.get("MOBE_E2E_LARK_CLI", "").strip() or "/opt/homebrew/bin/lark-cli")
 LARK_CHANNEL_ACTOR = f"adapter:lark:{LARK_APP_NAME}"
 LARK_OUTBOUND_ROUTE = "e2e013-agent-outbound"
 ONIT_TIMEOUT = 60.0
