@@ -98,6 +98,14 @@ reply is signed for the authenticated request, including the original target. A 
 without conclusive evidence of an earlier native post leaves that operation
 pending. Public message producers switch to this internal path in UC11.
 
+The sending device scopes its local signed-hop journal operations to the
+bound issuer, subject and device. Retrying within that same scope can use the
+settled original result across restarts. An older row without a scope can
+identify the original destination for a receipt query. Its cached result
+requires confirmation by that destination or the admitted successor holding
+the transferred receipt. The sender never repeats the push to establish this
+confirmation.
+
 The same receiving journal can reserve a local platform copy under its own
 operation key. A committed selection is necessary but not sufficient. Each
 copy permit is bound to the serving login generation and local device key;
