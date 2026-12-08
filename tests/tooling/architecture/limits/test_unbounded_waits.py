@@ -570,8 +570,8 @@ def read(server):
         self.assertEqual(headers[(ENGINE, "wait")], 1)
         self.assertEqual(headers[(POOLS, "wait")], 1)
         self.assertEqual(headers[(EFFECTS, "wait")], 1)
-        self.assertEqual(len(headers), 14)
-        self.assertEqual(sum(headers.values()), 19)
+        self.assertEqual(len(headers), 15)
+        self.assertEqual(sum(headers.values()), 20)
 
 
 if __name__ == "__main__":
