@@ -94,6 +94,36 @@ def migrated_identities(
     return result
 
 
+def registered_channel_actor(
+    entry: dict[str, Any], env, *, session_ref: str, read_identity, timeout: float = 30.0,
+) -> str:
+    """The canonical address the daemon gave the Channel registered by name.
+
+    The Channel registers with a name-form address; the daemon resolves the
+    name locally and lists the session under the agent's canonical id URI.
+    The registry identity read after the session appears is the authority,
+    and the listed session must carry exactly that address.
+    """
+    deadline = entry['time'].monotonic() + timeout
+    while entry['time'].monotonic() < deadline:
+        sessions = entry['ps'](env).get("interactiveSessions", [])
+        row = next(
+            (item for item in sessions
+             if isinstance(item, dict) and item.get("sessionRef") == session_ref),
+            None,
+        )
+        if row is not None:
+            uri = read_identity()['uri']
+            if row.get("actor") != uri:
+                raise AssertionError(
+                    f"the Channel session {session_ref} is listed under "
+                    f"{row.get('actor')}, not its registry address {uri}"
+                )
+            return uri
+        entry['time'].sleep(0.1)
+    raise AssertionError(f"the daemon never listed the Channel session {session_ref}")
+
+
 def current_channel_actor(original_actor: str, identity: dict[str, Any]) -> str:
     before, current = identity['before'], identity['current']
     if original_actor != before['uri']:

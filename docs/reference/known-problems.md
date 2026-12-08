@@ -192,6 +192,8 @@
 | KP-234 | 并发 `agent start` 不同 agent 时误报 `AGENT_VERSION_CONFLICT` 并丢失 `lastSessionId` | 已修复（快照交换改为按 agent 判定；8 路并发启动回归测试） |
 | KP-235 | 在线成员越多 `agent start` 结算越慢，约 50 个成员时并发启动触发 `PORT_OVERLOADED` / `SUBMIT_OUTCOME_UNKNOWN` | 已修复（agent 变更只 reconcile 被变更的 agent；E2E-021 恢复 8 路并发与 240 秒） |
 | KP-236 | 负载下向 daemon 高频发送 SIGUSR1 取栈，daemon 段错误退出 | 已修复（信号处理器只唤醒专用转储线程；部署前生产 daemon 仍不发 SIGUSR1） |
+| KP-237 | 隔离 `HOME` 下无法验证升级后的自动重启：旧 CLI 经 supervisor 重启，按契约报 `service-account-home-mismatch` | 不修（不改产品、不新增无监管重启路径；E2E-010 该项记 BLOCKED，真实账号 home 留给真机发布验收） |
+| KP-238 | 从 v0.5.5.5 升级时已登记的交互会话在新 daemon 上留下无载体、永不静默的 interactive 行，`agent config rebind` 被拒 | 不修（随 S9 删除 `interactive_sessions` 存储消失；S9 须在发版前合入，其验收包含此升级场景） |
 | KP-240 | 无限重试预算测试在固定时间窗内可能只观察到两次重启 | 观察（t1rd 已裁定 #162 单次 CI 时序波动；不为转绿放宽断言或盲目重跑） |
 | KP-241 | CLI group help 用例主体通过后，isolated-mobe-home teardown 偶发 ENOTEMPTY | 待修（core-restructure 线；#233 与 #221 各观察到一次） |
 | KP-250 | 发布清单恢复依赖本地候选 wheel | 待修（首次发布后增加独立恢复入口） |
@@ -1154,7 +1156,7 @@
 - 影响：只影响测试与验收：在共享机上无法用原装单元启动一个不触碰真实凭据的 daemon。验收只能经放在 `PATH` 最前的 launcher，因而“原装 console script 经 launchd 运行”未实测。
 - 规避：验收用 launcher 固定设置隔离变量；单元测试用 fake。
 - 决定：待修，未在本批次处理。
-- 依据：launchd 验收报告 F3（PR #2830，2026-11-16）。
+- 依据：launchd 验收报告 F3（PR #2830，2026-11-16）。相关条目：KP-280、KP-237（隔离 `HOME` 下 supervisor 按契约拒绝，doctor 与升级自动重启都无法在隔离环境验证）。
 - 负责人：per-home service line。
 
 ## KP-094 恢复期间 status 暂列 device.ensure
@@ -2417,6 +2419,24 @@
 - 状态：已修。SIGUSR1 不再交给 `faulthandler.register`；Python 信号处理器只向 `queue.SimpleQueue` 放一个请求（`put` 可重入，嵌套的信号处理器不会像 `threading.Event` 那样卡在自身的锁上），专用守护线程 `mobe-stall-dump` 取出请求、合并排队中的请求后，在 GIL 下用 `sys._current_frames()` 写全部线程的栈。转储文件不再常开，只在每次转储时打开。代价：解释器卡死、主线程不再执行字节码时，信号拿不到转储；关停卡死时的定时转储与退出兜底转储仍用 faulthandler。回归测试 `tests/daemon/shutdown/test_stall_signal_under_load.py`：64 个忙线程（其中 48 个不断创建并回收短命线程）、每 5 毫秒一次 SIGUSR1、至多 6 秒，修复前 4/4 段错误（第 18、65、367、113 次信号），修复后 3/3 通过；另有用例断言转储由 `mobe-stall-dump` 线程而非信号处理器中的主线程写出，且 SIGUSR1 未注册给 faulthandler。上文隔离复现在修复后 3/3 正常退出（各 749、790、763 次信号）。
 - 负责人：hc-next。
 
+## KP-237 隔离 `HOME` 下无法验证升级后的自动重启
+
+- 现象：E2E-010（`contract/e2e/run-upgrade-continuity.py`）在隔离 `HOME` 下从 v0.5.5.5 升级到候选版本。旧 CLI 的 `mobe daemon upgrade --json` 换完磁盘上的包后，经 supervisor 重启 daemon，在任何真实管理器命令之前被拒：退出码 1，`code` 为 `UPGRADE_RESTART_FAILED`，`data.upgradeCompleted` 与 `data.upgraded` 为 true，`data.restart` 为 `attempted: true`、`restarted: false`、`supervision: lost`、`supervisionReason: service-account-home-mismatch`，只有 `before`、没有 `after`，旧 daemon 仍在运行。2026-12-07 S8b 第 7 次全链实测（分支 `test/e2e-runners-attach-and-start`）：升级前各项（升级差、安装启动、连接器在线、旧 Channel、会话登记、升级前驱动投递）全部 PASS，在这一步停下。
+- 影响：只影响测试与隔离验收。隔离 `HOME` 下看不到“升级后自动重启”这一项，E2E-010 在隔离环境里的总结论最多是 BLOCKED，不会是 PASS。真实账号 home 不受影响。
+- 规避：runner 只在上述完全一致的拒绝形态下（升级已完成、旧 daemon 未动）把 `upgrade-auto-restart` 记为 BLOCKED，然后自己按旧 epoch 停掉旧 daemon（`mobe daemon stop --json --expected-epoch`），用新 CLI 以 detached 方式拉起新 daemon（`mobe daemon start --json`，与 `init` 同一启动原语），再继续连续性断言。其他任何升级失败照常 FAIL。判定逻辑见 `contract/e2e/_upgrade_continuity/installation.py` 的 `restart_blocked_by_isolation`，单测见 `tests/integration/upgrades/continuity/test_upgrade_continuity_runner.py`。
+- 决定：不修（t1rd 2026-12-07 裁定）。不改产品，不为隔离环境新增绕过 supervisor 的无监管重启路径。真实账号 home 下的自动重启留给真机发布验收。
+- 依据：`contract/daemon-lifecycle/service-supervision.md` 第 39–44 行（真实管理器命令之前，两个 operating home 都必须等于当前账号的 home）；v0.5.5.5 `src/mobe/cli/commands/daemon/service.py` 的 `restart_supervised_daemon` 经管理器检查走到 `src/mobe/core/app/operations/service/identity.py` 的 `require_account_home` 而被拒。相关条目：KP-280（同一契约下隔离 `HOME` 的 doctor 恒为退出码 1）、KP-093（管理器启动的 daemon 无法隔离）。
+- 负责人：per-home service line（真机发布验收）。登记人：S8b（2026-12-07，t1rd 裁定）。
+
+## KP-238 从 v0.5.5.5 升级时已登记的交互会话留下永不静默的 interactive 行
+
+- 现象：旧 daemon 上以 `session.register` 登记、升级时仍未结束的交互会话，被升级后的新 daemon 迁成 desired state 里的 interactive 行。没有本版载体接续它，这一行却永远不静默：`mobe agent config rebind <名>` 返回 `AGENT_CONFIG_REBIND_NOT_QUIESCENT`，静默证明为 `desired: true`（`desiredRows` 里 `kind: interactive`）、`supervisorRunning: true`、`binding` 仍在。`mobe agent stop <名>` 对没有 headless spec 的名字只释放 binding，不删 interactive 行；候选上能删这一行的只有 `session.unregister`，而它在 S9 的退役名单里。2026-12-07 S8b 的 E2E-010 第 9 次全链实测（分支 `test/e2e-runners-attach-and-start`）：升级与其后 4 项 PASS，在新侧 session agent 的 rebind 处失败。
+- 影响版本：从 v0.5.5.5（以及更早以 `session.register` 登记交互会话的版本）升级到 S9 之前的版本。真实用户路径：升级前有已登记的交互会话，升级后要对该 agent 做 `agent config rebind`（例如改为 daemon 管理的 headless 成员）时被拒，且没有不经退役入口的公开办法解开。
+- 规避：升级前结束交互会话（让载体正常退出，或用旧版自己的 `session.unregister`），或等 S9。E2E-010 的 runner 在升级前用旧版 `session.unregister` 结束 session agent 的会话，这是规避，不是产品行为（见 `contract/e2e/_upgrade_continuity/scenario.py` 文件头）。
+- 决定：不修（t1rd 2026-12-07 裁定）。S9 删除 `interactive_sessions` 存储后这一行不复存在。S9 必须在发版前合入，且 S9 的验收包含此升级场景不再出现该行（`docs/design/hc-terminal-backend-plan-2026-11-27.md` S9 验收条件）。
+- 依据：`config_rebind_quiescence`（`src/mobe/core/domain/cells/kinds/agent/migration/actor.py`）把任何 interactive desired 行、运行中的 supervisor 或残留 binding 都判为不静默；`_ipc_down`（`src/mobe/core/app/application/actors/lifecycle_ops.py`）的按名分支只匹配 headless spec，未匹配时只释放 binding。相关条目：KP-237（同一升级场景在隔离 HOME 下的自动重启）。
+- 负责人：S9（hc-terminal-backend 线）。登记人：S8b（2026-12-07，t1rd 裁定）。
+
 ## KP-240 无限重试预算测试在固定时间窗内可能只观察到两次重启
 
 - 现象：#162 的 CI run `47381690974` attempt 1 pytest (2) 中，`test_budget_zero_keeps_the_infinite_retry_opt_in` 在时间窗内只观察到 2 次重启，而断言要求至少 4 次，出现 `assert 2 >= 4`。
@@ -2554,7 +2574,7 @@
 - 影响：只影响测试、冒烟与隔离验收。隔离 home 下 doctor 的退出码不能当作绿门，因为它永远是 1。真实账号 home 不受影响。
 - 规避：隔离 `HOME` 下按 `--json` 的逐项检查判定，不看退出码。`daemon-service` 报 `service-account-home-mismatch` 视为预期，其余各项照常判定。
 - 决定：不修，这是契约规定的行为。拒绝在任何真实管理器命令（包括只读探测）之前发生，doctor 不会替一次性的 `HOME` 去查询真实用户的管理器。要让隔离环境下 doctor 变绿，就得把这一条改成 `unknown`，这是契约变更，需要 owner 决定。
-- 依据：`contract/daemon-lifecycle/service-supervision.md` 第 39–44 行（第 43 行：“Doctor reports this as a failed `daemon-service` check with `metrics.reason`”）；`src/mobe/core/app/operations/service/identity.py` 的 `require_account_home`；`tests/daemon/application/transport/test_daemon_zenoh_failloud.py` 断言 `metrics.reason == "service-account-home-mismatch"`。相关条目：KP-093（管理器启动的 daemon 无法隔离）。
+- 依据：`contract/daemon-lifecycle/service-supervision.md` 第 39–44 行（第 43 行：“Doctor reports this as a failed `daemon-service` check with `metrics.reason`”）；`src/mobe/core/app/operations/service/identity.py` 的 `require_account_home`；`tests/daemon/application/transport/test_daemon_zenoh_failloud.py` 断言 `metrics.reason == "service-account-home-mismatch"`。相关条目：KP-093（管理器启动的 daemon 无法隔离）、KP-237（同一契约下隔离 `HOME` 无法验证升级后的自动重启）。
 - 负责人：per-home service line。登记人：t26d（2026-12-07，t1rd 裁定不修）。
 
 ## KP-281 交互式 Codex 成员刚退出就恢复，偶发 `AGENT_ALREADY_RUNNING`：harness actor 先发应答、后发布状态投影
