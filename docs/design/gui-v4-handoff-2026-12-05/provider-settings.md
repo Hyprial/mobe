@@ -31,7 +31,7 @@ v4 还缺这些状态：
 
 ## 2. 页面结构
 
-入口不变：头像菜单 →「Agent 设置」（右侧提示「Key 与平台接入」）。页面分两个 tab：
+入口按 [D10](decisions-2026-12-06.md#d10-设备通知与-key-的位置2026-12-07) 改为：设备弹层 → 设备页 →「模型服务商 Key」，只管这台设备上的网关账号；以下「头像菜单 →「Agent 设置」」的原入口已取代。原入口：头像菜单 →「Agent 设置」（右侧提示「Key 与平台接入」）。页面分两个 tab：
 
 1. **模型 provider**（本文）
 2. **平台接入**：沿用 v4 原件，不在本稿范围；方法为 `adapter.*`，见 `gui/src/features/connections/platform-integrations-api.ts`。

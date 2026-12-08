@@ -3,11 +3,14 @@
 设计师交付了 v4 样式调整后的三份可离线打开的 demo。本目录保留交接稿，记录检查结论，并为实施补齐细节。仓库稿已替换示例组织名，原 ZIP 摘要与逐项差异见第 1 节：
 重点是「Agent 设置 · 模型 provider」页，已按 Magpie 方向重做（[provider-settings.md](provider-settings.md)）。
 
+**2026-12-08 owner 决定：用 12 月 8 日原型完整替换现有 GUI，计划见 [rework-plan.md](rework-plan.md)。** 下文对 v4 原件的分析保留作记录，与该计划冲突处以该计划为准。
+
 本目录是设计与交接材料，不是 GUI 实现，不改变任何运行时 API 或契约。正式实现仍在根 `gui/` 的 React 主线上进行，
 遵循 [GUI 设计与研发规范](../../../gui/docs/ui-development-standard.zh-CN.md) 与 [单套 GUI 规则](../../../gui/docs/ui-development-standard.zh-CN.md#single-gui)。
 
 | 文件 | 内容 |
 | --- | --- |
+| [rework-plan.md](rework-plan.md) | GUI 重做计划：原型界面与现有代码、契约的对照，切片顺序与待定项 |
 | [DELIVERY.md](DELIVERY.md) | N7 交付说明：版本、入口、适用平台、已知缺口、验证步骤 |
 | [actions.md](actions.md) | N2 稳定动作表：每个动作对应的契约方法或「无」 |
 | [provider-settings.md](provider-settings.md) | 模型 provider 页的实施细节：状态、方法、错误码文案、秘密处理、代码去留、待对齐问题 |
@@ -142,6 +145,8 @@ v4 的 provider 部分依赖的方法，按 [Magpie 设计](../provider-magpie-2
 BLOCKED：真实 daemon + Magpie、Contract Mock 下的新页面、原生壳与真机。
 
 ## 6. 下一步
+
+2026-12-08 起按 [rework-plan.md](rework-plan.md) 的切片推进；以下各项并入该计划第 5 节。
 
 按 [gaps.md §2](gaps.md#2-每一项的处理流程) 的流程逐项推进，状态记在 [gaps.md §1](gaps.md#1-缺口清单)。
 
