@@ -216,7 +216,7 @@
 | KP-285 | `mobe doctor` 有 14 处非 ok 行构造时不带 `action`，违反 sealed schema“每个非 ok 行都带可执行 action” | 已修复（13 处：文案写在产出该行的检查模块里，`commands.py` 不补默认值；原登记的 14 处里 `org_metadata` 是扫描误报，`model_catalog` 是 3 处不是 2 处） |
 | KP-289 | `mobe doctor` 有 3 条既有 action 的 `command` 把日志路径写死为 `~/.mobe/state/logs/daemon.jsonl`，非默认 home 下指向另一个文件 | 已修复（3 条命令统一改为 `mobe log`，只用它自带的过滤，不用管道；要找的错误码或事件名写进 description；只改 action，判定不变） |
 | KP-292 | `mobe doctor` 里判定依赖 daemon 数据的行（maintenance-tick、pac-gc、lark-inbound、model_catalog、zenoh、org.network）在 CLI 里判定并生成 action，daemon 只给原始数据 | 待修（结构债，只登记不实施：判定与 action 改由 daemon 在响应里给出，CLI 只渲染；离线行留在 CLI；设计另行排期） |
-| KP-294 | route-session 检查读 `<home>/state/logs/daemon.jsonl`，而日志在 `_state_dir()/logs`；state 与 home 并列时该行静默不出现 | 待修（已裁定要修：改用 `_state_dir()`，先红后绿；与 KP-295 同一个 PR、各自独立提交，排在 KP-289 之后） |
+| KP-294 | route-session 检查读 `<home>/state/logs/daemon.jsonl`，而日志在 `_state_dir()/logs`；state 与 home 并列时该行静默不出现 | 已修复（改用 `_state_dir()`，`home` 参数去掉，healed 行的 action 同一提交改成 `mobe log` 形式；先红 3 例后绿） |
 | KP-293 | `test_windows_import_smoke.py` 的子解释器带 `-I`，把 `src/mobe` 下的模块全部 import 一遍，往源码树写 1,924 个 `.pyc` | 已修复（子解释器加 `-B`；测试钉住一次 import 前后 `src` 下 `.pyc` 数相等） |
 | KP-295 | route-session 检查读到「合法 JSON 但不是对象」的日志行时抛 `AttributeError`，`mobe doctor` 整体失败 | 待修（已裁定要修：按 `mobe log` 的 `_is_log_entry` 同一判定跳过；与 KP-294 同一个 PR、独立提交） |
 
@@ -2721,10 +2721,15 @@
 - 现象：`mobe doctor` 的 route-session 检查（`src/mobe/cli/commands/doctor/route_session.py`）用 `services._mobe_home() / "state" / "logs" / "daemon.jsonl"` 读日志；文件打不开就返回 `None`。日志实际写在 `services._state_dir() / "logs"`：`HARNESS_STATE_DIR` 设了就用它，否则才是 `<MOBE_HOME>/state`。两者不一致时检查读不到文件，route-session 这一行既不 ok 也不 fail，直接不在报告里。`mobe log` 用的是后者，同一个 `mobe doctor` 里两条路径对「日志在哪」的理解不一致。
 - 影响：state 与 home 并列是仓库的一等布局（`src/mobe/cli/commands/common/support.py` 的 `_state_dir` 文档：单元 conftest 的 autouse 夹具、E2E `IsolatedDaemon`）；`contract/cli-blackbox/run.py` 的隔离运行也把 `HARNESS_STATE_DIR` 指到独立的 state 目录。这些环境下 route-session 该报 fail 时静默不出现。默认安装（`<MOBE_HOME>/state`）不受影响。
 - 规避：把 state 目录放在 home 之内（不设 `HARNESS_STATE_DIR`），或直接运行 `mobe log --component daemon --level error`，在输出里找 `errorCode` 是 `ROUTE_IO_FAILED` 的记录。
-- 决定：待修，已裁定要修（t1rd 2026-12-08）：这是「该报 fail 却静默不出现」的真缺陷，不是测试问题。修法是检查改用与 `mobe log` 同一个 state 目录解析（`_state_dir()`，`HARNESS_STATE_DIR` 优先），不另写路径拼接；先红（外置 state 布局 + 一条新的 `ROUTE_IO_FAILED` → 必须出 fail 行）后绿；与 KP-295 在同一个 PR 里，各自独立提交，排在 KP-289 之后。登记时未实施。
+- 决定：已修复（t1rd 2026-12-08 裁定并排期，t26d 2026-12-08 修）。这是「该报 fail 却静默不出现」的真缺陷，不是测试问题。检查改用与 `mobe log` 同一个 state 目录解析（`get_services()._state_dir() / "logs" / "daemon.jsonl"`，`HARNESS_STATE_DIR` 优先），不另写路径拼接；`home` 参数去掉（产品里唯一调用 `doctor/commands.py` 本来就不传，留着它就是第二条路径解析），测试改设 `HARNESS_STATE_DIR`。healed（warn）行的 action 同一提交里改成 fail 行的形式（`mobe log --component daemon --level error`，description 点名 `ROUTE_IO_FAILED`）；它原来是 `grep 'ROUTE_IO_FAILED' <这次检查读到的文件>`。与 KP-295 在同一个 PR 里，各自独立提交。
+- 修复验证（2026-12-08，基线 `5ffd352c5e`，即 #427 的头）：
+  - 红（最终的测试文件放在干净的基线检出 `5ffd352c5e` 上，只拷两个测试文件，`src` 零改动）：12 failed / 55 passed。三例各自红在一处（两例新测试红在目录上，一例改写的测试红在命令文本上）：`test_route_session_reads_the_state_directory_the_log_command_reads`（`MOBE_HOME` 与 `HARNESS_STATE_DIR` 指向两个目录，日志里一条 `ROUTE_IO_FAILED`，不带参数调用）`assert None is not None`；`test_route_session_failure_outside_the_home_reaches_the_whole_report`（同一布局，经 `_doctor_result()`，daemon 报运行）`[] == ['fail']`；`test_route_session_healed_row_names_the_log_to_read` 在 `"grep 'ROUTE_IO_FAILED' …" == 'mobe log --component daemon --level error'` 上红。另 9 例是迁移后的旧测试（8 例在 `test_route_session.py`、1 例 fail 行 action 测试），它们现在走 `HARNESS_STATE_DIR`，基线不读它，所以没有行。只加新测试、旧测试尚未迁移时是 3 failed / 64 passed。
+  - 绿：67 passed（修复与迁移后的测试在同一棵树上）。
+  - 没有修复也通过的：`test_route_session_still_reads_the_default_layout`（不设 `HARNESS_STATE_DIR`，日志在 `<home>/state/logs`）与 `test_route_session_doctor_check_is_unjudged_without_a_log`，它们是护栏，不是红。
+  - 证据 `/var/tmp/t26d-kp294/evidence/` 下的 `kp294-red-final.summary`、`kp294-red2.summary`、`kp294-green2.summary`。
+  - 真实 CLI（隔离 home、无 daemon，`env -i`）：action 的命令 `mobe log --component daemon --level error` 在 state 与 home 并列的布局下 exit 0、2 条（其中 `errorCode` 是 `ROUTE_IO_FAILED`）；默认布局（不设 `HARNESS_STATE_DIR`）同样 2 条；对照——日志只放在 `<home>/state/logs` 而 `HARNESS_STATE_DIR` 指向别处——`entries: (none)`，这正是修复前这个检查读的位置。无 daemon 的 `mobe doctor --json` 到不了 route-session（该行只在 daemon 运行时构造，rc=1），所以整份报告的行为以测试里经 `_doctor_result()` 的那一例为准。证据 `kp294-live.log`。
 - 依据（实测，2026-12-08）：隔离 home、无 daemon、`MOBE_HOME=<root>/home`、`HARNESS_STATE_DIR=<root>/state`，真实日志里放一条当时的 `ROUTE_IO_FAILED`：doctor 的默认调用返回 `None`；同一次调用把日志所在目录当 `home` 传入（文件存在）返回 `fail`。脚本 `/var/tmp/t26d-kp285/route_state_dir_probe.sh`，输出 `/var/tmp/t26d-kp285/evidence/route-state-dir-probe.log`；同一结论在 `/var/tmp/t26d-kp289/evidence/route-probe-kp294-295.log` 的第一段。那一行不在 #423 的改动里（#423 的 head `f692c49d8a` 上它就是这样）。`contract/cli-blackbox` 下没有任何文件点名 route-session，所以没有检查因此变红。
-- 修的时候要注意的：现有 9 例测试（`test_route_session.py`）与 `test_doctor_actions.py` 的 2 例都给这个函数传一个目录并依赖它表示 home；修复要保住这个参数的含义，或在同一个 PR 里改这些调用。
-- 负责人：CLI 契约线（doctor 所在模块）。登记人：t26d（2026-12-08，t1rd 裁定）。
+- 负责人：CLI 契约线（doctor 所在模块）。登记人：t26d（2026-12-08，t1rd 裁定）；修复 t26d（2026-12-08）。
 
 ## KP-293 `test_windows_import_smoke.py` 的子解释器往源码树写 `.pyc`
 

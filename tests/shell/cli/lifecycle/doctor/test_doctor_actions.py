@@ -222,20 +222,36 @@ def test_zenoh_log_actions_use_only_the_log_commands_own_filters(zenoh_payload, 
     assert all(event in description for event in events)
 
 
-def test_route_session_healed_row_names_the_log_to_read(tmp_path: Path) -> None:
-    logs = tmp_path / "state" / "logs"
+def test_route_session_healed_row_names_the_log_to_read(monkeypatch, tmp_path: Path) -> None:
+    """The healed row reads the same log as the fail row, through ``mobe log``.
+
+    The command used to be ``grep 'ROUTE_IO_FAILED' <file>``, a text pipe over
+    the file the check happened to read: it does not follow the state
+    directory the log command reads, and a grep keeps a matching field line
+    instead of the whole entry. KP-294, KP-289.
+
+    The default layout, where ``<home>/state`` is the state directory, is the
+    one layout in which the old command and the old check agreed, so this test
+    is red on the command text alone.
+    """
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("MOBE_HOME", str(home))
+    monkeypatch.delenv("HARNESS_STATE_DIR", raising=False)
+    logs = home / "state" / "logs"
     logs.mkdir(parents=True)
     when = time.time()
     rows = [
-        {"ts": _ts(when), "event": "daemon.lifecycle.operation.failed", "errorCode": "ROUTE_IO_FAILED"},
-        {"ts": _ts(when + 1), "event": "daemon.lifecycle.operation.settled", "kind": "create"},
+        {"ts": _ts(when), "level": "error", "component": "daemon", "event": "daemon.lifecycle.operation.failed", "errorCode": "ROUTE_IO_FAILED"},
+        {"ts": _ts(when + 1), "level": "info", "component": "daemon", "event": "daemon.lifecycle.operation.settled", "kind": "create"},
     ]
     (logs / "daemon.jsonl").write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
 
-    command, description = _action(route_session._route_session_doctor_check(tmp_path))
+    command, description = _action(route_session._route_session_doctor_check())
 
-    assert command == f"grep 'ROUTE_IO_FAILED' {tmp_path / 'state' / 'logs' / 'daemon.jsonl'}"
-    assert description
+    assert command == "mobe log --component daemon --level error"
+    assert "ROUTE_IO_FAILED" in description
 
 
 _DOCTOR_SOURCE = Path(__file__).parents[5] / "src" / "mobe" / "cli" / "commands" / "doctor"
@@ -305,15 +321,17 @@ def test_lark_lifecycle_over_deadline_action_uses_the_structured_log_filter() ->
     assert description
 
 
-def test_route_session_fail_action_reads_the_log_command(tmp_path: Path) -> None:
+def test_route_session_fail_action_reads_the_log_command(monkeypatch, tmp_path: Path) -> None:
     """The failure is logged at error level, so the level is the filter."""
 
-    logs = tmp_path / "state" / "logs"
+    state = tmp_path / "state"
+    monkeypatch.setenv("HARNESS_STATE_DIR", str(state))
+    logs = state / "logs"
     logs.mkdir(parents=True)
     rows = [{"ts": _ts(time.time()), "event": "daemon.lifecycle.operation.failed", "errorCode": "ROUTE_IO_FAILED"}]
     (logs / "daemon.jsonl").write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
 
-    command, description = _action(route_session._route_session_doctor_check(tmp_path))
+    command, description = _action(route_session._route_session_doctor_check())
 
     assert command == "mobe log --component daemon --level error"
     assert "ROUTE_IO_FAILED" in description

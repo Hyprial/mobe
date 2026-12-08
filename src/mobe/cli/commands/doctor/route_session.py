@@ -10,20 +10,30 @@ logged at error level, so the level selects it, and the description names the
 error code to look for. A text pipe after ``mobe log`` is not used, for the
 reason given in the zenoh check's header. Only the command and the
 description changed.
+
+Decision (KP-294, t1rd 2026-12-08): the check built ``<home>/state/logs``
+on its own while ``mobe log`` reads ``_state_dir()/logs``. ``HARNESS_STATE_DIR``
+puts the state directory beside the home (the unit layout, the E2E runner, a
+child that named its own ``MOBE_HOME``), and there the check found no file
+and reported nothing about a broken session. It now reads the one state
+directory the log command reads, through the same resolver. The ``home``
+parameter is gone: no caller in the product passed it, and a second way to
+name the directory is what let the two drift apart. The healed row's action
+takes the fail row's form for the same reason (it was a ``grep`` over the
+file this check happened to read).
 """
 
 from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 from mobe.cli.commands.common.services import get_services
 from mobe.cli.commands.common.support import JsonObject
 from mobe.error import codes
 
 
-def _route_session_doctor_check(home: Path | None = None) -> JsonObject | None:
+def _route_session_doctor_check() -> JsonObject | None:
     """Log-level, read-only check for stale route/zenoh session handles.
 
     Main criterion: a ``daemon.lifecycle.operation.failed`` with
@@ -35,9 +45,7 @@ def _route_session_doctor_check(home: Path | None = None) -> JsonObject | None:
     make that false-positive-heavy. No worker is started.
     """
 
-    services = get_services()
-    root = Path(home) if home is not None else services._mobe_home()
-    path = root / "state" / "logs" / "daemon.jsonl"
+    path = get_services()._state_dir() / "logs" / "daemon.jsonl"
     try:
         with path.open("rb") as handle:
             handle.seek(0, 2)
@@ -123,14 +131,16 @@ def _route_session_doctor_check(home: Path | None = None) -> JsonObject | None:
                 "healed once; watch for recurrence"
             ),
             "action": {
-                "command": f"grep 'ROUTE_IO_FAILED' {path}",
+                "command": "mobe log --component daemon --level error",
                 "description": (
                     "Route sessions failed in the last hour and recovered on "
                     "their own, so new workers were blocked only until the "
-                    "next success. Read the failed creates with this command "
-                    "and note the last timestamp. Rerun doctor in an hour: if "
-                    "the row is still a warn or has become a fail, the failure "
-                    "is recurring and the fail row's action applies."
+                    "next success. This command prints every error-level "
+                    "daemon entry; look for the entries whose errorCode is "
+                    "ROUTE_IO_FAILED and note the last timestamp. Rerun doctor "
+                    "in an hour: if the row is still a warn or has become a "
+                    "fail, the failure is recurring and the fail row's action "
+                    "applies."
                 ),
             },
             "metrics": metrics,
