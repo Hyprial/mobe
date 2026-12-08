@@ -1,15 +1,16 @@
 # Decision record (W2B-1, 2026-11-21):
-# - Replaces raw os.kill(pid, SIGTERM) in _terminate_interactive_carrier with
-#   mobe.kernel.terminate_fenced_process so Windows verifies birth identity
-#   on the open process handle before TerminateProcess instead of calling
-#   unfenced os.kill.
+# - Replaced raw os.kill(pid, SIGTERM) in _terminate_interactive_carrier with
+#   mobe.kernel.terminate_fenced_process.
+# Decision record (S9 layer F, 2026-12-09):
+# - The interactive_sessions table is gone, so runtime stop no longer reads a
+#   fenced interactive carrier: _terminate_interactive_carrier and the
+#   unregister/close-route branch are deleted; only headless connectors stop.
 """Agent destroy/stop operations with destroy reservations and runtime stop."""
 
 from __future__ import annotations
 
 import hashlib
 import os
-import time
 from pathlib import Path
 from typing import Any, TYPE_CHECKING
 from collections.abc import Callable
@@ -30,13 +31,9 @@ from mobe.kernel import (
     PortAdmission,
     canonical_agent_uri,
     ipc_errors,
-    terminate_fenced_process,
 )
 from mobe.core.app.lifecycle_manager  import (
     LifecycleOperation,
-)
-from mobe.core.app.operations.session_ports  import (
-    UnregisterSessionCommand,
 )
 if TYPE_CHECKING:
     pass
@@ -47,9 +44,6 @@ from mobe.core.app.application.actors.agents_admin.registry_ops import (
 from mobe.core.app.composition.cells import (
     agent_adapter_bindings,
     agent_adapter_bindings_or_unknown,
-)
-from mobe.core.app.application.actors.sessions.registry import (
-    _session_harness,
 )
 from mobe.core.edge.api.ipc.params import (
     JsonObject,
@@ -183,35 +177,14 @@ class _AgentDestroyMixin:
         actor: str,
         *,
         keep: tuple[str, str] | None,
-        terminate_interactive: bool = False,
     ) -> list[str]:
-        """Stop every connector speaking for ``actor`` except ``keep``.
+        """Stop every headless connector speaking for ``actor`` except ``keep``.
 
         ``keep`` is the ``(harness, runtime)`` about to take over, so a plain
         restart of the same connector is left alone. ``None`` keeps nothing,
         which is what destroy wants.
-
-        An explicit switch can terminate the fenced interactive carrier through
-        ``terminate_interactive``: the daemon signals the verified PID and waits
-        for it to exit.  Destroy keeps the non-signalling path: it unregisters
-        the route and retires the session ref instead.
         """
 
-        interactive = next(
-            (
-                item
-                for item in self._agent_session_domains.session.read_sessions()
-                if item.actor == actor
-            ),
-            None,
-        )
-        interactive_applies = interactive is not None and (
-            keep is None or keep != (_session_harness(interactive), RUNTIME_INTERACTIVE)
-        )
-        # Prove the fenced carrier is stopped BEFORE touching any desired-state
-        # row: a refusal must leave the actor exactly as the caller found it.
-        if interactive_applies and terminate_interactive:
-            self._terminate_interactive_carrier(interactive)
         state = self.desired_state.load()
         stopped: list[str] = []
         for spec in state.harnesses_to_stop():
@@ -226,65 +199,7 @@ class _AgentDestroyMixin:
                 )
             )
             stopped.append(f"{spec.harness}:{spec.name}")
-        if interactive_applies:
-            if interactive.session_ref is not None:
-                self._call_session_route(
-                    SessionRouteKind.UNREGISTER,
-                    actor=actor,
-                    session_ref=interactive.session_ref,
-                    command=UnregisterSessionCommand(
-                        correlation_id=f"session:stop-runtime:{uuid4().hex}",
-                        actor=actor,
-                        session_ref=interactive.session_ref,
-                        manage_agent=self.agents.get(actor) is not None,
-                    ),
-                )
-            else:
-                self._close_interactive_route(actor, None)
-            stopped.append(f"interactive:{actor}")
         return stopped
-
-    def _terminate_interactive_carrier(self, interactive: Any) -> None:
-        """Signal the fenced TUI process and wait for it to exit.
-
-        The PID/identity pair is the same birth fence used for liveness; a
-        reused PID is never signalled.  A carrier without a fence, or whose
-        process state is unknown, is refused; only proven exit is accepted.
-        """
-
-        pid = getattr(interactive, "process_pid", None)
-        identity = getattr(interactive, "process_identity", None)
-        if pid is None or identity is None:
-            raise DaemonRequestError(
-                ipc_errors.INTERACTIVE_CARRIER_STOP_FAILED,
-                "interactive carrier has no PID/birth fence; cannot prove it exited",
-                {"actor": interactive.actor},
-            )
-        from mobe.core.edge.api.mcp.channel.ownership import _owner_process_status
-
-        status = _owner_process_status(pid, identity)
-        if status.value in {"pid-missing", "identity-mismatch"}:
-            return
-        if status.value != "alive":
-            raise DaemonRequestError(
-                ipc_errors.INTERACTIVE_CARRIER_STOP_FAILED,
-                "interactive carrier state is unknown; cannot prove it exited",
-                {"actor": interactive.actor, "pid": pid, "state": status.value},
-            )
-        terminate_fenced_process(pid, birth_marker=identity)
-        deadline = time.monotonic() + 5.0
-        while time.monotonic() < deadline:
-            if _owner_process_status(pid, identity).value in {
-                "pid-missing",
-                "identity-mismatch",
-            }:
-                return
-            time.sleep(0.05)
-        raise DaemonRequestError(
-            ipc_errors.INTERACTIVE_CARRIER_STOP_FAILED,
-            "interactive carrier did not exit within 5s; refusing the switch",
-            {"actor": interactive.actor, "pid": pid},
-        )
 
     def _agent_adapter_bindings(self, agent: Agent) -> tuple[str, ...]:
         return agent_adapter_bindings(self, agent)

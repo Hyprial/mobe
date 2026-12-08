@@ -1,50 +1,22 @@
-"""Interactive session routes: effects, leases, expiry, persona routes and the session route coordinator."""
+"""Persona routes, the per-actor route boundary and the session route coordinator."""
 
 from __future__ import annotations
 
-from __future__ import annotations
 import contextlib
 import threading
-import time
-from collections.abc import Callable, Iterator
-from typing import TYPE_CHECKING
+from collections.abc import Iterator
 from uuid import uuid4
-from mobe.kernel import AdmissionResult
-from mobe.core.edge.adapters.transport.network.routing.session_route_coordinator  import (
+
+from mobe.core.edge.adapters.transport.network.routing.session_route_coordinator import (
+    SessionRefRetirement,
     SessionRouteCoordinator,
     SessionRouteKind,
-    SessionRefRetirement,
-    SessionRouteRequest,
     SessionRouteOverloaded,
-)
-from mobe.identity import (
-    AGENT_HEARTBEAT_TTL_SECONDS,
+    SessionRouteRequest,
 )
 from mobe.kernel import ipc_errors
-from mobe.core.runtime.agent.desired_state  import (
-    InteractiveSession,
-)
-from .route_maintenance import _SessionRouteMaintenanceMixin
-from .route_retry import _SessionRouteRetryMixin
-from mobe.core.app.operations.session_ports  import (
-    SessionProjection,
-    UnregisterSessionCommand,
-)
-from mobe.core.app.configuration.identity import (
-    classify_target_identity,
-)
-from mobe.kernel import (
-    TARGET_KIND_AGENT,
-)
-if TYPE_CHECKING:
-    pass
 
-from mobe.core.app.application.actors.sessions.registry import (
-    _session_harness,
-)
-from mobe.core.edge.api.ipc.params import (
-    JsonObject,
-)
+from .route_maintenance import _SessionRouteMaintenanceMixin
 
 
 class _InteractiveRouteEffectGate:
@@ -54,9 +26,8 @@ class _InteractiveRouteEffectGate:
         self.lock = threading.Lock()
         self.users = 0
 
-_INTERACTIVE_HEARTBEAT_TTL_SECONDS = AGENT_HEARTBEAT_TTL_SECONDS
 
-class _SessionRoutesMixin(_SessionRouteRetryMixin, _SessionRouteMaintenanceMixin):
+class _SessionRoutesMixin(_SessionRouteMaintenanceMixin):
     """Application cluster mixin; the state owner is DaemonApplication."""
 
     def _ensure_session_route_coordinator(self) -> SessionRouteCoordinator:
@@ -98,7 +69,6 @@ class _SessionRoutesMixin(_SessionRouteRetryMixin, _SessionRouteMaintenanceMixin
         *,
         actor: str,
         session_ref: str | None,
-        command: object | None = None,
         retirement: SessionRefRetirement | None = None,
     ) -> object:
         coordinator = self._session_route_coordinator
@@ -110,163 +80,49 @@ class _SessionRoutesMixin(_SessionRouteRetryMixin, _SessionRouteMaintenanceMixin
                     kind,
                     actor,
                     session_ref,
-                    command,  # type: ignore[arg-type]
                     retirement=retirement,
                 )
             )
         try:
             return coordinator.call(
                 kind, actor=actor, session_ref=session_ref,
-                session_command=command, retirement=retirement, timeout=65.0,
+                retirement=retirement, timeout=65.0,
             )
         except SessionRouteOverloaded as error:
             raise ipc_errors.DaemonUnavailableError(str(error)) from error
 
     def _apply_session_route_request(self, request: SessionRouteRequest) -> object:
-        kind = request.kind
+        if request.kind is not SessionRouteKind.RETIRE:
+            raise TypeError(f"unsupported session route operation {request.kind}")
         actor = request.actor
-        session_ref = request.session_ref
-        if kind is SessionRouteKind.EXPIRE:
-            self._expire_stale_channel_routes_owned(
-                request.observed_at if request.observed_at is not None else self._clock(),
-                operation_id=request.operation_id,
-                generation=request.epoch,
-            )
-            return None
-        if kind is SessionRouteKind.ENSURE:
-            with self._interactive_route_effect(actor):
-                return self._ensure_interactive_route_effect(
-                    actor,
-                    session_ref,
-                    operation_id=request.operation_id,
-                    generation=request.epoch,
-                    version=0,
-                )
-        if kind is SessionRouteKind.DROP:
-            with self._interactive_route_effect(actor):
-                self._close_interactive_route_effect(
-                    actor,
-                    session_ref,
-                    operation_id=request.operation_id,
-                    generation=request.epoch,
-                    version=0,
-                )
-            return None
-        if kind is SessionRouteKind.RETIRE:
-            retirement = request.retirement
-            if retirement is None:
-                raise TypeError("session retirement requires its destroy fence")
-            reservation = self._reserve_agent_destroy(actor)
-            try:
-                current_agent = self.agents.get(actor)
-                if (
-                    current_agent is None
-                    or current_agent.entity_token != retirement.entity_token
-                ):
-                    return reservation
-                current = self._agent_session_domains.session.read_session(actor)
-                refs = set(retirement.session_refs)
-                if current is not None and current.session_ref is not None:
-                    refs.add(current.session_ref)
-                worker_session_ref = self._worker_session_ref(actor)
-                if worker_session_ref is not None:
-                    refs.add(worker_session_ref)
-                self.agents.retire_session_refs(
-                    actor,
-                    retirement.entity_token,
-                    tuple(sorted(refs)),
-                    reason=retirement.reason,
-                    destroy_attempt=reservation.reservation_token,
-                )
-                with self._interactive_route_lock:
-                    intents = self._session_route_intents()
-                    for pending_key in tuple(intents):
-                        pending_actor, pending_lease = pending_key
-                        if pending_actor != actor or not pending_lease.startswith(
-                            "session:"
-                        ):
-                            continue
-                        if pending_lease[len("session:"):] in refs:
-                            intents.pop(pending_key, None)
-            except BaseException:
-                self._release_agent_destroy_reservation(
-                    reservation.reservation_token
-                )
-                raise
-            return reservation
-        command = request.session_command
-        if command is None:
-            raise TypeError("session route mutation requires a session command")
-        if kind is not SessionRouteKind.UNREGISTER:
-            raise TypeError(f"unsupported session route operation {kind}")
-        completed = self._call_session(command)
-        result_actor = completed.result.actor
-        with self._interactive_route_effect(result_actor):
-            with self._interactive_route_lock:
-                accepted = (
-                    completed.result.unregistered
-                    and self._accept_interactive_route_observation_locked(
-                        result_actor, session_ref, completed.version
-                    )
-                )
-            if accepted:
-                self._close_interactive_route_effect(
-                    result_actor,
-                    session_ref,
-                    operation_id=f"{request.operation_id}:unregister",
-                    generation=request.epoch,
-                    version=completed.version,
-                )
-        return completed
-
-    def _ensure_interactive_route(
-        self, actor: str, session_ref: str | None = None
-    ) -> bool:
-        if self._session_route_coordinator is not None:
-            return bool(self._call_session_route(
-                SessionRouteKind.ENSURE, actor=actor, session_ref=session_ref,
-            ))
-        with self._interactive_route_effect(actor):
-            return self._ensure_interactive_route_effect(
+        retirement = request.retirement
+        if retirement is None:
+            raise TypeError("session retirement requires its destroy fence")
+        reservation = self._reserve_agent_destroy(actor)
+        try:
+            current_agent = self.agents.get(actor)
+            if (
+                current_agent is None
+                or current_agent.entity_token != retirement.entity_token
+            ):
+                return reservation
+            refs = set(retirement.session_refs)
+            worker_session_ref = self._worker_session_ref(actor)
+            if worker_session_ref is not None:
+                refs.add(worker_session_ref)
+            self.agents.retire_session_refs(
                 actor,
-                session_ref,
-                operation_id=f"session-route:ensure:{uuid4().hex}",
-                generation=0,
-                version=0,
+                retirement.entity_token,
+                tuple(sorted(refs)),
+                reason=retirement.reason,
+                destroy_attempt=reservation.reservation_token,
             )
-
-    def _accept_interactive_route_observation_locked(
-        self, actor: str, session_ref: str | None, version: int
-    ) -> bool:
-        """Fence route work derived from a Session-domain observation.
-
-        Session mutation results and session snapshots share one monotonic
-        version.  The route lock compares it with both the actor and exact
-        ``(actor, session_ref)`` high-water marks before the matching
-        ensure/drop.  The actor mark covers last-writer-wins registration;
-        the exact mark covers delayed observations of one lease.  An older
-        result therefore cannot restore or revoke a newer route.
-        """
-
-        key = (actor, session_ref)
-        latest_actor = self._interactive_route_actor_versions.get(actor, -1)
-        latest_session = self._interactive_route_versions.get(key, -1)
-        if version < max(latest_actor, latest_session):
-            return False
-        self._interactive_route_actor_versions[actor] = version
-        self._interactive_route_versions[key] = version
-        return True
-
-    def _retire_interactive_route_versions_locked(
-        self,
-        actor: str,
-        *,
-        keep_session_ref: str | None = None,
-        keep: bool = False,
-    ) -> None:
-        for key in tuple(self._interactive_route_versions):
-            if key[0] == actor and (not keep or key[1] != keep_session_ref):
-                del self._interactive_route_versions[key]
+        except BaseException:
+            self._release_agent_destroy_reservation(
+                reservation.reservation_token
+            )
+            raise
+        return reservation
 
     @contextlib.contextmanager
     def _interactive_route_effect(self, actor: str) -> Iterator[None]:
@@ -288,313 +144,3 @@ class _SessionRoutesMixin(_SessionRouteRetryMixin, _SessionRouteMaintenanceMixin
                     and self._interactive_route_effect_gates.get(actor) is gate
                 ):
                     del self._interactive_route_effect_gates[actor]
-
-    @contextlib.contextmanager
-    def _try_interactive_route_effect(self, actor: str) -> Iterator[bool]:
-        with self._interactive_route_lock:
-            gate = self._interactive_route_effect_gates.get(actor)
-            if gate is None:
-                gate = _InteractiveRouteEffectGate()
-                self._interactive_route_effect_gates[actor] = gate
-            gate.users += 1
-        acquired = gate.lock.acquire(blocking=False)
-        try:
-            yield acquired
-        finally:
-            if acquired:
-                gate.lock.release()
-            with self._interactive_route_lock:
-                gate.users -= 1
-                if (
-                    gate.users == 0
-                    and self._interactive_route_effect_gates.get(actor) is gate
-                ):
-                    del self._interactive_route_effect_gates[actor]
-
-    def _ensure_interactive_route_effect(
-        self,
-        actor: str,
-        session_ref: str | None = None,
-        *,
-        operation_id: str,
-        generation: int,
-        version: int,
-        fence: Callable[[], bool] | None = None,
-    ) -> bool:
-        """Publish and receive for a CC actor distinct from this daemon node."""
-
-        if actor == self.node_id:
-            return False
-        routes = self._routes
-        if routes is None:
-            return False
-        lease = self._interactive_route_lease(actor, session_ref)
-        canonical = classify_target_identity(actor) == TARGET_KIND_AGENT
-        completed = self._settled_route_mutation(
-            routes,
-            operation_id=operation_id,
-            generation=generation,
-            version=version,
-            actor=actor,
-            owner_lease=lease,
-            ensure_spec=self._actor_route_spec(actor, advertise=canonical),
-            fence=fence,
-        )
-        if not canonical:
-            # Admission gate, downgrade-don't-reject: a pre-canonical
-            # desired-state session can still carry a bare actor name.  The
-            # inbox endpoint stays open so in-flight and locally addressed
-            # messages keep landing, but a non-canonical actor is never
-            # advertised into the agent liveliness keyspace again -- that
-            # keyspace is what `targets` reads, and a bare name there is
-            # indistinguishable from a node's self-token.
-            self._log(
-                "warn",
-                "daemon",
-                "daemon.interactive_route.not_advertised",
-                actor=actor,
-                targetKind=classify_target_identity(actor),
-                detail=(
-                    "non-canonical interactive actor receives but is not "
-                    "advertised as an agent"
-                ),
-            )
-        return completed.changed
-
-    def _restore_interactive_routes(self) -> None:
-        for session in self._agent_session_domains.session.read_sessions():
-            # Persisted Channel state is recovery intent, never liveness. The
-            # surviving child reopens its route via lease-matched refresh.
-            if session.source != "claude-channel":
-                self._ensure_interactive_route(session.actor, session.session_ref)
-
-    def _interactive_process_alive(self, actor: str) -> bool | None:
-        """Whether a fenced interactive session's process still exists.
-
-        ``None`` means this daemon has no PID/birth fence for the actor and
-        the heartbeat remains the only signal.  Any proven-dead registration
-        makes the actor offline even while its heartbeat is still fresh.
-        """
-
-        sessions = [
-            session
-            for session in self._agent_session_domains.session.read_sessions()
-            if session.actor == actor
-            and session.process_pid is not None
-            and session.process_identity is not None
-        ]
-        if not sessions:
-            return None
-        verdicts = {
-            self._agent_session_domains.session.process_observations.sample(session).value
-            for session in sessions
-        }
-        if verdicts <= {"pid-missing", "identity-mismatch"}:
-            return False
-        return None
-
-    def _clean_dead_interactive_sessions(
-        self, sessions: tuple[SessionProjection, ...] | None = None
-    ) -> tuple[SessionProjection, ...]:
-        """Retire only sessions whose PID/birth fence proves the carrier dead."""
-
-        observed = (
-            self._agent_session_domains.session.read_sessions()
-            if sessions is None
-            else sessions
-        )
-        live_actors = {session.actor for session in observed}
-        for actor in tuple(self._agent_recovery_cleanups):
-            if actor in live_actors:
-                self._agent_recovery_cleanups.pop(actor, None)
-        retired: set[str] = set()
-        for session in observed:
-            if (
-                session.process_pid is None
-                or session.process_identity is None
-            ):
-                continue
-            verdict = self._agent_session_domains.session.process_observations.sample(session).value
-            if verdict not in {"pid-missing", "identity-mismatch"}:
-                continue
-            if session.session_ref is None:
-                continue
-            completed = self._call_session(
-                UnregisterSessionCommand(
-                    correlation_id=f"session:recovery-cleanup:{uuid4().hex}",
-                    actor=session.actor,
-                    session_ref=session.session_ref,
-                    manage_agent=self.agents.get(session.actor) is not None,
-                )
-            )
-            if not completed.result.unregistered:
-                continue
-            cleanup: JsonObject = {
-                "source": session.source,
-                "harness": _session_harness(session),
-                "runtime": session.runtime,
-                "sessionId": session.session_ref,
-                "processPid": session.process_pid,
-                "liveness": verdict,
-            }
-            self._agent_recovery_cleanups[session.actor] = cleanup
-            retired.add(session.actor)
-            self._log(
-                "info",
-                "agents",
-                "agent.recovery.cleaned",
-                actor=session.actor,
-                source=session.source,
-                harness=_session_harness(session),
-                runtime=session.runtime,
-                sessionId=session.session_ref,
-                processPid=session.process_pid,
-                liveness=verdict,
-                detail=(
-                    "interactive session registration removed before route and "
-                    "binding recovery because PID plus birth identity proved "
-                    "the exact carrier process is dead"
-                ),
-            )
-        return tuple(
-            session for session in observed if session.actor not in retired
-        )
-
-    def _expire_stale_channel_routes(
-        self, now: float, sessions: tuple[SessionProjection, ...] | None = None
-    ) -> None:
-        coordinator = self._session_route_coordinator
-        if coordinator is not None:
-            admission, _operation_id = coordinator.request(
-                SessionRouteKind.EXPIRE, observed_at=now
-            )
-            if admission is AdmissionResult.OVERLOADED:
-                self._log("warn", "daemon", "session_route.expiry_overloaded")
-            return
-        self._expire_stale_channel_routes_owned(now, sessions)
-
-    def _expire_stale_channel_routes_owned(
-        self,
-        now: float,
-        sessions: tuple[SessionProjection, ...] | None = None,
-        *,
-        operation_id: str | None = None,
-        generation: int = 0,
-    ) -> None:
-        # Reads can touch durable projections, so observe outside the route
-        # lock. Only the version comparison and route mutation are serialized.
-        observed_sessions = (
-            self._agent_session_domains.session.read_sessions()
-            if sessions is None
-            else sessions
-        )
-        observations = tuple(
-            (session, self._channel_alive(session, now))
-            for session in observed_sessions
-            if session.source == "claude-channel"
-            and session.channel_lease_backed
-        )
-        root_operation = operation_id or f"session-route:expire:{uuid4().hex}"
-        pending = [session for session, alive in observations if not alive]
-        while pending:
-            retained: list[SessionProjection] = []
-            progressed = False
-            for session in pending:
-                with self._try_interactive_route_effect(session.actor) as acquired:
-                    if not acquired:
-                        retained.append(session)
-                        continue
-                    progressed = True
-                    with self._interactive_route_lock:
-                        accepted = self._accept_interactive_route_observation_locked(
-                            session.actor, session.session_ref, session.version
-                        )
-                    if accepted:
-                        self._close_interactive_route_effect(
-                            session.actor,
-                            session.session_ref,
-                            operation_id=(
-                                f"{root_operation}:{session.actor}:"
-                                f"{session.session_ref or 'legacy'}"
-                            ),
-                            generation=generation,
-                            version=session.version,
-                        )
-            pending = retained
-            if pending and not progressed:
-                time.sleep(0.005)
-
-    def _channel_alive(self, session: InteractiveSession, now: float) -> bool:
-        del now
-        runtime = self._agent_session_domains.session.read_runtime(session.actor)
-        lease_backed = bool(
-            getattr(
-                session,
-                "channel_lease_backed",
-                getattr(session, "channel_lease_digest", None) is not None,
-            )
-        )
-        return bool(
-            lease_backed
-            and runtime is not None
-            and runtime.current_epoch == self.epoch
-            and runtime.alive
-        )
-
-    def _close_interactive_route(
-        self, actor: str, session_ref: str | None = None
-    ) -> None:
-        if self._session_route_coordinator is not None:
-            self._call_session_route(
-                SessionRouteKind.DROP, actor=actor, session_ref=session_ref,
-            )
-            return
-        with self._interactive_route_effect(actor):
-            self._close_interactive_route_effect(
-                actor,
-                session_ref,
-                operation_id=f"session-route:drop:{uuid4().hex}",
-                generation=0,
-                version=0,
-            )
-
-    def _close_interactive_route_effect(
-        self,
-        actor: str,
-        session_ref: str | None = None,
-        *,
-        operation_id: str,
-        generation: int,
-        version: int,
-    ) -> None:
-        routes = self._routes
-        if routes is None:
-            with self._interactive_route_lock:
-                if session_ref is None:
-                    self._retire_interactive_route_versions_locked(actor)
-                else:
-                    self._interactive_route_versions.pop((actor, session_ref), None)
-            return
-        if session_ref is not None:
-            owners = (self._interactive_route_lease(actor, session_ref),)
-        else:
-            owners = tuple(
-                owner
-                for owner in routes.owners(actor)
-                if owner.startswith("session:")
-            )
-        for index, owner in enumerate(owners):
-            self._settled_route_mutation(
-                routes,
-                operation_id=f"{operation_id}:{index}",
-                generation=generation,
-                version=version,
-                actor=actor,
-                owner_lease=owner,
-            )
-        with self._interactive_route_lock:
-            if session_ref is None:
-                self._retire_interactive_route_versions_locked(actor)
-            else:
-                self._interactive_route_versions.pop((actor, session_ref), None)
-

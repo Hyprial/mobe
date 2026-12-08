@@ -47,6 +47,12 @@ Decision (2026-12-01): create the temporary root, home, and state with
 ``secure_private_directory(create=True)`` before occupying ``daemon.sock``.
 The daemon verifies the existing state directory before startup, so the fixture
 needs private Windows ACLs to reach the intended ipc-server failure.
+
+Decision (S9 layer F, 2026-12-09): the interactive-session restore and its
+route retry are deleted, so ``agent.session_binding.retired_skipped``,
+``daemon.interactive_route.not_advertised``, ``session_route.route_retry``
+and ``session_route.route_exhausted`` have no emitter left and their
+exclusion rows are removed.
 """
 
 from __future__ import annotations
@@ -206,11 +212,6 @@ _STARTUP_EVENT_EXCLUSIONS: dict[str, str] = {
     ),
     "inbox.batch.spill_sweep_failed": "the actor-private inbox-batch spill cache "
     "is bounded cleanup only; failed sweep does not decide messages or stop startup",
-    "agent.session_binding.retired_skipped": (
-        "a persisted session whose ref was retired by an agent destroy is "
-        "deliberately not re-seeded (no binding, no re-created Agent); this is "
-        "the expected aftermath of a destroy, not a failed daemon startup"
-    ),
     "harness.restore_eligibility_overloaded": (
         "a restore-policy observation could not yet enter the Harness mailbox; "
         "bounded replay and fail-open eligibility handle this degraded state; "
@@ -219,16 +220,6 @@ _STARTUP_EVENT_EXCLUSIONS: dict[str, str] = {
     "restore-pac-facts-degraded": (
         "unavailable PAC restore facts deliberately fail open; startup continues "
         "with degraded eligibility and the warning remains in the daemon log"
-    ),
-    "session_route.route_retry": (
-        "an accepted route mutation retains its exact attempt for reconciliation; "
-        "this intermediate retry is not a terminal lifecycle/startup failure"
-    ),
-    "session_route.route_exhausted": (
-        "one route mutation exhausted its bounded retry; the terminal "
-        "RouteCommandError goes to the caller that owns the route failure, so "
-        "this line adds attempts/deadline detail rather than naming the failing "
-        "startup step"
     ),
     "workflow.cutover_cancelled": (
         "one bookkeeping line per legacy run the cutover cancelled, for the "
@@ -268,10 +259,6 @@ _STARTUP_EVENT_EXCLUSIONS: dict[str, str] = {
         "the workerProxy section of settings.json could not be read; startup "
         "continues, and each worker launch that needs the setting fails loudly "
         "with the named error instead"
-    ),
-    "daemon.interactive_route.not_advertised": (
-        "one pre-canonical interactive session keeps receiving but is not "
-        "advertised; a per-route downgrade, non-fatal"
     ),
     # U0BRACE: the "harness.bootstrap.rejected" exclusion left with its
     # producer (the construction-phase saga submission deleted as the

@@ -21,7 +21,9 @@ online as a daemon-launched member (``bring_member_online``), keyed canonically.
 The member's ``agent.create`` composes the cell runtime, which on this uid-less
 test daemon logs ``cell.runtime_unavailable`` at warn (``session.register`` never
 composed cells), so the offline-queue test checks for warnings only among the
-entries the send itself writes.
+entries the send itself writes.  Decision (S9 layer F, 2026-12-09): the
+restart case that migrated a bare persisted session actor went with the
+interactive_sessions table.
 """
 
 from __future__ import annotations
@@ -36,7 +38,6 @@ import pytest
 from typer.testing import CliRunner
 
 from mobe.core.app.application import DaemonApplication, DaemonRequestError
-from mobe.core.runtime.agent.desired_state import InteractiveSession
 from mobe.core.domain.messaging.inbox import (
     DeliveryLifecycle,
     InboxMessage,
@@ -374,27 +375,6 @@ def test_known_offline_provider_uri_stays_quiet(tmp_path: Path) -> None:
         for entry in log_entries(app)
         if entry["event"] == "send.target_unresolved"
     ]
-
-
-def test_restart_migrates_legacy_bare_session_before_route_restore(
-    tmp_path: Path,
-) -> None:
-    app = application(tmp_path)
-    app.desired_state.register_interactive(
-        InteractiveSession(
-            actor=ACTOR,
-            cwd="/work",
-            command=("claude",),
-            source="claude-channel",
-            session_ref="legacy-session",
-        )
-    )
-
-    app._normalize_persisted_interactive_sessions()
-
-    (session,) = app.desired_state.load().interactive_sessions
-    assert session.actor == CANONICAL
-    assert session.session_ref == "legacy-session"
 
 
 # --- CLI registration-side normalization -------------------------------

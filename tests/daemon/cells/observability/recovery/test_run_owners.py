@@ -6,15 +6,15 @@ Decisions:
   removed.  The session's open run now comes from a ``session.turn.refresh``
   report (kept for layer B); the end-before-start receipt ordering those
   recorders kept left with them, so its assertions were deleted.
+- S9 layer F (2026-12-09): the interactive_sessions table, its session actor
+  command and the carrier turn ledgers are deleted, so the fenced
+  session-facts case was deleted with them.
 """
 import time
 
 from mobe.core.runtime.harness.turn_delivery.turn.turn_runtime import TurnRuntime
 from mobe.core.runtime.harness.turn_delivery.turn.turn_ports import CloseTurnPumpCommand
 from tests.daemon.turns.test_turn_actor_runtime import _enqueue, _wait_until
-from tests.daemon.cells.observability.mount.test_mount import composed as composed
-from mobe.core.app.operations.session_ports import RegisterSessionCommand, SessionMutationCompleted
-from mobe.kernel import CHANNEL_PROTOCOL_VERSION
 
 
 def test_managed_turn_read_is_owner_current_and_has_monotonic_age():
@@ -34,32 +34,3 @@ def test_managed_turn_read_is_owner_current_and_has_monotonic_age():
         assert runtime.drain(1)
 
 
-def test_session_facts_are_fenced_and_never_cross_same_session_rebind(composed):
-    app, *_ = composed
-    actor = app.agents.create("terminal").uri
-    domains = app._agent_session_domains
-    domains.call_session(RegisterSessionCommand(
-        "register-c", actor, "/tmp", ("claude",), "claude-channel", "c-session",
-        channel_confirmed=True, channel_protocol_version=CHANNEL_PROTOCOL_VERSION,
-        channel_lease_token="c-lease-01234567890123456789012345",
-    ), SessionMutationCompleted)
-    admitted, _, rejection = app._record_carrier_turn_refresh(
-        actor,
-        "c-session",
-        producer_epoch="c-boot",
-        seq=0,
-        runs=[("run", "executing", None)],
-        capabilities={
-            "wholeSessionTurns": True,
-            "preparation": False,
-            "permissionWait": False,
-            "producerActivity": False,
-        },
-        at_ms=int(time.time() * 1000),
-    )
-    assert admitted and rejection is None
-    facts = app._cell_interactive_facts()
-    assert next(iter(facts.values())).open_count == 1
-    domains.liveness.release(actor)
-    domains.liveness.bind(actor, harness="claude", runtime="interactive", session_id="c-session")
-    assert all(not row.known for row in app._cell_interactive_facts().values())

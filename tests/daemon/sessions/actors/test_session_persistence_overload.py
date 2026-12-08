@@ -1,4 +1,10 @@
-"""Completed Agent effects retain bounded custody through storage pressure."""
+"""Completed Agent effects retain bounded custody through storage pressure.
+
+S9 layer F (2026-12-09) deleted the interactive route observation fence, so
+the supersede case no longer checks that the old route version is refused;
+it still pins the session version ordering. The rest of this file goes with
+SessionActor in F2.
+"""
 from __future__ import annotations
 
 import hashlib
@@ -6,7 +12,6 @@ import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -15,7 +20,6 @@ from mobe.core.engine import ActorState
 from mobe.core.engine.contracts import ActorEventKind
 from mobe.core.domain.cells.kinds.agent.actor.ports import AgentMutationCompleted
 from mobe.kernel.impl.contracts.ports import PortAdmission, PortCommandRejected
-from mobe.core.app.application import DaemonApplication
 from mobe.core.app.composition import CorrelatedDomainEvents
 from mobe.core.runtime.agent.desired_state import DesiredStateStore, InteractiveSession
 from mobe.core.runtime.harness.session_actor import SessionActor, SessionOwnershipError
@@ -257,12 +261,6 @@ def test_deferred_completion_survives_generation_and_cannot_restore_old_route(tm
                 probe.actor.assert_owner(ACTOR, "session-ref")
             events = {event.correlation_id: event for event in probe.events}
             assert events["NEW"].version > events["A0"].version
-            app = SimpleNamespace(
-                _interactive_route_actor_versions={}, _interactive_route_versions={},
-            )
-            accept = DaemonApplication._accept_interactive_route_observation_locked
-            assert accept(app, ACTOR, "new-ref", events["NEW"].version)
-            assert not accept(app, ACTOR, "session-ref", events["A0"].version)
 
 
 def test_failed_restart_factory_keeps_session_generation_equal_to_engine(

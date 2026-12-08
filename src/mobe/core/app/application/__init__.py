@@ -139,7 +139,6 @@ from mobe.kernel  import CallCostCounters
 from mobe.core.app.configuration.home_guard  import keepalive_duration_from_environment
 from mobe.core.app.configuration.home_lease_actor  import HomeLeaseAuthority as ActiveDaemonHeartbeat
 from mobe.core.app.runtime  import DaemonEventBridge, ReconcileSummary
-from mobe.core.app.operations.top  import InteractiveTurnStats
 from mobe.core.app.application.startup import _StartupMixin
 from mobe.core.app.application.shutdown import _ShutdownMixin
 from mobe.core.app.application.onboarding import _OnboardingAssemblyMixin
@@ -486,8 +485,6 @@ class DaemonApplication(
         self._remote_workflow = None
         self._degraded_workflow_handles: list[Any] = []
         self._presence: _LocalPresence | None = None
-        self._interactive_route_actor_versions: dict[str, int] = {}
-        self._interactive_route_versions: dict[tuple[str, str | None], int] = {}
         self._directory: LivelinessDirectory | None = None
         self._inbox: DeliveryCustodyFacade | None = None
         self._outbox_recipient_wakes = _BoundedRecipientWakes()
@@ -519,20 +516,12 @@ class DaemonApplication(
         self._route_gateway_cache = _RouteGatewayCache()
         self._outbound_gateway_owners: set[GatewayIoAuthority] = set()
         self._interactive_route_lock = threading.RLock()
-        self._interactive_route_actor_versions: dict[str, int] = {}
-        self._interactive_route_versions: dict[tuple[str, str | None], int] = {}
         self._interactive_route_effect_gates: dict[
             str, _InteractiveRouteEffectGate
         ] = {}
         self._resume_agent_restore_guards: dict[
             str, tuple[Agent | None, Agent]
         ] = {}
-        self._interactive_route_resource_tokens: dict[tuple[str, str], str] = {}
-        self._interactive_turn_stats_lock = threading.Lock()
-        self._interactive_turn_stats: dict[str, InteractiveTurnStats] = {}
-        #: Per ``(actor, sessionRef)`` started/ended report receipts (WP5-A §4.2).
-        self._carrier_turn_ledgers: dict[tuple[str, str], object] = {}
-        self._carrier_run_ledgers: dict[str, object] = {}
         self._clock: Callable[[], float] = time.monotonic
         self._maintenance_scheduler = create_generation_scheduler()
         self._status_refresh = self._construct_or_rollback(CoalescedRefreshAuthority)
@@ -592,7 +581,6 @@ class DaemonApplication(
             daemon_epoch=self.epoch,
             mobe_home=self.mobe_home,
             worker_running=actor_worker_running,
-            interactive_process_alive=self._interactive_process_alive,
             clock=actor_clock,
             persistence_late_result=self._state_persistence.result,
             session_desired_state=getattr(
@@ -735,16 +723,7 @@ class DaemonApplication(
         self._provider_auth: Any = None
         self._restore_thread: threading.Thread | None = None
         self._restore_error: BaseException | None = None
-        # One startup-only diagnostic per interactive session whose binding
-        # could not be restored beside an already-live connector.  Desired
-        # state remains the authority and is never edited here: the operator
-        # needs both conflicting records intact to decide which one to stop.
-        self._agent_recovery_failures: dict[str, JsonObject] = {}
         self._member_terminal_bindings = {}
-        # A persisted session is removed only when its PID plus birth identity
-        # proves that exact carrier process is gone.  Keep the startup decision
-        # visible in ps after the row itself has been retired.
-        self._agent_recovery_cleanups: dict[str, JsonObject] = {}
         self._lock_stream: Any | None = None
         self._logger = self._construct_or_rollback(lambda: Logger.daemon(
             self.state_dir, name=self.node_id, asynchronous=True, capacity=4096,

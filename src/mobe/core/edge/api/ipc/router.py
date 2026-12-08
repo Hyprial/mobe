@@ -211,33 +211,14 @@ class _IpcDispatchMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
 
     def _interactive_identity_binding_peer(self, peer_pid: object) -> bool:
-        """Match an IPC peer to an interactive PID and its birth identity."""
+        """Match an IPC peer to a persisted interactive session's process.
 
-        if isinstance(peer_pid, bool) or not isinstance(peer_pid, int):
-            return False
-        from mobe.core.edge.api.mcp.channel import ownership
+        The interactive_sessions table is deleted (S9 layer F), so no peer
+        matches; the R29 removal deletes this check and its callers.
+        """
 
-        observed = ownership._read_process_identity(peer_pid)
-        if observed is None:
-            return False
-        observed_parts = ownership._identity_components(observed)
-
-        def same_birth(recorded: str) -> bool:
-            # Component-wise, as owner liveness compares: two readers may
-            # record different scheme sets for one birth; a reused PID differs
-            # in every scheme they share.
-            recorded_parts = ownership._identity_components(recorded)
-            return any(
-                recorded_parts[scheme] == observed_parts[scheme]
-                for scheme in recorded_parts.keys() & observed_parts.keys()
-            )
-
-        return any(
-            session.process_pid == peer_pid
-            and session.process_identity is not None
-            and same_birth(session.process_identity)
-            for session in self.desired_state.load().interactive_sessions
-        )
+        del peer_pid
+        return False
 
     def _identity_binding_operator(
         self,
@@ -247,10 +228,10 @@ class _IpcDispatchMixin:
     ) -> tuple[bool, int | None]:
         """Apply R2i's zero-cost agent refusals before the future ancestry walk.
 
-        Only three callers are recognized as agents: daemon workers, requests
-        that carry an actor or sessionRef, and an IPC peer whose pid and birth
-        match an interactive session that registered its process (today only
-        codex app-server does; claude, pi and kimi sessions cannot be matched).
+        Two callers are recognized as agents: daemon workers and requests
+        that carry an actor or sessionRef.  The third, an IPC peer whose pid
+        and birth matched a persisted interactive session, no longer matches:
+        S9 layer F deleted that table.
         Everything else, including an agent's own shell running the CLI and a
         peer whose process cannot be read, counts as an unverified operator.
         """

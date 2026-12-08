@@ -95,11 +95,7 @@ class _StatusViewsMixin:
         return refresh_response_fields(self, params)
 
     def _ipc_ps(self, params) -> Any:
-        now = time.monotonic()
         restore_now_ms = self._restore_now_ms()
-        # Status is observational. Recovery and route expiry are maintenance
-        # responsibilities and must never run under an IPC read owner.
-        interactive_sessions = self._agent_session_domains.session.read_sessions()
         local_agents = self.agents.list()
         # Node-wide pending: rows wait under agent URIs, not the node
         # id, so scoping this to the node inbox would report an empty
@@ -109,7 +105,7 @@ class _StatusViewsMixin:
         # One request, one worker-status snapshot: connectors[] and every
         # agents[] verdict read the same tables instead of each verdict
         # paying its own supervisor round trip and per-connector loads.
-        with self._worker_status_snapshot(sessions=interactive_sessions) as worker_status:
+        with self._worker_status_snapshot() as worker_status:
             connector_statuses = [dict(item) for item in worker_status.statuses]
             desired_by_key = {
                 (spec.harness, spec.name): spec
@@ -413,10 +409,7 @@ class _StatusViewsMixin:
                     self._agent_status_json(agent)
                     for agent in listed_agents(local_agents)
                 ],
-                "interactiveSessions": [
-                    self._interactive_session_status_projection(session, now)
-                    for session in interactive_sessions
-                ],
+                "interactiveSessions": [],
                 "pendingMessages": [
                     {
                         "messageId": message.message_id,
@@ -456,16 +449,6 @@ class _StatusViewsMixin:
         # time while `ps`, which installs the snapshot, answered.
         with self._worker_status_snapshot():
             actor_statuses = without_user_agents(self._actor_status_snapshot(), self.agents.list())
-        current_session_refs = {
-            session.actor: session.session_ref
-            for session in self._agent_session_domains.session.read_sessions()
-        }
-        with self._interactive_turn_stats_lock:
-            interactive_turn_stats = {
-                actor: stats
-                for actor, stats in self._interactive_turn_stats.items()
-                if current_session_refs.get(actor) == stats.session_ref
-            }
         result = build_top_snapshot(
             state_dir=self.state_dir,
             owner=self.owner,
@@ -474,7 +457,7 @@ class _StatusViewsMixin:
             daemon_pid=os.getpid(),
             connectors=[],
             actor_statuses=actor_statuses,
-            interactive_turn_stats=interactive_turn_stats,
+            interactive_turn_stats={},
             pending=self._pending_recipient_stats(),
             agent_address=self._agent_address,
             read_keys=self._consumer_read_keys,
@@ -494,19 +477,7 @@ class _StatusViewsMixin:
     def _ipc_identity_whoami(self, params) -> Any:
         actor = self._mcp_actor(params)
         session_ref = _required_string(params.get("sessionRef"), "sessionRef")
-        channel_session = self._carrier_session(actor, session_ref)
-        registered = (
-            any(
-                item.actor == actor and item.session_ref == session_ref
-                for item in self._agent_session_domains.session.read_sessions()
-            )
-            or self._worker_session_ref(actor) == session_ref
-        )
-        current_epoch = (
-            self._channel_current_epoch(actor, session_ref)
-            if channel_session is not None
-            else None
-        )
+        registered = self._worker_session_ref(actor) == session_ref
         # Identity introspection is deliberately not fenced: a stale MCP
         # child asking "who am I" should get an answer that says so, not
         # a STALE_SESSION error.
@@ -517,16 +488,6 @@ class _StatusViewsMixin:
             "nodeId": self.node_id,
             "sessionRegistered": registered,
             "daemonEpoch": self.epoch,
-            **(
-                {
-                    "channelCurrentThisGeneration": (
-                        current_epoch is not None
-                    ),
-                    "channelCurrentEpoch": current_epoch,
-                }
-                if channel_session is not None
-                else {}
-            ),
         }
 
     def _ipc_org_publish(self) -> Any:

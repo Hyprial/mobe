@@ -2,9 +2,9 @@
 
 Decision (S9-A, the legacy ``session.*`` IPC methods are deleted):
 ``register_session`` and ``unregister_session`` are gone with
-``session.register`` and ``session.unregister``.  A test that needs a stored
-interactive row seeds it the way daemon startup restores it
-(``restore_interactive_session`` in tests/identity/agents/registry/entity).
+``session.register`` and ``session.unregister``.  Decision (S9 layer F,
+2026-12-09): the stored interactive session rows are deleted too, so no
+helper seeds one.
 """
 
 from __future__ import annotations

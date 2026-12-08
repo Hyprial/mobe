@@ -160,6 +160,15 @@ class _Projection:
             spec = worker_spec(self._snapshot.desired.harnesses, name, excluding=excluding)
             return replace(spec) if spec is not None else None
 
+    def interactive_member_specs(self) -> tuple[HarnessLaunchSpec, ...]:
+        """Copy the running interactive member rows, not the whole state."""
+
+        from mobe.core.runtime.harness import running_interactive_members
+
+        with self._lock:
+            rows = running_interactive_members(self._snapshot.desired.harnesses)
+            return tuple(replace(spec) for spec in rows)
+
     def publish(self, desired: DesiredState) -> None:
         with self._lock:
             if desired == self._snapshot.desired:
@@ -568,6 +577,9 @@ class _DesiredPort(ServiceDesiredPortMixin):
         self, name: str, *, excluding: str | None = None
     ) -> HarnessLaunchSpec | None:
         return self._owner.harness_spec(name, excluding=excluding)
+
+    def interactive_member_specs(self) -> tuple[HarnessLaunchSpec, ...]:
+        return self._owner.interactive_member_specs()
 
     def config_rebind_fence(self) -> AbstractContextManager[object]:
         """Reserve the desired-state write authority for one rebind CAS.

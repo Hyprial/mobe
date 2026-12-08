@@ -2,6 +2,11 @@
 
 Decision (S9-A, 2026-12-08): the session-owner lease case drove
 ``session.register``/``heartbeat``/``unregister`` and was deleted with them.
+
+Decision (S9 layer F, 2026-12-09): interactive-session routes are deleted.
+The protected helper set keeps only the persona route helpers that still
+exist, and with no interactive route replay left the startup case pins only
+that the production start creates one session route owner.
 """
 
 from __future__ import annotations
@@ -53,13 +58,7 @@ def test_agent_and_session_helpers_only_call_typed_route_client() -> None:
     protected = {
         "_declare_persona_route",
         "_drop_persona_route",
-        "_ensure_interactive_route",
-        "_ensure_interactive_route_effect",
-        "_close_interactive_route",
-        "_close_interactive_route_effect",
         "_restore_persona_routes",
-        "_restore_interactive_routes",
-        "_expire_stale_channel_routes",
     }
     forbidden_calls = {"declare_liveliness", "ZenohInboxEndpoint", "subscribe"}
     bypasses: list[str] = []
@@ -83,7 +82,7 @@ def test_agent_and_session_helpers_only_call_typed_route_client() -> None:
     assert bypasses == []
 
 
-def test_production_restore_starts_session_route_owner_before_route_replay() -> None:
+def test_production_start_creates_one_session_route_owner() -> None:
     tree = _native_route_tree()
     start_runtime = next(
         node
@@ -95,15 +94,9 @@ def test_production_restore_starts_session_route_owner_before_route_replay() -> 
         for node in ast.walk(start_runtime)
         if isinstance(node, ast.Call)
         and isinstance(node.func, ast.Attribute)
-        and node.func.attr in {
-            "_ensure_session_route_coordinator",
-            "_restore_interactive_routes",
-        }
+        and node.func.attr == "_ensure_session_route_coordinator"
     ]
-    assert calls.count("_ensure_session_route_coordinator") == 1
-    assert calls.index("_ensure_session_route_coordinator") < calls.index(
-        "_restore_interactive_routes"
-    )
+    assert calls == ["_ensure_session_route_coordinator"]
 
 
 def test_only_composition_factory_constructs_actor_route_effects() -> None:

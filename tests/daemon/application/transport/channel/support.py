@@ -369,11 +369,10 @@ def register_member(
 class _FakeLivelinessDirectory:
     """A raw zenoh liveliness view that never expires tokens on its own.
 
-    This mirrors production `_ensure_interactive_route`: once `add()` is
-    called (standing in for `transport.declare_liveliness`, which the
-    application-level tests never exercise -- see `_ensure_interactive_route`'s
-    "Unit-level application.handle seams do not start transport" guard), the
-    actor stays "online" forever from the raw token's point of view. Only
+    Once `add()` is called (standing in for `transport.declare_liveliness`,
+    which the application-level tests never exercise: unit-level
+    `application.handle` seams do not start transport), the actor stays
+    "online" forever from the raw token's point of view. Only
     `_LocalPresence.interactive_liveness` can tell a dead connector apart
     from a live one on top of this.
     """

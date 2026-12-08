@@ -4,16 +4,16 @@ Terminal cleanup completes only once the worker's desired spec has been
 deactivated, so PAC GC and the destroy recheck always observe a worker
 without a spec.  The interactive-session signal must therefore come from the
 agent record, and the guard must fail closed when presence cannot answer.
-These tests use a real ``DaemonApplication`` (registry, a persisted
-interactive session row, destroy reservation) and the real
+These tests use a real ``DaemonApplication`` (registry, an interactive
+member launch row, destroy reservation) and the real
 ``DaemonActorRuntime``; presence is the shared stub of the registry
 test-suite.
 
-Decision (S9-A, 2026-12-08): the guard reads the persisted interactive
-session rows (``_registered_interactive_actors``), and ``session.register``
-no longer writes them, so the tests restore the row the way daemon startup
-restores one from an upgraded home (``restore_interactive_session``).  A
-member brought online through its launch spec writes no such row.
+Decision (S9-A, 2026-12-08): the guard read the persisted interactive
+session rows, which ``session.register`` no longer wrote.
+Decision (S9 layer F, 2026-12-09): that table is deleted; the guard reads
+the running interactive member launch rows (``_interactive_member_actors``),
+so the tests bring the agent online as a member (``bring_member_online``).
 """
 
 from __future__ import annotations
@@ -31,8 +31,8 @@ from tests.identity.agents.registry.entity.support import (
     OWNER,
     _close_test_applications as _close_test_applications,
     application as _registry_application,
-    restore_interactive_session,
 )
+from tests.support.members import bring_member_online
 from tests.support.identity.cell_runtime import registry_cell_runtime
 from tests.support.pac import load_authored_workflow
 
@@ -48,7 +48,7 @@ def _attached(tmp_path: Path, name: str = "wf-attached", *, online: bool = True)
     app.handle("agent.create", {"name": name})
     agent = app.agents.require(name)
     app._presence._online = (agent.uri,) if online else ()
-    restore_interactive_session(app, agent.uri)
+    bring_member_online(app, agent.actor, "session-1", create=False)
     return app, agent
 
 
@@ -133,7 +133,7 @@ def test_gc_on_the_real_runtime_skips_an_interactively_used_worker(
     finally:
         assert service.close()
     app._presence._online = (agent.uri,)
-    restore_interactive_session(app, agent.uri)
+    bring_member_online(app, agent.actor, "session-1", create=False)
 
     gc = PacGc(
         state_dir=state,
@@ -160,7 +160,7 @@ def test_guard_fails_closed_when_the_session_registry_cannot_answer(
     def unavailable():
         raise RuntimeError("session domain closed")
 
-    app._registered_interactive_actors = unavailable
+    app._interactive_member_actors = unavailable
     assert DaemonActorRuntime(app).observe("wf-attached").interactive_online is True
 
 
@@ -208,7 +208,7 @@ def test_gc_report_names_the_reason_the_destroy_recheck_refused(
     finally:
         assert service.close()
     app._presence._online = (agent.uri,)
-    restore_interactive_session(app, agent.uri)
+    bring_member_online(app, agent.actor, "session-1", create=False)
 
     gc = PacGc(
         state_dir=tmp_path,

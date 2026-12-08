@@ -32,10 +32,9 @@ def _operator(app, params, origin):
             return False
     except DaemonRequestError:
         return False
-    sessions = {row.process_pid for row in app.desired_state.load().interactive_sessions}
     visited = set()
     for _ in range(64):
-        if pid in visited or pid == os.getpid() or (pid in sessions and app._interactive_identity_binding_peer(pid)):
+        if pid in visited or pid == os.getpid():
             return False
         visited.add(pid)
         pid = process_parent_pid(pid)

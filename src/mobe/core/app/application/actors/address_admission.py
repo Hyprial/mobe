@@ -203,14 +203,11 @@ class _AgentAddressAdmissionMixin:
         self._refuse_retired_local_address(target)
         self._refuse_unresolved_local_target(target)
 
-    def _claimed_without_record(
-        self, target: str, session_actors: tuple[str, ...]
-    ) -> bool:
+    def _claimed_without_record(self, target: str) -> bool:
         """Whether a claimant without a registry record drains ``target``.
 
         An online actor, a streaming harness whose canonical URI is
-        ``target``, an interactive session whose actor is one of
-        ``session_actors``, or a managed worker session.
+        ``target``, or a managed worker session.
         """
 
         if self._presence is not None and self._presence.actor_online(target):
@@ -222,9 +219,6 @@ class _AgentAddressAdmissionMixin:
                 is_streaming_spec(spec)
                 and self._canonical_harness_uri(spec.name, spec) == target
             ):
-                return True
-        for session in self._agent_session_domains.session.read_sessions():
-            if session.actor in session_actors:
                 return True
         return self._worker_session_ref(target) is not None
 
@@ -256,7 +250,7 @@ class _AgentAddressAdmissionMixin:
                 return True
             if owner == self.owner:
                 return not self._is_unresolved_local_identity(recipient)
-            return self._claimed_without_record(recipient, (recipient,))
+            return self._claimed_without_record(recipient)
         except Exception:  # noqa: BLE001
             return True
 

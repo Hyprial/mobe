@@ -44,6 +44,8 @@ adapter.route-config.* twin (F1a, 2026-11-23).
 inbox_surface/send_targets/route.py was retired with the route: send front door (I4b, 2026-11-24).
 The Casdoor group sync, account invite pickup, and superseded membership catalog modules were
 retired in #166. Explicit OrgFS invite and join retain their live declarations.
+actors/sessions/route_retry.py and actors/sessions/coverage.py were retired with the
+interactive-session routes and producer coverage (S9 layer F, 2026-12-09).
 """
 HISTORICAL_ROWS = frozenset(
     {
@@ -282,6 +284,8 @@ HISTORICAL_ROWS = frozenset(
         "daemon/impl/request_catalog/org/membership/examples.py",
         "daemon/impl/request_catalog/org/membership/invites.py",
         "daemon/impl/request_catalog/org/membership/join.py",
+        "daemon/impl/application/actors/sessions/route_retry.py",
+        "daemon/impl/application/actors/sessions/coverage.py",
     }
 )
 

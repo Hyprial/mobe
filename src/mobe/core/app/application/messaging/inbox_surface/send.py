@@ -647,11 +647,8 @@ class _MessageSendMixin(_SendReceiptsMixin):
         return "no-route"
 
     def _registered_session_cwd(self, actor: str) -> str | None:
-        """The cwd the daemon registered for this actor's session or worker."""
+        """The cwd the daemon registered for this actor's harness launch."""
 
-        for session in self._agent_session_domains.session.read_sessions():
-            if session.actor == actor:
-                return session.cwd
         for spec in self.desired_state.load().harnesses:
             if self._canonical_harness_uri(spec.name, spec) == actor:
                 return spec.cwd

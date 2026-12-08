@@ -17,9 +17,13 @@ which the daemon canonicalizes at the boundary.
 
 Decision (S9-A, 2026-12-08): callers come online as members
 (``bring_member_online``); a newer member session supersedes the older ref.
-The liveness-release case is about a persisted interactive session row,
-which no request writes any more, so it restores the row the way startup
-does (``restore_interactive_session``).
+Decision (S9 layer F, 2026-12-09): the liveness-release case acted on a
+persisted interactive session row, which is deleted, and was deleted with
+it.  A member's principal is its harness-authority session ref, which a
+liveness release does not revoke.  The real-daemon interactive CLI principal
+e2e (``tests/integration/pac/principal``) stood on a stored Codex
+interactive_sessions row and was deleted with the table; the member principal
+is pinned in-process here until a real member e2e covers it.
 """
 
 from __future__ import annotations
@@ -35,7 +39,6 @@ from mobe.core.domain.messaging.inbox import InboxService, MemoryDeliveryTranspo
 from mobe.core.domain.pac.graphs.edits import add_node, create_graph
 from mobe.core.domain.pac.storage.store import PacGraphStore, default_database_path
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
-from tests.identity.agents.registry.entity.support import restore_interactive_session
 from tests.support.members import bring_member_online
 
 OWNER = "acme"
@@ -195,28 +198,6 @@ def test_workflow_rejects_forged_or_stale_interactive_binding_as_unverified(
         yaml="version: 2\nname: no-op\nnodes: []\n",
         actor=actor,
         sessionRef=session_ref,
-    )
-
-    assert _code(denied) == "PAC_PRINCIPAL_UNVERIFIED"
-
-
-def test_workflow_rejects_registered_session_after_liveness_release(
-    app: DaemonApplication,
-) -> None:
-    restore_interactive_session(
-        app,
-        KANBAN,
-        session_ref="session-1",
-        command=("mobe-test-carrier", "--actor", KANBAN),
-    )
-    app._agent_liveness.release(KANBAN)
-
-    denied = _call(
-        app,
-        "workflow.plan",
-        yaml="version: 2\nname: no-op\nnodes: []\n",
-        actor=KANBAN,
-        sessionRef="session-1",
     )
 
     assert _code(denied) == "PAC_PRINCIPAL_UNVERIFIED"

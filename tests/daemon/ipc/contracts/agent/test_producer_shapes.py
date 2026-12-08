@@ -1,4 +1,11 @@
-"""Closed Agent schemas track producer keys, including conditional status overlays."""
+"""Closed Agent schemas track producer keys, including conditional status overlays.
+
+S9 layer F, 2026-12-09: the interactive session recovery cleanup that set
+``recoveryStatus``, ``recoveryError`` and ``recoveryCleanup`` is deleted.  Field
+deletion is deferred (owner, 2026-12-09), so the closed row keeps the three
+optional keys while no producer emits them; the test names them as retired and
+pins that no producer brings them back.
+"""
 import ast
 from dataclasses import replace
 import inspect
@@ -20,6 +27,8 @@ from mobe.identity import HOSTED_BY_VALUES
 from mobe.kernel import ipc_errors
 from tests.daemon.ipc.contracts.agent.test_read_specs import app as app
 from tests.daemon.lifecycle.process.manager.support import _spec
+
+_RETIRED_UNPRODUCED_KEYS = frozenset({"recoveryStatus", "recoveryError", "recoveryCleanup"})
 
 
 def _literal_dict_keys(function):
@@ -59,7 +68,8 @@ def test_closed_agent_row_equals_producer_keys(app, monkeypatch):
     produced |= set(user_agent_row_fields(
         SimpleNamespace(capabilities={"template": "user"}, owner=agent.owner)
     ))
-    assert produced == set(row["properties"])
+    assert not produced & _RETIRED_UNPRODUCED_KEYS
+    assert produced | _RETIRED_UNPRODUCED_KEYS == set(row["properties"])
     assert set(row["properties"]["hostedBy"]["enum"]) == {*HOSTED_BY_VALUES, None}
 
 

@@ -14,7 +14,7 @@ Decisions (S9-A, the legacy ``session.*`` IPC methods are deleted):
 from __future__ import annotations
 from pathlib import Path
 import pytest
-from mobe.core.app.application.actors.sessions.routes import _INTERACTIVE_HEARTBEAT_TTL_SECONDS
+from mobe.identity import AGENT_HEARTBEAT_TTL_SECONDS
 from mobe.core.app.application import DaemonRequestError,_LocalPresence
 
 from .support import (
@@ -117,8 +117,8 @@ def test_non_interactive_online_actor_is_not_heartbeat_gated(
     """A daemon-managed harness worker or a genuinely remote peer's raw zenoh
     token really does track that other process's own session (see
     `_reconcile_harness_actors`) -- these must keep reporting online exactly
-    as before, with no heartbeat required, since they were never the actors
-    `_ensure_interactive_route` registers on the daemon's own behalf."""
+    as before, with no heartbeat required, since they were never actors the
+    daemon registers on its own behalf."""
 
     app = application(tmp_path, FakeInbox(pending_message()))
     directory = _FakeLivelinessDirectory()
@@ -129,7 +129,7 @@ def test_non_interactive_online_actor_is_not_heartbeat_gated(
     clock = {"now": 0.0}
     app._clock = lambda: clock["now"]  # type: ignore[assignment]
 
-    clock["now"] += _INTERACTIVE_HEARTBEAT_TTL_SECONDS * 10
+    clock["now"] += AGENT_HEARTBEAT_TTL_SECONDS * 10
 
     assert app._presence.actor_online("agent:owner:host:remote-peer") is True
     assert "agent:owner:host:remote-peer" in app._presence.online_actors()

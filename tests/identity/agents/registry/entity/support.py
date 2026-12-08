@@ -3,13 +3,11 @@
 Design: docs/notes/design-agent-entity.md (decisions A1, A2, A5, A6, A7, A9).
 
 Decision (S9-A, 2026-12-08): the legacy ``session.register`` family is gone,
-so no request writes an interactive session row any more.  A home upgraded
-from an older build still carries such rows, and the daemon keeps the code
-that fences, switches, reaps and reports them.  ``restore_interactive_session``
-puts a row in place the way startup restores one (the agent record already
-exists, the persisted actor is normalized, the session projection reloaded
-and the bindings reseeded); tests that only need an online member use
-``tests.support.members.bring_member_online`` instead.
+so no request writes an interactive session row any more.  Decision (S9
+layer F, 2026-12-09): the table is deleted with the code that fenced,
+switched, reaped and reported its rows, and ``restore_interactive_session``
+went with it; tests that need an online member use
+``tests.support.members.bring_member_online``.
 """
 
 from __future__ import annotations
@@ -37,7 +35,6 @@ from mobe.core.domain.messaging.inbox import (
 )
 
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
-from mobe.core.runtime.agent.desired_state import InteractiveSession
 from mobe.core.app.daemon_wiring.routine_coordinator import RoutineCoordinatorAdapter
 from mobe.core.app.daemon_wiring.routine_service import RoutineServiceAdapter
 from tests.support.runtime.environment import UNIT_USER_ID
@@ -285,43 +282,6 @@ def start_headless(app: DaemonApplication, harness: str, name: str) -> dict[str,
 
 
 
-
-
-def restore_interactive_session(
-    app: DaemonApplication,
-    actor: str,
-    *,
-    session_ref: str = "session-1",
-    source: str = "claude-channel",
-    runtime: str = "claude_interactive",
-    command: tuple[str, ...] = ("claude",),
-    process_pid: int | None = None,
-    process_identity: str | None = None,
-) -> str:
-    """Restore a persisted interactive session row as daemon startup does.
-
-    Returns the stored actor the row is keyed under after normalization.
-    """
-
-    if app.agents.get(actor) is None:
-        app.handle("agent.create", {"name": actor.rsplit(":", 1)[-1]})
-    app.desired_state.register_interactive(
-        InteractiveSession(
-            actor=actor,
-            cwd="/work",
-            command=command,
-            source=source,
-            session_ref=session_ref,
-            runtime=runtime,
-            channel_confirmed=True,
-            process_pid=process_pid,
-            process_identity=process_identity,
-        )
-    )
-    app._normalize_persisted_interactive_sessions()
-    app._agent_session_domains.session.reload_committed_sessions()
-    app._seed_agent_bindings()
-    return app.agents.require(actor).uri
 
 
 def message_for(recipient: str, message_id: str = "message-1") -> InboxMessage:

@@ -547,12 +547,7 @@ class _WiringServicesMixin:
                     detail=str(error),
                 )
             self._require_org_context_bridge().publish_accepted()
-            self._clean_dead_interactive_sessions()
-            # Startup restoration is part of the same Session/route domain as
-            # live heartbeat and expiry.  Create its owner before replay so
-            # production never falls back to the legacy application lock.
             self._ensure_session_route_coordinator()
-            self._restore_interactive_routes()
             # Bindings are per daemon generation; re-derive them from desired
             # state so the A1 uniqueness gate survives a restart.
             self._seed_agent_bindings()

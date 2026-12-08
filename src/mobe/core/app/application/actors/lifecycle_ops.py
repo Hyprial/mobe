@@ -775,14 +775,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         if params.get("replaceInteractive") is True:
             incumbent = self._agent_liveness.live_binding(actor_uri)
             if incumbent is not None and incumbent.runtime == RUNTIME_INTERACTIVE:
-                # The caller explicitly asked for this actor's interactive
-                # connector to step aside.  The daemon proves the carrier's
-                # PID/birth fence, signals it, and waits for exit before the
-                # route is unregistered; the same sessionRef then follows into
-                # the headless start below.
-                self._stop_agent_runtime(
-                    actor_uri, keep=None, terminate_interactive=True
-                )
+                self._stop_agent_runtime(actor_uri, keep=None)
                 self._agent_liveness.release(actor_uri)
                 replaced_interactive = True
                 self._log(

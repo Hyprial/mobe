@@ -1,6 +1,9 @@
 """A destroy retires an agent's session refs; the fence keeps them terminal.
 
 Decisions:
+- S9 layer F (2026-12-09): the startup-seed case acted on a persisted
+  interactive session row and was deleted with the interactive_sessions
+  table.
 - S9 removed ``session.register``/``unregister``/``heartbeat``/``refresh``.
   The refs an incarnation held are now the ones its member launches recorded
   in its session-ref history (``record_session_ref``, which the start hook
@@ -26,7 +29,6 @@ from pathlib import Path
 import pytest
 
 from mobe.core.app.application import DaemonRequestError
-from mobe.core.runtime.agent.desired_state import InteractiveSession
 from tests.support.members import bring_member_online
 
 from ..support import (
@@ -189,37 +191,3 @@ def test_failed_destroy_rolls_back_only_its_retired_refs(
     assert _pending(app, "alice", "session-a")["ok"] is True
 
 
-def test_startup_seed_skips_a_retired_persisted_session(tmp_path: Path) -> None:
-    first = application(tmp_path, FakeInbox(pending_message()))
-    first.handle("agent.create", {"name": "alice"})
-    agent = first.agents.require("alice")
-    first.desired_state.register_interactive(
-        InteractiveSession(
-            actor=agent.uri,
-            cwd="/work/alice",
-            command=("claude",),
-            source="claude-channel",
-            session_ref="session-a",
-            runtime="claude_interactive",
-        )
-    )
-    first.agents.retire_session_refs(
-        agent.uri,
-        agent.entity_token,
-        ("session-a",),
-        reason="test-retirement",
-        destroy_attempt="seed-test-attempt",
-    )
-
-    restarted = application(tmp_path, FakeInbox(pending_message()))
-    persisted = restarted.desired_state.load().interactive_sessions[0]
-    assert restarted.agents.is_session_ref_retired(CANONICAL, "session-a") is True
-    assert (
-        restarted.agents.is_session_ref_retired(
-            persisted.actor, persisted.session_ref
-        )
-        is True
-    )
-    restarted._seed_agent_bindings()
-
-    assert restarted._agent_liveness.binding(agent.uri) is None

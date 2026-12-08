@@ -4,8 +4,11 @@ Decisions:
 - S9-A: the interactive actor of the mixed snapshot is a daemon-launched
   member (``bring_member_online``), not a legacy registered session.  A
   member writes no ``interactive_sessions`` row, so its sources are
-  ``presence`` and ``registry``; the ``interactive_session`` enumeration branch
-  stays pinned by the pure ``build_actor_status_snapshot`` tests.
+  ``presence`` and ``registry``.
+- S9 layer F (2026-12-09): the interactive_sessions table is deleted and
+  ``build_actor_status_snapshot`` lost its ``interactive_sessions`` source.
+  The test that pinned that union branch is removed, and the id-minted
+  registry case no longer carries a session row.
 """
 
 from __future__ import annotations
@@ -68,31 +71,6 @@ def _application(tmp_path: Path) -> DaemonApplication:
     app._harnesses = _Harnesses()  # type: ignore[assignment]
     app._presence = _Presence()  # type: ignore[assignment]
     return app
-
-
-def test_interactive_session_is_an_independent_enumeration_source() -> None:
-    """Mutation guard: deleting the interactive-session union branch is red."""
-
-    rows = build_actor_status_snapshot(
-        owner=OWNER,
-        node_id=NODE,
-        connectors=(),
-        interactive_sessions=(
-            {
-                "actor": INTERACTIVE,
-                "runtime": "claude_interactive",
-                "source": "mcp",
-            },
-        ),
-        registered_actors=(),
-        presence_actors=(),
-        status_for_actor=lambda _actor, _online: "offline",
-    )
-
-    assert [row["actor"] for row in rows] == [INTERACTIVE]
-    assert rows[0]["sources"] == ["interactive_session"]
-    assert rows[0]["processState"] == "not_applicable"
-    assert rows[0]["state"] == "offline"
 
 
 def test_top_and_targets_project_the_same_mixed_actor_snapshot(
@@ -201,7 +179,7 @@ def test_top_and_targets_both_depend_on_the_actor_status_snapshot_seam(
     ]
 
 
-def test_id_minted_registry_actor_absorbs_its_connector_and_session() -> None:
+def test_id_minted_registry_actor_absorbs_its_connector() -> None:
     """UUID addressing: a record stored under its ``a.`` id is one row."""
 
     agent_id = "a." + "b" * 26
@@ -210,7 +188,6 @@ def test_id_minted_registry_actor_absorbs_its_connector_and_session() -> None:
         owner=OWNER,
         node_id=NODE,
         connectors=({"name": "managed", "running": True, "pid": 7},),
-        interactive_sessions=({"actor": "managed", "runtime": "pi"},),
         registered_actors=(official,),
         registered_names={"managed": official},
         presence_actors=(official,),
@@ -219,6 +196,4 @@ def test_id_minted_registry_actor_absorbs_its_connector_and_session() -> None:
 
     assert [row["actor"] for row in rows] == [official]
     assert rows[0]["name"] == "managed"
-    assert rows[0]["sources"] == [
-        "connector", "interactive_session", "presence", "registry",
-    ]
+    assert rows[0]["sources"] == ["connector", "presence", "registry"]
