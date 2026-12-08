@@ -179,6 +179,8 @@ class _UserDeliveryMixin:
         text: str,
         message_id: str,
         sender: str | None = None,
+        *,
+        preserve_message_id: bool = False,
     ) -> bool:
         """Deliver an escalation to the specified user's stable UID.
 
@@ -201,7 +203,7 @@ class _UserDeliveryMixin:
         try:
             bound_target = self._routine_owner_notification_target()
         except DaemonRequestError as error:
-            raise InboxIoError(str(error), permanent=True, code=error.code) from error
+            raise InboxIoError(str(error), permanent=not preserve_message_id, code=error.code) from error
         request = UserDeliveryRequest(
             message_id=message_id,
             idempotency_key=f"workflow-escalate:{message_id}",
@@ -216,7 +218,7 @@ class _UserDeliveryMixin:
             idempotency_key=request.idempotency_key,
         )
         if user_target.uri == bound_target:
-            return self._send_report_as_owning_agent(request, sender)
+            return self._send_report_as_owning_agent(request, sender, preserve_message_id=preserve_message_id)
         if self._user_delivery is None:
             raise InboxIoError(
                 "user delivery transport is unavailable",
@@ -252,7 +254,7 @@ class _UserDeliveryMixin:
         ``_workflow_deliver_user`` path.
         """
 
-        return self._workflow_deliver_user(recipient, text, message_id, sender)
+        return self._workflow_deliver_user(recipient, text, message_id, sender, preserve_message_id=True)
 
     def _quota_watchdog_deliver(
         self, idempotency_key: str, text: str
@@ -303,7 +305,7 @@ class _UserDeliveryMixin:
         return _notice_logged(request)
 
     def _send_report_as_owning_agent(
-        self, request: UserDeliveryRequest, sender: str | None
+        self, request: UserDeliveryRequest, sender: str | None, *, preserve_message_id: bool = False,
     ) -> bool:
         """Send one report to this node's owner as its owning agent, else log it."""
 
@@ -315,7 +317,10 @@ class _UserDeliveryMixin:
             agent is None
             or agent.owner != self.owner
             or agent.machine != self.node_id
+            or (preserve_message_id and agent.uri != sender)
         ):
+            if preserve_message_id:
+                raise InboxIoError("the recorded report sender is no longer registered", permanent=False)
             self._log(
                 "warn", "daemon", "workflow.user_report.unsent", **_notice_fields(request)
             )
@@ -327,21 +332,22 @@ class _UserDeliveryMixin:
                 code=ipc_errors.USER_DELIVERY_UNAVAILABLE,
             )
         try:
-            sent = self.handle(
-                "message.send",
-                {
-                    "from": agent.uri,
-                    "to": [canonical_user_uri(request.owner)],
-                    "message": request.message,
-                    "summary": summary_from_text(request.message),
-                    "idempotencyKey": request.idempotency_key,
-                },
-                _trusted_message_origin="daemon",
-            )
+            params = {
+                "from": agent.uri, "message": request.message, "summary": summary_from_text(request.message),
+                "idempotencyKey": request.idempotency_key,
+            }
+            target = canonical_user_uri(request.owner)
+            if preserve_message_id:
+                sent = self._send_local_user_message(target, params, recorded_message_id=request.message_id)
+            else:
+                sent = self.handle("message.send", {**params, "to": [target]}, _trusted_message_origin="daemon")
         except DaemonRequestError as error:
+            route_changed = preserve_message_id and error.code in (
+                ipc_errors.SENDER_NOT_AUTHENTICATED, ipc_errors.TARGET_UNRESOLVED,
+            )
             raise InboxIoError(
                 str(error),
-                permanent=error.code not in _REPORT_RETRYABLE,
+                permanent=not route_changed and error.code not in _REPORT_RETRYABLE,
                 code=error.code,
             ) from error
         deliveries = sent.get("deliveries") if isinstance(sent, dict) else None
