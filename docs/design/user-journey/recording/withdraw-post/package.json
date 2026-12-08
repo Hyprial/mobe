@@ -11,6 +11,7 @@
     "studio": "remotion studio src/index.ts --props=timeline.json",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test src/*.test.ts",
+    "test:deletion": "node deleted-post.test.cjs",
     "render": "tsx src/render.ts",
     "rehearse": "node record.cjs --trial"
   },

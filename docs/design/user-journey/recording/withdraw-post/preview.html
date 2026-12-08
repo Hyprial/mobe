@@ -1070,7 +1070,7 @@ const TAB = (on, dark) => on ? (dark ? 'background: var(--inv); color: var(--on-
   const write=(k,v)=>{sessionStorage.setItem(k,v);localStorage.setItem(k,v);};
   let viewer=explicit;
   if(viewer==='alice'||viewer==='zhou')write(base,viewer);
-  else if(share){viewer=read(base);if(viewer==='alice'||viewer==='zhou')u.searchParams.set('viewer',viewer);}
+  else if(share&&!u.searchParams.has('viewer')){viewer=read(base);if(viewer==='alice'||viewer==='zhou')u.searchParams.set('viewer',viewer);}
   // Organization identity comes only from the receiver's explicit role URL, never the post snapshot.
   if(explicit==='alice'||explicit==='zhou'){
     if(u.searchParams.has('org'))write(base+':confirmed-org:'+explicit,u.searchParams.get('org').trim().slice(0,160));
@@ -1774,9 +1774,9 @@ class Component extends DCLogic {
     vals.posts=vals.posts.map(v=>{const p=s.posts.find(p=>p.id===v.id),dead=this.withdrawn(p);const next=Object.assign({},v,{withdrawn:!!dead,activePost:!dead,canWithdraw:this.withdrawCan(p),withdraw:ev=>{ev.stopPropagation();this.requestWithdraw(p.id,ev);},canOpenSource:this.canUseSource(p.conv)});if(dead)Object.assign(next,{title:'已删除',summary:'',tags:[],replyMessages:[],replyOpen:false,resultLabel:'查看已删除动态',openLabel:'查看原群',hasRecapParent:false,openResult:ev=>{ev.stopPropagation();this.openFeedPost(p.id);}});return next;});return vals;
   }
 
-  feedViewer() { return new URLSearchParams(location.search).get('viewer') === 'zhou' ? 'zhou' : 'alice'; }
+  feedViewer() { return this._dec8Viewer || 'guest'; }
   feedOrgKey() { const hook=window.MobeFeedAccess; const key=hook && hook.orgKey ? hook.orgKey(this.state) : this.state.org || 'local-demo:Acme'; return typeof key==='string' ? key : ''; }
-  feedStoreKey() { return 'mobe-film5-withdraw-alice-feed:v1:' + location.pathname + ':viewer=' + this.feedViewer(); }
+  feedStoreKey() { return 'mobe-film5-withdraw-alice-feed:v1:' + location.pathname + ':viewer=' + this.feedViewer() + (this._dec8Viewer === 'zhou' && this._dec8Scope !== 'Acme' ? ':' + encodeURIComponent(this._dec8Scope) : ''); }
   restoreFeedState() {
     try {
       const saved = JSON.parse(localStorage.getItem(this.feedStoreKey()) || 'null');
@@ -1837,7 +1837,7 @@ class Component extends DCLogic {
   openFeedPost(postId) {
     if (!this.state.posts.some((p) => p.id === postId)) return this.flash('原动态不可用。');
     this._feedLocatePending = postId;
-    this.goPage('feed', { feedTag: null, feedFilter: 'all', feedList: 'all', replyOpen: null, deletedPostFocus:this.withdrawn(postId)?postId:null });
+    this.goPage('feed', { feedTag: null, feedFilter: 'all', feedList: 'all', replyOpen: null, deletedPostFocus:null });
     this.syncFeedCue();
   }
   syncFeedCue() {
@@ -1901,6 +1901,7 @@ class Component extends DCLogic {
     try { Promise.resolve(navigator.clipboard.writeText(url)).then(() => show(true), () => show(false)); } catch (error) { setTimeout(() => show(false), 0); }
   }
   openFeedHash() {
+    if (this._withdrawFocusHash && this._withdrawFocusHash !== location.hash) { this._withdrawFocusHash = null; this.setState({deletedPostFocus:null}); }
     if (!location.hash.startsWith('#mobe-post=')) return false;
     try {
       const token = location.hash.slice(11); if (!token || token.length > 160000) throw new Error('invalid');
@@ -1910,6 +1911,8 @@ class Component extends DCLogic {
       if (!value.orgKey || value.orgKey !== this.feedOrgKey()) { this.flash('当前组织无法打开这条动态。请切换到分享所属组织。'); return false; }
       const withdrawn=this.withdrawn(p,value.orgKey);
       if(withdrawn){
+        if (!this.canReadWithdrawn(p) || p.conv !== withdrawn.sourceConv || value.source?.id !== withdrawn.sourceMessageId) { this.flash('当前账号无法打开这条动态。'); return false; }
+        this._withdrawFocusHash = location.hash;
         const entities=Object.assign({},this.state.ents);if(!entities[p.by])entities[p.by]={name:withdrawn.actor==='alice'?'Alice':'小周',kind:'person',cell:'droplet-pink'};
         const tombstone=Object.assign({},p,{title:'',summary:'',tags:[],withdrawn});this._feedLocatePending=p.id;
         this.setState({ents:entities,posts:[tombstone].concat(this.state.posts.filter(x=>x.id!==p.id)),view:'feed',m:'main',pop:null,panel:false,detail:null,settingsPage:null,feedFilter:'all',feedList:'all',feedTag:null,replyOpen:null,deletedPostFocus:p.id});return true;
@@ -2261,15 +2264,27 @@ class Component extends DCLogic {
     }, 1300);
     return sent;
   }
+  canReadWithdrawn(post) {
+    const record = this.withdrawn(post), s = this.state;
+    return !!record && ['alice','zhou'].includes(this._dec8Viewer) && s.org === record.org
+      && (this._dec8Viewer !== 'zhou' || this._dec8Scope === record.org)
+      && s.posts.some(known => known.id === post.id && known.conv === record.sourceConv
+        && known.visibility !== 'private' && known.scope !== 'private');
+  }
+  leaveDeletedPost() {
+    if (this._withdrawFocusHash && location.hash === this._withdrawFocusHash) history.replaceState(null, '', location.pathname + location.search);
+    this._withdrawFocusHash = null;
+  }
   openConv(id, mid) {
-    this.setState((s) => { const u = Object.assign({}, s.unread); delete u[id]; return { unread: u, view: 'chat', conv: id, m: 'main', pop: null, settingsPage: null, detail: null, hiReference: null, hiMsg: mid == null ? null : id + ':' + mid }; });
+    this.leaveDeletedPost();
+    this.setState((s) => { const u = Object.assign({}, s.unread); delete u[id]; return { deletedPostFocus:null, unread: u, view: 'chat', conv: id, m: 'main', pop: null, settingsPage: null, detail: null, hiReference: null, hiMsg: mid == null ? null : id + ':' + mid }; });
     if (mid == null) return;
     const k = (this.state.threads[id] || []).slice(0, mid).filter((x) => x.recap).length;
     clearTimeout(this._hi);
     setTimeout(() => { const el = document.querySelectorAll('section[aria-label="Recap"]')[k]; if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, 80);
     this._hi = setTimeout(() => this.setState({ hiMsg: null }), 2600);
   }
-  goPage(view, extra) { this.setState(Object.assign({ view, m: 'main', pop: null, panel: false, settingsPage: null, deletedPostFocus:null }, extra || {})); }
+  goPage(view, extra) { this.leaveDeletedPost(); this.setState(Object.assign({ view, m: 'main', pop: null, panel: false, settingsPage: null, deletedPostFocus:null }, extra || {})); }
   canUseSource(id) {
     const entity = this.state.ents[id];
     if (!entity || !this.state.threads[id]) return false;
@@ -2331,7 +2346,7 @@ class Component extends DCLogic {
       showWho: e.kind === 'group', name: m.from === 'me' ? '' : E[m.from].name
     });
 
-    const posts = s.posts.filter((p) => (!this.withdrawn(p) || s.feedList==='saved' || s.deletedPostFocus===p.id) && ((s.feedList || 'all') === 'all' || s.feedList === 'liked' && !!s.liked[p.id] || s.feedList === 'saved' && !!s.saved[p.id]) && (s.feedFilter === 'all' || p.conv === s.feedFilter) && (!s.feedTag || tagsOf(p).indexOf(s.feedTag) >= 0)).map((p) => {
+    const posts = s.posts.filter((p) => (!this.withdrawn(p) || (s.deletedPostFocus===p.id && this._withdrawFocusHash===location.hash && (s.feedList||'all')==='all' && this.canReadWithdrawn(p))) && ((s.feedList || 'all') === 'all' || s.feedList === 'liked' && !!s.liked[p.id] || s.feedList === 'saved' && !!s.saved[p.id]) && (s.feedFilter === 'all' || p.conv === s.feedFilter) && (!s.feedTag || tagsOf(p).indexOf(s.feedTag) >= 0)).map((p) => {
       const canReply = this.canUseSource(p.conv);
       const liked = !!s.liked[p.id], saved = !!s.saved[p.id], rep = !!s.reposted[p.id], ro = canReply && s.replyOpen === p.id;
       const isPersonalResult = s.feedList === 'liked' || s.feedList === 'saved';
@@ -2349,7 +2364,7 @@ class Component extends DCLogic {
         resultKey: (ev) => { if (ev.target !== ev.currentTarget || !(this.state.feedList === 'liked' || this.state.feedList === 'saved') || (ev.key !== 'Enter' && ev.key !== ' ')) return; ev.preventDefault(); ev.stopPropagation(); this.openFeedPost(p.id); },
         parentPostId:p.parentPostId || '',hasRecapParent:!!p.parentPostId,parentPostLabel:'接续动态：'+(s.posts.find(x=>x.id===p.parentPostId)?.title || '原动态'),openRecapParent:(ev)=>{ev?.stopPropagation();this.openFeedPost(p.parentPostId);}, id: p.id, by: E[p.by].name, who: who(p.by, 38, E), time: p.time,
         inGroup: !!(E[p.conv] && E[p.conv].kind === 'group'), where: E[p.conv] ? E[p.conv].name : '', fromLabel: '打开' + convName(p.conv, E), title: p.title, summary: p.summary,
-        tags: tagsOf(p).map((t) => ({ label: '#' + t, aria: '只看 #' + t + ' 的动态', style: t === s.feedTag ? 'font-weight: 600; text-decoration: underline;' : '', pick: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); this.setState({ feedTag: t, replyOpen: null, deletedPostFocus:null }); } })),
+        tags: tagsOf(p).map((t) => ({ label: '#' + t, aria: '只看 #' + t + ' 的动态', style: t === s.feedTag ? 'font-weight: 600; text-decoration: underline;' : '', pick: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); this.leaveDeletedPost(); this.setState({ feedTag: t, replyOpen: null, deletedPostFocus:null }); } })),
         likes: p.likes + (liked ? 1 : 0), reposts: p.reposts + (rep ? 1 : 0), replies: p.replies, liked, saved, replyOpen: ro,
         likeStyle: ACT(liked), saveStyle: ACT(saved), repostStyle: ACT(rep), replyStyle: ACT(ro),
         open: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); this.openConv(p.conv, p.mid); }, openLabel: '在对话中查看：' + p.summary.slice(0, 20),
@@ -2401,8 +2416,8 @@ class Component extends DCLogic {
 
     const unseen = s.posts.length - s.seen;
     return {
-      feedListTabs: [['all','全部'],['liked','我赞过的'],['saved','我的收藏']].map(([key,label]) => ({ label, on:(s.feedList || 'all')===key, style:TAB((s.feedList || 'all')===key, false), pick:()=>{this.setState({feedList:key,replyOpen:null,deletedPostFocus:null});document.querySelectorAll('details[open]').forEach(e=>e.open=false);} })),
-      feedEmpty:posts.length===0, clearFeedList:()=>this.setState({feedList:'all',feedFilter:'all',feedTag:null,replyOpen:null,deletedPostFocus:null}),
+      feedListTabs: [['all','全部'],['liked','我赞过的'],['saved','我的收藏']].map(([key,label]) => ({ label, on:(s.feedList || 'all')===key, style:TAB((s.feedList || 'all')===key, false), pick:()=>{this.leaveDeletedPost();this.setState({feedList:key,replyOpen:null,deletedPostFocus:null});document.querySelectorAll('details[open]').forEach(e=>e.open=false);} })),
+      feedEmpty:posts.length===0, clearFeedList:()=>{this.leaveDeletedPost();this.setState({feedList:'all',feedFilter:'all',feedTag:null,replyOpen:null,deletedPostFocus:null});},
       feedShareOpen:!!s.feedShareOpen,feedShareURL:s.feedShareURL||'',feedShareStatus:s.feedShareStatus||'',closeFeedShare:()=>this.closeFeedShare(),cancelFeedShare:(ev)=>{ev.preventDefault();this.closeFeedShare();},copyFeedShare:()=>this.copyFeedLink(),selectFeedLink:(ev)=>{if(ev && ev.target)ev.target.select();},feedStorageFailed:!!this._feedStoreError,feedStorageError:this._feedStoreError||'',
       themeVars: THEMES[isDark ? 'dark' : 'light'], themeIcon: isDark ? 'sun' : 'moon', themeLabel: isDark ? '切换到浅色' : '切换到深色', toggleTheme: () => this.setState({ theme: isDark ? 'light' : 'dark' }),
       m: s.m, sideHide: mob && (s.m === 'main' || s.detail) ? 'display: none;' : '', mainHide: mob && s.m === 'list' && !s.detail ? 'display: none;' : '', org: s.org || '', hasOrg: !!s.org, noOrg: !s.org, orgInitial: s.org ? s.org[0].toUpperCase() : '+', orgSuffix: s.org ? '· ' + s.org : '',
@@ -2422,8 +2437,8 @@ class Component extends DCLogic {
       isChat: !onPage, isPage: onPage, isContacts: !pg && s.view === 'contacts', isOrgPage: !pg && s.view === 'org', isSettings: false,
       pageTitle, pageTabs, hasPageTabs: pageTabs.length > 0,
       hasFeedTag: !pg && s.view === 'feed' && (!!s.feedTag || s.feedFilter !== 'all'), feedTagCount: posts.length + ' 条动态', clearFeedTag: () => this.setState({ feedTag: null, feedFilter: 'all', replyOpen: null }),
-      closePage: () => (s.detail ? this.setState({ detail: sp && sp.back ? sp.back : null }) : this.setState({ view: 'chat', settingsPage: null, m: mob ? 'list' : 'main' })),
-      goList: () => this.setState({ m: 'list', panel: false }),
+      closePage: () => { this.leaveDeletedPost(); s.detail ? this.setState({ deletedPostFocus:null, detail: sp && sp.back ? sp.back : null }) : this.setState({ deletedPostFocus:null, view: 'chat', settingsPage: null, m: mob ? 'list' : 'main' }); },
+      goList: () => {this.leaveDeletedPost();this.setState({deletedPostFocus:null, m:'list',panel:false});},
       cur: { name: e.name, who28: who(id, 28, E), who72: who(id, 72, E), empty: (s.threads[id] || []).length === 0, isGroup, placeholder: '给 ' + e.name + ' 发消息' + (isGroup ? '，@ 提及成员' : '') },
       msgs, typing: s.typing === id, typingWho: who(e.kind === 'group' ? 'research' : id, 28, E),
       suggestions: ['帮我整理今天的待办', '解释一个技术概念', '给这段文字润色'].map((t) => ({ text: t, pick: () => this.say(id, t) })),
@@ -4441,7 +4456,7 @@ __ds_ns.GlassPanel = __ds_scope.GlassPanel;
   const write=(k,v)=>{sessionStorage.setItem(k,v);localStorage.setItem(k,v);};
   let viewer=explicit;
   if(viewer==='alice'||viewer==='zhou')write(base,viewer);
-  else if(share){viewer=read(base);if(viewer==='alice'||viewer==='zhou')u.searchParams.set('viewer',viewer);}
+  else if(share&&!u.searchParams.has('viewer')){viewer=read(base);if(viewer==='alice'||viewer==='zhou')u.searchParams.set('viewer',viewer);}
   // Organization identity comes only from the receiver's explicit role URL, never the post snapshot.
   if(explicit==='alice'||explicit==='zhou'){
     if(u.searchParams.has('org'))write(base+':confirmed-org:'+explicit,u.searchParams.get('org').trim().slice(0,160));
@@ -4964,7 +4979,7 @@ const TAB = (on, dark) => on ? (dark ? 'background: var(--inv); color: var(--on-
   const write=(k,v)=>{sessionStorage.setItem(k,v);localStorage.setItem(k,v);};
   let viewer=explicit;
   if(viewer==='alice'||viewer==='zhou')write(base,viewer);
-  else if(share){viewer=read(base);if(viewer==='alice'||viewer==='zhou')u.searchParams.set('viewer',viewer);}
+  else if(share&&!u.searchParams.has('viewer')){viewer=read(base);if(viewer==='alice'||viewer==='zhou')u.searchParams.set('viewer',viewer);}
   // Organization identity comes only from the receiver's explicit role URL, never the post snapshot.
   if(explicit==='alice'||explicit==='zhou'){
     if(u.searchParams.has('org'))write(base+':confirmed-org:'+explicit,u.searchParams.get('org').trim().slice(0,160));
@@ -5668,9 +5683,9 @@ class Component extends DCLogic {
     vals.posts=vals.posts.map(v=>{const p=s.posts.find(p=>p.id===v.id),dead=this.withdrawn(p);const next=Object.assign({},v,{withdrawn:!!dead,activePost:!dead,canWithdraw:this.withdrawCan(p),withdraw:ev=>{ev.stopPropagation();this.requestWithdraw(p.id,ev);},canOpenSource:this.canUseSource(p.conv)});if(dead)Object.assign(next,{title:'已删除',summary:'',tags:[],replyMessages:[],replyOpen:false,resultLabel:'查看已删除动态',openLabel:'查看原群',hasRecapParent:false,openResult:ev=>{ev.stopPropagation();this.openFeedPost(p.id);}});return next;});return vals;
   }
 
-  feedViewer() { return new URLSearchParams(location.search).get('viewer') === 'zhou' ? 'zhou' : 'alice'; }
+  feedViewer() { return this._dec8Viewer || 'guest'; }
   feedOrgKey() { const hook=window.MobeFeedAccess; const key=hook && hook.orgKey ? hook.orgKey(this.state) : this.state.org || 'local-demo:Acme'; return typeof key==='string' ? key : ''; }
-  feedStoreKey() { return 'mobe-film5-withdraw-alice-feed:v1:' + location.pathname + ':viewer=' + this.feedViewer(); }
+  feedStoreKey() { return 'mobe-film5-withdraw-alice-feed:v1:' + location.pathname + ':viewer=' + this.feedViewer() + (this._dec8Viewer === 'zhou' && this._dec8Scope !== 'Acme' ? ':' + encodeURIComponent(this._dec8Scope) : ''); }
   restoreFeedState() {
     try {
       const saved = JSON.parse(localStorage.getItem(this.feedStoreKey()) || 'null');
@@ -5731,7 +5746,7 @@ class Component extends DCLogic {
   openFeedPost(postId) {
     if (!this.state.posts.some((p) => p.id === postId)) return this.flash('原动态不可用。');
     this._feedLocatePending = postId;
-    this.goPage('feed', { feedTag: null, feedFilter: 'all', feedList: 'all', replyOpen: null, deletedPostFocus:this.withdrawn(postId)?postId:null });
+    this.goPage('feed', { feedTag: null, feedFilter: 'all', feedList: 'all', replyOpen: null, deletedPostFocus:null });
     this.syncFeedCue();
   }
   syncFeedCue() {
@@ -5795,6 +5810,7 @@ class Component extends DCLogic {
     try { Promise.resolve(navigator.clipboard.writeText(url)).then(() => show(true), () => show(false)); } catch (error) { setTimeout(() => show(false), 0); }
   }
   openFeedHash() {
+    if (this._withdrawFocusHash && this._withdrawFocusHash !== location.hash) { this._withdrawFocusHash = null; this.setState({deletedPostFocus:null}); }
     if (!location.hash.startsWith('#mobe-post=')) return false;
     try {
       const token = location.hash.slice(11); if (!token || token.length > 160000) throw new Error('invalid');
@@ -5804,6 +5820,8 @@ class Component extends DCLogic {
       if (!value.orgKey || value.orgKey !== this.feedOrgKey()) { this.flash('当前组织无法打开这条动态。请切换到分享所属组织。'); return false; }
       const withdrawn=this.withdrawn(p,value.orgKey);
       if(withdrawn){
+        if (!this.canReadWithdrawn(p) || p.conv !== withdrawn.sourceConv || value.source?.id !== withdrawn.sourceMessageId) { this.flash('当前账号无法打开这条动态。'); return false; }
+        this._withdrawFocusHash = location.hash;
         const entities=Object.assign({},this.state.ents);if(!entities[p.by])entities[p.by]={name:withdrawn.actor==='alice'?'Alice':'小周',kind:'person',cell:'droplet-pink'};
         const tombstone=Object.assign({},p,{title:'',summary:'',tags:[],withdrawn});this._feedLocatePending=p.id;
         this.setState({ents:entities,posts:[tombstone].concat(this.state.posts.filter(x=>x.id!==p.id)),view:'feed',m:'main',pop:null,panel:false,detail:null,settingsPage:null,feedFilter:'all',feedList:'all',feedTag:null,replyOpen:null,deletedPostFocus:p.id});return true;
@@ -6155,15 +6173,27 @@ class Component extends DCLogic {
     }, 1300);
     return sent;
   }
+  canReadWithdrawn(post) {
+    const record = this.withdrawn(post), s = this.state;
+    return !!record && ['alice','zhou'].includes(this._dec8Viewer) && s.org === record.org
+      && (this._dec8Viewer !== 'zhou' || this._dec8Scope === record.org)
+      && s.posts.some(known => known.id === post.id && known.conv === record.sourceConv
+        && known.visibility !== 'private' && known.scope !== 'private');
+  }
+  leaveDeletedPost() {
+    if (this._withdrawFocusHash && location.hash === this._withdrawFocusHash) history.replaceState(null, '', location.pathname + location.search);
+    this._withdrawFocusHash = null;
+  }
   openConv(id, mid) {
-    this.setState((s) => { const u = Object.assign({}, s.unread); delete u[id]; return { unread: u, view: 'chat', conv: id, m: 'main', pop: null, settingsPage: null, detail: null, hiReference: null, hiMsg: mid == null ? null : id + ':' + mid }; });
+    this.leaveDeletedPost();
+    this.setState((s) => { const u = Object.assign({}, s.unread); delete u[id]; return { deletedPostFocus:null, unread: u, view: 'chat', conv: id, m: 'main', pop: null, settingsPage: null, detail: null, hiReference: null, hiMsg: mid == null ? null : id + ':' + mid }; });
     if (mid == null) return;
     const k = (this.state.threads[id] || []).slice(0, mid).filter((x) => x.recap).length;
     clearTimeout(this._hi);
     setTimeout(() => { const el = document.querySelectorAll('section[aria-label="Recap"]')[k]; if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, 80);
     this._hi = setTimeout(() => this.setState({ hiMsg: null }), 2600);
   }
-  goPage(view, extra) { this.setState(Object.assign({ view, m: 'main', pop: null, panel: false, settingsPage: null, deletedPostFocus:null }, extra || {})); }
+  goPage(view, extra) { this.leaveDeletedPost(); this.setState(Object.assign({ view, m: 'main', pop: null, panel: false, settingsPage: null, deletedPostFocus:null }, extra || {})); }
   canUseSource(id) {
     const entity = this.state.ents[id];
     if (!entity || !this.state.threads[id]) return false;
@@ -6225,7 +6255,7 @@ class Component extends DCLogic {
       showWho: e.kind === 'group', name: m.from === 'me' ? '' : E[m.from].name
     });
 
-    const posts = s.posts.filter((p) => (!this.withdrawn(p) || s.feedList==='saved' || s.deletedPostFocus===p.id) && ((s.feedList || 'all') === 'all' || s.feedList === 'liked' && !!s.liked[p.id] || s.feedList === 'saved' && !!s.saved[p.id]) && (s.feedFilter === 'all' || p.conv === s.feedFilter) && (!s.feedTag || tagsOf(p).indexOf(s.feedTag) >= 0)).map((p) => {
+    const posts = s.posts.filter((p) => (!this.withdrawn(p) || (s.deletedPostFocus===p.id && this._withdrawFocusHash===location.hash && (s.feedList||'all')==='all' && this.canReadWithdrawn(p))) && ((s.feedList || 'all') === 'all' || s.feedList === 'liked' && !!s.liked[p.id] || s.feedList === 'saved' && !!s.saved[p.id]) && (s.feedFilter === 'all' || p.conv === s.feedFilter) && (!s.feedTag || tagsOf(p).indexOf(s.feedTag) >= 0)).map((p) => {
       const canReply = this.canUseSource(p.conv);
       const liked = !!s.liked[p.id], saved = !!s.saved[p.id], rep = !!s.reposted[p.id], ro = canReply && s.replyOpen === p.id;
       const isPersonalResult = s.feedList === 'liked' || s.feedList === 'saved';
@@ -6243,7 +6273,7 @@ class Component extends DCLogic {
         resultKey: (ev) => { if (ev.target !== ev.currentTarget || !(this.state.feedList === 'liked' || this.state.feedList === 'saved') || (ev.key !== 'Enter' && ev.key !== ' ')) return; ev.preventDefault(); ev.stopPropagation(); this.openFeedPost(p.id); },
         parentPostId:p.parentPostId || '',hasRecapParent:!!p.parentPostId,parentPostLabel:'接续动态：'+(s.posts.find(x=>x.id===p.parentPostId)?.title || '原动态'),openRecapParent:(ev)=>{ev?.stopPropagation();this.openFeedPost(p.parentPostId);}, id: p.id, by: E[p.by].name, who: who(p.by, 38, E), time: p.time,
         inGroup: !!(E[p.conv] && E[p.conv].kind === 'group'), where: E[p.conv] ? E[p.conv].name : '', fromLabel: '打开' + convName(p.conv, E), title: p.title, summary: p.summary,
-        tags: tagsOf(p).map((t) => ({ label: '#' + t, aria: '只看 #' + t + ' 的动态', style: t === s.feedTag ? 'font-weight: 600; text-decoration: underline;' : '', pick: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); this.setState({ feedTag: t, replyOpen: null, deletedPostFocus:null }); } })),
+        tags: tagsOf(p).map((t) => ({ label: '#' + t, aria: '只看 #' + t + ' 的动态', style: t === s.feedTag ? 'font-weight: 600; text-decoration: underline;' : '', pick: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); this.leaveDeletedPost(); this.setState({ feedTag: t, replyOpen: null, deletedPostFocus:null }); } })),
         likes: p.likes + (liked ? 1 : 0), reposts: p.reposts + (rep ? 1 : 0), replies: p.replies, liked, saved, replyOpen: ro,
         likeStyle: ACT(liked), saveStyle: ACT(saved), repostStyle: ACT(rep), replyStyle: ACT(ro),
         open: (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); this.openConv(p.conv, p.mid); }, openLabel: '在对话中查看：' + p.summary.slice(0, 20),
@@ -6295,8 +6325,8 @@ class Component extends DCLogic {
 
     const unseen = s.posts.length - s.seen;
     return {
-      feedListTabs: [['all','全部'],['liked','我赞过的'],['saved','我的收藏']].map(([key,label]) => ({ label, on:(s.feedList || 'all')===key, style:TAB((s.feedList || 'all')===key, false), pick:()=>{this.setState({feedList:key,replyOpen:null,deletedPostFocus:null});document.querySelectorAll('details[open]').forEach(e=>e.open=false);} })),
-      feedEmpty:posts.length===0, clearFeedList:()=>this.setState({feedList:'all',feedFilter:'all',feedTag:null,replyOpen:null,deletedPostFocus:null}),
+      feedListTabs: [['all','全部'],['liked','我赞过的'],['saved','我的收藏']].map(([key,label]) => ({ label, on:(s.feedList || 'all')===key, style:TAB((s.feedList || 'all')===key, false), pick:()=>{this.leaveDeletedPost();this.setState({feedList:key,replyOpen:null,deletedPostFocus:null});document.querySelectorAll('details[open]').forEach(e=>e.open=false);} })),
+      feedEmpty:posts.length===0, clearFeedList:()=>{this.leaveDeletedPost();this.setState({feedList:'all',feedFilter:'all',feedTag:null,replyOpen:null,deletedPostFocus:null});},
       feedShareOpen:!!s.feedShareOpen,feedShareURL:s.feedShareURL||'',feedShareStatus:s.feedShareStatus||'',closeFeedShare:()=>this.closeFeedShare(),cancelFeedShare:(ev)=>{ev.preventDefault();this.closeFeedShare();},copyFeedShare:()=>this.copyFeedLink(),selectFeedLink:(ev)=>{if(ev && ev.target)ev.target.select();},feedStorageFailed:!!this._feedStoreError,feedStorageError:this._feedStoreError||'',
       themeVars: THEMES[isDark ? 'dark' : 'light'], themeIcon: isDark ? 'sun' : 'moon', themeLabel: isDark ? '切换到浅色' : '切换到深色', toggleTheme: () => this.setState({ theme: isDark ? 'light' : 'dark' }),
       m: s.m, sideHide: mob && (s.m === 'main' || s.detail) ? 'display: none;' : '', mainHide: mob && s.m === 'list' && !s.detail ? 'display: none;' : '', org: s.org || '', hasOrg: !!s.org, noOrg: !s.org, orgInitial: s.org ? s.org[0].toUpperCase() : '+', orgSuffix: s.org ? '· ' + s.org : '',
@@ -6316,8 +6346,8 @@ class Component extends DCLogic {
       isChat: !onPage, isPage: onPage, isContacts: !pg && s.view === 'contacts', isOrgPage: !pg && s.view === 'org', isSettings: false,
       pageTitle, pageTabs, hasPageTabs: pageTabs.length > 0,
       hasFeedTag: !pg && s.view === 'feed' && (!!s.feedTag || s.feedFilter !== 'all'), feedTagCount: posts.length + ' 条动态', clearFeedTag: () => this.setState({ feedTag: null, feedFilter: 'all', replyOpen: null }),
-      closePage: () => (s.detail ? this.setState({ detail: sp && sp.back ? sp.back : null }) : this.setState({ view: 'chat', settingsPage: null, m: mob ? 'list' : 'main' })),
-      goList: () => this.setState({ m: 'list', panel: false }),
+      closePage: () => { this.leaveDeletedPost(); s.detail ? this.setState({ deletedPostFocus:null, detail: sp && sp.back ? sp.back : null }) : this.setState({ deletedPostFocus:null, view: 'chat', settingsPage: null, m: mob ? 'list' : 'main' }); },
+      goList: () => {this.leaveDeletedPost();this.setState({deletedPostFocus:null, m:'list',panel:false});},
       cur: { name: e.name, who28: who(id, 28, E), who72: who(id, 72, E), empty: (s.threads[id] || []).length === 0, isGroup, placeholder: '给 ' + e.name + ' 发消息' + (isGroup ? '，@ 提及成员' : '') },
       msgs, typing: s.typing === id, typingWho: who(e.kind === 'group' ? 'research' : id, 28, E),
       suggestions: ['帮我整理今天的待办', '解释一个技术概念', '给这段文字润色'].map((t) => ({ text: t, pick: () => this.say(id, t) })),

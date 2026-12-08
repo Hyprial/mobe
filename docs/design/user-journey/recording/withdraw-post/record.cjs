@@ -23,7 +23,7 @@ const source = path.resolve(
   hash = (p) =>
     crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex");
 const sourceSha = hash(source),
-  expected = "52e560f32ae5ab235c687a87f5cbda0e82205467f486eb80c28f6b2885e76bae";
+  expected = "37fa0b8a93b46dc1ba18db5ef2582c6434940f38a430c63d0bbe400a5cdf6e48";
 assert.equal(
   sourceSha,
   expected,
@@ -35,7 +35,12 @@ assert.equal(plan.id, "WithdrawPost");
 assert.equal(plan.format.width, 1920);
 assert.equal(plan.format.height, 1080);
 assert.equal(plan.format.sound, false);
-assert.equal(plan.scenes.length, 6);
+assert.equal(plan.scenes.length, 5);
+assert.equal(
+  planSha,
+  "55e663cc66c026a7b5b2661925974fbf8b59405d2b43332afbdd956b7fc443b1",
+  "Use the confirmed five-scene plan.",
+);
 const work = arg("--work-dir")
   ? path.resolve(arg("--work-dir"))
   : fs.mkdtempSync(path.join(os.tmpdir(), "mobe-delete-post-"));
@@ -66,7 +71,49 @@ let browser,
   wallStart = null,
   mouse = { x: 1780, y: 830 },
   a,
-  z;
+  z,
+  readonlyHTML = null;
+function readonlyOldMessageHTML(url, title) {
+  const escape = (text) =>
+    String(text).replace(
+      /[&<>"']/g,
+      (c) =>
+        ({
+          "&": "&amp;",
+          "<": "&lt;",
+          ">": "&gt;",
+          '"': "&quot;",
+          "'": "&#39;",
+        })[c],
+    );
+  return `<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>飞书会话 · Alice</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:white;color:#20242d;font:16px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+header{height:76px;display:flex;align-items:center;gap:16px;padding:0 28px;border-bottom:1px solid #e6e9ef}
+header strong{font-size:22px}.badge{padding:4px 12px;border-radius:24px;background:#edf3ff;color:#3262ba;font-size:14px}
+.account{margin-left:auto;display:flex;gap:12px;align-items:center}.avatar{display:grid;place-items:center;flex:none;width:44px;height:44px;border-radius:14px;background:#e0e9ff;color:#2451a1;font-weight:600}
+.layout{height:calc(100vh - 76px);display:grid;grid-template-columns:300px 1fr 360px}
+.sidebar{background:#f4f6fa;padding:28px 18px;border-right:1px solid #e6e9ef}.side-label{font-size:13px;color:#7c8697;margin:0 12px 16px}
+.thread{display:flex;gap:12px;padding:16px 14px;border-radius:12px;background:#e5edfb}.thread small{display:block;color:#79859a}
+main{display:flex;flex-direction:column;min-width:0}.chat-head{padding:24px 40px;border-bottom:1px solid #e6e9ef}.chat-head h1{font-size:20px;margin:0}.chat-head p{font-size:13px;color:#7b8594;margin:3px 0 0}
+.messages{flex:1;padding:36px 48px}.date{text-align:center;font-size:13px;color:#79859a;margin:0 0 28px}.message{display:flex;gap:14px}.body{max-width:720px}.by{font-size:14px;color:#6c7789;margin-bottom:8px}
+.bubble{background:#f0f3f8;border:1px solid #e5eaf2;border-radius:16px;padding:18px 20px;min-width:460px}
+.bubble p{margin:0 0 12px;font-size:16px}.link{display:block;text-decoration:none;color:#2456bd;cursor:pointer;font-size:19px;font-weight:600;line-height:1.6;max-width:700px}
+.link:focus-visible{outline:3px solid #3370ff;outline-offset:5px}.source{display:block;margin-top:12px;color:#79859a;font-size:13px;font-weight:400}
+footer{border-top:1px solid #e6e9ef;padding:24px 40px;color:#728098;background:#fafbfc;font-size:14px}
+.aside{border-left:1px solid #edf0f5;background:#fafbfc;padding:28px}.aside h2{font-size:15px;margin:0 0 16px}.aside p{font-size:14px;color:#7b8594}.person{display:flex;gap:10px;align-items:center;padding:10px 0}
+</style>
+<header><strong>飞书 · 本地演示</strong><div class="account"><span class="avatar">周</span><b>小周</b></div></header>
+<div class="layout"><aside class="sidebar"><div class="side-label">私聊</div><div class="thread"><span class="avatar">A</span><div><b>Alice</b><small>此前保存的旧消息</small></div></div></aside>
+<main aria-label="只读会话"><div class="chat-head"><h1>Alice</h1></div><section class="messages" aria-label="聊天记录"><div class="date">此前</div><article class="message" data-message-id="old-p1-link"><span class="avatar">A</span><div class="body"><div class="by">Alice</div><div class="bubble"><p>这份设计评审小结，发你看一下。</p><a class="link" data-post-id="film5-initial-post" aria-label="打开旧消息中的原帖链接" href="${escape(url)}">${escape(title)}<span class="source">mobe 动态 · 打开原帖</span></a></div></div></article></section></main>
+<aside class="aside"><h2>会话成员</h2><div class="person"><span class="avatar">A</span>Alice</div><div class="person"><span class="avatar">周</span>小周</div></aside></div>
+<script>document.querySelector('a.link').addEventListener('click',function(event){sessionStorage.setItem('film5:readonly-old-message-click',JSON.stringify({href:this.href,isTrusted:event.isTrusted,messageId:'old-p1-link',postId:this.dataset.postId,epoch_s:(performance.timeOrigin+performance.now())/1000}));});</script>
+</html>`;
+}
+
 const now = async (page) =>
     page.evaluate(() => (performance.timeOrigin + performance.now()) / 1000),
   frameAt = (t) => Math.max(0, Math.ceil(t * fps));
@@ -241,7 +288,16 @@ async function deleted(page, event) {
 (async () => {
   const bytes = fs.readFileSync(source);
   server = http.createServer((req, res) => {
-    if (new URL(req.url, "http://localhost").pathname != "/preview.html") {
+    const route = new URL(req.url, "http://localhost").pathname;
+    if (route === "/feishu-readonly.html" && readonlyHTML) {
+      res.writeHead(200, {
+        "Content-Type": "text/html;charset=utf-8",
+        "Cache-Control": "no-store",
+      });
+      res.end(readonlyHTML);
+      return;
+    }
+    if (route != "/preview.html") {
       res.writeHead(404).end();
       return;
     }
@@ -285,7 +341,6 @@ async function deleted(page, event) {
     });
     await post(a).waitFor();
     await post(z).waitFor();
-    assert.equal((await snapshot(z)).saved[ids.p1], true);
     assert.equal(
       await post(z).locator('summary[aria-label="更多"]').count(),
       0,
@@ -313,6 +368,25 @@ async function deleted(page, event) {
       .createHash("sha256")
       .update(oldHash)
       .digest("hex");
+    readonlyHTML = readonlyOldMessageHTML(
+      oldLink,
+      (await snapshot(a)).posts.find((p) => p.id === ids.p1).title,
+    );
+    fs.writeFileSync(path.join(work, "feishu-readonly.html"), readonlyHTML);
+    await z.goto(base.replace("/preview.html", "/feishu-readonly.html"), {
+      waitUntil: "domcontentloaded",
+    });
+    assert.equal(
+      await z.locator("button,input,textarea,[contenteditable=true]").count(),
+      0,
+    );
+    assert.equal(
+      await z
+        .getByRole("link", { name: "打开旧消息中的原帖链接" })
+        .getAttribute("href"),
+      oldLink,
+    );
+    await a.bringToFront();
     await a.waitForTimeout(2800);
     await move(a, 1780, 830);
     await capture(a, "Alice");
@@ -320,17 +394,16 @@ async function deleted(page, event) {
       postId: ids.p1,
       commentId: ids.m1,
       priorShareLinkSaved: true,
-      zhouSaved: true,
     });
     cue("original", e, "Alice 已发布的小结下，\n已有小周的留言。", 3);
     await photo(a, "00-original");
-    await waitUntil(3.5);
+    await waitUntil(2);
     await click(
       a,
       post(a).locator('summary[aria-label="更多"]'),
       "delete.more",
     );
-    await waitUntil(4.5);
+    await waitUntil(3);
     await click(
       a,
       post(a).getByRole("button", { name: "删除动态", exact: true }),
@@ -345,7 +418,7 @@ async function deleted(page, event) {
     cue("cancel-first", e, "删除后不能重新发布。", 4);
     await photo(a, "01-confirm-cancel");
     const before = await snapshot(a);
-    await waitUntil(10);
+    await waitUntil(7.5);
     await click(
       a,
       dialog.getByRole("button", { name: "取消", exact: true }),
@@ -359,9 +432,9 @@ async function deleted(page, event) {
         .count(),
       1,
     );
-    cue("cancelled", e, "取消后，原文仍在。\n小周的留言也保留。", 3.5);
+    cue("cancelled", e, "取消后，原文仍在。\n小周的留言也保留。", 2.4);
     await photo(a, "02-cancelled");
-    await waitUntil(14);
+    await waitUntil(10.4);
     await click(
       a,
       post(a).locator('summary[aria-label="更多"]'),
@@ -373,7 +446,7 @@ async function deleted(page, event) {
       "delete.request.again",
     );
     await dialog.waitFor();
-    await waitUntil(17);
+    await waitUntil(12.5);
     await click(
       a,
       dialog.getByRole("button", { name: "确认删除", exact: true }),
@@ -384,35 +457,47 @@ async function deleted(page, event) {
       postId: ids.p1,
       renderedCount: await post(a).count(),
     });
-    cue("deleted", e, "确认删除，\n原帖退出“全部”列表。", 3.5);
     await photo(a, "03-deleted-all");
-    await waitUntil(22);
+    await waitUntil(13.7);
     await capture(z, "小周");
-    e = await visible(
-      "actor.zhou.visible",
-      z,
-      z.getByRole("navigation", { name: "第5支试玩" }),
-    );
-    cue("zhou-handoff", e, "换到小周，\n核对收藏和旧链接。", 3);
-    await waitUntil(25.5);
-    await choose(z, "我的收藏");
-    e = await deleted(z, "saved.old_deleted.visible");
-    cue("saved-deleted", e, "从收藏打开原帖，\n只见“已删除”占位。", 3.8);
-    await photo(z, "04-saved-deleted");
-    await waitUntil(30);
-    await mark("old_link.open", z, null, {
-      method: "browser navigation to the exact previously copied URL",
+    const oldMessageLink = z.getByRole("link", {
+      name: "打开旧消息中的原帖链接",
     });
-    await z.goto(oldLink, { waitUntil: "domcontentloaded" });
+    e = await visible(
+      "feishu.readonly_old_message.visible",
+      z,
+      z.locator('[data-message-id="old-p1-link"]'),
+      { postId: ids.p1, readonly: true, remoteSend: false },
+    );
+    cue("feishu-old-message", e, "小周查看飞书演示中的\n一条旧消息。", 2.2);
+    await photo(z, "04-feishu-readonly");
+    await waitUntil(16.5);
+    const navigation = z.waitForURL(
+      (url) => url.pathname === "/preview.html" && url.hash === oldHash,
+    );
+    await click(z, oldMessageLink, "feishu.old_message.link_click");
+    await navigation;
+    const clickRecord = JSON.parse(
+      await z.evaluate(() =>
+        sessionStorage.getItem("film5:readonly-old-message-click"),
+      ),
+    );
+    assert.equal(clickRecord.href, oldLink);
+    assert.equal(clickRecord.isTrusted, true);
+    assert.equal(clickRecord.postId, ids.p1);
+    await mark("feishu.old_message.actual_navigation", z, null, {
+      ...clickRecord,
+      href: undefined,
+      oldLinkSha256: ids.oldLinkSha256,
+    });
     assert.equal(
       (await z.evaluate(() => MobeWithdrawPreview.status())).viewer,
       "zhou",
     );
-    assert.equal(new URL(z.url()).hash, oldHash);
     e = await deleted(z, "old_link.deleted.visible");
-    cue("link-deleted", e, "事先保存的旧链接，\n也只显示“已删除”。", 4);
+    cue("link-deleted", e, "点击先前保存的链接，\n原帖已显示“已删除”。", 3);
     await photo(z, "05-link-deleted");
-    await waitUntil(35);
+    await waitUntil(20.5);
     await capture(a, "Alice");
     e = await mark(
       "actor.alice.visible",
@@ -446,7 +531,7 @@ async function deleted(page, event) {
     });
     cue("source-kept", e, "原群小结和留言保留，\n原卡不可再发布。", 5);
     await photo(a, "06-source-readonly");
-    await waitUntil(42);
+    await waitUntil(25.5);
     const input = a.locator('input[aria-label="发消息"]');
     await click(a, input, "new_progress.focus");
     const first = "新的进展：键盘导航检查已完成。";
@@ -459,7 +544,7 @@ async function deleted(page, event) {
       first,
     );
     cue("new-progress", e, "Alice 补充\n本轮的新进展。", 4);
-    await waitUntil(47);
+    await waitUntil(28.5);
     const second = "下一步补充焦点顺序和错误提示的验证。";
     await click(a, input, "new_progress.second.focus");
     await input.pressSequentially(second, { delay: record ? 58 : 2 });
@@ -470,7 +555,7 @@ async function deleted(page, event) {
       second,
     );
     await mark("new_progress.second.sent", a, null, { text: second });
-    await waitUntil(52);
+    await waitUntil(31.5);
     const priorCards = new Set(
       (await snapshot(a)).threads.design
         .filter((m) => m.recap)
@@ -508,7 +593,7 @@ async function deleted(page, event) {
     });
     cue("new-card", e, "Research 生成新小结，\n仍需手动发布。", 3.5);
     await photo(a, "07-new-unpublished");
-    await waitUntil(57);
+    await waitUntil(36.4);
     await click(
       a,
       newCard.getByRole("button", { name: "分享到动态", exact: true }),
@@ -527,7 +612,7 @@ async function deleted(page, event) {
       oldPostId: ids.p1,
     });
     cue("published", e, "Alice 从新卡\n手动发布新动态。", 3.5);
-    await waitUntil(61);
+    await waitUntil(39.5);
     await click(
       a,
       newCard.getByRole("button", { name: "查看动态", exact: true }),
@@ -540,46 +625,11 @@ async function deleted(page, event) {
     assert.equal(await post(a).count(), 0);
     cue("new-source", e, "新动态来自新小结，\n原卡仍不可发布。", 4);
     await photo(a, "08-new-post");
-    await waitUntil(67);
-    await capture(z, "小周");
-    await choose(z, "我的收藏");
-    e = await deleted(z, "saved.still_points_to_original");
-    assert.equal((await snapshot(z)).saved[ids.p1], true);
-    cue("old-favorite", e, "原收藏仍指向\n已删除的旧动态。", 3.5);
-    await photo(z, "09-old-favorite-stays");
-    await waitUntil(72);
-    await mark("old_link.reopen", z, null, {
-      method: "browser navigation to the exact previously copied URL",
-    });
-    await z.goto(oldLink, { waitUntil: "domcontentloaded" });
-    assert.equal(
-      (await z.evaluate(() => MobeWithdrawPreview.status())).viewer,
-      "zhou",
-    );
-    assert.equal(new URL(z.url()).hash, oldHash);
-    e = await deleted(z, "old_link.still_points_to_original");
-    cue("old-link-stays", e, "旧链接仍指向\n已删除的旧动态。", 3.5);
-    await waitUntil(77);
-    await choose(z, "全部");
-    await post(z).waitFor({ state: "detached" });
-    await post(z, ids.p2).scrollIntoViewIfNeeded();
-    e = await visible("new_post.no_old_relations", z, post(z, ids.p2), {
-      postId: ids.p2,
-      oldPostId: ids.p1,
-      replyCount: 0,
-      saved: false,
-    });
-    const last = await snapshot(z);
-    assert.equal(last.saved[ids.p2], undefined);
-    assert.equal(last.posts.find((p) => p.id === ids.p2).replies, 0);
-    assert.equal(await post(z, ids.p2).locator(".feed-reply").count(), 0);
-    assert.equal(last.saved[ids.p1], true);
-    cue("independent-new-post", e, "新动态没有继承\n旧帖的回复和收藏。", 6);
-    await photo(z, "10-new-post-independent");
-    await move(z, 1780, 830);
-    await waitUntil(86);
-    const end = await now(z);
-    await mark("recording.end", z, post(z, ids.p2));
+    assert.equal(await post(a, ids.p2).locator(".feed-reply").count(), 0);
+    await move(a, 1780, 830);
+    await waitUntil(47);
+    const end = await now(a);
+    await mark("recording.end", a, post(a, ids.p2));
     if (session) {
       await session.send("Page.stopScreencast");
       await session.detach();
@@ -592,7 +642,7 @@ async function deleted(page, event) {
     const durationInFrames = Math.ceil((end - origin) * fps);
     if (record)
       assert(
-        durationInFrames >= 60 * fps && durationInFrames <= 95 * fps,
+        durationInFrames >= 38 * fps && durationInFrames <= 60 * fps,
         "Retiming is needed; never trim away the proof.",
       );
     for (let i = 0; i < cues.length; i++) {
@@ -616,7 +666,14 @@ async function deleted(page, event) {
         recordingScriptSha256: hash(__filename),
         mode: record ? "real CDP capture" : "UI rehearsal only",
         camera: "fixed full viewport",
-        roleHandoff: "actual Alice and Zhou pages in the same isolated browser",
+        roleHandoff:
+          "Alice product page → Zhou read-only local Feishu demo → Alice product page",
+        readonlyFixture: "record.cjs#readonlyOldMessageHTML",
+        readonlyFixtureSha256: crypto
+          .createHash("sha256")
+          .update(readonlyHTML)
+          .digest("hex"),
+        realFeishuSend: false,
         offlineBoundary:
           "same-browser prototype state; no remote revocation service",
       },
