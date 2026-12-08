@@ -149,6 +149,25 @@ def test_missing_creator_is_rerouted_to_the_operator_and_says_so(harness):
     assert graph in text
 
 
+def test_missing_creator_waits_for_an_available_operator_before_recording(harness):
+    workflow, sender, clock, tmp_path = harness
+    graph = held_graph(workflow)
+    clock.advance(7 * HOUR_MS)
+    destination = None
+    hour = reminder(
+        tmp_path, clock, workflow, creator_exists=lambda _: False,
+        operator_route=lambda: destination,
+    )
+    assert hour.run_once() == []
+    assert reminder_rows(workflow, graph) == []
+    destination = OPERATOR
+    [notice] = hour.run_once()
+    [row] = reminder_rows(workflow, graph)
+    assert (row["event_id"], row["sender"], row["recipient"]) == (notice, "user:test", OPERATOR)
+    assert [item["recipient"] for item in deliver(workflow, sender)] == [OPERATOR]
+    assert hour.run_once() == []
+
+
 def test_graph_under_the_threshold_produces_nothing(harness):
     workflow, sender, clock, tmp_path = harness
     held_graph(workflow)
@@ -349,8 +368,9 @@ def test_local_user_creator_is_resolvable(tmp_path):
     try:
         assert app._held_reminder_creator_exists("user:test") is True
         assert app._held_reminder_creator_exists("agent:test:machine:ghost") is False
-        app.agents.create("pm")
-        assert app._held_reminder_creator_exists("agent:test:machine:pm") is True
+        live = app.agents.create("pm")
+        assert app._held_reminder_creator_exists(live.uri)
+        assert app._held_reminder_creator_exists("agent:test:machine:pm") == (live.uri == "agent:test:machine:pm")
         # Another node's principal: this node cannot prove absence.
         assert app._held_reminder_creator_exists("agent:other:node:pm") is True
         # Legacy short names fall back to the local registry.

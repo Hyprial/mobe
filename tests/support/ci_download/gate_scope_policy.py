@@ -31,6 +31,11 @@ context is matched as a whole word wherever a string of the file carries it:
 `secrets[format(...)]` and `toJSON(secrets)` read the same values. What
 writes R2 and the GitHub Release is still wheel-release's publish job and
 its gates.
+
+pr-hygiene.yml is held to the same whole-word match (KP-256 step 2
+review): it must reference no secret in any spelling, because the check
+runs with the run token only. An earlier check looked for the substring
+`secrets.` and let the bracket, format and toJSON spellings through.
 """
 
 from __future__ import annotations
@@ -59,7 +64,7 @@ PR_HYGIENE_PR_TYPES = GATE_PR_TYPES | {"edited"}
 BACKSTOP_BRANCHES = frozenset({"dev", "main"})
 TRIGGER_FILTERS = ("paths", "paths-ignore", "branches-ignore")
 NIGHTLY_TRIGGER_FILTERS = ("paths", "paths-ignore", "branches", "branches-ignore", "tags", "tags-ignore")
-GATE_CANCEL_IN_PROGRESS = "${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}"
+GATE_CANCEL_IN_PROGRESS = "${{ github.event_name == 'pull_request' }}"
 REQUIRED_CONCURRENCY_GROUPS = {
     GATE_FILE: "gate-${{ github.event.pull_request.number || github.ref }}",
     PR_HYGIENE_FILE: "pr-hygiene-${{ github.event.pull_request.number }}",
@@ -357,7 +362,7 @@ def hygiene_event_offenders(document: dict[str, Any], name: str) -> list[Finding
 
 def live_body_offenders(document: dict[str, Any], name: str) -> list[Finding]:
     found: list[Finding] = []
-    if any("secrets." in text for text in strings_of(document)):
+    if any(SECRET_CONTEXT.search(text) for text in strings_of(document)):
         found.append(Finding(name, 0, "references a secret; the hygiene check uses only the run token"))
     job = jobs_of(document).get("pr-hygiene") or {}
     if job.get("permissions") != {"contents": "read", "pull-requests": "read"}:

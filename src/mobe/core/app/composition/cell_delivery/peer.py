@@ -207,6 +207,12 @@ class SelectedDeviceSender:
         return None
 
 
+def compose_outbound_attempts(app):
+    return OutboundAttempts(
+        SqliteDeliveryRows(app.state_dir / "user-push-attempts.sqlite3", OutboundAttempts.tables)
+    )
+
+
 def compose_selected_sender(app, session, keys):
     def signing_identity(registry):
         runtime = cell_runtime(app)
@@ -217,10 +223,6 @@ def compose_selected_sender(app, session, keys):
     return SelectedDeviceSender(
         session,
         keys,
-        OutboundAttempts(
-            SqliteDeliveryRows(
-                app.state_dir / "user-push-attempts.sqlite3", OutboundAttempts.tables
-            )
-        ),
+        compose_outbound_attempts(app),
         signing_identity,
     )

@@ -401,6 +401,7 @@ NATIVE_ORIGINS_PART = {
     "core/domain/cells/kinds/org/network/join/__init__.py": ("resident", ("new-module: explicit organization ACL join recovery (KP-197)",)),
     "core/domain/messaging/inbox/actor/internal/member_deliveries.py": ("resident", ("new-module: inbox reservation and fenced confirmation of member deliveries",)),
     "core/app/application/messaging/inbox_surface/recovery.py": ("resident", ("new-module: operator projection and explicit authorization for member delivery retry",)),
+    "core/app/application/messaging/inbox_surface/send_targets/uid.py": ("resident", ("split: resolve and register bound User Cell inboxes for daemon sends and replies",)),
     "core/edge/api/request_catalog/message/recovery/__init__.py": ("resident", ("new-module: IPC-only operator member delivery retry declaration",)),
     "core/app/terminals/connector/codex.py": ("resident", ("new-module: bind the Codex member carrier to its terminal pair",)),
     "core/app/terminals/supervisor/pair.py": ("resident", ("new-module: observe and launch both Codex member roles",)),
@@ -437,4 +438,7 @@ NATIVE_ORIGINS_PART = {
     "core/edge/adapters/provider/magpie/grants.py": ("resident", ("new-module: recipient Magpie provider for a model-gateway service grant (D4 slice 4)",)),
     "core/app/application/invites/__init__.py": ("resident", ("new-module: org.invite short-link package face (step 5 L1); no credentials",)),
     "core/app/application/invites/short_link.py": ("resident", ("new-module: org.invite short link asked of the identity port (step 5 L1); no credentials, no token",)),
+    "core/domain/cells/kinds/user/impl/records.py": ("resident", ("new-module: project signed and owner-approved User Cell device records",)),
+    "core/edge/adapters/storage/replicated_spaces/storage/owner_records.py": ("resident", ("new-module: read and create immutable owner-home device files",)),
+    "core/app/composition/cell_delivery/records.py": ("resident", ("new-module: persist and verify owner device events in User Cell homes",)),
 }

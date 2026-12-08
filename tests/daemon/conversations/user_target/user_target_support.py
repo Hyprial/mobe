@@ -1,24 +1,46 @@
-"""Shared helpers for the UA2 tests: a message to ``user:<owner>`` is queued.
-
-Every test boots the golden ``DaemonApplication`` like ``wiring/services.py``
-(``bypass_support.boot``) with the owner's user agent created the way the
-daemon's ensure creates it, so ``user:op`` is bound to local delivery.
-"""
+"""Shared helpers for the bound User Cell recipient tests."""
 
 from __future__ import annotations
 
+import json
+from functools import partial
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+from mobe.identity import OIDC_IDENTITY_MODE
 from tests.daemon.conversations.bypass.bypass_support import Booted, boot, recorded
+from tests.support.golden.app import OWNER, OWNER_UID
+
+BOUND_TARGET = "user:u." + OWNER_UID
+TEST_ISSUER = "https://issuer.test"
 
 __all__ = [
+    "BOUND_TARGET",
+    "boot_with_bound_owner",
     "boot_with_user_agent",
+    "pin_owner",
     "operator_send",
     "record_ends",
     "user_agent_id_address",
 ]
+
+
+def pin_owner(app: Any, monkeypatch: pytest.MonkeyPatch, owner: str = OWNER) -> Path:
+    monkeypatch.setattr(app, "owner", owner)
+    monkeypatch.setattr(app, "user_id", OWNER_UID)
+    monkeypatch.setattr(app, "user_issuer", TEST_ISSUER)
+    settings = app.mobe_home / "settings.json"
+    data = json.loads(settings.read_text()) if settings.exists() else {}
+    data.update(owner=owner, userId=OWNER_UID, identityMode=OIDC_IDENTITY_MODE, identityIssuer=TEST_ISSUER,
+                homeAccount={"issuer": TEST_ISSUER, "owner": owner, "userId": OWNER_UID})
+    settings.write_text(json.dumps(data))
+    return settings
+
+
+def boot_with_bound_owner(golden_daemon: Any, monkeypatch: pytest.MonkeyPatch) -> Booted:
+    return boot(partial(golden_daemon, bound_owner=True), monkeypatch)
 
 
 def boot_with_user_agent(golden_daemon: Any, monkeypatch: pytest.MonkeyPatch) -> Booted:
@@ -42,13 +64,15 @@ def user_agent_id_address(app: Any, machine: str | None = None) -> str:
     return canonical_agent_uri(app.owner, machine or app.node_id, agent.agent_id)
 
 
-def operator_send(app: Any, to: str, key: str, *, text: str = "from the owner") -> dict[str, Any]:
-    """One ``message.send`` from the operator principal ``user:op``."""
+def operator_send(
+    app: Any, to: str, key: str, *, text: str = "from the owner", sender: str = "user:op",
+) -> dict[str, Any]:
+    """One ``message.send`` from the specified operator principal."""
 
     return app.handle(
         "message.send",
         {
-            "from": "user:op",
+            "from": sender,
             "to": [to],
             "summary": f"summary {key}",
             "message": text,
