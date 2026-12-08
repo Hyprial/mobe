@@ -32,10 +32,32 @@ class _WiringServicesMixin:
         if not self._is_local_operator(params, origin):
             raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "Device membership requires local operator IPC.")
 
-    def _local_owner_device_state(self, params):
+    def _local_owner_device_state(self, params, *, refresh_after_write):
         from mobe.core.app.composition.cell_delivery.approval import local_device_state
 
-        return local_device_state(self, params)
+        result = local_device_state(self, params)
+        if refresh_after_write and (endpoint := getattr(self, "_owner_device_endpoint", None)):
+            endpoint.restore_selected()
+        return result
+
+    def _start_owner_device_endpoint(self, session, keys):
+        from mobe.core.app.composition.owner_devices import ServingOwnerDevices
+
+        if endpoint := getattr(self, "_owner_device_endpoint", None):
+            endpoint.close()
+        self._owner_device_endpoint = ServingOwnerDevices(self, session, keys)
+
+    def _owner_copy_policy(self, target):
+        endpoint = getattr(self, "_owner_device_endpoint", None)
+        return endpoint.policy(target) if endpoint else None
+
+    def _original_owner_device_copy(self, request):
+        endpoint = getattr(self, "_owner_device_endpoint", None)
+        return endpoint.receipt(request) if endpoint else None
+
+    def _submit_owner_device_copy(self, request):
+        endpoint = getattr(self, "_owner_device_endpoint", None)
+        return endpoint.submit(request) if endpoint else None
 
     def _owner_pairing(self, action, params):
         from mobe.core.app.composition.cell_delivery.approval import owner_pairing
@@ -45,7 +67,10 @@ class _WiringServicesMixin:
     def _owner_receiver(self, action, params):
         from mobe.core.app.composition.cell_delivery.receiver.selection import owner_receiver
 
-        return owner_receiver(self, action, params)
+        result = owner_receiver(self, action, params)
+        if action == "select" and (endpoint := getattr(self, "_owner_device_endpoint", None)):
+            endpoint.restore_selected()
+        return result
 
     @cached_property
     def _user_push_attempts(self):
@@ -55,6 +80,9 @@ class _WiringServicesMixin:
 
     @property
     def _local_owner_receiver(self):
+        if endpoint := getattr(self, "_owner_device_endpoint", None):
+            uid = self._bound_inbox_uid()
+            return endpoint.current("user:" + uid) if uid is not None else None
         installation = self._owner_device_installation
         return installation.receiver if installation is not None else None
 

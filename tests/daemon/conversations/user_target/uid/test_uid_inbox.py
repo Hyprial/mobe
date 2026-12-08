@@ -8,12 +8,44 @@ from mobe.core.app.identity.impl.alias_resolver import (
     AliasResolver, PeopleDirectoryAliasSource, StaticAliasSource, VerifiedPeopleBinding,
 )
 from mobe.kernel import DaemonRequestError, ipc_errors
+from tests.daemon.acceptance.acceptance_support import boot_like_services, session
 from tests.daemon.conversations.bypass.bypass_support import boot, settle, stored
-from tests.daemon.conversations.user_target.user_target_support import BOUND_TARGET as TARGET, pin_owner
+from tests.daemon.conversations.user_target.user_target_support import (
+    BOUND_TARGET as TARGET, boot_with_bound_owner, bound_sender as bound_sender, pin_owner, send_bound_ipc,
+)
 from tests.support.golden.app import ADAPTER, ALPHA, OWNER, OWNER_UID, golden_daemon as golden_daemon
+
 
 def _params(key):
     return {"from": ALPHA, "message": "hello", "summary": "hello", "idempotencyKey": key}
+
+
+def test_same_subject_homes_read_the_same_default_conversation_in_both_directions(
+    golden_daemon, monkeypatch, bound_sender,
+):
+    first = golden_daemon(node="node-1", bound_owner=True)
+    second = golden_daemon(node="node-2", bound_owner=True)
+    assert first.app.mobe_home != second.app.mobe_home
+    _, first_recorder = boot_like_services(first, monkeypatch)
+    _, second_recorder = boot_like_services(second, monkeypatch)
+    inbound = bound_sender(first.app, {**_params("agent-to-owner"), **session(ALPHA)})
+    origin = "ipc" if bound_sender is send_bound_ipc else "daemon"
+    outbound = second.app.handle("message.send", {
+        "from": TARGET, "to": [ALPHA], "summary": "hello", "message": "hello", "idempotencyKey": "owner-to-agent",
+    }, _trusted_message_origin=origin)
+
+    assert inbound["conversationId"] == outbound["conversationId"]
+    for daemon, recorder, sent, sender, recipient in (
+        (first, first_recorder, inbound, ALPHA, TARGET),
+        (second, second_recorder, outbound, TARGET, ALPHA),
+    ):
+        assert sent["deliveries"][0]["accepted"]
+        assert not recorder.run_once().failed
+        history = daemon.app.handle("message.history", {
+            "from": TARGET, "conversationId": sent["conversationId"],
+        }, _trusted_message_origin=origin)
+        entry, = history["entries"]
+        assert (entry["messageId"], entry["from"], entry["to"]) == (sent["messageId"], sender, recipient)
 
 
 def test_durable_local_receipt_and_history_survive_owner_rename(golden_daemon, monkeypatch):
@@ -47,8 +79,7 @@ def test_durable_local_receipt_and_history_survive_owner_rename(golden_daemon, m
 
 @pytest.mark.parametrize("choice", ["guest-12345678", "user:u.invalid", "user:u.ou_" + "a" * 32, "user:op"])
 def test_unresolved_selection_has_no_delivery(golden_daemon, monkeypatch, choice):
-    booted = boot(golden_daemon, monkeypatch)
-    pin_owner(booted.app, monkeypatch)
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
     peer = PeopleDirectoryAliasSource(
         lambda: [{"user": choice}], verify=lambda row: VerifiedPeopleBinding(choice, OWNER_UID),
     )
@@ -61,9 +92,8 @@ def test_unresolved_selection_has_no_delivery(golden_daemon, monkeypatch, choice
 
 
 def test_two_verified_subjects_with_same_name_are_ambiguous(golden_daemon, monkeypatch):
-    booted = boot(golden_daemon, monkeypatch)
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
     app = booted.app
-    pin_owner(app, monkeypatch)
     peer = PeopleDirectoryAliasSource(lambda: [{"user": OWNER}],
                                      verify=lambda row: VerifiedPeopleBinding(OWNER, "ou_" + "d" * 32))
     monkeypatch.setattr(app, "_alias_resolver", AliasResolver(StaticAliasSource(), sources=[peer]))
@@ -77,9 +107,9 @@ def test_two_verified_subjects_with_same_name_are_ambiguous(golden_daemon, monke
 @pytest.mark.parametrize(("field", "value"), [("issuer", "https://other.test"),
                                              ("userId", "ou_" + "c" * 32), ("owner", "other")])
 def test_pinned_identity_mismatch_refuses_even_an_exact_uid(golden_daemon, monkeypatch, field, value):
-    booted = boot(golden_daemon, monkeypatch)
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
     app = booted.app
-    settings = pin_owner(app, monkeypatch)
+    settings = app.mobe_home / "settings.json"
     data = json.loads(settings.read_text())
     data["homeAccount"][field] = value
     settings.write_text(json.dumps(data))
@@ -90,10 +120,36 @@ def test_pinned_identity_mismatch_refuses_even_an_exact_uid(golden_daemon, monke
     assert not app._inbox.pending_messages(TARGET)
 
 
+def test_uid_send_records_once_and_replays_the_original_receipt(golden_daemon, monkeypatch, bound_sender):
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
+    app = booted.app
+    params = {**_params("public"), **session(ALPHA)}
+    first = bound_sender(app, params)
+    entry, = first["deliveries"]
+    assert entry["target"] == TARGET and entry["accepted"] and not entry["queued"]
+    assert stored(app, entry["messageId"])["inbox"]["recipient"] == TARGET
+    assert settle(booted).sources(entry["messageId"]) == ["inbox", "sender_copies"]
+    assert bound_sender(app, params)["deliveries"] == first["deliveries"]
+    assert not booted.daemon.user_delivery.requests
+
+
+def test_uid_send_refuses_lost_binding_without_remote_fallback(golden_daemon, monkeypatch, bound_sender):
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
+    app = booted.app
+    settings = app.mobe_home / "settings.json"
+    data = json.loads(settings.read_text())
+    del data["homeAccount"]
+    settings.write_text(json.dumps(data))
+    with pytest.raises(DaemonRequestError) as error:
+        bound_sender(app, {**_params("lost"), **session(ALPHA)})
+    assert error.value.code == ipc_errors.TARGET_UNRESOLVED
+    assert not booted.daemon.user_delivery.requests
+    assert not app._inbox.pending_messages(TARGET)
+
+
 def test_public_send_cannot_select_the_internal_uid_path(golden_daemon, monkeypatch):
-    booted = boot(golden_daemon, monkeypatch)
-    pin_owner(booted.app, monkeypatch)
-    answer = booted.app.handle("message.send", {**_params("public"), "to": [TARGET]})
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
+    answer = send_bound_ipc(booted.app, {**_params("public"), **session(ALPHA)})
     assert answer["deliveries"][0]["target"] == TARGET
     assert booted.daemon.user_delivery.requests or not answer["ok"]
     assert not booted.app._inbox.pending_messages(TARGET)
@@ -103,9 +159,9 @@ def test_public_send_cannot_select_the_internal_uid_path(golden_daemon, monkeypa
 def test_pending_uid_receipts_survive_binding_loss_and_retry_eviction(golden_daemon, monkeypatch, legacy_agent):
     from mobe.core.domain.messaging.conversations.record import recorder as recorder_module
 
-    booted = boot(golden_daemon, monkeypatch, user_agent=legacy_agent)
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch, user_agent=legacy_agent)
     app = booted.app
-    settings = pin_owner(app, monkeypatch)
+    settings = app.mobe_home / "settings.json"
     settle(booted)
     ids = {
         app._send_local_user_message(TARGET, {**_params(key), "from": f"adapter:lark:{ADAPTER}"})["messageId"]

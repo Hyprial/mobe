@@ -9,6 +9,9 @@
 #   interrupts anything; the caller owns ``run_daemon`` and ``interrupt``.
 # - The port's issuer transport comes from issuer_transport(os.environ), the
 #   shared proxy rule (step 4, t1rd 2026-12-08 Q2).
+# - Step 5 L1 (t1rd 2026-12-08, A7 and Q6): the same transport, identity
+#   factory and profile resolver also build the application's
+#   InviteShortLinks (``_invite_short_links``) for the org.invite short link.
 """Install the serving onboarding port on a promoted application."""
 
 from __future__ import annotations
@@ -24,6 +27,8 @@ from mobe.core.app.onboarding.operations import (
 from mobe.core.app.onboarding.runtime import BootstrapRuntime
 from mobe.core.edge.api.request_catalog.onboarding import CallContext
 
+from mobe.core.app.application.invites import InviteShortLinks
+from mobe.core.app.application.invites.short_link import short_link_endpoint
 from mobe.core.app.configuration.network_profile import issuer_transport
 from mobe.identity import IdentityCredentialService
 
@@ -45,6 +50,7 @@ def install_serving_port(
     surface = context.surface
     owner = context.owner
     controller = ControllerIdentity.current()
+    transport = issuer_transport(os.environ)
     port = ServingOnboardingGateway(
         operations=runtime.operation_service,
         home=runtime.home,
@@ -54,7 +60,7 @@ def install_serving_port(
         request_stop=lambda: application._request_stop("auth-logout"),
         profile_resolver=default_profile_resolver,
         identity_factory=IdentityCredentialService,
-        transport=issuer_transport(os.environ),
+        transport=transport,
     )
     port.migrate_generation(
         context,
@@ -68,6 +74,12 @@ def install_serving_port(
         ),
     )
     runtime.adopt_promoted_surface(surface)
+    application._invite_short_links = InviteShortLinks(
+        identity_factory=IdentityCredentialService,
+        profile_resolver=default_profile_resolver,
+        transport=transport,
+        endpoint=short_link_endpoint(os.environ),
+    )
     application.install_onboarding(port)
     application._onboarding_serving = True
     return application

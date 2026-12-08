@@ -28,17 +28,18 @@ from typing import Any
 import pytest
 
 from mobe.core.edge.adapters.platform.lark.outbound.sdk_base import LarkSdkError
-from mobe.core.runtime.ports.interface import UserDeliveryRequest, UserDeliveryResult
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.acceptance.acceptance_support import send
 from tests.daemon.conversations.bypass.bypass_support import boot, settle, stored
 from tests.daemon.conversations.user_target.user_target_support import (
+    boot_with_bound_owner,
     boot_with_user_agent,
     operator_send,
     record_ends,
 )
 from tests.support.golden.app import ADAPTER, ALPHA, OWNER_USER, golden_daemon as golden_daemon
 from tests.support.identity.cell_push import (
+    bind_user_agent,
     edit_gateway,
     fail_chats,
     install_cell,
@@ -49,26 +50,13 @@ from tests.support.identity.cell_push import (
 DM, GROUP = "oc_dm_chat", "oc_group_chat"
 
 
-class RecordingPort:
-    """A user-delivery transport that records every push it is handed."""
-
-    def __init__(self) -> None:
-        self.requests: list[UserDeliveryRequest] = []
-
-    def deliver(self, request: UserDeliveryRequest) -> UserDeliveryResult:
-        self.requests.append(request)
-        return UserDeliveryResult(request.message_id, True, native_message_id="om-zenoh")
-
-
 def _boot(golden_daemon: Any, monkeypatch: pytest.MonkeyPatch, *, user_agent: bool = True):
     booted = (
         boot_with_user_agent(golden_daemon, monkeypatch) if user_agent
         else boot(golden_daemon, monkeypatch)
     )
-    port = RecordingPort()
-    booted.app._user_delivery = port
     edit_gateway(booted.app, defaultRoute="dm")
-    return booted, port
+    return booted, booted.daemon.user_delivery
 
 
 def _user_agent_binds(app: Any, **cell: Any) -> Any:
@@ -227,9 +215,9 @@ def test_an_unknown_outcome_through_the_user_agent_cell_answers_ok(golden_daemon
 def test_a_bound_sender_is_never_rescued_by_the_user_agent_cell(
     golden_daemon, monkeypatch, members, connections
 ) -> None:
-    booted, _port = _boot(golden_daemon, monkeypatch)
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch, user_agent=True)
     app = booted.app
-    _user_agent_binds(app)
+    bind_user_agent(app, ADAPTER)
     alpha = app.agents.require("alpha")
     install_cell(app, push_cell(
         alpha, {alpha.uri: ("harness", None), **members},
@@ -262,9 +250,9 @@ def test_without_a_user_agent_here_an_unbound_send_is_refused(golden_daemon, mon
 def test_a_message_from_an_adapter_address_is_never_pushed(
     golden_daemon, monkeypatch, sender
 ) -> None:
-    booted, _port = _boot(golden_daemon, monkeypatch)
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch, user_agent=True)
     app = booted.app
-    _user_agent_binds(app)
+    bind_user_agent(app, ADAPTER)
 
     answer = app.handle("message.send", {
         "from": sender, "to": [OWNER_USER], "summary": "loop",

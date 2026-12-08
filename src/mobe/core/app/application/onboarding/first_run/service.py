@@ -198,6 +198,7 @@ class FirstRunAttemptService:
         operation_key: str,
         conversation_id: str,
         request_message_id: str,
+        legacy_sender: str | None = None,
     ) -> FirstRunAttemptSnapshot:
         with self._guard:
             attempt = self._require_attempt(subject)
@@ -206,6 +207,8 @@ class FirstRunAttemptService:
             binding = self._send_binding(
                 trusted_sender, attempt.agent_uri, conversation_id, attempt.send_key,
             )
+            if binding is None and legacy_sender is not None and legacy_sender != trusted_sender:
+                binding = self._send_binding(legacy_sender, attempt.agent_uri, conversation_id, attempt.send_key)
             if (
                 binding is None
                 or binding.message_id != request_message_id

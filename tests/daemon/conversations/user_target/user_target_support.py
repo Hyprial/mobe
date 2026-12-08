@@ -39,14 +39,28 @@ def pin_owner(app: Any, monkeypatch: pytest.MonkeyPatch, owner: str = OWNER) -> 
     return settings
 
 
-def boot_with_bound_owner(golden_daemon: Any, monkeypatch: pytest.MonkeyPatch) -> Booted:
-    return boot(partial(golden_daemon, bound_owner=True), monkeypatch)
+def boot_with_bound_owner(golden_daemon: Any, monkeypatch: pytest.MonkeyPatch, *, user_agent: bool = False) -> Booted:
+    return boot(partial(golden_daemon, bound_owner=True), monkeypatch, user_agent=user_agent)
 
 
 def boot_with_user_agent(golden_daemon: Any, monkeypatch: pytest.MonkeyPatch) -> Booted:
     """``bypass_support.boot`` with the owner's user agent on this node."""
 
     return boot(golden_daemon, monkeypatch, user_agent=True)
+
+
+def send_bound_ipc(app: Any, params: dict[str, Any]) -> dict[str, Any]:
+    return app.handle("message.send", {**params, "to": [BOUND_TARGET]}, _trusted_message_origin="ipc")
+
+
+def _send_bound_local(app: Any, params: dict[str, Any]) -> dict[str, Any]:
+    return app._send_local_user_message(BOUND_TARGET, params)
+
+
+@pytest.fixture
+def bound_sender():
+    """Exercise the internal bound-recipient entry point until the IPC cutover."""
+    return _send_bound_local
 
 
 def user_agent_id_address(app: Any, machine: str | None = None) -> str:

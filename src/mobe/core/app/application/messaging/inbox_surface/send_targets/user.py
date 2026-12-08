@@ -94,7 +94,7 @@ Decision notes:
 from __future__ import annotations
 
 import hashlib
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
@@ -103,6 +103,7 @@ from mobe.kernel import (
     DaemonRequestError,
     canonical_agent_uri,
     canonical_user_uri,
+    is_user_id_segment,
     ipc_errors,
     is_own_user_uri,
     member_actor_parts,
@@ -458,6 +459,20 @@ def _copy_target(structure: CellStructure, name: str, route: str | None) -> Copy
     )
 
 
+def _bound_owner_target(app: Any, owner: str) -> str | None:
+    if not isinstance(owner, str) or not is_user_id_segment(owner) or owner != app._bound_inbox_uid():
+        return None
+    return canonical_user_uri(owner)
+
+
+def original_owner_copy(app: Any, request: UserDeliveryRequest) -> UserDeliveryResult | None:
+    """Read a signed receipt in the receiving home's current identity scope."""
+    target = _bound_owner_target(app, request.owner)
+    if target is None:
+        return None
+    return app._original_owner_device_copy(replace(request, owner=target))
+
+
 def push_owner_copy(app: Any, request: UserDeliveryRequest) -> UserDeliveryResult | None:
     """Post another owner's message to this node's user agent cell (contract section 4).
 
@@ -469,6 +484,12 @@ def push_owner_copy(app: Any, request: UserDeliveryRequest) -> UserDeliveryResul
     unexpected error is ``USER_DELIVERY_FAILED`` that may have arrived, so it
     is recorded and never posted again.
     """
+
+    if is_user_id_segment(request.owner):
+        target = _bound_owner_target(app, request.owner)
+        if target is None:
+            return None
+        return app._submit_owner_device_copy(replace(request, owner=target))
 
     try:
         return _push_owner_copy(app, request)
@@ -496,6 +517,9 @@ def accepts_owner_copy(app: Any, owner: str) -> bool:
     this node.
     """
 
+    if isinstance(owner, str) and is_user_id_segment(owner):
+        target = _bound_owner_target(app, owner)
+        return target is not None and app._owner_copy_policy(target) is not None
     if not owner or owner != getattr(app, "owner", None):
         return False
     try:
@@ -705,7 +729,6 @@ def push_recorded_uid_message(
         if app._bound_inbox_uid() != owner:
             return {"pushed": False, "pushCode": ipc_errors.TARGET_UNRESOLVED}
         key = f"{operation_id}:{target}"
-        observe_user_request(app, "send", UserDeliveryRequest(message_id, key, owner, source, text, conversation))
         outcomes = ()
 
         def post(admitted):
