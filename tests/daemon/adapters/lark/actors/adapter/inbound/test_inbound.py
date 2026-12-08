@@ -19,12 +19,12 @@ from ..support import (
 
 
 def test_adapter_inbound_emits_correlated_trajectory_event_with_required_fields(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
     logger = Logger.adapter(tmp_path, name="test")
     adapter, _lark, harness, _routes, _events = make_adapter(
         tmp_path, actor, logger=logger
-    )
+    , actor_host=actor_host)
     try:
         sdk_event(
             adapter.handle_sdk_event,
@@ -61,9 +61,9 @@ def test_adapter_inbound_emits_correlated_trajectory_event_with_required_fields(
 
 
 def test_lark_help_is_consumed_locally_and_never_enters_agent_prompt(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, lark, harness, _routes, _events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, _routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
 
     sdk_event(
         adapter.handle_sdk_event,
@@ -82,13 +82,13 @@ def test_lark_help_is_consumed_locally_and_never_enters_agent_prompt(
 
 
 def test_unsupported_inbound_type_replies_with_a_native_failure_alarm(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
     """Phase-0 red proof: an unsupported human message must not stay silent."""
 
     adapter, lark, harness, _routes, _events = make_adapter(
         tmp_path, actor, logger=Logger.adapter(tmp_path, name="test")
-    )
+    , actor_host=actor_host)
 
     sdk_event(
         adapter.handle_sdk_event,
@@ -125,11 +125,11 @@ def test_unsupported_inbound_type_replies_with_a_native_failure_alarm(
 
 
 def test_no_actor_human_failure_is_native_and_throttled(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
     adapter, lark, harness, routes, _events = make_adapter(
         tmp_path, actor, logger=Logger.adapter(tmp_path, name="test")
-    )
+    , actor_host=actor_host)
     routes.bindings.clear()
 
     for suffix in ("one", "two"):
@@ -147,11 +147,11 @@ def test_no_actor_human_failure_is_native_and_throttled(
 
 
 def test_alarm_send_failure_does_not_bounce_again(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
     adapter, lark, _harness, routes, _events = make_adapter(
         tmp_path, actor, logger=Logger.adapter(tmp_path, name="test")
-    )
+    , actor_host=actor_host)
     routes.bindings.clear()
     lark.fail_reply = True
 
@@ -171,9 +171,9 @@ def test_alarm_send_failure_does_not_bounce_again(
 
 
 def test_official_sdk_event_converts_then_adds_onit_ack(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, lark, harness, _routes, events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, _routes, events = make_adapter(tmp_path, actor, actor_host=actor_host)
 
     sdk_event(
         adapter.handle_sdk_event,
@@ -219,13 +219,13 @@ def test_official_sdk_event_converts_then_adds_onit_ack(
 
 
 def test_post_rich_text_message_is_parsed_and_forwarded_not_dead_lettered(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
     """P0 regression: rich-text (post) messages used to hit ``_required``'s
     ``content.get("text")`` lookup (posts have no top-level ``text`` field),
     raise, and get silently dead-lettered instead of reaching the agent."""
 
-    adapter, _lark, harness, _routes, _events = make_adapter(tmp_path, actor)
+    adapter, _lark, harness, _routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
 
     sdk_event_with_content(
         adapter.handle_sdk_event,
@@ -261,9 +261,9 @@ def test_post_rich_text_message_is_parsed_and_forwarded_not_dead_lettered(
 
 
 def test_direct_media_requests_name_the_exact_fetch_command(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, _lark, harness, _routes, _events = make_adapter(tmp_path, actor)
+    adapter, _lark, harness, _routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
 
     for suffix, message_type, content, ref in (
         (
@@ -293,7 +293,7 @@ def test_direct_media_requests_name_the_exact_fetch_command(
 
 
 def test_merge_forward_event_is_expanded_into_its_children(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
     """A forwarded conversation must reach the agent as its contents.
 
@@ -301,7 +301,7 @@ def test_merge_forward_event_is_expanded_into_its_children(
     fetches the shell once and forwards what the children actually said.
     """
 
-    adapter, lark, harness, _routes, events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, _routes, events = make_adapter(tmp_path, actor, actor_host=actor_host)
     lark.quotes["om_forward"] = forwarded_quote("om_forward")
 
     sdk_event_with_content(
@@ -337,12 +337,12 @@ def test_merge_forward_event_is_expanded_into_its_children(
 
 
 def test_redelivered_merge_forward_event_is_not_refetched(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
     """The duplicate pre-check keeps platform redelivery from costing one
     ``get_message`` per repeat of an already-forwarded event."""
 
-    adapter, lark, harness, _routes, events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, _routes, events = make_adapter(tmp_path, actor, actor_host=actor_host)
     lark.quotes["om_forward"] = forwarded_quote("om_forward")
 
     for _ in range(2):
@@ -359,12 +359,12 @@ def test_redelivered_merge_forward_event_is_not_refetched(
 
 
 def test_merge_forward_expansion_failure_degrades_loudly_not_silently(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
     """When the children cannot be fetched the forward still arrives, and it
     says so instead of pretending the placeholder was the message."""
 
-    adapter, lark, harness, _routes, _events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, _routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
 
     def failing_get(message_id: str) -> QuotedMessage | None:
         raise RuntimeError("platform unavailable")
@@ -388,9 +388,9 @@ def test_merge_forward_expansion_failure_degrades_loudly_not_silently(
 
 
 def test_merge_forward_without_children_keeps_the_plain_label(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, lark, harness, _routes, _events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, _routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
     lark.quotes["om_forward_empty"] = QuotedMessage(
         message_id="om_forward_empty",
         sender_id="ou_forwarder",
@@ -413,12 +413,12 @@ def test_merge_forward_without_children_keeps_the_plain_label(
 
 
 def test_quoting_a_merge_forward_yields_readable_context_not_unavailable(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
     """The reported defect: replying to a forwarded conversation gave the
     agent only ``[Quoted message om_... (unavailable)]``."""
 
-    adapter, lark, harness, _routes, _events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, _routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
     lark.quotes["om_forwarded_context"] = forwarded_quote("om_forwarded_context")
 
     sdk_event(
@@ -441,9 +441,9 @@ def test_quoting_a_merge_forward_yields_readable_context_not_unavailable(
 
 
 def test_duplicate_event_is_not_forwarded_twice(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, _lark, harness, _routes, _events = make_adapter(tmp_path, actor)
+    adapter, _lark, harness, _routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
 
     sdk_event(adapter.handle_sdk_event, event_id="evt_same", message_id="om_same")
     sdk_event(adapter.handle_sdk_event, event_id="evt_same", message_id="om_same")
@@ -452,7 +452,7 @@ def test_duplicate_event_is_not_forwarded_twice(
 
 
 def test_group_mention_of_this_bot_routes_to_the_pinned_agent(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
     """@ the adapter's bot in a group -> the adapter's pinned agent.
 
@@ -462,7 +462,7 @@ def test_group_mention_of_this_bot_routes_to_the_pinned_agent(
     delivery.
     """
 
-    adapter, _lark, harness, routes, _events = make_adapter(tmp_path, actor)
+    adapter, _lark, harness, routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
     _pin_group(routes, actor, "oc_group")
 
     sdk_event(
@@ -482,9 +482,9 @@ def test_group_mention_of_this_bot_routes_to_the_pinned_agent(
 
 
 def test_group_mention_of_somebody_else_stays_ignored(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, lark, harness, routes, _events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
     _pin_group(routes, actor, "oc_group")
 
     sdk_event(
@@ -503,9 +503,9 @@ def test_group_mention_of_somebody_else_stays_ignored(
 
 
 def test_group_mention_of_this_bot_without_a_binding_is_a_loud_no_target(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, lark, harness, routes, _events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
     routes.bindings.clear()
 
     sdk_event(
@@ -529,11 +529,11 @@ def test_group_mention_of_this_bot_without_a_binding_is_a_loud_no_target(
 
 
 def test_unanswerable_bot_identity_keeps_group_traffic_ignored(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
     """No identity, no guessing: mention routing declines, group stays silent."""
 
-    adapter, lark, harness, routes, _events = make_adapter(tmp_path, actor)
+    adapter, lark, harness, routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
     _pin_group(routes, actor, "oc_group")
     lark.bot_open_id_value = None
 
@@ -552,12 +552,12 @@ def test_unanswerable_bot_identity_keeps_group_traffic_ignored(
 
 
 def test_rich_text_post_mentioning_this_bot_routes_with_readable_content(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
     """The production shape that used to vanish: a group post (image + text)
     that @s the bot must reach the pinned agent with readable text."""
 
-    adapter, _lark, harness, routes, _events = make_adapter(tmp_path, actor)
+    adapter, _lark, harness, routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
     _pin_group(routes, actor, "oc_group")
 
     post = {
@@ -593,12 +593,12 @@ def test_rich_text_post_mentioning_this_bot_routes_with_readable_content(
 
 
 def test_dm_mention_of_this_bot_agrees_with_the_pin(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
     """In a DM the pin is already unique; @ing the bot lands on the same
     agent, so mention and pin cannot disagree."""
 
-    adapter, _lark, harness, _routes, _events = make_adapter(tmp_path, actor)
+    adapter, _lark, harness, _routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
 
     sdk_event(
         adapter.handle_sdk_event,

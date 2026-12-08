@@ -34,7 +34,7 @@ NODE = "node-1"
 
 
 @pytest.fixture(autouse=True)
-def _own_applications(own_daemon_application):  # type: ignore[no-untyped-def]
+def _own_applications(actor_host, own_daemon_application):  # type: ignore[no-untyped-def]
     token = _APP_OWNER.set(own_daemon_application)
     try:
         yield
@@ -44,10 +44,10 @@ def _own_applications(own_daemon_application):  # type: ignore[no-untyped-def]
 _APP_OWNER: ContextVar[Any | None] = ContextVar("adapter_routing_app_owner", default=None)
 
 
-def _supervisor(names: tuple[str, ...]) -> AdapterRuntime:
+def _supervisor(names: tuple[str, ...], actor_host) -> AdapterRuntime:
     launcher = SimpleNamespace(startup_timeout=20.0)
     channels = SimpleNamespace(gateways=[SimpleNamespace(name=name) for name in names])
-    return AdapterRuntime(launcher, channels)  # type: ignore[arg-type]
+    return AdapterRuntime(launcher, channels, actor_host=actor_host)  # type: ignore[arg-type]
 
 
 class _EmptyInbox:
@@ -55,7 +55,7 @@ class _EmptyInbox:
         return ()
 
 
-def _application(tmp_path: Path, adapters: tuple[str, ...]) -> DaemonApplication:
+def _application(tmp_path: Path, adapters: tuple[str, ...], actor_host) -> DaemonApplication:
     app = DaemonApplication(
         state_dir=tmp_path,
         socket_path=tmp_path / "daemon.sock",
@@ -66,7 +66,7 @@ def _application(tmp_path: Path, adapters: tuple[str, ...]) -> DaemonApplication
     app._inbox = _EmptyInbox()  # type: ignore[assignment]
     app._harnesses = object()  # type: ignore[assignment]
     app._presence = object()  # type: ignore[assignment]
-    runtime = _supervisor(adapters)
+    runtime = _supervisor(adapters, actor_host=actor_host)
     app._adapters = runtime
     app._lark_client = LarkPortClient(runtime, CorrelatedDomainEvents())
     owner = _APP_OWNER.get()
@@ -82,8 +82,8 @@ def _bind(app: DaemonApplication, agents: tuple[str, ...], adapter: str) -> None
     app._cell_runtime = cell_runtime_stub(cells)
 
 
-def test_adapter_list_resolves_the_binding_from_the_cell_document(tmp_path: Path) -> None:
-    app = _application(tmp_path, ("lark-1", "lark-2"))
+def test_adapter_list_resolves_the_binding_from_the_cell_document(tmp_path: Path, actor_host) -> None:
+    app = _application(tmp_path, ("lark-1", "lark-2"), actor_host=actor_host)
     app.handle("agent.create", {"name": "worker"})
     _bind(app, ("worker",), "lark-1")
 
@@ -98,8 +98,8 @@ def test_adapter_list_resolves_the_binding_from_the_cell_document(tmp_path: Path
     } == {"lark-1": app.agents.require("worker").uri, "lark-2": None}
 
 
-def test_one_agent_may_bind_several_adapters(tmp_path: Path) -> None:
-    app = _application(tmp_path, ("lark-1", "lark-2"))
+def test_one_agent_may_bind_several_adapters(tmp_path: Path, actor_host) -> None:
+    app = _application(tmp_path, ("lark-1", "lark-2"), actor_host=actor_host)
     app.handle("agent.create", {"name": "worker"})
     agent = app.agents.require("worker")
     cell = bound_cell(agent, ("lark-1", "lark-2"))
@@ -110,8 +110,8 @@ def test_one_agent_may_bind_several_adapters(tmp_path: Path) -> None:
     assert agents == {"lark-1": agent.uri, "lark-2": agent.uri}
 
 
-def test_a_cross_cell_conflict_fails_closed(tmp_path: Path) -> None:
-    app = _application(tmp_path, ("lark-1",))
+def test_a_cross_cell_conflict_fails_closed(tmp_path: Path, actor_host) -> None:
+    app = _application(tmp_path, ("lark-1",), actor_host=actor_host)
     app.handle("agent.create", {"name": "one"})
     app.handle("agent.create", {"name": "two"})
     _bind(app, ("one", "two"), "lark-1")
@@ -121,8 +121,8 @@ def test_a_cross_cell_conflict_fails_closed(tmp_path: Path) -> None:
     assert agents == {"lark-1": None}
 
 
-def test_an_unavailable_cell_runtime_is_refused_not_reported_unbound(tmp_path: Path) -> None:
-    app = _application(tmp_path, ("lark-1",))
+def test_an_unavailable_cell_runtime_is_refused_not_reported_unbound(tmp_path: Path, actor_host) -> None:
+    app = _application(tmp_path, ("lark-1",), actor_host=actor_host)
     app.handle("agent.create", {"name": "worker"})
     app._cell_runtime = None
 
@@ -133,8 +133,8 @@ def test_an_unavailable_cell_runtime_is_refused_not_reported_unbound(tmp_path: P
     assert "cell runtime is unavailable" in str(failure.value)
 
 
-def test_routing_updates_when_the_cell_document_loses_the_member(tmp_path: Path) -> None:
-    app = _application(tmp_path, ("lark-1",))
+def test_routing_updates_when_the_cell_document_loses_the_member(tmp_path: Path, actor_host) -> None:
+    app = _application(tmp_path, ("lark-1",), actor_host=actor_host)
     app.handle("agent.create", {"name": "worker"})
     _bind(app, ("worker",), "lark-1")
     before = {row["name"]: row["agent"] for row in app.handle("adapter.list", {})["adapters"]}
@@ -160,8 +160,8 @@ def test_cli_adapter_list_calls_adapter_list(monkeypatch: Any) -> None:
     assert calls == [("adapter.list", {})]
 
 
-def test_retired_pin_requests_are_not_served(tmp_path: Path) -> None:
-    app = _application(tmp_path, ("lark-1",))
+def test_retired_pin_requests_are_not_served(tmp_path: Path, actor_host) -> None:
+    app = _application(tmp_path, ("lark-1",), actor_host=actor_host)
 
     for method in ("adapter.pin", "adapter.pins", "adapter.unpin"):
         with pytest.raises(Exception) as failure:
