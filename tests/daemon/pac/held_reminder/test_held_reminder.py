@@ -349,8 +349,9 @@ def test_local_user_creator_is_resolvable(tmp_path):
     try:
         assert app._held_reminder_creator_exists("user:test") is True
         assert app._held_reminder_creator_exists("agent:test:machine:ghost") is False
-        app.agents.create("pm")
-        assert app._held_reminder_creator_exists("agent:test:machine:pm") is True
+        live = app.agents.create("pm")
+        assert app._held_reminder_creator_exists(live.uri)
+        assert app._held_reminder_creator_exists("agent:test:machine:pm") == (live.uri == "agent:test:machine:pm")
         # Another node's principal: this node cannot prove absence.
         assert app._held_reminder_creator_exists("agent:other:node:pm") is True
         # Legacy short names fall back to the local registry.

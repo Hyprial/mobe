@@ -525,7 +525,7 @@ class _WorkflowSurfaceMixin:
                 config=HeldReminderConfig.from_environment(),
                 scheduler=self._maintenance_scheduler,
                 creator_exists=self._held_reminder_creator_exists,
-                operator_route=self._held_reminder_operator_route(),
+                operator_route=self._held_reminder_operator_route,
                 wake_delivery=lambda: workflow.submit_timer(
                     time.time_ns() // 1_000_000
                 ),
@@ -568,10 +568,8 @@ class _WorkflowSurfaceMixin:
         """Whether a creator can still be delivered to from this node.
 
         Only a **local agent** identity can be proven absent here.  A
-        ``user:<owner>`` creator is a delivery target of its own (the owner DM
-        path), and a remote principal's absence is not provable from this
-        node's registry, so both stay delivery targets rather than being
-        silently rerouted to the operator.
+        user creator keeps its recorded address. This node's registry cannot
+        determine whether a remote agent still exists.
         """
 
         if parse_user_uri(actor) is not None:
@@ -580,15 +578,26 @@ class _WorkflowSurfaceMixin:
         if principal is not None and principal[:2] != (self.owner, self.node_id):
             return True
         try:
-            return bool(self.agents.exists(actor))
+            record = self.agents.get(actor)
+            return record is not None and (principal is None or record.uri == actor)
         except Exception:  # noqa: BLE001 - an unreadable registry proves nothing
             return True
 
     def _held_reminder_operator_route(self) -> str | None:
-        try:
-            return canonical_user_uri(self.owner)
-        except ValueError:
+        uid = self._bound_inbox_uid()
+        return canonical_user_uri(uid) if uid is not None else None
+
+    def _pac_user_inbox_route(self, recipient: str, sender: str):
+        """Keep the planned sender in local custody when no local agent owns the notification."""
+        from mobe.core.app.application.messaging.inbox_surface.send_targets.uid import bound_inbox_target, inbox_route
+        if recipient != bound_inbox_target(self, (recipient,)):
             return None
+        principal = parse_agent_uri(sender)
+        if principal is not None and principal[:2] == (self.owner, self.node_id):
+            current = self.agents.get(sender)
+            if current is not None and current.uri == sender:
+                return None
+        return inbox_route(self, recipient, bound_target=recipient)
 
     def _workflow_creator(self, caller: str, graph_id: str | None = None) -> str:
         """Pin a new human graph to its bound UID and retain existing graphs' original creators."""
