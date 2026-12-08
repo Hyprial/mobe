@@ -199,6 +199,28 @@ def test_zenoh_non_ok_rows_name_the_next_step(zenoh_payload, forwarding) -> None
     _zenoh_row(zenoh_payload, forwarding=forwarding)
 
 
+@pytest.mark.parametrize(
+    ("zenoh_payload", "events"),
+    [
+        ({"session": {"state": "rebuilding", "rebuildingSinceMs": None}}, ("zenoh.session.rebuilt", "zenoh.session.reopened")),
+        (
+            {"session": {"state": "rebuilding", "rebuildingSinceMs": int(time.time() * 1000) - 70_000}},
+            ("zenoh.session.rebuilt", "zenoh.session.reopened", "zenoh.session.replay_failed"),
+        ),
+    ],
+    ids=["rebuild-untimed", "rebuild-stuck"],
+)
+def test_zenoh_log_actions_use_only_the_log_commands_own_filters(zenoh_payload, events) -> None:
+    """The log command prints one block per entry once a row is wide, so a
+    ``| grep`` after it keeps one field line and loses the timestamps; the
+    action narrows with ``mobe log``'s own options and names the events."""
+
+    command, description = _action(zenoh._zenoh_doctor_check({"zenoh": zenoh_payload}))
+
+    assert command == "mobe log --component daemon --level info"
+    assert all(event in description for event in events)
+
+
 @pytest.mark.parametrize("kind", ["fail", "healed"])
 def test_route_session_non_ok_rows_name_the_next_step(tmp_path: Path, kind: str) -> None:
     logs = tmp_path / "state" / "logs"
