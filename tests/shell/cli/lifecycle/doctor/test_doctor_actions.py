@@ -218,8 +218,24 @@ def test_zenoh_log_actions_use_only_the_log_commands_own_filters(zenoh_payload, 
 
     command, description = _action(zenoh._zenoh_doctor_check({"zenoh": zenoh_payload}))
 
-    assert command == "mobe log --component daemon --level info"
+    assert command == "mobe log --component daemon --event zenoh.session"
     assert all(event in description for event in events)
+    assert "--level" not in command
+
+
+def test_zenoh_log_actions_omit_the_level_filter() -> None:
+    """The session events are selected by their event name; a level in the
+    command would be a second, redundant narrowing."""
+
+    states = [
+        {"session": {"state": "closed"}},
+        {"session": {"state": "degraded"}},
+        {"session": {"state": "rebuilding", "rebuildingSinceMs": None}},
+        {"session": {"state": "rebuilding", "rebuildingSinceMs": int(time.time() * 1000) - 70_000}},
+    ]
+    commands = {_action(zenoh._zenoh_doctor_check({"zenoh": state}))[0] for state in states}
+
+    assert commands == {"mobe log --component daemon --event zenoh.session"}
 
 
 def test_route_session_healed_row_names_the_log_to_read(monkeypatch, tmp_path: Path) -> None:
@@ -339,12 +355,12 @@ def test_route_session_fail_action_reads_the_log_command(monkeypatch, tmp_path: 
 
 @pytest.mark.parametrize("state", ["closed", "degraded"])
 def test_zenoh_closed_session_action_reads_the_log_command(state: str) -> None:
-    """The session events are logged at info level and the log command has no
-    filter on the event, so the description has to name the entry to find."""
+    """The action selects the session events by name and the description
+    names the entry to find."""
 
     row = _zenoh_row({"session": {"state": state}}, forwarding=None)
 
-    assert row["action"]["command"] == "mobe log --component daemon --level info"
+    assert row["action"]["command"] == "mobe log --component daemon --event zenoh.session"
     assert "zenoh.session.closed" in row["action"]["description"]
 
 
