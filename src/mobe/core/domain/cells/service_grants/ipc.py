@@ -26,6 +26,10 @@
 #   org.network.ipc.invalid_device_diagnostics; there is no second accessor.
 # - Received status (2026-11-27): only an existing service manager contributes
 #   its read-only grant projection; a listing never starts service-connect.
+# - Exposure kind (D4 slice 2, 2026-12-07): the service reads one exposure
+#   record by port (ExposureRef) instead of the set of exposed ports. A host
+#   without an exposure store has no exposure; a store that cannot be read is
+#   SERVICE_UNAVAILABLE naming only the class of what was raised.
 """Daemon IPC wiring for ``service.grant``, ``service.revoke``, and ``service.grants``."""
 
 from __future__ import annotations
@@ -39,6 +43,7 @@ from mobe.core.domain.cells.kinds.org.network.ipc import invalid_device_diagnost
 from mobe.identity import read_device_record
 from mobe.kernel import DaemonRequestError, ipc_errors
 
+from .models import ExposureRef
 from .service import ServiceGrantService
 
 
@@ -55,10 +60,10 @@ def _local_device_id(home: Path) -> str:
     return record.device_id
 
 
-def _exposed_ports(app: Any) -> frozenset[int]:
+def _lookup_exposure(app: Any, port: int) -> ExposureRef | None:
     exposure_store = getattr(app, "_exposure_store", None)
     if exposure_store is None:
-        return frozenset()
+        return None
     try:
         items = exposure_store.list()
     except Exception as error:
@@ -66,11 +71,7 @@ def _exposed_ports(app: Any) -> frozenset[int]:
             ipc_errors.SERVICE_UNAVAILABLE,
             f"exposure state is unavailable ({type(error).__name__})",
         ) from None
-    return frozenset(
-        item["port"]
-        for item in items
-        if isinstance(item, Mapping) and type(item.get("port")) is int
-    )
+    return ExposureRef.find(items, port)
 
 
 def build_service(app: Any) -> ServiceGrantService:
@@ -101,7 +102,7 @@ def build_service(app: Any) -> ServiceGrantService:
         home=home,
         owner=owner,
         local_device_id=device_id,
-        exposed_ports=lambda: _exposed_ports(app),
+        lookup_exposure=lambda port: _lookup_exposure(app, port),
         logger=logger,
         status=_recipient_status(app),
     )

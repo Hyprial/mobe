@@ -31,19 +31,28 @@
 //! - SIGTERM or SIGKILL of the shell itself is not handled: the child sees EOF
 //!   on its stdin pipe and stops by `--stdin-stop`.
 
+#[cfg(not(mobile))]
 use mobe_shell_launcher::{
     allowed_main_frame, app_environment, ensure_app_home, external_target, resolve_command, spawn,
     start, status_page_url, ChildProcess, LauncherError, StopBudget, STARTUP_TIMEOUT,
 };
+#[cfg(not(mobile))]
 use std::path::PathBuf;
+#[cfg(not(mobile))]
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(not(mobile))]
 use std::sync::{Arc, Mutex, MutexGuard};
+#[cfg(not(mobile))]
 use std::thread;
+#[cfg(not(mobile))]
 use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder};
 
+#[cfg(not(mobile))]
 const STATUS_PAGE: &str = "tauri://localhost/index.html";
+#[cfg(not(mobile))]
 const WINDOW: &str = "main";
 
+#[cfg(not(mobile))]
 #[derive(Default)]
 struct Shell {
     child: Mutex<Option<ChildProcess>>,
@@ -52,28 +61,33 @@ struct Shell {
     stopped: AtomicBool,
 }
 
+#[cfg(not(mobile))]
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+#[cfg(not(mobile))]
 fn status_page() -> Url {
     Url::parse(STATUS_PAGE).expect("static status page URL")
 }
 
+#[cfg(not(mobile))]
 fn show_error(app: &AppHandle, message: &str) {
     if let Some(window) = app.get_webview_window(WINDOW) {
         let _ = window.navigate(status_page_url(&status_page(), Some(message)));
     }
 }
 
+#[cfg(not(mobile))]
 fn launcher_log(app: &AppHandle) -> Option<PathBuf> {
     let dir = app.path().app_log_dir().ok()?;
     std::fs::create_dir_all(&dir).ok()?;
     Some(dir.join("launcher.log"))
 }
 
+#[cfg(not(mobile))]
 fn run_launcher(app: AppHandle, shell: Arc<Shell>) {
     let resources = app.path().resource_dir().ok();
     let launcher_override = std::env::var_os("MOBE_SHELL_LAUNCHER");
@@ -130,6 +144,7 @@ fn run_launcher(app: AppHandle, shell: Arc<Shell>) {
     }
 }
 
+#[cfg(not(mobile))]
 fn stop_child(shell: &Shell) {
     shell.stopping.store(true, Ordering::SeqCst);
     let process = lock(&shell.child).clone();
@@ -139,6 +154,7 @@ fn stop_child(shell: &Shell) {
     shell.stopped.store(true, Ordering::SeqCst);
 }
 
+#[cfg(not(mobile))]
 fn on_event(app: &AppHandle, event: RunEvent, shell: &Arc<Shell>) {
     match event {
         RunEvent::ExitRequested { api, .. } => {
@@ -160,6 +176,7 @@ fn on_event(app: &AppHandle, event: RunEvent, shell: &Arc<Shell>) {
     }
 }
 
+#[cfg(not(mobile))]
 fn main() {
     let shell = Arc::new(Shell::default());
     let setup_shell = Arc::clone(&shell);
@@ -200,4 +217,9 @@ fn main() {
         Ok(app) => app.run(move |handle, event| on_event(handle, event, &shell)),
         Err(error) => eprintln!("mobe failed to start: {error}"),
     }
+}
+
+#[cfg(mobile)]
+fn main() {
+    mobe_native_shell::run();
 }

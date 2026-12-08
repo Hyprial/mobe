@@ -129,10 +129,12 @@ from mobe.core.app.route_registration  import (
     RouteRegistrationIo,
 )
 from mobe.core.app.configuration.identity import (
+    bound_user_uid,
     read_settings_identity_metadata,
     resolve_node_owner,
     resolve_user_identity,
 )
+from mobe.core.edge.api import open_mobile_access_store
 from mobe.kernel  import CallCostCounters
 from mobe.core.app.configuration.home_guard  import keepalive_duration_from_environment
 from mobe.core.app.configuration.home_lease_actor  import HomeLeaseAuthority as ActiveDaemonHeartbeat
@@ -264,6 +266,21 @@ class DaemonApplication(
 
         return model_catalog_report(self, self.model_provider.list_models)
 
+    def is_restore_complete(self) -> bool:
+        return self._restore_done.is_set()
+
+    def mobile_access_store(self) -> Any:
+        return self._mobile_access_store
+
+    def mobile_ingress_target(self) -> str | None:
+        server = self._mobile_admission_server
+        return None if server is None else f"unix:{server.socket_path}"
+
+    def trusted_owner_uid(self) -> str | None:
+        if not self.owner:
+            return None
+        return bound_user_uid(self.mobe_home, self.owner, self.user_id, self.user_issuer)
+
     def __init__(
         self,
         *,
@@ -295,6 +312,15 @@ class DaemonApplication(
         self.model_provider = build_model_provider(self.state_dir)
         self.provider_accounts = build_provider_accounts(self.state_dir)
         self._exposure_store = ExposureStore(self.state_dir / "network-exposures.json")
+        self._mobile_access_store = open_mobile_access_store(
+            self.state_dir / "mobile-access.json", log=self._log
+        )
+        try:
+            self._mobile_access_store.bump_generation()
+        except OSError as error:
+            self._log(
+                "warn", "daemon", "mobile.access_store.bump_failed", reason=type(error).__name__
+            )
         self.socket_path = Path(socket_path)
         self.node_id = node_id
         # The seam that makes leaving testable without ending the test runner.
@@ -680,6 +706,7 @@ class DaemonApplication(
             self, self._agent_session_domains.close
         )
         self._server: _IpcListener | None = None
+        self._mobile_admission_server: Any | None = None
         self._accept_reserve_fd: int | None = None
         self._ipc_client_slots = threading.BoundedSemaphore(_IPC_MAX_CLIENTS)
         self._ipc_request_owner: IpcRequestOwner | None = None

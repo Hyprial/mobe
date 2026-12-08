@@ -9,7 +9,7 @@ G2  one transition's write-to-pop age is bounded (measured N); on expiry a
     fail-loud ``lark.adapter.lifecycle.timeout`` event fires (name,
     correlation_id, age, last lark.sdk.output) and the lock is released.
 G3  ``adapter status`` shows the locking correlation_id and its age;
-    ``doctor`` diagnoses age > N and points at daemon.jsonl.
+    ``doctor`` diagnoses age > N and names the log command for that correlation.
 
 T0/T2/T3/T4/T5 map 1:1 to spec v2 §3.  The stale-completion manufacture is
 the production mechanism: a reconcile tick's spawn phase walks every desired
@@ -415,13 +415,13 @@ def test_t4_doctor_diagnoses_an_over_deadline_lock() -> None:
 
     diagnosed = _lark_inbound_doctor_check(ps_payload(1200))
     assert diagnosed is not None
-    blob = repr(diagnosed)
-    assert "lark:start:abc123" in blob
-    assert "daemon.jsonl" in blob
+    assert diagnosed["action"]["command"] == (
+        "mobe log --component daemon --correlation-id lark:start:abc123"
+    )
 
     # Below the deadline the generic starting note carries no lock diagnosis.
     quiet = _lark_inbound_doctor_check(ps_payload(30))
-    assert quiet is None or "daemon.jsonl" not in repr(quiet)
+    assert quiet is None or "mobe log" not in repr(quiet)
 
 
 # --------------------------------------------------------------------------- #

@@ -1,3 +1,8 @@
+# S8b (2026-12-07, t1rd ruling A applied to the remaining runners): the
+# sender-side receipt is read by the local operator on the reporter's behalf
+# (``message.status`` with ``onBehalfOf``), not under a session minted by the
+# retired ``session.register``.  The reporter never runs a harness here; the
+# session existed only to read that receipt.
 """Verify a UID-addressed Routine alert and its receipt on one isolated POSIX daemon.
 
 Run: uv run --extra test python -m scripts.verify.user_cell_routine_escalation
@@ -7,7 +12,6 @@ The login record and task source are fixtures. The daemon, Routine, inbox and qu
 from pathlib import Path
 from shlex import quote
 from tempfile import TemporaryDirectory
-from uuid import uuid4
 import json
 import os
 
@@ -18,7 +22,6 @@ from contract.e2e._daemon_runner import (
 )
 from tests.daemon.onboarding.wire.wire_support import commit_test_account
 from mobe.core.domain.messaging.conversations.ids import default_conversation_id, endpoint_key
-from mobe.kernel import CHANNEL_PROTOCOL_VERSION
 
 ROUTINE = "uc11-escalation"
 TEXT = "UC11 isolated escalation"
@@ -72,13 +75,8 @@ def run(daemon: IsolatedDaemon) -> dict:
     entry, = page["entries"]
     assert (entry["from"], entry["to"], entry["message"]) == (actor, OWNER, TEXT), entry
     message_id = entry["messageId"]
-    session = {"actor": actor, "sessionRef": uuid4().hex}
-    daemon.request("session.register", {
-        **session, "cwd": str(workspace), "command": ["claude"], "source": "claude-channel",
-        "channelConfirmed": True, "channelProtocolVersion": CHANNEL_PROTOCOL_VERSION,
-        "channelLeaseToken": uuid4().hex,
-    })
-    receipt = daemon.wait(lambda: daemon.request("message.status", {**session, "messageId": message_id}),
+    sender = {"from": OWNER, "onBehalfOf": actor}
+    receipt = daemon.wait(lambda: daemon.request("message.status", {**sender, "messageId": message_id}),
                           lambda result: result["state"] == "fetched")
     record, = receipt["records"]
     assert (record["messageId"], record["reason"]) == (message_id, "ACK_RECEIVED"), record

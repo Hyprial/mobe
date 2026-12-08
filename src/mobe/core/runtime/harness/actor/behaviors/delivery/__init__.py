@@ -587,6 +587,9 @@ class _DeliveryBehavior(_DeliveryGateMixin):
             # change may require another observation for the same caller;
             # only the reply/retry uses that caller's public correlation.
             event = replace(event, correlation_id=pending.reply_correlation_id)
+        if pending.operation == "confirm_observation" and event.error is None:
+            self._settle_member_observation(event, pending)
+            return
         if event.generation != pending.expected_generation:
             if pending.operation == "dispatch" and pending.delivery_id is not None:
                 self._release_unclaimed_delivery(pending.delivery_id)

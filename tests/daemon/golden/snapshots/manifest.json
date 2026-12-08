@@ -659,6 +659,22 @@
    ],
    "errorCodes": []
   },
+  "mobile.pair.confirm": {
+   "covered": false,
+   "reason": "Internal mobile pairing management method covered by isolated tests/daemon/mobile unit and registry tests; golden harness has no live Tailcat forwarding sidecar."
+  },
+  "mobile.pair.create": {
+   "covered": false,
+   "reason": "Internal mobile pairing management method covered by isolated tests/daemon/mobile unit and registry tests; golden harness has no live Tailcat forwarding sidecar."
+  },
+  "mobile.pair.revoke": {
+   "covered": false,
+   "reason": "Internal mobile pairing management method covered by isolated tests/daemon/mobile unit and registry tests; golden harness has no live Tailcat forwarding sidecar."
+  },
+  "mobile.pair.status": {
+   "covered": false,
+   "reason": "Internal mobile pairing management method covered by isolated tests/daemon/mobile unit and registry tests; golden harness has no live Tailcat forwarding sidecar."
+  },
   "network.expose": {
    "covered": false,
    "reason": "Forwarding sidecar surface; network must not import cells/conversations (boundary rule B1) and is not touched."

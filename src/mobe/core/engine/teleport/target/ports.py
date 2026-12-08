@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from mobe.core.engine.teleport.protocol import ReceiveRequest
+
 
 class UnpackStream(Protocol):
     def __call__(
@@ -49,8 +51,6 @@ class TargetHost(Protocol):
 
     def runtime_supported(self, harness: str) -> bool: ...
 
-    def recipient_public_key(self) -> bytes: ...
-
     def land(self, bundle_dir: Path, *, name: str, harness: str) -> Landed: ...
 
     def undo_landing(self, landed: Landed) -> None: ...
@@ -59,16 +59,7 @@ class TargetHost(Protocol):
 
     def deactivate(self, landed: Landed) -> None: ...
 
-    def start(
-        self,
-        landed: Landed,
-        *,
-        args: Sequence[str],
-        session_ref: str | None,
-        timeout: float,
-    ) -> str | None: ...
-
-    def stop(self, landed: Landed) -> None: ...
+    def save_stopped(self, landed: Landed, bundle_dir: Path, request: ReceiveRequest) -> None: ...
 
 
 class TargetRoutines(Protocol):

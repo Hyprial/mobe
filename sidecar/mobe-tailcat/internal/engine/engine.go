@@ -163,6 +163,10 @@ type Engine struct {
 	disconnected atomic.Int64
 	wg           sync.WaitGroup
 
+	mobileExposed map[int]*exposedPort
+	peerPort      int
+	controlPort   int
+
 	membership        *membership.Manager
 	control           net.Listener
 	controlPairs      map[net.Conn]struct{}
@@ -301,6 +305,9 @@ func (e *Engine) Up(ctx context.Context, cfg UpConfig) (serverPublic, clientPubl
 	e.clients = make(map[string]*pooledClient)
 	e.regionHints.Clear()
 	e.exposed = make(map[int]*exposedPort)
+	e.mobileExposed = make(map[int]*exposedPort)
+	e.peerPort = cfg.PeerPort
+	e.controlPort = cfg.ControlPort
 	e.mu.Unlock()
 
 	hold := cfg.SlotHold
@@ -614,6 +621,16 @@ func (e *Engine) Down() {
 			pair.close()
 		}
 	}
+	for port, exposed := range e.mobileExposed {
+		delete(e.mobileExposed, port)
+		exposed.cancel()
+		_ = exposed.listener.Close()
+		for pair := range exposed.pairs {
+			pair.close()
+		}
+	}
+	e.peerPort = 0
+	e.controlPort = 0
 	server := e.server
 	e.server = nil
 	e.mu.Unlock()
@@ -736,4 +753,8 @@ func splitTarget(target string) (network, address string) {
 		return "unix", strings.TrimPrefix(target, "unix:")
 	}
 	return "tcp", strings.TrimPrefix(target, "tcp:")
+}
+
+func validatePrivateProxyTarget(target string) error {
+	return privatefs.ProxyTarget(target, os.Lstat)
 }

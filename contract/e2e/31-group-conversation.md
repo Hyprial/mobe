@@ -5,7 +5,7 @@ runs GC-00..GC-10 and GC-12; the `hosted` job of
 `.github/workflows/mock-model-harness-e2e.yml` runs the whole scenario with
 `--harness pi`, GC-11 included).
 Scenario package: `_group_conversation/` (`fixture.py`, `steps.py`,
-`harness.py`, `phases.py`); it reuses its own session fixture (`cli.py`,
+`harness.py`, `phases.py`); it reuses its own member fixture (`cli.py`,
 moved there from the retired `_send_links/`) and, for the opt-in stage, the mock-model loopback
 gate's agent setup (`run-real-harness-loopback.py`, `_fake_provider.py`).
 Feature: `mobe message group create|list|show|members add|remove`,
@@ -26,11 +26,15 @@ except when that author is human, the replier itself, or no longer a member;
   root, with its own `MOBE_HOME`, `HARNESS_STATE_DIR`, socket and loopback
   ports, `MOBE_NETWORK_ISOLATED=1`. The runner refuses a home equal to
   `$HOME/.mobe` and never touches the production daemon.
-- Agents A, B and C are plain agents. Each gets one verified channel session
-  (`session.register` with a fresh lease, kept alive by the session heartbeat
-  thread). An agent's turn is what its harness would run from its shell: the
-  public CLI under that agent's session (`MOBE_WORKER_ACTOR` /
-  `MOBE_WORKER_SESSION_REF`). An agent send without that pair is refused
+- Agents A, B and C are daemon-started headless members: `agent start codex
+  --headless` launches the deterministic fake Codex app server
+  (`tests/fixtures/harnesses/fake_codex_app_server.py`, `complete` mode, which
+  settles no row) through a recording wrapper on the daemon's `PATH`, and the
+  daemon mints each member's session. An agent's turn is what its harness
+  would run from its shell: the public CLI under the pair the daemon minted
+  (`MOBE_WORKER_ACTOR` / `MOBE_WORKER_SESSION_REF`). `agent attach` does not
+  fit here: an attached agent writes only through the operator form, which
+  authors a group entry as the owner. An agent send without that pair is refused
   `SENDER_NOT_AUTHENTICATED`, so the pair is the agent's identity, not a
   bypass. The owner writes as `user:<owner>` from the operator CLI.
 - Opt-in stage GC-11 (`--harness pi`) additionally needs `pi` on `PATH` and
@@ -51,9 +55,9 @@ except when that author is human, the replier itself, or no longer a member;
   (`kind:user`, `self`) and A, B (`kind:agent`); `message group list` lists the
   group. An `IPC_TIMEOUT` answer is a FAIL even when the group lands later; the
   runner then continues with the group it finds by title.
-- **GC-00b sessions**: register one channel session per agent and start the
-  heartbeat thread (after GC-01, so the first OrgFS write is not inside the
-  six-second liveness window).
+- **GC-00b sessions**: `agent start codex --name <X> --cwd <X>-cwd --headless`
+  for each agent; the runner takes the pair the daemon minted for each member
+  from the wrapper's record (after GC-01, as before).
 - **GC-02 owner send**: `message send --from user:<owner> --conversation <g>
   --summary m0 ...` (no mentions) answers one delivery to the group id,
   `queued:false`, lands in history, and wakes nobody (no durable row for A, B
@@ -87,9 +91,10 @@ except when that author is human, the replier itself, or no longer a member;
   `@`, so `--mention A` alone lands in `mentions`), waking A (and settling C's
   M3 row), and A acknowledges C's reply.
 - **GC-08 restart between send and turn**: owner sends M4 with `--mention A
-  --mention C`; A and C hold one row each and nobody fetches them. Stop the
-  heartbeat, `daemon stop`, `init`, re-register each session with a new lease,
-  wait for the restart pass to log `conversation.group_catch_up_done` again.
+  --mention C`; A and C hold one row each and nobody fetches them.
+  `daemon stop`, `init`, take the fresh pair the daemon minted when it resumed
+  each member, wait for the restart pass to log
+  `conversation.group_catch_up_done` again.
   The durable rows for M4 are the same single row per member (same ids), each
   listed once. A then takes its turn: history holds exactly one reply to M4. C
   acknowledges. The whole set of durable row ids of the group is the same
@@ -121,8 +126,8 @@ except when that author is human, the replier itself, or no longer a member;
   `DAEMON_UNAVAILABLE` until `conversations/groups/log.py` serialised appends,
   2026-11-20).
 - **GC-12 cleanup**: GC-12a first proves the check can see the running daemon
-  (its pid from `state/daemon.json` is live). Teardown stops the heartbeat and
-  the owned daemon; no recorded daemon pid (every generation, including the
+  (its pid from `state/daemon.json` is live). Teardown stops the owned daemon
+  (and with it the members it started); no recorded daemon pid (every generation, including the
   one stopped in GC-08) and no process whose command line names the
   scenario's temp root survives 15 s.
 

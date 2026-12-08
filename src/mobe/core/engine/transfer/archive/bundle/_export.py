@@ -16,6 +16,7 @@ from mobe.kernel import harden_private_path
 
 from ._base import (
     BUNDLE_PROTOCOL_VERSION,
+    CREDENTIAL_PATHS,
     BundleDestinationNotEmpty,
     BundleDestinationOverlapsSource,
     BundleEntry,
@@ -51,7 +52,6 @@ def export_bundle(
     identity: Mapping[str, object] | None = None,
     session_refs: Iterable[str] = (),
     grants: Iterable[str] = (),
-    credential_envelope: str = "",
     exclude_paths: Iterable[str] = (),
     extra_files: Mapping[str, tuple[bytes, int]] | None = None,
     replace_files: Mapping[str, tuple[bytes, int]] | None = None,
@@ -68,10 +68,8 @@ def export_bundle(
     re-scanned after the copy so a tree that changed mid-export is refused
     instead of being reported as a consistent snapshot.
 
-    ``exclude_paths`` names files the caller has already carried another way
-    (the sealed credential envelope): they are neither copied nor registered,
-    and the stop-write witness ignores them for the same reason -- they are not
-    payload.  ``extra_files`` adds files the export itself produced, registered
+    ``exclude_paths`` names source files or directory trees to omit from the
+    payload. Both scans prune excluded trees before reading any files.  ``extra_files`` adds files the export itself produced, registered
     exactly like a copied entry, so a declaration can always name a manifest
     record instead of a payload file nobody hashed.  ``replace_files`` writes
     generated payload files that supersede any same-path file in ``source_dir``
@@ -123,11 +121,11 @@ def export_bundle(
                 f"destination is not empty: {dest}; export never removes a "
                 "destination, pass a fresh directory"
             )
-    excluded = frozenset(_safe_relative(item) for item in exclude_paths)
+    excluded = frozenset(_safe_relative(item) for item in exclude_paths) | frozenset(CREDENTIAL_PATHS)
     replaced_items: dict[str, tuple[bytes, int]] = {}
     for relative, item in sorted((replace_files or {}).items()):
         safe = _safe_relative(relative)
-        if safe in excluded:
+        if _excluded_output(safe, excluded):
             raise BundlePathError(
                 f"replacement file {safe!r} is also excluded from the payload"
             )
@@ -141,10 +139,8 @@ def export_bundle(
     planned: list[tuple[str, Path, int, int, str]] = []
     skipped_binaries: list[dict[str, object]] = []
     for relative, absolute in _iter_payload_files(
-        source, exclude_root_names=EXCLUDED_ROOT_FILE_NAMES
+        source, exclude_root_names=EXCLUDED_ROOT_FILE_NAMES, exclude_paths=source_excluded
     ):
-        if relative in source_excluded:
-            continue
         if absolute.is_symlink():
             raise BundlePathError(f"symlink in source is not allowed: {relative}")
         info = absolute.stat()
@@ -205,16 +201,7 @@ def export_bundle(
         raise
 
     declared = _normalise_dependencies(list(dependencies) + skipped_binaries)
-    envelope = _safe_relative(credential_envelope) if credential_envelope else ""
     registered_paths = {entry.path for entry in entries}
-    if envelope:
-        # The envelope must be inside the bundle we just wrote, and it must be
-        # a file the manifest already hashes.  A declaration nobody can honour
-        # refuses the export instead of shipping a bundle that cannot present
-        # its credentials.
-        _resolve_declared_path(
-            dest, envelope, label="credential envelope", registered=registered_paths
-        )
     for item in declared:
         if item.get("present"):
             _resolve_declared_path(
@@ -235,12 +222,15 @@ def export_bundle(
         identity=dict(identity or {}),
         session_refs=tuple(session_refs),
         grants=tuple(grants),
-        credential_envelope=envelope,
         dependencies=declared,
         source_epoch=_epoch_digest(source_epoch) if source_epoch else "",
     )
     write_manifest(dest, manifest)
     return manifest
+
+
+def _excluded_output(path: str, excluded: frozenset[str]) -> bool:
+    return path in excluded or any(parent.as_posix() in excluded for parent in PurePosixPath(path).parents)
 
 
 def _write_extra_payload_files(
@@ -260,7 +250,7 @@ def _write_extra_payload_files(
     extras: list[BundleEntry] = []
     for relative, item in sorted(extra_files.items()):
         safe = _safe_relative(relative)
-        if safe in excluded:
+        if _excluded_output(safe, excluded):
             raise BundlePathError(
                 f"extra file {safe!r} is also excluded from the payload"
             )
@@ -362,10 +352,8 @@ def _require_unchanged_source(
     expected = {item[0]: (item[2], item[3], item[4]) for item in planned}
     actual: dict[str, tuple[int, int, str]] = {}
     for relative, absolute in _iter_payload_files(
-        source, exclude_root_names=EXCLUDED_ROOT_FILE_NAMES
+        source, exclude_root_names=EXCLUDED_ROOT_FILE_NAMES, exclude_paths=excluded
     ):
-        if relative in excluded:
-            continue
         if absolute.is_symlink():
             shutil.rmtree(dest, ignore_errors=True)
             raise BundleSourceChanged(

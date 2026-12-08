@@ -74,6 +74,7 @@ class _Operation:
     routines: tuple[str, ...] = ()
     state: str = "prepared"
     busy: bool = False
+    receive_request: ReceiveRequest | None = None
     receive_reply: ReceiveReply | None = None
     commit_reply: CommitReply | None = None
 
@@ -147,7 +148,6 @@ class TeleportTargetService:
                 raise TeleportError(
                     "TELEPORT_ROUTINE_CONFLICT", f"routines already exist: {sorted(taken)}"
                 )
-        public_key = host.recipient_public_key()
         with self._lock:
             if request.operation_id in self._operations:
                 raise TeleportError(
@@ -165,7 +165,6 @@ class TeleportTargetService:
         return PrepareReply(
             operation_id=request.operation_id,
             target_node=host.node_id,
-            recipient_public_key=public_key,
             dry_run=request.dry_run,
         )
 
@@ -187,6 +186,8 @@ class TeleportTargetService:
         with self._lock:
             operation = self._require(operation_id)
             if operation.receive_reply is not None:
+                if operation.receive_request != request:
+                    raise TeleportError("TELEPORT_OPERATION_CONFLICT", "Receive replay differs from the landed request")
                 return operation.receive_reply
             self._refuse_when_closed()
             if operation.busy or not self._receive_slot.acquire(blocking=False):
@@ -198,6 +199,10 @@ class TeleportTargetService:
         undo: list[Any] = []
         try:
             reply = self._execute(operation, request, undo)
+            with self._lock:
+                operation.receive_request = request
+                operation.receive_reply = reply
+                operation.state = "received"
         except BaseException:
             self._run_undo(undo)
             with self._lock:
@@ -210,9 +215,6 @@ class TeleportTargetService:
                 self._receiving -= 1
                 self._settled.notify_all()
             self._receive_slot.release()
-        with self._lock:
-            operation.receive_reply = reply
-            operation.state = "received"
         return reply
 
     def commit(self, request: CommitRequest) -> CommitReply:
@@ -309,7 +311,7 @@ class TeleportTargetService:
             bundle_dir = pipeline.unpack_and_verify(
                 self.receiver, request, unpack_stream=self._unpack_stream
             )
-            return pipeline.land_and_start(
+            return pipeline.land_stopped(
                 self.host,
                 bundle_dir,
                 name=operation.agent,
@@ -323,7 +325,7 @@ class TeleportTargetService:
             raise
         except Exception as error:
             raise TeleportError(
-                "TELEPORT_LANDING_FAILED", f"receive failed: {type(error).__name__}: {error}"
+                "TELEPORT_LANDING_FAILED", "The target could not receive this session"
             ) from error
 
     def _recheck_routines(self, names: list[str]) -> None:

@@ -75,8 +75,8 @@ CI planner 实际读取它；流程说明见 [dev-first PR 规则](docs/guides/d
    按 PR 自身增量逐字判定（scripts/verify/check_contract_impact.py）。
 5. 不自行绕过分支保护，不把 PR 绿等同于合并后目标分支也绿。
 
-Forgejo 的认证、SSH transport、PR 和 CI 操作遵循
-[.agents/skills/forgejo-ops/SKILL.md](.agents/skills/forgejo-ops/SKILL.md)；PAC 派单工作流
+GitHub 上的 PR、评审和 CI 操作用 `gh` CLI（`gh pr create`、`gh pr view`、`gh run watch` 等），
+分支规则见 [docs/guides/github-branch-rules.md](docs/guides/github-branch-rules.md)；PAC 派单工作流
 遵循 [.agents/skills/mobe-workflow/SKILL.md](.agents/skills/mobe-workflow/SKILL.md)。
 
 ## 报告安全问题

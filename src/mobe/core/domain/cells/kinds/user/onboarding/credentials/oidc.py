@@ -3,8 +3,27 @@
 Decision: the worker receives only ``AuthProfile`` and trusted proxy/CA data,
 builds its own standard-library opener, and returns only public tokens to the
 worker state machine.  Access and refresh tokens never cross the worker frame
-boundary.  The original CLI protocol in the shell remains the legacy path until
-it is switched to a thin caller.
+boundary.  Since step 4 (t1rd 2026-12-08) this is the only OIDC client: the CLI
+refresh reaches it through the identity credential service, and the legacy
+CLI protocol module was deleted.
+
+Decision (KP-273, t1rd 2026-12-08): the opener never follows an HTTP redirect.
+Discovery, device, token and refresh requests all treat a 3xx as
+``ISSUER_UNREACHABLE``; the redirect target is never contacted, so it can never
+supply the discovery document or a token answer that the refresh single flight
+would write back over the stored login.  The CLI refresh uses this client too,
+so a 3xx there is ``ISSUER_UNREACHABLE`` as well.
+
+Decision (step 4, t1rd 2026-12-08): the client never reads the environment.
+The proxy arrives only as ``HttpTransport.proxy``, chosen at the assembly
+points from ``derived_proxy_environment``.  A 2xx device-code answer whose body
+is not a JSON object is ``TOKEN_RESPONSE_INVALID``.
+
+Decision (logout revocation, t1rd 2026-12-08): discovery may publish an RFC
+7009 ``revocation_endpoint``.  It is optional, so an issuer without one still
+completes discovery; a value on another origin than the issuer is treated as
+missing.  ``revoke_refresh_token`` posts the RFC 7009 form through the same
+redirect-refusing opener and returns only the HTTP status.
 """
 
 from __future__ import annotations
@@ -46,6 +65,7 @@ class OidcEndpoints:
     device_authorization_endpoint: str
     token_endpoint: str
     userinfo_endpoint: str
+    revocation_endpoint: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,11 +115,18 @@ def _token_error(status: int, payload: Any, *, where: str) -> IdentityError | No
     )
 
 
+class _RefuseRedirect(urllib.request.HTTPRedirectHandler):
+    """Turn every 3xx into an ``HTTPError`` instead of a second request."""
+
+    def redirect_request(self, *_args: Any, **_kwargs: Any) -> None:
+        return None
+
+
 class OidcClient:
     """One issuer-facing client built from trusted transport data."""
 
     def __init__(self, transport: HttpTransport | None = None) -> None:
-        handlers: list[urllib.request.BaseHandler] = []
+        handlers: list[urllib.request.BaseHandler] = [_RefuseRedirect()]
         if transport is not None and transport.proxy:
             handlers.append(
                 urllib.request.ProxyHandler(
@@ -135,6 +162,13 @@ class OidcClient:
                 status = response.status
                 raw = response.read()
         except urllib.error.HTTPError as error:
+            if 300 <= error.code < 400:
+                error.close()
+                raise IdentityError(
+                    "ISSUER_UNREACHABLE",
+                    f"{url} answered with a redirect (HTTP {error.code}); "
+                    "redirects are not followed",
+                ) from None
             status = error.code
             raw = error.read()
         except urllib.error.URLError as error:
@@ -205,7 +239,31 @@ class OidcClient:
                     data={key: value, "issuer": profile.issuer},
                 )
             endpoints[key] = value
+        revocation = discovery.get("revocation_endpoint")
+        if isinstance(revocation, str) and _origin(revocation) == issuer_origin:
+            endpoints["revocation_endpoint"] = revocation
         return OidcEndpoints(**endpoints)
+
+    def revoke_refresh_token(
+        self,
+        url: str,
+        *,
+        token: str,
+        client_id: str,
+        timeout: float | None = None,
+    ) -> int:
+        """POST one RFC 7009 revocation; return the HTTP status, never the body."""
+
+        status, _payload = self.request_json(
+            url,
+            data={
+                "token": token,
+                "token_type_hint": "refresh_token",
+                "client_id": client_id,
+            },
+            timeout=timeout,
+        )
+        return status
 
     def request_device_authorization(
         self,
@@ -308,7 +366,10 @@ class OidcClient:
                 outcome="tokens", access_token=access, refresh_token=refresh
             )
         error = _token_error(status, payload, where="device code")
-        assert error is not None
+        if error is None:
+            raise IdentityError(
+                "TOKEN_RESPONSE_INVALID", "unexpected token response"
+            )
         code = error.data.get("error")
         if code == "authorization_pending":
             return DevicePollResult(outcome="pending")
