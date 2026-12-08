@@ -187,7 +187,7 @@
 | KP-210 | 双节点会话读取测试中，第二节点显式加入并推进一个扫描周期后，会话列表偶发为空 | 已修复（只改测试） |
 | KP-211 | POSIX 上只改 `HOME` 跑 pytest，服务单元保护检查仍会枚举宿主账号的服务目录 | 已用夹具 home 隔离，本机与托管 Windows 红绿通过，待晋级 |
 | KP-212 | `org.join` 不验证加入者的 OIDC 身份：加入证明的两端已实现，尚未接线；权威端比较的是自报的 owner | 已分期（Org Cell C 片接线，依赖 UID 邀请栈）；接线前只把邀请发给可信设备 |
-| KP-214 | 运行时守卫在 actor turn 内观测到 7 处阻塞等待（8 行），尚未做环分析 | 已入 only-out 基线，环分析排在 KP-213 修复之后 |
+| KP-214 | 运行时守卫在 actor turn 内观测到 9 处阻塞等待（12 行），尚未做环分析 | 已入 only-out 基线（4 行经 owner override 补录），环分析排在 KP-213 修复之后 |
 | KP-216 | org join 重试用例偶发在重试之前就抛出 `not-a-member: supplier went offline` | 已修（(b) 产品修复；(a) 用例不再依赖真实时钟） |
 | KP-218 | OrgFS 远端准入契约测试 `_pair` 偶发 `no-holder-online`：首次 join 可能赶在 owner 的空间同步建立之前 | 机理已证、已修（只改测试：两个 `_pair` 首次 join 前等 owner 的空间同步，`7a07f18825`） |
 | KP-223 | 跨设备模型服务授权依赖 Magpie 授权方在转发路径上严格鉴权，撤销与到期能否生效未证明 | 已关闭（负责人 2026-12-07：模型服务的授权由 mobe service grant 负责，Magpie key 不作授权边界，不需要上游约定；已知后果见正文） |
@@ -2251,7 +2251,7 @@
 - 实测：E2E-025（`contract/e2e/run-tailcat-org-invite-join.py`）在 loopback 上不登录即可加入，PASS。staging 验收按现状记录：该提交上未实现已验证的加入身份。
 - 负责人：Org Cell 线。
 
-## KP-214 actor turn 内观测到的 7 处阻塞等待尚未做环分析
+## KP-214 actor turn 内观测到的 9 处阻塞等待尚未做环分析
 
 - 现象：KP-213 CI 硬门的运行时守卫（`MOBE_TURN_GUARD=observe`，阈值 0.5 ms）在全量 pytest（2026-12-07，dev `d15844d4d8` 上的守卫分支，`-n 4`，42 份报告，438812 个 turn）中，在 actor turn 线程上观测到下列 7 处阻塞等待，`authority.py:276` 按 actor 分两行，共 8 行：
   - `src/mobe/core/app/state_persistence/authority.py:276`（`StatePersistenceAuthority._call`，`Event.wait`），actor `agent-registry-authority`，命中 1295 次
@@ -2262,9 +2262,16 @@
   - `src/mobe/core/edge/adapters/storage/replicated_spaces/composition/lifecycle.py:345`（`RuntimeLifecycle._ask_lifecycle`，`Event.wait`），actor `org-cell-*`，命中 34 次
   - `src/mobe/core/domain/messaging/inbox/actor/internal/projection.py:41`（`_SystemReply.wait`，`Condition.wait`），actor `presence`，命中 1 次
   - `src/mobe/core/engine/effects.py:340`（`EffectLane.close`，`Thread.join`），actor `dispatch-offers`，命中 1 次；关停路径，上限 1 s；审计 §2.5 之外新观测到的位点
-- 影响：每处都在 turn 线程上等另一方完成，均带超时（观测到的单次最长 0.273 s）。若被等的一方需要排回同一个 actor 或与它成环，等待会耗尽超时，turn 期间该 actor 的其他消息也被阻塞。目前没有证据表明这 7 处成环；也没有证据排除。
-- 规避：8 行已写入 `scripts/ci/actor-turn-waits-baseline.json`，理由为「已观测、环分析待做（KP-214）」（`effects.py:340` 另注「关停路径，上限 1 s」）。基线只出不进：这些位点可以消失，不能增长；新位点不能进入基线，除非 owner 强制合并并写 override 行。
-- 依据：kp213 审计 §2.5；守卫汇总报告（`actor_turn_waits.py aggregate`/`runtime`）；t1rd 2026-12-07 裁定 `effects.py:340` 并入本条。
+- 补录（2026-12-08）：#450 的两次 CI（run `48019554483`、`48024407229`）运行时比对又观测到 4 行，均有上限，是上面那次全量运行漏记的：
+  - `src/mobe/core/domain/messaging/dispatch/runtime/state.py:114`（`DispatchStateAuthority.call`，`Event.wait`，默认上限 5 s），actor `inbox-hold-refresh`，第一次分片 1 命中 1 次，第二次未出现
+  - `src/mobe/core/domain/pac/actors/worktrees/git.py:105`（`_run` 内 `subprocess.run`，记为 `Popen.wait`，上限取 deadline 余量），actor `remote-workflow-authority`，两次分片 2 各命中 4 次
+  - `src/mobe/core/domain/cells/kinds/agent/state/read_port.py:194`（`AgentReadEffectPort._call`，`Event.wait`，默认上限 5 s），actor `agent-registry-authority`，第一次分片 3 命中 1 次，第二次未出现；触发测试为 `tests/daemon/application/actors/harness_args_lifecycle/test_policy_reconcile.py::test_a_failed_apply_rolls_back_to_no_policy_without_reading_the_new_rules`（阈值 0 下命中 2 次）
+  - 同一位点，actor `pac-graph-authority`，两次分片 3 命中 5 次与 6 次
+  - 分片 3 全部 644 个文件在阈值 0 下跑了一次（记录任何时长的等待，CI 合并提交 `cf89cacf12`）：账本外只有上面后两行，触发测试是上面那个和 `tests/daemon/pac/authority/test_managed_owner.py` 的 13 个用例（共 15 次）；没有发现别的新位点。2 个需要真实 Pi SDK 的用例本地未运行（UNKNOWN）。
+  - 漏记原因是时序：这些等待的时长贴近 0.5 ms 阈值（CI 记录的最长 0.57–2.2 ms），是否越过阈值随 CPU 竞争变化。本地对照（同一触发测试集，每组 10 轮）：阈值 0 时第 1、2、4 行每轮都到达；真实阈值下不限 CPU 时 10 轮中 1 轮记下，限 4 个 CPU 时 4–9 轮记下。播种运行执行了同样的 turn，只是那次没有越过阈值。贴近阈值的其他等待以后仍可能首次出现。
+- 影响：每处都在 turn 线程上等另一方完成，均带超时（观测到的单次最长 0.273 s）。若被等的一方需要排回同一个 actor 或与它成环，等待会耗尽超时，turn 期间该 actor 的其他消息也被阻塞。目前没有证据表明这 9 处成环；也没有证据排除。
+- 规避：首批 8 行与补录的 4 行已写入 `scripts/ci/actor-turn-waits-baseline.json`，理由为「已观测、环分析待做（KP-214）」（`effects.py:340` 另注「关停路径，上限 1 s」；补录的 4 行理由写明出处与上限，并带 owner override 行）。基线只出不进：这些位点可以消失，不能增长；新位点不能进入基线，除非 owner 强制合并并写 override 行。
+- 依据：kp213 审计 §2.5；守卫汇总报告（`actor_turn_waits.py aggregate`/`runtime`）；2026-12-07 裁定 `effects.py:340` 并入本条。
 - 决定：环分析排在 KP-213 修复之后。KP-213 修复会改变 org turn 内的等待（A1、A2、A5），先修再分析，避免分析对象随修复变化。分析后逐行决定修复或保留，并更新基线行与本条目。
 - 实测：上面的命中次数取自上述全量守卫运行。环分析未做（UNKNOWN）。
 - 负责人：org-cell 线（t2dp 协调）。
