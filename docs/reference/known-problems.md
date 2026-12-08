@@ -207,7 +207,7 @@
 | KP-270 | 登录刷新在锁外读凭据、发请求，并发两次会重放同一 refresh token | 修复中（本 PR：读→请求→写回整段持身份事务锁） |
 | KP-271 | issuer 已轮换但应答未写回时，本机留着旧 refresh token | 修复中（本 PR：刷新意图 + 请求预算与短链展示解耦） |
 | KP-280 | 隔离 `HOME` 下 `mobe doctor` 恒为退出码 1：`daemon-service` 按契约报 `service-account-home-mismatch` | 不修（按契约设计；隔离环境按 `--json` 的逐项检查判定） |
-| KP-281 | 交互式 Codex 成员刚退出就恢复，偶发 `AGENT_ALREADY_RUNNING`：harness actor 先发应答、后发布状态投影 | 待定（交 harness actor 负责线；CI 上重跑） |
+| KP-281 | 交互式 Codex 成员刚退出就恢复，偶发 `AGENT_ALREADY_RUNNING`：harness actor 先发应答、后发布状态投影 | 已修复（预检看到同成员 running 时先确认观测；原因已更正，见条目） |
 | KP-282 | 协调器测试 `…_after_reservation_reply_times_out` 在负载下偶发失败：50 ms 应答超时也计入了预留落盘 | 已修复（只改测试：应答计时从预留提交之后开始） |
 | KP-283 | OrgFS 成员契约测试 `_joined` 偶发 `no-holder-online`：首次 join 赶在 owner 的空间同步建立之前 | 已修复（只改测试：首次 join 前等 owner 的空间同步） |
 | KP-284 | cli-blackbox 的 live doctor 检查只认三态与退出码 0/1，产品 doctor 有第四态 `unknown` 与退出码 10 | 已修复（契约写入四态与 exit 10，runner 同步） |
@@ -2588,6 +2588,10 @@
 - 决定：待定，交 harness actor 负责线裁定。候选修法是先发布投影、再发应答：例如 `_on_reconcile` 在发出应答前调用 `_publish()`，或者让 actor 在本轮发布之后再投递应答。不在测试里加等待来掩盖。PR #305（交互式 Codex 改为由 daemon 管理的终端对，open）修改了这个测试，修复时需要和它协调。
 - 依据：CI run 47843556214 的 pytest(2) 日志；`reconcile.py` 中 `_on_reconcile` 末尾的 `_emit_event(HarnessTimerCompleted(...))`；`actor.py` 中 `_dispatch_command` 之后的 `self._publish()`；`contracts.py` 中 `HarnessProjection.publish` 按 `process.running` 计算 `running`。
 - 负责人：harness actor / 成员生命周期线（待指定）。登记人：t26d（2026-12-07，t1rd 加急派单）。
+- 原因更正（2026-12-07，t26d）：上面“先发应答、后发布投影”不是主要窗口。在这处先发布再应答的修法（未合入）上，T1 在 4 个进程绑 2 个核、每个进程 25 次时仍有 1/100 失败，没有可见改善。真实窗口在更前面：`_on_reconcile` 对 `ProcessOwner` 只调 `refresh()`，提交 `PollFacts` 后不等结果，本轮的判定、投影与应答都用 owner 缓存的 facts，此时仍是 `running=True`。poll 稍后在 owner 的线程落定，再由 observer 发 `ProcessFactsObserved`，actor 处理之后投影才变成 `running=False`。窗口从 reconcile 应答一直延续到这条事件被处理。原有的确定性测试先 join 了 `observe_facts()`，构造的是 facts 已更新的状态，没有覆盖这个窗口。
+- 修复（2026-12-08，t1rd 裁定修法 A）：`agent.start` 的预检只在看到同成员投影为 running 时做一次确认观测（`preflight.py` 的 `_confirmed_status`）。确认在调用方线程上等待，不在任何 actor 回合内同步等待（KP-213 规则）；等待上限为从 `agent.start` 起算的剩余预算，最多 10 s。确认之后重读 `status()`，仍 running 才答 `AGENT_ALREADY_RUNNING`；超时或任何异常都按原样拒绝，不放行。harness 门面新增 `confirm_member_observation`（`ManagedHarnessRuntime` 与生产接线用的 `HarnessPortClient` 都有），只回答“已确认”，不暴露 owner 内部。actor 收到确认命令后，在 I/O worker 上跑一次 `process.observe_facts()`，完成后先 `_publish()` 再应答；没有记录或进程时立即发布并应答。预检是否放行只看确认之后重读的 `status()`，不看确认本身是否完成；所以即使确认的是旧代进程、其间同成员已被另一次 start 拉起，重读到 running 仍然拒绝。正因为如此，确认完成不受“stale process I/O completion”检查约束：带 trace 的 600 次 T1 中，窗口命中 11 次，有 5 次是因为成员退出处理已把 `record.process` 置空并递增 generation，确认被当作过期而拒绝；I/O 错误仍按失败处理。确认完成时不应用 facts，facts 只经 owner 自己的观测进入（t1rd：不留防御性代码）。
+- 修复验证（2026-12-08，Linux 本机）：新测试 `tests/daemon/harnesses/actors/observation/test_preflight_member_confirmation.py` 有 10 个用例，各按 `ManagedHarnessRuntime` 与 `HarnessPortClient` 两种组合跑，共 20 个，全部通过；修复前这个文件无法收集。其中一个用例在确认旧代进程期间由另一次 start 拉起同成员，断言确认本身完成、请求仍答 `AGENT_ALREADY_RUNNING`。12 个变异各跑 3 次，都按预期被杀死：改为依据确认结果放行、去掉确认、不重读、忽略期限、对不在运行的成员也确认、在 actor 回合内观测、先应答后发布、去掉端口入口、对确认也做 stale 拒绝、去掉无进程时的直接应答、同时去掉无记录与无进程时的直接应答、I/O 错误也算确认。焦点集合（`tests/daemon/harnesses`、`agent` 契约、`dispatch`、`lifecycle`）修复前后对照没有新增失败，两边都有同样 58 个环境性失败。T1 在测试锁下 6 轮、每轮 4 个进程绑 2 个核、每个进程 25 次，共 600 次全部通过，`AGENT_ALREADY_RUNNING` 为 0；trace 显示窗口命中 12 次，12 次都在确认后放行。
+- 依据（修复）：`preflight.py` 的 `_confirmed_status`；`reconcile.py` 的 `_on_confirm_member_observation` 与 `_settle_member_observation`；`delivery/__init__.py` 的 `_on_call_completed` 中 `confirm_observation` 分支；`harness_ports.py` 的 `HarnessPortClient.confirm_member_observation`。
 
 ## KP-282 协调器测试 `test_coordinator_observes_recovered_work_after_reservation_reply_times_out` 在负载下偶发失败：50 ms 应答超时也计入了预留落盘
 
