@@ -14,14 +14,15 @@ _EVENT = _object({
     "state": {"enum": ["active", "revoked"]}, "generation": _GENERATION,
 })
 
-def _spec(name, mutates, parameters):
+def _spec(name, mutates, parameters, *, public_event=False):
     return MethodSpec(
         name=name, owner="daemon.identity", mode="unary", mutates=mutates,
         retry="safe", confirmation="none", audience=("local-operator",), http_exposed=False,
         idempotency=IdempotencySpec(mode="safe", scope="owner-home-device"),
         params_schema=_object(parameters),
         result_schema=_object({"device": _TEXT, "state": {"enum": ["absent", "active", "revoked", "conflict"]},
-                               "scope": {"const": "local"}, "loginGeneration": _GENERATION}),
+                               "scope": {"const": "local"}, "loginGeneration": _GENERATION,
+                               **({"event": _EVENT} if public_event else {})}),
         errors=tuple(MethodError(code=code, description=message) for code, message in (
             (ipc_errors.CALLER_NOT_AUTHORIZED, "A local owner operator with a current bound login is required."),
             (ipc_errors.INVALID_ARGUMENT, "The signed device event or its subject is invalid."),
@@ -31,6 +32,11 @@ def _spec(name, mutates, parameters):
 
 
 APPROVE_DEVICE = _spec("user.device.approve", True, {"event": _EVENT, "loginGeneration": _GENERATION})
+REGISTER_LOCAL_DEVICE = _spec("user.device.registerLocal", True, {
+    "device": {"type": "string", "pattern": "^d\\.[0-9a-f]{32}$"},
+    "keyId": _TEXT, "generation": _GENERATION, "state": {"enum": ["active", "revoked"]},
+    "loginGeneration": _GENERATION,
+}, public_event=True)
 DEVICE_STATUS = _spec("user.device.status", False, {"device": {"type": "string", "pattern": "^d\\.[0-9a-f]{32}$"}})
 
 

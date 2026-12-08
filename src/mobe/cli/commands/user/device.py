@@ -52,3 +52,18 @@ def approve(
         return {"event": event, "loginGeneration": login_generation}
 
     _device_request("user.device.approve", parameters, json_output)
+
+
+@device_app.command("register-local")
+def register_local(
+    device: str,
+    key_id: str = typer.Option(..., "--key-id", help="Expected public key ID from mobe user key status."),
+    generation: int = typer.Option(..., "--generation", min=1, help="Generation of this device membership event."),
+    state: str = typer.Option(..., "--state", help="Explicitly choose active or revoked."),
+    login_generation: int = typer.Option(..., "--login-generation", min=1, help="Generation from user device status."),
+    json_output: bool = typer.Option(False, "--json"),
+):
+    """Sign and approve one membership event for this provisioned local device."""
+    _device_request("user.device.registerLocal", lambda: {
+        "device": device, "state": state, "keyId": key_id, "generation": generation, "loginGeneration": login_generation,
+    }, json_output)

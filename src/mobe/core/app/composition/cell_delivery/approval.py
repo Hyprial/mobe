@@ -16,6 +16,7 @@ from mobe.identity import (
     read_identity_snapshot, read_login_generation,
 )
 from mobe.kernel import DaemonRequestError, PrivateAccessUnsupported, ipc_errors, read_private_file, secure_private_directory, write_private_file_atomic
+from .owner import signed_local_device_event
 from .records import OwnerDeviceRecords
 
 
@@ -91,7 +92,7 @@ def verified_local_registry(app, expected_generation):
         raise HandoffError("local device history is unavailable") from error
 
 
-def _state(app, *, device=None, wire=None, expected_generation=None):
+def _state(app, *, device=None, wire=None, expected_generation=None, nomination=None):
     """Project this home's corroborated state without activating a receiver.
 
     Each signed event is its own idempotency key. A private approval committed
@@ -106,13 +107,14 @@ def _state(app, *, device=None, wire=None, expected_generation=None):
             raise CellError("author-mismatch", "owner writer is unavailable")
         directory = state / "owner-device-approvals"
         event = None
-        if wire is not None:
+        if wire is not None or nomination is not None:
             if expected_generation != generation:
                 raise CellError("login-stale", "login generation changed")
             try:
-                event = DeviceEvent.read(identity, wire)
-            except CellError as error:
-                raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, error.message) from error
+                event = (signed_local_device_event(app, identity, nomination) if nomination is not None
+                         else DeviceEvent.read(identity, wire))
+            except (CellError, HandoffError) as error:
+                raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(error)) from error
             device = event.device
             secure_private_directory(directory, create=not directory.exists())
             path = directory / _approval_name(event)
@@ -121,16 +123,19 @@ def _state(app, *, device=None, wire=None, expected_generation=None):
                 write_private_file_atomic(path, json.dumps(operation, sort_keys=True).encode(), exclusive=True)
         records = _records(fs, directory, identity, event)
         if event is not None:
-            records.append(wire)
-        return {"device": device, "state": records.registry().state(device), "scope": "local",
+            records.append(event.wire())
+        result = {"device": device, "state": records.registry().state(device), "scope": "local",
                 "loginGeneration": generation}
+        if nomination is not None:
+            result["event"] = event.wire()
+        return result
 
 
 def local_device_state(app, params):
     try:
         return _state(
             app, device=params.get("device"), wire=params.get("event"),
-            expected_generation=params.get("loginGeneration"),
+            expected_generation=params.get("loginGeneration"), nomination=params if "keyId" in params else None,
         )
     except CellError as error:
         if error.code == "login-stale":

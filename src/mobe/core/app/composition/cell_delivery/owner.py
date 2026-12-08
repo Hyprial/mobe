@@ -10,6 +10,7 @@ from mobe.core.app.user_key.ipc import signer_for
 from mobe.core.domain.cells.codec import decode, encode
 from mobe.core.domain.cells.kinds.user.interface import (
     HandoffJournal,
+    DeviceEvent,
     DeviceReceiver,
     DeviceRegistry,
     ReceivingDevice,
@@ -41,6 +42,14 @@ def local_signing_identity(app):
         record.public_key,
         record.private_key,
     )
+
+
+def signed_local_device_event(app, identity, nomination):
+    """Prove possession for one operator-nominated local device membership event."""
+    device, keys = local_signing_identity(app)
+    if device != nomination["device"] or keys[0] != nomination["keyId"]:
+        raise HandoffError("requested device and key must match the provisioned local device")
+    return DeviceEvent.sign(identity, device, nomination["generation"], nomination["state"], *keys)
 
 
 @dataclass(frozen=True, slots=True)
