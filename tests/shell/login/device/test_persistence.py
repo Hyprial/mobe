@@ -160,14 +160,14 @@ def test_t12_refresh_interleaved_with_a_login_never_rolls_the_generation_back(
     """A login commits generation N+1 while a refresh (read at N) is on the
     wire: the rotated token is discarded, not written over the new identity."""
 
-    from mobe.core.app.login import flow as login_flow
+    from mobe.core.domain.cells.kinds.user.onboarding.credentials.oidc import OidcClient
 
     home = _home(tmp_path)
     path = credential_path({"MOBE_HOME": str(home)}, mobe_home=home)
     with fake_oidc() as server:
         _seed_credential(home, server.issuer)
         first = read_login_credential({"MOBE_HOME": str(home)}, mobe_home=home)
-        real_request = login_flow._request_json
+        real_request = OidcClient.request_json
 
         def request_while_a_login_commits(*args: object, **kwargs: object):
             answer = real_request(*args, **kwargs)
@@ -179,7 +179,7 @@ def test_t12_refresh_interleaved_with_a_login_never_rolls_the_generation_back(
                 path.write_text(json.dumps(record), encoding="utf-8")
             return answer
 
-        monkeypatch.setattr(login_flow, "_request_json", request_while_a_login_commits)
+        monkeypatch.setattr(OidcClient, "request_json", request_while_a_login_commits)
         with pytest.raises(LoginError) as raised:
             refresh_access_token(
                 _profile_for(server),

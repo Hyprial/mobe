@@ -186,6 +186,7 @@
 | KP-205 | 已接受但未完成的 stop 用例偶发未呈现 `stopping` | 修复候选，本机通过，待托管 Gate |
 | KP-210 | 双节点会话读取测试中，第二节点显式加入并推进一个扫描周期后，会话列表偶发为空 | 暂不修，根因 UNKNOWN，保留断言并在复现时取证 |
 | KP-211 | POSIX 上只改 `HOME` 跑 pytest，服务单元保护检查仍会枚举宿主账号的服务目录 | 已用夹具 home 隔离，本机与托管 Windows 红绿通过，待晋级 |
+| KP-212 | `org.join` 不验证加入者的 OIDC 身份：加入证明的两端已实现，尚未接线；权威端比较的是自报的 owner | 已分期（Org Cell C 片接线，依赖 UID 邀请栈）；接线前只把邀请发给可信设备 |
 | KP-216 | org join 重试用例偶发在重试之前就抛出 `not-a-member: supplier went offline` | 已修（(b) 产品修复；(a) 用例不再依赖真实时钟） |
 | KP-218 | OrgFS 远端准入契约测试 `_pair` 偶发 `no-holder-online`：首次 join 可能赶在 owner 的空间同步建立之前 | 暂不修，候选机理与 KP-283 同类、未证；机理验证排在 KP-210 之后，再出现时取证 |
 | KP-223 | 跨设备模型服务授权依赖 Magpie 授权方在转发路径上严格鉴权，撤销与到期能否生效未证明 | 已关闭（负责人 2026-12-07：模型服务的授权由 mobe service grant 负责，Magpie key 不作授权边界，不需要上游约定；已知后果见正文） |
@@ -208,6 +209,8 @@
 | KP-270 | 登录刷新在锁外读凭据、发请求，并发两次会重放同一 refresh token | 修复中（本 PR：读→请求→写回整段持身份事务锁） |
 | KP-271 | issuer 已轮换但应答未写回时，本机留着旧 refresh token | 修复中（本 PR：刷新意图 + 请求预算与短链展示解耦） |
 | KP-274 | daemon 换代后重放登出会新开一次登出 | 已修复（登出 `operationKey` 跨代返回既有结果） |
+| KP-275 | CLI 进程内仍有 OIDC 刷新（`mobe org member invite` 的短链） | 待修（另起 ⑤ 迁入 daemon） |
+| KP-276 | 设备 tailnet 重试测试 `test_post_send_interrupt_…[KeyboardInterrupt-retire]` 偶发 `AUTHORITY_UNAVAILABLE`：夹具登记阶段对本机假 authority 的 TLS 握手未在 1 s 内完成 | 暂不修，只登记（t1rd 2026-12-08）；机理未查，再出现时取证 |
 | KP-280 | 隔离 `HOME` 下 `mobe doctor` 恒为退出码 1：`daemon-service` 按契约报 `service-account-home-mismatch` | 不修（按契约设计；隔离环境按 `--json` 的逐项检查判定） |
 | KP-281 | 交互式 Codex 成员刚退出就恢复，偶发 `AGENT_ALREADY_RUNNING`：harness actor 先发应答、后发布状态投影 | 已修复（预检看到同成员 running 时先确认观测；原因已更正，见条目） |
 | KP-282 | 协调器测试 `…_after_reservation_reply_times_out` 在负载下偶发失败：50 ms 应答超时也计入了预留落盘 | 已修复（只改测试：应答计时从预留提交之后开始） |
@@ -2224,6 +2227,19 @@
 - 实测：Windows 托管红验 `47496386253` 出现 15 项缺少 pywin32 常量的 setup ERROR。绿验 `47497506939` 为 15 PASS、6 项 POSIX 符号链接用例按预期跳过、零 ERROR。#275 首个 Windows smoke `47500269180` 五项作业均通过。
 - 负责人：core-restructure 线。
 
+## KP-212 `org.join` 不验证加入者的 OIDC 身份（加入证明已有端口，尚未接线）
+
+- 现象（行号按 dev `5eee8d9f28`）：
+  - 加入证明两端都已实现，但没有产品调用方。成员端是 `mint_org_join_proof`（`src/mobe/core/domain/cells/kinds/user/onboarding/credentials/mint.py:183`；`IdentityCredentialService.mint_org_join_proof` 只是转发，本身也没有调用方）。权威端是 `verify_org_join_proof`（`src/mobe/core/domain/cells/kinds/org/network/join/proof/proof.py:228`）、`serving_principal`（`src/mobe/core/app/identity/org_join/principal.py:67`）和 `issuer_keys_source`（`src/mobe/core/app/identity/jwks/__init__.py:97`）。`src/` 里对它们只有定义、包内导出和文档引用。
+  - `invite-redeem` 帧只有 `operationId` 和 `invite`（`src/mobe/core/edge/services/forwarding/membership/migration.py:181`）。Go 侧 `RedeemParams`（`sidecar/mobe-tailcat/internal/membership/types.go:170`）只有 `operationId`、`invite` 和 `clientPublicByServer`，没有证明字段。
+  - 原来的 claims 检查 `validate_oidc_join`（`src/mobe/core/domain/cells/kinds/org/org_directory/invite.py:390`）还在，但只剩导出，没有调用点。
+- 影响：权威端兑换邀请时，设备密钥是密码学绑定的：`sidecar/mobe-tailcat/internal/membership/operations.go:500` 要求帧里的 `clientPublicByServer[本端 serverPublic]` 等于对端的连接公钥。但同一处理中 `operations.go:462` 的 `s.Owner != invite.Owner` 比较的是发送方自报的 owner 字符串，没有绑定已验证的 OIDC 主体。因此真实 daemon 的 `org.join` 不登录也能成功，持有邀请的设备可以用邀请上的 owner 加入。`tests/daemon/org/test_org_join_identity.py:360` 的 xfail `test_another_identity_declaring_itself_the_invitee_is_refused` 记录的就是这个缺口：加入者的身份是自声明的。
+- 规避：只把邀请发给可信设备。接线之前，邀请本身就是唯一的准入凭证。
+- 决定：已分期，不是遗漏。接线在 Org Cell 的 C 片：成员端 `org.join` 调 mint，证明分两跳写入帧，权威端 handler 调 `verify_org_join_proof` 和 `serving_principal`。C 片依赖 UID 邀请栈：旧式邀请没有 org 绑定和目标 uid，权威端没有可写入的 UID 席位；只接旧式邀请时，验签只能证明加入者在该 issuer 有有效登录，绑定不到 org、邀请或席位。接线后 mint 固定用客户端 `mobe`，本机登录的客户端必须与之一致，见 KP-272。
+- 依据：上面列出的定义与调用点；`tests/daemon/org/test_org_join_identity.py` 的 xfail。
+- 实测：E2E-025（`contract/e2e/run-tailcat-org-invite-join.py`）在 loopback 上不登录即可加入，PASS。staging 验收按现状记录：该提交上未实现已验证的加入身份。
+- 负责人：Org Cell 线。
+
 ## KP-216 org join 重试用例偶发在重试之前就抛出 `not-a-member: supplier went offline`
 
 - 用例 `tests/daemon/orgfs/join/test_supplier_presence.py::test_org_join_retries_mid_page_presence_loss_without_half_joined_state[callbacks-incomplete-2]`。
@@ -2650,8 +2666,9 @@
 - 现象：成员端加入证明 mint（`IdentityCredentialService.mint_org_join_proof`）固定以客户端 `mobe` 发 refresh grant，因为权威端只接受 `aud == "mobe"` 的 id_token。本机若仍是旧客户端 `hyprial-cli` 签发的 refresh token，issuer 回 `invalid_grant`（客户端不符），mint 报 `NotLoggedIn`（`JOIN_NOT_LOGGED_IN`）。
 - 影响：该设备不能加入 org，直到重新登录。不会掉线：BetterAuth 1.7.28 在客户端不符时于吊销 refresh 族之前就拒绝（只读 dist 源码确认，未实测），本机其他用旧 token 的功能不受影响。
 - 规避：执行一次 `mobe login`，换成 `mobe` 客户端签发的凭据。
-- 决定：不修，不写兼容代码（t1rd 2026-12-07，符合 owner「不写迁移代码」原则）。合并两个 OIDC 客户端（身份线步骤 ④）后此情况消失。
+- 决定：不修，不写兼容代码（t1rd 2026-12-07，符合 owner「不写迁移代码」原则）。合并两个 OIDC 客户端（身份线步骤 ④）后两条路径同样要求重新登录，修复仍是 `mobe login`：CLI 刷新用 profile 的 `client_id`，mint 用固定的 `mobe`，旧 `hyprial-cli` 凭据在两条路径上都会被拒（t1rd 2026-12-08 Q4）。
 - 依据：`tests/daemon/identity/org_join_mint/test_mint_errors.py` 覆盖 4xx 拒绝映射为 `NotLoggedIn` 且不触发整族吊销。
+- 关联：KP-212。加入证明接线前 `org.join` 不调 mint，本条只在接线后才影响加入；接线后本机登录的客户端须为 `mobe`。
 - 负责人：User Cell 身份线。
 
 ## KP-273 凭据包的 OIDC 客户端跟随重定向，重定向目标的令牌应答可能被写回本机登录
@@ -2659,8 +2676,8 @@
 - 现象：`core/domain/cells/kinds/user/onboarding/credentials/oidc.py` 的 `OidcClient` 用 urllib 默认 opener，discovery、device 与 token/refresh 请求都会跟随 3xx。issuer 源若返回重定向，目标的应答只要能解析，就会被当成 issuer 的应答：discovery 文档可被替换；成员端加入证明 mint 的 refresh 请求被 302 后，urllib 改用 GET 访问目标，目标给出的 `refresh_token` 会经单飞写回 `secrets/login.json`（org-cell 发现，2026-12-08 用本机假 issuer 复现：mint 访问了重定向目标）。
 - 影响：本机登录被换成不可用或外来的 refresh token，之后刷新失败或要求重新登录。旧版 CLI 登录客户端（`core/app/login/oidc.py`）早已以 `follow_redirects=False` 打开，CLI 刷新不受影响；受影响的是 daemon 内经身份凭据服务的 mint 与设备码登录。
 - 规避：无需用户操作；修复前 issuer 源不应返回重定向。
-- 决定：已修复（t1rd 2026-12-08）。`OidcClient` 一律不跟随重定向，3xx 报 `ISSUER_UNREACHABLE`，重定向目标不会被访问。token 请求收到 3xx 时按「结果未知」处理：refresh 意图保留，下次刷新报 `REFRESH_INTERRUPTED` 要求重新登录（与 KP-271 一致）。「验签前写回轮换值」保持不变：issuer 一旦轮换，旧值在服务端已作废，不写回只会丢掉登录；理由写在 `credentials/mint.py` 文件头。成员端 mint 在 refresh 意图已落盘后失败（token 3xx、5xx、超时、应答丢失）时，首次即报 `NotLoggedIn("relogin-required")` 要求重新登录，不再先报「稍后重试」：依据 KP-271 的意图语义，下一次必是 `REFRESH_INTERRUPTED`（t1rd 2026-12-08）；意图未落盘的失败（discovery 失败含 3xx、连不上、锁忙）仍是 `IssuerUnavailable`。
-- 依据：`tests/daemon/identity/oidc_client/test_no_redirect.py`：discovery 与 token 请求遇 302 都报错且重定向目标未被访问；mint 经 token 端点 302 时失败，本机 refresh 仍是原值。修复前三条按断言失败。mint 映射见 `tests/daemon/identity/org_join_mint/test_mint_errors.py` 的 `test_token_redirect_is_relogin_required`、`test_token_timeout_is_relogin_required`、`test_server_error_is_relogin_required`、`test_lost_answer_is_never_replayed` 与 `test_discovery_redirect_is_issuer_unavailable`。
+- 决定：已修复（t1rd 2026-12-08）。`OidcClient` 一律不跟随重定向，3xx 报 `ISSUER_UNREACHABLE`，重定向目标不会被访问。token 请求收到 3xx 时按「结果未知」处理：refresh 意图保留，下次刷新报 `REFRESH_INTERRUPTED` 要求重新登录（与 KP-271 一致）。「验签前写回轮换值」保持不变：issuer 一旦轮换，旧值在服务端已作废，不写回只会丢掉登录；理由写在 `credentials/mint.py` 文件头。成员端 mint 在 refresh 意图已落盘后失败（token 3xx、5xx、超时、应答丢失）时，首次即报 `NotLoggedIn("relogin-required")` 要求重新登录，不再先报「稍后重试」：依据 KP-271 的意图语义，下一次必是 `REFRESH_INTERRUPTED`（t1rd 2026-12-08）；意图未落盘的失败（discovery 失败含 3xx、连不上、锁忙）仍是 `IssuerUnavailable`。CLI 刷新也已走同一客户端（步骤 ④ 删除了旧 CLI 客户端，t1rd 2026-12-08 Q1），3xx 同样报 `ISSUER_UNREACHABLE`。
+- 依据：`tests/daemon/identity/oidc_client/test_no_redirect.py`：discovery 与 token 请求遇 302 都报错且重定向目标未被访问；mint 经 token 端点 302 时失败，本机 refresh 仍是原值。修复前三条按断言失败。CLI 刷新见 `tests/shell/login/oidc_merge/test_refresh_redirect.py`。mint 映射见 `tests/daemon/identity/org_join_mint/test_mint_errors.py` 的 `test_token_redirect_is_relogin_required`、`test_token_timeout_is_relogin_required`、`test_server_error_is_relogin_required`、`test_lost_answer_is_never_replayed` 与 `test_discovery_redirect_is_issuer_unavailable`。
 - 负责人：User Cell 身份线。
 
 ## KP-284 cli-blackbox 的 live doctor 检查只认三态与退出码 0/1，产品 doctor 有第四态 `unknown` 与退出码 10
@@ -2702,6 +2719,24 @@
 - 决定：已修复（t1rd 2026-12-08）。登出的 `operationKey` 已有终态，或记录的吊销已为 `attempted` 及之后的值时，不论 `transport_generation`，都返回该记录的既有结果，不报 `STALE_DAEMON_GENERATION`，不新开登出，不再吊销。只放宽登出；其他操作换代后仍报 `STALE_DAEMON_GENERATION`。bootstrap 路径改为经 journal 按 key 恢复。
 - 依据：`tests/daemon/onboarding/logout_revocation/test_cross_generation.py`：serving→serving、bootstrap→bootstrap、serving→bootstrap（共用 `state_dir`）三种换代重放都返回原回执且吊销计数为 1；两个崩溃点（吊销已返回后删除凭据时、吊销 POST 发出后写回结果前）重放分别返回 `revoked` 与 `unreachable`；非登出操作的换代拒绝保持不变。修复前跨代重放用例因 `STALE_DAEMON_GENERATION` 失败。
 - 负责人：User Cell 身份线。
+
+## KP-275 CLI 进程内仍有 OIDC 刷新（`mobe org member invite` 的短链）
+
+- 现象：`mobe org member invite` 生成短链时，CLI 进程经 `core/app/invites/shortlink.py` 调 `core/app/login/flow.py::refresh_access_token`，在 CLI 进程里读本机凭据，并向 issuer 发 discovery 与 refresh grant。步骤 ④ 之后它用的是身份凭据服务里唯一的 OIDC 客户端，但仍在 CLI 进程里运行。登录、重登、登出、mint 与吊销都已是 daemon 操作。
+- 影响：与「daemon 拥有业务逻辑，CLI 只请求与呈现」的裁定不一致。CLI 进程需要读凭据和访问 issuer；代理由 CLI 自己的环境推导，而不是 daemon 的环境；刷新在后台线程跑，CLI 退出时最多再等 30 s（KP-271）。
+- 规避：无需用户操作。刷新仍持身份事务锁、写刷新意图，与 daemon 内的刷新互斥，不会重放同一 refresh token（KP-270、KP-271）。
+- 决定：另起 ⑤ 迁入 daemon（t1rd 2026-12-08）：新增 daemon 方法并同步契约，CLI 改为请求。④ 只登记现状。
+- 依据：施工图 ④ 的 Q3 裁定；调用链 `cli/commands/org/member/commands.py` → `shortlink.py::_access_token` → `flow.refresh_access_token`。
+- 负责人：BA 身份线。
+
+## KP-276 设备 tailnet 重试测试 `test_post_send_interrupt_…[KeyboardInterrupt-retire]` 偶发 `AUTHORITY_UNAVAILABLE`：夹具登记阶段对本机假 authority 的 TLS 握手未在 1 s 内完成
+
+- 现象：dev push gate `20605f4246`（run 47955299727，job 147103616799，pytest 分片 3，Linux）上，`tests/identity/devices/tailnet/discard/test_retry.py::test_post_send_interrupt_preserves_unknown_and_material_then_exactly_recovers[KeyboardInterrupt-retire]` 失败，报 `TransportClientError: AUTHORITY_UNAVAILABLE`。失败发生在夹具 `operation_authority` 的 `enroll_ready` 里，被测的中断场景还没开始：`client/http.py::_exchange` 对本机假 authority（`https://127.0.0.1:<随机端口>`，各超时 1 s）做 TLS 握手时抛 `ssl.SSLError`/`OSError`/`ValueError`，按 `OUTCOME_NOT_SENT` 报不可用。该分片结果 `1 failed, 8118 passed, 15 skipped`。
+- 影响：只影响测试。产品在握手失败时按「未发送、可重试」报不可用，行为符合设计。gate 偶发变红。
+- 规避：重跑失败作业。同一 SHA 上 run 47955299727 第 2 次尝试重跑失败作业后通过。
+- 决定：暂不修，只登记（t1rd 2026-12-08）。机理未查：候选是负载下本机 TLS 握手超过 1 s 的夹具超时，未证。再出现时取证（握手耗时、分片负载）。
+- 依据：本机对照（dev `b2dd9c718b`，Darwin arm64）：整文件串行 20 遍、`-n 4` 10 遍，30/30 全部 `20 passed`，未复现。CI 日志的调用栈：`operation_authority` → `enroll_ready` → `workflow.enroll` → `http.request_certificate` → `_exchange`（`client/http.py:350`）。
+- 负责人：BA 身份线（设备/tailnet）。登记人：t257（2026-12-08，t1rd 转来）。
 
 ## KP-289 `mobe doctor` 有 3 条既有 action 的 `command` 把日志路径写死为 `~/.mobe/state/logs/daemon.jsonl`
 
