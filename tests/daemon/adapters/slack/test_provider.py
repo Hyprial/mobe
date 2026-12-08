@@ -23,7 +23,7 @@ from mobe.core.edge.adapters.platform.slack import (
     SlackOnboarding,
     SlackSocketRuntime,
 )
-from mobe.core.edge.adapters.platform.common.transport import (
+from mobe.core.runtime.ports import (
     HttpEffectObservation,
     HttpEffectState,
     HttpRequestPhase,

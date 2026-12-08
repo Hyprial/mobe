@@ -19,7 +19,11 @@ from mobe.core.runtime.ports import (
     freeze_json_v1,
 )
 
-from .types import NativeMediaScope, SealedNativeMedia
+from mobe.core.runtime.ports import (
+    NativeMediaDenied,
+    NativeMediaScope,
+    SealedNativeMedia,
+)
 
 
 SCHEMA_VERSION = 1
@@ -27,10 +31,6 @@ _FORBIDDEN_KEY = re.compile(
     r"(?:url|uri|path|secret|token|credential|cookie|authorization)", re.IGNORECASE
 )
 _FORBIDDEN_VALUE = re.compile(r"^(?:https?://|file://|/|~[/\\])", re.IGNORECASE)
-
-
-class NativeMediaDenied(ValueError):
-    pass
 
 
 class _SealedByteStream:
@@ -361,7 +361,6 @@ class SealedNativeMediaAuthority:
 
 
 __all__ = [
-    "NativeMediaDenied",
     "SCHEMA_VERSION",
     "SealedNativeMediaAuthority",
 ]

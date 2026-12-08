@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 
-from mobe.core.runtime.ports import FrozenJsonV1
+from ..values import FrozenJsonV1
 
 
 class HttpRequestPhase(StrEnum):

@@ -9,10 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mobe.core.edge.adapters.platform.common.transport import (
-    WebSocketCloseObservation,
-    WebSocketCloseOrigin,
-)
+from mobe.core.runtime.ports import WebSocketCloseObservation, WebSocketCloseOrigin
 from mobe.core.runtime.ports.platform import (
     HydratedEvent,
     OnboardingAttempt,

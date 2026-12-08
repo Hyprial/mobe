@@ -9,13 +9,11 @@ import re
 from collections.abc import Mapping
 from typing import Protocol
 
-from mobe.core.edge.adapters.platform.common.transport import (
-    HttpEffectState,
-    NativeMediaScope,
-    SealedNativeMediaAuthority,
-)
 from mobe.core.runtime.ports import (
     AdapterInstanceRef,
+    HttpEffectState,
+    NativeMediaAuthority,
+    NativeMediaScope,
     AuthorizedByteStream,
     NativeTargetResolution,
     OperationNode,
@@ -87,7 +85,7 @@ class TelegramMedia:
     def __init__(
         self,
         transport: HttpxTelegramTransport,
-        authority: SealedNativeMediaAuthority,
+        authority: NativeMediaAuthority,
         scope_resolver: TelegramMediaScopeResolver,
         credentials: TelegramCredentialResolver,
         receiver_ref: str,
@@ -96,8 +94,8 @@ class TelegramMedia:
     ) -> None:
         if not isinstance(transport, HttpxTelegramTransport):
             raise TypeError("transport must be HttpxTelegramTransport")
-        if not isinstance(authority, SealedNativeMediaAuthority):
-            raise TypeError("authority must be SealedNativeMediaAuthority")
+        if not isinstance(authority, NativeMediaAuthority):
+            raise TypeError("authority must be NativeMediaAuthority")
         if not receiver_ref:
             raise ValueError("receiver_ref is required")
         if not isinstance(instance, AdapterInstanceRef):

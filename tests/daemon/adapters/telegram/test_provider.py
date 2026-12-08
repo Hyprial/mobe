@@ -27,7 +27,7 @@ from mobe.core.edge.adapters.platform.telegram import (
 )
 from mobe.core.edge.adapters.platform.telegram.errors import TelegramPollRetry
 from mobe.core.edge.adapters.platform.telegram.transport import TelegramSendOutcome
-from mobe.core.edge.adapters.platform.common.transport import (
+from mobe.core.runtime.ports import (
     HttpEffectObservation,
     HttpEffectState,
     HttpRequestPhase,

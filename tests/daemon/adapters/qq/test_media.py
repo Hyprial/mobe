@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mobe.core.edge.adapters.platform.common.transport import NativeMediaScope
+from mobe.core.runtime.ports import NativeMediaScope
 from mobe.core.runtime.ports.platform import (
     AudienceSnapshot,
     ChatRef,

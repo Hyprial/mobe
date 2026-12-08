@@ -12,9 +12,10 @@ from types import SimpleNamespace
 import pytest
 
 from mobe.core.edge.adapters.platform.common.transport import (
-    NativeMediaDenied,
+    HttpxTransportEffects,
     SealedNativeMediaAuthority,
 )
+from mobe.core.runtime.ports import NativeMediaDenied
 from mobe.core.runtime.ports.platform import (
     AuthorizedChatTarget,
     AudienceSnapshot,
@@ -234,6 +235,7 @@ async def _media_harness(
         cdn_allow_private_addresses=True,
     )
     transport = DiscordGatewayTransport(
+        effects=HttpxTransportEffects(),
         policy=policy, request_timeout=2.0, ws_open_timeout=1.0, ws_close_timeout=1.0
     )
     await transport.authenticate(SimpleNamespace(bot_token="discord-bot-token"))
@@ -341,6 +343,7 @@ def test_multipart_global_429_fences_following_text_on_same_bundle(
             SealedNativeMediaAuthority(tmp_path / "shared-rate.db", max_blob_bytes=1 << 20)
         )
         transport = DiscordGatewayTransport(
+            effects=HttpxTransportEffects(),
             policy=DiscordEndpointPolicy(
                 rest_base_url=base,
                 gateway_hosts=("127.0.0.1",),
@@ -552,7 +555,7 @@ def test_fetch_opens_only_common_sealed_bytes_and_cross_scope_denies(
             assert sealed.sha256 == hashlib.sha256(body).hexdigest()
             assert sealed.media_type == "text/plain"
 
-            from mobe.core.edge.adapters.platform.common.transport import NativeMediaScope
+            from mobe.core.runtime.ports import NativeMediaScope
 
             wrong = NativeMediaScope(
                 owner_principal="principal-1",
@@ -601,7 +604,7 @@ def test_capture_rejects_caller_urls_and_untrusted_hosts(
                     max_bytes=1024,
                     url=loopback_url,  # type: ignore[call-arg]
                 )
-            production = DiscordGatewayTransport()
+            production = DiscordGatewayTransport(effects=HttpxTransportEffects())
             production_media = DiscordMedia(
                 transport=production,
                 authority=harness.authority,  # type: ignore[arg-type]
@@ -662,7 +665,11 @@ def test_capture_validates_size_redirects_and_private_addresses(
             cdn_schemes=("http",),
             cdn_allow_private_addresses=True,
         )
-        transport = DiscordGatewayTransport(policy=policy, request_timeout=2.0)
+        transport = DiscordGatewayTransport(
+            effects=HttpxTransportEffects(),
+            policy=policy,
+            request_timeout=2.0,
+        )
         private_transport: DiscordGatewayTransport | None = None
         authority = CountingAuthority(
             SealedNativeMediaAuthority(tmp_path / "media.db", max_blob_bytes=1 << 20)
@@ -721,6 +728,7 @@ def test_capture_validates_size_redirects_and_private_addresses(
                 cdn_schemes=("http",),
             )
             private_transport = DiscordGatewayTransport(
+                effects=HttpxTransportEffects(),
                 policy=private_policy, request_timeout=2.0
             )
             private_media = DiscordMedia(

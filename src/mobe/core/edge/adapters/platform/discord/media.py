@@ -11,13 +11,11 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
-from ..common.transport import (
-    NativeMediaDenied,
-    NativeMediaScope,
-    SealedNativeMediaAuthority,
-)
 from mobe.core.runtime.ports import (
     AuthorizedByteStream,
+    NativeMediaAuthority,
+    NativeMediaDenied,
+    NativeMediaScope,
     NativeTargetResolution,
     OperationNode,
     PartSubmission,
@@ -80,7 +78,7 @@ class DiscordMedia:
         self,
         *,
         transport: DiscordGatewayTransport,
-        authority: SealedNativeMediaAuthority,
+        authority: NativeMediaAuthority,
         scope: DiscordMediaScopeFacts,
         scope_resolver: ScopeResolver | None = None,
     ) -> None:

@@ -93,6 +93,26 @@ from .platform.receipts import (
     reconcile_part_indexes,
     retry_part_indexes,
 )
+from .platform.transport.effects import (
+    HttpEffectAttempt,
+    NativeMediaAuthority,
+    NativeMediaDenied,
+    PlatformTransportEffects,
+    TransportResourcePort,
+)
+from .platform.transport.types import (
+    HttpAccepted,
+    HttpEffectObservation,
+    HttpEffectState,
+    HttpRequestPhase,
+    NativeMediaScope,
+    ResourceCloseOutcome,
+    ResourceCloseState,
+    SealedNativeMedia,
+    WebSocketCloseObservation,
+    WebSocketCloseOrigin,
+    WebSocketLocalClose,
+)
 from .storage import (
     SpaceAdmissionSnapshot,
     SpaceMember,
@@ -253,4 +273,20 @@ __all__ = [
     "derive_target_receipt",
     "reconcile_part_indexes",
     "retry_part_indexes",
+    "HttpAccepted",
+    "HttpEffectAttempt",
+    "HttpEffectObservation",
+    "HttpEffectState",
+    "HttpRequestPhase",
+    "NativeMediaAuthority",
+    "NativeMediaDenied",
+    "NativeMediaScope",
+    "PlatformTransportEffects",
+    "ResourceCloseOutcome",
+    "ResourceCloseState",
+    "SealedNativeMedia",
+    "TransportResourcePort",
+    "WebSocketCloseObservation",
+    "WebSocketCloseOrigin",
+    "WebSocketLocalClose",
 ]

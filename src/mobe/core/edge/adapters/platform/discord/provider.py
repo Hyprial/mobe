@@ -10,13 +10,11 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Protocol
 
-from ..common.transport import (
+from mobe.core.runtime.ports import (
+    AdapterCloseOutcome,
     HttpEffectState,
     ResourceCloseState,
     WebSocketCloseOrigin,
-)
-from mobe.core.runtime.ports import (
-    AdapterCloseOutcome,
     AdapterHealth,
     AdapterInstanceRef,
     CapabilityFactV1,

@@ -25,7 +25,7 @@ ADAPTER_SOURCE_PROVIDER_LINES: tuple[tuple[str, str], ...] = (
     ('src/mobe/core/edge/adapters/platform/common/transport/media.py', '            scope.provider,'),
     ('src/mobe/core/edge/adapters/platform/common/transport/media.py', '    """A byte authority, not a delivery ledger or provider URL cache."""'),
     ('src/mobe/core/edge/adapters/platform/common/transport/media.py', '"""Durable SQLite authority for sealed provider-native media bytes."""'),
-    ('src/mobe/core/edge/adapters/platform/common/transport/types.py', '    provider: str'),
+    ('src/mobe/core/runtime/ports/platform/transport/types.py', '    provider: str'),
     ('src/mobe/core/runtime/ports/platform/__init__.py', '        provider = _EXPORTS[name]'),
     ('src/mobe/core/runtime/ports/platform/__init__.py', '    return getattr(provider, name)'),
     ('src/mobe/core/runtime/ports/platform/intents.py', '    """Validate the closed intent discriminator and reject provider-native targets."""'),

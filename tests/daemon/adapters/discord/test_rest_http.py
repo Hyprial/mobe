@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mobe.core.edge.adapters.platform.common.transport import HttpEffectState
+from mobe.core.runtime.ports import HttpEffectState
 from mobe.core.edge.adapters.platform.discord import (
     DiscordEndpointPolicy,
     DiscordGatewayRuntime,
@@ -18,6 +18,7 @@ from mobe.core.edge.adapters.platform.discord import (
     discord_nonce,
 )
 from mobe.core.runtime.ports.platform import freeze_json_v1
+from mobe.core.edge.adapters.platform.common.transport import HttpxTransportEffects
 
 from .support import (
     Credentials,
@@ -74,6 +75,7 @@ class RestHarness:
             gateway_schemes=("ws",),
         )
         self.transport = DiscordGatewayTransport(
+            effects=HttpxTransportEffects(),
             policy=policy,
             request_timeout=0.4,
             ws_open_timeout=1.0,

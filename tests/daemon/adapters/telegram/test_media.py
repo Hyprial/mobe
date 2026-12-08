@@ -8,10 +8,10 @@ from types import SimpleNamespace
 import pytest
 
 from mobe.core.edge.adapters.platform.common.transport import (
-    NativeMediaDenied,
-    NativeMediaScope,
+    HttpxTransportEffects,
     SealedNativeMediaAuthority,
 )
+from mobe.core.runtime.ports import NativeMediaDenied, NativeMediaScope
 from mobe.core.runtime.ports.platform import (
     AdapterInstanceRef,
     AuthorizedChatTarget,
@@ -165,7 +165,10 @@ def test_capture_refreshes_file_path_and_seals_only_authorized_bytes(tmp_path: P
         )
         scopes = _Scopes()
         async with LocalHttpServer(handler) as server:
-            transport = HttpxTelegramTransport(api_base_url=server.base_url)
+            transport = HttpxTelegramTransport(
+                effects=HttpxTransportEffects(),
+                api_base_url=server.base_url,
+            )
             media = TelegramMedia(
                 transport, authority, scopes, _Credentials(), "receiver:telegram",
                 _instance(), "123456",
@@ -217,7 +220,10 @@ def test_capture_rejects_raw_urls_traversal_and_size_forgery(
             tmp_path / f"{reason}.sqlite3", max_blob_bytes=20 * 1024 * 1024
         )
         async with LocalHttpServer(handler) as server:
-            transport = HttpxTelegramTransport(api_base_url=server.base_url)
+            transport = HttpxTelegramTransport(
+                effects=HttpxTransportEffects(),
+                api_base_url=server.base_url,
+            )
             media = TelegramMedia(
                 transport, authority, _Scopes(), _Credentials(), "receiver:telegram",
                 _instance(), "123456",
@@ -245,7 +251,10 @@ def test_upload_preserves_thread_and_reply_and_does_not_close_stream(tmp_path: P
             tmp_path / "upload.sqlite3", max_blob_bytes=20 * 1024 * 1024
         )
         async with LocalHttpServer(handler) as server:
-            transport = HttpxTelegramTransport(api_base_url=server.base_url)
+            transport = HttpxTelegramTransport(
+                effects=HttpxTransportEffects(),
+                api_base_url=server.base_url,
+            )
             media = TelegramMedia(
                 transport, authority, _Scopes(), _Credentials(), "receiver:telegram",
                 _instance(), "123456",
@@ -284,7 +293,10 @@ def test_upload_rejects_foreign_sealed_scope_before_any_effect(
         )
         credentials = _Credentials()
         async with LocalHttpServer(handler) as server:
-            transport = HttpxTelegramTransport(api_base_url=server.base_url)
+            transport = HttpxTelegramTransport(
+                effects=HttpxTransportEffects(),
+                api_base_url=server.base_url,
+            )
             media = TelegramMedia(
                 transport, authority, _Scopes(), credentials, "receiver:telegram",
                 _instance(), "123456",
@@ -322,7 +334,10 @@ def test_upload_rejects_foreign_target_scope_before_any_effect(
         )
         credentials = _Credentials()
         async with LocalHttpServer(handler) as server:
-            transport = HttpxTelegramTransport(api_base_url=server.base_url)
+            transport = HttpxTelegramTransport(
+                effects=HttpxTransportEffects(),
+                api_base_url=server.base_url,
+            )
             media = TelegramMedia(
                 transport, authority, _Scopes(), credentials, "receiver:telegram",
                 _instance(), "123456",
@@ -357,7 +372,10 @@ def test_upload_valid_control_still_reaches_exactly_one_effect_round(
         )
         credentials = _Credentials()
         async with LocalHttpServer(handler) as server:
-            transport = HttpxTelegramTransport(api_base_url=server.base_url)
+            transport = HttpxTelegramTransport(
+                effects=HttpxTransportEffects(),
+                api_base_url=server.base_url,
+            )
             media = TelegramMedia(
                 transport, authority, _Scopes(), credentials, "receiver:telegram",
                 _instance(), "123456",
@@ -375,3 +393,31 @@ def test_upload_valid_control_still_reaches_exactly_one_effect_round(
         authority.close()
 
     asyncio.run(scenario())
+
+
+def test_media_authority_is_checked_by_shape_not_by_class() -> None:
+    class _Shaped:
+        def seal(self, **kwargs: object) -> object: ...
+        def resolve(self, source: object, *, scope: object) -> object: ...
+        def open(self, source: object, *, scope: object, max_bytes: int) -> object: ...
+        def close(self) -> None: ...
+
+    class _MissingClose:
+        def seal(self, **kwargs: object) -> object: ...
+        def resolve(self, source: object, *, scope: object) -> object: ...
+        def open(self, source: object, *, scope: object, max_bytes: int) -> object: ...
+
+    transport = HttpxTelegramTransport(
+        effects=HttpxTransportEffects(), api_base_url="http://127.0.0.1:1"
+    )
+    media = TelegramMedia(
+        transport, _Shaped(), _Scopes(), _Credentials(), "receiver:telegram",
+        _instance(), "123456",
+    )
+    assert media.transport is transport
+    for authority in (object(), _MissingClose()):
+        with pytest.raises(TypeError, match="authority must be NativeMediaAuthority"):
+            TelegramMedia(
+                transport, authority, _Scopes(), _Credentials(), "receiver:telegram",
+                _instance(), "123456",
+            )
