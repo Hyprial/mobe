@@ -35,7 +35,6 @@ from mobe.identity import (
     BlockingFailureAuthority,
     RestorePolicyAuthority,
     migrate_legacy_agent_keep_list,
-    read_login_generation,
 )
 from mobe.core.edge.adapters.platform.lark.runtime.runtime import (
     AdapterRuntime,
@@ -912,6 +911,8 @@ class DaemonApplication(
 
     def _bound_grantor(self, owner: str) -> tuple[str, str, int] | None:
         """Identify this grantor from the serving daemon and the committed login only."""
+        from mobe.identity import read_login_generation
+
         if self.owner != owner:
             return None
         generation = read_login_generation(self.mobe_home)
