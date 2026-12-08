@@ -14,7 +14,7 @@ sender Cell path. A local attachment never enters a cross-owner request.
 from __future__ import annotations
 
 import hashlib
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
@@ -22,9 +22,7 @@ from mobe.kernel import (
     ADAPTER_URI_PREFIX,
     DaemonRequestError,
     canonical_agent_uri,
-    canonical_user_uri,
     ipc_errors,
-    is_user_id_segment,
     member_actor_parts,
     parse_agent_uri,
 )
@@ -42,13 +40,17 @@ from mobe.core.domain.cells.structure.parse import (
     CellStructure,
     parse_structure,
 )
+from mobe.core.app.application.messaging.inbox_surface.send_targets.incoming import (
+    accepts_owner_copy as accepts_owner_copy,
+    original_owner_copy as original_owner_copy,
+    push_owner_copy as push_owner_copy,
+)
 from mobe.core.app.composition.cells import cell_runtime
 from mobe.core.domain.cells.kinds.user.interface import delivery_digest
 from mobe.core.app.application.messaging.delivery.wake import observe_user_request
 from mobe.core.runtime.ports.interface import (
     HandoffError,
     UserDeliveryRequest,
-    UserDeliveryResult,
     UserDeliveryTarget,
 )
 from mobe.core.edge.api.ipc.params import JsonObject
@@ -243,34 +245,6 @@ def _copy_target(structure: CellStructure, name: str, route: str | None) -> Copy
     )
 
 
-def _bound_owner_target(app: Any, owner: str) -> str | None:
-    if not isinstance(owner, str) or not is_user_id_segment(owner) or owner != app._bound_inbox_uid():
-        return None
-    return canonical_user_uri(owner)
-
-
-def accepts_owner_copy(app: Any, owner: str) -> bool:
-    """Only the selected device accepts new deliveries to this bound UID."""
-    target = _bound_owner_target(app, owner)
-    return target is not None and app._owner_copy_policy(target) is not None
-
-
-def original_owner_copy(app: Any, request: UserDeliveryRequest) -> UserDeliveryResult | None:
-    """Read a signed receipt in the receiving home's current identity scope."""
-    target = _bound_owner_target(app, request.owner)
-    if target is None:
-        return None
-    return app._original_owner_device_copy(replace(request, owner=target))
-
-
-def push_owner_copy(app: Any, request: UserDeliveryRequest) -> UserDeliveryResult | None:
-    """Forward an outer UID request through the selected owner's signed hop."""
-    target = _bound_owner_target(app, request.owner)
-    if target is None:
-        return None
-    return app._submit_owner_device_copy(replace(request, owner=target))
-
-
 def _log_user_push(
     app: Any,
     *,
@@ -311,7 +285,7 @@ def _original_copy_reply(app, attempts, operation, fingerprint, target, destinat
     return {"pushed": False, "pushCode": ipc_errors.SUBMIT_OUTCOME_UNKNOWN}
 
 
-def push_recorded_user_message(
+def push_recorded_uid_message(
     app: Any,
     *,
     caller: Any,

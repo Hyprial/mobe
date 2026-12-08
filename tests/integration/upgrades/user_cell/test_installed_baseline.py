@@ -1,15 +1,24 @@
 """UC01 freezes the three installed states reused by the UC09 cutover exercise."""
 
+import json
 import sqlite3
 from contextlib import closing
 
 import pytest
 
 from tests.daemon.conversations.user_target.user_target_support import boot_with_user_agent
-from tests.support.golden.app import golden_daemon as golden_daemon
+from mobe.core.app.application.messaging.inbox_surface.send_targets import user
+from mobe.core.domain.messaging.user_delivery.actor import UserDeliveryActor
+from mobe.core.domain.messaging.user_delivery.receiver import ReceiverUserDelivery
+from mobe.core.edge.adapters.storage.user_delivery.ledger import UserDeliveryLedger
+from mobe.core.runtime.ports.interface import UserDeliveryRequest
+from mobe.core.engine import AdmissionResult
+from mobe.kernel import ipc_errors
+from tests.support.golden.app import FROZEN_MS, golden_daemon as golden_daemon
+from tests.support.user_cell.serving import selected_peer as selected_peer
 
 from .historical_delivery import archive, check_archived_bodies, install_databases, install_segments
-from .installed_cases import delivered_installation, guest_installation, unknown_installation
+from .installed_cases import SAMPLES, delivered_installation, guest_installation, unknown_installation
 
 
 def test_delivered_installation(tmp_path, monkeypatch) -> None:
@@ -35,3 +44,36 @@ def test_unknown_push_reopens_original_receipt(golden_daemon, monkeypatch) -> No
 
 def test_guest_has_no_trusted_home_binding(tmp_path) -> None:
     guest_installation(tmp_path / "guest-home")
+
+
+def test_uid_relay_cannot_repeat_the_frozen_display_name_delivery(selected_peer, actor_host):
+    app = selected_peer.app
+    sample = json.loads((SAMPLES / "unknown.json").read_text())
+    original = sample["request"]
+    path = app.state_dir / "user-deliveries.json"
+    frozen = (SAMPLES / "unknown-install" / path.name).read_bytes()
+    with path.open("xb") as stream:
+        stream.write(frozen)
+    ledger = UserDeliveryLedger(path, clock_ms=lambda: FROZEN_MS)
+    request = UserDeliveryRequest(
+        message_id=original["messageId"], owner=app._bound_inbox_uid(), sender=original["from"],
+        idempotency_key=original["idempotencyKey"], conversation_id=original["conversationId"],
+        message="hello", attempt_id="recovery",
+    )
+    receiver = ReceiverUserDelivery(
+        node_id="restarted", ledger=ledger, owns=lambda owner: user.accepts_owner_copy(app, owner),
+        owner_push=lambda value: user.push_owner_copy(app, value),
+        owner_receipt=lambda value: user.original_owner_copy(app, value),
+    )
+    actor = UserDeliveryActor(receiver, actor_host=actor_host)
+    try:
+        assert actor.admit(request) is AdmissionResult.ACCEPTED
+    finally:
+        assert actor.close(5)
+    reply = actor.receipt("recovery", sender=request.sender)
+    assert reply is not None and not reply.accepted and not reply.definitely_not_sent
+    assert reply.native_message_id is None and reply.code == ipc_errors.SUBMIT_OUTCOME_UNKNOWN
+    historical = ledger.by_message_id(original["messageId"])
+    assert historical is not None and historical.code == sample["receipt"]["code"]
+    assert path.read_bytes() == frozen
+    assert selected_peer.gateway.count() == 0
