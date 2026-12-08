@@ -15,6 +15,9 @@ from __future__ import annotations
 import json
 import time
 
+import pytest
+
+from mobe.kernel import DaemonRequestError, ipc_errors, reply_message_id
 from mobe.core.domain.messaging.inbox import DEFAULT_HOLD_TTL_MS, DeliveryLifecycle, InboxMessage
 from tests.daemon.acceptance.acceptance_support import HOUR_MS, session
 from tests.daemon.conversations.bypass.bypass_support import settle, stored
@@ -22,7 +25,7 @@ from tests.daemon.conversations.user_target.user_target_support import (
     BOUND_TARGET,
     boot_with_bound_owner,
     operator_send,
-    boot_with_user_agent,
+    pin_owner,
     record_ends,
 )
 from tests.support.golden.app import ALPHA, OWNER_USER, golden_daemon as golden_daemon
@@ -106,19 +109,20 @@ def _spy_expired_notices(monkeypatch) -> list[str]:
     return noticed
 
 
-def test_reply_to_another_machines_user_agent_lands_with_the_local_owner(
-    golden_daemon, monkeypatch
+@pytest.mark.parametrize(("sender", "binding_available", "recipient"), [
+    (BOUND_TARGET, True, BOUND_TARGET), (BOUND_TARGET, False, None),
+    ("agent:op:node-9:mobe-user", True, OWNER_USER),
+])
+def test_reply_to_a_durable_request_from_the_owners_other_machine(
+    golden_daemon, monkeypatch, sender, binding_available, recipient
 ) -> None:
-    """The injected row stands for a message received from the owner's other
-    instance; no link service (an unbound slot accepts ingress), since a bound
-    gate refuses an unlinked agent sender as LINK_UNKNOWN."""
 
     app = golden_daemon(user_agent=True, links=False).app
-    instance = "agent:op:node-9:mobe-user"
+    settings = pin_owner(app, monkeypatch)
     app._inbox.receive(InboxMessage(
         message_id="from-other-instance",
         conversation_id="conv-instance",
-        sender=instance,
+        sender=sender,
         recipient=ALPHA,
         payload=json.dumps({"message": "hello from my laptop"}).encode(),
         intent="request",
@@ -128,11 +132,23 @@ def test_reply_to_another_machines_user_agent_lands_with_the_local_owner(
         summary="hello",
     ))
 
-    replied = _reply(app, "from-other-instance")
-
-    rows = stored(app, replied["replyMessageId"])
-    assert rows["inbox"]["recipient"] == OWNER_USER
-    assert rows["inbox"]["conversation_id"] == "conv-instance"
+    if not binding_available:
+        persisted = json.loads(settings.read_text())
+        del persisted["homeAccount"]
+        settings.write_text(json.dumps(persisted))
+    if recipient is None:
+        with pytest.raises(DaemonRequestError) as refused:
+            _reply(app, "from-other-instance")
+        assert refused.value.code == ipc_errors.TARGET_UNRESOLVED
+        assert not stored(app, reply_message_id("from-other-instance"))
+        retained, = app._inbox.pending_messages(ALPHA)
+        assert (retained.message_id, retained.conversation_id, retained.sender) == (
+            "from-other-instance", "conv-instance", sender,
+        )
+        return
+    reply = _reply(app, "from-other-instance")
+    inbox = stored(app, reply["replyMessageId"])["inbox"]
+    assert (inbox["recipient"], inbox["conversation_id"]) == (recipient, "conv-instance")
 
 
 def test_a_placeholder_record_is_not_acknowledged(golden_daemon, monkeypatch) -> None:
@@ -200,16 +216,17 @@ def test_a_failed_ack_is_retried_on_the_next_pass(golden_daemon, monkeypatch) ->
     assert app._inbox.pending_messages(BOUND_TARGET) == ()
 
 
+@pytest.mark.parametrize(("operator", "recipient"), [(OWNER_USER, OWNER_USER)])
 def test_a_message_from_the_owner_to_the_owner_is_recorded_and_acked(
-    golden_daemon, monkeypatch
+    golden_daemon, monkeypatch, operator, recipient
 ) -> None:
-    booted = boot_with_user_agent(golden_daemon, monkeypatch)
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch, user_agent=True)
     app = booted.app
 
-    answer = operator_send(app, OWNER_USER, "self-note")
+    answer = operator_send(app, recipient, "self-note", sender=operator)
     settle(booted)
 
     assert record_ends(app, answer["messageId"]) == {
-        ("inbox", OWNER_USER, OWNER_USER), ("sender_copies", OWNER_USER, OWNER_USER),
+        ("inbox", recipient, recipient), ("sender_copies", recipient, recipient),
     }
-    assert app._inbox.pending_messages(OWNER_USER) == ()
+    assert app._inbox.pending_messages(recipient) == ()

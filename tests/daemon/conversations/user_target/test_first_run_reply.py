@@ -88,9 +88,13 @@ def _pending(app, recipient) -> list[str]:
     return [str(item["messageId"]) for item in listed]
 
 
-@pytest.mark.parametrize(("recipient", "installed"), [(OWNER_USER, True), (BOUND_TARGET, False), (BOUND_TARGET, True)])
+@pytest.mark.parametrize(("operator", "recipient", "installed", "listed_status"), [
+    (OWNER_USER, OWNER_USER, True, "user-agent"),
+    (BOUND_TARGET, BOUND_TARGET, False, None),
+    (BOUND_TARGET, BOUND_TARGET, True, None),
+])
 def test_first_run_confirms_the_reply_delivered_to_the_owner(
-    golden_daemon, monkeypatch, tmp_path, recipient, installed
+    golden_daemon, monkeypatch, tmp_path, operator, recipient, installed, listed_status
 ) -> None:
     booted = boot_with_bound_owner(golden_daemon, monkeypatch, user_agent=installed)
     app = booted.app
@@ -99,7 +103,7 @@ def test_first_run_confirms_the_reply_delivered_to_the_owner(
     assert attempt.state == "pending"
 
     sent = app.handle("message.send", {
-        "from": recipient, "to": [ALPHA],
+        "from": operator, "to": [ALPHA],
         "message": "P3 controlled request", "summary": "P3 controlled request",
         "idempotencyKey": attempt.send_key, "conversationId": "p3-probe-conversation",
     })
@@ -120,6 +124,9 @@ def test_first_run_confirms_the_reply_delivered_to_the_owner(
         confirm()
     assert premature.value.code == FIRST_RUN_REPLY_UNVERIFIED
 
+    advertised = [row["status"] for row in app.handle("targets", {"kind": "user"})["targets"]
+                  if row["targetUri"] == recipient]
+    assert advertised == ([listed_status] if listed_status is not None else [])
     replied = app.handle("message.reply", {
         **session(ALPHA), "messageId": sent["messageId"],
         "summary": "Controlled reply", "message": "Controlled reply",
