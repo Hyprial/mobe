@@ -51,17 +51,17 @@ KNOWN_MECHANISMS = frozenset(
 # guard: a native/degraded claim must link to real code).
 MECHANISM_IMPLEMENTATIONS = {
     "channel": [
-        ("mobe.cli.commands.agent.runtime.claude", "_start_interactive_claude"),
+        ("mobe.core.edge.adapters.harness.claude.terminal", "prepare_claude_terminal"),
         ("mobe.core.edge.api.mcp.channel", "serve_channel_stdio"),
     ],
     "agent_sdk": [("mobe.core.edge.adapters.harness.agent_sdk", "ClaudeAgentSdkProcess")],
     "rpc": [("mobe.core.edge.adapters.harness.pi.rpc_process", "PiRpcProcess")],
     "app_server": [
         ("mobe.core.edge.adapters.harness.codex", "CodexAppServerProcess"),
-        ("mobe.cli.commands.agent.runtime.sessions", "_start_interactive_codex"),
+        ("mobe.core.edge.adapters.harness.codex.interface", "prepare_codex_terminals"),
     ],
     "extension": [
-        ("mobe.cli.commands.agent.runtime.sessions", "_start_interactive_pi"),
+        ("mobe.core.edge.adapters.harness.pi.interface", "prepare_pi_terminal"),
         ("mobe.core.edge.adapters.harness.pi", "PI_HARNESS_ATTACH_EXTENSION"),
     ],
     "python_worker": [("mobe.core.edge.adapters.harness.python_worker", "PythonHarnessProcess")],
