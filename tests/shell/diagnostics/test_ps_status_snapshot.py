@@ -10,6 +10,14 @@ verdict 各自支付一次 ``_harnesses.status()`` actor 往返,而
 
 doubles 与 test_agent_entity.py 同型:这里钉的是 DaemonApplication 的
 ps/agent 状态面与调用次数上界,不是 supervisor 语义。
+
+Decisions:
+- S9-A: interactive agents come online as daemon-launched members: the
+  start path's ``_ensure_agent(interactive=True)`` creates the record and
+  ``bring_member_online(live=True)`` binds the member's session ref, so the
+  frozen ps rows (fresh/stale interactive verdicts included) stay unchanged.
+- The member's session fence keys its ref under the registered agent's
+  public URI, which is what the old registration reply pinned.
 """
 
 from __future__ import annotations
@@ -45,6 +53,7 @@ from mobe.core.domain.messaging.inbox import (
     SubmissionResult,
 )
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
+from tests.support.members import MemberRefs, bring_member_online
 
 OWNER = "op"
 NODE = "node-1"
@@ -250,6 +259,8 @@ class LoadCounter:
 
 def supervisor(app: DaemonApplication) -> CountingSupervisor:
     harnesses = app._harnesses
+    if isinstance(harnesses, MemberRefs):
+        harnesses = harnesses.inner
     assert isinstance(harnesses, CountingSupervisor)
     return harnesses
 
@@ -307,18 +318,12 @@ def start_headless(app: DaemonApplication, harness: str, name: str) -> dict[str,
     )
 
 
-def register_interactive(app: DaemonApplication, actor: str) -> dict[str, Any]:
-    return app.handle(
-        "session.register",
-        {
-            "actor": actor,
-            "sessionRef": f"session-{actor.rsplit(':', 1)[-1]}",
-            "cwd": "/work",
-            "command": ["claude"],
-            "source": "claude-channel",
-            "runtime": "claude_interactive",
-            "channelConfirmed": True,
-        },
+def bring_interactive_online(app: DaemonApplication, name: str) -> str:
+    app._ensure_agent(
+        f"agent:{OWNER}:{NODE}:{name}", harness="claude", interactive=True, cwd="/work"
+    )
+    return bring_member_online(
+        app, name, f"session-{name}", cwd="/work", create=False, live=True
     )
 
 
@@ -338,9 +343,9 @@ def test_ps_agent_rows_frozen_across_the_snapshot_refactor(tmp_path: Path) -> No
     app = application(tmp_path)
     clock = {"now": 1000.0}
     app._clock = lambda: clock["now"]  # type: ignore[assignment]
-    register_interactive(app, f"agent:{OWNER}:{NODE}:web")
+    bring_interactive_online(app, "web")
     clock["now"] += AGENT_HEARTBEAT_TTL_SECONDS + 1.0
-    register_interactive(app, f"agent:{OWNER}:{NODE}:tui")
+    bring_interactive_online(app, "tui")
     start_headless(app, "pi", "foo")
     start_headless(app, "codex", "bar")
     supervisor(app).running[("codex", "bar")] = False
@@ -735,18 +740,12 @@ def test_member_worker_registry_and_session_registration_use_public_uri(
 
     assert agent is not None
     assert app.agents.get(actor) == agent
-    registered = app.handle(
-        "session.register",
-        {
-            "actor": actor,
-            "sessionRef": "member-session-a",
-            "cwd": "/work",
-            "command": ["codex"],
-            "source": "claude-channel",
-            "channelConfirmed": True,
-        },
+    member = bring_member_online(
+        app, spec.name, "member-session-a", harness="codex", headless=True,
+        member="member-a", cwd="/work", create=False,
     )
-    assert registered["actor"] == agent.uri
+    assert member == agent.uri
+    assert app._worker_session_ref(agent.uri) == "member-session-a"
 
 
 @pytest.mark.parametrize("status", ["running", "failed", "stopped"])

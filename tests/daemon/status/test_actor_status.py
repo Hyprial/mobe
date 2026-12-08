@@ -1,4 +1,12 @@
-"""Unified actor-status enumeration and daemon projection contracts."""
+"""Unified actor-status enumeration and daemon projection contracts.
+
+Decisions:
+- S9-A: the interactive actor of the mixed snapshot is a daemon-launched
+  member (``bring_member_online``), not a legacy registered session.  A
+  member writes no ``interactive_sessions`` row, so its sources are
+  ``presence`` and ``registry``; the ``interactive_session`` enumeration branch
+  stays pinned by the pure ``build_actor_status_snapshot`` tests.
+"""
 
 from __future__ import annotations
 from tests.support.runtime._owned_applications import owned_applications as owned_applications
@@ -14,6 +22,7 @@ from mobe.core.domain.messaging.inbox import InboxService, MemoryDeliveryTranspo
 from mobe.core.app.status import build_actor_status_snapshot
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
+from tests.support.members import bring_member_online
 
 
 OWNER = "op"
@@ -89,7 +98,7 @@ def test_interactive_session_is_an_independent_enumeration_source() -> None:
 def test_top_and_targets_project_the_same_mixed_actor_snapshot(
     tmp_path: Path,
 ) -> None:
-    """Managed, MCP, dormant registry, and remote presence actors converge.
+    """Managed, interactive member, dormant registry, and remote presence actors converge.
 
     The equality covers both membership and the shared liveness verdict.  The
     source labels make union/dedup observable instead of accepting four names
@@ -110,17 +119,7 @@ def test_top_and_targets_project_the_same_mixed_actor_snapshot(
     )
     for name in ("managed", "dormant"):
         app.agents.create(name)
-    app.handle(
-        "session.register",
-        {
-            "actor": "interactive",
-            "cwd": "/work",
-            "command": ["codex"],
-            "source": "codex-app-server",
-            "sessionRef": "session-1",
-            "runtime": "codex_interactive",
-        },
-    )
+    bring_member_online(app, "interactive", "session-1", harness="codex", live=True)
 
     managed, interactive, dormant = (
         app.agents.require(name).uri for name in ("managed", "interactive", "dormant")
@@ -143,11 +142,7 @@ def test_top_and_targets_project_the_same_mixed_actor_snapshot(
         actor: row["status"] for actor, row in target_rows.items()
     }
     assert top_rows[managed]["sources"] == ["connector", "registry"]
-    assert top_rows[interactive]["sources"] == [
-        "interactive_session",
-        "presence",
-        "registry",
-    ]
+    assert top_rows[interactive]["sources"] == ["presence", "registry"]
     assert top_rows[dormant]["sources"] == ["registry"]
     assert top_rows[REMOTE]["sources"] == ["presence"]
     assert top_rows[interactive]["processState"] == "not_applicable"

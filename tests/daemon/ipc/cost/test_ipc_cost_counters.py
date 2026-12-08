@@ -36,6 +36,20 @@ Decision 2026-11-27: the pure heartbeat window uses the application-owned
 ``_ipc_stats_snapshot()`` so the measurement denominator contains no unbilled
 ``ps`` request, and its coverage numerator is ``coverageCpuMs`` as defined by
 ``src/mobe/core/edge/api/ipc/ipc_stats.py:83,91``.
+
+Decision S9-A (the legacy session register/heartbeat/refresh methods are
+deleted): the steady load is a fenced member call (``identity.whoami`` with
+the member's session ref), so
+the pure-heartbeat coverage window became the pure member-call window (same
+GC/pre-encoding discipline, same ``>= 0.70``) and the error-count tests use a
+call the session fence refuses (``message.pending.list`` with a ref no
+member holds).  The ``sessionActor``, ``sessionPersistenceIo`` and
+``agentActor */session`` rows can no longer be driven by a live method: their
+only remaining sender unregisters an interactive-session row that only the
+deleted methods wrote.  The tests that drove them through register/heartbeat/
+refresh, and the heartbeat bind-skip and liveness tests, went with the methods;
+``ps`` still pins those keys and the totals still sum them.  The skipped-rebuild
+equality is driven by exact liveness rebinds of a live member.
 """
 
 from __future__ import annotations
@@ -57,9 +71,6 @@ from mobe.core.edge.api.ipc.router import _IPC_STATS_METHODS
 
 from mobe.core.app.daemon_wiring import daemon_dependencies as _app_injections
 from tests.support.members import bring_member_online
-
-LEASE = "ipc-cost-lease-token-" + "0" * 24
-
 
 class _NoHarness:
     def status(self) -> tuple[()]:
@@ -150,32 +161,6 @@ def _stats_once_agent_recorded(
     return block
 
 
-def _register(app: DaemonApplication) -> None:
-    reply = _ipc(
-        app,
-        "session.register",
-        {
-            "actor": "alice",
-            "sessionRef": "session-1",
-            "cwd": "/work/alice",
-            "command": ["claude"],
-            "source": "claude-channel",
-            "channelConfirmed": True,
-            "channelProtocolVersion": 2,
-            "channelLeaseToken": LEASE,
-        },
-    )
-    assert "error" not in reply, reply
-
-
-def _heartbeat(app: DaemonApplication) -> dict:
-    return _ipc(
-        app,
-        "session.heartbeat",
-        {"actor": "alice", "sessionRef": "session-1", "channelLeaseToken": LEASE},
-    )
-
-
 def _member_online(app: DaemonApplication) -> None:
     bring_member_online(app, "alice", "session-1", cwd="/work/alice")
 
@@ -254,10 +239,10 @@ def test_one_call_counts_once_with_non_negative_cpu(app: DaemonApplication) -> N
 
 
 def test_error_reply_increments_errors(app: DaemonApplication) -> None:
-    reply = _ipc(app, "session.heartbeat", {"actor": "nobody"})
+    reply = _ipc(app, "message.pending.list", {"from": "nobody", "sessionRef": "no-session"})
     assert "error" in reply
 
-    row = _stats(app)["methods"]["session.heartbeat"]
+    row = _stats(app)["methods"]["message.pending.list"]
     assert row["calls"] == 1
     assert row["errors"] == 1
 
@@ -330,16 +315,6 @@ def test_ipc_client_high_water_survives_after_clients_leave(
     }
 
 
-def test_session_actor_records_the_heartbeat_command(app: DaemonApplication) -> None:
-    _register(app)
-    assert "error" not in _heartbeat(app)
-
-    actor = _stats(app)["sessionActor"]
-    assert actor["HeartbeatSessionCommand"]["calls"] == 1
-    assert actor["HeartbeatSessionCommand"]["threadCpuMs"] >= 0
-    assert actor["RegisterSessionCommand"]["calls"] == 1
-
-
 def test_instrumented_cpu_never_exceeds_process_cpu(app: DaemonApplication) -> None:
     """The calibration contract's upper bound, in-process.
 
@@ -401,20 +376,16 @@ def test_instrumented_cpu_never_exceeds_process_cpu(app: DaemonApplication) -> N
     )
 
 
-def test_four_sides_cover_a_pure_heartbeat_load(app: DaemonApplication) -> None:
-    """Coverage of a heartbeat-only window clears the contract's 70 %."""
+def test_four_sides_cover_a_pure_member_call_load(app: DaemonApplication) -> None:
+    """Coverage of a member-call-only window clears the contract's 70 %."""
 
-    _register(app)
+    _member_online(app)
     raw = json.dumps(
         {
             "version": 1,
-            "id": "req-session.heartbeat",
-            "method": "session.heartbeat",
-            "params": {
-                "actor": "alice",
-                "sessionRef": "session-1",
-                "channelLeaseToken": LEASE,
-            },
+            "id": "req-identity.whoami",
+            "method": "identity.whoami",
+            "params": {"actor": "alice", "sessionRef": "session-1"},
         }
     ).encode()
     for _ in range(5):
@@ -433,36 +404,6 @@ def test_four_sides_cover_a_pure_heartbeat_load(app: DaemonApplication) -> None:
     coverage_ms = after["coverageCpuMs"] - before["coverageCpuMs"]
     delta_ms = 1000 * (after["processCpuSeconds"] - before["processCpuSeconds"])
     assert coverage_ms / delta_ms >= 0.70, (coverage_ms, delta_ms)
-
-
-def test_session_effect_persistence_sides_preserve_ipc_origin(tmp_path: Path) -> None:
-    # The first refresh of a new daemon generation re-decides the binding
-    # durably (record + complete); a repeated refresh or a steady heartbeat of
-    # an already-bound session no longer persists at all (see
-    # test_steady_heartbeat_skips_the_projection_rebuild_and_the_durable_rewrite).
-    first = _application(tmp_path)
-    try:
-        _register(first)
-    finally:
-        _close_application(first)
-    app = _application(tmp_path)
-    try:
-        refreshed = _ipc(
-            app,
-            "session.refresh",
-            {"actor": "alice", "sessionRef": "session-1", "channelLeaseToken": LEASE},
-        )
-        assert "error" not in refreshed
-        block = _stats(app)
-    finally:
-        _close_application(app)
-
-    session_io = block["sessionPersistenceIo"]
-    state = block["statePersistence"]
-    assert session_io["record_session_agent_effects/ipc"]["calls"] >= 1
-    assert session_io["complete_session_agent_effect/ipc"]["calls"] >= 1
-    assert state["RecordSessionAgentEffects/ipc"]["calls"] >= 1
-    assert state["CompleteSessionAgentEffect/ipc"]["calls"] >= 1
 
 
 def test_background_state_work_is_not_folded_into_ipc_path(
@@ -513,66 +454,11 @@ def test_totals_are_the_sums_of_their_sides(app: DaemonApplication) -> None:
     )
 
 
-def test_agent_actor_and_effect_admission_sides_split_by_origin(
-    app: DaemonApplication,
-) -> None:
-    _register(app)
-    # #1889: a steady heartbeat on a live binding sends no bind, so release the
-    # binding first; the heartbeat must then rebind through a session effect.
-    app._agent_liveness.release(app.agents.get("alice").uri)  # type: ignore[union-attr]
-    assert "error" not in _heartbeat(app)
-    assert "error" not in _ipc(app, "agent.create", {"name": "bob"})
-    _stats_once_agent_recorded(app, "BindAgentCommand/session", calls=2)
-    block = _stats_once_agent_recorded(app, "CreateAgentCommand/other")
-
-    agent = block["agentActor"]
-    # register + the rebinding heartbeat each sent one bind through a session effect.
-    assert agent["BindAgentCommand/session"]["calls"] == 2
-    assert "BindAgentCommand/other" not in agent
-    # agent.create came straight from the IPC handler, not from a session.
-    assert agent["CreateAgentCommand/other"]["calls"] >= 1
-    assert "CreateAgentCommand/session" not in agent
-    assert block["effectAdmission"]["bind"]["calls"] == 2
-
-
 def test_counters_off_switch_skips_recording(app: DaemonApplication) -> None:
     app._ipc_stats.enabled = False
     _ipc(app, "ping", {})
     app._ipc_stats.enabled = True
     assert "ping" not in _stats(app)["methods"]
-
-
-def test_steady_heartbeats_keep_agent_liveness_past_its_ttl(
-    app: DaemonApplication,
-) -> None:
-    """Why the heartbeat still emits its bind effect (see ipc-cost report).
-
-    The exact-binding branch of the Agent actor's ``_bind`` is the only
-    ``AgentLiveness.touch`` on this path, and an interactive agent's verdict
-    is ``heartbeat_fresh`` (AGENT_HEARTBEAT_TTL_SECONDS).  Suppressing the
-    "redundant" bind when the binding is already exact would turn a live,
-    heartbeating session offline one TTL later.
-    """
-
-    from mobe.core.domain.cells.kinds.agent.state.liveness import AGENT_HEARTBEAT_TTL_SECONDS
-
-    now = [1000.0]
-    app._clock = lambda: now[0]  # type: ignore[method-assign]
-    _register(app)
-    uri = app.agents.get("alice").uri  # type: ignore[union-attr]
-    assert app._interactive_actor_liveness(uri) is True
-    steps = int(2 * AGENT_HEARTBEAT_TTL_SECONDS)
-    for _ in range(steps):
-        now[0] += 1.0
-        # Checked just BEFORE each heartbeat: liveness must never lapse
-        # between beats.  A lapse self-heals on the next beat (a stale
-        # binding rebinds), so checking only after beats would miss it.
-        assert app._interactive_actor_liveness(uri) is True
-        assert "error" not in _heartbeat(app)
-    assert app._interactive_actor_liveness(uri) is True
-    now[0] += AGENT_HEARTBEAT_TTL_SECONDS + 1.0
-    assert app._interactive_actor_liveness(uri) is False
-
 
 
 # -- option (a): the exact-binding bind skips the projection rebuild --------
@@ -586,125 +472,26 @@ def _agent_actor_module():  # type: ignore[no-untyped-def]
     return inspect.getmodule(_AgentGeneration._bind)
 
 
-def _count_rebuilds(monkeypatch: pytest.MonkeyPatch, app: DaemonApplication):  # type: ignore[no-untyped-def]
-    module = _agent_actor_module()
-    original_refresh = module._refresh_projection
-    registry = app._agent_registry
-    original_list = registry.list
-    counts = {"refresh": 0, "list": 0}
-
-    def refresh(*args, **kwargs):  # type: ignore[no-untyped-def]
-        counts["refresh"] += 1
-        return original_refresh(*args, **kwargs)
-
-    def listing(*args, **kwargs):  # type: ignore[no-untyped-def]
-        counts["list"] += 1
-        return original_list(*args, **kwargs)
-
-    monkeypatch.setattr(module, "_refresh_projection", refresh)
-    monkeypatch.setattr(registry, "list", listing)
-    return counts
-
-
-def _count_saves(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
-    from mobe.core.runtime.agent.desired_state import DesiredStateStore
-
-    original = DesiredStateStore.save
-    counts = {"save": 0}
-
-    def save(self, *args, **kwargs):  # type: ignore[no-untyped-def]
-        counts["save"] += 1
-        return original(self, *args, **kwargs)
-
-    monkeypatch.setattr(DesiredStateStore, "save", save)
-    return counts
-
-
-def _projected_binding(app: DaemonApplication):  # type: ignore[no-untyped-def]
-    uri = app.agents.get("alice").uri  # type: ignore[union-attr]
-    return app._agent_session_domains.agent.read_binding(uri)
-
-
-def test_steady_heartbeat_skips_the_projection_rebuild_and_the_durable_rewrite(
-    app: DaemonApplication, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _register(app)
-    assert "error" not in _heartbeat(app)
-    rebuilds = _count_rebuilds(monkeypatch, app)
-    saves = _count_saves(monkeypatch)
-
-    for _ in range(5):
-        assert "error" not in _heartbeat(app)
-
-    assert rebuilds == {"refresh": 0, "list": 0}
-    # Changed 2026-10-05: this used to pin record + complete (2 full
-    # desired-state rewrites) per heartbeat.  Once the session is durably
-    # bound, a heartbeat's bind is only a liveness touch and carries no
-    # custody -- at 1 Hz per session those rewrites saturated the single
-    # writer in production (session.register failed 35 of 39).  Lost or moved
-    # bindings still re-bind: see the next test.
-    assert saves["save"] == 0
-    assert _projected_binding(app).session_id == "session-1"
-
-
-def test_lost_changed_or_stale_binding_still_rebuilds_and_rebinds(
-    app: DaemonApplication, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from mobe.core.domain.cells.kinds.agent.state.liveness import AGENT_HEARTBEAT_TTL_SECONDS
-
-    now = [1000.0]
-    app._clock = lambda: now[0]  # type: ignore[method-assign]
-    _register(app)
-    uri = app.agents.get("alice").uri  # type: ignore[union-attr]
-    rebuilds = _count_rebuilds(monkeypatch, app)
-
-    # Lost: released behind the session's back.
-    app._agent_liveness.release(uri)
-    assert _projected_binding(app) is None
-    before = rebuilds["refresh"]
-    assert "error" not in _heartbeat(app)
-    assert rebuilds["refresh"] > before
-    assert _projected_binding(app).session_id == "session-1"
-
-    # Changed: another interactive session took the binding.
-    app._agent_liveness.bind(
-        uri, harness="claude", runtime="interactive", session_id="elsewhere"
-    )
-    assert _projected_binding(app).session_id == "elsewhere"
-    before = rebuilds["refresh"]
-    assert "error" not in _heartbeat(app)
-    assert rebuilds["refresh"] > before
-    assert _projected_binding(app).session_id == "session-1"
-
-    # Stale: same identity, but the liveness heartbeat lapsed.
-    bound_at = _projected_binding(app).bound_at_ms
-    now[0] += AGENT_HEARTBEAT_TTL_SECONDS + 1.0
-    assert app._interactive_actor_liveness(uri) is False
-    assert "error" not in _heartbeat(app)
-    # #1889: a lapsed but unchanged binding is renewed by the liveness touch;
-    # no rebuild is required, but liveness and the bind time must recover.
-    assert app._interactive_actor_liveness(uri) is True
-    assert _projected_binding(app).bound_at_ms >= bound_at
-
-
 def test_skipped_rebuild_leaves_ps_and_targets_identical_to_a_fresh_one(
     app: DaemonApplication,
 ) -> None:
     now = [1000.0]
     app._clock = lambda: now[0]  # type: ignore[method-assign]
-    _register(app)
+    bring_member_online(app, "alice", "session-1", cwd="/work/alice", live=True)
     uri = app.agents.get("alice").uri  # type: ignore[union-attr]
+
+    def rebind(session_id: str = "session-1") -> None:
+        app._agent_liveness.bind(
+            uri, harness="claude", runtime="interactive", session_id=session_id
+        )
+
     for _ in range(3):
         now[0] += 1.0
-        assert "error" not in _heartbeat(app)
-    # A transition in the middle: the binding moves away and the next
-    # heartbeat takes it back, then steady heartbeats resume.
-    app._agent_liveness.bind(
-        uri, harness="claude", runtime="interactive", session_id="elsewhere"
-    )
+        rebind()
+    rebind("elsewhere")
     for _ in range(3):
         now[0] += 1.0
-        assert "error" not in _heartbeat(app)
+        rebind()
 
     observations: list[tuple[int, int]] = []
 
@@ -759,62 +546,6 @@ def _non_agent_ipc_ms(block: dict[str, Any]) -> float:
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "Known gap from #1889, tracked for 0.5.5.1: every heartbeat also sends "
-        "RecordAgentActivityIfBindingCommand from routes.py directly, not through a "
-        "session effect, so its agent-actor CPU is attributed to /other and missed "
-        "by the IPC-path total. Remove this mark when the record is session-owned."
-    ),
-)
-def test_session_effect_agent_work_counts_in_the_ipc_path(
-    app: DaemonApplication,
-) -> None:
-    """(a) A bind sent by a SessionActor effect is ``*/session`` and IPC path.
-
-    Measured as a delta around one heartbeat: registering creates the agent
-    straight from the IPC handler (``CreateAgentCommand/other``), which is
-    correct but not what this test is about.
-    """
-
-    _register(app)
-    # #1889: only a heartbeat that has to rebind sends BindAgentCommand.
-    app._agent_liveness.release(app.agents.get("alice").uri)  # type: ignore[union-attr]
-    before = _stats_once_agent_recorded(app, "BindAgentCommand/session")
-    assert "error" not in _heartbeat(app)
-    after = _stats_once_agent_recorded(
-        app,
-        "BindAgentCommand/session",
-        calls=before["agentActor"]["BindAgentCommand/session"]["calls"] + 1,
-    )
-
-    def delta(side: str, suffix: str = "") -> float:
-        return _row_sum(after, side, suffix) - _row_sum(before, side, suffix)
-
-    changed = {
-        key
-        for key, row in after["agentActor"].items()
-        if row["calls"] != before["agentActor"].get(key, {}).get("calls", 0)
-    }
-    assert changed == {"BindAgentCommand/session"}, changed
-    session_ms = delta("agentActor", "/session")
-    assert session_ms > 0
-    assert delta("agentActor", "/other") == pytest.approx(0.0, abs=0.001)
-    non_agent = (
-        delta("methods")
-        + delta("sessionActor")
-        + delta("effectAdmission")
-        + delta("sessionPersistenceIo", "/ipc")
-        + delta("statePersistence", "/ipc")
-    )
-    ipc_path = after["ipcPathCpuMs"] - before["ipcPathCpuMs"]
-    instrumented = after["instrumentedCpuMs"] - before["instrumentedCpuMs"]
-    assert ipc_path == pytest.approx(non_agent + session_ms, abs=0.01)
-    assert ipc_path == pytest.approx(instrumented, abs=0.01)
-
-
 def test_non_session_agent_work_is_instrumented_but_not_ipc_path(
     app: DaemonApplication,
 ) -> None:
@@ -861,9 +592,9 @@ def test_errors_are_broken_down_by_code_and_capped() -> None:
 
 
 def test_ipc_errors_are_recorded_with_their_wire_code(app: DaemonApplication) -> None:
-    reply = _heartbeat(app)  # never registered: refused by the session fence
+    reply = _ipc(app, "message.pending.list", {"from": "alice", "sessionRef": "session-1"})
     assert "error" in reply
-    row = _stats(app)["methods"]["session.heartbeat"]
+    row = _stats(app)["methods"]["message.pending.list"]
     assert row["errorCodes"] == {reply["error"]["code"]: 1}
 
 

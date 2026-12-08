@@ -4,6 +4,11 @@ Lifecycle/membership methods keep the flat external-mutation refusal on
 every node.  Content writes on the owner node go through the entry gate:
 the owner's terminal passes, a granted agent passes until revoked/expired,
 and everything else is denied with ``ORG_ACL_WRITE_DENIED``.
+
+Decisions:
+- S9-A: agents come online only as daemon-launched members, whose runtime
+  is the daemon's own harness spec.  The register-time self-reported
+  user-proxy runtime test went with the legacy session methods.
 """
 
 from __future__ import annotations
@@ -36,8 +41,6 @@ OWNER = "owner@example.com"
 OPERATOR = {"from": f"user:{OWNER}"}
 AGENT_NAME = "worker"
 AGENT_SESSION = "session-worker"
-IMPOSTOR_NAME = "not-a-proxy"
-IMPOSTOR_SESSION = "session-not-a-proxy"
 
 
 class _FakeTransport:
@@ -89,7 +92,7 @@ def _acl_space_id(application) -> str:
 
 
 def _prime_agent_dependencies(application) -> None:
-    """The minimal fakes ``agent.create``/``session.register`` dispatch needs."""
+    """The minimal fakes ``agent.create`` and the member session fence need."""
 
     if application._inbox is None:
         from tests.daemon.routing.test_route_outbound import FakeInbox
@@ -101,29 +104,14 @@ def _prime_agent_dependencies(application) -> None:
         application._presence = object()  # type: ignore[assignment]
 
 
-def _register_agent_session(
-    application, name: str, session_ref: str, *, runtime: str | None = None
-) -> None:
-    """Put ``name`` online as a member; a ``runtime`` claim needs ``session.register``."""
+def _register_agent_session(application, name: str, session_ref: str) -> None:
+    """Put ``name`` online as a member."""
 
     _prime_agent_dependencies(application)
     application.handle("agent.create", {"name": name})
     cwd = application.mobe_home.parent / "repo"
     cwd.mkdir(parents=True, exist_ok=True)
-    if runtime is None:
-        bring_member_online(application, name, session_ref, cwd=cwd, create=False)
-        return
-    application.handle(
-        "session.register",
-        {
-            "actor": name,
-            "sessionRef": session_ref,
-            "cwd": str(cwd),
-            "command": ["test-carrier"],
-            "source": "claude-channel",
-            "runtime": runtime,
-        },
-    )
+    bring_member_online(application, name, session_ref, cwd=cwd, create=False)
 
 
 def _write(application, space_id: str, caller: dict[str, str], **extra):
@@ -218,25 +206,6 @@ def test_agent_session_write_is_denied(application) -> None:
     assert raised.value.code == ipc_errors.ORG_ACL_WRITE_DENIED
     assert raised.value.data["reason"] == "not-granted"
     assert raised.value.data["caller"] == _actor_uri(application, AGENT_NAME)
-
-
-def test_self_reported_user_proxy_runtime_is_still_an_agent(application) -> None:
-    """Claiming the user-proxy runtime at session.register mints nothing."""
-
-    acl_space_id = _acl_space_id(application)
-    _register_agent_session(
-        application,
-        IMPOSTOR_NAME,
-        IMPOSTOR_SESSION,
-        runtime="user-proxy_interactive",
-    )
-    with pytest.raises(DaemonRequestError) as raised:
-        _write(
-            application,
-            acl_space_id,
-            {"from": IMPOSTOR_NAME, "sessionRef": IMPOSTOR_SESSION},
-        )
-    assert raised.value.code == ipc_errors.ORG_ACL_WRITE_DENIED
 
 
 def test_granted_agent_writes_until_revoked(application) -> None:
