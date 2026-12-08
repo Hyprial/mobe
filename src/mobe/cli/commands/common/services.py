@@ -54,7 +54,6 @@ class CliServices:
     _running_daemon_before_upgrade: Callable[..., Any]
     _runtime_context_environment: Callable[..., Any]
     _socket_path: Callable[..., Any]
-    _start_interactive_claude: Callable[..., Any]
     _start_interactive_codex: Callable[..., Any]
     _start_interactive_pi: Callable[..., Any]
     _state_dir: Callable[..., Any]

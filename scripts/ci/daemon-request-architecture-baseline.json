@@ -220,72 +220,6 @@
     },
     {
       "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "subject": "mobe.daemon:CLAUDE_RUNTIME_ENVIRONMENT",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "subject": "mobe.daemon:ClaudeRuntimeError",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "subject": "mobe.daemon:SessionFileError",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "subject": "mobe.daemon:claude_provider_environment",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "subject": "mobe.daemon:claude_session_file",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "subject": "mobe.daemon:claude_session_file_in_session_root",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "subject": "mobe.daemon:cleanup_launch_resources",
-      "count": 2
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "subject": "mobe.daemon:read_process_identity",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "subject": "mobe.daemon:validate_claude_auth_environment",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "subject": "mobe.daemon:validate_legacy_claude_auth",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "subject": "mobe.identity:apply_runtime_environment_profile",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
       "path": "src/mobe/cli/commands/agent/runtime/interactive.py",
       "subject": "mobe.daemon:resolve_node_owner",
       "count": 1
@@ -1366,18 +1300,6 @@
     },
     {
       "kind": "file-mutation",
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "subject": "mkdir",
-      "count": 1
-    },
-    {
-      "kind": "file-mutation",
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "subject": "unlink",
-      "count": 2
-    },
-    {
-      "kind": "file-mutation",
       "path": "src/mobe/cli/commands/agent/runtime/interactive.py",
       "subject": "mkdir",
       "count": 1
@@ -1576,18 +1498,6 @@
     },
     {
       "kind": "process-invocation",
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "subject": "subprocess",
-      "count": 1
-    },
-    {
-      "kind": "process-invocation",
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "subject": "subprocess.Popen",
-      "count": 1
-    },
-    {
-      "kind": "process-invocation",
       "path": "src/mobe/cli/commands/agent/runtime/interactive.py",
       "subject": "subprocess",
       "count": 1
@@ -1687,12 +1597,6 @@
       "path": "src/mobe/cli/commands/agent/restore.py",
       "subject": "agent_restore.<lambda>",
       "count": 3
-    },
-    {
-      "kind": "request-fanout",
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "subject": "_start_interactive_claude",
-      "count": 2
     },
     {
       "kind": "request-fanout",
@@ -1798,12 +1702,6 @@
     },
     {
       "kind": "request-in-loop",
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "subject": "_start_interactive_claude",
-      "count": 1
-    },
-    {
-      "kind": "request-in-loop",
       "path": "src/mobe/cli/commands/agent/runtime/sessions.py",
       "subject": "_start_interactive_codex",
       "count": 1
@@ -1891,12 +1789,6 @@
       "path": "src/mobe/cli/commands/agent/restore.py",
       "subject": "agent_restore.<lambda>:agent.restore-threshold",
       "count": 1
-    },
-    {
-      "kind": "undeclared-method",
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "subject": "_start_interactive_claude:ps",
-      "count": 2
     },
     {
       "kind": "undeclared-method",

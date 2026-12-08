@@ -915,7 +915,7 @@ chmod them or erase drift as an automatic repair. An authorized operator uses
 ### Stored harness arguments across starts
 
 For stored launch-argument changes, run
-`uv run pytest tests/identity/agents/registry/entity/test_lifecycle.py tests/shell/cli/agents/claude/test_launch.py tests/identity/agents/registry/test_agent_read_port.py tests/shell/cli/agents/test_cli_headless_resume.py tests/daemon/application/transport/channel/sessions/test_guarded_resume.py`.
+`uv run pytest tests/identity/agents/registry/entity/test_lifecycle.py tests/daemon/harnesses/interactive/claude_connector/test_launch.py tests/kernel/contracts/test_harness_args_policy.py tests/identity/agents/registry/test_agent_read_port.py tests/shell/cli/agents/test_cli_headless_resume.py tests/daemon/application/transport/channel/sessions/test_guarded_resume.py`.
 Include out-of-band writes in both directions, a projection-refresh control,
 runtime session bookkeeping, resume preflight/rollback snapshots, explicit-option precedence and invalid permission
 modes. Runtime metadata updates preserve current stored arguments; launch reads

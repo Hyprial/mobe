@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import json
 import time
-import uuid as uuid_module
 from pathlib import Path
 from typing import Any
 
@@ -37,9 +36,6 @@ from mobe.core.domain.messaging.inbox import (
     RetryPolicy,
 )
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
-import subprocess as _cli_subprocess
-from mobe.cli.commands.common import support as _cli_support
-from mobe.cli.commands.common.services import get_services as _cli_get_services
 from tests.support.runtime.cell_delivery import AdmittingCellDelivery
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
 
@@ -181,89 +177,6 @@ def _delivered(
 # --------------------------------------------------------------------------- #
 # F1: the launch persists the bare name, never a derived URI
 # --------------------------------------------------------------------------- #
-def test_start_claude_config_and_argv_carry_the_bare_name(tmp_path: Path) -> None:
-    """The mcp-config JSON and the channel argv contain the bare actor name.
-
-    RED before F1: the config embedded ``--actor agent:op:node-1:worker-node``
-    -- a derived address frozen at launch time, which is what stranded running
-    channels on a dead owner segment after #352.
-    """
-
-    from mobe.core.edge.api.mcp import channel as mcp_channel
-
-    state_dir = tmp_path / "state"
-    mobe_home = tmp_path / "home"
-    mobe_home.mkdir()
-    session_uuid = uuid_module.UUID("11111111-2222-3333-4444-555555555555")
-    config_uuid = uuid_module.UUID("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
-    uuids = iter([session_uuid, config_uuid])
-    monkey = pytest.MonkeyPatch()
-    monkey.setattr(_cli_get_services(), "uuid4", lambda: next(uuids))
-    monkey.setattr(
-        mcp_channel, "_read_process_identity", lambda _pid: "test-owner-birth"
-    )
-
-    def daemon_request(
-        method: str,
-        params: dict[str, Any] | None = None,
-        *,
-        timeout: float = 15.0,
-    ) -> dict[str, Any]:
-        if method == "agent.create":
-            return {"ok": True}
-        if method == "agent.runtime-launch.acquire" and params and "launch" in params:
-            return {
-                "projection": {"mode": "legacy", "environment": {}},
-            }
-        response: dict[str, Any] = {
-            "daemon": {"running": True, "nodeId": NODE, "owner": OWNER_A}
-        }
-        response["interactiveSessions"] = [
-            {
-                "actor": CANONICAL_A,
-                "sessionRef": "11111111-2222-3333-4444-555555555555",
-                "channelConfirmed": True,
-            }
-        ]
-        return response
-
-    observed: dict[str, Any] = {}
-
-    class Process:
-        def __init__(self, argv: list[str], **kwargs: Any) -> None:
-            self.returncode: int | None = None
-            observed["argv"] = list(argv)
-            config_path = Path(argv[argv.index("--mcp-config") + 1])
-            observed["config_bytes"] = config_path.read_bytes()
-
-        def poll(self) -> int | None:
-            if self.returncode is None:
-                self.returncode = 0
-            return self.returncode
-
-        def wait(self, timeout: float | None = None) -> int:
-            return 0
-
-    monkey.setenv("MOBE_HOME", str(mobe_home))
-    monkey.setenv("HARNESS_STATE_DIR", str(state_dir))
-    monkey.setenv("HARNESS_CLAUDE_BIN", "/test/bin/claude")
-    monkey.setattr(_cli_support, "_daemon_request", daemon_request)
-    monkey.setattr(_cli_subprocess, "Popen", Process)
-    try:
-        _cli_get_services()._start_interactive_claude(
-            name="alice", nickname=None, cwd=tmp_path, resume=None, runtime_args=(),
-            model_provider=None, model=None, json_output=False,
-        )
-    finally:
-        monkey.undo()
-
-    config_text = observed["config_bytes"].decode("utf-8")
-    assert "agent:" not in config_text, config_text
-    config = json.loads(config_text)
-    (server_args,) = [value["args"] for value in config["mcpServers"].values()]
-    actor_flag = server_args.index("--actor")
-    assert server_args[actor_flag + 1] == "alice"
-    assert "agent:" not in " ".join(observed["argv"])
 
 
 def test_rename_to_a_different_actor_name_is_still_a_supersede(
