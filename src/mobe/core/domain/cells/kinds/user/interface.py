@@ -16,9 +16,12 @@ from .impl.proofs import (
     verify as verify_device_proof,
 )
 from .impl.selection import ReceivingDevice
+from .pairing.records import DevicePairing, DevicePairingPins
 
 __all__ = [
     "DeviceEvent",
+    "DevicePairing",
+    "DevicePairingPins",
     "DeviceReceiver",
     "DeviceRegistry",
     "HandoffJournal",
