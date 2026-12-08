@@ -417,4 +417,5 @@ NATIVE_ORIGINS_PART = {
     "core/edge/api/request_catalog/maintenance/model_catalog.py": ("resident", ("new-module: declare the read-only model directory diagnostic",)),
     "core/edge/adapters/storage/replicated_spaces/membership/snapshot/__init__.py": ("resident", ("new-module: compute committed OrgFS member rows and revision (db853e4cac)",)),
     "core/runtime/ports/storage.py": ("resident", ("new-module: committed OrgFS member snapshot types (db853e4cac)",)),
+    "core/app/composition/cell_delivery/records.py": ("resident", ("new-module: persist and verify owner device events in User Cell homes",)),
 }
