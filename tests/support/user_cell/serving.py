@@ -57,7 +57,7 @@ def select_receiver(peer):
     selected = policy(peer.service.device, 1)
     service = peer.service
     vote = service.approve_initial(selected, expect_revision=1)
-    service.select_initial(selected, {A: vote}, expect_revision=1)
+    service.select_initial(selected, {service.device: vote}, expect_revision=1)
     permit = service.local_copy_permit(IDENTITY.authority)
     assert permit is not None and permit.selection == selected
     return permit
