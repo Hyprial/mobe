@@ -115,6 +115,11 @@ def test_agent_list_hides_the_retained_user_agent(tmp_path: Path) -> None:
     listed = app.handle("agent.list", {})
     assert [row["actor"] for row in listed["agents"]] == ["plain"]
     assert agent.uri not in listed["agentsWithoutRoutine"]
+    retained = app.handle("agent.get", {"name": agent.uri})["agent"]
+    assert retained["capabilities"] == {"template": "user"}
+    assert retained["userAgent"] is True
+    assert retained["userActor"] == f"user:{OWNER}"
+    assert "role" not in retained
     assert "userAgent" not in listed["agents"][0] and "userActor" not in listed["agents"][0]
 
 

@@ -40,16 +40,6 @@ class _WiringServicesMixin:
             self._owner_device_endpoint.current("user:u." + self.user_id)
         return result
 
-    def _owner_pairing(self, action, params):
-        from mobe.core.app.composition.cell_delivery.approval import owner_pairing
-
-        return owner_pairing(self, action, params)
-
-    def _owner_receiver(self, action, params):
-        from mobe.core.app.composition.cell_delivery.receiver.selection import owner_receiver
-
-        return owner_receiver(self, action, params)
-
     def _start_owner_device_endpoint(self, session, keys):
         from mobe.core.app.composition.owner_devices import ServingOwnerDevices
 
@@ -68,6 +58,16 @@ class _WiringServicesMixin:
     def _submit_owner_device_copy(self, request):
         endpoint = getattr(self, "_owner_device_endpoint", None)
         return endpoint.submit(request) if endpoint else None
+
+    def _owner_pairing(self, action, params):
+        from mobe.core.app.composition.cell_delivery.approval import owner_pairing
+
+        return owner_pairing(self, action, params)
+
+    def _owner_receiver(self, action, params):
+        from mobe.core.app.composition.cell_delivery.receiver.selection import owner_receiver
+
+        return owner_receiver(self, action, params)
 
     @cached_property
     def _user_push_attempts(self):

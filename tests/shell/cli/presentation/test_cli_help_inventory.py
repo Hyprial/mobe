@@ -247,8 +247,8 @@ def test_help_inventory_matches_registered_top_level_tree() -> None:
     assert {"add", "device", "key", "list", "provider", "show"} == set(user.commands)
     device = user.commands["device"]
     assert set(device.commands) == {"approve", "pairing", "receiver", "register-local", "status"}
+    assert set(device.commands["receiver"].commands) == {"vote", "select"}
     assert set(device.commands["pairing"].commands) == {"propose", "confirm", "join"}
-    assert set(device.commands["receiver"].commands) == {"select", "vote"}
     key = user.commands["key"]
     assert hasattr(key, "commands")
     assert set(key.commands) == {"renew", "revoke", "rotate", "status"}
