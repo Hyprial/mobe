@@ -99,7 +99,7 @@ Allen 在 #147（评论 `7400586808`）确认 #163 已合入。#167 调整了 `c
 
 ### UC11 拆分决定（12 月 8 日）
 
-yaosh 确认 #402 是整片唯一验收入口。当前顺序为 **#357 → #370 → `fix/uc11-durable-delivery`（已推送，待建 PR）→ #402**。前置分支基于 #370；每次手动合并前须核对目标为 `dev`、当前提交的独审和 CI。#332 已关闭，验收继续在原卡进行。
+yaosh 确认 #402 是整片唯一验收入口。当前顺序为 **#357 → #370 → `fix/uc11-durable-delivery` → `fix/uc11-reply-recovery` → #402**。两个前置分支已推送，尚无 PR 号。GitHub 上 #402 的目标仍为 #370 分支。每层轮到合并时先核对目标为 `dev`，并核对当前提交的独审和 CI。#332 已关闭，验收继续在原卡进行。
 
 相对 #370 `a75af27b`，本地快照 `0d2e3cf6` 共 105 个文件。门禁排除 4 个生成文件，按包含上下文和 JSON 转义的补丁估算为 **405,612 字符**。手写文件新增 1,677 行、删除 2,291 行，净减 614 行。其中 60 个测试文件占字符数的 62%（+1,201/−1,532），28 个产品源码文件占 22%（+339/−615）。主要改动是把旧地址和隐藏 Agent 的投递断言迁到稳定 UID，验证原回执、重试、重启和设备选择。远端 `44e87981` 对当时父层的托管实测为 278,310 字符。[架构检查](https://github.com/Hyprial/mobe/actions/runs/47923879566)
 
@@ -110,6 +110,9 @@ yaosh 确认 #402 是整片唯一验收入口。当前顺序为 **#357 → #370 
 | #402 `0003f61fe04f87236b1cfa0c719e727c58b6a52d` | PAC held reminder 在登录绑定丢失后保留，恢复后按原消息 ID 确认。PAC 与 golden 本机 187 项通过。CC 在干净环境重跑 conversations，819 项通过，整片判为 BLOCKED。托管运行有 8 个失败，涉及通知权限夹具、E2E-009 的旧测试桩、CLI 清单与 agent.list 返回字段。[托管运行](https://github.com/Hyprial/mobe/actions/runs/47969749285) |
 | #402 `a16f6727444a95870f1e53e48228afa7fdd14c4f` | 已合入内部投递前置，修复上一轮 8 个失败。CLI 清单 24 项、通知 9 项、E2E-009 测试桩 8 项、Agent 字段与旧安装读取 9 项分别通过。真实隔离 daemon 在首次启动、重复启动、重启后均无隐藏 Agent，旧命令拒绝正常，E2E-009 四步通过。本提交托管 static 和 pr-hygiene 已通过。整片仍待各分片及架构门、独审与设备操作授权实测。[新托管运行](https://github.com/Hyprial/mobe/actions/runs/47973471128) |
 | 前置分支 `0653278b106b918d3e579d9dafec08e63b81f8a2` | 父层 #370 `a75af27b`，17 文件 +756/−61。内部 UID 回执从真实 SQLite 恢复，覆盖发送中断、并发重试与附件路由变化；owner-home 记录校验 writer 和显式操作授权。公开收件和 Routine 同版切换留在 #402。建 Draft 的业务 GitHub 身份收到 `createPullRequest` 权限错误，尚无 PR 号。[分支差异](https://github.com/Hyprial/mobe/compare/refactor%2Fuc11-copy-admission...fix%2Fuc11-durable-delivery) |
+| 内部投递前置 `54f7f21162170423c95febf8c56ece96ec398b0a` | CC 在父提交 `0653278b` 复核了签名交接、持久回执和设备更换期间附件停投，conversations 836 项通过。#402 在 `a16f6727` 的托管分片 2 暴露出设备记录模块漏登 resident 清单，造成两个测试失败。当前前置补了一条归属记录，清单和登录边界共 80 项通过。[失败分片](https://github.com/Hyprial/mobe/actions/runs/47973471128/job/147165026733) |
+| 回复恢复前置 `1c1046e5f26d3fbcf4eac2bff371cc6d555f6bf0` | 接续内部投递前置。按原发送者和消息号入队并恢复回执，在绑定丢失时保留待办，恢复旧安装的 FirstRun 回复，防止同名重建的 Agent 收到原提醒。代码提交 `5c864366` 已交 CC，当前提交另外合入 resident 清单修正。两层合计超过单 PR 的 110,000 字符预算。[分支差异](https://github.com/Hyprial/mobe/compare/fix%2Fuc11-durable-delivery...fix%2Fuc11-reply-recovery) |
+| 唯一验收 PR #402 `434e29f0affe0f66e4bcb322666b1b6ae5d6265e` | 已纳入以上两层并覆盖两台设备上的旧 Agent 地址拒绝。公开收件、旧地址与 resident 清单、登录边界的组合复测 104 项通过。上一个提交已在开发机与独立 Linux 云机完成签名交接和两条原回执恢复，IM 使用隔离适配器。[双机记录](../../notes/user-cell/uc11-two-host-a16f6727.md) · [验收 PR](https://github.com/Hyprial/mobe/pull/402) |
 | 本机集成 | `08946744` 与 `dev@f830e44f` 试合并处理 3 处冲突，使用 Rust 1.93.1 重新构建 native 模块，隔离契约及真实隔离 daemon 的 Routine 投递、原回执均通过。另在 `0d7b7178` 验证 #402 与上述前置合在一起，焦点 151 项通过，跳过 1 个文件系统大小写用例。两次测试的提交不同。 |
 
 生产设备切换仍受阻：从正常入口验证已登录 owner 对指定设备和代次的批准，验证仅持设备签名的调用方不能代为换钥或撤销。天翼云双机演练由操作人协调普通测试账号，在开发机和云主机分别建立隔离 home，以 loopback 隧道连接。UC08 曾在这个拓扑取回两条原回执；UC11 需在本次受测提交重新取证，外部 IM 独立记录。[设备登记评审决定](https://github.com/Hyprial/mobe/pull/256#issuecomment-7441182397) · [UC08 双机原记录](https://github.com/Hyprial/mobe/pull/293#issuecomment-7450292812)
