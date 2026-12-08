@@ -233,6 +233,41 @@ def test_reopen_bound_request_and_acknowledged_reply_with_verified_subject(tmp_p
         assert recovered.read(SUBJECT) == bound
 
 
+@pytest.mark.parametrize(("sender", "permitted"), [
+    (f"user:u.{SUBJECT.user_id}", True), ("user:current-owner", True),
+    ("user:former-owner", False), ("user:u.ou_fedcba9876543210fedcba9876543210", False),
+])
+def test_bind_after_restart_requires_the_request_of_the_verified_operator(tmp_path, sender, permitted):
+    database = tmp_path / "inbox.sqlite3"
+    request_id, conversation = "m.pending-request", "c.pending-attempt"
+    with closing(InboxService(database, MemoryDeliveryTransport())) as inbox:
+        service = _service(InboxReadProjection(database), tmp_path)
+        pending = service.begin(SUBJECT, operation_key="before-first-bind", agent_uri=ALPHA)
+        sent = InboxMessage(
+            message_id=request_id, conversation_id=conversation, sender=sender, recipient=ALPHA,
+            payload=b'{"message":"hello"}', intent="request", lifecycle=DeliveryLifecycle.DURABLE_SERVICE,
+            created_at_ms=1000, idempotency_key=f"{pending.send_key}:{ALPHA}:0",
+        )
+        assert inbox.submit(sent, now_ms=1000, defer_direct=True).accepted
+    recovered = _service(InboxReadProjection(database), tmp_path)
+    port = FirstRunAttemptPort(SimpleNamespace(first_run_trusted=lambda: ("current-owner", SUBJECT)), recovered)
+    context = CallContext(
+        surface=Surface(home_binding=str(tmp_path), host_control_session_id="host",
+                        view_session_id="local-gui", transport_generation="1"),
+        phase="serving", caller="local-gui",
+    )
+    bind = dict(attempt_id=pending.attempt_id, expected_revision=pending.revision, operation_key=pending.operation_key,
+                request_message_id=request_id, conversation_id=conversation)
+    if permitted:
+        port.bind(context, **bind)
+        assert recovered.read(SUBJECT).request_message_id == request_id
+    else:
+        with pytest.raises(OnboardingGatewayError) as denied:
+            port.bind(context, **bind)
+        assert denied.value.code == FIRST_RUN_REPLY_UNVERIFIED
+        assert recovered.read(SUBJECT) == pending
+
+
 def test_with_a_bound_user_agent_cell_the_owner_send_has_a_reply_path(
     golden_daemon, monkeypatch
 ) -> None:
