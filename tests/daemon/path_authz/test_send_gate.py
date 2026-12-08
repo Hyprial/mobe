@@ -15,11 +15,12 @@ import pytest
 from mobe.core.edge.adapters.platform.lark import LarkSdkGateway
 from mobe.core.app.application import DaemonApplication, DaemonRequestError
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
+from mobe.core.domain.cells.user_agent import CREATED, PRESENT, run_user_agent_ensure
 from mobe.core.domain.messaging.inbox import LocalFirstDeliveryTransport, MemoryDeliveryTransport
 from tests.daemon.conversations.user_target.user_target_support import BOUND_TARGET, bound_sender as bound_sender, pin_owner
 from tests.daemon.routing.test_route_outbound import FakeChatGateway, FakeInbox, _home
 from tests.support.golden.app import OWNER_UID
-from tests.support.identity.cell_push import edit_gateway, install_cell, push_cell
+from tests.support.identity.cell_push import bind_user_agent, edit_gateway, install_cell, push_cell
 from tests.support.identity.receiving import propose_receiving_device
 
 OWNER_TARGET = BOUND_TARGET
@@ -99,6 +100,8 @@ def gated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         )
         app_homes[name] = agent_home
     live_runtime = app._cell_runtime
+    assert run_user_agent_ensure(app) in (CREATED, PRESENT)
+    bind_user_agent(app, "alicesmith-mobe-e2e", default_route="py-test")
     for name in (ACTOR_NAME, *app_homes):
         agent = app.agents.require(name)
         install_cell(app, push_cell(agent, {
@@ -292,6 +295,41 @@ def test_selected_copy_preserves_text_receipt_if_admission_changes_before_file(g
     assert delivery["accepted"] and delivery["pushed"] and delivery["pushCode"] == "TARGET_UNRESOLVED"
     assert "resourceDeliveries" not in delivery
     assert len(gateway.calls) == 1 and not gateway.file_calls
+
+
+@pytest.mark.parametrize(("target", "expected"), [
+    ("user:alice", None), (BOUND_TARGET, "selected-device"),
+])
+def test_operator_attachment_from_an_installation_with_a_user_agent_chat(gated, target, expected):
+    app, gateway = gated["app"], gated["gateway"]
+    source = gated["outside"] / "notes.txt"
+    source.write_text("operator bytes")
+    secret = gated["home"] / "secrets" / "lark-alicesmith-mobe-e2e.json"
+    if target == BOUND_TARGET:
+        _select_receiving_device(gated)
+
+    def submit(path):
+        params = _attachment(_OPERATOR, path)
+        return app.handle("message.send", {**params, "to": [target]}, _trusted_message_origin="ipc")
+
+    if expected is None:
+        for path in (source, secret):
+            with pytest.raises(DaemonRequestError) as refused:
+                submit(path)
+            assert refused.value.code == "TARGET_UNRESOLVED"
+            assert not gateway.calls and not gateway.file_calls
+        return
+
+    [delivery] = submit(source)["deliveries"]
+    assert delivery["accepted"] and delivery["via"] == expected
+    assert delivery.get("pushed") is (True if target == BOUND_TARGET else None)
+    assert [row[1:3] for row in gateway.file_calls] == [("notes.txt", b"operator bytes")]
+    gateway.calls.clear()
+    gateway.file_calls.clear()
+    with pytest.raises(DaemonRequestError) as refused:
+        submit(secret)
+    assert refused.value.code == "ATTACHMENT_PATH_REFUSED" and refused.value.data["reason"] == "mobe-home"
+    assert not gateway.calls and not gateway.file_calls
 
 
 def _assert_home_refusal_without_path(

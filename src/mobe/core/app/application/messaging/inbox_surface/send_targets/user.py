@@ -16,12 +16,12 @@ from __future__ import annotations
 import hashlib
 from dataclasses import asdict, dataclass
 from typing import Any
-from uuid import NAMESPACE_URL, uuid5
 
 from mobe.kernel import (
     ADAPTER_URI_PREFIX,
     DaemonRequestError,
     canonical_agent_uri,
+    canonical_user_uri,
     ipc_errors,
     member_actor_parts,
     parse_agent_uri,
@@ -56,45 +56,33 @@ from mobe.core.runtime.ports.interface import (
 from mobe.core.edge.api.ipc.params import JsonObject
 
 
-def send_to_user_target(
-    app: Any,
-    deliveries: list[JsonObject],
-    *,
-    target: str,
-    index: int,
-    operation_id: str,
-    source: str,
-    text: str,
-    conversation: str,
-) -> None:
-    """Deliver one message.send to a ``user:`` target and record its delivery."""
-
-    target_key = f"{operation_id}:{target}"
-    message_id = str(
-        uuid5(NAMESPACE_URL, f"mobe:send:{target_key}:{index}")
-    )
+def user_delivery_request(
+    target: str, *, message_id: str, target_key: str, source: str, text: str, conversation: str,
+) -> UserDeliveryRequest:
     try:
-        user_target = UserDeliveryTarget.parse(target)
+        owner = UserDeliveryTarget.parse(target).owner
     except ValueError as error:
-        raise DaemonRequestError(
-            ipc_errors.INVALID_ARGUMENT, str(error)
-        ) from error
+        raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(error)) from error
+    return UserDeliveryRequest(
+        message_id=message_id, idempotency_key=target_key, owner=owner, sender=source,
+        message=text, conversation_id=conversation,
+    )
+
+
+def send_to_user_target(
+    app: Any, deliveries: list[JsonObject], request: UserDeliveryRequest,
+) -> None:
+    """Deliver a user request and record the transport's original receipt."""
+
+    target = canonical_user_uri(request.owner)
     if app._user_delivery is None:
         raise DaemonRequestError(
             ipc_errors.USER_DELIVERY_UNAVAILABLE,
             "user delivery transport is unavailable",
-            {"target": target, "messageId": message_id},
+            {"target": target, "messageId": request.message_id},
         )
-    user_request = UserDeliveryRequest(
-        message_id=message_id,
-        idempotency_key=target_key,
-        owner=user_target.owner,
-        sender=source,
-        message=text,
-        conversation_id=conversation,
-    )
-    observe_user_request(app, "send", user_request)
-    outcome = app._user_delivery.deliver(user_request)
+    observe_user_request(app, "send", request)
+    outcome = app._user_delivery.deliver(request)
     if not outcome.accepted:
         raise DaemonRequestError(
             outcome.code or ipc_errors.USER_DELIVERY_FAILED,
@@ -123,8 +111,8 @@ def send_to_user_target(
         messageId=outcome.message_id,
         correlationId=outcome.message_id,
         node="daemon-send",
-        conversationId=conversation,
-        sender=source,
+        conversationId=request.conversation_id,
+        sender=request.sender,
         target=target,
         **(
             {"nativeMessageId": outcome.native_message_id}
@@ -247,11 +235,8 @@ def _copy_target(structure: CellStructure, name: str, route: str | None) -> Copy
 
 def _log_user_push(
     app: Any,
+    request: UserDeliveryRequest,
     *,
-    message_id: str,
-    conversation: str,
-    source: str,
-    target: str,
     pushed: bool,
     code: str | None,
     skipped: str | None,
@@ -262,10 +247,10 @@ def _log_user_push(
         "info" if pushed and code is None else "warn",
         "daemon",
         "send.user_push",
-        messageId=message_id,
-        conversationId=conversation,
-        sender=source,
-        target=target,
+        messageId=request.message_id,
+        conversationId=request.conversation_id,
+        sender=request.sender,
+        target=canonical_user_uri(request.owner),
         pushed=pushed,
         **({} if code is None else {"code": code}),
         **({} if skipped is None else {"pushSkipped": skipped}),
@@ -287,24 +272,20 @@ def _original_copy_reply(app, attempts, operation, fingerprint, target, destinat
 
 def push_recorded_uid_message(
     app: Any,
+    request: UserDeliveryRequest,
     *,
     caller: Any,
-    target: str,
-    operation_id: str,
-    message_id: str,
-    source: str,
-    text: str,
-    conversation: str,
     resources: tuple[RouteResource, ...] = (),
     replay: bool = False,
 ) -> JsonObject:
     """Return the sender Cell's optional platform copy receipt, never an inbox ACK."""
-    if caller.via == "adapter" or _is_adapter_address(caller.subject) or _is_adapter_address(source):
+    if caller.via == "adapter" or _is_adapter_address(caller.subject) or _is_adapter_address(request.sender):
         return {}
-    owner = UserDeliveryTarget.parse(target).owner
-    operation = f"local-copy:{message_id}"
+    owner = request.owner
+    target = canonical_user_uri(owner)
+    operation = f"local-copy:{request.message_id}"
     fingerprint = delivery_digest([
-        target, caller.subject, source, conversation, text,
+        target, caller.subject, request.sender, request.conversation_id, request.message,
         [[r.kind, r.name, r.media_type, hashlib.sha256(r.data).hexdigest()] for r in resources],
     ])
     code = ipc_errors.USER_DELIVERY_UNAVAILABLE
@@ -333,16 +314,21 @@ def push_recorded_uid_message(
             return _original_copy_reply(app, attempts, operation, fingerprint, target, original, stored)
         if app._bound_inbox_uid() != owner:
             return {"pushed": False, "pushCode": ipc_errors.TARGET_UNRESOLVED}
-        key = f"{operation_id}:{target}"
+        key = request.idempotency_key
         outcomes = ()
 
         def post(admitted):
             nonlocal outcomes
             if permit is not None:
-                outcomes = (push_selected_copy(app, cell_id, permit.selection, text, source, key, resources, admitted, permit.route_snapshot),)
+                outcomes = (push_selected_copy(
+                    app, cell_id, permit.selection, request.message, request.sender, key,
+                    resources, admitted, permit.route_snapshot,
+                ),)
             else:
-                outcomes = push_user_copy(app, cell_id=cell_id, targets=targets, text=text,
-                                          sender=source, target_key=key, resources=resources, admitted=admitted)
+                outcomes = push_user_copy(
+                    app, cell_id=cell_id, targets=targets, text=request.message, sender=request.sender,
+                    target_key=key, resources=resources, admitted=admitted,
+                )
             sent, failure = fold_outcomes(outcomes)
             native = next((mid for o in outcomes for mid in o.native_message_ids), None) if permit else None
             return {"pushed": sent, **({"via": "selected-device" if permit else "cell"} if sent else {}),
@@ -360,12 +346,10 @@ def push_recorded_uid_message(
         receipt = attempts.settle(operation, fingerprint, result)
         pushed, push_code = receipt["pushed"], receipt.get("pushCode")
     except HandoffError as error:
-        raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(error), {"messageId": message_id}) from error
+        raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(error), {"messageId": request.message_id}) from error
     except Exception as error:
-        _log_user_push(app, message_id=message_id, conversation=conversation, source=source,
-                       target=target, pushed=False, code=code, skipped=None, outcomes=None,
+        _log_user_push(app, request, pushed=False, code=code, skipped=None, outcomes=None,
                        error_type=type(error).__name__)
         return {"pushed": False, "pushCode": code}
-    _log_user_push(app, message_id=message_id, conversation=conversation, source=source,
-                   target=target, pushed=pushed, code=push_code, skipped=skipped, outcomes=outcomes)
+    _log_user_push(app, request, pushed=pushed, code=push_code, skipped=skipped, outcomes=outcomes)
     return receipt
