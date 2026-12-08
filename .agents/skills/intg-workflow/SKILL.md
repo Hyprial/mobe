@@ -94,6 +94,15 @@ evidence for a layer.
 
 ## 4. Open the node pull request and hand over
 
+**Before any merge into `dev` (every PR, not only `intg/**` → `dev`):** if the diff adds an override
+row to `scripts/ci/actor-turn-waits-baseline.json`, or the architecture-review report or the
+`actor-turn-waits` status says 「需 owner 确认」, stop and hand the merge to the owner; merge only after
+the owner confirms. Every gh operation runs as the same owner account, so no technical check (not even
+approve) tells the owner apart from another session: this is a convention, not isolation. Source of
+truth: AGENTS.md「提交与 PR」(KP-213 CI hard gate, 2026-12-07).
+
+The rest of this section is about the integration container.
+
 A node PR `intg/<line>` → `dev` opens only when one of these holds:
 
 - the line's milestone is complete;

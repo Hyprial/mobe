@@ -10,6 +10,12 @@ assert SPEC and SPEC.loader
 review = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(review)
 SHA = 'a' * 40
+REAL_ACTOR_TURN = review.actor_turn
+
+
+@pytest.fixture(autouse=True)
+def untouched_actor_turn(monkeypatch):
+    monkeypatch.setattr(review, 'actor_turn', lambda *_: review.actor_check.Verdict())
 
 
 def test_explanation_is_from_author_for_reviewed_head_only():
@@ -445,6 +451,35 @@ def test_changed_reproduction_inputs_get_their_own_finding(monkeypatch):
     [finding] = report['findings']
     assert all(part in finding for part in [*changed, merge, base, 'rebase onto current dev'])
     assert 'reproduction not verified' not in finding
+
+
+def test_an_unreadable_reproduction_input_reports_the_rebase_finding(monkeypatch):
+    import hashlib
+
+    base, merge = 'b' * 40, 'c' * 40
+    pull = {'number': 8, 'base': {'ref': 'dev', 'sha': base}, 'head': {'sha': SHA}, 'merge_commit_sha': merge,
+            'title': 'Contract change', 'body': ''}
+    source = dict(filename='src/mobe/core/edge/api/request_catalog/example.py', status='modified',
+                  additions=1, deletions=0, patch='@@ -0,0 +1 @@\n+new')
+    generated = dict(filename='contract/daemon-request/openapi.json', status='modified', additions=1000, deletions=500)
+    gate = {'id': 55, 'event': 'pull_request', 'head_sha': SHA, 'pull_requests': [pull]}
+    absent = 'scripts/ci/absent_reproduction_input.py'
+
+    def api(path, **_):
+        if path.startswith('actions/workflows/gate.yml/runs?'):
+            return {'workflow_runs': [gate]}
+        if path.startswith('contents/'):
+            data = (ROOT / path.removeprefix('contents/').split('?ref=')[0]).read_bytes()
+            return {'sha': hashlib.sha1(b'blob %d\0' % len(data) + data).hexdigest()}
+        assert path == 'git/commits/' + merge
+        return {'parents': [{'sha': base}, {'sha': SHA}]}
+
+    monkeypatch.setattr(review, 'api', api)
+    monkeypatch.setattr(review, 'REPRODUCTION_INPUTS', (*review.REPRODUCTION_INPUTS, absent))
+    report = review.report_for(pull, [source, generated])
+    assert report['status'] == 'incomplete'
+    [finding] = report['findings']
+    assert all(part in finding for part in [absent, merge, base, 'rebase onto current dev'])
 
 
 def test_stack_review_uses_current_pr_base_and_refuses_retarget(monkeypatch):

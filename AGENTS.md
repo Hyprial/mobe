@@ -147,6 +147,11 @@ mock 数据只有一个来源（owner 2026-11-15）：例子只在契约 `contra
 - 改变已发布字段语义（JSON 键、诊断字段、事件名、错误码）须同步 `contract/`，否则 PR 正文写
   `Contract-Impact: <放行理由>`（CI 门：`scripts/verify/check_contract_impact.py`）。
 - 改变 agent 操作方式须说明 Skill-Impact 并同步相关 skill。不绕分支保护。
+- actor turn 阻塞等待账本 `scripts/ci/actor-turn-waits-baseline.json` 只出不进（KP-213 CI 硬门，owner 2026-12-07）。
+  PR 新增 override 行时，architecture-review 报告与 `actor-turn-waits` status 置顶标「需 owner 确认」。
+  任何会话在合并前看到 override 行或该标记，都要停下转 owner，owner 确认后才合。所有 gh 操作用同一个
+  owner 账号，技术上分不出谁是 owner（approve 也一样），所以这是约定，不是技术隔离。合并操作步骤见
+  [intg-workflow §4](.agents/skills/intg-workflow/SKILL.md#4-remove-wip-and-hand-over)（适用于所有进 dev 的合并）。
 
 ## 失联韧性（第一原则）
 
