@@ -167,14 +167,23 @@ def test_a_new_override_row_is_marked_for_the_owner_in_report_and_status():
     assert kept.overrides == [] and not kept.status()[1].startswith(actor.OWNER_CONFIRM)
 
 
-def gate_checked(monkeypatch, *, runs: bool, changed=()):
+NEWER_DEV, DEV_TIP = "1" * 40, "2" * 40
+
+
+def gate_checked(monkeypatch, *, runs: bool, changed=(), parents=(BASE, HEAD), compare=None):
     gate = {"id": 55, "event": "pull_request", "head_sha": HEAD, "pull_requests": [pull()]}
 
     def api(path, **_):
         if path.startswith("actions/workflows/gate.yml/runs?"):
             return {"workflow_runs": [gate] if runs else []}
         if path == "git/commits/" + MERGE:
-            return {"parents": [{"sha": BASE}, {"sha": HEAD}]}
+            return {"parents": [{"sha": sha} for sha in parents]}
+        if path == "git/ref/heads/dev":
+            return {"ref": "refs/heads/dev", "object": {"type": "commit", "sha": DEV_TIP}}
+        if path == f"compare/{parents[0]}...{DEV_TIP}":
+            if compare is None:
+                raise subprocess.CalledProcessError(1, ["gh", "api", path])
+            return compare
         if path.startswith("contents/"):
             name, ref = path.removeprefix("contents/").split("?ref=")
             assert ref == MERGE
@@ -209,6 +218,20 @@ def test_no_gate_run_for_the_exact_pair_fails_with_its_own_hint(monkeypatch):
     assert state == "failure" and verdict.report()["status"] == actor.CONTEXT
     assert verdict.problems == ["no completed gate run for this exact head and merge commit; rerun the gate"]
     assert "rerun the gate" in description and "rebase" not in description
+
+
+def test_a_gate_run_on_a_merge_over_a_newer_dev_still_gives_its_steps(monkeypatch):
+    ahead = {"status": "ahead", "ahead_by": 15, "behind_by": 0}
+    assert gate_checked(monkeypatch, runs=True, parents=(NEWER_DEV, HEAD), compare=ahead).problems == []
+    assert set(review.actor_gate_steps(pull())) == set(GREEN)
+
+
+@pytest.mark.parametrize("compare", [None, {"status": "diverged", "ahead_by": 3, "behind_by": 2},
+                                     {"status": "behind", "ahead_by": 0, "behind_by": 3}])
+def test_a_merge_parent_outside_the_dev_history_leaves_the_gate_missing(monkeypatch, compare):
+    verdict = gate_checked(monkeypatch, runs=True, parents=(NEWER_DEV, HEAD), compare=compare)
+    assert verdict.problems == [actor.GATE_MISSING]
+    assert review.actor_gate_steps(pull()) is None
 
 
 def git(cwd, *args):
