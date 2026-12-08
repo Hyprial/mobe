@@ -23,10 +23,7 @@ _PURPOSE = "mobe-user-delivery-handoff-v1"
 
 
 def operation_identity(request: UserDeliveryRequest) -> tuple[str, str]:
-    return (
-        request.operation_key,
-        digest(asdict(replace(request, attempt_id=None))),
-    )
+    return request.operation_key, request.fingerprint
 
 
 class DeviceReceiver:
@@ -180,11 +177,15 @@ class DeviceReceiver:
             return previous
         return self._result(request, query(request))
 
-    def deliver(self, cell: Cell, request: UserDeliveryRequest) -> UserDeliveryResult:
+    def local_selection(self, cell: Cell) -> ReceivingDevice:
         policy = ReceivingDevice.from_cell(cell)
         if policy is None:
             raise HandoffError("no selected receiver")
         self._local(cell, policy)
+        return policy
+
+    def deliver(self, cell: Cell, request: UserDeliveryRequest) -> UserDeliveryResult:
+        policy = self.local_selection(cell)
         operation, fingerprint = self._operation(request)
         try:
             admitted = self.journal.admit(policy.document(), operation, fingerprint)

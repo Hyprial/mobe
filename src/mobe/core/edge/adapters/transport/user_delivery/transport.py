@@ -75,8 +75,15 @@ class ZenohUserDeliveryEndpoint:
 
     def _receipt(self, selector: str) -> bytes | None:
         key = selector.split("?", 1)[0]
-        attempt_id = self._keys.decode_identity(key.rsplit("/", 1)[-1])
-        result = self._authority.receipt(attempt_id)
+        try:
+            _, sender_segment, attempt_segment = key.rsplit("/", 2)
+            sender = self._keys.decode_identity(sender_segment)
+            attempt_id = self._keys.decode_identity(attempt_segment)
+            if self._keys.user_receipt(sender, attempt_id) != key:
+                return None
+        except ValueError:
+            return None
+        result = self._authority.receipt(attempt_id, sender=sender)
         return encode_user_result(result) if result is not None else None
 
     def close(self) -> None:
@@ -123,6 +130,8 @@ class ZenohUserDeliveryTransport:
             timeout = min(0.2, max(0.01, deadline - time.monotonic()))
             for sample in self._session.get(receipt_key, timeout=timeout):
                 result = decode_user_result(sample.payload)
+                if result.message_id != request.message_id:
+                    continue
                 self._safe_log(
                     "info" if result.accepted else "error",
                     "user-delivery.settled",

@@ -94,6 +94,7 @@ BETA = canonical_agent_uri(OWNER, NODE, "beta")
 GAMMA = canonical_agent_uri(OWNER, NODE, "gamma")
 OWNER_USER = f"user:{OWNER}"
 OWNER_UID = "ou_" + hashlib.sha256(OWNER_USER.encode("utf-8")).hexdigest()[:32]
+OWNER_TARGET = f"user:u.{OWNER_UID}"
 FROZEN_MS = 1_800_000_000_000
 UUID_SEED = 20261103
 SESSIONS = {"alpha": "session-alpha", "beta": "session-beta", "gamma": "session-gamma"}
@@ -109,6 +110,7 @@ __all__ = [
     "GoldenDaemon",
     "OWNER",
     "OWNER_USER",
+    "OWNER_TARGET",
     "SESSIONS",
     "build_golden_daemon",
     "close_golden_daemon",
@@ -440,6 +442,7 @@ def build_golden_daemon(
     links: bool = True,
     id_form: bool = False,
     user_agent: bool = False,
+    bound_owner: bool = False,
     node: str = NODE,
 ) -> GoldenDaemon:
     """Assemble one isolated golden daemon; the caller closes ``app``.
@@ -468,14 +471,20 @@ def build_golden_daemon(
     )
     home = tmp_path / "home"
     _write_home(home)
+    if bound_owner:
+        from tests.daemon.onboarding.wire.wire_support import commit_test_account
+
+        monkeypatch.delenv("MOBE_OWNER", raising=False)
+        monkeypatch.delenv("MOBE_USER_ID", raising=False)
+        commit_test_account(home, owner=OWNER, issuer="https://issuer.example.test", user_id=OWNER_UID)
     (tmp_path / "work").mkdir(exist_ok=True)
     state = home / "state"
     app = DaemonApplication(
         state_dir=state,
         socket_path=state / "daemon.sock",
         node_id=node,
-        owner=OWNER,
-        user_id=OWNER_UID,
+        owner=None if bound_owner else OWNER,
+        user_id=None if bound_owner else OWNER_UID,
         mobe_home=home,
         **daemon_dependencies(),
     )
