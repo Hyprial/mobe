@@ -174,32 +174,27 @@ The aggregate view also carries `unavailableOrgs` and `dataProblems`:
 
 ## Leave requests
 
-A member leaving an org (`org.leave`, CLI `mobe org leave`) removes its own
-device row and files one leave request at `directory/leaves/<user>.json`, a
-protected document whose path user is the requester. The record is a JSON
-object written by the requester's node:
+A member leaving an org (`org.leave`, CLI `mobe org leave`) departs on its
+own node: the Tailnet is not changed and no leave request is filed. The preview
+(`phase: pending-confirmation`) carries `tailnetUnchanged: true`, the org's
+Tailnet authority as `authorityDeviceId`, an `operationId` and `deviceIds`. For
+a root org `deviceIds` lists this node's active device in the org's Tailnet; it
+is `[]` when there is none and for a sub-org. A confirmation must repeat the
+previewed `operationId` and `deviceIds`; anything else, or a preview whose
+binding has changed since, is refused with `REMOVAL_CONFIRMATION_STALE`.
 
-```json
-{
-  "org": "group-acme",
-  "user": "bob@example",
-  "deviceId": "node-b",
-  "requestedAt": "2026-10-03T12:00:00+00:00",
-  "memberAddedAt": "2026-10-01T08:30:00.123456Z"
-}
-```
+A confirmed leave discards this node's local replicas of the org's directory
+and ACL spaces, records the org in `leftOrgs` and completes with
+`phase: complete`. If the discard is interrupted, the same confirmation finishes
+it, and the OrgFS runtime resumes it when it starts. A node that is the
+org's Tailnet authority, live or pinned, is refused with
+`LAST_AUTHORITY_REFUSED` ("Transfer the pinned Tailnet authority before
+leaving."). The organization owner is refused with the same code and must
+delete or transfer the org first.
 
-`memberAddedAt` is copied verbatim from `addedAt` of the requester's current
-member row in the org's directory space at the moment the request is filed.
-The writer omits it only when that row cannot be read; such a request is never
-fulfilled.
-
-For a root org, a member with no active local Tailnet device can confirm an
-`org.leave` preview with `deviceIds: []`. Completion records the protected
-request and the node's local departure with `tailnetUnchanged: true`. The
-owner/admin sweep can prepare the whole-member `org.remove` preview. Directory
-and ACL seats remain active until the pinned Tailnet authority confirms that
-removal. An empty-target whole-member preview binds the current directory and
+Leaving does not remove the member's directory and ACL seats. An owner or admin
+removes them with a whole-member `org.remove`. An empty-target whole-member
+preview binds the current directory and
 ACL space IDs and the target's seat in each space, including an absent seat
 and the `addedAt` of a present seat. A changed seat or an older unbound preview
 requires a new preview and confirmation. A completed whole-member receipt can
@@ -215,7 +210,27 @@ generations must still match. An active reuse of a selected device ID or its
 keys makes the original confirmation stale. The recovery step is available for
 removals whose journal captured the seat generations and the Cell checkpoint.
 
-The owner/admin sweep (`process_leave_requests`) admits a request only when:
+Nodes before this change filed a leave request at
+`directory/leaves/<user>.json`, a protected document whose path user is the
+requester. The record is a JSON object written by the requester's node:
+
+```json
+{
+  "org": "group-acme",
+  "user": "bob@example",
+  "deviceId": "node-b",
+  "requestedAt": "2026-10-03T12:00:00+00:00",
+  "memberAddedAt": "2026-10-01T08:30:00.123456Z"
+}
+```
+
+`memberAddedAt` was copied verbatim from `addedAt` of the requester's current
+member row in the org's directory space at the moment the request was filed.
+The writer omitted it only when that row could not be read; such a request is
+never fulfilled.
+
+The owner/admin sweep (`process_leave_requests`) still processes leave requests
+that already exist. It admits a request only when:
 
 - the filename names a valid user;
 - the document's authors are exactly that user; and
