@@ -154,7 +154,9 @@ Allen 在 #147（评论 `7400586808`）确认 #163 已合入。#167 调整了 `c
 | #445 `55b1dae8` | CC 独审通过，两份 OrgFS 副本核验配对历史，新写入要求本机审批。开发复测 106 项。[复核](https://github.com/Hyprial/mobe/pull/445#issuecomment-7511175997) |
 | #446 `33bf2b01` | CC 独审通过，设备 A→B→A 三次选择、重启原回执和旧代次拒绝均通过，短 TMPDIR 焦点 1,438 项。[PR](https://github.com/Hyprial/mobe/pull/446) |
 | #447 `c07c9dfa` | 本机 204 项通过，核对签名回执与接收端准入。[复测](https://github.com/Hyprial/mobe/pull/447#issuecomment-7511179691) |
+| #444 `fa6c1ac3` | #452 合入 dev 后，架构检查发现旧提交 `0d9713ba` 的生成输入已过期，其四个 pytest 分片与 gate 均已通过。新提交纳入 `17a8c900`，产品源码、契约和 GUI 与前次独审提交相同。本机通过 189 项，OpenAPI 和 CLI 清单可重建。当前提交的独审和托管门禁待核实。[PR 记录](https://github.com/Hyprial/mobe/pull/444#issuecomment-7512261608) |
 | #451 `50c9d5f1` | 测试迁移前置，两次提交分别通过 208、97 项测试。CC 独审通过 174 项，GitHub 四个 pytest 分片、gate、架构检查、static 和 pr-hygiene 均已通过。已转 Ready for review，位于 #447 与 #402 之间。[验收记录](https://github.com/Hyprial/mobe/pull/451#issuecomment-7511940123) |
+| #402 `a7f69909` 托管结果 | 常规 gate 通过。架构检查按 #451 基线实测手写差异 395,293 字符，上限 110,000，要求拆分。当前仍为 Draft。[架构检查](https://github.com/Hyprial/mobe/actions/runs/48026156720) |
 | #402 `a7f69909` | 公开目标和权限焦点 192 项通过。真实隔离 daemon 的 Routine 取回原消息 ACK_RECEIVED，干净 home 首启、重复 init、重启及退役入口 E2E-009 四项通过。架构差异超限，仍在拆分。[实测](https://github.com/Hyprial/mobe/pull/402#issuecomment-7511300975) |
 | #445 `e554d563`、#446 `784a8122`、#447 `89747e3d` | 接入 #449。与各自上次独审相比，差异均仅为上游同三个 CI 文件。CC 在新提交上分别通过 107、130、176 项，核对原生模块与对应父层。每项托管结论单独记录。[配对](https://github.com/Hyprial/mobe/pull/445#issuecomment-7511677471) · [选举](https://github.com/Hyprial/mobe/pull/446#issuecomment-7511679939) · [签名投递](https://github.com/Hyprial/mobe/pull/447#issuecomment-7511682082) |
 | #451 `50c9d5f1`、#402 `a7f69909` | CC 分别对测试迁移与公开切换做了独审。前者在切换前的产品上 174 项通过。后者的隔离 daemon 复现 E2E-009 四项和 Routine 原回执，公开入口焦点 71 项，变更套件 508 项通过、1 项平台跳过。#402 仍须符合架构差异上限。[迁移证据](https://github.com/Hyprial/mobe/pull/451#issuecomment-7511421617) · [切换证据](https://github.com/Hyprial/mobe/pull/402#issuecomment-7511684170) |
