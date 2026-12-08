@@ -26,6 +26,17 @@ from mobe.core.app.application.wiring.graph import (
 class _WiringServicesMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
 
+    def _admit_owner_device(self, params, origin):
+        from mobe.kernel import DaemonRequestError, ipc_errors
+
+        if not self._is_local_operator(params, origin):
+            raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "Device membership requires local operator IPC.")
+
+    def _local_owner_device_state(self, params):
+        from mobe.core.app.composition.cell_delivery.approval import local_device_state
+
+        return local_device_state(self, params)
+
     @cached_property
     def _user_push_attempts(self):
         from mobe.core.app.composition.cell_delivery.peer import compose_outbound_attempts

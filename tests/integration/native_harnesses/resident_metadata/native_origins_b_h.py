@@ -438,5 +438,7 @@ NATIVE_ORIGINS_PART = {
     "core/edge/adapters/provider/magpie/grants.py": ("resident", ("new-module: recipient Magpie provider for a model-gateway service grant (D4 slice 4)",)),
     "core/domain/cells/kinds/user/impl/records.py": ("resident", ("new-module: project signed and owner-approved User Cell device records",)),
     "core/edge/adapters/storage/replicated_spaces/storage/owner_records.py": ("resident", ("new-module: read and create immutable owner-home device files",)),
+    "core/app/composition/cell_delivery/approval.py": ("resident", ("new-module: corroborate owner approvals against the bound login and owner-home device records",)),
+    "core/edge/api/request_catalog/identity/binding/device.py": ("resident", ("new-module: local operator device status and approval methods",)),
     "core/app/composition/cell_delivery/records.py": ("resident", ("new-module: persist and verify owner device events in User Cell homes",)),
 }

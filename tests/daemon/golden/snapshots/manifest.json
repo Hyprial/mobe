@@ -1218,6 +1218,18 @@
    "covered": false,
    "reason": "User provider credentials were added after G0; the golden harness has no external provider account."
   },
+  "user.device.approve": {
+   "covered": false,
+   "reason": "The golden harness has no bound operator login and authenticated owner-home device history; the serving catalog is exercised by test_device_operator."
+  },
+  "user.device.registerLocal": {
+   "covered": false,
+   "reason": "The golden daemon has no provisioned owner device key. test_device_operator checks registration against the confirmed local key and login generation."
+  },
+  "user.device.status": {
+   "covered": false,
+   "reason": "The golden harness has no bound operator login and authenticated owner-home device history; the serving catalog is exercised by test_device_operator."
+  },
   "userKey.renew": {
    "covered": false,
    "reason": "User-key lifecycle was added after G0; the golden harness has no signed user-key authority."

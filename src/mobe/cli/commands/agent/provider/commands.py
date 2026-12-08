@@ -30,6 +30,7 @@ from typing import Any
 
 import typer
 from mobe.cli.commands.common.groups import group
+from mobe.cli.commands.common.support import OWNER_KEY_WORKER_ENV as OWNER_KEY_WORKER_ENV, require_operator_shell
 
 from mobe.error import codes
 from mobe.cli.output import CliResult, warn
@@ -173,22 +174,13 @@ def _addressed_actor(services: Any) -> str:
     return actor
 
 
-OWNER_KEY_WORKER_ENV = (
-    "MOBE_WORKER_ACTOR",
-    "MOBE_WORKER_SESSION_REF",
-    "MOBE_MANAGED_WORKER",
-)
 OWNER_SECRET_CAP_BYTES = 16384
 OWNER_KEY_NOT_LISTED_CODE = codes.PROVIDER_KEY_NOT_FOUND
 
 
 def refuse_owner_key_in_worker_shell(services: Any, *, command_label: str = "provider key") -> None:
     """Refuse an owner-key command before any IPC when a worker owns this shell."""
-    if any(os.environ.get(name) for name in OWNER_KEY_WORKER_ENV):
-        raise services.CliError(
-            codes.CALLER_NOT_AUTHORIZED,
-            f"{command_label} commands require the operator's own shell",
-        )
+    require_operator_shell(services, command_label)
 
 
 def read_owner_secret(services: Any, *, requested: bool, flag: str) -> str:

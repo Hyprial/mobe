@@ -409,6 +409,7 @@ def _build_registry() -> MethodRegistry:
         BoundMethod(spec, handler, preauthorize=partial(preauthorize, spec.name))
         for spec, handler in USER_KEY_BINDINGS
     )
+    from .identity.binding import device as owner_device
     from .provider_accounts import BINDINGS as account_bindings
 
     owner_keys = (
@@ -437,6 +438,8 @@ def _build_registry() -> MethodRegistry:
         *ONBOARDING_BINDINGS, *SERVICE_BINDINGS, *ROUTINE_BINDINGS, *ROUTINE_PLAN_BINDINGS, *WORKFLOW_CONTEXT_BINDINGS, *PAC_GC_BINDINGS,
         *CONVERSATION_BINDINGS, *GROUP_BINDINGS, *UPGRADE_BINDINGS, *TELEPORT_BINDINGS,
         *user_keys, *owner_keys,
+        *(BoundMethod(spec, owner_device.handle, preauthorize=owner_device.admit)
+          for spec in (owner_device.APPROVE_DEVICE, owner_device.DEVICE_STATUS, owner_device.REGISTER_LOCAL_DEVICE)),
         BoundMethod(PROBE_SPEC, probe_handle, preauthorize=probe_admit),
         *(BoundMethod(spec, handler, preauthorize=model_admit) for spec, handler in MODEL_BINDINGS),
     ))
