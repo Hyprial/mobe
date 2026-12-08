@@ -22,10 +22,11 @@ _STATE = {"device": _TEXT, "state": {"enum": ["absent", "active", "revoked", "co
 
 
 def _spec(name, mutates, parameters, result=_STATE, *, optional=()):
+    retry = "never" if mutates else "safe"
     return MethodSpec(
         name=name, owner="daemon.identity", mode="unary", mutates=mutates,
-        retry="safe", confirmation="none", audience=("local-operator",), http_exposed=False,
-        idempotency=IdempotencySpec(mode="safe", scope="owner-home-device"),
+        retry=retry, confirmation="none", audience=("local-operator",), http_exposed=False,
+        idempotency=IdempotencySpec(mode=retry, scope="owner-home-device"),
         params_schema=_object(parameters, optional=optional),
         result_schema=_object(result),
         errors=tuple(MethodError(code=code, description=message) for code, message in (
@@ -68,7 +69,8 @@ PAIRING_BINDINGS = tuple(
     )
 )
 
-_NAME = {"type": "string", "pattern": r"^[\w-][\w.-]{0,127}$"}
+_NAME = {"type": "string", "minLength": 1, "maxLength": 128,
+         "description": "Configured name, using Unicode letters, numbers, underscore, hyphen, and periods after the first character."}
 _SELECTION = _object({"device": _DEVICE, "epoch": _GENERATION, "adapter": _NAME, "route": _NAME})
 _CHOICE = {"adapter": _NAME, "route": _NAME, "expectRevision": _GENERATION,
            "loginGeneration": _GENERATION, "fingerprint": _FINGERPRINT}
