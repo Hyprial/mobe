@@ -21,7 +21,7 @@ from tests.support.identity.cell_push import edit_gateway, push_cell
 
 @pytest.fixture
 def selected(golden_daemon, monkeypatch):
-    daemon = golden_daemon(bound_issuer="https://issuer.test")
+    daemon = golden_daemon(bound_owner=True)
     app = daemon.app
     runtime = cell_runtime(app)
     assert runtime is not None and runtime.identity.home_bound
