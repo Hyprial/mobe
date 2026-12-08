@@ -377,7 +377,7 @@ def test_zenoh_endpoints_reject_invalid_documents(tmp_path: Path) -> None:
 
 
 def test_kp116_legacy_channel_pin_never_binds_a_new_same_name_agent(
-    tmp_path: Path,
+    tmp_path: Path, actor_host,
 ) -> None:
     """KP-116 closed by F1b: a legacy pin is never read, so it cannot follow a name.
 
@@ -401,7 +401,7 @@ def test_kp116_legacy_channel_pin_never_binds_a_new_same_name_agent(
         app._adapters = AdapterRuntime(  # type: ignore[arg-type]
             SimpleNamespace(startup_timeout=20.0),
             SimpleNamespace(gateways=[SimpleNamespace(name="lark-a")]),
-        )
+        actor_host=actor_host)
         app._lark_client = None  # type: ignore[assignment]
         app.handle("agent.create", {"name": "worker"})
         old = app.agents.require("worker")

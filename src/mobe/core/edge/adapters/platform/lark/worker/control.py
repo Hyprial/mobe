@@ -6,10 +6,13 @@ import json
 import threading
 import time
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from mobe.core.app.actor_custody import ActorHostCustody
 from mobe.kernel import ActorSpec, AdmissionResult
+
+if TYPE_CHECKING:
+    from mobe.kernel import ActorHost
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,15 +31,21 @@ class _Reply:
 
 
 class ControlIoOwner:
-    def __init__(self, exchange, *, capacity=32, timeout=16.0, actor_host=None):
+    def __init__(
+        self,
+        exchange,
+        *,
+        capacity=32,
+        timeout=16.0,
+        actor_host: ActorHost,
+    ):
         self._exchange = exchange
         self._capacity = capacity
         self._timeout = timeout
         self._guard = threading.Lock()
         self._pending = {}
         self._closed = False
-        self._hosts = ActorHostCustody(actor_host, owner="lark-worker-control")
-        self._cell = self._hosts.host.spawn(
+        self._cell = actor_host.spawn(
             ActorSpec(
                 name="lark-control-io",
                 handler_factory=lambda: self._receive,
@@ -91,5 +100,4 @@ class ControlIoOwner:
     def close(self, timeout=2.0):
         self.close_admission()
         stopped = self._cell.drain(timeout).complete
-        self._hosts.shutdown(timeout)
         return stopped

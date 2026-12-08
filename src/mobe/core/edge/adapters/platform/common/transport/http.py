@@ -8,11 +8,12 @@ from typing import TypeAlias
 
 import httpx
 
-from .types import (
+from mobe.core.runtime.ports import (
     HttpAccepted,
     HttpEffectObservation,
     HttpEffectState,
     HttpRequestPhase,
+    HttpEffectAttempt,
 )
 
 
@@ -31,29 +32,6 @@ _DOCUMENTED = (
     httpx.CookieConflict,
     httpx.StreamError,
 )
-
-
-class HttpEffectAttempt:
-    """Mutable phase marker owned by one in-flight HTTP effect."""
-
-    __slots__ = ("_phase",)
-
-    def __init__(self) -> None:
-        self._phase = HttpRequestPhase.PRE_SEND
-
-    @property
-    def phase(self) -> HttpRequestPhase:
-        return self._phase
-
-    def mark_may_have_sent(self) -> None:
-        if self._phase is HttpRequestPhase.RESPONSE_RECEIVED:
-            raise RuntimeError("HTTP effect phase cannot regress")
-        self._phase = HttpRequestPhase.MAY_HAVE_SENT
-
-    def mark_response_received(self) -> None:
-        if self._phase is HttpRequestPhase.PRE_SEND:
-            raise RuntimeError("response cannot precede request admission")
-        self._phase = HttpRequestPhase.RESPONSE_RECEIVED
 
 
 HttpOperation: TypeAlias = Callable[[HttpEffectAttempt], Awaitable[httpx.Response]]
@@ -232,7 +210,6 @@ async def execute_http_effect(
 
 
 __all__ = [
-    "HttpEffectAttempt",
     "classify_httpx_exception",
     "execute_http_effect",
 ]

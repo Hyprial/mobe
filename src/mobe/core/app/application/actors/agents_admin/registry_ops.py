@@ -521,8 +521,7 @@ class _AgentRegistryOpsMixin:
                 agents = []
                 routine_candidates: list[str] = []
                 for agent in self.agents.list():
-                    owner_agent = is_user_agent(agent)
-                    if owner_agent and (inactivity_filter is not None or params.get("includeUserAgent") is not True):
+                    if is_user_agent(agent):
                         continue
                     if params.get("excludeWf") is True and agent.actor.startswith("wf-"):
                         continue
@@ -536,8 +535,7 @@ class _AgentRegistryOpsMixin:
                     ):
                         continue
                     agents.append(self._agent_status_json(agent, activity_hints=hints))
-                    if not owner_agent:
-                        routine_candidates.append(agent.uri)
+                    routine_candidates.append(agent.uri)
                 bound_actors = {
                     self._routine_actor_key(binding)
                     for routine in (

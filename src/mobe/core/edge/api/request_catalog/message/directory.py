@@ -1,8 +1,7 @@
 # Decision record (UA1b, 2026-11-18; GUI owner review; UA4): a user agent,
 # this machine's (its registry marker) or another machine's name form
 # (``user_agent.naming.is_user_agent_address``), is never listed as an agent
-# chat target; the server leaves it out.  A later
-# slice lists ``user:<owner>`` itself as the deliverable target.
+# chat target; the server leaves it out. The bound UID names the local inbox.
 # Slice GC6: the ``targets`` example lists alice's agents reviewer and
 # worker with the ``a.`` ids the group examples use for them
 # (request_catalog/conversations/group_examples.py), so a group's members
@@ -122,10 +121,16 @@ TARGETS_EXAMPLES = MethodExampleSet(
                           }],
                           "orgDirectoryStatus": {"group-team": "partial"},
                       }),
+        MethodExample(name="bound-user-inbox", kind="success",
+                      description="the serving account has a bound local UID inbox, without an IM route or Agent",
+                      params={"kind": "user"}, result={"targets": [{
+                          "targetKind": "user", "targetUri": "user:u.ou_" + "a" * 32,
+                          "actor": "user:u.ou_" + "a" * 32, "status": "local-inbox", "deliverable": True,
+                      }]}),
         MethodExample(name="no-targets", kind="empty",
                       description="a target kind has no configured recipients",
                       params={"kind": "user"}, result={"targets": []},
-                      reason="no user agent on this node is a valid directory state"),
+                      reason="no verified account binding or no local inbox route"),
         MethodExample(name="non-object-params", kind="invalid-params",
                       description="the registry rejects non-object params before legacy admission",
                       params=[],

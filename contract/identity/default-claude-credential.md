@@ -134,7 +134,6 @@ per waiting turn. Readiness does not prove provider authentication.
 
 - `tests/identity/agents/secret_storage/default_credential/test_claude.py`
 - `tests/daemon/harnesses/agent_sdk/driver/identity/test_legacy_credential.py`
-- `tests/shell/cli/agents/claude/test_profile.py`
 - `tests/daemon/harnesses/providers/test_default_claude_credential.py`
 - `tests/daemon/harnesses/providers/test_provider_setup_token.py`
 - `tests/daemon/harnesses/agent_sdk/test_readiness.py`

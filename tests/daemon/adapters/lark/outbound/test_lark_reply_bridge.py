@@ -1,10 +1,17 @@
 from __future__ import annotations
 
+import ast
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 from mobe.core.edge.adapters.platform.lark import HarnessDelivery
-from mobe.core.edge.adapters.platform.lark.contracts.reply_bridge import LarkReplyBridgeTransport
+from mobe.core.edge.adapters.platform.lark.contracts import reply_bridge
+from mobe.core.edge.adapters.platform.lark.contracts.reply_bridge import (
+    LarkReplyBridgeTransport,
+    _InnerTransport,
+    _ReplyMessage,
+)
 from mobe.core.domain.messaging.inbox import (
     DEFAULT_HOLD_TTL_MS,
     DeliveryLifecycle,
@@ -192,3 +199,58 @@ def test_legacy_stuck_reply_uses_idempotency_key_as_native_correlation(
     assert terminal.state is TerminalState.FETCHED
     assert terminal.reason == "ACK_RECEIVED"
     service.close()
+
+
+def test_bridge_module_names_no_inbox_module() -> None:
+    """The bridge type-hints against its own views; the inbox types are not imported."""
+    tree = ast.parse(Path(reply_bridge.__file__).read_text(encoding="utf-8"))
+    imported = []
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            imported.append(node.module)
+        elif isinstance(node, ast.Import):
+            imported.extend(alias.name for alias in node.names)
+
+    assert not [name for name in imported if name and "domain.messaging" in name]
+
+
+def test_local_views_are_the_members_the_bridge_reads() -> None:
+    """A message missing one read field, or an inner missing one called member, is not a view."""
+    message = _reply()
+    read = ("intent", "payload", "idempotency_key", "sender", "message_id", "recipient")
+
+    assert isinstance(message, _ReplyMessage)
+    for field in read:
+        stripped = SimpleNamespace(**{name: getattr(message, name) for name in read if name != field})
+        assert not isinstance(stripped, _ReplyMessage), field
+    assert isinstance(MemoryDeliveryTransport(), _InnerTransport)
+
+    class _NoProgress:
+        is_online = deliver = online_mailboxes = transfer_custody = deliver_notice = staticmethod(lambda *_: True)
+
+    assert not isinstance(_NoProgress(), _InnerTransport)
+
+
+def test_bridge_forwards_every_delegated_member_to_the_inner_transport() -> None:
+    inner = MemoryDeliveryTransport()
+    bridge = LarkReplyBridgeTransport(inner, FakeAdapterReplyClient(online=False))
+    message = _reply(recipient="agent:allen:mac:pi-worker")
+
+    assert bridge.is_online(message.recipient) is inner.is_online(message.recipient)
+    assert bridge.online_mailboxes() == inner.online_mailboxes()
+    assert bridge.deliver_notice("node-a", message) is True
+    assert bridge.deliver_progress("node-b", message) is True
+    assert [node for node, _ in inner.notices] == ["node-a"]
+    assert [node for node, _ in inner.progress_events] == ["node-b"]
+
+
+def test_bridge_refuses_custody_transfer_for_a_lark_reply_address() -> None:
+    inner = MemoryDeliveryTransport()
+    bridge = LarkReplyBridgeTransport(inner, FakeAdapterReplyClient(online=False))
+
+    assert bridge.transfer_custody("mailbox-a", _reply()) is False
+    assert inner.custody_transfers == []
+    non_bridge = _reply(recipient="agent:allen:mac:pi-worker")
+    bridge.transfer_custody("mailbox-a", non_bridge)
+    assert [item[1] for item in inner.custody_transfers] == [non_bridge.message_id]

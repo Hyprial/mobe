@@ -575,11 +575,11 @@ describe('a refused read or retry leaves no false state behind', () => {
     await user.click(screen.getByRole('button', { name: '邀请成员' }));
     await user.click(screen.getByRole('tab', { name: ORG_COPY.joinByLink }));
     const link = screen.getByLabelText(/^邀请链接/, { selector: 'input' });
-    await user.type(link, 'https://hyprial.ai/join#v2.example-only');
+    await user.type(link, 'mobe://join#v2.example-only');
     await user.click(screen.getByRole('button', { name: '加入' }));
 
     await waitFor(() => expectUnavailableToast('加入暂不可用。'));
-    expect(screen.getByLabelText(/^邀请链接/, { selector: 'input' })).toHaveValue('https://hyprial.ai/join#v2.example-only');
+    expect(screen.getByLabelText(/^邀请链接/, { selector: 'input' })).toHaveValue('mobe://join#v2.example-only');
   });
 
   it('新建 offers only the kinds whose method is admitted', async () => {
@@ -686,7 +686,7 @@ const OPENERS: readonly OpenerCase[] = [
       await openRail(user, '组织');
       await user.click(screen.getByRole('button', { name: '邀请成员' }));
       await user.click(screen.getByRole('tab', { name: ORG_COPY.joinByLink }));
-      await user.type(screen.getByLabelText(/^邀请链接/, { selector: 'input' }), 'https://hyprial.ai/join#v2.x');
+      await user.type(screen.getByLabelText(/^邀请链接/, { selector: 'input' }), 'mobe://join#v2.x');
       await user.click(screen.getByRole('button', { name: '加入' }));
     } },
   { name: 'repair', scenario: 'partial', methods: ['previewRepair'], subject: '修复',

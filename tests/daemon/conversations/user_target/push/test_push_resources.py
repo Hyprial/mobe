@@ -96,7 +96,7 @@ def _send(app: Any, to: list[str], key: str, **extra: Any) -> dict[str, Any]:
 
 
 def _bound_send(app: Any, key: str, **extra: Any) -> dict[str, Any]:
-    return app._send_local_user_message(BOUND_TARGET, _message_params(key, **extra))
+    return _send(app, [BOUND_TARGET], key, **extra)
 
 
 def _refusal(app: Any, to: list[str], key: str, **extra: Any) -> DaemonRequestError:
@@ -115,20 +115,19 @@ def _bound_posts(golden_daemon, monkeypatch):
     return booted, booted.daemon.gateway
 
 
-@pytest.fixture(params=["public", "internal-uid"])
+@pytest.fixture(params=[("ipc", BOUND_TARGET), ("local", BOUND_TARGET)])
 def owner_resource_refusal(golden_daemon, monkeypatch, request):
-    if request.param == "public":
-        booted, posts = _booted(golden_daemon, monkeypatch)
-        _user_agent_binds(booted.app)
-        target = OWNER_USER
-    else:
-        booted, posts = _bound_posts(golden_daemon, monkeypatch)
-        _sender_binds(booted.app)
+    entry, target = request.param
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch, user_agent=True)
+    posts = booted.daemon.gateway
+    edit_gateway(booted.app, routes=FANOUT_ROUTES, defaultRoute="dm")
+    _sender_binds(booted.app)
+    _user_agent_binds(booted.app)
 
     def submit(key, **params):
-        if request.param == "public":
+        if entry == "ipc":
             return _send(booted.app, [target], key, **params)
-        return booted.app._send_local_user_message(BOUND_TARGET, _message_params(key, **params))
+        return booted.app._send_local_user_message(target, _message_params(key, **params))
 
     def refuse(key, **params):
         before = {table: queue_rows(booted.app, table) for table in QUEUE_TABLES}
@@ -174,7 +173,7 @@ def _assert_unresolved_attachment(booted, posts, submit, key, resources):
 
 
 @pytest.mark.parametrize(("installation", "via"), [
-    ("user-agent", "user-agent"), ("bound", "cell"), ("missing-binding", None),
+    ("user-agent", None), ("bound", "cell"), ("missing-binding", None),
 ])
 def test_file_delivery_with_an_installed_recipient(attachment_sender, via) -> None:
     booted, posts, cell, target, submit = attachment_sender
@@ -328,7 +327,7 @@ def test_lost_local_push_receipt_never_reposts_to_a_changed_route(golden_daemon,
 
 
 @pytest.mark.parametrize(("installation", "initially_accepted", "repeat_posts"), [
-    ("user-agent", True, True), ("bound", True, False), ("missing-binding", False, False),
+    ("user-agent", False, False), ("bound", True, False), ("missing-binding", False, False),
 ])
 def test_partial_attachment_replay_keeps_the_original_keys(
     attachment_sender, monkeypatch, initially_accepted, repeat_posts,
@@ -392,7 +391,7 @@ def test_an_attachment_refused_after_the_text_landed_reports_what_was_posted(
 
 
 @pytest.mark.parametrize(("installation", "accepted"), [
-    ("unbound-sender", True), ("missing-binding", False), ("bound", True),
+    ("unbound-sender", False), ("missing-binding", False), ("bound", True),
 ])
 def test_sender_cell_attachment_failure_on_an_installed_home(attachment_sender, monkeypatch, accepted):
     booted, posts, _, _, submit = attachment_sender
@@ -436,7 +435,7 @@ def test_resources_with_reply_to_are_an_invalid_argument_before_any_post(
 
 @pytest.mark.parametrize(("target", "code"), [
     (BETA, "UNSUPPORTED_TARGET"), ("user:u.ou_" + "c" * 32, "UNSUPPORTED_TARGET"),
-    ("user:someone-else", "UNSUPPORTED_TARGET"),
+    ("user:someone-else", "TARGET_UNRESOLVED"),
 ])
 def test_resources_to_any_other_target_are_unsupported_before_any_side_effect(
     golden_daemon, monkeypatch, target, code,
@@ -463,7 +462,7 @@ def test_a_mixed_send_names_the_first_unsupported_target_and_posts_nothing(
     _sender_binds(app)
     before = {table: queue_rows(app, table) for table in QUEUE_TABLES}
 
-    refusal = _refusal(app, [OWNER_USER, BETA, "user:u.ou_" + "c" * 32], "mixed", resourcePaths=[_file(work)])
+    refusal = _refusal(app, [BOUND_TARGET, BETA, "user:u.ou_" + "c" * 32], "mixed", resourcePaths=[_file(work)])
 
     assert refusal.code == "UNSUPPORTED_TARGET" and refusal.data == {"target": BETA}
     assert not posts.calls and not posts.files

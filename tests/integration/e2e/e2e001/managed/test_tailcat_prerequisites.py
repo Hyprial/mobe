@@ -67,7 +67,7 @@ def test_org_invite_join_uses_public_lifecycle_and_stdin_only(monkeypatch):
     runner = load_runner()
     space = "fixture-space"
     name = "group-e2e001-fixture"
-    invite = "https://fixture.invalid/invite?token=EPHEMERAL_TEST_TOKEN"
+    invite = "mobe://join#v2.EPHEMERAL_TEST_TOKEN"
     actor = f"agent:e2e:{runner.NODES[1]}:a.aaaaaaaaaaaaaaaaaaaaaaaaaa"
     monkeypatch.setattr(runner, "_ORG_NAMES", {space: name}, raising=False)
     calls = []

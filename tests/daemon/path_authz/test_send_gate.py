@@ -22,8 +22,9 @@ from tests.daemon.routing.test_route_outbound import FakeChatGateway, FakeInbox,
 from tests.support.golden.app import OWNER_UID
 from tests.support.identity.cell_push import bind_user_agent, edit_gateway, install_cell, push_cell
 from tests.support.identity.receiving import propose_receiving_device
+from tests.support.members import bring_member_online
 
-OWNER_TARGET = "user:alice"
+OWNER_TARGET = BOUND_TARGET
 ACTOR_NAME = "worker"
 ACTOR = f"agent:alice:sender-mac:{ACTOR_NAME}"
 SESSION = "session-worker"
@@ -64,18 +65,7 @@ def gated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         LarkSdkGateway, "from_credentials", lambda app_id, secret, **_: gateway
     )
     edit_gateway(app, defaultRoute="py-test")
-    app.handle("agent.create", {"name": ACTOR_NAME})
-    app.handle(
-        "session.register",
-        {
-            "actor": ACTOR_NAME,
-            "sessionRef": SESSION,
-            "cwd": str(repo),
-            "command": ["test-carrier"],
-            "source": "claude-channel",
-            "runtime": "claude_interactive",
-        },
-    )
+    bring_member_online(app, ACTOR_NAME, SESSION, cwd=repo)
     app_homes: dict[str, Path] = {}
     for name, session_ref, app_dir in (
         (APP_NAME, APP_SESSION, APP_NAME),
@@ -86,18 +76,7 @@ def gated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         reports = home / "apps" / app_dir / "reports"
         agent_home.mkdir(parents=True, exist_ok=True)
         reports.mkdir(parents=True, exist_ok=True)
-        app.handle("agent.create", {"name": name})
-        app.handle(
-            "session.register",
-            {
-                "actor": name,
-                "sessionRef": session_ref,
-                "cwd": str(agent_home),
-                "command": ["test-app-carrier"],
-                "source": "claude-channel",
-                "runtime": "claude_interactive",
-            },
-        )
+        bring_member_online(app, name, session_ref, cwd=agent_home)
         app_homes[name] = agent_home
     live_runtime = app._cell_runtime
     assert run_user_agent_ensure(app) in (CREATED, PRESENT)
@@ -298,7 +277,7 @@ def test_selected_copy_preserves_text_receipt_if_admission_changes_before_file(g
 
 
 @pytest.mark.parametrize(("target", "expected"), [
-    ("user:alice", "user-agent"), (BOUND_TARGET, "selected-device"),
+    ("user:alice", None), (BOUND_TARGET, "selected-device"),
 ])
 def test_operator_attachment_from_an_installation_with_a_user_agent_chat(gated, target, expected):
     app, gateway = gated["app"], gated["gateway"]
@@ -310,8 +289,6 @@ def test_operator_attachment_from_an_installation_with_a_user_agent_chat(gated, 
 
     def submit(path):
         params = _attachment(_OPERATOR, path)
-        if target == BOUND_TARGET:
-            return app._send_local_user_message(target, params)
         return app.handle("message.send", {**params, "to": [target]}, _trusted_message_origin="ipc")
 
     if expected is None:

@@ -8,7 +8,7 @@ import threading
 from collections.abc import Mapping
 from pathlib import Path
 
-from ..contracts import MailDeliveryObservation, MailboxEpochV1, SmtpTransactionReceipt
+from mobe.core.runtime.ports import MailDeliveryObservation, MailboxEpochV1, SmtpTransactionReceipt
 
 
 def _epoch_id(mailbox_scope: str, folder: str, uidvalidity: int) -> str:

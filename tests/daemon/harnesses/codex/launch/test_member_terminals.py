@@ -47,6 +47,28 @@ def test_worker_shell_and_mcp_share_only_the_confirmed_native_reference(tmp_path
     assert str(ref) in ' '.join(pair.server_argv) and not ref.exists()
 
 
+def test_only_the_app_server_mounts_the_mobe_channel(tmp_path):
+    ref = tmp_path / 'session-ref'
+    pair = prepare(tmp_path, channel=dict(session_ref_file=ref, actor='alice', mobe_home=tmp_path, state_dir=tmp_path))
+    server_mounts = [arg for arg in pair.server_argv if arg.startswith('mcp_servers.mobe.')]
+    assert {arg.split('=', 1)[0] for arg in server_mounts} == {
+        'mcp_servers.mobe.command', 'mcp_servers.mobe.args', 'mcp_servers.mobe.env'}
+    assert '"agent-channel","--actor","alice"' in ' '.join(server_mounts)
+    assert not [arg for arg in pair.tui_argv if 'mcp_servers' in arg]
+
+
+@pytest.mark.parametrize('args, policy', [((), 'on-request'), (('-a', 'untrusted'), 'untrusted')])
+def test_approval_policy_asks_on_start_and_survives_resume_on_the_server(tmp_path, args, policy):
+    fresh = prepare(tmp_path, args=args)
+    tui = ' '.join(fresh.tui_argv)
+    assert f'--ask-for-approval {policy}' in tui or f'-a {policy}' in tui
+    assert not [arg for arg in fresh.server_argv if arg.startswith('approval_policy=')]
+    resumed = prepare(tmp_path, resume='thread-1', args=args)
+    assert not {'-a', '--ask-for-approval'} & set(resumed.tui_argv)
+    assert [arg for arg in resumed.server_argv if arg.startswith('approval_policy=')] == [
+        f'approval_policy="{policy}"']
+
+
 def test_resume_preserves_requested_model_and_sandbox_on_the_correct_roles(tmp_path):
     pair = prepare(tmp_path, resume='exact', args=('--sandbox', 'read-only', '--model', 'native-model'))
     assert ('--model', 'native-model') == pair.tui_argv[3:5]

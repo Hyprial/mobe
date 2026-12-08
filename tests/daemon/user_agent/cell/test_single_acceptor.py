@@ -34,10 +34,16 @@ DM = "oc_dm_chat"
 SENDER = "agent:bob:bob-mac:helper"
 
 
+def _selected_receiver_app(peer):
+    app = peer.app
+    assert app._bound_inbox_uid() == UID and user.accepts_owner_copy(app, UID)
+    return app
+
+
 def _install_claim(scenario, request, monkeypatch):
     if scenario == "selected":
         peer = request.getfixturevalue("selected_peer")
-        return peer.app, peer.gateway
+        return _selected_receiver_app(peer), peer.gateway
     golden_daemon = request.getfixturevalue("golden_daemon")
     options = {"members": {}} if scenario == "empty" else {}
     booted = _booted(golden_daemon, monkeypatch, **options)
@@ -53,16 +59,19 @@ def _install_claim(scenario, request, monkeypatch):
 
 
 @pytest.mark.parametrize(("scenario", "owner", "native", "warning"), [
-    ("direct", "op", "om-route-1", None),
+    ("direct", "op", None, None),
     ("direct", "bob", None, None),
     ("direct", "OPx", None, None),
     ("direct", "", None, None),
     ("empty", "op", None, None),
     ("empty", "bob", None, None),
-    ("nonadapter", "op", None, {"reason": "cell-unavailable"}),
-    ("unreadable-cell", "op", None, {"reason": "cell-unavailable"}),
-    ("unreadable-agents", "op", None, {"reason": "cell-unavailable", "errorType": "OSError"}),
+    ("nonadapter", "op", None, None),
+    ("unreadable-cell", "op", None, None),
+    ("unreadable-agents", "op", None, None),
     ("selected", UID, "posted-1", None),
+    ("selected", "demo", None, None),
+    ("selected", "user:demo", None, None),
+    ("selected", "", None, None),
     ("selected", "u.99999999-9999-4999-8999-999999999999", None, None),
 ])
 def test_broadcast_only_claims_and_posts_at_the_responsible_home(
@@ -90,6 +99,8 @@ def test_broadcast_only_claims_and_posts_at_the_responsible_home(
             assert actor.close(5)
         receipts.append(actor.receipt(attempt, sender=delivery.sender))
     if native is None:
+        if scenario == "selected":
+            assert user.original_owner_copy(app, delivery) is None
         assert receipts == [None, None]
         assert receiver.ledger.get(delivery.idempotency_key) is None
         push.assert_not_called()
@@ -177,6 +188,7 @@ def test_same_account_with_an_old_multitarget_agent_stays_silent_on_broadcast(
     replay = replace(delivery, attempt_id="retry")
     assert _admit_once(other.app, replay, actor_host) is None
     assert _admit_once(selected.app, replay, actor_host) == replace(receipt, duplicate=True)
+    assert _admit_once(other.app, _uid_request(other.app.owner, key="retired"), actor_host) is None
     assert other.gateway.calls == []
     assert selected.gateway.count() == 1
 
@@ -213,29 +225,15 @@ def test_unreadable_signed_history_prevents_a_second_post(selected_peer, monkeyp
     assert selected_peer.gateway.count() == 1
 
 
-@pytest.mark.parametrize("owner", ["demo", "user:demo", "u.99999999-9999-4999-8999-999999999999", ""])
-def test_foreign_uid_or_legacy_name_gets_no_receipt_even_on_selected_device(selected_peer, actor_host, owner):
-    app = selected_peer.app
-    from mobe.core.app.application import DaemonApplication
-
-    app._legacy_delivery_allowed = lambda: DaemonApplication._legacy_delivery_allowed(app)
-    assert not user.accepts_owner_copy(app, owner)
-    assert user.original_owner_copy(app, _uid_request(owner)) is None
-    assert _admit_once(app, _uid_request(owner), actor_host) is None
-    assert selected_peer.gateway.count() == 0
-
-
 def test_paired_receiver_cannot_reopen_the_old_group_after_losing_its_route(
     selected_peer, golden_daemon, monkeypatch, actor_host,
 ):
     selected = selected_peer
-    app = selected.app
-    from mobe.core.app.application import DaemonApplication
+    app = _selected_receiver_app(selected)
     from tests.support.golden import app as golden
 
     monkeypatch.setattr(golden, "OWNER", app.owner)
     old = golden_daemon(user_agent=True)
-    app._legacy_delivery_allowed = lambda: DaemonApplication._legacy_delivery_allowed(app)
     old_cell = user_agent_cell(old.app, {"im": ADAPTER}, connections=(
         {"from": "im", "on": "user", "to": "im", "route": "group"},
         {"from": "im", "on": "user", "to": "im", "route": "dm"},

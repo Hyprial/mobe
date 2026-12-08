@@ -923,7 +923,7 @@ def test_catalog_wire_allowance_is_exact(relative: str, line: str) -> None:
     "src/mobe/core/edge/adapters/platform/spec.py",
     "src/mobe/core/edge/adapters/platform/storage.py",
     "src/mobe/core/edge/adapters/platform/lark/runtime/runtime.py",
-    "src/mobe/core/edge/adapters/platform/contracts/values.py",
+    "src/mobe/core/runtime/ports/platform/values.py",
     "src/mobe/core/edge/adapters/platform/common/transport/media.py",
     "src/mobe/core/edge/adapters/platform/telegram/provider.py",
 ])

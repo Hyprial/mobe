@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 
-from mobe.core.edge.adapters.platform.contracts import (
+from mobe.core.runtime.ports.platform import (
     CustodyReceipt,
     HydratedEvent,
     NativeSubmissionOutcome,

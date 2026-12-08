@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from mobe.kernel import harden_private_path
-from ..contracts import AdapterInstanceRef
+from mobe.core.runtime.ports import AdapterInstanceRef
 from .errors import MatrixAdapterError, MatrixDefinitelyFailed, MatrixRateLimited
 from .models import (
     MatrixCredentials,

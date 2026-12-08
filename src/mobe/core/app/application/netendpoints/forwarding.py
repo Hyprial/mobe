@@ -49,7 +49,7 @@ from mobe.core.edge.services.forwarding.slots import (
     slot_transport,
 )
 if TYPE_CHECKING:
-    pass
+    from mobe.core.runtime.ports import SpaceAdmissionSnapshot
 
 
 
@@ -114,6 +114,7 @@ class _ForwardingOpsMixin:
             on_slots_reported=lambda ids: record_tcp_slot_ports(self, ids),
             up_slots=lambda: slot_store_for_app(self).specs(),
             on_installed=getattr(self, "_service_admission_installed", None),
+            admission_source=getattr(self, "_serve_org_admission", None),
         )
         self._forwarding_supervisor = supervisor
         supervisor.ensure_started()
@@ -167,6 +168,25 @@ class _ForwardingOpsMixin:
                 "tailcat.identity-reissued",
                 **event,
             )
+
+    def _serve_org_admission(self, tailnet_id: str, space_id: str, requester: str) -> dict[str, object] | None:
+        from .org_admission import serve_org_admission
+
+        return serve_org_admission(self, tailnet_id, space_id, requester)
+
+    def refresh_org_admission(self, directory_id: str, space_id: str) -> SpaceAdmissionSnapshot:
+        from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
+
+        from .org_admission import refresh_org_admission
+
+        try:
+            return refresh_org_admission(self, directory_id, space_id)
+        except ForwardingSidecarError as error:
+            raise OrgFsError("unavailable", {
+                "reason": "admission-authority-unavailable", "sidecarCode": error.code,
+            }) from error
+        except TimeoutError as error:
+            raise OrgFsError("unavailable", {"reason": "admission-authority-unavailable"}) from error
 
     def _warn_rejected_exposures(self) -> None:
         """Say out loud which persisted exposures will not be served.
@@ -480,6 +500,24 @@ class _ForwardingOpsMixin:
         from mobe.core.domain.cells.kinds.org.network import process_leave_requests_for_app
 
         process_leave_requests_for_app(self)
+
+    def _org_leave_authority_pin(self, tailnet_id: str) -> str | None:
+        return ForwardingSidecarSupervisor.org_leave_authority_pin(self.mobe_home, tailnet_id)
+
+    def _org_leave_clear_redemption(self, tailnet_id: str) -> None:
+        ForwardingSidecarSupervisor.org_leave_clear_redemption(self.mobe_home, tailnet_id)
+
+    def _org_leave_notice(self, tailnet_id: str, space_id: str) -> None:
+        supervisor = self._forwarding_supervisor
+        if supervisor is None:
+            return
+        try:
+            supervisor.membership_request("org-leave-notice", {"tailnetId": tailnet_id, "spaceId": space_id})
+        except ForwardingSidecarError as error:
+            category = "not-admitted" if error.code in {
+                "MEMBER_REVOKED", "AUTHORITY_REQUIRED", "MEMBERSHIP_NOT_INITIALIZED",
+            } else "unavailable"
+            self._log("debug", "org", "org.leave.notice_skipped", category=category)
 
     def _retry_degraded_redemption_throttled(self) -> None:
         """Finish a degraded pending invite redemption once its backoff allows.

@@ -244,10 +244,11 @@ mobe daemon upgrade status --json  # 进程内调度状态 + 上次运行结果
 ## 网络 profile 与多 home
 
 一个 network profile 对应一个 `MOBE_HOME`，`profile.json` 是非机密的
-schema v2 记录：`version`、`org`、`issuer`、公开的 OIDC `clientId`，以及可选
-`inviteBaseUrl`。旧 v1 的 `controlPlane` 和 `join` 字段已退役，不再配置 Tailscale
+schema v2 记录：`version`、`org`、`issuer` 和公开的 OIDC `clientId`。旧 v1 的
+`controlPlane` 和 `join` 字段已退役，不再配置 Tailscale
 或 Headscale；reachability 由 Tailcat sidecar 处理。没有 profile 文件时使用内建
-默认 profile；不要把生产 issuer、client id、邀请地址或 key 从文档复制到新部署。
+默认 profile；不要把生产 issuer、client id 或 key 从文档复制到新部署。邀请落地页已退役，
+v2 记录里遗留的 `inviteBaseUrl` 读取时忽略、不再写出；邀请链接固定为 `mobe://join#v2.<…>`。
 
 | 东西 | 落点 | 说明 |
 | --- | --- | --- |
@@ -265,7 +266,7 @@ schema v2 记录：`version`、`org`、`issuer`、公开的 OIDC `clientId`，�
 ```sh
 mobe profile list [--json]
 mobe profile show [--json]
-mobe profile create <name> --issuer <url> --client-id <public-id> [--invite-base-url <https-url>]
+mobe profile create <name> --issuer <url> --client-id <public-id>
 eval "$(mobe profile use <name>)"  # 只为当前 shell 输出/设置 MOBE_HOME
 ```
 

@@ -30,6 +30,7 @@ from mobe.core.domain.messaging.inbox import (
     MemoryDeliveryTransport,
 )
 from mobe.core.domain.messaging.inbox.authority.read import InboxReadProjection
+from tests.support.members import bring_member_online
 from mobe.core.app.daemon_wiring import (
     daemon_dependencies as _deep_module_daemon_dependencies,
 )
@@ -139,6 +140,21 @@ class _HistoryHarness:
 
 @pytest.fixture
 def harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _HistoryHarness:
+    yield from _harness(tmp_path, monkeypatch, legacy_sessions=False)
+
+
+@pytest.fixture
+def legacy_session_harness(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> _HistoryHarness:
+    """The participants as ``session.register`` carriers, for the legacy-path test."""
+
+    yield from _harness(tmp_path, monkeypatch, legacy_sessions=True)
+
+
+def _harness(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, legacy_sessions: bool
+):
     monkeypatch.setenv("MOBE_SENDER_AUTH_MODE", "enforce")
     state = tmp_path / "state"
     workspace = tmp_path / "workspace"
@@ -168,6 +184,9 @@ def harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _HistoryHarness:
             (READER_NAME, READER_SESSION),
             (OTHER_NAME, OTHER_SESSION),
         ):
+            if not legacy_sessions:
+                bring_member_online(app, name, session, cwd=workspace)
+                continue
             app.handle(
                 "session.register",
                 {
@@ -581,8 +600,9 @@ def test_history_defaults_to_fifty_and_bounds_the_page(
 
 
 def test_history_requires_an_authenticated_ipc_caller_even_in_observe_mode(
-    harness: _HistoryHarness,
+    legacy_session_harness: _HistoryHarness,
 ) -> None:
+    harness = legacy_session_harness
     _deliver(harness, "m-1", created_at_ms=1000)
     records: list[tuple[str, dict[str, object]]] = []
     harness.app._sender_auth_enforced = False  # type: ignore[attr-defined]

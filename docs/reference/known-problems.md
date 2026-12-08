@@ -188,9 +188,11 @@
 | KP-211 | POSIX 上只改 `HOME` 跑 pytest，服务单元保护检查仍会枚举宿主账号的服务目录 | 已用夹具 home 隔离，本机与托管 Windows 红绿通过，待晋级 |
 | KP-212 | `org.join` 不验证加入者的 OIDC 身份：加入证明的两端已实现，尚未接线；权威端比较的是自报的 owner | 已分期（Org Cell C 片接线，依赖 UID 邀请栈）；接线前只把邀请发给可信设备 |
 | KP-214 | 运行时守卫在 actor turn 内观测到 9 处阻塞等待（12 行），尚未做环分析 | 已入 only-out 基线（4 行经 owner override 补录），环分析排在 KP-213 修复之后 |
+| KP-215 | 本机离开停在 `orgfs-pending` 后，重新打开的离开对话框预览被判过期，GUI 无法续完离开 | 暂不修（读代码推出，未复现），排期待定 |
 | KP-216 | org join 重试用例偶发在重试之前就抛出 `not-a-member: supplier went offline` | 已修（(b) 产品修复；(a) 用例不再依赖真实时钟） |
 | KP-217 | actor turn 静态扫描解不出 `self.<attr>.method(...)` 这类经实例属性持有的端口调用，只经这类边可达的阻塞等待会漏报 | 已知限制，修法见正文；KP-213 门的运行时守卫部分兜底 |
 | KP-218 | OrgFS 远端准入契约测试 `_pair` 偶发 `no-holder-online`：首次 join 可能赶在 owner 的空间同步建立之前 | 机理已证、已修（只改测试：两个 `_pair` 首次 join 前等 owner 的空间同步，`7a07f18825`） |
+| KP-219 | 离开已删除的组织时，离开预览请求就完成了本机离开，GUI 却显示报错 | 暂不修（既有，读代码推出，未复现），排期待定 |
 | KP-223 | 跨设备模型服务授权依赖 Magpie 授权方在转发路径上严格鉴权，撤销与到期能否生效未证明 | 已关闭（负责人 2026-12-07：模型服务的授权由 mobe service grant 负责，Magpie key 不作授权边界，不需要上游约定；已知后果见正文） |
 | KP-224 | `service.grant` 与同端口的 `network.unexpose` 并发时，grant 可能在撤销之后写入，端口以同一 kind 重新暴露后该 grant 重新生效 | 暂不修（读码推断，未复现）；unexpose 后按端口核对 grant |
 | KP-234 | 并发 `agent start` 不同 agent 时误报 `AGENT_VERSION_CONFLICT` 并丢失 `lastSessionId` | 已修复（快照交换改为按 agent 判定；8 路并发启动回归测试） |
@@ -233,6 +235,8 @@
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开） |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试） |
 | KP-291 | dispatch tick 测试 `test_blocked_harness_reconcile_does_not_stall_dispatch_tick` 偶发超出 0.3 s 墙钟门（CI 实测 0.726 s） | 待查（读代码的推断，未实测；倾向改为断言顺序） |
+| KP-303 | `test_worker_workflow_notification_stays_from_the_worker_session` 依赖执行顺序：单文件运行失败 | 只登记，不修、不阻塞 |
+| KP-360 | Tailcat closecheck 子测试 `TestPublicServerCloseRelayRestart/restored-no-rogue` 偶发 `stopped relay still listening` | 不修，待观察（非 org 离开改动引入：两点测试二进制逐字节相同，复现率都是 1/10；原因未证明） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -2277,6 +2281,26 @@
 - 实测：上面的命中次数取自上述全量守卫运行。环分析未做（UNKNOWN）。
 - 负责人：org-cell 线（t2dp 协调）。
 
+## KP-215 本机离开停在 `orgfs-pending` 后，重新打开的离开对话框预览被判过期，GUI 无法续完离开
+
+- 来源：本机离开的改动（提交 `fix: complete member org departure locally`）引入。行号按登记本条的提交。
+- 现象：
+  - 成员确认 `org.leave` 后，daemon 先把离开记录写成 `phase: orgfs-pending`，再调 `_finish` 丢弃本机副本（`src/mobe/core/domain/cells/kinds/org/network/lifecycle/leave.py:155-160`）。`_finish` 失败时（例如副本清理不可用，`leave.py:97-98` 抛 `unavailable`），或进程在两步之间中断时，记录停在 `orgfs-pending`。
+  - 记录停在 `orgfs-pending` 时，不带确认的预览（`confirmed=false`）一律被判 `REMOVAL_CONFIRMATION_STALE`（`leave.py:136-139`）。只有同一节点带同一 `operationId` 和 `deviceIds` 的确认才会续完。
+  - GUI 把预览返回的过期错误当作失败（`gui/src/features/org/impl/domain/live-source.ts:199-204`、`612-615`）。离开对话框的 `loadPreview` 只显示消息、不设预览（`gui/src/features/org/impl/dialogs/SettingsDialogs.tsx:374-382`），没有预览时确认按钮禁用（同文件 `:427`）。所以关掉对话框再打开，无法续完离开。
+  - 不关对话框、直接再点确认，会带着原 `operationId` 再确认，可以续完。
+  - 原 `operationId` 只存在 GUI 进程内存里（`gui/src/features/org/impl/api/org-request-api.ts:598`）。GUI 重启后，本地也没有可以再次确认的预览。
+- 影响：
+  - 离开没有完成，组织没有记入 `leftOrgs`。
+  - 重新加入同一组织会被 `require_settled_departure` 拒绝（`leave.py:47-52`，由 `src/mobe/core/domain/cells/kinds/org/network/service.py:467` 在加入校验时调用）。
+  - `mobe org leave` 同样先预览、再确认（`src/mobe/cli/commands/org/member/commands.py:145`）；按同一段代码推断，预览同样会被判过期，未实测。
+  - daemon 重启后是否会续完这条离开记录：未核对（UNKNOWN）。
+- 规避：确认失败时不要关对话框，直接再点确认。对话框已关掉时，目前没有经过验证的规避。
+- 依据：上面列出的代码位置。本条由读代码推出，没有在真实 daemon 上复现。
+- 决定：暂不修（2026-12-08），排期待负责人决定。
+- 实测：未复现（UNKNOWN）。
+- 负责人：org-cell 线。
+
 ## KP-216 org join 重试用例偶发在重试之前就抛出 `not-a-member: supplier went offline`
 
 - 用例 `tests/daemon/orgfs/join/test_supplier_presence.py::test_org_join_retries_mid_page_presence_loss_without_half_joined_state[callbacks-incomplete-2]`。
@@ -2313,6 +2337,19 @@
 - 影响：只影响 `multinode/` 下经过 `_pair` 的用例。产品行为符合设计：没有在线 holder 时，join 应当失败。
 - 规避：修复后不再需要；修复前在 CI 上重跑失败的作业。
 - 决定：已修复（2026-12-08 裁定只改测试）。两个 `_pair` 在第一次 join 前先断言 `owner.runtime._mesh(space.space_id) is not None`，写法同 KP-283 修复后的 `members/test_members.py`；不改产品的 holder 查询语义，不靠放宽断言或加大超时。
+- 负责人：org-cell 线。
+
+## KP-219 离开已删除的组织时，离开预览请求就完成了本机离开，GUI 却显示报错
+
+- 来源：既有，本机离开的改动之前就有这条路径。行号按登记本条的提交。
+- 现象：
+  - `leave_org` 在检查确认之前先调 `depart_deleted_org`（`src/mobe/core/domain/cells/kinds/org/network/lifecycle/leave.py:143`）。如果组织已有 `deleted` 标记，或者它的 tailnet 已关闭，这个函数直接把组织记入 `leftOrgs`，并返回不带 `operationId` 的 `{org, spaceId, phase: 'complete', reason: 'org-deleted'}`（`src/mobe/core/domain/cells/kinds/org/network/lifecycle/deletion.py:503-510`、`521-526`）。预览请求（`confirmed=false`）也走这条路径。
+  - GUI 的 `leavePreview` 要求 `operationId` 等字段，缺字段时抛 `bad('leavePreview')`（`gui/src/features/org/impl/api/org-request-api.ts:519-529`）。用户看到的是报错，实际上本机已经离开。
+- 影响：只在离开已删除、或 tailnet 已关闭的组织时出现。离开本身已完成，界面给出的提示却相反。`mobe org leave` 的表现未核对（UNKNOWN）。
+- 规避：出现报错后刷新组织列表，以列表为准（未实测）。
+- 依据：上面列出的代码位置。本条由读代码推出，没有在真实 daemon 上复现。
+- 决定：暂不修（2026-12-08），排期待负责人决定。
+- 实测：未复现（UNKNOWN）。
 - 负责人：org-cell 线。
 
 ## KP-220 pytest shard 1 在 99% 时超时，缺少四个用例的完成记录
@@ -3017,3 +3054,30 @@
 - 决定：先登记（t1rd 2026-12-08）。倾向改为确定性写法：断言 `on_timer` 返回时 reconcile 与 prune 还没有返回（各加一个 returned 事件），另给一个远小于 2 s 的宽松上限防挂死；先用受控时序实测（在一个同步阶段睡 0.5 s，旧测试应红、新测试应绿；把 reconcile 改成在 `on_timer` 内同步调用，新旧测试都应红），先红后绿。
 - 依据：`bridge.py` 的 `on_timer`；本条测试第 126–200 行；上面 job 日志。
 - 负责人：调度运行时线 / CI 稳定性线。登记人：t26d（2026-12-08，t1rd 指派）。
+
+## KP-303 `test_worker_workflow_notification_stays_from_the_worker_session` 依赖执行顺序：单文件运行失败
+
+- 现象：`tests/daemon/delivery/message/test_authenticated_message_sender.py` 中的该用例，单独运行或只跑本文件时失败，报 `RuntimeError: mobe.cli.commands.common.services: CLI services are not installed`。随更大的焦点集运行时可能为绿。
+- 影响：只影响测试结论的可复现性：同一用例的结果取决于同一 pytest 进程里先跑了什么。产品行为不受影响。
+- 规避：判定时不单独以本文件的结果为准；需要单独复跑时，与会导入 `mobe.cli.runtime.entry` 的测试一起跑，或在同一进程先安装 CLI services 测试替身。
+- 决定：只登记，不修、不阻塞（t1rd 2026-12-08）。
+- 依据：
+  1. 用例经 `_WorkflowNotificationSender.send`（`src/mobe/cli/commands/workflow/control.py`）调用 `get_services()`；该进程级全局只由 `install_services` 设置，未设置时抛上述错误（`src/mobe/cli/commands/common/services.py`）。
+  2. 用例只替换了 `_cli_support._daemon_request`，没有安装 CLI services。生产中 `src/mobe/cli/runtime/entry.py` 在模块导入时调用 `install_services(runtime)`，所以只有同一 worker 进程里此前有测试导入过该模块，用例才转绿。
+  3. 复现（intg/hc-terminal-backend `9984d2201e`，umask 0022，剔除 CLAUDE*/ANTHROPIC* 环境变量）：`-k` 单跑 1 failed；整文件 `-n 4` 为 1 failed, 28 passed；整文件 `-n 0` 也是 1 failed, 28 passed。随 S9-A 第 1 层的 19 项焦点集运行时为绿（539 passed, 1 xfailed）。
+- 负责人：hc-terminal-backend 线（只登记）。登记人：hc-next（2026-12-08，t1rd 裁定）。
+## KP-360 Tailcat closecheck 子测试 `TestPublicServerCloseRelayRestart/restored-no-rogue` 偶发 `stopped relay still listening`
+
+- 现象：`sidecar/mobe-tailcat/internal/closecheck` 的 `TestPublicServerCloseRelayRestart` 偶发失败，失败都在子测试 `restored-no-rogue`：`server_test.go:223: stopped relay still listening`，子进程 `exit status 1`，随后打印 `server_test.go:141: server UDP socket rebinds: 0 at reader startup, 0 at test end`。没有 panic，也没有协程栈。失败的那一轮耗时约 26.2 s，通过的轮约 32 s。
+- 复现率（2026-12-08；离线 go1.27.4，`env -i`、`GOTOOLCHAIN=local`、`GOPROXY=off`、`GOFLAGS=-mod=readonly`；命令 `go test -count=10 -timeout 60m -run '^TestPublicServerCloseRelayRestart$' -v ./internal/closecheck/`）：
+  - 提交 `feat: send an ephemeral org departure notice` 的树上：10 轮 1 失败（第 1 轮）。
+  - 该改动栈的基线 `a6afe76925` 上：10 轮 1 失败（第 6 轮），同一子测试、同一行。
+- 不是 org 离开改动引入：
+  - 两点各用 `go test -c -trimpath -buildvcs=false` 编出 closecheck 测试二进制（同一离线工具链、同一参数），sha256 都是 `040ce39d341631db93556c54766570a794c2b891aaeb3b156e99ea0c1f3e18b3`；基线编了两次，结果相同。
+  - 已知答案对照：用 `git archive` 导出基线的 sidecar 源码，不改时编出同一 sha256；把 `server_test.go:223` 的 `t.Fatal` 字符串改一个字符，得到 `8b20e774bc13a614161b0022af02e2b6c37e1b88e6a66aa4240a7eaaca8d73b6`。
+  - 两点之间 closecheck 包、`go.mod`、`go.sum` 没有差异；closecheck 不依赖 sidecar 的其他内部包。
+- 影响：该测试偶发红。对产品行为的影响未验证（UNKNOWN）。
+- 原因：未证明。端口复用（停掉的中继端口被别的监听占用）或关闭延迟只是未验证的假设。
+- 规避：单次失败时重跑该测试，并与基线的复现率对照，不直接判为回归。
+- 决定：不修，待观察（2026-12-08）。再出现时保留完整的 `-v` 输出与失败轮次。
+- 负责人：org-cell 线。

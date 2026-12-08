@@ -140,7 +140,7 @@ class TailnetLifecycle:
         except OrgFsError:
             return None
 
-    def _removal(self, org, user, *, confirmed=False, self_leave=False,
+    def _removal(self, org, user, *, confirmed=False,
                  operation_id=None, device_ids=None, process_leave=False, project_devices=None):
         from ..create.sub_org import effective_tailnet_id, sub_org_binding, sub_org_removal
         space = self._require_space(org)
@@ -149,17 +149,7 @@ class TailnetLifecycle:
         journal = RemovalJournal(self._home, self._tailnet_raw_call,
                                  local_device=self._node_id, operator=self._owner)
         def upper():
-            if self_leave:
-                request = {
-                    'org': org, 'user': self._owner, 'deviceId': self._node_id,
-                    'requestedAt': self._now().isoformat()}
-                added_at = self._own_member_added_at(space.space_id)
-                if added_at:
-                    request['memberAddedAt'] = added_at
-                self._store.remove_device(org, self._node_id, owner=self._owner)
-                self._store.put_leave_request(org, self._owner, request)
-            else:
-                self._remove_orgfs_member(org, space.space_id, user)
+            self._remove_orgfs_member(org, space.space_id, user)
 
         def member_seat():
             principal = directory_owner_principal(user)
@@ -171,8 +161,7 @@ class TailnetLifecycle:
             }
 
         if parent_org is not None:
-            if not self_leave:
-                self.require_roster_write_authority(org, space.space_id)
+            self.require_roster_write_authority(org, space.space_id)
             if process_leave:
                 upper()
                 return {'operationId': uuid.uuid4().hex, 'tailnetId': tailnet_id,
@@ -180,13 +169,10 @@ class TailnetLifecycle:
                         'phase': 'complete', 'confirmed': True, 'tailnetUnchanged': True}
             return sub_org_removal(home=self._home, org=org, space_id=space.space_id,
                                    tailnet_id=tailnet_id, user=user, confirmed=confirmed,
-                                   upper=upper, self_leave=self_leave, operation_id=operation_id,
-                                   device_ids=device_ids, member_seat=None if self_leave else member_seat)
+                                   upper=upper, self_leave=False, operation_id=operation_id,
+                                   device_ids=device_ids, member_seat=member_seat)
 
         def can_replay_upper():
-            if self_leave:
-                return (not self._store.is_member(org, user)
-                        or self._store.leave_request_covers_current_add(org, user))
             return not any(member_seat().values())
 
         def project(receipt):
@@ -194,11 +180,9 @@ class TailnetLifecycle:
 
         try:
             return journal.remove(space.space_id, user, confirmed=confirmed, upper=upper,
-                                  only_device=self._node_id if self_leave else None,
                                   reason='operator-removal',
                                   operation_id=operation_id, device_ids=device_ids,
-                                  can_replay_upper=can_replay_upper,
-                                  member_seat=None if self_leave else member_seat,
+                                  can_replay_upper=can_replay_upper, member_seat=member_seat,
                                   project_devices=project if project_devices is not None else None)
         except ForwardingSidecarError as error:
             from ..service import OrgNetworkError

@@ -22,7 +22,7 @@
      {
       "actor": "agent:op:node-1:alpha",
       "name": "alpha",
-      "runtime": "claude_interactive",
+      "runtime": null,
       "status": "online",
       "processState": "not_applicable",
       "runState": {
@@ -56,7 +56,6 @@
        "revision": 1
       },
       "sources": [
-       "interactive_session",
        "presence",
        "registry"
       ],
@@ -72,13 +71,12 @@
       "pendingCount": 0,
       "oldestPendingAgeMs": null,
       "state": "online",
-      "turnStatsUnavailableReason": "no-reporting-session-this-generation",
       "processMetrics": null
      },
      {
       "actor": "agent:op:node-1:beta",
       "name": "beta",
-      "runtime": "claude_interactive",
+      "runtime": null,
       "status": "online",
       "processState": "not_applicable",
       "runState": {
@@ -112,7 +110,6 @@
        "revision": 1
       },
       "sources": [
-       "interactive_session",
        "presence",
        "registry"
       ],
@@ -128,13 +125,12 @@
       "pendingCount": 0,
       "oldestPendingAgeMs": null,
       "state": "online",
-      "turnStatsUnavailableReason": "no-reporting-session-this-generation",
       "processMetrics": null
      },
      {
       "actor": "agent:op:node-1:gamma",
       "name": "gamma",
-      "runtime": "claude_interactive",
+      "runtime": null,
       "status": "online",
       "processState": "not_applicable",
       "runState": {
@@ -168,7 +164,6 @@
        "revision": 1
       },
       "sources": [
-       "interactive_session",
        "presence",
        "registry"
       ],
@@ -184,7 +179,6 @@
       "pendingCount": 0,
       "oldestPendingAgeMs": null,
       "state": "online",
-      "turnStatsUnavailableReason": "no-reporting-session-this-generation",
       "processMetrics": null
      }
     ],

@@ -10,7 +10,6 @@ operations, and is still safely deletable.
 
 from __future__ import annotations
 
-import json
 from dataclasses import replace
 from pathlib import Path
 
@@ -30,11 +29,8 @@ from mobe.core.domain.cells.kinds.org.network.ipc import (
     ipc_org_delete,
     ipc_org_invite,
     ipc_org_join,
-    ipc_org_leave,
-    ipc_org_list,
     ipc_org_network,
     ipc_org_remove,
-    process_leave_requests_for_app,
 )
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
@@ -406,81 +402,6 @@ def test_ipc_device_removal_preserves_a_cell_device_without_matching_key_evidenc
         assert actor.roster() == before
     finally:
         app.close()
-
-
-def test_ipc_zero_device_self_leave_submits_for_authority_confirmation(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    owner = _OrgApp(
-        tmp_path, owner=ALICE_OWNER, user_id=ALICE_UID,
-        node_id="node-a", device_uid=ALICE_DEVICE_UID,
-    )
-    bob = _OrgApp(
-        tmp_path, owner=BOB_OWNER, user_id=BOB_UID,
-        node_id="node-b", device_uid=BOB_DEVICE_UID,
-        sidecar=owner._forwarding_supervisor.for_device(BOB_OWNER, "node-b"),
-    )
-    try:
-        org = "group-acme"
-        user = f"user:{BOB_OWNER}"
-        created = ipc_org_create(owner, {"org": org})
-        invite = ipc_org_invite(owner, {"org": org, "user": user})
-        link_replicas(owner, bob)
-        ipc_org_join(bob, {"link": invite["link"]})
-        revoked = confirm_ipc_removal(
-            ipc_org_remove, owner, {"org": org, "user": user, "deviceIds": ["node-b"]}
-        )
-        assert revoked["phase"] == "complete"
-        assert revoked["remainingDeviceIds"] == []
-        fs = owner._require_orgfs_runtime().facade
-        space_id = created["spaceId"]
-        acl_id = created["aclSpaceId"]
-        added_at = next(row.added_at for row in fs.members(space_id) if row.user == user)
-        leave_path = f"directory/leaves/{BOB_OWNER}.json"
-        authority = owner._forwarding_supervisor.tailnets[space_id]["authority"]
-        with monkeypatch.context() as pinned:
-            pinned.setitem(authority, "deviceId", "node-b")
-            with pytest.raises(DaemonRequestError) as refused:
-                ipc_org_leave(bob, {"org": org})
-            assert refused.value.code == "LAST_AUTHORITY_REFUSED"
-        preview = ipc_org_leave(bob, {"org": org})
-        assert preview["phase"] == "pending-confirmation"
-        assert preview["deviceIds"] == []
-        with pytest.raises(OrgFsError) as missing:
-            fs.read_text(space_id, leave_path)
-        assert missing.value.code == "unknown-doc"
-        assert ipc_org_list(bob, {})["leftOrgs"] == []
-
-        submitted = ipc_org_leave(bob, {
-            "org": org, "confirmed": True, "operationId": preview["operationId"],
-            "deviceIds": [],
-        })
-        assert submitted["phase"] == "complete"
-        assert submitted["tailnetUnchanged"] is True
-        assert "result" not in submitted
-        request, _version = fs.read_text(space_id, leave_path)
-        assert json.loads(request)["memberAddedAt"] == added_at
-        assert fs.document_authors(space_id, leave_path) == (user,)
-        assert org in ipc_org_list(bob, {})["leftOrgs"]
-        assert all(user in {row.user for row in fs.members(sid)} for sid in (space_id, acl_id))
-
-        assert process_leave_requests_for_app(owner) == {"processed": [], "skipped": [org]}
-        params = {"org": org, "user": user}
-        pending = ipc_org_remove(owner, params)
-        assert pending["phase"] == "pending-confirmation"
-        assert pending["deviceIds"] == []
-        assert all(user in {row.user for row in fs.members(sid)} for sid in (space_id, acl_id))
-        applied = ipc_org_remove(owner, {
-            **params, "confirmed": True, "operationId": pending["operationId"], "deviceIds": [],
-        })
-        assert applied["phase"] == "complete"
-        assert applied["tailnetUnchanged"] is True
-        assert all(user not in {row.user for row in fs.members(sid)} for sid in (space_id, acl_id))
-        assert sum(op == "member-revoke" for op, _ in owner._forwarding_supervisor.calls) == 1
-        assert all(op != "member-revoke" for op, _ in bob._forwarding_supervisor.calls)
-    finally:
-        bob.close()
-        owner.close()
 
 
 @pytest.mark.parametrize("replace_seat", ["absent", "directory", "acl"])
