@@ -1,12 +1,5 @@
-"""S3c: one node accepts a cross-owner user delivery; every other node stays silent.
+"""A broadcast returns a receipt only from a responsible receiving home."""
 
-Decision notes: the acceptor rule is ``owner == app.owner`` (strict) and this
-node's user agent cell yields at least one push target.  The predicate is
-``accepts_owner_copy(app, owner)`` in ``send_targets/user.py``; the transport
-wiring passes it as ``ReceiverUserDelivery(owns=...)``.  A node that does not
-accept answers nothing, so the sender times out exactly as it does for a home
-that never had a profile.
-"""
 
 from __future__ import annotations
 
@@ -26,29 +19,22 @@ from mobe.core.app.application.messaging.inbox_surface.send_targets.user import 
 )
 from mobe.core.app.application.messaging.inbox_surface.send_targets import user
 from mobe.core.domain.cells.model import CellMember
+from mobe.core.domain.cells.ports import CellSpec
+from mobe.core.domain.cells.user_agent import USER_AGENT_NAME
 from mobe.kernel import ipc_errors
 from mobe.core.engine import AdmissionResult
-from tests.daemon.conversations.user_target.user_target_support import boot_with_user_agent
 from tests.support.golden.app import ADAPTER, golden_daemon as golden_daemon
 from tests.support.identity.cell_push import edit_gateway, install_cell, user_agent_cell
 
 from tests.daemon.onboarding.wire.wire_support import commit_test_account
-from tests.daemon.user_agent.cell.test_cross_owner_receive import UID, _uid_receiver, _uid_request
+from tests.daemon.user_agent.cell.test_cross_owner_receive import (
+    UID, _booted, _receiver as _app_receiver, _request as _uid_request,
+)
 from tests.support.user_cell.handoff_peer import IDENTITY, SUB
 from tests.support.user_cell.serving import selected_peer as selected_peer
 
 DM = "oc_dm_chat"
 SENDER = "agent:bob:bob-mac:helper"
-
-
-def _booted(golden_daemon: Any, monkeypatch: pytest.MonkeyPatch, **cell: Any) -> Any:
-    booted = boot_with_user_agent(golden_daemon, monkeypatch)
-    edit_gateway(booted.app, defaultRoute="dm")
-    members = cell.pop("members", {"im": ADAPTER})
-    document = user_agent_cell(booted.app, members, **cell)
-    install_cell(booted.app, document)
-    booted.cell = document
-    return booted
 
 
 def _receiver(app: Any, tmp_path: Path, owns: Any, pushes: list[str]) -> ReceiverUserDelivery:
@@ -95,31 +81,13 @@ def _wait_receipt(actor: UserDeliveryActor, attempt: str, timeout: float = 3.0) 
     return None
 
 
-def _settle(actor: UserDeliveryActor) -> None:
-    deadline = time.monotonic() + 1.0
-    while time.monotonic() < deadline and actor.snapshot().pending:
-        time.sleep(0.005)
-    time.sleep(0.1)
-
-
-def test_own_owner_with_an_adapter_target_accepts(golden_daemon, monkeypatch) -> None:
+@pytest.mark.parametrize(("owner", "expected"), [
+    ("op", True), ("bob", False), ("OPx", False), ("", False),
+])
+def test_display_name_with_a_target_accepts_only_its_owner(owner, expected, golden_daemon, monkeypatch):
     booted = _booted(golden_daemon, monkeypatch)
-
-    assert accepts_owner_copy(booted.app, booted.app.owner) is True
-
-
-def test_own_owner_without_a_target_is_silent(golden_daemon, monkeypatch) -> None:
-    booted = _booted(golden_daemon, monkeypatch, members={})
-
-    assert accepts_owner_copy(booted.app, booted.app.owner) is False
-
-
-def test_foreign_owner_is_silent_even_with_targets(golden_daemon, monkeypatch) -> None:
-    booted = _booted(golden_daemon, monkeypatch)
-
-    assert accepts_owner_copy(booted.app, "bob") is False
-    assert accepts_owner_copy(booted.app, booted.app.owner.upper() + "x") is False
-    assert accepts_owner_copy(booted.app, "") is False
+    assert booted.app.owner == "op"
+    assert accepts_owner_copy(booted.app, owner) is expected
 
 
 def test_unreadable_cell_is_silent(golden_daemon, monkeypatch) -> None:
@@ -193,43 +161,22 @@ def test_accepted_delivery_is_pushed_once_through_the_actor(
     assert booted.daemon.gateway.calls[0][0] == DM
 
 
-def test_own_owner_without_target_gives_no_receipt_and_no_push(
-    golden_daemon, monkeypatch, tmp_path, actor_host
-) -> None:
-    booted = _booted(golden_daemon, monkeypatch, members={})
+@pytest.mark.parametrize(("owner", "members"), [("op", {}), ("bob", {"im": ADAPTER})])
+def test_unclaimed_broadcast_gives_no_receipt_push_or_ledger_row(
+    owner, members, golden_daemon, monkeypatch, tmp_path, actor_host,
+):
+    booted = _booted(golden_daemon, monkeypatch, members=members)
     app = booted.app
-    pushes: list[str] = []
-    receiver = _receiver(app, tmp_path, lambda owner: accepts_owner_copy(app, owner), pushes)
+    pushes = []
+    receiver = _receiver(app, tmp_path, app._accepts_owner_copy, pushes)
     actor = UserDeliveryActor(receiver, actor_host=actor_host)
     try:
-        actor.admit(_request(app.owner))
-        _settle(actor)
-        assert actor.receipt("so-1", sender=SENDER) is None
+        assert actor.admit(_request(owner)) is AdmissionResult.ACCEPTED
     finally:
-        assert actor.close(3)
-
-    assert pushes == []
-    assert booted.daemon.gateway.calls == []
+        assert actor.close(5)
+    assert actor.receipt("so-1", sender=SENDER) is None
+    assert pushes == [] and booted.daemon.gateway.calls == []
     assert receiver.ledger.get("so-1") is None
-
-
-def test_foreign_owner_gives_no_receipt_and_no_push_even_with_targets(
-    golden_daemon, monkeypatch, tmp_path, actor_host
-) -> None:
-    booted = _booted(golden_daemon, monkeypatch)
-    app = booted.app
-    pushes: list[str] = []
-    receiver = _receiver(app, tmp_path, lambda owner: accepts_owner_copy(app, owner), pushes)
-    actor = UserDeliveryActor(receiver, actor_host=actor_host)
-    try:
-        actor.admit(_request("bob"))
-        _settle(actor)
-        assert actor.receipt("so-1", sender=SENDER) is None
-    finally:
-        assert actor.close(3)
-
-    assert pushes == []
-    assert booted.daemon.gateway.calls == []
 
 
 def test_receiver_owns_is_exactly_the_injected_predicate(tmp_path) -> None:
@@ -272,7 +219,7 @@ def test_prepare_delivery_passes_the_owner_through_without_profiles(
 
 
 def _admit_once(app, request, actor_host):
-    actor = UserDeliveryActor(_uid_receiver(app), actor_host=actor_host)
+    actor = UserDeliveryActor(_app_receiver(app), actor_host=actor_host)
     try:
         assert actor.admit(request) is AdmissionResult.ACCEPTED
     finally:
@@ -341,3 +288,37 @@ def test_unreadable_signed_history_prevents_a_second_post(selected_peer, monkeyp
     assert not replay.accepted and not replay.definitely_not_sent and replay.code == ipc_errors.SUBMIT_OUTCOME_UNKNOWN
     assert _admit_once(app, replace(request, attempt_id="restored"), actor_host) == replace(original, duplicate=True)
     assert selected_peer.gateway.count() == 1
+
+
+def test_paired_receiver_cannot_reopen_the_old_group_after_losing_its_route(
+    selected_peer, golden_daemon, monkeypatch, actor_host,
+):
+    selected = selected_peer
+    app = selected.app
+    from mobe.core.app.application import DaemonApplication
+    from tests.support.golden import app as golden
+
+    monkeypatch.setattr(golden, "OWNER", app.owner)
+    old = golden_daemon(user_agent=True)
+    app._legacy_delivery_allowed = lambda: DaemonApplication._legacy_delivery_allowed(app)
+    old_cell = user_agent_cell(old.app, {"im": ADAPTER}, connections=(
+        {"from": "im", "on": "user", "to": "im", "route": "group"},
+        {"from": "im", "on": "user", "to": "im", "route": "dm"},
+    ))
+    monkeypatch.setattr(app, "agents", old.app.agents, raising=False)
+    installed = selected.runtime.ensure(CellSpec(
+        kind=old_cell.kind, binding=old_cell.binding, scope=old_cell.scope, name=old_cell.name,
+        members=old_cell.members, params=old_cell.params,
+    ))
+    assert app.agents.get(USER_AGENT_NAME).owner == app.owner
+    assert selected.runtime.lookup(old_cell.cell_id) == installed
+    assert not user.accepts_owner_copy(app, app.owner)
+    delivery = _uid_request()
+    assert _admit_once(app, delivery, actor_host).native_message_id == "posted-1"
+    gateway, = app.load_persistent_configuration().channels.gateways
+    gateway.routes = ()
+    assert not user.accepts_owner_copy(app, app.owner)
+    assert _admit_once(app, replace(delivery, owner=app.owner, attempt_id="alias"), actor_host) is None
+    assert _admit_once(app, replace(delivery, attempt_id="retry"), actor_host).native_message_id == "posted-1"
+    assert selected.gateway.count() == 1
+    assert old.gateway.calls == []
