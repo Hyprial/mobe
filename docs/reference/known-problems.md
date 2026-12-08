@@ -195,6 +195,7 @@
 | KP-236 | 负载下向 daemon 高频发送 SIGUSR1 取栈，daemon 段错误退出 | 已修复（信号处理器只唤醒专用转储线程；部署前生产 daemon 仍不发 SIGUSR1） |
 | KP-237 | 隔离 `HOME` 下无法验证升级后的自动重启：旧 CLI 经 supervisor 重启，按契约报 `service-account-home-mismatch` | 不修（不改产品、不新增无监管重启路径；E2E-010 该项记 BLOCKED，真实账号 home 留给真机发布验收） |
 | KP-238 | 从 v0.5.5.5 升级时已登记的交互会话在新 daemon 上留下无载体、永不静默的 interactive 行，`agent config rebind` 被拒 | 不修（随 S9 删除 `interactive_sessions` 存储消失；S9 须在发版前合入，其验收包含此升级场景） |
+| KP-239 | 授权读取 agent 自有 `secrets.sqlite` 时不核对写入事件与指纹（S9 D 删除了唯一带核对、已无产品调用者的旧函数） | 不在 S9 修（t1rd 2026-12-09 裁定；是否补核对由 owner 另行排期） |
 | KP-240 | 无限重试预算测试在固定时间窗内可能只观察到两次重启 | 观察（t1rd 已裁定 #162 单次 CI 时序波动；不为转绿放宽断言或盲目重跑） |
 | KP-241 | CLI group help 用例主体通过后，isolated-mobe-home teardown 偶发 ENOTEMPTY | 待修（core-restructure 线；#233 与 #221 各观察到一次） |
 | KP-250 | 发布清单恢复依赖本地候选 wheel | 待修（首次发布后增加独立恢复入口） |
@@ -2449,6 +2450,15 @@
 - 决定：不修（t1rd 2026-12-07 裁定）。S9 删除 `interactive_sessions` 存储后这一行不复存在。S9 必须在发版前合入，且 S9 的验收包含此升级场景不再出现该行（`docs/design/hc-terminal-backend-plan-2026-11-27.md` S9 验收条件）。
 - 依据：`config_rebind_quiescence`（`src/mobe/core/domain/cells/kinds/agent/migration/actor.py`）把任何 interactive desired 行、运行中的 supervisor 或残留 binding 都判为不静默；`_ipc_down`（`src/mobe/core/app/application/actors/lifecycle_ops.py`）的按名分支只匹配 headless spec，未匹配时只释放 binding。相关条目：KP-237（同一升级场景在隔离 HOME 下的自动重启）。
 - 负责人：S9（hc-terminal-backend 线）。登记人：S8b（2026-12-07，t1rd 裁定）。
+
+## KP-239 授权读取 agent 自有 `secrets.sqlite` 时不核对写入事件与指纹
+
+- 现象：成员启动经 `agent-private` 授权读取 agent 自有 `secrets.sqlite` 时，`SecretResolver._read_agent_value`（`src/mobe/core/domain/cells/kinds/agent/runtime/secrets.py`）用 `AgentSecretStore.get` 直接取当前表行，不对照该行的写入事件（`set`/`rotate`/`remove`）与指纹。S9 D 层之前，`materialize_agent_secret_environment`（`agents_admin/provider_credential.py`，唯一调用者是已退役的 `agent.runtime-launch.acquire`）逐行核对：没有对应写入事件或指纹不符的行判 `rejected:no-write-event`，指纹无法计算判 `rejected:fingerprint-unavailable`，保留名判 `rejected:reserved-name`，均记一条 `rejected` 事件且不注入。授权路径仍校验授权里的环境变量名（保留名在授权时就被拒），缺的是写入事件与指纹两项。
+- 影响：绕过正式写入入口（`mobe agent secret set` 等）直接改写某 agent `secrets.sqlite` 表行的本机进程，可让改写后的值随授权进入成员启动环境，且不留 `rejected` 事件。该文件在私有 agent home 下，前提是已能以属主身份写它。自 S5–S8 交互成员改走 daemon 成员终端起，现行启动路径即是如此；S9 D 删除的是最后一处带核对的代码，不改变现行路径的行为。`docs/guides/agent-secrets.md` 验收清单的 4、5 两项因此没有可运行节点，6、8、8b 只留存储与命令面一侧的节点。
+- 规避：保持 agent home 与 `secrets.sqlite` 的私有权限；只经 `mobe agent secret set` 等正式入口写值；怀疑被改写时删除该值，经正式入口重写并重新授权。
+- 决定：不在 S9 修（t1rd 2026-12-09 裁定 A）。S9 D 随 `agent.runtime-launch.acquire` 删除 `materialize_agent_secret_environment` 与只经该方法观察的 18 条测试（`tests/identity/agents/home/migration/test_sqlite_secret_launch.py` 12 条、`test_interactive_secret_launch.py` 5 条、`tests/identity/agents/secret_storage/provider_routes/test_records.py::test_interactive_consumer_refuses_configured_user_grant`）。是否在授权读取上补写入事件与指纹核对，由 owner 另行排期（t1rd 转报）。
+- 依据：基线 `6de5ae1654` 上 `materialize_agent_secret_environment` 只由 `registry_ops.py` 的 acquire 处理调用；CLI 前置启动器在 `src` 内无调用者，`mobe agent start` 交互模式只发 `agent.start`；`SecretResolver.resolve` 对 `AgentSecretStore.get` 的读取不经 `history()` 与 `fingerprint_matches()`。裁定原文见 `docs/design/hc-terminal-backend-plan-2026-11-27.md` S9 节。
+- 负责人：待 owner 排期（t1rd 转报）。登记人：S9 D（hc-terminal-backend 线，2026-12-09）。
 
 ## KP-240 无限重试预算测试在固定时间窗内可能只观察到两次重启
 

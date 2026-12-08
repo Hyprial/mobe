@@ -73,8 +73,7 @@ ALLOWED = REVOKES | frozenset({
     "agent.harness-args.get", "agent.harness-args.validate", "agent.home-census",
     "agent.list", "agent.provider.auth.list", "agent.provider.default",
     "agent.provider.status", "agent.readiness", "agent.resolve", "agent.restore-threshold",
-    "agent.runtime-launch.acquire", "agent.runtime-launch.custody",
-    "agent.runtime-launch.release", "agent.secret.list", "agent.secret.provider-configure",
+    "agent.secret.list", "agent.secret.provider-configure",
     "agent.secret.provider-list", "agent.secret.provider-test",
     "agent.secret." + "provider-write",
 }) | admin.CELL_DOCUMENT_EXEMPT

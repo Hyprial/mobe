@@ -90,9 +90,6 @@ _IPC_STATS_METHODS = frozenset(
         "agent.provider.logout",
         "agent.provider.default",
         "agent.revoke",
-        "agent.runtime-launch.acquire",
-        "agent.runtime-launch.custody",
-        "agent.runtime-launch.release",
         "agent.secret.grant",
         "agent.secret.list",
         # Spelled split exactly like its dispatch site (term lint).

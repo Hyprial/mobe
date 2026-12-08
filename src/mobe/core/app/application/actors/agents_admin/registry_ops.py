@@ -7,7 +7,7 @@
 # never be destroyed), opt-in or not.  ``agent.get`` by name answers it, and
 # the whole-node ``agent.home-census`` leaves it out unless its ``actor``
 # selector names it.
-"""Agent administration: registry verbs, migration, destroy/stop and runtime-launch custody."""
+"""Agent administration: registry verbs, migration, destroy/stop and the daemon-internal runtime-launch custody."""
 from __future__ import annotations
 import contextlib
 from collections.abc import Iterator
@@ -67,22 +67,13 @@ class _AgentRegistryOpsMixin:
 
     def _handle_agent(self, method: str, params: JsonObject, *, expected_secret_agent=None, resume_token: str | None = None) -> Any:
         target = expected_secret_target(self, method, params, expected_secret_agent)
-        launch = params.get("launch") if method == "agent.runtime-launch.acquire" else None
-        launch_agent = None
-        if launch is not None or method in {"agent.create", "agent.start.preflight"}:
+        if method in {"agent.create", "agent.start.preflight"}:
             from mobe.core.app.bootstrap.names import require_agent_name_available
             from mobe.core.domain.cells.runtime.agents import refuse_custody_launch
 
-            if launch is not None:
-                if not isinstance(launch, dict) or "launchToken" in params:
-                    raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "pass a launch descriptor or launchToken")
-                name = self.agents.actor_key(_required_string(launch.get("name"), "name"))
-                launch_agent = self.agents.require(name)
-                refuse_custody_launch(launch_agent, "agent.start.preflight", launch, owner=self.owner)
-            else:
-                name = self.agents.native_actor(_required_string(params.get("name"), "name"))
-                require_agent_name_available(self, name)
-                refuse_custody_launch(self.agents.get(name), method, params, owner=self.owner)
+            name = self.agents.native_actor(_required_string(params.get("name"), "name"))
+            require_agent_name_available(self, name)
+            refuse_custody_launch(self.agents.get(name), method, params, owner=self.owner)
         if method == "agent.resume.restore":
             name = self.agents.native_actor(
                 _required_string(params.get("name"), "name")
@@ -674,65 +665,6 @@ class _AgentRegistryOpsMixin:
             if changed:
                 self.agents.record_activity(name)
             return {"actor": name, "changed": changed}
-        if method == "agent.runtime-launch.acquire":
-            if launch_agent is not None:
-                projection = self._interactive_launch_projection(launch, agent=launch_agent)
-                return {"ok": True, "projection": projection}
-            launch_token = _required_string(
-                params.get("launchToken"), "launchToken"
-            )
-            operation_id = _optional_string_param(
-                params.get("operationId"), "operationId"
-            ) or f"{_AGENT_OPERATION_NAMESPACE}:runtime-launch:acquire:{uuid4().hex}"
-            lease, secret_environment = self._acquire_agent_runtime_launch(
-                launch_token, operation_id=operation_id
-            )
-            return {
-                "ok": True,
-                "operationId": operation_id,
-                "actor": lease.actor,
-                "leaseToken": lease.lease_token,
-                "expiresAtMs": lease.expires_at_ms,
-                "secretEnvironment": secret_environment,
-                "secretGrants": [list(item) for item in lease.secret_grants],
-            }
-        if method == "agent.runtime-launch.custody":
-            # Recovery view for an IPC caller that disconnected after the
-            # Agent accepted acquire but before its response was delivered.
-            # Custody is never expired here: the exact lease token remains
-            # visible for explicit compensation.
-            operation_id = _optional_string_param(
-                params.get("operationId"), "operationId"
-            )
-            entries = self._agent_session_domains.agent.read_runtime_launch_custody()
-            return {
-                "ok": True,
-                "custody": [
-                    {
-                        "operationId": item.operation_id,
-                        "actor": item.actor,
-                        "leaseToken": item.lease_token,
-                    }
-                    for item in entries
-                    if operation_id is None or item.operation_id == operation_id
-                ],
-            }
-        if method == "agent.runtime-launch.release":
-            lease_token = _required_string(
-                params.get("leaseToken"), "leaseToken"
-            )
-            operation_id = _required_string(
-                params.get("operationId"), "operationId"
-            )
-            released = self._release_agent_runtime_launch(
-                lease_token, operation_id=operation_id
-            )
-            return {
-                "ok": True,
-                "actor": released.actor,
-                "leaseToken": released.lease_token,
-                "released": not released.acquired,
-            }
         if method == "agent.get":
             name = self.agents.actor_key(
                 _required_string(params.get("name"), "name")
@@ -774,66 +706,7 @@ class _AgentRegistryOpsMixin:
             return self._pac_gc.preview()
         raise DaemonRequestError(ipc_errors.METHOD_NOT_FOUND, f"unknown daemon method {method}")
 
-    def _interactive_launch_projection(self, params: JsonObject, *, agent: Agent | None = None) -> JsonObject:
-        name = self.agents.actor_key(
-            _required_string(params.get("name"), "name")
-        )
-        harness = _required_string(params.get("harness"), "harness")
-        cwd = _optional_string_param(params.get("cwd"), "cwd")
-        model_vendor = _optional_string_param(
-            params.get("modelProvider"), "modelProvider"
-        )
-        credential_preflight = params.get("credentialPreflight", False)
-        if not isinstance(credential_preflight, bool):
-            raise DaemonRequestError(
-                ipc_errors.INVALID_ARGUMENT,
-                "credentialPreflight must be a boolean",
-            )
-        from mobe.identity import AgentRuntimeError
-        from mobe.identity import AgentConfigError
-
-        receipt = self._prepare_managed_agent_home(agent) if agent is not None else None
-        try:
-            context = self._agent_session_domains.agent.prepare_runtime_context(
-                name,
-                harness,
-                cwd,
-                None,
-                containerized=False,
-                credential_preflight=(
-                    credential_preflight
-                    and harness == "codex"
-                    and model_vendor in {None, "openai"}
-                ),
-                legacy_reporter=self._report_legacy_agent_home,
-                expected_entity_token=agent.entity_token if agent is not None else None,
-            )
-        except (
-            AgentError,
-            AgentRuntimeError,
-            AgentConfigError,
-            AgentHomeError,
-        ) as error:
-            raise DaemonRequestError(
-                getattr(error, "code", None) or ipc_errors.INVALID_ARGUMENT,
-                str(error),
-                getattr(error, "data", None),
-            ) from error
-        if context is None:
-            result = {"ok": True, "mode": "legacy", "environment": {}}
-            if receipt is not None:
-                result["agentHome"] = str(receipt.path)
-            return result
-        self._report_agent_runtime_notices(context)
-        return {"ok": True, **context.public_projection()}
-
-    def _acquire_agent_runtime_launch(
-        self,
-        launch_token: str,
-        *,
-        operation_id: str | None = None,
-        resolve_secrets: bool = True,
-    ) -> Any:
+    def _acquire_agent_runtime_launch(self, launch_token: str) -> Any:
         from mobe.identity import (
             AcquireAgentRuntimeLaunchCommand,
             AgentRuntimeLaunchLeaseCompleted,
@@ -841,7 +714,7 @@ class _AgentRegistryOpsMixin:
 
         event = self._agent_session_domains.call_agent_settled(
             AcquireAgentRuntimeLaunchCommand(
-                operation_id or f"{_AGENT_OPERATION_NAMESPACE}:runtime-launch:acquire:{uuid4().hex}",
+                f"{_AGENT_OPERATION_NAMESPACE}:runtime-launch:acquire:{uuid4().hex}",
                 launch_token,
             ),
             AgentRuntimeLaunchLeaseCompleted,
@@ -851,49 +724,7 @@ class _AgentRegistryOpsMixin:
                 "AGENT_RUNTIME_LAUNCH_NOT_ACQUIRED",
                 "Agent runtime launch lease was not acquired",
             )
-        if not resolve_secrets:
-            return event, {}
-        from .provider_credential import materialize_agent_secret_environment
-
-        try:
-            environment = materialize_agent_secret_environment(
-                registry=self._agent_registry,
-                actor=event.actor,
-            )
-        except BaseException as error:
-            # Any failure after acquire releases the lease first: a lease left
-            # held has no expiry, blocks destroy and fills the launch capacity.
-            try:
-                self._release_agent_runtime_launch(
-                    event.lease_token,
-                    operation_id=event.correlation_id,
-                )
-            except Exception as release_error:  # noqa: BLE001 - retain coded refusal
-                self._log(
-                    "error",
-                    "agents",
-                    "agent.runtime_launch.secret_resolution_compensation_failed",
-                    actor=event.actor,
-                    errorType=type(release_error).__name__,
-                )
-            if not isinstance(error, Exception):
-                raise
-            # Error details could contain plaintext or a private path. Report
-            # only the type at this process boundary.
-            raise DomainCommandError(
-                ipc_errors.AGENT_SECRET_RESOLUTION_FAILED,
-                f"agent secret resolution failed: {type(error).__name__}",
-            ) from error
-        if environment:
-            self._log(
-                "info",
-                "agents",
-                "agent.runtime_launch.secrets_delivered",
-                actor=event.actor,
-                names=sorted(environment),
-                grantCount=len(event.secret_grants),
-            )
-        return event, environment
+        return event
 
     def _release_agent_runtime_launch(
         self, lease_token: str, *, operation_id: str
@@ -923,9 +754,7 @@ class _AgentRegistryOpsMixin:
                 ipc_errors.AGENT_RUNTIME_CONTEXT_STALE,
                 "authority-prepared runtime context has no launch token",
             )
-        lease, _secret_environment = self._acquire_agent_runtime_launch(
-            launch_token, resolve_secrets=False
-        )
+        lease = self._acquire_agent_runtime_launch(launch_token)
         try:
             yield
         finally:

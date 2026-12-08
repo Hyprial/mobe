@@ -483,53 +483,29 @@ rollback。未决 submission 存在时须继续使用支持此契约的 worker �
 
 ### 3.8 Agent runtime launch custody（全 actor 改造）
 
-`agent.runtime-launch.acquire` 由 daemon 解析 Agent home。交互式 Codex 调用可带
-`credentialPreflight: true` 与可选 `modelProvider`；原生 OpenAI 路径会在
-runtime-home 物化与 Codex preparer 之前检查有效凭据，并以
-`CODEX_CREDENTIAL_MISSING` 及结构化 `reason/path/remediation` 拒绝。
-新增投影字段 `authorityPrepared: true` 表示目录、配置与工具投影已经由 Agent authority
-准备；原生启动消费者 MUST 只校验这些文件，不得再次在 authority 外改写。
-`launchToken` 是不透明的上下文引用，不暴露 entity/resource token，也不代表
-进程已经启动。`notices` 是非秘密的类型化操作员通知数组；例如
-`CODEX_CUSTOM_PROVIDER_AUTH_BACKUP` 必须携带 Agent、说明和 Agent 私有 state 下的
-备份绝对路径，不得携带凭据内容。旧的 legacy 投影不带此授权边界，沿用原有启动路径。
+启动租约是 daemon 内部机制，没有外部 IPC method。`agent.runtime-launch.acquire`、
+`.custody` 与 `.release` 及其响应里的明文 `secretEnvironment` 已随 CLI 前台启动一起删除
+（hc 终端后端计划 S9 D 项，2026-12-09 负责人裁定）：`mobe agent start` 只发 `agent.start`，
+交互成员由 daemon 在受管终端里启动，headless worker 与终端连接器在 daemon 进程内取得并释放租约。
+旧客户端调用这三个 method 得到 `METHOD_NOT_FOUND`。
 
-| method | params | 成功响应（除 `ok` 外） |
-|---|---|---|
-| `agent.runtime-launch.acquire` 准备前台启动 | `launch`（`name`、`harness`、可选 `cwd`、`modelProvider`、`credentialPreflight`） | `projection`。daemon 按身份代次准备 home，为 P2 生成启动令牌，为 legacy 提供 receipt 路径。此时没有活动租约，准备阶段丢失回执可以重新准备。 |
-| `agent.runtime-launch.acquire` 取得启动租约 | 必选 `launchToken`；可选 `operationId`（调用方 SHOULD 预先生成并保留） | `operationId`, `actor`, `leaseToken`, `expiresAtMs: null`, `secretEnvironment`, `secretGrants` |
-| `agent.runtime-launch.custody` | 可选 `operationId` 过滤条件 | `custody`: `{operationId, actor, leaseToken}` 数组 |
-| `agent.runtime-launch.release` | 必选原 acquire 的 `operationId` 和 `leaseToken` | `actor`, `leaseToken`, `released` |
+daemon 内部的语义不变。daemon 解析 Agent home；投影字段 `authorityPrepared: true`
+表示目录、配置与工具投影已经由 Agent authority 准备，原生启动消费者 MUST 只校验这些文件，
+不得再次在 authority 外改写。`launchToken` 是不透明的上下文引用，不暴露 entity/resource
+token，也不代表进程已经启动。
 
-`secretEnvironment` 是唯一允许凭据值跨越 Agent runtime IPC 的响应字段：daemon
-在 incarnation 与 grant revision 都通过 acquire fence 后解析完整 grant inventory，CLI
-仅将该映射合入该 lease 下启动的 child environment。该值不进入
-准备阶段 projection、custody/recovery 视图、argv、CLI 自身环境、日志或持久化状态；
-`secretGrants` 仅包含 `[grantId, revision]` 非秘密元数据。旧 daemon 缺少字段时 CLI
-按空映射处理。
-
-启动方 MUST 在原生 spawn 前 acquire，并在受保护调用结束后释放精确的
+启动方 MUST 在原生 spawn 前取得租约，并在受保护调用结束后释放精确的
 operation/lease 对。Agent 在提交 lease 前重新确认 entity 与 home resource
 身份；旧上下文以 `AGENT_RUNTIME_CONTEXT_STALE` 拒绝，不能用于重建已撤销的
-目录。活动 lease 阻止 destroy/cleanup，报 `AGENT_LAUNCH_IN_PROGRESS`。
-原生调用可能超过 IPC 等待时间；等待超时 MUST NOT 被当作取消或再次 acquire
-的依据。上下文保护范围由消费者决定：spawn 保护围绕实际 spawn；认证 helper
-保护覆盖完整 helper 调用及其写盘、回调和进程清理。
+目录；租约未取得以 `AGENT_RUNTIME_LAUNCH_NOT_ACQUIRED` 拒绝。活动 lease 阻止
+destroy/cleanup，报 `AGENT_LAUNCH_IN_PROGRESS`。上下文保护范围由消费者决定：
+spawn 保护围绕实际 spawn；认证 helper 保护覆盖完整 helper 调用及其写盘、回调和进程清理。
 
-release 的 operation/lease 不匹配时以 `AGENT_RUNTIME_LAUNCH_MISMATCH`
-拒绝，并保留两者的活动归属。已释放的 lease 可重复释放。acquire 响应丢失时，
-调用方可用原 `operationId` 查询 custody，确认原生工作已结束或没有开始后，
-显式释放查询得到的精确对；查询本身不取消或重新派发任何工作。
-
-活动 lease 不按时间过期，`expiresAtMs: null` MUST NOT 被解释成默认 TTL。
-实现保留至显式释放，最多 64 个活动 lease；上下文表最多 1024 项，仅未消费
-的 offer 可按 LRU 淘汰。已消费上下文为 reconnect 保留，容量耗尽时明确拒绝
-新准备，不撤销正在使用的上下文。关闭必须保留未完成的 lease、相关事件与
-registry，返回未完成并允许重试。
-
-custody 是 daemon 当前进程内的归属投影，不是持久化的原生进程终止证明。
-daemon 意外丢失后，查询为空也不能证明此前的原生工作已经取消；需要独立的
-进程身份/孤儿进程恢复证据。上述新增 method 不改变 IPC 信封版本。
+活动 lease 不按时间过期。实现保留至显式释放，最多 64 个活动 lease；上下文表最多
+1024 项，仅未消费的 offer 可按 LRU 淘汰。已消费上下文为 reconnect 保留，容量耗尽时
+明确拒绝新准备，不撤销正在使用的上下文。关闭必须保留未完成的 lease、相关事件与
+registry，返回未完成并允许重试。custody 是 daemon 当前进程内的归属投影，不是持久化的
+原生进程终止证明；daemon 意外丢失后需要独立的进程身份/孤儿进程恢复证据。
 
 ### 3.9 IPC CPU 归因（全 actor 改造）
 

@@ -28,7 +28,6 @@ from mobe.core.domain.cells.kinds.agent.runtime.context import (
     resolve_agent_runtime_context,
 )
 from mobe.core.runtime.harness.worker_channel import build_worker_channel
-from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
 from tests.support.identity.tool_profile import TEST_TOOL_PROFILE
 
@@ -316,92 +315,3 @@ def test_m12a_incomplete_generated_git_group_is_rejected() -> None:
                 "GIT_CONFIG_KEY_0": "url.ssh://git@git.internal/.insteadOf",
             },
         )
-
-
-def test_t16_daemon_runtime_context_rpc_is_nonsecret_and_legacy_is_explicit(
-    tmp_path: Path,
-) -> None:
-    from mobe.core.app.application import DaemonApplication
-
-    class Harnesses:
-        def status(self) -> tuple[object, ...]:
-            return ()
-
-    class Presence:
-        def actor_online(self, _actor: str) -> bool:
-            return False
-
-        def online_actors(self) -> tuple[str, ...]:
-            return ()
-
-        def online_mailboxes(self) -> tuple[str, ...]:
-            return ()
-
-    config = _config(tmp_path)
-    app = DaemonApplication(
-        state_dir=tmp_path / "daemon-state",
-        socket_path=tmp_path / "daemon.sock",
-        node_id="p22-node",
-        owner="p22-owner",
-        mobe_home=tmp_path / "daemon-home",
-    **_deep_module_daemon_dependencies())
-    app._inbox = object()  # type: ignore[assignment]
-    app._harnesses = Harnesses()  # type: ignore[assignment]
-    app._presence = Presence()  # type: ignore[assignment]
-    try:
-        app.handle(
-            "agent.create",
-            {
-                "name": "configured",
-                "cwd": str(tmp_path / "work"),
-                "config": {
-                    "sources": [{"path": str(config), "required": True}],
-                    "discovery": "explicit-only",
-                },
-            },
-        )
-        configured = app.handle(
-            "agent.runtime-launch.acquire",
-            {
-                "launch": {
-                    "name": "configured",
-                    "harness": "codex",
-                    "cwd": str(tmp_path / "work"),
-                }
-            },
-        )["projection"]
-        assert configured["mode"] == "agent-home-p2"
-        serialized = json.dumps(configured, sort_keys=True)
-        assert "entityToken" not in serialized
-        assert "projectionReceipt" not in serialized
-        assert "privateEnv" not in serialized
-
-        claude = app.handle(
-            "agent.runtime-launch.acquire",
-            {
-                "launch": {
-                    "name": "configured",
-                    "harness": "claude",
-                    "cwd": str(tmp_path / "work"),
-                }
-            },
-        )["projection"]
-        native_root = Path(str(claude["nativeRoot"]))
-        session_root = Path(str(claude["sessionRoot"]))
-        assert (native_root / "settings.json").read_text(encoding="utf-8") == "{}\n"
-        assert (native_root / "projects").is_symlink()
-        assert (native_root / "projects").readlink() == session_root
-
-        app.agents.create("legacy")
-        legacy = app.handle(
-            "agent.runtime-launch.acquire",
-            {"launch": {"name": "legacy", "harness": "codex"}},
-        )["projection"]
-        assert legacy == {
-            "ok": True,
-            "mode": "legacy",
-            "environment": {},
-            "agentHome": str(tmp_path / "daemon-home" / "agents" / "legacy"),
-        }
-    finally:
-        app.agents.close()

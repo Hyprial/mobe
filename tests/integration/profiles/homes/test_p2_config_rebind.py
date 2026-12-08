@@ -695,26 +695,16 @@ def test_rebind_invalidates_a_prepared_runtime_context(
         "agent.config.rebind", {"name": "offered", "source": str(source)}
     )
     assert rebound["state"] == "complete"
-    failure: DaemonRequestError | None = None
-    acquired: dict[str, object] | None = None
+    acquired = None
     try:
-        acquired = app.handle(
-            "agent.runtime-launch.acquire",
-            {"launchToken": context.launch_token},
-        )
-    except DaemonRequestError as error:
-        failure = error
+        with pytest.raises(Exception) as caught:
+            acquired = app._acquire_agent_runtime_launch(context.launch_token)
     finally:
         if acquired is not None:
-            app.handle(
-                "agent.runtime-launch.release",
-                {
-                    "leaseToken": acquired["leaseToken"],
-                    "operationId": acquired["operationId"],
-                },
+            app._release_agent_runtime_launch(
+                acquired.lease_token, operation_id=acquired.correlation_id
             )
-    assert failure is not None
-    assert failure.code == "AGENT_RUNTIME_CONTEXT_STALE"
+    assert getattr(caught.value, "code", None) == "AGENT_RUNTIME_CONTEXT_STALE"
 
 
 def test_rebind_rechecks_durable_desired_before_binding_mutations(
