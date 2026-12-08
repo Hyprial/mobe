@@ -88,7 +88,8 @@ class _WorkflowSurfaceMixin:
                 if method.endswith("stop")
                 else self._workflow_service.restart_worker
             )
-            return operation(graph_id=graph_id, actor_name=actor_name, actor=caller)
+            return operation(graph_id=graph_id, actor_name=actor_name,
+                             actor=self._workflow_creator(caller, graph_id))
         except WorkflowServiceError as error:
             raise DaemonRequestError(error.code, str(error)) from error
 
@@ -98,9 +99,11 @@ class _WorkflowSurfaceMixin:
         yaml_text = _required_string(params.get("yaml"), "yaml")
         source = self._workflow_caller(params)
         try:
+            creator = self._workflow_creator(source)
             result = self._workflow_service.start(
-                yaml_text=yaml_text, sender=source,
+                yaml_text=yaml_text, sender=creator,
                 operation_key=params.get("operationKey"),
+                prior_sender=source if creator != source else None,
             )
             return _with_acting_principal(result, source)
         except WorkflowServiceError as error:
@@ -397,7 +400,7 @@ class _WorkflowSurfaceMixin:
                     viewer=None if all_callers or caller == canonical_user_uri(self.owner) else caller)
             run_id = _required_string(params.get("runId"), "runId")
             if method == "workflow.cancel":
-                return self._workflow_service.cancel(run_id=run_id, actor=caller)
+                return self._workflow_service.cancel(run_id=run_id, actor=self._workflow_creator(caller, run_id))
             if method == "workflow.node.inspect" and self._remote_workflow is not None:
                 forwarded = self._remote_workflow.forward(method, params, caller)
                 if forwarded is not None:
@@ -586,6 +589,18 @@ class _WorkflowSurfaceMixin:
             return canonical_user_uri(self.owner)
         except ValueError:
             return None
+
+    def _workflow_creator(self, caller: str, graph_id: str | None = None) -> str:
+        """Pin a new human graph to its bound UID and retain existing graphs' original creators."""
+        if caller != canonical_user_uri(self.owner):
+            return caller
+        uid = self._bound_inbox_uid()
+        if uid is None:
+            return caller
+        bound = canonical_user_uri(uid)
+        if graph_id is not None and not self._workflow_service.created_by(graph_id, bound):
+            return caller
+        return bound
 
     def _workflow_caller(self, params: JsonObject) -> str:
         actor = params.get("actor")
