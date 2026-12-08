@@ -213,3 +213,22 @@ def test_public_uid_send_refuses_lost_binding_without_remote_fallback(golden_dae
     assert error.value.code == ipc_errors.TARGET_UNRESOLVED
     assert not booted.daemon.user_delivery.requests
     assert not app._inbox.pending_messages(TARGET)
+
+
+def test_operator_reads_before_and_after_binding_with_original_endpoints(golden_daemon, monkeypatch):
+    booted = boot(golden_daemon, monkeypatch)
+    app = booted.app
+    operator = f"user:{OWNER}"
+    params = {"from": operator, "to": [ALPHA], "conversationId": "across-cutover",
+              "message": "recorded by operator", "summary": "recorded by operator"}
+    old = app.handle("message.send", {**params, "idempotencyKey": "old-operator-message"})
+    _pin(app, monkeypatch)
+    new = app.handle("message.send", {**params, "idempotencyKey": "bound-operator-message"})
+    page = app.handle("message.history", {"from": operator, "conversationId": params["conversationId"]},
+                      _trusted_message_origin="ipc")
+    assert {row["messageId"]: row["from"] for row in page["entries"]} == {
+        old["messageId"]: operator, new["messageId"]: TARGET,
+    }
+    own = app.handle("message.history", {"from": TARGET, "conversationId": params["conversationId"]},
+                     _trusted_message_origin="ipc")
+    assert [row["messageId"] for row in own["entries"]] == [new["messageId"]]

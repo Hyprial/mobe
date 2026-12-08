@@ -1,17 +1,10 @@
-"""Native daemon HTTP with controlled IPC replies, not a model/vendor acceptance.
-
-UA2: the Agent's reply to ``user:<owner>`` is delivered to this node's
-``user:<owner>`` actor once the user agent ensure has bound it (``targets``
-then lists the owner as ``user-agent``), so ``message.reply`` answers
-``queued`` false and the row stays pending until the conversation recorder
-acknowledges it.  Confirmation reads the retained durable row and holds on
-either side of that acknowledgement.
-"""
-import json
+"""An isolated HTTP first-run attempt confirms the reply from the selected agent to the bound UID."""
 import time
 
-from mobe.identity import DeviceRecord, write_device_record, write_settings_identity
+from mobe.identity import DeviceRecord, write_device_record
 from mobe.kernel import daemon_request_once
+from tests.daemon.onboarding.wire.wire_support import commit_test_account
+from tests.support.runtime.environment import UNIT_USER_ID
 from tests.integration.request_http.conftest import DaemonProcess, OWNER, running_http
 
 
@@ -25,24 +18,15 @@ def _eventually(label, read, check, *, timeout=30.0):
 
 
 def test_first_run_http_attempt_requires_its_current_reply(isolation):
-    write_settings_identity(
-        OWNER, mode="oidc", issuer="https://issuer.example.test",
-        user_id="p3-synthetic-user", mobe_home=isolation.home,
-    )
+    isolation.env.pop("MOBE_OWNER")
+    isolation.env.pop("MOBE_USER_ID")
+    commit_test_account(isolation.home, owner=OWNER, issuer="https://issuer.example.test", user_id=UNIT_USER_ID)
+    target = f"user:u.{UNIT_USER_ID}"
     write_device_record(isolation.home, DeviceRecord(
         device_id="p3-device", owner=OWNER, server_public="nodekey:server",
         client_public="nodekey:client", key_generation=1,
         device_uid="12345678123442348234123456789abc", name="p3-test",
     ))
-    secrets = isolation.home / "secrets"
-    secrets.mkdir(mode=0o700, exist_ok=True)
-    login = secrets / "login.json"
-    login.write_text(json.dumps({
-        "version": 1, "issuer": "https://issuer.example.test",
-        "refreshToken": "synthetic-not-a-real-token", "obtainedAt": "2026-11-18T00:00:00Z",
-        "identityGeneration": 1,
-    }))
-    login.chmod(0o600)
     daemon = DaemonProcess(isolation)
     daemon.start()
     try:
@@ -78,11 +62,18 @@ def test_first_run_http_attempt_requires_its_current_reply(isolation):
             assert status == 200, readback
             assert readback["result"]["firstRun"]["confirmed"] == []
 
-            sent = ipc("message.send", {
-                "from": f"user:{OWNER}", "to": [uri],
+            status, _, response = http.request("POST", "/daemon/request/message.send", body={
+                "to": [uri],
                 "message": "P3 controlled request", "summary": "P3 controlled request",
                 "idempotencyKey": attempt["sendKey"], "conversationId": "p3-probe-conversation",
             })
+            assert status == 200, response
+            sent = response["result"]
+            assert sent["actingPrincipal"] == target
+            status, _, looked_up = http.request("POST", "/daemon/request/message.send.key_lookup", body={
+                "operationKey": attempt["sendKey"],
+            })
+            assert status == 200 and looked_up["result"]["messageId"] == sent["messageId"], looked_up
             status, _, bound = http.request("POST", "/daemon/request/onboarding.firstRun.bind", body={
                 "attemptId": attempt["attemptId"], "operationKey": attempt["operationKey"],
                 "expectedRevision": attempt["revision"], "requestMessageId": sent["messageId"],
@@ -97,10 +88,10 @@ def test_first_run_http_attempt_requires_its_current_reply(isolation):
             status, _, premature = http.request("POST", "/daemon/request/onboarding.firstRun.confirm", body=params)
             assert status >= 400 and premature["code"] == "FIRST_RUN_REPLY_UNVERIFIED", premature
             _eventually(
-                "user:<owner> bound to the local user agent",
+                "bound UID advertised by the local inbox",
                 lambda: ipc("targets", {"kind": "user"})["targets"],
                 lambda rows: any(
-                    row.get("targetUri") == f"user:{OWNER}" and row.get("status") == "user-agent"
+                    row.get("targetUri") == target and row.get("status") == "local-inbox"
                     for row in rows
                 ),
             )
@@ -108,7 +99,7 @@ def test_first_run_http_attempt_requires_its_current_reply(isolation):
                 "from": uri, "messageId": sent["messageId"],
                 "summary": "Controlled reply", "message": "Controlled reply",
             })
-            assert sent["replyPathUnavailable"] is True
+            assert "replyPathUnavailable" not in sent
             assert replied["replied"] is True
             assert replied["queued"] is False
             status, _, confirmed = http.request("POST", "/daemon/request/onboarding.firstRun.confirm", body=params)
@@ -121,8 +112,8 @@ def test_first_run_http_attempt_requires_its_current_reply(isolation):
             status, _, repeated = http.request("POST", "/daemon/request/onboarding.firstRun.confirm", body=params)
             assert status == 200 and repeated["result"] == result, repeated
             _eventually(
-                "reply to user:<owner> acknowledged",
-                lambda: ipc("message.pending.list", {"from": f"user:{OWNER}"})["messages"],
+                "reply to bound UID acknowledged",
+                lambda: ipc("message.pending.list", {"from": target})["messages"],
                 lambda pending: pending == [],
             )
             status, _, acknowledged = http.request("POST", "/daemon/request/onboarding.firstRun.confirm", body=params)

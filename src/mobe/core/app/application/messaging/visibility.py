@@ -398,11 +398,18 @@ class _VisibilityMixin:
             return _MessageCaller(actor, actor, "session")
 
         normalized = normalize_agent_recipient(raw)
-        operator = normalized == canonical_user_uri(self.owner)
-        if normalized.startswith("user:") and is_user_id_segment(subject := normalized.removeprefix("user:")):
-            operator = subject == self._bound_inbox_uid()
-            if not operator and method == "message.ack":
-                raise self._sender_not_authenticated(normalized)
+        operator = False
+        if normalized.startswith("user:"):
+            bound_uid = self._bound_inbox_uid()
+            subject = normalized.removeprefix("user:")
+            if is_user_id_segment(subject):
+                operator = subject == bound_uid
+                if not operator and method == "message.ack":
+                    raise self._sender_not_authenticated(normalized)
+            elif normalized == canonical_user_uri(self.owner):
+                operator = True
+                if bound_uid is not None and method not in _CONSUMER_METHODS:
+                    normalized = canonical_user_uri(bound_uid)
         if operator:
             on_behalf = (
                 self._resolve_on_behalf_actor(on_behalf_raw)
@@ -515,7 +522,7 @@ class _VisibilityMixin:
         return self._resolve_agent_alias(normalized)
 
     def _consumer_read_keys(self, address: str) -> tuple[str, ...]:
-        """Every inbox key a consumer at ``address`` reads: ``address`` alone.
+        """Read the verified operator's current and historical rows at their original addresses.
 
         The one helper behind every consumer read of an actor's rows: the
         session fetch, the headless runtime pull and the dormant wake.  No
@@ -524,6 +531,10 @@ class _VisibilityMixin:
         never drains mail addressed to an earlier one.
         """
 
+        if address.startswith("user:") and address == canonical_user_uri(self.owner):
+            uid = self._bound_inbox_uid()
+            if uid is not None and canonical_user_uri(uid) != address:
+                return (address, canonical_user_uri(uid))
         return (address,)
 
     def _harness_consumer_read_keys(self, name: str) -> tuple[str, ...]:

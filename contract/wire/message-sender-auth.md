@@ -29,7 +29,11 @@ rules, not a work-specific caller or owner check; their `owner` field is
 document content. See [the current work contract](../work-items/README.md).
 
 The trusted local operator is the exact `user:<owner>` identity without a
-session. It may provide `onBehalfOf`, but the delivered sender remains the user;
+session. A home with a verified User Cell binding records new operator sends
+and workflows under `user:<uid>`. FirstRun checks the request and reply
+against that bound user. Existing messages and workflow creators retain the
+addresses recorded when they were created. The local operator may provide
+`onBehalfOf`, but the delivered sender remains the user;
 the claimed actor is visible only as `origin.onBehalfOf`. Adapter and channel
 identities retain their gateway path. Daemon-owned sends use the dispatch
 service actor through an in-process-only boundary.
