@@ -12,7 +12,7 @@ from mobe.core.edge.adapters.platform.worker.process import AdapterWorkerLaunche
 ROOT = Path(__file__).resolve().parents[4]
 
 
-def test_worker_launch_invoke_and_drained_close(tmp_path: Path) -> None:
+def test_worker_launch_invoke_and_drained_close(tmp_path: Path, actor_host) -> None:
     script = textwrap.dedent(
         """
         from mobe.core.edge.adapters.platform.worker.entry import main
@@ -38,6 +38,7 @@ def test_worker_launch_invoke_and_drained_close(tmp_path: Path) -> None:
         command=[sys.executable, "-c", script],
         env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
         startup_timeout=5.0,
+        actor_host=actor_host,
     )
     process = launcher.start(WorkerLaunchSpec("instance", "fake", 1))
     try:

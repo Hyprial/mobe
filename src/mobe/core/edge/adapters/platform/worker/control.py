@@ -8,7 +8,6 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Callable
 
 from mobe.core.runtime.ports import canonical_json_v1, freeze_json_v1
-from mobe.core.app.actor_custody import ActorHostCustody
 from mobe.kernel import ActorSpec, AdmissionResult
 
 if TYPE_CHECKING:
@@ -29,7 +28,7 @@ class AdapterControlIoOwner:
         *,
         capacity: int = 32,
         name: str = "adapter-worker-callbacks",
-        actor_host: ActorHost | None = None,
+        actor_host: ActorHost,
     ) -> None:
         if capacity < 1:
             raise ValueError("capacity must be positive")
@@ -39,8 +38,7 @@ class AdapterControlIoOwner:
         self._idle.set()
         self._pending = 0
         self._closed = False
-        self._hosts = ActorHostCustody(actor_host, owner="adapter-worker-control")
-        self._cell = self._hosts.host.spawn(
+        self._cell = actor_host.spawn(
             ActorSpec(
                 name=name,
                 handler_factory=lambda: self._receive,
@@ -88,7 +86,6 @@ class AdapterControlIoOwner:
         self.close_admission()
         drained = self.drain(timeout)
         stopped = self._cell.drain(timeout).complete
-        self._hosts.shutdown(timeout)
         return drained and stopped
 
 

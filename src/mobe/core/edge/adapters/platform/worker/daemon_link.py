@@ -48,7 +48,7 @@ class AdapterDaemonLink:
         request_handler=None,
         closed_callback=None,
         callback_capacity: int = 32,
-        actor_host: ActorHost | None = None,
+        actor_host: ActorHost,
     ) -> None:
         self._socket = control_socket
         self._token = bytes(token)
