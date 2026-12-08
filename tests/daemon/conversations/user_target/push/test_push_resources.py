@@ -1,4 +1,4 @@
-"""I4b (D2): attachments travel with the owner's cell push of ``user:<own owner>``.
+"""Attachments on an accepted user send follow the selected chat.
 
 Decision notes:
 
@@ -120,14 +120,15 @@ def owner_resource_refusal(golden_daemon, monkeypatch, request):
     if request.param == "public":
         booted, posts = _booted(golden_daemon, monkeypatch)
         _user_agent_binds(booted.app)
+        target = OWNER_USER
     else:
         booted, posts = _bound_posts(golden_daemon, monkeypatch)
         _sender_binds(booted.app)
 
     def submit(key, **params):
         if request.param == "public":
-            return _send(booted.app, [OWNER_USER], key, **params)
-        return _bound_send(booted.app, key, **params)
+            return _send(booted.app, [target], key, **params)
+        return booted.app._send_local_user_message(BOUND_TARGET, _message_params(key, **params))
 
     def refuse(key, **params):
         before = {table: queue_rows(booted.app, table) for table in QUEUE_TABLES}
@@ -139,24 +140,89 @@ def owner_resource_refusal(golden_daemon, monkeypatch, request):
     return booted, posts, refuse
 
 
-def test_a_file_follows_the_text_to_the_user_agent_cells_chat(
-    golden_daemon, monkeypatch
-) -> None:
-    booted, posts = _booted(golden_daemon, monkeypatch)
-    app = booted.app
-    work = _work(booted)
-    cell = _user_agent_binds(app)
+@pytest.fixture
+def attachment_sender(golden_daemon, monkeypatch, installation):
+    if installation == "user-agent":
+        booted, posts = _booted(golden_daemon, monkeypatch)
+        cell = _user_agent_binds(booted.app)
+    elif installation == "bound":
+        booted, posts = _bound_posts(golden_daemon, monkeypatch)
+        cell = _sender_binds(booted.app)
+    else:
+        booted = boot(golden_daemon, monkeypatch)
+        posts = booted.daemon.gateway
+        edit_gateway(booted.app, routes=FANOUT_ROUTES, defaultRoute="dm")
+        cell = _sender_binds(booted.app)
+    target = BOUND_TARGET if installation in ("bound", "missing-binding") else OWNER_USER
 
-    [delivery] = _send(app, [OWNER_USER], "file", resourcePaths=[_file(work)])["deliveries"]
+    def submit(key, resources):
+        if target == BOUND_TARGET:
+            return _bound_send(booted.app, key, resourcePaths=resources)
+        return _send(booted.app, [target], key, resourcePaths=resources)
 
-    assert (delivery["accepted"], delivery["pushed"], delivery["via"]) == (True, True, "user-agent")
+    return booted, posts, cell, target, submit
+
+
+def _assert_unresolved_attachment(booted, posts, submit, key, resources):
+    before = {table: queue_rows(booted.app, table) for table in QUEUE_TABLES}
+    with pytest.raises(DaemonRequestError) as error:
+        submit(key, resources)
+    assert error.value.code == "TARGET_UNRESOLVED"
+    assert {table: queue_rows(booted.app, table) for table in QUEUE_TABLES} == before
+    assert not posts.order and not posts.calls
+    return error.value
+
+
+@pytest.mark.parametrize(("installation", "via"), [
+    ("user-agent", "user-agent"), ("bound", "cell"), ("missing-binding", None),
+])
+def test_file_delivery_with_an_installed_recipient(attachment_sender, via) -> None:
+    booted, posts, cell, target, submit = attachment_sender
+    resources = [_file(_work(booted))]
+    if via is None:
+        error = _assert_unresolved_attachment(booted, posts, submit, "file", resources)
+        if target == OWNER_USER:
+            assert error.data == {"target": target}
+        return
+
+    [delivery] = submit("file", resources)["deliveries"]
+
+    assert (delivery["accepted"], delivery["pushed"], delivery["via"]) == (True, True, via)
     assert "pushCode" not in delivery
-    base = _pushed_key(cell, "file", target=OWNER_USER)
-    assert [(chat, key) for chat, _text, key in booted.daemon.gateway.calls] == [(DM, base)]
+    base = _pushed_key(cell, "file", target=target)
+    assert [(chat, key) for chat, _text, key in posts.calls] == [(DM, base)]
     assert posts.files == [(DM, "proof.txt", b"proof\n", "text/plain", f"{base}:resource:0")]
     assert posts.order == [f"text:{DM}", f"file:{DM}"]
     assert [row["kind"] for row in delivery["resourceDeliveries"]] == ["file"]
-    assert set(stored(app, delivery["messageId"])) == {"inbox", "sender_copies"}
+    assert set(stored(booted.app, delivery["messageId"])) == {"inbox", "sender_copies"}
+
+
+@pytest.mark.parametrize("unavailable", ["binding", "local-delivery"])
+def test_local_selection_is_revalidated_before_reading_attachments(golden_daemon, monkeypatch, unavailable):
+    booted, posts = _bound_posts(golden_daemon, monkeypatch)
+    app = booted.app
+    _sender_binds(app)
+    authorize = app._enforce_send_to
+    authorized = []
+
+    def lose_recipient_after_authorization(caller, targets):
+        authorize(caller, targets)
+        authorized.append(targets)
+        if unavailable == "binding":
+            (app.mobe_home / "settings.json").unlink()
+        else:
+            monkeypatch.setattr(app, "_local_delivery", None)
+
+    monkeypatch.setattr(app, "_enforce_send_to", lose_recipient_after_authorization)
+    before = {table: queue_rows(app, table) for table in QUEUE_TABLES}
+    with pytest.raises(DaemonRequestError) as error:
+        app._send_local_user_message(BOUND_TARGET, _message_params(
+            "lost-recipient", resourcePaths=[{"path": str(_work(booted) / "missing.txt"), "kind": "file"}],
+        ))
+    assert authorized == [(BOUND_TARGET,)]
+    assert error.value.code == "TARGET_UNRESOLVED"
+    assert {table: queue_rows(app, table) for table in QUEUE_TABLES} == before
+    assert not posts.order and not posts.calls
 
 
 def test_a_bound_senders_cell_receives_a_file_and_an_image_in_order(
@@ -261,28 +327,39 @@ def test_lost_local_push_receipt_never_reposts_to_a_changed_route(golden_daemon,
     assert posts.order == [f"text:{DM}", f"file:{DM}"]
 
 
-def test_partial_copy_replay_returns_posted_resources_without_sending_again(golden_daemon, monkeypatch) -> None:
-    booted, posts = _bound_posts(golden_daemon, monkeypatch)
-    app = booted.app
-    work = _work(booted)
-    cell = _sender_binds(app)
-    gateway = booted.daemon.gateway
-    succeed = gateway.send_chat_file
-    _fail_files(gateway, monkeypatch)
-    resources = [_image(work), _file(work)]
-    first = _bound_send(app, "again", resourcePaths=resources)
-    monkeypatch.setattr(gateway, "send_chat_file", succeed)
-    edit_gateway(app, defaultRoute="group")
-    replay = _bound_send(app, "again", resourcePaths=resources)
+@pytest.mark.parametrize(("installation", "initially_accepted", "repeat_posts"), [
+    ("user-agent", True, True), ("bound", True, False), ("missing-binding", False, False),
+])
+def test_partial_attachment_replay_keeps_the_original_keys(
+    attachment_sender, monkeypatch, initially_accepted, repeat_posts,
+) -> None:
+    booted, posts, cell, target, submit = attachment_sender
+    resources = [_image(_work(booted)), _file(_work(booted))]
+    with monkeypatch.context() as fault:
+        _fail_files(posts, fault)
+        if initially_accepted:
+            [first] = submit("again", resources)["deliveries"]
+            assert first["pushed"] and first["pushCode"] == "USER_DELIVERY_FAILED"
+            assert [row["kind"] for row in first["resourceDeliveries"]] == ["image"]
+        else:
+            _assert_unresolved_attachment(booted, posts, submit, "again", resources)
 
-    assert first["deliveries"] == replay["deliveries"]
-    [delivery] = replay["deliveries"]
-    base = _pushed_key(cell, "again", target=BOUND_TARGET)
-    assert [key for _chat, _text, key in gateway.calls] == [base]
-    assert [call[4] for call in posts.images] == [f"{base}:resource:0"]
-    assert not posts.files
-    assert (delivery["pushed"], delivery["pushCode"]) == (True, "USER_DELIVERY_FAILED")
-    assert [r["kind"] for r in delivery["resourceDeliveries"]] == ["image"]
+    if target == BOUND_TARGET:
+        edit_gateway(booted.app, defaultRoute="group")
+    if not initially_accepted:
+        _assert_unresolved_attachment(booted, posts, submit, "again", resources)
+        return
+
+    [replayed] = submit("again", resources)["deliveries"]
+    base = _pushed_key(cell, "again", target=target)
+    count = 2 if repeat_posts else 1
+    assert [(chat, key) for chat, _, key in posts.calls] == [(DM, base)] * count
+    assert [call[4] for call in posts.images] == [f"{base}:resource:0"] * count
+    assert [call[4] for call in posts.files] == ([f"{base}:resource:1"] if repeat_posts else [])
+    assert replayed["pushed"]
+    assert ("pushCode" not in replayed) == repeat_posts
+    if not repeat_posts:
+        assert replayed == first
 
 
 def _fail_files(gateway: Any, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -314,42 +391,18 @@ def test_an_attachment_refused_after_the_text_landed_reports_what_was_posted(
     assert (target["state"], target["reason"], target["larkCode"]) == ("sent", "resource-partial", 230002)
 
 
-def test_a_retry_with_the_same_key_reposts_under_the_same_keys(golden_daemon, monkeypatch) -> None:
-    booted, posts = _booted(golden_daemon, monkeypatch)
-    app = booted.app
-    work = _work(booted)
-    cell = _user_agent_binds(app)
-    gateway = booted.daemon.gateway
-    succeed = gateway.send_chat_file
-    _fail_files(gateway, monkeypatch)
-    resources = [_image(work), _file(work)]
-    _send(app, [OWNER_USER], "again", resourcePaths=resources)
-    monkeypatch.setattr(gateway, "send_chat_file", succeed)
+@pytest.mark.parametrize(("installation", "accepted"), [
+    ("unbound-sender", True), ("missing-binding", False), ("bound", True),
+])
+def test_sender_cell_attachment_failure_on_an_installed_home(attachment_sender, monkeypatch, accepted):
+    booted, posts, _, _, submit = attachment_sender
+    _fail_files(posts, monkeypatch)
+    resources = [_image(_work(booted)), _file(_work(booted))]
+    if not accepted:
+        _assert_unresolved_attachment(booted, posts, submit, "push-only-half", resources)
+        return
 
-    [delivery] = _send(app, [OWNER_USER], "again", resourcePaths=resources)["deliveries"]
-
-    base = _pushed_key(cell, "again", target=OWNER_USER)
-    assert [key for _chat, _text, key in gateway.calls] == [base, base]
-    assert [call[4] for call in posts.images] == [f"{base}:resource:0", f"{base}:resource:0"]
-    assert [call[4] for call in posts.files] == [f"{base}:resource:1"]
-    assert (delivery["pushed"], "pushCode" in delivery) == (True, False)
-
-
-def test_the_push_only_send_reports_the_text_when_an_attachment_is_refused(
-    golden_daemon, monkeypatch
-) -> None:
-    booted = boot(golden_daemon, monkeypatch)
-    app = booted.app
-    edit_gateway(app, routes=FANOUT_ROUTES, defaultRoute="dm")
-    posts = booted.daemon.gateway
-    work = _work(booted)
-    _sender_binds(app)
-    _fail_files(booted.daemon.gateway, monkeypatch)
-
-    [delivery] = _send(
-        app, [OWNER_USER], "push-only-half", resourcePaths=[_image(work), _file(work)]
-    )["deliveries"]
-
+    [delivery] = submit("push-only-half", resources)["deliveries"]
     assert posts.order == [f"text:{DM}", f"image:{DM}", f"file:{DM}"]
     assert (delivery["accepted"], delivery["queued"]) == (True, False)
     assert delivery["pushCode"] == "USER_DELIVERY_FAILED"
@@ -381,42 +434,40 @@ def test_resources_with_reply_to_are_an_invalid_argument_before_any_post(
     assert posts.files == []
 
 
-@pytest.mark.parametrize(
-    "target",
-    [BETA, "user:someone-else"],
-    ids=["agent", "another-owners-user"],
-)
+@pytest.mark.parametrize(("target", "code"), [
+    (BETA, "UNSUPPORTED_TARGET"), ("user:u.ou_" + "c" * 32, "UNSUPPORTED_TARGET"),
+    ("user:someone-else", "UNSUPPORTED_TARGET"),
+])
 def test_resources_to_any_other_target_are_unsupported_before_any_side_effect(
-    golden_daemon, monkeypatch, target
+    golden_daemon, monkeypatch, target, code,
 ) -> None:
-    booted, posts = _booted(golden_daemon, monkeypatch)
+    booted, posts = _bound_posts(golden_daemon, monkeypatch)
     app = booted.app
     work = _work(booted)
-    _user_agent_binds(app)
+    _sender_binds(app)
+    before = {table: queue_rows(app, table) for table in QUEUE_TABLES}
 
     refusal = _refusal(app, [target], "other", resourcePaths=[_file(work)])
 
-    assert refusal.code == "UNSUPPORTED_TARGET"
-    assert refusal.data == {"target": target}
-    assert booted.daemon.gateway.calls == []
-    assert posts.files == []
-    assert stored(app, "conv-other") == {}
+    assert refusal.code == code and refusal.data == {"target": target}
+    assert not posts.calls and not posts.files
+    assert {table: queue_rows(app, table) for table in QUEUE_TABLES} == before
 
 
 def test_a_mixed_send_names_the_first_unsupported_target_and_posts_nothing(
     golden_daemon, monkeypatch
 ) -> None:
-    booted, posts = _booted(golden_daemon, monkeypatch)
+    booted, posts = _bound_posts(golden_daemon, monkeypatch)
     app = booted.app
     work = _work(booted)
-    _user_agent_binds(app)
+    _sender_binds(app)
+    before = {table: queue_rows(app, table) for table in QUEUE_TABLES}
 
-    refusal = _refusal(app, [OWNER_USER, BETA, "user:someone-else"], "mixed", resourcePaths=[_file(work)])
+    refusal = _refusal(app, [OWNER_USER, BETA, "user:u.ou_" + "c" * 32], "mixed", resourcePaths=[_file(work)])
 
-    assert refusal.code == "UNSUPPORTED_TARGET"
-    assert refusal.data == {"target": BETA}
-    assert booted.daemon.gateway.calls == []
-    assert posts.files == []
+    assert refusal.code == "UNSUPPORTED_TARGET" and refusal.data == {"target": BETA}
+    assert not posts.calls and not posts.files
+    assert {table: queue_rows(app, table) for table in QUEUE_TABLES} == before
 
 
 @pytest.mark.parametrize(
