@@ -196,7 +196,7 @@ def test_application_composition_owns_the_reminder_and_runs_it_after_restore(
     app = _app(tmp_path)
     coordinator, _facade, adapter = _inbox_adapter(tmp_path)
     app._pac_notification_io = adapter
-    app.agents.create("pm")
+    creator = app.agents.create("pm").uri
     clock = Clock()
     workflow = GraphWorkflowService(
         state_dir=app.state_dir,
@@ -216,11 +216,11 @@ def test_application_composition_owns_the_reminder_and_runs_it_after_restore(
                     "on_failure: hold",
                     "nodes:",
                     "  - id: review",
-                    f"    owner: {CREATOR}",
+                    f"    owner: {creator}",
                     "    task: review it",
                 ]
             ),
-            sender=CREATOR,
+            sender=creator,
             operation_key="composed",
         )["graphId"]
         workflow._tick()
@@ -231,7 +231,7 @@ def test_application_composition_owns_the_reminder_and_runs_it_after_restore(
         workflow.fail(
             graph_id=graph,
             node_id="review",
-            actor=CREATOR,
+            actor=creator,
             request_id=row["requestId"],
             reason_ref="output:review",
         )
@@ -248,7 +248,7 @@ def test_application_composition_owns_the_reminder_and_runs_it_after_restore(
         workflow._tick()
 
         assert any(
-            item.recipient == CREATOR and b"PAC held-reminder:" in item.payload
+            item.recipient == creator and b"PAC held-reminder:" in item.payload
             for item in _facade.pending_all()
         ) is (enabled == "1")
         app._held_reminder.close()

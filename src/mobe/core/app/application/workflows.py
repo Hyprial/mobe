@@ -522,7 +522,7 @@ class _WorkflowSurfaceMixin:
                 config=HeldReminderConfig.from_environment(),
                 scheduler=self._maintenance_scheduler,
                 creator_exists=self._held_reminder_creator_exists,
-                operator_route=self._held_reminder_operator_route(),
+                operator_route=self._held_reminder_operator_route,
                 wake_delivery=lambda: workflow.submit_timer(
                     time.time_ns() // 1_000_000
                 ),
@@ -577,7 +577,8 @@ class _WorkflowSurfaceMixin:
         if principal is not None and principal[:2] != (self.owner, self.node_id):
             return True
         try:
-            return bool(self.agents.exists(actor))
+            record = self.agents.get(actor)
+            return record is not None and (principal is None or record.uri == actor)
         except Exception:  # noqa: BLE001 - an unreadable registry proves nothing
             return True
 
