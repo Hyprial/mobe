@@ -167,10 +167,11 @@ type Engine struct {
 	peerPort      int
 	controlPort   int
 
-	membership        *membership.Manager
-	control           net.Listener
-	controlPairs      map[net.Conn]struct{}
-	MembershipChanged membership.Changed
+	membership           *membership.Manager
+	control              net.Listener
+	controlPairs         map[net.Conn]struct{}
+	MembershipChanged    membership.Changed
+	AdmissionDescription membership.AdmissionDescriptionProvider
 
 	serviceDialStartedForTest func(string)
 }

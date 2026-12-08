@@ -258,6 +258,7 @@ func (e *Engine) startMembership(cfg UpConfig) error {
 	e.membership = member
 	e.controlPairs = map[net.Conn]struct{}{}
 	e.mu.Unlock()
+	member.SetAdmissionDescriptionProvider(e.AdmissionDescription)
 	member.SetHooks(func(id string, rev uint64, code string) { e.membershipChanged(id, rev, code) }, func() bool {
 		e.mu.Lock()
 		defer e.mu.Unlock()

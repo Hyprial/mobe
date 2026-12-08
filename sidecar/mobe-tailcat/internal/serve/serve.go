@@ -47,9 +47,11 @@ func Run(ctx context.Context, input io.Reader, output io.Writer, diag io.Writer)
 		}
 	}
 
+	descriptions := &admissionDescriptionBroker{writer: writer, pending: make(map[string]chan json.RawMessage)}
+	eng.AdmissionDescription = descriptions.read
 	lines := make(chan []byte)
 	scanErr := make(chan error, 1)
-	go scanLines(input, lines, scanErr)
+	go scanLines(input, lines, scanErr, descriptions.consume)
 
 	shutdown := func() error {
 		eng.Down()
@@ -324,12 +326,12 @@ func writeResponse(writer *proto.Writer, event proto.Event, requestID string) er
 	return writer.Write(event)
 }
 
-func scanLines(input io.Reader, lines chan<- []byte, scanErr chan<- error) {
+func scanLines(input io.Reader, lines chan<- []byte, scanErr chan<- error, consume func([]byte) bool) {
 	scanner := bufio.NewScanner(input)
 	scanner.Buffer(make([]byte, 64*1024), maxRequestLine)
 	for scanner.Scan() {
 		line := scanner.Bytes()
-		if len(line) == 0 {
+		if len(line) == 0 || consume(line) {
 			continue
 		}
 		lines <- append([]byte(nil), line...)
