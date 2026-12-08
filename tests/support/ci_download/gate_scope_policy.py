@@ -68,7 +68,7 @@ PR_HYGIENE_PR_TYPES = GATE_PR_TYPES | {"edited"}
 BACKSTOP_BRANCHES = frozenset({"dev", "main"})
 TRIGGER_FILTERS = ("paths", "paths-ignore", "branches-ignore")
 NIGHTLY_TRIGGER_FILTERS = ("paths", "paths-ignore", "branches", "branches-ignore", "tags", "tags-ignore")
-GATE_CANCEL_IN_PROGRESS = "${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}"
+GATE_CANCEL_IN_PROGRESS = "${{ github.event_name == 'pull_request' }}"
 REQUIRED_CONCURRENCY_GROUPS = {
     GATE_FILE: "gate-${{ github.event.pull_request.number || github.ref }}",
     PR_HYGIENE_FILE: "pr-hygiene-${{ github.event.pull_request.number }}",

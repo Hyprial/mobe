@@ -24,7 +24,7 @@ import pytest
 from mobe.core.edge.adapters.platform.lark.outbound.sdk_base import LarkApiError
 from mobe.kernel import DaemonRequestError
 from tests.daemon.acceptance.acceptance_support import session
-from tests.daemon.conversations.bypass.bypass_support import boot, stored
+from tests.daemon.conversations.bypass.bypass_support import QUEUE_TABLES, boot, queue_rows, stored
 from tests.daemon.conversations.user_target.user_target_support import BOUND_TARGET, boot_with_bound_owner, boot_with_user_agent
 from tests.support.golden.app import ADAPTER, ALPHA, BETA, OWNER_USER, golden_daemon as golden_daemon
 from tests.support.identity.cell_push import (
@@ -141,6 +141,30 @@ def _bound_posts(golden_daemon, monkeypatch):
     booted = boot_with_bound_owner(golden_daemon, monkeypatch)
     edit_gateway(booted.app, routes=FANOUT_ROUTES, defaultRoute="dm")
     return booted, Posts(booted.daemon.gateway, monkeypatch)
+
+
+@pytest.fixture(params=["public", "internal-uid"])
+def owner_resource_refusal(golden_daemon, monkeypatch, request):
+    if request.param == "public":
+        booted, posts = _booted(golden_daemon, monkeypatch)
+        _user_agent_binds(booted.app)
+    else:
+        booted, posts = _bound_posts(golden_daemon, monkeypatch)
+        _sender_binds(booted.app)
+
+    def submit(key, **params):
+        if request.param == "public":
+            return _send(booted.app, [OWNER_USER], key, **params)
+        return _bound_send(booted.app, key, **params)
+
+    def refuse(key, **params):
+        before = {table: queue_rows(booted.app, table) for table in QUEUE_TABLES}
+        with pytest.raises(DaemonRequestError) as error:
+            submit(key, **params)
+        assert {table: queue_rows(booted.app, table) for table in QUEUE_TABLES} == before
+        return error.value
+
+    return booted, posts, refuse
 
 
 def test_a_file_follows_the_text_to_the_user_agent_cells_chat(
@@ -373,14 +397,12 @@ def test_a_send_without_resources_has_no_resource_deliveries(golden_daemon, monk
 
 
 def test_resources_with_reply_to_are_an_invalid_argument_before_any_post(
-    golden_daemon, monkeypatch
+    owner_resource_refusal
 ) -> None:
-    booted, posts = _booted(golden_daemon, monkeypatch)
-    app = booted.app
+    booted, posts, refuse = owner_resource_refusal
     work = _work(booted)
-    _user_agent_binds(app)
 
-    refusal = _refusal(app, [OWNER_USER], "reply", replyTo="om_inbound", resourcePaths=[_file(work)])
+    refusal = refuse("reply", replyTo="om_inbound", resourcePaths=[_file(work)])
 
     assert refusal.code == "INVALID_ARGUMENT"
     assert booted.daemon.gateway.calls == []
@@ -433,25 +455,21 @@ def test_a_mixed_send_names_the_first_unsupported_target_and_posts_nothing(
     ],
 )
 def test_an_invalid_resource_to_the_owner_fails_before_the_text_is_posted(
-    golden_daemon, monkeypatch, resource, code
+    owner_resource_refusal, resource, code
 ) -> None:
-    booted, posts = _booted(golden_daemon, monkeypatch)
-    app = booted.app
-    _user_agent_binds(app)
+    booted, posts, refuse = owner_resource_refusal
 
     resource = {**resource, "path": str(_work(booted) / resource["path"])}
-    assert _refusal(app, [OWNER_USER], "invalid", resourcePaths=[resource]).code == code
+    assert refuse("invalid", resourcePaths=[resource]).code == code
     assert booted.daemon.gateway.calls == []
     assert posts.files == []
 
 
 def test_empty_and_oversized_files_to_the_owner_fail_before_the_text_is_posted(
-    golden_daemon, monkeypatch
+    owner_resource_refusal
 ) -> None:
-    booted, posts = _booted(golden_daemon, monkeypatch)
-    app = booted.app
+    booted, posts, refuse = owner_resource_refusal
     work = _work(booted)
-    _user_agent_binds(app)
     empty = work / "empty.txt"
     empty.touch()
     oversized = work / "oversized.bin"
@@ -459,19 +477,17 @@ def test_empty_and_oversized_files_to_the_owner_fail_before_the_text_is_posted(
         handle.truncate(30 * 1024 * 1024 + 1)
 
     for path, code in ((empty, "RESOURCE_EMPTY"), (oversized, "RESOURCE_TOO_LARGE")):
-        refusal = _refusal(app, [OWNER_USER], f"size-{code}", resourcePaths=[{"path": str(path), "kind": "file"}])
+        refusal = refuse(f"size-{code}", resourcePaths=[{"path": str(path), "kind": "file"}])
         assert refusal.code == code
     assert booted.daemon.gateway.calls == []
     assert posts.files == []
 
 
 def test_unsupported_and_oversized_images_to_the_owner_fail_before_the_text_is_posted(
-    golden_daemon, monkeypatch
+    owner_resource_refusal
 ) -> None:
-    booted, posts = _booted(golden_daemon, monkeypatch)
-    app = booted.app
+    booted, posts, refuse = owner_resource_refusal
     work = _work(booted)
-    _user_agent_binds(app)
     unsupported = work / "picture.svg"
     unsupported.write_text("<svg/>", encoding="utf-8")
     oversized = work / "oversized.png"
@@ -482,7 +498,7 @@ def test_unsupported_and_oversized_images_to_the_owner_fail_before_the_text_is_p
         (unsupported, "RESOURCE_IMAGE_TYPE_UNSUPPORTED"),
         (oversized, "RESOURCE_TOO_LARGE"),
     ):
-        refusal = _refusal(app, [OWNER_USER], f"img-{code}", resourcePaths=[{"path": str(path), "kind": "image"}])
+        refusal = refuse(f"img-{code}", resourcePaths=[{"path": str(path), "kind": "image"}])
         assert refusal.code == code
     assert booted.daemon.gateway.calls == []
     assert posts.images == []

@@ -40,7 +40,7 @@ def pin_owner(app: Any, monkeypatch: pytest.MonkeyPatch, owner: str = OWNER) -> 
 
 
 def boot_with_bound_owner(golden_daemon: Any, monkeypatch: pytest.MonkeyPatch) -> Booted:
-    return boot(partial(golden_daemon, bound_issuer=TEST_ISSUER), monkeypatch)
+    return boot(partial(golden_daemon, bound_owner=True), monkeypatch)
 
 
 def boot_with_user_agent(golden_daemon: Any, monkeypatch: pytest.MonkeyPatch) -> Booted:
@@ -67,7 +67,7 @@ def user_agent_id_address(app: Any, machine: str | None = None) -> str:
 def operator_send(
     app: Any, to: str, key: str, *, text: str = "from the owner", sender: str = "user:op",
 ) -> dict[str, Any]:
-    """Send from the supplied owner address through the in-process daemon entry."""
+    """One ``message.send`` from the specified operator principal."""
 
     return app.handle(
         "message.send",
