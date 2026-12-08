@@ -55,6 +55,25 @@ def _current_pairing(state, identity):
     return _pins(state, identity).current()
 
 
+def legacy_delivery_allowed(app):
+    """A confirmed or unreadable pairing must never re-enable the display-name receiver."""
+    state = Path(app.state_dir)
+    try:
+        (state / "user-device-pairing.sqlite3").stat()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    try:
+        home = Path(app.mobe_home)
+        with IdentityTransactionLock.acquire(home, timeout=0.25):
+            identity, _ = _current_login(app, home, state)
+            return _pins(state, identity).current() is None
+    except (CellError, OSError, sqlite3.Error, PrivateAccessUnsupported, IdentityTransactionBusy,
+            IdentityRecordError, ValueError):
+        return False
+
+
 def owner_pairing(app, action, params):
     """Confirm a common starting record under the same login used to approve devices."""
     home, state = Path(app.mobe_home), Path(app.state_dir)
