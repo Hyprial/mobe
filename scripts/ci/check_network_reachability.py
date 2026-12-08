@@ -29,6 +29,11 @@ IMPORTED_RECEIVER_TYPES = {
         "mobe.core.edge.api.request_catalog.registry.MethodRegistry"
     ),
 }
+ORG_NETWORK_SERVICE = "mobe.core.domain.cells.kinds.org.network.service.OrgNetworkService"
+ORGFS_IMPLEMENTATIONS = (
+    "mobe.core.edge.adapters.storage.replicated_spaces.composition.lifecycle.RuntimeLifecycle",
+    "mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.spaces.StateSpaces",
+)
 
 # Exact effect ports from network-daemon-decoupling §8.2.  Calls through an
 # injected receiver resolve conservatively to every matching method name.
@@ -252,6 +257,11 @@ def _resolve_calls(
             if exact in functions:
                 edges.add(exact)
         candidates = by_short_name.get(parts[-1], set())
+        if function.name.rpartition(".")[0] == ORG_NETWORK_SERVICE and parts[:-1] == ("self", "_fs"):
+            for owner in ORGFS_IMPLEMENTATIONS:
+                method = f"{owner}.{parts[-1]}"
+                if method in functions:
+                    edges.add(method)
         if len(parts) == 2 and parts[0] in {"self", "cls"}:
             same_owner = f"{function.name.rsplit('.', 1)[0]}.{parts[-1]}"
             if same_owner in functions:
