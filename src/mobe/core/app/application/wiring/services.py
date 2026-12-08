@@ -41,6 +41,11 @@ class _WiringServicesMixin:
             self._owner_device_endpoint.current("user:u." + self.user_id)
         return result
 
+    def _owner_pairing(self, action, params):
+        from mobe.core.app.composition.cell_delivery.approval import owner_pairing
+
+        return owner_pairing(self, action, params)
+
     def _start_owner_device_endpoint(self, session, keys):
         from mobe.core.app.composition.owner_devices import ServingOwnerDevices
 
