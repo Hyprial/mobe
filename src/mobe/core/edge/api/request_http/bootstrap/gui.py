@@ -4,8 +4,8 @@ The host forwards every request to the daemon that owns the home and observes
 it.  A phase or owner change of that daemon is a principal change: the host
 keeps its process, listener and port, closes its old daemon handle, attaches to
 the daemon again and installs the new principal under a new bearer
-(``RequestHttpServer.rebind``).  The owner is read from the daemon's
-ping and cross-checked with the durable identity snapshot, never taken from a
+(``RequestHttpServer.rebind``).  The owner is the daemon's own
+``onboarding.status`` answer, cross-checked with its ping, never taken from a
 request.  After a logout the host attaches to the daemon's own next bootstrap.
 
 Decision: daemon-first-z6b-no-hosted-bootstrap-20261117.  The host never
@@ -21,14 +21,18 @@ old host is closed before anything of the new binding exists, and a request
 dispatches through the host it captured with its principal.  R5: a new
 principal always has a new bearer (the transport generation of the retired config block is gone); the endpoint,
 the pid and the listener never change for the life of the host.  R6: the owner
-comes from the daemon ping and must equal the identity snapshot's owner; it never
-comes from a request, a header or the launcher.  R2: a silent daemon is never a
-change and never an end: while no daemon answers the host keeps its binding and
-its requests answer ``DAEMON_UNAVAILABLE``; ``reopen`` waits without a deadline
-(so a CLI logout with the GUI open leaves the host running) and the identity
-snapshot is a cross-check, never a trigger.  Only a daemon whose owner disagrees
-with the snapshot for longer than the drain budget is refused
-(``PRINCIPAL_CONFIG_MISMATCH``).
+comes from the daemon's ``onboarding.status`` and must equal the daemon ping's
+owner; it never comes from a request, a header, the launcher or a settings
+field.  R2: a silent daemon is never a change and never an end: while no daemon
+answers the host keeps its binding and its requests answer
+``DAEMON_UNAVAILABLE``; ``reopen`` waits without a deadline (so a CLI logout
+with the GUI open leaves the host running) and the owner it reads first is a
+cross-check, never a trigger.  Only owners that differ between two daemon
+answers (the owner ``reopen`` read first and the owner the new host read) for
+longer than the drain budget are refused (``PRINCIPAL_CONFIG_MISMATCH``).
+Decision (boundary-gui-host move-B step 2, t1rd ruling 2026-12-08, option 2):
+nothing here reads the settings file; an unreadable home while reopening is the
+daemon's ``DAEMON_ERROR``.
 
 Decision: daemon-first-z6c-rebind-retry-20261118.  A daemon that answered the
 attach ping but cannot give a coherent catalog yet (``BACKEND_UNAVAILABLE``, or
@@ -72,7 +76,6 @@ import sys
 import time
 
 from mobe.daemon import GuiRuntimeHost
-from mobe.identity import read_identity_snapshot
 from mobe.kernel import DaemonOwnershipBusy, OnboardingGatewayError, canonical_user_uri, ipc_errors
 
 from ..config import DEFAULT_BUDGETS, RequestHttpConfig, _budgets
@@ -130,18 +133,19 @@ def new_host(config, **extra):
     )
 
 
-def reopen(config, stop, previous):
+def reopen(config, stop):
     """Attach to the daemon's bootstrap or serving phase; never host.
 
     Returns the next host and the config it is served under, or ``None`` when
     stopped.  While no daemon answers the wait has no deadline; an owner that
-    disagrees with the identity snapshot is refused after the drain budget.
+    differs between the daemon's first answer and the new host's is refused
+    after the drain budget.
     """
     disagreement = None
     while not stop.is_set():
-        hint = read_identity_snapshot(previous.home).owner
-        candidate = rebound_config(config, owner=hint)
         try:
+            hint = GuiRuntimeHost.account_owner(config.socket_path)
+            candidate = rebound_config(config, owner=hint)
             host = new_host(candidate, attach_only=True)
         except DaemonOwnershipBusy:
             stop.wait(0.1)
@@ -190,7 +194,7 @@ def watch_principal(server, config, live, stop):
         if not (pending or live.host.daemon_changed()):
             continue
         live.host.close()
-        reopened = reopen(config, stop, live.host)
+        reopened = reopen(config, stop)
         if reopened is None:
             break
         live.host, config = reopened

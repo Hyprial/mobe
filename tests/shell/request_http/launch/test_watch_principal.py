@@ -4,7 +4,8 @@ Decision: embedded-request-http-listen-false-20261119, B2 of 2822.  The watcher
 takes the server, its config, a ``LiveHost`` and a stop event; it needs no signal
 handler and no listener.  The server is a listener-free ``RequestHttpServer`` over
 the rebind suite's ``PhaseDaemon`` whose own ``on_rebound`` publishes each new
-binding; the host is scripted, its ping moving bootstrap to serving.  The timer
+binding; the host is scripted, its ping moving bootstrap to serving, and the same
+daemon answers the owner ``reopen`` reads (``GuiRuntimeHost.account_owner``).  The timer
 that sets ``stop`` after a few seconds is a test-only bound so a regression fails
 the assertion instead of hanging the run.  Decision (2822, B4): the foreground GUI serve and its drain-before-close cases are deleted; the embedding host
 closes the live host only after the server has drained, which
@@ -17,6 +18,7 @@ from pathlib import Path
 import threading
 from typing import Any
 
+from mobe.core.app.application.onboarding import gui_host
 from mobe.core.edge.api.request_http.bootstrap import gui
 from mobe.core.edge.api.request_http.server import Rebound, RequestHttpServer
 from tests.shell.request_http.launch.support import status_of
@@ -47,6 +49,7 @@ class ScriptedHost(Gate):
 def test_a_bootstrap_to_serving_ping_rebinds_with_a_new_bearer(tmp_path, monkeypatch) -> None:
     home = write_home(tmp_path, owner=OWNER)
     daemon = PhaseDaemon(home / "state" / "daemon.sock", phase="bootstrap")
+    monkeypatch.setattr(gui_host, "daemon_request_once", daemon)
     first = ScriptedHost(daemon, "bootstrap", home)
     config = gui_config(tmp_path)
     stop = threading.Event()

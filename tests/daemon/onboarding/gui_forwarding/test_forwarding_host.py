@@ -87,6 +87,8 @@ class FakeDaemon:
             return ping
         if method == "daemon.catalog":
             return dispatcher.catalog()
+        if method == "onboarding.status" and self.phase == "serving":
+            return {"ok": True, "phase": self.phase, "owner": self.owner}
         return {"forwarded": method, "params": params}
 
 

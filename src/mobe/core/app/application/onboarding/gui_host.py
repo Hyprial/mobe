@@ -6,9 +6,9 @@ The GUI supervisor owns a local request entry (``/daemon/request/<method>``)
 whose backend is this host.  The host admits exactly one of two phases from
 durable state alone:
 
-* ``serving`` -- an authenticated home (the public identity snapshot has an
-  owner) is served by the A3 ``ServingOnboardingGateway`` over the one
-  operation journal.  The owner is read from that snapshot; it is never taken
+* ``serving`` -- an authenticated home is served by the A3
+  ``ServingOnboardingGateway`` over the one operation journal.  The owner is
+  the serving daemon's own ``onboarding.status`` answer; it is never taken
   from a request body, bearer, ``phase``/``home``/``view`` field or a
   constructor override, and no principal is synthesized.
 * ``bootstrap`` -- an empty home is forwarded to the daemon that answers in
@@ -41,9 +41,9 @@ not callable (BOOTSTRAP_ONLY per the published method contract).
 
 Decision: daemon-first-z6a-bootstrap-forwarding-20261117.  The ping of the
 home's own daemon socket is the phase authority whenever a daemon answers
-(D1): a daemon in ``bootstrap`` with no owner is *forwarded to*, even when the
-identity snapshot already has an owner (a login committed but initialize has
-not run).  Such a forwarding host holds no lock, writes no ``bootstrap.json``,
+(D1): a daemon in ``bootstrap`` with no owner is *forwarded to*, even when its
+``onboarding.status`` already reports an owner (a login committed but
+initialize has not run).  Such a forwarding host holds no lock, writes no ``bootstrap.json``,
 opens no journal and never promotes; it reports the daemon's own ping and the
 daemon's catalog re-projected with the GUI policy (see
 daemon-first-z6c-phase-states-20261117 for the states).  ``attach_only`` makes
@@ -78,6 +78,23 @@ projection of its own either: the ping and the catalog are the daemon's, and a
 daemon that does not answer is ``DaemonUnavailableError`` for the constructor and
 for every call, never a stale view and never a signal that the phase changed.
 
+Decision: boundary-gui-host move-B step 2 (t1rd ruling 2026-12-08, option 2).
+The host reads no settings field and no identity snapshot: after the ping it
+asks the home's daemon ``onboarding.status`` in either phase, and a serving
+host's owner is that answer's ``owner``.  A daemon that answers the ping but
+not yet the status (a transport failure, a transient code such as
+``DAEMON_RESTORING``, or ``DAEMON_NOT_READY`` while the onboarding services
+are not assembled) is treated like a daemon that does not answer: the
+constructor raises ``DaemonUnavailableError`` (``DaemonOwnershipBusy`` when
+attaching).  Any other status refusal, or an answer that is not an object, is
+``DAEMON_ERROR`` with the daemon's message, so an unreadable home or a retired
+Casdoor home under a running daemon refuses with ``DAEMON_ERROR``; the CLI
+already refuses a retired home before it launches a daemon.  The catalog's
+owner is a fresh status answer, ``None`` when there is none.
+``GuiRuntimeHost.account_owner`` is the same answer for ``reopen``, which
+compares it with the owner the new host read, so an owner mismatch is two daemon
+answers that disagree.
+
 """
 
 from __future__ import annotations
@@ -87,7 +104,6 @@ import threading
 import time
 from typing import Any
 
-from mobe.identity import read_identity_snapshot
 from mobe.kernel import (
     DaemonOwnershipBusy,
     OnboardingGatewayError,
@@ -96,9 +112,6 @@ from mobe.kernel import (
     daemon_request_once,
     ipc_errors,
 )
-
-
-from .account_lifecycle import startup_decision
 
 #: The four methods a GUI runtime host serves in both phases (A4 freeze).
 METHODS = frozenset(
@@ -126,6 +139,37 @@ _GUI_CALLERS = frozenset({"local-gui"})
 DAEMON_WATCH_SECONDS = 0.5
 PROBE_TIMEOUT_SECONDS = 2
 _PROBE_FAILURES = (DaemonRequestError, RequestPortError, OSError, TimeoutError)
+_STATUS_PENDING = (
+    RequestPortError,
+    OSError,
+    TimeoutError,
+    ipc_errors.TransientDaemonError,
+)
+
+
+class _StatusPending(Exception):
+    """The daemon has not answered ``onboarding.status`` yet."""
+
+
+def _status_owner(socket_path: Path, timeout: float) -> str | None:
+    """The owner in the daemon's ``onboarding.status`` answer, if it names one."""
+
+    try:
+        status = daemon_request_once(
+            "onboarding.status", {}, socket_path=socket_path, timeout=timeout
+        )
+    except _STATUS_PENDING as error:
+        raise _StatusPending(str(error)) from error
+    except DaemonRequestError as error:
+        if error.code == ipc_errors.DAEMON_NOT_READY:
+            raise _StatusPending(str(error)) from error
+        raise OnboardingGatewayError(ipc_errors.DAEMON_ERROR, str(error)) from error
+    if not isinstance(status, dict):
+        raise OnboardingGatewayError(
+            ipc_errors.DAEMON_ERROR, "the daemon returned no onboarding status"
+        )
+    owner = status.get("owner")
+    return owner if isinstance(owner, str) and owner else None
 
 
 def _is_bootstrap_ping(ping: dict[str, Any]) -> bool:
@@ -145,7 +189,6 @@ class GuiRuntimeHost:
         self,
         home: Path,
         *,
-        identity_reader=read_identity_snapshot,
         state_dir: Path | None = None,
         runtime_dir: Path | None = None,
         actor: str | None = None,
@@ -176,15 +219,19 @@ class GuiRuntimeHost:
         # It is only published in the serving catalog principal; no request input
         # can supply or override it.
         self._actor = actor
-        self._identity_reader = identity_reader
         self.forwarding = False
         self.daemon_owner: str | None = None
         self._watched_at = time.monotonic()
         self._stale = False
-        decision = startup_decision(home=self.home, identity_reader=identity_reader)
-        self.phase = decision.mode
-        self.owner = decision.owner
+        self.phase = "serving"
+        self.owner: str | None = None
         ping = self._probe_daemon()
+        owner = None
+        if ping is not None:
+            try:
+                owner = _status_owner(self.socket_path, PROBE_TIMEOUT_SECONDS)
+            except _StatusPending:
+                ping = None
         if ping is None and attach_only:
             raise DaemonOwnershipBusy(
                 "no daemon answers on the previous daemon's socket yet"
@@ -201,10 +248,27 @@ class GuiRuntimeHost:
             self.owner = None
             self.forwarding = True
             return
-        if decision.bootstrap_required:
+        if owner is None:
             raise DaemonOwnershipBusy(
                 "the daemon still reports an account the home no longer has"
             )
+        self.owner = owner
+
+    @staticmethod
+    def account_owner(socket_path: Path) -> str | None:
+        """The owner the daemon on ``socket_path`` reports now.
+
+        Raises ``DaemonOwnershipBusy`` while that daemon does not answer
+        ``onboarding.status`` yet and ``OnboardingGatewayError``
+        (``DAEMON_ERROR``) when it refuses.
+        """
+
+        try:
+            return _status_owner(Path(socket_path), PROBE_TIMEOUT_SECONDS)
+        except _StatusPending as error:
+            raise DaemonOwnershipBusy(
+                "no daemon answers onboarding.status on this socket yet"
+            ) from error
 
     def _probe_daemon(self) -> dict[str, Any] | None:
         try:
@@ -304,15 +368,12 @@ class GuiRuntimeHost:
     # -- projections -------------------------------------------------------
 
     def _current_owner(self) -> str | None:
-        """Re-read durable ownership; an account-only method needs a live owner."""
+        """Ask the daemon for its owner again; an account-only method needs a live owner."""
 
         try:
-            decision = startup_decision(
-                home=self.home, identity_reader=self._identity_reader
-            )
-        except OnboardingGatewayError:
+            return _status_owner(self.socket_path, 10)
+        except (_StatusPending, OnboardingGatewayError):
             return None
-        return decision.owner
 
     def _serving_ping(self) -> dict[str, Any]:
         """The daemon's ping with only ``phase`` normalized to ``serving``.

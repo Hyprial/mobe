@@ -94,6 +94,8 @@ class PhaseDaemon:
             raise self.refusals[method]
         if method in self.handlers:
             return self.handlers[method](dict(params or {}))
+        if method == "onboarding.status":
+            return {"ok": True, "phase": self.phase, "owner": self.owner}
         return {"forwarded": method}
 
     def dispatched(self, method: str) -> bool:
