@@ -1,9 +1,7 @@
-"""UA2: a reply to the owner is delivered locally, recorded and consumed.
+"""A reply to the bound owner's UID is delivered locally, recorded and consumed.
 
-Before UA2 the reply row to ``user:op`` sat in the outbox with no consumer
-until the hold TTL moved it to dead-letter with a fail-loud alarm.  Now the
-row is delivered to this node's ``user:op`` actor, recorded, and the
-recorder's observer acknowledges it through ``message.ack``.
+The recorder's observer acknowledges the durable reply through ``message.ack``
+after recording. The delivery does not require a hidden Agent.
 
 UA2b: past the hold TTL the inbox builds an "expired unread" notice for the
 never-fetched control row (ALPHA to BETA) and never for the acked reply
@@ -21,8 +19,10 @@ from mobe.core.domain.messaging.inbox import DEFAULT_HOLD_TTL_MS, DeliveryLifecy
 from tests.daemon.acceptance.acceptance_support import HOUR_MS, session
 from tests.daemon.conversations.bypass.bypass_support import settle, stored
 from tests.daemon.conversations.user_target.user_target_support import (
-    boot_with_user_agent,
+    BOUND_TARGET,
+    boot_with_bound_owner,
     operator_send,
+    boot_with_user_agent,
     record_ends,
 )
 from tests.support.golden.app import ALPHA, OWNER_USER, golden_daemon as golden_daemon
@@ -62,22 +62,22 @@ def _outbox_ids(app) -> set[str]:
 def test_reply_to_the_owner_is_recorded_acked_and_never_dead_lettered(
     golden_daemon, monkeypatch
 ) -> None:
-    booted = boot_with_user_agent(golden_daemon, monkeypatch)
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
     app = booted.app
-    question = operator_send(app, ALPHA, "question")["messageId"]
+    question = operator_send(app, ALPHA, "question", sender=BOUND_TARGET)["messageId"]
 
     replied = _reply(app, question)
 
     assert (replied["replied"], replied["acknowledged"]) == (True, True)
     reply_id = replied["replyMessageId"]
     assert reply_id not in _outbox_ids(app)
-    assert [m.message_id for m in app._inbox.pending_messages(OWNER_USER)] == [reply_id]
+    assert [m.message_id for m in app._inbox.pending_messages(BOUND_TARGET)] == [reply_id]
     settled = settle(booted)
     assert settled.sources(reply_id) == ["inbox", "sender_copies"]
     assert record_ends(app, reply_id) == {
-        ("inbox", ALPHA, OWNER_USER), ("sender_copies", ALPHA, OWNER_USER),
+        ("inbox", ALPHA, BOUND_TARGET), ("sender_copies", ALPHA, BOUND_TARGET),
     }
-    assert app._inbox.pending_messages(OWNER_USER) == ()
+    assert app._inbox.pending_messages(BOUND_TARGET) == ()
 
     noticed = _spy_expired_notices(monkeypatch)
     booted.daemon.clock.advance(DEFAULT_HOLD_TTL_MS + HOUR_MS)
@@ -138,9 +138,9 @@ def test_reply_to_another_machines_user_agent_lands_with_the_local_owner(
 def test_a_placeholder_record_is_not_acknowledged(golden_daemon, monkeypatch) -> None:
     """S2: a row recorded without its body keeps its body, so it stays queued."""
 
-    booted = boot_with_user_agent(golden_daemon, monkeypatch)
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
     app = booted.app
-    question = operator_send(app, ALPHA, "redacted-question")["messageId"]
+    question = operator_send(app, ALPHA, "redacted-question", sender=BOUND_TARGET)["messageId"]
     reply_id = _reply(app, question)["replyMessageId"]
     monkeypatch.setattr(
         booted.recorder, "_redact",
@@ -149,10 +149,10 @@ def test_a_placeholder_record_is_not_acknowledged(golden_daemon, monkeypatch) ->
     settle(booted)
     assert settled_status(booted, reply_id) == {"inbox": "redacted", "sender_copies": "redacted"}
 
-    assert [m.message_id for m in app._inbox.pending_messages(OWNER_USER)] == [reply_id]
+    assert [m.message_id for m in app._inbox.pending_messages(BOUND_TARGET)] == [reply_id]
     booted.daemon.clock.advance(DEFAULT_HOLD_TTL_MS + HOUR_MS)
     pruned = app._inbox.prune_inbox(now_ms=booted.daemon.clock.ms())
-    assert {(item.message_id, item.reason) for item in pruned if item.recipient == OWNER_USER} == {
+    assert {(item.message_id, item.reason) for item in pruned if item.recipient == BOUND_TARGET} == {
         (reply_id, "TTL_EXPIRED")
     }
 
@@ -162,26 +162,26 @@ def test_a_recorded_row_left_unacknowledged_is_acknowledged_at_the_next_start(
 ) -> None:
     """The observer is replayed once per recorder: a stop between record and ack heals."""
 
-    booted = boot_with_user_agent(golden_daemon, monkeypatch)
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
     app = booted.app
     observer = booted.recorder._observer
     monkeypatch.setattr(booted.recorder, "_observer", None)
-    question = operator_send(app, ALPHA, "crash-question")["messageId"]
+    question = operator_send(app, ALPHA, "crash-question", sender=BOUND_TARGET)["messageId"]
     reply_id = _reply(app, question)["replyMessageId"]
     settle(booted)
-    assert [m.message_id for m in app._inbox.pending_messages(OWNER_USER)] == [reply_id]
+    assert [m.message_id for m in app._inbox.pending_messages(BOUND_TARGET)] == [reply_id]
 
     monkeypatch.setattr(booted.recorder, "_observer", observer)
     monkeypatch.setattr(booted.recorder, "_replayed", False)
     booted.recorder.run_once()
 
-    assert app._inbox.pending_messages(OWNER_USER) == ()
+    assert app._inbox.pending_messages(BOUND_TARGET) == ()
 
 
 def test_a_failed_ack_is_retried_on_the_next_pass(golden_daemon, monkeypatch) -> None:
-    booted = boot_with_user_agent(golden_daemon, monkeypatch)
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
     app = booted.app
-    question = operator_send(app, ALPHA, "flaky-ack-question")["messageId"]
+    question = operator_send(app, ALPHA, "flaky-ack-question", sender=BOUND_TARGET)["messageId"]
     reply_id = _reply(app, question)["replyMessageId"]
     real_handle = app.handle
     refused: list[str] = []
@@ -197,7 +197,7 @@ def test_a_failed_ack_is_retried_on_the_next_pass(golden_daemon, monkeypatch) ->
         booted.recorder.run_once()
     assert refused == [reply_id]
 
-    assert app._inbox.pending_messages(OWNER_USER) == ()
+    assert app._inbox.pending_messages(BOUND_TARGET) == ()
 
 
 def test_a_message_from_the_owner_to_the_owner_is_recorded_and_acked(

@@ -196,7 +196,7 @@ def _wait_receipt(actor: UserDeliveryActor, attempt: str, timeout: float = 5.0) 
 
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        receipt = actor.receipt(attempt)
+        receipt = actor.receipt(attempt, sender=SENDER)
         if receipt is not None:
             return receipt
         time.sleep(0.005)
@@ -224,7 +224,7 @@ def test_a_retry_during_a_slow_post_joins_it_and_the_chat_gets_one_post(
     try:
         actor.admit(request)
         assert entered.wait(2)
-        assert actor.receipt("first") is None
+        assert actor.receipt("first", sender=SENDER) is None
         actor.admit(replace(request, attempt_id="retry"))
         release.set()
         first = _wait_receipt(actor, "first")

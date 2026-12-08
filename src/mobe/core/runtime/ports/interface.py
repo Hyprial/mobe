@@ -6,6 +6,7 @@ from typing import Protocol
 from .model_projection import binding_directory, execution_directory, write_settings
 from .member_terminal import MemberTerminalKey, ObservedTerminal, TerminalEvidence
 from .storage import (
+    OwnerFileSnapshot,
     SpaceAdmissionSnapshot,
     SpaceMember,
     SpaceMembersSnapshot,
@@ -71,6 +72,7 @@ __all__ = [
     "ModelProviderPort",
     "PI_CONNECTION_KEY_ENV",
     "SpaceAdmissionSnapshot",
+    "OwnerFileSnapshot",
     "SpaceMember",
     "SpaceMembersSnapshot",
     "SpaceProtectedDocument",

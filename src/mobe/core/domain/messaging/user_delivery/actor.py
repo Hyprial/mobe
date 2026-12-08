@@ -24,9 +24,11 @@ from mobe.core.domain.messaging.user_delivery.receiver import ReceiverUserDelive
 
 @dataclass(frozen=True, slots=True)
 class DeliverToUser:
-    operation_id: str
+    operation_id: tuple[str, str]
     generation: int
     request: UserDeliveryRequest
+    fingerprint: str
+    conflicting_attempt: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,13 +90,13 @@ class UserDeliveryActor:
         self._persistence_retries = 0
         self._generation = 1
         self._rejected = self._failed = 0
-        self._pending: dict[str, DeliverToUser] = {}
-        self._claims: dict[tuple[str, str], str] = {}
+        self._pending: dict[tuple[str, str], DeliverToUser] = {}
+        self._claims: dict[tuple[str, str], tuple[str, str]] = {}
         self._claim_keys = {}
-        self._followers: dict[str, list[str]] = {}
+        self._followers: dict[tuple[str, str], list[tuple[str, str]]] = {}
         self._leader_results = {}
         self._effect_owners = {}
-        self._receipts: OrderedDict[str, UserDeliveryResult] = OrderedDict()
+        self._receipts: OrderedDict[tuple[str, str], tuple[str, UserDeliveryResult | None]] = OrderedDict()
         self._cell = actor_host.spawn(
             ActorSpec(
                 name="user-delivery",
@@ -112,6 +114,7 @@ class UserDeliveryActor:
         )
 
     def admit(self, request: UserDeliveryRequest) -> AdmissionResult:
+        fingerprint = request.fingerprint
         with self._guard:
             if self._closed:
                 self._rejected += 1
@@ -120,7 +123,7 @@ class UserDeliveryActor:
                 self._rejected += 1
                 return AdmissionResult.OVERLOADED
             command = DeliverToUser(
-                request.attempt_id or uuid4().hex, self._generation, request
+                (request.sender, request.attempt_id or uuid4().hex), self._generation, request, fingerprint
             )
             result = self._cell.tell(command)
             if result is not AdmissionResult.ACCEPTED:
@@ -132,7 +135,7 @@ class UserDeliveryActor:
         # EffectLane retries completion until ACK; only never-begun ingress
         # needs explicit retirement here. Native work is never replayed.
         if isinstance(command, DeliverToUser):
-            self._publish(command.operation_id, UserDeliveryResult(
+            self._publish(command, UserDeliveryResult(
                 command.request.message_id, False, code=reason,
                 message="receiver restarted before delivery began",
                 definitely_not_sent=True,
@@ -206,10 +209,13 @@ class UserDeliveryActor:
     def _receive(self, command):
         if isinstance(command, DeliverToUser):
             with self._guard:
-                duplicate = (
-                    command.operation_id in self._pending
-                    or command.operation_id in self._receipts
-                )
+                pending = self._pending.get(command.operation_id)
+                completed = self._receipts.get(command.operation_id)
+                duplicate = pending is not None or completed is not None
+                if pending is not None and pending.fingerprint != command.fingerprint:
+                    self._pending[command.operation_id] = replace(pending, conflicting_attempt=True)
+                if completed is not None and completed[0] != command.fingerprint:
+                    self._receipts[command.operation_id] = (completed[0], None)
                 if not duplicate and command.generation == self._generation:
                     self._pending[command.operation_id] = command
             if duplicate or command.generation != self._generation:
@@ -289,19 +295,23 @@ class UserDeliveryActor:
                     if index == 0
                     else (duplicate or replace(result, duplicate=True))
                 )
-                self._publish(token, receipt)
+                self._publish(pending, receipt)
             self._slots.release()
 
-    def _publish(self, attempt, result):
+    def _publish(self, command, result):
+        attempt = command.operation_id
+        if result.message_id != command.request.message_id:
+            result = UserDeliveryResult(command.request.message_id, False, code=ipc_errors.SUBMIT_OUTCOME_UNKNOWN)
         with self._guard:
-            self._receipts[attempt] = result
+            self._receipts[attempt] = (command.fingerprint, None if command.conflicting_attempt else result)
             self._receipts.move_to_end(attempt)
             while len(self._receipts) > self._capacity:
                 self._receipts.popitem(last=False)
 
-    def receipt(self, attempt):
+    def receipt(self, attempt: str, *, sender: str):
         with self._guard:
-            return self._receipts.get(attempt)
+            recorded = self._receipts.get((sender, attempt))
+            return recorded[1] if recorded else None
 
     def snapshot(self):
         with self._guard:

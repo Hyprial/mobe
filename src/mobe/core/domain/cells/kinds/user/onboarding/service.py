@@ -14,6 +14,12 @@
 # - refresh_access_token serves the CLI refresh wrapper only (the caller holds
 #   the lock); it is not on IdentityCredentialPort, and its name stays in the
 #   T11 resident scan, so daemon code cannot obtain an access token.
+# Decision record (step 4 OIDC client merge, t1rd 2026-12-08):
+# - The CLI refresh takes a required ``transport`` instead of injected
+#   discovery/token functions and runs OidcClient(transport) with the refresh
+#   flight, as mint does.  The caller's client_id is kept (it is not the mint
+#   audience).  No default transport is built here and the environment is not
+#   read: the proxy is chosen at the caller's assembly point.
 # - Both delegate to the single refresh flight in credentials/refresh.py.
 # Decision record (logout revocation, t1rd and t257 rulings 2026-12-08):
 # - revoke_refresh_token spends the stored refresh token on the issuer's RFC
@@ -27,6 +33,12 @@
 # - Nothing is sent and the answer is ``skipped`` when the lock is busy, the
 #   lock_held check fails or the home is missing.  The method never raises; an
 #   unexpected failure is ``unreachable`` because a POST may have left.
+# Decision record (invite short link, step 5 L1, t1rd 2026-12-08 ruling (B)):
+# - mint_invite_short_link has the shape of mint_org_join_proof: it takes the
+#   home's IdentityTransactionLock itself (the wait is capped by the refresh
+#   budget) and delegates to credentials/mint.py, which spends the refresh
+#   token, posts the invite link and returns only the short link or a fixed
+#   code.  The port still offers no access token.
 """In-process identity-credential service behind the public onboarding port."""
 
 from __future__ import annotations
@@ -313,6 +325,40 @@ class IdentityCredentialService(IdentityCredentialPort):
             timeout=timeout,
         )
 
+    def mint_invite_short_link(
+        self,
+        home: Path,
+        link: str,
+        *,
+        issuer: str,
+        client_id: str,
+        transport: HttpTransport,
+        endpoint: str,
+        display_timeout: float = 3.0,
+        refresh_timeout: float = 30.0,
+    ) -> Any:
+        """Shorten ``link`` with this home's login; answer ``short`` or a fixed ``reason``."""
+
+        from mobe.identity import IdentityTransactionBusy, IdentityTransactionLock
+
+        from .credentials.mint import mint_invite_short_link
+
+        target = Path(home)
+        return mint_invite_short_link(
+            target,
+            link,
+            issuer=issuer,
+            client_id=client_id,
+            transport=transport,
+            endpoint=endpoint,
+            acquire_lock=lambda wait: IdentityTransactionLock.acquire(
+                target, timeout=refresh_timeout if wait is None else wait
+            ),
+            busy=IdentityTransactionBusy,
+            display_timeout=display_timeout,
+            refresh_timeout=refresh_timeout,
+        )
+
     def revoke_refresh_token(
         self,
         home: Path,
@@ -376,13 +422,12 @@ class IdentityCredentialService(IdentityCredentialPort):
         *,
         issuer: str,
         client_id: str,
-        fetch_endpoints: Callable[[float | None], Any],
-        post_token: Callable[[str, Mapping[str, str], float | None], tuple[int, Any]],
+        transport: HttpTransport,
         write_credential: Callable[[Any, Path], None],
         now: Callable[[], datetime],
         remaining: Callable[[], float | None],
     ) -> Any:
-        """Run the shared refresh flight; the caller holds the identity lock."""
+        """Run the shared refresh flight through ``OidcClient(transport)``; the caller holds the identity lock."""
 
         from mobe.identity import IdentityTransactionLock
 
@@ -392,14 +437,19 @@ class IdentityCredentialService(IdentityCredentialPort):
                 "IDENTITY_LOCK_REQUIRED",
                 "identity transaction lock is not held in-process for home",
             )
+        from .credentials.oidc import OidcClient
         from .credentials.refresh import refresh_locked
 
+        client = OidcClient(transport)
+        profile = AuthProfile(issuer=issuer, client_id=client_id)
         return refresh_locked(
             target,
             issuer=issuer,
             client_id=client_id,
-            fetch_endpoints=fetch_endpoints,
-            post_token=post_token,
+            fetch_endpoints=lambda timeout: client.fetch_endpoints(profile, timeout=timeout),
+            post_token=lambda url, data, timeout: client.request_json(
+                url, data=data, timeout=timeout
+            ),
             write_credential=write_credential,
             now=now,
             remaining=remaining,

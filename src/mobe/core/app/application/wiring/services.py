@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from __future__ import annotations
 import time
+from functools import cached_property
 from typing import TYPE_CHECKING, Any
 from mobe.core.domain.pac.workflows.runtime import GraphWorkflowService
 from mobe.core.domain.messaging.dispatch.alarm import DispatchAlarm
@@ -25,11 +26,22 @@ from mobe.core.app.application.wiring.graph import (
 class _WiringServicesMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
 
+    @cached_property
+    def _user_push_attempts(self):
+        from mobe.core.app.composition.cell_delivery.peer import compose_outbound_attempts
+
+        return compose_outbound_attempts(self)
+
+    @property
+    def _local_owner_receiver(self):
+        installation = self._owner_device_installation
+        return installation.receiver if installation is not None else None
+
     def _user_device_delivery(self, registry_for):
         """Compose the owner-bound receiving-device port for internal UID delivery."""
-        from mobe.core.app.composition.cell_delivery.owner import OwnerDeviceDelivery
+        from mobe.core.app.composition.cell_delivery.owner import compose_owner_receiver
 
-        return OwnerDeviceDelivery(self, registry_for)
+        return compose_owner_receiver(self, registry_for)
 
     def _selected_user_sender(self, session, keys):
         from mobe.core.app.composition.cell_delivery.peer import compose_selected_sender

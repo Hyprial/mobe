@@ -25,10 +25,15 @@
 #   is not a job of this workflow any more, so gate does not wait for it and
 #   its result is not part of gate's verdict; the branch rule requires both
 #   names. Rollout and rollback order are in pr-hygiene.yml.
-# - Pull requests and pushes to dev cancel an in-progress run in the same
-#   group. A superseded dev commit may therefore lack a complete full-suite
-#   result. Pushes to main do not interrupt an in-progress run; queued runs may
-#   still be replaced. GitHub concurrency does not guarantee event ordering.
+# - Only a newer push to a pull request cancels that pull request's run in
+#   progress. Pushes to dev and main never interrupt a running gate (owner,
+#   2026-12-08): when dev took merges from several people, each merge
+#   cancelled the dev gate in progress and no dev head finished its full run.
+#   GitHub keeps one pending run per group and replaces it with the newest, so
+#   the running gate finishes, the newest dev head runs next, and heads in
+#   between are skipped rather than cut off. The newest finished dev gate is
+#   the verdict for every merge since the previous finished one. GitHub
+#   concurrency does not guarantee event ordering.
 # - The token is read-only. No secret is referenced.
 # - Actions are pinned to full commit SHAs, read from the tags on 2026-11-25:
 #   actions/checkout v7.0.1, astral-sh/setup-uv v10.4.0, actions/setup-node
@@ -85,6 +90,7 @@ name: gate
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+    branches: [dev, main]
   push:
     branches: [dev, main]
 
@@ -93,7 +99,7 @@ permissions:
 
 concurrency:
   group: gate-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   UV_VERSION: "0.11.7"

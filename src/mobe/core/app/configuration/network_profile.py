@@ -1,3 +1,12 @@
+# Decision record (step 4 OIDC client merge, t1rd 2026-12-08, Q2):
+# - issuer_transport is the one rule for the proxy on the way to the issuer.
+#   The CLI refresh assembly and the daemon's three onboarding assembly points
+#   all call it, so a shell that exports only ALL_PROXY reaches the issuer
+#   through that proxy in both processes.  It reads the environment it is
+#   given at call time and takes only the derived HTTPS_PROXY (the issuer is
+#   https); an empty derivation leaves proxy None, so an explicit HTTP(S)_PROXY
+#   still applies through urllib's own environment handler.  It lives here,
+#   outside the login package, because resident code may not import that.
 """Network profiles: **one profile = one ``MOBE_HOME``** (mobe login U1).
 
 A *network profile* is the small, non-secret record that says which overlay
@@ -44,9 +53,12 @@ import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping
+from typing import TYPE_CHECKING, Mapping
 
 from mobe.kernel import configured_mobe_home
+
+if TYPE_CHECKING:
+    from mobe.identity import HttpTransport
 
 __all__ = [
     "DEFAULT_INVITE_BASE_URL",
@@ -57,6 +69,7 @@ __all__ = [
     "SECRETS_DIRNAME",
     "SOURCE_BUILT_IN",
     "SOURCE_PROFILE_FILE",
+    "issuer_transport",
     "profile_path",
     "read_profile",
     "resolve_profile",
@@ -360,3 +373,12 @@ def _check_https_url(value: object, field: str, where: str) -> None:
             f"{where}: {field} must not contain a query or fragment; "
             f"got {value!r}"
         )
+
+
+def issuer_transport(environ: Mapping[str, str]) -> HttpTransport:
+    """The issuer transport for ``environ``: its derived HTTPS proxy, or none."""
+
+    from mobe.identity import HttpTransport, derived_proxy_environment
+
+    proxy = derived_proxy_environment(environ).get("HTTPS_PROXY")
+    return HttpTransport(proxy=proxy or None)
