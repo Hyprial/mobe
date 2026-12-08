@@ -189,6 +189,31 @@ The result contains the public signed `event` for another owner home to inspect
 and approve. This operation records local membership evidence. An initial
 receiving selection still requires the admitted owner roster and its votes.
 
+### First device pairing
+
+The owner chooses the first device and reads its device ID, key ID and current
+login generation. On that device, print the proposal and compare its fingerprint
+and public roster with the intended devices. Supply the checked fingerprint to
+confirm the proposal. The confirmation signs that fingerprint on the designated
+device and returns the public record other devices can pin.
+
+```sh
+mobe user device pairing propose "$device" --key-id "$key_id" --login-generation "$login" --json > proposal.json
+mobe user device pairing confirm --record-file proposal.json --fingerprint "$fingerprint" --login-generation "$login" --json > confirmed.json
+```
+
+Transfer `confirmed.json` to the joining device. Check the fingerprint with
+the owner through an independent channel and use that device's login generation.
+
+```sh
+mobe user device pairing join --record-file confirmed.json --fingerprint "$fingerprint" --login-generation "$local_login" --json
+```
+
+The fingerprint is 64 lowercase hexadecimal digits and stays the same
+through confirmation. An unconfirmed proposal cannot be used to join.
+The IPC methods are `user.device.pairing.propose`, `user.device.pairing.confirm`
+and `user.device.pairing.join`. Selecting a receiving device is a separate operation.
+
 The sending device scopes its local signed-hop journal operations to the
 bound issuer, subject and device. Retrying within that same scope can use the
 settled original result across restarts. An older row without a scope can

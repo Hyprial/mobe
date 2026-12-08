@@ -301,3 +301,22 @@ def test_only_the_selected_home_can_use_its_confirmations(peer, restore):
     peer.sender.timeout = 0.3
     rejected = peer.sender.deliver(cell, registry, peer.request("foreign-signer"))
     assert rejected.code == ipc_errors.SUBMIT_OUTCOME_UNKNOWN and peer.gateway.count() == 0
+
+def test_two_homes_with_only_a_local_vote_remain_silent_for_the_same_uid(tmp_path, monkeypatch):
+    from tests.support.user_cell.serving import isolated_peer, select_receiver
+
+    for directory, device in (("phone", A), ("laptop", B)):
+        home = tmp_path / directory
+        home.mkdir(mode=0o700)
+        with isolated_peer(home, monkeypatch, device=device) as current:
+            bind_local_approvals(current, confirm_pairing=False)
+            select_receiver(current)
+            app = current.app
+            DaemonApplication._start_owner_device_endpoint(app, current.net, current.keys)
+            try:
+                assert app._owner_device_endpoint.current(IDENTITY.authority) is None
+                assert app._owner_device_endpoint.listener is None
+                assert DaemonApplication._submit_owner_device_copy(app, current.request("same-uid")) is None
+                assert not current.gateway.count()
+            finally:
+                app._owner_device_endpoint.close()
