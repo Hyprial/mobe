@@ -32,9 +32,6 @@ from mobe.core.edge.api.mcp.channel.loops import (
 from mobe.core.edge.api.mcp.channel.notifier import (
     StdioChannelNotifier,
 )
-from mobe.core.edge.api.mcp.channel.ownership import (
-    _DAEMON_CONTACT_ERRORS,
-)
 from mobe.core.edge.api.mcp.channel.notifier import ClaudeChannelDriver
 
 _logger = logging.getLogger(__name__)
@@ -88,7 +85,7 @@ async def run_channel_session(
     poll_interval: float = 0.5,
     recovery_signal: Path | None = None,
     turn_signal_dir: Path | None = None,
-    member_reports: MemberReportClient | None = None,
+    member_reports: MemberReportClient,
     on_error: Callable[[BaseException, int], None] | None = None,
     getppid: Callable[[], int] | None = None,
     owner_pid: int | None = None,
@@ -113,7 +110,6 @@ async def run_channel_session(
     * ``watch_parent`` -- reaps the child when its managed launch owner (or the
       direct parent on the compatibility path) dies. It keys on process
       liveness so it can never fire while that owner is alive. On owner death it
-      best-effort unregisters and then
       *force-exits the process*: cancelling the task group is not enough because
       the mcp stdio reader thread can stay blocked on a pipe that never sees EOF
       (an inherited write-end), keeping the process alive indefinitely.
@@ -148,7 +144,6 @@ async def run_channel_session(
         session_ref=session_ref,
         cwd=cwd,
         command=command,
-        owner_fence=owner_pid is not None and owner_identity is not None,
         member_reports=member_reports,
         turn_signal_dir=turn_signal_dir,
     )
@@ -183,25 +178,13 @@ async def run_channel_session(
 
         async def poll_daemon() -> None:
             await initialized.wait()
-            try:
-                await _run_channel_daemon_loops(
-                    adapter,
-                    poll_interval=poll_interval,
-                    recovery_signal=recovery_signal,
-                    turn_signal_dir=turn_signal_dir,
-                    on_error=on_error,
-                )
-            finally:
-                # Best-effort daemon-side cleanup; a daemon that is down at
-                # shutdown must not turn teardown into a crash. A superseded child
-                # unregisters no-op (the fence is ref-guarded), so this never
-                # clobbers the new owner's registration.
-                with anyio.CancelScope(shield=True):
-                    with anyio.move_on_after(1.0):
-                        try:
-                            await adapter.stop()
-                        except _DAEMON_CONTACT_ERRORS:
-                            pass
+            await _run_channel_daemon_loops(
+                adapter,
+                poll_interval=poll_interval,
+                recovery_signal=recovery_signal,
+                turn_signal_dir=turn_signal_dir,
+                on_error=on_error,
+            )
 
         async def watch_parent() -> None:
             orphaned = await _watch_parent(
@@ -210,19 +193,8 @@ async def run_channel_session(
                 owner_pid=owner_pid,
                 owner_identity=owner_identity,
             )
-            if not orphaned:
-                return
-            # Best-effort: drop this session's registration so the daemon does not
-            # keep routing to a dead child, then force-exit. adapter.stop() is
-            # ref-guarded on the daemon side, so an already-superseded child's
-            # unregister is a no-op and never clobbers the new owner.
-            with anyio.CancelScope(shield=True):
-                with anyio.move_on_after(1.0):
-                    try:
-                        await adapter.stop()
-                    except _DAEMON_CONTACT_ERRORS:
-                        pass
-            resolved_on_parent_death()
+            if orphaned:
+                resolved_on_parent_death()
 
         tasks.start_soon(run_server)
         tasks.start_soon(poll_daemon)
@@ -239,7 +211,7 @@ async def serve_channel_stdio(
     poll_interval: float = 0.5,
     recovery_signal: Path | None = None,
     turn_signal_dir: Path | None = None,
-    member_reports: MemberReportClient | None = None,
+    member_reports: MemberReportClient,
     owner_pid: int | None = None,
     owner_identity: str | None = None,
 ) -> None:
