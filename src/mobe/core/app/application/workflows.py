@@ -591,6 +591,18 @@ class _WorkflowSurfaceMixin:
         except ValueError:
             return None
 
+    def _pac_user_inbox_route(self, recipient: str, sender: str):
+        """Keep the planned sender in local custody when no local agent owns the notification."""
+        from mobe.core.app.application.messaging.inbox_surface.send_targets.uid import bound_inbox_target, inbox_route
+        if recipient != bound_inbox_target(self, (recipient,)):
+            return None
+        principal = parse_agent_uri(sender)
+        if principal is not None and principal[:2] == (self.owner, self.node_id):
+            current = self.agents.get(sender)
+            if current is not None and current.uri == sender:
+                return None
+        return inbox_route(self, recipient, bound_target=recipient)
+
     def _workflow_creator(self, caller: str, graph_id: str | None = None) -> str:
         """Match the verified local operator to the creator already recorded on a graph."""
         if caller != canonical_user_uri(self.owner):
