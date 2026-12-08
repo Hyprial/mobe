@@ -22,14 +22,12 @@ from mobe.core.domain.cells.kinds.org.network.directory import (
     OrgFsDirectoryStore,
     leave_request_admitted,
 )
-from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkService
+from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, OrgNetworkService
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.core.domain.cells.kinds.user.device import DeviceRecord, write_device_record
-from mobe.core.domain.cells.kinds.org.org_directory import DirectoryDevice
 
 from tests.support.tailnet_membership import (
     FakeMembershipSidecar,
-    confirm_removal,
     key,
     member,
 )
@@ -121,26 +119,21 @@ def _readd_bob(runtime: OrgFsRuntime) -> None:
     assert _bob_added_at(runtime) != previous
 
 
-def test_self_leave_writes_the_current_member_row_added_at(
+def test_self_leave_confirmation_is_bound_to_the_current_member_addition(
     runtime: OrgFsRuntime, home: Path
 ) -> None:
     store = _org_with_bob(runtime, home)
-    with _as_bob(runtime):
-        store.put_device(ORG, DirectoryDevice(
-            device_id="node-b", owner=BOB, server_public="nodekey:server-node-b",
-            client_public="nodekey:client-node-b", address="tcp://10.0.0.9:7447#b",
-            key_generation=1, updated_at="2026-10-03T11:00:00+00:00",
-        ))
     table = runtime.membership_sidecar.tailnets[_space_id(runtime)]
     table["members"]["node-b"] = member(BOB, "node-b")
     bob = _service(runtime, home, owner=BOB, node_id="node-b")
 
     with _as_bob(runtime):
-        assert confirm_removal(bob.leave, ORG)["phase"] == "complete"
-
-    record = store.list_leave_requests(ORG)[BOB]
-    assert record["memberAddedAt"] == _bob_added_at(runtime)
-    assert store.leave_request_covers_current_add(ORG, BOB) is True
+        preview = bob.leave(ORG)
+    _readd_bob(runtime)
+    with _as_bob(runtime), pytest.raises(OrgNetworkError) as stale:
+        bob.leave(ORG, confirmed=True, operation_id=preview["operationId"], device_ids=preview["deviceIds"])
+    assert stale.value.code == "REMOVAL_CONFIRMATION_STALE"
+    assert store.list_leave_requests(ORG) == {}
 
 
 def test_a_request_from_the_current_membership_period_covers_the_add(
