@@ -1,15 +1,12 @@
 # Decision record (step 4 OIDC client merge, t1rd 2026-12-08):
-# - The CLI-side OIDC client module was deleted.  refresh_access_token is the
-#   CLI assembly point: it builds the issuer transport with issuer_transport
-#   (the rule the daemon's onboarding assembly points share) from os.environ,
-#   not from the ``environ`` argument, which only locates the home, and hands
-#   it to the identity credential service, which runs the one OidcClient.  A
-#   3xx is therefore ISSUER_UNREACHABLE here as in the daemon (Q1).
-# - LoginError now lives here.  The protocol re-exports that had no caller
-#   (LOGIN_SCOPE, DeviceAuthorization, OidcEndpoints) are gone; USER_AGENT
-#   stays as a same-valued constant for the T11 user-agent test without a new
-#   mobe.identity export.
-"""Shared OIDC credential paths, refresh, and verification browser helpers.
+# - The CLI-side OIDC client module was deleted.  LoginError lives here.  The
+#   protocol re-exports that had no caller (LOGIN_SCOPE, DeviceAuthorization,
+#   OidcEndpoints) are gone; USER_AGENT stays as a same-valued constant for
+#   the T11 user-agent test without a new mobe.identity export.
+# Decision record (step 5 L2, t1rd ruling (B) 2026-12-08):
+# - The daemon mints the invite short link, so the CLI refresh wrapper is
+#   gone.  The module name stays in the T11 scan, so it is not rebuilt here.
+"""Shared OIDC credential paths and the verification browser helper.
 
 T11 anchor: the daemon package must not import this module and must not read
 ``secrets/login.json`` directly; offline identity resolution reads ``settings.owner``
@@ -19,13 +16,10 @@ by the daemon onboarding runtime.
 
 from __future__ import annotations
 
-import os
-import time
 import webbrowser
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Mapping
 
 from mobe.identity import (
     CREDENTIAL_VERSION,
@@ -37,8 +31,6 @@ from mobe.identity import (
     write_identity_credential,
 )
 from mobe import __version__
-from mobe.daemon import NetworkProfile
-from mobe.core.app.configuration.network_profile import issuer_transport
 
 __all__ = [
     "CREDENTIAL_VERSION",
@@ -48,7 +40,6 @@ __all__ = [
     "USER_AGENT",
     "credential_path",
     "read_login_credential",
-    "refresh_access_token",
 ]
 
 
@@ -162,103 +153,3 @@ def open_verification_uri(url: str) -> bool:
         return webbrowser.open(url)
     except Exception:  # noqa: BLE001 - any webbrowser failure degrades to print
         return False
-
-
-# -- refresh (U3's enrollment interface) ---------------------------------------------
-
-REFRESH_LOCK_TIMEOUT_SECONDS = 10.0
-
-
-def refresh_access_token(
-    profile: NetworkProfile,
-    *,
-    environ: Mapping[str, str] | None = None,
-    mobe_home: Path | None = None,
-    sleep: Callable[[float], None] | None = None,
-    clock: Callable[[], float] | None = None,
-    now: Callable[[], datetime] | None = None,
-    timeout: float | None = None,
-    lock_timeout: float = REFRESH_LOCK_TIMEOUT_SECONDS,
-) -> str:
-    """Exchange the stored refresh token for a fresh access token.
-
-    The read, the token request, and the write-back of a rotated refresh
-    token run as one transaction under the home's identity lock, so two
-    refreshes never spend the same single-use token (KP-270).  Waiting for
-    the lock is bounded by ``lock_timeout`` and by ``timeout``; when the lock
-    stays busy nothing is sent (``CREDENTIAL_BUSY``).
-
-    Before the token request a refresh intent (the SHA-256 of the token being
-    spent) is persisted next to the credential and removed only once the
-    answer proves the outcome.  An intent that still names the stored token
-    means an earlier request may have rotated it at the issuer without the
-    answer being saved; that token is never replayed and the caller is told
-    to log in again (``REFRESH_INTERRUPTED``, KP-271).
-
-    The transaction itself is the identity credential service's single
-    refresh flight; this wrapper takes the lock, picks the issuer transport,
-    injects this module's write helper, and converts identity errors to
-    ``LoginError``.
-    """
-
-    from mobe.identity import (
-        IdentityCredentialService,
-        IdentityTransactionBusy,
-        IdentityTransactionLock,
-    )
-
-    env = os.environ if environ is None else environ
-    now = now or (lambda: datetime.now(UTC))
-    _require_issuer(read_login_credential(env, mobe_home=mobe_home), profile)
-    deadline = None if timeout is None else time.monotonic() + timeout
-
-    def remaining() -> float | None:
-        if deadline is None:
-            return None
-        return max(0.0, deadline - time.monotonic())
-
-    path = credential_path(env, mobe_home=mobe_home)
-    budget = remaining()
-    wait = lock_timeout if budget is None else min(lock_timeout, budget)
-    try:
-        transaction = IdentityTransactionLock.acquire(path.parent.parent, timeout=wait)
-    except IdentityTransactionBusy as error:
-        raise LoginError(
-            "CREDENTIAL_BUSY",
-            "an identity transaction is in progress; nothing was sent to the "
-            "issuer -- retry shortly",
-        ) from error
-    with transaction:
-        try:
-            tokens = IdentityCredentialService().refresh_access_token(
-                path.parent.parent,
-                issuer=profile.issuer,
-                client_id=profile.client_id,
-                transport=issuer_transport(os.environ),
-                write_credential=lambda credential, target: _write_credential(
-                    LoginCredential(
-                        version=credential.version,
-                        issuer=credential.issuer,
-                        refresh_token=credential.refresh_token,
-                        obtained_at=credential.obtained_at,
-                        identity_generation=credential.identity_generation,
-                    ),
-                    target,
-                ),
-                now=now,
-                remaining=remaining,
-            )
-        except IdentityError as error:
-            raise _login_error(error) from error
-    return tokens.access_token
-
-
-def _require_issuer(credential: LoginCredential, profile: NetworkProfile) -> None:
-    if credential.issuer != profile.issuer:
-        raise LoginError(
-            "CREDENTIAL_ISSUER_MISMATCH",
-            f"the stored credential belongs to issuer {credential.issuer!r} "
-            f"but this profile's issuer is {profile.issuer!r}; re-run "
-            "mobe login for this profile",
-            data={"credentialIssuer": credential.issuer, "issuer": profile.issuer},
-        )
