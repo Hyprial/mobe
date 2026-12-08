@@ -18,10 +18,10 @@ from tests.support.user_cell.handoff_peer import A, IDENTITY, SUB, Peer, policy
 
 
 @contextmanager
-def isolated_peer(tmp_path, monkeypatch):
+def isolated_peer(tmp_path, monkeypatch, *, device=A):
     monkeypatch.setenv("MOBE_HOME", str(tmp_path))
     monkeypatch.setenv("MOBE_PEER_DISCOVERY", "0")
-    peer = Peer(tmp_path, A, ["tcp/127.0.0.1:0"], [])
+    peer = Peer(tmp_path, device, ["tcp/127.0.0.1:0"], [])
     try:
         settings = tmp_path / "settings.json"
         data = json.loads(settings.read_text())
@@ -38,7 +38,7 @@ def isolated_peer(tmp_path, monkeypatch):
         peer.run({"action": "close"})
 
 
-def bind_local_approvals(peer):
+def bind_local_approvals(peer, *, confirm_pairing=True):
     peer.listener.close()
     peer.listener = None
     app = peer.app
@@ -47,15 +47,17 @@ def bind_local_approvals(peer):
     with IdentityTransactionLock.acquire(app.mobe_home):
         ensure_login_cell(app.mobe_home, app.state_dir, read_identity_snapshot(app.mobe_home))
     local_device_state(app, {"event": peer.event.wire(), "loginGeneration": 1})
+    if not confirm_pairing:
+        return
     proposal = owner_pairing(app, "propose", {"device": peer.event.device, "keyId": peer.event.key_id, "loginGeneration": 1})
     owner_pairing(app, "confirm", {**proposal, "loginGeneration": 1})
 
 
 def select_receiver(peer):
-    selected = policy(A, 1)
+    selected = policy(peer.service.device, 1)
     service = peer.service
     vote = service.approve_initial(selected, expect_revision=1)
-    service.select_initial(selected, {A: vote}, expect_revision=1)
+    service.select_initial(selected, {service.device: vote}, expect_revision=1)
     permit = service.local_copy_permit(IDENTITY.authority)
     assert permit is not None and permit.selection == selected
     return permit
