@@ -366,7 +366,7 @@ def report_for(pull, files):
             label = 'Patch exceeds budget' if contribution > LIMIT else 'Patch contribution'
             findings.append(f'{label}: {path} ({contribution} serialized characters)')
         return {'status': 'split-required',
-                'summary': f'Handwritten diff is {size} characters (budget {LIMIT}); split the PR into a stack. Base each layer on the previous branch and merge from the bottom up.',
+                'summary': f'Handwritten diff is {size} characters (budget {LIMIT}); split the PR into several node pull requests intg/<line> -> dev, each within the budget. Layers merge into intg/<line> after local gates; they do not get a pull request each.',
                 'findings': findings}
     if generated:
         paths = {file['filename'] for file in files}
