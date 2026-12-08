@@ -16,6 +16,7 @@ NATIVE_ORIGINS_PART = {
     "core/domain/cells/kinds/user/impl/journal.py": ("resident", ("new-module: User Cell admission, fencing and receipts",)),
     "core/domain/cells/kinds/user/impl/proofs.py": ("resident", ("new-module: device-scoped handoff and receipt proofs",)),
     "core/domain/cells/kinds/user/impl/handoff.py": ("resident", ("new-module: registered recipient handoff and admission",)),
+    "core/app/composition/owner_devices.py": ("resident", ("new-module: serve the confirmed owner receiving selection",)),
     "core/app/composition/cell_delivery/peer.py": ("resident", ("new-module: device-addressed sender and receipt queries",)),
     "core/app/composition/cell_delivery/owner.py": ("resident", ("new-module: owner identity and receiving device daemon composition",)),
     "core/domain/cells/kinds/user/impl/selection.py": ("resident", ("new-module: registered receiving device projection",)),
@@ -417,5 +418,8 @@ NATIVE_ORIGINS_PART = {
     "core/edge/api/request_catalog/maintenance/model_catalog.py": ("resident", ("new-module: declare the read-only model directory diagnostic",)),
     "core/edge/adapters/storage/replicated_spaces/membership/snapshot/__init__.py": ("resident", ("new-module: compute committed OrgFS member rows and revision (db853e4cac)",)),
     "core/runtime/ports/storage.py": ("resident", ("new-module: committed OrgFS member snapshot types (db853e4cac)",)),
+    "core/app/composition/cell_delivery/approval.py": ("resident", ("new-module: corroborate owner approvals against the bound login and owner-home device records",)),
+    "core/app/identity/operator.py": ("resident", ("new-module: shared local operator IPC and process ancestry admission",)),
+    "core/edge/api/request_catalog/identity/binding/device.py": ("resident", ("new-module: local operator device status and approval methods",)),
     "core/app/composition/cell_delivery/records.py": ("resident", ("new-module: persist and verify owner device events in User Cell homes",)),
 }

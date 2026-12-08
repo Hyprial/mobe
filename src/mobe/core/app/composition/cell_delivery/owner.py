@@ -100,15 +100,17 @@ class OwnerDeviceDelivery:
         )
 
     def _installed(self):
-        return self.app._owner_device_installation.receiver is self
+        return getattr(self.app._owner_device_installation, "receiver", None) is self
 
     @property
     def receiver(self):
+        return self._receiver()
+
+    def _receiver(self, permit=None):
+        if not self._installed() or cell_runtime(self.app) is not self.runtime:
+            raise HandoffError("serving device generation changed")
         registry = self.registry_for()
-        if (
-            not self._installed() or cell_runtime(self.app) is not self.runtime
-            or registry.identity != self.runtime.identity
-        ):
+        if registry.identity != self.runtime.identity or not self._installed():
             raise HandoffError("serving device generation changed")
         return DeviceReceiver(
             self.device,
@@ -118,7 +120,9 @@ class OwnerDeviceDelivery:
                 self.app, policy.adapter, policy.route
             ),
             lambda policy, request: push_selected_route(
-                self.app, policy.adapter, policy.route, request
+                self.app, policy.adapter, policy.route, request,
+                admitted=(lambda: self.local_copy_permit(request.owner) == permit) if permit else None,
+                expected_route=permit.route_snapshot if permit else None,
             ),
         )
 
@@ -270,10 +274,16 @@ class OwnerDeviceDelivery:
     def deliver(self, request):
         return self.receiver.deliver(self._cell(), request)
 
+    def deliver_confirmed(self, request, destination):
+        permit = self.local_copy_permit(request.owner)
+        if permit is None or permit.selection.document() != destination:
+            raise HandoffError("local receiver is no longer admitted")
+        return self._receiver(permit).deliver(self._cell(), request, local_key_id=permit.key_id)
+
     def receipt(self, request, *, original=None):
         return self.receiver.receipt(request, original=original)
 
-    def listen(self, session, keys):
+    def listen(self, session, keys, *, local_confirmations=False):
         from .peer import SelectedDeviceEndpoint
 
-        return SelectedDeviceEndpoint(session, keys, self)
+        return SelectedDeviceEndpoint(session, keys, self, local_confirmations=local_confirmations)

@@ -466,6 +466,7 @@ class DaemonApplication(
         self._inbox: DeliveryCustodyFacade | None = None
         self._local_delivery = None
         self._owner_device_installation = None
+        self._owner_device_endpoint = None
         self._outbox_recipient_wakes = _BoundedRecipientWakes()
         self._inbox_coordinator: DeliveryCustodyCoordinator | None = None
         self._recipient_wakes: RecipientWakeCoordinator | None = None
