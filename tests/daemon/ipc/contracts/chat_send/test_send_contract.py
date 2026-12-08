@@ -288,24 +288,7 @@ def test_s10_user_delivery_refusal_survives_the_registry(code: str) -> None:
 
 def test_real_user_delivery_unavailable_keeps_its_code() -> None:
     registry = MethodRegistry.from_bindings(_module().MESSAGE_SEND_BINDINGS)
-    app = SimpleNamespace(
-        _authenticated_message_caller=lambda *args, **kwargs: SimpleNamespace(
-            sender="user:alice", subject="user:alice", via="operator", on_behalf_of=None,
-        ),
-        _queue_agent_activity=lambda *args: None,
-        agents=None,
-        _resolve_and_validate_input_alias=lambda target, **kwargs: target,
-        _link_reply_to_param=lambda value: value,
-        _dispatch_diagnostics=None,
-        _dispatch_without_pac_lock=Lock(),
-        _dispatch_gate_conversations={},
-        _user_delivery=None,
-        _bound_inbox_uid=lambda: BOUND_UID,
-        _local_delivery=None,
-        # cell-model: every send binds its endpoint pair to a thread first.
-        _thread_bind=lambda *args, **kwargs: None,
-    )
-    app._ipc_message_send = MethodType(_MessageSendMixin._ipc_message_send, app)
+    app = _user_send_app(None)
     params = {**_request(), "to": [USER_TARGET], "replyTo": "request-1"}
     with pytest.raises(DaemonRequestError) as registered:
         registry.invoke(app, "message.send", params)
@@ -353,6 +336,15 @@ def test_a_user_agent_cell_push_refusal_survives_the_registry(tmp_path) -> None:
         "target": USER_TARGET, "messageId": seen[0].message_id,
     }
     assert receiver.ledger.get(seen[0].idempotency_key) is None
+
+
+def test_retired_owner_address_is_refused_before_the_remote_delivery_port() -> None:
+    registry = MethodRegistry.from_bindings(_module().MESSAGE_SEND_BINDINGS)
+    app = _user_send_app(None)
+    with pytest.raises(DaemonRequestError) as retired:
+        registry.invoke(app, "message.send", {**_request(), "to": ["user:alice"], "replyTo": "request-1"})
+    assert retired.value.code == ipc_errors.TARGET_UNRESOLVED
+    assert retired.value.data == {"target": "user:alice"}
 
 
 def test_send_receipts_keep_user_push_resource_and_unknown_fields() -> None:
