@@ -60,7 +60,8 @@ def test_no_harness_spec_no_process_and_no_default_routine(tmp_path: Path) -> No
     assert app._harnesses.running == {}
     assert app.handle("routine.list", {"actor": "user:op"})["routines"] == []
     listed = app.handle("agent.list", {})
-    assert agent.capabilities == {"template": "user"}
+    row = app.handle("agent.get", {"name": agent.uri})["agent"]
+    assert agent.capabilities == row["capabilities"] == {"template": "user"}
     assert listed["agents"] == []
     assert agent.uri not in listed["agentsWithoutRoutine"]
 
@@ -188,7 +189,7 @@ def test_the_user_agent_cannot_be_destroyed(tmp_path: Path) -> None:
     assert app.agents.get(agent.uri) is not None
 
 
-def test_restore_reaches_ready_without_creating_a_user_agent_or_routine(
+def test_owner_agent_inventory_and_routines_after_restore(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app = application(tmp_path)
@@ -211,11 +212,11 @@ def test_restore_reaches_ready_without_creating_a_user_agent_or_routine(
 
     enable_routines(app, tmp_path)
     app._restore_then_open_gate(lambda operation, _phase: operation())
-
     assert app._restore_done.is_set() and "daemon.ready" in events
+    assert app.handle("routine.list", {"actor": "user:op"})["routines"] == []
+
     assert not hasattr(app, "_user_agent_ensure_state")
     assert app.agents.list() == ()
-    assert app.handle("routine.list", {"actor": "user:op"})["routines"] == []
 
 
 def test_agent_create_cannot_choose_the_entity_token(tmp_path: Path) -> None:
