@@ -1,4 +1,4 @@
-"""UC07 exercises the internal recipient selection and durable Messaging path."""
+"""Selection, delivery, and read permissions for the bound user inbox."""
 
 import json
 
@@ -8,6 +8,7 @@ from mobe.core.edge.api.request_http.config import _actor as http_principal_acto
 from mobe.core.app.identity.impl.alias_resolver import (
     AliasResolver, PeopleDirectoryAliasSource, StaticAliasSource, VerifiedPeopleBinding,
 )
+from mobe.core.domain.messaging.dispatch.alarm import DispatchAlarm
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.acceptance.acceptance_support import boot_like_services, session
 from tests.daemon.conversations.bypass.bypass_support import boot, settle, stored
@@ -134,11 +135,44 @@ def test_uid_send_records_once_and_replays_the_original_receipt(golden_daemon, m
     assert not booted.daemon.user_delivery.requests
 
 
-def test_local_socket_history_requires_the_current_bound_uid(golden_daemon, monkeypatch):
+def test_routine_alarm_and_report_replay_share_one_owner_receipt(golden_daemon, monkeypatch):
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
+    app = booted.app
+    alarm = DispatchAlarm(app._inbox.alarm_emitter, app._workflow_deliver_user)
+    result = alarm.escalate(to=TARGET, text="timed out", reason="ROUTINE_ALARM",
+                            idempotency_key="duty-1", sender=ALPHA)
+    assert result.status == "delivered"
+    row, = app._inbox.pending_messages(TARGET)
+    assert row.sender == ALPHA
+    assert app._deliver_report_to_user(TARGET, "timed out", "duty-1", ALPHA)
+    assert [item.message_id for item in app._inbox.pending_messages(TARGET)] == [row.message_id]
+    assert settle(booted).sources(row.message_id) == ["inbox", "sender_copies"]
+    assert not app._inbox.pending_messages(TARGET)
+    assert not booted.daemon.user_delivery.requests
+
+
+@pytest.mark.parametrize(("address", "permanent"), [(TARGET, False), ("user:" + OWNER, True)])
+def test_routine_alarm_refuses_lost_binding_or_legacy_address(golden_daemon, monkeypatch, address, permanent):
     booted = boot_with_bound_owner(golden_daemon, monkeypatch)
     app = booted.app
     settings = app.mobe_home / "settings.json"
-    sent = app._send_local_user_message(TARGET, _params("uid-history"))
+    if address == TARGET:
+        data = json.loads(settings.read_text())
+        del data["homeAccount"]
+        settings.write_text(json.dumps(data))
+    alarm = DispatchAlarm(app._inbox.alarm_emitter, app._workflow_deliver_user)
+    result = alarm.escalate(to=address, text="timed out", reason="ROUTINE_ALARM",
+                            idempotency_key="refused", sender=ALPHA)
+    assert result.status == "failed" and result.permanent is permanent
+    assert not app._inbox.pending_messages(TARGET)
+    assert not booted.daemon.user_delivery.requests
+
+
+def test_local_socket_history_requires_the_current_bound_uid(golden_daemon, monkeypatch, bound_sender):
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
+    app = booted.app
+    settings = app.mobe_home / "settings.json"
+    sent = bound_sender(app, {**_params("uid-history"), **session(ALPHA)})
     settle(booted)
 
     def history(participant):
@@ -172,12 +206,16 @@ def test_uid_send_refuses_lost_binding_without_remote_fallback(golden_daemon, mo
     assert not app._inbox.pending_messages(TARGET)
 
 
-def test_public_send_cannot_select_the_internal_uid_path(golden_daemon, monkeypatch):
+def test_public_uid_send_uses_exactly_one_delivery_path(golden_daemon, monkeypatch):
     booted = boot_with_bound_owner(golden_daemon, monkeypatch)
-    answer = send_bound_ipc(booted.app, {**_params("public"), **session(ALPHA)})
-    assert answer["deliveries"][0]["target"] == TARGET
-    assert booted.daemon.user_delivery.requests or not answer["ok"]
-    assert not booted.app._inbox.pending_messages(TARGET)
+    app = booted.app
+    answer = send_bound_ipc(app, {**_params("public"), **session(ALPHA)})
+    delivery, = answer["deliveries"]
+    assert answer["ok"] and delivery["accepted"] and delivery["target"] == TARGET
+    message_id = delivery["messageId"]
+    inbox = [(row.message_id, row.sender) for row in app._inbox.pending_messages(TARGET)]
+    relay = [(request.message_id, request.sender) for request in booted.daemon.user_delivery.requests]
+    assert (inbox, relay) == ([], [(message_id, ALPHA)])
 
 
 def test_operator_reads_before_and_after_binding_with_original_endpoints(golden_daemon, monkeypatch):
@@ -190,14 +228,14 @@ def test_operator_reads_before_and_after_binding_with_original_endpoints(golden_
     pin_owner(app, monkeypatch)
     new = app.handle("message.send", {**params, "idempotencyKey": "bound-operator-message"})
     assert http_principal_actor(operator, OWNER).encode() == b"user:op"
-    page = app.handle("message.history", {"from": operator, "conversationId": params["conversationId"]},
-                      _trusted_message_origin="ipc")
-    assert {row["messageId"]: row["from"] for row in page["entries"]} == {
-        old["messageId"]: operator, new["messageId"]: operator,
-    }
-    own = app.handle("message.history", {"from": TARGET, "conversationId": params["conversationId"]},
-                     _trusted_message_origin="ipc")
-    assert own["entries"] == []
+    expected_senders = {old["messageId"]: operator, new["messageId"]: operator}
+    for reader in (operator, TARGET):
+        page = app.handle("message.history", {"from": reader, "conversationId": params["conversationId"]},
+                          _trusted_message_origin="ipc")
+        expected = {message_id: sender for message_id, sender in expected_senders.items()
+                    if reader == operator or sender == reader}
+        assert {row["messageId"]: row["from"] for row in page["entries"]} == expected
+        assert len(page["entries"]) == len(expected)
 
 
 @pytest.mark.parametrize("legacy_agent", [False, True])
