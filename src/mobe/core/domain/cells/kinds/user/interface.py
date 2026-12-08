@@ -17,9 +17,12 @@ from .impl.proofs import (
 )
 from .impl.records import OwnerDeviceApprovals, OwnerDeviceRecords
 from .impl.selection import ReceivingDevice
+from .pairing.records import DevicePairing, DevicePairingPins
 
 __all__ = [
     "DeviceEvent",
+    "DevicePairing",
+    "DevicePairingPins",
     "DeviceReceiver",
     "DeviceRegistry",
     "HandoffJournal",

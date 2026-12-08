@@ -30,17 +30,17 @@
     "workflow"
   ],
   "counts": {
-    "nodes": 271,
-    "rootInclusiveNodes": 272,
-    "leaves": 216,
-    "groups": 55,
-    "groupsIncludingRoot": 56,
+    "nodes": 275,
+    "rootInclusiveNodes": 276,
+    "leaves": 219,
+    "groups": 56,
+    "groupsIncludingRoot": 57,
     "executableGroups": 4,
-    "entries": 220,
+    "entries": 223,
     "hiddenNodes": 6,
     "directHiddenNodes": 3,
     "hiddenEntries": 4,
-    "visibleEntries": 216,
+    "visibleEntries": 219,
     "rootParams": 0
   },
   "commands": [
@@ -16271,6 +16271,269 @@
           "hidden": false,
           "type": "str",
           "help": "Explicitly choose active or revoked.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--login-generation"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "int range",
+          "help": "Generation from user device status.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": 1,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Write the result as a single JSON object.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "user device pairing",
+      "family": "user",
+      "kind": "group",
+      "hidden": false,
+      "directHidden": false,
+      "executable": false,
+      "callbackModule": null,
+      "help": "Pair devices with an operator-confirmed public record.",
+      "params": []
+    },
+    {
+      "path": "user device pairing propose",
+      "family": "user",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.user.device",
+      "help": "Show the first device's public pairing proposal and fingerprint.",
+      "params": [
+        {
+          "opts": [
+            "device"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Device UID of the owner member.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--key-id"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Expected local device key ID.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--login-generation"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "int range",
+          "help": "Generation from user device status.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": 1,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Write the result as a single JSON object.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "user device pairing confirm",
+      "family": "user",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.user.device",
+      "help": "Confirm the first device's pairing proposal and return its signed confirmation.",
+      "params": [
+        {
+          "opts": [
+            "--record-file"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "path",
+          "help": "JSON output from pairing propose.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--fingerprint"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Pairing fingerprint independently checked by the owner.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--login-generation"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "int range",
+          "help": "Generation from user device status.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": 1,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Write the result as a single JSON object.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "user device pairing join",
+      "family": "user",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.user.device",
+      "help": "Pin the first device's confirmed pairing record on this device.",
+      "params": [
+        {
+          "opts": [
+            "--record-file"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "path",
+          "help": "JSON output from pairing confirm.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--fingerprint"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Pairing fingerprint independently checked by the owner.",
           "nargs": 1,
           "metavar": null,
           "default": null,

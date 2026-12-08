@@ -1,22 +1,24 @@
 """Record an operator's exact device approval for a serving, authenticated home."""
 
 from pathlib import Path
+import sqlite3
 
 from mobe.core.app.composition.cells.spaces import CellSpaces
 from mobe.core.app.onboarding.lifecycle.user_cell import login_cell_status
-from mobe.core.domain.cells.kinds.user.interface import DeviceEvent, OwnerDeviceApprovals
+from mobe.core.domain.cells.kinds.user.interface import DeviceEvent, DevicePairing, DevicePairingPins, OwnerDeviceApprovals
 from mobe.core.domain.cells.model import CellError
 from mobe.core.domain.cells.ports import CellIdentity
 from mobe.core.edge.adapters.storage.replicated_spaces.interface import (
     OrgFsDeviceRecordStore, OrgFsError, PrivateApprovalFiles,
 )
+from mobe.core.edge.adapters.storage.user_delivery.interface import SqliteDeliveryRows
 from mobe.core.runtime.ports.interface import HandoffError
 from mobe.identity import (
     IdentityRecordError, IdentityTransactionBusy, IdentityTransactionLock, OIDC_IDENTITY_MODE,
     read_identity_snapshot, read_login_generation,
 )
 from mobe.kernel import DaemonRequestError, PrivateAccessUnsupported, ipc_errors
-from .owner import signed_local_device_event
+from .owner import local_signing_identity, signed_local_device_event
 
 
 def _current_login(app, home, state):
@@ -33,6 +35,71 @@ def _current_login(app, home, state):
     return CellIdentity("user:u." + current.user_id, current.issuer, "user:" + current.owner, True), generation
 
 
+def _approvals(app, state, identity, pairing=None):
+    fs = app._require_orgfs_runtime().facade
+    return OwnerDeviceApprovals(
+        identity, PrivateApprovalFiles(state), OrgFsDeviceRecordStore(fs), CellSpaces(fs),
+        paired_events=pairing.events if pairing is not None else (),
+    )
+
+
+def _pins(state, identity):
+    store = SqliteDeliveryRows(state / "user-device-pairing.sqlite3", DevicePairingPins.tables)
+    return DevicePairingPins(store, identity)
+
+
+def _current_pairing(state, identity):
+    if not (state / "user-device-pairing.sqlite3").is_file():
+        return None
+    return _pins(state, identity).current()
+
+
+def owner_pairing(app, action, params):
+    """Confirm a common starting record under the same login used to approve devices."""
+    home, state = Path(app.mobe_home), Path(app.state_dir)
+    try:
+        with IdentityTransactionLock.acquire(home):
+            identity, generation = _current_login(app, home, state)
+            if generation != params["loginGeneration"]:
+                raise CellError("login-stale", "serving owner login has changed")
+            if action == "join":
+                pairing = _pins(state, identity).join(params["record"], params["fingerprint"])
+            else:
+                device, keys = local_signing_identity(app)
+                previous = _current_pairing(state, identity)
+                if action == "propose":
+                    if device != params["device"] or keys[0] != params["keyId"]:
+                        raise HandoffError("the nominated device and key must match this home")
+                    if previous is not None:
+                        if previous.initial_device != device or previous.initial_key_id != keys[0]:
+                            raise HandoffError("this home is already paired to another origin")
+                        pairing = previous
+                    else:
+                        approvals = _approvals(app, state, identity)
+                        registry = approvals.records().registry()
+                        if registry.signing_key(device, keys[0]) != keys[1]:
+                            raise HandoffError("the local key is not active in the approved roster")
+                        pairing = DevicePairing.propose(identity, device, keys, approvals.events())
+                elif action == "confirm":
+                    if previous is None:
+                        approvals = _approvals(app, state, identity)
+                        candidate = DevicePairing.propose(identity, device, keys, approvals.events())
+                        registry = approvals.records().registry()
+                        if candidate.fingerprint != params["fingerprint"] or registry.signing_key(device, keys[0]) != keys[1]:
+                            raise HandoffError("the device or approved roster has changed since the proposal")
+                    pairing = _pins(state, identity).confirm(params["record"], params["fingerprint"], local_device=device, keys=keys)
+                else:
+                    raise HandoffError("unknown owner pairing operation")
+            return {"record": pairing.wire(), "fingerprint": pairing.fingerprint}
+    except CellError as error:
+        code = ipc_errors.CALLER_NOT_AUTHORIZED if error.code == "login-stale" else ipc_errors.INVALID_ARGUMENT
+        raise DaemonRequestError(code, error.message) from error
+    except HandoffError as error:
+        raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(error)) from error
+    except (OrgFsError, OSError, sqlite3.Error, PrivateAccessUnsupported, IdentityTransactionBusy, IdentityRecordError, ValueError) as error:
+        raise ipc_errors.DaemonUnavailableError("Could not verify this home's device pairing.") from error
+
+
 def _state(app, *, device=None, wire=None, expected_generation=None, nomination=None):
     """Project this home's corroborated state without activating a receiver.
 
@@ -43,10 +110,7 @@ def _state(app, *, device=None, wire=None, expected_generation=None, nomination=
     home, state = Path(app.mobe_home), Path(app.state_dir)
     with IdentityTransactionLock.acquire(home):
         identity, generation = _current_login(app, home, state)
-        fs = app._require_orgfs_runtime().facade
-        approvals = OwnerDeviceApprovals(
-            identity, PrivateApprovalFiles(state), OrgFsDeviceRecordStore(fs), CellSpaces(fs),
-        )
+        approvals = _approvals(app, state, identity, _current_pairing(state, identity))
         if wire is not None or nomination is not None:
             if expected_generation != generation:
                 raise CellError("login-stale", "login generation changed")
@@ -77,6 +141,6 @@ def local_device_state(app, params):
             raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, error.message) from error
         raise ipc_errors.DaemonUnavailableError(error.message) from error
     except (
-        OSError, PrivateAccessUnsupported, OrgFsError, IdentityTransactionBusy, IdentityRecordError, ValueError,
+        OSError, sqlite3.Error, PrivateAccessUnsupported, OrgFsError, IdentityTransactionBusy, IdentityRecordError, ValueError,
     ) as error:
         raise ipc_errors.DaemonUnavailableError("Owner-home device approval is unavailable.") from error

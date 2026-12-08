@@ -74,6 +74,7 @@ from mobe.cli.commands.agent.provider import provider_app
 from mobe.cli.commands.agent.runtime.tiers import tiers_app
 from mobe.cli.commands.user.commands import user_app
 from mobe.cli.commands.user.device import device_app as user_device_app
+from mobe.cli.commands.user.device import pairing_app as user_pairing_app
 from mobe.cli.commands.user.key import key_app as user_key_app
 from mobe.cli.commands.user.provider import provider_app as user_provider_app
 from mobe.cli.commands.adapter.admin import adapter_app, scopes_app
@@ -141,6 +142,7 @@ def build_app(runtime: CliRuntime) -> typer.Typer:
     runtime.add_family(service_app, name="service", parent=org_app)
     runtime.add_family(socialware_app, name="socialware")
     runtime.add_family(user_device_app, name="device", parent=user_app)
+    runtime.add_family(user_pairing_app, name="pairing", parent=user_device_app)
     runtime.add_family(user_key_app, name="key", parent=user_app)
     runtime.add_family(user_provider_app, name="provider", parent=user_app)
     runtime.add_family(message_app, name="message")

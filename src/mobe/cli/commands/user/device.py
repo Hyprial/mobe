@@ -14,6 +14,7 @@ from mobe.cli.output import CliResult
 from mobe.error import codes
 
 device_app = group(help="Inspect and approve this home's device membership.", no_args_is_help=True)
+pairing_app = group(help="Pair devices with an operator-confirmed public record.", no_args_is_help=True)
 
 
 def _state_summary(data):
@@ -75,3 +76,54 @@ def register_local(
     _device_request(lambda runtime: runtime.request("user.device.registerLocal", {
         "device": device, "state": state, "keyId": key_id, "generation": generation, "loginGeneration": login_generation,
     }), json_output)
+
+
+_LoginGeneration = Annotated[int, typer.Option("--login-generation", min=1, help="Generation from user device status.")]
+_Fingerprint = Annotated[str, typer.Option("--fingerprint", help="Pairing fingerprint independently checked by the owner.")]
+
+
+def _public_record(data):
+    return json.dumps(data, ensure_ascii=False, indent=2)
+
+
+@pairing_app.command("propose")
+def pairing_propose(
+    device: _Device, key_id: Annotated[str, typer.Option("--key-id", help="Expected local device key ID.")],
+    login_generation: _LoginGeneration, json_output: _JsonOutput = False,
+):
+    """Show the first device's public pairing proposal and fingerprint."""
+    _device_request(lambda runtime: runtime.request("user.device.pairing.propose", {
+        "device": device, "keyId": key_id, "loginGeneration": login_generation,
+    }), json_output, _public_record)
+
+
+def _pair_parameters(record_file, fingerprint, login_generation):
+    try:
+        envelope = json.loads(record_file.read_text(encoding="utf-8"))
+        if not isinstance(envelope, dict) or not isinstance(envelope.get("record"), dict):
+            raise ValueError
+    except (OSError, ValueError) as error:
+        raise get_services().CliError(codes.INVALID_ARGUMENT, "A readable pairing result with a public record is required.") from error
+    return {"record": envelope["record"], "fingerprint": fingerprint, "loginGeneration": login_generation}
+
+
+@pairing_app.command("confirm")
+def pairing_confirm(
+    record_file: Annotated[Path, typer.Option("--record-file", help="JSON output from pairing propose.")],
+    fingerprint: _Fingerprint, login_generation: _LoginGeneration, json_output: _JsonOutput = False,
+):
+    """Confirm the first device's pairing proposal and return its signed confirmation."""
+    _device_request(lambda runtime: runtime.request(
+        "user.device.pairing.confirm", _pair_parameters(record_file, fingerprint, login_generation),
+    ), json_output, _public_record)
+
+
+@pairing_app.command("join")
+def pairing_join(
+    record_file: Annotated[Path, typer.Option("--record-file", help="JSON output from pairing confirm.")],
+    fingerprint: _Fingerprint, login_generation: _LoginGeneration, json_output: _JsonOutput = False,
+):
+    """Pin the first device's confirmed pairing record on this device."""
+    _device_request(lambda runtime: runtime.request(
+        "user.device.pairing.join", _pair_parameters(record_file, fingerprint, login_generation),
+    ), json_output, _public_record)

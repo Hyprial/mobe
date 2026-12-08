@@ -127,11 +127,13 @@ class OwnerDeviceApprovals:
 
     def __init__(
         self, identity: CellIdentity, local: ApprovalFiles, replicated: DeviceRecordStore, spaces: OwnerSpaces,
+        *, paired_events: Iterable[DeviceEvent] = (),
     ) -> None:
         if replicated.author != identity.writer:
             raise CellError("author-mismatch", "owner writer is unavailable")
         self.identity = identity
         self._local = local
+        self._paired_events = frozenset(paired_events)
         self._replicated = replicated
         self._spaces = spaces
 
@@ -157,10 +159,11 @@ class OwnerDeviceApprovals:
         return frozenset(approved)
 
     def records(self, event: DeviceEvent | None = None) -> OwnerDeviceRecords:
-        approved = self.events()
+        local = self.events()
+        approved = local | self._paired_events
 
         def authorize(target: DeviceEvent) -> AbstractContextManager[CellIdentity]:
-            if target != event or target not in approved:
+            if target != event or target not in local:
                 raise CellError("not-authority", "exact device operation has no local approval")
             return nullcontext(self.identity)
 

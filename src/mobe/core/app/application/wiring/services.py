@@ -37,6 +37,11 @@ class _WiringServicesMixin:
 
         return local_device_state(self, params)
 
+    def _owner_pairing(self, action, params):
+        from mobe.core.app.composition.cell_delivery.approval import owner_pairing
+
+        return owner_pairing(self, action, params)
+
     @cached_property
     def _user_push_attempts(self):
         from mobe.core.app.composition.cell_delivery.peer import compose_outbound_attempts
