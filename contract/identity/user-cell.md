@@ -142,7 +142,7 @@ Both login completion modes commit the same zero-member User Cell after the
 identity transaction has committed a trusted issuer, subject and login generation.
 A device, organization, Agent or model connection is unnecessary. The daemon replays
 the local commit on startup after an interruption, before starting the actor runtime.
-After restore, the daemon starts serving without creating a per-host user
+In UC11, after restore, the daemon starts serving without creating a per-host user
 Agent or scheduling a Routine for that Agent. Restore does not delete existing
 agent records or erase old messages.
 Recovery is fail-closed: an inconsistent pinned home binding or an unreadable,
@@ -166,13 +166,17 @@ or contacts a peer.
 
 ## Inspecting an installed owner agent
 
-`agent.list` returns ordinary Agents. Existing callers that still send
-`includeUserAgent: true` receive the same directory. The CLI no longer offers
-`--include-user-agent`. To inspect the original owner Agent in an installed
-home, use `agent.get` with its recorded name or URI. The result keeps the
-original identity and the `userAgent` and `userActor` markers. The node's
-`ps` response and `mobe doctor` omit the old creation status. Reading
-`targets` does not claim a transport address.
+The default CLI and GUI lists show ordinary Agents. On a pre-UC11 home,
+`includeUserAgent: true` also reads the installed owner Agent. The inactivity
+and missing-Routine filters omit that record. Before UC11 group replies can
+resolve the retained owner's name or URI in the inclusive directory.
+
+From UC11 the directory always omits that record, including for callers
+that still send `includeUserAgent: true`. The CLI removes `--include-user-agent`.
+Use `agent.get` with the recorded name or URI to read the original identity,
+including its `userAgent` and `userActor` markers. The node's `ps` and
+`mobe doctor` omit the creation status. Reading `targets` does not claim
+a transport address.
 
 ## Messaging delivery identity
 
@@ -181,7 +185,14 @@ derived from the committed account subject. A local send registers that URI
 with the daemon's local inbox and records the queue row, conversation and
 per-target receipt without requiring a legacy per-host user Agent or an
 external push target. The stable URI keeps the default conversation key when a
-display name changes. Public `message.send` delivery to the local bound UID
+display name changes. UC10 prepares a Routine notification target from the
+verified login and pinned account while existing `escalate_to` values still
+drive delivery. The [public recipient contract](../daemon-request/README.md#owner-messaging-versions)
+identifies the active release.
+
+### UC11 public cutover
+
+Public `message.send` delivery to the local bound UID
 uses this same queue and receipt path. Repeating the operation with the same
 idempotency key and targets returns the original receipt. A missing trusted
 account binding does not redirect this local send to a remote owner.

@@ -26,6 +26,7 @@ def _module():
 KEY_LOOKUP_VALID_KEY = "a" * 43
 BOUND_UID = "u.ou_" + "1" * 32
 USER_TARGET = "user:u.ou_" + "2" * 32
+REMOTE_TARGETS = (USER_TARGET,)
 
 
 def _request() -> dict[str, object]:
@@ -260,7 +261,8 @@ def _user_send_app(user_delivery) -> SimpleNamespace:
     ipc_errors.TARGET_UNRESOLVED,
     ipc_errors.USER_DELIVERY_UNAVAILABLE,
 ))
-def test_s10_user_delivery_refusal_survives_the_registry(code: str) -> None:
+@pytest.mark.parametrize("target", REMOTE_TARGETS)
+def test_s10_user_delivery_refusal_survives_the_registry(code: str, target: str) -> None:
     from mobe.core.runtime.ports.interface import UserDeliveryResult
 
     registry = MethodRegistry.from_bindings(_module().MESSAGE_SEND_BINDINGS)
@@ -276,28 +278,30 @@ def test_s10_user_delivery_refusal_survives_the_registry(code: str) -> None:
 
     app = _user_send_app(_Refusing())
     # replyTo skips the advisory open-request read (no inbox on this fake).
-    params = {**_request(), "to": [USER_TARGET], "replyTo": "request-1"}
+    params = {**_request(), "to": [target], "replyTo": "request-1"}
     with pytest.raises(DaemonRequestError) as registered:
         registry.invoke(app, "message.send", params)
     assert len(seen) == 1
     assert registered.value.code == code
     assert registered.value.data == {
-        "target": USER_TARGET, "messageId": seen[0].message_id,
+        "target": target, "messageId": seen[0].message_id,
     }
 
 
-def test_real_user_delivery_unavailable_keeps_its_code() -> None:
+@pytest.mark.parametrize("target", REMOTE_TARGETS)
+def test_real_user_delivery_unavailable_keeps_its_code(target: str) -> None:
     registry = MethodRegistry.from_bindings(_module().MESSAGE_SEND_BINDINGS)
     app = _user_send_app(None)
-    params = {**_request(), "to": [USER_TARGET], "replyTo": "request-1"}
+    params = {**_request(), "to": [target], "replyTo": "request-1"}
     with pytest.raises(DaemonRequestError) as registered:
         registry.invoke(app, "message.send", params)
     assert registered.value.code == ipc_errors.USER_DELIVERY_UNAVAILABLE
     assert set(registered.value.data) == {"target", "messageId"}
-    assert registered.value.data["target"] == USER_TARGET
+    assert registered.value.data["target"] == target
 
 
-def test_a_user_agent_cell_push_refusal_survives_the_registry(tmp_path) -> None:
+@pytest.mark.parametrize("target", REMOTE_TARGETS)
+def test_a_user_agent_cell_push_refusal_survives_the_registry(tmp_path, target: str) -> None:
     """I7a: the receiver's refusal when no user agent cell target was sent.
 
     ``push_owner_copy`` folds all not-sent targets into a refusal with the
@@ -328,24 +332,32 @@ def test_a_user_agent_cell_push_refusal_survives_the_registry(tmp_path) -> None:
 
     registry = MethodRegistry.from_bindings(_module().MESSAGE_SEND_BINDINGS)
     app = _user_send_app(SimpleNamespace(deliver=deliver))
-    params = {**_request(), "to": [USER_TARGET], "replyTo": "request-1"}
+    params = {**_request(), "to": [target], "replyTo": "request-1"}
     with pytest.raises(DaemonRequestError) as registered:
         registry.invoke(app, "message.send", params)
     assert len(seen) == 1
     assert registered.value.code == ipc_errors.USER_DELIVERY_FAILED
     assert registered.value.data == {
-        "target": USER_TARGET, "messageId": seen[0].message_id,
+        "target": target, "messageId": seen[0].message_id,
     }
     assert receiver.ledger.get(seen[0].idempotency_key) is None
 
 
-def test_retired_owner_address_is_refused_before_the_remote_delivery_port() -> None:
+@pytest.mark.parametrize(("target", "code"), [
+    ("user:", ipc_errors.UNSUPPORTED_TARGET),
+    ("user:alice", ipc_errors.TARGET_UNRESOLVED),
+])
+def test_invalid_owner_address_is_refused_before_the_remote_delivery_port(target, code) -> None:
     registry = MethodRegistry.from_bindings(_module().MESSAGE_SEND_BINDINGS)
-    app = _user_send_app(None)
-    with pytest.raises(DaemonRequestError) as retired:
-        registry.invoke(app, "message.send", {**_request(), "to": ["user:alice"], "replyTo": "request-1"})
-    assert retired.value.code == ipc_errors.TARGET_UNRESOLVED
-    assert retired.value.data == {"target": "user:alice"}
+
+    def unexpected(request):
+        pytest.fail(f"invalid target reached transport: {request.owner}")
+
+    app = _user_send_app(SimpleNamespace(deliver=unexpected))
+    with pytest.raises(DaemonRequestError) as refused:
+        registry.invoke(app, "message.send", {**_request(), "to": [target], "replyTo": "request-1"})
+    assert refused.value.code == code
+    assert refused.value.data == {"target": target}
 
 
 def test_send_receipts_keep_user_push_resource_and_unknown_fields() -> None:

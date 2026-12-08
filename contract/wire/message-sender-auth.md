@@ -29,7 +29,7 @@ rules, not a work-specific caller or owner check; their `owner` field is
 document content. See [the current work contract](../work-items/README.md).
 
 The trusted local operator is the exact `user:<owner>` identity without a
-session. A home with a verified User Cell binding records new operator sends
+session. From UC11 a home with a verified User Cell binding records new operator sends
 and workflows under `user:<uid>`. FirstRun checks the request and reply
 against that bound user. Existing messages and workflow creators retain the
 addresses recorded when they were created. The local operator may provide
@@ -37,6 +37,13 @@ addresses recorded when they were created. The local operator may provide
 the claimed actor is visible only as `origin.onBehalfOf`. Adapter and channel
 identities retain their gateway path. Daemon-owned sends use the dispatch
 service actor through an in-process-only boundary.
+
+The [public recipient contract](../daemon-request/README.md#owner-messaging-versions)
+defines supported user addresses, copy routes and the meaning of each
+receipt for the installed release.
+
+<details>
+<summary>Earlier display-name routing and archived sender records</summary>
 
 For a `user:<owner>` target, an authenticated `session` or daemon-owned caller
 whose sender is the same machine-local registered agent may use the Lark
@@ -83,6 +90,8 @@ not handed to this path at all: the daemon posts the owner's copy to the
 chats that cell names, once, and folds the per-chat outcomes into
 `pushed`, `via: "cell"` and `pushCode` without ever failing the queued
 send (`daemon-request/README.md`, the `message.send` section).
+
+</details>
 
 Every newly delivered message has an `origin.via` value:
 
