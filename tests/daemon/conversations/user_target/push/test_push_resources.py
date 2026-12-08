@@ -43,34 +43,6 @@ FANOUT_ROUTES = [
 ]
 
 
-class Posts:
-    """Records the file and image posts a golden chat gateway receives."""
-
-    def __init__(self, gateway: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.files: list[tuple[str, str, bytes, str, str]] = []
-        self.images: list[tuple[str, str, bytes, str, str]] = []
-        self.order: list[str] = []
-        send_chat = gateway.send_chat
-
-        def text(chat_id: str, body: str, *, idempotency_key: str) -> str:
-            self.order.append(f"text:{chat_id}")
-            return send_chat(chat_id, body, idempotency_key=idempotency_key)
-
-        def file(chat_id: str, name: str, data: bytes, *, media_type: str, idempotency_key: str):
-            self.order.append(f"file:{chat_id}")
-            self.files.append((chat_id, name, data, media_type, idempotency_key))
-            return {"kind": "file", "fileName": name, "nativeMessageId": f"om-file-{len(self.files)}"}
-
-        def image(chat_id: str, name: str, data: bytes, *, media_type: str, idempotency_key: str):
-            self.order.append(f"image:{chat_id}")
-            self.images.append((chat_id, name, data, media_type, idempotency_key))
-            return {"kind": "image", "fileName": name, "nativeMessageId": f"om-image-{len(self.images)}"}
-
-        monkeypatch.setattr(gateway, "send_chat", text)
-        monkeypatch.setattr(gateway, "send_chat_file", file, raising=False)
-        monkeypatch.setattr(gateway, "send_chat_image", image, raising=False)
-
-
 def _work(booted: Any) -> Path:
     """The golden agents' working directory, the one root their attachments may come from."""
 
@@ -84,7 +56,7 @@ def _booted(golden_daemon: Any, monkeypatch: pytest.MonkeyPatch, *, default_rout
     edit_gateway(booted.app, routes=FANOUT_ROUTES)
     if default_route is not None:
         edit_gateway(booted.app, defaultRoute=default_route)
-    return booted, Posts(booted.daemon.gateway, monkeypatch)
+    return booted, booted.daemon.gateway
 
 
 def _user_agent_binds(app: Any, **cell: Any) -> Any:
@@ -133,14 +105,14 @@ def _refusal(app: Any, to: list[str], key: str, **extra: Any) -> DaemonRequestEr
     return raised.value
 
 
-def _pushed_key(cell: Any, key: str, route: str | None = None) -> str:
-    return f"key-{key}:{BOUND_TARGET}:push:{cell.cell_id}:im:{route or ''}"
+def _pushed_key(cell: Any, key: str, route: str | None = None, *, target: str) -> str:
+    return f"key-{key}:{target}:push:{cell.cell_id}:im:{route or ''}"
 
 
 def _bound_posts(golden_daemon, monkeypatch):
     booted = boot_with_bound_owner(golden_daemon, monkeypatch)
     edit_gateway(booted.app, routes=FANOUT_ROUTES, defaultRoute="dm")
-    return booted, Posts(booted.daemon.gateway, monkeypatch)
+    return booted, booted.daemon.gateway
 
 
 @pytest.fixture(params=["public", "internal-uid"])
@@ -194,7 +166,7 @@ def test_a_bound_senders_cell_receives_a_file_and_an_image_in_order(
     assert delivery["accepted"] and not delivery["queued"] and delivery["target"] == BOUND_TARGET
     assert set(stored(app, delivery["messageId"])) == {"inbox", "sender_copies"}
     assert (delivery["pushed"], delivery["via"]) == (True, "cell")
-    base = _pushed_key(cell, "both-kinds")
+    base = _pushed_key(cell, "both-kinds", target=BOUND_TARGET)
     assert posts.files == [(DM, "proof.txt", b"proof\n", "text/plain", f"{base}:resource:0")]
     assert posts.images == [(DM, "pixel.png", b"png-bytes", "image/png", f"{base}:resource:1")]
     assert posts.order == [f"text:{DM}", f"file:{DM}", f"image:{DM}"]
@@ -215,7 +187,7 @@ def test_every_chat_of_a_fanout_receives_the_resource_under_its_member_key(
 
     [delivery] = _bound_send(app, "fan", resourcePaths=[_file(work)])["deliveries"]
 
-    base = _pushed_key(cell, "fan", "both")
+    base = _pushed_key(cell, "fan", "both", target=BOUND_TARGET)
     assert [(call[0], call[4]) for call in posts.files] == [
         (DM, f"{base}:dm:resource:0"), (GROUP, f"{base}:group:resource:0"),
     ]
@@ -288,16 +260,16 @@ def test_partial_copy_replay_returns_posted_resources_without_sending_again(gold
     cell = _sender_binds(app)
     gateway = booted.daemon.gateway
     succeed = gateway.send_chat_file
-    _fail_files(gateway, posts, monkeypatch)
+    _fail_files(gateway, monkeypatch)
     resources = [_image(work), _file(work)]
     first = _bound_send(app, "again", resourcePaths=resources)
-    monkeypatch.setattr(gateway, "send_chat_file", succeed, raising=False)
+    monkeypatch.setattr(gateway, "send_chat_file", succeed)
     edit_gateway(app, defaultRoute="group")
     replay = _bound_send(app, "again", resourcePaths=resources)
 
     assert first["deliveries"] == replay["deliveries"]
     [delivery] = replay["deliveries"]
-    base = _pushed_key(cell, "again")
+    base = _pushed_key(cell, "again", target=BOUND_TARGET)
     assert [key for _chat, _text, key in gateway.calls] == [base]
     assert [call[4] for call in posts.images] == [f"{base}:resource:0"]
     assert not posts.files
@@ -305,12 +277,12 @@ def test_partial_copy_replay_returns_posted_resources_without_sending_again(gold
     assert [r["kind"] for r in delivery["resourceDeliveries"]] == ["image"]
 
 
-def _fail_files(gateway: Any, posts: Posts, monkeypatch: pytest.MonkeyPatch) -> None:
+def _fail_files(gateway: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     def refused(chat_id: str, name: str, data: bytes, *, media_type: str, idempotency_key: str):
-        posts.order.append(f"file:{chat_id}")
+        gateway.order.append(f"file:{chat_id}")
         raise LarkApiError("send file", 230002, "x")
 
-    monkeypatch.setattr(gateway, "send_chat_file", refused, raising=False)
+    monkeypatch.setattr(gateway, "send_chat_file", refused)
 
 
 def test_an_attachment_refused_after_the_text_landed_reports_what_was_posted(
@@ -320,7 +292,7 @@ def test_an_attachment_refused_after_the_text_landed_reports_what_was_posted(
     app = booted.app
     work = _work(booted)
     _sender_binds(app)
-    _fail_files(booted.daemon.gateway, posts, monkeypatch)
+    _fail_files(booted.daemon.gateway, monkeypatch)
 
     [delivery] = _bound_send(
         app, "half", resourcePaths=[_image(work), _file(work)]
@@ -340,7 +312,7 @@ def test_a_bound_sender_cell_is_not_a_substitute_for_a_missing_account_binding(
     booted = boot(golden_daemon, monkeypatch)
     app = booted.app
     edit_gateway(app, routes=FANOUT_ROUTES, defaultRoute="dm")
-    posts = Posts(booted.daemon.gateway, monkeypatch)
+    posts = booted.daemon.gateway
     work = _work(booted)
     _sender_binds(app)
     before = {table: queue_rows(app, table) for table in QUEUE_TABLES}
@@ -405,7 +377,7 @@ def test_a_mixed_send_names_the_first_unsupported_target_and_posts_nothing(
     booted = boot_with_bound_owner(golden_daemon, monkeypatch)
     app = booted.app
     work = _work(booted)
-    posts = Posts(booted.daemon.gateway, monkeypatch)
+    posts = booted.daemon.gateway
     before = {table: queue_rows(app, table) for table in QUEUE_TABLES}
     refusal = _refusal(app, [BOUND_TARGET, BETA, "user:u.ou_" + "c" * 32], "mixed", resourcePaths=[_file(work)])
 
@@ -428,7 +400,7 @@ def test_an_invalid_resource_to_the_owner_fails_before_the_text_is_posted(
 ) -> None:
     booted = boot_with_bound_owner(golden_daemon, monkeypatch)
     app = booted.app
-    posts = Posts(booted.daemon.gateway, monkeypatch)
+    posts = booted.daemon.gateway
     before = {table: queue_rows(app, table) for table in QUEUE_TABLES}
     resource = {**resource, "path": str(_work(booted) / resource["path"])}
     assert _refusal(app, [BOUND_TARGET], "invalid", resourcePaths=[resource]).code == code

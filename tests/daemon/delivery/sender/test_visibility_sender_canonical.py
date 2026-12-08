@@ -213,6 +213,7 @@ def test_scope_mismatch_refuses_whole_batch_before_any_send():
 
 
 @pytest.mark.parametrize("target", [
+    "user:guest", "user:op",
     "user:u.ou_11111111111111111111111111111111",
     "user:u.ou_22222222222222222222222222222222",
 ])

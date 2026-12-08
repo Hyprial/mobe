@@ -36,12 +36,14 @@ def pairing(app, action, params):
 
 def test_local_self_registration_does_not_activate_unpaired_home(owner_app, nominated):
     assert local_state(owner_app, nominated["device"])["state"] == "active"
+    assert not (owner_app.state_dir / "user-device-pairing.sqlite3").exists()
     with pytest.raises(HandoffError):
         verified_local_registry(owner_app, 1)
 
 
 def test_confirmation_pins_the_authenticated_proposal_and_survives_reopen(owner_app, nominated):
     proposal = pairing(owner_app, "propose", nominated)
+    assert not (owner_app.state_dir / "user-device-pairing.sqlite3").exists()
     with pytest.raises(HandoffError):
         verified_local_registry(owner_app, 1)
     with pytest.raises(DaemonRequestError):
