@@ -28,7 +28,7 @@ from mobe.identity import (
     AgentError,
     AgentHomeError as RegistryHomeError,
 )
-from mobe.kernel import DaemonRequestError, EXPOSURE_KINDS, MODEL_GATEWAY_KIND, ipc_errors
+from mobe.kernel import DaemonRequestError, EXPOSURE_KINDS, MODEL_GATEWAY_KIND, ipc_errors, process_parent_pid
 from mobe.kernel import (
     canonical_user_uri,
     DEFAULT_PEER_PORT,
@@ -248,6 +248,32 @@ class _IpcDispatchMixin:
             and same_birth(session.process_identity)
             for session in self.desired_state.load().interactive_sessions
         )
+
+    def _is_local_operator(self, params, origin):
+        """Admit local operator IPC, not a relay, session or descendant of a managed process."""
+        if origin != "ipc" or any(key in params for key in ("actor", "sessionRef", "onBehalfOf")):
+            return False
+        operator, pid = self._identity_binding_operator(params, trusted_message_origin=origin)
+        if not operator or pid is None or pid <= 1:
+            return False
+        connector = getattr(self, "_member_terminal_connector", None)
+        try:
+            if connector is not None and connector.owns_peer(pid):
+                return False
+        except DaemonRequestError:
+            return False
+        sessions = {row.process_pid for row in self.desired_state.load().interactive_sessions}
+        visited = set()
+        for _ in range(64):
+            if pid in visited or pid == os.getpid() or (pid in sessions and self._interactive_identity_binding_peer(pid)):
+                return False
+            visited.add(pid)
+            pid = process_parent_pid(pid)
+            if pid is None:
+                return False
+            if pid <= 1:
+                return True
+        return False
 
     def _identity_binding_operator(
         self,

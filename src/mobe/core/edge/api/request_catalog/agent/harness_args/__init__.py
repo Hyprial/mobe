@@ -113,12 +113,11 @@ _CLEAR_PARAMS = {
     "additionalProperties": False,
 }
 
-_AGENT_ROW = agent_status_row(with_activity=False)
 _GET_RESULT = {
     "type": "object",
     "properties": {
         "ok": {"const": True},
-        "agent": _AGENT_ROW,
+        "agent": agent_status_row(with_activity=False, include_user_agent=True),
         "harnessArgs": _STORED_ARG_MAP,
         "harnesses": {"type": "array", "items": _PREVIEW},
     },
@@ -146,7 +145,7 @@ _MUTATION_RESULT = {
     "properties": {
         "ok": {"const": True},
         "changed": {"type": "boolean"},
-        "agent": _AGENT_ROW,
+        "agent": agent_status_row(with_activity=False),
         "harnessArgs": _STORED_ARG_MAP,
         "auditId": {"type": ["string", "null"]},
     },

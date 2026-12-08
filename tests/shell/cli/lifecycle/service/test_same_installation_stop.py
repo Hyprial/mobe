@@ -53,8 +53,9 @@ def interpreters(tmp_path: Path) -> dict[str, Path]:
 def _install_unit(tmp_path: Path, written_by: Path, used_by: Path, platform: str, monkeypatch):  # type: ignore[no-untyped-def]
     probe = _manager(tmp_path, written_by, platform)
     runner = ManagerFake(platform, probe.unit_path, loaded=True, job_pid=DAEMON_PID)
-    probe.unit_path.parent.mkdir(parents=True)
+    probe.unit_path.parent.mkdir(parents=True, mode=0o700)
     probe.unit_path.write_text(probe._rendered(), encoding="utf-8")
+    probe.unit_path.chmod(0o644)
     manager = _manager(tmp_path, used_by, platform, runner)
     monkeypatch.setattr(service_module, "_service_manager", lambda: manager)
     return manager, runner

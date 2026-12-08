@@ -1,69 +1,79 @@
 ---
 name: intg-workflow
-description: Integration-branch development flow (intg/** → dev). Use when a plan is agreed and implementation must be split across several PRs or several agents/workers. Covers opening the WIP integration PR, landing implementation PRs into intg/**, removing WIP as the owner, and handing to 质检部 for the merge. Not for single-file fixes that can go straight to dev with one PR.
+description: Integration-branch development flow (intg/<line> → dev). Use when work must be split across several layers or several agents/workers, or when a line needs its own integration branch. Covers opening the line's integration branch from origin/dev, merging layers into intg/<line> after local gates without waiting for public CI, opening the node pull request to dev only at a milestone / dependency / release cut, and handing to 质检部 for the merge. Not for a change that needs no layers; that still goes to dev as one ordinary PR.
 ---
 
-# Integration-branch workflow (`intg/**` → `dev`)
+# Integration-branch workflow (`intg/<line>` → `dev`)
 
-A feature is one **container**, not a set of unrelated PRs. The container is a branch plus the
-WIP pull request that points it at `dev`. Everyone working on the feature targets the container;
-only the container's owner talks to `dev`.
+A feature is one **container**, not a set of unrelated PRs. The container is one integration
+branch per line, `intg/<line>`, cut from the current `origin/dev`. Everyone working on the line
+merges into the container; only the container's owner talks to `dev`, and only at a node.
 
-The architecture review budget in [AGENTS.md](../../../AGENTS.md) also applies to the
-container's eventual diff against `dev`. If that handwritten diff exceeds the budget,
-use stacked PRs with each layer targeting the previous branch and landing bottom-up.
-Pin each mechanical replay manifest to that layer's actual base SHA. See the
-[PR declaration](../../../docs/design/ast-migration-toolchain-2026-12-03.md#在-pr-中提交机械重放声明).
+The architecture review budget in [AGENTS.md](../../../AGENTS.md) applies to each node pull
+request: the handwritten diff of the node's range, measured against the node PR's actual base
+(dev at the time the node PR is opened). If the line's work will exceed the budget at its node,
+split the line into several nodes (several `intg/<line>` → dev pull requests, each within the
+budget) rather than stacking one PR per layer. Pin each mechanical replay manifest to the base
+SHA the node PR's CI replays against (see the
+[PR declaration](../../../docs/design/ast-migration-toolchain-2026-12-03.md#在-pr-中提交机械重放声明)).
 
 ## The five rules
 
 1. **Open the container when the plan is agreed, not when the code is written.**
-2. **`intg/<topic>` owns the feature.** Its owner is the agent that opened the WIP PR. Only that
-   owner removes WIP.
-3. **Implementation PRs go into `intg/<topic>`, never into `dev`.**
-4. **Remove WIP only when the criteria are green on the `intg` head**, then hand to 质检部. The
-   owner never merges their own work.
+2. **`intg/<line>` owns the line.** Its owner is the line lead, the agent that opened the branch.
+   Only that owner merges layers into it.
+3. **Layers merge into `intg/<line>`, never into `dev`.** The line lead merges them directly once
+   local gates pass, and does not wait for public CI. A layer branch does not need a PR at all; if
+   one is opened for the record, its base is `intg/<line>` and it still runs no public CI. (A
+   change that needs no layers still goes to `dev` as one ordinary PR.)
+4. **A node pull request `intg/<line>` → dev opens only at a key point**, runs the full CI, then
+   goes to 质检部. The owner never merges their own work.
 5. **A container that dies is closed with a reason.** Never silently.
 
-Rule 4 says *on the `intg` head*, not *on each work branch*. That distinction is the whole point of
-the container — see "Gates belong to the container" below.
+Rule 3 says *merge after local gates*, not *wait for CI on each work branch*. Rule 4 says the
+full CI runs *on the node's `intg` head*, not *on each work branch*. Those two distinctions are
+the whole point of the container — see "Gates belong to the container" below.
 
 ## 1. Open the container
 
 ```bash
 git fetch origin dev
-git checkout -b intg/<topic> origin/dev
-# land at least one commit first: a PR needs a diff to exist
-git commit --allow-empty -m "wip(intg): open intg/<topic> for <feature>"
-git push -u origin intg/<topic>
-
-gh pr create --repo <owner>/<repo> --base dev --head intg/<topic> --draft \
-  --title "WIP: <feature> — integration branch (do not merge until every WP is done)" \
-  --body-file <description-file>
+git checkout -b intg/<line> origin/dev
+git push -u origin intg/<line>
 ```
 
-`--draft` marks the PR as a draft on GitHub; the `WIP: ` title prefix is what the flow keys on, so write it explicitly.
+The first layer can be merged and pushed right away; there is no WIP pull request to open and no
+placeholder commit to make. A node pull request needs a diff against `dev` to exist, which the
+merged layers supply.
 
-**Why a commit before the PR:** a branch identical to `dev` has no commits between base and head,
-so the server refuses to create the PR. The first commit is usually the plan or the spec.
-
-**Why open it before the code:** the container is what answers "is this feature finished?". Opening
-it late means nobody can see the feature as a whole, and the spec PR starts impersonating the
+**Why open it before the code:** the container is what answers "is this line finished?". Opening
+it late means nobody can see the line as a whole, and the first layer starts impersonating the
 container.
 
-## 2. Land implementation PRs into the container
+## 2. Merge layers into the container
 
 ```bash
-gh pr create --repo <owner>/<repo> --base intg/<topic> --head <work-branch> \
-  --title "<type>(<area>): <what>" --body-file <description-file>
+git checkout intg/<line>
+git merge --no-ff <layer-branch>
+git push origin intg/<line>
 ```
 
-- One PR per work package, split by **kind of change** (identity / storage / CLI / transfer …),
-  not by who found the problem.
-- Targeting `intg/<topic>` is also what makes the CI routing work: PRs into `intg/*` run that
-  component's suite (see `docs/reference/ci-integration-routing.md`).
-- **Write the red evidence into the WP's PR body**: which job, which test name, and the failing
-  reading. A red that only exists in a chat message is a memory, and the next reader cannot check it.
+- One layer branch per work package, split by **kind of change** (identity / storage / CLI /
+  transfer …), not by who found the problem.
+- Merge a layer only after its **local gates** pass on the layer branch:
+  - **Focused tests.** The set is every test file that calls the changed code, found with
+    `git grep` for the callers, not chosen by directory. On the pytest command line give either
+    files only or a directory only, never both: a directory plus a file inside it collects only
+    that file. Record `pytest --collect-only -q <same arguments> | tail -1` and check it against
+    the sum of the per-file counts.
+  - **Static gates.** `check_structural_limits.py`, `check_module_boundaries.py --base-ref
+    <full 40-character base SHA>`, `ruff check`, `check_inline_comments.py --strict`,
+    `check_contract_impact.py`.
+  - Then run the same static gates once more on the `intg/<line>` head after the merge: a layer
+    can be green alone while two merged layers cross a limit (see the table in section 3).
+- **Write the evidence into the layer's commit or handoff**: which test files, the collected
+  count, the static gates and their results. A red that only exists in a chat message is a
+  memory, and the next reader cannot check it.
 
 ## 3. Gates belong to the container
 
@@ -73,18 +83,38 @@ all observed:
 | Shape | Example | Consequence |
 |---|---|---|
 | Gate data lives in a file the diff doesn't touch | an identity gate reads a hostname allowlist in another file; the WP's own tree is still consistent | branch green, `intg` head red the moment it lands |
-| Two green PRs sum past a limit | two PRs each keep a file under 1000 lines; merged, it is 1050 | neither baseline could see it |
+| Two green layers sum past a limit | two layers each keep a file under 1000 lines; merged, it is 1050 | neither layer's own run could see it |
 | Gate runner is an aggregator, not a test | `pytest-shard (N)` / `unit` jobs carry different tests under the same name | "same job is red on dev" is not a baseline |
 
-So: **run the gates once on the `intg` head after the last merge**, and judge CI **by test name**,
-never by job name.
+So: **run the local gates once more on the `intg` head after the last merge**, and judge the node's
+CI **by test name**, never by job name. A public CI only exists on the node PR, and only PRs whose
+base is `dev` or `main` get one: a PR opened against `intg/*` or any feature branch runs no public
+CI, produces no architecture review and gets no generated-artifact reproduction, so it is never
+evidence for a layer.
 
-## 4. Remove WIP and hand over
+## 4. Open the node pull request and hand over
 
-Conditions — all of them:
+**Before any merge into `dev` (every PR, not only `intg/**` → `dev`):** if the diff adds an override
+row to `scripts/ci/actor-turn-waits-baseline.json`, or the architecture-review report or the
+`actor-turn-waits` status says 「需 owner 确认」, stop and hand the merge to the owner; merge only after
+the owner confirms. Every gh operation runs as the same owner account, so no technical check (not even
+approve) tells the owner apart from another session: this is a convention, not isolation. Source of
+truth: AGENTS.md「提交与 PR」(KP-213 CI hard gate, 2026-12-07).
+
+The rest of this section is about the integration container.
+
+A node PR `intg/<line>` → `dev` opens only when one of these holds:
+
+- the line's milestone is complete;
+- another line depends on this work;
+- it is a release cut.
+
+The node PR runs the full CI, then is reported to the coordinator, who merges it. Its handwritten
+diff must be within the architecture review budget; if the node's range exceeds it, split the line
+into several node PRs. Conditions — all of them:
 
 - every work package's acceptance items are green **on the `intg` head**, and each was red before
-  the fix, with the red evidence in that WP's PR body;
+  the fix, with the red evidence recorded where the work package is documented;
 - the spec's own criteria (not the tests) are satisfied;
 - no work package is still marked pending in its work item;
 - for a WP that fixes a red already on `dev`, the criterion is **the named red turning green**, not
@@ -94,8 +124,9 @@ Conditions — all of them:
   merged head, never the old one.
 
 ```bash
-gh pr edit <wip-pr> --repo <owner>/<repo> --title "<feature> — integration branch (ready for review)"
-# then: hand to 质检部 (e2e-verifier) for the merge
+gh pr create --repo <owner>/<repo> --base dev --head intg/<line> \
+  --title "<type>(<area>): <what>" --body-file <description-file>
+# then: report it to the coordinator, who hands to 质检部 (e2e-verifier) for the merge
 ```
 
 The owner does not merge. Executor and acceptor must be different parties; a self-verified merge is
@@ -103,58 +134,67 @@ a self-certified one. If the container's owner *is* a QA member, do not add an e
 **the verdict is an artifact, and a third party executes the merge**. Who may merge is a permission
 question and can be given away; who has looked is an epistemic question and cannot.
 
+PRs already open with green CI are reported as before: the coordinator merges them one after
+another and the next dev gate validates the batch; if that dev gate is red, bisect inside that
+batch. A PR whose CI has not finished does not wait: report it once its local gates pass.
+
 ## 5. Merge-time friction (not a routing conflict)
 
-Parallel PRs into one `intg` branch do **not** cancel each other (the `pull_request` concurrency
-group includes the PR number), but three other things happen:
+Merging several work packages into one `intg` branch locally queues nothing, but three things
+still happen:
 
 1. **No base-freshness gate (removed 2026-11-04).** The `base-freshness` rule used to require
    `origin/<base>` to be an ancestor of an `intg/*` PR, so merging one WP turned every other open WP
    red (N parallel WPs gave N−1 "unexplained" reds). It was removed on Allen's instruction.
-   A sibling that is not up to date is no longer red for that reason; merge-forward only when the
-   merge itself conflicts or the merge-tree gate says so.
-2. **`intg` branch push runs cancel each other.** The `push` concurrency group is keyed on the ref,
-   so two pushes to `intg/<topic>` share a group and `cancel-in-progress` kills the first. The
-   newest green on the container head may belong to another commit. → **After the last WP, run once
-   more on the container head** (the same action as rule 3).
+   A sibling that is not up to date is not wrong for that reason; merge `intg/<line>` into the layer
+   only when the merge itself conflicts or `git merge-tree` says so.
+2. **Pushes to `intg/<line>` run no public CI.** `gate.yml` runs on `push` only for `dev` and
+   `main`, so a container head is only as verified as the line lead's local gates on that exact
+   SHA. → **After the last merge, run the local gates once more on the container head**, and record
+   the SHA they ran on (the same action as rule 3).
 3. **Real file collisions between sibling WPs.** Two WPs touching one subsystem conflict for real
    (and a conflict resolved by hand can silently loosen an admission — the seam is often a fencing
    boundary). → **Order the merges by the size of the file intersection, largest first.**
 
 ## 6. Failure path
 
-If the container is abandoned:
+If the container is abandoned, say which work packages landed, which did not and why — on the
+open node PR, or where the line's plan lives when no node PR was ever opened:
 
 ```bash
-gh pr close <wip-pr> --repo <owner>/<repo> --comment "<which work packages landed, which did not, why>"
-# and state, in the close comment or the PR body: which work packages landed, which did not, why
+gh pr comment <node-pr> --repo <owner>/<repo> \
+  --body "<which work packages landed, which did not, why>"
 ```
 
-A closed PR without a reason gets redone by the next agent, from scratch.
+An abandoned container without a reason gets redone by the next agent, from scratch.
 
 ## Pitfalls that cost real time
 
 | Pitfall | What happens | Do instead |
 |---|---|---|
-| Trying to change a PR's base after the fact | `tea` has no `--base` on `edit`; you have to close and reopen, which changes the number | decide base before opening; if you must retarget, close the old one and say so in the new one |
-| Opening the container only when the branch has work | server refuses: no commits between base and head | land the plan as the first commit |
+| Opening a PR for each layer and waiting for its CI | a PR whose base is `intg/*` or a feature branch runs no public CI, so the wait never ends, or a stale earlier run is read as the result | merge after local gates; public CI belongs to the node PR only |
+| Picking focused tests by directory | the directory can miss a caller that lives elsewhere; a directory plus a file inside it on one command line collects only that file | `git grep` the callers, pass files only, and reconcile the collected count |
+| Trying to change a PR's base after the fact | a retargeted PR needs a push, or a close and reopen, before `gate` reports on the new base | decide the base before opening; the node PR's base is `dev` |
 | Reporting "green" from a branch | CI is a function of `(sha, event)`: the same head can be green on `pull_request` and red on `push`, and a baseline that was red an hour ago can be green now | report **branch + sha + event**, and verify with `git show <sha>:<path>` |
 | Reporting "done" from the working tree | a shared checkout is rewritten by whoever checks out next; the reader greps two different contents | report **branch + sha** |
 | Merging your own green branch | nobody independent checked it | hand to 质检部 |
-| Big-bang integration | the container accumulates unrelated work and can never be reviewed | one work package per PR, merged as each finishes |
+| Big-bang integration | the container accumulates unrelated work and its node PR can never be reviewed | one work package per layer, merged as each finishes; split the line into several nodes if the node's diff exceeds the budget |
 
 ## What the owner owes the reader
 
 Every claim about the container carries a coordinate:
 
 ```
-branch   intg/<topic>
+branch   intg/<line>
 sha      <full sha of the commit you looked at>
-event    push | pull_request          (CI results are not comparable across events)
+event    push | pull_request          (CI results are not comparable across events; both exist only on dev and main)
 file     git show <sha>:<path> | <the check that prints the expected line>
 ```
 
 "I updated the spec" without branch and sha is not a report; it is a memory.
+
+CI triggers and what the planner selects for each event are described in
+[CI integration routing](../../../docs/reference/ci-integration-routing.md).
 
 ## Work items
 
@@ -185,7 +225,9 @@ ledger are used. For creation guarantees and conflict/recovery commands, use
 
 ## Provenance
 
-Rules 3–5 and the friction list were reviewed by `e2e-verifier` at `epoch 1792734600`; every
-condition in them cites an observed instance from 2026-10-23 (see PR #1871). The
+The merge-after-local-gates rule and the node-PR rule (rules 3–4, sections 2, 4 and 5) come from
+the owner's process change of 2026-12-09. The shapes in the section 3 table and the friction list
+were reviewed by `e2e-verifier` at `epoch 1792734600`; every condition in them cites an observed
+instance from 2026-10-23 (see PR #1871). The
 "executor ≠ acceptor" rule is not a discipline but a description of how I fail: four attribution
 errors that night, four caught by the other party, none by me.

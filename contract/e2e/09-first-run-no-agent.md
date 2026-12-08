@@ -18,8 +18,8 @@ step id are refused before any daemon contact.
 1. Run `mobe init --no-service --json` on the empty home and wait for a
    daemon that reports ready.
 2. Read `mobe agent list --json` and `mobe adapter list --json`: both are
-   empty, and `agent list --include-user-agent` holds no agent called
-   `squire`, `assistant`, `default` or `worker`.
+   empty. Read the isolated home's agent registry; only the serving daemon’s
+   reserved `mobe-user` record may be present in this release.
 3. Run `mobe init --no-service --json` again; it reports the running daemon
    and step 2 still holds.
 4. Stop the daemon, start it again with `mobe init --no-service --json`, and

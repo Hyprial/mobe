@@ -130,3 +130,11 @@ class SpaceAdmissionSnapshot:
             )},)
         encoded = json.dumps(fields, separators=(",", ":")).encode("ascii")
         return sha256(encoded).hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class OwnerFileSnapshot:
+    path: str
+    content: str
+    modified_by: str
+    recorded_authors: tuple[str, ...]

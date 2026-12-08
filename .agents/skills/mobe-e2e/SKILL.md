@@ -474,7 +474,7 @@ tokens can remain valid until expiry. It requires confirmation before the
 request (`--yes` for noninteractive/JSON use) and is an idempotent
 `not-logged-in` success when state is absent (a missing home starts nothing).
 With `MOBE_OWNER` set and no login left, a repeated logout answers
-`DAEMON_NOT_READY` (known-problems KP-120). Test these behaviors only with
+`DAEMON_NOT_READY` (known-problems [KP-120a](../../../docs/reference/known-problems.md#kp-120a-mobe_owner-设置时已登出的-home-上-mobe-logout-答-daemon_not_ready)). Test these behaviors only with
 synthetic sentinels in a disposable home. Do not apply any login or logout flow
 to a production home during testing.
 
