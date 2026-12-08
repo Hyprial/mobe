@@ -50,6 +50,11 @@ def agent_list(
     exclude_wf: bool = typer.Option(
         False, "--exclude-wf", help="Exclude wf-* workflow workers."
     ),
+    include_user_agent: bool = typer.Option(
+        False,
+        "--include-user-agent",
+        help="Also list this machine's user agent (your own agent, no harness).",
+    ),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
     """List local agents, presence and scoped cell run diagnostics.
@@ -69,6 +74,7 @@ def agent_list(
                     else {}
                 ),
                 **({"excludeWf": True} if exclude_wf else {}),
+                **({"includeUserAgent": True} if include_user_agent else {}),
             },
         )
         if (

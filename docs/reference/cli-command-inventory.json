@@ -4802,6 +4802,24 @@
         },
         {
           "opts": [
+            "--include-user-agent"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Also list this machine's user agent (your own agent, no harness).",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
             "--json"
           ],
           "secondaryOpts": [],

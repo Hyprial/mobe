@@ -13,8 +13,6 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from mobe.error import codes
-
 GROUP_ID = re.compile(r"g\.[a-z2-7]{26}")
 MEMBER_ID = re.compile(r"(?:a\.[a-z2-7]{26}|user:\S+)")
 
@@ -31,28 +29,20 @@ def is_member_id(value: str) -> bool:
     return MEMBER_ID.fullmatch(value) is not None
 
 
-def _explicit_user_mention(services: Any, value: str) -> str:
-    """An older installation can still name its user in a group reply."""
-    try:
-        row = services.runtime.request("agent.get", {"name": value}).get("agent")
-    except services.CliError as error:
-        if error.code in (codes.AGENT_NOT_FOUND, codes.INVALID_ARGUMENT):
-            return value
-        raise
-    if isinstance(row, Mapping) and row.get("userAgent") is True:
-        address = row.get("userActor")
-        if (isinstance(address, str) and address
-                and value in (row.get("actor"), row.get("displayName"), row.get("uri"))):
-            return address
-    return value
+def _agent_member_id(row: Mapping[str, Any]) -> str | None:
+    if row.get("userAgent") is True:
+        user_actor = row.get("userActor")
+        return user_actor if isinstance(user_actor, str) and user_actor else None
+    agent_id = row.get("agentId")
+    return agent_id if isinstance(agent_id, str) and agent_id else None
 
 
 def resolve_reply_mentions(services: Any, values: Sequence[str]) -> list[str]:
-    """Map CLI ``--mention`` values to member ids using the ordinary list and exact lookups for historical records."""
+    """Map CLI ``--mention`` values to member ids with at most one ``agent.list`` lookup."""
 
     if not values or all(is_member_id(value) for value in values):
         return list(values)
-    answer = services.runtime.request("agent.list", {})
+    answer = services.runtime.request("agent.list", {"includeUserAgent": True})
     rows = answer.get("agents") if isinstance(answer, Mapping) else None
     candidates = [row for row in rows or [] if isinstance(row, Mapping)]
     resolved: list[str] = []
@@ -60,17 +50,20 @@ def resolve_reply_mentions(services: Any, values: Sequence[str]) -> list[str]:
         if is_member_id(value):
             resolved.append(value)
             continue
-        matched = {
-            row["agentId"] for row in candidates
-            if isinstance(row.get("agentId"), str) and row["agentId"]
-            and value in (row.get("actor"), row.get("displayName"), row.get("uri"))
-        }
-        if len(matched) == 1:
-            resolved.append(matched.pop())
-        elif matched or not value.strip():
-            resolved.append(value)
-        else:
-            resolved.append(_explicit_user_mention(services, value))
+        matched: list[str] = []
+        for row in candidates:
+            target_id = _agent_member_id(row)
+            if target_id is None:
+                continue
+            if (
+                row.get("displayName") == value
+                or row.get("actor") == value
+                or row.get("uri") == value
+                or row.get("userActor") == value
+            ):
+                matched.append(target_id)
+        unique = list(dict.fromkeys(matched))
+        resolved.append(unique[0] if len(unique) == 1 else value)
     return resolved
 
 
