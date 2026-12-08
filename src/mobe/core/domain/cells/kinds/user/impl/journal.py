@@ -40,15 +40,26 @@ class HandoffJournal:
             elif existing != (scope,):
                 raise HandoffError("receiver journal identity mismatch")
 
-    def vote(self, proposal: str):
+    def vote(self, proposal: str, *, evidence: str | None = None, resume: bool = False):
+        """The policy vote is immutable. Slot two records the last pairing-bound ballot for crash recovery."""
         with self.store.transaction() as rows:
             existing = rows.get("bootstrap_vote", 1)
+            if resume:
+                if not evidence or existing != (proposal,) or rows.get("bootstrap_vote", 2) != (evidence,):
+                    raise HandoffError("cannot recover an initial selection without its original local vote")
+                if rows.get("receiver", 1) is not None or rows.get("local_copy", 1) is not None:
+                    raise HandoffError("cannot replace an installed or fenced receiver")
+                return
+            if evidence and (rows.get("receiver", 1) is not None or rows.get("local_copy", 1) is not None):
+                raise HandoffError("receiver history already exists")
             if existing is None:
                 rows.put("bootstrap_vote", 1, proposal)
             elif existing != (proposal,):
                 raise HandoffError(
                     "device has already approved a different initial selection"
                 )
+            if evidence:
+                rows.put("bootstrap_vote", 2, evidence)
 
     @staticmethod
     def _receiver(rows, policy):

@@ -66,7 +66,7 @@ class DeviceReceiver:
             raise HandoffError("local device or adapter route unavailable")
 
     def _initial(
-        self, cell: Cell, first: ReceivingDevice, expect_revision: int
+        self, cell: Cell, first: ReceivingDevice, expect_revision: int, pairing_fingerprint: str | None = None
     ) -> dict:
         self._owner(cell)
         self._eligible(cell, first)
@@ -85,6 +85,7 @@ class DeviceReceiver:
             )
         return {
             "purpose": "mobe-user-delivery-bootstrap-v1",
+            **({"pairing": pairing_fingerprint} if pairing_fingerprint is not None else {}),
             "authority": cell.authority,
             "issuer": cell.params["user.issuer"],
             "cell": cell.cell_id,
@@ -93,12 +94,15 @@ class DeviceReceiver:
             "to": first.document(),
         }
 
-    def approve_initial(self, cell, first, *, expect_revision, signing_key) -> dict:
-        header = self._initial(cell, first, expect_revision)
+    def approve_initial(self, cell, first, *, expect_revision, signing_key, pairing_fingerprint=None, resume=False) -> dict:
+        header = self._initial(cell, first, expect_revision, pairing_fingerprint)
         if first.device == self.device:
             self._local(cell, first)
         proof = sign(self.registry, self.device, signing_key, header)
-        self.journal.vote(digest(first.document()))
+        if pairing_fingerprint is None:
+            self.journal.vote(digest(first.document()))
+        else:
+            self.journal.vote(digest(first.document()), evidence=digest(header), resume=resume)
         return proof
 
     def check_initial(
@@ -108,9 +112,10 @@ class DeviceReceiver:
         *,
         expect_revision: int,
         approvals: dict,
+        pairing_fingerprint: str | None = None,
     ) -> None:
         self._local(cell, first)
-        header = self._initial(cell, first, expect_revision)
+        header = self._initial(cell, first, expect_revision, pairing_fingerprint)
         if (
             first.device not in approvals
             or not set(approvals).issubset(header["members"])
@@ -119,6 +124,32 @@ class DeviceReceiver:
             raise HandoffError("waiting for a majority of the initial device roster")
         for device, proof in approvals.items():
             verify(self.registry, device, proof, header)
+
+    def paired_initial_vote(self, cell, pairing, policy, *, expect_revision, signing_key, selecting):
+        """Prepare UC08's vote for this origin, or acknowledge its locally installed result."""
+        identity = self.registry.identity
+        if (not pairing.confirmation or pairing.authority != identity.authority or pairing.issuer != identity.issuer
+                or pairing.initial_device != policy.device or policy.epoch != 1
+                or not self.registry.signing_key(pairing.initial_device, pairing.initial_key_id)):
+            raise HandoffError("the paired initial device key is unavailable for this receiving selection")
+        if self.device == pairing.initial_device and signing_key[0] != pairing.initial_key_id:
+            raise HandoffError("the initial device key no longer matches the pairing")
+        if selecting and self.device != pairing.initial_device:
+            raise HandoffError("only the designated initial device may install the first receiving selection")
+        current = ReceivingDevice.from_cell(cell)
+        if current is None:
+            before = cell if cell.members else replace(cell, members=self.registry.members())
+        else:
+            if not selecting or current != policy or cell.revision != expect_revision + 1:
+                raise HandoffError("an existing receiving selection requires a signed handoff")
+            self.local_selection(cell)
+            if self.journal.permits_local_copy(policy.document(), signing_key[0]):
+                return None
+            before = replace(cell, revision=expect_revision,
+                             params={k: v for k, v in cell.params.items() if k != "user.delivery"})
+        approval = self.approve_initial(before, policy, expect_revision=expect_revision, signing_key=signing_key,
+                                        pairing_fingerprint=pairing.fingerprint, resume=current is not None)
+        return before, approval
 
     def _operation(self, request: UserDeliveryRequest) -> tuple[str, str]:
         if request.owner != self.registry.identity.authority or not all(
