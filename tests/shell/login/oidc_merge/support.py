@@ -4,8 +4,8 @@ Decision record:
 - Every fixture here is self-contained so these red tests survive the removal
   of the CLI-side client (``mobe.core.app.login.oidc``) and of the older test
   helpers that patched it; nothing here imports that module or its seams.
-- Credentials are seeded through the public ``mobe.identity`` write path and
-  ``flow.credential_path``; no test reads or writes a real home.
+- Credentials are seeded through the public ``mobe.identity`` write path;
+  no test reads or writes a real home.
 - The redirecting issuer answers 302 on discovery or on the token endpoint and
   serves a valid answer at the redirect target, so following a redirect would
   be observable in ``followed()``.
@@ -50,14 +50,14 @@ def make_home(tmp_path: Path) -> Path:
 
 
 def seed_credential(home: Path, issuer: str, *, refresh_token: str = REFRESH_TOKEN) -> Path:
-    from mobe.core.app.login.flow import credential_path
     from mobe.identity import (
         CREDENTIAL_VERSION,
         IdentityCredential,
+        identity_credential_path,
         write_identity_credential,
     )
 
-    target = credential_path({"MOBE_HOME": str(home)}, mobe_home=home)
+    target = identity_credential_path({"MOBE_HOME": str(home)}, mobe_home=home)
     write_identity_credential(
         IdentityCredential(
             version=CREDENTIAL_VERSION,

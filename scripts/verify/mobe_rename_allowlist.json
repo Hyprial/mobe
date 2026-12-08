@@ -2095,7 +2095,7 @@
         "categories": [
           "company_domain"
         ],
-        "count": 2
+        "count": 1
       }
     },
     "src/mobe/core/app/operations/service/__init__.py": {
@@ -2624,14 +2624,6 @@
           "forgejo_history"
         ],
         "count": 2
-      }
-    },
-    "tests/shell/invites/test_shortlink.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 5
       }
     },
     "tests/shell/packaging/test_gui_build_hook_public_remote.py": {
