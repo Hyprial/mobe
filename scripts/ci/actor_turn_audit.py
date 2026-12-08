@@ -15,8 +15,12 @@
 #      passes here; or
 #   2. an owner forced merge: merged_by is the owner login from
 #      vars.ACTOR_TURN_OWNER, and every added or grown site row carries an
-#      override for this PR number and exact head. Removed helpers or wiring
-#      rows cannot carry an override and fail.
+#      override for this PR number whose head is one of the PR's commits
+#      (pulls/{n}/commits, 100 per page, at most the 250 GitHub lists).
+#      The row lives in the PR head's tree and a commit cannot name its own
+#      SHA, so the override names an earlier commit of the same PR (#450
+#      ledger gap evidence, 2026-12-08). Removed helpers or wiring rows cannot
+#      carry an override and fail.
 #   An unset owner, a push that is not exactly one merged PR on top of
 #   before, a deleted ledger, or any API error fails closed.
 """Dev push audit: ledger growth must come from a reviewed PR or an owner forced merge."""
@@ -41,6 +45,7 @@ CONTEXT = "actor-turn-waits"
 REVIEW_WORKFLOW = ".github/workflows/architecture-review.yml"
 REVIEW_BOT = "github-actions[bot]"
 RUN_URL = re.compile(r"/actions/runs/(\d+)$")
+PULL_COMMIT_PAGES = 3
 
 
 def valid_sha(value: object) -> bool:
@@ -65,20 +70,31 @@ def reviewed(api: Callable, head_sha: str) -> bool:
     return run.get("path") == REVIEW_WORKFLOW and run.get("head_branch") == "dev"
 
 
-def forced(base: dict | None, head: dict, pull: dict, owner: str | None) -> list[str]:
+def pull_commits(api: Callable, number: int) -> set[str]:
+    shas: set[str] = set()
+    for page in range(1, PULL_COMMIT_PAGES + 1):
+        batch = api(f"pulls/{number}/commits?per_page=100&page={page}")
+        shas.update(item["sha"] for item in batch)
+        if len(batch) < 100:
+            break
+    return shas
+
+
+def forced(base: dict | None, head: dict, pull: dict, owner: str | None, api: Callable) -> list[str]:
     if not owner:
         return ["owner login is not configured (vars.ACTOR_TURN_OWNER); override cannot be accepted"]
     problems = []
     if (pull.get("merged_by") or {}).get("login") != owner:
         problems.append(f"PR #{pull['number']} was not merged by the owner")
+    commits = pull_commits(api, pull["number"])
     before = {rules.site_key(row): row for row in (base or {"sites": []})["sites"]}
     for row in head["sites"]:
         old = before.get(rules.site_key(row))
         grew = old is None or (row["count"] is not None and old["count"] is not None and row["count"] > old["count"])
         override = row["override"] or {}
-        if grew and (override.get("pr") != pull["number"] or override.get("head") != pull["head"]["sha"]
+        if grew and (override.get("pr") != pull["number"] or override.get("head") not in commits
                      or override.get("approvedBy") != "owner"):
-            problems.append(f"no override for PR #{pull['number']} at {pull['head']['sha']}: "
+            problems.append(f"no override for PR #{pull['number']} naming one of its commits: "
                             f"{rules.label(rules.site_key(row))}")
     if base is not None:
         problems.extend(line for line in rules.compare_ledgers(base, head)
@@ -109,7 +125,7 @@ def audit(before: str, after: str, *, api: Callable, owner: str | None,
         pull = merged[0]
         if reviewed(api, pull["head"]["sha"]):
             return []
-        released = forced(base, head, pull, owner)
+        released = forced(base, head, pull, owner, api)
         if not released:
             return []
         return [*grown, f"no trusted {CONTEXT} success on PR #{pull['number']} head {pull['head']['sha']}",
