@@ -6,6 +6,14 @@ run a removed command or flag.  The removed names must still be named in the
 guide (that is how a user who searches for them finds it), and they must be gone
 from the surface.  The guide must state the C1 known limitation (no way to paste
 a sign-in callback URL) and must not send a user to per-agent key commands.
+
+W1 (2026-12-08) adds two checks.  The C2 removal of the ``workerProxy`` setting
+must be in the guide: the three removed keys, the code ``mobe config set`` now
+returns, and that a leftover section is ignored.  The Windows gap must be named
+in the guide's known limitations and registered as KP-225, with every field the
+known-problems rules ask for.  The entry must say that the Windows behaviour is
+read from code and was not run there, so an untested platform cannot be
+reported as working.
 """
 
 from __future__ import annotations
@@ -18,7 +26,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 GUIDE = ROOT / "docs" / "guides" / "migration-provider-magpie.md"
 SURFACE = ROOT / "contract" / "cli" / "surface.json"
+KNOWN = ROOT / "docs" / "reference" / "known-problems.md"
+SERVICE = ROOT / "src" / "mobe" / "core" / "edge" / "adapters" / "provider" / "magpie" / "service.py"
 REMOVED = ("mobe user provider", "--api-key-stdin")
+PROXY_KEYS = ("workerProxy.url", "workerProxy.vendors", "workerProxy.noProxy")
+KP_FIELDS = ("现象", "影响", "规避", "决定", "依据", "负责人")
 
 
 def surface() -> dict[str, set[str]]:
@@ -87,3 +99,45 @@ def test_guide_does_not_send_users_to_per_agent_key_commands() -> None:
     for words in fenced_commands(GUIDE.read_text(encoding="utf-8")):
         assert words[1:3] != ["agent", "provider"], words
         assert words[1:3] != ["agent", "secret"], words
+
+
+def section(text: str, heading: str) -> str:
+    assert heading in text, heading
+    return text.split(heading, 1)[1].split("\n## ", 1)[0]
+
+
+def test_guide_covers_the_removed_worker_proxy_setting() -> None:
+    proxy = section(GUIDE.read_text(encoding="utf-8"), "## `workerProxy` 设置已删除")
+
+    for key in PROXY_KEYS:
+        assert key in proxy, key
+    assert "INVALID_CONFIGURATION" in proxy
+    assert "不再读取" in proxy
+    assert "NO_PROXY" in proxy
+
+
+def test_worker_proxy_is_gone_from_the_cli_surface() -> None:
+    text = SURFACE.read_text(encoding="utf-8")
+
+    assert "workerProxy" not in text
+
+
+def test_windows_gap_is_a_known_limitation_and_kp_225() -> None:
+    limits = section(GUIDE.read_text(encoding="utf-8"), "## 已知限制")
+    known = KNOWN.read_text(encoding="utf-8")
+    entry = section(known, "## KP-225 ")
+
+    assert "Windows" in limits and "KP-225" in limits
+    assert re.search(r"^\| KP-225 \|.*Windows.*\|.*\|$", known, re.M)
+    for field in KP_FIELDS:
+        assert f"- {field}" in entry, field
+    assert "service_manager_unavailable" in entry
+    assert "未在 Windows 上实测" in entry
+    assert "PASS" not in entry
+
+
+def test_kp_225_matches_the_platform_check_it_describes() -> None:
+    source = SERVICE.read_text(encoding="utf-8")
+
+    assert "user_service_manager() is None" in source
+    assert 'ModelProviderError("service_manager_unavailable")' in source
