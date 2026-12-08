@@ -242,7 +242,7 @@ def test_t13_no_issuer_literal_outside_default_profile() -> None:
     profile = "mobe/core/app/configuration/network_profile.py"
     for relative in (
         "mobe/core/app/login/flow.py",
-        "mobe/core/app/login/oidc.py",
+        "mobe/core/domain/cells/kinds/user/onboarding/credentials/oidc.py",
         profile,
         "mobe/cli/commands/login/commands.py",
     ):
