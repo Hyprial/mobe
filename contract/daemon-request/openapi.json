@@ -154524,6 +154524,176 @@
         "scope": "owner-home-device"
       },
       "mode": "unary",
+      "mutates": true,
+      "name": "user.device.registerLocal",
+      "owner": "daemon.identity",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "device": {
+            "pattern": "^d\\.[0-9a-f]{32}$",
+            "type": "string"
+          },
+          "generation": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "keyId": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          },
+          "loginGeneration": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "active",
+              "revoked"
+            ]
+          }
+        },
+        "required": [
+          "device",
+          "generation",
+          "keyId",
+          "loginGeneration",
+          "state"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "device": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          },
+          "event": {
+            "additionalProperties": false,
+            "properties": {
+              "authority": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "device": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "generation": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "issuer": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "keyId": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "publicKey": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "purpose": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "signature": {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "active",
+                  "revoked"
+                ]
+              }
+            },
+            "required": [
+              "authority",
+              "device",
+              "generation",
+              "issuer",
+              "keyId",
+              "publicKey",
+              "purpose",
+              "signature",
+              "state"
+            ],
+            "type": "object"
+          },
+          "loginGeneration": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "scope": {
+            "const": "local"
+          },
+          "state": {
+            "enum": [
+              "absent",
+              "active",
+              "revoked",
+              "conflict"
+            ]
+          }
+        },
+        "required": [
+          "device",
+          "event",
+          "loginGeneration",
+          "scope",
+          "state"
+        ],
+        "type": "object"
+      },
+      "retry": "safe"
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "A local owner operator with a current bound login is required."
+        },
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": "The signed device event or its subject is invalid."
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "The owner-home device history could not be confirmed."
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "safe",
+        "scope": "owner-home-device"
+      },
+      "mode": "unary",
       "mutates": false,
       "name": "user.device.status",
       "owner": "daemon.identity",

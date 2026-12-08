@@ -178,3 +178,13 @@ history. A missing revocation or an event approved solely on another home
 leaves that corroboration unavailable. The returned `scope` is `local`.
 Receiver selection, authorization for an external push and transfer to another
 device retain their separate admission checks.
+
+A provisioned device can sign its own membership event with its existing local
+key. The operator reads the key ID from `mobe user key status --json` and the
+login generation from `mobe user device status <device> --json`, then runs
+`mobe user device register-local <device> --key-id <id> --generation <n> --state active --login-generation <login> --json`.
+The operator may select `revoked` for that same device. The daemon checks the
+named device and key against local provisioning under the bound login lock.
+The result contains the public signed `event` for another owner home to inspect
+and approve. This operation records local membership evidence. An initial
+receiving selection still requires the admitted owner roster and its votes.

@@ -188,7 +188,7 @@ def test_serving_application_composes_owner_orgfs_from_the_bound_home(tmp_path, 
     from tests.daemon.onboarding.wire.wire_support import commit_test_account
     from tests.support.golden.app import build_golden_daemon, close_golden_daemon, release_determinism
 
-    built = build_golden_daemon(tmp_path, monkeypatch, bound_issuer="https://issuer.example.test")
+    built = build_golden_daemon(tmp_path, monkeypatch, bound_owner=True)
     app = built.app
     try:
         commit_test_account(app.mobe_home, owner=app.owner, issuer=app.user_issuer, user_id=app.user_id)
@@ -218,3 +218,29 @@ def test_corrupt_replicated_event_fails_as_unavailable(owner_app):
     with pytest.raises(DaemonRequestError) as refused:
         local_state(owner_app)
     assert refused.value.code == ipc_errors.DAEMON_UNAVAILABLE
+
+
+def test_register_local_signs_only_the_confirmed_device_key_and_generation(owner_app):
+    from mobe.core.app.user_key.ipc import signer_for
+    from mobe.identity import DeviceRecord, write_device_record
+
+    app = owner_app
+    device = "d.11111111111141118111111111111111"
+    write_device_record(app.mobe_home, DeviceRecord("test", app.owner, "nodekey:testserver", "nodekey:testclient", device_uid=device[2:], name="test"))
+    key = signer_for(app).store.ensure()
+    params = {"device": device, "keyId": key["keyId"], "generation": 1, "state": "active", "loginGeneration": 1}
+    def register(overrides, origin="ipc"):
+        return app.handle("user.device.registerLocal", {**params, **overrides}, _trusted_message_origin=origin)
+
+    for invalid in ({"keyId": "other"}, {"device": PHONE}, {"loginGeneration": 2}):
+        with pytest.raises(DaemonRequestError):
+            register(invalid)
+    with pytest.raises(DaemonRequestError):
+        register({}, origin="worker")
+    assert local_state(app, device)["state"] == "absent"
+    result = register({})
+    event = DeviceEvent.read(CellIdentity("user:u." + app.user_id, app.user_issuer, "user:alice", True), result["event"])
+    assert event.device == device and event.public_key == key["publicKey"] and event.generation == 1
+    assert result["state"] == "active" and register({}) == result
+    assert register({"state": "revoked"})["state"] == "revoked"
+    assert register({})["state"] == "revoked"

@@ -437,7 +437,7 @@ def _build_registry() -> MethodRegistry:
         *CONVERSATION_BINDINGS, *GROUP_BINDINGS, *UPGRADE_BINDINGS, *TELEPORT_BINDINGS,
         *user_keys, *owner_keys,
         *(BoundMethod(spec, owner_device.handle, preauthorize=owner_device.admit)
-          for spec in (owner_device.APPROVE_DEVICE, owner_device.DEVICE_STATUS)),
+          for spec in (owner_device.APPROVE_DEVICE, owner_device.DEVICE_STATUS, owner_device.REGISTER_LOCAL_DEVICE)),
         BoundMethod(PROBE_SPEC, probe_handle, preauthorize=probe_admit),
         *(BoundMethod(spec, handler, preauthorize=model_admit) for spec, handler in MODEL_BINDINGS),
     ))
