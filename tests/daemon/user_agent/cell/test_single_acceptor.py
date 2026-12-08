@@ -3,20 +3,15 @@
 
 from __future__ import annotations
 
-import time
 from dataclasses import replace
-from pathlib import Path
-from typing import Any
+from unittest.mock import Mock, call
 
 import pytest
 
 from mobe.core.domain.messaging.user_delivery.actor import UserDeliveryActor
 from mobe.core.edge.adapters.storage.user_delivery.ledger import UserDeliveryLedger
-from mobe.core.runtime.ports.interface import UserDeliveryRequest, UserDeliveryResult
+from mobe.core.runtime.ports.interface import UserDeliveryResult
 from mobe.core.domain.messaging.user_delivery.receiver import ReceiverUserDelivery
-from mobe.core.app.application.messaging.inbox_surface.send_targets.user import (
-    accepts_owner_copy,
-)
 from mobe.core.app.application.messaging.inbox_surface.send_targets import user
 from mobe.core.domain.cells.model import CellMember
 from mobe.core.domain.cells.ports import CellSpec
@@ -37,146 +32,72 @@ DM = "oc_dm_chat"
 SENDER = "agent:bob:bob-mac:helper"
 
 
-def _receiver(app: Any, tmp_path: Path, owns: Any, pushes: list[str]) -> ReceiverUserDelivery:
-    def push(request: UserDeliveryRequest) -> UserDeliveryResult | None:
-        pushes.append(request.idempotency_key)
-        return app._push_owner_copy(request)
-
-    return ReceiverUserDelivery(
-        node_id=app.node_id,
-        ledger=UserDeliveryLedger(tmp_path / "user-deliveries.json"),
-        owner_push=push,
-        owns=owns,
-    )
-
-
-def _record_logs(app: Any, monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, ...]]:
-    logged: list[tuple[Any, ...]] = []
-
-    def record(level: str, component: str, event: str, **fields: Any) -> None:
-        logged.append((level, component, event, fields))
-
-    monkeypatch.setattr(app, "_log", record)
-    return logged
+def _install_claim(scenario, request, monkeypatch):
+    if scenario == "selected":
+        peer = request.getfixturevalue("selected_peer")
+        return peer.app, peer.gateway
+    golden_daemon = request.getfixturevalue("golden_daemon")
+    options = {"members": {}} if scenario == "empty" else {}
+    booted = _booted(golden_daemon, monkeypatch, **options)
+    app = booted.app
+    if scenario == "nonadapter":
+        cell = replace(booted.cell, members=(*booted.cell.members, CellMember("w", "worker")))
+        install_cell(app, cell)
+    elif scenario == "unreadable-cell":
+        monkeypatch.setattr(app._cell_runtime, "lookup", Mock(side_effect=OSError("unreadable cell")))
+    elif scenario == "unreadable-agents":
+        monkeypatch.setattr(app.agents, "list", Mock(side_effect=OSError("unreadable agents")))
+    return app, booted.daemon.gateway
 
 
-def _not_accepted(logged: list[tuple[Any, ...]]) -> list[tuple[Any, ...]]:
-    return [entry for entry in logged if entry[2] == "user-delivery.not-accepted"]
-
-
-def _request(owner: str, key: str = "so-1") -> UserDeliveryRequest:
-    return UserDeliveryRequest(
-        message_id=f"m-{key}", idempotency_key=key, owner=owner,
-        sender=SENDER, message="hello", conversation_id="conv-so", attempt_id=key,
-    )
-
-
-def _wait_receipt(actor: UserDeliveryActor, attempt: str, timeout: float = 3.0) -> Any:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        receipt = actor.receipt(attempt, sender=SENDER)
-        if receipt is not None:
-            return receipt
-        time.sleep(0.005)
-    return None
-
-
-@pytest.mark.parametrize(("owner", "expected"), [
-    ("op", True), ("bob", False), ("OPx", False), ("", False),
+@pytest.mark.parametrize(("scenario", "owner", "native", "warning"), [
+    ("direct", "op", "om-route-1", None),
+    ("direct", "bob", None, None),
+    ("direct", "OPx", None, None),
+    ("direct", "", None, None),
+    ("empty", "op", None, None),
+    ("empty", "bob", None, None),
+    ("nonadapter", "op", None, {"reason": "cell-unavailable"}),
+    ("unreadable-cell", "op", None, {"reason": "cell-unavailable"}),
+    ("unreadable-agents", "op", None, {"reason": "cell-unavailable", "errorType": "OSError"}),
+    ("selected", UID, "posted-1", None),
+    ("selected", "u.99999999-9999-4999-8999-999999999999", None, None),
 ])
-def test_display_name_with_a_target_accepts_only_its_owner(owner, expected, golden_daemon, monkeypatch):
-    booted = _booted(golden_daemon, monkeypatch)
-    assert booted.app.owner == "op"
-    assert accepts_owner_copy(booted.app, owner) is expected
-
-
-def test_unreadable_cell_is_silent(golden_daemon, monkeypatch) -> None:
-    booted = _booted(golden_daemon, monkeypatch)
-    runtime = booted.app._cell_runtime
-
-    def boom(_cell_id: str) -> Any:
-        raise OSError("cell document unreadable")
-
-    monkeypatch.setattr(runtime, "lookup", boom)
-    logged = _record_logs(booted.app, monkeypatch)
-
-    assert accepts_owner_copy(booted.app, booted.app.owner) is False
-    assert _not_accepted(logged) == [("warn", "user-delivery", "user-delivery.not-accepted",
-                                      {"owner": booted.app.owner, "reason": "cell-unavailable"})]
-
-
-def test_failing_agent_listing_is_silent_and_logged(golden_daemon, monkeypatch) -> None:
-    booted = _booted(golden_daemon, monkeypatch)
-
-    def boom() -> Any:
-        raise OSError("agents registry unreadable")
-
-    monkeypatch.setattr(booted.app.agents, "list", boom)
-    logged = _record_logs(booted.app, monkeypatch)
-
-    assert accepts_owner_copy(booted.app, booted.app.owner) is False
-    assert _not_accepted(logged) == [("warn", "user-delivery", "user-delivery.not-accepted",
-                                      {"owner": booted.app.owner, "reason": "cell-unavailable",
-                                       "errorType": "OSError"})]
-
-
-def test_missing_target_and_foreign_owner_log_nothing(golden_daemon, monkeypatch) -> None:
-    booted = _booted(golden_daemon, monkeypatch, members={})
-    logged = _record_logs(booted.app, monkeypatch)
-
-    assert accepts_owner_copy(booted.app, booted.app.owner) is False
-    assert accepts_owner_copy(booted.app, "bob") is False
-    assert _not_accepted(logged) == []
-
-
-def test_cell_with_a_non_adapter_member_is_silent(golden_daemon, monkeypatch) -> None:
-    booted = _booted(golden_daemon, monkeypatch)
-    broken = replace(booted.cell, members=(*booted.cell.members, CellMember("w", "worker")))
-    install_cell(booted.app, broken)
-
-    assert accepts_owner_copy(booted.app, booted.app.owner) is False
-
-
-def test_accepted_delivery_is_pushed_once_through_the_actor(
-    golden_daemon, monkeypatch, tmp_path, actor_host
-) -> None:
-    booted = _booted(golden_daemon, monkeypatch)
-    app = booted.app
-    pushes: list[str] = []
-    receiver = _receiver(app, tmp_path, lambda owner: accepts_owner_copy(app, owner), pushes)
-    actor = UserDeliveryActor(receiver, actor_host=actor_host)
-    try:
-        assert actor.admit(_request(app.owner)) is AdmissionResult.ACCEPTED
-        receipt = _wait_receipt(actor, "so-1")
-        assert receipt is not None and receipt.accepted
-
-        assert actor.admit(replace(_request(app.owner), attempt_id="so-1b")) is AdmissionResult.ACCEPTED
-        again = _wait_receipt(actor, "so-1b")
-        assert again is not None and again.duplicate
-    finally:
-        assert actor.close(3)
-
-    assert pushes == ["so-1"]
-    assert len(booted.daemon.gateway.calls) == 1
-    assert booted.daemon.gateway.calls[0][0] == DM
-
-
-@pytest.mark.parametrize(("owner", "members"), [("op", {}), ("bob", {"im": ADAPTER})])
-def test_unclaimed_broadcast_gives_no_receipt_push_or_ledger_row(
-    owner, members, golden_daemon, monkeypatch, tmp_path, actor_host,
+def test_broadcast_only_claims_and_posts_at_the_responsible_home(
+    scenario, owner, native, warning, request, monkeypatch, actor_host,
 ):
-    booted = _booted(golden_daemon, monkeypatch, members=members)
-    app = booted.app
-    pushes = []
-    receiver = _receiver(app, tmp_path, app._accepts_owner_copy, pushes)
-    actor = UserDeliveryActor(receiver, actor_host=actor_host)
-    try:
-        assert actor.admit(_request(owner)) is AdmissionResult.ACCEPTED
-    finally:
-        assert actor.close(5)
-    assert actor.receipt("so-1", sender=SENDER) is None
-    assert pushes == [] and booted.daemon.gateway.calls == []
-    assert receiver.ledger.get("so-1") is None
+    app, gateway = _install_claim(scenario, request, monkeypatch)
+    log = Mock()
+    monkeypatch.setattr(app, "_log", log, raising=False)
+    receiver = _app_receiver(app)
+    assert receiver.owns(owner) == (native is not None)
+    refused = [item for item in log.call_args_list if item.args[2] == "user-delivery.not-accepted"]
+    assert refused == ([call("warn", "user-delivery", "user-delivery.not-accepted", owner=owner, **warning)]
+                       if warning else [])
+    push = Mock(wraps=receiver.owner_push)
+    receiver.owner_push = push
+    submit = Mock(wraps=gateway.send_chat)
+    monkeypatch.setattr(gateway, "send_chat", submit)
+    delivery = _uid_request(owner)
+    receipts = []
+    for attempt in ("first", "retry"):
+        actor = UserDeliveryActor(receiver, actor_host=actor_host)
+        try:
+            assert actor.admit(replace(delivery, attempt_id=attempt)) is AdmissionResult.ACCEPTED
+        finally:
+            assert actor.close(5)
+        receipts.append(actor.receipt(attempt, sender=delivery.sender))
+    if native is None:
+        assert receipts == [None, None]
+        assert receiver.ledger.get(delivery.idempotency_key) is None
+        push.assert_not_called()
+        submit.assert_not_called()
+    else:
+        original = UserDeliveryResult(delivery.message_id, True, native_message_id=native)
+        assert receipts == [original, replace(original, duplicate=True)]
+        assert push.call_count == submit.call_count == 1
+        assert push.call_args.args[0].idempotency_key == delivery.idempotency_key
+        assert submit.call_args.args[0] == ("fixture-private" if scenario == "selected" else DM)
 
 
 def test_receiver_owns_is_exactly_the_injected_predicate(tmp_path) -> None:
@@ -209,10 +130,10 @@ def test_prepare_delivery_passes_the_owner_through_without_profiles(
     actor = UserDeliveryActor(receiver, actor_host=actor_host)
     try:
         class Command:
-            request = _request("alice")
+            request = _uid_request("alice")
 
         assert actor._execute(PrepareDelivery(Command)) == DeliveryPrepared("alice")
-        Command.request = _request("bob")
+        Command.request = _uid_request("bob")
         assert actor._execute(PrepareDelivery(Command)) == DeliveryPrepared(None)
     finally:
         assert actor.close(3)
@@ -288,6 +209,18 @@ def test_unreadable_signed_history_prevents_a_second_post(selected_peer, monkeyp
     assert not replay.accepted and not replay.definitely_not_sent and replay.code == ipc_errors.SUBMIT_OUTCOME_UNKNOWN
     assert _admit_once(app, replace(request, attempt_id="restored"), actor_host) == replace(original, duplicate=True)
     assert selected_peer.gateway.count() == 1
+
+
+@pytest.mark.parametrize("owner", ["demo", "user:demo", "u.99999999-9999-4999-8999-999999999999", ""])
+def test_foreign_uid_or_legacy_name_gets_no_receipt_even_on_selected_device(selected_peer, actor_host, owner):
+    app = selected_peer.app
+    from mobe.core.app.application import DaemonApplication
+
+    app._legacy_delivery_allowed = lambda: DaemonApplication._legacy_delivery_allowed(app)
+    assert not user.accepts_owner_copy(app, owner)
+    assert user.original_owner_copy(app, _uid_request(owner)) is None
+    assert _admit_once(app, _uid_request(owner), actor_host) is None
+    assert selected_peer.gateway.count() == 0
 
 
 def test_paired_receiver_cannot_reopen_the_old_group_after_losing_its_route(

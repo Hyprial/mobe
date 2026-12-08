@@ -17,7 +17,7 @@ from mobe.core.engine import AdmissionResult
 from mobe.core.domain.messaging.user_delivery.actor import UserDeliveryActor
 from mobe.core.edge.adapters.storage.user_delivery.ledger import UserDeliveryLedger
 from mobe.core.runtime.ports.interface import UserDeliveryRequest
-from mobe.core.domain.messaging.user_delivery.receiver import ReceiverUserDelivery
+from mobe.core.domain.messaging.user_delivery.receiver import NO_USER_AGENT_TARGET_MESSAGE, ReceiverUserDelivery
 from mobe.kernel import ipc_errors
 from tests.daemon.conversations.user_target.user_target_support import boot_with_user_agent
 from tests.support.golden.app import ADAPTER, golden_daemon as golden_daemon
@@ -62,116 +62,71 @@ def _booted(golden_daemon: Any, monkeypatch: pytest.MonkeyPatch, **cell: Any) ->
     return booted
 
 
-def test_a_remote_message_is_posted_once_through_the_user_agent_cell(
-    golden_daemon, monkeypatch, tmp_path
-) -> None:
-    booted = _booted(golden_daemon, monkeypatch)
+def _installed_name_receiver(scenario, golden_daemon, monkeypatch, state_dir):
+    cell = {}
+    if scenario == "empty":
+        cell["members"] = {}
+    elif scenario == "two-chats":
+        cell["connections"] = (
+            {"from": "im", "on": "user", "to": "im", "route": "group"},
+            {"from": "im", "on": "user", "to": "im", "route": "dm"},
+        )
+    booted = _booted(golden_daemon, monkeypatch, **cell)
     app = booted.app
-    receiver = _receiver(app, tmp_path)
-
-    first = receiver.handle(_request(app.owner))
-    again = receiver.handle(_request(app.owner))
-
-    assert (first.accepted, first.native_message_id is not None) == (True, True)
-    assert (again.accepted, again.duplicate) == (True, True)
-    assert booted.daemon.gateway.calls == [(
-        DM, f"转述自 {SENDER}：\n\nhello from bob",
-        f"xo-1:push:{booted.cell.cell_id}:im:",
-    )]
-
-
-def test_no_user_agent_cell_target_is_refused_and_not_recorded(
-    golden_daemon, monkeypatch, tmp_path
-) -> None:
-    from mobe.core.domain.messaging.user_delivery.receiver import NO_USER_AGENT_TARGET_MESSAGE
-
-    booted = _booted(golden_daemon, monkeypatch, members={})
-    app = booted.app
-    receiver = _receiver(app, tmp_path)
-
-    result = receiver.handle(_request(app.owner))
-
-    assert (result.accepted, result.code) == (False, ipc_errors.TARGET_UNRESOLVED)
-    assert result.message == NO_USER_AGENT_TARGET_MESSAGE
-    assert "user proxy" not in result.message and "user-proxy" not in result.message
-    assert receiver.ledger.get("xo-1") is None
-    assert booted.daemon.gateway.calls == []
+    gateway = booted.daemon.gateway
+    receiver = _receiver(app, state_dir)
+    if scenario == "refused":
+        fail_chats(gateway, monkeypatch, {DM: LarkApiError("send message", 230002, "refused")})
+    elif scenario in ("unknown", "two-chats"):
+        chat = DM if scenario == "unknown" else GROUP
+        fail_chats(gateway, monkeypatch, {chat: LarkSdkError("returned no message id")})
+    elif scenario == "unreadable":
+        lookup = app._cell_runtime.lookup
+        monkeypatch.setattr(app._cell_runtime, "lookup", lambda key: None if key == booted.cell.cell_id else lookup(key))
+        receiver = _receiver(app, state_dir, owns=lambda owner: owner == app.owner)
+    elif scenario == "interrupted":
+        monkeypatch.setattr(user, "fold_outcomes", Mock(side_effect=RuntimeError("interrupted after post")))
+    return booted, receiver
 
 
-def test_all_not_sent_is_not_recorded_and_a_retry_attempts_again(
-    golden_daemon, monkeypatch, tmp_path
-) -> None:
-    booted = _booted(golden_daemon, monkeypatch)
-    app = booted.app
-    receiver = _receiver(app, tmp_path)
-    fail_chats(booted.daemon.gateway, monkeypatch, {DM: LarkApiError("send message", 230002, "x")})
-
-    first = receiver.handle(_request(app.owner))
-    second = receiver.handle(_request(app.owner))
-
-    assert (first.accepted, first.code, first.definitely_not_sent) == (
-        False, ipc_errors.USER_DELIVERY_FAILED, True,
-    )
-    assert receiver.ledger.get("xo-1") is None
-    assert not second.duplicate
-    assert len(booted.daemon.gateway.calls) == 2
+_REFUSED_TARGET = (False, ipc_errors.TARGET_UNRESOLVED, True, None)
+_UNAVAILABLE = (False, ipc_errors.USER_DELIVERY_UNAVAILABLE, True, None)
+_NOT_SENT = (False, ipc_errors.USER_DELIVERY_FAILED, True, None)
+_UNCERTAIN = (False, ipc_errors.USER_DELIVERY_FAILED, False, None)
 
 
-def test_only_an_unknown_outcome_is_recorded_as_failed_and_never_posted_again(
-    golden_daemon, monkeypatch, tmp_path
-) -> None:
-    booted = _booted(golden_daemon, monkeypatch)
-    app = booted.app
-    receiver = _receiver(app, tmp_path)
-    fail_chats(booted.daemon.gateway, monkeypatch, {DM: LarkSdkError("returned no message id")})
+@pytest.mark.parametrize(("scenario", "outcome", "calls", "recorded", "reason"), [
+    ("direct", (True, None, False, "om-route-1"), [(DM, "")], True, None),
+    ("empty", _REFUSED_TARGET, [], False, NO_USER_AGENT_TARGET_MESSAGE),
+    ("refused", _NOT_SENT, [(DM, ""), (DM, "")], False, None),
+    ("unknown", _UNCERTAIN, [(DM, "")], True, "not attempted again"),
+    ("two-chats", (True, None, False, "om-route-2"), [(GROUP, "group"), (DM, "dm")], True, None),
+    ("unreadable", _UNAVAILABLE, [], False, "cannot be read"),
+    ("interrupted", _UNCERTAIN, [(DM, "")], True, "not attempted again"),
+])
+def test_installed_display_name_delivery_after_receiver_restart(
+    scenario, outcome, calls, recorded, reason, golden_daemon, monkeypatch, tmp_path,
+):
+    booted, receiver = _installed_name_receiver(scenario, golden_daemon, monkeypatch, tmp_path)
+    request = _request(booted.app.owner)
+    first = receiver.handle(request)
+    assert (first.accepted, first.code, first.definitely_not_sent, first.native_message_id) == outcome
+    assert not first.duplicate
+    if reason is not None:
+        assert reason in first.message
+    if scenario == "empty":
+        assert first.message == NO_USER_AGENT_TARGET_MESSAGE
+        assert "user proxy" not in first.message and "user-proxy" not in first.message
 
-    first = receiver.handle(_request(app.owner))
-    second = receiver.handle(_request(app.owner))
-
-    assert (first.accepted, first.code, first.definitely_not_sent) == (
-        False, ipc_errors.USER_DELIVERY_FAILED, False,
-    )
-    assert "not attempted again" in str(first.message)
-    assert second.duplicate is True
-    assert len(booted.daemon.gateway.calls) == 1
-
-
-def test_one_sent_target_of_two_is_accepted_and_recorded(golden_daemon, monkeypatch, tmp_path) -> None:
-    booted = _booted(golden_daemon, monkeypatch, connections=(
-        {"from": "im", "on": "user", "to": "im", "route": "group"},
-        {"from": "im", "on": "user", "to": "im", "route": "dm"},
-    ))
-    app = booted.app
-    receiver = _receiver(app, tmp_path)
-    fail_chats(booted.daemon.gateway, monkeypatch, {GROUP: LarkSdkError("returned no message id")})
-
-    result = receiver.handle(_request(app.owner))
-
-    assert result.accepted is True
-    assert receiver.ledger.get("xo-1") is not None
-    assert [call[0] for call in booted.daemon.gateway.calls] == [GROUP, DM]
-
-
-def test_an_unreadable_user_agent_cell_is_unavailable_and_not_recorded(
-    golden_daemon, monkeypatch, tmp_path
-) -> None:
-    booted = _booted(golden_daemon, monkeypatch)
-    app = booted.app
-    receiver = _receiver(app, tmp_path, owns=lambda owner: True)
-    runtime = app._cell_runtime
-    lookup = runtime.lookup
-    monkeypatch.setattr(
-        runtime, "lookup",
-        lambda cell_id: None if cell_id == booted.cell.cell_id else lookup(cell_id),
-    )
-
-    result = receiver.handle(_request(app.owner))
-
-    assert (result.accepted, result.code, result.definitely_not_sent) == (
-        False, ipc_errors.USER_DELIVERY_UNAVAILABLE, True,
-    )
-    assert receiver.ledger.get("xo-1") is None
-    assert booted.daemon.gateway.calls == []
+    restarted = _receiver(booted.app, tmp_path, owns=receiver.owns)
+    assert restarted.ledger.get(request.idempotency_key) == (first if recorded else None)
+    replay = restarted.handle(replace(request, attempt_id="retry"))
+    assert replay == replace(first, duplicate=recorded)
+    assert restarted.ledger.by_message_id(first.message_id) == (replay if recorded else None)
+    assert booted.daemon.gateway.calls == [
+        (chat, f"转述自 {SENDER}：\n\nhello from bob", f"xo-1:push:{booted.cell.cell_id}:im:{route}")
+        for chat, route in calls
+    ]
 
 
 def test_without_a_user_agent_on_the_receiving_node_the_push_answers_nothing(
@@ -182,30 +137,6 @@ def test_without_a_user_agent_on_the_receiving_node_the_push_answers_nothing(
     app = boot(golden_daemon, monkeypatch).app
 
     assert app._push_owner_copy(_request(app.owner)) is None
-
-
-def test_an_unexpected_error_after_the_post_is_recorded_and_never_posted_again(
-    golden_daemon, monkeypatch, tmp_path
-) -> None:
-    from mobe.core.app.application.messaging.inbox_surface.send_targets import user
-
-    booted = _booted(golden_daemon, monkeypatch)
-    app = booted.app
-    receiver = _receiver(app, tmp_path)
-
-    def broken_fold(outcomes: Any) -> Any:
-        raise RuntimeError("fold")
-
-    monkeypatch.setattr(user, "fold_outcomes", broken_fold)
-
-    first = receiver.handle(_request(app.owner))
-    again = receiver.handle(_request(app.owner))
-
-    assert (first.accepted, first.code) == (False, ipc_errors.USER_DELIVERY_FAILED)
-    assert first.definitely_not_sent is False
-    assert receiver.ledger.get("xo-1") is not None
-    assert (again.accepted, again.code) == (False, ipc_errors.USER_DELIVERY_FAILED)
-    assert len(booted.daemon.gateway.calls) == 1
 
 
 def test_receiving_device_posts_once_and_returns_original_after_restart(selected_peer, monkeypatch):
