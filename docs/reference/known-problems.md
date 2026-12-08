@@ -227,6 +227,7 @@
 | KP-295 | route-session 检查被一行它没料到的日志弄崩：非对象行抛 `AttributeError`，无时区的 `ts` 抛 `TypeError`，`mobe doctor` 整体失败 | 已修复（按 `mobe log` 的 `_is_log_entry` 同一判定跳过，`ts` 用读取器的 `_entry_timestamp`；先红 8 例后绿） |
 | KP-296 | `test_route_session.py` 自己不装 CLI 组合根，单跑这个文件时 9 例全部失败（`CLI services are not installed`） | 已修复（只改测试：文件顶层加别的文件用的同一行 `import mobe.cli.runtime.entry`；基线单跑 9 failed → 20 passed） |
 | KP-297 | 进程 umask 为 002 时，自己造 supervisor unit 文件的测试失败：第一批 `tests/shell` 下 4 个文件 12 例（stop 不经 supervisor、start 自己 spawn），第二批 `tests/daemon/application/composition/service/` 下 4 个文件 14 例（unit 判为不归属）；umask 022 下全过，CI 绿 | 已修复（只改测试；机理是进程 umask：夹具用不带 `mode` 的 `mkdir` 与 `write_text` 造 unit 目录与文件，umask 002 下得 0775/0664，产品判为不安全。夹具改按产品写法 `mkdir(mode=0o700)` + `chmod(0o644)`，不改进程 umask；umask 002 下第一批焦点 5 个文件 14 failed → 40 passed，第二批焦点 6 个文件 15 failed → 1 failed / 112 passed，剩下的 1 例与 umask 无关） |
+| KP-360 | Tailcat closecheck 子测试 `TestPublicServerCloseRelayRestart/restored-no-rogue` 偶发 `stopped relay still listening` | 不修，待观察（非 org 离开改动引入：两点测试二进制逐字节相同，复现率都是 1/10；原因未证明） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -2926,3 +2927,19 @@
   - 第二批的范围（2026-12-08，在第一批修复后的 `a57733beae` 上跑 `tests/daemon/application/composition/service/`、`tests/shell/cli/daemon/startup`、`tests/shell/gui/lifecycle/service`、`tests/shell/cli/installation/restart` 四个目录）：umask 002 → 15 failed / 410 passed，umask 022 → 1 failed / 424 passed（`kp297-scope-fix-002.summary`、`kp297-scope-fix-022.summary`）。两次都失败的 1 例是上面那个 `.venv/bin/mobe`；其余 14 例只在 umask 002 下失败。
   - 第二批修复的先红后绿（2026-12-08，焦点 6 个文件：上面 4 个，加导入 `manager()` 夹具的 `test_launchd_jobs.py`，加对照 `test_home_isolation.py`；串行，`env -i`，驱动 `/var/tmp/t26d-kp294/kp297_fix14_redgreen.sh`）：修复前的父提交 `a57733beae`（一次性工作树）umask 002 → 15 failed / 98 passed（`kp297-fix14-red-002.summary`）；修复后 umask 002 → 1 failed / 112 passed（`kp297-fix14-green2-002.summary`），umask 022 → 1 failed / 112 passed（`kp297-fix14-green2-022.summary`）。修复后两次唯一的失败都是对照 `test_home_isolation.py::test_failloud_environment_isolates_home_and_xdg`。按完整 id 对照：修复前失败、修复后通过的正好是上面 14 例，与范围运行里只在 umask 002 下失败的 14 例逐一相同；修复后没有新增失败。
 - 负责人：测试基础设施线（`tests/shell/cli/daemon`、`tests/shell/cli/lifecycle/service`、`tests/daemon/application/composition/service`）。登记人：t26d（2026-12-08，t1rd 裁定）；修复：t26d（2026-12-08，t1rd 裁定 (a)；第二批同日，t1rd 第二次裁定）。
+
+## KP-360 Tailcat closecheck 子测试 `TestPublicServerCloseRelayRestart/restored-no-rogue` 偶发 `stopped relay still listening`
+
+- 现象：`sidecar/mobe-tailcat/internal/closecheck` 的 `TestPublicServerCloseRelayRestart` 偶发失败，失败都在子测试 `restored-no-rogue`：`server_test.go:223: stopped relay still listening`，子进程 `exit status 1`，随后打印 `server_test.go:141: server UDP socket rebinds: 0 at reader startup, 0 at test end`。没有 panic，也没有协程栈。失败的那一轮耗时约 26.2 s，通过的轮约 32 s。
+- 复现率（2026-12-08；离线 go1.27.4，`env -i`、`GOTOOLCHAIN=local`、`GOPROXY=off`、`GOFLAGS=-mod=readonly`；命令 `go test -count=10 -timeout 60m -run '^TestPublicServerCloseRelayRestart$' -v ./internal/closecheck/`）：
+  - 提交 `feat: send an ephemeral org departure notice` 的树上：10 轮 1 失败（第 1 轮）。
+  - 该改动栈的基线 `a6afe76925` 上：10 轮 1 失败（第 6 轮），同一子测试、同一行。
+- 不是 org 离开改动引入：
+  - 两点各用 `go test -c -trimpath -buildvcs=false` 编出 closecheck 测试二进制（同一离线工具链、同一参数），sha256 都是 `040ce39d341631db93556c54766570a794c2b891aaeb3b156e99ea0c1f3e18b3`；基线编了两次，结果相同。
+  - 已知答案对照：用 `git archive` 导出基线的 sidecar 源码，不改时编出同一 sha256；把 `server_test.go:223` 的 `t.Fatal` 字符串改一个字符，得到 `8b20e774bc13a614161b0022af02e2b6c37e1b88e6a66aa4240a7eaaca8d73b6`。
+  - 两点之间 closecheck 包、`go.mod`、`go.sum` 没有差异；closecheck 不依赖 sidecar 的其他内部包。
+- 影响：该测试偶发红。对产品行为的影响未验证（UNKNOWN）。
+- 原因：未证明。端口复用（停掉的中继端口被别的监听占用）或关闭延迟只是未验证的假设。
+- 规避：单次失败时重跑该测试，并与基线的复现率对照，不直接判为回归。
+- 决定：不修，待观察（2026-12-08）。再出现时保留完整的 `-v` 输出与失败轮次。
+- 负责人：org-cell 线。
