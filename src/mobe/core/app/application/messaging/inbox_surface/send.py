@@ -64,6 +64,7 @@ Decision notes:
 from __future__ import annotations
 import json
 import time
+from functools import partial
 from typing import Any
 from uuid import NAMESPACE_URL, uuid4, uuid5
 from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors, is_group_id_segment, is_own_user_uri
@@ -104,6 +105,7 @@ from mobe.core.app.application.messaging.inbox_surface.send_receipts import (
 from mobe.core.app.application.messaging.inbox_surface.send_targets.user import (
     accepts_owner_copy,
     push_owner_copy,
+    push_recorded_uid_message,
     push_recorded_user_message,
     send_to_user_target,
 )
@@ -247,7 +249,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
             unsupported = [
                 target
                 for target in requested_targets
-                if not (is_user_target(target) and is_own_user_uri(target, self.owner))
+                if target != local_uid and not (is_user_target(target) and is_own_user_uri(target, self.owner))
             ]
             if unsupported:
                 raise DaemonRequestError(
@@ -407,9 +409,13 @@ class _MessageSendMixin(_SendReceiptsMixin):
             agent_key = f"{operation_id}:{target}:{index}"
             message_id = str(uuid5(NAMESPACE_URL, f"mobe:send:{agent_key}"))
             replay = self._replay_delivery(message_id, target=target)
+            push_copy = (
+                partial(push_recorded_uid_message, replay=replay is not None)
+                if local_uid else push_recorded_user_message
+            )
             if replay is not None:
-                if push_to_owner and replay["accepted"]:
-                    replay.update(push_recorded_user_message(
+                if user_queued and replay["accepted"]:
+                    replay.update(push_copy(
                         self, caller=caller, target=target, operation_id=operation_id,
                         message_id=message_id, source=source, text=text,
                         conversation=conversation, resources=resources,
@@ -487,6 +493,8 @@ class _MessageSendMixin(_SendReceiptsMixin):
                 ),
             )
             if local_uid:
+                if self._bound_inbox_uid() != local_uid.removeprefix("user:"):
+                    raise DaemonRequestError(ipc_errors.TARGET_UNRESOLVED, "local user binding changed")
                 registration = self._local_delivery.register_actor(local_uid)
                 try:
                     result = self._inbox.submit(message)
@@ -552,13 +560,13 @@ class _MessageSendMixin(_SendReceiptsMixin):
                     ),
                     **({"code": code} if code else {}),
                     **(
-                        push_recorded_user_message(
+                        push_copy(
                             self, caller=caller, target=target,
                             operation_id=operation_id, message_id=message.message_id,
                             source=source, text=text, conversation=conversation,
                             resources=resources,
                         )
-                        if push_to_owner and result.accepted
+                        if user_queued and result.accepted
                         else {}
                     ),
                     # queued=True means neither direct delivery nor a
