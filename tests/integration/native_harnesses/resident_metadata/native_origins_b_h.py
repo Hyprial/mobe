@@ -448,4 +448,5 @@ NATIVE_ORIGINS_PART = {
     "core/edge/api/request_catalog/identity/binding/device.py": ("resident", ("new-module: local operator device status and approval methods",)),
     "core/app/composition/cell_delivery/receiver/selection.py": ("resident", ("new-module: apply paired owner votes to the first UC08 receiving selection",)),
     "core/app/composition/cell_delivery/records.py": ("resident", ("new-module: persist and verify owner device events in User Cell homes",)),
+    "core/app/application/netendpoints/gateway_pass.py": ("resident", ("new-module: withdraw model-gateway providers when their grant ends (D4 slice 5)",)),
 }
