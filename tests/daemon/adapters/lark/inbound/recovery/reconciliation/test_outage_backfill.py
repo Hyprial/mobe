@@ -12,7 +12,7 @@ from mobe.kernel import Logger
 from ..support import NOW_MS, actor as actor, inbound_message, make_adapter
 
 
-def restart(adapter, lark, harness, routes, now_ms, logger=None):
+def restart(adapter, lark, harness, routes, now_ms, logger=None, *, actor_host):
     path = adapter._state.path
     adapter.close()
     return LarkAdapter(
@@ -20,14 +20,14 @@ def restart(adapter, lark, harness, routes, now_ms, logger=None):
         channel_actor_id=adapter._channel_actor_id, logger=logger,
         utcnow=lambda: datetime.fromtimestamp(now_ms / 1000, UTC),
         org_context_path=path.parent / "org-context.md",
-    )
+    actor_host=actor_host)
 
 
-def prepare(tmp_path, actor, *, gap=59 * 60_000, logger=None):
+def prepare(tmp_path, actor, *, gap=59 * 60_000, logger=None, actor_host):
     before = NOW_MS - gap
     adapter, lark, harness, routes = make_adapter(
         tmp_path, actor, utcnow=lambda: datetime.fromtimestamp(before / 1000, UTC)
-    )
+    , actor_host=actor_host)
     assert adapter.handle_inbound(inbound_message(
         "before", chat_type="p2p", create_time=str(before)
     )).status == "forwarded"
@@ -35,12 +35,12 @@ def prepare(tmp_path, actor, *, gap=59 * 60_000, logger=None):
         inbound_message(name, create_time=str(before + offset))
         for name, offset in (("third", 180_000), ("first", 60_000), ("second", 120_000))
     )
-    adapter = restart(adapter, lark, harness, routes, NOW_MS, logger)
+    adapter = restart(adapter, lark, harness, routes, NOW_MS, logger, actor_host=actor_host)
     return adapter, lark, harness
 
 
-def test_cold_start_backfills_entire_59_minute_gap_in_create_time_order(tmp_path, actor):
-    adapter, lark, harness = prepare(tmp_path, actor)
+def test_cold_start_backfills_entire_59_minute_gap_in_create_time_order(tmp_path, actor, actor_host):
+    adapter, lark, harness = prepare(tmp_path, actor, actor_host=actor_host)
     try:
         report = adapter.reconcile_recent(now_ms=NOW_MS)
         assert report.forwarded == 3
@@ -51,8 +51,8 @@ def test_cold_start_backfills_entire_59_minute_gap_in_create_time_order(tmp_path
         adapter.close()
 
 
-def test_live_event_cannot_overtake_cold_start_backfill(tmp_path, actor):
-    adapter, _lark, harness = prepare(tmp_path, actor)
+def test_live_event_cannot_overtake_cold_start_backfill(tmp_path, actor, actor_host):
+    adapter, _lark, harness = prepare(tmp_path, actor, actor_host=actor_host)
     try:
         assert adapter.handle_inbound(inbound_message(
             "live", chat_type="p2p", create_time=str(NOW_MS)
@@ -64,8 +64,8 @@ def test_live_event_cannot_overtake_cold_start_backfill(tmp_path, actor):
         adapter.close()
 
 
-def test_reconnect_fences_live_before_sweep_is_scheduled(tmp_path, actor):
-    adapter, lark, harness, _routes = make_adapter(tmp_path, actor)
+def test_reconnect_fences_live_before_sweep_is_scheduled(tmp_path, actor, actor_host):
+    adapter, lark, harness, _routes = make_adapter(tmp_path, actor, actor_host=actor_host)
     adapter._utcnow = lambda: datetime.fromtimestamp((NOW_MS - 59 * 60_000) / 1000, UTC)
     adapter.handle_inbound(inbound_message("before", chat_type="p2p", create_time=str(NOW_MS - 59 * 60_000)))
     adapter._utcnow = lambda: datetime.fromtimestamp(NOW_MS / 1000, UTC)
@@ -78,8 +78,8 @@ def test_reconnect_fences_live_before_sweep_is_scheduled(tmp_path, actor):
         adapter.close()
 
 
-def test_live_waits_for_concurrent_history_sweep(tmp_path, actor):
-    adapter, lark, harness = prepare(tmp_path, actor)
+def test_live_waits_for_concurrent_history_sweep(tmp_path, actor, actor_host):
+    adapter, lark, harness = prepare(tmp_path, actor, actor_host=actor_host)
     entered, release = threading.Event(), threading.Event()
     original = lark.list_chat_messages
 
@@ -104,8 +104,8 @@ def test_live_waits_for_concurrent_history_sweep(tmp_path, actor):
         adapter.close()
 
 
-def test_incomplete_history_holds_live_and_does_not_advance_checkpoint(tmp_path, actor):
-    adapter, lark, harness = prepare(tmp_path, actor)
+def test_incomplete_history_holds_live_and_does_not_advance_checkpoint(tmp_path, actor, actor_host):
+    adapter, lark, harness = prepare(tmp_path, actor, actor_host=actor_host)
     lark.history["oc_dm"] = LarkHistoryBatch(lark.history["oc_dm"], complete=False)
     try:
         before = adapter._state.chat_observed_ms("oc_dm")
@@ -118,8 +118,8 @@ def test_incomplete_history_holds_live_and_does_not_advance_checkpoint(tmp_path,
         adapter.close()
 
 
-def test_equal_timestamp_reply_follows_parent(tmp_path, actor):
-    adapter, lark, harness = prepare(tmp_path, actor)
+def test_equal_timestamp_reply_follows_parent(tmp_path, actor, actor_host):
+    adapter, lark, harness = prepare(tmp_path, actor, actor_host=actor_host)
     parent = inbound_message("z_parent", create_time=str(NOW_MS - 1000))
     child = replace(parent, message_id="a_child", event_id="child", reply_to="z_parent")
     lark.history["oc_dm"] = (child, parent)
@@ -130,11 +130,11 @@ def test_equal_timestamp_reply_follows_parent(tmp_path, actor):
         adapter.close()
 
 
-def test_frozen_submission_joins_history_order_after_restart(tmp_path, actor):
+def test_frozen_submission_joins_history_order_after_restart(tmp_path, actor, actor_host):
     before = NOW_MS - 59 * 60_000
     adapter, lark, harness, routes = make_adapter(
         tmp_path, actor, utcnow=lambda: datetime.fromtimestamp(before / 1000, UTC)
-    )
+    , actor_host=actor_host)
     adapter.handle_inbound(inbound_message("before", chat_type="p2p", create_time=str(before)))
     original = harness.send_request
 
@@ -151,7 +151,7 @@ def test_frozen_submission_joins_history_order_after_restart(tmp_path, actor):
         inbound_message("second", create_time=str(before + 120_000)),
         inbound_message("first", create_time=str(before + 60_000)),
     )
-    adapter = restart(adapter, lark, harness, routes, NOW_MS)
+    adapter = restart(adapter, lark, harness, routes, NOW_MS, actor_host=actor_host)
     try:
         adapter.handle_inbound(inbound_message("live", chat_type="p2p", create_time=str(NOW_MS)))
         assert [r.message_id for r in harness.requests] == ["before", "first", "second", "third", "live"]
@@ -160,11 +160,11 @@ def test_frozen_submission_joins_history_order_after_restart(tmp_path, actor):
         adapter.close()
 
 
-def test_max_lookback_emits_truncation_and_sweep_counts(tmp_path, actor):
+def test_max_lookback_emits_truncation_and_sweep_counts(tmp_path, actor, actor_host):
     import json
 
     logger = Logger(tmp_path / "logs", component="test", name="backfill")
-    adapter, lark, harness = prepare(tmp_path, actor, gap=25 * 3600_000, logger=logger)
+    adapter, lark, harness = prepare(tmp_path, actor, gap=25 * 3600_000, logger=logger, actor_host=actor_host)
     lark.history["oc_dm"] += (inbound_message("recent", create_time=str(NOW_MS - 1000)),)
     try:
         report = adapter.reconcile_recent(now_ms=NOW_MS)
@@ -190,11 +190,11 @@ def test_max_lookback_emits_truncation_and_sweep_counts(tmp_path, actor):
 
 
 def test_hung_history_holds_only_that_chat_and_other_chats_keep_flowing(
-    tmp_path, actor,
+    tmp_path, actor, actor_host,
 ):
     adapter, lark, harness, routes = make_adapter(
         tmp_path, actor, inline_backfill_budget=1.0,
-    )
+    actor_host=actor_host)
     routes.bindings["lark:oc_chat2:oc_chat2"] = actor
     assert adapter.handle_inbound(inbound_message(
         "before", chat_type="p2p", create_time=str(NOW_MS - 60_000)
@@ -233,11 +233,11 @@ def test_hung_history_holds_only_that_chat_and_other_chats_keep_flowing(
 
 
 def test_paused_chat_resumes_in_order_after_backfill_completes(
-    tmp_path, actor,
+    tmp_path, actor, actor_host,
 ):
     adapter, lark, harness, _routes = make_adapter(
         tmp_path, actor, inline_backfill_budget=1.0,
-    )
+    actor_host=actor_host)
     adapter._utcnow = lambda: datetime.fromtimestamp(NOW_MS / 1000, UTC)
     release = threading.Event()
     original = lark.list_chat_messages
@@ -288,8 +288,8 @@ def test_paused_chat_resumes_in_order_after_backfill_completes(
         adapter.close()
 
 
-def test_sweep_window_anchors_to_last_reconciled_point_not_live_watermark(tmp_path, actor):
-    adapter, lark, harness, _routes = make_adapter(tmp_path, actor)
+def test_sweep_window_anchors_to_last_reconciled_point_not_live_watermark(tmp_path, actor, actor_host):
+    adapter, lark, harness, _routes = make_adapter(tmp_path, actor, actor_host=actor_host)
     t = NOW_MS
 
     def at(ms: int) -> None:

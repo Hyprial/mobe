@@ -18,7 +18,7 @@ from mobe.kernel import ipc_errors
 
 
 @pytest.mark.parametrize("native_failure", [False, True], ids=["delivered-notice", "failed-notice"])
-def test_unknown_notice_attempt_survives_audit_eviction_clock_and_rebuild(make_rig, monkeypatch, native_failure):
+def test_unknown_notice_attempt_survives_audit_eviction_clock_and_rebuild(make_rig, monkeypatch, native_failure, actor_host):
     rig = make_rig(phase="before-commit")
     attempts = []
     original_reply = rig.platform.reply
@@ -40,7 +40,7 @@ def test_unknown_notice_attempt_survives_audit_eviction_clock_and_rebuild(make_r
     assert all(row.message_id != rig.message.message_id for row in state.dead_letters())
     later = rig.adapter._utcnow() + timedelta(hours=2)
     rig.adapter.close()
-    rig.adapter = LarkAdapter(state=LarkStateStore(rig.state_path), lark=rig.platform, harness=_Harness(rig.short_socket), routes=rig.routes, channel_actor_id="adapter:lark:test", logger=rig.logs, org_context_path=rig.root / "no-context", transient_retry_budget=0, utcnow=lambda: later)
+    rig.adapter = LarkAdapter(state=LarkStateStore(rig.state_path), lark=rig.platform, harness=_Harness(rig.short_socket), routes=rig.routes, channel_actor_id="adapter:lark:test", logger=rig.logs, org_context_path=rig.root / "no-context", transient_retry_budget=0, utcnow=lambda: later, actor_host=actor_host)
     original_handle = rig.app._timed_handle
     def still_unknown(_method, _params):
         raise ipc_errors.DaemonRequestError(ipc_errors.DAEMON_ERROR, "still unconfirmed")

@@ -77,7 +77,7 @@ def test_wait_readable_handles_closed_descriptor() -> None:
 
 
 def test_sdk_log_noise_on_stdout_does_not_break_the_ready_signal(
-    tmp_path: Path,
+    tmp_path: Path, actor_host,
 ) -> None:
     """SDK-style non-JSON log lines on stdout precede the ready signal; the
     adapter must still come online (the signal travels on a dedicated fd)."""
@@ -99,7 +99,7 @@ def test_sdk_log_noise_on_stdout_does_not_break_the_ready_signal(
             time.sleep(0.05)
         """,
     )
-    process = _launcher(tmp_path, script).start(_gateway())
+    process = _launcher(tmp_path, script, actor_host=actor_host).start(_gateway())
     try:
         assert process.running
     finally:
@@ -141,7 +141,7 @@ def test_sdk_log_noise_on_stdout_does_not_break_the_ready_signal(
 
 
 def test_sdk_log_flood_on_stdout_cannot_block_the_ready_signal(
-    tmp_path: Path,
+    tmp_path: Path, actor_host,
 ) -> None:
     """Stress probe: the worker floods stdout with ~2k SDK-style log lines
     (~152KB, well beyond the 64KB pipe buffer) before signaling. Without the
@@ -185,7 +185,7 @@ def test_sdk_log_flood_on_stdout_cannot_block_the_ready_signal(
     # The budget only bounds how long a genuinely broken drainer takes to
     # fail; it is not the assertion.  Sized well above the load-amplified
     # startup path so a busy host cannot turn this into a false failure.
-    launcher = _launcher(tmp_path, script, startup_timeout=30.0)
+    launcher = _launcher(tmp_path, script, startup_timeout=30.0, actor_host=actor_host)
     process = launcher.start(_gateway())
     try:
         assert process.running
@@ -203,7 +203,7 @@ def test_sdk_log_flood_on_stdout_cannot_block_the_ready_signal(
         assert stdout is not None and stdout.closed
 
 
-def test_worker_that_never_signals_fails_by_timeout(tmp_path: Path) -> None:
+def test_worker_that_never_signals_fails_by_timeout(tmp_path: Path, actor_host) -> None:
     """A worker that stays alive but never sends a ready signal must fail the
     start by timeout; the launcher must not wait forever."""
 
@@ -217,19 +217,19 @@ def test_worker_that_never_signals_fails_by_timeout(tmp_path: Path) -> None:
             time.sleep(0.05)
         """,
     )
-    launcher = _launcher(tmp_path, script, startup_timeout=0.3)
+    launcher = _launcher(tmp_path, script, startup_timeout=0.3, actor_host=actor_host)
     started = time.monotonic()
     with pytest.raises(AdapterStartError, match="did not become online"):
         launcher.start(_gateway())
     assert time.monotonic() - started < 5.0
 
 
-def test_worker_exiting_without_a_signal_fails_immediately(tmp_path: Path) -> None:
+def test_worker_exiting_without_a_signal_fails_immediately(tmp_path: Path, actor_host) -> None:
     """EOF on the ready channel (worker crashed before signaling) is a startup
     failure, not a hang until the timeout."""
 
     script = _write(tmp_path, "raise SystemExit(3)\n")
-    launcher = _launcher(tmp_path, script, startup_timeout=30.0)
+    launcher = _launcher(tmp_path, script, startup_timeout=30.0, actor_host=actor_host)
     started = time.monotonic()
     with pytest.raises(AdapterStartError, match="failed before becoming online"):
         launcher.start(_gateway())
@@ -237,7 +237,7 @@ def test_worker_exiting_without_a_signal_fails_immediately(tmp_path: Path) -> No
 
 
 def test_failed_start_closes_control_socket_when_child_exits_after_ready(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, actor_host,
 ) -> None:
     import mobe.core.edge.adapters.platform.lark.worker.process as runtime
 
@@ -246,7 +246,7 @@ def test_failed_start_closes_control_socket_when_child_exits_after_ready(
         os.write(int(os.environ["MOBE_LARK_READY_FD"]),
                  json.dumps({"status": "online", "name": sys.argv[1]}).encode() + b"\\n")
     """)
-    launcher = _launcher(tmp_path, script, startup_timeout=5.0)
+    launcher = _launcher(tmp_path, script, startup_timeout=5.0, actor_host=actor_host)
     exited = threading.Event()
     read_ready = runtime._read_ready
     spawn = launcher.spawn
@@ -281,7 +281,7 @@ def test_failed_start_closes_control_socket_when_child_exits_after_ready(
 
 
 def test_worker_self_exit_releases_stdout_pipe_while_process_is_held(
-    tmp_path: Path,
+    tmp_path: Path, actor_host,
 ) -> None:
     """The resident-daemon shape: the launcher result is held for health
     tracking long after the child exits ON ITS OWN, and stop() is never
@@ -309,7 +309,7 @@ def test_worker_self_exit_releases_stdout_pipe_while_process_is_held(
         sys.exit(0)
         """,
     )
-    launcher = _launcher(tmp_path, script, startup_timeout=5.0)
+    launcher = _launcher(tmp_path, script, startup_timeout=5.0, actor_host=actor_host)
     process = launcher.start(_gateway())
     try:
         script.with_suffix(".exit").touch()
@@ -330,7 +330,7 @@ def test_worker_self_exit_releases_stdout_pipe_while_process_is_held(
 
 
 def test_non_json_bytes_on_the_ready_channel_are_an_invalid_signal(
-    tmp_path: Path,
+    tmp_path: Path, actor_host,
 ) -> None:
     """Anything non-JSON on the dedicated ready channel means a broken worker;
     fail fast instead of skipping lines."""
@@ -345,13 +345,13 @@ def test_non_json_bytes_on_the_ready_channel_are_an_invalid_signal(
             time.sleep(0.05)
         """,
     )
-    launcher = _launcher(tmp_path, script, startup_timeout=5.0)
+    launcher = _launcher(tmp_path, script, startup_timeout=5.0, actor_host=actor_host)
     with pytest.raises(AdapterStartError, match="invalid ready signal"):
         launcher.start(_gateway())
 
 
 def test_readiness_programming_error_is_visible_and_reaps_the_child(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, actor_host,
 ) -> None:
     class Process:
         stdout = None
@@ -389,7 +389,7 @@ def test_readiness_programming_error_is_visible_and_reaps_the_child(
         name="lark-test",
         ready_fd=ready_read,
         startup_timeout=0.1,
-    )
+    actor_host=actor_host)
     try:
         assert worker.wait_ready(1.0) == ERROR
         worker._ready_thread.join(timeout=1.0)
@@ -401,7 +401,7 @@ def test_readiness_programming_error_is_visible_and_reaps_the_child(
     assert isinstance(errors[0], ImportError)
 
 
-def test_a_worker_that_dies_before_ready_says_why(tmp_path: Path) -> None:
+def test_a_worker_that_dies_before_ready_says_why(tmp_path: Path, actor_host) -> None:
     """allen-channel, 2026-09-26: the worker's own reason went to /dev/null
     (stderr), and `adapter start` said only "failed before becoming online";
     the real cause (tenant token 10014) needed a manual `adapter scopes authorize`."""
@@ -412,7 +412,7 @@ def test_a_worker_that_dies_before_ready_says_why(tmp_path: Path) -> None:
         "print('cannot obtain Lark tenant token (10014): app secret invalid', file=sys.stderr, flush=True)\n"
         "raise SystemExit(3)\n",
     )
-    launcher = _launcher(tmp_path, script, startup_timeout=30.0)
+    launcher = _launcher(tmp_path, script, startup_timeout=30.0, actor_host=actor_host)
     with pytest.raises(AdapterStartError) as raised:
         launcher.start(_gateway())
     message = str(raised.value)
@@ -421,7 +421,7 @@ def test_a_worker_that_dies_before_ready_says_why(tmp_path: Path) -> None:
 
 
 def test_ready_is_logged_before_start_returns_even_when_the_write_is_slow(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, actor_host
 ) -> None:
     """``adapter.ready`` is logged before readiness resolves (2026-10-07).
 
@@ -463,7 +463,7 @@ def test_ready_is_logged_before_start_returns_even_when_the_write_is_slow(
             time.sleep(0.05)
         """,
     )
-    process = _launcher(tmp_path, script).start(_gateway())
+    process = _launcher(tmp_path, script, actor_host=actor_host).start(_gateway())
     process.stop()
 
     log_path = tmp_path / "state" / "logs" / "lark-gateway.jsonl"

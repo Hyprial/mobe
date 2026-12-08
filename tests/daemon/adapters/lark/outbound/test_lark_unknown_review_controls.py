@@ -128,7 +128,7 @@ def _freeze_without_ipc(rig, monkeypatch, messages):
     assert rig.server.requests == []
 
 
-def test_pending_replay_keeps_order_and_failure_budget_survives_rebuild(make_rig, monkeypatch):
+def test_pending_replay_keeps_order_and_failure_budget_survives_rebuild(make_rig, monkeypatch, actor_host):
     from mobe.core.edge.adapters.platform.lark import LarkAdapter, LarkStateStore, HarnessReceipt
     from mobe.core.edge.adapters.platform.lark.inbound import reconcile as adapter_module
     from mobe.kernel import ipc_errors
@@ -150,7 +150,7 @@ def test_pending_replay_keeps_order_and_failure_budget_survives_rebuild(make_rig
     assert first.pending_attempted == 1 and first.forwarded == 0
     assert first.pending_remaining == 2
     rig.adapter.close()
-    rig.adapter = LarkAdapter(state=LarkStateStore(rig.state_path), lark=rig.platform, harness=Requests(), routes=rig.routes, channel_actor_id="adapter:lark:test", org_context_path=rig.root / "no-context")
+    rig.adapter = LarkAdapter(state=LarkStateStore(rig.state_path), lark=rig.platform, harness=Requests(), routes=rig.routes, channel_actor_id="adapter:lark:test", org_context_path=rig.root / "no-context", actor_host=actor_host)
     second = rig.adapter.reconcile_recent()
     assert second.pending_attempted == 1 and second.forwarded == 0
     assert second.pending_remaining == 2 and second.retryable_errors

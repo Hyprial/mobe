@@ -155,7 +155,7 @@ class _Routes:
 
 
 def test_lark_reconcile_after_lost_daemon_response_creates_one_durable_message(
-    tmp_path: Path,
+    tmp_path: Path, actor_host,
 ) -> None:
     transport = _LoopbackTransport()
     inbox = InboxService(tmp_path / "inbox.sqlite3", transport)
@@ -197,7 +197,7 @@ def test_lark_reconcile_after_lost_daemon_response_creates_one_durable_message(
             harness=_Harness(app.socket_path),
             routes=_Routes(target),
             channel_actor_id="adapter:lark:test",
-        )
+        actor_host=actor_host)
         outcome = first.handle_inbound(message)
         assert outcome.status == "error"
 
@@ -207,7 +207,7 @@ def test_lark_reconcile_after_lost_daemon_response_creates_one_durable_message(
             harness=_Harness(app.socket_path),
             routes=_Routes(target),
             channel_actor_id="adapter:lark:test",
-        )
+        actor_host=actor_host)
         report = recovered.reconcile_recent(
             lookback_seconds=900, now_ms=1_720_000_005_000
         )
