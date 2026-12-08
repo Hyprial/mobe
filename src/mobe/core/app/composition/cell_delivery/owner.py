@@ -121,6 +121,9 @@ class OwnerDeviceDelivery:
         registry = self.registry_for()
         if registry.identity != self.runtime.identity or not self._installed():
             raise HandoffError("serving device generation changed")
+        return self.receiver_for_registry(registry, permit)
+
+    def receiver_for_registry(self, registry, permit=None):
         return DeviceReceiver(
             self.device,
             registry,
@@ -163,9 +166,14 @@ class OwnerDeviceDelivery:
         before = (replace(cell, revision=expect_revision,
                           params={k: v for k, v in cell.params.items() if k != "user.delivery"})
                   if replay else cell)
-        self.receiver.check_initial(before, policy, expect_revision=expect_revision, approvals=approvals)
-        selected = cell if replay else self.runtime.update(
-            cell.cell_id, params={**cell.params, "user.delivery": policy.document()}, expect_revision=expect_revision,
+        return self.commit_initial(cell, before, self.receiver, policy, approvals, expect_revision=expect_revision)
+
+    def commit_initial(self, cell, before, receiver, policy, approvals, *, expect_revision, pairing_fingerprint=None):
+        receiver.check_initial(before, policy, expect_revision=expect_revision, approvals=approvals,
+                               pairing_fingerprint=pairing_fingerprint)
+        selected = cell if cell.revision == expect_revision + 1 else self.runtime.update(
+            cell.cell_id, members=before.members, params={**cell.params, "user.delivery": policy.document()},
+            expect_revision=expect_revision,
         )
         self.journal.install(policy.document(), (), local_key_id=approvals[self.device]["keyId"])
         return selected
