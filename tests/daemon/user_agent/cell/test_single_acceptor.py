@@ -81,7 +81,7 @@ def _request(owner: str, key: str = "so-1") -> UserDeliveryRequest:
 def _wait_receipt(actor: UserDeliveryActor, attempt: str, timeout: float = 3.0) -> Any:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        receipt = actor.receipt(attempt)
+        receipt = actor.receipt(attempt, sender=SENDER)
         if receipt is not None:
             return receipt
         time.sleep(0.005)
@@ -197,7 +197,7 @@ def test_own_owner_without_target_gives_no_receipt_and_no_push(
     try:
         actor.admit(_request(app.owner))
         _settle(actor)
-        assert actor.receipt("so-1") is None
+        assert actor.receipt("so-1", sender=SENDER) is None
     finally:
         assert actor.close(3)
 
@@ -217,7 +217,7 @@ def test_foreign_owner_gives_no_receipt_and_no_push_even_with_targets(
     try:
         actor.admit(_request("bob"))
         _settle(actor)
-        assert actor.receipt("so-1") is None
+        assert actor.receipt("so-1", sender=SENDER) is None
     finally:
         assert actor.close(3)
 
