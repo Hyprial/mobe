@@ -7,7 +7,7 @@
 #   answer is checked by the same rules as stdin (non-empty, at most
 #   OWNER_SECRET_CAP_BYTES UTF-8 bytes, no line break).
 # - The worker-shell refusal runs before any request and before reading stdin,
-#   for every command here.
+#   for every command here, ``--subscription`` included.
 # - The shared helpers stay in ``agent/provider/commands.py``: moving them would
 #   add a new dynamic-method row to the daemon-request architecture baseline,
 #   which may only shrink.  ``mobe agent provider`` stays until the
@@ -24,11 +24,15 @@ import typer
 from mobe.cli.commands.agent.provider.commands import (
     OWNER_SECRET_CAP_BYTES,
     read_owner_secret,
+    refuse_owner_key_in_worker_shell,
     run_owner_key_request,
 )
 from mobe.cli.commands.common.groups import group
+from mobe.cli.commands.common.services import get_services
 from mobe.cli.output import confirm
 from mobe.error import codes
+
+from . import signin
 
 provider_app = group(help="Manage model service accounts and keys.", no_args_is_help=True)
 
@@ -92,20 +96,38 @@ def login(
     from_stdin: bool = typer.Option(
         False, "--stdin", help="Read one API key line from non-interactive stdin."
     ),
+    subscription: bool = typer.Option(
+        False,
+        "--subscription",
+        help="Sign in to a subscription account; shows a link and a code and waits.",
+    ),
     json_output: bool = typer.Option(False, "--json", help="Print the result as JSON."),
 ) -> None:
-    """Add an API key from a hidden prompt or from one stdin line with --stdin."""
+    """Add an API key (hidden prompt or --stdin) or sign in to a subscription."""
 
-    run_owner_key_request(
-        "user.provider.login",
-        lambda services: {
-            "provider": provider,
-            "kind": "api-key",
-            "secret": _read_key(services, provider, from_stdin=from_stdin),
-        },
-        lambda data: f"{data['provider']} {data['state']}",
-        json_output,
-    )
+    if not subscription:
+        run_owner_key_request(
+            "user.provider.login",
+            lambda services: {
+                "provider": provider,
+                "kind": "api-key",
+                "secret": _read_key(services, provider, from_stdin=from_stdin),
+            },
+            lambda data: f"{data['provider']} {data['state']}",
+            json_output,
+        )
+        return
+    services = get_services()
+
+    def operation() -> Any:
+        refuse_owner_key_in_worker_shell(services)
+        if from_stdin:
+            raise services.CliError(
+                codes.INVALID_ARGUMENT, "--subscription signs in on a web page; --stdin is for API keys"
+            )
+        return signin.run_subscription_login(services, provider, json_output=json_output)
+
+    services.runtime.execute(operation, json_output=json_output)
 
 
 @provider_app.command("logout")

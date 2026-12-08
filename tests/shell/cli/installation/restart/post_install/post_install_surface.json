@@ -162,7 +162,7 @@
     "mobe.kernel.impl.contracts.daemon.daemon_launch",
     "mobe.kernel.impl.contracts.ports"
   ],
-  "primedModuleCount": 460,
+  "primedModuleCount": 461,
   "primedModules": [
     "mobe",
     "mobe.biz",
@@ -286,6 +286,7 @@
     "mobe.cli.commands.profile.commands",
     "mobe.cli.commands.provider",
     "mobe.cli.commands.provider.commands",
+    "mobe.cli.commands.provider.signin",
     "mobe.cli.commands.routine",
     "mobe.cli.commands.routine.commands",
     "mobe.cli.commands.service",
