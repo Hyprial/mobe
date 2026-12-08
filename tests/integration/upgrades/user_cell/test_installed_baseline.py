@@ -3,6 +3,7 @@
 import json
 import sqlite3
 from contextlib import closing
+from dataclasses import replace
 
 import pytest
 
@@ -12,7 +13,7 @@ from mobe.core.domain.messaging.user_delivery.actor import UserDeliveryActor
 from mobe.core.domain.messaging.user_delivery.receiver import ReceiverUserDelivery
 from mobe.core.edge.adapters.storage.user_delivery.ledger import UserDeliveryLedger
 from mobe.core.runtime.ports.interface import UserDeliveryRequest
-from mobe.core.engine import AdmissionResult
+from mobe.core.edge.adapters.transport.user_delivery.interface import ZenohUserDeliveryEndpoint, ZenohUserDeliveryTransport
 from mobe.kernel import ipc_errors
 from tests.support.golden.app import FROZEN_MS, golden_daemon as golden_daemon
 from tests.support.user_cell.serving import selected_peer as selected_peer
@@ -73,14 +74,23 @@ def test_uid_relay_cannot_repeat_the_frozen_display_name_delivery(selected_peer,
         owner_receipt=lambda value: user.original_owner_copy(app, value),
     )
     actor = UserDeliveryActor(receiver, actor_host=actor_host)
+    endpoint = ZenohUserDeliveryEndpoint(selected_peer.net, actor, keys=selected_peer.keys)
+    transport = ZenohUserDeliveryTransport(selected_peer.net, keys=selected_peer.keys, receipt_timeout=1)
     try:
-        assert actor.admit(request) is AdmissionResult.ACCEPTED
+        retired = replace(request, owner=original["target"].removeprefix("user:"))
+        assert transport.deliver(retired).code == ipc_errors.USER_DELIVERY_TIMEOUT
+        reply = transport.deliver(request)
+        assert not reply.accepted and not reply.definitely_not_sent
+        assert reply.native_message_id is None and reply.code == ipc_errors.SUBMIT_OUTCOME_UNKNOWN
+        historical = ledger.by_message_id(original["messageId"])
+        assert historical is not None and historical.code == sample["receipt"]["code"]
+        assert selected_peer.gateway.count() == 0
+        assert path.read_bytes() == frozen
+
+        fresh = replace(request, message_id="m-new-uid", idempotency_key="new-uid")
+        delivered = transport.deliver(fresh)
+        assert delivered.accepted and delivered.native_message_id == "posted-1"
+        assert transport.deliver(fresh) == replace(delivered, duplicate=True)
+        assert selected_peer.gateway.count() == 1
     finally:
-        assert actor.close(5)
-    reply = actor.receipt("recovery", sender=request.sender)
-    assert reply is not None and not reply.accepted and not reply.definitely_not_sent
-    assert reply.native_message_id is None and reply.code == ipc_errors.SUBMIT_OUTCOME_UNKNOWN
-    historical = ledger.by_message_id(original["messageId"])
-    assert historical is not None and historical.code == sample["receipt"]["code"]
-    assert path.read_bytes() == frozen
-    assert selected_peer.gateway.count() == 0
+        endpoint.close()
