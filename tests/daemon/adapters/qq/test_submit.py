@@ -6,7 +6,7 @@ import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
-from mobe.core.edge.adapters.platform.contracts import (
+from mobe.core.runtime.ports.platform import (
     AudienceSnapshot,
     ChatRef,
     NativeSubmissionOutcome,
@@ -314,7 +314,7 @@ def test_reconcile_keeps_ambiguous_outcome_unknown_without_http(tmp_path: Path) 
 
 def test_resolve_rejects_proactive_send_and_foreign_scope(tmp_path: Path) -> None:
     async def scenario() -> None:
-        from mobe.core.edge.adapters.platform.contracts import AuthorizedChatTarget
+        from mobe.core.runtime.ports.platform import AuthorizedChatTarget
 
         async with SubmitEnv(tmp_path) as env:
             runtime = await env.build()
@@ -328,7 +328,7 @@ def test_resolve_rejects_proactive_send_and_foreign_scope(tmp_path: Path) -> Non
                 None,
                 None,
             )
-            from mobe.core.edge.adapters.platform.contracts import AdapterInstanceRef
+            from mobe.core.runtime.ports.platform import AdapterInstanceRef
 
             foreign_instance = AdapterInstanceRef(
                 "qq-9",

@@ -10,7 +10,7 @@ from typing import Awaitable, Callable
 
 import websockets
 
-from mobe.core.edge.adapters.platform.contracts import (
+from mobe.core.runtime.ports.platform import (
     AdapterInstanceRef,
     CustodyReceipt,
     frozen_json_digest_v1,

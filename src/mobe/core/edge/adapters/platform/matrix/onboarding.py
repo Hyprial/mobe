@@ -6,7 +6,7 @@ import hashlib
 import time
 from collections.abc import Mapping
 
-from ..contracts import (
+from mobe.core.runtime.ports import (
     AdapterInstanceRef,
     CapabilityFactV1,
     CapabilitySnapshot,

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from mobe.core.edge.adapters.platform.contracts import (
+from mobe.core.runtime.ports.platform import (
     AttachmentBlock,
     HydratedEvent,
     TextBlock,
@@ -59,7 +59,7 @@ def test_normalize_fails_closed_on_wrong_scope_bounds_secrets_and_missing_ids(
 
 
 def test_render_materializes_exact_driver_reply_and_single_media_send_operation() -> None:
-    from mobe.core.edge.adapters.platform.contracts import (
+    from mobe.core.runtime.ports.platform import (
         AttachmentHandle,
         ChatReplyIntent,
         IntentPayload,

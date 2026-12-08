@@ -2,6 +2,14 @@
 
 Native provider modules are imported only from this process after token receipt
 and session-lock acquisition.  Daemon-side modules never resolve the entrypoint.
+
+Decision block — the process root lives in the app layer (boundary slice B2,
+2026-12-08): this module keeps no ``__main__`` and creates no actor host.  It
+takes the custody of its one actor host from the caller, so the platform worker
+does not import the app layer.  The process command is assembled by
+``mobe.core.app.composition.platform_workers.whatsapp``, which imports the
+driver factory and this ``run``.  The host is still resolved after the token and
+the sockets are read, and it is still shut down in the same ``finally`` order.
 """
 
 from __future__ import annotations
@@ -11,14 +19,13 @@ import os
 import signal
 import socket
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING, Protocol
 from urllib.parse import urlsplit
 
-from mobe.core.app.actor_custody import ActorHostCustody
-
-from .control import AdapterControlIoOwner
-from .daemon_link import AdapterDaemonLink
+from .daemon_link import AdapterControlIoOwner, AdapterDaemonLink
 from .process import (
     CONTROL_FD_ENV_VAR,
     READY_FD_ENV_VAR,
@@ -32,6 +39,18 @@ from .wire import (
     build_ready_frame,
     send_worker_frame,
 )
+
+if TYPE_CHECKING:
+    from mobe.kernel import ActorHost
+
+
+class _HostCustody(Protocol):
+    """Custody of the one actor host this child process uses."""
+
+    @property
+    def host(self) -> ActorHost: ...
+
+    def shutdown(self, timeout: float = 5.0) -> bool: ...
 
 
 def _inherited_socket(name: str) -> socket.socket:
@@ -104,12 +123,17 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def main(argv: list[str] | None = None, *, factory=None) -> int:
-    """Run around a provider factory statically imported by the child command.
+def run(
+    argv: list[str] | None,
+    *,
+    factory: Callable[[WorkerContext], object],
+    hosts: _HostCustody,
+) -> int:
+    """Run around the driver factory that the child command imports statically.
 
-    A provider entry module calls ``main(factory=create_driver)``.  The daemon
-    launches that module as a command, so no daemon-side code path can import
-    the provider or any native dependency behind it.
+    The process root calls ``run(argv, factory=create_driver, hosts=…)``.  The
+    daemon launches that root as a command, so no daemon-side code path can
+    import the native driver or any dependency behind it.
     """
 
     if not callable(factory):
@@ -125,9 +149,6 @@ def main(argv: list[str] | None = None, *, factory=None) -> int:
     shutdown = threading.Event()
     driver_box: dict[str, object] = {}
     link_box: dict[str, AdapterDaemonLink] = {}
-    # P7: this child process creates exactly one ActorHost registry; both
-    # callback owners below borrow it instead of each starting an engine.
-    hosts = ActorHostCustody(None, owner="adapter-worker-entry")
     host = hosts.host
 
     def publish_callback(payload: object) -> None:
@@ -216,7 +237,3 @@ def main(argv: list[str] | None = None, *, factory=None) -> int:
         callbacks.close()
         hosts.shutdown(5.0)
         session.release()
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

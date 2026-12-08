@@ -10,7 +10,7 @@ from email.message import Message
 from email.parser import BytesParser
 from email.utils import getaddresses, parsedate_to_datetime
 
-from ..contracts import (
+from mobe.core.runtime.ports import (
     AdapterInstanceRef,
     AttachmentHandle,
     AudienceSnapshot,
