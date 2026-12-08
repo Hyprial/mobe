@@ -218,6 +218,7 @@
 | KP-301 | Codex 成员：被拒的 turn report 无限重试，unavailable ack 直接记为 STATUS_UNKNOWN，日志 stage 名过时 | 待修（S9 之后的回归层：重试设上限，按已发布错误码终止） |
 | KP-302 | 空闲 Codex 成员没有 doorbell，每 0.5 秒列一次待收消息（约每分钟 120 次） | 只登记，发版后排（需要成员侧 doorbell 设计） |
 | KP-303 | `test_worker_workflow_notification_stays_from_the_worker_session` 依赖执行顺序：单文件运行失败 | 只登记，不修、不阻塞 |
+| KP-304 | `test_the_import_smoke_leaves_no_bytecode_under_src` 在 CI 分片里偶发红：数整个 `src` 下 `.pyc`，同分片其他 xdist worker 并发写入（`assert 1876 == 1874`） | 只登记，发版后修（倾向：子进程前后对比文件集并排除外层 worker 写入）；遇到先重跑失败作业 |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -2727,3 +2728,15 @@
   2. 用例只替换了 `_cli_support._daemon_request`，没有安装 CLI services。生产中 `src/mobe/cli/runtime/entry.py` 在模块导入时调用 `install_services(runtime)`，所以只有同一 worker 进程里此前有测试导入过该模块，用例才转绿。
   3. 复现（intg/hc-terminal-backend `9984d2201e`，umask 0022，剔除 CLAUDE*/ANTHROPIC* 环境变量）：`-k` 单跑 1 failed；整文件 `-n 4` 为 1 failed, 28 passed；整文件 `-n 0` 也是 1 failed, 28 passed。随 S9-A 第 1 层的 19 项焦点集运行时为绿（539 passed, 1 xfailed）。
 - 负责人：hc-terminal-backend 线（只登记）。登记人：hc-next（2026-12-08，t1rd 裁定）。
+
+## KP-304 `test_the_import_smoke_leaves_no_bytecode_under_src` 在 CI 分片里偶发红：数整个 `src` 下 `.pyc`，同分片其他 xdist worker 并发写入
+
+- 现象：`tests/tooling/architecture/platform/test_windows_import_smoke.py::test_the_import_smoke_leaves_no_bytecode_under_src` 在 CI pytest 分片里失败，`assert 1876 == 1874`（`where 1876 = _pyc_under_src()`）。同一提交的其余分片、static 与 actor-turn-audit 均绿。
+- 影响：只影响 CI 读数。gate 汇总 `pytest=failure`，合并被挡到重跑为止。产品行为不受影响。
+- 规避：只重跑失败的分片作业。
+- 决定：只登记，发版后随 hc-terminal-backend 乙组进 dev 并修（t1rd 2026-12-08）。倾向修法：在子进程 import 前后各取一次 `src` 下 `.pyc` 的文件集，比较两者的差，并排除外层 pytest worker 在同一窗口里写入的文件（例如只计子进程 import 所涉模块对应的 `.pyc`，或在子进程内记录自己写出的文件）。不改为放宽计数。修复按先红后绿：用一个在窗口内往 `src` 写 `.pyc` 的并发写者注入，旧测试应红、新测试应绿；把子进程的 `-B` 去掉，新旧测试都应红。
+- 依据：
+  1. 测试在调用前后各数一次整个 `src` 下的 `.pyc`（`_pyc_under_src()`），断言两数相等。子进程以 `sys.executable -I -B` 运行，不写字节码（KP-293 的修复）。
+  2. CI 外层 pytest 不带 `PYTHONDONTWRITEBYTECODE`，本身会写字节码：失败时 before 已是 1874。分片以 `-n 4 --dist=loadfile --max-worker-restart=0` 运行，同分片其他 worker 首次 import 某模块时会在这个窗口内往 `src` 写 `.pyc`，计数因而多出。KP-293 的修复验证只在串行条件下检查过外层写入（见 KP-293「修复验证」）。
+  3. 实测：#477 合并头 `017e89dc80`，run 48088483356 的 pytest (1) 作业 `1 failed, 8597 passed, 22 skipped, 3 xfailed, 1 xpassed`，唯一失败即本条。同一 PR 合并前的头 `c66e6e4a4b` 上分片 1 为绿；该分支只改 `src/mobe/core/runtime/harness/capabilities.py`，与本测试无关。t1rd 只重跑失败作业后，pytest (1)（job 147569657013）通过，gate 转绿（2026-12-08）。
+- 负责人：hc-terminal-backend 线（发版后修）。登记人：hc-next（2026-12-08，t1rd 裁定）。
