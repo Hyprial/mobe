@@ -28,7 +28,7 @@ CLAUDE_CREDENTIAL_MISSING and PI_P2_LAUNCH_UNTRUSTED were never in this registry
 负责人 2026-12-05 批准：ORG_ACTOR_TIMEOUT joins the frozen set because the
 caller can receive it after the organization actor admits a command.
 
-Decision (t1rd ruling 2026-12-08, KP-223 gap B): MODEL_GATEWAY_PROXY_UNSUPPORTED
+owner 2026-12-08 批准（经 t1rd 转达，KP-223 gap B）：MODEL_GATEWAY_PROXY_UNSUPPORTED
 joins the frozen set; ``network.expose`` refuses a model-gateway exposure that
 would send a PROXY v2 preface, because Magpie answers such a connection with 400.
 """
