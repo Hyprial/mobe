@@ -35,7 +35,16 @@ EXPECTED_ROWS = {
 }
 
 KNOWN_MECHANISMS = frozenset(
-    {"channel", "agent_sdk", "rpc", "app_server", "extension", "python_worker", "acp"}
+    {
+        "channel",
+        "agent_sdk",
+        "rpc",
+        "app_server",
+        "extension",
+        "python_worker",
+        "acp",
+        "launch_args",
+    }
 )
 
 # Mechanism -> implementation symbols that must exist (declaration drift
@@ -57,6 +66,9 @@ MECHANISM_IMPLEMENTATIONS = {
     ],
     "python_worker": [("mobe.core.edge.adapters.harness.python_worker", "PythonHarnessProcess")],
     "acp": [("mobe.core.edge.adapters.harness.agy", "AgyAcpProcess")],
+    "launch_args": [
+        ("mobe.core.edge.adapters.harness.claude.terminal", "prepare_claude_terminal"),
+    ],
 }
 
 
@@ -160,6 +172,28 @@ def test_golden_pi_interactive_session_lifecycle_is_extension() -> None:
     assert entry is not None
     assert entry.level is SupportLevel.NATIVE
     assert entry.mechanism == "extension"
+
+
+def test_golden_cc_interactive_permission_set_is_launch_args() -> None:
+    """S9 item G (ruling R15): the member's cell policy reaches the Claude TUI
+    as launch settings. There is no acknowledgement handshake, "allow" means
+    the TUI stops asking rather than a ceiling, and a policy change restarts
+    the TUI, so the entry is degraded and names those costs."""
+
+    entry = support("claude", headless=False, capability=Capability.PERMISSION_SET)
+    assert entry is not None
+    assert entry.level is SupportLevel.DEGRADED
+    assert entry.mechanism == "launch_args"
+    assert entry.note is not None
+    for cost in ("acknowledgement", "stops asking", "restarts"):
+        assert cost in entry.note
+
+
+def test_golden_cc_headless_permission_set_stays_native_agent_sdk() -> None:
+    entry = support("claude", headless=True, capability=Capability.PERMISSION_SET)
+    assert entry is not None
+    assert entry.level is SupportLevel.NATIVE
+    assert entry.mechanism == "agent_sdk"
 
 
 def test_golden_cc_headless_exec_is_agent_sdk() -> None:
