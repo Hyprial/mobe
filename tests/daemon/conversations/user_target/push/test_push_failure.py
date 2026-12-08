@@ -15,6 +15,15 @@ from tests.support.golden.app import ADAPTER, ALPHA, OWNER_USER, golden_daemon a
 from tests.support.identity.cell_push import bind_user_agent, edit_gateway, fail_chats, install_cell, push_cell
 
 DM = "oc_dm_chat"
+PUBLIC_RECIPIENT = BOUND_TARGET
+
+
+def _expect_refusal(submit, daemon):
+    with pytest.raises(DaemonRequestError) as refused:
+        submit()
+    assert refused.value.code == ipc_errors.TARGET_UNRESOLVED
+    assert not daemon.app._inbox.pending_messages(OWNER_USER) and not daemon.app._inbox.pending_messages(BOUND_TARGET)
+    assert not daemon.gateway.calls and not daemon.user_delivery.requests
 
 
 @pytest.fixture(params=[
@@ -46,7 +55,7 @@ def _replay_after_failure(booted, target, submit, monkeypatch, failed_push):
     return original, replay, gateway.calls
 
 
-@pytest.mark.parametrize(("target", "post_count"), [(BOUND_TARGET, 1)])
+@pytest.mark.parametrize(("target", "post_count"), [(OWNER_USER, 2), (BOUND_TARGET, 1)])
 def test_replay_after_a_failed_platform_post(golden_daemon, monkeypatch, bound_sender, failed_push, target, post_count):
     booted = boot_with_bound_owner(golden_daemon, monkeypatch, user_agent=True)
     app = booted.app
@@ -56,7 +65,16 @@ def test_replay_after_a_failed_platform_post(golden_daemon, monkeypatch, bound_s
     params = {**session(ALPHA), "message": "flaky push", "summary": "flaky push", "idempotencyKey": "flaky-push"}
 
     def submit():
-        return bound_sender(app, params)
+        if target == BOUND_TARGET:
+            return bound_sender(app, params)
+        return app.handle("message.send", {**params, "to": [target]})
+
+    if target == OWNER_USER and PUBLIC_RECIPIENT != OWNER_USER:
+        with monkeypatch.context() as failing:
+            fail_chats(booted.daemon.gateway, failing, {DM: failed_push[0]})
+            _expect_refusal(submit, booted.daemon)
+        _expect_refusal(submit, booted.daemon)
+        return
 
     original, replay, calls = _replay_after_failure(booted, target, submit, monkeypatch, failed_push)
     assert [chat for chat, _, _ in calls] == [DM] * post_count
@@ -66,20 +84,18 @@ def test_replay_after_a_failed_platform_post(golden_daemon, monkeypatch, bound_s
         assert replay == original
 
 
+@pytest.mark.parametrize("retained", [True, False], ids=["retained-agent", "no-agent"])
 def test_an_exception_reading_the_user_agent_cell_answers_unavailable(
-    golden_daemon, monkeypatch
+    golden_daemon, monkeypatch, retained
 ) -> None:
-    booted = boot_with_bound_owner(golden_daemon, monkeypatch, user_agent=True)
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch, user_agent=retained)
     app = booted.app
-    bind_user_agent(app, ADAPTER)
+    if retained:
+        bind_user_agent(app, ADAPTER)
 
     def broken(*args):
         raise RuntimeError("cell index is gone")
 
-    monkeypatch.setattr(app.agents, "list", broken)
-
-    with pytest.raises(DaemonRequestError) as refused:
-        send(app, ALPHA, OWNER_USER, "broken-cell")
-    assert refused.value.code == ipc_errors.TARGET_UNRESOLVED
-    assert not app._inbox.pending_messages(BOUND_TARGET)
-    assert not booted.daemon.gateway.calls and not booted.daemon.user_delivery.requests
+    if retained:
+        monkeypatch.setattr(app.agents, "list", broken)
+    _expect_refusal(lambda: send(app, ALPHA, OWNER_USER, "broken-cell"), booted.daemon)
