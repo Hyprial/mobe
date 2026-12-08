@@ -81,8 +81,8 @@ _original_init = account_lifecycle.ServingOnboardingGateway.__init__
 
 
 def _patched_init(self, **kwargs):
-    kwargs.setdefault("profile_resolver", lambda _home: AuthProfile(ISSUER, "test-client"))
-    kwargs.setdefault("identity_factory", _ServingIdentity)
+    kwargs["profile_resolver"] = lambda _home: AuthProfile(ISSUER, "test-client")
+    kwargs["identity_factory"] = _ServingIdentity
     kwargs.setdefault(
         "provisioner",
         _FailingDevice() if os.environ.get("L2_DEVICE") == "fail" else _ControlledDevice(),
