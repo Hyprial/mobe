@@ -544,8 +544,10 @@ the record, there is no separate list.
 The declared-only methods are `conversations.recaps.list`,
 `conversations.recap.status`, `conversations.recap.request`,
 `conversations.recap.tags.add`, `conversations.unread.list`,
-`conversations.read.mark`, `conversations.title.set`, `conversations.find` and
-the `feed.*` family.
+`conversations.read.mark`, `conversations.title.set`, `conversations.find`,
+the `feed.*` and `notifications.*` families, `user.device.list`,
+`user.profile.get`, `user.profile.set`, `daemon.restart` and
+`autoupdate.history`.
 
 ## First login driven by the daemon
 

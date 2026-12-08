@@ -32603,6 +32603,356 @@
         "x-mobe-retry": "never"
       }
     },
+    "/daemon/request/autoupdate.history": {
+      "post": {
+        "operationId": "autoupdate.history",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "install-update-migration": {
+                  "description": "newest first, twenty a page",
+                  "summary": "install-update-migration",
+                  "value": {
+                    "limit": 20
+                  }
+                },
+                "latest": {
+                  "description": "only the newest entry",
+                  "summary": "latest",
+                  "value": {
+                    "limit": 1
+                  }
+                },
+                "no-history": {
+                  "description": "a home installed before history was kept",
+                  "summary": "no-history",
+                  "value": {}
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {
+                    "limit": 20
+                  },
+                  {
+                    "limit": 1
+                  },
+                  {}
+                ],
+                "properties": {
+                  "limit": {
+                    "maximum": 100,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "entries": [
+                        {
+                          "atMs": 1789914005000,
+                          "kind": "migration",
+                          "stepId": "settings-account-binding",
+                          "version": "2026.12.2"
+                        },
+                        {
+                          "atMs": 1789914000000,
+                          "kind": "auto-update",
+                          "stepId": null,
+                          "version": "2026.12.2"
+                        },
+                        {
+                          "atMs": 1789395600000,
+                          "kind": "install",
+                          "stepId": null,
+                          "version": "2026.12.1"
+                        }
+                      ]
+                    },
+                    {
+                      "entries": [
+                        {
+                          "atMs": 1789914000000,
+                          "kind": "auto-update",
+                          "stepId": null,
+                          "version": "2026.12.2"
+                        }
+                      ]
+                    },
+                    {
+                      "entries": []
+                    }
+                  ],
+                  "properties": {
+                    "entries": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "atMs": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "kind": {
+                            "enum": [
+                              "install",
+                              "auto-update",
+                              "manual-update",
+                              "migration"
+                            ]
+                          },
+                          "stepId": {
+                            "oneOf": [
+                              {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "version": {
+                            "minLength": 1,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "atMs",
+                          "kind",
+                          "stepId",
+                          "version"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "entries"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "autoupdate.history result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "field": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "maxBytes": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "maxLength": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "reason": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "unexpectedFields": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "METHOD_NOT_FOUND"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "method": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "reason": {
+                              "const": "DECLARED_ONLY"
+                            }
+                          },
+                          "required": [
+                            "method",
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.autoupdate: autoupdate.history",
+        "tags": [
+          "daemon.autoupdate"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-example-gaps": {
+          "domainErrors": "the daemon answers its own state; there is no domain refusal"
+        },
+        "x-mobe-examples": [
+          {
+            "description": "newest first, twenty a page",
+            "kind": "success",
+            "name": "install-update-migration",
+            "params": {
+              "limit": 20
+            },
+            "result": {
+              "entries": [
+                {
+                  "atMs": 1789914005000,
+                  "kind": "migration",
+                  "stepId": "settings-account-binding",
+                  "version": "2026.12.2"
+                },
+                {
+                  "atMs": 1789914000000,
+                  "kind": "auto-update",
+                  "stepId": null,
+                  "version": "2026.12.2"
+                },
+                {
+                  "atMs": 1789395600000,
+                  "kind": "install",
+                  "stepId": null,
+                  "version": "2026.12.1"
+                }
+              ]
+            }
+          },
+          {
+            "description": "only the newest entry",
+            "kind": "success",
+            "name": "latest",
+            "params": {
+              "limit": 1
+            },
+            "result": {
+              "entries": [
+                {
+                  "atMs": 1789914000000,
+                  "kind": "auto-update",
+                  "stepId": null,
+                  "version": "2026.12.2"
+                }
+              ]
+            }
+          },
+          {
+            "description": "a home installed before history was kept",
+            "kind": "empty",
+            "name": "no-history",
+            "params": {},
+            "reason": "nothing recorded yet",
+            "result": {
+              "entries": []
+            }
+          },
+          {
+            "description": "limit is at least 1",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "limit is less than 1"
+            },
+            "kind": "invalid-params",
+            "name": "zero-limit",
+            "params": {
+              "limit": 0
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": false,
+        "x-mobe-retry": "safe"
+      }
+    },
     "/daemon/request/autoupdate.status": {
       "post": {
         "operationId": "autoupdate.status",
@@ -43464,6 +43814,273 @@
         "x-mobe-mode": "unary",
         "x-mobe-mutates": false,
         "x-mobe-retry": "safe"
+      }
+    },
+    "/daemon/request/daemon.restart": {
+      "post": {
+        "operationId": "daemon.restart",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "accepted": {
+                  "description": "the daemon accepts a restart",
+                  "summary": "accepted",
+                  "value": {
+                    "idempotencyKey": "example-daemon-restart-0001"
+                  }
+                },
+                "replayed": {
+                  "description": "the same key answers the first call",
+                  "summary": "replayed",
+                  "value": {
+                    "idempotencyKey": "example-daemon-restart-0001"
+                  }
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {
+                    "idempotencyKey": "example-daemon-restart-0001"
+                  },
+                  {
+                    "idempotencyKey": "example-daemon-restart-0001"
+                  }
+                ],
+                "properties": {
+                  "idempotencyKey": {
+                    "description": "Makes a retry of this call answer the first call.",
+                    "maxLength": 128,
+                    "minLength": 22,
+                    "pattern": "^[A-Za-z0-9_-]+$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "idempotencyKey"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "operationId": "example-daemon-restart-0001",
+                      "replayed": false,
+                      "state": "accepted"
+                    },
+                    {
+                      "operationId": "example-daemon-restart-0001",
+                      "replayed": true,
+                      "state": "accepted"
+                    }
+                  ],
+                  "properties": {
+                    "operationId": {
+                      "description": "The idempotencyKey of the call.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "replayed": {
+                      "description": "True when this answer replays the first call with the same idempotencyKey.",
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "const": "accepted"
+                    }
+                  },
+                  "required": [
+                    "operationId",
+                    "replayed",
+                    "state"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "daemon.restart result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "field": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "maxBytes": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "maxLength": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "reason": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "unexpectedFields": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "METHOD_NOT_FOUND"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "method": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "reason": {
+                              "const": "DECLARED_ONLY"
+                            }
+                          },
+                          "required": [
+                            "method",
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.lifecycle: daemon.restart",
+        "tags": [
+          "daemon.lifecycle"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-example-gaps": {
+          "domainErrors": "the shape only is declared; the refusals are daemon design work",
+          "empty": "a restart is accepted or refused"
+        },
+        "x-mobe-examples": [
+          {
+            "description": "the daemon accepts a restart",
+            "kind": "success",
+            "name": "accepted",
+            "params": {
+              "idempotencyKey": "example-daemon-restart-0001"
+            },
+            "result": {
+              "operationId": "example-daemon-restart-0001",
+              "replayed": false,
+              "state": "accepted"
+            }
+          },
+          {
+            "description": "the same key answers the first call",
+            "kind": "success",
+            "name": "replayed",
+            "params": {
+              "idempotencyKey": "example-daemon-restart-0001"
+            },
+            "result": {
+              "operationId": "example-daemon-restart-0001",
+              "replayed": true,
+              "state": "accepted"
+            }
+          },
+          {
+            "description": "a key is 22-128 characters",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "idempotencyKey is too short"
+            },
+            "kind": "invalid-params",
+            "name": "short-key",
+            "params": {
+              "idempotencyKey": "restart"
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mock-echo": {
+          "idempotencyKey": "operationId"
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": true,
+        "x-mobe-retry": "never"
       }
     },
     "/daemon/request/daemon.status": {
@@ -55264,6 +55881,999 @@
         },
         "x-mobe-mock-echo": {
           "idempotencyKey": "commandId"
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": false,
+        "x-mobe-retry": "safe"
+      }
+    },
+    "/daemon/request/notifications.list": {
+      "post": {
+        "operationId": "notifications.list",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "first-page": {
+                  "description": "two at a time",
+                  "summary": "first-page",
+                  "value": {
+                    "limit": 2
+                  }
+                },
+                "no-notifications": {
+                  "description": "a new home has no notification",
+                  "summary": "no-notifications",
+                  "value": {
+                    "limit": 50
+                  }
+                },
+                "three-kinds": {
+                  "description": "one notification of each first kind, newest first",
+                  "summary": "three-kinds",
+                  "value": {
+                    "limit": 20
+                  }
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {
+                    "limit": 20
+                  },
+                  {
+                    "limit": 2
+                  },
+                  {
+                    "limit": 50
+                  }
+                ],
+                "properties": {
+                  "cursor": {
+                    "description": "The nextCursor of the previous page.",
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "limit": {
+                    "maximum": 100,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "items": [
+                        {
+                          "atMs": 1790000400000,
+                          "id": "notification-0003",
+                          "kind": "platform-reauth",
+                          "seq": 3,
+                          "target": {
+                            "deviceId": "host-studio-0001",
+                            "kind": "device",
+                            "section": "platforms"
+                          },
+                          "text": "Lark on studio needs authorizing again.",
+                          "unseen": true
+                        },
+                        {
+                          "atMs": 1789996800000,
+                          "id": "notification-0002",
+                          "kind": "device-offline",
+                          "seq": 2,
+                          "target": {
+                            "deviceId": "host-laptop-0002",
+                            "kind": "device"
+                          },
+                          "text": "laptop has been offline since 09:12.",
+                          "unseen": true
+                        },
+                        {
+                          "atMs": 1789993200000,
+                          "id": "notification-0001",
+                          "kind": "org-member-joined",
+                          "seq": 1,
+                          "target": {
+                            "kind": "org",
+                            "org": "group-mobe-dev",
+                            "tab": "members"
+                          },
+                          "text": "bob joined group-mobe-dev.",
+                          "unseen": false
+                        }
+                      ],
+                      "nextCursor": null
+                    },
+                    {
+                      "items": [
+                        {
+                          "atMs": 1790000400000,
+                          "id": "notification-0003",
+                          "kind": "platform-reauth",
+                          "seq": 3,
+                          "target": {
+                            "deviceId": "host-studio-0001",
+                            "kind": "device",
+                            "section": "platforms"
+                          },
+                          "text": "Lark on studio needs authorizing again.",
+                          "unseen": true
+                        },
+                        {
+                          "atMs": 1789996800000,
+                          "id": "notification-0002",
+                          "kind": "device-offline",
+                          "seq": 2,
+                          "target": {
+                            "deviceId": "host-laptop-0002",
+                            "kind": "device"
+                          },
+                          "text": "laptop has been offline since 09:12.",
+                          "unseen": true
+                        }
+                      ],
+                      "nextCursor": "notifications-after-2"
+                    },
+                    {
+                      "items": [],
+                      "nextCursor": null
+                    }
+                  ],
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "atMs": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "id": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "kind": {
+                            "enum": [
+                              "platform-reauth",
+                              "device-offline",
+                              "org-member-joined"
+                            ]
+                          },
+                          "seq": {
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "target": {
+                            "description": "Where a click goes: a device (its platforms section) or an organisation's members.",
+                            "oneOf": [
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "deviceId": {
+                                    "maxLength": 200,
+                                    "minLength": 8,
+                                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                                    "type": "string"
+                                  },
+                                  "kind": {
+                                    "const": "device"
+                                  },
+                                  "section": {
+                                    "const": "platforms"
+                                  }
+                                },
+                                "required": [
+                                  "deviceId",
+                                  "kind",
+                                  "section"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "deviceId": {
+                                    "maxLength": 200,
+                                    "minLength": 8,
+                                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                                    "type": "string"
+                                  },
+                                  "kind": {
+                                    "const": "device"
+                                  }
+                                },
+                                "required": [
+                                  "deviceId",
+                                  "kind"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "kind": {
+                                    "const": "org"
+                                  },
+                                  "org": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "tab": {
+                                    "const": "members"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "org",
+                                  "tab"
+                                ],
+                                "type": "object"
+                              }
+                            ]
+                          },
+                          "text": {
+                            "description": "The daemon's final wording.",
+                            "maxLength": 500,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "unseen": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "atMs",
+                          "id",
+                          "kind",
+                          "seq",
+                          "target",
+                          "text",
+                          "unseen"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "nextCursor": {
+                      "description": "Pass as cursor for the next page; null on the last page.",
+                      "minLength": 1,
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "nextCursor"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "notifications.list result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "field": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "maxBytes": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "maxLength": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "reason": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "unexpectedFields": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "METHOD_NOT_FOUND"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "method": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "reason": {
+                              "const": "DECLARED_ONLY"
+                            }
+                          },
+                          "required": [
+                            "method",
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.notifications: notifications.list",
+        "tags": [
+          "daemon.notifications"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-example-gaps": {
+          "domainErrors": "notifications raise no domain error; the daemon answers the person's own list"
+        },
+        "x-mobe-examples": [
+          {
+            "description": "one notification of each first kind, newest first",
+            "kind": "success",
+            "name": "three-kinds",
+            "params": {
+              "limit": 20
+            },
+            "result": {
+              "items": [
+                {
+                  "atMs": 1790000400000,
+                  "id": "notification-0003",
+                  "kind": "platform-reauth",
+                  "seq": 3,
+                  "target": {
+                    "deviceId": "host-studio-0001",
+                    "kind": "device",
+                    "section": "platforms"
+                  },
+                  "text": "Lark on studio needs authorizing again.",
+                  "unseen": true
+                },
+                {
+                  "atMs": 1789996800000,
+                  "id": "notification-0002",
+                  "kind": "device-offline",
+                  "seq": 2,
+                  "target": {
+                    "deviceId": "host-laptop-0002",
+                    "kind": "device"
+                  },
+                  "text": "laptop has been offline since 09:12.",
+                  "unseen": true
+                },
+                {
+                  "atMs": 1789993200000,
+                  "id": "notification-0001",
+                  "kind": "org-member-joined",
+                  "seq": 1,
+                  "target": {
+                    "kind": "org",
+                    "org": "group-mobe-dev",
+                    "tab": "members"
+                  },
+                  "text": "bob joined group-mobe-dev.",
+                  "unseen": false
+                }
+              ],
+              "nextCursor": null
+            }
+          },
+          {
+            "description": "two at a time",
+            "kind": "success",
+            "name": "first-page",
+            "params": {
+              "limit": 2
+            },
+            "result": {
+              "items": [
+                {
+                  "atMs": 1790000400000,
+                  "id": "notification-0003",
+                  "kind": "platform-reauth",
+                  "seq": 3,
+                  "target": {
+                    "deviceId": "host-studio-0001",
+                    "kind": "device",
+                    "section": "platforms"
+                  },
+                  "text": "Lark on studio needs authorizing again.",
+                  "unseen": true
+                },
+                {
+                  "atMs": 1789996800000,
+                  "id": "notification-0002",
+                  "kind": "device-offline",
+                  "seq": 2,
+                  "target": {
+                    "deviceId": "host-laptop-0002",
+                    "kind": "device"
+                  },
+                  "text": "laptop has been offline since 09:12.",
+                  "unseen": true
+                }
+              ],
+              "nextCursor": "notifications-after-2"
+            }
+          },
+          {
+            "description": "a new home has no notification",
+            "kind": "empty",
+            "name": "no-notifications",
+            "params": {
+              "limit": 50
+            },
+            "reason": "nothing happened yet",
+            "result": {
+              "items": [],
+              "nextCursor": null
+            }
+          },
+          {
+            "description": "limit is at least 1",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "limit is less than 1"
+            },
+            "kind": "invalid-params",
+            "name": "zero-limit",
+            "params": {
+              "limit": 0
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": false,
+        "x-mobe-retry": "safe"
+      }
+    },
+    "/daemon/request/notifications.seen": {
+      "post": {
+        "operationId": "notifications.seen",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "see-all": {
+                  "description": "alice opens the bell; everything up to seq 3 is seen",
+                  "summary": "see-all",
+                  "value": {
+                    "throughSeq": 3
+                  }
+                },
+                "see-some": {
+                  "description": "a mark at seq 2 leaves the newest unseen",
+                  "summary": "see-some",
+                  "value": {
+                    "throughSeq": 2
+                  }
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {
+                    "throughSeq": 3
+                  },
+                  {
+                    "throughSeq": 2
+                  }
+                ],
+                "properties": {
+                  "throughSeq": {
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "throughSeq"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "unseenCount": 0
+                    },
+                    {
+                      "unseenCount": 1
+                    }
+                  ],
+                  "properties": {
+                    "unseenCount": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "unseenCount"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "notifications.seen result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "field": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "maxBytes": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "maxLength": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "reason": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "unexpectedFields": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "METHOD_NOT_FOUND"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "method": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "reason": {
+                              "const": "DECLARED_ONLY"
+                            }
+                          },
+                          "required": [
+                            "method",
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.notifications: notifications.seen",
+        "tags": [
+          "daemon.notifications"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-example-gaps": {
+          "domainErrors": "notifications raise no domain error; the daemon answers the person's own list",
+          "empty": "a seen mark answers the unseen count left"
+        },
+        "x-mobe-examples": [
+          {
+            "description": "alice opens the bell; everything up to seq 3 is seen",
+            "kind": "success",
+            "name": "see-all",
+            "params": {
+              "throughSeq": 3
+            },
+            "result": {
+              "unseenCount": 0
+            }
+          },
+          {
+            "description": "a mark at seq 2 leaves the newest unseen",
+            "kind": "success",
+            "name": "see-some",
+            "params": {
+              "throughSeq": 2
+            },
+            "result": {
+              "unseenCount": 1
+            }
+          },
+          {
+            "description": "seq starts at 1",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "throughSeq is less than 1"
+            },
+            "kind": "invalid-params",
+            "name": "zero-seq",
+            "params": {
+              "throughSeq": 0
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": true,
+        "x-mobe-retry": "never"
+      }
+    },
+    "/daemon/request/notifications.status": {
+      "post": {
+        "operationId": "notifications.status",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "all-seen": {
+                  "description": "nothing unseen",
+                  "summary": "all-seen",
+                  "value": {}
+                },
+                "two-unseen": {
+                  "description": "the bell shows two",
+                  "summary": "two-unseen",
+                  "value": {}
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {},
+                  {}
+                ],
+                "properties": {},
+                "required": [],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "unseenCount": 2
+                    },
+                    {
+                      "unseenCount": 0
+                    }
+                  ],
+                  "properties": {
+                    "unseenCount": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "unseenCount"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "notifications.status result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "field": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "maxBytes": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "maxLength": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "reason": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "unexpectedFields": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "METHOD_NOT_FOUND"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "method": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "reason": {
+                              "const": "DECLARED_ONLY"
+                            }
+                          },
+                          "required": [
+                            "method",
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.notifications: notifications.status",
+        "tags": [
+          "daemon.notifications"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-example-gaps": {
+          "domainErrors": "notifications raise no domain error; the daemon answers the person's own list"
+        },
+        "x-mobe-examples": [
+          {
+            "description": "the bell shows two",
+            "kind": "success",
+            "name": "two-unseen",
+            "params": {},
+            "result": {
+              "unseenCount": 2
+            }
+          },
+          {
+            "description": "nothing unseen",
+            "kind": "empty",
+            "name": "all-seen",
+            "params": {},
+            "reason": "every notification is seen",
+            "result": {
+              "unseenCount": 0
+            }
+          },
+          {
+            "description": "status takes no params",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "unexpected field org"
+            },
+            "kind": "invalid-params",
+            "name": "unexpected-field",
+            "params": {
+              "org": "group-mobe-dev"
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
         },
         "x-mobe-mode": "unary",
         "x-mobe-mutates": false,
@@ -95809,6 +97419,958 @@
         "x-mobe-retry": "safe"
       }
     },
+    "/daemon/request/user.device.list": {
+      "post": {
+        "operationId": "user.device.list",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "only-this-device": {
+                  "description": "an account with one device",
+                  "summary": "only-this-device",
+                  "value": {}
+                },
+                "three-devices": {
+                  "description": "this device, one online and one offline",
+                  "summary": "three-devices",
+                  "value": {}
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {},
+                  {}
+                ],
+                "properties": {},
+                "required": [],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "devices": [
+                        {
+                          "agentCount": 3,
+                          "current": true,
+                          "deviceId": "host-studio-0001",
+                          "lastSeenAtMs": 1790000400000,
+                          "name": "studio",
+                          "platform": "macos",
+                          "presence": "online",
+                          "startedAtMs": 1789914000000,
+                          "version": "2026.12.2"
+                        },
+                        {
+                          "agentCount": 1,
+                          "current": false,
+                          "deviceId": "host-desktop-0003",
+                          "lastSeenAtMs": 1790000370000,
+                          "name": "desktop",
+                          "platform": "windows",
+                          "presence": "online",
+                          "startedAtMs": 1789993200000,
+                          "version": "2026.12.2"
+                        },
+                        {
+                          "agentCount": null,
+                          "current": false,
+                          "deviceId": "host-laptop-0002",
+                          "lastSeenAtMs": 1789996800000,
+                          "name": "laptop",
+                          "platform": "linux",
+                          "presence": "offline",
+                          "startedAtMs": null,
+                          "version": null
+                        }
+                      ]
+                    },
+                    {
+                      "devices": [
+                        {
+                          "agentCount": 3,
+                          "current": true,
+                          "deviceId": "host-studio-0001",
+                          "lastSeenAtMs": 1790000400000,
+                          "name": "studio",
+                          "platform": "macos",
+                          "presence": "online",
+                          "startedAtMs": 1789914000000,
+                          "version": "2026.12.2"
+                        }
+                      ]
+                    }
+                  ],
+                  "properties": {
+                    "devices": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "agentCount": {
+                            "oneOf": [
+                              {
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "current": {
+                            "type": "boolean"
+                          },
+                          "deviceId": {
+                            "maxLength": 200,
+                            "minLength": 8,
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                            "type": "string"
+                          },
+                          "lastSeenAtMs": {
+                            "oneOf": [
+                              {
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "name": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "platform": {
+                            "enum": [
+                              "macos",
+                              "linux",
+                              "windows",
+                              "other"
+                            ]
+                          },
+                          "presence": {
+                            "enum": [
+                              "online",
+                              "offline",
+                              "unknown"
+                            ]
+                          },
+                          "startedAtMs": {
+                            "oneOf": [
+                              {
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "version": {
+                            "oneOf": [
+                              {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "agentCount",
+                          "current",
+                          "deviceId",
+                          "lastSeenAtMs",
+                          "name",
+                          "platform",
+                          "presence",
+                          "startedAtMs",
+                          "version"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "devices"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "user.device.list result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "field": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "maxBytes": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "maxLength": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "reason": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "unexpectedFields": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "METHOD_NOT_FOUND"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "method": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "reason": {
+                              "const": "DECLARED_ONLY"
+                            }
+                          },
+                          "required": [
+                            "method",
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.identity: user.device.list",
+        "tags": [
+          "daemon.identity"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-example-gaps": {
+          "domainErrors": "the daemon answers its own state; there is no domain refusal",
+          "empty": "the current device is always in the list"
+        },
+        "x-mobe-examples": [
+          {
+            "description": "this device, one online and one offline",
+            "kind": "success",
+            "name": "three-devices",
+            "params": {},
+            "result": {
+              "devices": [
+                {
+                  "agentCount": 3,
+                  "current": true,
+                  "deviceId": "host-studio-0001",
+                  "lastSeenAtMs": 1790000400000,
+                  "name": "studio",
+                  "platform": "macos",
+                  "presence": "online",
+                  "startedAtMs": 1789914000000,
+                  "version": "2026.12.2"
+                },
+                {
+                  "agentCount": 1,
+                  "current": false,
+                  "deviceId": "host-desktop-0003",
+                  "lastSeenAtMs": 1790000370000,
+                  "name": "desktop",
+                  "platform": "windows",
+                  "presence": "online",
+                  "startedAtMs": 1789993200000,
+                  "version": "2026.12.2"
+                },
+                {
+                  "agentCount": null,
+                  "current": false,
+                  "deviceId": "host-laptop-0002",
+                  "lastSeenAtMs": 1789996800000,
+                  "name": "laptop",
+                  "platform": "linux",
+                  "presence": "offline",
+                  "startedAtMs": null,
+                  "version": null
+                }
+              ]
+            }
+          },
+          {
+            "description": "an account with one device",
+            "kind": "success",
+            "name": "only-this-device",
+            "params": {},
+            "result": {
+              "devices": [
+                {
+                  "agentCount": 3,
+                  "current": true,
+                  "deviceId": "host-studio-0001",
+                  "lastSeenAtMs": 1790000400000,
+                  "name": "studio",
+                  "platform": "macos",
+                  "presence": "online",
+                  "startedAtMs": 1789914000000,
+                  "version": "2026.12.2"
+                }
+              ]
+            }
+          },
+          {
+            "description": "the list takes no params",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "unexpected field all"
+            },
+            "kind": "invalid-params",
+            "name": "unexpected-field",
+            "params": {
+              "all": true
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": false,
+        "x-mobe-retry": "safe"
+      }
+    },
+    "/daemon/request/user.profile.get": {
+      "post": {
+        "operationId": "user.profile.get",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "named": {
+                  "description": "alice set her display name",
+                  "summary": "named",
+                  "value": {}
+                },
+                "unnamed": {
+                  "description": "no display name yet",
+                  "summary": "unnamed",
+                  "value": {}
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {},
+                  {}
+                ],
+                "properties": {},
+                "required": [],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "displayName": "Alice Chen",
+                      "revision": 2
+                    },
+                    {
+                      "displayName": null,
+                      "revision": 0
+                    }
+                  ],
+                  "properties": {
+                    "displayName": {
+                      "oneOf": [
+                        {
+                          "maxLength": 64,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "revision": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "displayName",
+                    "revision"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "user.profile.get result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "field": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "maxBytes": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "maxLength": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "reason": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "unexpectedFields": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "METHOD_NOT_FOUND"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "method": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "reason": {
+                              "const": "DECLARED_ONLY"
+                            }
+                          },
+                          "required": [
+                            "method",
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.identity: user.profile.get",
+        "tags": [
+          "daemon.identity"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-example-gaps": {
+          "domainErrors": "the daemon answers its own state; there is no domain refusal"
+        },
+        "x-mobe-examples": [
+          {
+            "description": "alice set her display name",
+            "kind": "success",
+            "name": "named",
+            "params": {},
+            "result": {
+              "displayName": "Alice Chen",
+              "revision": 2
+            }
+          },
+          {
+            "description": "no display name yet",
+            "kind": "empty",
+            "name": "unnamed",
+            "params": {},
+            "reason": "a new account has no display name",
+            "result": {
+              "displayName": null,
+              "revision": 0
+            }
+          },
+          {
+            "description": "the read takes no params",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "unexpected field user"
+            },
+            "kind": "invalid-params",
+            "name": "unexpected-field",
+            "params": {
+              "user": "alice"
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": false,
+        "x-mobe-retry": "safe"
+      }
+    },
+    "/daemon/request/user.profile.set": {
+      "post": {
+        "operationId": "user.profile.set",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "rename": {
+                  "description": "alice changes her display name",
+                  "summary": "rename",
+                  "value": {
+                    "displayName": "Alice C.",
+                    "expectedRevision": 2
+                  }
+                },
+                "stale-revision": {
+                  "description": "another device renamed her first",
+                  "summary": "stale-revision",
+                  "value": {
+                    "displayName": "Alice C.",
+                    "expectedRevision": 1
+                  }
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {
+                    "displayName": "Alice C.",
+                    "expectedRevision": 2
+                  },
+                  {
+                    "displayName": "Alice C.",
+                    "expectedRevision": 1
+                  }
+                ],
+                "properties": {
+                  "displayName": {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "expectedRevision": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "displayName",
+                  "expectedRevision"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "displayName": "Alice C.",
+                      "revision": 3
+                    }
+                  ],
+                  "properties": {
+                    "displayName": {
+                      "maxLength": 64,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "revision": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "displayName",
+                    "revision"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "user.profile.set result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "field": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "maxBytes": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "maxLength": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "reason": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "unexpectedFields": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "PROFILE_REVISION_CONFLICT"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "displayName": {
+                              "oneOf": [
+                                {
+                                  "maxLength": 64,
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "revision": {
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "displayName",
+                            "revision"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "METHOD_NOT_FOUND"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "method": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "reason": {
+                              "const": "DECLARED_ONLY"
+                            }
+                          },
+                          "required": [
+                            "method",
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.identity: user.profile.set",
+        "tags": [
+          "daemon.identity"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-example-gaps": {
+          "empty": "a set answers the stored profile"
+        },
+        "x-mobe-examples": [
+          {
+            "description": "alice changes her display name",
+            "kind": "success",
+            "name": "rename",
+            "params": {
+              "displayName": "Alice C.",
+              "expectedRevision": 2
+            },
+            "result": {
+              "displayName": "Alice C.",
+              "revision": 3
+            }
+          },
+          {
+            "description": "a display name is 1-64 characters",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "displayName is too short"
+            },
+            "kind": "invalid-params",
+            "name": "empty-name",
+            "params": {
+              "displayName": "",
+              "expectedRevision": 2
+            }
+          },
+          {
+            "description": "another device renamed her first",
+            "error": {
+              "code": "PROFILE_REVISION_CONFLICT",
+              "data": {
+                "displayName": "Alice Chen",
+                "revision": 2
+              },
+              "message": "the profile changed since revision 1"
+            },
+            "kind": "domain-error",
+            "name": "stale-revision",
+            "params": {
+              "displayName": "Alice C.",
+              "expectedRevision": 1
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": true,
+        "x-mobe-retry": "never"
+      }
+    },
     "/daemon/request/user.provider.list": {
       "post": {
         "operationId": "user.provider.list",
@@ -123887,6 +126449,230 @@
       "errors": [
         {
           "code": "INVALID_ARGUMENT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxBytes": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "maxLength": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "reason": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "unexpectedFields": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "params rejected"
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "the stored state cannot be read or written now; retry the same call"
+        },
+        {
+          "code": "METHOD_NOT_FOUND",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "method": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "reason": {
+                "const": "DECLARED_ONLY"
+              }
+            },
+            "required": [
+              "method",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "the method is declared but this daemon does not implement it yet"
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "safe",
+        "scope": "autoupdate-history"
+      },
+      "mode": "unary",
+      "mutates": false,
+      "name": "autoupdate.history",
+      "owner": "daemon.autoupdate",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "entries": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "atMs": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "kind": {
+                  "enum": [
+                    "install",
+                    "auto-update",
+                    "manual-update",
+                    "migration"
+                  ]
+                },
+                "stepId": {
+                  "oneOf": [
+                    {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "version": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "atMs",
+                "kind",
+                "stepId",
+                "version"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "type": "object"
+      },
+      "retry": "safe",
+      "x-mobe-example-gaps": {
+        "domainErrors": "the daemon answers its own state; there is no domain refusal"
+      },
+      "x-mobe-examples": [
+        {
+          "description": "newest first, twenty a page",
+          "kind": "success",
+          "name": "install-update-migration",
+          "params": {
+            "limit": 20
+          },
+          "result": {
+            "entries": [
+              {
+                "atMs": 1789914005000,
+                "kind": "migration",
+                "stepId": "settings-account-binding",
+                "version": "2026.12.2"
+              },
+              {
+                "atMs": 1789914000000,
+                "kind": "auto-update",
+                "stepId": null,
+                "version": "2026.12.2"
+              },
+              {
+                "atMs": 1789395600000,
+                "kind": "install",
+                "stepId": null,
+                "version": "2026.12.1"
+              }
+            ]
+          }
+        },
+        {
+          "description": "only the newest entry",
+          "kind": "success",
+          "name": "latest",
+          "params": {
+            "limit": 1
+          },
+          "result": {
+            "entries": [
+              {
+                "atMs": 1789914000000,
+                "kind": "auto-update",
+                "stepId": null,
+                "version": "2026.12.2"
+              }
+            ]
+          }
+        },
+        {
+          "description": "a home installed before history was kept",
+          "kind": "empty",
+          "name": "no-history",
+          "params": {},
+          "reason": "nothing recorded yet",
+          "result": {
+            "entries": []
+          }
+        },
+        {
+          "description": "limit is at least 1",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "limit is less than 1"
+          },
+          "kind": "invalid-params",
+          "name": "zero-limit",
+          "params": {
+            "limit": 0
+          }
+        }
+      ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
           "dataSchema": null,
           "description": "No data payload."
         },
@@ -131224,6 +134010,178 @@
         "type": "object"
       },
       "retry": "safe"
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxBytes": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "maxLength": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "reason": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "unexpectedFields": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "params rejected"
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "the stored state cannot be read or written now; retry the same call"
+        },
+        {
+          "code": "METHOD_NOT_FOUND",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "method": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "reason": {
+                "const": "DECLARED_ONLY"
+              }
+            },
+            "required": [
+              "method",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "the method is declared but this daemon does not implement it yet"
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "daemon-restart"
+      },
+      "mode": "unary",
+      "mutates": true,
+      "name": "daemon.restart",
+      "owner": "daemon.lifecycle",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "idempotencyKey": {
+            "description": "Makes a retry of this call answer the first call.",
+            "maxLength": 128,
+            "minLength": 22,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "idempotencyKey"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "operationId": {
+            "description": "The idempotencyKey of the call.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "replayed": {
+            "description": "True when this answer replays the first call with the same idempotencyKey.",
+            "type": "boolean"
+          },
+          "state": {
+            "const": "accepted"
+          }
+        },
+        "required": [
+          "operationId",
+          "replayed",
+          "state"
+        ],
+        "type": "object"
+      },
+      "retry": "never",
+      "x-mobe-example-gaps": {
+        "domainErrors": "the shape only is declared; the refusals are daemon design work",
+        "empty": "a restart is accepted or refused"
+      },
+      "x-mobe-examples": [
+        {
+          "description": "the daemon accepts a restart",
+          "kind": "success",
+          "name": "accepted",
+          "params": {
+            "idempotencyKey": "example-daemon-restart-0001"
+          },
+          "result": {
+            "operationId": "example-daemon-restart-0001",
+            "replayed": false,
+            "state": "accepted"
+          }
+        },
+        {
+          "description": "the same key answers the first call",
+          "kind": "success",
+          "name": "replayed",
+          "params": {
+            "idempotencyKey": "example-daemon-restart-0001"
+          },
+          "result": {
+            "operationId": "example-daemon-restart-0001",
+            "replayed": true,
+            "state": "accepted"
+          }
+        },
+        {
+          "description": "a key is 22-128 characters",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "idempotencyKey is too short"
+          },
+          "kind": "invalid-params",
+          "name": "short-key",
+          "params": {
+            "idempotencyKey": "restart"
+          }
+        }
+      ],
+      "x-mobe-mock-echo": {
+        "idempotencyKey": "operationId"
+      }
     },
     {
       "audience": [
@@ -141136,6 +144094,653 @@
           "kind": "semantic-param-error",
           "name": "missing-field",
           "params": {}
+        }
+      ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxBytes": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "maxLength": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "reason": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "unexpectedFields": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "params rejected"
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "the stored state cannot be read or written now; retry the same call"
+        },
+        {
+          "code": "METHOD_NOT_FOUND",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "method": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "reason": {
+                "const": "DECLARED_ONLY"
+              }
+            },
+            "required": [
+              "method",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "the method is declared but this daemon does not implement it yet"
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "safe",
+        "scope": "notifications"
+      },
+      "mode": "unary",
+      "mutates": false,
+      "name": "notifications.list",
+      "owner": "daemon.notifications",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "description": "The nextCursor of the previous page.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "limit": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "atMs": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "id": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "platform-reauth",
+                    "device-offline",
+                    "org-member-joined"
+                  ]
+                },
+                "seq": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "target": {
+                  "description": "Where a click goes: a device (its platforms section) or an organisation's members.",
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "deviceId": {
+                          "maxLength": 200,
+                          "minLength": 8,
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "device"
+                        },
+                        "section": {
+                          "const": "platforms"
+                        }
+                      },
+                      "required": [
+                        "deviceId",
+                        "kind",
+                        "section"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "deviceId": {
+                          "maxLength": 200,
+                          "minLength": 8,
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                          "type": "string"
+                        },
+                        "kind": {
+                          "const": "device"
+                        }
+                      },
+                      "required": [
+                        "deviceId",
+                        "kind"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "kind": {
+                          "const": "org"
+                        },
+                        "org": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "tab": {
+                          "const": "members"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "org",
+                        "tab"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "text": {
+                  "description": "The daemon's final wording.",
+                  "maxLength": 500,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "unseen": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "atMs",
+                "id",
+                "kind",
+                "seq",
+                "target",
+                "text",
+                "unseen"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "description": "Pass as cursor for the next page; null on the last page.",
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "type": "object"
+      },
+      "retry": "safe",
+      "x-mobe-example-gaps": {
+        "domainErrors": "notifications raise no domain error; the daemon answers the person's own list"
+      },
+      "x-mobe-examples": [
+        {
+          "description": "one notification of each first kind, newest first",
+          "kind": "success",
+          "name": "three-kinds",
+          "params": {
+            "limit": 20
+          },
+          "result": {
+            "items": [
+              {
+                "atMs": 1790000400000,
+                "id": "notification-0003",
+                "kind": "platform-reauth",
+                "seq": 3,
+                "target": {
+                  "deviceId": "host-studio-0001",
+                  "kind": "device",
+                  "section": "platforms"
+                },
+                "text": "Lark on studio needs authorizing again.",
+                "unseen": true
+              },
+              {
+                "atMs": 1789996800000,
+                "id": "notification-0002",
+                "kind": "device-offline",
+                "seq": 2,
+                "target": {
+                  "deviceId": "host-laptop-0002",
+                  "kind": "device"
+                },
+                "text": "laptop has been offline since 09:12.",
+                "unseen": true
+              },
+              {
+                "atMs": 1789993200000,
+                "id": "notification-0001",
+                "kind": "org-member-joined",
+                "seq": 1,
+                "target": {
+                  "kind": "org",
+                  "org": "group-mobe-dev",
+                  "tab": "members"
+                },
+                "text": "bob joined group-mobe-dev.",
+                "unseen": false
+              }
+            ],
+            "nextCursor": null
+          }
+        },
+        {
+          "description": "two at a time",
+          "kind": "success",
+          "name": "first-page",
+          "params": {
+            "limit": 2
+          },
+          "result": {
+            "items": [
+              {
+                "atMs": 1790000400000,
+                "id": "notification-0003",
+                "kind": "platform-reauth",
+                "seq": 3,
+                "target": {
+                  "deviceId": "host-studio-0001",
+                  "kind": "device",
+                  "section": "platforms"
+                },
+                "text": "Lark on studio needs authorizing again.",
+                "unseen": true
+              },
+              {
+                "atMs": 1789996800000,
+                "id": "notification-0002",
+                "kind": "device-offline",
+                "seq": 2,
+                "target": {
+                  "deviceId": "host-laptop-0002",
+                  "kind": "device"
+                },
+                "text": "laptop has been offline since 09:12.",
+                "unseen": true
+              }
+            ],
+            "nextCursor": "notifications-after-2"
+          }
+        },
+        {
+          "description": "a new home has no notification",
+          "kind": "empty",
+          "name": "no-notifications",
+          "params": {
+            "limit": 50
+          },
+          "reason": "nothing happened yet",
+          "result": {
+            "items": [],
+            "nextCursor": null
+          }
+        },
+        {
+          "description": "limit is at least 1",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "limit is less than 1"
+          },
+          "kind": "invalid-params",
+          "name": "zero-limit",
+          "params": {
+            "limit": 0
+          }
+        }
+      ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxBytes": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "maxLength": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "reason": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "unexpectedFields": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "params rejected"
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "the stored state cannot be read or written now; retry the same call"
+        },
+        {
+          "code": "METHOD_NOT_FOUND",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "method": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "reason": {
+                "const": "DECLARED_ONLY"
+              }
+            },
+            "required": [
+              "method",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "the method is declared but this daemon does not implement it yet"
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "notifications"
+      },
+      "mode": "unary",
+      "mutates": true,
+      "name": "notifications.seen",
+      "owner": "daemon.notifications",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "throughSeq": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "throughSeq"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "unseenCount": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "unseenCount"
+        ],
+        "type": "object"
+      },
+      "retry": "never",
+      "x-mobe-example-gaps": {
+        "domainErrors": "notifications raise no domain error; the daemon answers the person's own list",
+        "empty": "a seen mark answers the unseen count left"
+      },
+      "x-mobe-examples": [
+        {
+          "description": "alice opens the bell; everything up to seq 3 is seen",
+          "kind": "success",
+          "name": "see-all",
+          "params": {
+            "throughSeq": 3
+          },
+          "result": {
+            "unseenCount": 0
+          }
+        },
+        {
+          "description": "a mark at seq 2 leaves the newest unseen",
+          "kind": "success",
+          "name": "see-some",
+          "params": {
+            "throughSeq": 2
+          },
+          "result": {
+            "unseenCount": 1
+          }
+        },
+        {
+          "description": "seq starts at 1",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "throughSeq is less than 1"
+          },
+          "kind": "invalid-params",
+          "name": "zero-seq",
+          "params": {
+            "throughSeq": 0
+          }
+        }
+      ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxBytes": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "maxLength": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "reason": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "unexpectedFields": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "params rejected"
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "the stored state cannot be read or written now; retry the same call"
+        },
+        {
+          "code": "METHOD_NOT_FOUND",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "method": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "reason": {
+                "const": "DECLARED_ONLY"
+              }
+            },
+            "required": [
+              "method",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "the method is declared but this daemon does not implement it yet"
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "safe",
+        "scope": "notifications"
+      },
+      "mode": "unary",
+      "mutates": false,
+      "name": "notifications.status",
+      "owner": "daemon.notifications",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "unseenCount": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "unseenCount"
+        ],
+        "type": "object"
+      },
+      "retry": "safe",
+      "x-mobe-example-gaps": {
+        "domainErrors": "notifications raise no domain error; the daemon answers the person's own list"
+      },
+      "x-mobe-examples": [
+        {
+          "description": "the bell shows two",
+          "kind": "success",
+          "name": "two-unseen",
+          "params": {},
+          "result": {
+            "unseenCount": 2
+          }
+        },
+        {
+          "description": "nothing unseen",
+          "kind": "empty",
+          "name": "all-seen",
+          "params": {},
+          "reason": "every notification is seen",
+          "result": {
+            "unseenCount": 0
+          }
+        },
+        {
+          "description": "status takes no params",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "unexpected field org"
+          },
+          "kind": "invalid-params",
+          "name": "unexpected-field",
+          "params": {
+            "org": "group-mobe-dev"
+          }
         }
       ]
     },
@@ -172791,6 +176396,281 @@
       "confirmation": "none",
       "errors": [
         {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxBytes": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "maxLength": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "reason": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "unexpectedFields": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "params rejected"
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "the stored state cannot be read or written now; retry the same call"
+        },
+        {
+          "code": "METHOD_NOT_FOUND",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "method": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "reason": {
+                "const": "DECLARED_ONLY"
+              }
+            },
+            "required": [
+              "method",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "the method is declared but this daemon does not implement it yet"
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "safe",
+        "scope": "user-device"
+      },
+      "mode": "unary",
+      "mutates": false,
+      "name": "user.device.list",
+      "owner": "daemon.identity",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "devices": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "agentCount": {
+                  "oneOf": [
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "current": {
+                  "type": "boolean"
+                },
+                "deviceId": {
+                  "maxLength": 200,
+                  "minLength": 8,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                  "type": "string"
+                },
+                "lastSeenAtMs": {
+                  "oneOf": [
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "name": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "platform": {
+                  "enum": [
+                    "macos",
+                    "linux",
+                    "windows",
+                    "other"
+                  ]
+                },
+                "presence": {
+                  "enum": [
+                    "online",
+                    "offline",
+                    "unknown"
+                  ]
+                },
+                "startedAtMs": {
+                  "oneOf": [
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "version": {
+                  "oneOf": [
+                    {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "agentCount",
+                "current",
+                "deviceId",
+                "lastSeenAtMs",
+                "name",
+                "platform",
+                "presence",
+                "startedAtMs",
+                "version"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "devices"
+        ],
+        "type": "object"
+      },
+      "retry": "safe",
+      "x-mobe-example-gaps": {
+        "domainErrors": "the daemon answers its own state; there is no domain refusal",
+        "empty": "the current device is always in the list"
+      },
+      "x-mobe-examples": [
+        {
+          "description": "this device, one online and one offline",
+          "kind": "success",
+          "name": "three-devices",
+          "params": {},
+          "result": {
+            "devices": [
+              {
+                "agentCount": 3,
+                "current": true,
+                "deviceId": "host-studio-0001",
+                "lastSeenAtMs": 1790000400000,
+                "name": "studio",
+                "platform": "macos",
+                "presence": "online",
+                "startedAtMs": 1789914000000,
+                "version": "2026.12.2"
+              },
+              {
+                "agentCount": 1,
+                "current": false,
+                "deviceId": "host-desktop-0003",
+                "lastSeenAtMs": 1790000370000,
+                "name": "desktop",
+                "platform": "windows",
+                "presence": "online",
+                "startedAtMs": 1789993200000,
+                "version": "2026.12.2"
+              },
+              {
+                "agentCount": null,
+                "current": false,
+                "deviceId": "host-laptop-0002",
+                "lastSeenAtMs": 1789996800000,
+                "name": "laptop",
+                "platform": "linux",
+                "presence": "offline",
+                "startedAtMs": null,
+                "version": null
+              }
+            ]
+          }
+        },
+        {
+          "description": "an account with one device",
+          "kind": "success",
+          "name": "only-this-device",
+          "params": {},
+          "result": {
+            "devices": [
+              {
+                "agentCount": 3,
+                "current": true,
+                "deviceId": "host-studio-0001",
+                "lastSeenAtMs": 1790000400000,
+                "name": "studio",
+                "platform": "macos",
+                "presence": "online",
+                "startedAtMs": 1789914000000,
+                "version": "2026.12.2"
+              }
+            ]
+          }
+        },
+        {
+          "description": "the list takes no params",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "unexpected field all"
+          },
+          "kind": "invalid-params",
+          "name": "unexpected-field",
+          "params": {
+            "all": true
+          }
+        }
+      ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
           "code": "CALLER_NOT_AUTHORIZED",
           "dataSchema": null,
           "description": "A local owner operator with a current bound login is required."
@@ -174241,6 +178121,364 @@
         "type": "object"
       },
       "retry": "safe"
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxBytes": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "maxLength": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "reason": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "unexpectedFields": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "params rejected"
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "the stored state cannot be read or written now; retry the same call"
+        },
+        {
+          "code": "METHOD_NOT_FOUND",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "method": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "reason": {
+                "const": "DECLARED_ONLY"
+              }
+            },
+            "required": [
+              "method",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "the method is declared but this daemon does not implement it yet"
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "safe",
+        "scope": "user-profile"
+      },
+      "mode": "unary",
+      "mutates": false,
+      "name": "user.profile.get",
+      "owner": "daemon.identity",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "displayName": {
+            "oneOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "displayName",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "retry": "safe",
+      "x-mobe-example-gaps": {
+        "domainErrors": "the daemon answers its own state; there is no domain refusal"
+      },
+      "x-mobe-examples": [
+        {
+          "description": "alice set her display name",
+          "kind": "success",
+          "name": "named",
+          "params": {},
+          "result": {
+            "displayName": "Alice Chen",
+            "revision": 2
+          }
+        },
+        {
+          "description": "no display name yet",
+          "kind": "empty",
+          "name": "unnamed",
+          "params": {},
+          "reason": "a new account has no display name",
+          "result": {
+            "displayName": null,
+            "revision": 0
+          }
+        },
+        {
+          "description": "the read takes no params",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "unexpected field user"
+          },
+          "kind": "invalid-params",
+          "name": "unexpected-field",
+          "params": {
+            "user": "alice"
+          }
+        }
+      ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxBytes": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "maxLength": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "reason": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "unexpectedFields": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": "params rejected"
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "the stored state cannot be read or written now; retry the same call"
+        },
+        {
+          "code": "PROFILE_REVISION_CONFLICT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "displayName": {
+                "oneOf": [
+                  {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "revision": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "displayName",
+              "revision"
+            ],
+            "type": "object"
+          },
+          "description": "expectedRevision is not the current revision; data carries the current profile"
+        },
+        {
+          "code": "METHOD_NOT_FOUND",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "method": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "reason": {
+                "const": "DECLARED_ONLY"
+              }
+            },
+            "required": [
+              "method",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "the method is declared but this daemon does not implement it yet"
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "user-profile"
+      },
+      "mode": "unary",
+      "mutates": true,
+      "name": "user.profile.set",
+      "owner": "daemon.identity",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "displayName": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "expectedRevision": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "displayName",
+          "expectedRevision"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "displayName": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "revision": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "displayName",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "retry": "never",
+      "x-mobe-example-gaps": {
+        "empty": "a set answers the stored profile"
+      },
+      "x-mobe-examples": [
+        {
+          "description": "alice changes her display name",
+          "kind": "success",
+          "name": "rename",
+          "params": {
+            "displayName": "Alice C.",
+            "expectedRevision": 2
+          },
+          "result": {
+            "displayName": "Alice C.",
+            "revision": 3
+          }
+        },
+        {
+          "description": "a display name is 1-64 characters",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "displayName is too short"
+          },
+          "kind": "invalid-params",
+          "name": "empty-name",
+          "params": {
+            "displayName": "",
+            "expectedRevision": 2
+          }
+        },
+        {
+          "description": "another device renamed her first",
+          "error": {
+            "code": "PROFILE_REVISION_CONFLICT",
+            "data": {
+              "displayName": "Alice Chen",
+              "revision": 2
+            },
+            "message": "the profile changed since revision 1"
+          },
+          "kind": "domain-error",
+          "name": "stale-revision",
+          "params": {
+            "displayName": "Alice C.",
+            "expectedRevision": 1
+          }
+        }
+      ]
     },
     {
       "audience": [

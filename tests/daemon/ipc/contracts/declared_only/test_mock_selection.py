@@ -35,7 +35,12 @@ SCENARIO_OF_KIND = {
     "domain-error": "error",
     "semantic-param-error": "error",
 }
-BY_NAME_ONLY: dict[tuple[str, str], str] = {}
+BY_NAME_ONLY: dict[tuple[str, str], str] = {
+    ("daemon.restart", "replayed"): "a replay repeats the first call's idempotencyKey, so its params "
+    "are those of accepted",
+    ("user.device.list", "only-this-device"): "the method takes no params, so params cannot tell "
+    "the two device lists apart",
+}
 
 
 def _table() -> dict[str, Any]:

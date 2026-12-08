@@ -112,6 +112,7 @@ def test_every_declared_name_belongs_to_an_explicit_migrated_family() -> None:
         "message",
         "mobile",
         "network",
+        "notifications",
         "onboarding",
         "org",
         "outbox",

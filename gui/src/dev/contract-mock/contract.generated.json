@@ -7147,6 +7147,108 @@
         }
       ]
     },
+    "autoupdate.history": {
+      "path": "/daemon/request/autoupdate.history",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "limit": 20
+          },
+          {
+            "limit": 1
+          },
+          {}
+        ],
+        "properties": {
+          "limit": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {
+        "domainErrors": "the daemon answers its own state; there is no domain refusal"
+      },
+      "examples": [
+        {
+          "description": "newest first, twenty a page",
+          "kind": "success",
+          "name": "install-update-migration",
+          "params": {
+            "limit": 20
+          },
+          "result": {
+            "entries": [
+              {
+                "atMs": 1789914005000,
+                "kind": "migration",
+                "stepId": "settings-account-binding",
+                "version": "2026.12.2"
+              },
+              {
+                "atMs": 1789914000000,
+                "kind": "auto-update",
+                "stepId": null,
+                "version": "2026.12.2"
+              },
+              {
+                "atMs": 1789395600000,
+                "kind": "install",
+                "stepId": null,
+                "version": "2026.12.1"
+              }
+            ]
+          }
+        },
+        {
+          "description": "only the newest entry",
+          "kind": "success",
+          "name": "latest",
+          "params": {
+            "limit": 1
+          },
+          "result": {
+            "entries": [
+              {
+                "atMs": 1789914000000,
+                "kind": "auto-update",
+                "stepId": null,
+                "version": "2026.12.2"
+              }
+            ]
+          }
+        },
+        {
+          "description": "a home installed before history was kept",
+          "kind": "empty",
+          "name": "no-history",
+          "params": {},
+          "reason": "nothing recorded yet",
+          "result": {
+            "entries": []
+          }
+        },
+        {
+          "description": "limit is at least 1",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "limit is less than 1"
+          },
+          "kind": "invalid-params",
+          "name": "zero-limit",
+          "params": {
+            "limit": 0
+          }
+        }
+      ]
+    },
     "autoupdate.status": {
       "path": "/daemon/request/autoupdate.status",
       "paramsSchema": {
@@ -9516,6 +9618,82 @@
           "name": "ids-not-a-list",
           "params": {
             "conversationIds": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          }
+        }
+      ]
+    },
+    "daemon.restart": {
+      "path": "/daemon/request/daemon.restart",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "idempotencyKey": "example-daemon-restart-0001"
+          },
+          {
+            "idempotencyKey": "example-daemon-restart-0001"
+          }
+        ],
+        "properties": {
+          "idempotencyKey": {
+            "description": "Makes a retry of this call answer the first call.",
+            "maxLength": 128,
+            "minLength": 22,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "idempotencyKey"
+        ],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {
+        "idempotencyKey": "operationId"
+      },
+      "mutates": true,
+      "gaps": {
+        "domainErrors": "the shape only is declared; the refusals are daemon design work",
+        "empty": "a restart is accepted or refused"
+      },
+      "examples": [
+        {
+          "description": "the daemon accepts a restart",
+          "kind": "success",
+          "name": "accepted",
+          "params": {
+            "idempotencyKey": "example-daemon-restart-0001"
+          },
+          "result": {
+            "operationId": "example-daemon-restart-0001",
+            "replayed": false,
+            "state": "accepted"
+          }
+        },
+        {
+          "description": "the same key answers the first call",
+          "kind": "success",
+          "name": "replayed",
+          "params": {
+            "idempotencyKey": "example-daemon-restart-0001"
+          },
+          "result": {
+            "operationId": "example-daemon-restart-0001",
+            "replayed": true,
+            "state": "accepted"
+          }
+        },
+        {
+          "description": "a key is 22-128 characters",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "idempotencyKey is too short"
+          },
+          "kind": "invalid-params",
+          "name": "short-key",
+          "params": {
+            "idempotencyKey": "restart"
           }
         }
       ]
@@ -12487,6 +12665,278 @@
             "conversationId": "conversation-1",
             "target": "agent:alice:node:worker",
             "text": "演示消息，请确认收到。"
+          }
+        }
+      ]
+    },
+    "notifications.list": {
+      "path": "/daemon/request/notifications.list",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "limit": 20
+          },
+          {
+            "limit": 2
+          },
+          {
+            "limit": 50
+          }
+        ],
+        "properties": {
+          "cursor": {
+            "description": "The nextCursor of the previous page.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "limit": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {
+        "domainErrors": "notifications raise no domain error; the daemon answers the person's own list"
+      },
+      "examples": [
+        {
+          "description": "one notification of each first kind, newest first",
+          "kind": "success",
+          "name": "three-kinds",
+          "params": {
+            "limit": 20
+          },
+          "result": {
+            "items": [
+              {
+                "atMs": 1790000400000,
+                "id": "notification-0003",
+                "kind": "platform-reauth",
+                "seq": 3,
+                "target": {
+                  "deviceId": "host-studio-0001",
+                  "kind": "device",
+                  "section": "platforms"
+                },
+                "text": "Lark on studio needs authorizing again.",
+                "unseen": true
+              },
+              {
+                "atMs": 1789996800000,
+                "id": "notification-0002",
+                "kind": "device-offline",
+                "seq": 2,
+                "target": {
+                  "deviceId": "host-laptop-0002",
+                  "kind": "device"
+                },
+                "text": "laptop has been offline since 09:12.",
+                "unseen": true
+              },
+              {
+                "atMs": 1789993200000,
+                "id": "notification-0001",
+                "kind": "org-member-joined",
+                "seq": 1,
+                "target": {
+                  "kind": "org",
+                  "org": "group-mobe-dev",
+                  "tab": "members"
+                },
+                "text": "bob joined group-mobe-dev.",
+                "unseen": false
+              }
+            ],
+            "nextCursor": null
+          }
+        },
+        {
+          "description": "two at a time",
+          "kind": "success",
+          "name": "first-page",
+          "params": {
+            "limit": 2
+          },
+          "result": {
+            "items": [
+              {
+                "atMs": 1790000400000,
+                "id": "notification-0003",
+                "kind": "platform-reauth",
+                "seq": 3,
+                "target": {
+                  "deviceId": "host-studio-0001",
+                  "kind": "device",
+                  "section": "platforms"
+                },
+                "text": "Lark on studio needs authorizing again.",
+                "unseen": true
+              },
+              {
+                "atMs": 1789996800000,
+                "id": "notification-0002",
+                "kind": "device-offline",
+                "seq": 2,
+                "target": {
+                  "deviceId": "host-laptop-0002",
+                  "kind": "device"
+                },
+                "text": "laptop has been offline since 09:12.",
+                "unseen": true
+              }
+            ],
+            "nextCursor": "notifications-after-2"
+          }
+        },
+        {
+          "description": "a new home has no notification",
+          "kind": "empty",
+          "name": "no-notifications",
+          "params": {
+            "limit": 50
+          },
+          "reason": "nothing happened yet",
+          "result": {
+            "items": [],
+            "nextCursor": null
+          }
+        },
+        {
+          "description": "limit is at least 1",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "limit is less than 1"
+          },
+          "kind": "invalid-params",
+          "name": "zero-limit",
+          "params": {
+            "limit": 0
+          }
+        }
+      ]
+    },
+    "notifications.seen": {
+      "path": "/daemon/request/notifications.seen",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "throughSeq": 3
+          },
+          {
+            "throughSeq": 2
+          }
+        ],
+        "properties": {
+          "throughSeq": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "throughSeq"
+        ],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "domainErrors": "notifications raise no domain error; the daemon answers the person's own list",
+        "empty": "a seen mark answers the unseen count left"
+      },
+      "examples": [
+        {
+          "description": "alice opens the bell; everything up to seq 3 is seen",
+          "kind": "success",
+          "name": "see-all",
+          "params": {
+            "throughSeq": 3
+          },
+          "result": {
+            "unseenCount": 0
+          }
+        },
+        {
+          "description": "a mark at seq 2 leaves the newest unseen",
+          "kind": "success",
+          "name": "see-some",
+          "params": {
+            "throughSeq": 2
+          },
+          "result": {
+            "unseenCount": 1
+          }
+        },
+        {
+          "description": "seq starts at 1",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "throughSeq is less than 1"
+          },
+          "kind": "invalid-params",
+          "name": "zero-seq",
+          "params": {
+            "throughSeq": 0
+          }
+        }
+      ]
+    },
+    "notifications.status": {
+      "path": "/daemon/request/notifications.status",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {},
+          {}
+        ],
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {
+        "domainErrors": "notifications raise no domain error; the daemon answers the person's own list"
+      },
+      "examples": [
+        {
+          "description": "the bell shows two",
+          "kind": "success",
+          "name": "two-unseen",
+          "params": {},
+          "result": {
+            "unseenCount": 2
+          }
+        },
+        {
+          "description": "nothing unseen",
+          "kind": "empty",
+          "name": "all-seen",
+          "params": {},
+          "reason": "every notification is seen",
+          "result": {
+            "unseenCount": 0
+          }
+        },
+        {
+          "description": "status takes no params",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "unexpected field org"
+          },
+          "kind": "invalid-params",
+          "name": "unexpected-field",
+          "params": {
+            "org": "group-mobe-dev"
           }
         }
       ]
@@ -18430,6 +18880,243 @@
           "kind": "domain-error",
           "name": "restoring",
           "params": {}
+        }
+      ]
+    },
+    "user.device.list": {
+      "path": "/daemon/request/user.device.list",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {},
+          {}
+        ],
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {
+        "domainErrors": "the daemon answers its own state; there is no domain refusal",
+        "empty": "the current device is always in the list"
+      },
+      "examples": [
+        {
+          "description": "this device, one online and one offline",
+          "kind": "success",
+          "name": "three-devices",
+          "params": {},
+          "result": {
+            "devices": [
+              {
+                "agentCount": 3,
+                "current": true,
+                "deviceId": "host-studio-0001",
+                "lastSeenAtMs": 1790000400000,
+                "name": "studio",
+                "platform": "macos",
+                "presence": "online",
+                "startedAtMs": 1789914000000,
+                "version": "2026.12.2"
+              },
+              {
+                "agentCount": 1,
+                "current": false,
+                "deviceId": "host-desktop-0003",
+                "lastSeenAtMs": 1790000370000,
+                "name": "desktop",
+                "platform": "windows",
+                "presence": "online",
+                "startedAtMs": 1789993200000,
+                "version": "2026.12.2"
+              },
+              {
+                "agentCount": null,
+                "current": false,
+                "deviceId": "host-laptop-0002",
+                "lastSeenAtMs": 1789996800000,
+                "name": "laptop",
+                "platform": "linux",
+                "presence": "offline",
+                "startedAtMs": null,
+                "version": null
+              }
+            ]
+          }
+        },
+        {
+          "description": "an account with one device",
+          "kind": "success",
+          "name": "only-this-device",
+          "params": {},
+          "result": {
+            "devices": [
+              {
+                "agentCount": 3,
+                "current": true,
+                "deviceId": "host-studio-0001",
+                "lastSeenAtMs": 1790000400000,
+                "name": "studio",
+                "platform": "macos",
+                "presence": "online",
+                "startedAtMs": 1789914000000,
+                "version": "2026.12.2"
+              }
+            ]
+          }
+        },
+        {
+          "description": "the list takes no params",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "unexpected field all"
+          },
+          "kind": "invalid-params",
+          "name": "unexpected-field",
+          "params": {
+            "all": true
+          }
+        }
+      ]
+    },
+    "user.profile.get": {
+      "path": "/daemon/request/user.profile.get",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {},
+          {}
+        ],
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {
+        "domainErrors": "the daemon answers its own state; there is no domain refusal"
+      },
+      "examples": [
+        {
+          "description": "alice set her display name",
+          "kind": "success",
+          "name": "named",
+          "params": {},
+          "result": {
+            "displayName": "Alice Chen",
+            "revision": 2
+          }
+        },
+        {
+          "description": "no display name yet",
+          "kind": "empty",
+          "name": "unnamed",
+          "params": {},
+          "reason": "a new account has no display name",
+          "result": {
+            "displayName": null,
+            "revision": 0
+          }
+        },
+        {
+          "description": "the read takes no params",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "unexpected field user"
+          },
+          "kind": "invalid-params",
+          "name": "unexpected-field",
+          "params": {
+            "user": "alice"
+          }
+        }
+      ]
+    },
+    "user.profile.set": {
+      "path": "/daemon/request/user.profile.set",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "displayName": "Alice C.",
+            "expectedRevision": 2
+          },
+          {
+            "displayName": "Alice C.",
+            "expectedRevision": 1
+          }
+        ],
+        "properties": {
+          "displayName": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "expectedRevision": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "displayName",
+          "expectedRevision"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "displayName"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "a set answers the stored profile"
+      },
+      "examples": [
+        {
+          "description": "alice changes her display name",
+          "kind": "success",
+          "name": "rename",
+          "params": {
+            "displayName": "Alice C.",
+            "expectedRevision": 2
+          },
+          "result": {
+            "displayName": "Alice C.",
+            "revision": 3
+          }
+        },
+        {
+          "description": "a display name is 1-64 characters",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "displayName is too short"
+          },
+          "kind": "invalid-params",
+          "name": "empty-name",
+          "params": {
+            "displayName": "",
+            "expectedRevision": 2
+          }
+        },
+        {
+          "description": "another device renamed her first",
+          "error": {
+            "code": "PROFILE_REVISION_CONFLICT",
+            "data": {
+              "displayName": "Alice Chen",
+              "revision": 2
+            },
+            "message": "the profile changed since revision 1"
+          },
+          "kind": "domain-error",
+          "name": "stale-revision",
+          "params": {
+            "displayName": "Alice C.",
+            "expectedRevision": 1
+          }
         }
       ]
     },

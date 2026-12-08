@@ -50,7 +50,15 @@ FEED = {
     "feed.replies.list",
     "feed.ref.resolve",
 }
-EXPECTED = RECAP | CONVERSATION_SURFACE | FEED
+NOTIFICATIONS = {"notifications.list", "notifications.seen", "notifications.status"}
+ACCOUNT = {
+    "user.device.list",
+    "user.profile.get",
+    "user.profile.set",
+    "daemon.restart",
+    "autoupdate.history",
+}
+EXPECTED = RECAP | CONVERSATION_SURFACE | FEED | NOTIFICATIONS | ACCOUNT
 PING = {
     "version": __version__,
     "nodeId": "node",

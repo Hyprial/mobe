@@ -67,6 +67,7 @@ docs/design/cell-thread-conversation-model-2026-11-03.md（11-03 的原始设计
 | 新进展 | 动态入口上的小点：有未读的新动态（`feed.status.hasUnreadPosts`） | 不计数 | 同上 |
 | 与我有关 | 回复我的动态或评论、@ 我的事件；按事件 × 接收人计数（`feed.related.list`、`feed.status.relatedUnread`） | 喜欢不计，自己的动作不计 | 同上 |
 | 动态引用（`mobe://`） | `mobe://<spaceId>/feed/<postId>`，指向动态在组织 OrgFS 空间中的位置，由本人 daemon 按权限解析（`feed.ref.resolve`） | 组织段是稳定的 `spaceId`，不是可变的组织名；与 GUI 端口、主机无关 | 同上 |
+| 通知 | daemon 发给本人的系统事件，出现在铃铛；首批三种：平台重新授权、设备离线、成员加入（`notifications.*`，目前只声明） | 不含对话投递状态，不含动态；文案由 daemon 给出 | src/mobe/core/edge/api/request_catalog/notifications/ |
 | agent status | Agent 运行状态：只由 `agent.list` 的 `runState` 得出，UI 归并为运行中 / 未运行 / 状态未确认；unavailable 详情显示“暂无运行信息”，stale 显示“运行信息已过期”，partial 显示“运行信息不完整” | 新建后没有运行观测不等于未运行或故障；不是凭据可用性、不是 adapter 在线/离线；推断仍带标记 | gui/src/features/agents/impl/api/index.ts::runStateFactsOf、src/mobe/core/domain/cells/observability/model.py::RunState |
 | Agent harness | 创建表单选择并由 `preferredHarness` 保存；GUI 启动及导入 Auth 沿用此值，概览仅显示一行“harness”（已有运行绑定时取 `harness`，否则取 `preferredHarness`） | 不拆“运行/创建时”两行，不提供临时切换；底层 start 的显式覆盖能力仍存在。不是缺少安装时的兜底，安装缺失应返回错误 | gui/src/features/agents/impl/AgentDetail.tsx |
 | Agent 空闲 | `agent.list.runState.state=idle`：有当前且完整的运行观测，进程运行且没有开放中的 turn | 不等于 Auth 已验证或模型调用成功；`in-turn` 表示处理任务中 | src/mobe/core/domain/cells/observability/reducer.py |
