@@ -385,6 +385,17 @@ def _maintenance_doctor_check(result: JsonObject) -> JsonObject | None:
             "it. daemon.maintenance.stalled in the daemon log names the stack "
             "and the transport lock holder."
         ),
+        "action": {
+            "command": "mobe daemon restart",
+            "description": (
+                "The daemon's maintenance tick is stuck, and nothing restarts "
+                "it on its own: deliveries, worker turns and timers stay "
+                "waiting. Save the stack first with `mobe log --component "
+                "daemon --level error` and find the daemon.maintenance."
+                "stalled entry, which names the phase, the tick thread's "
+                "stack and the transport lock holder. Then restart the daemon."
+            ),
+        },
     }
 
 
@@ -558,6 +569,17 @@ def _pac_gc_doctor_check(result: JsonObject) -> JsonObject | None:
                 "PAC GC has not completed a pass; "
                 "run `mobe workflow gc --dry-run` for the current backlog"
             ),
+            "action": {
+                "command": "mobe workflow gc --dry-run",
+                "description": (
+                    "PAC GC has not completed a pass since the daemon started, "
+                    "so no finished workflow worker has been reclaimed yet. "
+                    "Preview the backlog with this command (the only read-only "
+                    "entry; GC itself is daemon-owned and cannot be run by "
+                    "hand). Rerun doctor later: the row clears once a pass "
+                    "completes."
+                ),
+            },
             "metrics": metrics,
         }
     return {
@@ -756,7 +778,12 @@ def _lark_inbound_doctor_check(result: JsonObject) -> JsonObject | None:
             },
             "metrics": metrics,
         }
-    if any(item.get("status") in {"starting", "checking"} for item in adapters):
+    starting = sorted(
+        str(item.get("name"))
+        for item in adapters
+        if item.get("status") in {"starting", "checking"}
+    )
+    if starting:
         return {
             "name": "lark-inbound",
             "status": "warn",
@@ -764,6 +791,18 @@ def _lark_inbound_doctor_check(result: JsonObject) -> JsonObject | None:
                 "one or more desired Lark inbound adapters are starting "
                 "or verifying history"
             ),
+            "action": {
+                "command": f"mobe adapter status {starting[0]} --json",
+                "description": (
+                    f"The Lark adapter {starting[0]} is still starting or "
+                    "verifying chat history. Read its status with this "
+                    "command and rerun doctor while it stays in starting or "
+                    "checking. A start that holds its lifecycle transition "
+                    f"past {lark_lifecycle.START_DEADLINE_SECONDS:.0f}s is "
+                    "reported as a separate fail row with the transition ID "
+                    "to look up."
+                ),
+            },
             "metrics": metrics,
         }
     if unknown:

@@ -2,6 +2,24 @@
 
 Split from ``commands.py`` to keep that module under the structural line
 gate; the check owns the closed/degraded fail and the rebuild age window.
+
+Decision (KP-285, t1rd 2026-12-07): the four rows that were built without an
+action carry one, written here because this module produces the row. The
+session's own events are all logged under ``zenoh.session`` (opened, closed,
+rebuilt, reopened, replay_failed), so that is what the log actions read. The
+endpoints come from the daemon's environment or from ``mobe init --listen
+--connect``, which the no-endpoint fail already named. A peer that never
+connected is read, not restarted: its dial failure reason is in the row's own
+metrics, and the cause (this node's network, or that peer being down) cannot
+be told apart from here.
+
+Decision (KP-285 review, t1rd 2026-12-08): the log actions use only the log
+command's own options and name the events to look for in the description. A
+pipe after ``mobe log`` is not used: the command prints one block per entry
+as soon as one entry of the result is wider than the terminal table, and a
+text filter after it then keeps a single field line without the timestamp.
+The session events are logged at info level, and the log command has no
+filter on the event, so the level is the narrowest option it offers here.
 """
 
 from __future__ import annotations
@@ -16,6 +34,8 @@ from mobe.cli.commands.common.support import JsonObject
 #: outlived both by a wide margin, so a normal redial never flaps doctor while
 #: a stuck rebuild still surfaces.
 _ZENOH_REBUILD_WARN_AFTER_MS = 60_000
+
+_SESSION_LOG = "mobe log --component daemon --level info"
 
 
 def _metrics(result: JsonObject, base: dict[str, object]) -> dict[str, object]:
@@ -55,6 +75,7 @@ def _never_connected_check(
     ]
     if not never_connected:
         return None
+    first = never_connected[0]
     return {
         "name": "zenoh",
         "status": "warn",
@@ -62,6 +83,20 @@ def _never_connected_check(
             f"{len(never_connected)} forwarding peer(s) failed dialing and "
             "never established a splice"
         ),
+        "action": {
+            "command": "mobe doctor --json",
+            "description": (
+                f"The forwarding peer {first} was dialed and never connected. "
+                "Rerun doctor with --json and read this row's "
+                "connectionTelemetry slots: dialFailureReasons counts why "
+                "each dial failed (refused means nothing listens at that "
+                "endpoint, so check the peer daemon and the connect endpoint "
+                "it is given; a timeout means this node cannot reach it, so "
+                "check the network between them; lastDialError carries the "
+                "latest error when one was recorded). Doctor cannot tell a "
+                "down peer from a local network fault."
+            ),
+        },
         "metrics": metrics,
     }
 
@@ -81,6 +116,18 @@ def _zenoh_doctor_check(result: JsonObject) -> JsonObject:
             "name": "zenoh",
             "status": "warn",
             "detail": "daemon did not report Zenoh endpoints; upgrade the daemon",
+            "action": {
+                "command": "mobe daemon upgrade status",
+                "description": (
+                    "This daemon does not report its Zenoh endpoints, so this "
+                    "check cannot run against it; that is the behavior of a "
+                    "daemon older than this CLI. Read the upgrade state with "
+                    "this command. When it reports a newer version installed, "
+                    "restart the daemon onto it with `mobe daemon upgrade "
+                    "apply`; otherwise wait for the upgrade timer to install "
+                    "one. Then rerun doctor."
+                ),
+            },
         }
     session = zenoh.get("session")
     if isinstance(session, dict):
@@ -124,6 +171,18 @@ def _zenoh_doctor_check(result: JsonObject) -> JsonObject:
                         "the Zenoh session reports a rebuild without a start "
                         "time; re-run doctor, or inspect the rebuild log"
                     ),
+                    "action": {
+                        "command": _SESSION_LOG,
+                        "description": (
+                            "The daemon reports a Zenoh session rebuild but "
+                            "no start time for it, so its age cannot be "
+                            "judged. This command prints every info-level "
+                            "daemon entry; look for the zenoh.session.rebuilt "
+                            "and zenoh.session.reopened entries, then rerun "
+                            "doctor; if the row stays, restart the daemon so "
+                            "the session is opened afresh."
+                        ),
+                    },
                     "metrics": _metrics(result, session),
                 }
             age_ms = max(0, int(time.time() * 1000) - since)
@@ -148,12 +207,16 @@ def _zenoh_doctor_check(result: JsonObject) -> JsonObject:
                 ),
                 "metrics": _metrics(result, session),
                 "action": {
-                    "command": (
-                        "grep 'zenoh.session' ~/.mobe/state/logs/daemon.jsonl"
-                    ),
+                    "command": _SESSION_LOG,
                     "description": (
-                        "Inspect the rebuild events; restart the daemon if the "
-                        "session never returns to open."
+                        f"The Zenoh session has been rebuilding for "
+                        f"{seconds:.0f}s, well past a normal redial. This "
+                        "command prints every info-level daemon entry; look "
+                        "for the zenoh.session.rebuilt, zenoh.session.reopened "
+                        "and zenoh.session.replay_failed entries and read the "
+                        "last one. Restart the daemon with `mobe daemon "
+                        "restart` if the session has not returned to open by "
+                        "the time you look."
                     ),
                 },
             }

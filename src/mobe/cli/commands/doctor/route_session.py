@@ -110,6 +110,17 @@ def _route_session_doctor_check(home: Path | None = None) -> JsonObject | None:
                 "but a kind=create operation succeeded afterwards: it "
                 "healed once; watch for recurrence"
             ),
+            "action": {
+                "command": f"grep 'ROUTE_IO_FAILED' {path}",
+                "description": (
+                    "Route sessions failed in the last hour and recovered on "
+                    "their own, so new workers were blocked only until the "
+                    "next success. Read the failed creates with this command "
+                    "and note the last timestamp. Rerun doctor in an hour: if "
+                    "the row is still a warn or has become a fail, the failure "
+                    "is recurring and the fail row's action applies."
+                ),
+            },
             "metrics": metrics,
         }
     return {
