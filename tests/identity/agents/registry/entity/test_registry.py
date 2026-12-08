@@ -569,6 +569,43 @@ def test_retired_session_refs_prune_on_write_and_release_exactly_one(
         registry.close()
 
 
+def test_retire_keep_releases_only_a_retirement_with_its_own_reason(
+    tmp_path: Path,
+) -> None:
+    registry = AgentRegistry(tmp_path / "agents.sqlite3", owner=OWNER, machine=NODE)
+    try:
+        agent = registry.create("foo")
+        token = agent.entity_token
+        registry.record_session_ref(URI, token, "session-a")
+        registry.record_session_ref(URI, token, "session-b")
+        registry.retire_session_refs(
+            URI, token, (), reason="member-relaunched",
+            destroy_attempt="relaunch-1", keep="session-b",
+        )
+        assert registry.is_session_ref_retired(URI, "session-a") is True
+        assert registry.is_session_ref_retired(URI, "session-b") is False
+
+        registry.record_session_ref(URI, token, "session-a")
+        registry.retire_session_refs(
+            URI, token, (), reason="member-relaunched",
+            destroy_attempt="relaunch-2", keep="session-a",
+        )
+        assert registry.is_session_ref_retired(URI, "session-a") is False
+        assert registry.is_session_ref_retired(URI, "session-b") is True
+
+        registry.retire_session_refs(
+            URI, token, ("session-x",), reason="agent-destroyed",
+            destroy_attempt="attempt-x",
+        )
+        registry.retire_session_refs(
+            URI, token, (), reason="member-relaunched",
+            destroy_attempt="relaunch-3", keep="session-x",
+        )
+        assert registry.is_session_ref_retired(URI, "session-x") is True
+    finally:
+        registry.close()
+
+
 def test_session_ref_history_is_per_incarnation_bounded_and_cascades(
     tmp_path: Path,
 ) -> None:

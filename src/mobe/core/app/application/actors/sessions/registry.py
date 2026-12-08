@@ -733,29 +733,37 @@ class _SessionRegistryMixin:
                 if stats is not None and stats.session_ref == session_ref:
                     self._interactive_turn_stats.pop(actor, None)
 
-    def _supersede_earlier_member_refs(self, actor: str) -> None:
-        """Retire the refs of this incarnation's earlier launches once a new one serves.
+    def _supersede_earlier_member_refs(
+        self, actor: str, session_ref: str | None = None
+    ) -> None:
+        """Make ``session_ref`` the incarnation's only valid member ref.
 
-        Each daemon launch mints a new member ref.  Recording it in the
-        incarnation's ref history and retiring every earlier entry makes an
-        older launch's carrier read ``SESSION_SUPERSEDED`` (go quiet) instead
-        of ``STALE_SESSION`` (retry).  A ref already recorded is the same
-        launch and retires nothing.
+        Each launch serves one ref (a fresh launch mints it, a resume reuses
+        an older one).  It becomes the newest history entry, every other
+        history ref is retired as ``member-relaunched`` (an older launch's
+        carrier reads ``SESSION_SUPERSEDED`` and goes quiet instead of
+        retrying on ``STALE_SESSION``), and a ``member-relaunched`` retirement
+        of the current ref itself is released in the same step.  The newest
+        entry observed again, not retired, is the same launch: nothing moves.
+        ``session_ref`` defaults to the ref the harness projection serves.
         """
 
-        session_ref = self._worker_session_ref(actor)
+        session_ref = session_ref or self._worker_session_ref(actor)
         agent = self.agents.get(actor)
         if not session_ref or agent is None:
             return
         history = self.agents.session_ref_history(agent.uri, agent.entity_token)
-        if session_ref in history:
+        if (
+            history
+            and history[-1] == session_ref
+            and self.agents.retired_session_ref_reason(actor, session_ref) != _MEMBER_RELAUNCHED
+        ):
             return
-        if history:
-            self.agents.retire_session_refs(
-                agent.uri, agent.entity_token, (), reason=_MEMBER_RELAUNCHED,
-                destroy_attempt=f"member-relaunch:{uuid4().hex}",
-            )
         self.agents.record_session_ref(agent.uri, agent.entity_token, session_ref)
+        self.agents.retire_session_refs(
+            agent.uri, agent.entity_token, (), reason=_MEMBER_RELAUNCHED,
+            destroy_attempt=f"member-relaunch:{uuid4().hex}", keep=session_ref,
+        )
 
     def _fence_interactive_session(
         self, actor: str, params: JsonObject

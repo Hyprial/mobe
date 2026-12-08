@@ -794,6 +794,8 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                     previousSessionId=incumbent.session_id,
                     harness=harness,
                 )
+        if resume_ref is not None and not spec.headless:
+            self._supersede_earlier_member_refs(self._canonical_harness_uri(spec.name, spec), resume_ref)
         try:
             target = replace(
                 self._lifecycle_spec(spec), expected_entity_token=expected_entity_token,

@@ -621,6 +621,7 @@ class AgentDirectoryFacade:
         *,
         reason: str,
         destroy_attempt: str,
+        keep: str | None = None,
     ) -> bool:
         return self._domains.call_agent(
             RetireAgentSessionRefsCommand(
@@ -630,6 +631,7 @@ class AgentDirectoryFacade:
                 session_refs,
                 reason,
                 destroy_attempt,
+                keep,
             ),
             AgentMutationCompleted,
         ).changed

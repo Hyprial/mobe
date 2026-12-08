@@ -286,6 +286,7 @@ class _GenerationDispatchMixin:
                         command.session_refs,
                         reason=command.reason,
                         destroy_attempt=command.destroy_attempt,
+                        keep=command.keep,
                     )
                 )
                 self._completed(

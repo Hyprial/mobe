@@ -23,11 +23,18 @@ Decisions:
   register did: after ``agent.stop`` and a new ``agent.start`` the old ref is
   ``SESSION_SUPERSEDED`` without naming a destroy, the new ref signs, and a
   bogus ref stays ``STALE_SESSION``.
+- A member's worker ref is its native session ref, so ``agent.start`` with an
+  older ``sessionRef`` resumes that launch: the resumed ref signs again (it is
+  never refused while its carrier starts) and the launch it replaced is
+  superseded.  The launcher double reuses ``spec.session_ref`` as production
+  does and needs a real pi transcript for the resume gate.
 """
 
 from __future__ import annotations
 
+import json
 import os
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -38,6 +45,7 @@ from mobe.core.app.composition import (
     CorrelatedDomainEvents,
     HarnessPortClient,
 )
+from mobe.core.edge.adapters.harness.pi.session import pi_session_id
 from mobe.core.runtime.harness.actor.actor import HarnessRuntimeActor
 from tests.daemon.dispatch.without.test_dispatch_without_pac import (
     DRIVER,
@@ -55,24 +63,33 @@ from tests.daemon.lifecycle.restart.test_lifecycle_restart_compensation import (
 class _ChannelLauncher:
     def __init__(self) -> None:
         self.refs: list[str] = []
+        self.on_start = None
 
-    def start(self, _spec: object) -> _Process:
-        ref = f"member-ref-{len(self.refs) + 1}"
+    def start(self, spec) -> _Process:
+        if self.on_start is not None:
+            self.on_start(spec)
+        ref = spec.session_ref or f"member-ref-{len(self.refs) + 1}"
         self.refs.append(ref)
         process = _Process()
+        process.session_ref = ref  # type: ignore[attr-defined]
         process.worker_channel = SimpleNamespace(session_ref=ref)  # type: ignore[attr-defined]
         return process
 
 
 @pytest.fixture
-def interactive_address(harness, monkeypatch, tmp_path) -> str:
+def launcher() -> _ChannelLauncher:
+    return _ChannelLauncher()
+
+
+@pytest.fixture
+def interactive_address(harness, launcher, monkeypatch, tmp_path) -> str:
     app, *_ = harness
     binary = tmp_path / ("pi.exe" if os.name == "nt" else "pi")
     binary.touch(mode=0o700)
     monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
     events = CorrelatedDomainEvents()
     runtime = HarnessRuntimeActor(
-        _ChannelLauncher(), event_sink=events, desired_state=app.desired_state,
+        launcher, event_sink=events, desired_state=app.desired_state,
         agent_identity=AgentIdentityProjectionView(app._agent_session_domains),
     )
     (tmp_path / "workspace").mkdir()
@@ -84,10 +101,11 @@ def interactive_address(harness, monkeypatch, tmp_path) -> str:
     return _start_member(app, tmp_path)
 
 
-def _start_member(app: DaemonApplication, tmp_path) -> str:
+def _start_member(app: DaemonApplication, tmp_path, **extra: str) -> str:
     started = app.handle("agent.start", {
         "name": PI_NAME, "harness": "pi", "mode": "interactive",
         "cwd": str(tmp_path / "workspace"), "provider": "kimi-coding", "model": "k3",
+        **extra,
     })
     assert started["running"]
     return app.agents.require(PI_NAME).uri
@@ -189,3 +207,41 @@ def test_a_relaunched_members_old_ref_is_superseded(
     assert "destroyed" not in str(refusal)
     assert _send(app, relaunched, new_ref)["ok"] is True
     assert _refused(app, relaunched, "never-issued-ref").code == "STALE_SESSION"
+
+
+def _write_pi_transcript(app: DaemonApplication, session_ref: str) -> None:
+    root = Path(app.mobe_home) / "agents" / PI_NAME / "state" / "pi"
+    root.mkdir(parents=True, exist_ok=True)
+    session_id = pi_session_id(session_ref)
+    (root / f"2026-12-08_{session_id}.jsonl").write_text(
+        json.dumps({"type": "session", "id": session_id}) + "\n", encoding="utf-8"
+    )
+
+
+def test_resuming_an_older_launch_supersedes_the_newer_one(
+    harness, launcher: _ChannelLauncher, interactive_address: str, tmp_path
+) -> None:
+    app, *_ = harness
+    ref_a = _member_ref(app, interactive_address)
+    app.handle("agent.stop", {"name": PI_NAME})
+    _start_member(app, tmp_path)
+    ref_b = _member_ref(app, interactive_address)
+    app.handle("agent.stop", {"name": PI_NAME})
+    _write_pi_transcript(app, ref_a)
+    retired_at_launch: list[bool] = []
+    launcher.on_start = lambda spec: retired_at_launch.append(
+        app.agents.is_session_ref_retired(interactive_address, spec.session_ref)
+    )
+
+    resumed = _start_member(app, tmp_path, sessionRef=ref_a)
+
+    assert resumed == interactive_address and ref_b != ref_a
+    assert _member_ref(app, resumed) == ref_a
+    assert _send(app, resumed, ref_a)["ok"] is True
+    refusal = _refused(app, resumed, ref_b)
+    assert refusal.code == "SESSION_SUPERSEDED"
+    assert "destroyed" not in str(refusal)
+    assert retired_at_launch == [False]
+    app._supersede_earlier_member_refs(resumed)
+    assert _send(app, resumed, ref_a)["ok"] is True
+    assert _refused(app, resumed, "never-issued-ref").code == "STALE_SESSION"
