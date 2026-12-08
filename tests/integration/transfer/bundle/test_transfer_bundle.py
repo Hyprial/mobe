@@ -60,7 +60,6 @@ def test_export_then_validate_roundtrip(tmp_path: Path) -> None:
     assert paths == [
         "config/agent.json",
         "notes.md",
-        "secrets/private.json",
     ]
 
     validated = validate_bundle(bundle_dir)
@@ -78,6 +77,8 @@ def test_export_then_validate_roundtrip(tmp_path: Path) -> None:
     assert not (bundle_dir / "payload" / "user-provider.json").exists()
     assert not (bundle_dir / "payload" / "__pycache__").exists()
     assert (source / "user-provider.json").exists()
+    assert not (bundle_dir / "payload" / "secrets").exists()
+    assert (source / "secrets/private.json").read_text() == '{"token": "synthetic"}\n'
 
 
 def test_export_never_carries_the_agent_secret_store(tmp_path: Path) -> None:
@@ -106,7 +107,6 @@ def test_export_never_carries_the_agent_secret_store(tmp_path: Path) -> None:
     assert sorted(entry.path for entry in manifest.entries) == [
         "config/agent.json",
         "notes.md",
-        "secrets/private.json",
         "workspace/secrets.sqlite",
     ]
     for name in secret_files:
@@ -296,7 +296,7 @@ def test_export_refuses_a_live_source_home(tmp_path: Path) -> None:
             created_at=CREATED_AT,
             allow_live=True,
         )
-        assert len(manifest.entries) == 3
+        assert {entry.path for entry in manifest.entries} == {"config/agent.json", "notes.md"}
     finally:
         server.close()
 
@@ -439,5 +439,5 @@ def test_export_accepts_an_empty_destination_directory(tmp_path: Path) -> None:
         created_at=CREATED_AT,
     )
 
-    assert len(manifest.entries) == 3
+    assert {entry.path for entry in manifest.entries} == {"config/agent.json", "notes.md"}
     assert (dest / "manifest.json").exists()

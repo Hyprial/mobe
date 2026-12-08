@@ -28,7 +28,9 @@ from mobe.core.edge.adapters.storage.replicated_spaces.state.interface import (
     StateStoreBroken,
 )
 
-FAILURE_POINTS = frozenset({"commit", "commit.after", "compact", "compact.after", "load"})
+FAILURE_POINTS = frozenset({
+    "commit", "commit.after", "compact", "compact.after", "load", "admission", "admission.after",
+})
 
 
 @dataclass
@@ -47,6 +49,7 @@ class MemoryBacking:
     commits: int = 0
     loads: int = 0
     compactions: int = 0
+    admission: bytes | None = None
 
 
 class MemoryStateStore:
@@ -71,6 +74,16 @@ class MemoryStateStore:
         if point not in FAILURE_POINTS:
             raise ValueError(f"unknown failure point {point!r}; known: {sorted(FAILURE_POINTS)}")
         self._failures[point] = error or OSError(errno.EIO, f"injected failure at {point}")
+
+    def load_admission(self) -> bytes | None:
+        self._check_usable()
+        return self.backing.admission
+
+    def replace_admission(self, value: bytes) -> None:
+        self._check_usable()
+        self._fire("admission")
+        self.backing.admission = bytes(value)
+        self._fire("admission.after")
 
     def load(self, doc_id: str) -> bytes | None:
         self._check_usable()

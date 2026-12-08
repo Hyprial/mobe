@@ -23,6 +23,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Iterator
 
+from mobe.core.domain.cells.service_grants import ExposureRef
 from mobe.core.edge.services.forwarding.store import ExposureStore
 from mobe.core.domain.cells.kinds.org.network.directory import (
     InvalidDeviceQuarantine,
@@ -176,9 +177,7 @@ class Harness:
             home=self.homes[member.owner],
             owner=member.owner,
             local_device_id=member.device_id,
-            exposed_ports=lambda: frozenset(
-                int(item["port"]) for item in self.exposures.list()
-            ),
+            lookup_exposure=lambda port: ExposureRef.find(self.exposures.list(), port),
             now_ms=lambda: self.clock[0],
             logger=self.log,
         )

@@ -4,12 +4,17 @@
 #   host_machine_identifier, open_descriptor_count, posix_runtime_bus_dir,
 #   probe_process_group_or_pid, process_cpu_sample, process_parent_pid,
 #   scoped_process_birth_marker, terminate_fenced_process).
+# - OrgFS admission section roots (2026-12-07): re-exports SERVICE_GRANTS_ROOT
+#   and DECLARABLE_SECTION_ROOTS from contracts/section_roots.py, their only
+#   definition.
 """Explicit shared contracts and primitives for the five-domain architecture."""
 
 from typing import TYPE_CHECKING
 
 import mobe.kernel.impl.contracts.channels.worker_channel as _worker_channel
 import mobe.kernel.impl.manysys.interface as manysys
+
+from mobe.kernel.impl.contracts.section_roots import DECLARABLE_SECTION_ROOTS, SERVICE_GRANTS_ROOT
 
 from mobe.kernel.impl.configuration.home import (
     child_state_environment,
@@ -38,13 +43,16 @@ from mobe.kernel.impl.contracts.channels.channel import (
 )
 from mobe.kernel.impl.contracts.channels.forwarding import (
     DEFAULT_PEER_PORT,
+    EXPOSURE_KINDS,
     FORWARDING_COMMAND_ENV,
     FORWARDING_UP_ENV,
     MEMBERSHIP_BUDGETS,
     MEMBERSHIP_REPLY_MARGIN_SECONDS,
+    MODEL_GATEWAY_KIND,
     SERVICE_CONTROL_TIMEOUT_SECONDS,
     SERVICE_RECONCILE_INTERVAL_SECONDS,
     SERVICE_REGISTRY_READ_TIMEOUT_SECONDS,
+    UNREVOKED_CODES,
 )
 from mobe.kernel.impl.contracts.channels.teleport_budget import (
     TELEPORT_BUDGET,
@@ -381,6 +389,8 @@ from mobe.kernel.impl.primitives.uri import (
 
 
 __all__ = [
+    "DECLARABLE_SECTION_ROOTS",
+    "SERVICE_GRANTS_ROOT",
     "StdinStopWatcher",
     "apply_private_umask",
     "bind_current_process_to_parent",
@@ -483,6 +493,7 @@ __all__ = [
     "DISPATCH_MESSAGE_PREFIX",
     "DISPATCH_SERVICE_ACTOR_NAME",
     "export_catalog",
+    "EXPOSURE_KINDS",
     "export_openapi",
     "example_to_json",
     "ExampleKind",
@@ -523,6 +534,8 @@ __all__ = [
     "FORWARDING_COMMAND_ENV",
     "FORWARDING_UP_ENV",
     "MEMBERSHIP_BUDGETS",
+    "MODEL_GATEWAY_KIND",
+    "UNREVOKED_CODES",
     "TELEPORT_BUDGET",
     "TeleportBudget",
     "MEMBERSHIP_REPLY_MARGIN_SECONDS",

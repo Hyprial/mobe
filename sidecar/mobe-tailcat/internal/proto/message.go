@@ -218,6 +218,7 @@ var Capabilities = []string{
 	"tailnet-membership-v1", "tailnet-control-v1", "unix-inbound-v1",
 	"service-connect-v1", "forwarding-request-id-v1", "peer-slots-v1",
 	"connection-telemetry-v1", "derp-map-v1", "client-key-derivation-v1",
+	"mobile-expose-v1",
 }
 
 func Hello(sidecar, tailcat string) Event {
@@ -398,6 +399,10 @@ func ParseCommand(line []byte) (Command, error) {
 		return Command{Op: op, RequestID: requestID, ServerPublic: wire.ServerPublic}, nil
 	case "expose":
 		return parseExpose(line, raw)
+	case "mobile-expose":
+		return parseMobileExpose(line, raw)
+	case "mobile-unexpose":
+		return parseMobileUnexpose(line, raw)
 	case "unexpose":
 		if err := onlyKeys(raw, "v", "op", "requestId", "port"); err != nil {
 			return Command{}, err
@@ -698,6 +703,10 @@ func optionalRequestID(raw map[string]json.RawMessage) (string, error) {
 // exposureLstat is a stat seam for private-target validation tests.
 var exposureLstat = os.Lstat
 
+func validateMobileTarget(target string) error {
+	return privatefs.ProxyTarget(target, exposureLstat)
+}
+
 // ValidateExposure checks a port/target/proxyProtocol/admission tuple.
 func ValidateExposure(port int, target, proxyProtocol, admission string) error {
 	if port <= 0 || port > 65535 {
@@ -762,6 +771,8 @@ var eventFields = map[string][]string{
 	"client-key-derived": {"serverPublic", "clientPublic", "requestId"},
 	"exposed":            {"port", "target", "proxyProtocol", "admission", "keyCount", "requestId"},
 	"unexposed":          {"port", "requestId"},
+	"mobile-exposed":     {"port", "target", "proxyProtocol", "requestId"},
+	"mobile-unexposed":   {"port", "requestId"},
 	"peer-key":           {"addr", "found", "key", "requestId"},
 	"service-mapped":     {"requestId", "service"},
 	"service-unmapped":   {"requestId", "name", "removed"},
@@ -845,6 +856,11 @@ func ParseEvent(line []byte) (Event, error) {
 			}
 		} else if hasCount {
 			return Event{}, ProtocolError("keyCount is only valid on keys-mode exposed events")
+		}
+	}
+	if name == "mobile-exposed" || name == "mobile-unexposed" {
+		if err := validateMobileEvent(event); err != nil {
+			return Event{}, err
 		}
 	}
 	invalidDerived := event.RequestID == "" ||

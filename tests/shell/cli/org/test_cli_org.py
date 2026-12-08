@@ -12,7 +12,7 @@ from typer.testing import CliRunner
 from mobe.daemon import NetworkProfile
 from mobe.core.domain.cells.kinds.org.document import parse_document, serialize_document
 from mobe.cli.commands.common import support as _cli_support
-from mobe.core.app.login import oidc
+from mobe.core.domain.cells.kinds.user.onboarding.credentials.oidc import OidcClient
 from mobe.cli.commands.common.root import app as _cli_root_app
 from mobe.cli.commands.common.services import get_services as _cli_get_services
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
@@ -552,7 +552,7 @@ def test_org_join_never_starts_a_device_grant(monkeypatch, tmp_path: Path) -> No
         issuer_requests.append(args)
         raise AssertionError("org join must not reach the identity issuer")
 
-    monkeypatch.setattr(oidc, "url_opener", refuse_issuer)
+    monkeypatch.setattr(OidcClient, "request_json", refuse_issuer)
     monkeypatch.setattr(webbrowser, "open", refuse_issuer)
     sent: list[str] = []
 

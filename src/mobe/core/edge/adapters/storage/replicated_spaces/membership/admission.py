@@ -77,6 +77,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.membership.staged import 
     vector_advanced,
     vector_covers,
 )
+from mobe.core.runtime.ports import SpaceProtectedDocument, SpaceProtectedSection
 
 ORGFS_TEXT_MAX = 4 * 1024 * 1024
 IMMUTABLE_SPACE_KEYS = ("owner", "kind", "spaceId", "createdAt")
@@ -122,6 +123,10 @@ class ResultStateAdmission:
         expected_vector: bytes,
         staged: StagedDoc,
         view: AdmissionView,
+        *,
+        verified_writer: str | None = None,
+        documents: tuple[SpaceProtectedDocument, ...] = (),
+        sections: tuple[SpaceProtectedSection, ...] = (),
     ) -> AdmissionResult:
         """Judge ``update`` on ``staged``; the caller rebuilds ``staged`` unless accepted."""
 
@@ -144,14 +149,16 @@ class ResultStateAdmission:
             return Pending("dependency")
         after = staged.materialize()
         advanced = vector_advanced(before_vector, staged.vector())
-        policy = ProtectionPolicy.from_view(view, owner=self._owner(view, before))
+        policy = ProtectionPolicy.from_view(
+            view, owner=self._owner(view, before), documents=documents, sections=sections,
+        )
         if isinstance(before, MetaValue) and isinstance(after, MetaValue):
             verdict = self._meta(doc_id, before, after, view)
         elif isinstance(before, TreeValue) and isinstance(after, TreeValue):
-            verdict = self._tree(doc_id, before, after, policy)
+            verdict = self._tree(doc_id, before, after, policy, verified_writer)
         else:
             assert isinstance(before, ContentValue) and isinstance(after, ContentValue)
-            verdict = self._content(doc_id, before, after, view, policy, advanced)
+            verdict = self._content(doc_id, before, after, view, policy, advanced, verified_writer)
         return verdict or Accepted()
 
     @staticmethod
@@ -231,7 +238,8 @@ class ResultStateAdmission:
         return [rule for rule in rules if rule is not None]
 
     def _tree(
-        self, doc_id: str, before: TreeValue, after: TreeValue, policy: ProtectionPolicy
+        self, doc_id: str, before: TreeValue, after: TreeValue, policy: ProtectionPolicy,
+        verified_writer: str | None,
     ) -> Rejected | None:
         node_ids = set(before.raw) | set(after.raw) | set(before.paths) | set(after.paths)
         for node_id in sorted(node_ids):
@@ -257,6 +265,8 @@ class ResultStateAdmission:
                 if row_author(row) is None:
                     return Rejected("invalid-argument", {**detail, "reason": "row-author"})
             if node_id == ROOT_NODE:
+                if verified_writer is not None and verified_writer != policy.owner:
+                    return Rejected("protected-path", {**detail, "path": "", "author": verified_writer})
                 refused = self._root(before, after, policy)
                 if refused is not None:
                     return Rejected("protected-path", {**detail, "path": "", "reason": refused})
@@ -280,8 +290,10 @@ class ResultStateAdmission:
                 return Rejected("protected-path", {**detail, "reason": "unauthored-move"})
             author = row_author(row or {})
             for rule in rules:
+                path = where if where is not None else rule.where
+                if verified_writer is not None and not policy.allows(rule, verified_writer):
+                    return Rejected("protected-path", {**detail, "path": path, "author": verified_writer})
                 if not policy.allows(rule, author):
-                    path = where if where is not None else rule.where
                     return Rejected("protected-path", {**detail, "path": path, "author": author})
         return None
 
@@ -314,6 +326,7 @@ class ResultStateAdmission:
         view: AdmissionView,
         policy: ProtectionPolicy,
         advanced: bool,
+        verified_writer: str | None,
     ) -> Rejected | None:
         detail: dict[str, object] = {"docId": doc_id}
         if not after.authors_valid:
@@ -324,15 +337,19 @@ class ResultStateAdmission:
         node_id = node.get("node_id")
         path = view.path_of(node_id) if isinstance(node_id, str) else None
         rules = [rule for rule in (policy.rule_for_doc(doc_id), policy.rule_for_path(path)) if rule]
+        changed = before.text != after.text or before.authors != after.authors
         added = sorted(after.authors - before.authors)
         for rule in rules:
+            if changed and verified_writer is not None and not policy.allows(rule, verified_writer):
+                return Rejected(
+                    "protected-path", {**detail, "path": path or rule.where, "author": verified_writer},
+                )
             for author in added:
                 if not policy.allows(rule, author):
                     return Rejected(
                         "protected-path",
                         {**detail, "path": path or rule.where, "author": author},
                     )
-        changed = before.text != after.text or before.authors != after.authors
         if changed and not advanced:
             return Rejected("invalid-argument", {**detail, "reason": "vector-not-advanced"})
         if len(after.text.encode("utf-8")) > ORGFS_TEXT_MAX:

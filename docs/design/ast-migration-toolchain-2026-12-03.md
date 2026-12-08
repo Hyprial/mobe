@@ -83,6 +83,14 @@ M6/M7 的字符串、运行时数据流与构造位置不能单靠 `IntraRule` �
 5. **按目录排期。** 切片负责人列出源、目标、反向消费者和共享门禁文件，与在途线核对交集并约定从最后一次 rebase 到合入的短冻结窗口。PAC 先行也要核对间接消费者。steps 4/5/6/7 分别等 API、模型连接/Magpie、#112 S9、Magpie 的具体落点稳定。在途线可继续开发非交集；共用的 gate/清单由该切片整合。按上述步骤号表达先后，不假定相关 PR 已合入。
 6. **基线变化与回退。** 用 `git diff --name-status OLD..NEW` 与映射源/目标/消费者求交，在新 HEAD 重算输入、映射、计数、门禁和预览，比对旧审批的语义差异；有差异重新审。工具没有 manifest rebase 命令。避免手工合并生成的 diff。写入中断时保留失败树和 `last-failure.json`（逐文件 replace 可能已写一部分），从同一干净基线重放。已合入的独立切片用 `git revert` 连同门禁与消费者一并回退，依赖它的后继先逆序回退。数据格式变化另出有恢复方案的 PR；单纯回退路径不能恢复持久化语义。
 
+### 在 PR 中提交机械重放声明
+
+把现有 LibCST manifest 提交进 PR，在正文单独一行填写 `/architecture-review replay <仓库相对路径.json>`。`baseline_commit` 填该 PR 的实际 base SHA，规则的 `stage` 和 `expected_matches` 分别声明重放顺序与预期匹配数。更换 base 后重新生成 manifest，并重新运行架构评审。
+
+架构评审支持 `layout_move`（含 `sync_imports`）、`import_module`、`import_symbol`、`symbol_extract` 和 `facade_export` 的声明式参数。带任意代码的 wiring、注册包装、通用文本替换与 WORM 搬迁纳入普通 diff。执行 PR 中的实测验收仍走本节的 `verify`，评审工作流只模拟变换，manifest 的 `verification.command` 不参与重放。
+
+评审从实际 base 的 Git blob 重放，将输出与同一 head/base 的 GitHub 合并树逐字节比较。重放前后的符号、import 与公共导出由 AST 提取。与重放输出有差异的文件进入残余清单，手写行依旧计入预算。无法重放、缺少完整 diff 或 AST 摘要超出模型容量时，评审报告 `incomplete`。只有手写 diff 超出预算才触发预算层的 `split-required`。
+
 ## 6. 对上游文档的修正建议及待裁定项
 
 - **步骤 0 与 8 共用 `mobe.cli` 身份。** 现有 `src/mobe/cli/__main__.py` 提供 `mobe.cli:main`；若步骤 0 新建同名包，可能遮蔽入口，边界扫描也会报告 duplicate-module。建议在一次切换中把 `main` 及 `-m` 行为接到新包，再移除同名模块；或者步骤 0 只登记计划身份，推迟物理建包。请裁定采用哪一步切换，以及 Q1/Q2 对 GUI 的选择。

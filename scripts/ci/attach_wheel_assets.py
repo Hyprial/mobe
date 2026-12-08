@@ -8,6 +8,19 @@ and 1 for an invalid artifact set or publication failure.
 For the first stable release after the distribution rename, GitHub Release
 417392422 asset 722675407 supplies the exact previous SHA256SUMS digest.
 Only a stable backup may use those old names during pointer recovery.
+
+Release name (owner 2026-12-07, KP-256 step 2): after the internal track's
+assets are the selected set, the Release is named ``internal @ <first eight
+of the build SHA>``. The tag rolls many times a day, so the name is the only
+thing on the Releases page that says which build is published. The SHA is
+``--source-sha``, the one the wheels were built from, never the tag's current
+position. A Release already carrying the name is not written. It is the last
+step of both success paths, after the wheels and the manifest are confirmed,
+so a failed rename reports a published build under its old name rather than
+a half-published one; it is not retried and nothing is undone. stable and
+nightly keep their fixed names. A dry run prints the name it would set and
+calls no one: that run needs no credential and the name follows from the
+argument alone.
 """
 
 from __future__ import annotations
@@ -395,6 +408,42 @@ def remove_obsolete(repo: str, token: str, assets: list, selected: set[str]) -> 
     return success
 
 
+def release_name_for(tag: str, source_sha: str) -> str | None:
+    """Return the name the Release of ``tag`` must carry, or None when its name is not managed."""
+
+    if tag != "internal" or not re.fullmatch(r"[0-9a-fA-F]{40}", source_sha):
+        return None
+    return f"internal @ {source_sha[:8].lower()}"
+
+
+def _name_release(repo: str, release_id: int, name: str, token: str) -> bool:
+    url = f"https://api.github.com/repos/{repo}/releases/{release_id}"
+    payload = json.dumps({"name": name}).encode()
+    status, _body, _ = _http(
+        url, method="PATCH", data=payload,
+        headers={"Authorization": f"Bearer {token}",
+                 "Accept": "application/vnd.github+json",
+                 "Content-Type": "application/json"},
+    )
+    if status == 200:
+        return True
+    print(f"FAIL: naming the release for internal {name!r} returned {status}", file=sys.stderr)
+    return False
+
+
+def _settle_release_name(repo, release, tag, source_sha, token) -> bool:
+    """Bring the Release name to the one the build calls for; False when that failed."""
+
+    name = release_name_for(tag, source_sha)
+    if name is None or release.get("name") == name:
+        return True
+    identity = release.get("id")
+    if not isinstance(identity, int) or identity < 1:
+        print(f"FAIL: the release for {tag} has no id, so its name cannot be set", file=sys.stderr)
+        return False
+    return _name_release(repo, identity, name, token)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--tag", required=True, choices=sorted(TRACKS))
@@ -416,6 +465,9 @@ def main() -> int:
         desired_sums = objects[-1].body
         if args.dry_run:
             print(f"DRY RUN: verified {len(wheels)} wheels and SHA256SUMS for {args.tag}")
+            intended = release_name_for(args.tag, args.source_sha)
+            if intended is not None:
+                print(f'DRY RUN: would name the {args.tag} release "{intended}"')
             return 0
         require_current_track(args.tag, args.source_sha)
     except (RuntimeError, WheelSetError) as error:
@@ -486,6 +538,8 @@ def main() -> int:
         if not remove_obsolete(args.github_repo, token, assets, set(names)):
             print("FAIL: complete set is selected, but obsolete assets could not all be removed", file=sys.stderr)
             return 1
+        if not _settle_release_name(args.github_repo, release, args.tag, args.source_sha, token):
+            return 1
         print(f"attached complete 6/6 asset set to {args.tag} (already selected)")
         return 0
 
@@ -531,6 +585,8 @@ def main() -> int:
 
     if not remove_obsolete(args.github_repo, token, published["assets"], set(names)):
         print("FAIL: new complete set is selected, but old complete assets could not all be removed", file=sys.stderr)
+        return 1
+    if not _settle_release_name(args.github_repo, published, args.tag, args.source_sha, token):
         return 1
     print(f"attached complete 6/6 asset set to {args.tag}; manifest swapped last")
     return 0

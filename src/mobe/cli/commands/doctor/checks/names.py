@@ -15,6 +15,13 @@ this check exists for.  Online, ``agent.list`` already leaves it out;
 offline, the registry read drops the names of marked records.  An ordinary
 agent that holds the name is still reported in both modes.  ``agent.list``
 rows carry the local name as a bare ``actor``; it counts as the name.
+
+Decision (KP-285, t1rd 2026-12-07): each of the three warn rows carries an
+action written here, because this module produces the row. A bootstrap daemon
+needs an account, so the action is the login. An offline read that failed
+names the two files it reads, under this home rather than a fixed path. A
+collision names the adapter to remove and the name to re-add it under; doctor
+still renames nothing itself.
 """
 import json
 import sqlite3
@@ -29,6 +36,7 @@ from mobe.cli.commands.daemon.commands import (
 
 USER_AGENT_MARKER = ("template", "user")
 """The capability fact of the owner's user agent; ``agent.list`` hides its record."""
+_RENAMED_SUFFIX = "-feishu"
 
 
 def _agent_name(row: object) -> str | None:
@@ -86,21 +94,61 @@ def name_collision_check() -> dict[str, object] | None:
         try:
             agent_names, adapter_names = _offline_names(services)
         except (OSError, ValueError, sqlite3.Error) as offline_error:
+            channels = services._mobe_home() / "channels.json"
+            registry = services._state_dir() / "agents.sqlite3"
             return {"name": "agent-adapter-name-collision", "status": "warn",
-                    "detail": f"Could not check local name collisions: {type(offline_error).__name__}"}
+                    "detail": f"Could not check local name collisions: {type(offline_error).__name__}",
+                    "action": {
+                        "command": f"cat {channels}",
+                        "description": (
+                            "No daemon is running and the local name records "
+                            f"could not be read ({type(offline_error).__name__}). "
+                            f"Check that {channels} is complete, valid JSON, then "
+                            f"that {registry} is an intact SQLite database "
+                            f"(`sqlite3 {registry} .schema`); rerun doctor after "
+                            "repairing whichever one is broken."
+                        ),
+                    }}
     except services.CliError as refusal:
         if refusal.code not in BOOTSTRAP_REFUSAL_CODES:
             raise
         confirmed_bootstrap_refusal(services, refusal)
         return {"name": "agent-adapter-name-collision", "status": "warn",
                 "detail": "NOT-EVALUABLE: the daemon refused to list agents and adapters "
-                          f"({refusal.code}); a daemon without an account (bootstrap) cannot"}
+                          f"({refusal.code}); a daemon without an account (bootstrap) cannot",
+                "action": {
+                    "command": "mobe login",
+                    "description": (
+                        "The daemon for this home has no account yet, so it "
+                        "cannot list agents or adapters and the collision "
+                        "check was not run. Log in to bind the account, then "
+                        "rerun doctor."
+                    ),
+                }}
     collisions = sorted(agent_names & adapter_names)
     if not collisions:
         return None
+    first = collisions[0]
     return {
         "name": "agent-adapter-name-collision",
         "status": "warn",
         "detail": "Local agent and adapter share a name: " + ", ".join(collisions)
-                  + ". Recreate each adapter as <name>-feishu; doctor does not rename it.",
+                  + f". Recreate each adapter as <name>{_RENAMED_SUFFIX}; doctor does not rename it.",
+        "action": {
+            "command": (
+                f"mobe adapter add {first}{_RENAMED_SUFFIX} --app-id <app-id> "
+                f"--secret-file <secret-file> --route <route> --default-route <route>; "
+                f"mobe adapter remove {first} --force; mobe adapter reload"
+            ),
+            "description": (
+                f"An agent and an adapter are both named {first}. First run "
+                f"`mobe adapter status {first} --json` and note its App ID, "
+                "routes and default route. Add the adapter again under "
+                f"{first}{_RENAMED_SUFFIX} with those values, because "
+                f"`mobe adapter remove {first}` deletes its credential file. "
+                f"Then remove {first}, reload, and edit each agent cell that "
+                "binds the old name with `mobe agent cell apply`. Doctor "
+                "renames nothing itself."
+            ),
+        },
     }

@@ -28,7 +28,7 @@ from mobe.identity import (
     AgentError,
     AgentHomeError as RegistryHomeError,
 )
-from mobe.kernel import DaemonRequestError, ipc_errors, process_parent_pid
+from mobe.kernel import DaemonRequestError, EXPOSURE_KINDS, ipc_errors, process_parent_pid
 from mobe.kernel import (
     canonical_user_uri,
     DEFAULT_PEER_PORT,
@@ -584,6 +584,11 @@ class _IpcDispatchMixin:
                 ipc_errors.INVALID_ARGUMENT,
                 "proxyProtocol must be v2 or none",
             )
+        kind = params.get("kind")
+        if "kind" in params and (not isinstance(kind, str) or kind not in EXPOSURE_KINDS):
+            raise DaemonRequestError(
+                ipc_errors.INVALID_ARGUMENT, "kind must be model-gateway or omitted"
+            )
         try:
             target = validate_exposure_target(target)
         except ForwardingSidecarError as error:
@@ -596,6 +601,7 @@ class _IpcDispatchMixin:
                 "target": target,
                 "proxyProtocol": proxy_protocol,
             }
+            record = {**exposure, "kind": kind} if "kind" in params else dict(exposure)
             existing = next(
                 (
                     item
@@ -604,7 +610,7 @@ class _IpcDispatchMixin:
                 ),
                 None,
             )
-            if existing is not None and existing != exposure:
+            if existing is not None and existing != record:
                 raise ForwardingSidecarError(
                     f"port {port} is already exposed; unexpose it before changing the target"
                 )
@@ -618,6 +624,8 @@ class _IpcDispatchMixin:
                 applied = supervisor.ensure_exposure(exposure)
                 if applied is None:
                     return {"exposure": existing}
+            if "kind" in record:
+                applied = {**applied, "kind": record["kind"]}
             try:
                 self._exposure_store.set(applied)
             except Exception:
@@ -651,7 +659,7 @@ class _IpcDispatchMixin:
         if callable(changed):
             changed("network.expose")
 
-    def _remove_exposure(self, supervisor: Any, port: int) -> None:
+    def _remove_exposure(self, supervisor: Any, port: int) -> list[dict[str, Any]]:
         """Take a port off the sidecar and out of the store, and keep it closed.
 
         The owner that enforces admission wraps ``remove`` in the enforcer's
@@ -662,6 +670,10 @@ class _IpcDispatchMixin:
         removal is asked for, nothing has changed, and the caller's error is
         the one the exposure path already reports. A host that owns no
         admission enforcement runs the step as it is.
+
+        Returns the grants the owner's revocation could not revoke, as
+        ``{org, grantId, code}`` entries; a host without enforcement revokes
+        nothing and returns none.
         """
 
         def remove() -> None:
@@ -670,9 +682,9 @@ class _IpcDispatchMixin:
 
         unexposing = getattr(self, "_service_port_unexposing", None)
         if callable(unexposing):
-            unexposing(port, remove)
-            return
+            return list(unexposing(port, remove))
         remove()
+        return []
 
     def _ipc_network_unexpose(self, params) -> Any:
         port = params.get("port")
@@ -691,7 +703,7 @@ class _IpcDispatchMixin:
                 "FORWARDING_UNAVAILABLE", "forwarding sidecar is not configured"
             )
         try:
-            self._remove_exposure(supervisor, port)
+            unrevoked = self._remove_exposure(supervisor, port)
         except ForwardingSidecarError as error:
             code = (
                 "SIDECAR_EXPOSE_UNSUPPORTED"
@@ -699,7 +711,7 @@ class _IpcDispatchMixin:
                 else "FORWARDING_UNAVAILABLE"
             )
             raise DaemonRequestError(code, str(error)) from error
-        return {"port": port, "removed": True}
+        return {"port": port, "removed": True, "unrevoked": unrevoked}
 
     def _ipc_network_peer_key(self, params) -> Any:
         address = params.get("addr")

@@ -57,6 +57,12 @@ Decision record (owner Allen, 2026-12-03, scripts/rename/README.md, deliverable 
 - The 2026-12-05 owner ruling keeps the GitHub organization name. Exempt the
   exact public repository slug as the repository argument to ``npx skills add``.
   Existing occurrences in other contexts keep their recorded counts.
+- Per the 2026-12-07 coordinator ruling under the same 2026-12-05 owner policy,
+  exempt the exact Go module import prefix for ``sidecar/mobe-tailcat/``
+  subpackages inside top-level Go ``import`` declarations in ``.go`` files only
+  (fixed organization name and path prefix, no wildcard; comments, non-import
+  code, other paths, lowercase organization spelling, and non-``.go`` files
+  still fail). Existing ``.go`` allowlist counts are shrunk accordingly.
 - Binary is whatever holds a NUL byte and is skipped, counted, and never
   matched; any other file must decode as UTF-8, or the gate fails. A file it
   cannot read is not a file it has checked.
@@ -107,6 +113,9 @@ _SKILLS_ADD_REPOSITORY = re.compile(
     rf"(?m)^[ \t]*npx[ \t]+skills[ \t]+add[ \t]+(?P<quote>['\"]?)"
     rf"(?P<repo>{re.escape(_STEM.capitalize())}/mobe)(?P=quote)(?=[ \t]|\r?$)"
 )
+_GO_SIDECAR_IMPORT_PREFIX = f"github.com/{_STEM.capitalize()}/mobe/sidecar/mobe-tailcat/"
+_GO_SIDECAR_SUBPATH = re.compile(r"[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*")
+_GO_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 OLD_SPELLINGS: tuple[str, ...] = (
     OLD_PRODUCT,
     OLD_PRODUCT.capitalize(),
@@ -360,6 +369,127 @@ def is_organization_shared_secret_at(text: str, start: int) -> bool:
     return _ORGANIZATION_SHARED_SECRET.match(text, start) is not None
 
 
+def _skip_go_trivia(
+    text: str,
+    pos: int,
+    *,
+    allow_newline: bool = True,
+    skip_semicolon: bool = False,
+) -> int:
+    length = len(text)
+    while pos < length:
+        char = text[pos]
+        if char in (" ", "\t", "\r") or (allow_newline and char == "\n"):
+            pos += 1
+            continue
+        if skip_semicolon and char == ";":
+            pos += 1
+            continue
+        if text.startswith("//", pos):
+            if not allow_newline:
+                break
+            newline = text.find("\n", pos + 2)
+            pos = length if newline == -1 else newline + 1
+            continue
+        if text.startswith("/*", pos):
+            close = text.find("*/", pos + 2)
+            if close == -1:
+                return length
+            if not allow_newline and "\n" in text[pos + 2 : close]:
+                break
+            pos = close + 2
+            continue
+        break
+    return pos
+
+
+def _parse_go_import_spec(text: str, pos: int) -> tuple[int, int | None] | None:
+    length = len(text)
+    if pos >= length:
+        return None
+    if text[pos] == ".":
+        pos = _skip_go_trivia(text, pos + 1, allow_newline=False)
+    elif text[pos] != '"':
+        ident = _GO_IDENTIFIER.match(text, pos)
+        if ident is None:
+            return None
+        pos = _skip_go_trivia(text, ident.end(), allow_newline=False)
+    if pos >= length or text[pos] != '"':
+        return None
+    content_start = pos + 1
+    cursor = content_start
+    while cursor < length:
+        char = text[cursor]
+        if char == "\n":
+            return None
+        if char == "\\":
+            cursor += 2
+            continue
+        if char == '"':
+            break
+        cursor += 1
+    if cursor >= length or text[cursor] != '"':
+        return None
+    spec = text[content_start:cursor]
+    end = cursor + 1
+    if (
+        end < length
+        and text[end] not in (" ", "\t", "\r", "\n", ";", ")")
+        and not text.startswith(("//", "/*"), end)
+    ):
+        return None
+    org_offset: int | None = None
+    if spec.startswith(_GO_SIDECAR_IMPORT_PREFIX):
+        subpath = spec[len(_GO_SIDECAR_IMPORT_PREFIX) :]
+        if _GO_SIDECAR_SUBPATH.fullmatch(subpath):
+            org_offset = content_start + len("github.com/")
+    return end, org_offset
+
+
+def _go_sidecar_import_org_positions(text: str) -> set[int]:
+    """Offsets of the GitHub org spelling inside top-level Go sidecar imports."""
+
+    positions: set[int] = set()
+    pos = _skip_go_trivia(text, 0)
+    pkg_kw = _GO_IDENTIFIER.match(text, pos)
+    if pkg_kw is None or pkg_kw.group(0) != "package":
+        return positions
+    pos = _skip_go_trivia(text, pkg_kw.end(), allow_newline=False)
+    pkg_name = _GO_IDENTIFIER.match(text, pos)
+    if pkg_name is None:
+        return positions
+    pos = _skip_go_trivia(text, pkg_name.end(), skip_semicolon=True)
+    while pos < len(text):
+        kw = _GO_IDENTIFIER.match(text, pos)
+        if kw is None or kw.group(0) != "import":
+            break
+        pos = _skip_go_trivia(text, kw.end(), allow_newline=False)
+        if pos < len(text) and text[pos] == "(":
+            pos += 1
+            while pos < len(text):
+                pos = _skip_go_trivia(text, pos, skip_semicolon=True)
+                if pos >= len(text):
+                    return positions
+                if text[pos] == ")":
+                    pos = _skip_go_trivia(text, pos + 1, skip_semicolon=True)
+                    break
+                parsed = _parse_go_import_spec(text, pos)
+                if parsed is None:
+                    return positions
+                pos, org_offset = parsed
+                if org_offset is not None:
+                    positions.add(org_offset)
+            continue
+        parsed = _parse_go_import_spec(text, pos)
+        if parsed is None:
+            break
+        pos, org_offset = parsed
+        if org_offset is not None:
+            positions.add(org_offset)
+        pos = _skip_go_trivia(text, pos, skip_semicolon=True)
+    return positions
+
+
 def scan(
     tree: str | None, allowlist: dict
 ) -> tuple[list[Finding], dict[str, object]]:
@@ -401,6 +531,9 @@ def scan(
         released = allowlist["released"].get(relative, {})
         exempt = _is_lock(relative)
         skills_repositories = {match.start("repo") for match in _SKILLS_ADD_REPOSITORY.finditer(text)}
+        go_sidecar_imports = (
+            _go_sidecar_import_org_positions(text) if relative.endswith(".go") else set()
+        )
         for match in OLD_NAME.finditer(text):
             spelling = match.group(0)
             line = text.count("\n", 0, match.start()) + 1
@@ -420,6 +553,7 @@ def scan(
                 is_organization_shared_secret_at(text, match.start())
                 or _ISSUER_DEVICE_CLIENT.match(text, match.start())
                 or match.start() in skills_repositories
+                or match.start() in go_sidecar_imports
             ):
                 continue
             key = (relative, spelling)

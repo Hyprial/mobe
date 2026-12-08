@@ -480,19 +480,35 @@ class OperationService:
         operation_key: str,
         operation_id: str,
         receipt_id: str,
+        issuer_revocation: str | None = None,
     ) -> OperationRecord:
         """Persist the durable acceptance a logout coordinator will act on.
 
         The write happens here, before any caller is allowed to stop a daemon or
         remove an artifact, and it goes through the one ``_mutate`` path so the
-        journal keeps a single writer.
+        journal keeps a single writer.  ``issuer_revocation="attempted"`` is
+        durable before the caller sends the revocation request.
         """
 
         authorize_call(AUTH_LOGOUT_SPEC, context)
         return self._mutate(
             lambda store: store.begin_logout(
-                context, operation_key, operation_id, receipt_id
+                context,
+                operation_key,
+                operation_id,
+                receipt_id,
+                issuer_revocation=issuer_revocation,
             )
+        )
+
+    def record_logout_revocation(
+        self, context: CallContext, operation_id: str, result: str
+    ) -> OperationRecord:
+        """Persist the issuer revocation outcome before the login is removed."""
+
+        authorize_call(AUTH_LOGOUT_SPEC, context)
+        return self._mutate(
+            lambda store: store.record_logout_revocation(context, operation_id, result)
         )
 
     def mark_logout(

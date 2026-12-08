@@ -10,15 +10,17 @@ boundary while a daemon, its connectors, a registered interactive session, and
 in-flight messages are live. This runner does, and asserts the deployment comes
 back on a *different* version with no lost work.
 
-The version boundary is genuine. The **old** version is `v0.5.1`, the oldest
-supported version containing the upgrade-safe channel logging fix `acc00a82d`.
-It is installed whole and unmodified except for its synthetic version stamp.
-The **new** version is the candidate under test. `MOBE_E2E_UPGRADE_FROM`
-remains an explicit diagnostic override. The runner probes the old executable's
-help to select `daemon upgrade` or legacy top-level `upgrade`; its synthetic
-version stamp must not determine the command surface. This also permits a
-`MOBE_E2E_UPGRADE_FROM=v0.5.5` diagnostic without changing the v0.5.1 path.
-An already-loaded pre-v0.5.1 channel
+The version boundary is genuine. The **old** version is `v0.5.5.5`, the first
+formal release after the rename to `mobe` and the current stable; it still
+carries the upgrade-safe channel logging fix of `acc00a82d`. It is installed
+whole and unmodified except for its synthetic version stamp. The **new**
+version is the candidate under test. `v0.5.1` is the pre-rename package (old
+script name and environment prefix) and is not a supported upgrade start: by owner principle there is no
+old-name migration or compatibility (t1rd ruling, 2026-12-07).
+`MOBE_E2E_UPGRADE_FROM` remains an explicit diagnostic override. The runner
+probes the old executable's help to select `daemon upgrade` or legacy
+top-level `upgrade`; its synthetic version stamp must not determine the
+command surface. An already-loaded channel older than the logging fix
 cannot be retroactively repaired by installing a newer package, so keeping the
 old `nightly` baseline made this continuity assertion permanently red.
 
@@ -120,9 +122,13 @@ retaining `upgradeCompleted: true` plus the resolved tag and commit.
    foreign session, or different entity address remains a failure.
    The registry's static `covers` paths select impact checks; they do not
    establish a passing execution of this scenario.
-9. Start a new-package Channel and drive the upgraded `mobe agent start claude` path
-    with an isolated fake Claude client. Assert its generated config contains a
-    logical actor selector and PID/birth owner fence without recording the identity.
+9. Start a new-package Channel and confirm it reports the upgraded build/protocol
+    and owner-fence telemetry and completes a first tool call. The former check of
+    the CLI foreground `mobe agent start claude` launcher's generated config is
+    removed: S7 (`a749be6544`) replaced that launcher with the daemon-managed
+    member terminal and S9 deletes it, so the object no longer exists. S10's
+    acceptance covers the replacement (the daemon-managed Claude member terminal
+    starts after the upgrade).
 10. Restart once more; the same new held-open Channel client must complete a
     fresh tool call without MCP reconnect. Drain both messages in FIFO order
     and restart again to prove no replay. After restart, full-state reads wait
@@ -145,21 +151,35 @@ retaining `upgradeCompleted: true` plus the resolved tag and commit.
   serving replacement ping must prove the epoch change and match the reported
   PID/version. Partial, null or wrong reported epochs fail; CLI success alone
   is never generation proof.
+- Under an isolated `HOME` the old CLI's supervisor restart is refused by
+  contract (`contract/daemon-lifecycle/service-supervision.md`, operating homes
+  must be the account home; KP-237). Only the exact refusal after a completed
+  upgrade (`UPGRADE_RESTART_FAILED`, `upgradeCompleted` and `upgraded` true,
+  `supervisionReason: service-account-home-mismatch`, `before` equal to the old
+  daemon's `{pid, epoch, version}`, no `after`) records `upgrade-auto-restart`
+  as BLOCKED. The runner then stops the old daemon with
+  `mobe daemon stop --expected-epoch <old epoch>`, starts the new one detached
+  with `mobe daemon start`, requires a fresh serving daemon on the new version
+  (new PID and epoch), and continues every other assertion. The overall verdict
+  is then BLOCKED, never PASS; any other upgrade failure is a FAIL. The
+  automatic restart itself is verified on a real account home at release
+  acceptance.
 - On the upgraded deployment, an explicit `updateTrack: stable` resolves the
   movable `stable` tag as a no-op WITHOUT restarting the daemon (epoch
   unchanged), and a missing track tag (`updateTrack: nightly`) fails
   `UPGRADE_CHECK_FAILED` without falling back to the highest version tag.
 - All connectors recover online with fresh worker PIDs after the upgrade
   restart.
-- The interactive session re-registers as a fresh generation on the upgraded
-  daemon.
+- The session agent registered on the old daemon starts again on the upgraded
+  daemon as a daemon-managed headless member under a fresh minted session: the
+  same id address, a new session generation, listed among the daemon's agents.
+  Nothing on the upgraded daemon registers a session by hand; the retired
+  `session.register` is not a replacement surface.
 - An old loaded Channel reaches the new daemon through the same held-open MCP
   client while retaining its honest old build version; replacing the package
   on disk does not rewrite it.
-- A newly launched Channel reports the upgraded build/protocol and owner fence,
-  survives a daemon restart without MCP client reconnect, and the generated
-  launcher config uses its logical actor selector plus PID/birth fencing; the
-  daemon resolves that selector to its official entity address.
+- A newly launched Channel reports the upgraded build/protocol and owner fence
+  and survives a daemon restart without MCP client reconnect.
 - Pre-upgrade role names remain historical inputs. Current post-upgrade Channel,
   session, and driver reads/sends use the independently pinned entity URIs;
   supported bare CLI ACK aliases still exercise their normal public resolver.

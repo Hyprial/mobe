@@ -1,4 +1,15 @@
 #!/usr/bin/env python3
+# Decision notes (S8b, t1rd ruling 2026-12-07):
+# - The default upgrade start is v0.5.5.5, the first formal release after the
+#   rename to mobe and the current stable.  v0.5.1 is the pre-rename package
+#   (old script name and old environment prefix) and is
+#   not a supported upgrade start: by owner principle there is no old-name
+#   migration or compatibility.  v0.5.5.5 still carries the upgrade-safe
+#   channel logging fix of acc00a82d (``_plain_stderr_logging`` in
+#   ``core/edge/api/mcp/server.py``; the published history was rewritten, so
+#   the code is there but not that commit); a candidate cannot retrofit it into an
+#   already-running older channel, and the pre-fix limitation stays in the
+#   separately named runner.  ``MOBE_E2E_UPGRADE_FROM`` still overrides.
 """E2E-010: upgrade a *running* deployment and prove continuity.
 
 Distinct from E2E-005 (install/upgrade/uninstall + version resolution, which
@@ -9,12 +20,13 @@ package and lets ``mobe upgrade`` gracefully restart the running daemon, then
 asserts the deployment came back automatically on a *different* version with
 
   * connectors recovered online (fresh worker PIDs),
-  * the interactive session re-registered on the new daemon,
+  * the session agent started again on the new daemon under a fresh
+    daemon-minted session with the same id address,
   * pending messages preserved (stable messageId, fresh deliveryId, FIFO) and
     not replayed after acknowledgement.
 
-The version boundary is genuine: the OLD version is the whole ``v0.5.1``
-tree (the oldest supported channel with upgrade-safe logging), the NEW one the candidate; it reuses
+The version boundary is genuine: the OLD version is the whole ``v0.5.5.5``
+tree (the first release after the rename, still with upgrade-safe logging), the NEW one the candidate; it reuses
 E2E-005's isolated uv-tool install against a disposable bare Git remote (no
 ambient uv/HOME state; real Forgejo read once for the old tag, never written). py's ``mobe upgrade`` swaps the on-disk package
 (``uv tool install --force`` at the highest version tag), gracefully stops a
@@ -65,16 +77,12 @@ OFFICIAL_GIT_SOURCE = "https://github.com/Hyprial/mobe.git"
 NODE_ID = "e2e-upgrade-continuity"
 DRIVER = "upgrade-driver"
 SESSION_ACTOR = "upgrade-cont-session"
-CHANNEL_NAME = "upgrade-config-probe"
 ADAPTER_NAMES = ("upgrade-cont-alpha", "upgrade-cont-beta")
 SECRET_MARKER = "e2e-upgrade-secret-must-not-print"
 INITIAL_VERSION = "0.4.0.dev0"
 UPGRADED_VERSION = "0.4.0"
-#: v0.5.1 is the oldest supported channel containing acc00a82d. A candidate
-#: cannot retrofit that logging fix into an already-running older channel.
-#: The pre-v0.5.1 limitation remains executable in the separately named runner.
 UPGRADE_FROM_ENV = "MOBE_E2E_UPGRADE_FROM"
-UPGRADE_FROM_DEFAULT = "v0.5.1"
+UPGRADE_FROM_DEFAULT = "v0.5.5.5"
 
 
 
@@ -196,11 +204,6 @@ def channel_client_mode(argv: list[str]) -> int:
     return _channel_probe_impl.channel_client_mode({'Path': Path, '_run_stdio_client': _run_stdio_client, 'channel_spawn': channel_spawn, 'os': os, 'partial': partial, 'read_target_process_identity': read_target_process_identity}, argv)
 
 
-def fake_claude_mode(argv: list[str]) -> int:
-    """Exercise the generated MCP config while keeping all traffic isolated."""
-    return _channel_probe_impl.fake_claude_mode({'CHANNEL_NAME': CHANNEL_NAME, 'Path': Path, '_run_stdio_client': _run_stdio_client, 'json': json, 'os': os, 'partial': partial}, argv)
-
-
 def run(*command: str | Path, env: dict[str, str], cwd: Path | None = None) -> str:
     return _installation_impl.run({'subprocess': subprocess}, *command, env=env, cwd=cwd)
 
@@ -234,6 +237,14 @@ def message_send_command(executable: Path, env: dict[str, str]) -> list[str]:
 
 def verify_restart_identity(before, after, live, **expected) -> str:
     return _installation_impl.verify_restart_identity(before, after, live, **expected)
+
+
+def restart_blocked_by_isolation(upgrade, **expected):  # type: ignore[no-untyped-def]
+    return _installation_impl.restart_blocked_by_isolation(upgrade, **expected)
+
+
+def verify_runner_restart(live, **expected) -> tuple[int, str]:  # type: ignore[no-untyped-def]
+    return _installation_impl.verify_runner_restart(live, **expected)
 
 
 def ipc(state_dir: Path, method: str, params: dict[str, object], timeout: float = 15.0):
@@ -333,6 +344,13 @@ def migrated_identities(before, current):
     return _identity_impl.migrated_identities(before, current)
 
 
+def registered_channel_actor(env, *, session_ref, read_identity, timeout=30.0):
+    return _identity_impl.registered_channel_actor(
+        {'ps': daemon_ps, 'time': time}, env,
+        session_ref=session_ref, read_identity=read_identity, timeout=timeout,
+    )
+
+
 def seed_remote(
     root: Path, env: dict[str, str], host_env: dict[str, str]
 ) -> tuple[Path, Path, str, str, str]:
@@ -375,7 +393,7 @@ def assert_legacy_rows(
 ):
     """C48: an old-version row's summary/bodyBytes/read_body survive upgrade."""
     return _inbox_impl.assert_legacy_rows(
-        {'ipc': ipc, 'Path': Path, 'sys': sys, 'uuid4': uuid4},
+        {'ipc': ipc},
         state_dir,
         driver_uri,
         expectations,
@@ -453,14 +471,6 @@ def wait_for_new_tool_call(
     return _channel_probe_impl.wait_for_new_tool_call({'_channel_diagnostic': _channel_diagnostic, 'json': json, 'time': time}, path, previous, daemon_epoch=daemon_epoch, process=process, error_log=error_log, stage=stage, timeout=timeout)
 
 
-def write_fake_claude_launcher(path: Path, *, facts: Path, phase: Path) -> None:
-    # The fake is spawned by the DAEMON, not by the `mobe agent start` CLI that
-    # carried these variables, and the daemon forwards only part of its
-    # caller's environment -- so the paths travel inside the launcher, like
-    # the interpreter and script path already do.
-    return _channel_probe_impl.write_fake_claude_launcher({'Path': Path, '__file__': __file__, 'sys': sys}, path, facts=facts, phase=phase)
-
-
 def init_daemon_identity(init: dict[str, object]) -> dict[str, object]:
     """init's daemon identity, across the readiness-split shape change.
 
@@ -479,7 +489,6 @@ def local_channel_actor(daemon: dict[str, object]) -> str:
 def main() -> int:
     return _scenario_impl.main({
         'ADAPTER_NAMES': ADAPTER_NAMES,
-        'CHANNEL_NAME': CHANNEL_NAME,
         'CHANNEL_PROTOCOL_VERSION': CHANNEL_PROTOCOL_VERSION,
         'DRIVER': DRIVER,
         'GIT_SOURCE': GIT_SOURCE,
@@ -496,7 +505,6 @@ def main() -> int:
         'channel_protocol_version_at': channel_protocol_version_at,
         'delivery_for': delivery_for,
         'assert_legacy_rows': assert_legacy_rows,
-        'fake_claude_mode': fake_claude_mode,
         'fake_worker': fake_worker,
         'free_tcp_endpoint': free_tcp_endpoint,
         'git_config': git_config,
@@ -514,6 +522,7 @@ def main() -> int:
         'read_desired_state': read_desired_state,
         'read_agent_identities': read_agent_identities,
         'migrated_identities': migrated_identities,
+        'registered_channel_actor': registered_channel_actor,
         'refuse_unisolatable_daemon': refuse_unisolatable_daemon,
         'run': run,
         'seed_remote': seed_remote,
@@ -526,6 +535,8 @@ def main() -> int:
         'uuid4': uuid4,
         'upgrade_command': upgrade_command,
         'verify_restart_identity': verify_restart_identity,
+        'restart_blocked_by_isolation': restart_blocked_by_isolation,
+        'verify_runner_restart': verify_runner_restart,
         'message_summary_args': message_summary_args,
         'message_send_command': message_send_command,
         'wait_for_adapters': wait_for_adapters,
@@ -533,7 +544,6 @@ def main() -> int:
         'wait_for_channel_current': wait_for_channel_current,
         'wait_for_new_tool_call': wait_for_new_tool_call,
         'write_channels': write_channels,
-        'write_fake_claude_launcher': write_fake_claude_launcher,
     })
 
 

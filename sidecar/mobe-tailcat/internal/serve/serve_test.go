@@ -106,7 +106,7 @@ func TestLifecycle(t *testing.T) {
 	}
 	s := startSession(t)
 	hello := s.expect(t, "hello")
-	if hello.Sidecar == "" || hello.Tailcat == "" || len(hello.Capabilities) != 14 {
+	if hello.Sidecar == "" || hello.Tailcat == "" || len(hello.Capabilities) != 15 {
 		t.Fatal("bad hello")
 	}
 	derp := relay.Config()
@@ -336,6 +336,86 @@ func TestExposeKeysThroughServe(t *testing.T) {
 	alive := s.expect(t, "state")
 	if alive.RequestID != "still-alive" || alive.State != "Running" {
 		t.Fatalf("sidecar did not stay alive after over-cap expose: %+v", alive)
+	}
+
+	s.send(t, `{"v":7,"op":"down"}`)
+	s.finish(t)
+}
+
+func TestMobileExposeThroughServe(t *testing.T) {
+	relay := labrelay.Start(t)
+	dir := t.TempDir()
+	keyFile := filepath.Join(dir, "dev.key")
+	if _, err := keys.Generate(keyFile, false); err != nil {
+		t.Fatal(err)
+	}
+	ingressDir := filepath.Join(dir, "mobile-ingress")
+	if err := os.MkdirAll(ingressDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(ingressDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	target := "unix:" + filepath.Join(ingressDir, "mobile.sock")
+
+	s := startSession(t)
+	hello := s.expect(t, "hello")
+	foundCap := false
+	for _, cap := range hello.Capabilities {
+		if cap == "mobile-expose-v1" {
+			foundCap = true
+			break
+		}
+	}
+	if !foundCap {
+		t.Fatalf("hello capabilities missing mobile-expose-v1: %v", hello.Capabilities)
+	}
+
+	derp := relay.Config()
+	up := upFields(dir, keyFile)
+	up["v"] = 7
+	up["controlPort"] = 7448
+	up["peerPort"] = 7447
+	up["derp"] = map[string]any{"host": derp.Host, "derpPort": derp.DERPPort, "stunPort": derp.STUNPort, "insecureForTests": true}
+	sendMap(t, s, up)
+	s.expect(t, "state")
+	s.expect(t, "state")
+
+	sendMap(t, s, map[string]any{
+		"v": 7, "op": "mobile-expose", "requestId": "mob-tcp",
+		"port": 7449, "target": "tcp:127.0.0.1:8080",
+	})
+	badTCP := s.expect(t, "error")
+	if badTCP.Code != proto.CodeBadRequest || badTCP.RequestID != "mob-tcp" {
+		t.Fatalf("tcp mobile-expose error = %+v", badTCP)
+	}
+
+	sendMap(t, s, map[string]any{
+		"v": 7, "op": "mobile-expose", "requestId": "mob-7448",
+		"port": 7448, "target": target,
+	})
+	conflict := s.expect(t, "error")
+	if conflict.Code != proto.CodePortInUse || conflict.RequestID != "mob-7448" {
+		t.Fatalf("controlPort conflict error = %+v", conflict)
+	}
+
+	sendMap(t, s, map[string]any{
+		"v": 7, "op": "mobile-expose", "requestId": "mob-1",
+		"port": 7449, "target": target,
+	})
+	exposed := s.expect(t, "mobile-exposed")
+	if exposed.RequestID != "mob-1" || exposed.Port != 7449 || exposed.Target != target ||
+		exposed.ProxyProtocol == nil || *exposed.ProxyProtocol != "v2" {
+		t.Fatalf("unexpected mobile-exposed event: %+v", exposed)
+	}
+
+	sendMap(t, s, map[string]any{
+		"v": 7, "op": "mobile-unexpose", "requestId": "mob-2",
+		"port": 7449,
+	})
+	unexposed := s.expect(t, "mobile-unexposed")
+	if unexposed.RequestID != "mob-2" || unexposed.Port != 7449 {
+		t.Fatalf("unexpected mobile-unexposed event: %+v", unexposed)
 	}
 
 	s.send(t, `{"v":7,"op":"down"}`)

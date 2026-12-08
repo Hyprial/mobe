@@ -280,6 +280,14 @@ _STARTUP_EVENT_EXCLUSIONS: dict[str, str] = {
         "log archival failed and startup continues; a human-readable WARNING "
         "already goes to stderr from _warn_log_migration_failure"
     ),
+    "mobile.admission.expose_failed": (
+        "replaying a persisted mobile exposure on the forwarding sidecar during "
+        "startup is additive and best-effort: failure is logged and startup continues"
+    ),
+    "mobile.admission.start_failed": (
+        "the mobile admission listener is additive and best-effort: startup "
+        "logs the bind failure and continues without interrupting daemon startup"
+    ),
     "org.context.publish_failed": (
         "the org-context mesh announcement failed; startup continues and the "
         "next announce retries"

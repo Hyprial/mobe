@@ -130,8 +130,8 @@ mock 数据只有一个来源（owner 2026-11-15）：例子只在契约 `contra
   架构评审使用各 PR 的实际 base 计算差异。改 base 后重新运行评审。
 - [声明的生成物](scripts/ci/architecture-review-generated.json) 由同一 PR 的生成器或契约输入改动复现，
   CI 核对生成结果与提交字节一致。这些输出不计入手写预算；新增清单路径须接受评审，合入后才生效。
-- 改名、搬迁、codemod 和 import 重写等机械改动，在 PR 中声明工具与参数，复用
-  [LibCST 工具链](docs/design/ast-migration-toolchain-2026-12-03.md)。CI 在实际 base 上重放，
+- 改名、搬迁、codemod 和 import 重写等机械改动，提交 LibCST manifest，并在 PR 正文单独一行写
+  `/architecture-review replay <仓库相对路径.json>`。参数见 [LibCST 工具链](docs/design/ast-migration-toolchain-2026-12-03.md#在-pr-中提交机械重放声明)。CI 在实际 base 上重放，
   逐字节核对可匹配的机械改动。架构评审对这些改动使用 AST 摘要，涵盖符号映射、import 重写计数、
   模块边界和公共面变化及残余路径。残余手写 diff 仍须评审并计入预算。
 - PR 正文写动机、改动、验证命令与实测结果；未测项显式写 UNKNOWN 或 BLOCKED。
@@ -199,7 +199,9 @@ mock 数据只有一个来源（owner 2026-11-15）：例子只在契约 `contra
 - `.agents/skills/mobe-e2e/`：daemon/provider/Lark/分发链路变更的 E2E 场景选择（发版必看，另见 ROADMAP.md）。
 - `.agents/skills/mobe-workflow/`：PAC 派单工作流。
 - `.agents/skills/gui-workflow/`：GUI 业务线分工与工作方式、当前启动与原生壳的指针。
-- `.agents/skills/forgejo-ops/`：Forgejo 认证、SSH transport、PR 与 CI 操作。
+- GitHub 操作（PR、评审、CI）：用 `gh` CLI，如 `gh pr create`、`gh pr view`、`gh run list`、`gh run watch`；
+  分支规则见 `docs/guides/github-branch-rules.md`，合入后核对见 `docs/guides/merge-procedure-pr-merge-guard.md`。
+  Forgejo 已归档，原 Forgejo 操作 skill 已随之移除。
 - `.agents/hooks/`：uv 强制改写 hook，Claude / Codex 双 harness 共用（见该目录 README）。
 
 ## 安全

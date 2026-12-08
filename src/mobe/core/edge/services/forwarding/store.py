@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .policy import (
     ForwardingSidecarError,
-    _normalize_exposure,
+    normalize_exposure_record,
 )
 
 
@@ -53,7 +53,7 @@ class ExposureStore:
                     raise ForwardingSidecarError(
                         "desired network exposure must be an object"
                     )
-                normalized = _normalize_exposure(item)
+                normalized = normalize_exposure_record(item)
             except ForwardingSidecarError as error:
                 rejected.append({"exposure": item, "reason": str(error)})
                 continue
@@ -92,7 +92,7 @@ class ExposureStore:
             return list(self._read().values())
 
     def set(self, exposure: Mapping[str, object]) -> dict[str, object]:
-        normalized = _normalize_exposure(exposure)
+        normalized = normalize_exposure_record(exposure)
         with self._lock:
             exposures = self._read()
             port = int(normalized["port"])
