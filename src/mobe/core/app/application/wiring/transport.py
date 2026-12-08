@@ -980,6 +980,7 @@ class _WiringTransportMixin:
         self._actor_token = actor_token
         self._duplicate_watch = duplicate_watch
         self._runtime = runtime
+        self._start_owner_device_endpoint(graph.transport, user_keys)
         self._startup_step(
             lambda: self._start_lifecycle_manager(
                 transport=graph.transport,

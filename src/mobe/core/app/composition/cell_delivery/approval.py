@@ -75,6 +75,23 @@ def _records(fs, directory, identity, event=None):
     )
 
 
+def verified_local_registry(app, expected_generation):
+    """Verify this home's confirmations for the current login on each read."""
+    home, state = Path(app.mobe_home), Path(app.state_dir)
+    try:
+        with IdentityTransactionLock.acquire(home, timeout=0.25):
+            identity, generation = _current_login(app, home, state)
+            if generation != expected_generation:
+                raise HandoffError("serving device login has changed")
+            fs = app._require_orgfs_runtime().facade
+            if fs.author != identity.writer:
+                raise HandoffError("owner writer is unavailable")
+            return _records(fs, state / "owner-device-approvals", identity).registry()
+    except (CellError, OrgFsError, OSError, PrivateAccessUnsupported, IdentityTransactionBusy,
+            IdentityRecordError, DaemonRequestError, ValueError) as error:
+        raise HandoffError("local device history is unavailable") from error
+
+
 def _state(app, *, device=None, wire=None, expected_generation=None, nomination=None):
     """Project this home's corroborated state without activating a receiver.
 
