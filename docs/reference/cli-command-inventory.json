@@ -4716,7 +4716,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.config.settings",
-      "help": "Set an operator switch in settings.json.\n\n``autoUpgrade`` (spec autoupdate-isolated-home r1) gates every automatic\nself-upgrade: the daemon scheduler and its ``autoupdate run`` child skip\nuntil this is explicitly ``true``.  The manual\n``mobe daemon upgrade`` is an operator's explicit act and stays ungated.\n\n``forwarding.mode`` is the durable forwarding switch: ``auto`` (the\ndefault) forwards through the sidecar on a sidecar-joined home, ``off``\ndisables it -- including any explicit or generated forwarding variables\n-- and ``on`` refuses to start the daemon without it.\n``MOBE_FORWARDING`` in the daemon's environment still wins.  It takes\neffect on the next daemon start.\n\n``workerProxy.*`` is mobe's own proxy for model-vendor workers:\n``url`` (http/https; empty clears the whole setting and restores the\nambient behaviour), ``vendors`` (the model-vendor families that use it,\ndefault ``openai,anthropic``; every other vendor's worker gets NO proxy\nvariables) and ``noProxy`` (the workers' ``NO_PROXY``; empty keeps the\ndaemon's own).  It is read at each worker launch, so it applies to the\nnext launch without a daemon restart.",
+      "help": "Set an operator switch in settings.json.\n\n``autoUpgrade`` (spec autoupdate-isolated-home r1) gates every automatic\nself-upgrade: the daemon scheduler and its ``autoupdate run`` child skip\nuntil this is explicitly ``true``.  The manual\n``mobe daemon upgrade`` is an operator's explicit act and stays ungated.\n\n``forwarding.mode`` is the durable forwarding switch: ``auto`` (the\ndefault) forwards through the sidecar on a sidecar-joined home, ``off``\ndisables it -- including any explicit or generated forwarding variables\n-- and ``on`` refuses to start the daemon without it.\n``MOBE_FORWARDING`` in the daemon's environment still wins.  It takes\neffect on the next daemon start.",
       "params": [
         {
           "opts": [
@@ -4728,7 +4728,7 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "Config key (supported: autoUpgrade, lsRemoteTimeoutSeconds, forwarding.mode, org.fetchSource, workerProxy.url, workerProxy.vendors, workerProxy.noProxy, dispatch.reminder, modelBinding.operationLimit).",
+          "help": "Config key (supported: autoUpgrade, lsRemoteTimeoutSeconds, forwarding.mode, org.fetchSource, dispatch.reminder, modelBinding.operationLimit).",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -4746,7 +4746,7 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "New value (autoUpgrade: true|false; lsRemoteTimeoutSeconds: positive seconds; forwarding.mode: off|auto|on; org.fetchSource: mesh|orgfs; workerProxy.url: http(s) URL, empty clears; workerProxy.vendors: comma list; workerProxy.noProxy: NO_PROXY list, empty = ambient; dispatch.reminder: text, empty disables).",
+          "help": "New value (autoUpgrade: true|false; lsRemoteTimeoutSeconds: positive seconds; forwarding.mode: off|auto|on; org.fetchSource: mesh|orgfs; dispatch.reminder: text, empty disables).",
           "nargs": 1,
           "metavar": null,
           "default": null,
