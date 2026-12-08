@@ -93,7 +93,7 @@ _FACADE_EXPORTS = {
     'launch_daemon_lifecycle': ('mobe.core.app.application.onboarding.lifecycle.ownerless', 'launch_daemon_lifecycle'),
     'cell_cache_identity_conflict': ('mobe.core.domain.cells.runtime', 'cell_cache_identity_conflict'),
     'leave_interpreter_after_loop': ('mobe.core.app.bootstrap.exit_independence', 'leave_interpreter_after_loop'),
-    'GuiRuntimeHost': ('mobe.core.app.application.onboarding.gui_host', 'GuiRuntimeHost'),
+    'GuiRuntimeHost': ('mobe.kernel', 'GuiRuntimeHost'),
     'OnboardingGatewayError': ('mobe.kernel', 'OnboardingGatewayError'),
     'OperationReceiptError': ('mobe.core.app.onboarding.operations', 'OperationReceiptError'),
     'BundleError': ('mobe.core.engine.transfer.archive.bundle', 'BundleError'),

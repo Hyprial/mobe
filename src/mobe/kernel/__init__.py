@@ -356,6 +356,7 @@ if TYPE_CHECKING:
         GraphEndState as GraphEndState,
         HOOKS_CONFIG_NAME as HOOKS_CONFIG_NAME,
         HOOK_EVENT_SCHEMA_VERSION as HOOK_EVENT_SCHEMA_VERSION,
+        GuiRuntimeHost as GuiRuntimeHost,
         HookBus as HookBus,
         HookEvent as HookEvent,
         HookEventPublisher as HookEventPublisher,

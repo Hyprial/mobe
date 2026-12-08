@@ -569,6 +569,7 @@ __all__ = [
     "InterceptDecision",
     "InterceptRequest",
     "GUEST_WORKER_STATE",
+    "GuiRuntimeHost",
     "IPC_MESSAGE_READ_BODY",
     "IPC_MESSAGE_SETTLE_HINT",
     "DECLARED_HARNESSES",
@@ -845,6 +846,7 @@ if TYPE_CHECKING:
     from mobe.kernel.impl.hooks import worker_cleanup_complete_event_payload as worker_cleanup_complete_event_payload
     from mobe.kernel.impl.contracts.daemon.request_declarations import daemon_request_declarations as daemon_request_declarations
     from mobe.kernel.impl.contracts.daemon.request_declarations import daemon_request_examples as daemon_request_examples
+    from mobe.kernel.impl.ipc.gui_host import GuiRuntimeHost as GuiRuntimeHost
 
 _ENGINE_AND_HOOK_EXPORTS = {
     'ActorEvent': ('mobe.core.engine', 'ActorEvent'),
@@ -900,6 +902,7 @@ _ENGINE_AND_HOOK_EXPORTS = {
     'worker_cleanup_complete_event_payload': ('mobe.kernel.impl.hooks', 'worker_cleanup_complete_event_payload'),
     'daemon_request_declarations': ('mobe.kernel.impl.contracts.daemon.request_declarations', 'daemon_request_declarations'),
     'daemon_request_examples': ('mobe.kernel.impl.contracts.daemon.request_declarations', 'daemon_request_examples'),
+    'GuiRuntimeHost': ('mobe.kernel.impl.ipc.gui_host', 'GuiRuntimeHost'),
 }
 
 
