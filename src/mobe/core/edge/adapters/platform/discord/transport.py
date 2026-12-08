@@ -17,16 +17,13 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 from websockets.exceptions import ConnectionClosed
 
-from ..common.transport import (
+from mobe.core.runtime.ports import (
     HttpAccepted,
     HttpEffectState,
+    PlatformTransportEffects,
     ResourceCloseOutcome,
-    TransportResourceOwner,
     WebSocketCloseObservation,
     WebSocketLocalClose,
-    execute_http_effect,
-    observe_connection_closed,
-    open_websocket_once,
 )
 from .components import DiscordRateLimits, default_now_ms, discord_nonce
 from .errors import DiscordConnectionClosed, DiscordProtocolError
@@ -92,6 +89,7 @@ class DiscordGatewayTransport:
     def __init__(
         self,
         *,
+        effects: PlatformTransportEffects,
         policy: DiscordEndpointPolicy | None = None,
         client: httpx.AsyncClient | None = None,
         owns_client: bool = True,
@@ -109,7 +107,8 @@ class DiscordGatewayTransport:
             follow_redirects=False,
             timeout=httpx.Timeout(request_timeout),
         )
-        self._owner = TransportResourceOwner(self._client, owns_client=owns_client)
+        self._effects = effects
+        self._owner = effects.resource_owner(self._client, owns_client=owns_client)
         self._ws_open_timeout = ws_open_timeout
         self._ws_close_timeout = ws_close_timeout
         self._socket: Any = None
@@ -183,7 +182,7 @@ class DiscordGatewayTransport:
         normalized = self.validate_gateway_url(url)
         self._socket_generation += 1
         generation = self._socket_generation
-        socket = await open_websocket_once(
+        socket = await self._effects.open_websocket_once(
             normalized,
             generation=generation,
             open_timeout=self._ws_open_timeout,
@@ -378,7 +377,7 @@ class DiscordGatewayTransport:
                 raise ValueError("Discord message id is required")
             return HttpAccepted(native_id)
 
-        observation = await execute_http_effect(
+        observation = await self._effects.execute_http_effect(
             operation, effecting=True, parse_success=parse_success  # type: ignore[arg-type]
         )
         return self._rest_outcome(observation, captured.get("response"))
@@ -420,7 +419,7 @@ class DiscordGatewayTransport:
         )
 
     def _observe(self, error: ConnectionClosed, generation: int) -> WebSocketCloseObservation:
-        return observe_connection_closed(
+        return self._effects.observe_connection_closed(
             error, generation=generation, local_intent=self._intents.get(generation)
         )
 

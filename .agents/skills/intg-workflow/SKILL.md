@@ -11,9 +11,10 @@ merges into the container; only the container's owner talks to `dev`, and only a
 
 The architecture review budget in [AGENTS.md](../../../AGENTS.md) applies to each node pull
 request: the handwritten diff of the node's range, measured against the node PR's actual base
-(dev at the time the node PR is opened). If the line's work will exceed the budget at its node,
-split the line into several nodes (several `intg/<line>` → dev pull requests, each within the
-budget) rather than stacking one PR per layer. Pin each mechanical replay manifest to the base
+(dev at the time the node PR is opened). Over the budget the review no longer requires a split
+(owner 2026-12-08): the model gets a per-file list and reviews it against the node PR's
+`## Architecture` section, so write that section with care instead of stacking one PR per layer
+or splitting the line for size. Pin each mechanical replay manifest to the base
 SHA the node PR's CI replays against (see the
 [PR declaration](../../../docs/design/ast-migration-toolchain-2026-12-03.md#在-pr-中提交机械重放声明)).
 
@@ -109,9 +110,10 @@ A node PR `intg/<line>` → `dev` opens only when one of these holds:
 - another line depends on this work;
 - it is a release cut.
 
-The node PR runs the full CI, then is reported to the coordinator, who merges it. Its handwritten
-diff must be within the architecture review budget; if the node's range exceeds it, split the line
-into several node PRs. Conditions — all of them:
+The node PR runs the full CI, then is reported to the coordinator, who merges it. Its body carries
+the `## Architecture` section (five keys, see the PR template; `pr-hygiene` checks it); over the
+architecture review budget the review runs against that section and no longer requires a split.
+Conditions — all of them:
 
 - every work package's acceptance items are green **on the `intg` head**, and each was red before
   the fix, with the red evidence recorded where the work package is documented;
@@ -178,7 +180,7 @@ An abandoned container without a reason gets redone by the next agent, from scra
 | Reporting "green" from a branch | CI is a function of `(sha, event)`: the same head can be green on `pull_request` and red on `push`, and a baseline that was red an hour ago can be green now | report **branch + sha + event**, and verify with `git show <sha>:<path>` |
 | Reporting "done" from the working tree | a shared checkout is rewritten by whoever checks out next; the reader greps two different contents | report **branch + sha** |
 | Merging your own green branch | nobody independent checked it | hand to 质检部 |
-| Big-bang integration | the container accumulates unrelated work and its node PR can never be reviewed | one work package per layer, merged as each finishes; split the line into several nodes if the node's diff exceeds the budget |
+| Big-bang integration | the container accumulates unrelated work and its node PR can only be reviewed against its declaration | one work package per layer, merged as each finishes; a node per milestone, with an `## Architecture` section that covers the whole range |
 
 ## What the owner owes the reader
 

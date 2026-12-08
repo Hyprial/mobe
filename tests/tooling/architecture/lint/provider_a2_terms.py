@@ -15,7 +15,7 @@ _BINDING_SERVICE = "src/mobe/core/app/application/model_binding/configure/servic
 
 A2_PROVIDER_RULES = (
     (rf"^{re.escape(_BINDING_SERVICE)}$", r"^\s*gateway = GatewayModels\(app\.model_provider, supports\)\s*$"),
-    (r"^src/mobe/core/(?:edge/adapters/provider|runtime/ports)/", r"provider"),
+    (r"^src/mobe/core/(?:edge/adapters/provider|runtime/ports(?!/platform/))/", r"provider"),
     (
         rf"^{re.escape(APP_COMPOSITION)}$",
         rf"(?x)^\s*(?:"

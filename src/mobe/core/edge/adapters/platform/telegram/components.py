@@ -6,11 +6,12 @@ from dataclasses import dataclass
 
 import httpx
 
-from mobe.core.edge.adapters.platform.common.transport import (
+from mobe.core.runtime.ports import (
+    AdapterInstanceRef,
+    NativeMediaAuthority,
+    PlatformTransportEffects,
     ResourceCloseOutcome,
-    SealedNativeMediaAuthority,
 )
-from mobe.core.edge.adapters.platform.contracts import AdapterInstanceRef
 
 from .contracts import TelegramCredentialResolver
 from .media import TelegramMedia, TelegramMediaScopeResolver
@@ -28,7 +29,8 @@ class TelegramComponents:
 
 def build_default_components(
     *,
-    authority: SealedNativeMediaAuthority,
+    effects: PlatformTransportEffects,
+    authority: NativeMediaAuthority,
     scope_resolver: TelegramMediaScopeResolver,
     credentials: TelegramCredentialResolver,
     receiver_ref: str,
@@ -40,6 +42,7 @@ def build_default_components(
 ) -> TelegramComponents:
     transport = HttpxTelegramTransport(
         client,
+        effects=effects,
         owns_client=client is None,
         api_base_url=api_base_url,
         read_timeout_seconds=read_timeout_seconds,

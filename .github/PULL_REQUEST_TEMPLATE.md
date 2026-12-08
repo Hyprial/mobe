@@ -26,6 +26,22 @@ Submitted-by: agent:<URI>
 
 <!-- Separate measured results from inference and unverified assumptions. -->
 
+## Architecture
+
+<!-- Required when the architecture review reads this PR: it changes src/mobe/,
+     a declared generated output or scripts/ci/architecture-review-generated.json,
+     or the body has an /architecture-review replay declaration.
+     scripts/ci/check_pr_hygiene.py architecture-section (pr-hygiene) checks that
+     each key below has a value; write 无 when it does not apply. Over the
+     review budget the model reviews against this section instead of the diff.
+     Editing the body reruns pr-hygiene only. -->
+
+- 模块与公共面：
+- 边界账本：
+- 生成物：
+- 契约影响：
+- actor turn 等待：
+
 ## Local gates:
 
 <!-- Required for PRs targeting intg/batch-*: list each local command, test paths,

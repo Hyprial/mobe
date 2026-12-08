@@ -215,11 +215,14 @@ def test_old_recipient_remains_refused_after_a_failed_composition(
     with pytest.raises(DaemonRequestError) as refused:
         send(app, ALPHA, OWNER_USER, "composition-failed")
 
-    assert refused.value.code == ipc_errors.USER_DELIVERY_UNAVAILABLE
+    expected = ipc_errors.USER_DELIVERY_UNAVAILABLE if PUBLIC_RECIPIENT == OWNER_USER else ipc_errors.TARGET_UNRESOLVED
+    assert refused.value.code == expected
     assert refused.value.data["target"] == OWNER_USER
     assert app._inbox.pending_messages(OWNER_USER) == ()
     assert booted.daemon.gateway.calls == []
-    assert _push_log(booted)["pushSkipped"] == "cell-unavailable"
+    assert [r["pushSkipped"] for r in booted.logs.named("send.user_push")] == (
+        ["cell-unavailable"] if PUBLIC_RECIPIENT == OWNER_USER else []
+    )
 
 
 def test_a_cell_structure_that_cannot_be_parsed_never_fails_the_queued_send(
@@ -490,6 +493,8 @@ def test_unbound_home_routes_the_legacy_recipient(golden_daemon, monkeypatch, fa
     _bind(app)
     if failure is not None:
         fail_chats(booted.daemon.gateway, monkeypatch, {DM: failure})
+    if PUBLIC_RECIPIENT != OWNER_USER:
+        expected = ipc_errors.TARGET_UNRESOLVED
     if expected is None:
         delivery, = send(app, ALPHA, OWNER_USER, "push-only")["deliveries"]
         assert (delivery["accepted"], delivery["queued"], delivery["via"]) == (True, False, "cell")
@@ -500,6 +505,8 @@ def test_unbound_home_routes_the_legacy_recipient(golden_daemon, monkeypatch, fa
         send(app, ALPHA, OWNER_USER, "push-only")
     assert refused.value.code == expected
     assert refused.value.data["target"] == OWNER_USER
+    assert [call[0] for call in booted.daemon.gateway.calls] == ([DM] if PUBLIC_RECIPIENT == OWNER_USER else [])
+    assert not booted.daemon.user_delivery.requests
 
 
 def test_a_reply_path_to_the_owner_is_available_when_an_agent_cell_binds_an_adapter(
