@@ -12,6 +12,7 @@ from ..support import (
     make_adapter,
     sdk_event,
 )
+from mobe.core.edge.adapters.platform.lark.worker.entry import LARK_WORKER_ALARMS
 
 
 def test_reply_accepts_before_best_effort_ack_clear_and_route_survives_restart(
@@ -47,7 +48,7 @@ def test_reply_accepts_before_best_effort_ack_clear_and_route_survives_restart(
         harness=harness,
         routes=routes,
         channel_actor_id="adapter:lark:tenant:bot",
-    actor_host=actor_host)
+    actor_host=actor_host, alarms=LARK_WORKER_ALARMS)
     routes.bindings["lark:oc_dm:oc_dm"] = ActorTarget(
         actor_id="agent:bob:pi:main",
         actor_key="bob/pi/main",
@@ -120,7 +121,7 @@ def test_slow_ack_add_does_not_block_reply_and_clear_wins_race(
         routes=routes,
         channel_actor_id="adapter:lark:tenant:bot",
         org_context_path=tmp_path / "org-context.md",
-    actor_host=actor_host)
+    actor_host=actor_host, alarms=LARK_WORKER_ALARMS)
     inbound: list[InboundOutcome] = []
 
     def receive() -> None:

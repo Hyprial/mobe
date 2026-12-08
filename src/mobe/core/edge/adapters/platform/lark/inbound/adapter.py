@@ -26,6 +26,13 @@ rule revised per R&D lead addendum after e2e-verifier 1344 follow-up):
   lane, and messages for the paused chat arriving while the fetch is
   outstanding join the same held queue instead of piling up fetch threads.
 - A per-chat active set prevents thread pile-up while a fetch is outstanding.
+
+Decision block — alarms are injected (boundary slice B1b, 2026-12-08):
+- The adapter no longer imports the daemon's alarm classes. ``LarkAdapter``
+  takes a required ``alarms`` object: ``record(**fields)`` builds one alarm
+  record and ``emitter(...)`` builds the emitter with the same arguments as
+  before. It is required so that no construction site can silently drop
+  alarms. The emitter is still built only when a logger is given.
 """
 
 from __future__ import annotations
@@ -35,9 +42,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
-from mobe.daemon import AlarmEmitter
 from mobe.core.edge.adapters.platform.lark.contracts.reply_bridge import lark_reply_adapter
 from mobe.kernel import Logger
 from mobe.kernel import configured_mobe_home
@@ -80,6 +86,51 @@ if TYPE_CHECKING:
 
 OperatorNotifier = Callable[[str, str], bool]
 DEFAULT_INLINE_BACKFILL_SECONDS = 25.0
+
+
+class LarkAlarmRecord(Protocol):
+    """The fields of one alarm record that the adapter reads back."""
+
+    @property
+    def message_id(self) -> str: ...
+
+    @property
+    def reason(self) -> str: ...
+
+
+class LarkAlarmResult(Protocol):
+    """The outcome of one emitted alarm."""
+
+    @property
+    def status(self) -> str: ...
+
+
+class LarkAlarmEmitter(Protocol):
+    """Logs one alarm record and attempts its delivery."""
+
+    def emit(
+        self,
+        alarm: LarkAlarmRecord,
+        *,
+        delivery: Callable[[LarkAlarmRecord, str], bool] | None = ...,
+        terminal: bool = ...,
+        throttle: bool = ...,
+    ) -> LarkAlarmResult: ...
+
+
+class LarkAlarms(Protocol):
+    """Builds alarm records and the alarm emitter; the process entry injects it."""
+
+    def record(self, **fields: Any) -> LarkAlarmRecord: ...
+
+    def emitter(
+        self,
+        logger: Logger,
+        *,
+        deliver_human: Callable[[LarkAlarmRecord, str], bool],
+        claim: Callable[[str, str, int, int], bool],
+        clock_ms: Callable[[], int],
+    ) -> LarkAlarmEmitter: ...
 
 
 @dataclass
@@ -216,6 +267,7 @@ class LarkAdapter(
         org_context_path: Path | None = None,
         inline_backfill_budget: float | None = None,
         actor_host: ActorHost,
+        alarms: LarkAlarms,
     ) -> None:
         if dead_letter_alert_threshold < 1:
             raise ValueError("dead-letter alert threshold must be positive")
@@ -258,8 +310,9 @@ class LarkAdapter(
         self._org_context_path = org_context_path or (
             configured_mobe_home()[0] / "org-context.md"
         )
+        self._alarms = alarms
         self._alarm = (
-            AlarmEmitter(
+            alarms.emitter(
                 self._logger,
                 deliver_human=self._deliver_native_alarm,
                 claim=self._state.claim_alarm,

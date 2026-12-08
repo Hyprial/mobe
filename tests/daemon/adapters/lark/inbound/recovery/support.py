@@ -35,6 +35,7 @@ from mobe.core.edge.adapters.platform.lark import (
     LarkStateStore,
 )
 from mobe.kernel import Logger
+from mobe.core.edge.adapters.platform.lark.worker.entry import LARK_WORKER_ALARMS
 
 NOW_MS = 1_720_000_005_000
 LOOKBACK_SECONDS = 900
@@ -264,7 +265,7 @@ def make_adapter(
         dead_letter_alert_threshold=dead_letter_alert_threshold,
         utcnow=utcnow,
         **budget,
-    actor_host=actor_host)
+    actor_host=actor_host, alarms=LARK_WORKER_ALARMS)
     return adapter, lark, harness, routes
 
 

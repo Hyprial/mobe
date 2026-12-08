@@ -12,6 +12,7 @@ from mobe.core.edge.adapters.platform.lark import (
     LarkStateStore,
 )
 from mobe.core.edge.adapters.platform.lark.worker import daemon_link as worker
+from mobe.core.edge.adapters.platform.lark.worker.entry import LARK_WORKER_ALARMS
 
 
 class _InboundLark:
@@ -60,7 +61,7 @@ def _adapter_with_worker_routes(
         routes=routes,
         channel_actor_id="adapter:lark:lark-main",
         transient_retry_budget=retry_budget,
-    actor_host=actor_host)
+    actor_host=actor_host, alarms=LARK_WORKER_ALARMS)
     return adapter, lark, harness
 
 
@@ -401,3 +402,49 @@ def test_worker_rejects_unsafe_or_oversized_runtime_target_fields(
     targets = routes.list_runtime_targets()
 
     assert [target.target_uri for target in targets] == ["agent:safe"]
+
+
+def test_worker_alarms_give_the_adapter_an_emitter_exactly_when_a_logger_is_given(
+    tmp_path: Path, actor_host
+) -> None:
+    from mobe.daemon import Alarm, AlarmEmitter
+    from mobe.kernel import Logger
+
+    built: list[tuple[LarkAdapter, _InboundLark]] = []
+    for index, logger in enumerate((Logger.adapter(tmp_path / "logs", name="test"), None)):
+        lark = _InboundLark()
+        adapter = LarkAdapter(
+            state=LarkStateStore(tmp_path / f"lark-state-{index}.sqlite3"),
+            lark=lark,  # type: ignore[arg-type]
+            harness=_InboundHarness(),  # type: ignore[arg-type]
+            routes=worker._Routes(
+                gateway_name="lark-main", socket_path=tmp_path / "daemon.sock"
+            ),
+            channel_actor_id="adapter:lark:lark-main",
+            org_context_path=tmp_path / "org-context.md",
+            logger=logger,
+            actor_host=actor_host,
+            alarms=LARK_WORKER_ALARMS,
+        )
+        built.append((adapter, lark))
+    try:
+        (with_logger, lark), (without_logger, _unused) = built
+        assert type(with_logger._alarm) is AlarmEmitter
+        assert without_logger._alarm is None
+        record = with_logger._alarms.record(
+            correlation_id="om-alarm",
+            message_id="om-alarm",
+            conversation_id="oc_dm",
+            sender="adapter:lark:lark-main",
+            recipient="lark-native-conversation",
+            reason="forward-failed",
+            audience="human",
+            text="delivery failed",
+        )
+        assert type(record) is Alarm
+        outcome = with_logger._alarm.emit(record)
+        assert outcome.status == "delivered"
+        assert lark.replies == ["delivery failed"]
+    finally:
+        for adapter, _lark in built:
+            adapter.close()

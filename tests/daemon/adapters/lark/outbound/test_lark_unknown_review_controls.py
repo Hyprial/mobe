@@ -10,6 +10,7 @@ import pytest
 
 from tests.daemon.adapters.lark.outbound.test_lark_submission_outcome_unknown import make_rig as make_rig
 from mobe.core.edge.adapters.platform.lark.state.records import DeadLetter
+from mobe.core.edge.adapters.platform.lark.worker.entry import LARK_WORKER_ALARMS
 
 
 def test_valid_receipt_then_local_settlement_failure_is_not_terminal(make_rig, monkeypatch):
@@ -150,7 +151,7 @@ def test_pending_replay_keeps_order_and_failure_budget_survives_rebuild(make_rig
     assert first.pending_attempted == 1 and first.forwarded == 0
     assert first.pending_remaining == 2
     rig.adapter.close()
-    rig.adapter = LarkAdapter(state=LarkStateStore(rig.state_path), lark=rig.platform, harness=Requests(), routes=rig.routes, channel_actor_id="adapter:lark:test", org_context_path=rig.root / "no-context", actor_host=actor_host)
+    rig.adapter = LarkAdapter(state=LarkStateStore(rig.state_path), lark=rig.platform, harness=Requests(), routes=rig.routes, channel_actor_id="adapter:lark:test", org_context_path=rig.root / "no-context", actor_host=actor_host, alarms=LARK_WORKER_ALARMS)
     second = rig.adapter.reconcile_recent()
     assert second.pending_attempted == 1 and second.forwarded == 0
     assert second.pending_remaining == 2 and second.retryable_errors

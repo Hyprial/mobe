@@ -15,6 +15,7 @@ from ..support import (
     runtime_target,
     sdk_event,
 )
+from mobe.core.edge.adapters.platform.lark.worker.entry import LARK_WORKER_ALARMS
 
 
 def test_local_command_reply_replay_uses_persisted_immutable_response(
@@ -62,7 +63,7 @@ def test_local_command_reply_replay_uses_persisted_immutable_response(
         harness=harness,
         routes=routes,
         channel_actor_id="adapter:lark:tenant:bot",
-    actor_host=actor_host)
+    actor_host=actor_host, alarms=LARK_WORKER_ALARMS)
     monkeypatch.setattr(restarted._state, "complete_command_response", original)
     sdk_event(
         restarted.handle_sdk_event,
@@ -117,7 +118,7 @@ def test_local_command_pending_response_freezes_clock_and_timezone(
         harness=harness,
         routes=routes,
         channel_actor_id="adapter:lark:tenant:bot",
-    actor_host=actor_host)
+    actor_host=actor_host, alarms=LARK_WORKER_ALARMS)
     monkeypatch.setattr(restarted._state, "complete_command_response", original)
 
     sdk_event(
@@ -290,7 +291,7 @@ def test_saturated_restart_replays_original_body_with_same_provider_uuid_once(
         harness=harness,
         routes=routes,
         channel_actor_id="adapter:lark:tenant:bot",
-    actor_host=actor_host)
+    actor_host=actor_host, alarms=LARK_WORKER_ALARMS)
     lark.fail_reply = False
     sdk_event(
         restarted.handle_sdk_event,
@@ -341,7 +342,7 @@ def test_exact_aggregate_byte_limit_replays_existing_body_immutably(
         harness=harness,
         routes=routes,
         channel_actor_id="adapter:lark:tenant:bot",
-    actor_host=actor_host)
+    actor_host=actor_host, alarms=LARK_WORKER_ALARMS)
     assert restarted._state.pending_command_capacity().status == "full"
     lark.fail_reply = False
     sdk_event(

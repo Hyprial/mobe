@@ -46,6 +46,7 @@ from mobe.core.edge.adapters.platform.lark.worker.daemon_link import _ipc
 from mobe.kernel import ipc_errors
 from mobe.kernel import DaemonRequestError
 from mobe.kernel.impl.contracts.daemon.ipc_errors import DaemonRestoringError
+from mobe.core.edge.adapters.platform.lark.worker.entry import LARK_WORKER_ALARMS
 
 RESTORING_MESSAGE = (
     "daemon is restoring its connectors; only the light methods "
@@ -196,7 +197,7 @@ def _make_adapter(
         transient_retry_budget=budget,
         transient_retry_backoff_initial=0.01,
         transient_retry_backoff_max=0.02,
-    actor_host=actor_host)
+    actor_host=actor_host, alarms=LARK_WORKER_ALARMS)
     return adapter, lark
 
 

@@ -10,6 +10,7 @@ from mobe.core.edge.adapters.platform.lark import LarkAdapter, LarkStateStore
 from mobe.kernel import Logger
 
 from ..support import NOW_MS, actor as actor, inbound_message, make_adapter
+from mobe.core.edge.adapters.platform.lark.worker.entry import LARK_WORKER_ALARMS
 
 
 def restart(adapter, lark, harness, routes, now_ms, logger=None, *, actor_host):
@@ -20,7 +21,7 @@ def restart(adapter, lark, harness, routes, now_ms, logger=None, *, actor_host):
         channel_actor_id=adapter._channel_actor_id, logger=logger,
         utcnow=lambda: datetime.fromtimestamp(now_ms / 1000, UTC),
         org_context_path=path.parent / "org-context.md",
-    actor_host=actor_host)
+    actor_host=actor_host, alarms=LARK_WORKER_ALARMS)
 
 
 def prepare(tmp_path, actor, *, gap=59 * 60_000, logger=None, actor_host):

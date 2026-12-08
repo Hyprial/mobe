@@ -18,6 +18,7 @@ from mobe.core.edge.adapters.platform.lark import (
     normalize_merge_forward,
 )
 from mobe.kernel import Logger
+from mobe.core.edge.adapters.platform.lark.worker.entry import LARK_WORKER_ALARMS
 
 
 def sdk_event(
@@ -234,7 +235,7 @@ def make_adapter(
         channel_actor_id="adapter:lark:tenant:bot",
         org_context_path=tmp_path / "org-context.md",
         logger=logger,
-    actor_host=actor_host)
+    actor_host=actor_host, alarms=LARK_WORKER_ALARMS)
     return adapter, lark, harness, routes, events
 
 

@@ -22,6 +22,7 @@ from mobe.core.app.application import DaemonApplication
 from mobe.core.domain.messaging.inbox.contracts.api import InboxMessage
 from mobe.core.domain.messaging.inbox.service import InboxService
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
+from mobe.core.edge.adapters.platform.lark.worker.entry import LARK_WORKER_ALARMS
 
 
 class _LoopbackTransport:
@@ -197,7 +198,7 @@ def test_lark_reconcile_after_lost_daemon_response_creates_one_durable_message(
             harness=_Harness(app.socket_path),
             routes=_Routes(target),
             channel_actor_id="adapter:lark:test",
-        actor_host=actor_host)
+        actor_host=actor_host, alarms=LARK_WORKER_ALARMS)
         outcome = first.handle_inbound(message)
         assert outcome.status == "error"
 
@@ -207,7 +208,7 @@ def test_lark_reconcile_after_lost_daemon_response_creates_one_durable_message(
             harness=_Harness(app.socket_path),
             routes=_Routes(target),
             channel_actor_id="adapter:lark:test",
-        actor_host=actor_host)
+        actor_host=actor_host, alarms=LARK_WORKER_ALARMS)
         report = recovered.reconcile_recent(
             lookback_seconds=900, now_ms=1_720_000_005_000
         )

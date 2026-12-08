@@ -9,6 +9,7 @@ import pytest
 from mobe.core.edge.adapters.platform.lark import HarnessReceipt, LarkAdapter, LarkInboundMessage, LarkStateStore
 from mobe.core.edge.adapters.platform.lark.worker import daemon_link as worker
 from mobe.kernel.impl.contracts.daemon.ipc_errors import DaemonRestoringError
+from mobe.core.edge.adapters.platform.lark.worker.entry import LARK_WORKER_ALARMS
 
 
 class _Lark:
@@ -56,7 +57,7 @@ def _rig(tmp_path, monkeypatch, query, *, group=False, budget=0.1, actor_host):
         state=state, lark=lark, harness=harness, routes=routes,
         channel_actor_id="adapter:lark:gateway", transient_retry_budget=budget,
         transient_retry_backoff_initial=0.001, transient_retry_backoff_max=0.002,
-    actor_host=actor_host)
+    actor_host=actor_host, alarms=LARK_WORKER_ALARMS)
     return adapter, routes, state, lark, harness, message
 
 

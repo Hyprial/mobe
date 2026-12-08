@@ -17,8 +17,9 @@ from mobe.kernel import Logger
 from mobe.kernel import configured_mobe_home
 from mobe.kernel import PersistentConfigStore
 
+from mobe.daemon import Alarm, AlarmEmitter
 from mobe.core.app.actor_custody import ActorHostCustody
-from mobe.core.edge.adapters.platform.lark.inbound.adapter import LarkAdapter
+from mobe.core.edge.adapters.platform.lark.inbound.adapter import LarkAdapter, LarkAlarms
 from mobe.core.edge.adapters.platform.lark.inbound.pipeline import (
     DEFAULT_TRANSIENT_RETRY_BACKOFF_MAX_SECONDS,
     DEFAULT_TRANSIENT_RETRY_BACKOFF_INITIAL_SECONDS,
@@ -65,6 +66,32 @@ from mobe.core.edge.adapters.platform.lark.worker.sweep import (
     STALE_REBUILD_EXIT_CODE,
     _reconcile_health_result,
 )
+
+
+class _DaemonLarkAlarms:
+    """Alarm records and emitters from the daemon's correlation layer."""
+
+    record = Alarm
+
+    @staticmethod
+    def emitter(
+        logger: Logger,
+        *,
+        deliver_human: Callable[[Alarm, str], bool],
+        claim: Callable[[str, str, int, int], bool],
+        clock_ms: Callable[[], int],
+    ) -> AlarmEmitter:
+        return AlarmEmitter(
+            logger,
+            deliver_human=deliver_human,
+            claim=claim,
+            clock_ms=clock_ms,
+        )
+
+
+LARK_WORKER_ALARMS: LarkAlarms = _DaemonLarkAlarms()
+
+
 def _bounded_seconds(
     name: str,
     default: float,
@@ -369,6 +396,7 @@ def main(arguments: list[str] | None = None) -> int:
             maximum=300.0,
         ),
         actor_host=host,
+        alarms=LARK_WORKER_ALARMS,
     )
     control_fd = os.environ.get(CONTROL_FD_ENV_VAR)
     if control_fd:
