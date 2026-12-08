@@ -5,6 +5,27 @@ route before dependency installation, then delegates Python subset eligibility
 to the existing audited classifier/consumer map. A missing PR comparison is a
 failure, never permission to skip checks. There are no PR-number exceptions.
 
+## Public CI only runs for pull requests based on dev or main
+
+The `pull_request` triggers of `gate.yml` and `pr-hygiene.yml` fire only for a
+base of `dev` or `main`. A pull request opened against `intg/*` or any feature
+branch runs no public CI, produces no architecture review and gets no
+generated-artifact reproduction. The required check `gate` is demanded only by
+the rulesets of `dev` and `main`.
+
+Work therefore merges line by line into `intg/<line>` after local gates (every
+test file that calls the changed code, plus the static gates), and a line opens
+`intg/<line>` → `dev` only at a milestone, a dependency from another line or a
+release cut. That node pull request carries the full CI, the architecture
+review and the generated-artifact check. The flow is in
+`.agents/skills/intg-workflow/SKILL.md`.
+
+The branch table below predates this split. Its `pull_request` rows describe
+planner output for events that reach the workflows; read them as what the
+planner would select for a `dev`/`main`-based pull request, not as a promise
+that a pull request into `intg/*` or `release/*` is checked at all. `push` rows
+for `dev` and `main` are unchanged.
+
 ## Branch flow
 
 | Event | GUI/sidecar behavior | Python behavior |
