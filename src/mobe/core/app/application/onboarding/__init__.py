@@ -18,6 +18,12 @@ concrete port and of the runtime.
 Decision: step 4 OIDC client merge (t1rd 2026-12-08, Q2).  The serving port's
 issuer transport is ``issuer_transport(os.environ)``, the shared proxy rule
 that the promoted install, the bootstrap dispatcher and the CLI refresh use too.
+
+Decision: step 5 L1 (t1rd 2026-12-08, A7 and Q6).  The serving assembly also
+attaches ``InviteShortLinks`` as ``_invite_short_links`` with the gateway's
+identity factory, profile resolver and transport and the short-link endpoint,
+so ``org.invite`` can add the short link.  It is attached only where the
+serving gateway is built here; a promoted install attaches its own.
 """
 
 from __future__ import annotations
@@ -90,6 +96,7 @@ class _OnboardingAssemblyMixin:
     #: True only when this daemon assembled a *serving* account port; the IPC
     #: operator context is synthesized solely behind this marker.
     _onboarding_serving: bool = False
+    _invite_short_links: Any | None = None
     #: One operator surface per daemon generation (never re-minted per request),
     #: so get/cancel see the same view that begin_auth recorded.
     _onboarding_operator_surface: Any | None = None
@@ -223,9 +230,13 @@ class _OnboardingAssemblyMixin:
                 port.first_run_attempt = self._first_run_attempt_port(port, port._operations.root)
             return
 
+        from mobe.core.app.application.invites import InviteShortLinks
+        from mobe.core.app.application.invites.short_link import short_link_endpoint
+
         decision = startup_decision(home=self.mobe_home)
         if decision.mode != "serving":
             return
+        transport = issuer_transport(os.environ)
         service = OperationService.open(self.state_dir / "onboarding")
         gateway = ServingOnboardingGateway(
             operations=service,
@@ -234,9 +245,15 @@ class _OnboardingAssemblyMixin:
             request_stop=lambda: self._request_stop("auth-logout"),
             profile_resolver=default_profile_resolver,
             identity_factory=IdentityCredentialService,
-            transport=issuer_transport(os.environ),
+            transport=transport,
         )
         gateway.first_run_attempt = self._first_run_attempt_port(gateway, service.root)
+        self._invite_short_links = InviteShortLinks(
+            identity_factory=IdentityCredentialService,
+            profile_resolver=default_profile_resolver,
+            transport=transport,
+            endpoint=short_link_endpoint(os.environ),
+        )
         self.install_onboarding(gateway)
         self._onboarding_serving = True
 

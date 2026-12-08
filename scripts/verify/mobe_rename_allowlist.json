@@ -2285,7 +2285,7 @@
         "categories": [
           "company_domain"
         ],
-        "count": 15
+        "count": 14
       }
     },
     "tests/daemon/network/test_network_profile.py": {
@@ -2624,14 +2624,6 @@
           "forgejo_history"
         ],
         "count": 2
-      }
-    },
-    "tests/shell/invites/test_invite_short_cli.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 4
       }
     },
     "tests/shell/invites/test_shortlink.py": {
