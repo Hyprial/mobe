@@ -1,4 +1,10 @@
-"""Retired producer epochs cannot restore run state or acknowledge contact gaps."""
+"""Retired producer epochs cannot restore run state or acknowledge contact gaps.
+
+Decisions:
+- S9 (layer 4): ``_register`` no longer calls the removed ``session.register``;
+  it sends the session actor the same ``RegisterSessionCommand`` (see
+  ``test_turn_refresh.py``).  The tests and assertions here are unchanged.
+"""
 
 import pytest
 

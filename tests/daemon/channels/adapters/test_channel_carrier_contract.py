@@ -50,7 +50,7 @@ from tests.daemon.channels.member_rig import (
     TURN_STARTED,
     MemberRelayRig,
 )
-from tests.daemon.harnesses.carrier.turns.test_turn_reports import (
+from tests.daemon.harnesses.carrier.turns.support import (
     _Recorder,
     _wall_clock,
 )

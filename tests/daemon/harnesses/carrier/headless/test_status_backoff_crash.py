@@ -5,6 +5,11 @@ every child uses the real carrier poll loop and the real SQLite store; the
 parent judges only the number of status queries after crashed children.
 The late-deferred write ordering is pinned deterministically by
 ``test_settlement_attempt_writes_are_monotonic``.
+
+Decisions:
+- S9 (layer 4): the child's fake daemon no longer answers
+  ``session.refresh``/``session.heartbeat``/``session.register``; the carrier
+  sends none of them now, so any such call fails the child's method assert.
 """
 
 from __future__ import annotations
@@ -61,8 +66,6 @@ def request(method, params):
     hinted = _hint(method, params)
     if hinted is not None:
         return hinted
-    if method in {"session.refresh", "session.heartbeat", "session.register"}:
-        return {"ok": True}
     if method == "message.pending.list":
         return {"ok": True, "messages": []}
     if method == "message.ack":

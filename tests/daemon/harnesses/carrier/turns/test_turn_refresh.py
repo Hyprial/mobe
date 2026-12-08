@@ -5,6 +5,25 @@ turn boundary reports, it never publishes ``turn.*`` business events, and it
 never reads, acknowledges or replies to an inbox row.  The daemon receipt
 clock stays authoritative; producer elapsed time is provenance, not a start
 authority.
+
+Decisions:
+- S9 (layer 4): ``session.register``, ``session.heartbeat`` and the
+  ``session.turn.started``/``ended`` reports were removed;
+  ``session.turn.refresh`` stays.  Its fence, schema validation and
+  request-catalog entry are pinned on a persisted legacy session row
+  (``_persisted``: the row an older daemon wrote, plus its interactive Agent
+  binding), the only kind of session the refresh handler still serves; a
+  member fails ``_require_current_interactive_session``.
+- Tests that needed an IPC-opened turn, a heartbeat, ``_record_carrier_turn_started``
+  or a register-time generation change pinned removed behaviour and were
+  deleted with it.
+- Tests that need an *applied* refresh make the session current for this
+  daemon epoch through ``_register``: it sends the session actor the
+  ``RegisterSessionCommand`` the removed ``session.register`` IPC sent, with
+  the same parameters (coordinator ruling, S9-A layer 4).  No live client
+  sends that command after this layer, so the applied branch of
+  ``session.turn.refresh`` is reachable only from tests; layer B decides
+  whether it stays.  Their assertions are unchanged.
 """
 
 from __future__ import annotations
@@ -14,8 +33,12 @@ from pathlib import Path
 
 import pytest
 
+from uuid import uuid4
+
+from mobe.core.app.operations.session_ports import RegisterSessionCommand
+from mobe.core.runtime.agent.desired_state import InteractiveSession
 from mobe.kernel import CHANNEL_PROTOCOL_VERSION, DaemonRequestError
-from tests.daemon.harnesses.carrier.turns.test_turn_reports import (
+from tests.daemon.harnesses.carrier.turns.support import (
     A_NAME,
     _TurnApp,
 )
@@ -42,19 +65,40 @@ def _register(
     runtime: str = "pi_interactive",
     lease: str | None = None,
 ) -> None:
-    params = {
-        "actor": A_NAME,
-        "sessionRef": session_ref,
-        "cwd": "/work",
-        "command": ["test"],
-        "source": source,
-        "runtime": runtime,
-        "channelConfirmed": True,
-    }
-    if lease is not None:
-        params["channelLeaseToken"] = lease
-        params["channelProtocolVersion"] = CHANNEL_PROTOCOL_VERSION
-    app.app.handle("session.register", params)
+    app.app._call_session(
+        RegisterSessionCommand(
+            correlation_id=f"session:register:{uuid4().hex}",
+            actor=app.a_uri,
+            cwd="/work",
+            command=("test",),
+            source=source,
+            session_ref=session_ref,
+            runtime=runtime,
+            channel_confirmed=True,
+            channel_protocol_version=(
+                None if lease is None else CHANNEL_PROTOCOL_VERSION
+            ),
+            channel_lease_token=lease,
+        )
+    )
+
+
+def _persisted(app: _TurnApp, *, session_ref: str = SESSION) -> None:
+    app.app.desired_state.register_interactive(
+        InteractiveSession(
+            actor=app.a_uri,
+            cwd="/work",
+            command=("test",),
+            source="pi-extension",
+            session_ref=session_ref,
+            runtime="pi_interactive",
+            channel_confirmed=True,
+        )
+    )
+    app.app._agent_session_domains.session.reload_committed_sessions()
+    app.app._agent_liveness.bind(
+        app.a_uri, harness="pi", runtime="interactive", session_id=session_ref
+    )
 
 
 def _refresh(
@@ -103,17 +147,10 @@ def _published(app: _TurnApp, *, monotonic_ms: int | None = None) -> dict:
     return rows[app.a_uri]
 
 
-def _pending(app: _TurnApp) -> list[str]:
-    listed = app.app.handle(
-        "message.pending.list", {"actor": A_NAME, "sessionRef": SESSION}
-    )
-    return sorted(row["messageId"] for row in listed["messages"])
-
-
 def test_refresh_is_versioned_and_bounded(tmp_path: Path) -> None:
     app = _app(tmp_path, {"now": 5_000})
     try:
-        _register(app)
+        _persisted(app)
         with pytest.raises(DaemonRequestError) as version:
             _refresh(app, schemaVersion=2)
         assert version.value.code == "INVALID_ARGUMENT"
@@ -164,52 +201,6 @@ def test_refresh_without_capability_negotiation_stays_partial(tmp_path: Path) ->
         assert row["scope"] == "carrier-deliveries"
         assert row["state"] == "unknown"
         assert row["reason"] == "partial-turn-coverage"
-    finally:
-        app.close()
-
-
-def test_refresh_drops_an_open_turn_lost_while_disconnected(tmp_path: Path) -> None:
-    clock = {"now": 5_000}
-    app = _app(tmp_path, clock)
-    try:
-        _register(app)
-        app.started("s1")
-        assert _facts(app).open_count == 1
-        assert app.recorder.wait_for(lambda: len(app.recorder.of("turn.started")) == 1)
-        published_before = list(app.recorder.events)
-        clock["now"] = 30_000
-        answer = _refresh(app, seq=1)
-        assert answer["applied"] is True
-        facts = _facts(app)
-        assert (facts.open_count, facts.known) == (0, True)
-        assert _published(app)["state"] == "idle"
-        # Removing a stale observation is not a business turn transition.
-        time.sleep(0.1)
-        assert app.recorder.events == published_before
-    finally:
-        app.close()
-
-
-def test_refresh_restores_in_turn_after_a_daemon_restart(tmp_path: Path) -> None:
-    app = _app(tmp_path, {"now": 5_000})
-    try:
-        _register(app)
-        app.started("s1")
-    finally:
-        app.close()
-    app = _app(tmp_path, {"now": 6_000})
-    try:
-        _register(app)
-        assert _facts(app).known is False
-        _refresh(app, open_runs=[{"reportId": "s1", "phase": "executing"}], seq=3)
-        facts = _facts(app)
-        assert (facts.open_count, facts.known, facts.scope) == (1, True, "whole-session")
-        row = _published(app)
-        assert row["state"] == "in-turn"
-        assert row["reason"] == "turn-open"
-        # No producer elapsed time: the start instant stays unknown, never 0.
-        assert row["sinceMs"] is None
-        assert row["turnAgeMs"] is None
     finally:
         app.close()
 
@@ -283,22 +274,6 @@ def test_duplicate_and_stale_refresh_cannot_rewrite_current_state(
         app.close()
 
 
-def test_an_ended_report_id_is_never_reopened_by_a_late_refresh(
-    tmp_path: Path,
-) -> None:
-    app = _app(tmp_path, {"now": 5_000})
-    try:
-        _register(app)
-        app.started("s1")
-        app.ended(["s1"])
-        _refresh(app, open_runs=[{"reportId": "s1", "phase": "executing"}], seq=1)
-        assert _facts(app).open_count == 0
-        time.sleep(0.1)
-        assert len(app.recorder.of("turn.completed")) == 1
-    finally:
-        app.close()
-
-
 def test_refresh_is_fenced_exactly_like_turn_reports(tmp_path: Path) -> None:
     app = _app(tmp_path, {"now": 5_000})
     try:
@@ -306,12 +281,12 @@ def test_refresh_is_fenced_exactly_like_turn_reports(tmp_path: Path) -> None:
             _refresh(app)
         assert unregistered.value.code == "STALE_SESSION"
 
-        _register(app, session_ref=SESSION)
+        _persisted(app, session_ref=SESSION)
         with pytest.raises(DaemonRequestError) as superseded:
             _refresh(app, session_ref="session-gone")
         assert superseded.value.code == "SESSION_SUPERSEDED"
 
-        _register(app, session_ref="session-2")
+        _persisted(app, session_ref="session-2")
         with pytest.raises(DaemonRequestError):
             _refresh(app, session_ref=SESSION)
     finally:
@@ -340,55 +315,6 @@ def test_an_old_channel_lease_cannot_publish_run_state(tmp_path: Path) -> None:
         with pytest.raises(DaemonRequestError):
             _refresh(app)
         assert _facts(app).open_count == 1
-    finally:
-        app.close()
-
-
-def test_refresh_never_touches_the_inbox_or_publishes_turn_events(
-    tmp_path: Path,
-) -> None:
-    app = _app(tmp_path, {"now": 5_000})
-    try:
-        _register(app)
-        app.seed_request("r1")
-        before = _pending(app)
-        answer = _refresh(app, open_runs=[{"reportId": "s1", "phase": "executing"}])
-        assert answer["ok"] is True
-        assert _pending(app) == before == ["r1"]
-        time.sleep(0.1)
-        assert app.recorder.events == []
-        assert app.inbox.system_notices(app.a_uri) == ()
-        # A later real start report publishes normally: the refresh did not
-        # occupy the report id or suppress the business event.
-        app.started("s1")
-        assert app.recorder.wait_for(
-            lambda: len(app.recorder.of("turn.started")) == 1
-        )
-    finally:
-        app.close()
-
-
-def test_gap_is_cleared_only_by_an_authoritative_refresh(tmp_path: Path) -> None:
-    app = _app(tmp_path, {"now": 5_000})
-    try:
-        _register(app)
-        app.app._record_carrier_turn_started(app.a_uri, SESSION, "s1")
-        ledger = app.app._carrier_turn_ledgers[(app.a_uri, SESSION)]
-        for index in range(ledger.observation.capacity + 1):
-            ledger.observation.record(
-                app.app._cell_binding_fence(app.a_uri, SESSION),
-                f"filler-{index}",
-                "start",
-                at_ms=5_000,
-                monotonic_ms=5_000,
-            )
-        assert _facts(app).resync_required is True
-        answer = _refresh(app, open_runs=[{"reportId": "s1", "phase": "executing"}])
-        assert answer["resyncCleared"] is True
-        facts = _facts(app)
-        assert facts.resync_required is False
-        assert facts.open_count == 1
-        assert _published(app)["state"] == "in-turn"
     finally:
         app.close()
 
@@ -429,84 +355,6 @@ def test_current_refresh_acknowledges_a_recovered_contact_gap(tmp_path: Path) ->
         app.close()
 
 
-def test_current_refresh_acknowledges_a_recovered_gap_with_an_open_run(
-    tmp_path: Path,
-) -> None:
-    app = _app(tmp_path, {"now": 5_000})
-    try:
-        _register(app)
-        app.started("s1")
-        _open_contact_gap(app)
-        answer = _refresh(
-            app,
-            open_runs=[{"reportId": "s1", "phase": "executing", "elapsedMs": 1_000}],
-        )
-        assert answer["observationGapCleared"] is True
-        facts = _facts(app)
-        assert (facts.known, facts.open_count) == (True, 1)
-        assert _published(app)["state"] == "in-turn"
-    finally:
-        app.close()
-
-
-def test_a_heartbeat_or_stale_contact_cannot_clear_the_gap(tmp_path: Path) -> None:
-    app = _app(tmp_path, {"now": 5_000})
-    try:
-        _register(app)
-        _open_contact_gap(app)
-        # Ordinary contact traffic alone is not a current-state statement.
-        app.app.handle(
-            "session.heartbeat", {"actor": A_NAME, "sessionRef": SESSION}
-        )
-        assert app.app._agent_session_domains.session.read_runtime(app.a_uri).observation_gap
-        assert _facts(app).known is False
-
-        # Stale contact cannot claim recovery either: age the heartbeat past TTL.
-        from mobe.kernel import CHANNEL_LIVENESS_TTL_SECONDS
-
-        session = app.app._agent_session_domains.session
-        runtime = session._runtime_projection
-        stale_ms = (
-            session._clock_ms()
-            - int(CHANNEL_LIVENESS_TTL_SECONDS * 1_000)
-            - 5_000
-        )
-        runtime.register(app.a_uri, SESSION, stale_ms, confirmed=True)
-        stale = runtime.read(
-            app.a_uri,
-            SESSION,
-            now_ms=session._clock_ms(),
-            ttl_seconds=CHANNEL_LIVENESS_TTL_SECONDS,
-        )
-        assert stale.observation_gap and not stale.alive
-        answer = _refresh(app)
-        assert answer["observationGapCleared"] is False
-        assert runtime.read(
-            app.a_uri,
-            SESSION,
-            now_ms=session._clock_ms(),
-            ttl_seconds=CHANNEL_LIVENESS_TTL_SECONDS,
-        ).observation_gap
-    finally:
-        app.close()
-
-
-def test_a_superseded_session_cannot_clear_the_new_session_gap(
-    tmp_path: Path,
-) -> None:
-    app = _app(tmp_path, {"now": 5_000})
-    try:
-        _register(app)
-        _open_contact_gap(app)
-        _register(app, session_ref="session-2")
-        # A generation change drops the old session's gap with its ledger.
-        assert not app.app._agent_session_domains.session.read_runtime(app.a_uri).observation_gap
-        with pytest.raises(DaemonRequestError):
-            _refresh(app, session_ref=SESSION)
-    finally:
-        app.close()
-
-
 @pytest.mark.parametrize("existing_gap", [False, True])
 def test_refresh_cannot_acknowledge_a_gap_created_during_admission(
     tmp_path: Path, monkeypatch, existing_gap: bool,
@@ -536,25 +384,6 @@ def test_refresh_cannot_acknowledge_a_gap_created_during_admission(
         app.close()
 
 
-def test_heartbeat_exposes_gap_without_clearing_it(tmp_path: Path) -> None:
-    app = _app(tmp_path, {"now": 5_000})
-    try:
-        _register(app)
-        _open_contact_gap(app)
-        answer = app.app.handle(
-            "session.heartbeat", {"actor": A_NAME, "sessionRef": SESSION}
-        )
-        assert answer["observationGap"] is True
-        assert not _facts(app).known
-        _refresh(app)
-        answer = app.app.handle(
-            "session.heartbeat", {"actor": A_NAME, "sessionRef": SESSION}
-        )
-        assert answer["observationGap"] is False
-    finally:
-        app.close()
-
-
 def test_the_refresh_is_served_by_the_declared_request_catalog(tmp_path: Path) -> None:
     """R3: the method is a declared MethodSpec, never a legacy router branch."""
 
@@ -569,7 +398,7 @@ def test_the_refresh_is_served_by_the_declared_request_catalog(tmp_path: Path) -
 
     app = _app(tmp_path, {"now": 5_000})
     try:
-        _register(app)
+        _persisted(app)
         # The registry validates params before the handler: an undeclared key
         # can never reach the observation path.
         with pytest.raises(DaemonRequestError) as rejected:

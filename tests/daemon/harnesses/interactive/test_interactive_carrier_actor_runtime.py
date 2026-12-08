@@ -2,7 +2,10 @@
 
 Decisions (S9): the Codex carrier runs in member mode only, so these tests
 build it with ``member_carrier``; the driver-level facts under test do not
-depend on the member doubles.
+depend on the member doubles.  The fake daemon no longer answers
+``session.turn.started``/``session.turn.ended``: the member carrier reports
+turns through ``agent.member.turn.*`` and sends neither, so such a call now
+fails the fake's ``message.ack`` assert.
 """
 from __future__ import annotations
 
@@ -336,8 +339,6 @@ def test_remote_dual_true_journal_prevents_reply_after_overload_and_rebuild(
     def first_daemon(method: str, params: dict[str, object]) -> dict[str, object]:
         if method == "message.settle_hint":
             return {"ok": True, "hint": "ack", "pending": True}
-        if method in {"session.turn.started", "session.turn.ended"}:
-            return {"ok": True}
         assert method == "message.ack"
         replies.append(params)
         return {"ok": True, "acknowledged": True}
