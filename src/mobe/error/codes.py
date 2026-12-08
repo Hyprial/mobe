@@ -294,7 +294,8 @@
 # `data.harness`.
 #
 # >>> MODEL_GATEWAY_PROXY_UNSUPPORTED
-# t1rd ruling 2026-12-08 (KP-223 gap B): network.expose refuses kind
+# t1rd ruling 2026-12-08 (KP-223 gap B); frozen-set membership: owner
+# 2026-12-08 批准.  network.expose refuses kind
 # model-gateway with proxyProtocol v2, the default included, before the sidecar
 # is called.  Magpie answers a connection that opens with a PROXY v2 header
 # with 400, so such an exposure would admit a grant and then fail every call.

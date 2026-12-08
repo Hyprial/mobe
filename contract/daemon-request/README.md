@@ -106,7 +106,7 @@ omitted and takes its `v2` default. The refusal comes before the forwarding
 sidecar is called, so nothing is exposed and no exposure record is written.
 Retry with `proxyProtocol: "none"`. The error carries no data.
 `MODEL_GATEWAY_PROXY_UNSUPPORTED` is part of the frozen IPC error code set
-(t1rd ruling 2026-12-08).
+(owner 2026-12-08 批准).
 
 ### Missing Agent runtime executable
 
