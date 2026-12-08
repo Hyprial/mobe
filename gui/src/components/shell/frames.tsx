@@ -5,7 +5,9 @@
  * - The page frame shows the way back at every width, as in the prototype: 「返回对话」 in the title row of a
  *   desktop page (inventory screens 15, 31, 33), 「返回」 on a phone (screen 47). Where it goes and how it is
  *   named are decided by the shell through ShellLayoutContext, so pages never compute their own back target or
- *   wording. A page may pass `onBack` to override the target.
+ *   wording. A page may pass `onBack` to override the target, and `backLabel` to name a target that is not the
+ *   chat (a sub-page returning to its parent, e.g. 「返回设备」); without `backLabel` the wording is the shell's
+ *   at that width: 「返回对话」 on a desktop, 「返回」 on a phone.
  * - The organisation pill inside object panels is rendered by whoever the shell registers (P3); without one it
  *   renders nothing.
  */
@@ -37,15 +39,16 @@ export interface ShellPageProps {
   readonly titleAlign?: 'start' | 'center';
   readonly actions?: ReactNode;
   readonly onBack?: () => void;
+  readonly backLabel?: string;
   readonly children?: ReactNode;
   readonly className?: string;
 }
 
-export function ShellPage({ title, titleAlign = 'start', actions, onBack, children, className }: ShellPageProps) {
+export function ShellPage({ title, titleAlign = 'start', actions, onBack, backLabel, children, className }: ShellPageProps) {
   return (
     <section className={['ui-shell-page', className].filter(Boolean).join(' ')} aria-label={typeof title === 'string' ? title : undefined}>
       <header className={`ui-shell-page__header ui-shell-page__header--${titleAlign}`}>
-        <ShellBackButton onBack={onBack} />
+        <ShellBackButton onBack={onBack} label={backLabel} />
         {typeof title === 'string' ? <h1 className="ui-shell-page__title">{title}</h1> : <div className="ui-shell-page__title">{title}</div>}
         {actions ? <div className="ui-shell-page__actions">{actions}</div> : null}
       </header>

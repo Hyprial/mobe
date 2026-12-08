@@ -1,13 +1,13 @@
 import { appReducer } from '../src/state/appReducer';
 import { backToChatRoute } from '../src/state/routes';
 import { createFixtureState } from '../src/dev/fixtures/fixture-state';
-import type { ConversationMessage } from '../src/state/gui-view-model';
-import type { AppState } from '../src/state/types';
 import {
   mergeMessagesById,
   mergeReconnectSnapshot,
   reconcileLocalMessage,
-} from '../src/state/messages';
+  type ConversationMessage,
+} from '../src/state/gui-view-model';
+import type { AppState } from '../src/state/types';
 import {
   getActiveDraft,
   getActiveThread,

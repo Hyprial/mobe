@@ -2,6 +2,9 @@
  * Decision record (GUI rework F, 2026-12-08; owner slice P1):
  * - Pages chat, chat-new and group-new. F mounts the existing chat pages unchanged on `chat`, chosen from the
  *   composition exactly as the old shell did; chat-new and group-new are placeholders until P1 replaces them.
+ * - A placeholder offers no entry (coordinator ruling, critic-486 m8, 2026-12-09): `chat-new` and `group-new`
+ *   are `available: () => false` until P1 builds them, so the shell draws no ＋ item for a page that is only a
+ *   title and a route to one lands on the first shown page. P1 removes the two lines with the placeholders.
  * - The live-mode line that used to sit above the old chat now belongs to the old live chat page.
  * - `available.chat` keeps the old rule for entry points only: chat is the default route and is never
  *   replaced by a fallback (P1-F8), so the page always renders and shows its own empty state without a port.
@@ -72,5 +75,7 @@ export const conversationsModule = defineRouteModule<undefined>({
 
   available: {
     chat: useChatEntryAvailable,
+    'chat-new': () => false,
+    'group-new': () => false,
   },
 });

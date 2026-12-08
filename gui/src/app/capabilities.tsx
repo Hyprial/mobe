@@ -25,6 +25,10 @@
   `account` carries the sign-in, logout and status actions the settings account
   section uses. `localManagement`, `upgradeStatus`, `logs` and `diagnostic`
   stay until the device page is rebuilt.
+- Decision record (GUI rework F, critic-486 M2, 2026-12-09): the shell hands a route module the connection's
+  `beginTransition` so a page can enter the reconnecting state before it restarts the daemon (P4-R7). It is
+  given only when the connection has one, and it always reports a reconnect: the sign-out transition stays with
+  the account logout, which calls the connection itself.
  */
 
 import { createContext, useContext, type ReactNode } from 'react';
@@ -86,6 +90,8 @@ export interface GuiCapabilities {
   /** Composition-level action availability from the served catalog. */
   readonly methodAccess?: MethodAccess;
   readonly client?: GeneratedClient;
+  /** Asks the connection to enter its reconnecting state; absent where the connection has none (Contract Mock). */
+  readonly beginTransition?: () => void;
 }
 
 const unavailableCapabilities: GuiCapabilities = Object.freeze({
@@ -152,6 +158,7 @@ export function createConnectedGuiCapabilities(connection: BackendConnection): G
     chatSend,
     ...(targetsReadable
       ? { chatTargets: async (kind: 'agent') => (await client.targets({ kind })).targets } : {}),
+    ...(connection.beginTransition ? { beginTransition: () => connection.beginTransition?.('reconnect') } : {}),
     ...(connection.descriptor.principalActor ? { chatSession: Object.freeze({
       actor: connection.descriptor.principalActor,
       generation: connection.descriptor.generation,

@@ -7,11 +7,15 @@
  *
  * Decision record (GUI rework F, 2026-12-09): toasts are the only local notification surface. The notification
  * centre that used to list an app's own warnings and errors is deleted, so nothing is mirrored into a history.
+ * Decision record (GUI rework F, 2026-12-09): a notice may carry an action (`shell.toast(message, action)`), drawn
+ * as one text button between the text and the close control. A toast that offers an action never leaves on its own,
+ * whatever its tone or `autoDismiss`: a 「刷新」 that disappears before it can be used is an action dropped. The
+ * action's `onSelect` is the caller's function, kept in the queue as it was handed over.
  */
 import { useEffect } from 'react';
 import type { Dispatch } from 'react';
-import type { AppAction } from '../state/types';
-import type { NoticeItem } from '../state/types';
+import type { AppAction, NoticeItem } from '../state/types';
+import { Button } from './primitives';
 import { Icon, type IconName } from './primitives/Icon';
 
 const AUTO_DISMISS_MS = 4000;
@@ -37,7 +41,7 @@ function Toast({
   readonly notice: NoticeItem;
   readonly onDismiss: () => void;
 }) {
-  const auto = notice.autoDismiss ?? (notice.tone === 'info' || notice.tone === 'success');
+  const auto = !notice.action && (notice.autoDismiss ?? (notice.tone === 'info' || notice.tone === 'success'));
 
   useEffect(() => {
     if (!auto) {
@@ -54,6 +58,11 @@ function Toast({
         {TONE_LABELS[notice.tone]}
       </span>
       <span className="toast-text">{notice.text}</span>
+      {notice.action ? (
+        <Button variant="text" size="sm" className="toast-action" onClick={notice.action.onSelect}>
+          {notice.action.label}
+        </Button>
+      ) : null}
       <button
         type="button"
         className="toast-close"

@@ -55,6 +55,37 @@ describe('shell frames', () => {
     expect(screen.getByText('动作')).toBeInTheDocument();
   });
 
+  it('names a way back that does not lead to the chat, when the page says where it leads', async () => {
+    const back = vi.fn();
+    const { rerender } = render(
+      <ShellLayoutContext.Provider value={{ compact: false, back, backLabel: '返回对话' }}>
+        <ShellPage title="设备详情" backLabel="返回设备" />
+      </ShellLayoutContext.Provider>,
+    );
+    expect(screen.queryByRole('button', { name: '返回对话' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: '返回设备' }));
+    expect(back).toHaveBeenCalledTimes(1);
+    rerender(
+      <ShellLayoutContext.Provider value={{ compact: true, back, backLabel: '返回' }}>
+        <ShellPage title="设备详情" backLabel="返回设备" />
+      </ShellLayoutContext.Provider>,
+    );
+    expect(screen.queryByRole('button', { name: '返回' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: '返回设备' }));
+    expect(back).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the wording of a sub-page that overrides the back target under the label it passes', async () => {
+    const own = vi.fn();
+    render(
+      <ShellLayoutContext.Provider value={{ compact: false, back: vi.fn(), backLabel: '返回对话' }}>
+        <ShellPage title="凭据" onBack={own} backLabel="返回详情" />
+      </ShellLayoutContext.Provider>,
+    );
+    await userEvent.click(screen.getByRole('button', { name: '返回详情' }));
+    expect(own).toHaveBeenCalledTimes(1);
+  });
+
   it('frames an object panel with close, header, actions and tabs', async () => {
     const onClose = vi.fn();
     render(

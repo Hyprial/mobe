@@ -1,5 +1,4 @@
-import { createRouteRegistry } from '../../src/app/routes/registry';
-import type { RouteModule } from '../../src/app/routes/types';
+import { createRouteRegistry, type RouteModule } from '../../src/app/routes';
 
 const page = () => null;
 
@@ -62,5 +61,17 @@ describe('registered route modules', () => {
       device: 'device', settings: 'device',
       feed: 'feed', notifications: 'feed',
     });
+  });
+});
+
+describe('registry tables', () => {
+  it('name a defined owner for every key they hold', () => {
+    const registry = createRouteRegistry([
+      { id: 'conversations', pages: { chat: page, 'chat-new': page }, available: { chat: () => true }, popovers: { search: page }, panels: { agent: page }, sidebar: { recents: page }, objectOrgPill: page },
+      { id: 'device', pages: { settings: page } },
+    ]);
+    for (const table of [registry.modules, registry.pages, registry.available, registry.popovers, registry.panels, registry.sidebar]) {
+      for (const [key, owner] of Object.entries(table)) expect(owner, key).toBeDefined();
+    }
   });
 });

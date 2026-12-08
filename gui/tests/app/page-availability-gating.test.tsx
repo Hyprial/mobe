@@ -6,8 +6,12 @@
  * Decision record (GUI rework F, 2026-12-08): chat is never hidden (P1-F8); without a
  * chat read port the chat page shows its own empty state, so the fallback is chat and
  * the sidebar has no chat button (the mobe card and recents are P1's).
+ * Decision record (GUI rework F, critic-486 M6, 2026-12-09): a signed-in device that is not ready and whose
+ * status carries no message used to make the device destination disappear, because a device status was shown
+ * only for a recovery message. It now shows one line that says the device is not initialised, with no control,
+ * and the destination stays reachable for it. Signed out, the destination is still hidden.
  */
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { App } from '../../src/App';
@@ -78,11 +82,13 @@ describe('device page with no card ports', () => {
     expect(screen.getByRole('region', { name: '设备状态' })).toHaveTextContent('设备已登录，但初始化状态尚未完成。');
   });
 
-  it('still hides the device destination when the recovery message is empty', async () => {
+  it('keeps the device destination for a device that is not initialised yet, whose status carries no message', async () => {
     mountRecovery();
 
-    expect(await waitFor(() => expect(document.querySelector('[data-page="device"]')).toBeNull())).toBeTruthy();
-    expect(screen.queryByRole('button', { name: '设备' })).toBeNull();
+    expect(await screen.findByRole('button', { name: '设备' })).toBeInTheDocument();
+    expect(document.querySelector('[data-page="device"]')).not.toBeNull();
+    expect(screen.getByRole('region', { name: '设备状态' })).toHaveTextContent('设备尚未初始化');
+    expect(screen.queryByRole('button', { name: '初始化当前设备' })).toBeNull();
   });
 });
 

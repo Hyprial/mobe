@@ -7,7 +7,8 @@
  * open dialog; a missing provider fails loudly.
  * Decision record (GUI rework F, 2026-12-09): the local notification centre is deleted, so the
  * two cases that read the entry and its source from its list are replaced by one that checks the
- * toast text alone: no surface shows a reason until P5's notifications read the `source`.
+ * toast text alone. A notice keeps its `source` as data for de-duplication only: no surface shows it,
+ * and P5's notifications do not read the local notices (coordinator decision B, 2026-12-09).
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -248,5 +249,80 @@ describe('toast layering', () => {
 
     expect(screen.getByRole('dialog', { name: '新建组织' })).toBeInTheDocument();
     expectUnavailableToast('新建组织暂不可用。');
+  });
+});
+
+describe('a toast with an action', () => {
+  function ActionToast({ autoDismiss = false, onSelect }: { readonly autoDismiss?: boolean; readonly onSelect?: () => void }) {
+    const [state, dispatch] = useReducer(appReducer, undefined, () => createFixtureState(DEMO_BASELINE));
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() =>
+            dispatch({ type: 'push-notice', tone: 'success', text: '已分享到动态。', autoDismiss, action: { label: '立即查看', onSelect: onSelect ?? vi.fn() } })
+          }
+        >
+          触发
+        </button>
+        <ToastHost notices={state.notices} dispatch={dispatch} />
+      </>
+    );
+  }
+
+  it('keeps the action in the queue', () => {
+    const state = appReducer(createFixtureState(DEMO_BASELINE), {
+      type: 'push-notice',
+      tone: 'success',
+      text: '已分享到动态。',
+      action: { label: '立即查看', onSelect: vi.fn() },
+    });
+    expect(state.notices[0]).toMatchObject({ text: '已分享到动态。', action: { label: '立即查看' } });
+    expect(typeof state.notices[0]!.action?.onSelect).toBe('function');
+  });
+
+  it('renders the action as a button that runs the caller’s function', async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    render(<ActionToast onSelect={onSelect} />);
+    await user.click(screen.getByRole('button', { name: '触发' }));
+    const action = screen.getByRole('button', { name: '立即查看' });
+    expect(action.closest('.toast')).toHaveTextContent('已分享到动态。');
+    await user.click(action);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: '立即查看' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '关闭提示' }));
+    expect(document.querySelector('.toast')).toBeNull();
+  });
+
+  it('does not leave on its own while the action is offered', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(<ActionToast autoDismiss />);
+    await user.click(screen.getByRole('button', { name: '触发' }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30000);
+    });
+    expect(screen.getByRole('button', { name: '立即查看' })).toBeInTheDocument();
+  });
+
+  it('leaves on its own as before when it carries no action', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    function Plain() {
+      const [state, dispatch] = useReducer(appReducer, undefined, () => createFixtureState(DEMO_BASELINE));
+      return (
+        <>
+          <button type="button" onClick={() => dispatch({ type: 'push-notice', tone: 'success', text: '已保存。' })}>触发</button>
+          <ToastHost notices={state.notices} dispatch={dispatch} />
+        </>
+      );
+    }
+    render(<Plain />);
+    await user.click(screen.getByRole('button', { name: '触发' }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4100);
+    });
+    expect(document.querySelector('.toast')).toBeNull();
   });
 });

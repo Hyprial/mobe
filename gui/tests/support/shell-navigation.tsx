@@ -7,7 +7,9 @@
  *   `邀请成员` is the only ＋ item that lands on the organisation page (its 邀请 tab) until P3 builds
  *   the organisation pill.
  * - `offeredInPlus` only looks and closes the menu again: a destination the shell hides leaves no menu
- *   item, which is what the "no entry while the capability is absent" cases assert.
+ *   item, which is what the "no entry while the capability is absent" cases assert. A composition that
+ *   reaches no destination through the ＋ has no ＋ button at all (GUI rework F, critic-486 m8: a placeholder
+ *   page offers no entry), and then every destination is simply not offered.
  * - The chat page has no sidebar entry until P1 supplies the mobe card and the recents list. It is the
  *   default route and is never replaced by a fallback, so a test that only needs to be on chat does not
  *   navigate.
@@ -51,6 +53,7 @@ export async function openPlus(user: User): Promise<HTMLElement> {
 }
 
 export async function offeredInPlus(user: User, destination: PlusDestination): Promise<boolean> {
+  if (!plusButtonShown()) return false;
   const menu = await openPlus(user);
   const offered = within(menu).queryByRole('menuitem', { name: PLUS[destination] }) !== null;
   await user.keyboard('{Escape}');

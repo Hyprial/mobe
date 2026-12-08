@@ -53,7 +53,7 @@ import { appReducer, applyStateSeed, createEmptyState, createStateFromBaseline, 
 import type { AppAction, AppState, ChatSeed, StateSeed } from './state/types';
 import type { AgentSeed } from './state/agent-selectors';
 import type { AgentMutationGateway } from './features/agents';
-import { pageRoute, type GuiPage } from './state/routes';
+import { landingRoute, type GuiPage } from './state/routes';
 
 export interface AppProps {
   readonly backend?: BackendState;
@@ -114,7 +114,7 @@ export function App({
           ? createStateFromBaseline(baseline, chatSeed)
           : createEmptyState()))
         : createEmptyState();
-      return initialPage === undefined ? base : appReducer(base, { type: 'navigate', ...pageRoute(initialPage) });
+      return initialPage === undefined ? base : appReducer(base, { type: 'navigate', ...landingRoute(initialPage) });
     },
   );
   useEffect(() => { onPageChange?.(state.page); }, [onPageChange, state.page]);

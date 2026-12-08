@@ -2,6 +2,8 @@
  * Decision record (GUI rework F, 2026-12-08): the product surface is the new shell's `.app-frame`
  * (sidebar, main area, object panel and the popovers it hosts). The per-page sweep visits every
  * destination the shell offers: the ＋ menu's items, the sidebar's 动态 and the account menu's 用户设置.
+ * A destination the shell does not offer is skipped, not forced (critic-486 m8, 2026-12-09): the ＋ items
+ * that lead to a placeholder page and the sidebar's 动态 are not offered until their slices build them.
  * The development data-source notice is rendered by dev tooling outside that frame.
  */
 import { render, screen, within } from '@testing-library/react';
@@ -117,8 +119,11 @@ describe('safe R1 product surface', () => {
       expectProductSurfaceHasNoPreviewCopy();
     }
 
-    await user.click(screen.getByRole('button', { name: '动态' }));
-    expectProductSurfaceHasNoPreviewCopy();
+    const feed = screen.queryByRole('button', { name: '动态' });
+    if (feed) {
+      await user.click(feed);
+      expectProductSurfaceHasNoPreviewCopy();
+    }
     await user.click(screen.getByRole('button', { name: '我的账号' }));
     await user.click(screen.getByRole('button', { name: '用户设置' }));
     expectProductSurfaceHasNoPreviewCopy();

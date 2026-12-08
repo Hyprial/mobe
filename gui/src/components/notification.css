@@ -67,6 +67,13 @@
   flex: 1;
 }
 
+.toast-action {
+  flex: none;
+  height: auto;
+  padding: 0;
+  white-space: nowrap;
+}
+
 .toast-close {
   flex: none;
   display: grid;

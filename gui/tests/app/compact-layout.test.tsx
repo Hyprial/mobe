@@ -36,7 +36,7 @@ import { GuiCapabilitiesProvider } from '../../src/app/capabilities';
 import { ROUTE_REGISTRY } from '../../src/app/routes';
 import { COMPACT_QUERY, useCompactLayout } from '../../src/app/shell/use-compact-layout';
 import { appReducer, createEmptyState } from '../../src/state/appReducer';
-import { pageRoute } from '../../src/state/routes';
+import { pageRoute, type GuiRoute } from '../../src/state/routes';
 import { AUTHENTICATED_TEST_CAPABILITIES } from '../support/demo-baseline';
 
 const shellCss = readFileSync(resolve(import.meta.dirname, '../../src/app/shell/shell.css'), 'utf8');
@@ -54,6 +54,20 @@ function PhoneHarness({ page = 'chat' }: { readonly page?: 'chat' | 'contacts' |
     </GuiCapabilitiesProvider>
   );
 }
+
+function RouteHarness({ path }: { readonly path: readonly GuiRoute[] }) {
+  const [state, dispatch] = useReducer(appReducer, undefined, () => path.reduce((s, route) => appReducer(s, { type: 'navigate', ...route }), createEmptyState()));
+  return (
+    <GuiCapabilitiesProvider value={AUTHENTICATED_TEST_CAPABILITIES}>
+      <div data-route={JSON.stringify(state.route)} />
+      <AppShell state={state} dispatch={dispatch} agentSeed={SEED} agentGateway={GATEWAY} />
+    </GuiCapabilitiesProvider>
+  );
+}
+
+const routeOf = (container: HTMLElement) => JSON.parse(container.querySelector('[data-route]')?.getAttribute('data-route') ?? 'null') as GuiRoute | null;
+const frame = (container: HTMLElement) => container.querySelector('.app-frame');
+const backBar = (container: HTMLElement) => container.querySelector('.app-main > .app-back-bar');
 
 function stubViewport(width: number) {
   vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
@@ -222,5 +236,68 @@ describe('phone layout', () => {
     }
     render(<Probe />);
     expect(phone).toBe(true);
+  });
+});
+
+describe('the way back and the chat landing', () => {
+  it('returns a page to the conversation it was reached from', () => {
+    stubViewport(1440);
+    const { container } = render(<RouteHarness path={[{ page: 'chat', conversationId: 'c.x' }, { page: 'settings' }]} />);
+    expect(frame(container)?.getAttribute('data-shell-page')).toBe('settings');
+    fireEvent.click(screen.getByRole('button', { name: '返回对话' }));
+    expect(routeOf(container)).toEqual({ page: 'chat', conversationId: 'c.x' });
+  });
+
+  it('returns a page to the chat page when no conversation was recorded', () => {
+    stubViewport(1440);
+    const { container } = render(<RouteHarness path={[{ page: 'settings' }]} />);
+    fireEvent.click(screen.getByRole('button', { name: '返回对话' }));
+    expect(routeOf(container)).toEqual({ page: 'chat' });
+  });
+
+  it('keeps the way back to the last conversation on a phone', () => {
+    stubViewport(390);
+    const { container } = render(<RouteHarness path={[{ page: 'chat', conversationId: 'c.x' }, { page: 'settings' }]} />);
+    fireEvent.click(screen.getByRole('button', { name: '返回' }));
+    expect(routeOf(container)).toEqual({ page: 'chat', conversationId: 'c.x' });
+  });
+
+  it('draws no bar on a desktop for a chat route that names a conversation or a target', () => {
+    stubViewport(1440);
+    const conversation = render(<RouteHarness path={[{ page: 'chat', conversationId: 'c.x' }]} />);
+    expect(backBar(conversation.container)).toBeNull();
+    expect(conversation.container.querySelector('.app-frame')).not.toHaveClass('app-frame--home');
+    conversation.unmount();
+    const target = render(<RouteHarness path={[{ page: 'chat', targetUri: 'agent:a:b:c' }]} />);
+    expect(backBar(target.container)).toBeNull();
+    expect(target.container.querySelector('.app-main')).not.toBeNull();
+  });
+
+  it('treats the empty state of a new conversation as a screen of its own on a phone', () => {
+    stubViewport(390);
+    const { container } = render(<RouteHarness path={[{ page: 'chat', targetUri: 'agent:a:b:c' }]} />);
+    expect(frame(container)?.getAttribute('data-shell-page')).toBe('chat');
+    expect(frame(container)).not.toHaveClass('app-frame--home');
+    expect(backBar(container)?.querySelector('button[aria-label="返回"]')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '返回' }));
+    expect(routeOf(container)).toEqual({ page: 'chat' });
+    expect(frame(container)).toHaveClass('app-frame--home');
+    expect(backBar(container)).toBeNull();
+  });
+
+  it('treats a chat route that names a conversation as a screen of its own on a phone, returning to the list', () => {
+    stubViewport(390);
+    const { container } = render(<RouteHarness path={[{ page: 'chat', conversationId: 'c.x' }]} />);
+    expect(frame(container)).not.toHaveClass('app-frame--home');
+    fireEvent.click(screen.getByRole('button', { name: '返回' }));
+    expect(routeOf(container)).toEqual({ page: 'chat' });
+    expect(frame(container)).toHaveClass('app-frame--home');
+  });
+
+  it('keeps the bare chat route as the home screen of a phone', () => {
+    stubViewport(390);
+    const { container } = render(<RouteHarness path={[{ page: 'chat' }]} />);
+    expect(frame(container)).toHaveClass('app-frame--home');
+    expect(backBar(container)).toBeNull();
   });
 });

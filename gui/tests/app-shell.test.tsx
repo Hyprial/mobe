@@ -14,7 +14,7 @@ import { GuiCapabilitiesProvider, type GuiCapabilities } from '../src/app/capabi
 import { createLocalAgentGateway } from '../src/features/agents';
 import { createOrgLiveSource } from '../src/features/org';
 import { appReducer, createEmptyState } from '../src/state/appReducer';
-import { pageRoute, type GuiPage } from '../src/state/routes';
+import { landingRoute, type GuiPage } from '../src/state/routes';
 import { AUTHENTICATED_TEST_CAPABILITIES, demoFixtureState, signedInDeviceCapabilities } from './support/demo-baseline';
 
 const AGENT_SOURCE = { agents: [], connections: [], organizations: [] };
@@ -37,7 +37,7 @@ function ShellHarness({ page = 'chat', hidden, agentSource = true, capabilities 
   readonly agentSource?: boolean;
   readonly capabilities?: GuiCapabilities;
 }) {
-  const [state, dispatch] = useReducer(appReducer, undefined, () => appReducer(createEmptyState(), { type: 'navigate', ...pageRoute(page) }));
+  const [state, dispatch] = useReducer(appReducer, undefined, () => appReducer(createEmptyState(), { type: 'navigate', ...landingRoute(page) }));
   return (
     <GuiCapabilitiesProvider value={capabilities}>
       <AppShell
@@ -69,29 +69,59 @@ describe('app shell', () => {
     expect(document.body).not.toHaveTextContent(/127\.0\.0\.1|not-wired|HTTP 501/);
   });
 
-  it('opens feed and settings from the sidebar and marks the current destination', async () => {
+  it('opens settings from the account menu and marks the current destination', async () => {
     const user = userEvent.setup();
     render(<ShellHarness />);
-
-    await user.click(screen.getByRole('button', { name: '动态' }));
-    expect(screen.getByRole('heading', { level: 1, name: '动态' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '动态' })).toHaveAttribute('aria-current', 'page');
 
     await user.click(screen.getByRole('button', { name: '我的账号' }));
     await user.click(screen.getByRole('button', { name: '用户设置' }));
     expect(screen.getByRole('heading', { level: 1, name: '用户设置' })).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: '跟随系统' })).toBeChecked();
+    expect(document.querySelector('.app-frame')?.getAttribute('data-shell-page')).toBe('settings');
   });
 
   it('lists only reachable destinations in the 新建 menu and opens the chosen page', async () => {
     const user = userEvent.setup();
-    render(<ShellHarness agentSource={false} />);
+    render(<ShellHarness />);
 
     await user.click(screen.getByRole('button', { name: '新建' }));
     const menu = screen.getByRole('menu', { name: '新建' });
-    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['新对话', '新建群聊', '创建 Agent']);
-    await user.click(within(menu).getByRole('menuitem', { name: /创建 Agent/ }));
-    expect(screen.getByRole('heading', { level: 1, name: '创建 Agent' })).toBeInTheDocument();
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['通讯录Agent · 成员']);
+    await user.click(within(menu).getByRole('menuitem', { name: /通讯录/ }));
+    expect(document.querySelector('[data-page="contacts"]')).not.toBeNull();
+  });
+
+  describe('a placeholder page offers no entry until its slice takes it over', () => {
+    const PLACEHOLDERS = ['新对话', '新建群聊', '创建 Agent'] as const;
+
+    it('so the 新建 menu lists only destinations that lead somewhere', async () => {
+      const user = userEvent.setup();
+      render(<ShellHarness />);
+
+      await user.click(screen.getByRole('button', { name: '新建' }));
+      const menu = screen.getByRole('menu', { name: '新建' });
+      const labels = within(menu).getAllByRole('menuitem').map((item) => item.textContent);
+      for (const label of PLACEHOLDERS) expect(labels.some((offered) => offered?.startsWith(label))).toBe(false);
+      expect(labels.some((offered) => offered?.startsWith('通讯录'))).toBe(true);
+    });
+
+    it('and offers no 新建 button at all when nothing reachable remains', () => {
+      render(<ShellHarness agentSource={false} />);
+
+      expect(screen.queryByRole('button', { name: '新建' })).toBeNull();
+    });
+
+    it('so the sidebar has no 动态 entry', () => {
+      render(<ShellHarness />);
+
+      expect(screen.queryByRole('button', { name: '动态' })).toBeNull();
+    });
+
+    it('and a route to one of them lands on the first page that is shown', () => {
+      const { container } = render(<ShellHarness page="feed" />);
+      expect(container.querySelector('[data-page="chat"]')).not.toBeNull();
+      expect(screen.queryByRole('heading', { level: 1, name: '动态' })).toBeNull();
+    });
   });
 
   it('offers contacts in the 新建 menu when a source can serve it', async () => {
@@ -156,21 +186,28 @@ describe('app shell', () => {
     void user;
   });
 
-  it('hides the device destination while it has no card to show', async () => {
-    const read = (status: 'unauthenticated' | 'authenticated') => ({
-      account: {
-        getAccountState: async () => ({
-          account: status === 'authenticated' ? { status, owner: 'test@example.invalid' } : { status },
-          device: { status: 'not-ready' as const },
-        }),
-      },
-    });
-    for (const status of ['unauthenticated', 'authenticated'] as const) {
-      const view = render(<ShellHarness page="device" capabilities={read(status) as GuiCapabilities} />);
-      await waitFor(() => expect(document.querySelector('[data-page="device"]')).toBeNull());
-      expect(screen.queryByRole('button', { name: /设备/ })).toBeNull();
-      view.unmount();
-    }
+  const deviceNotReady = (status: 'unauthenticated' | 'authenticated') => ({
+    account: {
+      getAccountState: async () => ({
+        account: status === 'authenticated' ? { status, owner: 'test@example.invalid' } : { status },
+        device: { status: 'not-ready' as const },
+      }),
+    },
+  });
+
+  it('hides the device destination while the account is signed out, even for a device that is not ready', async () => {
+    const view = render(<ShellHarness page="device" capabilities={deviceNotReady('unauthenticated') as GuiCapabilities} />);
+    await waitFor(() => expect(document.querySelector('[data-page="device"]')).toBeNull());
+    expect(screen.queryByRole('button', { name: /设备/ })).toBeNull();
+    view.unmount();
+  });
+
+  it('offers the device destination for a signed-in device that is not ready, and the page says so', async () => {
+    render(<ShellHarness page="device" capabilities={deviceNotReady('authenticated') as GuiCapabilities} />);
+    expect(await screen.findByRole('button', { name: '设备' })).toBeInTheDocument();
+    expect(document.querySelector('[data-page="device"]')).not.toBeNull();
+    expect(screen.getByRole('region', { name: '设备状态' })).toHaveTextContent('设备尚未初始化');
+    expect(screen.queryByRole('button', { name: '初始化当前设备' })).toBeNull();
   });
 
   it('opens the device page when a card is there and marks it current', async () => {
@@ -184,6 +221,22 @@ describe('app shell', () => {
     expect(screen.getByRole('heading', { level: 1, name: '设备' })).toBeInTheDocument();
   });
 
+  it.each(['avatar', 'agent-edit'] as const)('lands on the chat page when only the page name %s was remembered', (page) => {
+    const seen: string[] = [];
+    render(<App initialState={demoFixtureState()} agentSeed={AGENT_SOURCE} agentGateway={GATEWAY} capabilities={SIGNED_IN}
+      initialPage={page} onPageChange={(next) => { if (seen[seen.length - 1] !== next) seen.push(next); }} />);
+    expect(seen[0]).toBe('chat');
+    expect(document.querySelector('.app-frame')?.getAttribute('data-shell-page')).toBe('chat');
+    expect(document.querySelector('.app-frame')?.getAttribute('data-shell-page')).not.toBe(page);
+  });
+
+  it('returns to a remembered page that needs no parameters', () => {
+    const seen: string[] = [];
+    render(<App initialState={demoFixtureState()} agentSeed={AGENT_SOURCE} agentGateway={GATEWAY} capabilities={SIGNED_IN}
+      initialPage="settings" onPageChange={(next) => { if (seen[seen.length - 1] !== next) seen.push(next); }} />);
+    expect(seen[0]).toBe('settings');
+  });
+
   it('opens the contacts page when a source can serve it, and chat otherwise', async () => {
     const user = userEvent.setup();
     render(<App initialState={demoFixtureState()} agentSeed={AGENT_SOURCE} agentGateway={GATEWAY} capabilities={SIGNED_IN} />);
@@ -194,8 +247,7 @@ describe('app shell', () => {
 
     const bare = render(<App initialState={{ ...demoFixtureState(), targets: [] }} capabilities={SIGNED_IN} />, { container: document.createElement('div') });
     expect(within(bare.container).queryByRole('heading', { level: 1, name: 'Agent' })).toBeNull();
-    await user.click(within(bare.container).getByRole('button', { name: '新建' }));
-    expect(within(bare.container).queryByRole('menuitem', { name: /通讯录/ })).toBeNull();
+    expect(within(bare.container).queryByRole('button', { name: '新建' })).toBeNull();
     bare.unmount();
   });
 

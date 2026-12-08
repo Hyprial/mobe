@@ -11,6 +11,10 @@
  * `state/routes.ts`. `navigate` carries the whole route; the shell state (open popover, object panel,
  * sidebar width, last chat route, organisation being viewed) is reducer state too, reset on logout.
  * A target-selection action opens the chat route of that target so `page` and `route` never disagree.
+ * Decision record (GUI rework F, critic-486, 2026-12-09): an action that opens a conversation records the whole
+ * chat route, with its new target, so the remembered route and the page agree after the conversation is replaced
+ * (M5). A change of session identity keeps the account-bound data and resets the shell state: open popover,
+ * object panel, last chat route and the organisation being viewed (m4).
  * Decision record (WP1 product composition, 2026-11-09): `applyStateSeed`
  * overlays a composition-supplied presentation seed onto the reducer state;
  * only seed keys that are present replace reducer values, so the reducer keeps
@@ -22,9 +26,8 @@
  * carries no fixture/mock vocabulary, so the release bundle cannot leak
  * mock-composition identifiers (production copy gate scans dist content).
  */
-import type { ConversationMessage } from './gui-view-model';
+import { upsertMessage, type ConversationMessage } from './gui-view-model';
 import type { GuiRoute, ShellState } from './routes';
-import { upsertMessage } from './messages';
 import type {
   AppAction,
   AppState,
@@ -156,9 +159,8 @@ function withRoute(state: AppState, route: GuiRoute, shell: Partial<ShellState> 
   };
 }
 
-function chatRoute(state: AppState): Pick<AppState, 'page' | 'route' | 'shell'> {
-  const active = state.targets.find((target) => target.id === state.activeTargetId);
-  return withRoute(state, { page: 'chat', conversationId: active?.id ?? undefined }, { lastChat: { page: 'chat', conversationId: active?.id } });
+function chatRoute(state: AppState, conversationId: string | undefined): Pick<AppState, 'page' | 'route' | 'shell'> {
+  return withRoute(state, { page: 'chat', conversationId }, { lastChat: { page: 'chat', conversationId } });
 }
 
 function contactsRoute(state: AppState, tab: 'detail' | 'create'): Pick<AppState, 'page' | 'route' | 'shell'> {
@@ -196,7 +198,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       }
       return {
         ...state,
-        ...chatRoute(state),
+        ...chatRoute(state, target.id),
         chatIntentTargetId: null,
         activeTargetId: target.id,
         lastChatTargetId: target.id,
@@ -214,7 +216,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       }
       return {
         ...state,
-        ...chatRoute(state),
+        ...chatRoute(state, target.id),
         chatIntentTargetId: null,
         activeTargetId: target.id,
         lastChatTargetId: target.id,
@@ -226,7 +228,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     case 'open-agent-chat':
       return {
         ...state,
-        ...chatRoute(state),
+        ...chatRoute(state, action.targetId),
         chatIntentTargetId: action.targetId,
         openedChatTargetIds: [...new Set([...(state.openedChatTargetIds ?? []), action.targetId])],
         activeTargetId: action.targetId,
@@ -303,7 +305,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       // No inferred Squire ID, auto-send, or silent replacement of another draft.
       if (!target || !action.draft.trim() || (existing?.trim() && existing !== action.draft)) return state;
       return {
-        ...state, ...chatRoute(state), activeTargetId: target.id, accountMenuOpen: false, notice: null,
+        ...state, ...chatRoute(state, target.id), activeTargetId: target.id, accountMenuOpen: false, notice: null,
         drafts: { ...state.drafts, [target.id]: action.draft },
         targetChat: { ...state.targetChat, [target.id]: { ...getTargetChat(state, target.id), focusIntent: { kind: 'composer' } } },
       };
@@ -566,7 +568,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         ...state,
         notices: [
           ...deduped,
-          { id, tone: action.tone, text: action.text, source: action.source, autoDismiss: action.autoDismiss },
+          { id, tone: action.tone, text: action.text, source: action.source, autoDismiss: action.autoDismiss, action: action.action },
         ].slice(-4),
       };
     }
@@ -585,7 +587,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         && (next === null || (next !== '' && previous !== '' && next !== previous));
       const sessionIdentity = next === '' && previous ? previous : next;
       return changed
-        ? { ...state, sessionIdentity, notices: [] }
+        ? { ...state, sessionIdentity, notices: [], shell: INITIAL_SHELL_STATE }
         : { ...state, sessionIdentity };
     }
 

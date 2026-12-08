@@ -97,11 +97,19 @@ describe('sidebar', () => {
     expect(onToggleCollapsed).toHaveBeenCalledTimes(1);
   });
 
-  it('shows the prototype account line until a slice supplies the organisation line', async () => {
+  it('draws no organisation line until a slice supplies one', async () => {
     render(<Stateful account={{ name: 'Alice', orgLine: null, onSettings: vi.fn() }} />);
     await userEvent.click(screen.getByRole('button', { name: '我的账号' }));
-    expect(screen.getByText('个人账号 · 还没有组织')).toBeInTheDocument();
+    expect(screen.getByText('Alice')).toBeInTheDocument();
+    expect(document.querySelector('.app-account-menu__line')).toBeNull();
+    expect(screen.queryByText(/还没有组织|个人账号/)).toBeNull();
     expect(screen.queryByRole('menuitem', { name: '退出本机登录' })).toBeNull();
+  });
+
+  it('shows the organisation line a slice supplies', async () => {
+    render(<Stateful account={{ name: 'Alice', orgLine: '星野研究所', onSettings: vi.fn() }} />);
+    await userEvent.click(screen.getByRole('button', { name: '我的账号' }));
+    expect(document.querySelector('.app-account-menu__line')).toHaveTextContent('星野研究所');
   });
 
   it('opens the account menu with settings, organisation line and logout', async () => {

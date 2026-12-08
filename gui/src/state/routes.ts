@@ -5,6 +5,11 @@
  * - `chat` is the default route; on a phone a chat route without a conversation is the recent-conversation list.
  *   `targetUri` opens or starts the conversation with a target (通讯录「发消息」); `focusMessageId` asks the chat
  *   page to scroll to one message. The shell only passes them on.
+ * - A route is built from a page name alone (`pageRoute`) only where the page needs no parameter. The entries
+ *   that remember just a page name (the formal entry and the mobile shell) used to rebuild a route like
+ *   `{ page: 'avatar' }` with its `subject` missing while the type claimed it was there. Where only such a page
+ *   name is known, `landingRoute` lands on the chat page instead; the list of pages that need parameters is one
+ *   constant, checked against the route type by the compiler.
  * - Shell popovers split into anchored popovers and modal hosts (`org-dialog`, `logout-confirm`); the shell
  *   renders the frame, the owning route module supplies the content.
  * - The shell remembers the last chat route in memory only so 「返回对话」 can go back to it.
@@ -61,8 +66,25 @@ export type GuiRoute =
 
 export type GuiPage = GuiRoute['page'];
 
-export function pageRoute(page: GuiPage): GuiRoute {
-  return { page } as GuiRoute;
+/** The pages whose route is complete with the page name alone. */
+export type GuiPageWithoutRequiredParams = {
+  [P in GuiPage]: { page: P } extends Extract<GuiRoute, { page: P }> ? P : never;
+}[GuiPage];
+
+export type GuiPageWithRequiredParams = Exclude<GuiPage, GuiPageWithoutRequiredParams>;
+
+const PAGES_WITH_REQUIRED_PARAMS = {
+  'agent-edit': true,
+  avatar: true,
+} as const satisfies Record<GuiPageWithRequiredParams, true>;
+
+export function pageRoute(page: GuiPageWithoutRequiredParams): GuiRoute {
+  return { page };
+}
+
+/** Where only a page name is known: the page's route, or the chat page for a page that needs parameters. */
+export function landingRoute(page: GuiPage): GuiRoute {
+  return page in PAGES_WITH_REQUIRED_PARAMS ? { page: 'chat' } : pageRoute(page as GuiPageWithoutRequiredParams);
 }
 
 export const GUI_PAGES: readonly GuiPage[] = [

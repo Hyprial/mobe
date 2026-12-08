@@ -3,7 +3,9 @@
  * - Pages device and settings. F mounts the existing device and settings pages unchanged; settings also shows
  *   the shell's 外观 section so the toolbar toggle and 用户设置 share one theme state.
  * - Device availability moved here from the old shell with the same facts: hidden when it would show no card
- *   and no device recovery notice.
+ *   and no device status. A status is shown for a device that is not ready while the account is signed in: a
+ *   recovery message, or, where the composition supplies no device initialization, the one line that says the
+ *   device is not initialised yet (critic-486 M6, 2026-12-09). P4 replaces this rule with its own.
  * - 退出本机登录 from the account menu opens `logout-confirm`; F's version confirms with ConfirmDialog and calls
  *   the existing account logout. P4 replaces it with its own confirmation and receipt handling.
  * - P4 owns this file from here: devices popover, device label, account identity and its ports.
@@ -18,11 +20,10 @@ import { defineRouteModule, type AvailabilityContext, type RouteContext } from '
 function useDeviceAvailable({ capabilities, authenticated }: AvailabilityContext<undefined>): boolean {
   const account = useAccountSettings(capabilities.account);
   const hasCards = Boolean(capabilities.localManagement || capabilities.upgradeStatus || capabilities.diagnostic || capabilities.logs);
-  const recoveryVisible = authenticated
-    && account.snapshot.device.status === 'not-ready'
-    && Boolean(account.snapshot.device.message);
+  const deviceNotReady = authenticated && account.snapshot.device.status === 'not-ready';
+  const statusVisible = deviceNotReady && (Boolean(account.snapshot.device.message) || !account.hasDeviceInit);
   const statusRefused = account.snapshot.account.status === 'unavailable' && Boolean(account.snapshot.account.refusal);
-  const hidden = (!hasCards && !recoveryVisible
+  const hidden = (!hasCards && !statusVisible
       && (statusRefused || !account.hasDeviceInit || (authenticated && account.snapshot.device.status === 'ready')))
     || (!account.hasDeviceInit && account.snapshot.account.status === 'unauthenticated');
   return !hidden;

@@ -31,15 +31,13 @@ import type { AgentMutationGateway } from '../../features/agents';
 import type { LiveRuntime } from '../../pages/live';
 import type { ChatPageRuntime } from '../../pages/live/LiveChatPage';
 import type { AgentSeed } from '../../state/agent-selectors';
-import type { AppAction, AppState } from '../../state/types';
+import type { AppAction, AppState, NoticeAction } from '../../state/types';
 import type { GuiCapabilities } from '../capabilities';
 
 export type RouteModuleId = 'conversations' | 'agents' | 'org' | 'device' | 'feed';
 
-export interface ToastAction {
-  readonly label: string;
-  readonly onSelect: () => void;
-}
+/** The action a toast may offer; the same shape on `shell.toast` and on the queued notice. */
+export type ToastAction = NoticeAction;
 
 export interface AvatarDraft {
   readonly look: MobeLook | null;

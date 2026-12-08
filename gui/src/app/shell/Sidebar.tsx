@@ -6,7 +6,9 @@
  *   The collapse control is a desktop control: on a phone the sidebar is the home screen and has no
  *   collapsed state, so the control is not rendered there (`collapsible`).
  * - Middle: mobe card, organisation pill and recent list come from route modules; absent slots render nothing.
- * - Bottom: my account (avatar → account menu with 设置 and 退出本机登录), 动态, and the device button. The device
+ * - Bottom: my account (avatar → account menu with 设置 and 退出本机登录), 动态, and the device button. The
+ *   account menu's organisation line comes only from a slice (`sidebar.accountOrgLine`): without one the line is
+ *   not drawn. The prototype's 「个人账号 · 还没有组织」 is demo copy and must not stand in for the user's facts. The device
  *   button opens the devices popover when a module supplies it, otherwise it opens the device page, and is
  *   absent when neither exists.
  * - The bell sits in the footer next to the account, as in the previous shell; with the sidebar collapsed the
@@ -133,7 +135,7 @@ export function Sidebar(props: SidebarProps) {
               <Avatar subject={{ kind: 'person', name: account.name, image: account.image ?? null, look: account.look ?? null }} size={36} decorative />
               <div className="app-account-menu__who">
                 <span className="app-account-menu__name">{account.name}</span>
-                <span className="app-account-menu__line">{account.orgLine ?? '个人账号 · 还没有组织'}</span>
+                {account.orgLine ? <span className="app-account-menu__line">{account.orgLine}</span> : null}
               </div>
               <Button variant="ghost" size="compact" className="app-account-menu__settings" aria-label="用户设置" onClick={account.onSettings}>
                 <Icon name="gear" size="sm" />

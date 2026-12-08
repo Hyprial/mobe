@@ -2,6 +2,9 @@
  * Decision record (GUI rework F, 2026-12-08): the rail (`components/Rail*.tsx`) is replaced by the shell in
  * `app/shell`, `components/shell` and `components/avatar` and by the route modules in `app/routes`. The gates
  * enumerate those directories, so a file added to the shell is covered without editing this test.
+ * 2026-12-09 (critic-486 m5): the message list helpers moved from `state/messages.ts` into
+ * `state/gui-view-model.ts`, which this list already read. `state/routes.ts` is added to both lists: F created
+ * it and had left it out, so its sources were checked by neither gate.
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -36,8 +39,8 @@ const PRODUCT_FILES = [
   'state/selectors.ts',
   'state/agent-selectors.ts',
   'state/gui-view-model.ts',
-  'state/messages.ts',
   'state/operation-lifecycle.ts',
+  'state/routes.ts',
 ] as const;
 
 const STATE_FILES = [
@@ -45,6 +48,7 @@ const STATE_FILES = [
   'state/types.ts',
   'state/selectors.ts',
   'state/agent-selectors.ts',
+  'state/routes.ts',
 ] as const;
 
 describe('product composition source gates', () => {

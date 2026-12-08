@@ -145,6 +145,19 @@ it('shows a read-only recovery state when serving does not expose device initial
   expect(screen.queryByRole('button', { name: '初始化当前设备' })).not.toBeInTheDocument();
 });
 
+it('says the device is not initialised yet when serving exposes no device initialization and the status carries no message', async () => {
+  const client = readClient();
+  renderDevicePage(deviceCapabilities(client, accountForDevice({
+    initializeDevice: undefined,
+    getAccountState: async () => ({ account: { status: 'authenticated' }, device: { status: 'not-ready' } }),
+  })));
+  expect(await screen.findByRole('region', { name: '设备状态' })).toHaveTextContent('设备尚未初始化');
+  expect(screen.queryByRole('button', { name: '初始化当前设备' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '刷新设备状态' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: '本机状态' })).not.toBeInTheDocument();
+  expectNoReads(client);
+});
+
 it('shows the authoritative readouts only after initialized state and omits hosts', async () => {
   const client = readClient();
   renderDevicePage(deviceCapabilities(client, accountForDevice({ getAccountState: async () => ready() })));

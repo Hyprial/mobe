@@ -6,6 +6,9 @@
  *   viewed.
  * - Notices are the toast queue only. The local notification centre is deleted, so nothing is kept as a history
  *   or an unread count; a warning or an error is not dismissed on its own.
+ * - A notice may carry an action (a 「刷新」 or 「立即查看」 button with what it runs). The toast host owns the
+ *   rule that a toast with an action never leaves on its own (critic-486 M1, 2026-12-09).
+ * - A notice's `source` is data for de-duplication only: no surface shows it (coordinator decision B, 2026-12-09).
  */
 import type {
   ConnectionSummary,
@@ -19,6 +22,12 @@ import type { GuiRoute, ObjectPanelSubject, ShellPopover, ShellState } from './r
 /** Toast severity; also decides whether a toast is dismissed on its own. */
 export type NoticeTone = 'info' | 'success' | 'warning' | 'error';
 
+/** An optional action offered on a toast: a 「刷新」 or 「立即查看」 button that stays until used or dismissed. */
+export interface NoticeAction {
+  readonly label: string;
+  readonly onSelect: () => void;
+}
+
 /** One queued toast. */
 export interface NoticeItem {
   readonly id: number;
@@ -30,8 +39,9 @@ export interface NoticeItem {
    * mirrors carry none and render as 来源未确认.
    */
   readonly source?: string;
-  /** Overrides the tone default: true dismisses the toast after the usual delay. */
+  /** Overrides the tone default: true dismisses the toast after the usual delay. A toast with an action never leaves on its own. */
   readonly autoDismiss?: boolean;
+  readonly action?: NoticeAction;
 }
 export type AgentFilter =
   | 'all'
@@ -201,9 +211,10 @@ export type AppAction =
       readonly type: 'push-notice';
       readonly tone: NoticeTone;
       readonly text: string;
-      /** Origin of the notice as `method · CODE`; omit when unknown. No surface shows it until the notifications page reads it. */
+      /** Origin of the notice as `method · CODE`; omit when unknown. Data only: no surface shows it. */
       readonly source?: string;
       readonly autoDismiss?: boolean;
+      readonly action?: NoticeAction;
     }
   | { readonly type: 'dismiss-notice'; readonly id: number }
   | { readonly type: 'session-identity'; readonly identity: string | null };

@@ -24,8 +24,10 @@
  * - Test 2 (GUI rework F, 2026-12-09) verifies the create-group dialog's keyboard accessibility
  *   (Enter, initial input focus, Tab focus trap, Escape focus return) at the desktop width, G11.
  * - Test 3 (GUI rework F, 2026-12-09) verifies the phone home screen at 390x844: the sidebar is the
- *   home screen, the shell has no horizontal overflow and the ＋ menu opens there with its five entries
- *   (measured over the real daemon: 新对话, 新建群聊, 创建 Agent, 通讯录, 邀请成员). Until P1 supplies the
+ *   home screen, the shell has no horizontal overflow and the ＋ menu opens there with its two entries
+ *   (measured over the real daemon: 通讯录, 邀请成员). It used to offer five; 新对话, 新建群聊 and 创建 Agent
+ *   lead to placeholder pages and offer no entry until P1 and P2 build them (critic-486 m8, coordinator
+ *   ruling 2026-12-09). Until P1 supplies the
  *   recent list, a phone cannot open a conversation: the old chat page stays mounted on the chat route
  *   but never writes the route's conversationId, and the shell hides the main area while the route has
  *   none. Test 2 used to run its keyboard part at 390px on that hidden chat page; it failed on the final
@@ -674,8 +676,8 @@ test('real-daemon phone home at 390px: the sidebar is the home screen and no con
       const menu = page.getByRole('menu', { name: '新建' });
       await menu.waitFor();
       const entries = await menu.getByRole('menuitem').evaluateAll((nodes) => nodes.map((node) => node.textContent?.trim() ?? ''));
-      assert.equal(entries.length, 5, `the ＋ menu offers every entry over the real daemon: ${JSON.stringify(entries)}`);
-      for (const entry of ['新对话', '新建群聊', '创建 Agent', '通讯录', '邀请成员']) {
+      assert.equal(entries.length, 2, `the ＋ menu offers every entry over the real daemon: ${JSON.stringify(entries)}`);
+      for (const entry of ['通讯录', '邀请成员']) {
         assert.equal(entries.some((label) => label.startsWith(entry)), true, `the ＋ menu offers ${entry}: ${JSON.stringify(entries)}`);
       }
       const menuBox = await menu.boundingBox();
