@@ -177,10 +177,11 @@ def test_a_generation_only_bypass_write_keeps_the_intent(
     from dataclasses import replace
 
     from mobe.core.app.login import flow as login_flow
+    from mobe.core.domain.cells.kinds.user.onboarding.credentials.oidc import OidcClient
 
     with RotatingIssuer() as issuer:
         home = seed_home(tmp_path, issuer.issuer)
-        real_request = login_flow._request_json
+        real_request = OidcClient.request_json
         path = login_flow.credential_path(env_for(home), mobe_home=home)
 
         def request_then_bump(*args: object, **kwargs: object) -> object:
@@ -191,7 +192,7 @@ def test_a_generation_only_bypass_write_keeps_the_intent(
             )
             return answer
 
-        monkeypatch.setattr(login_flow, "_request_json", request_then_bump)
+        monkeypatch.setattr(OidcClient, "request_json", request_then_bump)
         with pytest.raises(LoginError) as conflict:
             _refresh(issuer, home)
         assert conflict.value.code == "CREDENTIAL_WRITE_CONFLICT"

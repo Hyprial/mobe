@@ -595,6 +595,25 @@ LOGOUT_EXAMPLES = MethodExampleSet(
             },
         ),
         _case(
+            "logout-completed-revoked",
+            "success",
+            {"operationKey": KEY, "confirm": True},
+            result={
+                "ok": True,
+                "operationId": OP,
+                "receiptId": RCPT,
+                "state": "completed",
+                "loggedOut": True,
+                "removed": [
+                    CREDENTIAL_ARTIFACT_LABEL,
+                    "settings.identityMode",
+                    "settings.owner",
+                ],
+                "issuerRevocation": "revoked",
+                "nextAction": "login",
+            },
+        ),
+        _case(
             "logout-already-logged-out",
             "empty",
             {"operationKey": KEY_2, "confirm": True},

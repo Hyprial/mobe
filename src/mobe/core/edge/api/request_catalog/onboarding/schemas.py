@@ -89,6 +89,30 @@ LOGOUT_REMOVED_LABELS = (
     "settings.username",
 )
 LOGOUT_NEXT_ACTIONS = ("poll", "login", "inspect")
+ISSUER_REVOCATION_RESULTS = (
+    "not-attempted",
+    "revoked",
+    "refused",
+    "unreachable",
+    "skipped",
+)
+ISSUER_REVOCATION_RULE = (
+    "revoked = the issuer confirmed (HTTP 200); refused = the issuer answered "
+    "4xx; unreachable = we tried to reach the issuer but got no confirmation "
+    "(discovery failed, timeout, 3xx, or the POST was sent and the answer was "
+    "5xx or unknown), so the login on the server may still be valid; skipped = "
+    "we deliberately sent nothing (no credential, no revocation endpoint, or "
+    "withheld for safety: a pending refresh intent, the identity lock busy, or "
+    "the lock_held check failing); not-attempted stays for a logout that never "
+    "asked."
+)
+LOGOUT_REPLAY_RULE = (
+    "A logout operationKey whose record is terminal, or whose issuer "
+    "revocation was already attempted, returns that same receipt from any "
+    "later daemon generation instead of STALE_DAEMON_GENERATION; it never "
+    "starts a second logout or revocation (KP-274).  Other operations keep "
+    "their generation-bounded refusal."
+)
 LOGOUT_FAILURE_REASONS = (
     "removal-failed",
     "identity-changed",
@@ -635,6 +659,7 @@ RELOGIN_RESULT = {
 }
 
 LOGOUT_RESULT = {
+    "description": LOGOUT_REPLAY_RULE,
     **record(
         {
             "ok": {"const": True},
@@ -643,8 +668,11 @@ LOGOUT_RESULT = {
             "state": {"type": "string", "enum": list(LOGOUT_STATES)},
             "loggedOut": {"type": "boolean"},
             "removed": REMOVED_LABELS,
-            # Account logout deliberately does not claim issuer-wide revocation.
-            "issuerRevocation": {"const": "not-attempted"},
+            "issuerRevocation": {
+                "type": "string",
+                "enum": list(ISSUER_REVOCATION_RESULTS),
+                "description": ISSUER_REVOCATION_RULE,
+            },
             "nextAction": {"type": "string", "enum": list(LOGOUT_NEXT_ACTIONS)},
         },
         (
