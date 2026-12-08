@@ -980,6 +980,7 @@
 - 规避：单独运行仍通过的脚本（`test:browser`、`verify:dev-browser-parity`、`verify:j4-browser`、`verify:agents-second-browser`）。
 - 决定：待修。共享视图脚本的原因是场景串缺 `j1=account-ready`，临时补上后 j3、j5 实测通过，可直接修；首跑类四个脚本断言已退役的常驻开发标记（KP-025、KP-026），按浮动开发工具重写还是退役由 GUI 负责人决定。
 - 依据：[dev 红色基线 2026-11-15](dev-red-baseline-2026-11-15.md) B1、B2。`org-lifecycle`、`org-rework` 两个脚本归 KP-063，已由 PR 1e-4 删除（场景清单见 KP-063）。
+- 状态更新（GUI 重构 F，2026-12-09）：退役与收窄如下。两个退役的门在未改动的基线 `220fc2f689` 上实测均红（独立 git worktree、自带依赖；日志见 GUI 重构线交接目录 `reports/evidence/F/gates/base-220fc2f-git-worktree/`）。`verify:j2-browser`、`verify:safe-r1-browser` 退役：脚本与 `gui/package.json` 的条目已删除，`npm run verify` 链不再经过它们（`scripts/ci` 与 `.github` 无引用）。两者在基线上实测均红：`j2-browser` 等待 `[data-mock-scenario="j1"]`，`selectOption` 30 秒超时，与本条现象一致；`safe-r1-browser` 也在同一个元素上失败——`completeFirstRun` 等待 `select[data-mock-scenario="j1"]`，120 秒超时：这个选择器只在浮动开发面板的「归档场景」页签里渲染，脚本在面板打开时的默认页签「当前旅程」上等它，与 home 是否完成过首次设置无关。它还有第二个断点：过了这一步之后 `assertLabels` 要求面板含六个模块入口（`.dev-module-entry`），而模拟数据源的面板在 375 与 1440 宽实测都是 0 个，即本条原来记录的失败点。`verify:safe-r1-build` 不退役，改为只判产品闭包（`dev-tools/` 之外的文本文件）：它在基线上红是因为读了按设计随 wheel 发布的 `dev-tools/` 层（`dev-data-source`、`dev-01`），产品闭包本身没有这些标记；对照见 `gui/tests/safe-r1-build-contract.test.mjs`。本条其余待修项（共享视图脚本、`verify:agents-second-browser`）本步未处理。
 - 负责人：GUI 测试维护者。
 
 ## KP-076 `test:daemon-request-browser` 16 例中 10 例失败
