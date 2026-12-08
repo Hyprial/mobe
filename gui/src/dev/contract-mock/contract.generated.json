@@ -11651,6 +11651,8 @@
               "user": "user:bob@example"
             },
             "org": "group-mobe-dev",
+            "short": null,
+            "shortLinkReason": "SHORT_LINK_NOT_LOGGED_IN",
             "spaceId": "space-mobe-dev",
             "user": "user:bob@example"
           }

@@ -31,15 +31,17 @@
 #   pr-hygiene from the rulesets. At any moment this file is on dev, the
 #   rulesets require pr-hygiene.
 # - Changing a pull request's base branch is an edited event, so it reruns
-#   only this check, not gate. A pull request retargeted onto dev or main
-#   (a stacked pull request whose base was merged) needs one push, or a close
-#   and reopen, before gate reports.
+#   only this check, not gate. A pull request whose base is changed onto dev
+#   or main after it was opened needs one push, or a close and reopen, before
+#   gate reports. Decide the base before opening: a node pull request
+#   intg/<line> -> dev has base dev from the start.
 # - Actions are pinned to the same commit SHAs as gate.yml.
 name: pr-hygiene
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
+    branches: [dev, main]
 
 permissions:
   contents: read

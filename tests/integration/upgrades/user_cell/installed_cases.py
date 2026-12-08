@@ -9,12 +9,14 @@ from pathlib import Path
 from mobe.core.edge.adapters.platform.lark.outbound.sdk_base import LarkSdkError
 from mobe.core.edge.adapters.storage.user_delivery.ledger import UserDeliveryLedger
 from mobe.core.runtime.ports.interface import UserDeliveryRequest
+from mobe.core.domain.cells.user_agent import is_user_agent
 from mobe.core.domain.messaging.user_delivery.receiver import ReceiverUserDelivery
 from mobe.identity import UserStore, read_home_binding
 from tests.daemon.acceptance.acceptance_support import session
 from tests.daemon.conversations.bypass.bypass_support import stored
 from tests.support.golden.app import (
     ADAPTER,
+    FROZEN_MS,
     ALPHA,
     OWNER,
     OWNER_USER,
@@ -52,14 +54,17 @@ def _check_delivered(app) -> None:
     inventory = installed_identity(app.mobe_home)
     inventory["effectiveGrantIds"] = installed_grants(app.mobe_home)
     normal = app.handle("agent.list", {})["agents"]
-    inclusive = app.handle("agent.list", {"includeUserAgent": True})["agents"]
+    retained = app.agents.list()
     inventory["registry"] = {
         "visible": sorted(r["actor"] for r in normal),
-        "includingHidden": sorted(r["actor"] for r in inclusive),
+        "includingHidden": sorted(record.actor for record in retained),
         "userAgents": [
-            {"actor": r["actor"], "userActor": r["userActor"]}
-            for r in inclusive
-            if r.get("userAgent")
+            {
+                "actor": record.actor,
+                "userActor": app.handle("agent.get", {"name": record.uri})["agent"]["userActor"],
+            }
+            for record in retained
+            if is_user_agent(record)
         ],
     }
     original = archive()
@@ -109,7 +114,7 @@ def _check_delivered(app) -> None:
     )
 
 
-def unknown_installation(booted, monkeypatch) -> None:
+def produce_unknown_installation(booted, monkeypatch) -> None:
     app = booted.app
     bind_user_agent(app, ADAPTER)
     fail_chats(
@@ -174,6 +179,32 @@ def unknown_installation(booted, monkeypatch) -> None:
             "queueTables": sorted(stored(app, result.message_id)),
         },
     )
+
+
+def unknown_installation(booted) -> None:
+    """Reopen the original unknown receipt emitted by the pinned UC01 installation."""
+    app = booted.app
+    sample = json.loads((SAMPLES / "unknown.json").read_text(encoding="utf-8"))
+    request = sample["request"]
+    path = app.mobe_home / "state" / "user-deliveries.json"
+    assert not path.exists()
+    original = (SAMPLES / "unknown-install" / path.name).read_bytes()
+    with path.open("xb") as stream:
+        stream.write(original)
+    ledger = UserDeliveryLedger(path, clock_ms=lambda: FROZEN_MS)
+    receipt = ledger.get(request["idempotencyKey"])
+    assert receipt and ledger.by_message_id(request["messageId"]) == receipt
+    assert receipt.message_id == request["messageId"]
+    assert {
+        "accepted": receipt.accepted,
+        "code": receipt.code,
+        "definitelyNotSent": receipt.definitely_not_sent,
+        "nativeMessageId": receipt.native_message_id,
+        "replayDuplicate": receipt.duplicate,
+    } == sample["receipt"]
+    assert sorted(stored(app, receipt.message_id)) == sample["queueTables"]
+    assert not booted.daemon.gateway.calls
+    assert path.read_bytes() == original
 
 
 def guest_installation(home: Path) -> str:

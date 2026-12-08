@@ -153,13 +153,13 @@ no public field or event name changed, and the JSON schema is unchanged.
   is also blocked, because a block is not current work. Its dormant status then
   reports `restoreOverride=pac-held-idle` (an additive value of the existing
   `ps` field; `contract/cli-blackbox/run.py` lists it).
-- **Recipient** is the graph creator (`graphs.created_by`). Only a **local
-  agent** identity can be proven absent here: when such a creator no longer
-  resolves, the notice goes to the node owner's operator route
-  (`user:<owner>`) and the text says the creator is missing. A
-  `user:<owner>` creator is a delivery target of its own (owner DM path) and
-  is never rerouted, and a creator on another node is not judged missing
-  here either.
+- **Recipient** is the recorded graph creator. If the local agent registry no
+  longer contains that exact creator, PAC waits for a verified User Cell
+  binding and addresses the reminder to its `user:u.<subject>` inbox. The
+  inbox receipt retains the planned message ID, conversation and original
+  sender. A reused agent name cannot collect the original creator's notice.
+  Older user addresses retain their recorded spelling. Each node determines
+  agent absence only for its own registry.
 - **Text** opens with `PAC held-reminder:` and names the graph, the held
   duration, the blocking nodes with their `reasonRef`, the workers whose actor
   activation is a settled `desired='up', op='done'` (durable desired state,

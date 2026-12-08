@@ -361,8 +361,9 @@ class _VisibilityMixin:
     ) -> _MessageCaller:
         """Bind a message principal to its daemon-owned session.
 
-        The private local socket is an operator boundary only for the exact
-        ``user:<owner>`` identity.  Agent names are claims until the existing
+        The private local socket admits the exact operator identity or the UID
+        currently bound to this home.
+        Agent names are claims until the existing
         session fence proves that the same actor owns the presented opaque
         reference.  Adapter/channel identities retain their existing local
         gateway path.  The socket dispatcher supplies the Python-only ``ipc``
@@ -399,11 +400,13 @@ class _VisibilityMixin:
             return _MessageCaller(actor, actor, "session")
 
         normalized = normalize_agent_recipient(raw)
-        if trusted_origin == "daemon" and method == "message.ack":
-            subject = parse_user_uri(normalized)
-            if is_user_id_segment(subject or "") and subject != self._bound_inbox_uid():
+        operator = normalized == canonical_user_uri(self.owner)
+        subject = parse_user_uri(normalized)
+        if is_user_id_segment(subject or ""):
+            operator = subject == self._bound_inbox_uid()
+            if not operator and method == "message.ack":
                 raise self._sender_not_authenticated(normalized)
-        if normalized == canonical_user_uri(self.owner):
+        if operator:
             on_behalf = (
                 self._resolve_on_behalf_actor(on_behalf_raw)
                 if isinstance(on_behalf_raw, str)
@@ -515,7 +518,7 @@ class _VisibilityMixin:
         return self._resolve_agent_alias(normalized)
 
     def _consumer_read_keys(self, address: str) -> tuple[str, ...]:
-        """Every inbox key a consumer at ``address`` reads: ``address`` alone.
+        """Read the operator's bound and historical rows at their original addresses.
 
         The one helper behind every consumer read of an actor's rows: the
         session fetch, the headless runtime pull and the dormant wake.  No
@@ -524,6 +527,10 @@ class _VisibilityMixin:
         never drains mail addressed to an earlier one.
         """
 
+        if address.startswith("user:") and address == canonical_user_uri(self.owner):
+            uid = self._bound_inbox_uid()
+            if uid is not None and canonical_user_uri(uid) != address:
+                return (address, canonical_user_uri(uid))
         return (address,)
 
     def _harness_consumer_read_keys(self, name: str) -> tuple[str, ...]:

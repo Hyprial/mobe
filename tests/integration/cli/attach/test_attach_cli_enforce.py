@@ -22,7 +22,7 @@ import tempfile
 from pathlib import Path
 
 from tests.integration.cli.attach.test_attach_cli_e2e import (
-    OWNER,
+    OPERATOR,
     _environment,
     _cli,
     _ok,
@@ -31,7 +31,6 @@ from tests.integration.cli.attach.test_attach_cli_e2e import (
 )
 from tests.support.runtime._tmp import mobe_test_tmp_root
 
-OPERATOR = f"user:{OWNER}"
 HARNESSES = ("claude", "pi")
 
 

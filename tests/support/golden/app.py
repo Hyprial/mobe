@@ -76,7 +76,7 @@ from mobe.core.domain.cells.user_agent import CREATED, PRESENT, run_user_agent_e
 from mobe.core.domain.cells.user_agent.local_target import bind_local_user_target
 from mobe.core.runtime.ports.interface import UserDeliveryRequest, UserDeliveryResult
 from mobe.core.domain.cells.kinds.agent import addressing
-from mobe.identity import AgentConfig, HomeBinding, OIDC_IDENTITY_MODE, org_space_name, write_settings_identity
+from mobe.identity import AgentConfig, org_space_name
 from mobe.kernel import canonical_agent_uri
 from mobe.core.app.daemon_wiring import daemon_dependencies
 from tests.support.golden.snapshot import Golden
@@ -94,6 +94,7 @@ BETA = canonical_agent_uri(OWNER, NODE, "beta")
 GAMMA = canonical_agent_uri(OWNER, NODE, "gamma")
 OWNER_USER = f"user:{OWNER}"
 OWNER_UID = "ou_" + hashlib.sha256(OWNER_USER.encode("utf-8")).hexdigest()[:32]
+OWNER_TARGET = f"user:u.{OWNER_UID}"
 FROZEN_MS = 1_800_000_000_000
 UUID_SEED = 20261103
 SESSIONS = {"alpha": "session-alpha", "beta": "session-beta", "gamma": "session-gamma"}
@@ -109,6 +110,7 @@ __all__ = [
     "GoldenDaemon",
     "OWNER",
     "OWNER_USER",
+    "OWNER_TARGET",
     "SESSIONS",
     "build_golden_daemon",
     "close_golden_daemon",
@@ -223,10 +225,24 @@ class ChatGateway:
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, str, str]] = []
+        self.files: list[tuple[str, str, bytes, str, str]] = []
+        self.images: list[tuple[str, str, bytes, str, str]] = []
+        self.order: list[str] = []
 
     def send_chat(self, chat_id: str, text: str, *, idempotency_key: str) -> str:
+        self.order.append(f"text:{chat_id}")
         self.calls.append((chat_id, text, idempotency_key))
         return f"om-route-{len(self.calls)}"
+
+    def send_chat_file(self, chat_id: str, name: str, data: bytes, *, media_type: str, idempotency_key: str):
+        self.order.append(f"file:{chat_id}")
+        self.files.append((chat_id, name, data, media_type, idempotency_key))
+        return {"kind": "file", "fileName": name, "nativeMessageId": f"om-file-{len(self.files)}"}
+
+    def send_chat_image(self, chat_id: str, name: str, data: bytes, *, media_type: str, idempotency_key: str):
+        self.order.append(f"image:{chat_id}")
+        self.images.append((chat_id, name, data, media_type, idempotency_key))
+        return {"kind": "image", "fileName": name, "nativeMessageId": f"om-image-{len(self.images)}"}
 
 
 class UserDelivery:
@@ -440,7 +456,7 @@ def build_golden_daemon(
     links: bool = True,
     id_form: bool = False,
     user_agent: bool = False,
-    bound_issuer: str | None = None,
+    bound_owner: bool = False,
     node: str = NODE,
 ) -> GoldenDaemon:
     """Assemble one isolated golden daemon; the caller closes ``app``.
@@ -469,21 +485,20 @@ def build_golden_daemon(
     )
     home = tmp_path / "home"
     _write_home(home)
-    if bound_issuer is not None:
+    if bound_owner:
+        from tests.daemon.onboarding.wire.wire_support import commit_test_account
+
         monkeypatch.delenv("MOBE_OWNER", raising=False)
         monkeypatch.delenv("MOBE_USER_ID", raising=False)
-        write_settings_identity(
-            OWNER, mode=OIDC_IDENTITY_MODE, issuer=bound_issuer, user_id=OWNER_UID,
-            home_account=HomeBinding(bound_issuer, OWNER_UID, OWNER), mobe_home=home,
-        )
+        commit_test_account(home, owner=OWNER, issuer="https://issuer.example.test", user_id=OWNER_UID)
     (tmp_path / "work").mkdir(exist_ok=True)
     state = home / "state"
     app = DaemonApplication(
         state_dir=state,
         socket_path=state / "daemon.sock",
         node_id=node,
-        owner=OWNER if bound_issuer is None else None,
-        user_id=OWNER_UID if bound_issuer is None else None,
+        owner=None if bound_owner else OWNER,
+        user_id=None if bound_owner else OWNER_UID,
         mobe_home=home,
         **daemon_dependencies(),
     )

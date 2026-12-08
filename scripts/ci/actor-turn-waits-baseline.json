@@ -277,6 +277,22 @@
     },
     {
       "source": "runtime",
+      "actor": "agent-registry-authority",
+      "path": "src/mobe/core/domain/cells/kinds/agent/state/read_port.py",
+      "function": "AgentReadEffectPort._call",
+      "primitive": "Event.wait",
+      "bounded": true,
+      "count": null,
+      "reason": "已观测：agent-registry-authority turn 内经 AgentReadEffectPort._call 等读通道应答（默认 5 s）；#450 第一次 CI 分片 3 命中 1 次，第二次未出现；阈值 0 的分片 3 全量扫描定位到触发测试 test_policy_reconcile.py::test_a_failed_apply_rolls_back_to_no_policy_without_reading_the_new_rules；有界等待，CI 记录的最长等待贴近 0.5 ms 阈值，播种全量运行未越过阈值所以未入种子；环分析待做（KP-214）",
+      "override": {
+        "pr": 474,
+        "head": "f7ac79ebc3fb9354696546f86b7c6f34058481d5",
+        "reason": "KP-213 账本更正：#450 两次 CI 运行时比对实测到的有界等待，阈值附近随调度时序出现，播种漏记；owner 批准入账，环分析待做（KP-214）",
+        "approvedBy": "owner"
+      }
+    },
+    {
+      "source": "runtime",
       "actor": "cell-reconcile-*",
       "path": "src/mobe/core/app/state_persistence/authority.py",
       "function": "StatePersistenceAuthority._call",
@@ -343,6 +359,22 @@
     },
     {
       "source": "runtime",
+      "actor": "inbox-hold-refresh",
+      "path": "src/mobe/core/domain/messaging/dispatch/runtime/state.py",
+      "function": "DispatchStateAuthority.call",
+      "primitive": "Event.wait",
+      "bounded": true,
+      "count": null,
+      "reason": "已观测：HoldRefreshCoordinator 的 EffectCompleted turn 经 settle_hold 调 DispatchStateAuthority.call，在 reply.ready 上等待（默认 5 s）；#450 第一次 CI 分片 1 命中 1 次，第二次未出现；有界等待，CI 记录的最长等待贴近 0.5 ms 阈值，播种全量运行未越过阈值所以未入种子；环分析待做（KP-214）",
+      "override": {
+        "pr": 474,
+        "head": "f7ac79ebc3fb9354696546f86b7c6f34058481d5",
+        "reason": "KP-213 账本更正：#450 两次 CI 运行时比对实测到的有界等待，阈值附近随调度时序出现，播种漏记；owner 批准入账，环分析待做（KP-214）",
+        "approvedBy": "owner"
+      }
+    },
+    {
+      "source": "runtime",
       "actor": "org-cell-*",
       "path": "src/mobe/core/domain/cells/kinds/org/network/status/__init__.py",
       "function": "BoundedProjection.result",
@@ -387,6 +419,22 @@
     },
     {
       "source": "runtime",
+      "actor": "pac-graph-authority",
+      "path": "src/mobe/core/domain/cells/kinds/agent/state/read_port.py",
+      "function": "AgentReadEffectPort._call",
+      "primitive": "Event.wait",
+      "bounded": true,
+      "count": null,
+      "reason": "已观测：pac-graph-authority turn 内经 AgentReadEffectPort._call 等读通道应答（默认 5 s）；#450 两次 CI 分片 3 命中 5 次与 6 次；有界等待，CI 记录的最长等待贴近 0.5 ms 阈值，播种全量运行未越过阈值所以未入种子；环分析待做（KP-214）",
+      "override": {
+        "pr": 474,
+        "head": "f7ac79ebc3fb9354696546f86b7c6f34058481d5",
+        "reason": "KP-213 账本更正：#450 两次 CI 运行时比对实测到的有界等待，阈值附近随调度时序出现，播种漏记；owner 批准入账，环分析待做（KP-214）",
+        "approvedBy": "owner"
+      }
+    },
+    {
+      "source": "runtime",
       "actor": "presence",
       "path": "src/mobe/core/domain/messaging/inbox/actor/internal/projection.py",
       "function": "_SystemReply.wait",
@@ -395,6 +443,22 @@
       "count": null,
       "reason": "已观测、环分析待做（KP-214）",
       "override": null
+    },
+    {
+      "source": "runtime",
+      "actor": "remote-workflow-authority",
+      "path": "src/mobe/core/domain/pac/actors/worktrees/git.py",
+      "function": "_run",
+      "primitive": "Popen.wait",
+      "bounded": true,
+      "count": null,
+      "reason": "已观测：remote workflow authority 的 turn 经 worktrees/git.py:_run 同步运行 git 子进程，timeout 取 deadline 余量；#450 两次 CI 分片 2 各命中 4 次；有界等待，CI 记录的最长等待贴近 0.5 ms 阈值，播种全量运行未越过阈值所以未入种子；环分析待做（KP-214）",
+      "override": {
+        "pr": 474,
+        "head": "f7ac79ebc3fb9354696546f86b7c6f34058481d5",
+        "reason": "KP-213 账本更正：#450 两次 CI 运行时比对实测到的有界等待，阈值附近随调度时序出现，播种漏记；owner 批准入账，环分析待做（KP-214）",
+        "approvedBy": "owner"
+      }
     }
   ]
 }
