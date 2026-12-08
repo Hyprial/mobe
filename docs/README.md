@@ -11,6 +11,7 @@ docs/
 ├── guides/      How to install, operate and recover a node
 ├── reference/   Facts about the current system (interfaces, boundaries, known problems)
 ├── design/      Design records and plans; one folder per multi-file topic
+├── plans/       Time-boxed team plans (plans/weekly/: one plan per week)
 ├── domains/     Material for one external domain (Lark, GUI client, Squire template)
 ├── i18n/        Translations of root documents
 ├── evidence/    Reviewer-owned raw evidence (kept byte for byte)
