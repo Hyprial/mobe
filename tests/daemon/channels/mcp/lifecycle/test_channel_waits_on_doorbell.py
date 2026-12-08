@@ -30,8 +30,7 @@ from mobe.core.app.inbox_watch import (
     Unreachable,
     Wait,
 )
-from mobe.core.app import DesiredState, InteractiveSession
-from mobe.core.edge.api.mcp import ClaudeChannelDriver, WakeCoordinator
+from mobe.core.edge.api.mcp import ClaudeChannelDriver, WakeCoordinator, WakeTarget
 from mobe.core.edge.api.mcp.api import DaemonRequestRejected
 from mobe.core.edge.api.mcp.channel.adapter import ClaudeChannelAdapter
 from mobe.core.edge.api.mcp.channel.loops import _run_channel_poll_loop
@@ -122,20 +121,6 @@ async def test_a_wait_that_did_not_hold_keeps_the_ordinary_pace() -> None:
     await _run_for(adapter, 0.55)
 
     assert adapter.polls <= 7, adapter.polls
-
-
-class _Store:
-    def load(self) -> DesiredState:
-        return DesiredState(
-            interactive_sessions=(
-                InteractiveSession(
-                    actor="agent:o:m:worker",
-                    cwd="/tmp",
-                    command=("claude",),
-                    source="claude-channel",
-                ),
-            )
-        )
 
 
 class _Notifications:
@@ -343,7 +328,7 @@ async def test_a_malformed_row_is_skipped_and_the_good_row_still_wakes() -> None
     adapter = ClaudeChannelAdapter(
         proxy,  # type: ignore[arg-type]
         WakeCoordinator(
-            _Store(),  # type: ignore[arg-type]
+            {"agent:o:m:worker": WakeTarget(cwd="/tmp", command=("claude",))},
             ClaudeChannelDriver(notifications),
         ),
         actor="agent:o:m:worker",

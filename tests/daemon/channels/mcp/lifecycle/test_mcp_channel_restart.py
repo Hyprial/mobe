@@ -28,7 +28,6 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -37,16 +36,15 @@ import pytest
 from mcp.client.session import ClientSession
 from mcp.shared.memory import create_client_server_memory_streams
 
-from mobe.core.app import DesiredState, InteractiveSession
 from mobe.core.app.inbox_watch import Heartbeat, InboxWatch, Ok, Rejected, Unreachable
 from mobe.core.edge.api.mcp import (
     ClaudeChannelAdapter,
     ClaudeChannelDriver,
     DaemonDisconnected,
-    RuntimeKind,
     StatelessDaemonProxy,
     UnixDaemonConnectionFactory,
     WakeCoordinator,
+    WakeTarget,
     run_channel_session,
 )
 from mobe.core.edge.api.mcp.channel.loops import (
@@ -230,14 +228,6 @@ class FakeDaemon:
         return None
 
 
-@dataclass
-class _FakeStore:
-    state: DesiredState
-
-    def load(self) -> DesiredState:
-        return self.state
-
-
 class _RecordingChannel:
     def __init__(self) -> None:
         self.notifications: list[tuple[str, dict[str, Any]]] = []
@@ -294,16 +284,8 @@ def sock_path() -> Iterator[Path]:
         shutil.rmtree(directory, ignore_errors=True)
 
 
-def _interactive() -> InteractiveSession:
-    return InteractiveSession(
-        actor="coordinator",
-        cwd="/work/coordinator",
-        command=("claude",),
-        source="claude-channel",
-        session_ref="session-1",
-        runtime=RuntimeKind.CLAUDE_INTERACTIVE,
-        channel_confirmed=True,
-    )
+def _wake_targets() -> dict[str, WakeTarget]:
+    return {"coordinator": WakeTarget(cwd="/work/coordinator", command=("claude",))}
 
 
 def _reports(socket_path: Path) -> MemberReportClient:
@@ -333,7 +315,7 @@ async def test_poll_loop_recovers_and_reregisters_across_daemon_restart(
     gen1.start()
     channel = _RecordingChannel()
     coordinator = WakeCoordinator(
-        _FakeStore(DesiredState(interactive_sessions=(_interactive(),))),
+        _wake_targets(),
         ClaudeChannelDriver(channel),
     )
     adapter = ClaudeChannelAdapter(
@@ -822,7 +804,7 @@ async def test_a_heartbeat_must_not_swallow_the_generation_change(
     gen1 = FakeDaemon(socket_path, pending=[])
     gen1.start()
     coordinator = WakeCoordinator(
-        _FakeStore(DesiredState(interactive_sessions=(_interactive(),))),
+        _wake_targets(),
         ClaudeChannelDriver(_RecordingChannel()),
     )
     adapter = ClaudeChannelAdapter(
@@ -894,7 +876,7 @@ def _channel_adapter(socket_path: Path, channel: _RecordingChannel) -> ClaudeCha
     return ClaudeChannelAdapter(
         StatelessDaemonProxy(UnixDaemonConnectionFactory(socket_path)),
         WakeCoordinator(
-            _FakeStore(DesiredState(interactive_sessions=(_interactive(),))),
+            _wake_targets(),
             ClaudeChannelDriver(channel),
         ),
         actor="coordinator",

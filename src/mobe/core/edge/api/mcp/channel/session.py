@@ -4,7 +4,6 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Callable
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -13,15 +12,13 @@ from mcp import types
 from mcp.server.runner import serve_loop
 from mcp.server.stdio import stdio_server
 
-from mobe.core.runtime.agent.desired_state import DesiredState, InteractiveSession
 from mobe.kernel import Logger
 
 from mobe.core.edge.api.mcp.proxy  import StatelessDaemonProxy
-from mobe.core.edge.api.mcp.wake  import WakeCoordinator
+from mobe.core.edge.api.mcp.wake  import WakeCoordinator, WakeTarget
 from mobe.core.edge.api.mcp.channel.member import MemberReportClient
 from mobe.core.edge.api.mcp.channel.adapter import (
     ClaudeChannelAdapter,
-    RuntimeKind,
     _install_legacy_discover_handler,
     channel_initialization_options,
 )
@@ -35,13 +32,6 @@ from mobe.core.edge.api.mcp.channel.notifier import (
 from mobe.core.edge.api.mcp.channel.notifier import ClaudeChannelDriver
 
 _logger = logging.getLogger(__name__)
-
-@dataclass(frozen=True, slots=True)
-class _SessionStore:
-    state: DesiredState
-
-    def load(self) -> DesiredState:
-        return self.state
 
 async def serve_handshake_era(
     lowlevel: Any,
@@ -123,17 +113,8 @@ async def run_channel_session(
     resolved_on_parent_death = (
         (lambda: os._exit(0)) if on_parent_death is None else on_parent_death
     )
-    session = InteractiveSession(
-        actor=actor,
-        cwd=cwd,
-        command=command,
-        source="claude-channel",
-        session_ref=session_ref,
-        runtime=RuntimeKind.CLAUDE_INTERACTIVE,
-        channel_confirmed=True,
-    )
     coordinator = WakeCoordinator(
-        _SessionStore(DesiredState(interactive_sessions=(session,))),
+        {actor: WakeTarget(cwd=cwd, command=command)},
         ClaudeChannelDriver(StdioChannelNotifier(write_stream)),
         logger=logger,
     )

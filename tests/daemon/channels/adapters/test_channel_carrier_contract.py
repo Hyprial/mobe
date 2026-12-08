@@ -22,7 +22,6 @@ from __future__ import annotations
 import json
 import time
 from contextlib import ExitStack, asynccontextmanager
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -35,13 +34,13 @@ from mobe.core.app.application.wiring.reply_reminder_hooks import (
 from mobe.core.app.daemon_wiring import daemon_dependencies
 from mobe.core.app.hooks import DaemonHookService
 from mobe.core.app.turn_pulse import signal_turn_ended
-from mobe.core.app import DesiredState, InteractiveSession
 from mobe.core.domain.messaging.inbox import DeliveryLifecycle, InboxMessage
 from mobe.core.edge.api.mcp import (
     ClaudeChannelAdapter,
     ClaudeChannelDriver,
     StatelessDaemonProxy,
     WakeCoordinator,
+    WakeTarget,
 )
 from mobe.core.edge.api.mcp.api import DaemonDisconnected, DaemonRequestRejected
 from mobe.core.edge.api.mcp.channel.loops import _forward_turn_signals
@@ -158,14 +157,6 @@ class _MemberApp:
         self._stack.close()
 
 
-@dataclass
-class _Store:
-    state: DesiredState
-
-    def load(self) -> DesiredState:
-        return self.state
-
-
 class _Channel:
     async def notify(self, method: str, params: dict[str, Any]) -> None:
         return None
@@ -219,13 +210,10 @@ class _Factory:
 
 def _adapter(factory: _Factory, turns: Path) -> ClaudeChannelAdapter:
     actor = factory.app.a_uri
-    session = InteractiveSession(
-        actor=actor, cwd="/work", command=("claude",), source="claude-channel"
-    )
     return ClaudeChannelAdapter(
         StatelessDaemonProxy(factory),  # type: ignore[arg-type]
         WakeCoordinator(
-            _Store(DesiredState(interactive_sessions=(session,))),
+            {actor: WakeTarget(cwd="/work", command=("claude",))},
             ClaudeChannelDriver(_Channel()),
         ),
         actor=actor,

@@ -7,18 +7,17 @@ the turn reports and the ``message.*`` frames.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from mobe.core.app import DesiredState, InteractiveSession
 from mobe.core.edge.api.mcp import (
     ClaudeChannelAdapter,
     ClaudeChannelDriver,
     StatelessDaemonProxy,
     WakeCoordinator,
+    WakeTarget,
 )
 from mobe.kernel.impl.contracts.channels.worker_channel import (
     WorkerBinding,
@@ -66,14 +65,6 @@ def _isolated_environment(tmp_path: Path, monkeypatch) -> None:  # type: ignore[
     monkeypatch.setenv("MOBE_NETWORK_ISOLATED", "1")
 
 
-@dataclass
-class _Store:
-    state: DesiredState
-
-    def load(self) -> DesiredState:
-        return self.state
-
-
 class _Factory:
     def __init__(self, responses: list[dict[str, Any]]) -> None:
         self.responses = responses
@@ -114,13 +105,8 @@ class _Channel:
         self.notifications.append((method, params))
 
 
-def _session() -> InteractiveSession:
-    return InteractiveSession(
-        actor="alice",
-        cwd="/work/alice",
-        command=("claude",),
-        source="claude-channel",
-    )
+def _wake_targets() -> dict[str, WakeTarget]:
+    return {"alice": WakeTarget(cwd="/work/alice", command=("claude",))}
 
 
 def _adapter(
@@ -133,7 +119,7 @@ def _adapter(
         ClaudeChannelAdapter(
             StatelessDaemonProxy(factory),
             WakeCoordinator(
-                _Store(DesiredState(interactive_sessions=(_session(),))),
+                _wake_targets(),
                 ClaudeChannelDriver(edge),
             ),
             actor="alice",

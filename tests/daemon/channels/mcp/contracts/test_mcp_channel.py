@@ -10,7 +10,6 @@ Decisions (S9, docs/design/hc-terminal-backend-plan-2026-11-27.md):
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +19,6 @@ from mcp.client.session import ClientSession
 
 from mobe import __version__
 from mobe.kernel import CHANNEL_PROTOCOL_VERSION
-from mobe.core.app import DesiredState, InteractiveSession
 from mobe.kernel.impl.log import Logger
 from mobe.core.edge.api.mcp import (
     ClaudeChannelAdapter,
@@ -29,6 +27,7 @@ from mobe.core.edge.api.mcp import (
     WakeCommand,
     WakeCoordinator,
     WakeStatus,
+    WakeTarget,
     channel_initialization_options,
     create_channel_mcp_server,
 )
@@ -38,14 +37,6 @@ from tests.daemon.channels.member_rig import (
     TURN_STARTED,
     FakeMemberReports,
 )
-
-
-@dataclass
-class FakeStore:
-    state: DesiredState
-
-    def load(self) -> DesiredState:
-        return self.state
 
 
 class FakeConnection:
@@ -154,13 +145,8 @@ async def test_channel_notification_exposes_message_provenance() -> None:
     }
 
 
-def interactive(actor: str = "alice") -> InteractiveSession:
-    return InteractiveSession(
-        actor=actor,
-        cwd=f"/work/{actor}",
-        command=("claude", "--resume", actor),
-        source="claude-channel",
-    )
+def wake_targets(actor: str = "alice") -> dict[str, WakeTarget]:
+    return {actor: WakeTarget(cwd=f"/work/{actor}", command=("claude", "--resume", actor))}
 
 
 def test_channel_capability_is_experimental_not_standard_extensions() -> None:
@@ -284,7 +270,7 @@ async def test_zero_turn_channel_wake_has_only_delivery_identity_and_read_instru
     channel = RecordingChannel()
     driver = ClaudeChannelDriver(channel)
     coordinator = WakeCoordinator(
-        FakeStore(DesiredState(interactive_sessions=(interactive(),))), driver
+        wake_targets(), driver
     )
     coordinator.enqueue("alice", "delivery-zero-turn")
 
@@ -308,7 +294,7 @@ async def test_empty_inbox_on_start_never_starts_a_turn() -> None:
     reports = FakeMemberReports()
     channel = RecordingChannel()
     coordinator = WakeCoordinator(
-        FakeStore(DesiredState(interactive_sessions=(interactive(),))),
+        wake_targets(),
         ClaudeChannelDriver(channel),
     )
     adapter = ClaudeChannelAdapter(
@@ -346,7 +332,7 @@ async def test_daemon_epoch_change_uses_guarded_refresh_not_registration() -> No
     adapter = ClaudeChannelAdapter(
         StatelessDaemonProxy(factory),
         WakeCoordinator(
-            FakeStore(DesiredState(interactive_sessions=(interactive(),))),
+            wake_targets(),
             ClaudeChannelDriver(RecordingChannel()),
         ),
         actor="alice",
@@ -393,7 +379,7 @@ async def test_restart_resume_resignals_daemon_pending_without_preview() -> None
     )
     channel = RecordingChannel()
     coordinator = WakeCoordinator(
-        FakeStore(DesiredState(interactive_sessions=(interactive(),))),
+        wake_targets(),
         ClaudeChannelDriver(channel),
     )
     adapter = ClaudeChannelAdapter(
@@ -444,7 +430,7 @@ async def test_recovered_session_drains_backlog_from_one_batch_wake_without_new_
     )
     channel = RecordingChannel()
     coordinator = WakeCoordinator(
-        FakeStore(DesiredState(interactive_sessions=(interactive(),))),
+        wake_targets(),
         ClaudeChannelDriver(channel),
     )
     adapter = ClaudeChannelAdapter(
@@ -526,7 +512,7 @@ async def test_channel_wake_logs_stable_message_id_not_epoch_delivery_id(
     )
     logger = Logger.worker(tmp_path, runtime="claude", name="alice")
     coordinator = WakeCoordinator(
-        FakeStore(DesiredState(interactive_sessions=(interactive(),))),
+        wake_targets(),
         ClaudeChannelDriver(RecordingChannel()),
         logger=logger,
     )
@@ -563,7 +549,7 @@ async def test_read_then_successful_ack_is_the_only_completion_path() -> None:
         ]
     )
     coordinator = WakeCoordinator(
-        FakeStore(DesiredState(interactive_sessions=(interactive(),))),
+        wake_targets(),
         ClaudeChannelDriver(RecordingChannel()),
     )
     coordinator.enqueue_batch(
@@ -611,7 +597,7 @@ async def test_out_of_band_cli_ack_completes_wake_key_and_stops_repush() -> None
     channel = RecordingChannel()
     now = {"value": 0.0}
     coordinator = WakeCoordinator(
-        FakeStore(DesiredState(interactive_sessions=(interactive(),))),
+        wake_targets(),
         ClaudeChannelDriver(channel),
         clock=lambda: now["value"],
     )
@@ -657,7 +643,7 @@ async def test_reconcile_only_completes_disappeared_deliveries() -> None:
         ]
     )
     coordinator = WakeCoordinator(
-        FakeStore(DesiredState(interactive_sessions=(interactive(),))),
+        wake_targets(),
         ClaudeChannelDriver(RecordingChannel()),
     )
     adapter = ClaudeChannelAdapter(
@@ -694,7 +680,7 @@ async def test_channel_stdio_server_keeps_all_harness_tools_in_same_process() ->
     adapter = ClaudeChannelAdapter(
         StatelessDaemonProxy(factory),
         WakeCoordinator(
-            FakeStore(DesiredState(interactive_sessions=(interactive(),))),
+            wake_targets(),
             ClaudeChannelDriver(RecordingChannel()),
         ),
         actor="alice",
@@ -760,7 +746,7 @@ async def test_mutating_orgfs_p2_surfaces_are_not_mcp_tools() -> None:
     adapter = ClaudeChannelAdapter(
         StatelessDaemonProxy(FakeFactory([])),
         WakeCoordinator(
-            FakeStore(DesiredState(interactive_sessions=(interactive(),))),
+            wake_targets(),
             ClaudeChannelDriver(RecordingChannel()),
         ),
         actor="alice",
@@ -807,7 +793,7 @@ async def test_harness_reply_preserves_already_submitted_result_fields() -> None
     adapter = ClaudeChannelAdapter(
         StatelessDaemonProxy(factory),
         WakeCoordinator(
-            FakeStore(DesiredState(interactive_sessions=(interactive(),))),
+            wake_targets(),
             ClaudeChannelDriver(RecordingChannel()),
         ),
         actor="alice",

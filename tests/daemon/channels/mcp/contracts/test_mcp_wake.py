@@ -1,22 +1,18 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
-from mobe.core.app import DesiredState, InteractiveSession
 from mobe.kernel.impl.log import Logger
-from mobe.core.edge.api.mcp import WakeAttempt, WakeCoordinator, WakeDeliveryState, WakeStatus
-
-
-@dataclass
-class FakeStore:
-    state: DesiredState
-
-    def load(self) -> DesiredState:
-        return self.state
+from mobe.core.edge.api.mcp import (
+    WakeAttempt,
+    WakeCoordinator,
+    WakeDeliveryState,
+    WakeStatus,
+    WakeTarget,
+)
 
 
 class FakeWakeDriver:
@@ -31,13 +27,11 @@ class FakeWakeDriver:
         return WakeAttempt(WakeStatus.ACCEPTED)
 
 
-def session(actor: str) -> InteractiveSession:
-    return InteractiveSession(
-        actor=actor,
-        cwd=f"/work/{actor}",
-        command=("claude", "--resume", actor),
-        source="attach",
-    )
+def targets(*actors: str) -> dict[str, WakeTarget]:
+    return {
+        actor: WakeTarget(cwd=f"/work/{actor}", command=("claude", "--resume", actor))
+        for actor in actors
+    }
 
 
 @pytest.mark.anyio
@@ -48,7 +42,7 @@ async def test_wake_emits_correlated_trajectory_event_with_required_fields(
     driver = FakeWakeDriver()
     driver.busy.clear()
     coordinator = WakeCoordinator(
-        FakeStore(DesiredState(interactive_sessions=(session("alice"),))),
+        targets("alice"),
         driver,
         logger=logger,
     )
@@ -84,7 +78,7 @@ async def test_wake_emits_correlated_trajectory_event_with_required_fields(
 def test_preview_is_explicitly_non_delivery_and_never_arms_a_wake() -> None:
     driver = FakeWakeDriver()
     coordinator = WakeCoordinator(
-        FakeStore(DesiredState(interactive_sessions=(session("alice"),))),
+        targets("alice"),
         driver,
     )
 
@@ -104,9 +98,7 @@ async def test_busy_session_retry_is_fair_and_does_not_starve_other_actors() -> 
     now = 100.0
     driver = FakeWakeDriver()
     coordinator = WakeCoordinator(
-        FakeStore(
-            DesiredState(interactive_sessions=(session("alice"), session("bob")))
-        ),
+        targets("alice", "bob"),
         driver,
         clock=lambda: now,
         retry_delay=lambda _attempt: 5.0,
@@ -176,7 +168,7 @@ async def test_channel_write_without_read_or_ack_remains_outstanding_and_retries
     now = 20.0
     driver = FakeWakeDriver()
     coordinator = WakeCoordinator(
-        FakeStore(DesiredState(interactive_sessions=(session("bob"),))),
+        targets("bob"),
         driver,
         clock=lambda: now,
         resignal_delay=lambda _attempt: 3.0,
@@ -203,7 +195,7 @@ async def test_channel_write_without_read_or_ack_remains_outstanding_and_retries
 async def test_org_policy_silent_drop_never_reports_delivery_green() -> None:
     driver = FakeWakeDriver()
     coordinator = WakeCoordinator(
-        FakeStore(DesiredState(interactive_sessions=(session("bob"),))), driver
+        targets("bob"), driver
     )
     coordinator.enqueue("bob", "delivery-policy-blocked")
 
@@ -224,7 +216,7 @@ async def test_read_without_terminal_ack_is_rate_limited_then_resignalled() -> N
     now = 50.0
     driver = FakeWakeDriver()
     coordinator = WakeCoordinator(
-        FakeStore(DesiredState(interactive_sessions=(session("bob"),))),
+        targets("bob"),
         driver,
         clock=lambda: now,
         read_retry_delay=20.0,
@@ -253,7 +245,7 @@ async def test_channel_transport_crash_keeps_delivery_queued_for_retry() -> None
             return WakeAttempt(WakeStatus.FAILED, "channel server crashed")
 
     coordinator = WakeCoordinator(
-        FakeStore(DesiredState(interactive_sessions=(session("alice"),))),
+        targets("alice"),
         CrashedDriver(),
         retry_delay=lambda _attempt: 1.0,
     )
@@ -272,7 +264,7 @@ async def test_channel_transport_crash_keeps_delivery_queued_for_retry() -> None
 @pytest.mark.anyio
 async def test_unregistered_session_is_not_woken() -> None:
     driver = FakeWakeDriver()
-    coordinator = WakeCoordinator(FakeStore(DesiredState()), driver)
+    coordinator = WakeCoordinator(targets(), driver)
 
     assert coordinator.enqueue("missing", "delivery-x") is True
     outcomes = await coordinator.dispatch_due()
