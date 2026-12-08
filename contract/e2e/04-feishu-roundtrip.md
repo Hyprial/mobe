@@ -56,6 +56,15 @@ line per assertion and never prints an App secret or access token.
 - The runner can allocate a disposable `MOBE_HOME`, `HARNESS_STATE_DIR`,
   correlation store, command directory, and evidence log.
 
+## Controlled run
+
+`.github/workflows/e2e-lark-credentialed.yml` runs this scenario by hand
+(`workflow_dispatch` on dev, behind the `lark-e2e` environment) on a
+self-hosted macOS runner whose operator keeps `lark-cli` and the test user's
+login; the App credential comes from the environment's secrets and the chat
+id from its variable. Exit codes 0/1/2 are reported as PASS/FAIL/BLOCKED and
+the job is red unless PASS. Operator runbook: `docs/guides/e2e-lark-runner.md`.
+
 ## Steps
 
 1. `[REAL ENV]` Start the isolated Python adapter, wait for its SDK ready
