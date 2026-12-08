@@ -146,3 +146,36 @@ def test_damaged_device_journal_keeps_the_daemon_available_for_local_queuing(pee
         assert peer.gateway.count() == 0
     finally:
         app._owner_device_endpoint.close()
+
+
+def test_lookup_queries_original_only_and_cannot_admit_a_new_operation(peer):
+    from dataclasses import replace
+    from mobe.core.runtime.ports.interface import HandoffError
+    from mobe.identity import identity_credential_path
+
+    bind_local_approvals(peer)
+    _select(peer)
+    app = peer.app
+    DaemonApplication._start_owner_device_endpoint(app, peer.net, peer.keys)
+    try:
+        def receipt(request):
+            return DaemonApplication._original_owner_device_copy(app, request)
+
+        request = peer.request("receipt-only")
+        sender = app._owner_device_endpoint.sender
+        sender.session = peer.observed
+        assert receipt(request) is None
+        assert peer.observed.actions == []
+        peer.observed.drop_next_reply = True
+        assert DaemonApplication._submit_owner_device_copy(app, request).code == ipc_errors.SUBMIT_OUTCOME_UNKNOWN
+        original = receipt(request)
+        assert original.accepted and original.native_message_id == "posted-1"
+        assert receipt(request).duplicate
+        with pytest.raises(HandoffError, match="conflict"):
+            receipt(replace(request, message="changed"))
+        assert receipt(replace(request, sender="other-sender")) is None
+        assert peer.observed.actions == ["push", "receipt"] and peer.gateway.count() == 1
+        identity_credential_path(mobe_home=app.mobe_home).unlink()
+        assert receipt(request) is None
+    finally:
+        app._owner_device_endpoint.close()

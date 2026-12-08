@@ -131,7 +131,7 @@ class SelectedDeviceSender:
         self.timeout = timeout
 
     def deliver(
-        self, cell, registry, request: UserDeliveryRequest, *, local_confirmations=False
+        self, cell, registry, request: UserDeliveryRequest, *, local_confirmations=False, receipt_only=False
     ) -> UserDeliveryResult:
         policy = ReceivingDevice.from_cell(cell)
         if (
@@ -152,9 +152,13 @@ class SelectedDeviceSender:
             or registry.signing_key(device, signing_key[0]) != signing_key[1]
         ):
             raise HandoffError("request signer is not an active owner device")
-        first, original, stored = self.attempts.reserve(
-            operation, fingerprint, policy.document()
-        )
+        if receipt_only:
+            first = False
+            original, stored = self.attempts.lookup(operation, fingerprint)
+            if original is None:
+                raise HandoffError("unknown outgoing operation")
+        else:
+            first, original, stored = self.attempts.reserve(operation, fingerprint, policy.document())
         if stored:
             return replace(UserDeliveryResult(**stored), duplicate=True)
         destinations = [("push" if first else "receipt", original)]

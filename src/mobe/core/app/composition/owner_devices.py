@@ -77,25 +77,37 @@ class ServingOwnerDevices:
             return None
         return permit.selection if permit else None
 
+    def receipt(self, request):
+        return self._resolve(request, receipt_only=True)
+
     def submit(self, request):
+        return self._resolve(request, receipt_only=False)
+
+    def _original(self, request):
+        try:
+            (self.app.state_dir / "user-push-attempts.sqlite3").stat()
+        except FileNotFoundError:
+            return None, None
+        original, stored = self.sender.attempts.lookup(*operation_identity(request))
+        return original, replace(UserDeliveryResult(**stored), duplicate=True) if stored else None
+
+    def _resolve(self, request, *, receipt_only):
         target = request.owner
         uid = self.app._bound_inbox_uid()
-        if self.closed or uid is None or target != "user:" + uid:
+        if self.closed or uid is None or target != "user:" + uid or read_login_generation(self.app.mobe_home) is None:
             return None
+        if receipt_only:
+            original, result = self._original(request)
+            if original is None or result is not None:
+                return result
         service = self.current(target)
         try:
             if service and service.local_copy_permit(target):
-                return self.sender.deliver(service._cell(), service.receiver.registry, request, local_confirmations=True)
+                return self.sender.deliver(service._cell(), service.receiver.registry, request,
+                                           local_confirmations=True, receipt_only=receipt_only)
         except (HandoffError, OSError, sqlite3.Error):
             pass
-        if not (self.app.state_dir / "user-push-attempts.sqlite3").is_file():
-            return None
-        try:
-            original, stored = self.sender.attempts.lookup(*operation_identity(request))
-        except (OSError, sqlite3.Error):
+        original, result = self._original(request)
+        if original is not None and result is None:
             return UserDeliveryResult(request.message_id, False, code=ipc_errors.SUBMIT_OUTCOME_UNKNOWN)
-        if stored:
-            return replace(UserDeliveryResult(**stored), duplicate=True)
-        if original:
-            return UserDeliveryResult(request.message_id, False, code=ipc_errors.SUBMIT_OUTCOME_UNKNOWN)
-        return None
+        return result

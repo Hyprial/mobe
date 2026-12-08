@@ -52,6 +52,10 @@ class _WiringServicesMixin:
         endpoint = getattr(self, "_owner_device_endpoint", None)
         return endpoint.policy(target) if endpoint else None
 
+    def _original_owner_device_copy(self, request):
+        endpoint = getattr(self, "_owner_device_endpoint", None)
+        return endpoint.receipt(request) if endpoint else None
+
     def _submit_owner_device_copy(self, request):
         endpoint = getattr(self, "_owner_device_endpoint", None)
         return endpoint.submit(request) if endpoint else None
