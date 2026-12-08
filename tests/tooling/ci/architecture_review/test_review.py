@@ -10,6 +10,12 @@ assert SPEC and SPEC.loader
 review = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(review)
 SHA = 'a' * 40
+REAL_ACTOR_TURN = review.actor_turn
+
+
+@pytest.fixture(autouse=True)
+def untouched_actor_turn(monkeypatch):
+    monkeypatch.setattr(review, 'actor_turn', lambda *_: review.actor_check.Verdict())
 
 
 def test_explanation_is_from_author_for_reviewed_head_only():
@@ -224,21 +230,15 @@ def test_pr_without_product_change_passes_without_calling_the_model(monkeypatch,
     assert 'review not needed' in posted[0]['description']
 
 
-@pytest.mark.parametrize('problem', ['missing', 'oversized-file', 'oversized-total'])
-def test_incomplete_diff_publishes_an_actionable_unwaivable_result(monkeypatch, tmp_path, capsys, problem):
+ARCHITECTURE = '\n'.join(f'- {key}：无' for key in ('模块与公共面', '边界账本', '生成物', '契约影响', 'actor turn 等待'))
+SECTION_BODY = f'Submitted-by: agent:claude-code\n\n## 动机\n说明\n\n## Architecture\n{ARCHITECTURE}\n\n## 验证\n命令\n'
+
+
+def run_main(monkeypatch, tmp_path, files, ask, body=''):
     import json
 
-    product = dict(filename='src/mobe/core/app/a.py', status='modified', additions=1, deletions=1)
-    contract = product | {'filename': 'contract/identity/a.md'}
-    patch = '@@ -1 +1 @@\n-old\n+' + 'x' * 160
-    if problem == 'missing':
-        files = [product, contract | {'patch': None},
-                 contract | {'filename': 'gui/types.ts', 'additions': 2, 'patch': patch}]
-    else:
-        files = [product | {'patch': patch}, contract | {'patch': patch}]
-        monkeypatch.setattr(review, 'LIMIT', 150 if problem == 'oversized-file' else 340)
     pull = {'state': 'open', 'base': {'ref': 'dev', 'sha': 'b' * 40}, 'head': {'sha': SHA},
-            'number': 1, 'changed_files': len(files), 'title': 'example', 'body': ''}
+            'number': 1, 'changed_files': len(files), 'title': 'example', 'body': body}
     event = tmp_path / 'event'
     event.write_text(json.dumps({'inputs': {'pr': '1'}}))
     for key, value in {'GITHUB_EVENT_PATH': str(event), 'GITHUB_STEP_SUMMARY': str(tmp_path / 'summary'),
@@ -251,43 +251,109 @@ def test_incomplete_diff_publishes_an_actionable_unwaivable_result(monkeypatch, 
             return pull
         if path == 'pulls/1/files?per_page=100':
             return files
+        if kwargs.get('raw'):
+            return 'trusted policy'
         assert path == 'statuses/' + SHA
         posted.append(kwargs['data'])
+
+    monkeypatch.setattr(review, 'api', api)
+    monkeypatch.setattr(review, 'ask', ask)
+    return review.main(), posted
+
+
+def test_incomplete_diff_publishes_an_actionable_unwaivable_result(monkeypatch, tmp_path, capsys):
+    import json
+
+    product = dict(filename='src/mobe/core/app/a.py', status='modified', additions=1, deletions=1)
+    contract = product | {'filename': 'contract/identity/a.md'}
+    patch = '@@ -1 +1 @@\n-old\n+' + 'x' * 160
+    files = [product, contract | {'patch': None},
+             contract | {'filename': 'gui/types.ts', 'additions': 2, 'patch': patch}]
 
     def no_model(*_):
         pytest.fail('Incomplete input must not reach the model')
 
-    monkeypatch.setattr(review, 'api', api)
-    monkeypatch.setattr(review, 'ask', no_model)
-
-    assert review.main() == 1
+    result, posted = run_main(monkeypatch, tmp_path, files, no_model)
+    assert result == 1
     assert [entry['state'] for entry in posted] == ['pending', 'failure']
-    verdict = 'incomplete' if problem == 'missing' else 'split-required'
-    assert posted[-1]['description'] == verdict
+    assert posted[-1]['description'] == 'incomplete'
     summary = (tmp_path / 'summary').read_text()
     assert summary in capsys.readouterr().out
     report = json.loads('\n'.join(line[4:] for line in summary.splitlines() if line.startswith('    ')))
-    assert report['status'] == verdict
-    if problem == 'missing':
-        assert report['findings'] == [
-            'Missing text diff: src/mobe/core/app/a.py',
-            'Missing text diff: contract/identity/a.md',
-            'Incomplete diff: gui/types.ts',
-        ]
-        assert 'manual review' in report['summary']
-    else:
-        assert 'split the PR' in report['summary']
-        assert str(review.LIMIT) in report['summary']
-        assert 'intg/' in report['summary']
-        assert 'previous branch' not in report['summary']
-        label = 'Patch exceeds budget' if problem == 'oversized-file' else 'Patch contribution'
-        assert len(report['findings']) == len(files)
-        for file, finding in zip(files, report['findings'], strict=True):
-            size = len(json.dumps(review.checked_patch(file), ensure_ascii=False))
-            assert (size > review.LIMIT) == (problem == 'oversized-file')
-            assert finding == f'{label}: {file["filename"]} ({size} serialized characters)'
+    assert report['status'] == 'incomplete'
+    assert report['findings'] == [
+        'Missing text diff: src/mobe/core/app/a.py',
+        'Missing text diff: contract/identity/a.md',
+        'Incomplete diff: gui/types.ts',
+    ]
+    assert 'manual review' in report['summary']
     assert 'retry' not in summary.lower()
     assert '/architecture-review accept' not in summary
+
+
+@pytest.mark.parametrize('problem', ['oversized-file', 'oversized-total'])
+def test_over_budget_diff_is_reviewed_against_the_declared_section(monkeypatch, tmp_path, problem):
+    import json
+
+    product = dict(filename='src/mobe/core/app/a.py', status='modified', additions=1, deletions=1)
+    patch = '@@ -1 +1 @@\n-old\n+' + 'x' * 160
+    files = [product | {'patch': patch}, product | {'filename': 'contract/identity/a.md', 'patch': patch}]
+    monkeypatch.setattr(review, 'LIMIT', 150 if problem == 'oversized-file' else 340)
+    aligned = {'status': 'aligned', 'summary': 'Reviewed against the declaration.', 'findings': []}
+    seen = []
+
+    def ask(policy, content):
+        seen.append(json.loads(content))
+        return aligned
+
+    result, posted = run_main(monkeypatch, tmp_path, files, ask, SECTION_BODY)
+    assert result == 0
+    assert [entry['state'] for entry in posted] == ['pending', 'success']
+    assert posted[-1]['description'] == 'aligned'
+    [content] = seen
+    assert 'changes' not in content
+    assert content['architecture'] == ARCHITECTURE
+    assert content['review'] == '按声明审查'
+    sizes = [len(json.dumps(review.checked_patch(file), ensure_ascii=False)) for file in files]
+    assert all((size > review.LIMIT) == (problem == 'oversized-file') for size in sizes)
+    assert content['files'] == [{'path': file['filename'], 'status': 'modified', 'additions': 1, 'deletions': 1,
+                                 'patch_size': size} for file, size in zip(files, sizes, strict=True)]
+    assert '按声明审查' in review.PROMPT
+
+
+def test_within_budget_the_model_gets_the_full_changes_and_the_section(monkeypatch, tmp_path):
+    import json
+
+    file = dict(filename='src/mobe/core/app/a.py', status='modified', additions=1, deletions=1,
+                patch='@@ -1 +1 @@\n-old\n+new')
+    seen = []
+
+    def ask(policy, content):
+        seen.append(json.loads(content))
+        return {'status': 'aligned', 'summary': 'Reviewed.', 'findings': []}
+
+    result, _posted = run_main(monkeypatch, tmp_path, [file], ask, SECTION_BODY)
+    assert result == 0
+    [content] = seen
+    assert content['changes'] == [review.checked_patch(file)]
+    assert content['architecture'] == ARCHITECTURE
+    assert 'review' not in content and 'files' not in content
+
+
+def test_the_section_survives_a_long_body(monkeypatch, tmp_path):
+    import json
+
+    file = dict(filename='src/mobe/core/app/a.py', status='modified', additions=1, deletions=0, patch='+new')
+    body = 'Submitted-by: agent:claude-code\n\n## 动机\n' + 'x' * 5000 + f'\n\n## Architecture\n{ARCHITECTURE}\n'
+    seen = []
+
+    def ask(policy, content):
+        seen.append(json.loads(content))
+        return {'status': 'aligned', 'summary': 'Reviewed.', 'findings': []}
+
+    assert run_main(monkeypatch, tmp_path, [file], ask, body)[0] == 0
+    assert '## Architecture' not in seen[0]['body']
+    assert seen[0]['architecture'] == ARCHITECTURE
 
 
 def test_complete_diff_at_budget_reaches_the_model(monkeypatch):
@@ -297,7 +363,7 @@ def test_complete_diff_at_budget_reaches_the_model(monkeypatch):
     pull = {'base': {'sha': base}, 'title': '重命名', 'body': ''}
     file = RENAMED
     change = json.dumps(['src/mobe/old.py', 'src/mobe/new.py', 'renamed', ''])
-    expected = json.dumps({'title': pull['title'], 'body': '', 'changes': [change]}, ensure_ascii=False)
+    expected = json.dumps({'title': pull['title'], 'body': '', 'architecture': '', 'changes': [change]}, ensure_ascii=False)
     aligned = {'status': 'aligned', 'summary': 'Pure rename.', 'findings': []}
 
     def api(path, *, raw=False):
@@ -447,6 +513,35 @@ def test_changed_reproduction_inputs_get_their_own_finding(monkeypatch):
     assert 'reproduction not verified' not in finding
 
 
+def test_an_unreadable_reproduction_input_reports_the_rebase_finding(monkeypatch):
+    import hashlib
+
+    base, merge = 'b' * 40, 'c' * 40
+    pull = {'number': 8, 'base': {'ref': 'dev', 'sha': base}, 'head': {'sha': SHA}, 'merge_commit_sha': merge,
+            'title': 'Contract change', 'body': ''}
+    source = dict(filename='src/mobe/core/edge/api/request_catalog/example.py', status='modified',
+                  additions=1, deletions=0, patch='@@ -0,0 +1 @@\n+new')
+    generated = dict(filename='contract/daemon-request/openapi.json', status='modified', additions=1000, deletions=500)
+    gate = {'id': 55, 'event': 'pull_request', 'head_sha': SHA, 'pull_requests': [pull]}
+    absent = 'scripts/ci/absent_reproduction_input.py'
+
+    def api(path, **_):
+        if path.startswith('actions/workflows/gate.yml/runs?'):
+            return {'workflow_runs': [gate]}
+        if path.startswith('contents/'):
+            data = (ROOT / path.removeprefix('contents/').split('?ref=')[0]).read_bytes()
+            return {'sha': hashlib.sha1(b'blob %d\0' % len(data) + data).hexdigest()}
+        assert path == 'git/commits/' + merge
+        return {'parents': [{'sha': base}, {'sha': SHA}]}
+
+    monkeypatch.setattr(review, 'api', api)
+    monkeypatch.setattr(review, 'REPRODUCTION_INPUTS', (*review.REPRODUCTION_INPUTS, absent))
+    report = review.report_for(pull, [source, generated])
+    assert report['status'] == 'incomplete'
+    [finding] = report['findings']
+    assert all(part in finding for part in [absent, merge, base, 'rebase onto current dev'])
+
+
 def test_stack_review_uses_current_pr_base_and_refuses_retarget(monkeypatch):
     pull = {'number': 1, 'state': 'open', 'base': {'ref': 'feat/stack-1', 'sha': 'b' * 40},
             'head': {'sha': SHA, 'repo': {'id': 9}}}
@@ -475,12 +570,12 @@ def test_stack_review_uses_current_pr_base_and_refuses_retarget(monkeypatch):
     assert len(posted) == 1
 
 
-def test_documentation_diff_also_has_a_handwritten_budget(monkeypatch):
+def test_documentation_diff_does_not_reach_the_model_at_any_size(monkeypatch):
     pull = {'title': 'Docs', 'body': 'description' * 30}
     file = dict(filename='docs/a.md', status='modified', additions=1, deletions=0, patch='+small')
     monkeypatch.setattr(review, 'LIMIT', 100)
     assert review.report_for(pull, [file]) is None
-    assert review.report_for(pull, [file | {'patch': '+' + 'x' * 100}])['status'] == 'split-required'
+    assert review.report_for(pull, [file | {'patch': '+' + 'x' * 100}]) is None
 
 
 def test_stack_policy_is_from_the_trusted_checkout(monkeypatch):

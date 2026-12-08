@@ -12,6 +12,7 @@ from mobe.core.edge.adapters.platform.lark import (
     LarkStateStore,
 )
 from mobe.core.edge.adapters.platform.lark.worker import daemon_link as worker
+from mobe.core.app.composition.platform_workers.lark import LARK_WORKER_ALARMS
 
 
 class _InboundLark:
@@ -49,7 +50,7 @@ def _inbound(index: int) -> LarkInboundMessage:
 
 
 def _adapter_with_worker_routes(
-    tmp_path: Path, routes: worker._Routes, *, retry_budget: float = 120.0
+    tmp_path: Path, routes: worker._Routes, *, retry_budget: float = 120.0, actor_host
 ) -> tuple[LarkAdapter, _InboundLark, _InboundHarness]:
     lark = _InboundLark()
     harness = _InboundHarness()
@@ -60,7 +61,7 @@ def _adapter_with_worker_routes(
         routes=routes,
         channel_actor_id="adapter:lark:lark-main",
         transient_retry_budget=retry_budget,
-    )
+    actor_host=actor_host, alarms=LARK_WORKER_ALARMS)
     return adapter, lark, harness
 
 
@@ -162,7 +163,7 @@ def test_routed_actor_is_none_when_this_gateway_has_no_binding(
 
 
 def test_running_worker_routes_the_next_inbound_to_a_changed_binding(
-    monkeypatch: Any, tmp_path: Path
+    monkeypatch: Any, tmp_path: Path, actor_host
 ) -> None:
     current = {"actor": "agent:alice:mac:first"}
 
@@ -177,7 +178,7 @@ def test_running_worker_routes_the_next_inbound_to_a_changed_binding(
         gateway_name="lark-main",
         socket_path=tmp_path / "daemon.sock",
     )
-    adapter, _lark, harness = _adapter_with_worker_routes(tmp_path, routes)
+    adapter, _lark, harness = _adapter_with_worker_routes(tmp_path, routes, actor_host=actor_host)
 
     first = adapter.handle_inbound(_inbound(1))
     current["actor"] = "agent:alice:mac:second"
@@ -191,7 +192,7 @@ def test_running_worker_routes_the_next_inbound_to_a_changed_binding(
 
 
 def test_running_worker_treats_successful_unbind_as_no_target_on_next_inbound(
-    monkeypatch: Any, tmp_path: Path
+    monkeypatch: Any, tmp_path: Path, actor_host
 ) -> None:
     current: dict[str, object] = {"agent": "agent:alice:mac:first"}
     query_fails = False
@@ -210,7 +211,7 @@ def test_running_worker_treats_successful_unbind_as_no_target_on_next_inbound(
     )
     adapter, lark, harness = _adapter_with_worker_routes(
         tmp_path, routes, retry_budget=0.0
-    )
+    , actor_host=actor_host)
 
     assert adapter.handle_inbound(_inbound(1)).status == "forwarded"
     current["agent"] = None
@@ -236,7 +237,7 @@ def test_running_worker_treats_successful_unbind_as_no_target_on_next_inbound(
 
 
 def test_daemon_query_failure_uses_last_successful_binding_and_reports_loudly(
-    monkeypatch: Any, tmp_path: Path
+    monkeypatch: Any, tmp_path: Path, actor_host
 ) -> None:
     calls = 0
     reports: list[dict[str, object]] = []
@@ -257,7 +258,7 @@ def test_daemon_query_failure_uses_last_successful_binding_and_reports_loudly(
         socket_path=tmp_path / "daemon.sock",
         report=reports.append,
     )
-    adapter, _lark, harness = _adapter_with_worker_routes(tmp_path, routes)
+    adapter, _lark, harness = _adapter_with_worker_routes(tmp_path, routes, actor_host=actor_host)
 
     assert adapter.handle_inbound(_inbound(1)).status == "forwarded"
     assert adapter.handle_inbound(_inbound(2)).status == "forwarded"
@@ -281,7 +282,7 @@ def test_daemon_query_failure_uses_last_successful_binding_and_reports_loudly(
 # every frame (and fd) the raise touched (card #77).
 @pytest.mark.parametrize("failure_type", (NameError, ImportError))
 def test_routing_query_does_not_swallow_programming_or_import_errors(
-    monkeypatch: Any, tmp_path: Path, failure_type: type[Exception]
+    monkeypatch: Any, tmp_path: Path, failure_type: type[Exception], actor_host
 ) -> None:
     monkeypatch.setattr(
         worker,
@@ -292,7 +293,7 @@ def test_routing_query_does_not_swallow_programming_or_import_errors(
         gateway_name="lark-main",
         socket_path=tmp_path / "daemon.sock",
     )
-    adapter, _lark, _harness = _adapter_with_worker_routes(tmp_path, routes)
+    adapter, _lark, _harness = _adapter_with_worker_routes(tmp_path, routes, actor_host=actor_host)
 
     with pytest.raises(failure_type, match="missing"):
         adapter.handle_inbound(_inbound(1))
@@ -401,3 +402,49 @@ def test_worker_rejects_unsafe_or_oversized_runtime_target_fields(
     targets = routes.list_runtime_targets()
 
     assert [target.target_uri for target in targets] == ["agent:safe"]
+
+
+def test_worker_alarms_give_the_adapter_an_emitter_exactly_when_a_logger_is_given(
+    tmp_path: Path, actor_host
+) -> None:
+    from mobe.daemon import Alarm, AlarmEmitter
+    from mobe.kernel import Logger
+
+    built: list[tuple[LarkAdapter, _InboundLark]] = []
+    for index, logger in enumerate((Logger.adapter(tmp_path / "logs", name="test"), None)):
+        lark = _InboundLark()
+        adapter = LarkAdapter(
+            state=LarkStateStore(tmp_path / f"lark-state-{index}.sqlite3"),
+            lark=lark,  # type: ignore[arg-type]
+            harness=_InboundHarness(),  # type: ignore[arg-type]
+            routes=worker._Routes(
+                gateway_name="lark-main", socket_path=tmp_path / "daemon.sock"
+            ),
+            channel_actor_id="adapter:lark:lark-main",
+            org_context_path=tmp_path / "org-context.md",
+            logger=logger,
+            actor_host=actor_host,
+            alarms=LARK_WORKER_ALARMS,
+        )
+        built.append((adapter, lark))
+    try:
+        (with_logger, lark), (without_logger, _unused) = built
+        assert type(with_logger._alarm) is AlarmEmitter
+        assert without_logger._alarm is None
+        record = with_logger._alarms.record(
+            correlation_id="om-alarm",
+            message_id="om-alarm",
+            conversation_id="oc_dm",
+            sender="adapter:lark:lark-main",
+            recipient="lark-native-conversation",
+            reason="forward-failed",
+            audience="human",
+            text="delivery failed",
+        )
+        assert type(record) is Alarm
+        outcome = with_logger._alarm.emit(record)
+        assert outcome.status == "delivered"
+        assert lark.replies == ["delivery failed"]
+    finally:
+        for adapter, _lark in built:
+            adapter.close()

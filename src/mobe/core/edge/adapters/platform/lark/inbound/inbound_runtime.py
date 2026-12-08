@@ -14,15 +14,17 @@ import uuid
 import weakref
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FutureTimeout
 from dataclasses import dataclass
-from typing import Callable, TypeVar
+from typing import TYPE_CHECKING, Callable, TypeVar
 
-from mobe.core.app.actor_custody import ActorHostCustody
 from mobe.kernel import ActorSpec, AdmissionResult
 
 from mobe.core.edge.adapters.platform.lark.contracts.wire import (
     InboundOutcome,
     LarkInboundMessage,
 )
+
+if TYPE_CHECKING:
+    from mobe.kernel import ActorHost
 
 
 _Result = TypeVar("_Result")
@@ -338,9 +340,8 @@ class LarkInboundRuntime:
         *,
         mailbox_capacity: int = 128,
         effect_capacity: int = 128,
-        actor_host=None,
+        actor_host: ActorHost,
     ) -> None:
-        self._hosts = ActorHostCustody(actor_host, owner="lark")
         self._authority = _InboundAuthority()
         self._cell = None
         self._closing = False
@@ -380,7 +381,7 @@ class LarkInboundRuntime:
                 effects=self._effects,
             )
 
-        self._cell = self._hosts.host.spawn(
+        self._cell = actor_host.spawn(
             ActorSpec(
                 name=f"lark-inbound:{name}",
                 handler_factory=handler_factory,
@@ -449,7 +450,6 @@ class LarkInboundRuntime:
         if self._authority.custody_count():
             self._authority.fail_all(RuntimeError("Lark inbound drain deadline expired"))
         cell.drain(max(0.0, deadline - time.monotonic()))
-        self._hosts.shutdown(max(0.0, deadline - time.monotonic()))
         self._cell = None
         self._effects.close()
 
