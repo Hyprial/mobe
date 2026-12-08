@@ -13,15 +13,6 @@ from mobe.core.runtime.harness.carrier.contract import IpcCarrierPort
 
 __all__ = ["HintPort", "TurnReportRelay"]
 
-# Reports the daemon will never accept for this session: drop, do not retry.
-_UNFENCED_REPORT_CODES = frozenset(
-    {
-        ipc_errors.SESSION_SUPERSEDED,
-        ipc_errors.STALE_SESSION,
-        ipc_errors.INVALID_ARGUMENT,
-    }
-)
-
 Request = Callable[[str, dict[str, Any]], Mapping[str, Any]]
 Signed = Callable[[dict[str, Any]], dict[str, Any]]
 CodeOf = Callable[[Exception], str | None]
@@ -64,9 +55,9 @@ class HintPort(IpcCarrierPort):
 class TurnReportRelay:
     """Journal turn reports in the store and send them in order until confirmed.
 
-    The same ``reportId`` is re-sent after a transport or authority failure
-    (the daemon fixes the time on first acceptance); a report the session
-    fence rejects is dropped with a diagnostic.  Only the poll thread sends.
+    Reports go only to the member channel. The same ``reportId`` is re-sent
+    after any failure until the channel confirms it (the daemon fixes the time
+    on first acceptance).  Only the poll thread sends.
     """
 
     def __init__(
@@ -75,19 +66,14 @@ class TurnReportRelay:
         *,
         actor: str,
         session_ref: str,
-        request: Request,
-        signed: Signed,
-        code_of: CodeOf,
+        port,
         retry_seconds: float,
         log: Callable[..., None],
-        member_port=None,
     ) -> None:
         self._store = store
         self._actor = actor
         self._session_ref = session_ref
-        self._member_port = member_port
-        self._port = member_port if member_port is not None else IpcCarrierPort(request, signed)
-        self._code_of = code_of
+        self._port = port
         self._retry_seconds = retry_seconds
         self._log = log
         self._failures = 0
@@ -99,7 +85,7 @@ class TurnReportRelay:
     ) -> None:
         self._store.add_turn_report(
             self._actor, self._session_ref, report_id, phase, status,
-            delivery_id, int(time.time() * 1000), track_native=self._member_port is not None and not delivery_id,
+            delivery_id, int(time.time() * 1000), track_native=not delivery_id,
         )
 
     def flush(self) -> None:
@@ -119,10 +105,6 @@ class TurnReportRelay:
             except Exception as error:  # noqa: BLE001 - reports are retried
                 detail = str(error) or type(error).__name__
                 fields = {"reportId": report.report_id, "phase": report.phase, "error": detail}
-                if self._member_port is None and self._code_of(error) in _UNFENCED_REPORT_CODES:
-                    store.delete_turn_report(self._actor, report.report_id, report.phase)
-                    self._log("error", "worker.carrier.error", stage="turn-report", **fields)
-                    continue
                 self._failures += 1
                 self._retry_at = time.monotonic() + min(
                     5.0, self._retry_seconds * 2 ** min(self._failures, 8)

@@ -1,4 +1,10 @@
-"""CodexInteractiveCarrier settlement behaviors (transitional mixin)."""
+"""CodexInteractiveCarrier settlement behaviors (transitional mixin).
+
+Decisions (S9): the carrier is a member carrier only. An unavailable
+acknowledgement goes straight to STATUS_UNKNOWN (a scoped worker cannot
+verify it through message.status), a partial batch that the daemon did not
+confirm defers or terminalises the whole batch, and a kept outcome is kept.
+"""
 from __future__ import annotations
 
 
@@ -79,13 +85,11 @@ class _CarrierSettlementMixin(CarrierRecoveryMixin):
 
         def _prepare_carrier_delivery(self, delivery, *, source=None):
             prepared = super()._prepare_carrier_delivery(delivery, source=source)
-            if prepared is not None and self._member is not None:
+            if prepared is not None:
                 return replace(prepared, batch_cursor=delivery.batch_cursor)
             return prepared
 
         def _enqueue_carrier_delivery(self, delivery):
-            if self._member is None:
-                return super()._enqueue_carrier_delivery(delivery)
             with self._carrier_io_lock:
                 if not super()._enqueue_carrier_delivery(delivery):
                     return False
@@ -93,15 +97,13 @@ class _CarrierSettlementMixin(CarrierRecoveryMixin):
                 return True
 
         def _prepare_dequeued_delivery(self, delivery):
-            if self._member is not None:
-                with self._carrier_io_lock:
-                    delivery = self._carrier_queue_context.get(delivery.delivery_id, {}).get('submission', delivery)
+            with self._carrier_io_lock:
+                delivery = self._carrier_queue_context.get(delivery.delivery_id, {}).get('submission', delivery)
             prepared = super()._prepare_dequeued_delivery(delivery)
-            if prepared is not None and self._member is not None:
-                if self._stop.is_set():
-                    with self._carrier_io_lock:
-                        self._carrier_skipped_deliveries.add(delivery.delivery_id)
-                    return None
+            if prepared is not None and self._stop.is_set():
+                with self._carrier_io_lock:
+                    self._carrier_skipped_deliveries.add(delivery.delivery_id)
+                return None
             return prepared
 
         def _forget_member_projection(self, state):
@@ -290,20 +292,18 @@ class _CarrierSettlementMixin(CarrierRecoveryMixin):
             port = HintPort(self.daemon_request, self._signed, self._daemon_error_code)
             members = state.delivery.message_ids or (message_id,)
             outcome = settle_injected(port, members)
-            if self._member is not None and outcome.deferred and len(members) > 1:
+            if outcome.deferred and len(members) > 1:
                 if port.ack_unavailable:
                     self._settle_status_unknown(state, detail="Scoped worker cannot verify partial batch settlement")
                 else:
                     self._defer_settlement(state, method="message.settle_hint", error="Batch settlement not confirmed")
-            elif self._member is not None and outcome.kept and not outcome.deferred:
+            elif outcome.kept and not outcome.deferred:
                 self._settle_kept(state)
             elif outcome.acked:
                 # A batch turn is telemetry, not a reply to every member; each
                 # id above was settled on its own hint.  Kept members stay
                 # pending in the daemon and are simply no longer tracked here.
                 self._settle_confirmed(state)
-            elif outcome.kept:
-                self._settle_kept(state)
             elif len(members) == 1 and message_id in port.ack_unavailable:
                 self._settle_ack_unavailable(state)
             else:
@@ -354,87 +354,9 @@ class _CarrierSettlementMixin(CarrierRecoveryMixin):
             self._turn_reports.flush()
 
         def _settle_ack_unavailable(self, state: CarrierDeliverySnapshot) -> None:
-            """Require durable delivery evidence before terminalising an ack miss."""
-    
-            message_id = state.delivery.delivery_id
-            if self._member is not None:
-                self._settle_status_unknown(state, detail="Scoped worker cannot verify an unavailable acknowledgement")
-                return
-            limit = int(
-                getattr(self, "status_query_limit", DEFAULT_STATUS_QUERY_LIMIT)
-            )
-            counts = getattr(self, "_status_query_counts", None)
-            if counts is None:
-                counts = self._status_query_counts = {}
-            attempted = max(state.settlement_attempts, counts.get(message_id, 0))
-            if attempted >= limit:
-                self._settle_status_unknown(
-                    state,
-                    detail=(
-                        "message.status budget exhausted before query; "
-                        f"attempts={attempted} limit={limit}"
-                    ),
-                )
-                return
-            counts[message_id] = attempted + 1
-            self._persist_status_attempt(state, attempted + 1)
+            """A scoped worker cannot verify an ack miss: terminalise it as unknown."""
 
-            try:
-                status = self.daemon_request(
-                    "message.status", self._signed({"messageId": message_id})
-                )
-            except Exception as status_error:  # noqa: BLE001 - unknown fate retries
-                if attempted >= limit:
-                    self._settle_status_unknown(
-                        state,
-                        detail=(
-                            "message.status budget exhausted; "
-                            f"attempts={attempted} limit={limit}"
-                        ),
-                    )
-                    return
-                self._defer_settlement(
-                    state,
-                    method="message.ack",
-                    error=f"MESSAGE_ACK_UNAVAILABLE; status unavailable: {status_error}",
-                    attempts=attempted + 1,
-                )
-                return
-            status_state = str(status.get("state") or "unknown")
-            if status_state not in {"fetched", "expired"}:
-                if attempted >= limit:
-                    self._settle_status_unknown(
-                        state,
-                        detail=(
-                            "message.status budget exhausted; "
-                            f"attempts={attempted} limit={limit}"
-                        ),
-                    )
-                    return
-                self._defer_settlement(
-                    state,
-                    method="message.ack",
-                    error=f"MESSAGE_ACK_UNAVAILABLE; delivery status={status_state}",
-                    attempts=attempted + 1,
-                )
-                return
-            self._settle_elsewhere(
-                state,
-                method="message.ack",
-                event="worker.carrier.settlement.superseded",
-                code=ipc_errors.MESSAGE_ACK_UNAVAILABLE,
-                deliveryStatus=status_state,
-            )
-            counts.pop(message_id, None)
-
-        def _persist_status_attempt(
-            self, state: CarrierDeliverySnapshot, attempts: int
-        ) -> None:
-            store = self._store
-            if store is not None:
-                store.record_settlement_attempts(
-                    self.actor, state.delivery.delivery_id, attempts
-                )
+            self._settle_status_unknown(state, detail="Scoped worker cannot verify an unavailable acknowledgement")
 
         def _settle_status_unknown(
             self, state: CarrierDeliverySnapshot, *, detail: str
@@ -470,27 +392,6 @@ class _CarrierSettlementMixin(CarrierRecoveryMixin):
                 return
             self._carrier_settled_pending.add(message_id)
             self._release_turn_client(state)
-
-        def _settle_elsewhere(
-            self,
-            state: CarrierDeliverySnapshot,
-            *,
-            method: str,
-            event: str,
-            code: str,
-            level: str = "warn",
-            **fields: object,
-        ) -> None:
-            self._log(
-                level,
-                event,
-                state=state,
-                stage=method,
-                daemonCode=code,
-                attempts=state.settlement_attempts,
-                **fields,
-            )
-            self._settle_confirmed(state)
 
         def _settle_confirmed(self, state: CarrierDeliverySnapshot) -> None:
             message_id = state.delivery.delivery_id
@@ -561,7 +462,7 @@ class _CarrierSettlementMixin(CarrierRecoveryMixin):
         def _drain_carrier_effects(self) -> None:
             for effect in self._carrier_runtime.drain_effects():
                 if isinstance(effect, EnqueueTurnRequested):
-                    if self._member and (self._stop.is_set() or any(
+                    if (self._stop.is_set() or any(
                         row.recovered and row.stage == TURN_STARTED for row in self._carrier_runtime.snapshots()
                     )):
                         continue

@@ -416,7 +416,7 @@ def member_carrier(server, *, daemon_request, state_path, actor=ACTOR, session_r
     port = SubmissionPort() if port is None else port
     binding = MemberCarrierBinding(actor, 'primary', port.launch, session_ref, 4242, 'birth')
     return adapter.CodexInteractiveCarrier(
-        server, actor=actor, session_ref=session_ref, daemon_request=daemon_request, state_path=state_path, cwd=server.cwd if hasattr(server, "cwd") else Path("."), command=[],
+        server, actor=actor, session_ref=session_ref, daemon_request=daemon_request, state_path=state_path,
         member_channel=adapter.MemberTurnChannel(binding, MemberReports() if reports is None else reports, server),
         member_submissions=adapter.MemberSubmissions(port, binding), **kwargs,
     )
