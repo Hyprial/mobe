@@ -6,6 +6,7 @@
 
 一句话：别人授权给你之后，**服务条目和 Key 都自动到位，你不需要手工放置 catalog 或 `service-access.json`**。
 你需要做的是把它连上；带了 Key 的，还要把 Key 绑给要用的 agent。
+授权的是模型网关（`service grants` 行末有 `kind=model-gateway`）时没有 Key 要绑：连上之后，daemon 在本机 Magpie 里自动建一个指向映射端口的模型 provider，授权失效时再撤下（第 3 步 3a）。
 
 > [!NOTE]
 > 本文区分**实测**（服务授权的测试在真实 OrgFS 存储、真实加密信封与真实 CLI 渲染函数上运行得到的行为）与**读代码推断**（由源码推导、未做双机联机实测的行为）。未实测的都标了出来。
@@ -18,7 +19,8 @@
 | --- | --- | --- |
 | 一个可连接的服务条目：服务名、端口、协议、备注 | 授权文档 `directory/service-grants/<授权人>/<grantId>.json` | 授权有效，且接收方是本机 `<owner>/<deviceId>` 或 `@members` |
 | 设备的 `serverPublic` 与 `address`（相当于受保护记录里的一行） | 授权人名下的设备行 `directory/devices/<授权人>/` | `service.deviceId` 在授权人名下有设备行 |
-| 一个 Key（可选） | 授权文档里的密文 | 仅当接收方**精确等于**本机；`@members` 授权永远没有 Key |
+| 一个 Key（可选） | 授权文档里的密文 | 仅当接收方**精确等于**本机；`@members` 授权与模型网关授权永远没有 Key |
+| 本机 Magpie 里的一个模型 provider（仅模型网关授权） | 授权文档的 `service.kind` 与本机映射 | `service.kind` 为 `model-gateway`，并且已连接、映射正在监听（见 3a） |
 
 授权人只取自文档路径，不取自文档内容。一份授权能连到哪台机器，取决于授权人**此刻**发布在目录里的设备行：授权人换了设备密钥或地址，本机的映射在下一个接收方同步周期跟上。
 
@@ -51,6 +53,7 @@ Received:
 - `connected=yes` 只表示当前有这份授权派生出的活映射；保存过连接意图但映射失败不算已连接。
 - `service` 是重名改名后 `service list` 里的最终服务名。没有派生条目或服务管理器未运行时为 `-`（JSON 为 `null`）。管理器未运行时 `connected` 必为 `no`；列表不会为了算服务名启动管理器或重新推导目录。
 - 这一读取不会开封 Key、写入条目、创建映射或启动 service-connect。
+- 行末多出 `kind=model-gateway` 时，这是一份模型网关授权：`cred` 照实显示授权人有没有附 Key，但 `keyStored` 恒为 `no`、`entry` 恒为 `-`，本机不保存这把 Key。普通授权没有 `kind=` 这一列（**实测**：`tests/daemon/service_grants/gateway_kind/test_recipient_gateway.py`）。
 
 读不到或超出读取上限的部分不会显示成“没有授权”，而是在列表后各打印一行 `Not read:`：
 
@@ -88,10 +91,11 @@ Granted by alice in group-acme (grant sg.nubos7mltmaedzhx4eohns3aan).
 ```
 
 - 最后一行是固定文本，说明这份条目来自哪份授权。
-- `auth:` 行是三种状态之一（**实测**）：
+- `auth:` 行是四种状态之一（**实测**）：
   - 带了 Key 且已存好：`granted, stored as user-provider entry grant.<id> (field KEY); bind it to an agent: …`，后面跟可直接执行的命令。
   - 带了 Key 但本机拿不到：`granted, but not available on this device; see service.grant.rejected events.`（原因见第 5 节）。
   - 没带 Key：`none granted; the service admits this device by its own rules.`
+  - 模型网关授权，不管带没带 Key：`model gateway: this grant admits this device; no Key is kept on this device.`（见 3a）。
 - 不带 `--full` 只显示最后一行。`--json` 返回的对象里，`entry` 是条目的九个字段。
 - `source` 显示的是 `discovery`，与手工放置的条目一样：**列表和指南不标识“这份条目来自授权”**，要知道来源看最后一行，或看 2.1。
 
@@ -155,9 +159,48 @@ mobe agent provider grant-key --actor <agent-a> --actor <agent-b> \
 > [!WARNING]
 > 授权仍然有效时，不要手工删除这个条目：下一个接收方同步周期会把它重新写回来。想停止使用，让授权人撤销授权。
 
-### 第 3 步：被授权的服务是模型网关时，建一条指向本机映射端口的模型连接
+### 第 3 步：被授权的服务是模型网关时
 
-只有当对方授权的是一个模型网关（OpenAI 兼容接口）、而你想让 agent 经由它调用模型时才需要。
+只有当对方授权的是一个模型网关（OpenAI 兼容接口）、而你想让 agent 经由它调用模型时才需要。先看 `mobe org service grants` 里这一行的末尾有没有 `kind=model-gateway`。
+
+#### 3a. 授权带 `kind=model-gateway`：不用手工做
+
+授权人用 `mobe org service expose <端口> --target … --kind model-gateway` 把端口标成模型网关以后，对这个端口签发的授权会在文档里记下 `service.kind: "model-gateway"`。这份授权本身就是准入：谁持有有效授权谁就能用，撤销授权就停止转发。授权人一侧不签发 Magpie Key，本机也不保存任何 Key。
+
+做完第 1 步、映射开始监听之后，daemon 在每个 service-connect 周期（默认 5 秒）把这份授权同步成**本机 Magpie 里的一个模型 provider**：
+
+- id 和名字相同，都是 `mobe-grant-` 加 `[org, 授权人, grantId]` 的 SHA-256 前 24 位十六进制，不使用展示名；
+- `chat` 指向本机映射：`http://127.0.0.1:<本机端口>/v1`；映射端口变了，provider 原地改过去；
+- 没有 Key、没有 preset。
+
+本机 Magpie 指这台机器上当前用户的 Magpie 网关：`~/.config/magpie/gateway.json` 记的地址，没有这个文件时是 `127.0.0.1:3425`。daemon 第一次要读写 provider 时，如果 Magpie 的用户服务已安装但没运行会启动它，没安装会用 `magpie daemon install --no-web` 安装；随后用 Magpie CLI 为这个 home 引导一把管理 Key，存在 `state/model-provider/admin.json`（**读代码推断**：`src/mobe/core/edge/adapters/provider/magpie/service.py` 与 `admin.py`）。没有任何模型网关授权需要同步时，daemon 不碰 Magpie。
+
+哪些 provider 是 daemon 建的，记在私有台账 `state/service-grants/gateway-ledger.json`（0600）里，每行是一份授权的 `[org, 授权人, grantId]`，没有 Key。daemon 在保存 provider 之前先写台账，确认 provider 已删掉之后才删这一行，所以停机或崩溃之后重启也能找回要撤的 provider。
+
+每次 provider 的状态变化，daemon 记一条 `service.grant.gateway.state`（组件 `service`，字段 org、授权人、grantId、state；状态不变时不重复记）：
+
+| 状态 | 级别 | 含义 | provider |
+| --- | --- | --- | --- |
+| `ready` | info | 映射在监听，provider 已指向它 | 存在 |
+| `pending` | info | 授权有效，条目也在，但还没有在监听的映射：没连接、正在建立，或映射出错 | 不存在；以前建过的已撤下，映射恢复后重建 |
+| `removed` | info | 这份授权不再给本机提供可连接的服务：撤销、到期、本机离开 org、授权人取消暴露，或授权人的设备行缺失、冲突（第 5 节的拒绝） | 已撤下 |
+| `held` | info | 授权只是暂时读不到：所在 org 读不出、授权人目录超出读取上限，或授权依赖的设备内容还没同步到 | 原样保留，不撤 |
+| `unavailable` | warn | 本机台账读不出或写不进，或 Magpie 暂时不可用、保存结果未知 | 台账读写失败时不碰 Magpie；保存失败时可能已存在，台账照记；下一周期重试 |
+| `withdrawing` | warn | 撤下失败或撤下之后读回仍在 | 台账保留，下一周期重试；不算撤回成功 |
+| `conflict` | warn | 这个 id 下的对象已被改过（名字、preset、Key 或 `chat` 不再是 daemon 写的样子），或者不是 daemon 建的 | daemon 放手：不改、不删，之后也不再管理 |
+
+每个状态与级别、连接后建立、撤销与到期后撤下、org 读不出时保留，都有测试实测，Magpie 一侧用的是测试替身：`tests/core/edge/adapters/provider/magpie/test_grant_provider.py`、`tests/daemon/service_grants/gateway_kind/test_gateway_lifecycle.py`。离开 org、取消暴露与设备行缺失、冲突走同一条路径：授权从接收方的快照里消失，与第 4 节收回 Key 的判定相同（**读代码推断**，没有逐项的模型网关用例）。
+
+需要知道的边界：
+
+- 持有有效授权的设备可以用授权人网关暴露的**全部模型**；授权人的 Magpie 把这些用量记在授权人自己名下，不区分是哪台设备调用的（KP-223 关闭时记录的已知后果）。
+- daemon 停机时不撤 provider。停机期间映射也不在了，用这个 provider 的请求连不上。下次启动后第一次同步按授权快照和台账收回或更新它（**实测**：同上 `test_grant_provider.py` 的重启用例）。
+- 不要手工改这个 provider：改了以后 daemon 判为 `conflict` 并放手，授权失效时也不会替你删。手工删掉的，授权仍有效时下一周期会重建（**读代码推断**）。
+- 这个 provider 的模型在本机 Magpie 模型目录里叫什么、agent 怎样选用它，以及整条链路在两端真实 Magpie 上是否如上运行，都还没有实测：UNKNOWN，由 E2E-033 模型分支验收。
+
+#### 3b. 授权没有 `kind`，但指向的是模型网关：手工建一条模型连接
+
+授权人暴露端口时没有带 `--kind model-gateway`，这份授权就是普通授权，daemon 不会替你建模型 provider。要让 agent 经由它调用模型，需要自己建一条指向本机映射端口的模型连接。也可以请授权人先 `unexpose`，再带 `--kind model-gateway` 重新暴露并重新授权，改走 3a。
 
 **这一步目前没有 CLI 命令。** 能力在 daemon 方法 `agent.secret.provider-configure`（本地操作员权限；GUI 的凭据管理功能经它保存自定义连接）。已核实 `mobe agent provider` 下只有 `login` / `default` / `logout` / `grant-key`，没有任何子命令调用这个方法（**读代码推断**；GUI 的这一条路径也未实测）。它需要的参数是：
 
@@ -192,6 +235,8 @@ mobe agent provider grant-key --actor <agent-a> --actor <agent-b> \
 | 授权人不带 `--credential` 再次授权（原地更新，授权还在） | Key 条目被删；**连接保留** |
 | 授权人把那台设备移出目录 | 条目、映射、Key 都收回：没有设备行就无处可连 |
 | 本机离开该 org | 该 org 的授权全部收回；其它 org 的不受影响 |
+
+模型网关授权（3a）的 provider 跟着收回：映射拆掉之后的下一个 service-connect 周期，daemon 从本机 Magpie 撤下它，`service.grant.gateway.state` 记为 `removed`。只是暂时读不到的授权不撤（`held`）；撤下没有读回成功时记 `withdrawing` 并重试，不算收回完成。
 
 收回 Key 的前提是**这条 Key 还是授权给本机的那个值**：
 
