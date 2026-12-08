@@ -105,7 +105,7 @@ Allen 在 #147（评论 `7400586808`）确认 #163 已合入。#167 调整了 `c
 
 **已合入 dev 的顺序**　#357 `85f19371` → #370 `4f4977e6` → #433 `dbbe29c4` → #434 `db69bfc7` → #438 `55d63307` → #444 `7d732763` → #445 `c1d82056` → #446 `78969cf5` → #447 `ab4b8251` → #451 `e52026a9`。#447 接上首次选择设备后的监听与原回执查询。#451 仅迁移 21 个测试文件。基线更新前后完整补丁 SHA-256 同为 `a891c357d01b3cf5baa123e8a4ef1f600e9752607c0fea6dc23a230a1c3b057c`。旧头 `50c9d5f1` 四个 pytest 分片和 gate 均通过；yaosh 于 12 月 8 日 10:23 UTC 手动合并新头 `1cdf8892`。[签名投递](https://github.com/Hyprial/mobe/pull/447) · [测试迁移](https://github.com/Hyprial/mobe/pull/451)
 
-**剩余 PR 的合并顺序（12 月 8 日）**　#459 已进入 dev。#460、#462 已分别合入 dev 的 `95306086`、`a20dcad3`。GitHub 原生 Stack #473 的 #464 已合入 dev（`d22951ef`）。后续顺序是 **#467 → #470 → #472 → #402**。#467 面向 dev，其后每层以相邻前置为基线。#402 仍是 UC11 的唯一整体验收入口。旧 #332 已关闭。[#460](https://github.com/Hyprial/mobe/pull/460) · [#462](https://github.com/Hyprial/mobe/pull/462) · [#402](https://github.com/Hyprial/mobe/pull/402)
+**剩余 PR 的合并顺序（12 月 8 日）**　#459 已进入 dev。#460、#462 已分别合入 dev 的 `95306086`、`a20dcad3`。GitHub 原生 Stack #473 的 #464 已合入 dev（`d22951ef`）。#467 已合入 dev（`9974eeac`）。后续顺序是 **#470 → #472 → #402**。#470 面向 dev，其后每层以相邻前置为基线。#402 仍是 UC11 的唯一整体验收入口。旧 #332 已关闭。[#460](https://github.com/Hyprial/mobe/pull/460) · [#462](https://github.com/Hyprial/mobe/pull/462) · [#402](https://github.com/Hyprial/mobe/pull/402)
 
 | PR 与当前提交 | 实施和验证 |
 | --- | --- |
@@ -116,7 +116,7 @@ Allen 在 #147（评论 `7400586808`）确认 #163 已合入。#167 调整了 `c
 | #467 `6c41f5c8` | 本机 UID 收件在读取附件前复核接收者，目录可独立读取绑定 UID。复用旧库时原回执保持一致，网关无重复发送。17 个路径，手写差异 79,468 字符。开发组合 584 项通过、1 项文件系统跳过，CC 在新基线独审 176 项通过、1 项文件系统跳过，重新生成的 GUI 客户端保留全部 127 个 API 路径，已退出草稿。旧提交第三分片重试仍出现 KP-199，架构门计入 185,457 字符。同步 dev 后，17 文件补丁与已审补丁字节一致，待新提交托管检查。[运行](https://github.com/Hyprial/mobe/actions/runs/48057283944) [独审记录](https://github.com/Hyprial/mobe/pull/467#issuecomment-7516688972) · [准入 PR](https://github.com/Hyprial/mobe/pull/467) |
 | #470 `63f398f0` | 固定旧安装在切换前的 FirstRun、HTTP 回复、Routine 及原回执行为。18 个路径、85,325 手写字符。组合 102 项通过，切换后对照组合 96 项通过。CC 独审通过，变更测试 95 项、相关套件 143 项，真实 E2E-009 四项通过。已退出草稿。[独审](https://github.com/Hyprial/mobe/pull/470#issuecomment-7516789526) |
 | #472 `1ea05b87` | 用相同旧安装输入验证公开发送、FirstRun、群提及、附件与原回执。旧 SDK 实际产生的 317 字节样本与冻结回执一致。17 个测试文件、63,999 手写字符；CC 独审通过，变更测试 269 项通过，受影响测试 678 项通过、1 项跳过，E2E-009 四项通过。已转 Ready。[独审记录](https://github.com/Hyprial/mobe/pull/472#issuecomment-7517242048) |
-| #402 `0e2e1a81` | 直接前置为 #472。GitHub 返回的 63 个文件中有 5 份登记生成物，仓库算法对其余补丁实算 108,582 字符，低于 110,000 上限。同产品树实测 E2E-009 四项、E2E-017 七项、E2E-031 十四项通过，真实 daemon 的 Routine 收到原消息 ACK，GUI 环回三项通过。变更测试 520 项通过、1 项文件系统跳过。该提交修正测试线程断言后严格复跑 8 项通过。[证据](https://github.com/Hyprial/mobe/pull/402#issuecomment-7517011179) 已派整片独审，等待托管 gate 与架构结论。本提交双机演练通过，两个丢失的回执均按原操作取回。[双机实测](../../notes/user-cell/uc11-two-host-0e2e1a81.md) 真实外部 IM 缺授权测试租户。[唯一验收 PR](https://github.com/Hyprial/mobe/pull/402) |
+| #402 `0e2e1a81` | 直接前置为 #472。GitHub 返回的 63 个文件中有 5 份登记生成物，仓库算法对其余补丁实算 108,582 字符，低于 110,000 上限。同产品树实测 E2E-009 四项、E2E-017 七项、E2E-031 十四项通过，真实 daemon 的 Routine 收到原消息 ACK，GUI 环回三项通过。变更测试 520 项通过、1 项文件系统跳过。该提交修正测试线程断言后严格复跑 8 项通过。[证据](https://github.com/Hyprial/mobe/pull/402#issuecomment-7517011179) 该头独审含线上正文补验通过。换基 #472 `84739c8b` 后的新头 `0ece28bb` 与原补丁字节一致，已派新头复核，等待托管 gate 和架构检查。本提交双机演练通过，两个丢失的回执均按原操作取回。[双机实测](../../notes/user-cell/uc11-two-host-0e2e1a81.md) 真实外部 IM 缺授权测试租户。[唯一验收 PR](https://github.com/Hyprial/mobe/pull/402) |
 
 UC15 按任务书清理退役入口剩余的内部写入及调用方并复演整线。真实外部 IM 缺获授权的独立测试租户。
 
