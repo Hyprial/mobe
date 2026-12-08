@@ -238,7 +238,8 @@ class OwnerDeviceDelivery:
             return None
         try:
             receiver = self.receiver
-            selection = receiver.local_selection(self._cell())
+            cell = self._cell()
+            selection = receiver.local_selection(cell)
         except HandoffError:
             return None
         device = read_device_record(self.app.mobe_home)
@@ -250,7 +251,7 @@ class OwnerDeviceDelivery:
         key = store.status()
         if (not key.get("keyId") or key["state"] in {"absent", "quarantined", "retired"}
                 or receiver.registry.signing_key(self.device, key["keyId"]) != key["publicKey"]
-                or not receiver.holds_local_selection(self.cell_id, selection, key["keyId"])):
+                or not receiver.holds_local_selection(cell, selection, key["keyId"])):
             return None
         route = selected_route_snapshot(self.app, selection.adapter, selection.route)
         return None if route is None else LocalCopyPermit(selection, key["keyId"], generation, route)
