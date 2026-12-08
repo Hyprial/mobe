@@ -144,7 +144,7 @@ def test_channels_bytes_match_shared_atomic_writer(tmp_path: Path) -> None:
     assert (home / "channels.json").read_bytes() == expected_path.read_bytes()
 
 
-def test_round_trips_through_daemon_config_loader(tmp_path: Path) -> None:
+def test_round_trips_through_daemon_config_loader(tmp_path: Path, actor_host) -> None:
     """The daemon's own loader must accept what we wrote (adapter start finds it)."""
 
     from mobe.core.edge.adapters.platform.lark.runtime.runtime import AdapterRuntime
@@ -169,8 +169,8 @@ def test_round_trips_through_daemon_config_loader(tmp_path: Path) -> None:
         state_dir=home,
         socket_path=home / "daemon.sock",
         config_store=store,
-    )
-    supervisor = AdapterRuntime(launcher=launcher, channels=configuration.channels)
+    actor_host=actor_host)
+    supervisor = AdapterRuntime(launcher=launcher, channels=configuration.channels, actor_host=actor_host)
     assert "feishu" in supervisor.gateway_names
 
 

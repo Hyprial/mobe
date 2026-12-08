@@ -49,7 +49,7 @@ def _inbound(index: int) -> LarkInboundMessage:
 
 
 def _adapter_with_worker_routes(
-    tmp_path: Path, routes: worker._Routes, *, retry_budget: float = 120.0
+    tmp_path: Path, routes: worker._Routes, *, retry_budget: float = 120.0, actor_host
 ) -> tuple[LarkAdapter, _InboundLark, _InboundHarness]:
     lark = _InboundLark()
     harness = _InboundHarness()
@@ -60,7 +60,7 @@ def _adapter_with_worker_routes(
         routes=routes,
         channel_actor_id="adapter:lark:lark-main",
         transient_retry_budget=retry_budget,
-    )
+    actor_host=actor_host)
     return adapter, lark, harness
 
 
@@ -162,7 +162,7 @@ def test_routed_actor_is_none_when_this_gateway_has_no_binding(
 
 
 def test_running_worker_routes_the_next_inbound_to_a_changed_binding(
-    monkeypatch: Any, tmp_path: Path
+    monkeypatch: Any, tmp_path: Path, actor_host
 ) -> None:
     current = {"actor": "agent:alice:mac:first"}
 
@@ -177,7 +177,7 @@ def test_running_worker_routes_the_next_inbound_to_a_changed_binding(
         gateway_name="lark-main",
         socket_path=tmp_path / "daemon.sock",
     )
-    adapter, _lark, harness = _adapter_with_worker_routes(tmp_path, routes)
+    adapter, _lark, harness = _adapter_with_worker_routes(tmp_path, routes, actor_host=actor_host)
 
     first = adapter.handle_inbound(_inbound(1))
     current["actor"] = "agent:alice:mac:second"
@@ -191,7 +191,7 @@ def test_running_worker_routes_the_next_inbound_to_a_changed_binding(
 
 
 def test_running_worker_treats_successful_unbind_as_no_target_on_next_inbound(
-    monkeypatch: Any, tmp_path: Path
+    monkeypatch: Any, tmp_path: Path, actor_host
 ) -> None:
     current: dict[str, object] = {"agent": "agent:alice:mac:first"}
     query_fails = False
@@ -210,7 +210,7 @@ def test_running_worker_treats_successful_unbind_as_no_target_on_next_inbound(
     )
     adapter, lark, harness = _adapter_with_worker_routes(
         tmp_path, routes, retry_budget=0.0
-    )
+    , actor_host=actor_host)
 
     assert adapter.handle_inbound(_inbound(1)).status == "forwarded"
     current["agent"] = None
@@ -236,7 +236,7 @@ def test_running_worker_treats_successful_unbind_as_no_target_on_next_inbound(
 
 
 def test_daemon_query_failure_uses_last_successful_binding_and_reports_loudly(
-    monkeypatch: Any, tmp_path: Path
+    monkeypatch: Any, tmp_path: Path, actor_host
 ) -> None:
     calls = 0
     reports: list[dict[str, object]] = []
@@ -257,7 +257,7 @@ def test_daemon_query_failure_uses_last_successful_binding_and_reports_loudly(
         socket_path=tmp_path / "daemon.sock",
         report=reports.append,
     )
-    adapter, _lark, harness = _adapter_with_worker_routes(tmp_path, routes)
+    adapter, _lark, harness = _adapter_with_worker_routes(tmp_path, routes, actor_host=actor_host)
 
     assert adapter.handle_inbound(_inbound(1)).status == "forwarded"
     assert adapter.handle_inbound(_inbound(2)).status == "forwarded"
@@ -281,7 +281,7 @@ def test_daemon_query_failure_uses_last_successful_binding_and_reports_loudly(
 # every frame (and fd) the raise touched (card #77).
 @pytest.mark.parametrize("failure_type", (NameError, ImportError))
 def test_routing_query_does_not_swallow_programming_or_import_errors(
-    monkeypatch: Any, tmp_path: Path, failure_type: type[Exception]
+    monkeypatch: Any, tmp_path: Path, failure_type: type[Exception], actor_host
 ) -> None:
     monkeypatch.setattr(
         worker,
@@ -292,7 +292,7 @@ def test_routing_query_does_not_swallow_programming_or_import_errors(
         gateway_name="lark-main",
         socket_path=tmp_path / "daemon.sock",
     )
-    adapter, _lark, _harness = _adapter_with_worker_routes(tmp_path, routes)
+    adapter, _lark, _harness = _adapter_with_worker_routes(tmp_path, routes, actor_host=actor_host)
 
     with pytest.raises(failure_type, match="missing"):
         adapter.handle_inbound(_inbound(1))

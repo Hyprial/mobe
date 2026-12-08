@@ -40,7 +40,7 @@ class _Harness:
         return HarnessReceipt(message_id="harness-message")
 
 
-def _rig(tmp_path, monkeypatch, query, *, group=False, budget=0.1):
+def _rig(tmp_path, monkeypatch, query, *, group=False, budget=0.1, actor_host):
     message = LarkInboundMessage(
         event_id="event-pin-retry", message_id="om_pin_retry", chat_id="oc_chat",
         chat_type="group" if group else "p2p", text="preserve this body",
@@ -56,7 +56,7 @@ def _rig(tmp_path, monkeypatch, query, *, group=False, budget=0.1):
         state=state, lark=lark, harness=harness, routes=routes,
         channel_actor_id="adapter:lark:gateway", transient_retry_budget=budget,
         transient_retry_backoff_initial=0.001, transient_retry_backoff_max=0.002,
-    )
+    actor_host=actor_host)
     return adapter, routes, state, lark, harness, message
 
 
@@ -64,7 +64,7 @@ def _rig(tmp_path, monkeypatch, query, *, group=False, budget=0.1):
 @pytest.mark.parametrize("negative_cache", [False, True], ids=["cold", "previously-unbound"])
 @pytest.mark.parametrize("error_type", [DaemonRestoringError, ConnectionRefusedError])
 def test_routing_query_transient_retries_then_forwards_once(
-    tmp_path: Path, monkeypatch, group, negative_cache, error_type,
+    tmp_path: Path, monkeypatch, group, negative_cache, error_type, actor_host,
 ):
     attempts = 0
     seed_cache = negative_cache
@@ -79,7 +79,7 @@ def test_routing_query_transient_retries_then_forwards_once(
             raise error_type("transient routing authority unavailable")
         return {"adapters": [{"name": "gateway", "agent": "agent:probe:local:target"}]}
 
-    adapter, routes, state, lark, harness, message = _rig(tmp_path, monkeypatch, query, group=group)
+    adapter, routes, state, lark, harness, message = _rig(tmp_path, monkeypatch, query, group=group, actor_host=actor_host)
     try:
         if seed_cache:
             assert routes.routed_actor(message.conversation_id) is None
@@ -99,7 +99,7 @@ def test_routing_query_transient_retries_then_forwards_once(
 
 
 def test_routing_retry_exhaustion_keeps_body_for_recovery_without_no_target(
-    tmp_path: Path, monkeypatch,
+    tmp_path: Path, monkeypatch, actor_host,
 ):
     restoring = True
 
@@ -108,7 +108,7 @@ def test_routing_retry_exhaustion_keeps_body_for_recovery_without_no_target(
             raise DaemonRestoringError("restore still running")
         return {"adapters": [{"name": "gateway", "agent": "agent:probe:local:target"}]}
 
-    adapter, _routes, state, lark, harness, message = _rig(tmp_path, monkeypatch, query, budget=0)
+    adapter, _routes, state, lark, harness, message = _rig(tmp_path, monkeypatch, query, budget=0, actor_host=actor_host)
     try:
         outcome = adapter.handle_inbound(message)
         assert outcome.status == "error"
@@ -131,14 +131,14 @@ def test_routing_retry_exhaustion_keeps_body_for_recovery_without_no_target(
         adapter.close()
 
 
-def test_successfully_queried_absent_binding_stays_no_target(tmp_path: Path, monkeypatch):
+def test_successfully_queried_absent_binding_stays_no_target(tmp_path: Path, monkeypatch, actor_host):
     calls = []
 
     def query(*_args):
         calls.append(1)
         return {"adapters": []}
 
-    adapter, _routes, state, lark, harness, message = _rig(tmp_path, monkeypatch, query)
+    adapter, _routes, state, lark, harness, message = _rig(tmp_path, monkeypatch, query, actor_host=actor_host)
     try:
         assert adapter.handle_inbound(message).status == "no-target"
         assert len(calls) == 1
@@ -156,7 +156,7 @@ def _cell_runtime_unavailable():
     return DaemonRequestError("DAEMON_NOT_READY", "cell runtime is unavailable")
 
 
-def test_unavailable_cell_runtime_keeps_the_last_binding(tmp_path: Path, monkeypatch):
+def test_unavailable_cell_runtime_keeps_the_last_binding(tmp_path: Path, monkeypatch, actor_host):
     available = True
 
     def query(*_args):
@@ -164,7 +164,7 @@ def test_unavailable_cell_runtime_keeps_the_last_binding(tmp_path: Path, monkeyp
             return {"adapters": [{"name": "gateway", "agent": "agent:probe:local:target"}]}
         raise _cell_runtime_unavailable()
 
-    adapter, routes, state, lark, harness, message = _rig(tmp_path, monkeypatch, query)
+    adapter, routes, state, lark, harness, message = _rig(tmp_path, monkeypatch, query, actor_host=actor_host)
     try:
         assert routes.routed_actor(message.conversation_id).actor_id == "agent:probe:local:target"
         available = False
@@ -176,7 +176,7 @@ def test_unavailable_cell_runtime_keeps_the_last_binding(tmp_path: Path, monkeyp
         adapter.close()
 
 
-def test_unavailable_cell_runtime_without_cache_retries_then_forwards(tmp_path: Path, monkeypatch):
+def test_unavailable_cell_runtime_without_cache_retries_then_forwards(tmp_path: Path, monkeypatch, actor_host):
     attempts = 0
 
     def query(*_args):
@@ -186,7 +186,7 @@ def test_unavailable_cell_runtime_without_cache_retries_then_forwards(tmp_path: 
             raise _cell_runtime_unavailable()
         return {"adapters": [{"name": "gateway", "agent": "agent:probe:local:target"}]}
 
-    adapter, _routes, state, lark, harness, message = _rig(tmp_path, monkeypatch, query)
+    adapter, _routes, state, lark, harness, message = _rig(tmp_path, monkeypatch, query, actor_host=actor_host)
     try:
         assert adapter.handle_inbound(message).status == "forwarded"
         assert attempts == 3
@@ -197,7 +197,7 @@ def test_unavailable_cell_runtime_without_cache_retries_then_forwards(tmp_path: 
         adapter.close()
 
 
-def test_unavailable_cell_runtime_exhaustion_keeps_the_body_for_recovery(tmp_path: Path, monkeypatch):
+def test_unavailable_cell_runtime_exhaustion_keeps_the_body_for_recovery(tmp_path: Path, monkeypatch, actor_host):
     available = False
 
     def query(*_args):
@@ -205,7 +205,7 @@ def test_unavailable_cell_runtime_exhaustion_keeps_the_body_for_recovery(tmp_pat
             raise _cell_runtime_unavailable()
         return {"adapters": [{"name": "gateway", "agent": "agent:probe:local:target"}]}
 
-    adapter, _routes, state, lark, harness, message = _rig(tmp_path, monkeypatch, query, budget=0)
+    adapter, _routes, state, lark, harness, message = _rig(tmp_path, monkeypatch, query, budget=0, actor_host=actor_host)
     try:
         outcome = adapter.handle_inbound(message)
         assert outcome.status == "error"

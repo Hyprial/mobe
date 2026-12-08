@@ -174,7 +174,7 @@ def _start_tick(runtime: AdapterRuntime) -> threading.Thread:
 # --------------------------------------------------------------------------- #
 
 
-def test_t0_superseded_completion_leaves_nothing_held() -> None:
+def test_t0_superseded_completion_leaves_nothing_held(actor_host) -> None:
     """G0/G2 chain over an aged transition (review round 2 shape).
 
     The age gate keeps a YOUNG in-flight start safe from the tick, so the
@@ -192,7 +192,7 @@ def test_t0_superseded_completion_leaves_nothing_held() -> None:
         launcher,
         ChannelConfiguration(gateways=(_gateway("y"), _gateway(victim))),
         start_deadline_seconds=0.2,
-    )
+    actor_host=actor_host)
     try:
         assert runtime.start("y") is True
         _wait_status(runtime, "y", online=True)
@@ -245,14 +245,14 @@ def test_t0_superseded_completion_leaves_nothing_held() -> None:
 # --------------------------------------------------------------------------- #
 
 
-def test_t2_unfinished_transition_times_out_fails_loud_and_releases() -> None:
+def test_t2_unfinished_transition_times_out_fails_loud_and_releases(actor_host) -> None:
     victim = "x"
     launcher = _SpawnGatedLauncher(victim)
     runtime = AdapterRuntime(
         launcher,
         ChannelConfiguration(gateways=(_gateway(victim),)),
         start_deadline_seconds=0.2,
-    )
+    actor_host=actor_host)
     try:
         started: list[object] = []
         start_errors: list[BaseException] = []
@@ -320,14 +320,14 @@ def test_t2_unfinished_transition_times_out_fails_loud_and_releases() -> None:
 # --------------------------------------------------------------------------- #
 
 
-def test_t3_completion_within_deadline_has_no_timeout_event() -> None:
+def test_t3_completion_within_deadline_has_no_timeout_event(actor_host) -> None:
     victim = "x"
     launcher = _SpawnGatedLauncher(victim)
     runtime = AdapterRuntime(
         launcher,
         ChannelConfiguration(gateways=(_gateway(victim),)),
         start_deadline_seconds=5.0,
-    )
+    actor_host=actor_host)
     try:
         started: list[object] = []
         starter = threading.Thread(target=lambda: started.append(runtime.start(victim)))
@@ -365,14 +365,14 @@ def test_t3_shipped_deadline_stays_above_the_measured_worst_case() -> None:
 # --------------------------------------------------------------------------- #
 
 
-def test_t4_status_carries_locking_correlation_and_age() -> None:
+def test_t4_status_carries_locking_correlation_and_age(actor_host) -> None:
     victim = "x"
     launcher = _SpawnGatedLauncher(victim)
     runtime = AdapterRuntime(
         launcher,
         ChannelConfiguration(gateways=(_gateway(victim),)),
         start_deadline_seconds=60.0,
-    )
+    actor_host=actor_host)
     starter = threading.Thread(target=lambda: runtime.start(victim))
     try:
         starter.start()
@@ -431,7 +431,7 @@ def test_t4_doctor_diagnoses_an_over_deadline_lock() -> None:
 # --------------------------------------------------------------------------- #
 
 
-def test_t5_today_sequence_stale_completion_leaves_reload_usable() -> None:
+def test_t5_today_sequence_stale_completion_leaves_reload_usable(actor_host) -> None:
     """§1's sequence against the gated world (review round 2).
 
     上线 -> a second start is refused while a lifecycle command holds the
@@ -446,7 +446,7 @@ def test_t5_today_sequence_stale_completion_leaves_reload_usable() -> None:
     victim = "x"
     launcher = _SpawnGatedLauncher(victim, gate_from=2)
     channels = ChannelConfiguration(gateways=(_gateway("y"), _gateway(victim)))
-    runtime = AdapterRuntime(launcher, channels, start_deadline_seconds=0.2)
+    runtime = AdapterRuntime(launcher, channels, start_deadline_seconds=0.2, actor_host=actor_host)
     try:
         # The healthy peer is desired so the tick's probe phase has work.
         assert runtime.start("y") is True
@@ -512,11 +512,11 @@ def test_t5_today_sequence_stale_completion_leaves_reload_usable() -> None:
 # --------------------------------------------------------------------------- #
 
 
-def test_t5b_reconcile_spawn_phase_respects_a_young_in_flight_start() -> None:
+def test_t5b_reconcile_spawn_phase_respects_a_young_in_flight_start(actor_host) -> None:
     victim = "x"
     launcher = _SpawnGatedLauncher(victim)
     channels = ChannelConfiguration(gateways=(_gateway("y"), _gateway(victim)))
-    runtime = AdapterRuntime(launcher, channels, start_deadline_seconds=60.0)
+    runtime = AdapterRuntime(launcher, channels, start_deadline_seconds=60.0, actor_host=actor_host)
     try:
         assert runtime.start("y") is True
         _wait_status(runtime, "y", online=True)
@@ -569,7 +569,7 @@ def test_t5b_reconcile_spawn_phase_respects_a_young_in_flight_start() -> None:
 
 
 def test_round4_spawn_gate_holds_even_for_an_overdue_looking_transition(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, actor_host,
 ) -> None:
     """The gate keys on possession only; expiry owns the age arithmetic.
 
@@ -586,7 +586,7 @@ def test_round4_spawn_gate_holds_even_for_an_overdue_looking_transition(
     victim = "x"
     launcher = _SpawnGatedLauncher(victim)
     channels = ChannelConfiguration(gateways=(_gateway("y"), _gateway(victim)))
-    runtime = AdapterRuntime(launcher, channels, start_deadline_seconds=60.0)
+    runtime = AdapterRuntime(launcher, channels, start_deadline_seconds=60.0, actor_host=actor_host)
     try:
         assert runtime.start("y") is True
         _wait_status(runtime, "y", online=True)

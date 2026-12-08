@@ -128,7 +128,7 @@ class FakeCollectionGateway:
 # Passive collection on the inbound path
 
 
-def _minimal_adapter(tmp_path: Path) -> tuple[LarkAdapter, LarkStateStore]:
+def _minimal_adapter(tmp_path: Path, actor_host) -> tuple[LarkAdapter, LarkStateStore]:
     state = LarkStateStore(tmp_path / "adapters.sqlite3", adapter="lark:main")
     lark = SimpleNamespace(
         bot_open_id=lambda: "ou_bot_self",
@@ -152,7 +152,7 @@ def _minimal_adapter(tmp_path: Path) -> tuple[LarkAdapter, LarkStateStore]:
         ),
         routes=routes,  # type: ignore[arg-type]
         channel_actor_id="adapter:lark:main",
-    )
+    actor_host=actor_host)
     return adapter, state
 
 
