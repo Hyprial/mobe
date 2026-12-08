@@ -1,4 +1,21 @@
 #!/usr/bin/env python3
+# S8b (2026-12-07, t1rd ruling A applied to the remaining runners): the 64
+# replayed liveliness actors on A and the liveliness actor on B were
+# interactive fixtures bound through the retired ``session.register``.  They
+# are now created agents started with ``agent start codex --headless`` on the
+# fake codex in ``complete`` mode.  An ``agent.attach`` identity would not do:
+# it declares no liveliness and lists ``offline``, while this scenario's
+# assertions need 64 + 1 ``online`` tokens replayed across the redial.  No
+# runner write uses their sessions, so none is captured.  Members start eight
+# at a time and the overall hang guard stays at 240 s.  Before KP-235's fix
+# every agent mutation re-read launch facts for every member, eight
+# concurrent starts met PORT_OVERLOADED, SUBMIT_OUTCOME_UNKNOWN or the CLI's
+# 30 s wait near member 42, and only serial starts under a 420 s guard
+# passed; with the fix the concurrent run passed 4/4 in 89-96 s.
+# B's restart now restores its started member, and ``mobe daemon status``
+# reports ``restoring: true`` without the ``zenoh`` block until that settles,
+# so the loopback check waits (bounded, 60 s) for restoring to end before it
+# reads the endpoints; a registered fixture actor was never restored.
 """E2E-021: OrgFS stays live across a v7 leased-roster Unix-slot redial."""
 
 from __future__ import annotations
@@ -27,7 +44,9 @@ from _daemon_runner import (  # noqa: E402
 )
 from _tailcat_isolation import local_topology_violations  # noqa: E402
 from _presence_trace import PresenceTrace
-from _orgfs_redial_fixture import LeasedUnixFixture, membership_params, scenario_root
+from _orgfs_redial_fixture import (
+    LeasedUnixFixture, install_member_harness, membership_params, scenario_root, start_members,
+)
 from mobe.core.edge.services.forwarding.policy import FORWARD_PROTOCOL_VERSION, ForwardingSidecarError
 
 SCENARIO = "E2E-021"
@@ -413,7 +432,8 @@ def _start_loopback(daemon: IsolatedDaemon) -> dict[str, Any]:
     if not launch_result_is_ready(result):
         raise AssertionError(f"daemon did not become ready: {result}")
     daemon.require_no_external_triggers()
-    status = daemon.ps()
+    status = _wait("the daemon to finish restoring its members", daemon.ps,
+                   lambda value: value.get("restoring") is not True, timeout=60)
     zenoh = status.get("zenoh")
     if not isinstance(zenoh, dict):
         raise AssertionError(f"daemon omitted zenoh status: {status}")
@@ -601,8 +621,9 @@ def _run() -> int:
             "orgfs-redial-b",
             listen=b_listen,
         )
-        _prepare_loopback(daemon_a)
-        _prepare_loopback(daemon_b)
+        for daemon in (daemon_a, daemon_b):
+            _prepare_loopback(daemon)
+            install_member_harness(daemon)
         daemon_a.env["MOBE_OWNER"] = "redial-a"
         daemon_b.env["MOBE_OWNER"] = "redial-b"
         daemon_a.env["MOBE_ZENOH_SLOT_POOL"] = "1"
@@ -645,20 +666,11 @@ def _run() -> int:
                 "--no-notify",
                 "--json",
             )
-            replay_actors: dict[str, str] = {}
-            for index in range(REPLAY_LIVELINESS_TOKENS):
-                name = f"orgfs-redial-local-{index:03d}"
-                workspace = root / "workspaces" / name
-                workspace.mkdir(parents=True, mode=0o700)
-                registered = daemon_a.request("session.register", {
-                    "actor": name, "sessionRef": f"e2e-021-local-liveliness-{index:03d}",
-                    "cwd": str(workspace), "command": ["e2e-local-liveliness-fixture"],
-                    "source": "e2e", "runtime": "e2e_interactive",
-                })
-                actor = registered.get("actor")
-                if not isinstance(actor, str) or not actor.startswith(f"agent:redial-a:{daemon_a.node_id}:a."):
-                    raise AssertionError(f"registration returned no official id: {registered}")
-                replay_actors[name] = actor
+            replay_actors = start_members(
+                daemon_a, root, [f"orgfs-redial-local-{index:03d}" for index in range(REPLAY_LIVELINESS_TOKENS)]
+            )
+            if not all(uri.startswith(f"agent:redial-a:{daemon_a.node_id}:a.") for uri in replay_actors.values()):
+                raise AssertionError(f"member creation returned no official id: {replay_actors}")
             expected_replays = set(replay_actors.values())
             listed = {row["actor"]: row["uri"] for row in daemon_a.command("agent", "list", "--json")["agents"]
                       if row.get("actor") in replay_actors}
@@ -682,25 +694,9 @@ def _run() -> int:
             if len(_events(daemon_a, "zenoh.forwarding.redialed")) != redials_before_fill:
                 raise AssertionError("binding inside the fixed pool unexpectedly redialed")
             daemon_b.command("agent", "create", "--name", DRIVER, "--json")
-            workspace = root / "workspaces" / LIVELINESS_ACTOR
-            workspace.mkdir(parents=True, mode=0o700)
-            daemon_b.command("agent", "create", "--name", LIVELINESS_ACTOR, "--cwd", str(workspace), "--json")
-            registered = daemon_b.request(
-                "session.register",
-                {
-                    "actor": _actor_uri(daemon_b, LIVELINESS_ACTOR),
-                    "sessionRef": "e2e-021-liveliness",
-                    "cwd": str(workspace),
-                    "command": ["e2e-liveliness-fixture"],
-                    "source": "e2e",
-                    "runtime": "e2e_interactive",
-                },
-            )
-            live_actor = registered.get("actor")
-            if not isinstance(live_actor, str):
-                raise AssertionError(
-                    f"liveliness registration has no actor: {registered}"
-                )
+            live_actor = start_members(daemon_b, root, [LIVELINESS_ACTOR])[LIVELINESS_ACTOR]
+            if live_actor != _actor_uri(daemon_b, LIVELINESS_ACTOR):
+                raise AssertionError(f"liveliness member has no official id: {live_actor}")
             _wait(
                 "mutual product-visible host discovery",
                 lambda: (

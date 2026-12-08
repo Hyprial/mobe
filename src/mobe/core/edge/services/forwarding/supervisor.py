@@ -35,6 +35,7 @@ from .controller import (
 from .policy import (
     ADMISSION_KEYS,
     ForwardingSidecarError,
+    sidecar_exposure,
 )
 
 
@@ -292,6 +293,7 @@ class ForwardingSidecarSupervisor:
         jitter_source: Callable[[], float] = random.random,
         own_io: bool = False,
         desired_exposures: Callable[[], Sequence[Mapping[str, object]]] | None = None,
+        desired_mobile_exposure: Callable[[], tuple[int, str] | None] | None = None,
         slots: Callable[[], tuple[str, ...]] | None = None,
         slot_transport: str = "unix",
         on_slots_reported: Callable[[tuple[str, ...]], None] | None = None,
@@ -321,6 +323,7 @@ class ForwardingSidecarSupervisor:
         self._state_owner_closed = False
         self._closing_backend: ForwardingEndpoints | None = None
         self._desired_exposures = desired_exposures or (lambda: ())
+        self._desired_mobile_exposure = desired_mobile_exposure or (lambda: None)
         self._slots = slots
         self._slot_transport = slot_transport
         self._on_slots_reported = on_slots_reported
@@ -424,6 +427,39 @@ class ForwardingSidecarSupervisor:
 
     def unexpose(self, port: int) -> None:
         self._exposure_control().unexpose(port)
+
+    @property
+    def mobile_expose_capable(self) -> bool:
+        backend = self.endpoints()
+        if backend is None:
+            return False
+        return getattr(backend.controller, "mobile_expose_capable", False) is True
+
+    @property
+    def mobile_exposed_port(self) -> int | None:
+        backend = self.endpoints()
+        if backend is None:
+            return None
+        value = getattr(backend.controller, "mobile_exposed_port", None)
+        return value if type(value) is int else None
+
+    def mobile_expose(self, port: int, target: str) -> dict[str, object]:
+        backend = self.endpoints()
+        if backend is None:
+            raise ForwardingSidecarError(
+                "forwarding sidecar is not running",
+                code="FORWARDING_UNAVAILABLE",
+            )
+        return backend.controller.mobile_expose(port, target)
+
+    def mobile_unexpose(self, port: int) -> None:
+        backend = self.endpoints()
+        if backend is None:
+            raise ForwardingSidecarError(
+                "forwarding sidecar is not running",
+                code="FORWARDING_UNAVAILABLE",
+            )
+        backend.controller.mobile_unexpose(port)
 
     def peer_key(self, address: str) -> dict[str, object]:
         backend = self.endpoints()
@@ -786,12 +822,38 @@ class ForwardingSidecarSupervisor:
                 # A single exposure the sidecar refuses is logged and skipped;
                 # it must not stop peer forwarding from starting.
                 try:
-                    exposure_control.expose(exposure, admission=ADMISSION_KEYS, keys=())
+                    exposure_control.expose(
+                        sidecar_exposure(exposure), admission=ADMISSION_KEYS, keys=()
+                    )
                 except ForwardingSidecarError as error:
                     self._event_log(
                         "error",
                         "network.exposure.rejected",
                         port=exposure.get("port"),
+                        detail=str(error)[:500],
+                    )
+            try:
+                mobile_desired = self._desired_mobile_exposure()
+            except Exception as error:
+                self._event_log(
+                    "warn",
+                    "network.mobile_exposure.resolve_failed",
+                    errorType=type(error).__name__,
+                    detail=str(error)[:500],
+                )
+                mobile_desired = None
+            if (
+                mobile_desired is not None
+                and getattr(controller, "mobile_expose_capable", False) is True
+            ):
+                mobile_port, mobile_target = mobile_desired
+                try:
+                    controller.mobile_expose(mobile_port, mobile_target)
+                except ForwardingSidecarError as error:
+                    self._event_log(
+                        "warn",
+                        "network.mobile_exposure.rejected",
+                        port=mobile_port,
                         detail=str(error)[:500],
                     )
         except Exception as error:  # noqa: BLE001 - visible no-fallback path

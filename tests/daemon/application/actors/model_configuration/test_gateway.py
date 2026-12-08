@@ -143,6 +143,28 @@ def test_worker_composition_prepares_exact_logical_model(setup, gateway, tmp_pat
     assert launch.native_auth_launch is None
 
 
+def test_adopt_committed_selection_offline_then_use_normal_launch_gate(gateway):
+    runtime, models, provider, selection = gateway
+    provider.models = None
+    snapshot = runtime.adopt_committed_selection(
+        runtime.agent_id, runtime.member, selection.model, harness="pi",
+        operation_id="land", expected_binding=0, expected_cell=1,
+    )
+    binding = runtime.active_status().binding
+    assert snapshot == {"bindingRef": binding.binding_ref, "bindingRevision": 1}
+    assert binding.configuration.model == selection.model
+    assert provider.lookups == 0
+    with pytest.raises(DaemonRequestError) as failed:
+        models.prepare_launch(runtime, binding.binding_ref, 1, resume_model=selection.model)
+    assert failed.value.code == "SERVICE_UNAVAILABLE"
+    with pytest.raises(DaemonRequestError) as stale:
+        runtime.adopt_committed_selection(
+            runtime.agent_id, runtime.member, selection.model, harness="pi",
+            operation_id="another", expected_binding=0, expected_cell=1,
+        )
+    assert stale.value.code == "MODEL_CONFIGURATION_CONFLICT"
+
+
 def test_saved_logical_binding_alone_has_no_worker_launch_intent(setup, gateway, tmp_path):
     from mobe.core.app.application.model_binding.facts import launch_row
 

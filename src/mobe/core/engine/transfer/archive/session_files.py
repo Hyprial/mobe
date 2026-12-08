@@ -182,10 +182,10 @@ def pi_session_file(agent_dir: Path, cwd: str, session_ref: str) -> Path:
     """
 
     session_dir = Path(agent_dir) / "sessions" / pi_session_dir_name(cwd)
-    return _pi_session_file_in_dir(session_dir, session_ref)
+    return pi_session_file_in_dir(session_dir, session_ref)
 
 
-def _pi_session_file_in_dir(session_dir: Path, session_ref: str) -> Path:
+def pi_session_file_in_dir(session_dir: Path, session_ref: str) -> Path:
     # Deferred import: mobe.harnesses re-enters mobe.daemon at package load,
     # so this module (imported by daemon.application) must not touch the
     # harnesses package at top level.  pi_session itself is pure `re`.
@@ -399,7 +399,7 @@ def locate_session_file(
         return claude_session_file(config_home or Path(home) / ".claude", cwd, session_ref)
     if harness == "pi":
         if session_root is not None:
-            return _pi_session_file_in_dir(session_root, session_ref)
+            return pi_session_file_in_dir(session_root, session_ref)
         return pi_session_file(Path(home) / ".pi" / "agent", cwd, session_ref)
     if harness == "codex":
         if session_root is not None:

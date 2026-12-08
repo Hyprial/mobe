@@ -109,6 +109,7 @@ def test_every_declared_name_belongs_to_an_explicit_migrated_family() -> None:
         "log",
         "management",
         "message",
+        "mobile",
         "network",
         "onboarding",
         "org",

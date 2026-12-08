@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from mobe.core.domain.cells.service_grants import ExposureRef
 from mobe.core.domain.cells.kinds.org.network.create.sub_org import effective_tailnet_id
 from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
 from mobe.core.domain.cells.kinds.org.network.state import add_left_org, read_left_orgs
@@ -107,7 +108,7 @@ def test_ineligible_source_stops_contributing_to_inherited_tailnet_admission(tmp
             home=tmp_path,
             owner=ALICE_NODE.owner,
             local_device_id=ALICE_NODE.device_id,
-            exposed_ports=lambda: frozenset({PORT}),
+            lookup_exposure=lambda port: ExposureRef(port) if port == PORT else None,
             now_ms=lambda: NOW_MS,
         )
 

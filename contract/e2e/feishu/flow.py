@@ -1,3 +1,9 @@
+# Decision notes (S8b, 2026-12-07, t1rd ruling A applied to the remaining runners):
+# - A16 sends ``--from`` the outbound sender's verified id address (its
+#   ``MOBE_WORKER_ACTOR``), not its display name.  The CLI accepts a session's
+#   claim only as that address or its id segment; the name is mutable display
+#   data, and on dev the name form was already refused
+#   ``PAC_PRINCIPAL_UNVERIFIED`` under the retired registration too.
 """E2E-004 flow; explicit callbacks keep entrypoint seams live."""
 
 from __future__ import annotations
@@ -573,7 +579,7 @@ def run_contract(*, _ports: FlowPorts) -> int:
                 "message",
                 "send",
                 "--from",
-                _ports.OUTBOUND_SENDER,
+                outbound_environment["MOBE_WORKER_ACTOR"],
                 "--to",
                 outbound_environment["E2E_OUTBOUND_USER_TARGET"],
                 "--summary",

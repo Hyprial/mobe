@@ -34,7 +34,9 @@ What counts as a new inline comment (rules are fixed and covered by
   ``# pylint:``, ``# nosec``, ``# yapf:``, ``# mypy:``, ``# coverage:``,
   ``// eslint-disable...``, ``// @ts-ignore``, ``// prettier-ignore``,
   ``// biome-ignore``, ``// rustfmt::skip``, ``//go:build``, ``//go:generate``,
-  ``//go:embed``, ``//nolint``, ``/* istanbul ignore */`` and similar.
+  ``//go:embed``, ``//nolint``, ``/* istanbul ignore */`` and similar. Go also
+  exempts only a syntactically valid ``//export <identifier>`` cgo directive
+  and the exact ``//go:noinline`` compiler directive.
 
 This file follows its own rule: the explanation is this docstring; the code
 carries no inline comments.
@@ -438,6 +440,11 @@ def _comments_for(text: str, language: str) -> dict[int, str]:
 
 
 def _directive_text(comment: str, language: str) -> str | None:
+    if language == "go" and (
+        re.fullmatch(r"//export [A-Za-z_][A-Za-z0-9_]*", comment.strip())
+        or re.fullmatch(r"//go:noinline", comment.strip())
+    ):
+        return None
     if language in HASH_LANGUAGES:
         body = comment.lstrip("#").strip()
         lowered = body.lower()
