@@ -53216,6 +53216,8 @@
                         "user": "user:bob@example"
                       },
                       "org": "group-mobe-dev",
+                      "short": null,
+                      "shortLinkReason": "SHORT_LINK_NOT_LOGGED_IN",
                       "spaceId": "space-mobe-dev",
                       "user": "user:bob@example"
                     }
@@ -53301,6 +53303,36 @@
                       "minLength": 1,
                       "type": "string"
                     },
+                    "short": {
+                      "minLength": 1,
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "shortLinkReason": {
+                      "enum": [
+                        null,
+                        "SHORT_LINK_NOT_LOGGED_IN",
+                        "SHORT_LINK_RELOGIN_REQUIRED",
+                        "SHORT_LINK_TIMEOUT",
+                        "SHORT_LINK_TOO_LARGE",
+                        "SHORT_LINK_TARGET_MISMATCH",
+                        "SHORT_LINK_REDIRECT_REFUSED",
+                        "SHORT_LINK_FAILED",
+                        "SHORT_LINK_REFUSED",
+                        "SHORT_LINK_UNREACHABLE",
+                        "SHORT_LINK_INVALID_ANSWER",
+                        "SHORT_LINK_IDENTITY_BUSY",
+                        "SHORT_LINK_ISSUER_UNAVAILABLE",
+                        "SHORT_LINK_ISSUER_MISMATCH",
+                        "SHORT_LINK_IDENTITY_CHANGED"
+                      ],
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "spaceId": {
                       "minLength": 1,
                       "type": "string"
@@ -53321,7 +53353,9 @@
                     "invite",
                     "expiresAt",
                     "member",
-                    "aclMember"
+                    "aclMember",
+                    "short",
+                    "shortLinkReason"
                   ],
                   "type": "object"
                 }
@@ -53658,6 +53692,8 @@
                 "user": "user:bob@example"
               },
               "org": "group-mobe-dev",
+              "short": null,
+              "shortLinkReason": "SHORT_LINK_NOT_LOGGED_IN",
               "spaceId": "space-mobe-dev",
               "user": "user:bob@example"
             }
@@ -129674,6 +129710,36 @@
             "minLength": 1,
             "type": "string"
           },
+          "short": {
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "shortLinkReason": {
+            "enum": [
+              null,
+              "SHORT_LINK_NOT_LOGGED_IN",
+              "SHORT_LINK_RELOGIN_REQUIRED",
+              "SHORT_LINK_TIMEOUT",
+              "SHORT_LINK_TOO_LARGE",
+              "SHORT_LINK_TARGET_MISMATCH",
+              "SHORT_LINK_REDIRECT_REFUSED",
+              "SHORT_LINK_FAILED",
+              "SHORT_LINK_REFUSED",
+              "SHORT_LINK_UNREACHABLE",
+              "SHORT_LINK_INVALID_ANSWER",
+              "SHORT_LINK_IDENTITY_BUSY",
+              "SHORT_LINK_ISSUER_UNAVAILABLE",
+              "SHORT_LINK_ISSUER_MISMATCH",
+              "SHORT_LINK_IDENTITY_CHANGED"
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "spaceId": {
             "minLength": 1,
             "type": "string"
@@ -129694,7 +129760,9 @@
           "invite",
           "expiresAt",
           "member",
-          "aclMember"
+          "aclMember",
+          "short",
+          "shortLinkReason"
         ],
         "type": "object"
       },
@@ -129729,6 +129797,8 @@
               "user": "user:bob@example"
             },
             "org": "group-mobe-dev",
+            "short": null,
+            "shortLinkReason": "SHORT_LINK_NOT_LOGGED_IN",
             "spaceId": "space-mobe-dev",
             "user": "user:bob@example"
           }

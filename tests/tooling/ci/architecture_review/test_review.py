@@ -278,6 +278,8 @@ def test_incomplete_diff_publishes_an_actionable_unwaivable_result(monkeypatch, 
     else:
         assert 'split the PR' in report['summary']
         assert str(review.LIMIT) in report['summary']
+        assert 'intg/' in report['summary']
+        assert 'previous branch' not in report['summary']
         label = 'Patch exceeds budget' if problem == 'oversized-file' else 'Patch contribution'
         assert len(report['findings']) == len(files)
         for file, finding in zip(files, report['findings'], strict=True):

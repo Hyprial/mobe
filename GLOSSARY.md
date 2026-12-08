@@ -87,6 +87,7 @@ docs/design/cell-thread-conversation-model-2026-11-03.md（11-03 的原始设计
 | teleport | 源 daemon 经 Zenoh 迁移 agent home、所选会话、已提交的逻辑模型 ID 与执行主体绑定的 routine；目标持久化停止态后确认，源端才删除 agent，凭据留在源端 | 将取代 `agent move`、`agent transfer` 命令及 `transfer.*` request；不是网络 `TransportSession`，不是本地 `agent home migrate` | docs/design/agent-teleport-handoff.md |
 | mobile binding | 本机 owner 经显式配对确认后授予单个移动客户端 installation（以派生隧道公钥 `clientPublic` 标识）的 host 级设备准入记录与独立 Bearer 凭据哈希；存于本机 `<mobe home>/state/mobile-access.json`，撤销单条 binding 不影响本机登录与其他设备 | 与 `model binding`、`platform binding`、`service grant` 不同：它是单台 host 对 owner 自己移动端的入口准入，不是模型配置、IM 路由或跨成员 OrgFS 服务授权 | src/mobe/core/edge/api/request_catalog/mobile/ |
 | targetHost | 移动访问标识一台特定 PC host 身份的稳定派生 ID（由 `ownerUid` 与转发 `serverPublic` 经 SHA-256 + base32 派生，`h.<26 位>`），用于绑定引介码、配对码、游标与本地写账本作用域 | 不等于网络主机名、`node_id` 或 Tailcat `address`；owner 变更或转发密钥轮换都会产生新的 `targetHost` | src/mobe/core/edge/api/request_catalog/mobile/codec.py |
+| 短链 / `shortLinkReason` | 邀请短链：daemon 在 `org.invite` 时用本机登录刷新一次 access token，把长邀请链接 POST 给短链服务换来的 https 短 URL，写在应答的 `short` 字段；拿不到时 `short` 为 null，`shortLinkReason` 给出 14 个固定原因码之一（`SHORT_LINK_*`） | 短链本身也是凭据（私发，勿贴群）；拿不到短链不是错误，长链接照常返回；CLI 不再自己换短链（⑤ L1，KP-275） | contract/wire/org-invite-short-link.md |
 
 ## 组织与会话模型（2026-11-03）
 
@@ -166,3 +167,5 @@ cell 是实体如何组织，PAC 是任务如何运行（见「产品与架构�
 | 失联韧性 | 工作原则：任何关键信息不得只存在于消息通道或某人记忆里，必须落仓库 | 本仓库协作方式的第一原则 | AGENTS.md、ROADMAP.md、design.md |
 | uv 强制 | 仓内 Python 一律 `uv run`，裸 python 会被 hook 改写 | Claude/Codex 双 harness 生效 | .agents/hooks/ |
 | 五桶 | docs/{design,guides,reference,domains,evidence}（收拢目标） | 证据归 docs/notes/（WORM） | 重构方案 §5.3 |
+| 集成分支（`intg/<line>`） | 一条工作线的集成分支：从当前 origin/dev 切出，由线主维护，线内的层在本地门（焦点测试 + 静态门）通过后由线主直接合入，不等公开 CI | 不是 stacked PR 的某一层，也不是 `release/v<版本>`；`dev` 仍是唯一集成主线，层的改动只经节点 PR 进入 dev | AGENTS.md、.agents/skills/intg-workflow/SKILL.md |
+| 节点 PR | `intg/<line>` → dev 的 PR，只在线的里程碑完成、别的线要依赖它或发版切点时开；跑完整 CI 后由协调者合入，手写 diff 须在架构评审预算内（超了拆成几个节点） | 不是每层一个 PR；base 为 `intg/*` 或 feature 分支的 PR 不跑公开 CI，不算节点 PR | AGENTS.md、.agents/skills/intg-workflow/SKILL.md |
