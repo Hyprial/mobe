@@ -142,8 +142,6 @@ from mobe.kernel.interface import (
 
     daemon_request as daemon_request,
     daemon_request_once as daemon_request_once,
-    daemon_request_declarations as daemon_request_declarations,
-    daemon_request_examples as daemon_request_examples,
     RequestCancellation as RequestCancellation,
     current_request_cancellation as current_request_cancellation,
     request_cancellation as request_cancellation,
@@ -333,6 +331,8 @@ if TYPE_CHECKING:
         ActorEngine as ActorEngine,
         ActorEngineConfig as ActorEngineConfig,
         ActorEvent as ActorEvent,
+        daemon_request_declarations as daemon_request_declarations,
+        daemon_request_examples as daemon_request_examples,
         ActorEventKind as ActorEventKind,
         ActorHandle as ActorHandle,
         ActorHost as ActorHost,

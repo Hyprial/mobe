@@ -11,6 +11,9 @@
 #   re-exports daemon_request_declarations and daemon_request_examples, the
 #   packaged projection of the Daemon Request contract that the HTTP request
 #   entry and GUI admission read instead of the daemon's method registry.
+#   They are lazy entries of _ENGINE_AND_HOOK_EXPORTS, not module-level
+#   imports: an eager import adds the projection reader to every kernel import
+#   and grows the committed post-install import surface (2026-12-08).
 """Explicit shared contracts and primitives for the five-domain architecture."""
 
 from typing import TYPE_CHECKING
@@ -103,10 +106,6 @@ from mobe.kernel.impl.contracts.daemon.legacy_error_codes import (
     is_declared_error_code,
 )
 from mobe.kernel.impl.contracts.daemon.http_params import project_http_params_schema
-from mobe.kernel.impl.contracts.daemon.request_declarations import (
-    daemon_request_declarations,
-    daemon_request_examples,
-)
 from mobe.kernel.impl.contracts.daemon.method_spec import (
     HttpBinding,
     HttpIdentityMode,
@@ -844,6 +843,8 @@ if TYPE_CHECKING:
     from mobe.kernel.impl.hooks import turn_event_payload as turn_event_payload
     from mobe.kernel.impl.hooks import usage_refreshed_payload as usage_refreshed_payload
     from mobe.kernel.impl.hooks import worker_cleanup_complete_event_payload as worker_cleanup_complete_event_payload
+    from mobe.kernel.impl.contracts.daemon.request_declarations import daemon_request_declarations as daemon_request_declarations
+    from mobe.kernel.impl.contracts.daemon.request_declarations import daemon_request_examples as daemon_request_examples
 
 _ENGINE_AND_HOOK_EXPORTS = {
     'ActorEvent': ('mobe.core.engine', 'ActorEvent'),
@@ -897,6 +898,8 @@ _ENGINE_AND_HOOK_EXPORTS = {
     'turn_event_payload': ('mobe.kernel.impl.hooks', 'turn_event_payload'),
     'usage_refreshed_payload': ('mobe.kernel.impl.hooks', 'usage_refreshed_payload'),
     'worker_cleanup_complete_event_payload': ('mobe.kernel.impl.hooks', 'worker_cleanup_complete_event_payload'),
+    'daemon_request_declarations': ('mobe.kernel.impl.contracts.daemon.request_declarations', 'daemon_request_declarations'),
+    'daemon_request_examples': ('mobe.kernel.impl.contracts.daemon.request_declarations', 'daemon_request_examples'),
 }
 
 
