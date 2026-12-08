@@ -1562,337 +1562,747 @@ recordings:
   - id: alice
     viewer: Alice
     duration_s: 84
+    file: mobe-Alice-群聊与动态-逐条对话版.mp4
+    sha256: ea1e51aa4056648b5ab1a6095a203d027623a2b348adbdc825f3afd3e193af74
+    prototype_sha256: f6fd2adfba1a82858bb178757387b43d2aa7a74324abe9215cb4f55c251537b3
+    adapter_sha256: 076d159ff3f1788127c04d9d71a6b21c191b7cedc0faeeb8e8e5a95770e6a67a
+    scene_sha256: 2ce64c862c165375042fbd8e48e1202b65887c8326661bd81b35a3cfd2da0da6
     observed_ids:
-      recap_id: seed:design:11
-      post_id: p1796707442464
-      reply_id: msg:mxe98jrs:1
-      group_reply_id: msg:mxe98jrs:1
+      alice_message_id: msg:mxeakv4s:1
+      research_message_id: scene:take-1:research
+      code_message_id: scene:take-1:code
+      zhou_message_id: scene:take-1:zhou
+      recap_id: scene:take-1:recap
+      post_id: p1796709752298
+      reply_id: msg:mxeam2ca:2
+      group_reply_id: msg:mxeam2ca:2
     pages:
-      alice: ''
+      alice: OUTPUT.html?sceneRun=take-1
     setup_steps:
-    - type: click
-      selector: button:has-text("加入 / 创建组织")
-    - type: type
-      selector: '[role=dialog] input[placeholder="例如 Hyprial"]'
-      text: Hyprial
+    - type: navigate
+      url: OUTPUT.html?sceneRun=take-1
+      purpose: 录制适配预置Hyprial并清空本轮群聊；不修改正式原型
     - type: click
       role: button
-      name: 创建组织
-    - type: click
-      role: button
-      name: 和 mobe 对话
-    - type: wait
-      ms: 2800
-    file: mobe-Alice-群聊与动态.mp4
-    sha256: 5224c1883afd945ceaf5a3fd165000430ba719cd88a8f1b23192866f3f9facd5
+      namePattern: ^设计评审群
+    - type: assert
+      semantic: 空场前置
+      condition: MobeDemoScene.status().messages.length === 0 and next === alice
+    delivery_kind: scripted local recording adapter; no live model or human service
+    time_basis: First actual browser frame; continuous final MP4; no cuts or speed changes
     scenes:
     - id: alice-01
+      start_s: 0
+      duration_s: 3
+      story: 空白设计评审群与动机
       events:
       - H01
-      start_s: 0.05
-      duration_s: 5
-      caption_duration_s: 5
-      story: 组织已加入，个人助手起步
-      caption: Alice 已加入 Hyprial。
+      caption: 'Alice 想比较
+
+        架构和成本。'
+      caption_start_s: 0
+      caption_end_s: 3
+      steps: []
+      caption_duration_s: 3
+      observations:
+      - at_s: 0.0433
+        action: recording.start
+        actor: Alice
     - id: alice-02
+      start_s: 3
+      duration_s: 5
+      story: Alice真实输入首问
       events:
       - H01
-      start_s: 5.0
-      duration_s: 7
-      caption_duration_s: 5
-      story: 打开设计评审群，展示同一轮讨论
-      caption: 进入设计评审群。
+      caption: ''
+      caption_start_s: null
+      caption_end_s: null
+      steps:
+      - type: click
+        role: textbox
+        name: 发消息
+        event: alice.input.focus
+      - type: type
+        role: textbox
+        name: 发消息
+        text: '@Research 把 memory 架构的对比发到群里，@Code 看看实现成本。'
+        event: alice.input.start
+      caption_duration_s: 0
+      observations:
+      - at_s: 3.0033
+        end_s: 3.039
+        action: alice.input.focus
+        actor: Alice
+        pixel_bbox:
+          x: 786
+          y: 1014
+          width: 600
+          height: 40
+        position:
+          x: 1086
+          y: 1034
+      - at_s: 3.0393
+        action: alice.input.start
+        actor: Alice
+        text: '@Research 把 memory 架构的对比发到群里，@Code 看看实现成本。'
+        pixel_bbox:
+          x: 786
+          y: 1014
+          width: 600
+          height: 40
+        position:
+          x: 1086
+          y: 1034
+      - at_s: 6.0947
+        action: alice.input.end
+        actor: Alice
+        text: '@Research 把 memory 架构的对比发到群里，@Code 看看实现成本。'
+        pixel_bbox:
+          x: 786
+          y: 1014
+          width: 600
+          height: 40
+        position:
+          x: 1086
+          y: 1034
+    - id: alice-03
+      start_s: 8
+      duration_s: 6
+      story: Alice发送并展示第一条消息
+      events:
+      - H01
+      caption: ''
+      caption_start_s: null
+      caption_end_s: null
       steps:
       - type: click
         role: button
-        namePattern: ^设计评审群
-      - type: scroll
-        x: 1450
-        y: 800
-        delta_y: 360
+        name: 发送
+        event: alice.send
+      caption_duration_s: 0
       observations:
-      - at_s: 5.01
-        action: click
-        actor: alice
-      - at_s: 5.04
-        action: scroll
-        actor: alice
-    - id: alice-03
-      events:
-      - H01
-      start_s: 12.0
-      duration_s: 7
-      caption_duration_s: 5
-      story: 指向 Alice 提问
-      caption: 'Alice 请助手
-
-        比较架构和成本。'
-      steps:
-      - type: point
-        selector: .chat-msg:has-text("@Research 把 memory 架构的对比发到群里，@Code 看看实现成本。")
-      observations:
-      - at_s: 12.01
-        action: point
-        actor: alice
+      - at_s: 8.0033
+        end_s: 8.0417
+        action: alice.send
+        actor: Alice
+        pixel_bbox:
+          x: 1442
+          y: 1014
+          width: 40
+          height: 40
+        position:
+          x: 1462
+          y: 1034
+      - at_s: 8.0433
+        action: alice.message.visible
+        actor: Alice
+        object_id: msg:mxeakv4s:1
+        pixel_bbox:
+          x: 750
+          y: 76
+          width: 720
+          height: 76
+        position:
+          x: 1110
+          y: 114
     - id: alice-04
-      events:
-      - H01
-      start_s: 19.0
+      start_s: 14
       duration_s: 7
-      caption_duration_s: 5
-      story: 指向 Research 建议
-      caption: 'Research 给出
-
-        memory 架构建议。'
+      story: Research建议抵达并停留阅读
+      events:
+      - H01
+      caption: ''
+      caption_start_s: null
+      caption_end_s: null
       steps:
-      - type: point
-        selector: .chat-msg:has-text("三类架构已整理：shared blackboard、per-agent memory、分层 memory。小团队建议 per-agent + 共享 blackboard。")
+      - type: adapter.deliver
+        api: window.MobeDemoScene.deliver
+        arg: research
+        selector: .chat-msg[data-message-id="${research_message_id}"]
+        event: research.arrived
+      caption_duration_s: 0
       observations:
-      - at_s: 19.01
-        action: point
-        actor: alice
+      - at_s: 14.0006
+        action: adapter.deliver.start
+        actor: recording-adapter
+        selector_semantics: research
+      - at_s: 14.0197
+        action: research.arrived
+        actor: Research
+        object_id: scene:take-1:research
+        selector_semantics: research
+        pixel_bbox:
+          x: 750
+          y: 172
+          width: 720
+          height: 99.1875
+        position:
+          x: 1110
+          y: 221.59375
     - id: alice-05
+      start_s: 21
+      duration_s: 7
+      story: Code工期抵达并停留阅读
       events:
       - H01
-      start_s: 26.0
-      duration_s: 6
-      caption_duration_s: 5
-      story: 指向 Code 工期
-      caption: Code 估算要两天。
+      caption: ''
+      caption_start_s: null
+      caption_end_s: null
       steps:
-      - type: point
-        selector: .chat-msg:has-text("实现成本可控，blackboard 用 Postgres 一张表就够，预计 2 天。")
+      - type: adapter.deliver
+        api: window.MobeDemoScene.deliver
+        arg: code
+        selector: .chat-msg[data-message-id="${code_message_id}"]
+        event: code.arrived
+      caption_duration_s: 0
       observations:
-      - at_s: 26.01
-        action: point
-        actor: alice
+      - at_s: 21.0016
+        action: adapter.deliver.start
+        actor: recording-adapter
+        selector_semantics: code
+      - at_s: 21.0361
+        action: code.arrived
+        actor: Code
+        object_id: scene:take-1:code
+        selector_semantics: code
+        pixel_bbox:
+          x: 750
+          y: 291.1875
+          width: 720
+          height: 75.1875
+        position:
+          x: 1110
+          y: 328.78125
     - id: alice-06
+      start_s: 28
+      duration_s: 6
+      story: 小周安排抵达并停留阅读
       events:
       - H01
-      start_s: 32.0
-      duration_s: 5
-      caption_duration_s: 5
-      story: 指向小周安排
-      caption: 小周约明早看原型。
+      caption: ''
+      caption_start_s: null
+      caption_end_s: null
       steps:
-      - type: point
-        selector: .chat-msg:has-text("可以，明天上午过一下原型。")
+      - type: adapter.deliver
+        api: window.MobeDemoScene.deliver
+        arg: zhou
+        selector: .chat-msg[data-message-id="${zhou_message_id}"]
+        event: zhou.arrived
+      caption_duration_s: 0
       observations:
-      - at_s: 32.01
-        action: point
-        actor: alice
+      - at_s: 28.0011
+        action: adapter.deliver.start
+        actor: recording-adapter
+        selector_semantics: zhou
+      - at_s: 28.0358
+        action: zhou.arrived
+        actor: 小周
+        object_id: scene:take-1:zhou
+        selector_semantics: zhou
+        pixel_bbox:
+          x: 750
+          y: 386.375
+          width: 720
+          height: 75.1875
+        position:
+          x: 1110
+          y: 423.96875
     - id: alice-07
+      start_s: 34
+      duration_s: 9
+      story: 小结最后出现；再点击卡内发布
       events:
       - H02
       - H04
-      start_s: 37.0
-      duration_s: 6
-      caption_duration_s: 5
-      story: 目标小结、标签及真实分享按钮；点击发布
-      caption: '从这张小结
+      caption: '把讨论的小结
 
         分享到动态。'
+      caption_start_s: 37
+      caption_end_s: 42
       steps:
-      - type: point
-        selector: .chat-msg[data-message-id="seed:design:11"]
+      - type: adapter.deliver
+        api: window.MobeDemoScene.deliver
+        arg: recap
+        event: recap.arrived
       - type: click
-        selector: .chat-msg[data-message-id="seed:design:11"] button:has-text("分享到动态")
-      - type: visible
-        selector: .chat-msg[data-message-id="seed:design:11"] button:has-text("查看动态")
-      observations:
-      - at_s: 37.01
-        action: point
-        actor: alice
-      - at_s: 37.4
-        action: click
-        actor: alice
-      - at_s: 37.44
-        action: visible
-        actor: alice
-    - id: alice-08
-      events:
-      - H04
-      - H08
-      start_s: 43.0
-      duration_s: 6
+        selector: .chat-msg[data-message-id="${recap_id}"] button:has-text("分享到动态")
+        event: post.publish
       caption_duration_s: 5
-      story: 发布后原卡状态；查看同一动态
+      observations:
+      - at_s: 34.0013
+        action: adapter.deliver.start
+        actor: recording-adapter
+        selector_semantics: recap
+      - at_s: 34.036
+        action: recap.arrived
+        actor: Research
+        object_id: scene:take-1:recap
+        selector_semantics: recap
+        pixel_bbox:
+          x: 750
+          y: 481.5625
+          width: 720
+          height: 147.921875
+        position:
+          x: 1110
+          y: 555.5234375
+      - at_s: 37.0046
+        end_s: 37.047
+        action: post.publish
+        actor: Alice
+        pixel_bbox:
+          x: 1355
+          y: 555.484375
+          width: 103
+          height: 36
+        position:
+          x: 1406.5
+          y: 573.484375
+      - at_s: 37.0484
+        action: post.publish.complete
+        actor: Alice
+        pixel_bbox:
+          x: 750
+          y: 481.5625
+          width: 720
+          height: 147.921875
+        position:
+          x: 1110
+          y: 555.5234375
+    - id: alice-08
+      start_s: 43
+      duration_s: 6
+      story: 从原卡打开真实动态
+      events:
+      - H08
       caption: '从原卡查看
 
-        对应的动态。'
+        这条动态。'
+      caption_start_s: 43
+      caption_end_s: 48
       steps:
       - type: click
-        selector: .chat-msg[data-message-id="seed:design:11"] button:has-text("查看动态")
-      - type: visible
-        selector: article[data-post-id]:has-text("群里对齐了 memory 架构：per-agent + 共享 blackboard")
-      - type: identify
-        selector: article[data-post-id]:has-text("群里对齐了 memory 架构：per-agent + 共享 blackboard")
-        attr: data-post-id
-        key: post_id
-      - type: visible
-        selector: article[data-post-id]:has-text("群里对齐了 memory 架构：per-agent + 共享 blackboard") button[aria-label="分享"]
+        selector: .chat-msg[data-message-id="${recap_id}"] button:has-text("查看动态")
+        event: feed.open_from_recap
+      caption_duration_s: 5
       observations:
-      - at_s: 43.01
-        action: click
-        actor: alice
-      - at_s: 43.05
-        action: visible
-        actor: alice
-      - at_s: 43.05
-        action: identify
-        actor: alice
-      - at_s: 43.06
-        action: visible
-        actor: alice
+      - at_s: 43.0049
+        end_s: 43.0661
+        action: feed.open_from_recap
+        actor: Alice
+        pixel_bbox:
+          x: 1367
+          y: 555.484375
+          width: 91
+          height: 36
+        position:
+          x: 1412.5
+          y: 573.484375
+      - at_s: 43.0741
+        action: post.visible
+        actor: Alice
+        object_id: p1796709752298
+        pixel_bbox:
+          x: 742
+          y: 63
+          width: 736
+          height: 163.390625
+        position:
+          x: 1110
+          y: 144.6953125
     - id: alice-09
-      events:
-      - H08
-      - H10
-      start_s: 49.0
+      start_s: 49
       duration_s: 7
-      caption_duration_s: 5
-      story: 在目标帖展开输入；拍到来源小结引用
-      caption: '发送前先看
+      story: 展开评论，引用可见
+      events:
+      - H10
+      caption: 'Alice 接着这张
 
-        引用的小结。'
+        小结提问。'
+      caption_start_s: 49
+      caption_end_s: 54
       steps:
       - type: click
-        selector: article[data-post-id]:has-text("群里对齐了 memory 架构：per-agent + 共享 blackboard") button[aria-label="评论"]
+        selector: article[data-post-id="${post_id}"] button[aria-label="评论"]
+        event: reply.open
       - type: visible
-        selector: article[data-post-id]:has-text("群里对齐了 memory 架构：per-agent + 共享 blackboard") [aria-label="续写引用"]
-      - type: point
-        selector: article[data-post-id]:has-text("群里对齐了 memory 架构：per-agent + 共享 blackboard") [aria-label="续写引用"]
+        selector: article[data-post-id="${post_id}"] [aria-label="续写引用"]
+        event: reply.quote.visible
+      caption_duration_s: 5
       observations:
-      - at_s: 49.01
-        action: click
-        actor: alice
-      - at_s: 49.04
-        action: visible
-        actor: alice
-      - at_s: 49.04
-        action: point
-        actor: alice
+      - at_s: 49.0061
+        end_s: 49.0641
+        action: reply.open
+        actor: Alice
+        pixel_bbox:
+          x: 790
+          y: 165.390625
+          width: 51.203125
+          height: 36
+        position:
+          x: 815.6015625
+          y: 183.390625
+      - at_s: 49.0703
+        action: reply.quote.visible
+        actor: Alice
+        pixel_bbox:
+          x: 864.125
+          y: 209.390625
+          width: 541.734375
+          height: 56
+        position:
+          x: 1134.9921875
+          y: 237.390625
     - id: alice-10
+      start_s: 56
+      duration_s: 8
+      story: 真实输入续写原话
       events:
       - H10
-      start_s: 56.0
-      duration_s: 8
-      caption_duration_s: 5
-      story: 逐字输入指定原话
-      caption: '明早一起看
-
-        共享记忆如何更新。'
+      caption: ''
+      caption_start_s: null
+      caption_end_s: null
       steps:
       - type: type
-        selector: article[data-post-id]:has-text("群里对齐了 memory 架构：per-agent + 共享 blackboard") input[aria-label="续写这段对话"]
+        selector: article[data-post-id="${post_id}"] input[aria-label="续写这段对话"]
         text: 明早看原型时，也看一下共享记忆怎么更新。
+        event: reply.input.start
+      caption_duration_s: 0
       observations:
-      - at_s: 56.01
-        action: type
-        actor: alice
+      - at_s: 56.0042
+        end_s: 56.0179
+        action: reply.input.focus
+        actor: Alice
+        pixel_bbox:
+          x: 818
+          y: 279.390625
+          width: 602
+          height: 36
+        position:
+          x: 1119
+          y: 297.390625
+      - at_s: 56.0182
+        action: reply.input.start
+        actor: Alice
         text: 明早看原型时，也看一下共享记忆怎么更新。
+        pixel_bbox:
+          x: 818
+          y: 279.390625
+          width: 602
+          height: 36
+        position:
+          x: 1119
+          y: 297.390625
+      - at_s: 58.481
+        action: reply.input.end
+        actor: Alice
+        text: 明早看原型时，也看一下共享记忆怎么更新。
+        pixel_bbox:
+          x: 818
+          y: 279.390625
+          width: 602
+          height: 36
+        position:
+          x: 1119
+          y: 297.390625
     - id: alice-11
+      start_s: 64
+      duration_s: 7
+      story: 发送后帖下留原话与引用
       events:
       - H10
-      start_s: 64.0
-      duration_s: 7
-      caption_duration_s: 5
-      story: 发送后帖子下保留原话与引用
-      caption: '原话留在帖子下，
-
-        也写入原群。'
+      caption: ''
+      caption_start_s: null
+      caption_end_s: null
       steps:
       - type: click
-        selector: article[data-post-id]:has-text("群里对齐了 memory 架构：per-agent + 共享 blackboard") button[aria-label="续写"]
+        selector: article[data-post-id="${post_id}"] button[aria-label="续写"]
+        event: reply.send
       - type: visible
-        selector: article[data-post-id]:has-text("群里对齐了 memory 架构：per-agent + 共享 blackboard") .feed-reply:has-text("明早看原型时，也看一下共享记忆怎么更新。")
-      - type: identify
-        selector: article[data-post-id]:has-text("群里对齐了 memory 架构：per-agent + 共享 blackboard") .feed-reply:has-text("明早看原型时，也看一下共享记忆怎么更新。")
-        attr: data-message-id
-        key: reply_id
-      - type: attribute
-        selector: article[data-post-id]:has-text("群里对齐了 memory 架构：per-agent + 共享 blackboard") .feed-reply:has-text("明早看原型时，也看一下共享记忆怎么更新。") [data-quote-id]
-        attr: data-quote-id
-        text: seed:design:11
+        selector: .feed-reply[data-message-id="${reply_id}"]
+        event: reply.visible_in_post
+      caption_duration_s: 0
       observations:
-      - at_s: 64.01
-        action: click
-        actor: alice
-      - at_s: 64.05
-        action: visible
-        actor: alice
-      - at_s: 64.06
-        action: identify
-        actor: alice
-      - at_s: 64.06
-        action: attribute
-        actor: alice
-        text: seed:design:11
+      - at_s: 64.0038
+        end_s: 64.0401
+        action: reply.send
+        actor: Alice
+        pixel_bbox:
+          x: 1428
+          y: 279.390625
+          width: 36
+          height: 36
+        position:
+          x: 1446
+          y: 297.390625
+      - at_s: 64.0429
+        action: reply.visible_in_post
+        actor: Alice
+        object_id: msg:mxeam2ca:2
+        quote_id: scene:take-1:recap
+        pixel_bbox:
+          x: 800
+          y: 205.390625
+          width: 670
+          height: 158.765625
+        position:
+          x: 1135
+          y: 284.7734375
     - id: alice-12
+      start_s: 71
+      duration_s: 7
+      story: 回原群定位同一卡与回复
       events:
       - H11
-      start_s: 71.0
-      duration_s: 7
-      caption_duration_s: 5
-      story: 查看对话；同一原卡高亮
       caption: '回到原群，
 
-        定位同一张小结。'
+        找到同一条回复。'
+      caption_start_s: 71
+      caption_end_s: 76
       steps:
       - type: click
-        selector: article[data-post-id]:has-text("群里对齐了 memory 架构：per-agent + 共享 blackboard") button:has-text("查看对话")
+        selector: article[data-post-id="${post_id}"] button:has-text("查看对话")
+        event: conversation.open_from_post
       - type: visible
-        selector: .chat-msg[data-message-id="seed:design:11"]
-      - type: highlight
-        selector: .chat-msg[data-message-id="seed:design:11"] section
-      - type: visible
-        selector: .chat-msg:has-text("明早看原型时，也看一下共享记忆怎么更新。")
-      - type: identify
-        selector: .chat-msg:has-text("明早看原型时，也看一下共享记忆怎么更新。")
-        attr: data-message-id
-        key: group_reply_id
-        same_as: reply_id
-      - type: attribute
-        selector: .chat-msg:has-text("明早看原型时，也看一下共享记忆怎么更新。") [data-quote-id]
-        attr: data-quote-id
-        text: seed:design:11
+        selector: .chat-msg[data-message-id="${reply_id}"]
+        event: reply.visible_in_group
+      caption_duration_s: 5
       observations:
-      - at_s: 71.01
-        action: click
-        actor: alice
-      - at_s: 71.05
-        action: visible
-        actor: alice
-      - at_s: 71.06
-        action: highlight
-        actor: alice
-      - at_s: 71.06
-        action: visible
-        actor: alice
-      - at_s: 71.06
-        action: identify
-        actor: alice
-      - at_s: 71.07
-        action: attribute
-        actor: alice
-        text: seed:design:11
+      - at_s: 71.0046
+        end_s: 71.0408
+        action: conversation.open_from_post
+        actor: Alice
+        pixel_bbox:
+          x: 1376
+          y: 165.390625
+          width: 94
+          height: 36
+        position:
+          x: 1423
+          y: 183.390625
+      - at_s: 71.4951
+        action: recap.highlight.visible
+        actor: Alice
+        object_id: scene:take-1:recap
+        pixel_bbox:
+          x: 750
+          y: 481.5625
+          width: 720
+          height: 147.921875
+        position:
+          x: 1110
+          y: 555.5234375
+      - at_s: 71.4971
+        action: reply.visible_in_group
+        actor: Alice
+        object_id: msg:mxeam2ca:2
+        quote_id: scene:take-1:recap
+        pixel_bbox:
+          x: 750
+          y: 649.484375
+          width: 720
+          height: 128.375
+        position:
+          x: 1110
+          y: 713.671875
     - id: alice-13
+      start_s: 78
+      duration_s: 6
+      story: 原群引用和原话可读
       events:
       - H11
-      start_s: 78.0
-      duration_s: 6
-      caption_duration_s: 5
-      story: 群内同一条带引用消息与原卡同屏
-      caption: '这条群消息
-
-        引用了原小结。'
-      steps:
-      - type: point
-        selector: .chat-msg:has-text("明早看原型时，也看一下共享记忆怎么更新。")
+      caption: ''
+      caption_start_s: null
+      caption_end_s: null
+      steps: []
+      caption_duration_s: 0
       observations:
-      - at_s: 78.01
-        action: point
-        actor: alice
+      - at_s: 78.0011
+        action: final.group.reply
+        actor: Alice
+        pixel_bbox:
+          x: 750
+          y: 649.484375
+          width: 720
+          height: 128.375
+        position:
+          x: 1110
+          y: 713.671875
+    actual_message_arrivals:
+    - id: msg:mxeakv4s:1
+      text: '@Research 把 memory 架构的对比发到群里，@Code 看看实现成本。
+
+        回复'
+      box:
+        x: 750
+        y: 76
+        width: 720
+        height: 76
+        in_view: true
+      quote_id: null
+      is_recap: false
+      at_s: 8.03812313079834
+    - id: scene:take-1:research
+      text: 'Research
+
+        三类架构已整理：shared blackboard、per-agent memory、分层 memory。小团队建议 per-agent + 共享 blackboard。
+
+        回复'
+      box:
+        x: 750
+        y: 172
+        width: 720
+        height: 99.1875
+        in_view: true
+      quote_id: null
+      is_recap: false
+      at_s: 14.003922939300537
+    - id: scene:take-1:code
+      text: 'Code
+
+        实现成本可控，blackboard 用 Postgres 一张表就够，预计 2 天。
+
+        回复'
+      box:
+        x: 750
+        y: 291.1875
+        width: 720
+        height: 75.1875
+        in_view: true
+      quote_id: null
+      is_recap: false
+      at_s: 21.006922960281372
+    - id: scene:take-1:zhou
+      text: '小周
+
+        可以，明天上午过一下原型。
+
+        回复'
+      box:
+        x: 750
+        y: 386.375
+        width: 720
+        height: 75.1875
+        in_view: true
+      quote_id: null
+      is_recap: false
+      at_s: 28.00652313232422
+    - id: scene:take-1:recap
+      text: 'Research
+
+        Recap
+
+
+        群里对齐了 memory 架构：per-agent + 共享 blackboard，Code 预估 2 天，明早过原型。
+
+
+        #Agent 记忆架构
+
+        ＋ 标签
+
+        分享到动态
+
+        回复'
+      box:
+        x: 750
+        y: 481.5625
+        width: 720
+        height: 147.921875
+        in_view: true
+      quote_id: null
+      is_recap: true
+      at_s: 34.004723072052
+    - id: msg:mxeam2ca:2
+      text: '设计评审群 · Recap
+
+        群里对齐了 memory 架构：per-agent + 共享 blackboard，Code 预估 2 天，明早过原型。
+
+        明早看原型时，也看一下共享记忆怎么更新。
+
+        回复'
+      box:
+        x: 750
+        y: 649.484375
+        width: 720
+        height: 128.375
+        in_view: true
+      quote_id: scene:take-1:recap
+      is_recap: false
+      at_s: 71.03662323951721
+    caption_intervals_actual:
+    - - 0.0
+      - true
+    - - 3.0
+      - false
+    - - 37.0
+      - true
+    - - 42.0
+      - false
+    - - 43.0
+      - true
+    - - 48.0
+      - false
+    - - 49.0
+      - true
+    - - 54.0
+      - false
+    - - 71.0
+      - true
+    - - 76.0
+      - false
+    reading_windows:
+    - part: alice
+      message_id: msg:mxeakv4s:1
+      first_visible_s: 8.043323040008545
+      exclusive_read_until_s: 14
+      exclusive_read_s: 5.956676959991455
+      remains_in_group_until_s: 43
+    - part: research
+      message_id: scene:take-1:research
+      first_visible_s: 14.019722938537598
+      exclusive_read_until_s: 21
+      exclusive_read_s: 6.980277061462402
+      remains_in_group_until_s: 43
+    - part: code
+      message_id: scene:take-1:code
+      first_visible_s: 21.036123037338257
+      exclusive_read_until_s: 28
+      exclusive_read_s: 6.963876962661743
+      remains_in_group_until_s: 43
+    - part: zhou
+      message_id: scene:take-1:zhou
+      first_visible_s: 28.035823106765747
+      exclusive_read_until_s: 34
+      exclusive_read_s: 5.964176893234253
+      remains_in_group_until_s: 43
+    - part: recap
+      message_id: scene:take-1:recap
+      first_visible_s: 34.03602313995361
+      exclusive_read_until_s: 37
+      exclusive_read_s: 2.9639768600463867
+      remains_in_group_until_s: 43
+    recording_fixture:
+      builder: recording/prepare-alice.py
+      source_sha256: f6fd2adfba1a82858bb178757387b43d2aa7a74324abe9215cb4f55c251537b3
+      scene_sha256: 2ce64c862c165375042fbd8e48e1202b65887c8326661bd81b35a3cfd2da0da6
+      adapter_sha256: 076d159ff3f1788127c04d9d71a6b21c191b7cedc0faeeb8e8e5a95770e6a67a
+      prepare:
+      - python3
+      - recording/prepare-alice.py
+      - INPUT.html
+      - OUTPUT.html
+      take_query_parameter: sceneRun
+      context: fresh browser context
+      arrivals: Research、Code、小周和小结按分镜写入本地演示群。Alice 的发送、发布、续写和回群由页面操作完成。
+    playback_bindings:
+      semantics: 观察编号只标识这一遍录制。重演时，先把每步返回值或界面属性绑定到下列变量，再将变量填入后续选择器。
+      research_message_id: deliver("research").id (await)
+      code_message_id: deliver("code").id (await)
+      zhou_message_id: deliver("zhou").id (await)
+      recap_id: deliver("recap").id (await)
+      post_id: 从当前小结打开动态后，读取与该小结对应的 article[data-post-id] 的 data-post-id。
+      reply_id: 提交后从本帖包含实际留言的 .feed-reply[data-message-id] 读取 data-message-id。
+      group_reply_id: 使用本次 reply_id 定位回到来源群后的同一条回复。
   - id: zhou
     viewer: 小周
     duration_s: 30
