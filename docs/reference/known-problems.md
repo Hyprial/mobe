@@ -189,6 +189,7 @@
 | KP-212 | `org.join` 不验证加入者的 OIDC 身份：加入证明的两端已实现，尚未接线；权威端比较的是自报的 owner | 已分期（Org Cell C 片接线，依赖 UID 邀请栈）；接线前只把邀请发给可信设备 |
 | KP-214 | 运行时守卫在 actor turn 内观测到 7 处阻塞等待（8 行），尚未做环分析 | 已入 only-out 基线，环分析排在 KP-213 修复之后 |
 | KP-216 | org join 重试用例偶发在重试之前就抛出 `not-a-member: supplier went offline` | 已修（(b) 产品修复；(a) 用例不再依赖真实时钟） |
+| KP-217 | actor turn 静态扫描解不出 `self.<attr>.method(...)` 这类经实例属性持有的端口调用，只经这类边可达的阻塞等待会漏报 | 已知限制，修法见正文；KP-213 门的运行时守卫部分兜底 |
 | KP-218 | OrgFS 远端准入契约测试 `_pair` 偶发 `no-holder-online`：首次 join 可能赶在 owner 的空间同步建立之前 | 暂不修，候选机理与 KP-283 同类、未证；机理验证排在 KP-210 之后，再出现时取证 |
 | KP-223 | 跨设备模型服务授权依赖 Magpie 授权方在转发路径上严格鉴权，撤销与到期能否生效未证明 | 已关闭（负责人 2026-12-07：模型服务的授权由 mobe service grant 负责，Magpie key 不作授权边界，不需要上游约定；已知后果见正文） |
 | KP-224 | `service.grant` 与同端口的 `network.unexpose` 并发时，grant 可能在撤销之后写入，端口以同一 kind 重新暴露后该 grant 重新生效 | 暂不修（读码推断，未复现）；unexpose 后按端口核对 grant |
@@ -2275,6 +2276,16 @@
 - 规避与决定：暂不修，保留原断言；再次复现时查根因（2026-12-07 决定）。复现时先取 `details`（有没有 `reason`）和第一次 join 的耗时，前者区分 (b)，后者区分 (a)。不靠放宽断言或只加大超时来消除失败。
 - 更新（2026-12-07，负责人裁定）：(b) 按上文修复。(a) 只改用例：`join_timeout_seconds` 由 `1.0` 改为 `30.0`。这条用例测的是重试分类与 join 之后的完整性，不是截止时间；`sleep` 是注入的，改大不增加任何实际等待，只是去掉用例对真实时钟（`time.monotonic()`）和 CI 负载的依赖。其余断言一字未改：仍然要求恰好重试一次，仍然检查完整性。这不违反「不靠只加大超时来消除失败」：被禁止的是用更大的超时掩盖产品问题，这里没有放宽任何断言，把 `_join_with_retry` 改成遇到可重试错误也直接抛出时用例照样失败。不为测试给产品代码注入时钟。生产路径上 (a) 的含义：真实的 join 慢于截止时间时不重试。这是既有设计语义，本条不改。
 - 负责人：org-cell 线。
+
+## KP-217 actor turn 静态扫描解不出经实例属性持有的端口调用
+
+- 现象：`scripts/ci/actor_turn_waits_ast.py` 的 `resolve_call` 按严格规则解析调用边。`self.method()`（两段）按所在类解析；wiring 的 receiver 提示只匹配两段拼写（如 `service.x`）。`self._store.put_device(...)` 这种三段调用两条都不适用；最后的按方法名猜测只在全树同名方法恰好一个时成立。端口加实现的写法天然有两个同名定义，所以这条边被当成解不出，丢弃。例：`src/mobe/core/domain/cells/kinds/org/network/service.py` 的 `OrgNetworkService._publish_into` 调用 `self._store.put_device(org, device)`。`put_device` 在 `org_directory/ports.py`（端口 `DirectoryStore`）和 `org/network/directory.py`（实现）各有一个定义，扫描图里没有 `_publish_into → put_device` 这条边。
+- 影响：只经这类边可达的阻塞等待不会出现在静态可达集里。新增的这类等待静态门放行，判定不会失败。已有账本行不受影响：基线键 `(actor, path, function, primitive)` 不含路径，判定只比较键。KP-213 的 A2 代表路径就是这样的例子。A2 在账本里有两行，键为 `(org-cell-*, src/mobe/core/edge/adapters/storage/replicated_spaces/document/model.py, _facade_locked.<locals>.locked, helper:_wait_for_effect)` 和同一位置的 `helper:_submit_space_state`。扫描图里这两行有 4 个直接调用者在可达集中：`src/mobe/core/domain/cells/kinds/org/cell_actor/sync.py` 的 `_directory_roles`、`_org_meta_deleted`，以及 `src/mobe/core/domain/cells/kinds/org/cell_actor/sub_org.py` 的 `_read_meta`、`_is_member_confirmed_in_space`。从根出发的简单路径里，经过 `_publish_into`、`put_device` 或 `write_text` 的一条也没有。运行时真正的入口在静态图里不存在。
+- 规避：KP-213 门的运行时守卫（每个 pytest 分片 `MOBE_TURN_GUARD=observe`）只看实际执行到的等待，不依赖静态解析。测试覆盖到的路径照样拦得住，没覆盖的仍会漏。评审触及 org network、org directory 等经 `self._<port>` 持有端口的代码时，人工核对被调方里有没有阻塞原语。
+- 决定：登记为已知限制，不在 KP-213 三层栈里修。修法：wiring 新增 `self.<attr>` 拼写的 receiver，按所在类加属性名匹配，指向实现类；head 侧同样要求每条 receiver 都能解析，解析不了就失败关闭，与现有 wiring 规则一致。修复时把 `OrgNetworkService._store` 这类已知属性补进 wiring，并加回归测试：`_publish_into → put_device` 这条边可达。
+- 依据：KP-213 CI 硬门最终报告第八节（A2 代表路径）；t2dp 2026-12-07 裁定登记为 KP 条目，入 L3。
+- 实测：在登记本条目的提交的树上，用 `scripts/ci/actor_turn_waits_ast.py` 的扫描图对上面两行各统计一次，结果相同：直接调用者 4 个（即上面列出的 4 个），从 19 个根出发的简单路径 131 条，经过 `_publish_into`、`put_device` 或 `write_text` 的 0 条。根数和路径数随代码变化，本条目依赖的是两点：这 4 个直接调用者，以及经过那三处的路径数为 0。修复未做（UNKNOWN）。
+- 负责人：org-cell 线（t2dp 协调）。
 
 ## KP-218 OrgFS 远端准入契约测试 `_pair` 偶发 `no-holder-online`：首次 join 可能赶在 owner 的空间同步建立之前
 

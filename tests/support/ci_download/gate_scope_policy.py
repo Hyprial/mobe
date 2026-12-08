@@ -10,6 +10,10 @@ OpenID Connect token with PyPI in the approval-gated environment pypi
 The evaluate job of architecture-review.yml may hold statuses: write to
 publish a commit status (owner approval for #222), and actions: read to
 verify generated output checks for the exact PR head and base.
+The actor-turn-audit job of gate.yml may read statuses and actions to check,
+on a dev push, that the merged PR head carries the actor-turn-waits status
+published by an architecture-review.yml run (KP-213 CI hard gate, owner
+2026-12-07; ruling via the org-cell coordinator).  Only that job, only read.
 
 Why actions: write is granted only to a manual dispatch (release_grant_allowed):
 a human starts the publication chain. A pull request, an automatic event or an
@@ -272,6 +276,14 @@ def architecture_review_grant_allowed(name: str, job_name: str, scope: str, leve
     )
 
 
+def actor_turn_audit_grant_allowed(name: str, job_name: str, scope: str, level: Any) -> bool:
+    """Permit reading the review status and its run only in the dev-push ledger audit."""
+
+    return (name, job_name) == (GATE_FILE, "actor-turn-audit") and (scope, level) in (
+        ("statuses", "read"), ("actions", "read")
+    )
+
+
 def release_grant_allowed(document: dict[str, Any], name: str, job_name: str, job: dict[str, Any], scope: str, level: Any) -> bool:
     grants = {
         ("release-tag.yml", "tags"): {("actions", "read")},
@@ -326,7 +338,7 @@ def job_permission_offenders(document: dict[str, Any], name: str) -> list[Findin
                 continue
             if oidc_grant_allowed(name, job_name, job, scope, level) or architecture_review_grant_allowed(
                 name, job_name, scope, level
-            ):
+            ) or actor_turn_audit_grant_allowed(name, job_name, scope, level):
                 continue
             if scope not in JOB_TOKEN_SCOPES or level != "read":
                 found.append(Finding(name, 0, f"job {job_name} permissions grants {scope}: {level}; only contents and pull-requests may be read"))
