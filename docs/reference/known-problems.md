@@ -207,6 +207,7 @@
 | KP-254 | 正式 PyPI 发布在成功冒烟后跳过上传和公网验证 | 已修复（0.5.5.5 正式发布验证） |
 | KP-255 | internal 轨道尚未以新包名发布，轨道推进缺自动化入口 | 已修复（2026-12-07 nightly 与 internal 以新包名重新发布） |
 | KP-256 | track 推进缺自动化：internal 与 nightly 只能手工推进 | 部分修复（第 1 步 internal tag 自动快进、第 2 步 internal wheel 每日自动发布均已实施；nightly 双 E2E 自动晋升待修） |
+| KP-257 | GUI 启动前 SIGTERM 测试偶发：子进程 20 秒内未退出 | 观察（偶发 1 次；原因未查明；同 SHA 只重跑失败作业一次） |
 | KP-260 | 强制 DERP 时 Tailcat 服务端重绑后关闭挂起 | 修复候选（上游补丁，本机回归先红后绿，未合入） |
 | KP-270 | 登录刷新在锁外读凭据、发请求，并发两次会重放同一 refresh token | 修复中（本 PR：读→请求→写回整段持身份事务锁） |
 | KP-271 | issuer 已轮换但应答未写回时，本机留着旧 refresh token | 修复中（本 PR：刷新意图 + 请求预算与短链展示解耦） |
@@ -2633,6 +2634,15 @@
 - 进展（2026-12-08，第 2 步首次实测假绿，已修）：现象：`internal-publish.yml` 首次 `workflow_dispatch` 的 run 显示 success，但发布步骤 0.2 秒结束、零输出、没有派发 wheel-release；没有写入发生，R2 与 Release 未变。根因：`scripts/ci/internal_publish.py` 没有 `if __name__ == "__main__":` 入口，工作流以 `python scripts/ci/internal_publish.py` 执行文件，文件只定义函数即以 0 退出；`tests/tooling/release/publish/test_internal_publish.py` 全部 import 模块后直接调 `run()`/`main()`，没有一条按工作流的方式执行文件，变异测试与审阅都看不到。修法：补上入口；新增 `tests/tooling/release/publish/verify/test_internal_publish_entry.py`，从工作流 `run:` 步骤读出命令原样以子进程执行（`gh`、公网清单、git remote 均为本地替身），无入口时红、有入口时绿；新增 `tests/tooling/ci/workflow/test_run_scripts_have_entry_points.py`，对全部工作流 `run:` 的 Python 脚本做入口结构断言（ast 判定，集合非空且含已知脚本），在 dev `99819de1` 上只报 `internal_publish.py` 一个。教训：新增被工作流执行的脚本，至少一条测试按工作流命令执行文件，import 后调函数的测试看不到缺入口；首次实测读步骤输出而非只看作业结论，success 而无预期输出行即失败。修复合入后的真实 `workflow_dispatch` 实测待补（UNKNOWN）。
 - 进展（2026-12-08，第 2 步实测 2）：internal=797721ce；stage 47955276596 与 publish 47956690154 均由 GITHUB_TOKEN 派发并过 admit、success；R2 五个 wheel `+g797721c`，Release 名 `internal @ 797721ce`，隔离 Linux 安装通过；时长 stage ≈9.5 min、publish ≈1.5 min；发布器 run 47955224980 因派发后首读 404 失败（现象：publish 派发后同一秒首读，`gh api` 读 `actions/runs/47956690154`，gh 的 stderr 为 `gh: Not Found (HTTP 404)`、退出 1，`read_run` 抛 `CalledProcessError`，发布器以 traceback 退出 1，没写 summary 与 `published=`；publish run 自身随后 success，R2 与 Release 已更新。根因：run 由派发接口返回 id，刚派发时该 id 尚不可读，而发布器把任何 gh 失败都当作立即失败，首读 404 即崩；stage 的首读恰好赢了同一竞速。修法：只对「本次等待中尚未成功读到过」的 run 容忍 HTTP 404，且仅当 gh 退出 1 且 stderr 恰为那一行；按 `POLL_SECONDS` 重读，上限 `MAX_UNSEEN_READINGS = 8`，即第 8 次 404 失败、其间 7 次等待共 3.5 分钟，计入 `MAX_POLLS`；读到过之后的 404 与其它任何失败——非 404 的 gh 失败、超时、JSON 错——照旧立即失败；gh 的 stderr 原样写回，不吞），定时触发首次实测待 2026-12-08 15:50Z（UNKNOWN）。
 - 负责人：发布线。
+
+## KP-257 GUI 启动前 SIGTERM 测试偶发：子进程 20 秒内未退出
+
+- 现象：`tests/shell/gui/lifecycle/test_gui_signals.py::test_cli_signal_before_startup_json_exits_143_or_130[15-143]` 启动 CLI 子进程，读到 `PRE_STARTUP_BUILD_PLAN` 标记后发 SIGTERM，由 `_wait_for_signal_exit`（`timeout=20`）等待退出。偶发 1 次，断言为 `child pid=65255 did not exit within 20s after SIGTERM`。kill 前诊断：`poll=None`、`State: S (sleeping)`、`Threads: 1`、`SigPnd` 与 `ShdPnd` 全 0、`SigCgt: 0000000000004002`（SIGINT 与 SIGTERM 有处理函数）、`wchan: 'hrtimer_nanosleep'`、`children: ''`；SIGKILL 后 `poll=-9`；stderr 为空。即信号不在挂起状态，子进程装有处理函数却仍在睡眠。原因未查明。
+- 影响：dev push gate 在没有产品回归的情况下红一次；internal 轨道推进要等 push gate 全绿。
+- 规避：同一 SHA 只重跑失败作业一次（`gh run rerun <run> --failed`）；同一 SHA 第二次失败按真实失败处理并调查。
+- 决定：观察，不修；再次出现时读该次的 /proc 诊断与 stderr 再定，不凭猜测调大时限。
+- 依据：dev push gate run `48061570194`（head `d22951efde70e82228aaf1739a75cb4e1ff67e35`，#464 的合并）的 job `pytest (1)` `147461542242`：1 failed, 8279 passed, 21 skipped, 2 xfailed；其余三个 pytest 分片通过。下一个 dev head `6a7b3e902a2d8f549484bd9a98532da746efeab4`（#474 的合并）的 gate run `48063224146` 成功。
+- 负责人：发布线（release-0555）。
 
 ## KP-260 强制 DERP 时 Tailcat 服务端重绑后关闭挂起
 
