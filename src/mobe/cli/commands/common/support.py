@@ -25,6 +25,22 @@ import sys
 JsonObject = dict[str, Any]
 
 
+OWNER_KEY_WORKER_ENV = (
+    "MOBE_WORKER_ACTOR",
+    "MOBE_WORKER_SESSION_REF",
+    "MOBE_MANAGED_WORKER",
+)
+
+
+def require_operator_shell(services: Any, command_label: str) -> None:
+    """Require an operator shell before calling a device or credential command."""
+    if any(os.environ.get(name) for name in OWNER_KEY_WORKER_ENV):
+        raise services.CliError(
+            codes.CALLER_NOT_AUTHORIZED,
+            f"{command_label} commands require the operator's own shell",
+        )
+
+
 def request_upgrade_steps(services: Any, *, apply: bool = False) -> JsonObject:
     """Use the daemon port; transport absence never executes a local migration."""
     method = "upgrade.steps.run" if apply else "upgrade.steps.status"
