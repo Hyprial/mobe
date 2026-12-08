@@ -46,7 +46,7 @@ if TYPE_CHECKING:
     from mobe.core.app.application.onboarding.bootstrap.wire import BootstrapWireHost as BootstrapWireHost
     from mobe.kernel import DaemonOwnershipBusy as DaemonOwnershipBusy
     from mobe.kernel import OnboardingGatewayError as OnboardingGatewayError
-    from mobe.core.app.application.onboarding.gui_host import GuiRuntimeHost as GuiRuntimeHost
+    from mobe.kernel import GuiRuntimeHost as GuiRuntimeHost
     from mobe.core.app.onboarding.operations import OperationReceiptError as OperationReceiptError
     from mobe.core.edge.adapters.platform.lark.credentials.authorization import create_lark_authorization_service as create_lark_authorization_service
     from mobe.core.domain.cells import observability as cell_observation

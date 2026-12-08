@@ -75,8 +75,13 @@ from pathlib import Path
 import sys
 import time
 
-from mobe.daemon import GuiRuntimeHost
-from mobe.kernel import DaemonOwnershipBusy, OnboardingGatewayError, canonical_user_uri, ipc_errors
+from mobe.kernel import (
+    DaemonOwnershipBusy,
+    GuiRuntimeHost,
+    OnboardingGatewayError,
+    canonical_user_uri,
+    ipc_errors,
+)
 
 from ..config import DEFAULT_BUDGETS, RequestHttpConfig, _budgets
 from ..server import StartupRefusal

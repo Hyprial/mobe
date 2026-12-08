@@ -95,6 +95,15 @@ owner is a fresh status answer, ``None`` when there is none.
 compares it with the owner the new host read, so an owner mismatch is two daemon
 answers that disagree.
 
+Decision: boundary-gui-host move-B step 3 (2026-12-08).  The host lives in the
+kernel's daemon IPC client package, next to ``daemon_request_once``: it is a
+client of the home's daemon socket (ping, ``onboarding.status``,
+``daemon.catalog`` and the forwarded calls) and holds no daemon state, so it
+needs nothing from ``mobe.core``.  It takes kernel names from their own kernel
+modules, never from the ``mobe.kernel`` face.  The face exports it lazily, so
+``import mobe.kernel`` does not load it and the post-install import surface
+does not grow.
+
 """
 
 from __future__ import annotations
@@ -104,14 +113,14 @@ import threading
 import time
 from typing import Any
 
-from mobe.kernel import (
+from mobe.kernel.impl.contracts.daemon import ipc_errors
+from mobe.kernel.impl.contracts.daemon.ipc_errors import (
     DaemonOwnershipBusy,
-    OnboardingGatewayError,
     DaemonRequestError,
-    RequestPortError,
-    daemon_request_once,
-    ipc_errors,
+    OnboardingGatewayError,
 )
+from mobe.kernel.impl.contracts.ports import RequestPortError
+from mobe.kernel.impl.ipc.client import daemon_request_once
 
 #: The four methods a GUI runtime host serves in both phases (A4 freeze).
 METHODS = frozenset(

@@ -54,6 +54,7 @@ HISTORICAL_ROWS = frozenset(
         "daemon/impl/application/actors/transfer_p2.py",
         "daemon/impl/application/messaging/inbox_surface/link_send.py",
         "daemon/impl/application/onboarding/errors.py",
+        "daemon/impl/application/onboarding/gui_host.py",
         "daemon/impl/application/onboarding/http.py",
         "daemon/impl/harnesses/smolvm_runtime/__init__.py",
         "daemon/impl/inbox/relay/__init__.py",

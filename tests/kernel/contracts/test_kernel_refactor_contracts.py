@@ -103,6 +103,7 @@ _LAZY_EXPORTS_BY_MODULE = {
         "usage_refreshed_payload",
         "worker_cleanup_complete_event_payload",
     ),
+    "mobe.kernel.impl.ipc.gui_host": ("GuiRuntimeHost",),
 }
 
 

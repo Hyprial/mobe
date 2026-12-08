@@ -560,6 +560,7 @@ __all__ = [
     "InterceptDecision",
     "InterceptRequest",
     "GUEST_WORKER_STATE",
+    "GuiRuntimeHost",
     "IPC_MESSAGE_READ_BODY",
     "IPC_MESSAGE_SETTLE_HINT",
     "DECLARED_HARNESSES",
@@ -834,6 +835,7 @@ if TYPE_CHECKING:
     from mobe.kernel.impl.hooks import turn_event_payload as turn_event_payload
     from mobe.kernel.impl.hooks import usage_refreshed_payload as usage_refreshed_payload
     from mobe.kernel.impl.hooks import worker_cleanup_complete_event_payload as worker_cleanup_complete_event_payload
+    from mobe.kernel.impl.ipc.gui_host import GuiRuntimeHost as GuiRuntimeHost
 
 _ENGINE_AND_HOOK_EXPORTS = {
     'ActorEvent': ('mobe.core.engine', 'ActorEvent'),
@@ -887,6 +889,7 @@ _ENGINE_AND_HOOK_EXPORTS = {
     'turn_event_payload': ('mobe.kernel.impl.hooks', 'turn_event_payload'),
     'usage_refreshed_payload': ('mobe.kernel.impl.hooks', 'usage_refreshed_payload'),
     'worker_cleanup_complete_event_payload': ('mobe.kernel.impl.hooks', 'worker_cleanup_complete_event_payload'),
+    'GuiRuntimeHost': ('mobe.kernel.impl.ipc.gui_host', 'GuiRuntimeHost'),
 }
 
 

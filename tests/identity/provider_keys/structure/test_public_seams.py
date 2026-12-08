@@ -163,6 +163,7 @@ def test_daemon_exports_keep_names_order_targets_and_lazy_loading():
     for name, previous_module in (
         ("OnboardingGatewayError", "mobe.core.app.application.onboarding.errors"),
         ("DaemonOwnershipBusy", "mobe.core.app.configuration.ownership"),
+        ("GuiRuntimeHost", "mobe.core.app.application.onboarding.gui_host"),
     ):
         assert values["_FACADE_EXPORTS"][name] == ("mobe.kernel", name)
         values["_FACADE_EXPORTS"][name] = (previous_module, name)

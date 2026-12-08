@@ -15,12 +15,12 @@ from types import SimpleNamespace
 import pytest
 
 from mobe.daemon import DaemonOwnershipBusy, DaemonStateOwnershipFence
-from mobe.core.app.application.onboarding import gui_host
+from mobe.kernel.impl.ipc import gui_host
 from mobe.core.app.application.onboarding.bootstrap.dispatcher import (
     WIRE_POLICY,
     BootstrapDispatcher,
 )
-from mobe.core.app.application.onboarding.gui_host import GuiRuntimeHost
+from mobe.kernel.impl.ipc.gui_host import GuiRuntimeHost
 from mobe.kernel import DaemonRequestError, ipc_errors
 from mobe.core.edge.api.request_http.catalog import build_view
 

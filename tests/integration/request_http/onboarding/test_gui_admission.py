@@ -24,11 +24,11 @@ import urllib.request
 import pytest
 
 from mobe import __version__
-from mobe.core.app.application.onboarding import gui_host
+from mobe.kernel.impl.ipc import gui_host
 from mobe.core.app.application.onboarding.bootstrap.dispatcher import (
     BOOTSTRAP_CALLABLE_METHODS,
 )
-from mobe.core.app.application.onboarding.gui_host import (
+from mobe.kernel.impl.ipc.gui_host import (
     DISABLED_METHODS,
     GuiRuntimeHost,
     METHODS,

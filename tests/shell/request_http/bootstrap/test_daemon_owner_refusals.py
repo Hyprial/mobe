@@ -22,7 +22,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mobe.core.app.application.onboarding import gui_host
+from mobe.kernel.impl.ipc import gui_host
 from mobe.core.app.application.onboarding.service import ServingOnboardingGateway
 from mobe.core.app.onboarding.operations import OperationService
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
