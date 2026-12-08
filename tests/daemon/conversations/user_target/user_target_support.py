@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -39,9 +40,7 @@ def pin_owner(app: Any, monkeypatch: pytest.MonkeyPatch, owner: str = OWNER) -> 
 
 
 def boot_with_bound_owner(golden_daemon: Any, monkeypatch: pytest.MonkeyPatch) -> Booted:
-    booted = boot(golden_daemon, monkeypatch)
-    pin_owner(booted.app, monkeypatch)
-    return booted
+    return boot(partial(golden_daemon, bound_owner=True), monkeypatch)
 
 
 def boot_with_user_agent(golden_daemon: Any, monkeypatch: pytest.MonkeyPatch) -> Booted:

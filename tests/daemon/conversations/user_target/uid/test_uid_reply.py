@@ -6,8 +6,8 @@ import pytest
 
 from mobe.kernel import DaemonRequestError, ipc_errors, reply_message_id
 from tests.daemon.acceptance.acceptance_support import session
-from tests.daemon.conversations.bypass.bypass_support import boot, settle, stored
-from tests.daemon.conversations.user_target.user_target_support import BOUND_TARGET, pin_owner
+from tests.daemon.conversations.bypass.bypass_support import settle, stored
+from tests.daemon.conversations.user_target.user_target_support import BOUND_TARGET, boot_with_bound_owner
 from tests.support.golden.app import ALPHA, golden_daemon as golden_daemon
 
 
@@ -25,9 +25,8 @@ def _answer(app, question):
 
 
 def test_agent_reply_to_bound_owner_has_one_local_row_and_settles_original(golden_daemon, monkeypatch):
-    booted = boot(golden_daemon, monkeypatch)
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
     app = booted.app
-    pin_owner(app, monkeypatch)
     question = _ask(app, BOUND_TARGET)
     answer = _answer(app, question)
     assert answer["replied"] and answer["acknowledged"] and not answer["queued"]
@@ -42,9 +41,9 @@ def test_agent_reply_to_bound_owner_has_one_local_row_and_settles_original(golde
 
 
 def test_reply_after_binding_loss_keeps_original_and_writes_no_reply(golden_daemon, monkeypatch):
-    booted = boot(golden_daemon, monkeypatch)
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
     app = booted.app
-    settings = pin_owner(app, monkeypatch)
+    settings = app.mobe_home / "settings.json"
     question = _ask(app, BOUND_TARGET)
     data = json.loads(settings.read_text())
     del data["homeAccount"]
