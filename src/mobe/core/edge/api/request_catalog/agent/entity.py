@@ -311,7 +311,7 @@ AGENT_IDENTITY_SNAPSHOT = {
 }
 
 
-def agent_status_row(*, with_activity: bool, retained_user: bool = False) -> dict[str, Any]:
+def agent_status_row(*, with_activity: bool) -> dict[str, Any]:
     """The ``_agent_status_json`` row shape.
 
     ``with_activity=True`` is the ``agent.list`` row (activity hints always
@@ -341,6 +341,15 @@ def agent_status_row(*, with_activity: bool, retained_user: bool = False) -> dic
         "agentId": {"type": ["string", "null"]},
         "displayName": {"type": ["string", "null"]},
         "activityHints": _ACTIVITY_HINTS,
+        "userAgent": {
+            "const": True,
+            "description": "Present only on the owner's user agent: no harness; lifecycle and credential methods are refused.",
+        },
+        "userActor": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Present only on a user agent: the user:<owner> every machine's instance shares.",
+        },
         "status": {"type": "string", "minLength": 1},
         "harness": {"type": ["string", "null"]},
         "runtime": {"type": ["string", "null"]},
@@ -401,16 +410,6 @@ def agent_status_row(*, with_activity: bool, retained_user: bool = False) -> dic
         "sessionId",
         "heartbeatAgeSeconds",
     ]
-    if retained_user:
-        properties["userAgent"] = {
-            "const": True,
-            "description": "Marks a retained user agent from an earlier installation.",
-        }
-        properties["userActor"] = {
-            "type": "string",
-            "minLength": 1,
-            "description": "Historical user address recorded for the retained agent.",
-        }
     if not with_activity:
         del properties["activityHints"]
         required = [

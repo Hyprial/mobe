@@ -31,14 +31,18 @@ def test_the_default_list_of_a_user_with_no_agents_is_empty(tmp_path: Path) -> N
     assert app.handle("agent.list", {"includeUserAgent": "yes"})["agents"] == []
 
 
-def test_retired_opt_in_does_not_expose_the_legacy_registry_record(tmp_path: Path) -> None:
+def test_the_opt_in_list_shows_the_marked_row_and_never_offers_a_routine(
+    tmp_path: Path,
+) -> None:
     app, agent = _ensured(tmp_path)
-    visible = app.handle("agent.list", {})
-    obsolete = app.handle("agent.list", {"includeUserAgent": True})
-    for listing in (visible, obsolete):
-        assert {row["actor"] for row in listing["agents"]} == {"plain"}
-        assert agent.uri not in listing["agentsWithoutRoutine"]
-    assert USER_AGENT_NAME in {record.actor for record in app.agents.list()}
+
+    listed = app.handle("agent.list", {"includeUserAgent": True})
+    rows = {row["actor"]: row for row in listed["agents"]}
+    assert set(rows) == {USER_AGENT_NAME, "plain"}
+    assert rows[USER_AGENT_NAME]["userAgent"] is True
+    assert rows[USER_AGENT_NAME]["userActor"] == "user:op"
+    assert agent.uri not in listed["agentsWithoutRoutine"]
+    assert {row["actor"] for row in app.handle("agent.list", {})["agents"]} == {"plain"}
 
 
 def test_the_inactive_listing_leaves_the_user_agent_out_even_on_opt_in(

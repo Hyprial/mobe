@@ -163,11 +163,15 @@ or contacts a peer.
 
 ## Inspecting an installed owner agent
 
-`agent.list` returns ordinary Agents. Existing callers that still send
-`includeUserAgent: true` receive the same directory. The CLI no longer offers
-`--include-user-agent`. To inspect the original owner Agent in an installed
-home, use `agent.get` with its recorded name or URI. The result keeps the
-original identity and the `userAgent` and `userActor` markers. The node's
+`agent.list` returns ordinary Agents by default. On an installed home that
+retains its owner Agent, passing the JSON boolean `includeUserAgent: true`
+also returns that record with its original `userAgent` and `userActor`
+markers. The inactivity filter and the list of Agents without a Routine
+exclude the owner Agent. Group replies use this single directory read to
+resolve mention names, including the retained owner Agent's name or URI.
+An explicit `agent.get` by name or URI can also read the stored record.
+
+The CLI's `agent list` and the GUI use the default directory. The node's
 `ps` response and `mobe doctor` omit the old creation status. Reading
 `targets` does not claim a transport address.
 
