@@ -8,6 +8,11 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const file = pathToFileURL(path.join(__dirname, 'current.html')).href;
 const button = (root, name) => root.getByRole('button', {name, exact: true});
 
+async function expectOwner(page, name) {
+  const row = page.locator('.row').filter({has: page.getByText('个人归属', {exact: true})});
+  await row.getByText(name, {exact: true}).waitFor();
+}
+
 async function writerMembership(page) {
   await page.goto(file + '?viewer=alice');
   await button(page, '加入 / 创建组织').click();
@@ -17,6 +22,7 @@ async function writerMembership(page) {
   await button(page, '打开对象面板').click();
   await button(page, '编辑').click();
 
+  await expectOwner(page, '小周');
   for (const [choice, diff, revision] of [['不加入', '不加入', 8], ['Acme', '加入 Acme', 9]]) {
     await button(page, choice).click();
     await button(page, '检查并发布').click();
@@ -29,6 +35,7 @@ async function writerMembership(page) {
     await page.getByRole('button', {name: /^Writer/}).click();
     await button(page, '打开对象面板').click();
     await button(page, '编辑').click();
+    await expectOwner(page, '小周');
     await button(page, choice).click();
     await button(page, '检查并发布').click();
     await page.getByText('没有改动', {exact: true}).waitFor();
@@ -47,6 +54,27 @@ async function writerMembership(page) {
   await page.getByText('5 位成员', {exact: true}).waitFor();
   await page.getByRole('button', {name: /添加成员/}).click();
   assert.equal(await writer.count(), 0);
+}
+
+async function memberAgentOwnership(page) {
+  await page.goto(file + '?viewer=zhou&org=Acme');
+  await page.getByRole('button', {name: /^设计评审群/}).click();
+  await button(page, '打开对象面板').click();
+  await page.getByRole('button', {name: /添加成员/}).click();
+  await page.getByRole('switch', {name: 'Writer · Agent', exact: true}).click();
+  await button(page, '添加').click();
+  await page.getByText('5 位成员', {exact: true}).waitFor();
+  await page.reload();
+  await button(page, '新建').click();
+  await button(page, '创建 Agent').click();
+  await expectOwner(page, '小周');
+  await page.getByPlaceholder('例如：Ops').fill('归属验收');
+  await button(page, '创建').click();
+  await page.reload();
+  await page.getByRole('button', {name: /^归属验收/}).click();
+  await button(page, '打开对象面板').click();
+  await button(page, '编辑').click();
+  await expectOwner(page, '小周');
 }
 
 async function groupMemberReply(page) {
@@ -95,7 +123,7 @@ async function feedReader(page) {
 (async () => {
   const browser = await chromium.launch(process.env.PLAYWRIGHT_CHANNEL ? {channel: process.env.PLAYWRIGHT_CHANNEL} : {});
   try {
-    for (const run of [writerMembership, groupMemberReply, feedReader]) {
+    for (const run of [writerMembership, memberAgentOwnership, groupMemberReply, feedReader]) {
       const page = await browser.newPage({offline: true, viewport: {width: 1440, height: 900}});
       page.setDefaultTimeout(5000);
       const errors = [];
