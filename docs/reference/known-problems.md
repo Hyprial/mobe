@@ -210,7 +210,7 @@
 | KP-270 | 登录刷新在锁外读凭据、发请求，并发两次会重放同一 refresh token | 修复中（本 PR：读→请求→写回整段持身份事务锁） |
 | KP-271 | issuer 已轮换但应答未写回时，本机留着旧 refresh token | 修复中（本 PR：刷新意图 + 请求预算与短链展示解耦） |
 | KP-274 | daemon 换代后重放登出会新开一次登出 | 已修复（登出 `operationKey` 跨代返回既有结果） |
-| KP-275 | CLI 进程内仍有 OIDC 刷新（`mobe org member invite` 的短链） | 修复中（⑤ L1 已迁入 daemon；L2 删除剩余的 CLI 刷新包装） |
+| KP-275 | CLI 进程内仍有 OIDC 刷新（`mobe org member invite` 的短链） | 已修复（⑤ L1 短链由 daemon 签发；L2 删除 CLI 刷新包装） |
 | KP-276 | 设备 tailnet 重试测试 `test_post_send_interrupt_…[KeyboardInterrupt-retire]` 偶发 `AUTHORITY_UNAVAILABLE`：夹具登记阶段对本机假 authority 的 TLS 握手未在 1 s 内完成 | 暂不修，只登记（t1rd 2026-12-08）；机理未查，再出现时取证 |
 | KP-280 | 隔离 `HOME` 下 `mobe doctor` 恒为退出码 1：`daemon-service` 按契约报 `service-account-home-mismatch` | 不修（按契约设计；隔离环境按 `--json` 的逐项检查判定） |
 | KP-281 | 交互式 Codex 成员刚退出就恢复，偶发 `AGENT_ALREADY_RUNNING`：harness actor 先发应答、后发布状态投影 | 已修复（预检看到同成员 running 时先确认观测；原因已更正，见条目） |
@@ -2631,7 +2631,7 @@
 - 影响：BetterAuth（`@better-auth/oauth-provider` 1.7.28，`refreshTokenReuseInterval` 为默认 0）对已轮换 token 的第二次使用回 `invalid_grant`，并按 `(clientId, userId)` 吊销该用户在 `mobe` 客户端下的全部 refresh token，所有设备都要重新登录。现实触发路径是 `mobe org member invite`：短链线程在 3 s 后被放弃但刷新仍在后台跑，用户再发一次邀请即形成并发。
 - 规避：修复前避免短时间内连续执行邀请命令。
 - 决定：修复中。读凭据、discovery、token 请求、写回整段在 `IdentityTransactionLock` 内进行；等锁有上限（`lock_timeout` 默认 10 s，且不超过调用方预算），拿不到锁时报 `CREDENTIAL_BUSY`，不发任何请求。写回前的比较保留为最后一道防线；比较不一致时报 `CREDENTIAL_WRITE_CONFLICT`，不静默丢弃。持锁时长从原来的毫秒级变为一次网络往返，最长约 30 s；期间以 `timeout=0` 取锁的首次运行身份栅栏和 bootstrap 锁会直接失败，属已知代价。
-- 依据：`tests/shell/login/refresh/test_single_flight.py`，假 issuer 按 BetterAuth 语义实现单次使用、轮换和重放后整族吊销。修复前两路并发时 issuer 收到 `['rt-0', 'rt-0']`；修复后收到两个不同的值，本地与 issuer 当前值一致，没有整族吊销。⑤ L1（2026-12-08）把邀请短链的刷新迁进 daemon 后，现实触发路径变成 daemon 内的线程互斥：`tests/daemon/identity/invite_short_link/test_refresh_semantics.py` 钉住两个并发短链、短链与 mint 并发时发出的 refresh token 不同，锁忙时什么都不发。锁在同一进程的线程之间也互斥，只在 macOS 上实测过；Linux 由公开 CI 覆盖，Windows 未测。
+- 依据：`tests/shell/login/refresh/test_single_flight.py`，假 issuer 按 BetterAuth 语义实现单次使用、轮换和重放后整族吊销。修复前两路并发时 issuer 收到 `['rt-0', 'rt-0']`；修复后收到两个不同的值，本地与 issuer 当前值一致，没有整族吊销。⑤ L2 删除 CLI 刷新包装后，该文件的两路竞争方改为 daemon 的邀请短链（`mint_invite_short_link`），断言不变。⑤ L1（2026-12-08）把邀请短链的刷新迁进 daemon 后，现实触发路径变成 daemon 内的线程互斥：`tests/daemon/identity/invite_short_link/test_refresh_semantics.py` 钉住两个并发短链、短链与 mint 并发时发出的 refresh token 不同，锁忙时什么都不发。锁在同一进程的线程之间也互斥，只在 macOS 上实测过；Linux 由公开 CI 覆盖，Windows 未测。
 - 负责人：User Cell 身份线。
 
 ## KP-271 issuer 已轮换但应答未写回时，本机留着旧 refresh token
@@ -2640,7 +2640,7 @@
 - 影响：与 KP-270 相同，下次刷新会触发整族吊销，该用户所有设备都要重新登录；用户只看到“短链不可用”。
 - 规避：修复前遇到短链超时后，在本机重新登录一次，不再用旧值刷新。
 - 决定：修复中，分两部分。(1) token 请求有自己的预算（30 s），短链的 3 s 只决定是否显示短链；刷新在独立线程跑，首次刷新时注册退出钩子，CLI 输出结果后在退出前最多再等 30 s，等刷新写回。(2) 发请求前把要花掉的 token 的 SHA-256（不存 token 本身）持久写进 `secrets/refresh-intent.json`。只有应答能证明结果时才删除：写回成功、确实未轮换，或 4xx 的 OAuth 错误 JSON。传输错误、5xx、非 JSON 应答和写盘失败都保留意图。下次刷新若发现意图仍指向当前 token，不再发送，报 `REFRESH_INTERRUPTED` 并提示 `mobe login`；邀请命令把它显示为 `SHORT_LINK_RELOGIN_REQUIRED`。意图指向别的 token（新登录或已写回）时视为过期并删除。discovery 失败时还没写意图，离线不会废掉本机登录。代价：issuer 前面的网关返回一次 5xx，本机也要重新登录。
-- 依据：`tests/shell/login/refresh/`。应答丢失、5xx、写盘失败三种情况下，第二次刷新不发请求，issuer 只收到一次，没有整族吊销。慢响应按比例缩小到 0.5 s 预算、1.0 s 应答，在进程内和真实 CLI 子进程里都验证了本地最终等于 issuer 当前值。⑤ L1（2026-12-08）删除了 CLI 短链逻辑及其退出前等待，也删除了验证它的 `tests/shell/invites/test_shortlink.py` 与 `tests/shell/login/refresh/test_shortlink_budget.py`：短链改由 daemon 刷新，刷新线程在常驻进程里跑完 30 s 预算并写回，不再需要退出钩子。对应用例迁到 `tests/daemon/identity/invite_short_link/`：`test_budget_and_proxy.py` 的慢响应（0.5 s 显示预算、1.0 s 应答，之后本地等于 issuer 当前值），`test_refresh_semantics.py` 的应答丢失与 5xx（首次即 `SHORT_LINK_RELOGIN_REQUIRED`，第二次不重放）。修复前这些用例全部按断言失败。BetterAuth 1.7.28 支持 `refreshTokenReuseInterval`：在这个秒数内，用已轮换 token 发同样的请求会拿回存档的同一份应答，可从服务端缓解本问题。本仓库的 BetterAuth 配置未设置该项（为 0），本修复不依赖也不修改它。该结论只读了 dist 源码，未实测。
+- 依据：`tests/shell/login/refresh/`（⑤ L2 起经邀请短链驱动，第二次刷新为 `SHORT_LINK_RELOGIN_REQUIRED`）。应答丢失、5xx、写盘失败三种情况下，第二次刷新不发请求，issuer 只收到一次，没有整族吊销。慢响应按比例缩小到 0.5 s 预算、1.0 s 应答，在进程内和真实 CLI 子进程里都验证了本地最终等于 issuer 当前值。⑤ L1（2026-12-08）删除了 CLI 短链逻辑及其退出前等待，也删除了验证它的 `tests/shell/invites/test_shortlink.py` 与 `tests/shell/login/refresh/test_shortlink_budget.py`：短链改由 daemon 刷新，刷新线程在常驻进程里跑完 30 s 预算并写回，不再需要退出钩子。对应用例迁到 `tests/daemon/identity/invite_short_link/`：`test_budget_and_proxy.py` 的慢响应（0.5 s 显示预算、1.0 s 应答，之后本地等于 issuer 当前值），`test_refresh_semantics.py` 的应答丢失与 5xx（首次即 `SHORT_LINK_RELOGIN_REQUIRED`，第二次不重放）。修复前这些用例全部按断言失败。BetterAuth 1.7.28 支持 `refreshTokenReuseInterval`：在这个秒数内，用已轮换 token 发同样的请求会拿回存档的同一份应答，可从服务端缓解本问题。本仓库的 BetterAuth 配置未设置该项（为 0），本修复不依赖也不修改它。该结论只读了 dist 源码，未实测。
 - 负责人：User Cell 身份线。
 
 ## KP-280 隔离 `HOME` 下 `mobe doctor` 恒为退出码 1：`daemon-service` 按契约报 `service-account-home-mismatch`
@@ -2731,7 +2731,7 @@
 - 影响：本机登录被换成不可用或外来的 refresh token，之后刷新失败或要求重新登录。旧版 CLI 登录客户端（`core/app/login/oidc.py`）早已以 `follow_redirects=False` 打开，CLI 刷新不受影响；受影响的是 daemon 内经身份凭据服务的 mint 与设备码登录。
 - 规避：无需用户操作；修复前 issuer 源不应返回重定向。
 - 决定：已修复（t1rd 2026-12-08）。`OidcClient` 一律不跟随重定向，3xx 报 `ISSUER_UNREACHABLE`，重定向目标不会被访问。token 请求收到 3xx 时按「结果未知」处理：refresh 意图保留，下次刷新报 `REFRESH_INTERRUPTED` 要求重新登录（与 KP-271 一致）。「验签前写回轮换值」保持不变：issuer 一旦轮换，旧值在服务端已作废，不写回只会丢掉登录；理由写在 `credentials/mint.py` 文件头。成员端 mint 在 refresh 意图已落盘后失败（token 3xx、5xx、超时、应答丢失）时，首次即报 `NotLoggedIn("relogin-required")` 要求重新登录，不再先报「稍后重试」：依据 KP-271 的意图语义，下一次必是 `REFRESH_INTERRUPTED`（t1rd 2026-12-08）；意图未落盘的失败（discovery 失败含 3xx、连不上、锁忙）仍是 `IssuerUnavailable`。CLI 刷新也已走同一客户端（步骤 ④ 删除了旧 CLI 客户端，t1rd 2026-12-08 Q1），3xx 同样报 `ISSUER_UNREACHABLE`。
-- 依据：`tests/daemon/identity/oidc_client/test_no_redirect.py`：discovery 与 token 请求遇 302 都报错且重定向目标未被访问；mint 经 token 端点 302 时失败，本机 refresh 仍是原值。修复前三条按断言失败。CLI 刷新见 `tests/shell/login/oidc_merge/test_refresh_redirect.py`（⑤ L2 随 CLI 刷新包装删除）；daemon 内的邀请短链见 `tests/daemon/identity/invite_short_link/test_refresh_semantics.py` 的 `test_kp273_a_token_redirect_is_not_followed_and_is_relogin`，`/j` 自身的 3xx 见 `test_outcomes.py` 的 `test_a_redirect_is_refused_and_the_token_is_not_forwarded`。mint 映射见 `tests/daemon/identity/org_join_mint/test_mint_errors.py` 的 `test_token_redirect_is_relogin_required`、`test_token_timeout_is_relogin_required`、`test_server_error_is_relogin_required`、`test_lost_answer_is_never_replayed` 与 `test_discovery_redirect_is_issuer_unavailable`。
+- 依据：`tests/daemon/identity/oidc_client/test_no_redirect.py`：discovery 与 token 请求遇 302 都报错且重定向目标未被访问；mint 经 token 端点 302 时失败，本机 refresh 仍是原值。修复前三条按断言失败。CLI 刷新的 3xx 用例 `tests/shell/login/oidc_merge/test_refresh_redirect.py` 已随 ⑤ L2 删除 CLI 刷新包装而删除；daemon 内的邀请短链见 `tests/daemon/identity/invite_short_link/test_refresh_semantics.py` 的 `test_kp273_a_token_redirect_is_not_followed_and_is_relogin`，`/j` 自身的 3xx 见 `test_outcomes.py` 的 `test_a_redirect_is_refused_and_the_token_is_not_forwarded`。mint 映射见 `tests/daemon/identity/org_join_mint/test_mint_errors.py` 的 `test_token_redirect_is_relogin_required`、`test_token_timeout_is_relogin_required`、`test_server_error_is_relogin_required`、`test_lost_answer_is_never_replayed` 与 `test_discovery_redirect_is_issuer_unavailable`。
 - 负责人：User Cell 身份线。
 
 ## KP-284 cli-blackbox 的 live doctor 检查只认三态与退出码 0/1，产品 doctor 有第四态 `unknown` 与退出码 10
@@ -2780,10 +2780,10 @@
 - 影响：与「daemon 拥有业务逻辑，CLI 只请求与呈现」的裁定不一致。CLI 进程需要读凭据和访问 issuer；代理由 CLI 自己的环境推导，而不是 daemon 的环境；刷新在后台线程跑，CLI 退出时最多再等 30 s（KP-271）。
 - 规避：无需用户操作。刷新仍持身份事务锁、写刷新意图，与 daemon 内的刷新互斥，不会重放同一 refresh token（KP-270、KP-271）。
 - 决定：另起 ⑤ 迁入 daemon（t1rd 2026-12-08）。④ 只登记现状。⑤ 的裁定（t1rd 2026-12-08）：不新增 daemon 方法，短链并入 `org.invite` 的应答（`short`、`shortLinkReason`），默认开启；access token 不出 daemon 的凭据包。
-- 修复中（2026-12-08）：
-  - ⑤ L1 已迁入 daemon。daemon 在 `ipc_org_invite` 返回后、org actor 之外，经身份凭据端口的 `mint_invite_short_link` 刷新并 POST `/j`，只交回短链或 14 个固定原因码之一（契约 `contract/wire/org-invite-short-link.md`）。CLI 只透传并在 stderr 呈现原因码，不再读凭据，也不访问 issuer 与 `/j`；`core/app/invites/shortlink.py` 缩成只剩端点常量 `SHORT_LINK_ENDPOINT`（rename allowlist 只减不增，t257 2026-12-08）。
-  - L2 删除剩余的 CLI 刷新包装：`flow.refresh_access_token` 与 `IdentityCredentialService.refresh_access_token`。L1 末尾它们在 src 内已没有短链调用方，只剩测试使用。
-- 依据：施工图 ④ 的 Q3 裁定；原调用链 `cli/commands/org/member/commands.py` → `shortlink.py::_access_token` → `flow.refresh_access_token`。L1 的先红测试：`tests/daemon/identity/invite_short_link/`、`tests/daemon/org/invite_short_link/`、`tests/shell/invites/test_invite_daemon_short.py`（CLI 子进程绊线：不打开登录凭据，不发起任何网络连接）。
+- 已修复（2026-12-08）：
+  - ⑤ L1 迁入 daemon。daemon 在 `ipc_org_invite` 返回后、org actor 之外，经身份凭据端口的 `mint_invite_short_link` 刷新并 POST `/j`，只交回短链或 14 个固定原因码之一（契约 `contract/wire/org-invite-short-link.md`）。CLI 只透传并在 stderr 呈现原因码，不再读凭据，也不访问 issuer 与 `/j`；`core/app/invites/shortlink.py` 缩成只剩端点常量 `SHORT_LINK_ENDPOINT`（rename allowlist 只减不增，t257 2026-12-08）。
+  - ⑤ L2 删除 CLI 刷新包装：`flow.refresh_access_token`（连同 `_require_issuer`、`REFRESH_LOCK_TIMEOUT_SECONDS`）与 `IdentityCredentialService.refresh_access_token`。`core/app/login/flow.py` 只剩 `open_verification_uri`、`USER_AGENT` 与 T11 锚点 docstring；T11 名单与模式不变，名字仍在扫描里，防止重建。原先经包装驱动的测试改为经 `mint_invite_short_link` 驱动，断言不变。
+- 依据：施工图 ④ 的 Q3 裁定；原调用链 `cli/commands/org/member/commands.py` → `shortlink.py::_access_token` → `flow.refresh_access_token`。L1 的先红测试：`tests/daemon/identity/invite_short_link/`、`tests/daemon/org/invite_short_link/`、`tests/shell/invites/test_invite_daemon_short.py`（CLI 子进程绊线：不打开登录凭据，不发起任何网络连接）。L2 的守护测试：`tests/daemon/identity/invite_short_link/test_port_and_logout_window.py`（身份凭据服务与 `flow` 都没有刷新包装，`src` 里没有 `refresh_access_token` 的定义）。只设 `ALL_PROXY` 时 discovery、token、`/j` 都经代理：`tests/daemon/identity/invite_short_link/test_budget_and_proxy.py`，daemon 装配点从自身环境推导代理：`tests/daemon/org/invite_short_link/test_assembly.py`。
 - 负责人：BA 身份线。
 
 ## KP-276 设备 tailnet 重试测试 `test_post_send_interrupt_…[KeyboardInterrupt-retire]` 偶发 `AUTHORITY_UNAVAILABLE`：夹具登记阶段对本机假 authority 的 TLS 握手未在 1 s 内完成
