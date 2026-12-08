@@ -59,9 +59,9 @@ def test_no_harness_spec_no_process_and_no_default_routine(tmp_path: Path) -> No
     assert app.desired_state.load().harnesses == ()
     assert app._harnesses.running == {}
     assert app.handle("routine.list", {"actor": "user:op"})["routines"] == []
-    listed = app.handle("agent.list", {"includeUserAgent": True})
-    rows = {row["actor"]: row for row in listed["agents"]}
-    assert rows[USER_AGENT_NAME]["capabilities"] == {"template": "user"}
+    listed = app.handle("agent.list", {})
+    assert agent.capabilities == {"template": "user"}
+    assert listed["agents"] == []
     assert agent.uri not in listed["agentsWithoutRoutine"]
 
 

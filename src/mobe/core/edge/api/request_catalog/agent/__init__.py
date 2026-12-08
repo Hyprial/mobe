@@ -25,9 +25,7 @@ Decision record (M-01, 2026-10-31)
   number, a string or null, so the handler keeps raising the legacy
   ``INVALID_ARGUMENT`` text for booleans, containers and non-positive values.
   ``excludeWf`` is read with ``is True`` by the handler, so any JSON value is
-  admitted and only ``true`` filters.  ``includeUserAgent`` (UA1f) follows
-  the same rule: only ``true`` adds the user agent's row, so the default
-  result stays what it was before the user agent existed.  Unknown keys stay admitted too: the
+  admitted and only ``true`` filters. Unknown keys stay admitted: the
   legacy handlers ignored them, and closing the object would silently reject
   callers that work today.  The MethodSpec ABI forbids a literal
   ``additionalProperties: true``, so the open allowance is spelled as an
@@ -97,16 +95,6 @@ _AGENT_LIST_PARAMS = {
     "properties": {
         "inactiveSince": {"type": ["number", "string", "null"]},
         "excludeWf": _ANY_JSON,
-        "includeUserAgent": {
-            **_ANY_JSON,
-            "description": (
-                "Only true adds this machine's user agent (the owner's own "
-                "agent, no harness) to agents, marked userAgent: true and "
-                "userActor: user:<owner>; omitted or any other value hides "
-                "it. It is never in agentsWithoutRoutine nor in an "
-                "inactiveSince listing."
-            ),
-        },
     },
     "additionalProperties": _ANY_JSON,
 }

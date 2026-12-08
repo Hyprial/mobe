@@ -108,21 +108,14 @@ def test_targets_never_list_a_local_or_remote_user_agent(
     assert REMOTE_ID_FORM in rows, "pending merge: an id-form remote address is an ordinary agent"
 
 
-def test_the_opt_in_agent_list_shows_the_marker_and_never_offers_a_routine(
-    tmp_path: Path,
-) -> None:
+def test_agent_list_hides_the_retained_user_agent(tmp_path: Path) -> None:
     app, agent = _ensured(tmp_path)
     app.handle("agent.create", {"name": "plain"})
 
-    listed = app.handle("agent.list", {"includeUserAgent": True})
-    rows = {row["actor"]: row for row in listed["agents"]}
-
-    assert rows[USER_AGENT_NAME]["capabilities"] == {"template": "user"}
-    assert rows[USER_AGENT_NAME]["userAgent"] is True
-    assert rows[USER_AGENT_NAME]["userActor"] == f"user:{OWNER}"
-    assert "role" not in rows[USER_AGENT_NAME]
+    listed = app.handle("agent.list", {})
+    assert [row["actor"] for row in listed["agents"]] == ["plain"]
     assert agent.uri not in listed["agentsWithoutRoutine"]
-    assert "userAgent" not in rows["plain"] and "userActor" not in rows["plain"]
+    assert "userAgent" not in listed["agents"][0] and "userActor" not in listed["agents"][0]
 
 
 def test_the_restore_wake_scan_never_starts_it(tmp_path: Path) -> None:

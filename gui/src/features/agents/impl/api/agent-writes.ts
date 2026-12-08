@@ -37,7 +37,7 @@
  * - 读方法（routine.list/status、workflow.list、agent.home-census）的失败文案表与
  *   readFailureMessage 已删除（2026-11-14）：读取它们的运行页签从未挂载，没有消费者；
  *   待有真实页面再按那时的需要重写，不保留无人读取的文案表。
- * - USER_AGENT_IMMUTABLE（2026-11-18）：daemon 为本机 owner 建的用户 agent（代表本人，
+ * - USER_AGENT_IMMUTABLE（2026-11-18）：旧版本为本机 owner 建的用户 agent（代表本人，
  *   无 harness）拒绝管理类操作；该码声明在 start/stop 及 rename、provider、secret 等
  *   管理方法上，这些方法的失败都经本文件的映射表，故只在 SHARED 表加一条文案。
  *   文案按本表惯例写出操作结果（操作未执行）；用"不接受"而非"不支持"，因为后者属于
@@ -171,7 +171,7 @@ const SHARED_DECLARED_ERROR_TEXT: Readonly<Record<string, string>> = {
   AGENT_RUNTIME_LAUNCH_MISMATCH: 'Agent 运行环境与请求不符，操作未完成。',
   AGENT_LAUNCH_IN_PROGRESS: 'Agent 启动正在进行，请稍后核对运行状态。',
   AGENT_MIGRATION_BUSY: 'Agent 迁移进行中，操作未执行。',
-  USER_AGENT_IMMUTABLE: '这是代表你本人的用户 Agent，不接受此操作；操作未执行。',
+  USER_AGENT_IMMUTABLE: '这是旧版本保留的用户 Agent，操作未执行。',
   PORT_CLOSING: 'daemon 正在关闭，请求未执行。',
   PORT_OVERLOADED: 'daemon 过载，请求未执行。',
   DOMAIN_COMMAND_TIMEOUT: '指令处理超时；结果未知，请核对列表或运行状态。',

@@ -14,6 +14,7 @@ model reply, and it never reads a production home.
 from __future__ import annotations
 
 import json
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -29,7 +30,6 @@ from _daemon_runner import (
 
 SCENARIO = "E2E-009"
 NODE = "e2e-node"
-FIRST_RUN_NAMES = ("squire", "assistant", "default", "worker")
 OLD_STEP_IDS = (
     "runtime-ready",
     "default-agent",
@@ -112,17 +112,11 @@ def _assert_nothing_was_created(daemon: IsolatedDaemon, label: str) -> None:
     if adapters:
         names = sorted(str(row.get("name")) for row in adapters)
         raise AssertionError(f"{label}: init configured adapter(s): {names}")
-    listed = _raw(
-        mobe_executable(), daemon.env, "agent", "list", "--include-user-agent", "--json"
-    )
-    payload = json.loads(listed.stdout)
-    rows = payload.get("agents") if isinstance(payload, dict) else None
-    for row in rows if isinstance(rows, list) else []:
-        if not isinstance(row, dict):
-            continue
-        for value in (row.get("actor"), row.get("uri")):
-            if isinstance(value, str) and value.rsplit(":", 1)[-1] in FIRST_RUN_NAMES:
-                raise AssertionError(f"{label}: first-run agent {value!r} exists")
+    database = daemon.root / "state/agents.sqlite3"
+    with sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True) as connection:
+        registered = connection.execute("SELECT actor FROM agents ORDER BY actor").fetchall()
+    if registered:
+        raise AssertionError(f"{label}: agent registry contains {registered}")
 
 
 def _assert_retired_surface(mobe: Path, env: dict[str, str]) -> None:

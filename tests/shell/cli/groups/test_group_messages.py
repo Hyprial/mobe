@@ -240,7 +240,7 @@ def test_reply_resolves_mentions_and_passes_no_mention(monkeypatch: pytest.Monke
 
     assert result.exit_code == 0, result.output
     assert calls == [
-        ("agent.list", {"includeUserAgent": True}),
+        ("agent.list", {}),
         (
             "message.reply",
             {

@@ -9,6 +9,7 @@ from pathlib import Path
 from mobe.core.edge.adapters.platform.lark.outbound.sdk_base import LarkSdkError
 from mobe.core.edge.adapters.storage.user_delivery.ledger import UserDeliveryLedger
 from mobe.core.runtime.ports.interface import UserDeliveryRequest
+from mobe.core.domain.cells.user_agent import is_user_agent
 from mobe.core.domain.messaging.user_delivery.receiver import ReceiverUserDelivery
 from mobe.identity import UserStore, read_home_binding
 from tests.daemon.acceptance.acceptance_support import session
@@ -52,14 +53,17 @@ def _check_delivered(app) -> None:
     inventory = installed_identity(app.mobe_home)
     inventory["effectiveGrantIds"] = installed_grants(app.mobe_home)
     normal = app.handle("agent.list", {})["agents"]
-    inclusive = app.handle("agent.list", {"includeUserAgent": True})["agents"]
+    retained = app.agents.list()
     inventory["registry"] = {
         "visible": sorted(r["actor"] for r in normal),
-        "includingHidden": sorted(r["actor"] for r in inclusive),
+        "includingHidden": sorted(record.actor for record in retained),
         "userAgents": [
-            {"actor": r["actor"], "userActor": r["userActor"]}
-            for r in inclusive
-            if r.get("userAgent")
+            {
+                "actor": record.actor,
+                "userActor": app.handle("agent.get", {"name": record.uri})["agent"]["userActor"],
+            }
+            for record in retained
+            if is_user_agent(record)
         ],
     }
     original = archive()
