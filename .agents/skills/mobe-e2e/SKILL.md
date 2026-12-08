@@ -106,7 +106,7 @@ credentials that are not needed in the report.
 
 4. Confirm the dedicated E2E App, bot, user account, and test chat named in
    the preconditions of `contract/e2e/04-feishu-roundtrip.md` exist
-   and are approved. The dedicated test App is `alicesmith-mobe-e2e`
+   and are approved. The dedicated test App is `mobe-e2e`
    (`cli_<e2e-test-app>`; the id is in `contract/e2e/feishu/settings.py`). **The shared test target is the App's multi-
    member group chat selected by the gateway's `py-test` route**: any
    developer can join it, so E2E runs are

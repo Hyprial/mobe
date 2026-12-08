@@ -108,9 +108,9 @@ MORPH_NAME = "e2e013-morph"
 PIN_PROBE_ADAPTER = "e2e013-pin-probe"
 
 # -- Lark leg (dedicated test App only; production Apps are a red line) ------
-LARK_APP_NAME = "allenwoods-mobe-e2e"
+LARK_APP_NAME = "mobe-e2e"
 LARK_APP_ID = "cli_aaf9ea19d4b8dbe4"
-LARK_SECRET_PATH = Path.home() / ".mobe" / "secrets" / "lark-allenwoods-mobe-e2e.json"
+LARK_SECRET_PATH = Path.home() / ".mobe" / "secrets" / "lark-mobe-e2e.json"
 #: CI credential injection (e2e-macos-credentialed.yml).  When both are set the
 #: Lark leg takes the App credential from the environment and never opens
 #: the production secret file; a wrong injected id blocks loudly.

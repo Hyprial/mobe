@@ -10,10 +10,18 @@ line per assertion and never prints an App secret or access token.
 
 ## Preconditions
 
-- `[REAL ENV]` `/opt/homebrew/bin/lark-cli` has a verified, unexpired user
-  identity with message send/read/reaction scopes.
-- `[REAL ENV]` The exact App is `allenwoods-mobe-e2e`
-  (`cli_aaf9ea19d4b8dbe4`); only its read-only local credential files are used.
+- `[REAL ENV]` `lark-cli` has a verified, unexpired user identity with
+  message send/read/reaction scopes. The runner uses
+  `/opt/homebrew/bin/lark-cli`, or the path in `MOBE_E2E_LARK_CLI` when that
+  variable is set and not blank.
+- `[REAL ENV]` The exact App is `mobe-e2e`
+  (`cli_aaf9ea19d4b8dbe4`); only its read-only local credential files are used:
+  the gateway named `mobe-e2e` in `~/.mobe/channels.json` and the secret file
+  `~/.mobe/secrets/lark-mobe-e2e.json`. With `MOBE_E2E_LARK_APP_ID`,
+  `MOBE_E2E_LARK_APP_SECRET` and `MOBE_E2E_LARK_CHAT_ID` set, the runner reads
+  no local configuration at all. (The App name used to carry a personal
+  handle; a local setup made before the rename renames its secret file to
+  `lark-mobe-e2e.json` and its test gateway to `mobe-e2e`.)
   The three production Apps (`hq-adjutant-feishu`, `mobe-kanban`,
   `mac-studio-feishu`) are a red line and must never be used for testing.
 - `[REAL ENV]` The contract target is the App's shared test GROUP chat selected
@@ -37,8 +45,9 @@ line per assertion and never prints an App secret or access token.
 - `[REAL ENV]` No competing connection owns the same App during inbound-event
   assertions.
 - `[REAL ENV]` The caller has an open p2p DM with the approved App's bot. The
-  non-text assertions require it and it is resolved live from the App name at
-  preflight, never committed: the shared group only delivers messages that
+  non-text assertions require it and it is resolved live at preflight by the
+  bot's open_id (`p2p_target_id`), never by a display name, and never
+  committed: the shared group only delivers messages that
   @mention the bot, and `image`, `file` and `merge_forward` messages cannot
   carry a mention, so those types provably never arrive there (measured: sent
   to the group, no `im.message.receive_v1` event is produced). Opening the DM
