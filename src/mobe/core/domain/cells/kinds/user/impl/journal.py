@@ -28,7 +28,7 @@ def _wire(value):
 
 
 class HandoffJournal:
-    tables = ("identity", "bootstrap_vote", "receiver", "receipts", "local_copy")
+    tables = ("identity", "bootstrap_vote", "receiver", "receipts", "local_copy", "receiving_origin", "release_origin")
 
     def __init__(self, store: Store, authority: str, issuer: str, device: str):
         self.store = store
@@ -40,15 +40,26 @@ class HandoffJournal:
             elif existing != (scope,):
                 raise HandoffError("receiver journal identity mismatch")
 
-    def vote(self, proposal: str):
+    def vote(self, proposal: str, *, evidence: str | None = None, resume: bool = False):
+        """The policy vote is immutable. Slot two records the last pairing-bound ballot for crash recovery."""
         with self.store.transaction() as rows:
             existing = rows.get("bootstrap_vote", 1)
+            if resume:
+                if not evidence or existing != (proposal,) or rows.get("bootstrap_vote", 2) != (evidence,):
+                    raise HandoffError("cannot recover an initial selection without its original local vote")
+                if rows.get("receiver", 1) is not None or rows.get("local_copy", 1) is not None:
+                    raise HandoffError("cannot replace an installed or fenced receiver")
+                return
+            if evidence and (rows.get("receiver", 1) is not None or rows.get("local_copy", 1) is not None):
+                raise HandoffError("receiver history already exists")
             if existing is None:
                 rows.put("bootstrap_vote", 1, proposal)
             elif existing != (proposal,):
                 raise HandoffError(
                     "device has already approved a different initial selection"
                 )
+            if evidence:
+                rows.put("bootstrap_vote", 2, evidence)
 
     @staticmethod
     def _receiver(rows, policy):
@@ -58,11 +69,25 @@ class HandoffJournal:
             rows.put("receiver", 1, *current)
         return current
 
-    def permits_local_copy(self, policy, key_id):
+    def holds_local_copy(self, policy, key_id, *, pairing_fingerprint=None, accepting=True):
         wire = _wire(policy)
         with self.store.transaction(write=False) as rows:
-            return (rows.get("local_copy", 1) == (wire, key_id)
-                    and rows.get("receiver", 1) == (wire, None))
+            return (
+                rows.get("local_copy", 1) == (wire, key_id)
+                and (not accepting or rows.get("receiver", 1) == (wire, None))
+                and (pairing_fingerprint is None
+                     or (rows.get("receiving_origin", 1) or ())[:3] == (wire, key_id, pairing_fingerprint))
+            )
+
+    def receiving_lineage(self, policy, key_id, fingerprint):
+        with self.store.transaction(write=False) as rows:
+            origin = rows.get("receiving_origin", 1)
+            if not origin or origin[:3] != (_wire(policy), key_id, fingerprint):
+                raise HandoffError("missing original receiving handoff history")
+            return json.loads(origin[3])
+
+    def permits_local_copy(self, policy, key_id):
+        return self.holds_local_copy(policy, key_id)
 
     def admit(self, policy, operation, fingerprint, *, local_key_id=None):
         with self.store.transaction() as rows:
@@ -111,23 +136,33 @@ class HandoffJournal:
                 raise HandoffError("operation content conflict")
             return json.loads(receipt[1]) if receipt[1] is not None else None
 
-    def release(self, policy, successor):
+    def release(self, policy, successor, *, pairing_fingerprint=None, successor_key_id=None):
         with self.store.transaction() as rows:
             current = self._receiver(rows, policy)
             source, target = _wire(policy), _wire(successor)
             if current not in ((source, None), (source, target)):
                 raise HandoffError("stale or conflicting handoff")
+            if pairing_fingerprint is not None:
+                issued = (source, target, pairing_fingerprint, successor_key_id)
+                if current[1] is not None and rows.get("release_origin", 1) != issued:
+                    raise HandoffError("the original release did not admit this pairing and successor key")
+                rows.put("release_origin", 1, *issued)
             rows.put("receiver", 1, source, target)
             receipts = rows.items("receipts")
             if all(reply is not None for _, _, reply in receipts):
                 return [list(row) for row in receipts]
         raise HandoffError("waiting for original operation receipts")
 
-    def install(self, policy, receipts, *, local_key_id=None):
+    def install(self, policy, receipts, *, local_key_id=None, pairing_fingerprint=None, lineage=()):
         with self.store.transaction() as rows:
             current = rows.get("receiver", 1)
             if local_key_id is not None:
+                copy = rows.get("local_copy", 1)
+                if pairing_fingerprint is not None and copy and copy[0] == _wire(policy) and copy[1] != local_key_id:
+                    raise HandoffError("an installed receiving epoch cannot change its local key")
                 rows.put("local_copy", 1, _wire(policy), local_key_id)
+                if pairing_fingerprint is not None:
+                    rows.put("receiving_origin", 1, _wire(policy), local_key_id, pairing_fingerprint, _wire(lineage))
             if current == (_wire(policy), None):
                 return
             if current and (

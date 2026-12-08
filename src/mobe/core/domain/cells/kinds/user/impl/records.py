@@ -80,7 +80,7 @@ class OwnerDeviceRecords:
             raise CellError("path-mismatch", "device record has changed path or content")
         return event
 
-    def registry(self) -> DeviceRegistry:
+    def registry(self, *, pairing=None) -> DeviceRegistry:
         """Project one union of eligible homes, refusing incomplete or unauthorized history."""
         events: set[DeviceEvent] = set()
         homes = self._spaces.home_spaces(self._identity.writer)
@@ -91,7 +91,12 @@ class OwnerDeviceRecords:
             raise CellError("space-mismatch", "owner-home membership changed during the read")
         if self._verify_history(self._identity, frozenset(events)) is not True:
             raise CellError("not-authority", "owner device history could not be verified")
-        return DeviceRegistry(self._identity, events)
+        if pairing is not None and (
+            not pairing.confirmation or pairing.authority != self._identity.authority
+            or pairing.issuer != self._identity.issuer or not events.issuperset(pairing.events)
+        ):
+            raise CellError("not-authority", "device history does not include the confirmed pairing origin")
+        return DeviceRegistry(self._identity, events, pairing=pairing)
 
     def append(self, wire: object) -> bool:
         """Commit once to the lowest eligible home. Validate an existing copy on retry."""
