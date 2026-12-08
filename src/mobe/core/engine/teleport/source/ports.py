@@ -44,6 +44,7 @@ class ExportedStream:
     total: int
     sha256: str
     manifest_digest: str
+    session_ref: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,7 +73,7 @@ class SourceHost(Protocol):
     def restart(self, agent: SourceAgent) -> None: ...
 
     def export_stream(
-        self, agent: SourceAgent, *, recipient_public_key: bytes, workdir: Path
+        self, agent: SourceAgent, *, workdir: Path
     ) -> ExportedStream: ...
 
     def remove(self, agent: SourceAgent) -> None: ...

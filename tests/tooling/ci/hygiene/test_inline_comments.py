@@ -211,6 +211,70 @@ def test_tool_directives_are_exempt(tmp_path: Path) -> None:
     assert _locations(result.stdout) == {}
 
 
+def test_go_export_directive_is_narrowly_exempt(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    _write(repo, "sidecar/directives.go", "package main\n")
+    base = _commit(repo)
+    _write(
+        repo,
+        "sidecar/directives.go",
+        'package main\nimport "C"\n//export MobeTailcatOpen\n'
+        "func MobeTailcatOpen() {}\n//export Invalid extra\nfunc Invalid() {}\n"
+        "//export 1Invalid\nfunc AlsoInvalid() {}\n// ordinary note\n",
+    )
+    head = _commit(repo)
+
+    result = _run(repo, base, head)
+
+    assert result.returncode == 0, result.stderr
+    assert _locations(result.stdout) == {"sidecar/directives.go": [5, 7, 9]}
+
+
+def test_go_noinline_directive_is_narrowly_exempt(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    _write(repo, "sidecar/noinline.go", "package main\n")
+    _write(repo, "src/gui/noinline.mjs", "export const a = 1;\n")
+    base = _commit(repo)
+    _write(
+        repo,
+        "sidecar/noinline.go",
+        "package main\n//go:noinline\nfunc keepFrame() {}\n"
+        "//go:noinline extra note\nfunc badDirective() {}\n"
+        "// inline comment\nfunc badComment() {}\n",
+    )
+    _write(
+        repo,
+        "src/gui/noinline.mjs",
+        "export const a = 1;\n//go:noinline\nexport const b = 2;\n",
+    )
+    head = _commit(repo)
+
+    strict = _run(repo, base, head, "--strict")
+
+    assert strict.returncode == 1, strict.stdout
+    assert _locations(strict.stdout) == {
+        "sidecar/noinline.go": [4, 6],
+        "src/gui/noinline.mjs": [2],
+    }
+
+    _write(
+        repo,
+        "sidecar/noinline.go",
+        "package main\n//go:noinline\nfunc keepFrame() {}\n",
+    )
+    _write(
+        repo,
+        "src/gui/noinline.mjs",
+        "export const a = 1;\nexport const b = 2;\n",
+    )
+    clean_head = _commit(repo)
+
+    clean = _run(repo, base, clean_head, "--strict")
+
+    assert clean.returncode == 0, clean.stdout
+    assert _locations(clean.stdout) == {}
+
+
 def test_only_added_lines_are_judged(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     _write(repo, "src/pkg/old.py", "x = 1  # existing comment stays\n")

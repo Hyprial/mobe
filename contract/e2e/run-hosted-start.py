@@ -1,3 +1,15 @@
+# Decision notes (S8b, 2026-12-07, t1rd ruling A applied to the remaining runners):
+# - The foreign-owner refusal is proven on the public start surface, ``agent
+#   start pi`` over the CLI, instead of the retired raw ``lifecycle.start``
+#   request.  Both reach the same ``refuse_foreign_owner_launch`` check against
+#   the seeded transfer-receive row, so the code and the message asserted are
+#   unchanged; the caller-supplied ``pinnedOwner`` of the old request is gone
+#   because the owner checked is the one the registry row holds.
+# - ``agent start --json`` answers ``ok``/``accepted``/``running`` and no
+#   longer echoes the actor URI (the start already failed on dev at
+#   ``answer["actor"]`` before this change).  That start keeps the created
+#   identity is read where the identity lives: the registry row ``agent list``
+#   shows for the worker after the start.
 """AT03: real CLI/daemon/Pi hosted identity and restart; loopback model only.
 
 The old transfer-receive row is a seeded fixture, not a transfer E2E claim.
@@ -164,22 +176,18 @@ class HostedPiScenario(base.Scenario):
             "cwd": str(workspace), "credentials": "synthetic only",
         })
         try:
-            # This immutable old fixture includes a transfer-receive row. Its
-            # public lifecycle.start remains forbidden; no Docker is involved.
             base.seed(self.root)
             first = self.start()
             # The migration fixture's dummy grant has no backing credential.
             # Remove it through CLI so M2 can reach actual Pi startup instead
             # of failing incidentally in secret resolution.
             self.cli("agent", "secret", "revoke", "hosted", "synthetic-grant")
-            refused = request(self.socket, "lifecycle.start", {
-                "name": "hosted", "provider": "pi", "headless": True,
-                "pinnedOwner": "visitor@example.test", "cwd": str(self.root),
-                "command": [pi], "modelProvider": LOOPBACK_PROVIDER, "model": LOOPBACK_MODEL,
-            }, ok=False)
-            assert refused["code"] == "INVALID_ARGUMENT", refused
-            assert "belongs to foreign owner 'visitor@example.test'" in refused["message"], refused
-            assert "use transfer receive" in refused["message"], refused
+            refused = self.cli("agent", "start", "pi", "--name", "hosted", "--headless",
+                               "--cwd", str(self.root), "--provider", LOOPBACK_PROVIDER,
+                               "--model", LOOPBACK_MODEL, ok=False)
+            assert refused.get("code") == "INVALID_ARGUMENT", refused
+            assert "belongs to foreign owner 'visitor@example.test'" in refused["error"], refused
+            assert "use transfer receive" in refused["error"], refused
             base.write_json(self.root / "decision-a-refusal.json", refused)
             driver = self.cli("agent", "create", "--name", "driver")["agent"]["uri"]
             assert driver == f"agent:host-owner:host-node:{base.agent_id_for(base.token_of(self.root, 'driver'))}", driver
@@ -221,7 +229,9 @@ class HostedPiScenario(base.Scenario):
                 base.write_json(self.root / f"identity-{turn}.json", {"row": row, "target": target, "psAgent": actor})
             answer = self.cli("agent", "start", "pi", "--name", "worker", "--headless", "--cwd", str(workspace),
                               "--provider", LOOPBACK_PROVIDER, "--model", LOOPBACK_MODEL, "--approve")
-            assert answer["actor"] == expected, f"start actor differs from created worker URI: {answer}"
+            assert answer.get("running") is True, answer
+            started = next(row for row in self.cli("agent", "list")["agents"] if row.get("actor") == "worker")
+            assert started["uri"] == expected, f"started worker URI differs from created worker URI: {started}"
             for turn in range(2):
                 if turn:
                     self.stop()

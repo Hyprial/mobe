@@ -32,6 +32,92 @@ def test_complete_patch_required():
             review.checked_patch(bad)
 
 
+EMPTY_BLOB = 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391'
+
+
+@pytest.mark.parametrize('status', ['added', 'removed'])
+def test_empty_added_or_removed_file_is_an_empty_diff(status):
+    import json
+
+    empty = dict(filename='tests/a/__init__.py', status=status, additions=0, deletions=0, sha=EMPTY_BLOB)
+    assert json.loads(review.checked_patch(empty)) == [None, 'tests/a/__init__.py', status, '']
+    for bad in (empty | {'sha': 'c' * 40}, empty | {'additions': 1}, empty | {'status': 'modified'},
+                {key: value for key, value in empty.items() if key != 'sha'}):
+        with pytest.raises(ValueError, match='diff: tests/a/__init__.py'):
+            review.checked_patch(bad)
+
+
+@pytest.mark.parametrize('status', ['added', 'removed', 'modified'])
+def test_truncated_file_with_zero_counts_is_incomplete(status):
+    truncated = dict(filename='tests/a/test_b.py', status=status, additions=0, deletions=0, sha='c' * 40)
+    with pytest.raises(review.IncompletePatch, match='Missing text diff: tests/a/test_b.py'):
+        review.checked_patch(truncated)
+
+
+RENAMED = dict(filename='src/mobe/new.py', previous_filename='src/mobe/old.py', status='renamed',
+               additions=0, deletions=0, sha='c' * 40)
+
+
+@pytest.mark.parametrize(('base_blob', 'base', 'pure'), [('c' * 40, 'b' * 40, True), ('d' * 40, 'b' * 40, False),
+                                                         (None, 'b' * 40, False), ('c' * 40, None, False)])
+def test_patchless_rename_is_pure_only_when_the_base_blob_matches(monkeypatch, base_blob, base, pure):
+    import json
+    import subprocess
+
+    lookups = []
+
+    def api(path):
+        lookups.append(path)
+        if base_blob is None:
+            raise subprocess.CalledProcessError(1, ['gh', 'api'])
+        return {'sha': base_blob}
+
+    monkeypatch.setattr(review, 'api', api)
+    if pure:
+        assert json.loads(review.checked_patch(RENAMED, base)) == ['src/mobe/old.py', 'src/mobe/new.py', 'renamed', '']
+    else:
+        with pytest.raises(review.IncompletePatch, match='Missing text diff: src/mobe/new.py'):
+            review.checked_patch(RENAMED, base)
+    assert lookups == ([] if base is None else ['contents/src/mobe/old.py?ref=' + base])
+
+
+def test_truncated_rename_with_edits_is_incomplete(monkeypatch):
+    pull = {'base': {'sha': 'b' * 40}, 'title': 'Move module', 'body': ''}
+
+    def api(path, **_):
+        assert path == 'contents/src/mobe/old.py?ref=' + 'b' * 40
+        return {'sha': 'd' * 40}
+
+    def no_model(*_):
+        pytest.fail('An unverified rename must not reach the model')
+
+    monkeypatch.setattr(review, 'api', api)
+    monkeypatch.setattr(review, 'ask', no_model)
+    report = review.report_for(pull, [RENAMED])
+    assert report['status'] == 'incomplete'
+    assert report['findings'] == ['Missing text diff: src/mobe/new.py']
+
+
+def test_pr_adding_an_empty_package_marker_reaches_the_model(monkeypatch):
+    import json
+
+    pull = {'base': {'sha': 'b' * 40}, 'title': 'Add package', 'body': ''}
+    marker = dict(filename='src/mobe/core/app/pkg/__init__.py', status='added', additions=0, deletions=0,
+                  sha=EMPTY_BLOB)
+    module = dict(filename='src/mobe/core/app/pkg/a.py', status='added', additions=1, deletions=0,
+                  patch='@@ -0,0 +1 @@\n+VALUE = 1', sha='d' * 40)
+    aligned = {'status': 'aligned', 'summary': 'New package.', 'findings': []}
+
+    def ask(_policy, content):
+        changes = [json.loads(change) for change in json.loads(content)['changes']]
+        assert [None, marker['filename'], 'added', ''] in changes
+        return aligned
+
+    monkeypatch.setattr(review, 'api', lambda *_, **__: 'policy')
+    monkeypatch.setattr(review, 'ask', ask)
+    assert review.report_for(pull, [marker, module]) == aligned
+
+
 def test_model_cannot_pass_truncated_or_inconsistent_output():
     valid = {'status': 'aligned', 'summary': 'Local refactor.', 'findings': []}
     assert review.validate(valid, 'stop') == valid
@@ -57,7 +143,7 @@ def test_workflow_never_executes_the_pr_or_uses_its_workflow_artifacts():
         "${{ github.event_name != 'issue_comment' && "
         "secrets[format('{0}_DEEPSEEK_API_KEY', github.repository_owner)] || '' }}"
     )
-    assert execute['run'] == 'uv run --no-project --python 3.12 python -I scripts/ci/architecture_review.py'
+    assert execute['run'] == 'uv run --project scripts/refactor --locked --no-dev --python 3.12 python -I scripts/ci/architecture_review.py'
 
 
 @pytest.mark.parametrize(('status', 'expected'), [('aligned', 'success'), ('new-decision', 'failure'), ('split-required', 'failure'), ('unavailable', 'error')])
@@ -207,13 +293,16 @@ def test_complete_diff_at_budget_reaches_the_model(monkeypatch):
 
     base = 'b' * 40
     pull = {'base': {'sha': base}, 'title': '重命名', 'body': ''}
-    file = dict(filename='src/mobe/new.py', previous_filename='src/mobe/old.py', status='renamed', additions=0, deletions=0)
+    file = RENAMED
     change = json.dumps(['src/mobe/old.py', 'src/mobe/new.py', 'renamed', ''])
     expected = json.dumps({'title': pull['title'], 'body': '', 'changes': [change]}, ensure_ascii=False)
     aligned = {'status': 'aligned', 'summary': 'Pure rename.', 'findings': []}
 
-    def api(path, *, raw):
-        assert raw and path in {f'contents/{doc}?ref={base}' for doc in review.DOCS}
+    def api(path, *, raw=False):
+        if not raw:
+            assert path == f'contents/src/mobe/old.py?ref={base}'
+            return {'sha': file['sha']}
+        assert path in {f'contents/{doc}?ref={base}' for doc in review.DOCS}
         return 'trusted policy'
 
     def ask(policy, content):
@@ -305,8 +394,55 @@ def test_generated_gate_evidence_is_bound_to_the_reviewed_pair(monkeypatch, prob
         return {'jobs': [{'name': 'static', 'head_sha': SHA, 'steps': [step]}]}
 
     monkeypatch.setattr(review, 'api', api)
-    monkeypatch.setattr(review, 'trusted_reproduction_inputs', lambda candidate: candidate == merge and problem != 'untrusted-check')
-    assert review.verified_generated(pull) is (problem is None)
+    monkeypatch.setattr(review, 'changed_reproduction_inputs',
+                        lambda candidate: [review.GATE_WORKFLOW] if candidate != merge or problem == 'untrusted-check' else [])
+    if problem == 'untrusted-check':
+        with pytest.raises(review.StaleReproductionInputs):
+            review.verified_generated(pull)
+    else:
+        assert review.verified_generated(pull) is (problem is None)
+
+
+def test_changed_reproduction_inputs_lists_every_changed_input(monkeypatch):
+    import hashlib
+
+    merge = 'c' * 40
+    changed = [review.GATE_WORKFLOW, review.GENERATED_REGISTRY]
+
+    def api(path):
+        name, ref = path.removeprefix('contents/').split('?ref=')
+        assert ref == merge
+        data = (ROOT / name).read_bytes()
+        blob = hashlib.sha1(b'blob %d\0' % len(data) + data).hexdigest()
+        return {'sha': 'f' * 40 if name in changed else blob}
+
+    monkeypatch.setattr(review, 'api', api)
+    assert review.changed_reproduction_inputs(merge) == changed
+
+
+def test_changed_reproduction_inputs_get_their_own_finding(monkeypatch):
+    base, merge = 'b' * 40, 'c' * 40
+    pull = {'number': 8, 'base': {'ref': 'dev', 'sha': base}, 'head': {'sha': SHA}, 'merge_commit_sha': merge,
+            'title': 'Contract change', 'body': ''}
+    source = dict(filename='src/mobe/core/edge/api/request_catalog/example.py', status='modified',
+                  additions=1, deletions=0, patch='@@ -0,0 +1 @@\n+new')
+    generated = dict(filename='contract/daemon-request/openapi.json', status='modified', additions=1000, deletions=500)
+    gate = {'id': 55, 'event': 'pull_request', 'head_sha': SHA, 'pull_requests': [pull]}
+
+    def api(path, **_):
+        if path.startswith('actions/workflows/gate.yml/runs?'):
+            return {'workflow_runs': [gate]}
+        assert path == 'git/commits/' + merge
+        return {'parents': [{'sha': base}, {'sha': SHA}]}
+
+    changed = [review.GATE_WORKFLOW, 'scripts/ci/architecture_review.py']
+    monkeypatch.setattr(review, 'api', api)
+    monkeypatch.setattr(review, 'changed_reproduction_inputs', lambda candidate: changed if candidate == merge else [])
+    report = review.report_for(pull, [source, generated])
+    assert report['status'] == 'incomplete'
+    [finding] = report['findings']
+    assert all(part in finding for part in [*changed, merge, base, 'rebase onto current dev'])
+    assert 'reproduction not verified' not in finding
 
 
 def test_stack_review_uses_current_pr_base_and_refuses_retarget(monkeypatch):

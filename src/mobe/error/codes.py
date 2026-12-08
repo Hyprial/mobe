@@ -226,8 +226,9 @@
 # sees one stable surface.
 #
 # >>> TRANSFER_CREDENTIALS
-# Minted by transfer.receive when the credential staging/bundle is absent
-# or incomplete (daemon IPC error channel).
+# Retired, no producer. transfer.receive minted it when the credential
+# staging/bundle was absent or incomplete; #352 (D5, credential-free teleport)
+# removed that staging path. Kept because the registry is grow-only.
 #
 # >>> TRANSFER_CONTAINER
 # Minted by the container pipeline (docker run/volume/load failures),
@@ -245,6 +246,9 @@
 # its policy would fall back to the host key without the host owner's grant.
 # The target refuses before anything is written; it never opens the envelope
 # and never touches the host's own credentials behind the operator's back.
+# Retired, no producer, and CREDENTIAL_ENVELOPE_INVALID likewise: neither had a
+# producer before #352, which then removed the credential envelope module.
+# Both are kept because the registry is grow-only.
 #
 # >>> SANDBOX_SMOKE_FAILED
 # Minted by transfer.receive when the mapping-time sandbox smoke exercises

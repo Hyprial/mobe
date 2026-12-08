@@ -108,6 +108,7 @@ from mobe.kernel import canonical_user_uri
 from .derive import (
     DEVICE_CONFLICT,
     DEVICE_UNKNOWN,
+    KEY_GATEWAY,
     KEY_GRANTED,
     KEY_NONE,
     KEY_UNAVAILABLE_STATE,
@@ -116,6 +117,7 @@ from .derive import (
     Rejection,
     assemble,
     derive_org,
+    takes_key,
 )
 from .keys import (
     CREDENTIAL_UNOPENABLE,
@@ -306,11 +308,13 @@ class GrantConsumer:
             unknown_orgs = frozenset(org for org, answer in answers.items() if answer.fingerprint is _UNKNOWN)
             unknown_grantors = frozenset((org, grantor) for org, answer in answers.items() for grantor in answer.unknown)
             pending = {origin: stored for answer in answers.values() for origin, stored in answer.pending.items()}
-            pending_keys = {origin for origin, stored in pending.items() if stored.grant.credential is not None}
+            pending_keys = {origin for origin, stored in pending.items() if takes_key(stored)}
             keys = self._pass_keys(items, not unknown_orgs, unknown_grantors, pending_keys)
             grants = tuple(
                 grant.with_key_state(*keys.states.get(grant.origin, (KEY_NONE, None)))
-                if grant.has_credential
+                if grant.takes_key
+                else grant.with_key_state(KEY_GATEWAY, None)
+                if grant.kind is not None
                 else grant
                 for grant in items
             )
@@ -353,7 +357,7 @@ class GrantConsumer:
                 found = stopped[origin]
                 reason = GRANTOR_DEVICE_GONE if found == DEVICE_UNKNOWN else found
             elif origin in offered:
-                reason = CREDENTIAL_UNOPENABLE if offered[origin].has_credential else CREDENTIAL_CLEARED
+                reason = CREDENTIAL_UNOPENABLE if offered[origin].takes_key else CREDENTIAL_CLEARED
             else:
                 reason = GRANT_REMOVED
             withdrawn.append((org, grant_id, grantor, reason))
@@ -472,7 +476,7 @@ class GrantConsumer:
         pending = self._ledger.recover_publications(self._home)
         openable: dict[ServiceGrantOrigin, DerivedGrant] = {}
         for item in items:
-            if not item.has_credential:
+            if not item.takes_key:
                 continue
             if can_open_grant_credential(
                 item.stored,

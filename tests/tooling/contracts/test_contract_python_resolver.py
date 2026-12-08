@@ -142,6 +142,13 @@ def _fake_mobe(path: Path, marker: str) -> Path:
             elif command == "message" and args[:1] == ["send"] and "--summary" not in args:
                 value = {{"ok": False, "code": "SUMMARY_REQUIRED",
                           "error": "--summary is required (at most 512 UTF-8 bytes)"}}
+            elif (command == "message" and home is not None
+                  and os.environ.get("MOBE_DAEMON_AUTOSTART") != "0"
+                  and not (Path(home) / "node-id").exists()):
+                node_id = str(Path(home) / "node-id")
+                value = {{"ok": False, "code": "NODE_ID_NOT_CONFIGURED",
+                          "error": "node id is not configured: " + node_id,
+                          "data": {{"path": node_id}}}}
             else:
                 value = {{"ok": False, "code": "DAEMON_UNAVAILABLE",
                           "error": "cannot connect to the Harness daemon socket /s/daemon.sock: [Errno 2]"}}

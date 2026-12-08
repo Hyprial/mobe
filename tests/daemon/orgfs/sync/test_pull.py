@@ -18,6 +18,8 @@ import time
 
 import pytest
 
+from pycrdt import Text
+
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.blobs import BlobStore
 from mobe.core.edge.adapters.storage.replicated_spaces.sync import SyncError
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import ORGFS_PAGE_BYTES, SYNC_DEPENDENCY_RETRY_LIMIT
@@ -440,6 +442,25 @@ def test_malformed_request_gets_an_error_reply_and_no_host_reads(bus: Bus) -> No
     assert json.loads(reply.payload)["code"] == "invalid-argument"
     assert a.host.calls == []
     a.sync.close()
+
+
+def test_next_pull_rechecks_content_waiting_for_authority(bus: Bus) -> None:
+    a = make_node(bus, "node-a")
+    b = make_node(bus, "node-b")
+    try:
+        a.host.write_text("doc-1", "base", publish=False)
+        converge([a, b])
+        a.host.commit("doc-1", lambda doc: doc.get("body", type=Text).insert(4, " next"), publish=False)
+        b.host.decide = lambda doc, _u, _p: Pending("authority") if doc == "doc-1" else None
+        assert b.host.pending_content(1) == ()
+        b.sync.request_content("doc-1")
+        settle(a, b)
+        assert b.host.text("doc-1") == "base"
+        b.host.decide = None
+        assert b.sync.sync_from("node-a") == 1
+        assert b.host.text("doc-1") == "base next"
+    finally:
+        _close(a, b)
 
 
 def test_dependency_that_never_resolves_stops_after_the_retry_budget(bus: Bus) -> None:

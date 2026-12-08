@@ -1,10 +1,44 @@
-"""Doctor check for daemon upgrade steps and live legacy argv."""
+"""Doctor check for daemon upgrade steps and live legacy argv.
+
+Decision (KP-285, t1rd 2026-12-07): the unavailable row is a warn and carries
+an action, written here because this module produces the row. No daemon means
+the daemon must be started; a daemon that answers with something unreadable
+is a daemon fault, so the action names the error log. The row keeps the
+daemon's error code and message, because they say which of the two it is.
+"""
 
 from __future__ import annotations
 
 from mobe.cli.commands.common.support import request_upgrade_steps as request_steps
 from mobe.cli.commands.common.services import get_services
 from mobe.cli.commands.common.support import JsonObject
+from mobe.error import codes
+
+
+def _unavailable_row(status: JsonObject) -> JsonObject:
+    code = status.get("code")
+    if code == codes.DAEMON_UNAVAILABLE:
+        action = {
+            "command": "mobe daemon start",
+            "description": (
+                "No daemon is running for this home, so its upgrade status "
+                "cannot be read. Start the daemon, then rerun doctor; no "
+                "local migration was run."
+            ),
+        }
+    else:
+        action = {
+            "command": "mobe log --level error",
+            "description": (
+                f"The daemon answered upgrade.steps.status with "
+                f"{code or 'an unreadable record'}. Read its error log, then "
+                "rerun doctor; no local migration was run."
+            ),
+        }
+    return {"name": "upgrade-steps", "status": "warn",
+            "detail": "daemon upgrade status unavailable; no local migration was run",
+            "relaunchRequired": False, "steps": [], "legacyArgvFiles": [],
+            "legacyArgvProcesses": [], "action": action}
 
 
 def _upgrade_steps_doctor_check(*, fix: bool) -> JsonObject:
@@ -18,10 +52,7 @@ def _upgrade_steps_doctor_check(*, fix: bool) -> JsonObject:
         status.get("pending"), list
     )
     if status.get("unavailable") or malformed:
-        return {"name": "upgrade-steps", "status": "warn",
-                "detail": "daemon upgrade status unavailable; no local migration was run",
-                "relaunchRequired": False, "steps": [], "legacyArgvFiles": [],
-                "legacyArgvProcesses": []}
+        return _unavailable_row(status)
     waiting = {
         row["id"] for row in status.get("steps", [])
         if row.get("state") == "applied_unconfirmed"

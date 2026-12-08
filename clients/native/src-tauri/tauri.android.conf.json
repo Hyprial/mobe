@@ -1,0 +1,25 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "mobe",
+  "version": "0.2.0",
+  "identifier": "app.mobe.mobile",
+  "build": {
+    "frontendDist": "../../../gui/dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'",
+      "capabilities": [
+        {
+          "identifier": "mobile-narrow-bridge",
+          "description": "Allow the bundled mobile main webview to call only the narrow mobe mobile bridge commands.",
+          "platforms": ["iOS", "android"],
+          "windows": ["main"],
+          "permissions": []
+        }
+      ]
+    }
+  }
+}

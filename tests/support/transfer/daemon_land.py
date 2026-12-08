@@ -14,7 +14,6 @@ from typing import Any
 from uuid import uuid4
 
 from mobe.core.engine.transfer.archive.bundle import BundleError
-from mobe.core.engine.transfer.landing.credentials import CredentialLandingError
 from mobe.core.engine.transfer.landing.registry import (
     LandingError,
     land_bundle_into_registry,
@@ -24,7 +23,6 @@ from mobe.kernel import canonical_user_uri
 LANDING_REFUSALS = (
     LandingError,
     BundleError,
-    CredentialLandingError,
 )
 
 STAGING_DIRNAME = "transfer-landing"

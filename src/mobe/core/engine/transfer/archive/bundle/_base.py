@@ -75,6 +75,8 @@ EXCLUDED_FILE_NAMES = frozenset(
     }
 )
 
+CREDENTIAL_PATHS = ("secrets", "state/credential-backups")
+
 EXCLUDED_ROOT_FILE_NAMES = frozenset(
     {
         "secrets.sqlite",
@@ -248,6 +250,7 @@ def _iter_payload_files(
     root: Path,
     *,
     exclude_root_names: frozenset[str] = frozenset(),
+    exclude_paths: frozenset[str] = frozenset(),
 ) -> Iterable[tuple[str, Path]]:
     """Yield payload candidates under ``root``; exclusions are the caller's.
 
@@ -258,14 +261,14 @@ def _iter_payload_files(
 
     root_path = Path(root)
     for current, dirnames, filenames in os.walk(root):
-        at_root = Path(current) == root_path
+        parent = Path(current).relative_to(root_path)
+        at_root = not parent.parts
         dirnames[:] = sorted(
             name
             for name in dirnames
             if name not in EXCLUDED_DIR_NAMES
-            and not _excluded_relative(
-                (Path(current) / name).relative_to(root).as_posix()
-            )
+            and (parent / name).as_posix() not in exclude_paths
+            and not _excluded_relative((parent / name).as_posix())
         )
         for filename in sorted(filenames):
             if filename in EXCLUDED_FILE_NAMES:
@@ -274,7 +277,7 @@ def _iter_payload_files(
                 continue
             absolute = Path(current) / filename
             relative = absolute.relative_to(root).as_posix()
-            if _excluded_relative(relative):
+            if relative in exclude_paths or _excluded_relative(relative):
                 continue
             yield _safe_relative(relative), absolute
 
@@ -448,9 +451,6 @@ class BundleManifest:
     identity: Mapping[str, object] = field(default_factory=dict)
     session_refs: tuple[str, ...] = ()
     grants: tuple[str, ...] = ()
-    #: Bundle-relative path of the sealed credential envelope, when the
-    #: bundle carries one (card 355 item 1/2).  Empty means "none declared".
-    credential_envelope: str = ""
     #: Digest of the source agent's incarnation at export time.  Empty means
     #: the export had no incarnation to read (offline export); an
     #: ``--expect-epoch`` check never passes on an empty value.
@@ -483,8 +483,6 @@ class BundleManifest:
         # body is written, so old bundles still verify).
         if self.source_epoch:
             body["source_epoch"] = self.source_epoch
-        if self.credential_envelope:
-            body["credential_envelope"] = self.credential_envelope
         if self.dependencies:
             body["dependencies"] = [dict(item) for item in self.dependencies]
         body[MANIFEST_DIGEST_FIELD] = _manifest_digest(body)
@@ -546,11 +544,8 @@ class BundleManifest:
         grants = raw.get("grants") or []
         if not isinstance(session_refs, list) or not isinstance(grants, list):
             raise BundleManifestError("session_refs and grants must be lists")
-        credential_envelope = raw.get("credential_envelope") or ""
-        if not isinstance(credential_envelope, str):
-            raise BundleManifestError("credential_envelope must be a string path")
-        if credential_envelope:
-            credential_envelope = _safe_relative(credential_envelope)
+        if "credential_envelope" in raw:
+            raise BundleManifestError("Credential envelopes cannot be landed.")
         dependencies_raw = raw.get("dependencies") or []
         if not isinstance(dependencies_raw, list):
             raise BundleManifestError("dependencies must be a list")
@@ -581,7 +576,6 @@ class BundleManifest:
             session_refs=tuple(str(item) for item in session_refs),
             grants=tuple(str(item) for item in grants),
             source_epoch=source_epoch,
-            credential_envelope=credential_envelope,
             dependencies=_normalise_dependencies(dependencies_raw),
         )
 
@@ -644,6 +638,8 @@ def validate_bundle(
 
     registered = {entry.path: entry for entry in manifest.entries}
     for relative in registered:
+        if any(PurePosixPath(relative).is_relative_to(prefix) for prefix in CREDENTIAL_PATHS):
+            raise BundleManifestError("Credential files cannot be landed.")
         _payload_path(root, relative)
 
     on_disk: dict[str, Path] = {}
@@ -687,13 +683,6 @@ def validate_bundle(
     # credential envelope or a snapshotted dependency it does not carry is
     # refused here, so receive/land never has to decide what a missing
     # declaration means (card 355 item 4).
-    if manifest.credential_envelope:
-        _resolve_declared_path(
-            root,
-            manifest.credential_envelope,
-            label="credential envelope",
-            registered=set(registered),
-        )
     for item in manifest.dependencies:
         if item.get("present"):
             _resolve_declared_path(

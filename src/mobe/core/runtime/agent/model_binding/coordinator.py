@@ -154,6 +154,34 @@ class Coordinator:
         *,
         operation_limit=MODEL_BINDING_OPERATION_LIMIT,
     ):
+        return self._commit(operation_id, expected_binding, expected_cell, config,
+                            operation_limit, self.authorize)
+
+    def adopt_committed_selection(
+        self, agent_id, member, model, *, harness, operation_id, expected_binding,
+        expected_cell, operation_limit=MODEL_BINDING_OPERATION_LIMIT,
+    ):
+        """Adopt a landed selection under the target incarnation and both revision fences."""
+        from .logical import logical_configuration
+
+        if self.agent_id != agent_id or self.member != member:
+            refuse(codes.MODEL_CONFIGURATION_CONFLICT, "agent-incarnation-changed")
+        if self.configuration_type is not LogicalConfiguration or harness not in {"claude", "codex", "pi"}:
+            refuse(codes.MODEL_CONFIGURATION_INVALID, "invalid-selection", "validate")
+        try:
+            config = logical_configuration(member, {"model": model, "harness": harness, "mode": "headless"})
+        except ModelBindingError:
+            refuse(codes.MODEL_CONFIGURATION_INVALID, "invalid-selection", "validate")
+        with cell_fence(self.scope, self.cell.cell_id):
+            self.cell.read()
+            operation = self._commit(operation_id, expected_binding, expected_cell, config, operation_limit, None)
+            binding = self.active_status().binding
+            if (operation.phase != "finalized" or binding is None or binding.operation_id != operation_id
+                    or binding.binding_revision != operation.result_revision):
+                refuse(codes.MODEL_CONFIGURATION_CONFLICT, "revision-mismatch")
+            return {"bindingRef": binding.binding_ref, "bindingRevision": binding.binding_revision}
+
+    def _commit(self, operation_id, expected_binding, expected_cell, config, operation_limit, authorize):
         with cell_fence(self.scope, self.cell.cell_id):
             state = self.active_status()
             if not isinstance(config, self.configuration_type):
@@ -203,7 +231,8 @@ class Coordinator:
                 plan = Coordination(
                     cell.cell_id, expected_cell, tuple(sorted(previous.items()))
                 )
-                self.authorize(config)
+                if authorize is not None:
+                    authorize(config)
                 old = self._call(
                     "prepare",
                     self.agent_id,
@@ -214,8 +243,8 @@ class Coordinator:
                     operation_limit=operation_limit,
                     coordination=plan.to_json(),
                 )
-            if state.pending is not None:
-                self.authorize(config)
+            if state.pending is not None and authorize is not None:
+                authorize(config)
             return self._apply(old)
 
     def _apply(self, operation):

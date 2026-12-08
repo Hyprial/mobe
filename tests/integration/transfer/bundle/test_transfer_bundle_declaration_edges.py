@@ -59,16 +59,12 @@ def test_runtime_fifo_is_skipped_before_binary_content_read(tmp_path, monkeypatc
     assert [entry.path for entry in manifest.entries] == ['notes.txt']
 
 
-@pytest.mark.parametrize("declaration", ["envelope", "dependency"])
-def test_declared_bundle_root_file_is_not_a_carried_payload_entry(tmp_path, declaration):
+def test_declared_bundle_root_file_is_not_a_carried_payload_entry(tmp_path):
     _source, target, manifest = exported(tmp_path)
     (target / "envelope.json").write_text('{"fixture": true}')
-    if declaration == "envelope":
-        manifest = replace(manifest, credential_envelope="envelope.json")
-    else:
-        manifest = replace(manifest, dependencies=(
-            {"kind": "config", "present": True, "path": "envelope.json"},
-        ))
+    manifest = replace(manifest, dependencies=(
+        {"kind": "config", "present": True, "path": "envelope.json"},
+    ))
     bundle.write_manifest(target, manifest)
     with pytest.raises(bundle.BundleDeclarationMissing):
         bundle.validate_bundle(target)
