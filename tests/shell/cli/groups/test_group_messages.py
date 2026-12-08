@@ -257,25 +257,17 @@ def test_reply_resolves_mentions_and_passes_no_mention(monkeypatch: pytest.Monke
 
 
 @pytest.mark.parametrize("name", ["mobe-user", "agent:op:node-1:mobe-user", "unknown"])
-def test_reply_preserves_explicit_mentions_after_directory_retirement(monkeypatch, name):
-    actor = "mobe-user"
-    uri = "agent:op:node-1:mobe-user"
-
-    def get(params):
-        assert params == {"name": name}
-        if name == "unknown":
-            raise CliError("AGENT_NOT_FOUND", "no such agent")
-        return {"agent": {"actor": actor, "uri": uri, "userAgent": True, "userActor": "user:op"}}
-
-    calls = record(monkeypatch, {"agent.list": {"agents": []}, "agent.get": get,
-                                "message.reply": {"ok": True, "messageId": "reply"}})
+def test_reply_never_resolves_a_retired_agent_mention(monkeypatch, name):
+    calls = record(monkeypatch, {
+        "agent.list": {"agents": []},
+        "message.reply": {"ok": True, "messageId": "reply", "replied": True},
+    })
     result = invoke_message(
         "reply", "row-1", "ack", "--from", WORKER_ID, "--summary", "ack", "--mention", name, "--json",
     )
     assert result.exit_code == 0, result.output
-    assert calls[:2] == [("agent.list", {}), ("agent.get", {"name": name})]
-    assert calls[2][0] == "message.reply"
-    assert calls[2][1]["mentions"] == (["unknown"] if name == "unknown" else ["user:op"])
+    assert [method for method, _ in calls] == ["agent.list", "message.reply"]
+    assert calls[1][1]["mentions"] == [name]
 
 
 def test_reply_with_member_id_mentions_skips_agent_list(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -13,8 +13,6 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from mobe.error import codes
-
 GROUP_ID = re.compile(r"g\.[a-z2-7]{26}")
 MEMBER_ID = re.compile(r"(?:a\.[a-z2-7]{26}|user:\S+)")
 
@@ -37,7 +35,7 @@ def _agent_member_id(row: Mapping[str, Any]) -> str | None:
 
 
 def resolve_reply_mentions(services: Any, values: Sequence[str]) -> list[str]:
-    """Map CLI ``--mention`` values to member ids using the directory and explicit lookup of retained records."""
+    """Map CLI ``--mention`` values to member ids with at most one ``agent.list`` lookup."""
 
     if not values or all(is_member_id(value) for value in values):
         return list(values)
@@ -61,21 +59,6 @@ def resolve_reply_mentions(services: Any, values: Sequence[str]) -> list[str]:
                 or row.get("userActor") == value
             ):
                 matched.append(target_id)
-        if not matched:
-            try:
-                result = services.runtime.request("agent.get", {"name": value})
-            except services.CliError as error:
-                if error.code not in {
-                    codes.AGENT_NOT_FOUND, codes.INVALID_AGENT_NAME, codes.INVALID_ARGUMENT,
-                }:
-                    raise
-            else:
-                record = result.get("agent") if isinstance(result, Mapping) else None
-                if (isinstance(record, Mapping) and record.get("userAgent") is True
-                        and value in (record.get("displayName"), record.get("actor"), record.get("uri"))):
-                    target_id = _agent_member_id(record)
-                    if target_id:
-                        matched.append(target_id)
         unique = list(dict.fromkeys(matched))
         resolved.append(unique[0] if len(unique) == 1 else value)
     return resolved
