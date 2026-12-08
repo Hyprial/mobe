@@ -328,7 +328,7 @@ def test_route_session_fail_action_reads_the_log_command(monkeypatch, tmp_path: 
     monkeypatch.setenv("HARNESS_STATE_DIR", str(state))
     logs = state / "logs"
     logs.mkdir(parents=True)
-    rows = [{"ts": _ts(time.time()), "event": "daemon.lifecycle.operation.failed", "errorCode": "ROUTE_IO_FAILED"}]
+    rows = [{"ts": _ts(time.time()), "event": "daemon.lifecycle.operation.failed", "errorCode": "ROUTE_IO_FAILED", "level": "error", "component": "daemon"}]
     (logs / "daemon.jsonl").write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
 
     command, description = _action(route_session._route_session_doctor_check())

@@ -21,6 +21,20 @@ parameter is gone: no caller in the product passed it, and a second way to
 name the directory is what let the two drift apart. The healed row's action
 takes the fail row's form for the same reason (it was a ``grep`` over the
 file this check happened to read).
+
+Decision (KP-295, t1rd 2026-12-08): the check called ``.get`` on whatever
+``json.loads`` returned and compared every timestamp it could parse with
+the aware cutoff. A line that is valid JSON but not an object raised
+AttributeError; an object whose ``ts`` has no time zone raised TypeError.
+``_doctor_result`` catches neither, so one such line ended the whole
+``mobe doctor`` in a traceback and every other check with it. The target is
+that no shape of log line can make doctor fail. A line counts here exactly
+when it is an entry ``mobe log`` would show: the predicate and the timestamp
+reader are the log command's own (``_is_log_entry``, ``_entry_timestamp``),
+not a second copy. What that narrows: an object without ``level`` or
+``component`` is no longer counted, where it was before. The daemon's writer
+always writes both, so no real entry is lost. The reader's ``tz-aware``
+rule also settles the time-zone case without a comparison of its own.
 """
 
 from __future__ import annotations
@@ -30,6 +44,7 @@ from datetime import datetime, timedelta, timezone
 
 from mobe.cli.commands.common.services import get_services
 from mobe.cli.commands.common.support import JsonObject
+from mobe.cli.commands.log.history import _entry_timestamp, _is_log_entry
 from mobe.error import codes
 
 
@@ -55,14 +70,6 @@ def _route_session_doctor_check() -> JsonObject | None:
     except OSError:
         return None
 
-    def parse(value: object) -> datetime | None:
-        if not isinstance(value, str):
-            return None
-        try:
-            return datetime.fromisoformat(value.replace("Z", "+00:00"))
-        except ValueError:
-            return None
-
     cutoff = datetime.now(timezone.utc) - timedelta(hours=1)
     fails: list[tuple[datetime, str]] = []
     inbox: list[tuple[datetime, str]] = []
@@ -73,7 +80,7 @@ def _route_session_doctor_check() -> JsonObject | None:
             item = json.loads(line)
         except (TypeError, ValueError):
             continue
-        when = parse(item.get("ts"))
+        when = _entry_timestamp(item) if _is_log_entry(item) else None
         if when is None or when < cutoff:
             continue
         saw_rows = True
@@ -90,11 +97,8 @@ def _route_session_doctor_check() -> JsonObject | None:
             (event.endswith("operation.settled") or event.endswith("operation.succeeded"))
             and item.get("kind") == "create"
             and item.get("errorCode") is None
-            and item.get("level") in (None, "info")
+            and item.get("level") == "info"
         ):
-            # settled carries no state: success is only implied by an info
-            # level and the absence of an errorCode. Never count an errored
-            # settled as a heal.
             creates.append(when)
     if not saw_rows:
         return None
