@@ -93,5 +93,5 @@ def admit(app, params, *, trusted_message_origin=None):
     app._admit_owner_device(params, trusted_message_origin)
 
 
-def handle(app, params, *, trusted_message_origin=None):
-    return app._local_owner_device_state(params)
+def handle(app, params, *, mutates, trusted_message_origin=None):
+    return app._local_owner_device_state(params, refresh_after_write=mutates)

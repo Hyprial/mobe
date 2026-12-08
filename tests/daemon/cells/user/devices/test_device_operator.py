@@ -117,11 +117,15 @@ def local_state(app, device=PHONE):
 
 def test_status_reads_local_records_without_writing_or_selecting_a_receiver(owner_app):
     app = owner_app
+    refreshed = Event()
+    app._owner_device_endpoint = SimpleNamespace(restore_selected=refreshed.set)
     before = local_state(app)
+    assert not refreshed.is_set()
     assert before == {"device": PHONE, "state": "absent", "scope": "local", "loginGeneration": 1}
     assert app.fs.spaces() == ()
     assert not (app.state_dir / "owner-device-approvals").exists()
     approve(app, signed(app, "active"), loginGeneration=before["loginGeneration"])
+    assert refreshed.is_set()
     restarted = Application(app.mobe_home, app.fs)
     assert local_state(restarted) == {**before, "state": "active"}
     assert getattr(restarted, "_owner_device_installation", None) is None

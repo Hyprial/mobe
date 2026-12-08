@@ -250,11 +250,3 @@ single-member roster, omit `--approval-file`. For a larger roster, pass each
 additional member's vote with a separate `--approval-file` until the votes,
 including the designated device, form a majority. The IPC methods are
 `user.device.receiver.vote` and `user.device.receiver.select`.
-
-The sending device scopes its local signed-hop journal operations to the
-bound issuer, subject and device. Retrying within that same scope can use the
-settled original result across restarts. An older row without a scope can
-identify the original destination for a receipt query. Its cached result
-requires confirmation by that destination or the admitted successor holding
-the transferred receipt. The sender never repeats the push to establish this
-confirmation.
