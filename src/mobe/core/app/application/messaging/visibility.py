@@ -575,11 +575,9 @@ class _VisibilityMixin:
     def _canonical_interactive_actor(self, actor: str) -> str:
         """Normalize one local MCP/Channel actor at the daemon boundary.
 
-        CLI normalization is convenience only: older channel children and raw
-        MCP clients can still call ``session.register`` directly.  The daemon
-        is the authority that prevents those callers from creating a second,
-        bare network registration beside the managed-harness four-segment
-        form.  An already-canonical URI remains byte-for-byte unchanged for
+        CLI normalization is convenience only: the daemon is the authority
+        that prevents a caller from creating a second, bare network
+        registration beside the managed-harness four-segment form.  An already-canonical URI remains byte-for-byte unchanged for
         compatibility with callers that supply the complete identity, except
         that a name-form URI of a registered local agent whose record is
         minted under its ``a.`` id resolves to that official id address, so

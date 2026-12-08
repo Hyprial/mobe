@@ -1074,37 +1074,9 @@
    "covered": false,
    "reason": "Service grant surface (OrgFS grant documents); not touched by S2-S7."
   },
-  "session.heartbeat": {
-   "covered": false,
-   "reason": "Legacy interactive-session method, removed by S9-A layer 4 in the commit after this one; its golden steps lived in the control/sessions scenario, which is retired first. Members do not call it."
-  },
-  "session.refresh": {
-   "covered": false,
-   "reason": "Legacy interactive-session method, removed by S9-A layer 4 in the commit after this one; its golden steps lived in the control/sessions scenario, which is retired first. Members do not call it."
-  },
-  "session.register": {
-   "covered": false,
-   "reason": "Legacy interactive-session method, removed by S9-A layer 4 in the commit after this one; its golden steps lived in the control/sessions scenario, which is retired first. Members do not call it."
-  },
-  "session.register_guarded": {
-   "covered": false,
-   "reason": "Legacy interactive-session method, removed by S9-A layer 4 in the commit after this one; its golden steps lived in the control/sessions scenario, which is retired first. Members do not call it."
-  },
-  "session.turn.ended": {
-   "covered": false,
-   "reason": "Legacy interactive-session method, removed by S9-A layer 4 in the commit after this one; its golden steps lived in the control/sessions scenario, which is retired first. Members do not call it."
-  },
   "session.turn.refresh": {
    "covered": false,
    "reason": "Carrier turn-state refresh, kept for layer B; its golden steps lived in the control/sessions scenario, which left with the legacy session.* methods (S9-A layer 4). Its answers are pinned by tests/daemon/harnesses/carrier/turns/test_turn_refresh.py."
-  },
-  "session.turn.started": {
-   "covered": false,
-   "reason": "Legacy interactive-session method, removed by S9-A layer 4 in the commit after this one; its golden steps lived in the control/sessions scenario, which is retired first. Members do not call it."
-  },
-  "session.unregister": {
-   "covered": false,
-   "reason": "Legacy interactive-session method, removed by S9-A layer 4 in the commit after this one; its golden steps lived in the control/sessions scenario, which is retired first. Members do not call it."
   },
   "shutdown": {
    "covered": false,

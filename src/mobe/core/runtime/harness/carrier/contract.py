@@ -5,7 +5,7 @@ turn.  This module owns the three things every carrier shares, and nothing
 about a particular harness:
 
 * the four calls the daemon answers a carrier with (``CarrierPort``);
-* the turn IPC method names carriers report on.
+* the current-run refresh IPC method name carriers report on.
 
 The one place that decides ``ack`` versus ``keep`` is
 ``inbox.contracts.settlement.settle_hint_for``, not this module: the message
@@ -34,8 +34,6 @@ __all__ = [
     "INJECTION_FORMAT",
     "INJECTION_KINDS",
     "IPC_SESSION_TURN_REFRESH",
-    "IPC_SESSION_TURN_ENDED",
-    "IPC_SESSION_TURN_STARTED",
     "Injection",
     "IpcCarrierPort",
     "SettleOutcome",
@@ -43,13 +41,6 @@ __all__ = [
     "settle_injected",
 ]
 
-IPC_SESSION_TURN_STARTED = "session.turn.started"
-IPC_SESSION_TURN_ENDED = "session.turn.ended"
-#: Current-run refresh a carrier publishes after registration/recovery. It is
-#: declared and bound through the request catalog (a declared name never
-#: reaches the frozen legacy router); the sibling ``session.turn.*`` reports
-#: above remain on the legacy chain, which the legacy-method ledger forbids
-#: from growing.
 IPC_SESSION_TURN_REFRESH = "session.turn.refresh"
 IPC_MESSAGE_ACK = "message.ack"
 TURN_END_STATUSES = frozenset({"completed", "failed"})
@@ -128,7 +119,11 @@ def settle_injected(
 
 
 class IpcCarrierPort:
-    """A Python carrier's ``CarrierPort`` over the daemon IPC seam.
+    """A Python carrier's settlement calls over the daemon IPC seam.
+
+    Only ``settle_hint`` and ``ack`` travel here; turn boundaries go to the
+    member channel (``agent.member.turn.*``), not to a ``session.turn.*``
+    method (removed in S9).
 
     ``request(method, params)`` performs one IPC call; ``signed(params)``
     adds the caller's fence (``sessionRef`` and any other credential) so no
@@ -159,15 +154,3 @@ class IpcCarrierPort:
                 return True
             raise
         return bool(result.get("acknowledged"))
-
-    def turn_started(self, report_id: str, *, delivery_id: str = "") -> None:
-        params: dict[str, Any] = {"reportId": report_id}
-        if delivery_id:
-            params["deliveryId"] = delivery_id
-        self._request(IPC_SESSION_TURN_STARTED, self._signed(params))
-
-    def turn_ended(self, report_id: str, *, status: str, delivery_id: str = "") -> None:
-        params: dict[str, Any] = {"reportIds": [report_id], "status": status}
-        if delivery_id:
-            params["deliveryId"] = delivery_id
-        self._request(IPC_SESSION_TURN_ENDED, self._signed(params))

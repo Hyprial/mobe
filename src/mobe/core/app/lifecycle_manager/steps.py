@@ -31,9 +31,7 @@ from mobe.core.edge.adapters.transport.network.route_ports  import (
     RouteSpec,
 )
 from mobe.core.app.operations.session_ports  import (
-    RegisterSessionCommand,
     SessionMutationCompleted,
-    UnregisterSessionCommand,
 )
 
 from .vocabulary import (
@@ -99,12 +97,6 @@ def _create_steps(spec: LifecycleSpec, prefix: str = "") -> tuple[_Step, ...]:
         _Step(f"{prefix}agent.bind", "agent", spec, "bind", "release"),
         _Step(f"{prefix}harness.ensure", "harness", spec, "ensure", "remove"),
     ]
-    if spec.session is not None:
-        steps.append(
-            _Step(
-                f"{prefix}session.register", "session", spec, "register", "unregister"
-            )
-        )
     steps.append(
         _Step(
             f"{prefix}route.managed.ensure",
@@ -230,21 +222,6 @@ def _command(
             expected_launch_attempt=spec.expected_launch_attempt,
             retire_observed_harness=spec.retire_observed_harness,
         )
-    if step.domain == "session":
-        session = spec.session
-        if session is None:
-            raise ValueError("session step requires session spec")
-        if operation == "register":
-            return RegisterSessionCommand(
-                correlation,
-                spec.actor,
-                session.cwd,
-                session.command,
-                session.source,
-                session.session_ref,
-                runtime=session.runtime,
-            )
-        return UnregisterSessionCommand(correlation, spec.actor, session.session_ref)
     if operation == "ensure":
         return EnsureRouteCommand(
             correlation,

@@ -180,13 +180,6 @@ _IPC_STATS_METHODS = frozenset(
         "routine.resume",
         "routine.set",
         "routine.status",
-        "session.heartbeat",
-        "session.refresh",
-        "session.register",
-        "session.register_guarded",
-        "session.turn.ended",
-        "session.turn.started",
-        "session.unregister",
         "service.connect",
         "service.disconnect",
         "service.grant",
@@ -404,22 +397,6 @@ class _IpcDispatchMixin:
             return self._ipc_autoupdate_trigger()
         if method == "ps":
             return self._ipc_ps(params)
-        if method in {"session.register", "session.register_guarded"}:
-            return self._ipc_session_register(
-                params,
-                guarded=method == "session.register_guarded",
-                verify_process_claim=_trusted_message_origin == "ipc",
-            )
-        if method == "session.turn.started":
-            return self._ipc_session_turn_started(params)
-        if method == "session.turn.ended":
-            return self._ipc_session_turn_ended(params)
-        if method == "session.refresh":
-            return self._ipc_session_refresh(params)
-        if method == "session.heartbeat":
-            return self._ipc_session_heartbeat(params)
-        if method == "session.unregister":
-            return self._ipc_session_unregister(params)
         if method == "message.pending.list":
             return self._ipc_message_pending_list(method, params, _trusted_message_origin=_trusted_message_origin)
         if method == "message.pending.wait":

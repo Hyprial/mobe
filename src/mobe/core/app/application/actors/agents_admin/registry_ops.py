@@ -49,7 +49,6 @@ from .policies import handle_restore_policy
 from .secret_fences import expected_secret_target
 
 _AGENT_OPERATION_NAMESPACE = "agent"
-_RESUME_COMMIT_GUARD_VERSION = 1
 
 def _canonical_holder_name(name: str) -> str:
     """Case-insensitive identity for holder names.
@@ -354,7 +353,6 @@ class _AgentRegistryOpsMixin:
             return {
                 "ok": True,
                 "agent": self._agent_status_json(agent),
-                "resumeCommitGuardVersion": _RESUME_COMMIT_GUARD_VERSION,
             }
         if method == "agent.create":
             # Decision A5: the one creation path. `mobe agent create` calls it

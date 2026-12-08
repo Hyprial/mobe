@@ -227,8 +227,8 @@ class AgentLiveness:
         determined counts as alive: refusing with a message that names the
         remedy is recoverable, whereas letting a second connector onto the
         same URI reintroduces the silent message loss this change exists to
-        stop. ``mobe agent stop`` and ``session.unregister`` both release the
-        binding, so the remedy always works.
+        stop. ``mobe agent stop`` releases the binding, so the remedy always
+        works.
         """
 
         existing = self._bindings.get(actor)

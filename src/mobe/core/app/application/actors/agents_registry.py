@@ -678,11 +678,7 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         previous harness and session id on the way back up.
 
         ``refuse_runtimes`` narrows which incumbents object. ``lifecycle.start``
-        objects to any of them. ``session.register`` objects only to a headless
-        worker, because interactive-to-interactive is the existing
-        supersede-by-actor handoff (last writer wins, loser fenced off with
-        SESSION_SUPERSEDED) -- still one connector, and not a path a user's
-        ``mobe agent start`` reaches without passing the check above first.
+        objects to any of them.
         """
 
         name = self._agent_name_for(actor)

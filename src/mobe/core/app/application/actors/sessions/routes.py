@@ -7,7 +7,6 @@ import contextlib
 import threading
 import time
 from collections.abc import Callable, Iterator
-from dataclasses import replace
 from typing import TYPE_CHECKING
 from uuid import uuid4
 from mobe.kernel import AdmissionResult
@@ -28,10 +27,6 @@ from mobe.core.runtime.agent.desired_state  import (
 from .route_maintenance import _SessionRouteMaintenanceMixin
 from .route_retry import _SessionRouteRetryMixin
 from mobe.core.app.operations.session_ports  import (
-    HeartbeatSessionCommand,
-    RefreshSessionCommand,
-    RegisterSessionCommand,
-    SessionMutationCompleted,
     SessionProjection,
     UnregisterSessionCommand,
 )
@@ -53,14 +48,10 @@ from mobe.core.edge.api.ipc.params import (
 
 
 class _InteractiveRouteEffectGate:
-    """Reference-counted per-actor route and registration boundaries."""
+    """Reference-counted per-actor route boundary."""
 
     def __init__(self) -> None:
         self.lock = threading.Lock()
-        self.registration_condition = threading.Condition()
-        self.registration_shared = 0
-        self.registration_exclusive = False
-        self.registration_exclusive_waiters = 0
         self.users = 0
 
 _INTERACTIVE_HEARTBEAT_TTL_SECONDS = AGENT_HEARTBEAT_TTL_SECONDS
@@ -130,168 +121,6 @@ class _SessionRoutesMixin(_SessionRouteRetryMixin, _SessionRouteMaintenanceMixin
             )
         except SessionRouteOverloaded as error:
             raise ipc_errors.DaemonUnavailableError(str(error)) from error
-
-    def _settle_versioned_session_liveness(
-        self,
-        command: RefreshSessionCommand | HeartbeatSessionCommand,
-        completed: SessionMutationCompleted,
-        *,
-        kind: SessionRouteKind,
-        request: SessionRouteRequest,
-        session_ref: str,
-    ) -> SessionMutationCompleted:
-        """Commit every heartbeat effect behind one versioned binding fence."""
-
-        current = completed
-        for attempt in range(3):
-            actor = current.result.actor
-            agent = self.agents.get(actor)
-            revision = current.result.binding_revision
-            session = self._agent_session_domains.session.read_session(actor)
-            harness = "claude" if session is None else _session_harness(session)
-            if agent is not None and (revision is None or revision == 0):
-                # 0 is the "not managed" sentinel written by a pre-migration
-                # refresh (manage_agent=False), not a real binding revision.
-                # Re-observe with the Agent now present instead of feeding it
-                # to record_activity_if_binding() as a binding race.
-                current = self._call_session(
-                    replace(
-                        command,
-                        correlation_id=(
-                            f"session:{kind.value}:observe:{uuid4().hex}"
-                        ),
-                        actor=actor,
-                        force_bind=False,
-                        manage_agent=True,
-                    )
-                )
-                continue
-
-            callback_error: list[BaseException] = []
-
-            def route_and_confirm(confirm: Callable[[], bool]) -> bool:
-                expected_binding = (
-                    self._agent_liveness.binding(actor)
-                    if agent is not None
-                    else None
-                )
-                fence = (
-                    (lambda: self._agent_liveness.binding(actor) == expected_binding)
-                    if agent is not None
-                    else None
-                )
-
-                def route() -> bool:
-                    try:
-                        with self._interactive_route_lock:
-                            accepted = (
-                                self._accept_interactive_route_observation_locked(
-                                    actor, session_ref, current.version
-                                )
-                            )
-                        if accepted and self._interactive_route_needs_ensure(
-                            actor, session_ref
-                        ):
-                            self._ensure_interactive_route_effect(
-                                actor,
-                                session_ref,
-                                operation_id=(
-                                    f"{request.operation_id}:{kind.value}"
-                                ),
-                                generation=request.epoch,
-                                version=current.version,
-                                fence=fence,
-                            )
-                        return True
-                    except BaseException as error:
-                        callback_error.append(error)
-                        return False
-
-                if agent is None:
-                    return route() and confirm()
-                assert revision is not None
-                # A cheap precheck rejects a binding that was taken over while
-                # this heartbeat was being observed, before any route I/O.
-                if not self.agents.record_activity_if_binding(
-                    actor,
-                    expected_revision=revision,
-                    harness=harness,
-                    runtime="interactive",
-                    session_id=session_ref,
-                    on_match=lambda: True,
-                ):
-                    return False
-                # Route I/O must run outside the Agent actor: otherwise one
-                # slow route blocks every other actor's liveness callback.
-                # The second binding check/confirm is the fence for the
-                # observation itself; a racing takeover retries the caller.
-                route_ok = route()
-                try:
-                    matched = self.agents.record_activity_if_binding(
-                        actor,
-                        expected_revision=revision,
-                        harness=harness,
-                        runtime="interactive",
-                        session_id=session_ref,
-                        on_match=confirm,
-                    )
-                except BaseException as error:
-                    callback_error.append(error)
-                    matched = False
-                if not matched or not route_ok:
-                    # The route was either published before the binding
-                    # changed, or its publish fence rejected it. Withdraw
-                    # exactly this session's lease; never leave a stale route
-                    # advertising a taken-over session.
-                    # Withdraw exactly this session's lease; never leave the
-                    # stale route advertising a taken-over session.
-                    try:
-                        self._close_interactive_route_effect(
-                            actor,
-                            session_ref,
-                            operation_id=f"{request.operation_id}:{kind.value}:undo",
-                            generation=request.epoch,
-                            version=current.version,
-                        )
-                    except BaseException as error:
-                        callback_error.append(error)
-                    return False
-                return True
-
-            owned, matched = (
-                self._agent_session_domains.session.commit_liveness_if_owned(
-                    actor, session_ref, route_and_confirm
-                )
-            )
-            if callback_error:
-                raise callback_error[0]
-            if not owned:
-                self._agent_session_domains.session.assert_owner(actor, session_ref)
-                raise RuntimeError("session ownership fence rejected current session")
-            if matched:
-                return current
-
-            # The keyed read raced a binding change. Force the authoritative
-            # BindAgentCommand slow path: release rebinds; takeover rejects.
-            self._call_session(
-                replace(
-                    command,
-                    correlation_id=f"session:{kind.value}:rebind:{uuid4().hex}",
-                    actor=actor,
-                    force_bind=True,
-                )
-            )
-            current = self._call_session(
-                replace(
-                    command,
-                    correlation_id=f"session:{kind.value}:retry:{uuid4().hex}",
-                    actor=actor,
-                    force_bind=False,
-                )
-            )
-        raise ipc_errors.DaemonUnavailableError(
-            f"session {session_ref} binding changed repeatedly during {kind.value}"
-        )
 
     def _apply_session_route_request(self, request: SessionRouteRequest) -> object:
         kind = request.kind
@@ -368,121 +197,26 @@ class _SessionRoutesMixin(_SessionRouteRetryMixin, _SessionRouteMaintenanceMixin
         command = request.session_command
         if command is None:
             raise TypeError("session route mutation requires a session command")
-        if kind in {
-            SessionRouteKind.REGISTER,
-            SessionRouteKind.REFRESH,
-            SessionRouteKind.HEARTBEAT,
-        }:
-            # This check is deliberately inside the same per-actor coordinator
-            # operation as the session write. A destroy's RETIRE operation
-            # therefore linearizes wholly before or after registration; there
-            # is no check-then-register gap for an old ref to cross.
-            assert session_ref is not None
-            self._reject_retired_session_ref(actor, session_ref)
-        if kind is SessionRouteKind.REGISTER:
-            if not isinstance(command, RegisterSessionCommand):
-                raise TypeError("session registration requires a register command")
-            harness = _session_harness(command)
-            with self._interactive_registration_effect(
-                actor, exclusive=command.refuse_live_incumbent
-            ):
-                if command.refuse_live_incumbent:
-                    # Still serialized against this actor's route ensure/close,
-                    # as before the registration boundary existed.
-                    with self._interactive_route_effect(actor):
-                        completed, handover = self._register_session_effect(
-                            command, actor=actor, harness=harness
-                        )
-                else:
-                    command, _existing_agent, _agent, handover = (
-                        self._prepare_session_registration(
-                            command, actor=actor, harness=harness
-                        )
-                    )
-                    completed = self._call_session(command)
-            result_actor = completed.result.actor
-            agent = self.agents.get(result_actor)
-            if agent is not None:
-                self.agents.record_session_ref(
-                    result_actor, agent.entity_token, session_ref
-                )
-            with self._interactive_route_effect(result_actor):
-                with self._interactive_route_lock:
-                    accepted = self._accept_interactive_route_observation_locked(
+        if kind is not SessionRouteKind.UNREGISTER:
+            raise TypeError(f"unsupported session route operation {kind}")
+        completed = self._call_session(command)
+        result_actor = completed.result.actor
+        with self._interactive_route_effect(result_actor):
+            with self._interactive_route_lock:
+                accepted = (
+                    completed.result.unregistered
+                    and self._accept_interactive_route_observation_locked(
                         result_actor, session_ref, completed.version
                     )
-                if accepted:
-                    self._close_other_interactive_routes_effect(
-                        result_actor,
-                        session_ref,
-                        operation_id=f"{request.operation_id}:supersede-current",
-                        generation=request.epoch,
-                        version=completed.version,
-                    )
-                    self._ensure_interactive_route_effect(
-                        result_actor,
-                        session_ref,
-                        operation_id=f"{request.operation_id}:register",
-                        generation=request.epoch,
-                        version=completed.version,
-                    )
-                    with self._interactive_route_lock:
-                        self._retire_interactive_route_versions_locked(
-                            result_actor,
-                            keep_session_ref=session_ref,
-                            keep=True,
-                        )
-            for superseded_actor in completed.result.superseded_actors:
-                with self._interactive_route_effect(superseded_actor):
-                    with self._interactive_route_lock:
-                        accepted = self._accept_interactive_route_observation_locked(
-                            superseded_actor, session_ref, completed.version
-                        )
-                    if accepted:
-                        self._close_interactive_route_effect(
-                            superseded_actor,
-                            None,
-                            operation_id=(
-                                f"{request.operation_id}:superseded:"
-                                f"{superseded_actor}"
-                            ),
-                            generation=request.epoch,
-                            version=completed.version,
-                        )
-            return completed, handover
-        completed = self._call_session(command)
-        if kind in {SessionRouteKind.REFRESH, SessionRouteKind.HEARTBEAT}:
-            if not isinstance(command, (RefreshSessionCommand, HeartbeatSessionCommand)):
-                raise TypeError("session liveness requires a refresh or heartbeat command")
-            assert session_ref is not None
-            with self._interactive_route_effect(completed.result.actor):
-                completed = self._settle_versioned_session_liveness(
-                    command,
-                    completed,
-                    kind=kind,
-                    request=request,
-                    session_ref=session_ref,
                 )
-        elif kind is SessionRouteKind.UNREGISTER:
-            result_actor = completed.result.actor
-            with self._interactive_route_effect(result_actor):
-                with self._interactive_route_lock:
-                    accepted = (
-                        completed.result.unregistered
-                        and self._accept_interactive_route_observation_locked(
-                            result_actor, session_ref, completed.version
-                        )
-                    )
-                if accepted:
-                    self._close_interactive_route_effect(
-                        result_actor,
-                        session_ref,
-                        operation_id=f"{request.operation_id}:unregister",
-                        generation=request.epoch,
-                        version=completed.version,
-                    )
-        else:
-            raise TypeError(f"unsupported session route operation {kind}")
+            if accepted:
+                self._close_interactive_route_effect(
+                    result_actor,
+                    session_ref,
+                    operation_id=f"{request.operation_id}:unregister",
+                    generation=request.epoch,
+                    version=completed.version,
+                )
         return completed
 
     def _ensure_interactive_route(
@@ -547,53 +281,6 @@ class _SessionRoutesMixin(_SessionRouteRetryMixin, _SessionRouteMaintenanceMixin
             yield
         finally:
             gate.lock.release()
-            with self._interactive_route_lock:
-                gate.users -= 1
-                if (
-                    gate.users == 0
-                    and self._interactive_route_effect_gates.get(actor) is gate
-                ):
-                    del self._interactive_route_effect_gates[actor]
-
-    @contextlib.contextmanager
-    def _interactive_registration_effect(
-        self, actor: str, *, exclusive: bool
-    ) -> Iterator[None]:
-        """Share plain registrations while making guarded commits exclusive."""
-
-        with self._interactive_route_lock:
-            gate = self._interactive_route_effect_gates.get(actor)
-            if gate is None:
-                gate = _InteractiveRouteEffectGate()
-                self._interactive_route_effect_gates[actor] = gate
-            gate.users += 1
-        condition = gate.registration_condition
-        with condition:
-            if exclusive:
-                gate.registration_exclusive_waiters += 1
-                try:
-                    condition.wait_for(
-                        lambda: not gate.registration_exclusive
-                        and gate.registration_shared == 0
-                    )
-                finally:
-                    gate.registration_exclusive_waiters -= 1
-                gate.registration_exclusive = True
-            else:
-                condition.wait_for(
-                    lambda: not gate.registration_exclusive
-                    and gate.registration_exclusive_waiters == 0
-                )
-                gate.registration_shared += 1
-        try:
-            yield
-        finally:
-            with condition:
-                if exclusive:
-                    gate.registration_exclusive = False
-                else:
-                    gate.registration_shared -= 1
-                condition.notify_all()
             with self._interactive_route_lock:
                 gate.users -= 1
                 if (

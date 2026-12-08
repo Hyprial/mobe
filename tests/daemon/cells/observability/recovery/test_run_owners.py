@@ -1,4 +1,12 @@
-"""Owner reads bypass lossy hook/progress paths and preserve receipt fences."""
+"""Owner reads bypass lossy hook/progress paths and preserve receipt fences.
+
+Decisions:
+- S9 (layer 4): the carrier boundary reports ``session.turn.started`` and
+  ``session.turn.ended`` and their ``_record_carrier_turn_*`` recorders were
+  removed.  The session's open run now comes from a ``session.turn.refresh``
+  report (kept for layer B); the end-before-start receipt ordering those
+  recorders kept left with them, so its assertions were deleted.
+"""
 import time
 
 from mobe.core.runtime.harness.turn_delivery.turn.turn_runtime import TurnRuntime
@@ -35,12 +43,23 @@ def test_session_facts_are_fenced_and_never_cross_same_session_rebind(composed):
         channel_confirmed=True, channel_protocol_version=CHANNEL_PROTOCOL_VERSION,
         channel_lease_token="c-lease-01234567890123456789012345",
     ), SessionMutationCompleted)
-    app._record_carrier_turn_started(actor, "c-session", "run")
+    admitted, _, rejection = app._record_carrier_turn_refresh(
+        actor,
+        "c-session",
+        producer_epoch="c-boot",
+        seq=0,
+        runs=[("run", "executing", None)],
+        capabilities={
+            "wholeSessionTurns": True,
+            "preparation": False,
+            "permissionWait": False,
+            "producerActivity": False,
+        },
+        at_ms=int(time.time() * 1000),
+    )
+    assert admitted and rejection is None
     facts = app._cell_interactive_facts()
     assert next(iter(facts.values())).open_count == 1
     domains.liveness.release(actor)
     domains.liveness.bind(actor, harness="claude", runtime="interactive", session_id="c-session")
     assert all(not row.known for row in app._cell_interactive_facts().values())
-    app._record_carrier_turn_ended(actor, "c-session", "end-first", 100)
-    app._record_carrier_turn_started(actor, "c-session", "end-first")
-    assert next(iter(app._cell_interactive_facts().values())).open_count == 0

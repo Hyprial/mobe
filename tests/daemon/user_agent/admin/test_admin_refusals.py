@@ -12,8 +12,7 @@ named ``agent``, ``actor``, ``name``, ``target``, ``owner``, ``to`` or
 depth of its params schema (``properties``, ``items``, ``oneOf``,
 ``anyOf``, ``allOf``, ``additionalProperties``), and for every legacy
 non-``agent.*`` method: ``REFUSED_OTHER`` refuse the user agent
-as the target of administration in their handlers, ``REFUSED_OTHER_LEGACY``
-(no spec) refuse to bind a session to it; ``OTHER_NOT_A_TARGET``
+as the target of administration in their handlers; ``OTHER_NOT_A_TARGET``
 take no agent to administer (the param is the caller, an adapter, a user, a
 host or a graph actor) or are covered elsewhere (the name gate, the work
 refusals of ``test_work_refusals``, the harness requirement of
@@ -23,6 +22,12 @@ guard until it is classified.
 Widening the match to any depth and to those names (PR 2941 second review)
 surfaced no new method; it surfaced these params of methods already
 classified, each with its reason in ``DEEP_PARAMS``.
+
+Decision (S9-A, 2026-12-08): the seven legacy interactive-session methods
+left the router and ``scripts/ci/legacy-method-baseline.json``, so the
+legacy-only refused list (``session.register``/``register_guarded``) and the
+five session entries of ``OTHER_NOT_A_TARGET`` left these lists with them;
+the lists stay exact against the current method set.
 """
 
 from __future__ import annotations
@@ -80,8 +85,6 @@ ALLOWED = REVOKES | frozenset({
 REFUSED_OTHER = frozenset({
     "org.acl.grant", "teleport.run",
 })
-REFUSED_OTHER_LEGACY = frozenset({"session.register", "session.register_guarded"})
-"""Legacy router methods (no spec) that refuse the user agent: ``test_session_refusals``."""
 _GROUP_WHY = (
     "its only target-like param is the caller alias ``actor``; a user-agent member "
     "resolves to the owner and is never administered"
@@ -125,9 +128,7 @@ OTHER_NOT_A_TARGET = frozenset({
     "message.pending.wait", "message.read_body", "message.reply", "message.settle_hint",
     "outbox.prune", "pac.actor.stop", "pac.flag.reset", "pac.flag.set",
     "pac.graph.activate", "pac.graph.close", "ping", "ps", "routine.add",
-    "routine.remove", "routine.set", "session.heartbeat", "session.refresh",
-    "session.turn.ended",
-    "session.turn.started", "session.unregister", "shutdown", "worker.channel.request",
+    "routine.remove", "routine.set", "shutdown", "worker.channel.request",
     "workflow.cancel", "workflow.complete", "workflow.expansion.plan", "workflow.fail",
     "workflow.history.status", "workflow.node.inspect", "workflow.plan",
     "workflow.remote.current", "workflow.start", "workflow.status",
@@ -212,12 +213,11 @@ def _other_methods_naming_a_target() -> set[str]:
 
 def test_every_other_method_naming_a_target_is_classified() -> None:
     every = _other_methods_naming_a_target()
-    refused = REFUSED_OTHER | REFUSED_OTHER_LEGACY
+    refused = REFUSED_OTHER
     assert not refused & OTHER_NOT_A_TARGET, "a method sits in two lists"
     unclassified = every - refused - OTHER_NOT_A_TARGET
     assert unclassified == set(), f"classify these for the user agent: {sorted(unclassified)}"
     assert refused | OTHER_NOT_A_TARGET <= every
-    assert not REFUSED_OTHER_LEGACY & set(METHOD_REGISTRY.names)
 
 
 def test_every_deep_or_suffixed_target_param_has_a_reason() -> None:

@@ -47,21 +47,16 @@
 #   off a reply to a self-node name nothing claims still queues: the
 #   local-first transport commits it into the durable inbox and the read
 #   side canonicalizes the same way.
-# - Sessions (flip round 2): a plain first session.register for a local
-#   name with no record creates the record before the per-actor route
-#   coordination key is chosen, under a registration boundary keyed by the
-#   name URI, so every registration of one agent serializes and fences
-#   under its official (id) address and none commits at the name URI.
-# - A session call (register, refresh, heartbeat, any session-fenced call)
-#   at a local a.<id> with no live agent is refused with SESSION_SUPERSEDED,
-#   the code a destroyed agent's retired session already gets: a carrier
-#   goes quiet on it and never re-registers.  TARGET_UNRESOLVED stays the
+# - A session-fenced call at a local a.<id> with no live agent is refused
+#   with SESSION_SUPERSEDED, the code a destroyed agent's retired session
+#   already gets: a carrier goes quiet on it.  TARGET_UNRESOLVED stays the
 #   send-boundary code; carriers treat it as transient and would retry.
+#   (The session.register flip that keyed registrations by the official
+#   address left with the legacy session methods, S9.)
 """Send-boundary and delivery-side admission of local agent addresses."""
 
 from __future__ import annotations
 
-from dataclasses import replace
 from typing import Any
 
 from mobe.kernel import (
@@ -190,37 +185,6 @@ class _AgentAddressAdmissionMixin:
                 f"no live agent has the id address {actor!r} on this node "
                 "(destroyed or unknown); this session is permanently retired",
             )
-
-    def _official_registration_command(self, command: Any, *, harness: str) -> Any:
-        """The registration ``command`` keyed at its agent's official address.
-
-        A plain first ``session.register`` for a local name with no record
-        creates the record here, before the per-actor route coordination key
-        is chosen, inside an exclusive registration boundary keyed by the
-        name URI; a registration that waited on that boundary finds the
-        record.  Both continue under the record's address, so every
-        registration of one agent serializes and fences under one key.  A
-        guarded registration, an ``a.`` id, another node, or the switch off
-        leaves the command unchanged.
-        """
-
-        actor = command.actor
-        parsed = parse_agent_uri(actor)
-        if (
-            not _switch_on()
-            or command.refuse_live_incumbent
-            or parsed is None
-            or parsed[1] != self.node_id
-            or is_agent_id_segment(parsed[2])
-        ):
-            return command
-        with self._interactive_registration_effect(actor, exclusive=True):
-            if self.agents.get(actor) is None:
-                self._prepare_session_registration(
-                    command, actor=actor, harness=harness
-                )
-            official = self._canonical_interactive_actor(actor)
-        return replace(command, actor=official)
 
     def _refuse_unclaimed_local_name(self, target: str) -> None:
         """HQ Q2: refuse a local name address nothing on this node claims."""

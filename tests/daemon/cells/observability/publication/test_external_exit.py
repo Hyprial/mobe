@@ -1,4 +1,13 @@
-"""Independent C review: positive external process exit must outrank idle."""
+"""Independent C review: positive external process exit must outrank idle.
+
+Decisions:
+- S9 (layer 4): the carrier boundary reports ``session.turn.started`` and
+  ``session.turn.ended`` and their ``_record_carrier_turn_*`` recorders were
+  removed, and the session registry no longer re-exports the process-birth
+  reader.  The marker comes from ``mcp.channel.ownership`` directly, the turn
+  state from the ``session.turn.refresh`` report alone (kept for layer B), and
+  the late report after the verified exit is a newer refresh.
+"""
 import json
 import subprocess
 import sys
@@ -7,7 +16,7 @@ import time
 import pytest
 
 from tests.daemon.cells.observability.mount.test_mount import composed as composed
-from mobe.core.app.application.actors.sessions.registry import process_birth_identity
+from mobe.core.edge.api.mcp.channel.ownership import _read_process_identity as process_birth_identity
 from mobe.core.app.operations.session_ports import RegisterSessionCommand, SessionMutationCompleted
 from mobe.kernel import CHANNEL_PROTOCOL_VERSION
 
@@ -38,9 +47,6 @@ def test_verified_external_exit_is_not_idle(composed, monkeypatch, ended):
             channel_lease_token='review-exit-lease-01234567890123456789',
             process_pid=child.pid, process_identity=identity,
         ), SessionMutationCompleted)
-        app._record_carrier_turn_started(actor, 'review-exit-session', 'run')
-        if ended:
-            app._record_carrier_turn_ended(actor, 'review-exit-session', 'run', int(time.time() * 1000))
         # Coverage is negotiated by the producer (E1), not inferred from its name.
         app._record_carrier_turn_refresh(
             actor,
@@ -66,7 +72,20 @@ def test_verified_external_exit_is_not_idle(composed, monkeypatch, ended):
         print('positive exit, current run state:', row)
         assert row['state'] == 'not-running', row
         assert row['coverage']['processExit']
-        app._record_carrier_turn_started(actor, 'review-exit-session', 'late')
+        app._record_carrier_turn_refresh(
+            actor,
+            'review-exit-session',
+            producer_epoch='review-exit-boot',
+            seq=1,
+            runs=[('late', 'executing', None)],
+            capabilities={
+                'wholeSessionTurns': True,
+                'preparation': True,
+                'permissionWait': False,
+                'producerActivity': False,
+            },
+            at_ms=int(time.time() * 1000),
+        )
         from mobe.core.edge.api.mcp.channel import ownership
         def forbidden(*args):
             raise AssertionError('status must not run a native process probe')

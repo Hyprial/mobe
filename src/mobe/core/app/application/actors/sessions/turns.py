@@ -1,23 +1,20 @@
-"""Interactive carrier turn reports (WP5-A §4).
+"""Interactive carrier current-run refresh (WP5-A §4).
 
-Every interactive carrier — whatever its runtime — reports the boundaries of
-a model turn through two IPC methods.  The daemon stamps the clock, fences the
-report against the current interactive session, deduplicates by
-``(actor, sessionRef, reportId)`` and publishes ``turn.*`` through the one
-``DaemonHookService`` publish path. Boundary reports do not trust carrier
-sequence, source or wall time. Current-state refreshes additionally validate
-producer sequence and the confirmed daemon epoch. Observation history belongs
-to a separate daemon-epoch store; resetting counters/receipts cannot erase it.
-
-This module deliberately does not import the carrier contract: the two IPC
-method names are pinned to it by the router test, not by a shared import.
+The legacy boundary reports ``session.turn.started`` and
+``session.turn.ended`` were removed with the legacy interactive mode (S9):
+members report turn boundaries through ``agent.member.turn.*``.  What stays
+here is the current-run refresh a persisted interactive session can still
+send (``session.turn.refresh``), fenced by the actor/session pair and the
+channel lease, and the projection of those sessions' run facts.  Refreshes
+validate producer sequence and the confirmed daemon epoch.  Observation
+history belongs to a separate daemon-epoch store; resetting receipts cannot
+erase it.
 """
 
 from __future__ import annotations
 
 import time
-from collections import OrderedDict
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from mobe.core.domain.cells.observability.model import RunFacts
 from mobe.core.domain.cells.observability.projection import RunLedger
 from typing import Any
@@ -25,19 +22,12 @@ from typing import Any
 from mobe.kernel import DaemonRequestError, ipc_errors
 
 from mobe.core.app.application.actors.sessions.coverage import (
-    declare_turn_coverage,
     whole_session_scope,
 )
 from mobe.core.edge.api.ipc.params import JsonObject, _required_string
-from mobe.core.app.operations.top import InteractiveTurnStats
 
 __all__ = ["CarrierTurnLedger", "_SessionTurnsMixin"]
 
-#: One actor's started/ended report ids retained per session, LRU-bounded.
-_TURN_LEDGER_CAPACITY = 1024
-_TURN_END_STATUSES = frozenset({"completed", "failed"})
-_SESSION_TURN_STARTED = "session.turn.started"
-_SESSION_TURN_ENDED = "session.turn.ended"
 #: Explicit wire version of the current-run refresh payload.
 _TURN_REFRESH_SCHEMA_VERSION = 1
 #: Simultaneous open runs one refresh may report; over that is malformed.
@@ -55,136 +45,19 @@ _TURN_REFRESH_MAX_ELAPSED_MS = 7 * 24 * 60 * 60 * 1000
 
 @dataclass
 class CarrierTurnLedger:
-    """Resettable receipts with a borrowed reference to the observation owner.
+    """Per-session turn state with a borrowed reference to the observation owner.
 
-    ``turn_coverage`` is the producer's declared observation scope; None means
-    the producer never declared one and the legacy source rule still applies.
+    ``turn_coverage`` is the producer's declared observation scope.  The
+    declaration rode on the removed ``session.refresh``, so it stays None and
+    the legacy source rule applies.
     """
 
     observation: RunLedger
-    started: "OrderedDict[str, int]" = field(default_factory=OrderedDict)
-    ended: "OrderedDict[str, int]" = field(default_factory=OrderedDict)
     turn_coverage: str | None = None
-
-
-def _trim(ledger: "OrderedDict[str, int]") -> None:
-    while len(ledger) > _TURN_LEDGER_CAPACITY:
-        ledger.popitem(last=False)
 
 
 class _SessionTurnsMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
-
-    def _ipc_session_turn_started(self, params: JsonObject) -> Any:
-        actor = self._fence_interactive_session(self._mcp_actor(params), params)
-        session_ref = _required_string(params.get("sessionRef"), "sessionRef")
-        report_id = _required_string(params.get("reportId"), "reportId")
-        if len(report_id) > 128:
-            raise DaemonRequestError(
-                ipc_errors.INVALID_ARGUMENT,
-                "reportId must be at most 128 characters",
-            )
-        delivery_id = (
-            params["deliveryId"]
-            if isinstance(params.get("deliveryId"), str)
-            else ""
-        )
-        self._require_current_interactive_session(actor, session_ref)
-        at_ms, is_new = self._record_carrier_turn_started(
-            actor, session_ref, report_id
-        )
-        if is_new:
-            if self._daemon_hooks is not None:
-                self._daemon_hooks.observe_carrier_turn(
-                    actor=actor,
-                    phase="started",
-                    at_ms=at_ms,
-                    started_at_ms=None,
-                    delivery_id=delivery_id,
-                )
-        return {"ok": True, "startedAtMs": at_ms}
-
-    def _ipc_session_turn_ended(self, params: JsonObject) -> Any:
-        actor = self._fence_interactive_session(self._mcp_actor(params), params)
-        session_ref = _required_string(params.get("sessionRef"), "sessionRef")
-        report_ids = params.get("reportIds")
-        if (
-            not isinstance(report_ids, list)
-            or not report_ids
-            or len(report_ids) > 1000
-            or any(
-                not isinstance(report_id, str)
-                or not report_id
-                or len(report_id) > 128
-                for report_id in report_ids
-            )
-        ):
-            raise DaemonRequestError(
-                ipc_errors.INVALID_ARGUMENT,
-                "reportIds must be an array of 1-1000 non-empty strings up to 128 characters",
-            )
-        status = params.get("status", "completed")
-        if status not in _TURN_END_STATUSES:
-            raise DaemonRequestError(
-                ipc_errors.INVALID_ARGUMENT,
-                "status must be completed or failed",
-            )
-        delivery_id = (
-            params["deliveryId"]
-            if isinstance(params.get("deliveryId"), str)
-            else ""
-        )
-        self._require_current_interactive_session(actor, session_ref)
-        at_ms = self._clock_ms()
-        stats = self._record_interactive_turn_reports(
-            actor, session_ref, report_ids, at_ms=at_ms
-        )
-        phase = "failed" if status == "failed" else "completed"
-        first_ended: int | None = None
-        for report_id in report_ids:
-            ended_at_ms, started_at_ms, is_new = self._record_carrier_turn_ended(
-                actor, session_ref, report_id, at_ms
-            )
-            if first_ended is None:
-                first_ended = ended_at_ms
-            if is_new and self._daemon_hooks is not None:
-                self._daemon_hooks.observe_carrier_turn(
-                    actor=actor,
-                    phase=phase,
-                    at_ms=ended_at_ms,
-                    started_at_ms=started_at_ms,
-                    delivery_id=delivery_id,
-                )
-        return {
-            "ok": True,
-            "turnCount": stats.turn_count,
-            "turnCountSinceMs": stats.counting_since_ms,
-            "lastTurnEndedAtMs": stats.last_turn_ended_at_ms,
-            "endedAtMs": first_ended,
-        }
-
-    def _declare_turn_coverage(
-        self, params: JsonObject, *, actor: str, session_ref: str
-    ) -> None:
-        """Record what the authenticated producer says it can observe.
-
-        Coverage is a capability claim, not an inference: a carrier that only
-        sees its own deliveries must not make a whole-session idle claim, and
-        an undeclared producer keeps the legacy behaviour.
-        """
-
-        raw = params.get("turnCoverage")
-        if raw is None:
-            return
-        try:
-            declared = declare_turn_coverage(raw)
-        except ValueError as error:
-            raise DaemonRequestError(
-                ipc_errors.INVALID_ARGUMENT, str(error)
-            ) from error
-        with self._interactive_turn_stats_lock:
-            ledger = self._carrier_turn_ledger(actor, session_ref)
-            ledger.turn_coverage = declared
 
     def _require_current_interactive_session(
         self, actor: str, session_ref: str
@@ -351,62 +224,6 @@ class _SessionTurnsMixin:
             self._carrier_turn_ledgers[key] = ledger
         return ledger
 
-    def _record_carrier_turn_started(
-        self, actor: str, session_ref: str, report_id: str
-    ) -> tuple[int, bool]:
-        at_ms = self._clock_ms()
-        with self._interactive_turn_stats_lock:
-            ledger = self._carrier_turn_ledger(actor, session_ref)
-            if report_id in ledger.started:
-                ledger.started.move_to_end(report_id)
-                return ledger.started[report_id], False
-            self._observe_carrier_receipt(ledger, actor, session_ref, report_id, "start", at_ms)
-            ledger.started[report_id] = at_ms
-            _trim(ledger.started)
-            return at_ms, True
-
-    def _record_carrier_turn_ended(
-        self, actor: str, session_ref: str, report_id: str, at_ms: int
-    ) -> tuple[int, int | None, bool]:
-        with self._interactive_turn_stats_lock:
-            ledger = self._carrier_turn_ledger(actor, session_ref)
-            if report_id in ledger.ended:
-                ledger.ended.move_to_end(report_id)
-                return (
-                    ledger.ended[report_id],
-                    ledger.started.get(report_id),
-                    False,
-                )
-            self._observe_carrier_receipt(ledger, actor, session_ref, report_id, "end", at_ms)
-            ledger.ended[report_id] = at_ms
-            _trim(ledger.ended)
-            return at_ms, ledger.started.get(report_id), True
-
-    def _record_interactive_turn_reports(
-        self, actor: str, session_ref: str, report_ids: list[str], *, at_ms: int
-    ) -> InteractiveTurnStats:
-        """Count idempotent Stop pulses at daemon receipt time (top view)."""
-
-        with self._interactive_turn_stats_lock:
-            current = self._interactive_turn_stats.get(actor)
-            if current is None or current.session_ref != session_ref:
-                current = InteractiveTurnStats(
-                    session_ref=session_ref,
-                    counting_since_ms=at_ms,
-                    turn_count=0,
-                    last_turn_ended_at_ms=None,
-                )
-            new_ids = frozenset(report_ids) - current.observed_report_ids
-            updated = InteractiveTurnStats(
-                session_ref=session_ref,
-                counting_since_ms=current.counting_since_ms,
-                turn_count=current.turn_count + len(new_ids),
-                last_turn_ended_at_ms=at_ms if new_ids else current.last_turn_ended_at_ms,
-                observed_report_ids=current.observed_report_ids | new_ids,
-            )
-            self._interactive_turn_stats[actor] = updated
-            return updated
-
     def _cell_binding_fence(self, actor, session_ref):
         domains = getattr(self, "_agent_session_domains", None)
         if domains is None:
@@ -427,13 +244,6 @@ class _SessionTurnsMixin:
                 "info", "daemon", "observation.mount.advanced",
                 actor=actor, bindingRevision=fence[2], daemonEpoch=self.epoch,
             )
-
-    def _observe_carrier_receipt(self, ledger, actor, session_ref, report_id, phase, at_ms):
-        fence = self._cell_binding_fence(actor, session_ref)
-        if fence is not None:
-            self._advance_carrier_observation(ledger.observation, actor, fence)
-            ledger.observation.record(fence, report_id, phase, at_ms=at_ms,
-                                      monotonic_ms=time.monotonic_ns() // 1_000_000)
 
     def _record_carrier_turn_refresh(
         self,
