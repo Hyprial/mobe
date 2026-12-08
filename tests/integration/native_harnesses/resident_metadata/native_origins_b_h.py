@@ -446,4 +446,10 @@ NATIVE_ORIGINS_PART = {
     "core/runtime/ports/platform/transport/__init__.py": ("resident", ("new-module: transport value types and effect ports face for the platform adapters",)),
     "core/runtime/ports/platform/transport/effects.py": ("resident", ("new-module: transport effect ports the platform adapters drive",)),
     "core/edge/adapters/platform/common/transport/effects.py": ("resident", ("new-module: default HTTPX, websockets and resource-owner transport effects",)),
+    "core/edge/adapters/platform/worker/interface.py": ("resident", ("new-module: generic adapter worker face for the app process roots",)),
+    "core/edge/adapters/platform/whatsapp/interface.py": ("resident", ("new-module: WhatsApp adapter face for the app process roots",)),
+    "core/app/composition/platform_workers/__init__.py": ("resident", ("new-module: platform worker process roots package",)),
+    "core/app/composition/platform_workers/whatsapp.py": ("resident", ("new-module: WhatsApp worker child process root",)),
+    "core/edge/adapters/platform/lark/interface.py": ("resident", ("new-module: Lark adapter face for the app process roots",)),
+    "core/app/composition/platform_workers/lark.py": ("resident", ("new-module: Lark gateway worker child process root",)),
 }

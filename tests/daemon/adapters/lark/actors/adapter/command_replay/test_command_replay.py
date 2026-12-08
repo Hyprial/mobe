@@ -15,7 +15,7 @@ from ..support import (
     runtime_target,
     sdk_event,
 )
-from mobe.core.edge.adapters.platform.lark.worker.entry import LARK_WORKER_ALARMS
+from mobe.core.app.composition.platform_workers.lark import LARK_WORKER_ALARMS
 
 
 def test_local_command_reply_replay_uses_persisted_immutable_response(

@@ -10,7 +10,7 @@ import pytest
 
 from tests.daemon.adapters.lark.outbound.test_lark_submission_outcome_unknown import make_rig as make_rig
 from mobe.core.edge.adapters.platform.lark.state.records import DeadLetter
-from mobe.core.edge.adapters.platform.lark.worker.entry import LARK_WORKER_ALARMS
+from mobe.core.app.composition.platform_workers.lark import LARK_WORKER_ALARMS
 
 
 def test_valid_receipt_then_local_settlement_failure_is_not_terminal(make_rig, monkeypatch):

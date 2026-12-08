@@ -46,7 +46,7 @@ from mobe.core.edge.adapters.platform.lark.worker.daemon_link import _ipc
 from mobe.kernel import ipc_errors
 from mobe.kernel import DaemonRequestError
 from mobe.kernel.impl.contracts.daemon.ipc_errors import DaemonRestoringError
-from mobe.core.edge.adapters.platform.lark.worker.entry import LARK_WORKER_ALARMS
+from mobe.core.app.composition.platform_workers.lark import LARK_WORKER_ALARMS
 
 RESTORING_MESSAGE = (
     "daemon is restoring its connectors; only the light methods "

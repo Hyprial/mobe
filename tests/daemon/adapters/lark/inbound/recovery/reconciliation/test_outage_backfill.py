@@ -10,7 +10,7 @@ from mobe.core.edge.adapters.platform.lark import LarkAdapter, LarkStateStore
 from mobe.kernel import Logger
 
 from ..support import NOW_MS, actor as actor, inbound_message, make_adapter
-from mobe.core.edge.adapters.platform.lark.worker.entry import LARK_WORKER_ALARMS
+from mobe.core.app.composition.platform_workers.lark import LARK_WORKER_ALARMS
 
 
 def restart(adapter, lark, harness, routes, now_ms, logger=None, *, actor_host):

@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 
 import mobe.core.edge.adapters.platform.lark.worker.entry as lark_worker
+from mobe.core.app.composition.platform_workers import lark as lark_root
 from mobe.core.edge.adapters.platform.lark.runtime.health import (
     LarkStreamHealthMonitor,
 )
@@ -260,7 +261,7 @@ def _worker_main_callback_seam(
         lambda reason: rebuilds.append(reason),
     )
 
-    assert lark_worker.main(["lark-test"]) == 0
+    assert lark_root.main(["lark-test"]) == 0
     assert Stream.instance is not None
     assert len(health_instances) == 1
     return _MainCallbackSeam(

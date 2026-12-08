@@ -14,6 +14,7 @@ from mobe.core.app.application.wiring.quota_hooks import wire_quota_hooks
 from mobe.core.app.application.wiring import reply_reminder_hooks
 from mobe.core.edge.adapters.platform.lark.runtime.runtime import AdapterRuntime
 from mobe.core.edge.adapters.platform.lark.worker.process import LarkWorkerLauncher
+from mobe.core.app.composition.platform_workers.lark import LARK_WORKER_COMMAND
 from mobe.core.edge.adapters.platform.lark.contracts.reply_bridge import LarkReplyBridgeTransport
 from mobe.kernel import DaemonStartupPhase, HOOKS_CONFIG_NAME, HookBus
 from mobe.kernel import PortAdmission
@@ -533,6 +534,7 @@ class _WiringTransportMixin:
                 socket_path=self.socket_path,
                 config_store=self.persistent_config,
                 actor_host=self._actor_hosts.host_for("lark"),
+                command=LARK_WORKER_COMMAND,
             ),
             self.load_persistent_configuration().channels,
             event_sink=lark_events,

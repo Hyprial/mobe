@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from typing import Any
 import pytest
 import mobe.core.edge.adapters.platform.lark.worker.entry as lark_worker
+from mobe.core.app.composition.platform_workers import lark as lark_root
 from mobe.core.edge.adapters.platform.lark import HarnessDelivery, ReconcileReport
 from mobe.core.edge.adapters.platform.lark.runtime.runtime import AdapterRuntime
 from mobe.core.edge.adapters.platform.lark.worker.bridge import _serve_reply_bridge
@@ -572,7 +573,7 @@ def test_worker_main_identity_lookup_failure_leaves_a_telemetry_trace(
         lambda: (900.0, 3600.0, 0.02, 0.02),
     )
 
-    assert lark_worker.main(["lark-test"]) == 0
+    assert lark_root.main(["lark-test"]) == 0
     assert len(resolvers) == 1
 
     capsys.readouterr()  # drop startup telemetry (online/health lines)

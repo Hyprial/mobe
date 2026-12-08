@@ -15,6 +15,7 @@ from mobe.core.edge.adapters.platform.lark import ActorTarget, HarnessDelivery
 from mobe.core.edge.adapters.platform.lark.worker.process import LarkWorkerProcess
 from mobe.core.edge.adapters.platform.lark.worker.bridge import _handle_reply_bridge_frame, _run_reply_bridge, _serve_reply_bridge
 from mobe.core.edge.adapters.platform.lark.worker.sweep import STALE_REBUILD_EXIT_CODE
+from mobe.core.domain.messaging.inbox.contracts.summary import summary_from_text
 
 def test_daemon_worker_control_socket_returns_reply_delivery_receipt(
     actor_host,
@@ -193,7 +194,7 @@ def test_worker_harness_reject_delivery_logs_reason_instead_of_dropping() -> Non
             self.records.append({"level": level, "event": event, **fields})
 
     logger = RecordingLogger()
-    harness = lark_worker._Harness(Path("/tmp/unused.sock"), logger=logger)
+    harness = lark_worker._Harness(Path("/tmp/unused.sock"), summarize=summary_from_text, logger=logger)
 
     harness.reject_delivery(
         "msg-reply",

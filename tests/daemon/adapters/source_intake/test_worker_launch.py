@@ -15,7 +15,8 @@ ROOT = Path(__file__).resolve().parents[4]
 def test_worker_launch_invoke_and_drained_close(tmp_path: Path, actor_host) -> None:
     script = textwrap.dedent(
         """
-        from mobe.core.edge.adapters.platform.worker.entry import main
+        from mobe.core.app.actor_custody import ActorHostCustody
+        from mobe.core.edge.adapters.platform.worker.entry import run
 
         class Driver:
             def start(self):
@@ -30,7 +31,11 @@ def test_worker_launch_invoke_and_drained_close(tmp_path: Path, actor_host) -> N
             def close(self):
                 pass
 
-        main(factory=lambda context: Driver())
+        run(
+            None,
+            factory=lambda context: Driver(),
+            hosts=ActorHostCustody(None, owner="adapter-worker-entry"),
+        )
         """
     )
     launcher = AdapterWorkerLauncher(

@@ -35,7 +35,7 @@ from mobe.core.edge.adapters.platform.lark import (
     LarkStateStore,
 )
 from mobe.kernel import Logger
-from mobe.core.edge.adapters.platform.lark.worker.entry import LARK_WORKER_ALARMS
+from mobe.core.app.composition.platform_workers.lark import LARK_WORKER_ALARMS
 
 NOW_MS = 1_720_000_005_000
 LOOKBACK_SECONDS = 900

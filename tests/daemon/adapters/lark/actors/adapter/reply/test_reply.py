@@ -12,7 +12,7 @@ from ..support import (
     make_adapter,
     sdk_event,
 )
-from mobe.core.edge.adapters.platform.lark.worker.entry import LARK_WORKER_ALARMS
+from mobe.core.app.composition.platform_workers.lark import LARK_WORKER_ALARMS
 
 
 def test_reply_accepts_before_best_effort_ack_clear_and_route_survives_restart(

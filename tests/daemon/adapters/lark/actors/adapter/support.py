@@ -18,7 +18,7 @@ from mobe.core.edge.adapters.platform.lark import (
     normalize_merge_forward,
 )
 from mobe.kernel import Logger
-from mobe.core.edge.adapters.platform.lark.worker.entry import LARK_WORKER_ALARMS
+from mobe.core.app.composition.platform_workers.lark import LARK_WORKER_ALARMS
 
 
 def sdk_event(

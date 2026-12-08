@@ -1,4 +1,12 @@
-"""One-process-per-gateway Lark adapter worker."""
+"""One-process-per-gateway Lark adapter worker.
+
+Decision block — the process root lives in the app layer (boundary slice B2, 2026-12-08).
+``mobe.core.app.composition.platform_workers.lark`` is the child command. It owns the
+actor host custody, the daemon alarm types and the inbox summary function, and passes
+them to ``run``; this module imports no app-layer or daemon module. ``run`` reads
+``hosts.host`` where the custody used to be created and keeps the same ``finally``
+order, so every actor-owning component below borrows the one host of this process.
+"""
 
 from __future__ import annotations
 
@@ -12,13 +20,12 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING, Protocol
 
 from mobe.kernel import Logger
 from mobe.kernel import configured_mobe_home
 from mobe.kernel import PersistentConfigStore
 
-from mobe.daemon import Alarm, AlarmEmitter
-from mobe.core.app.actor_custody import ActorHostCustody
 from mobe.core.edge.adapters.platform.lark.inbound.adapter import LarkAdapter, LarkAlarms
 from mobe.core.edge.adapters.platform.lark.inbound.pipeline import (
     DEFAULT_TRANSIENT_RETRY_BACKOFF_MAX_SECONDS,
@@ -68,28 +75,17 @@ from mobe.core.edge.adapters.platform.lark.worker.sweep import (
 )
 
 
-class _DaemonLarkAlarms:
-    """Alarm records and emitters from the daemon's correlation layer."""
-
-    record = Alarm
-
-    @staticmethod
-    def emitter(
-        logger: Logger,
-        *,
-        deliver_human: Callable[[Alarm, str], bool],
-        claim: Callable[[str, str, int, int], bool],
-        clock_ms: Callable[[], int],
-    ) -> AlarmEmitter:
-        return AlarmEmitter(
-            logger,
-            deliver_human=deliver_human,
-            claim=claim,
-            clock_ms=clock_ms,
-        )
+if TYPE_CHECKING:
+    from mobe.kernel import ActorHost
 
 
-LARK_WORKER_ALARMS: LarkAlarms = _DaemonLarkAlarms()
+class _HostCustody(Protocol):
+    """Custody of the one actor host this child process uses."""
+
+    @property
+    def host(self) -> ActorHost: ...
+
+    def shutdown(self, timeout: float = 5.0) -> bool: ...
 
 
 def _bounded_seconds(
@@ -172,10 +168,18 @@ def _rebuild_after_stale(
     pause(1.0)
     exit_process(STALE_REBUILD_EXIT_CODE)
 
-def main(arguments: list[str] | None = None) -> int:
+def run(
+    arguments: list[str] | None,
+    *,
+    hosts: _HostCustody,
+    alarms: LarkAlarms,
+    summarize: Callable[[str], str],
+) -> int:
+    """Run one gateway worker; the app process root supplies host custody, alarms and summaries."""
+
     values = sys.argv[1:] if arguments is None else arguments
     if len(values) != 1 or not values[0]:
-        raise SystemExit("usage: python -m mobe.core.edge.adapters.platform.lark.worker.entry NAME")
+        raise SystemExit("usage: python -m mobe.core.app.composition.platform_workers.lark NAME")
     name = values[0]
     home = configured_mobe_home()[0]
     state_dir = Path(os.environ.get("HARNESS_STATE_DIR", home / "state")).resolve()
@@ -186,10 +190,6 @@ def main(arguments: list[str] | None = None) -> int:
     gateway = next((item for item in config.channels.gateways if item.name == name), None)
     if gateway is None:
         raise RuntimeError(f"Lark adapter is not configured: {name}")
-    # P7: this worker is its own process. It creates exactly one ActorHost
-    # registry here, and every actor-owning component below borrows that host;
-    # no component may start a second engine in this process.
-    hosts = ActorHostCustody(None, owner="lark-worker-entry")
     host = hosts.host
     secret = config_store.lark_app_secret(gateway.credential_ref)
     scope_client = LarkScopeClient(gateway.app_id, secret)
@@ -353,7 +353,7 @@ def main(arguments: list[str] | None = None) -> int:
         state=state,
         lark=lark_gateway,
         reaction_effects=reaction_effects,
-        harness=_Harness(socket_path, logger=logger),
+        harness=_Harness(socket_path, summarize=summarize, logger=logger),
         routes=_Routes(
             gateway_name=name,
             socket_path=socket_path,
@@ -396,7 +396,7 @@ def main(arguments: list[str] | None = None) -> int:
             maximum=300.0,
         ),
         actor_host=host,
-        alarms=LARK_WORKER_ALARMS,
+        alarms=alarms,
     )
     control_fd = os.environ.get(CONTROL_FD_ENV_VAR)
     if control_fd:
@@ -528,7 +528,3 @@ def main(arguments: list[str] | None = None) -> int:
         if not hosts.shutdown(5.0):
             raise RuntimeError("lark worker actor host did not shut down")
     return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

@@ -9,7 +9,7 @@ import pytest
 from mobe.core.edge.adapters.platform.lark import HarnessReceipt, LarkAdapter, LarkInboundMessage, LarkStateStore
 from mobe.core.edge.adapters.platform.lark.worker import daemon_link as worker
 from mobe.kernel.impl.contracts.daemon.ipc_errors import DaemonRestoringError
-from mobe.core.edge.adapters.platform.lark.worker.entry import LARK_WORKER_ALARMS
+from mobe.core.app.composition.platform_workers.lark import LARK_WORKER_ALARMS
 
 
 class _Lark:

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import sys
 import threading
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -75,14 +74,6 @@ class WhatsAppEffectFence:
                 raise WhatsAppProviderError(self._reason_code, "WhatsApp effects are fenced")
 
 
-def whatsapp_worker_command() -> tuple[str, ...]:
-    return (
-        sys.executable,
-        "-m",
-        "mobe.core.edge.adapters.platform.whatsapp.worker.tryx_driver",
-    )
-
-
 def require_mapping(value: object, code: str = "WHATSAPP_NATIVE_RESPONSE_INVALID") -> dict[str, object]:
     if not isinstance(value, Mapping) or any(not isinstance(key, str) for key in value):
         raise WhatsAppProviderError(code, "native worker response must be an object")
@@ -129,5 +120,4 @@ __all__ = [
     "WhatsAppProviderError",
     "invoke_native",
     "require_artifact",
-    "whatsapp_worker_command",
 ]

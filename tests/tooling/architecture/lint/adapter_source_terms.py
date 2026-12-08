@@ -96,8 +96,5 @@ ADAPTER_SOURCE_PROVIDER_LINES: tuple[tuple[str, str], ...] = (
     ('src/mobe/core/edge/adapters/platform/whatsapp/worker/tryx_driver.py', '        raise ValueError("sealed provider request is missing")'),
     ('src/mobe/core/edge/adapters/platform/whatsapp/worker/tryx_driver.py', '        self.store.note_submission_candidate(node_id, provider_id)'),
     ('src/mobe/core/edge/adapters/platform/whatsapp/worker/tryx_driver.py', '    """Bind provider semantics without W1 or transient transport scope."""'),
-    ('src/mobe/core/edge/adapters/platform/worker/entry.py', '    """Run around a provider factory statically imported by the child command.'),
-    ('src/mobe/core/edge/adapters/platform/worker/entry.py', '    A provider entry module calls ``main(factory=create_driver)``.  The daemon'),
-    ('src/mobe/core/edge/adapters/platform/worker/entry.py', '    the provider or any native dependency behind it.'),
     ('src/mobe/core/edge/adapters/platform/worker/entry.py', 'Native provider modules are imported only from this process after token receipt'),
 )

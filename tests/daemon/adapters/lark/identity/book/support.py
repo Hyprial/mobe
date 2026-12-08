@@ -23,7 +23,7 @@ from mobe.core.edge.adapters.platform.lark import (
     LarkInboundMessage,
     LarkStateStore,
 )
-from mobe.core.edge.adapters.platform.lark.worker.entry import LARK_WORKER_ALARMS
+from mobe.core.app.composition.platform_workers.lark import LARK_WORKER_ALARMS
 def store_at(tmp_path: Path, adapter: str = "lark:main") -> LarkStateStore:
     return LarkStateStore(tmp_path / "adapters.sqlite3", adapter=adapter)
 

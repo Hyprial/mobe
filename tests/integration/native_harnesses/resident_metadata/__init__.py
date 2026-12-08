@@ -48,6 +48,8 @@ The seven daemon/impl/adapters/contracts modules and common/transport/types.py w
 when the platform adapter contracts and transport value types moved to
 core/runtime/ports/platform (boundary slices S1 and A, 2026-12-08); the moved rows keep their
 original attribution.
+daemon/impl/adapters/worker/control.py was retired when its callback lane moved into
+daemon_link.py to free a file slot for the worker face (boundary slice B2, 2026-12-08).
 """
 HISTORICAL_ROWS = frozenset(
     {
@@ -294,6 +296,7 @@ HISTORICAL_ROWS = frozenset(
         'daemon/impl/adapters/contracts/receipts.py',
         'daemon/impl/adapters/contracts/values.py',
         'daemon/impl/adapters/common/transport/types.py',
+        'daemon/impl/adapters/worker/control.py',
     }
 )
 
