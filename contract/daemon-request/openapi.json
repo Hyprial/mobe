@@ -7657,7 +7657,7 @@
             "application/json": {
               "examples": {
                 "cas-updated": {
-                  "description": "Update cell members and params with matching expectedRevision.",
+                  "description": "Update cell members and params with matching expectedRevision; the update also sets the agent's responsibility.",
                   "summary": "cas-updated",
                   "value": {
                     "expectedRevision": 7,
@@ -7674,7 +7674,8 @@
                         "worker": {
                           "kind": "codex"
                         }
-                      }
+                      },
+                      "responsibility": "Reviews release pull requests and reports failing gates."
                     }
                   }
                 },
@@ -7711,7 +7712,8 @@
                         "worker": {
                           "kind": "codex"
                         }
-                      }
+                      },
+                      "responsibility": "Reviews release pull requests and reports failing gates."
                     }
                   },
                   {
@@ -7768,6 +7770,14 @@
                         "array",
                         "object"
                       ]
+                    },
+                    "properties": {
+                      "responsibility": {
+                        "description": "What the agent is responsible for, in the owner's words; shown on its card.",
+                        "maxLength": 500,
+                        "minLength": 1,
+                        "type": "string"
+                      }
                     },
                     "type": "object"
                   }
@@ -7992,7 +8002,7 @@
         },
         "x-mobe-examples": [
           {
-            "description": "Update cell members and params with matching expectedRevision.",
+            "description": "Update cell members and params with matching expectedRevision; the update also sets the agent's responsibility.",
             "kind": "success",
             "name": "cas-updated",
             "params": {
@@ -8010,7 +8020,8 @@
                   "worker": {
                     "kind": "codex"
                   }
-                }
+                },
+                "responsibility": "Reviews release pull requests and reports failing gates."
               }
             },
             "result": {
@@ -8033,6 +8044,22 @@
               "members": [],
               "name": "worker",
               "params": {}
+            }
+          },
+          {
+            "description": "A responsibility longer than 500 characters is refused.",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "params.responsibility is longer than 500 characters"
+            },
+            "kind": "invalid-params",
+            "name": "responsibility-too-long",
+            "params": {
+              "expectedRevision": 7,
+              "name": "worker",
+              "params": {
+                "responsibility": "Reviews releases and reports failing gates. Reviews releases and reports failing gates. Reviews releases and reports failing gates. Reviews releases and reports failing gates. Reviews releases and reports failing gates. Reviews releases and reports failing gates. Reviews releases and reports failing gates. Reviews releases and reports failing gates. Reviews releases and reports failing gates. Reviews releases and reports failing gates. Reviews releases and reports failing gates. Reviews releases and reports failing gates. "
+              }
             }
           },
           {
@@ -109462,6 +109489,14 @@
                 "object"
               ]
             },
+            "properties": {
+              "responsibility": {
+                "description": "What the agent is responsible for, in the owner's words; shown on its card.",
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
             "type": "object"
           }
         },
@@ -109515,7 +109550,7 @@
       },
       "x-mobe-examples": [
         {
-          "description": "Update cell members and params with matching expectedRevision.",
+          "description": "Update cell members and params with matching expectedRevision; the update also sets the agent's responsibility.",
           "kind": "success",
           "name": "cas-updated",
           "params": {
@@ -109533,7 +109568,8 @@
                 "worker": {
                   "kind": "codex"
                 }
-              }
+              },
+              "responsibility": "Reviews release pull requests and reports failing gates."
             }
           },
           "result": {
@@ -109556,6 +109592,22 @@
             "members": [],
             "name": "worker",
             "params": {}
+          }
+        },
+        {
+          "description": "A responsibility longer than 500 characters is refused.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "params.responsibility is longer than 500 characters"
+          },
+          "kind": "invalid-params",
+          "name": "responsibility-too-long",
+          "params": {
+            "expectedRevision": 7,
+            "name": "worker",
+            "params": {
+              "responsibility": "Reviews releases and reports failing gates. Reviews releases and reports failing gates. Reviews releases and reports failing gates. Reviews releases and reports failing gates. Reviews releases and reports failing gates. Reviews releases and reports failing gates. Reviews releases and reports failing gates. Reviews releases and reports failing gates. Reviews releases and reports failing gates. Reviews releases and reports failing gates. Reviews releases and reports failing gates. Reviews releases and reports failing gates. "
+            }
           }
         },
         {
