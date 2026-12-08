@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from typing import Annotated
 
 import typer
 
@@ -12,17 +13,20 @@ from mobe.cli.output import CliResult
 from mobe.error import codes
 
 device_app = group(help="Inspect and approve this home's device membership.", no_args_is_help=True)
+pairing_app = group(help="Pair devices with an operator-confirmed public record.", no_args_is_help=True)
 
 
-def _device_request(method, parameters, json_output):
+def _state_summary(data):
+    return f"{data['device']} {data['state']} (local, login generation {data['loginGeneration']})"
+
+
+def _device_request(method, parameters, json_output, render=_state_summary):
     services = get_services()
 
     def operation():
         refuse_owner_key_in_worker_shell(services, command_label="user device")
         result = services.runtime.request(method, parameters())
-        return CliResult({"ok": True, **result}, render=lambda data: (
-            f"{data['device']} {data['state']} (local, login generation {data['loginGeneration']})"
-        ))
+        return CliResult({"ok": True, **result}, render=render)
 
     services.runtime.execute(operation, json_output=json_output)
 
@@ -67,3 +71,54 @@ def register_local(
     _device_request("user.device.registerLocal", lambda: {
         "device": device, "state": state, "keyId": key_id, "generation": generation, "loginGeneration": login_generation,
     }, json_output)
+
+
+_LoginGeneration = Annotated[int, typer.Option("--login-generation", min=1, help="Generation from user device status.")]
+_Fingerprint = Annotated[str, typer.Option("--fingerprint", help="Pairing fingerprint independently checked by the owner.")]
+
+
+def _public_record(data):
+    return json.dumps(data, ensure_ascii=False, indent=2)
+
+
+@pairing_app.command("propose")
+def pairing_propose(
+    device: str, key_id: Annotated[str, typer.Option("--key-id", help="Expected local device key ID.")],
+    login_generation: _LoginGeneration, json_output: bool = typer.Option(False, "--json"),
+):
+    """Show the first device's public pairing proposal and fingerprint."""
+    _device_request("user.device.pairing.propose", lambda: {
+        "device": device, "keyId": key_id, "loginGeneration": login_generation,
+    }, json_output, _public_record)
+
+
+def _pair_from_file(action, record_file, fingerprint, login_generation, json_output):
+    def parameters():
+        try:
+            with record_file.open(encoding="utf-8") as stream:
+                envelope = json.load(stream)
+            if not isinstance(envelope, dict) or not isinstance(envelope.get("record"), dict):
+                raise ValueError
+        except (OSError, ValueError) as error:
+            raise get_services().CliError(codes.INVALID_ARGUMENT, "A readable pairing result with a public record is required.") from error
+        return {"record": envelope["record"], "fingerprint": fingerprint, "loginGeneration": login_generation}
+
+    _device_request(f"user.device.pairing.{action}", parameters, json_output, _public_record)
+
+
+@pairing_app.command("confirm")
+def pairing_confirm(
+    record_file: Annotated[Path, typer.Option("--record-file", help="JSON output from pairing propose.")],
+    fingerprint: _Fingerprint, login_generation: _LoginGeneration, json_output: bool = typer.Option(False, "--json"),
+):
+    """Confirm the first device's pairing proposal and return its signed confirmation."""
+    _pair_from_file("confirm", record_file, fingerprint, login_generation, json_output)
+
+
+@pairing_app.command("join")
+def pairing_join(
+    record_file: Annotated[Path, typer.Option("--record-file", help="JSON output from pairing confirm.")],
+    fingerprint: _Fingerprint, login_generation: _LoginGeneration, json_output: bool = typer.Option(False, "--json"),
+):
+    """Pin the first device's confirmed pairing record on this device."""
+    _pair_from_file("join", record_file, fingerprint, login_generation, json_output)

@@ -244,3 +244,74 @@ def test_register_local_signs_only_the_confirmed_device_key_and_generation(owner
     assert result["state"] == "active" and register({}) == result
     assert register({"state": "revoked"})["state"] == "revoked"
     assert register({})["state"] == "revoked"
+
+
+@pytest.mark.parametrize("action", ["propose", "confirm", "join"])
+def test_pairing_requires_operator_ipc_before_accessing_the_record(owner_app, action):
+    method = f"user.device.pairing.{action}"
+    for origin, params in (("http", {}), ("worker", {}), ("ipc", {"actor": "user:alice"})):
+        with pytest.raises(DaemonRequestError) as denied:
+            owner_app.handle(method, params, _trusted_message_origin=origin)
+        assert denied.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
+
+
+def test_pairing_cli_transports_public_records_and_explicit_fingerprints(owner_app, tmp_path, monkeypatch):
+    import hashlib
+    import json
+    from typer.testing import CliRunner
+    from mobe.cli.commands.agent.provider.commands import OWNER_KEY_WORKER_ENV
+    from mobe.cli.commands.common.root import app as cli
+    from mobe.cli.commands.common.services import get_services
+    import mobe.cli.runtime.entry  # noqa: F401
+
+    event = signed(owner_app, "active").wire()
+    proof = {key: event[key] for key in ("device", "keyId", "signature")}
+    proposal = {
+        "purpose": "mobe-user-cell-pairing-v1", "authority": event["authority"], "issuer": event["issuer"],
+        "initialDevice": PHONE, "roster": [event], "proof": proof,
+    }
+    confirmed = {**proposal, "confirmation": proof}
+    fingerprint = hashlib.sha256(json.dumps(proposal, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    calls = []
+
+    def pairing(action, params):
+        calls.append((action, params))
+        return {"record": proposal if action == "propose" else confirmed, "fingerprint": fingerprint}
+
+    for var in OWNER_KEY_WORKER_ENV:
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(owner_app, "_owner_pairing", pairing, raising=False)
+    monkeypatch.setattr(type(get_services().runtime), "request", lambda _, method, params:
+                        owner_app.handle(method, params, _trusted_message_origin="ipc"))
+    runner = CliRunner()
+
+    def invoke(action, *args):
+        return runner.invoke(cli, ["user", "device", "pairing", action, "--login-generation", "1", *args])
+
+    output = invoke("propose", PHONE, "--key-id", event["keyId"])
+    assert output.exit_code == 0, output.output
+    assert json.loads(output.stdout)["record"] == proposal
+    assert calls == [("propose", {"device": PHONE, "keyId": event["keyId"], "loginGeneration": 1})]
+    record_file = tmp_path / "pairing.json"
+    for action, record in (("confirm", proposal), ("join", confirmed)):
+        record_file.write_text(output.stdout)
+        output = invoke(action, "--record-file", str(record_file), "--fingerprint", fingerprint, "--json")
+        assert output.exit_code == 0, output.output
+        assert calls[-1] == (action, {"record": record, "fingerprint": fingerprint, "loginGeneration": 1})
+        assert json.loads(output.stdout) == {"ok": True, "record": confirmed, "fingerprint": fingerprint}
+
+    record_file.write_text(json.dumps({"record": proposal, "fingerprint": fingerprint}))
+    rejected = invoke("join", "--record-file", str(record_file), "--fingerprint", fingerprint, "--json")
+    assert rejected.exit_code != 0, rejected.output
+    assert json.loads(rejected.stdout)["ok"] is False
+    with pytest.raises(DaemonRequestError) as unconfirmed:
+        owner_app.handle("user.device.pairing.join", {
+            "record": proposal, "fingerprint": fingerprint, "loginGeneration": 1,
+        }, _trusted_message_origin="ipc")
+    assert unconfirmed.value.code == ipc_errors.INVALID_ARGUMENT
+    missing = invoke("confirm", "--record-file", str(record_file))
+    assert missing.exit_code != 0
+    monkeypatch.setenv("MOBE_WORKER_ACTOR", "synthetic-worker")
+    worker = invoke("confirm", "--record-file", str(record_file), "--fingerprint", fingerprint, "--json")
+    assert json.loads(worker.stdout)["code"] == ipc_errors.CALLER_NOT_AUTHORIZED
+    assert len(calls) == 3
