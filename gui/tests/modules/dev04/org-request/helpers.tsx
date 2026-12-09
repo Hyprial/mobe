@@ -13,12 +13,12 @@ import { createOrgLiveSource } from '../../../../src/features/org/impl/domain/li
 import { createOrgLiveSourceForPort, orgBackendFor } from '../../../support/org-backend';
 
 export const SAMPLE_ADDRESS =
-  'mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2In0';
+  'mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ';
 
 export const SAMPLE_ADDRESS_RESULT = {
   org: 'group-mobe-dev',
   issuer: 'https://issuer.example.invalid',
-  mailboxId: 'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1',
+  mailboxId: 'AQEBAQEBAQEBAQEBAQEBAQ',
   authorityServerPublic:
     'nodekey:1212121212121212121212121212121212121212121212121212121212121212',
   address: SAMPLE_ADDRESS,

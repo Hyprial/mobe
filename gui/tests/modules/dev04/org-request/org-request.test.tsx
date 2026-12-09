@@ -76,7 +76,7 @@ describe('org request mailbox: request join flow', () => {
             throw new DomainError(
               'REQUEST_PENDING',
               'awaiting authority reply',
-              { requestId: 'request-example', retryAfterMs: 5000 },
+              { requestId: 'AgICAgICAgICAgICAgICAg', retryAfterMs: 5000 },
               diagnostics('dispatched', 'org.request'),
             );
           }
@@ -230,6 +230,7 @@ describe('org request mailbox: request join flow', () => {
       ['MEMBER_REVOKED', /已.*撤销/],
       ['MEMBER_UNKNOWN', /上级组织/],
       ['ORG_ACTION_NOT_AUTHORIZED', /权限/],
+      ['ORG_REQUEST_OWNER_UNSUPPORTED', /所有者名称.*成员身份/],
     ];
 
     for (const [code, expected] of cases) {

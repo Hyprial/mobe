@@ -293,6 +293,10 @@ export const ORG_REQUEST_FAILURES: Readonly<
     reason: '该组织的权威设备已变更，旧地址已失效',
     next: '请向组织所有者获取最新的组织地址',
   },
+  ORG_REQUEST_OWNER_UNSUPPORTED: {
+    reason: '签名中的所有者名称无法表示为成员身份',
+    next: '暂时无法按组织地址申请加入，请改用一次性邀请链接',
+  },
   IDENTITY_UNBOUND: {
     reason: '当前账号未绑定到该组织地址所属的部署',
     next: '请先登录对应部署账号后再申请',
