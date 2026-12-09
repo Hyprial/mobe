@@ -1,6 +1,6 @@
 # org.request：加入方申请、设备公钥绑定，以及 org-cell / user-cell 的权限边界
 
-状态：第 3 节按 2026-12-09 第二次裁定重写，待协调者审（2026-12-09）。owner 裁定见第 1 节；技术细节由协调者定，实施中的偏差先报协调者。
+2026-12-09 发布范围已定。0.5.5.5 推进 P1 一次性邀请。P2 自动申请延至发版后，独立申请入口设计草案见 §3.2，待审。
 
 ## 1. owner 裁定（2026-12-09）
 
@@ -12,7 +12,8 @@
    - 只保留不限制用户名的一次性链接，删除 `org.invite <用户>`。
    - `org.request` 的目的是自动化：组织开启“接受申请”后，有兴趣的人凭组织地址自行加入，不需要管理员逐个发链接。
    - 申请走 Tailcat membership 通道，不用任何中心服务（BetterAuth 不参与，云端不存组织名与寻址信息）。
-   - 拆两个 PR：P1 无用户名链接，P2 自动申请。截止 2026-12-10 06:00Z。
+   - 原计划拆两个 PR，P1 无用户名链接，P2 自动申请。
+6. **拨号实测后的裁定（同日）。** P1 继续按 2026-12-10 06:00Z 目标交付。P2 移出 0.5.5.5，独立申请入口经设计评审后再实施。公开组织地址只携带公开材料，见 §3.2。
 
 ## 2. 现状（dev `d8e919b31d`）
 
@@ -57,37 +58,18 @@ authority sidecar：
   - **代价：** 已有成员的第二台设备不能再用链接加入（dev 上可以：对同一用户再发一次 `org.invite <user>`）。建议本次发版接受这一退化，登记为已知问题；发版后由已有设备担保新设备（另行设计）。
 - **`org.invite` 的结果：** 删除 `user`、`member`、`aclMember`；保留 `org`、`spaceId`、`aclSpaceId`、`link`、`deepLink`、`command`、`invite`、`expiresAt`。传 `user` 时以 `INVALID_PARAMS` 拒绝（参数表不允许多余字段）。`store_org_invite` 的记录在兑换时补上用户名。
 
-### 3.2 P2：`org.request`（一步完成的自动申请）
+### 3.2 P2 自动申请推迟至发版后
 
-```
-管理员：org.request_policy.set {org, accept:true}
-管理员：org.address {org} → mobe-org:v1:<base64url {org, tailnetId, authorityServerPublic}>
-        贴到讨论组
-申请人：org.request {address}
-  · 按地址里的 authorityServerPublic 固定 authority，派生 peer
-  · join-request（非成员 op）{tailnetId, clientPublicByServer}
-authority sidecar：
-  · 全局限流（内存令牌桶，不落盘）
-  · 该 peer 已是成员 → 重放其回执（幂等）
-  · 回调 daemon：org-member-admit {…, via:"request"}
-      开关关闭 → ORG_REQUESTS_CLOSED，零状态写入
-      开启 → 同 P1 准入，并返回链接正文（空间 ID、邀请方地址、工作流）
-  · 同一事务：invite-create（绑定 peer）+ 兑换，回与 invite-redeem 相同的结果
-申请人：执行 execute_join 的后半段（加入两个空间、announce）
-```
+**隔离拨号实测（2026-12-09）。** 使用一次性 authority 和本地测试中继。仅提供 `ServerPublic` 时，Tailcat 在握手前报告缺少独立的 disco 公钥。补上 DERP 区域后仍在同一处被拒。对照组使用完整 Tailcat 地址，在该实验配置的控制端口上拨号成功。现有服务端启用随机 WireGuard 预共享密钥（PSK），完整地址携带该密钥，控制端口也可配置。完整地址不适合发到公开讨论组；任何编码、示例、日志和错误信息均不得带出传输秘密。前两次拨号没有到达握手，因此不据此声称实测了单独移除 PSK 的效果。
 
-- **通道：** 加入 tailnet 之前，申请经过的就是 `invite-redeem` 现在用的 Tailcat membership 通道。申请人按地址里的 `authorityServerPublic` 固定 authority，用派生客户端密钥完成握手，所以 authority 认得出 `peer`。sidecar 的非成员门由 `r.Op != "invite-redeem"` 改为显式集合 `{invite-redeem, join-request}`（关闭的 tailnet 上的 `roster-fetch` 例外保持不变）。
-- **为什么一步完成：** 申请人拿不到可转交的链接，少一次往返，也少一个可被截获的链接。改动面不比“回链接”大：复用 P1 的准入回调和兑换提交，只多一个 op，回调多返回链接正文。
-- **开关：** `org.request_policy.set {org, accept}`（owner/admin，casbin 与 `org.invite` 同一权限），结果 `{org, accept}`。存放在 org-cell 的组织策略里，即组织目录空间的策略文档，不在 user-cell。当前值随 `org.network` 返回（字段 `acceptRequests`），默认关闭。
-- **幂等与限流：**
-  - 同一 `peer` 重复申请返回同一结果，不造新邀请。
-  - 每个 tailnet 一个全局令牌桶：每分钟 6 次，突发 6；另设每 24 小时经申请入组的新成员上限 50。
-  - 超限回 `RATE_LIMITED`，data 里带 `retryAfterMs`。限流计数只在内存，关闭时也不写盘。
-- **地址失效：** authority 换过 `ServerPublic`（repin）后，旧地址握手失败，回 `ORG_REQUEST_AUTHORITY_CHANGED {org}`，nextSteps 为“请管理员重新发 `org.address`”。
-- **daemon 方法：**
-  - `org.address {org}`：只读，`local-operator`，成员可用。
-  - `org.request {address}`：`local-operator`，结果与 `org.join` 相同。
-  - `org.request_policy.set {org, accept}`。
+**独立申请入口草案（待审）。** 新增仅服务成员申请的监听端点，与现有 authority 的 Tailcat 传输分开部署。公开 `org.address` 采用字段白名单，仅包含组织标识、所属 Tailnet 标识、authority 身份公钥和新端点所需的公开寻址信息。申请者直接连接该端点，无中心目录查询。地址版本和具体路由字段在独立传输原型验证后定稿。
+
+1. 通过已有、经审查的双向公钥认证协议建立加密连接。申请者固定地址中的 authority 公钥，证明持有面向该 authority 派生的设备私钥。服务端以握手认证的 peer 作为申请主体。握手须绑定协议用途和目标 authority，防止跨入口重放。传输库对现有密钥类型和用途隔离的支持须先做原型验证。
+2. 新监听器只接收 `join-request`。authority 按 `(tailnetId, org)` 定位目标 org cell，核对入口归属和组织策略。`org.request_policy.set {org, accept}` 沿用签发邀请的授权，默认关闭，`org.network` 显示每个组织的 `acceptRequests`。关闭时返回 `ORG_REQUESTS_CLOSED` 及联系管理员的提示，两端均无持久写入。
+3. 开启时，在写成员行之前执行 P1 的 uid 冲突、撤销、父组织和原设备检查。用 `(tailnetId, org, peer)` 关联一次持久准入，同时处理并发加入、撤销和中断续做。完成后经认证连接返回该设备加入所需的数据；`org.request {address}` 最终返回 `org.join` 的完成结果。同设备重试先复核当前授权，再恢复进度或读取回执。整个过程不分发可转交的邀请链接。
+4. 每个 Tailnet 按每分钟 6 次、突发 6 次限制新准入，另设滚动 24 小时 50 个新成员的内存额度。并发申请预留额度，拒绝后释放，已完成的同设备重试不重复计数。超限返回 `RATE_LIMITED` 与正整数 `retryAfterMs`。超时或一般不可达使用相应连接错误；只有已确定 authority 公钥变更才返回 `ORG_REQUEST_AUTHORITY_CHANGED`，引导重新获取地址。
+
+**发版后原型验收。** 用两个从未共享传输秘密的隔离 home，仅凭公开地址完成握手及一次申请；替换寻址目标时公钥校验必须拒绝，申请端点不得提供 roster 或业务服务。再实测策略关闭零写入、设备重试、重启恢复、并发限流与撤销，以及公开地址和诊断的字段白名单。协议选型和原型证据提交评审后再接入产品。本版本交付 §3.1 的邀请流程。
 
 ### 3.3 删除与保留
 
@@ -143,4 +125,4 @@ authority sidecar：
   - sidecar 的 Go 测试覆盖非成员 op 集合、兑换绑定、准入回调失败不提交、`join-request` 幂等与限流。
 - **静态门：** 生成器 `--check`、契约影响和契约 diff、结构门、模块边界门、行内注释门，以及第 5 节的新检查及其负对照。
 - **真实多节点 E2E：** 在隔离 home 上跑多个节点。P1：生成链接 → 加入成功，另一台设备持同一链接被拒。P2：开启开关 → 凭地址申请并加入成功，关闭后被拒。结果按 PASS / FAIL / BLOCKED 写进 PR 正文。
-- **合入时间：** 目标是 2026-12-10 06:00Z 合入截止前进 dev。赶不上就发版后合，不为赶时间牺牲质量。
+- **合入时间。** P1 的 dev 截止为 2026-12-10 06:00Z。P2 的验收安排在 0.5.5.5 发版后。
