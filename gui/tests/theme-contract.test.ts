@@ -15,6 +15,9 @@
  *   5. Every var(--name) reference has a declaration.
  *   6. Every --color-* in shadcn.css maps to a theme variable and every shadcn colour is mapped.
  *   7. The theme imports the bundled Noto Sans SC stylesheet and both font stacks name it (Allen 2026-11-11).
+ *   8. In both blocks the field fill (--input) is the sidebar fill (--sidebar), as the prototype's dialog field
+ *      uses `background: var(--side)` (ref current.html), and differs from the page, card and popover surfaces,
+ *      so a borderless field stays visible on them (GUI rework, 2026-12-09: the light --input was #ffffff).
  * - Exceptions are exact entries in the lists below, each with its reason; keep them minimal.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -327,6 +330,21 @@ describe('theme contract', () => {
       if (!mapped.has(`--color-${name}`)) violations.push(`${SHADCN}: missing --color-${name}`);
     }
     expect(violations).toEqual([]);
+  });
+
+  it('fills fields with the sidebar colour, distinct from the page, card and popover, in both themes', () => {
+    const text = stripCssComments(themeSource?.text ?? '');
+    const values = (selector: string) => {
+      const block = [...text.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find((match) => match[1].trim().startsWith(selector));
+      return Object.fromEntries([...(block?.[2] ?? '').matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)].map((entry) => [entry[1], entry[2].trim().toLowerCase()]));
+    };
+    for (const selector of [':root', '.dark']) {
+      const theme = values(selector);
+      expect(theme['--input'], `${selector} --input`).toBe(theme['--sidebar']);
+      for (const surface of ['--background', '--card', '--popover']) {
+        expect(theme['--input'], `${selector} --input vs ${surface}`).not.toBe(theme[surface]);
+      }
+    }
   });
 
   it('bundles Noto Sans SC through the theme and keeps it in both font stacks', () => {

@@ -18,7 +18,7 @@ import type { ReactNode } from 'react';
 import { appReducer, createEmptyState } from '../../src/state/appReducer';
 import { cleanup } from '@testing-library/react';
 import type { AppState } from '../../src/state/types';
-import type { GuiPage, GuiPageWithoutRequiredParams } from '../../src/state/routes';
+import type { GuiPage, GuiPageWithoutRequiredParams, ShellPopover } from '../../src/state/routes';
 import { createLocalAgentGateway } from '../../src/features/agents';
 import { createOrgLiveSource } from '../../src/features/org';
 import { AUTHENTICATED_TEST_CAPABILITIES } from '../support/demo-baseline';
@@ -404,6 +404,86 @@ describe('the organisation switcher popover', () => {
     await screen.findByRole('heading', { level: 1, name: '探针页' });
     const sidebar = screen.getByRole('navigation', { name: '侧栏' });
     expect(within(sidebar).getByRole('button', { name: '当前组织，点击切换' })).toBeInTheDocument();
+  });
+});
+
+describe('a popover gated by a page', () => {
+  const GateHarness = ({ module, opened }: { readonly module: RouteModule; readonly opened?: ShellPopover }) => {
+    const [state, dispatch] = useReducer(appReducer, undefined, () => (opened
+      ? appReducer(createEmptyState(), { type: 'shell-popover', popover: opened })
+      : createEmptyState()));
+    const [registry] = useState(() => createRouteRegistry([module]));
+    return (
+      <GuiCapabilitiesProvider value={AUTHENTICATED_TEST_CAPABILITIES}>
+        <AppShell state={state} dispatch={dispatch} registry={registry} />
+      </GuiCapabilitiesProvider>
+    );
+  };
+  const sidebarButton = (container: HTMLElement, name: RegExp) =>
+    within(container.querySelector('.app-sidebar') as HTMLElement).queryByRole('button', { name });
+  const bellModule = (shown: boolean) => defineRouteModule({
+    id: 'feed',
+    pages: { chat: () => <h1>探针页</h1>, notifications: () => <h1>通知页</h1> },
+    available: { notifications: () => shown },
+    popovers: { notifications: () => <div>通知内容</div> },
+  });
+  const devicesModule = (shown: boolean) => defineRouteModule({
+    id: 'device',
+    pages: { chat: () => <h1>探针页</h1>, device: () => <h1>设备页</h1> },
+    available: { device: () => shown },
+    popovers: { devices: { render: () => <div>设备弹层</div>, gatedBy: 'device' } },
+  });
+  const dialogModule = (shown: boolean) => defineRouteModule({
+    id: 'org',
+    pages: { chat: () => <h1>探针页</h1>, org: () => <h1>组织页</h1> },
+    available: { org: () => shown },
+    popovers: { 'org-dialog': { render: () => <div>组织对话框</div>, gatedBy: 'org' } },
+  });
+
+  it('defaults to the page of the same name: no bell while the module hides the notifications page', async () => {
+    const view = render(<GateHarness module={bellModule(false)} />);
+    await screen.findByRole('heading', { level: 1, name: '探针页' });
+    expect(sidebarButton(view.container, /^通知/)).toBeNull();
+    view.unmount();
+  });
+
+  it('defaults to the page of the same name: the bell is drawn while that page is shown', async () => {
+    const view = render(<GateHarness module={bellModule(true)} />);
+    await screen.findByRole('heading', { level: 1, name: '探针页' });
+    expect(sidebarButton(view.container, /^通知/)).not.toBeNull();
+    view.unmount();
+  });
+
+  it('follows an explicit gatedBy page: no devices popover while the device page is hidden', async () => {
+    const view = render(<GateHarness module={devicesModule(false)} />);
+    await screen.findByRole('heading', { level: 1, name: '探针页' });
+    expect(sidebarButton(view.container, /^设备/)).toBeNull();
+    view.unmount();
+  });
+
+  it('follows an explicit gatedBy page: the devices popover opens while the device page is shown', async () => {
+    const user = userEvent.setup();
+    const view = render(<GateHarness module={devicesModule(true)} />);
+    await screen.findByRole('heading', { level: 1, name: '探针页' });
+    const trigger = sidebarButton(view.container, /^设备/);
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    await user.click(trigger as HTMLElement);
+    expect(await screen.findByText('设备弹层')).toBeInTheDocument();
+    view.unmount();
+  });
+
+  it('gates a modal popover too: an open org dialog is not drawn while its gatedBy page is hidden', async () => {
+    const view = render(<GateHarness module={dialogModule(false)} opened="org-dialog" />);
+    await screen.findByRole('heading', { level: 1, name: '探针页' });
+    expect(screen.queryByText('组织对话框')).toBeNull();
+    view.unmount();
+  });
+
+  it('gates a modal popover too: the open org dialog is drawn while its gatedBy page is shown', async () => {
+    const view = render(<GateHarness module={dialogModule(true)} opened="org-dialog" />);
+    await screen.findByRole('heading', { level: 1, name: '探针页' });
+    expect(screen.getByText('组织对话框')).toBeInTheDocument();
+    view.unmount();
   });
 });
 

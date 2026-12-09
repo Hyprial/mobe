@@ -30,6 +30,8 @@ gui/tests/acceptance/
     chat-daemon.acceptance.mjs  Real-daemon 1:1 chat happy path, reply, messageId parity, polling rate, IPC-drop recovery, legacy id, and daemon SIGTERM restart recovery
     group-daemon-flow.acceptance.mjs  Real-daemon group chat list, polling isolation, messages, reply, departed member names (`G1–G5`, `G10`, `G12`), create-dialog keyboard accessibility at the desktop width (`G11`), and the 390px phone home screen (sidebar is the home, no conversation can be opened before the recent list)
     group-daemon-admin.acceptance.mjs Real-daemon group chat dropped `conversations.post` recovery (`G6`), UI create + members add/remove + real `AGENT_NOT_FOUND` rejection (`G7`, `G8`), and dropped `conversations.create` retry (`G9`, `G12`)
+  feed/
+    feed-mock.acceptance.mjs    Contract Mock feed at 1440 and 390: tag filter and its exit, comment continuation (`conversations.post` once), 与我有关 row focusing its post, 我赞过的 emptied by unliking, share copying the `mobe://` reference and a refused-clipboard leg that reports whether the browser refused, bell → 全部 → notifications page and bell → row → device page; share-link landing NOT_RUN until a product control opens it
 ```
 
 Every `.acceptance.mjs` file allocates an isolated temp root (`withRoot`), ephemeral loopback port (`freePort()`), isolated `MOBE_HOME` / `HARNESS_STATE_DIR`, and its own Playwright browser instance so individual acceptance files can still be invoked standalone without shared state.

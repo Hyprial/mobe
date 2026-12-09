@@ -5,11 +5,13 @@
  *   each key. It lives in this file, the module's public entry, since critic-486 m5: the directory had eight
  *   files where the layout limit allows seven. A key offered by two modules is a wiring error: merging throws,
  *   and the registry test fails on it.
+ * - `popoverGates` names the page each popover is gated on: its `gatedBy`, else the page of the same name; a
+ *   popover named like no page and declaring none has no entry and is never gated.
  * - The registry stores owners, not renderers bound to state; the shell looks up the owner and calls its
  *   renderer with that module's own ports. Every owner it stores is a defined module id: the tables never hold
  *   `undefined`, which is what lets the shell read a page's owner with a plain lookup.
  */
-import type { GuiPage, ObjectPanelSubject, ShellPopover } from '../../state/routes';
+import { GUI_PAGES, type GuiPage, type ObjectPanelSubject, type ShellPopover } from '../../state/routes';
 import { agentsModule } from './agents';
 import { conversationsModule } from './conversations';
 import { deviceModule } from './device';
@@ -24,6 +26,7 @@ export interface RouteRegistry {
   readonly pages: Readonly<Partial<Record<GuiPage, RouteModuleId>>>;
   readonly available: Readonly<Partial<Record<GuiPage, RouteModuleId>>>;
   readonly popovers: Readonly<Partial<Record<ShellPopover, RouteModuleId>>>;
+  readonly popoverGates: Readonly<Partial<Record<ShellPopover, GuiPage>>>;
   readonly panels: Readonly<Partial<Record<ObjectPanelSubject['kind'], RouteModuleId>>>;
   readonly sidebar: Readonly<Partial<Record<SidebarSlotName, RouteModuleId>>>;
   readonly objectOrgPill: RouteModuleId | null;
@@ -53,6 +56,7 @@ export function createRouteRegistry(modules: readonly RouteModule[]): RouteRegis
   const pages: Partial<Record<GuiPage, RouteModuleId>> = {};
   const available: Partial<Record<GuiPage, RouteModuleId>> = {};
   const popovers: Partial<Record<ShellPopover, RouteModuleId>> = {};
+  const popoverGates: Partial<Record<ShellPopover, GuiPage>> = {};
   const panels: Partial<Record<ObjectPanelSubject['kind'], RouteModuleId>> = {};
   const sidebar: Partial<Record<SidebarSlotName, RouteModuleId>> = {};
   let objectOrgPill: RouteModuleId | null = null;
@@ -62,6 +66,12 @@ export function createRouteRegistry(modules: readonly RouteModule[]): RouteRegis
     claim(pages, 'pages', keysOf(module.pages), module.id);
     claim(available, 'available', keysOf(module.available), module.id);
     claim(popovers, 'popovers', keysOf(module.popovers), module.id);
+    for (const popover of keysOf(module.popovers)) {
+      const slot = module.popovers?.[popover];
+      const gate = (typeof slot === 'object' ? slot.gatedBy : undefined)
+        ?? (GUI_PAGES as readonly string[]).find((page) => page === popover) as GuiPage | undefined;
+      if (gate) popoverGates[popover] = gate;
+    }
     claim(panels, 'panels', keysOf(module.panels), module.id);
     claim(sidebar, 'sidebar', keysOf(module.sidebar), module.id);
     if (module.objectOrgPill) {
@@ -74,10 +84,10 @@ export function createRouteRegistry(modules: readonly RouteModule[]): RouteRegis
       throw new Error(`route slot available.${page} belongs to ${available[page]} but the page belongs to ${pages[page] ?? 'nobody'}`);
     }
   }
-  return { modules: byId, pages, available, popovers, panels, sidebar, objectOrgPill };
+  return { modules: byId, pages, available, popovers, popoverGates, panels, sidebar, objectOrgPill };
 }
 
 export const ROUTE_REGISTRY = createRouteRegistry(ROUTE_MODULES);
 
 export type * from './types';
-export { defineRouteModule } from './types';
+export { defineRouteModule, popoverRender } from './types';
