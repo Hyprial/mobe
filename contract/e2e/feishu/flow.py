@@ -520,7 +520,7 @@ def run_contract(*, _ports: FlowPorts) -> int:
             reporter.pass_(
                 current_assertion,
                 f"native={file_message_id} harness={file_result['harness']} "
-                f"agent_text_digest={text_digest(file_stand_in)} "
+                f"agent_text_digest={file_result['agent_text_digest']} "
                 f"file_name_visible=true media_ref_visible=true "
                 f"reply_native={file_result['reply_native']} dead_lettered=false",
             )
@@ -549,7 +549,7 @@ def run_contract(*, _ports: FlowPorts) -> int:
             reporter.pass_(
                 current_assertion,
                 f"native={image_message_id} harness={image_result['harness']} "
-                f"agent_text_digest={text_digest(image_stand_in)} "
+                f"agent_text_digest={image_result['agent_text_digest']} "
                 f"media_ref_visible=true "
                 f"reply_native={image_result['reply_native']} dead_lettered=false",
             )

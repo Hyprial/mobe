@@ -256,7 +256,8 @@
 | KP-310 | codex-cli 0.171 一轮后在 native 根写 `session_index.jsonl` 与 `.lock`，不在允许清单，Codex 成员再次启动被拒 `AGENT_HOME_ACCESS_FAILED` | 已修复（#516，2026-12-09 合入 dev） |
 | KP-311 | 成员 turn 回执按 id 形 agent URI 解析 hooks 配置路径时抛 `InvalidAgentNameError`，回执永不确认，`hooks.member_turn_retry` 持续刷屏（实测 6 分 23 秒 63,197 行） | 已修复（#515，2026-12-09 合入 dev） |
 | KP-400 | Codex 载体有待处理投递时，未在测试的 2 秒窗口内开始回合 | 旧载体的误等待已随 #511 退役；成员路径保留延迟投影回归（#526） |
-| KP-420 | E2E-004 A8 在 gateway 重启后收到原生回复，history backfill 拒绝入站，未出现 `harness.request.accepted` | 已修复本地复现的权限分类缺陷，待凭据环境重验 |
+| KP-420 | E2E-004 A8 在 gateway 重启后收到原生回复，history backfill 拒绝入站，未出现 `harness.request.accepted` | 已修复（#529；凭据运行 `48282228649` 的 A8 PASS） |
+| KP-421 | E2E-004 A12 错用 SDK 归一化正文摘要比对 Harness 文件正文，误拒符合契约的取件提示 | 已修复本地验证器，待凭据环境复验 A12/A13 |
 | KP-402 | `HarnessRuntimeActor.close_runtime` 在 `_close_lifecycle_in_actor` 超时（`terminalized=False`）时仍无条件关闭 `_persistence`，导致后续未提交回执被拒（`HARNESS_PERSISTENCE_OVERLOADED: Harness persistence admission is closed`）、回执卡在未完成且重试 `close_runtime` 持续返回 `False` | 已修复（结算仍待定时不关 `_persistence`，直接返回 `False` 供重试接续；actor 已拒收时照旧拆除） |
 | KP-403 | 无 saga journal 的孤儿未完成删除回执，在 daemon 重启时被 `_expire_previous_generation_lifecycle_state` 经 `rollback_harness_lifecycle` 回滚，已删除的 harness 行重新写回 `desired_state.harnesses` | 暂不修（2026-12-09，发版后与 U0c 设计对齐；设计意图 UNKNOWN） |
 
@@ -3381,7 +3382,17 @@
 - 影响：只收群聊 @mention 的 App 即使已收到实时回复，也可能在重启后被可选的 history 查询挡住。此次运行未验证重启后的路由与后续场景。
 - 规避：无已验证的规避方式。
 - 决定：将已识别的 history 权限拒绝归入 blocked chat，继续处理实时入站并保留历史检查点。合入后由发布协调者在获批的凭据环境重跑 E2E-004。
-- 依据：无凭据用例重开同一 SQLite 状态，history 可读时通过，注入消息列表 `230027` 时复现同一个错误。修复后两个用例均走原生回复索引。凭据运行的产物缺少 history 响应码，实际触发码待重验。
+- 依据：无凭据用例重开同一 SQLite 状态，history 可读时通过，注入消息列表 `230027` 时复现同一个错误。修复后两个用例均走原生回复索引。最初运行的产物缺少 history 响应码，不能回溯实际触发码。
+- 复验：#529 合入后，GitHub Actions 凭据运行 `48282228649` 在 dev `5d90dea4f8` 上的 A8 PASS，A9、A11 也通过。此次运行的首个红项另见 KP-421。
+- 负责人：0.5.5.5 发布协调线。
+
+## KP-421 E2E-004 A12 用归一化正文误判含取件提示的 Harness 正文
+
+- 现象：GitHub Actions 凭据运行 `48282228649` 在 dev `5d90dea4f8` 上，A12 的同一文件事件已转发且被 Harness 接收：SDK 正文 126 字符，Harness 正文 180 字符；A12 报 `file agent-visible text differs from the normalized body`。
+- 影响：验证器在原生回复检查前停止，A13/A14/A15/A16 及 A10 都未得到验收结果。无证据表明此次文件未送达。
+- 规避：无已验证的规避方式；不能去掉取件提示或放宽摘要相等断言。
+- 决定：分别对归一化正文和实际 Harness 正文取摘要，文件与图片的 Harness 预期包含契约规定的取件提示；报告使用实际接收正文的摘要。不改产品。合入后由发布协调者在获批环境复验。
+- 依据：54 字符差值与本次测试 adapter 的取件提示长度一致。无凭据测试用真实归一化器和 adapter 构造 Harness 正文，修复前正确的文件和图片被误拒，去掉提示反而被接受；修复后只接受正确的正文和提示，富文本行为不变。
 - 负责人：0.5.5.5 发布协调线。
 
 ## KP-402 `HarnessRuntimeActor.close_runtime` 在 `terminalized=False` 时仍永久关闭 `_persistence`，导致未提交回执卡死且重试关闭失败
