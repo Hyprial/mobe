@@ -1,25 +1,109 @@
 /**
- * Decision record (GUI rework F, 2026-12-08; owner slice P5):
- * - Pages feed and notifications are placeholders (page name only) until P5 builds them.
- * - A placeholder offers no entry (coordinator ruling, critic-486 m8, 2026-12-09): `feed` is
- *   `available: () => false` until P5 builds it, so the sidebar draws no 动态 button and a route to the feed
- *   lands on the first shown page. P5 removes the line with the placeholder.
- * - No bell until P5 supplies it (F-interfaces.md §7.2). The previous GUI kept a local history of this app's own
- *   warnings and errors behind the bell; the prototype has no such list and shows daemon notifications there, so
- *   the history is deleted and its outcome reaches the user as a toast only. The module therefore supplies neither
- *   the `notifications` popover nor an unread count, and the shell draws no bell while both are missing.
- * - P5 owns this file from here: the feed, the notifications and their ports.
+ * Decision record (GUI rework P5, 2026-12-09; P5-plan §1.10, §2, F-interfaces §8.3, §9.6, §9.16):
+ * - This module owns the feed and notifications pages, the `notifications` popover and the two sidebar values.
+ *   Its ports are the feed and notifications adapters and the shared avatar loader, built once per connection from
+ *   the same client the capabilities use, so the Contract Mock preview and the formal entry share one path.
+ * - A page is offered only while its ports exist and its list method is served; otherwise there is no entry and a
+ *   route to it lands on the first shown page. The bell follows the notifications page (F §9.16): no served list,
+ *   no bell. The sidebar values read nothing while their list is not served.
+ * - A continuation goes through the composed `capabilities.groupPost`; the feed never imports chat-channels.
+ * - The viewed organisation is read in `viewedOrg` alone. Until P3's `resolveViewedOrgId` reaches intg it is
+ *   `shell.currentOrgId`; null means no organisation is named to the daemon.
+ * - The read dwell stops while any shell popover or modal is open (`state.shell.popover`).
  */
-import { PlaceholderPage } from '../../components/shell';
-import { defineRouteModule } from './types';
+import { useNotifyUnavailable } from '../../components/notifications';
+import { createAvatarPorts, type AvatarPorts } from '../../features/avatar';
+import {
+  createFeedApiFromClient,
+  FeedView,
+  useFeedController,
+  useFeedEntryBadge,
+  type FeedApi,
+} from '../../features/feed';
+import {
+  createNotificationsPortFromClient,
+  NotificationsPageView,
+  NotificationsPopoverView,
+  useNotificationsBadge,
+  useNotificationsController,
+  type NotificationsPort,
+} from '../../features/notifications';
+import type { GuiRoute } from '../../state/routes';
+import { defineRouteModule, type RouteContext } from './types';
 
-export const feedModule = defineRouteModule<undefined>({
+export interface FeedPorts {
+  readonly feed: FeedApi;
+  readonly notifications: NotificationsPort;
+  readonly avatar: AvatarPorts;
+}
+
+type FeedContext = RouteContext<FeedPorts>;
+type FeedPageRoute = Extract<GuiRoute, { page: 'feed' }>;
+
+/** The organisation the feed asks the daemon about. */
+export function viewedOrg(ctx: FeedContext): string | null {
+  return ctx.shell.currentOrgId;
+}
+
+function servedFeed(ctx: Pick<FeedContext, 'ports' | 'canCall'>): FeedApi | undefined {
+  return ctx.canCall('feed.list') ? ctx.ports?.feed : undefined;
+}
+
+function servedNotifications(ctx: Pick<FeedContext, 'ports' | 'canCall'>): NotificationsPort | undefined {
+  return ctx.canCall('notifications.list') ? ctx.ports?.notifications : undefined;
+}
+
+function FeedPage({ ctx, route }: { readonly ctx: FeedContext; readonly route: FeedPageRoute }) {
+  const notifyUnavailable = useNotifyUnavailable();
+  const { model, actions } = useFeedController({
+    feed: servedFeed(ctx),
+    avatar: ctx.ports?.avatar,
+    reply: ctx.capabilities.groupPost,
+    route,
+    viewedOrg: viewedOrg(ctx),
+    popoverOpen: (ctx.state.shell?.popover ?? null) !== null,
+    navigate: ctx.shell.navigate,
+    toast: ctx.shell.toast,
+    notifyUnavailable,
+  });
+  return <FeedView model={model} actions={actions} />;
+}
+
+function Notifications({ ctx, mode }: { readonly ctx: FeedContext; readonly mode: 'popover' | 'page' }) {
+  const notifyUnavailable = useNotifyUnavailable();
+  const { model, actions } = useNotificationsController({
+    port: servedNotifications(ctx),
+    mode,
+    navigate: ctx.shell.navigate,
+    closePopover: ctx.shell.closePopover,
+    notifyUnavailable,
+    toast: ctx.shell.toast,
+  });
+  return mode === 'popover'
+    ? <NotificationsPopoverView model={model} actions={actions} />
+    : <NotificationsPageView model={model} actions={actions} />;
+}
+
+export const feedModule = defineRouteModule<FeedPorts>({
   id: 'feed',
+  createPorts: (input) => ({
+    feed: createFeedApiFromClient(input.client, { access: input.methodAccess }),
+    notifications: createNotificationsPortFromClient(input.client, { access: input.methodAccess }),
+    avatar: createAvatarPorts(input),
+  }),
   pages: {
-    feed: () => <PlaceholderPage title="动态" />,
-    notifications: () => <PlaceholderPage title="通知" />,
+    feed: (ctx) => <FeedPage ctx={ctx} route={ctx.route} />,
+    notifications: (ctx) => <Notifications ctx={ctx} mode="page" />,
   },
   available: {
-    feed: () => false,
+    feed: (ctx) => servedFeed(ctx) !== undefined,
+    notifications: (ctx) => servedNotifications(ctx) !== undefined,
+  },
+  popovers: {
+    notifications: (ctx) => <Notifications ctx={ctx} mode="popover" />,
+  },
+  sidebar: {
+    notificationsUnread: (ctx) => useNotificationsBadge(servedNotifications(ctx)),
+    feedUnread: (ctx) => useFeedEntryBadge(servedFeed(ctx), viewedOrg(ctx)),
   },
 });

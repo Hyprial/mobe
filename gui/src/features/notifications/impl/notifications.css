@@ -1,0 +1,143 @@
+/* Notifications popover and page styling (GUI rework P5, 2026-12-09).
+   Decisions:
+   - Uses --ui-* semantic tokens exclusively; unseen status dot uses --ui-danger, seen uses --ui-border-strong.
+   - Popover and full page share `.notifications-list` and `.notifications-row` rules. */
+
+.notifications-popover {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  min-width: 0;
+}
+
+.notifications-popover__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-2) var(--ui-space-2) var(--ui-space-1);
+}
+
+.notifications-popover__title {
+  margin: 0;
+  color: var(--ui-ink-1);
+  font-size: var(--ui-text-md);
+  font-weight: var(--ui-weight-semibold);
+  line-height: var(--ui-leading-tight);
+}
+
+.notifications-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-4);
+  width: 100%;
+  max-width: var(--ui-measure-content);
+  min-width: 0;
+  margin: 0 auto;
+}
+
+.notifications-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+  min-width: 0;
+}
+
+.notifications-section__title {
+  margin: 0;
+  color: var(--ui-ink-2);
+  font-size: var(--ui-text-sm);
+  font-weight: var(--ui-weight-semibold);
+  line-height: var(--ui-leading-normal);
+}
+
+.notifications-list-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  min-width: 0;
+}
+
+.notifications-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+
+.notifications-list__item {
+  min-width: 0;
+}
+
+.notifications-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ui-space-3);
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  border-radius: var(--ui-radius-md);
+  padding: var(--ui-space-2) var(--ui-space-3);
+  background: transparent;
+  color: var(--ui-ink-1);
+  font: inherit;
+  text-align: left;
+}
+
+.notifications-row--interactive {
+  cursor: pointer;
+  transition: background-color var(--ui-motion-fast) var(--ui-ease-standard);
+}
+
+.notifications-row--interactive:hover {
+  background: var(--ui-surface-hover);
+}
+
+.notifications-row--interactive:focus-visible {
+  outline: var(--ui-focus-width) solid var(--ui-focus);
+  outline-offset: 2px;
+}
+
+.notifications-row__dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-top: 6px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-border-strong);
+}
+
+.notifications-row__dot--unseen {
+  background: var(--ui-danger);
+}
+
+.notifications-row__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.notifications-row__text {
+  color: var(--ui-ink-1);
+  font-size: var(--ui-text-sm);
+  line-height: var(--ui-leading-normal);
+  overflow-wrap: anywhere;
+}
+
+.notifications-row__time {
+  color: var(--ui-ink-3);
+  font-size: var(--ui-text-xs);
+  line-height: var(--ui-leading-normal);
+  font-variant-numeric: tabular-nums;
+}
+
+.notifications-more {
+  display: flex;
+  justify-content: center;
+  padding: var(--ui-space-2) 0;
+}
