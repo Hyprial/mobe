@@ -29,11 +29,11 @@
         "pid": {"type": "integer", "minimum": 1},
         "effectiveConfig": {
           "type": "object", "additionalProperties": false,
-          "required": ["concurrency", "mode", "protocolVersion", "model", "modelSetSha256"],
+          "required": ["concurrency", "mode", "protocolVersion", "model", "modelInstance"],
           "properties": {
             "concurrency": {"const": 10}, "mode": {"const": "pool"}, "protocolVersion": {"const": 1},
             "model": {"type": "string", "pattern": "^[^/]+/.+$"},
-            "modelSetSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+            "modelInstance": {"type": "string", "minLength": 1}
           }
         },
         "typesafeSdkVersion": {"const": "0.7.0"},

@@ -152,7 +152,7 @@ class PythonWorkerTurnAdapter(ConcurrentTurnProcess):
             if self.command != _DEFAULT_COMMAND:
                 raise HarnessStartError(self.kind, (), "decision worker requires the packaged command")
             self.command = (sys.executable, "-I", "-B", *_DEFAULT_COMMAND[1:])
-            self._binding = WorkerBinding(spec.model, execution.allowed_models, execution.gateway_url, execution.gateway_key)
+            self._binding = WorkerBinding(spec.model, execution.gateway_url, execution.gateway_key)
             self._env[LAUNCH_ENV] = self._binding.encode()
         elif self.command == _DEFAULT_COMMAND or complete_launch is not None:
             raise HarnessStartError(self.kind, self.command, "decision model binding is required")

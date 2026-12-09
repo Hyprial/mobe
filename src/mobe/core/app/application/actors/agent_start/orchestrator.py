@@ -117,6 +117,12 @@ def _start_claimed_member(app, agent, launch, create, spec, *, sources, retained
                 error.data,
             ) from error
         raise
+    selection = created.get("modelConfiguration")
+    if spec.harness == "jev" and selection and selection.get("state") == "failed":
+        failure = selection.get("error") or {}
+        if failure.get("reason") in ("gateway-refused", "gateway-unavailable", "invalid-selection"):
+            data = {key: failure[key] for key in ("phase", "reason", "gatewayStatus") if key in failure}
+            raise DaemonRequestError(failure["code"], "Decision model binding failed.", data)
     snapshots = take_snapshots(created) if spec.session_ref is not None else None
     if snapshots is not None:
         launch["operationId"] = f"lifecycle-start:{uuid4().hex}"

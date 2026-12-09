@@ -6,7 +6,7 @@ from mobe.core.runtime.ports import DecisionModelExecution
 
 
 MODEL = "typesafe/jev-latest"
-BINDING = WorkerBinding(MODEL, (MODEL, "typesafe/jev-preview"), "http://127.0.0.1:9", "synthetic-gateway")
+BINDING = WorkerBinding(MODEL, "http://127.0.0.1:9", "synthetic-gateway")
 
 
 def bound_spec(spec):
@@ -16,5 +16,5 @@ def bound_spec(spec):
 def child_launch(environment, url=BINDING.url):
     return ChildEnvironmentLaunch(
         CompleteChildEnvironment(tuple(environment.items())), "agent:test:node:worker",
-        model_execution=DecisionModelExecution(MODEL, url, BINDING.models, BINDING.key),
+        model_execution=DecisionModelExecution(MODEL, url, BINDING.key),
     )

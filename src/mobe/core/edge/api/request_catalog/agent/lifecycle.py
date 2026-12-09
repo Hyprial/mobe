@@ -501,6 +501,7 @@ _CREATE_RESULT = {
                                 "code": _STRING,
                                 "phase": _STRING,
                                 "reason": _STRING,
+                                "gatewayStatus": {"type": "integer", "minimum": 100, "maximum": 599},
                             },
                             "required": ["code", "phase", "reason"],
                             "additionalProperties": False,
@@ -823,7 +824,7 @@ def agent_create(
     )
 
 
-def _configuration_error(error: Any) -> dict[str, str]:
+def _configuration_error(error: Any) -> dict[str, Any]:
     data = getattr(error, "data", None)
     return {
         "code": str(getattr(error, "code", ipc_errors.DAEMON_ERROR)),
@@ -831,6 +832,7 @@ def _configuration_error(error: Any) -> dict[str, str]:
         "reason": str(data.get("reason", "configuration-failed"))
         if isinstance(data, Mapping)
         else "configuration-failed",
+        **({"gatewayStatus": data["gatewayStatus"]} if isinstance(data, Mapping) and type(data.get("gatewayStatus")) is int and 100 <= data["gatewayStatus"] <= 599 else {}),
     }
 
 

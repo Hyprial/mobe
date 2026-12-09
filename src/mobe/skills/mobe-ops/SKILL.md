@@ -520,7 +520,7 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
   若绑定的是另一个 TypeSafe 实例，使用该实例的完整模型 ID。再次启动只需
   `mobe agent start jev --name decider`。修改绑定用 `mobe agent model configure`，指定
   `--harness jev --mode headless` 及当前 revision。请求省略 `model` 时用绑定模型；
-  请求内只能改选同一实例已启用的模型。worker 经 Magpie 调用，ready 的
+  绑定时通过 `/v1/systemone` 做一次真实校验。网关拒绝的 HTTP 状态码见 `gatewayStatus`；已有绑定启动时不重复推理。请求内只能改选同一实例已启用的模型。worker 经 Magpie 调用，ready 的
   `credentialSource` 为 `gateway`。Jev 不支持交互模式、恢复会话或透传运行参数。
   (headless claude 必带 --dangerously-skip-permissions)
 - **起测试用的隔离 daemon 必须设 `MOBE_NETWORK_ISOLATED=1`**(见 `docs/guides/network-isolation.md`):只允许 loopback

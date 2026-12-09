@@ -57,15 +57,17 @@ def turn(daemon, actor, model=None):
 
 def exercise(daemon, workspace, calls):
     daemon.start()
-    daemon.request('user.provider.list', {})
     model = 'typesafe/jev-latest'
     started = daemon.command('agent', 'start', 'jev', '--name', 'decider', '--cwd', str(workspace), '--model', model, '--json')
     assert started['ok'] and started['running']
     actor = daemon.request('agent.home-census', {'actor': 'decider'})['agents'][0]['uri']
+    assert calls == [('/v1/systemone', 'jev-latest', True)]
     assert turn(daemon, actor) == 'worker.turn.completed'
     assert turn(daemon, actor, 'jev-preview') == 'worker.turn.completed'
     assert turn(daemon, actor, 'other/jev-preview') == 'worker.turn.failed'
-    assert calls == [('/v1/systemone', 'jev-latest', True), ('/v1/systemone', 'jev-preview', True)]
+    assert calls == [('/v1/systemone', 'jev-latest', True)] * 2 + [('/v1/systemone', 'jev-preview', True)]
+    assert turn(daemon, actor, 'not-registered') == 'worker.turn.failed'
+    assert len(calls) == 3
     status = daemon.request('agent.model.status', {'name': 'decider'})
     binding = status['binding']
     changed = daemon.request('agent.model.configure', {
@@ -75,8 +77,8 @@ def exercise(daemon, workspace, calls):
     })
     assert changed['binding']['bindingRevision'] == binding['bindingRevision'] + 1
     assert turn(daemon, actor) == 'worker.turn.completed'
-    assert calls[-1] == ('/v1/systemone', 'jev-preview', True) and len(calls) == 3
-    print('PASS initial model, allowed override, refused cross-instance override, reconfigured default')
+    assert calls[-2:] == [('/v1/systemone', 'jev-preview', True)] * 2 and len(calls) == 5
+    print('PASS one probe per binding, default, allowed override, foreign and unregistered override refusals, reconfigured default')
 
 
 def run(root, binary, executable):

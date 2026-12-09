@@ -15119,6 +15119,11 @@
             "minLength": 1,
             "type": "string"
            },
+           "gatewayStatus": {
+            "maximum": 599,
+            "minimum": 100,
+            "type": "integer"
+           },
            "phase": {
             "minLength": 1,
             "type": "string"
@@ -20618,12 +20623,18 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "gatewayStatus": {
+        "maximum": 599,
+        "minimum": 100,
+        "type": "integer"
+       },
        "phase": {
         "const": "validate"
        },
        "reason": {
         "enum": [
-         "gateway-unavailable"
+         "gateway-unavailable",
+         "gateway-refused"
         ]
        }
       },
@@ -21109,12 +21120,18 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "gatewayStatus": {
+        "maximum": 599,
+        "minimum": 100,
+        "type": "integer"
+       },
        "phase": {
         "const": "validate"
        },
        "reason": {
         "enum": [
-         "gateway-unavailable"
+         "gateway-unavailable",
+         "gateway-refused"
         ]
        }
       },
@@ -21637,12 +21654,18 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "gatewayStatus": {
+        "maximum": 599,
+        "minimum": 100,
+        "type": "integer"
+       },
        "phase": {
         "const": "validate"
        },
        "reason": {
         "enum": [
-         "gateway-unavailable"
+         "gateway-unavailable",
+         "gateway-refused"
         ]
        }
       },
@@ -26280,6 +26303,51 @@
      "description": "No data: this error carries no data payload."
     },
     {
+     "code": "SERVICE_UNAVAILABLE",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "gatewayStatus": {
+        "maximum": 599,
+        "minimum": 100,
+        "type": "integer"
+       },
+       "phase": {
+        "const": "validate"
+       },
+       "reason": {
+        "enum": [
+         "gateway-refused",
+         "gateway-unavailable"
+        ]
+       },
+       "restoreError": {
+        "additionalProperties": false,
+        "properties": {
+         "code": {
+          "const": "RESUME_AGENT_RESTORE_FAILED"
+         },
+         "message": {
+          "minLength": 1,
+          "type": "string"
+         }
+        },
+        "required": [
+         "code",
+         "message"
+        ],
+        "type": "object"
+       }
+      },
+      "required": [
+       "phase",
+       "reason"
+      ],
+      "type": "object"
+     },
+     "description": "The gateway could not validate the requested decision model."
+    },
+    {
      "code": "HARNESS_BINARY_MISSING",
      "dataSchema": {
       "additionalProperties": false,
@@ -28516,7 +28584,8 @@
        "reason": {
         "enum": [
          "invalid-connection",
-         "binding-format"
+         "binding-format",
+         "invalid-selection"
         ],
         "type": "string"
        },
@@ -34223,7 +34292,8 @@
      "catalog": {
       "enum": [
        "available",
-       "unavailable"
+       "unavailable",
+       "not-queried"
       ]
      },
      "members": {
@@ -34243,7 +34313,8 @@
           "available",
           "unbound",
           "model-not-found",
-          "catalog-unavailable"
+          "catalog-unavailable",
+          "outside-catalog"
          ]
         }
        },

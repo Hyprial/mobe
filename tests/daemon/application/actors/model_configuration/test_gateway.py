@@ -224,6 +224,24 @@ def test_doctor_checks_saved_binding_before_first_launch(setup, gateway, catalog
     assert app.desired_state.load() == saved
 
 
+def test_doctor_reads_a_jev_binding_without_probing_or_listing(setup, gateway):
+    from mobe.core.app.application.model_binding.configure.service import launchable
+    from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+
+    app, agent, *_ = setup
+    app.agents.list = lambda: (agent,)
+    runtime, _ = gateway_binding(app, {'name': agent.actor}, supports=launchable)
+    probes = []
+    app.model_provider.probe_decision_model = probes.append
+    ident = 'typesafe/jev-preview'
+    runtime.configure_selection('decision', 0, 1, {'model': ident, 'harness': 'jev', 'mode': 'headless'})
+    report = METHOD_REGISTRY.invoke(app, 'doctor.model-catalog', {}, trusted_message_origin='ipc')
+    assert report == {'catalog': 'not-queried', 'members': [
+        {'agentId': agent.agent_id, 'member': 'member', 'reason': 'outside-catalog'},
+    ]}
+    assert probes == [ident] and app.model_provider.lookups == 0
+
+
 def test_doctor_excludes_user_cell_and_foreign_owner(setup, gateway):
     from types import SimpleNamespace
     from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
@@ -378,7 +396,26 @@ def test_cancel_prepared_selection_offline_and_cleanup_blocks_launch(
         models.prepare_launch(runtime, op.binding_ref, 1)
 
 
-def test_jev_rechecks_the_directory_and_revision_during_prepare(setup, gateway):
+def test_resuming_a_prepared_jev_binding_does_not_repeat_inference(setup, gateway, monkeypatch):
+    from mobe.core.app.application.model_binding.configure.service import launchable
+
+    app, agent, *_ = setup
+    runtime, _ = gateway_binding(app, {'name': agent.actor}, supports=launchable)
+    probes = []
+    app.model_provider.probe_decision_model = probes.append
+    selection = {'harness': 'jev', 'mode': 'headless', 'model': 'typesafe/jev-preview'}
+    with monkeypatch.context() as patch:
+        def interrupt(_operation):
+            raise OSError('fixture interrupted after prepare')
+        patch.setattr(runtime, '_apply', interrupt)
+        with pytest.raises(OSError):
+            runtime.configure_selection('decision', 0, 1, selection)
+    assert runtime.status().pending is not None
+    runtime.configure_selection('decision', 0, 1, selection)
+    assert probes == [selection['model']]
+
+
+def test_jev_probes_once_and_fences_the_revision_during_prepare(setup, gateway):
     from mobe.core.app.application.model_binding.configure.service import launchable
     from mobe.core.runtime.ports import DecisionModelExecution
 
@@ -386,15 +423,19 @@ def test_jev_rechecks_the_directory_and_revision_during_prepare(setup, gateway):
     runtime, models = gateway_binding(app, {"name": agent.actor}, supports=launchable)
     ident = "typesafe/jev-latest"
     selection = {"harness": "jev", "mode": "headless", "model": ident}
-    app.model_provider.decision_models = lambda: (ident,)
+    probes = []
+    app.model_provider.probe_decision_model = probes.append
     with pytest.raises(DaemonRequestError) as exc:
         runtime.configure_selection("interactive", 0, 1, {**selection, "mode": "interactive"})
     assert exc.value.code == "MODEL_COMBINATION_UNSUPPORTED"
     first = runtime.configure_selection("create", 0, 1, selection)
 
+    runtime.configure_selection("create", 0, 1, selection)
+    assert probes == [ident]
+
     def change_during_preparation(requested):
         runtime.configure_selection("change", 1, 2, selection)
-        return DecisionModelExecution(requested, "http://127.0.0.1:9", (ident,), "synthetic")
+        return DecisionModelExecution(requested, "http://127.0.0.1:9", "synthetic")
 
     app.model_provider.prepare_decision_model = change_during_preparation
     with pytest.raises(DaemonRequestError, match="revision-mismatch"):

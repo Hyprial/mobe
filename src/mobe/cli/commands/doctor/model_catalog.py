@@ -38,14 +38,14 @@ def model_catalog_check(report: object) -> JsonObject:
             ),
         },
     }
-    if not isinstance(report, dict) or report.get("catalog") not in ("available", "unavailable"):
+    if not isinstance(report, dict) or report.get("catalog") not in ("available", "unavailable", "not-queried"):
         return unknown
     members = report.get("members")
     if not isinstance(members, list):
         return unknown
     reasons = [row.get("reason") for row in members if isinstance(row, dict)]
     if len(reasons) != len(members) or any(reason not in (
-        "available", "unbound", "catalog-unavailable", "model-not-found"
+        "available", "unbound", "catalog-unavailable", "model-not-found", "outside-catalog"
     ) for reason in reasons):
         return unknown
     missing = reasons.count("model-not-found")
@@ -60,7 +60,7 @@ def model_catalog_check(report: object) -> JsonObject:
     return {"name": "model-catalog", "status": status, "metrics": report,
             "detail": (f"Catalog {report['catalog']}. Members with an available model: {reasons.count('available')}, "
                        f"missing model: {missing}, catalog unavailable: {reasons.count('catalog-unavailable')}, "
-                       f"unbound: {unbound}."),
+                       f"unbound: {unbound}, outside catalog: {reasons.count('outside-catalog')}."),
             **({"action": action} if action is not None else {})}
 
 

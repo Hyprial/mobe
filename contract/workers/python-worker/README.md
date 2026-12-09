@@ -48,4 +48,4 @@ later spec revision conflicts, the review decision supersedes it.
 
 ## Bound model
 
-A headless Jev generation starts with a daemon-authorized TypeSafe model. Its private launch carries the loopback gateway endpoint, ordinary gateway bearer and enabled models from the bound instance. `effectiveConfig.model` and `effectiveConfig.modelSetSha256` participate in the ready hash. The request may omit `model` or name an allowed model by its qualified ID or its short name within that instance. A disallowed override produces a decode error before SDK dispatch.
+A headless Jev generation starts with a daemon-authorized TypeSafe model. Its private launch carries the loopback gateway endpoint, ordinary gateway bearer and the qualified default model. The daemon verifies it at binding time with one minimal `/v1/systemone` inference. `effectiveConfig.model` and `effectiveConfig.modelInstance` participate in the ready hash. The request may omit `model` or name an allowed model by its qualified ID or its short name within that instance. A foreign-instance override produces a decode error before SDK dispatch. Magpie validates same-instance selections on the actual request.

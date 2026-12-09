@@ -25,12 +25,11 @@ def test_ambient_key_and_file_cannot_start_an_unbound_worker(tmp_path):
 
 
 @pytest.mark.parametrize(("override", "expected"), [(None, MODEL), (OTHER, OTHER), ("jev-preview", OTHER),
-                                                    ("other/jev-preview", None), ("group/test", None), ("unknown", None)])
+                                                    ("other/jev-preview", None), ("group/test", None), ("unknown", "typesafe/unknown"), ("typesafe/a/b", None), ("other/../a", None)])
 def test_payload_selection_is_limited_to_the_bound_instance(override, expected):
     from mobe.core.edge.adapters.harness.python_worker.binding import WorkerBinding
 
-    binding = WorkerBinding.decode(json.dumps({"model": MODEL, "models": [MODEL, OTHER],
-                                                "url": "http://127.0.0.1:9", "key": "synthetic"}))
+    binding = WorkerBinding.decode(json.dumps({"model": MODEL, "url": "http://127.0.0.1:9", "key": "synthetic"}))
     if expected is None:
         with pytest.raises(ValueError):
             binding.select(override)

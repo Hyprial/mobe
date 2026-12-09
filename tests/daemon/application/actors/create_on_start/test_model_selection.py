@@ -103,7 +103,7 @@ def test_unbound_jev_is_refused_before_start(rig, method, expected):
 def test_jev_starts_with_the_configured_decision_model(rig):
     app, launcher = rig
     model = "typesafe/jev-latest"
-    install_gateway(app).decision_models = lambda: (model,)
+    install_gateway(app).probe_decision_model = lambda selected: None
     result = app.handle("agent.start", {
         "name": "caller", "harness": "jev", "cwd": app.test_workspace,
         "modelConfiguration": {"harness": "jev", "mode": "headless", "model": model},
@@ -116,7 +116,7 @@ def test_jev_starts_with_the_configured_decision_model(rig):
 @pytest.mark.parametrize("method", ["lifecycle.start", "agent.start"])
 def test_a_jev_resume_is_still_refused(rig: Any, method: str) -> None:
     app, launcher = rig
-    install_gateway(app).decision_models = lambda: ("typesafe/jev-latest",)
+    install_gateway(app).probe_decision_model = lambda selected: None
     create_bound(app, "caller", harness="jev", model="typesafe/jev-latest", cwd=app.test_workspace)
     params = (
         {"provider": "jev", "name": "caller", "headless": True, "cwd": app.test_workspace, "sessionRef": "s"}
@@ -178,10 +178,37 @@ def test_create_and_start_share_one_validation_function(rig: Any, method: str, m
     assert app.agents.get("foo") is None
 
 
+@pytest.mark.parametrize('method', ['agent.create', 'agent.start'])
+def test_gateway_refusal_survives_creation_and_start_without_launch(rig, method):
+    from mobe.core.runtime.ports import ModelProviderError
+
+    app, launcher = rig
+    calls = []
+    model = 'typesafe/not-registered'
+
+    def probe(selected):
+        calls.append(selected)
+        raise ModelProviderError('decision_refused', gateway_status=400)
+
+    install_gateway(app).probe_decision_model = probe
+    params = {'name': 'decider', 'harness': 'jev', 'cwd': app.test_workspace,
+              'modelConfiguration': {'harness': 'jev', 'mode': 'headless', 'model': model}}
+    if method == 'agent.start':
+        with pytest.raises(DaemonRequestError) as refused:
+            app.handle(method, params, _trusted_message_origin='ipc')
+        error = {'code': refused.value.code, **refused.value.data}
+    else:
+        result = app.handle(method, params, _trusted_message_origin='ipc')['modelConfiguration']
+        assert result['state'] == 'failed' and result['binding'] is None
+        error = result['error']
+    assert error == {'code': 'SERVICE_UNAVAILABLE', 'phase': 'validate', 'reason': 'gateway-refused', 'gatewayStatus': 400}
+    assert calls == [model] and not launcher.launches
+
+
 def test_existing_jev_rejects_a_create_time_selection(rig):
     app, launcher = rig
     model = "typesafe/jev-preview"
-    install_gateway(app).decision_models = lambda: (model,)
+    install_gateway(app).probe_decision_model = lambda selected: None
     create_bound(app, "decider", harness="jev", model=model, cwd=app.test_workspace)
     error = _refused(app, "agent.start", {"name": "decider", "harness": "jev",
         "modelConfiguration": {"harness": "jev", "mode": "headless", "model": model}})

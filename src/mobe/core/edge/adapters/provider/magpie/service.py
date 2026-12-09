@@ -1,6 +1,7 @@
 """Local model execution through the user's independently managed gateway."""
 
 import os
+import re
 import subprocess
 import time
 from collections.abc import Iterator
@@ -66,6 +67,14 @@ def _online() -> tuple[Gateway, tuple[str, ...]] | None:
         return None
 
 
+def _decision_gateway(model_id: str) -> Gateway:
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*", model_id) or model_id.startswith("group/"):
+        raise ModelProviderError("invalid_decision_model")
+    gateway = discover()
+    gateway.verify()
+    return gateway
+
+
 class MagpieProvider:
     def __init__(self, directory: Path) -> None:
         self.directory = directory
@@ -73,35 +82,22 @@ class MagpieProvider:
     def list_models(self) -> tuple[str, ...]:
         return _catalog()[1]
 
-    def _decision_directory(self) -> tuple[Gateway, dict[str, tuple[str, ...]]]:
-        from .accounts import _flag, _rows, _text
-        from .admin import MagpieManagement
-
-        gateway, state = MagpieManagement(self).decision_inventory()
-        if state.get("fileError"):
-            raise ModelProviderError("gateway_response")
-        directory = {}
-        for row in _rows(state, "providers"):
-            if row.get("preset") != "typesafe" or _flag(row, "off") or not _flag(row, "ready"):
-                continue
-            ident = _text(row, "id")
-            if ident in directory or "/" in ident or ident == "group":
-                raise ModelProviderError("gateway_response")
-            directory[ident] = tuple(
-                f"{ident}/{_text(model, 'id')}" for model in _rows(row, "models") if _flag(model, "on")
-            )
-        return gateway, directory
-
-    def decision_models(self) -> tuple[str, ...]:
-        _, directory = self._decision_directory()
-        return tuple(model for models in directory.values() for model in models)
-
     def prepare_decision_model(self, model_id: str) -> DecisionModelExecution:
-        gateway, directory = self._decision_directory()
-        allowed = directory.get(model_id.partition("/")[0], ())
-        if model_id not in allowed:
-            raise ModelProviderError("model_not_found")
-        return DecisionModelExecution(model_id, gateway.url, allowed, "magpie")
+        gateway = _decision_gateway(model_id)
+        return DecisionModelExecution(model_id, gateway.url, "magpie")
+
+    def probe_decision_model(self, model_id: str) -> None:
+        gateway = _decision_gateway(model_id)
+        response = gateway.request("/v1/systemone", token="magpie", payload={
+            "model": model_id, "state": "1", "questions": {"check": {"type": "noul", "instructions": "Is this 1?"}},
+        })
+        answers = response.get("answers")
+        answer = answers.get("check") if isinstance(answers, dict) else None
+        if not isinstance(answer, dict) or answer.get("type") != "noul":
+            raise ModelProviderError("gateway_response")
+        probability = answer.get("noul")
+        if type(probability) not in (int, float) or not 0 <= probability <= 1:
+            raise ModelProviderError("gateway_response")
 
     def ready(self) -> tuple[Gateway, tuple[str, ...]]:
         ready = _online()

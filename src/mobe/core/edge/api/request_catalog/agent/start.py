@@ -366,6 +366,7 @@ _ADMISSION_FAILURES = (
     (ipc_errors.MODEL_RESUME_MISMATCH, "admission", "model-mismatch"),
     (ipc_errors.MODEL_CONFIGURATION_CONFLICT, "admission", "model-mismatch"),
     (ipc_errors.MODEL_CONFIGURATION_INVALID, "bind", "binding-format"),
+    (ipc_errors.MODEL_CONFIGURATION_INVALID, "validate", "invalid-selection"),
     (ipc_errors.MODEL_COMBINATION_UNSUPPORTED, "admission", "model-mismatch"),
 )
 
@@ -399,6 +400,11 @@ def _model_launch_errors() -> tuple[MethodError, ...]:
 
 
 _START_ERRORS = _WRITE_ERRORS + (
+    MethodError(ipc_errors.SERVICE_UNAVAILABLE, data_schema={
+        "type": "object", "additionalProperties": False, "required": ["phase", "reason"],
+        "properties": {"phase": {"const": "validate"}, "reason": {"enum": ["gateway-refused", "gateway-unavailable"]},
+                       "gatewayStatus": {"type": "integer", "minimum": 100, "maximum": 599}},
+    }, description="The gateway could not validate the requested decision model."),
     MethodError(
         ipc_errors.HARNESS_BINARY_MISSING,
         description=(

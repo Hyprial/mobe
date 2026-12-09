@@ -143,9 +143,10 @@ PI_CONNECTION_KEY_ENV = "MOBE_PI_CONNECTION_KEY"
 class ModelProviderError(RuntimeError):
     """A provider failure identified by a neutral reason without upstream payloads."""
 
-    def __init__(self, reason: str) -> None:
+    def __init__(self, reason: str, *, gateway_status: int | None = None) -> None:
         super().__init__(reason)
         self.reason = reason
+        self.gateway_status = gateway_status
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,7 +157,6 @@ class ModelExecution:
 
 @dataclass(frozen=True, slots=True)
 class DecisionModelExecution(ModelExecution):
-    allowed_models: tuple[str, ...]
     gateway_key: str = field(repr=False)
 
 
@@ -169,8 +169,8 @@ class ModelProviderPort(Protocol):
         """
         ...
 
-    def decision_models(self) -> tuple[str, ...]:
-        """Read the qualified model IDs of active TypeSafe decision endpoints."""
+    def probe_decision_model(self, model_id: str) -> None:
+        """Verify one selected decision model by making one inference through the gateway."""
         ...
 
     def prepare_decision_model(self, model_id: str) -> DecisionModelExecution:

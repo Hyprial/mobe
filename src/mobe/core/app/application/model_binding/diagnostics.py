@@ -22,11 +22,9 @@ def model_catalog_report(app, gateway):
             group.append((*key, config.model if config else None))
     except (OSError, ValueError, RuntimeError, sqlite3.Error, DaemonRequestError):
         raise DaemonRequestError(codes.SERVICE_UNAVAILABLE, "Member inventory unavailable.") from None
-    report = inspect_directory(gateway.list_models, sorted(ordinary))
-    if decisions:
-        decision_report = inspect_directory(gateway.decision_models, decisions)
-        if decision_report["catalog"] == "unavailable":
-            report["catalog"] = "unavailable"
-        report["members"].extend(decision_report["members"])
-        report["members"].sort(key=lambda row: (row["agentId"], row["member"]))
+    report = (inspect_directory(gateway.list_models, sorted(ordinary)) if ordinary or not decisions
+              else {"catalog": "not-queried", "members": []})
+    for agent_id, member, _ in decisions:
+        report["members"].append({"agentId": agent_id, "member": member, "reason": "outside-catalog"})
+    report["members"].sort(key=lambda row: (row["agentId"], row["member"]))
     return report

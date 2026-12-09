@@ -61,7 +61,8 @@ ERRORS = tuple(MethodError(code) for code in (
     codes.AGENT_NOT_FOUND, codes.USER_AGENT_IMMUTABLE, codes.ORG_SOURCE_UNREACHABLE,
     codes.DAEMON_ERROR,
 )) + tuple(MethodError(code, obj({"phase": {"const": phase} if isinstance(phase, str) else {"enum": phase},
-                         "reason": {"enum": reasons}}))
+                         "reason": {"enum": reasons}, **({"gatewayStatus": {"type": "integer", "minimum": 100, "maximum": 599}}
+                         if code == codes.SERVICE_UNAVAILABLE else {})}, ["phase", "reason"]))
     for code, phase, reasons in (
         (codes.MODEL_CONFIGURATION_INVALID, ["validate", "bind"], ["invalid-selection", "binding-format", "operation-limit-setting"]),
         (codes.MODEL_CONFIGURATION_CONFLICT, "bind", ["revision-mismatch", "cell-revision-mismatch",
@@ -70,7 +71,7 @@ ERRORS = tuple(MethodError(code) for code in (
         (codes.MODEL_CONFIGURATION_INCOMPLETE, "bind", ["state-unreadable", "destroy-cleanup-pending",
             "operation-in-progress", "cell-outcome-unknown", "coordination-unavailable"]),
         (codes.MODEL_AUTH_UNAVAILABLE, "authorize", ["missing", "revoked", "unreadable", "ambiguous"]),
-        (codes.SERVICE_UNAVAILABLE, "validate", ["gateway-unavailable"]),
+        (codes.SERVICE_UNAVAILABLE, "validate", ["gateway-unavailable", "gateway-refused"]),
         (codes.TARGET_NOT_FOUND, "validate", ["model-not-found"]),
         (codes.MODEL_COMBINATION_UNSUPPORTED, "admission", ["runtime-option", "mode", "harness"]),
         (codes.MODEL_OPERATION_CAPACITY_EXCEEDED, "bind", ["operation-capacity"]),

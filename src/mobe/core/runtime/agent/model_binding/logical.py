@@ -65,8 +65,15 @@ class GatewayModels:
     def authorize(self, config):
         self.check_mode(config)
         try:
-            available = self.gateway.decision_models() if config.harness == "jev" else self.gateway.list_models()
-        except ModelProviderError:
+            if config.harness == "jev":
+                self.gateway.probe_decision_model(config.model)
+                return
+            available = self.gateway.list_models()
+        except ModelProviderError as error:
+            if error.reason == "invalid_decision_model":
+                refuse(codes.MODEL_CONFIGURATION_INVALID, "invalid-selection", "validate")
+            if error.gateway_status is not None:
+                refuse(codes.SERVICE_UNAVAILABLE, "gateway-refused", "validate", gateway_status=error.gateway_status)
             refuse(codes.SERVICE_UNAVAILABLE, "gateway-unavailable", "validate")
         if config.model not in available:
             refuse(codes.TARGET_NOT_FOUND, "model-not-found", "validate")

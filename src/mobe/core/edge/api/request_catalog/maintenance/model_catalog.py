@@ -11,7 +11,7 @@ _MEMBER = {
     "type": "object", "additionalProperties": False, "required": ["agentId", "member", "reason"],
     "properties": {
         "agentId": {"type": "string", "minLength": 1}, "member": {"type": "string", "minLength": 1},
-        "reason": {"enum": ["available", "unbound", "model-not-found", "catalog-unavailable"]},
+        "reason": {"enum": ["available", "unbound", "model-not-found", "catalog-unavailable", "outside-catalog"]},
     },
 }
 SPEC = MethodSpec(
@@ -19,7 +19,7 @@ SPEC = MethodSpec(
     http_binding=HttpBinding(IdentityBinding("none")), idempotency=IdempotencySpec(mode="safe", scope="read-only-query"),
     params_schema={"type": "object", "properties": {}, "additionalProperties": False},
     result_schema={"type": "object", "additionalProperties": False, "required": ["catalog", "members"],
-                   "properties": {"catalog": {"enum": ["available", "unavailable"]},
+                   "properties": {"catalog": {"enum": ["available", "unavailable", "not-queried"]},
                                   "members": {"type": "array", "items": _MEMBER}}},
     errors=tuple(MethodError(code) for code in (
         codes.INVALID_ARGUMENT, codes.CALLER_NOT_AUTHORIZED, codes.SERVICE_UNAVAILABLE, codes.DAEMON_ERROR,

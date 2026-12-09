@@ -93,8 +93,8 @@ C2 按设计第 21 条删除：mobe 不再管理 worker 访问上游的代理。
 
 ## Jev
 
-先在 Magpie 启用 TypeSafe 实例与所需模型，用 `mobe provider list` 建立该 mobe home 的本机 Magpie 管理会话。绑定校验只读取目录。
+先在 Magpie 启用 TypeSafe 实例与所需模型。创建或更改绑定时，daemon 用普通网关凭据向 `/v1/systemone` 发送一次最小推理。拒绝时，绑定失败信息里的 `gatewayStatus` 保留网关 HTTP 状态码。启动已有绑定仅检查网关身份。
 首次启动可用 `mobe agent start jev --name decider --model typesafe/jev-latest`，实例 ID 不同时使用实际 ID。
 后续用 `mobe agent start jev --name decider`。Jev 只支持 headless，且不恢复会话。
 省略请求的 `model` 会使用绑定模型，同一实例内已启用的模型可按限定 ID 或该实例内的短名选择。
-`script.ready` 报告绑定模型、许可集合摘要与 `credentialSource=gateway`。上游认证由 Magpie 持有。
+`script.ready` 报告绑定模型、绑定实例与 `credentialSource=gateway`。上游认证由 Magpie 持有。

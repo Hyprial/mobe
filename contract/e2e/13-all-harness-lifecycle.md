@@ -22,7 +22,7 @@ Run the supplemental Jev check from the checkout with its installed `mobe` and a
 uv run --offline --no-sync python -B contract/e2e/run-bound-jev.py --magpie "$(command -v magpie)" --mobe .venv/bin/mobe
 ```
 
-The live Jev check additionally requires an isolated daemon with authorized directory access to the configured gateway. Record the two real model outcomes separately.
+For live acceptance, use an isolated daemon with ordinary loopback access to the configured gateway. Binding each model sends one inference. Record each outcome before sending any worker turns.
 
 ## Config-load assertions (2026-08-15)
 
