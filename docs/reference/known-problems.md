@@ -238,6 +238,7 @@
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试） |
 | KP-291 | dispatch tick 测试 `test_blocked_harness_reconcile_does_not_stall_dispatch_tick` 偶发超出 0.3 s 墙钟门（CI 实测 0.726 s） | 待查（读代码的推断，未实测；倾向改为断言顺序） |
 | KP-303 | `test_worker_workflow_notification_stays_from_the_worker_session` 依赖执行顺序：单文件运行失败 | 只登记，不修、不阻塞 |
+| KP-341 | `test_concurrent_first_service_calls_construct_and_close_exactly_one_manager` 稳定红「进程内仍有 `service-connect-scheduler` 存活线程」：同一 worker 先跑的启动失败用例漏了一个 scheduler 线程（`_build_service_manager` 在 try 之外调 `_grant_source()`） | 已修复（0.5.5.5 发版前；产品先取 grant source 再起 scheduler，测试只看本用例自己的线程） |
 | KP-360 | Tailcat closecheck 子测试 `TestPublicServerCloseRelayRestart/restored-no-rogue` 偶发 `stopped relay still listening` | 不修，待观察（非 org 离开改动引入：两点测试二进制逐字节相同，复现率都是 1/10；原因未证明） |
 | KP-380 | Python 会话 host `--port 0` 可能分到 Fetch 规范的 bad port（6665–6669、6697、10080 等），浏览器拒连，GUI 打不开 | 待修（0.5.5.5 发版后开 PR；bad-port 表与 Contract Mock 同一来源） |
 
@@ -3090,6 +3091,32 @@
   2. 用例只替换了 `_cli_support._daemon_request`，没有安装 CLI services。生产中 `src/mobe/cli/runtime/entry.py` 在模块导入时调用 `install_services(runtime)`，所以只有同一 worker 进程里此前有测试导入过该模块，用例才转绿。
   3. 复现（intg/hc-terminal-backend `9984d2201e`，umask 0022，剔除 CLAUDE*/ANTHROPIC* 环境变量）：`-k` 单跑 1 failed；整文件 `-n 4` 为 1 failed, 28 passed；整文件 `-n 0` 也是 1 failed, 28 passed。随 S9-A 第 1 层的 19 项焦点集运行时为绿（539 passed, 1 xfailed）。
 - 负责人：hc-terminal-backend 线（只登记）。登记人：hc-next（2026-12-08，t1rd 裁定）。
+
+## KP-341 service-connect 并发首调用例红「仍有 `service-connect-scheduler` 存活线程」：前序启动失败用例漏线程
+
+- 现象：dev `8096ec97f7` 的 push gate（run 48210567334，作业 pytest (2)，gw1）中，`tests/integration/service_connect/test_service_connect_lifecycle.py::test_concurrent_first_service_calls_construct_and_close_exactly_one_manager` 第 170 行失败。`_close_service_connect(1.0)` 已返回 True，但进程内仍有名为 `service-connect-scheduler` 的存活线程（该断言按线程名扫描整个进程）。同一 run 的重跑（attempt 2）同样失败，所以在这个提交上它每次都红，不是偶发。同一用例在 `538eed529c` 的 gate 中通过。
+- 原因（按 `8096ec97f7` 读代码并本地复现）：
+  - 本用例自己的 scheduler 已收干净：`ServiceManager.close`（`src/mobe/core/edge/services/service_connect/manager.py:341`）只有在 scheduler 线程已退出时才返回 True。
+  - 存活的线程来自同一 worker 先跑的 `tests/daemon/startup/test_startup_event_reconciliation.py::test_service_connect_construction_failure_is_a_named_startup_phase`。该用例让 `_require_orgfs_runtime` 抛错，检查启动失败事件。
+  - `src/mobe/core/app/application/netendpoints/services.py` 的 `_build_service_manager` 在第 266 行先启动 `_ServiceScheduler`（线程立即开始），第 267 行在 try 之外调 `self._grant_source()`。`_grant_source` 内部调 `_require_orgfs_runtime()`（第 374 行）；它一抛错，第 282 行 `scheduler.shutdown(5.0)` 就不会执行，空闲的 daemon 线程一直留在进程里。
+  - 这个顺序由 `40b2f14448`（2026-12-08）引入：此前 `_grant_source()` 作为 `ServiceManager(...)` 的参数，位于 try 之内。`538eed529c` 已含该提交；那次通过，是因为 `--dist=loadfile` 没有把两个文件按这个顺序分到同一 worker。#328 不涉及该区域。
+  - CI 证据：shard-2 的 JUnit 中，漏线程的用例排在第 8155 条，失败用例排在第 9293–9298 条。JUnit 不记录 worker，所以「同在 gw1」由本地复现支持，没有从 CI 记录直接读出。
+- 本地复现（`8096ec97f7`，单进程，`-p no:randomly`，umask 0022，各 3 次）：
+  - 只跑 lifecycle 文件：3/3 通过。
+  - 先跑漏线程的用例、再跑 lifecycle 文件：3/3 失败，失败点同 CI。
+  - 顺序反过来：3/3 通过。
+  - 用逐用例线程探针跑 68 个相关文件：唯一漏出 `service-connect-scheduler` 的用例就是上述启动失败用例。同轮中 `tests/integration/service_connect/test_grant_only_startup.py` 的两个用例也因数到这个线程而失败（CI 上它在另一个 shard）。
+- 影响：
+  - 测试：凡是按名字数进程内 `service-connect-scheduler` 线程的用例，只要同一 worker 先跑过上述启动失败用例，就会失败。结果取决于 xdist 的文件分配。
+  - 产品：运行中的 daemon 每次 `service.*` 首次请求时，只要 `_grant_source()` 抛错，就漏一个空闲线程。修复前的红测试实测：同一 app 连续 3 次失败的 `service.list` 留下 3 个线程。如果是在启动阶段抛错，daemon 启动失败、进程退出，线程不会累积。
+- 规避（修复前）：无。重跑不能消除，因为同一提交上分片分配不变。
+- 决定：0.5.5.5 发版前修（协调者 2026-12-09 改判：这是真实的产品泄漏，修法很小，而且它让 dev gate 一直红）。先红后绿：
+  - 产品：`_build_service_manager` 先取 grant source，再启动 `_ServiceScheduler`。启动之后可能失败的调用都在负责关停的 try 之内，所以构造失败不留线程。
+  - 红测试（在 `8096ec97f7` 上先红）：启动失败用例与新增的 `test_failed_first_service_call_leaves_no_scheduler_thread` 都断言，本用例新建的 `service-connect-scheduler` 线程数为 0。
+  - 测试：并发首调用例不再扫描整个进程，只看本用例 manager 自己的 scheduler 线程（`created[0]._scheduler._thread`）。这一写法由 #485 的 `673c2e9f4b` 先合入 dev，本修复合并 dev 时采用它。
+  - 验证：只套用修复后的 `services.py`、保留原测试，最小复现（先跑漏线程用例、再跑 lifecycle）从 3/3 红变为 3/3 绿。68 个相关文件的逐用例线程探针显示，没有任何用例再漏线程。
+- 负责人：core-fixes 线（2026-12-09 登记并修复）。
+
 ## KP-360 Tailcat closecheck 子测试 `TestPublicServerCloseRelayRestart/restored-no-rogue` 偶发 `stopped relay still listening`
 
 - 现象：`sidecar/mobe-tailcat/internal/closecheck` 的 `TestPublicServerCloseRelayRestart` 偶发失败，失败都在子测试 `restored-no-rogue`：`server_test.go:223: stopped relay still listening`，子进程 `exit status 1`，随后打印 `server_test.go:141: server UDP socket rebinds: 0 at reader startup, 0 at test end`。没有 panic，也没有协程栈。失败的那一轮耗时约 26.2 s，通过的轮约 32 s。

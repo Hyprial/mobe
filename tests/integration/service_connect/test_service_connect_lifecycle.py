@@ -175,6 +175,35 @@ def test_concurrent_first_service_calls_construct_and_close_exactly_one_manager(
             manager.close(1.0)
 
 
+def test_failed_first_service_call_leaves_no_scheduler_thread(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, _controller = _application(tmp_path, configured=False)
+
+    def failing_grant_source(*_args, **_kwargs):
+        raise RuntimeError("synthetic grant source failure")
+
+    monkeypatch.setattr(app, "_grant_source", failing_grant_source)
+    before = {thread.ident for thread in threading.enumerate()}
+
+    for _ in range(3):
+        with pytest.raises(RuntimeError, match="synthetic grant source failure"):
+            app._handle_service_connect("service.list", {})
+
+    assert app._service_manager is None
+    assert _new_scheduler_threads(before) == []
+
+
+def _new_scheduler_threads(before: set[int | None]) -> list[threading.Thread]:
+    return [
+        thread
+        for thread in threading.enumerate()
+        if thread.name == "service-connect-scheduler"
+        and thread.is_alive()
+        and thread.ident not in before
+    ]
+
+
 def _first_list(app: DaemonApplication, errors: list[BaseException]) -> None:
     try:
         app._handle_service_connect("service.list", {})

@@ -60,6 +60,7 @@ import json
 import subprocess
 import sysconfig
 import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -770,6 +771,7 @@ def test_service_connect_construction_failure_is_a_named_startup_phase(
         "_require_orgfs_runtime",
         lambda: (_ for _ in ()).throw(TypeError("synthetic state.load mismatch")),
     )
+    before = {thread.ident for thread in threading.enumerate()}
 
     with pytest.raises(TypeError, match="synthetic state.load mismatch"):
         app.run()
@@ -777,6 +779,13 @@ def test_service_connect_construction_failure_is_a_named_startup_phase(
     assert _stderr_envelopes(capsys) == [
         {"event": "daemon.start.failed", "phase": "service-connect"}
     ]
+    assert [
+        thread.name
+        for thread in threading.enumerate()
+        if thread.name == "service-connect-scheduler"
+        and thread.is_alive()
+        and thread.ident not in before
+    ] == []
 
 
 def test_restore_failure_mirrors_envelope_and_keeps_detail_in_the_structured_log(
