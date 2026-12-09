@@ -103,12 +103,12 @@ const MODEL_CONFIGURE_ERROR_TEXT: Readonly<Record<string, string>> = {
   TARGET_NOT_FOUND: '这个成员已不存在，模型设置未执行。请刷新成员列表。',
   USER_AGENT_IMMUTABLE: '用户 Agent 不允许修改模型，未执行。',
   ORG_SOURCE_UNREACHABLE: 'OrgFS 已断开，模型设置未执行。请恢复连接后重试。',
-  SERVICE_UNAVAILABLE: '本机服务暂不可用，模型设置未执行。请稍后重试。',
+  SERVICE_UNAVAILABLE: '本机服务无法处理这次模型设置，未执行。请稍后重试。',
   MODEL_CONFIGURATION_INVALID: '模型设置无效，未执行。请重新选择模型。',
   MODEL_CONFIGURATION_CONFLICT: MODEL_CONFLICT_TEXT,
   MODEL_CONFIGURATION_INCOMPLETE: '模型绑定没有完成，请重试。',
   MODEL_AUTH_UNAVAILABLE: '网关里没有可用的登录，模型设置未执行。请先在设备页登录网关账号。',
-  MODEL_COMBINATION_UNSUPPORTED: '这个 harness 不支持所选模型或运行方式，未执行。',
+  MODEL_COMBINATION_UNSUPPORTED: '所选模型或运行方式与这个 harness 不兼容，未执行。',
   MODEL_OPERATION_CAPACITY_EXCEEDED: '进行中的模型设置过多，未执行。请稍后重试。',
 };
 

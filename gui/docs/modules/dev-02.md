@@ -33,7 +33,7 @@
 ### 头像页
 
 - 返回目标：Agent（有 id）→ 返回 Agent 设置；新建 Agent → 返回创建 Agent；用户 → 返回用户设置；新建群聊 → 返回新建群聊；已有群聊 → 返回对话。
-- 已保存的主体以 `avatar.set` 保存，并带上读取到的 `expectedRevision`。修订冲突时保留选择，提示「头像刚被改过，已刷新」。新建主体（`agent:new`、`group:new`）的选择存为外壳头像草稿，创建后由创建页以 `expectedRevision: 0` 保存。
+- 已存在的主体以 `avatar.set` 保存，并带上读取到的 `expectedRevision`。修订冲突时保留选择，提示「头像刚被改过，已刷新」。新建主体（`agent:new`、`group:new`）的选择存为外壳头像草稿。Agent 创建页在创建后以 `expectedRevision: 0` 保存；群聊发起页的接线由群聊模块负责。
 - 图片限 JPG / PNG、5 MB 以内，上传时显示进度，可以取消。
 - 预览（Contract Mock）：`avatar.list` 未声明 selectors，因此对任意主体都返回 `three-subjects` 例子（worker 修订 1）。`avatar.set` 按 `subject`、`look`、`imageId` 选例子：worker 只有琥珀色偏斜水滴（`set-look`）能保存成功，其他外观返回 `MOCK_EXAMPLE_MISSING`。
 
