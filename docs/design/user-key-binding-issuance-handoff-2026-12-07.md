@@ -80,7 +80,7 @@ Owner 已确认 BetterAuth 为配置的 issuer 下的主体签发绑定和撤销
 
 1. `OwnerKeyPort` 的生产数据源装配：`issuer`、`keys`、`subject`、`binding`、`revocations` 五个 callable 的真实实现（经 daemon 装配注入，**不能是 IPC 参数**）。
 2. 打开 `Signer` 的生产用途（哪些 purpose 可用需要单独决定）。
-3. 按[发布协议提案](mobe-issuer-implementation-tracker.md#公钥绑定发布协议pr-2-提案待评审)接入 `user_key/publication`。目标为当前主体绑定的 OrgFS writer 的 `CellSpaces.private_space(writer).space_id`，空间内写 `directory/user-keys/<owner>/binding-<keyIdHex>.jwt`，内容为 issuer 签名的原始绑定 JWT。同 key 续签写同一文件；验签或授权发布端口不可用时维持拒绝。
+3. **OrgFS 发布不在 PR 2。** PR 2 只消费/验证 issuer 的绑定，不在本仓设计 OrgFS 空间解析、受保护写入或跨 owner 读取；这些由 [OrgFS 条件 PR](mobe-issuer-implementation-tracker.md#公钥绑定发布协议orgfs-条件-pr-提案待评审) 负责。PR 2 的首个业务用途只固定 purpose、对象、版本和验签路径。
 4. 更新 `contract/identity/user-key.md`。
 5. 登录流程里请求绑定的时机：`ensure_login_user_key` 目前只建本地密钥。绑定需要在线，且要处理「登录成功但绑定失败」（登录不应因此失败）。
 
@@ -92,8 +92,8 @@ Owner 已确认 BetterAuth 为配置的 issuer 下的主体签发绑定和撤销
 ## 生命周期与发布前要补齐的决定
 
 - 本人可从另一台设备重新认证后撤销丢失设备的 key。服务端按主体原子保存序号和已撤销集合。绑定最多 30 天，最后 7 天由 daemon 续订；接收端要求 24 小时以内有效的撤销声明。
-- 账号删除、单次令牌或会话撤销、持久停用分别验收。BetterAuth 当前 runbook 仅覆盖前两类。PR 1 需说明持久停用状态从何处读取，或在发布前由 owner 明确调整这项交付。已经签发的离线证明按原期限失效。
-- PR 2 要确定首个获准签名的对象与版本、规范签名字节、接收端权限检查和旧记录处理。已预留的 purpose 仍须逐项获准并通过业务验收。
+- 账号删除、单次令牌或会话撤销、持久停用分别验收。持久停用属于登录/账号生命周期，不是 Org Cell/User Cell；BetterAuth 当前 runbook 仅覆盖前两类。PR 1 需说明持久停用状态从何处读取，或在发布前由 owner 明确调整这项交付。已经签发的离线证明按原期限失效。
+- PR 2 只确定首个获准业务用途和消费端验签路径。OrgFS 的空间解析、受保护写入和跨 owner 读取权限由 OrgFS 条件 PR 负责，不在 PR 2。已预留的 purpose 仍须逐项获准并通过业务验收。
 
 ## 纪律
 

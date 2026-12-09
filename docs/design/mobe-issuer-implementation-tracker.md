@@ -18,7 +18,7 @@
 3. 绑定有效期最多 30 天，最后 7 天由 daemon 续订；撤销声明最多 24 小时。无新鲜证明时受保护操作返回 unavailable，本机收件与登录照常工作。
 4. 本人从另一台设备重新认证后可撤销丢失设备的 key。D1 按主体原子更新撤销集合与序号，重复撤销幂等，同一 keyId 永久撤销。接收端跨重启记住已验证的状态，同一序号允许对同一集合重新签发新鲜声明，拒绝集合变化、已撤销项消失以及序号或签发时间倒退。
 5. 撤销事实持久保留。mobe 同时限制列表最多 4,096 项、整枚紧凑 JWT 最长 65,536 个 ASCII 字符。4,096 个当前格式的 keyId 仅紧凑 JSON 数组就有 176,129 字节。签发方须按完整凭证长度检查，超限时仍记录撤销，停止为该主体签出无法完整表达的新声明或续绑定，禁止截掉旧项。已在对端缓存的有效声明按其原到期时间失效，最长 24 小时。
-6. 账号删除或持久停用后应停止新签和续订。BetterAuth `3447db5` 的 runbook 仅提供会话及令牌撤销和账号删除。PR 1 需分别提供它们的用例，并说明持久停用状态的权威来源；没有该来源时，停用验收保持未完成，上线前由 owner 明确决定补齐或调整范围。
+6. 账号删除或持久停用后应停止新签和续订。持久停用属于登录/账号生命周期，不是 Org Cell/User Cell。BetterAuth `3447db5` 的 runbook 仅提供会话及令牌撤销和账号删除。PR 1 需分别提供它们的用例，并说明持久停用状态的权威来源；没有该来源时，停用验收保持未完成，上线前由 owner 明确决定补齐或调整范围。
 
 ## OrgFS 对密钥的依赖
 
@@ -26,9 +26,11 @@ BetterAuth 为设备的业务签名公钥出具绑定与撤销声明。接收端
 
 组织加入另按 #512 的设计推进。申请方通过 `org.request` 发起申请，邀请方确认设备，兑换邀请时由 Tailcat 核对已认证发送方的 `MasterPublic` 与邀请绑定的公钥。此流程独立于 BetterAuth 的业务签名密钥签发；签发端 PR 1 可以直接开工。[组织加入设计 #512](https://github.com/Hyprial/mobe/pull/512)
 
-现有 service grant 作者记录没有签名。生产 purpose 清单为空，`orgfs.commit-as-user` 仅预留。首个消费点要固定签名用途、签名内容与对象的对应关系，并验证篡改、换主体、撤销及旧记录的处理。OrgFS 同步记录的作者或时钟不能单独作为证明。旧密钥契约预留了 `directory/user-keys/<owner>/<leaf>` 并引用 #2078 的个人 org 命名；OC4 后个人 org 已退役。下述提案为 PR 2 指定现有 owner-home 的解析规则和文件名，授权发布须经实际读写测试才能启用。[密钥契约](https://github.com/Hyprial/mobe/blob/321c554d/contract/identity/user-key.md#L225-L235) · [OC4 变更](https://github.com/Hyprial/mobe/blob/321c554d/docs/guides/migration-org-no-personal.md#L5-L9)
+现有 service grant 作者记录没有签名。生产 purpose 清单为空，`orgfs.commit-as-user` 仅预留。首个消费点要固定签名用途、签名内容与对象的对应关系，并验证篡改、换主体、撤销及旧记录的处理。OrgFS 同步记录的作者或时钟不能单独作为证明。旧密钥契约预留了 `directory/user-keys/<owner>/<leaf>` 并引用 #2078 的个人 org 命名；OC4 后个人 org 已退役。下述提案为 OrgFS 条件 PR 指定现有 owner-home 的解析规则和文件名，授权发布须经实际读写测试才能启用；PR 2 不实现发布/权限。[密钥契约](https://github.com/Hyprial/mobe/blob/321c554d/contract/identity/user-key.md#L225-L235) · [OC4 变更](https://github.com/Hyprial/mobe/blob/321c554d/docs/guides/migration-org-no-personal.md#L5-L9)
 
-### 公钥绑定发布协议（PR 2 提案，待评审）
+### 公钥绑定发布协议（OrgFS 条件 PR 提案，待评审）
+
+本节是 OrgFS 条件 PR 的提案，不是 PR 2 的交付。PR 2 只消费/验证 issuer 的 binding；OrgFS 空间解析、受保护写入和跨 owner 读取权限由 OrgFS 条件 PR 负责。
 
 以下规定签发成功后究竟向哪个 space、哪个路径写入什么。它复用现有 owner-home 选择规则，取代旧稿中通过个人 org 名称寻找发布位置的设想。空间 UUID 由 OrgFS 分配。客户端只提交持钥证明，不指定目标 spaceId 或路径。
 
@@ -39,9 +41,9 @@ BetterAuth 为设备的业务签名公钥出具绑定与撤销声明。接收端
 | `content` | BetterAuth 返回的原始紧凑 RS256 绑定 JWT。它包含 Ed25519 公钥、keyId、设备 UID、issuer、subject 和有效期。私钥只保存在设备上。 |
 
 1. **选择空间。** 候选必须满足空间名 `mobe-home`、元数据 kind 为 `mobe-owner-home`、空间 owner 等于 writer、唯一有效成员为该 owner。在本机可见的合格候选中，写入按 spaceId 字典序选择最小者。首次写入由本机 writer 复用中断创建后尚未打标的合格 home，或创建 home 并打标；查询不建空间。两个离线设备可以暂时选到不同 UUID，看到同一组候选后按同一规则收敛。[空间解析实现](https://github.com/Hyprial/mobe/blob/321c554d/src/mobe/core/app/composition/cells/spaces.py#L135-L187)
-2. **发布与重试。** PR 2 经专用授权端口写入。写前用配置的 issuer/JWKS 验 JWT，匹配当前主体、绑定的 owner 名、本机 deviceUid 及本机公钥/keyId，再检查新鲜撤销状态。写入时重新核对当前登录主体和空间写权；普通文件写入、重命名和远端合并均不得绕过受保护段。相同声明重复发布幂等；同 key 续签在原路径更新，旧回包不能覆盖较新的签发；换 key 则写新路径。离线或发布失败时保留待重试状态并重新校验登录代次。
-3. **接收方取证。** 本人设备可在可读的合格 owner-home 查同一路径；其他用户的设备经 PR 1 的经鉴权精确查询获取 issuer 签发的绑定和新鲜撤销声明，无需加入该私有空间。PR 1 因此要能按主体和 keyId 提供有效绑定，并约束调用者和最小返回字段。撤销事实仍以 issuer 的 D1 账本为准；这条发布路径只存绑定 JWT。读取方逐次检查签名、预期主体、keyId、时效和撤销状态，业务操作另行检查该对象的授权。
-4. **交付判据。** 两台同 owner 设备和一台不同 owner 设备验证首次建 home、双 home 的读写选择、轮换产生新文件、续签与重试命中同一文件、主体切换拒写、远端越权写被拒及撤销后旧文件不再受信。不同 owner 的设备通过获准查询完成验签，同时无法读取 owner-home。现有发布函数仍拒绝所有生产写入；若现有 OrgFS 端口不能同时保证上述约束，先合下述条件 PR。[当前发布入口](https://github.com/Hyprial/mobe/blob/321c554d/src/mobe/core/app/user_key/publication/directory.py#L9-L10)
+2. **发布与重试。** OrgFS 条件 PR 经专用授权端口写入。写前用配置的 issuer/JWKS 验 JWT，匹配当前主体、绑定的 owner 名、本机 deviceUid 及本机公钥/keyId，再检查新鲜撤销状态。写入时重新核对当前登录主体和空间写权；普通文件写入、重命名和远端合并均不得绕过受保护段。相同声明重复发布幂等；同 key 续签在原路径更新，旧回包不能覆盖较新的签发；换 key 则写新路径。离线或发布失败时保留待重试状态并重新校验登录代次。
+3. **接收方取证。** 本人设备可在可读的合格 owner-home 查同一路径；其他用户的设备经 OrgFS/Org 的权限路径读取，不由 issuer 提供跨主体查询。PR 1 的 `lookup` 只允许本人（caller subject = requested subject），不建跨主体授权表。撤销事实仍以 issuer 的 D1 账本为准；这条发布路径只存绑定 JWT。读取方逐次检查签名、预期主体、keyId、时效和撤销状态，业务操作另行检查该对象的授权。
+4. **交付判据（OrgFS 条件 PR）。** 两台同 owner 设备和一台不同 owner 设备验证首次建 home、双 home 的读写选择、轮换产生新文件、续签与重试命中同一文件、主体切换拒写、远端越权写被拒及撤销后旧文件不再受信。不同 owner 的设备通过 OrgFS/Org 授权路径完成验签，同时无法读取 owner-home；issuer 只提供本人查询。现有发布函数仍拒绝所有生产写入；若现有 OrgFS 端口不能同时保证上述约束，先合下述条件 PR。[当前发布入口](https://github.com/Hyprial/mobe/blob/321c554d/src/mobe/core/app/user_key/publication/directory.py#L9-L10)
 
 ## 仓库、PR 与合入次序
 
@@ -49,29 +51,29 @@ BetterAuth 为设备的业务签名公钥出具绑定与撤销声明。接收端
 |---|---|---|---|
 | 本计划 #354 | GitHub · `Hyprial/mobe` → `dev` | 已开 Draft | 在本 PR 记录契约、各实现 PR 链接、验收和 SHA。实现分别进下列仓库。 |
 | PR 1 · 绑定与撤销签发 | Forgejo · `Infrastructure/hyprial-betterauth` → `dev` | 现在可开功能分支和 Draft | 先完成下列签发与鉴权测试，再由 infra-ops 对 staging 执行新增 D1 迁移，之后才能合入会自动发布 staging 的 `dev`。 |
-| PR 2 · daemon 获取、验证及首个用途 | GitHub · `Hyprial/mobe` → `dev` | 可与 PR 1 并行，用相同的固定样本开发 | 接入 PR 1 的隔离实签走通两设备流程；生产启用另须通过用途、可信发布和撤销验收。 |
-| 条件 PR · 可信个人空间解析与授权发布 | GitHub · `Hyprial/mobe` → `dev`，归 OrgFS | PR 2 先从一个经认证的主体走一遍现有读写端口，确认缺口后才开 | 如果需要修改 OrgFS 的空间解析或受保护写入契约，先于 PR 2 的发布接线合入。端口已有则直接在 PR 2 写集成测试。 |
+| PR 2 · daemon 获取、验证及首个用途 | GitHub · `Hyprial/mobe` → `dev` | 可与 PR 1 并行，用相同的固定样本开发 | 只消费/验证 PR 1 的隔离实签，走通两设备流程；生产启用另须通过用途和撤销验收。OrgFS 发布/权限由条件 PR 负责，不在 PR 2。 |
+| 条件 PR · 可信个人空间解析与授权发布 | GitHub · `Hyprial/mobe` → `dev`，归 OrgFS | PR 2 只消费/验证；OrgFS 线先从一个经认证的主体走一遍现有读写端口，确认缺口后才开 | 如果需要修改 OrgFS 的空间解析或受保护写入契约，先于任何发布/读取启用合入。端口已有则由 OrgFS 条件 PR 写集成测试；PR 2 不实现发布/权限。 |
 | 发布 PR · 已验 Worker 进入生产 | Forgejo · `Infrastructure/hyprial-betterauth` → `main` | staging 实签与回退演练通过后准备 | 只带入已验签发变更。按获批窗口先迁生产 D1，再合受保护的 `main` 触发 Worker 部署。 |
 
 涉及两个常规实现 PR，按需增加一个 OrgFS 实现 PR。Forgejo 的生产发布 PR 和远端 D1 运维动作单独记账。UC12–15 的 #328、#485、#494、#495 均已合入 dev。跨设备业务签名验签、可信发布及生产撤销由本计划验收。[UC12](https://github.com/Hyprial/mobe/pull/328) · [UC13](https://github.com/Hyprial/mobe/pull/485) · [UC14](https://github.com/Hyprial/mobe/pull/494) · [UC15](https://github.com/Hyprial/mobe/pull/495)
 
 ### PR 1 · BetterAuth 如何出具证明
 
-1. **接口与身份。** 在 Worker 定义绑定申请与续订、重新认证后的本人撤销、接收端可用的最小可信查询。写明每种请求的调用者、返回值、查询权限、重试及错误语义。Worker 验证公共客户端 `mobe` 的凭据，检查客户端、有效期、撤销状态与账号，取出服务端认定的 `iss/sub` 和对应用户名。绑定及续订时，以有期限的一次性挑战把申请主体、设备 UID、待绑定公钥和本次操作关联起来，验证相应 Ed25519 私钥的持有证明。查询只返回投递验签所需的信息。
+1. **接口与身份。** 在 Worker 定义绑定申请与续订、重新认证后的本人撤销、本人/本设备的最小可信查询。写明每种请求的调用者、返回值、查询权限、重试及错误语义。Worker 验证公共客户端 `mobe` 的凭据，检查客户端、有效期、撤销状态与账号，取出服务端认定的 `iss/sub` 和对应用户名。绑定及续订时，以有期限的一次性挑战把申请主体、设备 UID、待绑定公钥和本次操作关联起来，验证相应 Ed25519 私钥的持有证明。查询只返回本人投递验签所需的信息；跨主体读取不在 PR 1。
 2. **签发与互通。** 从 `src/auth.ts` 已有的 RS256/JWKS 接入专用签发逻辑，保持登录 discovery、公共客户端和既有 token 端点的行为。按[任务书的字段表](user-key-binding-issuance-handoff-2026-12-07.md)序列化，优先用含标准 Base64 特殊字符及填充的样本做互通。隔离 Worker 实签两种 JWT，由未改动的 mobe 验证器用同一 Worker 公布的 JWKS 验证。
 3. **D1 和生命周期。** 从目标分支领取下一个未用迁移号，新增签发所需状态、一次性挑战消费状态及按主体归档的永久撤销账本。明确原子边界，使并发撤销、重试、续订与撤销交错后的状态一致；同一 keyId 已撤销就不能重新签发。测试最后一枚可传输的完整声明与下一次撤销：事实仍落账，查询显式不可用，不再签发旧快照。分别测试令牌失效、账号删除和持久停用的处理。
-4. **提交证据。** 检查跨主体、错误客户端、过期或重复挑战、错密钥、错用途、并发及重复撤销、容量边界。更新 `docs/threat-model.md` 和 `docs/runbook.md`，记录公钥查询、D1 顺序、回退时保留撤销事实。附 `npm run typecheck`、`npm test`、`npm run build`、原 OIDC 契约与隔离实签结果。Draft 和 CI 阶段使用本地或隔离资源。
+4. **提交证据。** 检查跨主体查询被拒、错误客户端、过期或重复挑战、错密钥、错用途、并发及重复撤销、容量边界。更新 `docs/threat-model.md` 和 `docs/runbook.md`，记录公钥查询、D1 顺序、回退时保留撤销事实。附 `npm run typecheck`、`npm test`、`npm run build`、原 OIDC 契约与隔离实签结果。Draft 和 CI 阶段使用本地或隔离资源。
 
 ### PR 2 · mobe 如何使用证明
 
 1. **daemon 登录后接线。** 在 onboarding 的首次登录、同主体重新登录及续订路径复用本地 user-key 和现有凭据刷新机制。设备就绪后向 PR 1 取绑定，在最后 7 天续订，登出或身份切换时隔离旧状态。签发不可用时保留正常登录和本地收件，返回相应的 user-key 状态。
 2. **验证与持久化。** 给 `core/app/user_key/verifier.py` 的 `OwnerKeyPort` 注入可信 owner→主体映射、配置的 issuer/JWKS、绑定和撤销来源。在 daemon 按完整 `(issuer, subject)` 持久化已验证的序号、时间及检查集合变化所需的状态。重启后继续拒绝回退、同序号换集合和更高序号丢失已撤销项；同集合正常刷新可以通过。
-3. **授权发布与首个业务用途。** 核实 `user_key/publication/` 所需的个人空间读写能力。为首个获准业务对象写明 purpose、对象标识、版本、规范签名字节及旧记录行为，然后接入其作者签名与接收端验证。在具体用途完成验收前，生产签名清单保持关闭。PR 2 在启用前须记录获准的具体对象和用途，并用该对象验证跨设备签名、撤销后的拒绝和重启后的旧声明拒绝。service grant 可以作为候选，`orgfs.commit-as-user` 当前为预留用途；即使密钥可信，OrgFS 仍须独立验证该空间的 writer 和策略。
+3. **首个业务用途与消费端验证。** 为首个获准业务对象写明 purpose、对象标识、版本、规范签名字节及旧记录行为，然后接入其作者签名与接收端验证。在具体用途完成验收前，生产签名清单保持关闭。PR 2 在启用前须记录获准的具体对象和用途，并用该对象验证跨设备签名、撤销后的拒绝和重启后的旧声明拒绝。service grant 可以作为候选，`orgfs.commit-as-user` 当前为预留用途。OrgFS 的空间解析、受保护写入、跨 owner 读取权限和 writer/策略检查由 OrgFS 条件 PR 负责，不在 PR 2。
 4. **提交证据。** 在两个独立 daemon 上验证设备 A 登录、建 key、Worker 实签，设备 B 得到 `verified`；本人重新认证并撤销后，B 取得新鲜声明返回 `absent`。模拟离线直到过期、重启后读到旧声明、主体切换、越权写入，分别检查 `unavailable`、拒绝回退和写入拒绝。同时验收登录和本地收件。同步 `contract/identity/user-key.md`、用途清单与选定的业务对象契约。
 
 ### 条件 PR · OrgFS 的交付判据
 
-由 OrgFS 维护者在 mobe 仓库复用个人空间的既有规则，提供从可信主体到正确个人空间的解析，以及经授权的 user-key 文档发布与读取。测试两个不同主体、错误空间、普通写入、远端合并和撤销后的权限。验收时要能指出谁判定密钥归属、谁判定空间写权，以及 PR 2 调用的具体端口。普通成员空间或会话参与者空间不能替代该验收。
+由 OrgFS 维护者在 mobe 仓库复用个人空间的既有规则，提供从可信主体到正确个人空间的解析，以及经授权的 user-key 文档发布与读取。测试两个不同主体、错误空间、普通写入、远端合并和撤销后的权限。验收时要能指出谁判定密钥归属、谁判定空间写权，以及消费端调用的具体端口。普通成员空间或会话参与者空间不能替代该验收。
 
 ### 发布与回退
 
