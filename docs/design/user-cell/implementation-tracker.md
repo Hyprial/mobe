@@ -108,7 +108,9 @@ Allen 在 #147（评论 `7400586808`）确认 #163 已合入。#167 调整了 `c
 | [UC12 #328](https://github.com/Hyprial/mobe/pull/328) | `66f72dac3` | 修复托管第二分片读取 daemon.ready 的时序，两项真实 daemon 测试通过。普通成员凭据兑现、席位和 personal writer 仍依赖 Org 接口。 |
 | [UC13 #485](https://github.com/Hyprial/mobe/pull/485) | `71cdc132e` | 目录读取失败后只保留未到期的缓存授权，163 项通过。D4 的授权与成员两份新鲜修订仍待集成。 |
 | [UC14 #494](https://github.com/Hyprial/mobe/pull/494) | `56e6f4bd9` | 查询已有空间时核对参与者与实际成员，17 项通过。跨 owner 创建、共享文档写入、恢复及退出的整体验收待完成。 |
-| [UC15 #495](https://github.com/Hyprial/mobe/pull/495) | `749014224` | 固定本提交的隔离 daemon E2E-009 首启、重复 init、重启和退役入口 4/4 通过，检查持久库无默认 Routine 和 PAC 图。架构与场景测试 794 项通过，旧安装、跨 owner 和两 owner 设备夹具 30 项通过。跨物理机与真实外部 IM 验收待完成。 |
+| [UC15 #495](https://github.com/Hyprial/mobe/pull/495) | `749014224` | 固定本提交的隔离 daemon E2E-009 首启、重复 init、重启和退役入口 4/4 通过，检查持久库无默认 Routine 和 PAC 图。架构与场景测试 794 项通过，旧安装、跨 owner 和两 owner 设备夹具 30 项通过。后续提交见下。 |
+
+UC12 `66f72dac3`、UC13 `71cdc132e` 均获 CC 增量独审通过，UC13 服务授权复验 602 passed。UC15 `ad71525bc` 删除显示名占位回执写入及其内存队列，user_agent 与 UID 回执 214 passed。E2E-009 在本 head 独立 editable 安装上再验 4/4。开发机和云测试主机使用校验过的本提交源归档完成交接，旧设备推送两次、新设备一次，两条原回执均可恢复。传输使用 SSH 转发的 Zenoh，外部适配器为隔离夹具；真实外部 IM 仍缺独立测试租户。上述结果未覆盖普通成员 writer 或 D4 旧快照重放。UC08 的 CI 和合入证据已补登，UC07–11 五张卡均已归档。
 
 
 ### UC11 拆分决定（12 月 8 日）
