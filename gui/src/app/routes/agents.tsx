@@ -126,7 +126,7 @@ function AgentEditPage({ ctx, route }: { readonly ctx: Ctx; readonly route: Agen
   const name = model.basics.displayName || agentId;
   return (
     <>
-      <AgentEditView model={model} actions={actions} />
+      <AgentEditView model={model} actions={actions} focusTitle={route.focusTitle === true} />
       {deleting && loadPreview && destroy ? (
         <DeleteAgentDialog
           name={name}

@@ -37,6 +37,7 @@ export function ShellBackButton({ onBack, label }: { readonly onBack?: () => voi
 export interface ShellPageProps {
   readonly title: ReactNode;
   readonly titleAlign?: 'start' | 'center';
+  readonly focusTitle?: boolean;
   readonly actions?: ReactNode;
   readonly onBack?: () => void;
   readonly backLabel?: string;
@@ -44,12 +45,18 @@ export interface ShellPageProps {
   readonly className?: string;
 }
 
-export function ShellPage({ title, titleAlign = 'start', actions, onBack, backLabel, children, className }: ShellPageProps) {
+function focusHeading(heading: HTMLHeadingElement | null) {
+  heading?.focus();
+}
+
+export function ShellPage({ title, titleAlign = 'start', focusTitle = false, actions, onBack, backLabel, children, className }: ShellPageProps) {
   return (
     <section className={['ui-shell-page', className].filter(Boolean).join(' ')} aria-label={typeof title === 'string' ? title : undefined}>
       <header className={`ui-shell-page__header ui-shell-page__header--${titleAlign}`}>
         <ShellBackButton onBack={onBack} label={backLabel} />
-        {typeof title === 'string' ? <h1 className="ui-shell-page__title">{title}</h1> : <div className="ui-shell-page__title">{title}</div>}
+        {typeof title === 'string' ? (
+          <h1 className="ui-shell-page__title" tabIndex={focusTitle ? -1 : undefined} ref={focusTitle ? focusHeading : undefined}>{title}</h1>
+        ) : <div className="ui-shell-page__title">{title}</div>}
         {actions ? <div className="ui-shell-page__actions">{actions}</div> : null}
       </header>
       <div className="ui-shell-page__body">{children}</div>

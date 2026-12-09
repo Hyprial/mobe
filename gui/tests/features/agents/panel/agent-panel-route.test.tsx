@@ -55,7 +55,9 @@ describe('agents route module in the shell', () => {
     await act(async () => { fireEvent.click(within(panel).getByRole('button', { name: '编辑' })); });
     await waitFor(() => expect(latest?.route).toEqual({ page: 'agent-edit', agentId: 'worker' }));
     expect(screen.queryByRole('complementary', { name: 'worker' })).toBeNull();
-    await within(await screen.findByRole('region', { name: /worker/ })).findByRole('tab', { name: '成员' });
+    const edit = within(await screen.findByRole('region', { name: /worker/ }));
+    await edit.findByRole('tab', { name: '成员' });
+    expect(edit.getByRole('heading', { name: '编辑 worker' })).not.toHaveAttribute('tabindex');
     const methods = methodNames(invoke);
     expect(methods.filter((method) => method === 'agent.cell.get')).toHaveLength(2);
     expect(methods.filter((method) => method === 'agent.list')).toHaveLength(2);
@@ -92,11 +94,32 @@ describe('agents route module in the shell', () => {
     await user.click(within(page).getByRole('tab', { name: '运行' }));
     fireEvent.change(within(page).getByLabelText('工作目录'), { target: { value } });
     await user.click(within(page).getByRole('button', { name: '创建' }));
-    await waitFor(() => expect(latest?.route).toEqual({ page: 'agent-edit', agentId: 'worker' }));
+    await waitFor(() => expect(latest?.route).toEqual({ page: 'agent-edit', agentId: 'worker', focusTitle: true }));
     const edit = await screen.findByRole('region', { name: '编辑 worker' });
     expect(within(edit).getByRole('heading', { name: '编辑 worker' })).toBeTruthy();
     expect(invoke.mock.calls.filter(([method]) => method === 'agent.create').map(([, params]) => params))
       .toEqual([{ name: 'new-worker', ...(cwd === null ? {} : { cwd }) }]);
+  });
+
+  it('moves keyboard focus to the new edit heading after creation and lets the user tab onward', async () => {
+    const user = userEvent.setup();
+    await mount([{ type: 'navigate', page: 'agent-create' }]);
+    const form = await screen.findByRole('region', { name: '创建 Agent' });
+    await user.type(within(form).getByLabelText(/^名字/), 'focus-worker');
+    within(form).getByRole('button', { name: '创建' }).focus();
+    await user.keyboard('{Enter}');
+
+    const page = await screen.findByRole('region', { name: '编辑 worker' });
+    const title = within(page).getByRole('heading', { name: '编辑 worker' });
+    expect(title).toHaveFocus();
+    expect(title).toHaveAttribute('tabindex', '-1');
+    await within(page).findByRole('tab', { name: '成员' });
+    await user.tab();
+    const activeTab = within(page).getByRole('tab', { selected: true });
+    expect(activeTab).toHaveFocus();
+    await user.keyboard('{ArrowRight}');
+    const nextTab = within(page).getByRole('tab', { name: '成员', selected: true });
+    expect(nextTab).toHaveFocus();
   });
 
   it('returns from an abandoned create form to the previous chat with no create request', async () => {
@@ -193,7 +216,7 @@ describe('agents route module in the shell', () => {
     const page = await screen.findByRole('region', { name: '创建 Agent' });
     fireEvent.change(within(page).getByLabelText(/^名字/), { target: { value: 'create-on-new-client' } });
     await user.click(within(page).getByRole('button', { name: '创建' }));
-    await waitFor(() => expect(latest?.route).toEqual({ page: 'agent-edit', agentId: 'worker' }));
+    await waitFor(() => expect(latest?.route).toEqual({ page: 'agent-edit', agentId: 'worker', focusTitle: true }));
     expect(oldCreate).not.toHaveBeenCalled();
     expect(newCreate).toHaveBeenCalledExactlyOnceWith({ name: 'create-on-new-client' });
   });

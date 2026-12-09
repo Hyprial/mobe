@@ -55,7 +55,7 @@ export type GuiRoute =
   | { readonly page: 'group-new' }
   | { readonly page: 'contacts' }
   | { readonly page: 'agent-create' }
-  | { readonly page: 'agent-edit'; readonly agentId: string; readonly tab?: AgentEditTab }
+  | { readonly page: 'agent-edit'; readonly agentId: string; readonly tab?: AgentEditTab; readonly focusTitle?: true }
   | { readonly page: 'avatar'; readonly subject: AvatarPageSubject }
   | { readonly page: 'feed'; readonly filter?: FeedFilter; readonly postId?: string; readonly shareLink?: string }
   | { readonly page: 'notifications' }

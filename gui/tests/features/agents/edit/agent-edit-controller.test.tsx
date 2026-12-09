@@ -128,7 +128,7 @@ describe('edit controller against the Contract Mock', () => {
     act(() => result.current.actions.onCwd?.('/work/ops'));
     await act(async () => { result.current.actions.onCreate?.(); });
 
-    await waitFor(() => expect(shell.navigate).toHaveBeenCalledWith({ page: 'agent-edit', agentId: 'worker' }));
+    await waitFor(() => expect(shell.navigate).toHaveBeenCalledWith({ page: 'agent-edit', agentId: 'worker', focusTitle: true }));
     expect(shell.toast).toHaveBeenCalledWith('已创建 Ops');
     expect(ports.drafts.get('agent:worker')).toBeUndefined();
   });
@@ -267,7 +267,7 @@ describe('manual model edits', () => {
     }));
     expect(start).not.toHaveBeenCalled();
     expect(shell.toast).not.toHaveBeenCalled();
-    expect(shell.navigate).toHaveBeenCalledWith({ page: 'agent-edit', agentId: 'a.lead' });
+    expect(shell.navigate).toHaveBeenCalledWith({ page: 'agent-edit', agentId: 'a.lead', focusTitle: true });
     expect(drafts.get('agent:a.lead')).toMatchObject({
       base: { revision: 4 }, modelEdits: { harness: { harness: 'jev', mode: 'headless', model: '  typesafe/jev-latest  ' } },
     });
@@ -482,7 +482,7 @@ describe('edit controller edge cases on fake ports', () => {
 
     expect(ports.create).toHaveBeenCalledWith({ name: 'Ops', cwd: null });
     expect(saveCreatedAvatar).toHaveBeenCalledWith('a.ops');
-    expect(shell.navigate).toHaveBeenCalledWith({ page: 'agent-edit', agentId: 'a.ops' });
+    expect(shell.navigate).toHaveBeenCalledWith({ page: 'agent-edit', agentId: 'a.ops', focusTitle: true });
     expect(shell.notify).toHaveBeenCalledWith({ tone: 'warning', text: '已创建 Ops，但参数或 cell 结构未通过校验，修改未执行。' });
     expect(shell.toast).not.toHaveBeenCalled();
     expect(drafts.get('agent:a.ops')?.draft.responsibility).toBe('Keeps the lights on.');
@@ -515,7 +515,7 @@ describe('edit controller edge cases on fake ports', () => {
     });
     act(() => result.current.actions.onName?.('Ops'));
     await act(async () => { result.current.actions.onCreate?.(); });
-    expect(shell.navigate).toHaveBeenCalledWith({ page: 'agent-edit', agentId: 'a.ops' });
+    expect(shell.navigate).toHaveBeenCalledWith({ page: 'agent-edit', agentId: 'a.ops', focusTitle: true });
     expect(shell.notify).toHaveBeenCalledWith({ tone: 'warning', text: '已创建 Ops，但头像没有保存。' });
     expect(shell.toast).not.toHaveBeenCalled();
   });
