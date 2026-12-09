@@ -157,6 +157,19 @@
 #   app is copied there. The caller removes it once its own run passed. The
 #   rules on `--out` and `--extract-to` (new directories) are unchanged; it
 #   is refused where no signed copy is made. Without it nothing is written.
+# - S4b (2026-12-10): `--verify-only` may omit `--identity` and
+#   `--discover-identity` so post-lock verification runs strictly read-only
+#   without querying the signing keychain after it has been locked and removed
+#   from the user search list (still verifies Developer ID Application
+#   authority, 3-cert Apple Root CA chain, Team ID consistency across app,
+#   every Mach-O, dmg, and BUILD-INFO.txt, stapler, Gatekeeper, checksums,
+#   runtime-launch, and quarantined final-copy). Signing and `--check-only`
+#   still require `--identity` or `--discover-identity`.
+#   `--skip-prenotarize-launch` (signing mode only, refused with `--check-only`
+#   and `--verify-only`) omits the pre-notarization `runtime-launch` check so CI
+#   never executes bundled Python while the signing keychain is unlocked; post-
+#   lock `--verify-only` still enforces `runtime-launch` (trade-off: a broken
+#   runtime may spend notarization submissions, recorded in NOT-SIGNED.txt).
 """Sign, notarize and staple a built mobe.app with a Developer ID (macOS arm64).
 
 Exit status 0 PASS, 1 FAIL, 2 refused; one verdict line at the end.
@@ -465,13 +478,13 @@ def audit(tools: Tools, path: Path, label: str, *, team: str | None, runtime: bo
     return found_team
 
 
-def check_leaf(tools: Tools, app: Path, identity: str, work: Path) -> None:
-    """The app's leaf certificate must be the identity that was asked for, its root Apple Root CA."""
+def check_leaf(tools: Tools, app: Path, identity: str | None, work: Path) -> None:
+    """The app's leaf certificate must match ``identity`` when given, and its root must be Apple Root CA."""
 
     prefix = work / "cert"
     tools.must("codesign", "-d", f"--extract-certificates={prefix}", str(app))
     leaf, _, root, extra = (Path(f"{prefix}{index}") for index in range(4))
-    if not leaf.is_file() or hashlib.sha1(leaf.read_bytes()).hexdigest().upper() != identity:
+    if not leaf.is_file() or (identity is not None and hashlib.sha1(leaf.read_bytes()).hexdigest().upper() != identity):
         raise SignError("the app's leaf certificate is not the requested identity")
     if extra.exists() or not root.is_file() or hashlib.sha256(root.read_bytes()).hexdigest() != APPLE_ROOT_SHA256:
         raise SignError("the app's certificate chain is not three certificates ending in the pinned Apple Root CA root certificate")
@@ -691,7 +704,10 @@ class Run:
             if code != 0:
                 raise SignError(f"launch check of the signed runtime failed: {line}")
 
-        self.step("runtime-launch", launch)
+        if self.args.skip_prenotarize_launch:
+            self.evidence["prenotarizeLaunchSkipped"] = True
+        else:
+            self.step("runtime-launch", launch)
 
         def notarize_app() -> None:
             archive = work / f"{app.stem}.zip"
@@ -831,7 +847,7 @@ def _minutes(text: str) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", type=Path, help="the built mobe.app (never modified); signing only")
-    chooser = parser.add_mutually_exclusive_group(required=True)
+    chooser = parser.add_mutually_exclusive_group()
     chooser.add_argument("--identity", help="40-hex SHA-1 of the Developer ID Application identity")
     chooser.add_argument("--discover-identity", action="store_true", help="use the single valid Developer ID Application identity")
     mode = parser.add_mutually_exclusive_group()
@@ -845,7 +861,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--keep-unfinished", action="store_true", help="on failure keep <out>.unfinished marked FAILED, without its dmg")
     parser.add_argument("--extract-to", type=Path, help="--verify-only: copy the app out of the attached final dmg into this new directory and quarantine it")
     parser.add_argument("--mark-unfinished", action="store_true", help="write UNFINISHED.txt into the signed output (before its rename) or the --extract-to directory (before the copy)")
+    parser.add_argument("--skip-prenotarize-launch", action="store_true", help="signing only: skip the pre-notarization runtime-launch check so no bundled Python runs while the signing keychain is unlocked (post-lock --verify-only still runs runtime-launch)")
     args = parser.parse_args(argv)
+    if not args.verify_only and args.identity is None and not args.discover_identity:
+        parser.error("one of the arguments --identity --discover-identity is required")
+    if args.skip_prenotarize_launch and (args.check_only or args.verify_only):
+        parser.error("--skip-prenotarize-launch is for signing only")
     if args.check_only and (args.app is not None or args.out is not None):
         parser.error("--check-only takes neither --app nor --out")
     if args.verify_only and (args.app is not None or args.out is None):
