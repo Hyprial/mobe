@@ -80,7 +80,7 @@ Owner 已确认 BetterAuth 为配置的 issuer 下的主体签发绑定和撤销
 
 1. `OwnerKeyPort` 的生产数据源装配：`issuer`、`keys`、`subject`、`binding`、`revocations` 五个 callable 的真实实现（经 daemon 装配注入，**不能是 IPC 参数**）。
 2. 打开 `Signer` 的生产用途（哪些 purpose 可用需要单独决定）。
-3. `user_key/publication` 从拒绝改为可用，或明确保留拒绝并写明原因。
+3. 按[发布协议提案](mobe-issuer-implementation-tracker.md#公钥绑定发布协议pr-2-提案待评审)接入 `user_key/publication`。目标为当前主体绑定的 OrgFS writer 的 `CellSpaces.private_space(writer).space_id`，空间内写 `directory/user-keys/<owner>/binding-<keyIdHex>.jwt`，内容为 issuer 签名的原始绑定 JWT。同 key 续签写同一文件；验签或授权发布端口不可用时维持拒绝。
 4. 更新 `contract/identity/user-key.md`。
 5. 登录流程里请求绑定的时机：`ensure_login_user_key` 目前只建本地密钥。绑定需要在线，且要处理「登录成功但绑定失败」（登录不应因此失败）。
 

@@ -24,7 +24,22 @@
 
 已对照 mobe dev `2f9c2741` 与 Org Cell 设计 `90eda5ea`。接收者需要分别回答两个问题：这把公钥是否属于授权人；该人在这个空间是否仍有权写此对象。前者由 issuer 绑定与撤销声明证明。后者继续走受保护段的成员、writer、对象身份和策略版本检查，包括重命名、删除重建及远端合并。User Cell 的撤销与成员新鲜度仍按 UC12–13 验收。设备加密及网络准入继续使用其现有密钥。[Org Cell #144](https://github.com/Hyprial/mobe/pull/144) · [User Cell #147](https://github.com/Hyprial/mobe/pull/147)
 
-现有 service grant 作者记录没有签名。生产 purpose 清单为空，`orgfs.commit-as-user` 仅预留。首个消费点要固定签名用途、签名内容与对象的对应关系，并验证篡改、换主体、撤销及旧记录的处理。OrgFS 同步记录的作者或时钟不能单独作为证明。个人目录公钥发布路径当前拒绝普通写入；契约把生产发布挂在可信个人空间解析（原任务 #2078）与经过鉴权的发布接线。隔离试签可先验两设备的可信查询。生产启用依赖实际 resolver 与写入权限测试，缺失时保持关闭。[密钥契约](https://github.com/Hyprial/mobe/blob/2f9c2741/contract/identity/user-key.md) · [用途清单](https://github.com/Hyprial/mobe/blob/2f9c2741/contract/fixtures/user-key/purposes.json)
+现有 service grant 作者记录没有签名。生产 purpose 清单为空，`orgfs.commit-as-user` 仅预留。首个消费点要固定签名用途、签名内容与对象的对应关系，并验证篡改、换主体、撤销及旧记录的处理。OrgFS 同步记录的作者或时钟不能单独作为证明。旧密钥契约预留了 `directory/user-keys/<owner>/<leaf>` 并引用 #2078 的个人 org 命名；OC4 后个人 org 已退役。下述提案为 PR 2 指定现有 owner-home 的解析规则和文件名，授权发布须经实际读写测试才能启用。[密钥契约](https://github.com/Hyprial/mobe/blob/321c554d/contract/identity/user-key.md#L225-L235) · [OC4 变更](https://github.com/Hyprial/mobe/blob/321c554d/docs/guides/migration-org-no-personal.md#L5-L9)
+
+### 公钥绑定发布协议（PR 2 提案，待评审）
+
+以下规定签发成功后究竟向哪个 space、哪个路径写入什么。它复用现有 owner-home 选择规则，取代旧稿中通过个人 org 名称寻找发布位置的设想。空间 UUID 由 OrgFS 分配。客户端只提交持钥证明，不指定目标 spaceId 或路径。
+
+| OrgFS 写入参数 | 计算方式 |
+|---|---|
+| `spaceId` | daemon 核对当前登录绑定的完整 `(issuer, subject)`，取得与之绑定的本机 OrgFS writer `user:<owner>`。调用 `CellSpaces.private_space(writer)`，取返回对象的 `space_id`。 |
+| `path` | `directory/user-keys/<owner>/binding-<keyIdHex>.jwt`。使用规范的裸 owner 名（去掉 writer 的 `user:` 前缀）。`keyIdHex` 是已验证 keyId 去掉 `ed25519:` 前缀的 32 个小写十六进制字符。所有路径段由 daemon 生成并校验。 |
+| `content` | BetterAuth 返回的原始紧凑 RS256 绑定 JWT。它包含 Ed25519 公钥、keyId、设备 UID、issuer、subject 和有效期。私钥只保存在设备上。 |
+
+1. **选择空间。** 候选必须满足空间名 `mobe-home`、元数据 kind 为 `mobe-owner-home`、空间 owner 等于 writer、唯一有效成员为该 owner。在本机可见的合格候选中，写入按 spaceId 字典序选择最小者。首次写入由本机 writer 复用中断创建后尚未打标的合格 home，或创建 home 并打标；查询不建空间。两个离线设备可以暂时选到不同 UUID，看到同一组候选后按同一规则收敛。[空间解析实现](https://github.com/Hyprial/mobe/blob/321c554d/src/mobe/core/app/composition/cells/spaces.py#L135-L187)
+2. **发布与重试。** PR 2 经专用授权端口写入。写前用配置的 issuer/JWKS 验 JWT，匹配当前主体、绑定的 owner 名、本机 deviceUid 及本机公钥/keyId，再检查新鲜撤销状态。写入时重新核对当前登录主体和空间写权；普通文件写入、重命名和远端合并均不得绕过受保护段。相同声明重复发布幂等；同 key 续签在原路径更新，旧回包不能覆盖较新的签发；换 key 则写新路径。离线或发布失败时保留待重试状态并重新校验登录代次。
+3. **接收方取证。** 本人设备可在可读的合格 owner-home 查同一路径；其他用户的设备经 PR 1 的经鉴权精确查询获取 issuer 签发的绑定和新鲜撤销声明，无需加入该私有空间。PR 1 因此要能按主体和 keyId 提供有效绑定，并约束调用者和最小返回字段。撤销事实仍以 issuer 的 D1 账本为准；这条发布路径只存绑定 JWT。读取方逐次检查签名、预期主体、keyId、时效和撤销状态，业务操作另行检查该对象的授权。
+4. **交付判据。** 两台同 owner 设备和一台不同 owner 设备验证首次建 home、双 home 的读写选择、轮换产生新文件、续签与重试命中同一文件、主体切换拒写、远端越权写被拒及撤销后旧文件不再受信。不同 owner 的设备通过获准查询完成验签，同时无法读取 owner-home。现有发布函数仍拒绝所有生产写入；若现有 OrgFS 端口不能同时保证上述约束，先合下述条件 PR。[当前发布入口](https://github.com/Hyprial/mobe/blob/321c554d/src/mobe/core/app/user_key/publication/directory.py#L9-L10)
 
 ## 仓库、PR 与合入次序
 
