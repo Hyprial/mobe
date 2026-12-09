@@ -12,10 +12,9 @@
   records that target while the tab holds the key; `recover()` projects onto it
   (or onto the conversation the daemon names) and otherwise only at page level, so
   switching targets while a lookup is in flight cannot attribute A's result to B.
-- The ordinary chat page is presentation-only: it renders the same
-  AgentChatSection as the fixture and legacy live views. This controller projects
-  the declared methods onto that view so the page no longer has a second chat
-  layout (a target picker plus a conversation directory) beside it.
+- The same ChatView renders every composition. Without a target directory,
+  participant-scoped conversation heads provide read-only selection by document.
+  Only declared targets are eligible for sending or opening a new conversation.
 - Method wiring, in the order the page needs it:
   `targets` (authoritative chat-object directory; membership, kind and
   deliverable flag; the label is the row's displayName, otherwise the full
@@ -166,7 +165,7 @@ export interface ConnectedChatTargetRow extends SendDirectoryTarget {
 }
 
 export interface ConnectedChatPort {
-  readonly targets: (kind: 'agent') => Promise<readonly ConnectedChatTargetRow[]>;
+  readonly targets?: (kind: 'agent') => Promise<readonly ConnectedChatTargetRow[]>;
   readonly query: (view: 'inbox' | 'outbox') => Promise<readonly QueryEntry[]>;
   readonly conversations?: (cursor?: string, kinds?: readonly ConversationKind[]) => Promise<ConversationPage>;
   readonly includeGroups?: boolean;
@@ -373,7 +372,7 @@ export class ConnectedChatController {
     const { targets, query, send } = this.port;
     let rows: readonly ConnectedChatTargetRow[];
     try {
-      rows = await targets('agent');
+      rows = targets ? await targets('agent') : [];
     } catch (error) {
       if (epoch !== this.startEpoch) return;
       this.update({
@@ -458,7 +457,9 @@ export class ConnectedChatController {
     for (const [key, head] of newest) this.documents.set(key, head.documentId);
     const groupMap = newestByKey(groupEntries, group => group.conversationId, group => group.lastMessageAtMs);
     return {
-      sessions: [...newest.values()].filter(row => this.eligible.some(target => target.targetUri === row.peer)).sort((a, b) => b.lastMessageAtMs - a.lastMessageAtMs),
+      sessions: [...newest.values()]
+        .filter(row => !this.port.targets || this.eligible.some(target => target.targetUri === row.peer))
+        .sort((a, b) => b.lastMessageAtMs - a.lastMessageAtMs),
       groups: [...groupMap.values()].sort((a, b) => b.lastMessageAtMs - a.lastMessageAtMs),
       groupsUnknown: Boolean(this.port.includeGroups) && recordUnavailable && groupMap.size === 0,
     };
@@ -622,8 +623,10 @@ export class ConnectedChatController {
 
   selectConversation(targetId: string, conversationId: string): void {
     if (!this.snapshot.sessions.some(row => row.peer === targetId && row.conversationId === conversationId)) return;
+    if (this.port.targets && !this.knownTarget(targetId)) return;
     this.conversations.set(targetId, conversationId);
-    this.select(targetId);
+    this.update({ activeTargetId: targetId });
+    void this.loadHistory(targetId, conversationId);
   }
 
   setDraft = (targetId: string, value: string): void => {

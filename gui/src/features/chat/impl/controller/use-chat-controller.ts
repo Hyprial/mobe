@@ -203,6 +203,11 @@ function useChatProjection({
   const leavingRoute = useRef<string | null>(null);
 
   useEffect(() => {
+    appliedRoute.current = null;
+    leavingRoute.current = null;
+  }, [controller]);
+
+  useEffect(() => {
     if (!controller || state.status !== 'ready') return;
     const key = chatRouteKey(ref);
     if (appliedRoute.current === key) {
@@ -286,7 +291,7 @@ function useChatProjection({
     groupSend.reconcileMessages(groupSelected, groupEntry.messages);
   }, [groupSend, groupSelected, groupEntry?.historyStatus, groupEntry?.messages]);
 
-  const sendable = capabilities.chatSend !== undefined && trusted;
+  const sendable = capabilities.chatTargets !== undefined && capabilities.chatSend !== undefined && trusted;
   const groupSendable = capabilities.groupPost !== undefined && trusted && groupSend !== null;
   const directEntry = directSelected ? state.entries[directSelected] : undefined;
   const confirmed = typeof directEntry?.conversationId === 'string' && directEntry.conversationId.length > 0;
