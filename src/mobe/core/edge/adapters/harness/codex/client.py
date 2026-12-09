@@ -128,6 +128,7 @@ class CodexAppServerClient(
                 else None
             )
             self._runtime_context = runtime_context
+            self._gateway_execution = getattr(complete_launch, 'model_execution', None)
             channel_context = (
                 worker_channel.runtime_context if worker_channel is not None else None
             )
@@ -147,12 +148,11 @@ class CodexAppServerClient(
                     raise CodexAgentHomeError(
                         "complete child environment disagrees with Codex runtime context"
                     )
-                prepare_codex_runtime_context(
-                    runtime_context,
-                    codex_executable=lambda: resolve_codex_executable(
-                        base_environment, command[0]
-                    ),
-                )
+                if self._gateway_execution is None:
+                    prepare_codex_runtime_context(
+                        runtime_context,
+                        codex_executable=lambda: resolve_codex_executable(base_environment, command[0]),
+                    )
                 launch_command = command
             else:
                 if (
@@ -175,11 +175,19 @@ class CodexAppServerClient(
                 )
                 launch_command = command
             self._p2_runtime = runtime_context is not None
-            provider_args, provider_environment = codex_provider_configuration(
-                spec,
-                base_environment,
-                allow_legacy_home_fallback=not self._p2_runtime,
-            )
+            if self._gateway_execution is None:
+                provider_args, provider_environment = codex_provider_configuration(
+                    spec, base_environment, allow_legacy_home_fallback=not self._p2_runtime,
+                )
+            else:
+                from .launch.gateway import gateway_home
+                self._native_root = gateway_home(spec, complete_launch)
+                self._session_root = self._native_root / 'sessions'
+                self._shared_credential = None
+                provider_args = ()
+                provider_environment = {'CODEX_HOME': str(self._native_root)}
+                if runtime_context is None:
+                    provider_environment['HOME'] = str(self._native_root)
             self.command = (*launch_command, *provider_args, "app-server", "--stdio")
             self._session = session or _CodexSession(session_ref)
             self._worker_channel = worker_channel
@@ -367,7 +375,7 @@ class CodexAppServerClient(
                 )
                 warn_if_unrecorded_codex_version(initialize, self._logger)
                 await self.notify("initialized", {})
-                if self._p2_runtime:
+                if self._p2_runtime or self._gateway_execution is not None:
                     assert self._native_root is not None
                     working_directory = Path(self._working_directory())
                     config_read = await self.request(
@@ -386,7 +394,9 @@ class CodexAppServerClient(
                         skills_list=skills_list,
                         native_root=self._native_root,
                         cwd=working_directory,
-                        model_provider=self.spec.model_provider,
+                        model_provider='magpie' if self._gateway_execution else self.spec.model_provider,
+                        expected_session_flags={} if self._gateway_execution else None,
+                        gateway_execution=self._gateway_execution,
                         shared_credential=self._shared_credential, logger=self._logger,
                     )
                     proof = getattr(self._complete_launch, "native_auth_launch", None)
@@ -412,7 +422,7 @@ class CodexAppServerClient(
                 if self._session.thread_id is None:
                     await self._start_thread()
                 elif not await self._resume_thread():
-                    if self._p2_runtime:
+                    if self._p2_runtime or self._gateway_execution is not None:
                         raise CodexAgentHomeError(
                             "Codex resume target was not found in the resolved "
                             "native root; refusing to cold-start under the old "

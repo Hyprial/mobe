@@ -17,6 +17,7 @@ import pytest
 from typer.testing import CliRunner
 
 from mobe.core.edge.services.forwarding.store import ExposureStore
+from mobe.core.app.application import DaemonApplication
 from mobe.core.edge.api.ipc.router import _IpcDispatchMixin
 from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
@@ -24,18 +25,23 @@ from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
 from mobe.identity import DeviceRecord, DirectoryDevice, write_device_record
 from mobe.kernel import DaemonRequestError, RequestPortError, ipc_errors
 from mobe.cli.commands.service import commands, grants as cli_grants
+from tests.daemon.service_grants.binding import ISSUER, SUBJECTS, pin_account
 
 ORG = "group-acme"
 GRANT_ID = "sg.abcdefghijklmnopqrstuvwxyz"
 
 
 class _RouterApp(_IpcDispatchMixin):
+    _bound_grantor = DaemonApplication._bound_grantor
+
     def __init__(self, tmp_path: Path, runtime: OrgFsRuntime, exposures: ExposureStore) -> None:
         self.mobe_home = tmp_path / "home"
         self.mobe_home.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.state_dir = tmp_path / "state"
         self.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.owner = "alice"
+        self.user_id, self.user_issuer = SUBJECTS[self.owner], ISSUER
+        pin_account(self.mobe_home, self.owner)
         self.node_id = "device-a"
         self._restore_done = threading.Event()
         self._restore_done.set()
@@ -139,6 +145,10 @@ def test_ipc_router_rejects_unknown_fields_and_plaintext_secret_params(
             (
                 "service.grant",
                 {"org": ORG, "port": 8447, "device": "@members", "extra": True},
+            ),
+            (
+                "service.grant",
+                {"org": ORG, "port": 8447, "device": "@members", "issuer": ISSUER, "uid": "u." + SUBJECTS["alice"]},
             ),
             (
                 "service.grant",

@@ -2,6 +2,7 @@
 
 from .accounts import MagpieAccounts
 from .admin import MagpieManagement
+from .grants import MagpieGrantGateways, MagpieGrantProviders
 from .service import MagpieProvider
 
-__all__ = ["MagpieAccounts", "MagpieManagement", "MagpieProvider"]
+__all__ = ["MagpieAccounts", "MagpieGrantGateways", "MagpieGrantProviders", "MagpieManagement", "MagpieProvider"]

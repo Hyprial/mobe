@@ -5,6 +5,7 @@ import asyncio
 import httpx
 
 from mobe.core.edge.adapters.platform.slack import build_default_components
+from mobe.core.edge.adapters.platform.common.transport import HttpxTransportEffects
 
 from .support import BOT_TOKEN, Credentials, Ledger
 
@@ -24,6 +25,7 @@ def test_default_bundle_captures_official_endpoint_and_owns_exactly_one_client()
             )
 
         bundle = build_default_components(
+            effects=HttpxTransportEffects(),
             checkpoints=Ledger(),
             credentials=Credentials(),
             receiver_ref="receiver:slack",

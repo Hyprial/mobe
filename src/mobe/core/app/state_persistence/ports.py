@@ -49,6 +49,7 @@ from .commands import (
     CompleteSessionAgentEffect,
     ConfirmDomainReceipt,
     ConfirmHarnessLifecycle,
+    ConfirmMemberHandover,
     DesiredQuery,
     ExpireInterruptedReceipts,
     FailHarnessRemoval,
@@ -315,7 +316,13 @@ class _Generation:
             elif isinstance(command, ConfirmHarnessLifecycle):
                 result = self.desired.confirm_harness_lifecycle(
                     command.attempt_token, command.resource_token, command.spec,
-                    generation=command.generation, version=command.version,
+                    generation=command.generation, version=command.version, defer_handover=command.defer_handover,
+                )
+                self.projection.publish(self.desired.published_state())
+            elif isinstance(command, ConfirmMemberHandover):
+                result = self.desired.confirm_member_handover(
+                    command.name, command.member, command.harness,
+                    command.attempt_token, command.resource_token, command.sources,
                 )
                 self.projection.publish(self.desired.published_state())
             elif isinstance(command, CompleteHarnessLifecycle):
@@ -346,7 +353,10 @@ class _Generation:
                 result = self.desired.shelve_terminal_launch(command.spec, command.resource_token)
                 self.projection.publish(self.desired.published_state())
             elif isinstance(command, UpsertHarness):
-                result = self.desired.upsert_harness(command.spec)
+                if command.require_absent:
+                    result = self.desired.upsert_harness(command.spec, require_absent=True)
+                else:
+                    result = self.desired.upsert_harness(command.spec)
                 self.projection.publish(self.desired.published_state())
             elif isinstance(command, RemoveHarness):
                 result = self.desired.remove_harness(command.harness, command.name, command.member)
@@ -478,7 +488,7 @@ class _Generation:
                                     ClaimInteractiveSession, ClaimInteractiveWithAgentEffects,
                                     UnregisterInteractiveSession, RecordSessionAgentEffects,
                                     CompleteSessionAgentEffect,
-                                    ConfirmHarnessLifecycle,
+                                    ConfirmHarnessLifecycle, ConfirmMemberHandover,
                                     CompleteHarnessLifecycle,
                                     RecordHarnessLifecycleFailure,
                                     RollbackHarnessLifecycle, FailHarnessRemoval,
@@ -728,15 +738,20 @@ class _DesiredPort(ServiceDesiredPortMixin):
 
     def confirm_harness_lifecycle(
         self, attempt_token: str, resource_token: str, spec: HarnessLaunchSpec,
-        *, generation: int | None = None, version: int | None = None,
+        defer_handover: bool = False, *, generation: int | None = None, version: int | None = None,
     ) -> bool:
         return self._owner._call(
             ConfirmHarnessLifecycle(
                 f"state-harness-confirm-{uuid4().hex}", attempt_token,
                 resource_token, _snapshot_payload(spec),  # type: ignore[arg-type]
-                generation, version,
+                generation, version, defer_handover,
             )
         )
+
+    def confirm_member_handover(self, name, member, harness, attempt_token, resource_token, sources) -> bool:
+        return self._owner._call(ConfirmMemberHandover(
+            f'state-handover-{uuid4().hex}', name, member, harness, attempt_token, resource_token, sources,
+        ))
 
     def complete_harness_lifecycle(
         self, attempt_token: str, resource_token: str,
@@ -791,11 +806,11 @@ class _DesiredPort(ServiceDesiredPortMixin):
             f"state-terminal-ended-{uuid4().hex}", _snapshot_payload(spec), resource_token,
         ))
 
-    def upsert_harness(self, spec: HarnessLaunchSpec) -> DesiredState:
+    def upsert_harness(self, spec: HarnessLaunchSpec, *, require_absent: bool = False) -> DesiredState:
         return self._owner._call(
             UpsertHarness(
                 f"state-harness-upsert-{uuid4().hex}",
-                _snapshot_payload(spec),  # type: ignore[arg-type]
+                _snapshot_payload(spec), require_absent,  # type: ignore[arg-type]
             )
         )
 

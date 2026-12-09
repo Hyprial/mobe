@@ -274,6 +274,14 @@ v4 引入固定槽位池（design-stable-zenoh-session-slots-2026-10-08 §4）�
   内核分配的端口并组装 connect set。
 - `allow` 不变：入站准入与出站槽位是两件事。
 
+## OrgFS admission description（协议 v7）
+
+`org-admission-fetch` 通过固定 Tailcat authority 读取已提交的整空间准入描述。请求、应答、私有 provider 回调以及成员副本的安装条件见 [固定 authority 取描述](../tailcat-admission/README.md#固定-authority-取整空间准入描述)。
+
+## Org departure notice（协议 v7）
+
+`org-leave-notice` 在成员确认 `org.leave` 之后向固定 Tailcat authority 发送一次离开通知。本地命令为 `{v:7, op:"org-leave-notice", requestId, params:{tailnetId, spaceId}}`，`spaceId` 必须为非空 ID，操作无 `operationId`。成功事件为 `{v:7, event:"membership-result", requestId, op:"org-leave-notice", data:{}}`，只表示通知帧已写出。远端交换复用 v1 成员控制协议的 `sender`；authority 边车只在自身日志中记录收到的 `spaceId`，不回应答。daemon 不等待 authority 处理，通知失败不影响离开结果。预算见 [tailcat-admission README](../tailcat-admission/README.md) 的 Operation budgets 一节。
+
 ## expose key-set admission（协议 v7）
 
 v7 要求每条 `expose` 命令**显式提供** `admission`（`"allow"` 或 `"keys"`；缺省直接拒绝并返回 `BAD_REQUEST`，不再默认 `"allow"`），并在 `admission: "keys"` 时新增 `keys` 数组：
@@ -285,3 +293,12 @@ v7 要求每条 `expose` 命令**显式提供** `admission`（`"allow"` 或 `"ke
 - `exposed` 事件回显 `admission`（`"allow"` 或 `"keys"`），仅在 `keys` 模式下附带整型 `keyCount`（`0..4096`），永不回显完整 `keys` 数组（含 `keys`、或 `keys` 模式缺 `keyCount`、或 `allow` 模式带 `keyCount` 的事件均在 `invalid-events.jsonl` 中被拒绝）。
 - daemon 对用户暴露端口只下发 `admission: "keys"`：集合由服务授权推导（含 `@members` 授权，展开为该 org 成员设备的公钥），没有授权时为空集合；`"allow"` 仍是协议的合法值，但 daemon 不再对用户暴露使用它。推导规则与日志事件见 [service-grants 契约](../service-grants/README.md)。
 - 协议为封闭格式，v6 及更早版本一律返回 `SIDECAR_PROTOCOL_MISMATCH`；升级步骤见 [migration-sidecar-protocol-v7.md](../../docs/guides/migration-sidecar-protocol-v7.md)。
+
+## mobile-expose-v1
+
+`hello.capabilities` 增加 `mobile-expose-v1`，用于将移动端专属端口（默认 `7449`，避开 `7447` `peerPort` 与 `7448` `controlPort`）转发到本机 `0700` 私有目录内的 daemon 移动接入 Unix socket（`<MOBE_HOME>/state/mobile-ingress/mobile.sock`）：
+
+- `mobile-expose` 命令严格接受键 `v`、`op`、`requestId`、`port`（`1024..=65535`）、`target`（必须为清洁绝对 `unix:` 路径且其直接父目录经 `privatefs.ProxyTarget` 校验为本用户 `0700` 非符号链接目录；严禁 `tcp:` target）。
+- `mobile-unexpose` 命令严格接受键 `v`、`op`、`requestId`、`port`（`1024..=65535`）。
+- 响应事件为 `mobile-exposed`（携带 `v`、`event`、`requestId`、`port`、`target`、`proxyProtocol: "v2"`）与 `mobile-unexposed`（携带 `v`、`event`、`requestId`、`port`）。
+- 准入语义：允许在启用 `membership` 时独立运行；拒绝与 `peerPort`、`controlPort` 或普通 `expose` 端口冲突（返回 `PORT_IN_USE`）。对每条已完成 Tailcat PSK WireGuard 握手的入站连接，通过 `inboundPeerKey` 实测对端公钥（失败即 fail-closed 关闭连接），强制写入带 TLV `0xE0` 对端 `nodekey:` 的 PROXY v2 头再转发给本机 Unix socket，由 daemon 移动准入层执行配对与 Bearer 鉴权。`mobile-unexpose` 与 `down` 立即关闭监听及所有已建立连接对。

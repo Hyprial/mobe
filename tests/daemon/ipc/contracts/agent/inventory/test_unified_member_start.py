@@ -426,6 +426,7 @@ def test_strict_resume_failure_preserves_stopped_member_intent(
     response = _wire_af_unix(app, "agent.start", params)
     assert response.get("error", {}).get("code") == ipc_errors.STRICT_RESUME_FAILED, response
     assert response["error"]["data"]["established"] == (None if failure == "unready" else "wrong")
+    assert app.agents.require(owner.actor).last_active_at_ms is None
     if failure == "later-generation":
         assert len(replacement) == 1 and len(apps) == 2
         observed, binding = replacement[0]
@@ -442,6 +443,7 @@ def test_strict_resume_failure_preserves_stopped_member_intent(
     retrying = True
     response = _wire_af_unix(app, "agent.start", params)
     assert response.get("result", {}).get("sessionRef") == prior.session_ref, response
+    assert app.agents.require(owner.actor).last_active_at_ms is not None
     assert apps[-1][0].args == expected.args
     assert apps[-1][0].cwd == prior.cwd
     assert app.desired_state.load().harnesses[0].status == "running"
@@ -651,12 +653,13 @@ def test_member_slot_has_one_owner_during_start_and_after_delayed_release(
     unblock = Event()
     other_entered = Event()
     processes = []
-    original_start = agent_start.start_member
+    member_gate = agent_start.member_start_gate
 
-    def enter(application, agent, launch, create, spec, **kwargs):
-        if spec.name == other_name:
+    def observe_gate(application, member):
+        gate = member_gate(application, member)
+        if member == "editor" and gate.locked():
             other_entered.set()
-        return original_start(application, agent, launch, create, spec, **kwargs)
+        return gate
 
     def launch(spec):
         process = _Process()
@@ -675,7 +678,7 @@ def test_member_slot_has_one_owner_during_start_and_after_delayed_release(
         return next(item for item in app.desired_state.load().lifecycle_resources
                     if item.resource_key == "harness:pi:editor")
 
-    monkeypatch.setattr(agent_start, "start_member", enter)
+    monkeypatch.setattr(agent_start, "member_start_gate", observe_gate)
     lifecycle_host(launch)
     with ThreadPoolExecutor(max_workers=2) as pool:
         first = pool.submit(start, owner.actor)

@@ -313,6 +313,15 @@ export interface RemovalPreview {
   readonly impact: string;
 }
 
+/** 离开组织的预览：本机离开不改 tailnet、没有修订号，确认时以预览的 operationId 防过期。 */
+export interface LeavePreview {
+  readonly operationId: string;
+  readonly devices: readonly string[];
+  readonly tailnet: string;
+  readonly authority: string;
+  readonly impact: string;
+}
+
 /** 一个组织的明细；各字段为 null 时表示来源未提供。 */
 export interface OrgDetail {
   readonly people: readonly OrgPerson[] | null;
@@ -475,8 +484,8 @@ export interface OrgGateway {
   syncContext(): Promise<OrgResult<OrgContextSyncResult>>;
   previewRemoveMember(orgId: string, personId: string): Promise<OrgResult<RemovalPreview>>;
   removeMember(orgId: string, personId: string, revision: number): Promise<OrgResult>;
-  previewLeave(orgId: string): Promise<OrgResult<RemovalPreview>>;
-  leaveOrg(orgId: string, revision: number): Promise<OrgResult>;
+  previewLeave(orgId: string): Promise<OrgResult<LeavePreview>>;
+  leaveOrg(orgId: string, operationId: string): Promise<OrgResult>;
   renameOrg?(orgId: string, name: string): Promise<OrgResult>;
   listTemplates?(): Promise<OrgResult<readonly OrgTemplate[]>>;
   previewImport?(

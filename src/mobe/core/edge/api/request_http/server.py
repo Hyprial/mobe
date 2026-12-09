@@ -72,11 +72,11 @@ from typing import TYPE_CHECKING, Any, Callable, NamedTuple
 from jsonschema import Draft202012Validator, FormatChecker
 
 from mobe import __version__
-from mobe.daemon import daemon_catalog as local_daemon_catalog
 from mobe.kernel import (
     DaemonRequestError,
     RequestPortError,
     canonical_user_uri,
+    daemon_request_declarations,
     daemon_request_once,
     ipc_errors,
 )
@@ -435,7 +435,7 @@ class RequestHttpServer:
     ) -> tuple[CatalogView, dict[str, Any]]:
         request_once = self.request_once if request_once is None else request_once
         last_reason = "EPOCH_INCONSISTENT"
-        local_entries = local_daemon_catalog()["methods"]
+        local_entries = daemon_request_declarations()
         for attempt in range(3):
             try:
                 ping, catalog = self._snapshot(max(3.0, 5.0 - attempt), request_once)

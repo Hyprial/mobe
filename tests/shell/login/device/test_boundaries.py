@@ -2,6 +2,16 @@
 
 Reduced import-probe environments preserve an ambient SYSTEMROOT when present;
 PYTHONPATH selection and deliberate credential/environment omissions are unchanged.
+
+Step 5 L2 (plan ``step5-shortlink-plan.md`` §4.2): the U2b and ALL_PROXY cases
+drove the CLI refresh wrapper, which is gone.  They now refresh through the
+credential port's invite short link with the transport built the way every
+assembly point builds it (``issuer_transport(os.environ)``); the daemon's
+assembly deriving that transport is pinned in
+``tests/daemon/org/invite_short_link/test_assembly.py``.  The discovery 403
+diagnostic is the OIDC client's message, which the port reduces to a fixed
+code, so that case reads the message from ``OidcClient.fetch_endpoints`` and
+checks through the port that nothing is written.
 """
 
 from __future__ import annotations
@@ -15,14 +25,16 @@ from importlib.util import resolve_name
 from pathlib import Path
 import pytest
 from tests.fixtures.network.fake_oidc import FakeOidcConfig, fake_oidc  # noqa: E402
-from mobe.core.app.login.flow import (
-    USER_AGENT,
-    LoginError,
-    credential_path,
-    refresh_access_token,
+from mobe.core.app.login.flow import USER_AGENT
+from mobe.identity import identity_credential_path
+from tests.daemon.identity.invite_short_link.support import (
+    SHORT,
+    JServer,
+    assert_reason,
+    short_link,
 )
+from mobe.kernel import node_owner_or_none
 from mobe.core.app.configuration.identity import (
-    node_owner_or_none,
     resolve_node_owner,
     write_settings_identity,
     write_settings_owner,
@@ -34,7 +46,6 @@ from .support import (
     _ISSUER_LITERAL,
     _SRC_ROOT,
     _home,
-    _profile_for,
     _seed_credential,
 )
 
@@ -170,7 +181,7 @@ def test_t11_daemon_identity_from_settings_without_network_or_credential(
     )
     assert probe.returncode == 0, probe.stderr
     assert resolve_node_owner({"MOBE_OWNER": ""}, mobe_home=home) == "offline-owner"
-    assert not credential_path({"MOBE_HOME": str(home)}, mobe_home=home).exists()
+    assert not identity_credential_path({"MOBE_HOME": str(home)}, mobe_home=home).exists()
 
 
 def test_persisted_reserved_owner_loads_at_startup(tmp_path: Path) -> None:
@@ -242,7 +253,7 @@ def test_t13_no_issuer_literal_outside_default_profile() -> None:
     profile = "mobe/core/app/configuration/network_profile.py"
     for relative in (
         "mobe/core/app/login/flow.py",
-        "mobe/core/app/login/oidc.py",
+        "mobe/core/domain/cells/kinds/user/onboarding/credentials/oidc.py",
         profile,
         "mobe/cli/commands/login/commands.py",
     ):
@@ -256,6 +267,18 @@ def test_t13_no_issuer_literal_outside_default_profile() -> None:
 # -- U2b: every outbound request identifies itself ----------------------------------------
 
 
+def _shorten_through_the_environment(server, home: Path, j: JServer):
+    from mobe.core.app.configuration.network_profile import issuer_transport
+
+    return short_link(
+        home,
+        issuer=server.issuer,
+        endpoint=j.endpoint,
+        client_id="fake-client-id",
+        transport=issuer_transport(os.environ),
+    )
+
+
 def test_u2b_every_request_carries_the_mobe_user_agent(tmp_path: Path) -> None:
     """The Cloudflare edge in front of the real issuer rejects urllib's default
     ``Python-urllib/3.x`` with HTTP 403 (error 1010).  Discovery, device-auth,
@@ -265,13 +288,9 @@ def test_u2b_every_request_carries_the_mobe_user_agent(tmp_path: Path) -> None:
     assert USER_AGENT.startswith("mobe-login/")
     assert "urllib" not in USER_AGENT.lower()
     home = _home(tmp_path)
-    with fake_oidc() as server:
+    with fake_oidc() as server, JServer() as j:
         _seed_credential(home, server.issuer)
-        refresh_access_token(
-            _profile_for(server),
-            environ={"MOBE_HOME": str(home), "MOBE_OWNER": ""},
-            mobe_home=home,
-        )
+        assert_reason(_shorten_through_the_environment(server, home, j), None, short=SHORT)
         records = server.records
     assert {record.path for record in records} >= {
         "/.well-known/openid-configuration",
@@ -288,21 +307,26 @@ def test_u2b_discovery_403_names_the_user_agent_and_writes_nothing(
     the report must say HTTP 403, point at an edge filter and name the
     User-Agent that was sent, instead of a bare DISCOVERY_UNAVAILABLE."""
 
+    from mobe.core.app.configuration.network_profile import issuer_transport
+    from mobe.core.domain.cells.kinds.user.onboarding.credentials.oidc import OidcClient
+    from mobe.identity import AuthProfile, IdentityError
+
     home = _home(tmp_path)
-    with fake_oidc(FakeOidcConfig(discovery_status=403)) as server:
+    with fake_oidc(FakeOidcConfig(discovery_status=403)) as server, JServer() as j:
         target = _seed_credential(home, server.issuer)
         before = target.read_bytes()
-        with pytest.raises(LoginError) as caught:
-            refresh_access_token(
-                _profile_for(server),
-                environ={"MOBE_HOME": str(home), "MOBE_OWNER": ""},
-                mobe_home=home,
+        with pytest.raises(IdentityError) as caught:
+            OidcClient(issuer_transport(os.environ)).fetch_endpoints(
+                AuthProfile(issuer=server.issuer, client_id="fake-client-id"), timeout=10
             )
+        outcome = _shorten_through_the_environment(server, home, j)
     assert caught.value.code == "DISCOVERY_UNAVAILABLE"
     message = str(caught.value)
     assert "HTTP 403" in message
     assert "edge filter" in message
     assert USER_AGENT in message
+    assert_reason(outcome, "SHORT_LINK_ISSUER_UNAVAILABLE")
+    assert j.posted() == []
     assert target.read_bytes() == before
     assert not (home / "settings.json").exists()
 
@@ -322,16 +346,16 @@ def test_all_proxy_only_shell_routes_the_whole_login_through_the_proxy(
     proxy = _ForwardingProxy()
     try:
         monkeypatch.setenv("ALL_PROXY", proxy.url)
-        with fake_oidc() as server:
+        with fake_oidc() as server, JServer() as j:
             _seed_credential(home, server.issuer)
-            access = refresh_access_token(
-                _profile_for(server),
-                environ={"MOBE_HOME": str(home), "MOBE_OWNER": ""},
-                mobe_home=home,
-            )
+            outcome = _shorten_through_the_environment(server, home, j)
+            posted = j.posted()
     finally:
         proxy.close()
-    assert access == "fake-access-token-1"
+    assert_reason(outcome, None, short=SHORT)
+    assert [headers["authorization"] for _p, _b, headers in posted] == [
+        "Bearer fake-access-token-1"
+    ]
     token_polls = [line for line in proxy.seen if line.startswith("POST ") and line.endswith("/api/token")]
     assert len(token_polls) == 1, proxy.seen
     assert any("/.well-known/openid-configuration" in line for line in proxy.seen), proxy.seen

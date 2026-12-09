@@ -1,3 +1,19 @@
+# Decision record (step 4 OIDC client merge, t1rd 2026-12-08, Q2):
+# - issuer_transport is the one rule for the proxy on the way to the issuer.
+#   The CLI refresh assembly and the daemon's three onboarding assembly points
+#   all call it, so a shell that exports only ALL_PROXY reaches the issuer
+#   through that proxy in both processes.  It reads the environment it is
+#   given at call time and takes only the derived HTTPS_PROXY (the issuer is
+#   https); an empty derivation leaves proxy None, so an explicit HTTP(S)_PROXY
+#   still applies through urllib's own environment handler.  It lives here,
+#   outside the login package, because resident code may not import that.
+# Decision record (join landing page retired; owner 2026-12-08 join 清理；t1rd 认可):
+# - ``inviteBaseUrl`` is a retired v2 key.  Every v2 ``profile.json`` written
+#   before this change carries it, so a v2 record is read with it ignored,
+#   unvalidated, through the same retired-key mechanism v1 uses for
+#   ``controlPlane``/``join`` (``_V2_RETIRED_KEYS`` beside
+#   ``_V1_RETIRED_KEYS``).  ``as_record`` no longer writes it.  Files on disk
+#   are not rewritten and there is no migration.
 """Network profiles: **one profile = one ``MOBE_HOME``** (mobe login U1).
 
 A *network profile* is the small, non-secret record that says which overlay
@@ -44,12 +60,14 @@ import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping
+from typing import TYPE_CHECKING, Mapping
 
 from mobe.kernel import configured_mobe_home
 
+if TYPE_CHECKING:
+    from mobe.identity import HttpTransport
+
 __all__ = [
-    "DEFAULT_INVITE_BASE_URL",
     "DEFAULT_PROFILE",
     "NetworkProfile",
     "PROFILE_FILENAME",
@@ -57,6 +75,7 @@ __all__ = [
     "SECRETS_DIRNAME",
     "SOURCE_BUILT_IN",
     "SOURCE_PROFILE_FILE",
+    "issuer_transport",
     "profile_path",
     "read_profile",
     "resolve_profile",
@@ -79,9 +98,6 @@ SOURCE_PROFILE_FILE = "profile.json"
 SOURCE_BUILT_IN = "built-in default"
 """The two ``resolve_profile`` source labels (spec §1.3)."""
 
-DEFAULT_INVITE_BASE_URL = "https://hyprial.ai"
-"""Invite landing-page host (§5.1); the page is live at https://hyprial.ai/join (2026-10-03)."""
-
 
 @dataclass(frozen=True, slots=True)
 class NetworkProfile:
@@ -95,19 +111,11 @@ class NetworkProfile:
     ``client_id`` is the public OIDC client id ``mobe login`` presents to
     that issuer (D-U2-1) — public, not a secret, fine to commit; the
     built-in default carries the mobe client's id below.
-
-    ``invite_base_url`` is the https host of the invite landing page used
-    to render ``https://<host>/join#v2.<payload>`` invite links (tailnet
-    cutover §5.1).  The default is a placeholder — 待运维交付 INVITE_HOST
-    后替换 — and the payload never leaves the fragment, so the host only
-    ever serves static pages.
     """
 
     org: str
     issuer: str
     client_id: str
-    # Placeholder host: replace once operations delivers INVITE_HOST (§5.1).
-    invite_base_url: str = DEFAULT_INVITE_BASE_URL
 
     def as_record(self) -> dict[str, object]:
         """The ``profile.json`` mapping for this profile (schema v2)."""
@@ -117,7 +125,6 @@ class NetworkProfile:
             "org": self.org,
             "issuer": self.issuer,
             "clientId": self.client_id,
-            "inviteBaseUrl": self.invite_base_url,
         }
 
 
@@ -188,7 +195,6 @@ def validate_profile(profile: NetworkProfile, *, source: Path | str) -> None:
     _check_org(profile.org, where)
     _check_https_url(profile.issuer, "issuer", where)
     _check_client_id(profile.client_id, where)
-    _check_https_url(profile.invite_base_url, "inviteBaseUrl", where)
 
 
 def write_profile(
@@ -221,9 +227,7 @@ def write_profile(
 
 
 _TOP_LEVEL_KEYS = frozenset({"version", "org", "issuer", "clientId"})
-#: Optional v2-only key: the invite landing page's https base URL (§5.1).
-#: A v1 record never carried it; a v2 record may omit it (default applies).
-_V2_OPTIONAL_KEYS = frozenset({"inviteBaseUrl"})
+_V2_RETIRED_KEYS = frozenset({"inviteBaseUrl"})
 #: Retired v1-only fields.  A v1 record carrying them is read with these
 #: ignored (the cutover made them dead weight); a v2 record carrying them is
 #: rejected like any other unknown key.
@@ -286,7 +290,7 @@ def _profile_from_record(
     if version == 1:
         known |= _V1_RETIRED_KEYS
     else:
-        known |= _V2_OPTIONAL_KEYS
+        known |= _V2_RETIRED_KEYS
     unknown = sorted(set(record) - known)
     if unknown:
         raise ValueError(
@@ -297,9 +301,6 @@ def _profile_from_record(
         org=record.get("org"),  # type: ignore[arg-type]
         issuer=record.get("issuer"),  # type: ignore[arg-type]
         client_id=record.get("clientId"),  # type: ignore[arg-type]
-        invite_base_url=record.get(  # type: ignore[arg-type]
-            "inviteBaseUrl", DEFAULT_INVITE_BASE_URL
-        ),
     )
     validate_profile(profile, source=path)
     return profile
@@ -360,3 +361,12 @@ def _check_https_url(value: object, field: str, where: str) -> None:
             f"{where}: {field} must not contain a query or fragment; "
             f"got {value!r}"
         )
+
+
+def issuer_transport(environ: Mapping[str, str]) -> HttpTransport:
+    """The issuer transport for ``environ``: its derived HTTPS proxy, or none."""
+
+    from mobe.identity import HttpTransport, derived_proxy_environment
+
+    proxy = derived_proxy_environment(environ).get("HTTPS_PROXY")
+    return HttpTransport(proxy=proxy or None)

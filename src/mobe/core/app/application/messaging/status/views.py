@@ -1,8 +1,7 @@
 """Operator status views: ps/top/targets/hosts/org/whoami projections.
 
-Decision (UA2, 2026-11-18): ``targets`` lists ``user:<owner>`` with status
-``user-agent`` while this node holds the owner's user agent (a message to it
-is queued and recorded here); user agent addresses stay hidden (UA1b).
+The user target inventory reads local inbox availability. Agent directory
+requests also consult worker state and the organization directory.
 
 Decision (T1b, 2026-11-21): ``top`` keeps reading the link service's window
 fields (``capacityW``, ``outboundInFlight``) through ``link_top_fields``, a
@@ -31,13 +30,14 @@ from mobe.identity import (
 from mobe.kernel import (
     TARGET_KIND_AGENT,
     TARGET_KIND_HOST,
+    TARGET_KIND_USER,
+    canonical_user_uri,
     parse_agent_uri,
 )
 from mobe.core.edge.api.ipc.ipc_stats  import ipc_stats_payload
 from mobe.core.app.operations.top  import build_top_snapshot
 from mobe.core.domain.cells.user_agent.runtime import (
     listed_agents,
-    user_agent_status,
     without_user_agents,
 )
 if TYPE_CHECKING:
@@ -350,7 +350,6 @@ class _StatusViewsMixin:
                     "isolation": self._network_isolation_status(),
                 },
                 "duplicateInstance": self._duplicate_instance_payload(),
-                "userAgent": user_agent_status(self, local_agents),
                 "maintenance": self._maintenance_watchdog.status(),
                 "storageHealth": self._storage_health_status(),
                 "orphanPersistence": (
@@ -360,7 +359,6 @@ class _StatusViewsMixin:
                 ),
                 "forwarding": self._forwarding_status_json(),
                 "tailnet": self._tailnet_status_json(),
-                "workerProxy": self._worker_proxy_status_json(),
                 "workflowWorkerCleanup": {
                     "attention": self._workflow_cleanup_attention_snapshot()
                 },
@@ -647,42 +645,37 @@ class _StatusViewsMixin:
         ).to_json()
 
     def _ipc_targets(self, params) -> Any:
-        with self._worker_status_snapshot():
-            kind = params.get("kind")
-            if kind is not None and kind not in DELIVERABLE_TARGET_KINDS:
-                raise DaemonRequestError(
-                    ipc_errors.INVALID_ARGUMENT,
-                    "kind must be agent or user",
-                )
-            from mobe.core.domain.cells.user_agent.local_target import own_user_target_rows
-            from mobe.core.domain.cells.user_agent.naming import is_user_agent, is_user_agent_address
+        kind = params.get("kind")
+        if kind is not None and kind not in DELIVERABLE_TARGET_KINDS:
+            raise DaemonRequestError(
+                ipc_errors.INVALID_ARGUMENT,
+                "kind must be agent or user",
+            )
+        from mobe.core.domain.cells.user_agent.naming import is_user_agent, is_user_agent_address
 
-            rows: dict[str, JsonObject] = {}
-            local_agents = {agent.uri: agent for agent in self.agents.list()}
-            # Agent rows are a projection of the same canonical snapshot top
-            # consumes. A registered but stopped actor remains visible as
-            # offline; an interactive/MCP actor has processState=n/a in the
-            # source snapshot instead of being invented as a stopped process.
-            for actor_status in self._actor_status_snapshot():
-                actor = str(actor_status["actor"])
-                if is_user_agent_address(actor) or is_user_agent(local_agents.get(actor)):
-                    continue
-                rows[actor] = {
-                    "targetKind": TARGET_KIND_AGENT,
-                    "targetUri": actor,
-                    "actor": actor,
-                    "status": actor_status["status"],
-                    "deliverable": True,
-                }
-                agent = local_agents.get(actor)
-                if agent is not None:
-                    rows[actor].update(
-                        hosted=agent.hosted_by is not None,
-                        hostedBy=agent.hosted_by,
-                        agentId=agent.to_json()["agentId"],
-                        displayName=agent.display,
-                    )
-            if kind in (None, TARGET_KIND_AGENT):
+        rows: dict[str, JsonObject] = {}
+        if kind in (None, TARGET_KIND_AGENT):
+            with self._worker_status_snapshot():
+                local_agents = {agent.uri: agent for agent in self.agents.list()}
+                for actor_status in self._actor_status_snapshot():
+                    actor = str(actor_status["actor"])
+                    if is_user_agent_address(actor) or is_user_agent(local_agents.get(actor)):
+                        continue
+                    rows[actor] = {
+                        "targetKind": TARGET_KIND_AGENT,
+                        "targetUri": actor,
+                        "actor": actor,
+                        "status": actor_status["status"],
+                        "deliverable": True,
+                    }
+                    agent = local_agents.get(actor)
+                    if agent is not None:
+                        rows[actor].update(
+                            hosted=agent.hosted_by is not None,
+                            hostedBy=agent.hosted_by,
+                            agentId=agent.to_json()["agentId"],
+                            displayName=agent.display,
+                        )
                 from mobe.core.domain.cells.kinds.org.network.member_agents import chat_directory_for_app
 
                 chat_directory = chat_directory_for_app(self)
@@ -695,30 +688,37 @@ class _StatusViewsMixin:
                                 rows[uri][field] = row[field]
                     else:
                         rows[uri] = row
-            rows.update(own_user_target_rows(self))
-            targets = [rows[uri] for uri in sorted(rows)]
-            if kind is not None:
-                targets = [item for item in targets if item["targetKind"] == kind]
-            caller = self._visibility_caller(params)
-            if caller is not None and caller.hosted:
-                # AT09 (card 358): a hosted visitor without a grant sees
-                # only itself, and a withdrawal takes effect on the next
-                # call because the ledger is read here, not cached.
-                targets = visible_targets(
-                    targets,
-                    caller=caller,
-                    grants=self._visibility_grants(caller.uri),
-                )
-            return {
-                "targets": targets,
-                **(
-                    {"orgDirectoryStatus": chat_directory["orgDirectoryStatus"]}
-                    if kind in (None, TARGET_KIND_AGENT)
-                    and chat_directory["orgDirectoryStatus"]
-                    and (caller is None or not caller.hosted)
-                    else {}
-                ),
-            }
+        if kind in (None, TARGET_KIND_USER) and self._local_delivery is not None:
+            uid = self._bound_inbox_uid()
+            if uid is not None:
+                target = canonical_user_uri(uid)
+                rows[target] = {
+                    "targetKind": TARGET_KIND_USER,
+                    "targetUri": target,
+                    "actor": target,
+                    "status": "local-inbox",
+                    "deliverable": True,
+                }
+        targets = [rows[uri] for uri in sorted(rows)]
+        if kind is not None:
+            targets = [item for item in targets if item["targetKind"] == kind]
+        caller = self._visibility_caller(params)
+        if caller is not None and caller.hosted:
+            targets = visible_targets(
+                targets,
+                caller=caller,
+                grants=self._visibility_grants(caller.uri),
+            )
+        return {
+            "targets": targets,
+            **(
+                {"orgDirectoryStatus": chat_directory["orgDirectoryStatus"]}
+                if kind in (None, TARGET_KIND_AGENT)
+                and chat_directory["orgDirectoryStatus"]
+                and (caller is None or not caller.hosted)
+                else {}
+            ),
+        }
 
     def _ipc_hosts(self, params) -> Any:
         with self._worker_status_snapshot():

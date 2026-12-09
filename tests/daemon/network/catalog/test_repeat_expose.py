@@ -20,6 +20,7 @@ from mobe.core.domain.cells.service_grants.enforcement.wiring import mark_stale
 from mobe.identity import directory_device_path
 from mobe.kernel import AdmissionResult, DaemonRequestError
 from tests.daemon.service_connect.support import ManualScheduler
+from tests.daemon.service_grants.binding import bound_grantor, pin_account
 from tests.daemon.service_grants.enforcement._support import ALICE_NODE, BOB_NODE, ORG, PORT, peer_key
 from tests.daemon.service_grants.enforcement.test_derive_admission import NOW_MS, _roster, _row
 from tests.daemon.service_grants.fixes.test_reader_hardening import _GrantDocumentFacade
@@ -123,6 +124,8 @@ def test_repeat_expose_preserves_admission_through_recalculation_and_revoke(
     forwarding, monkeypatch, record_property,
 ):
     host, controller = forwarding
+    pin_account(host.mobe_home, ALICE_NODE.owner)
+    host._bound_grantor = bound_grantor(host.mobe_home, ALICE_NODE.owner)
     fs = _Directory(owner=host.owner)
     fs.create_space(ORG, space_id="space-group-acme")
     host._orgfs_runtime = SimpleNamespace(facade=fs)

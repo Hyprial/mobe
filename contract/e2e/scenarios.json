@@ -285,15 +285,16 @@
       "executable": true,
       "real_environment_required": false,
       "assertions": [
-        "isolated uv install boots a live daemon from the complete v0.5.1 source tree, changing only its synthetic version stamp",
+        "isolated uv install boots a live daemon from the complete v0.5.5.5 source tree, changing only its synthetic version stamp",
         "the installed public registry retains each original agent_id across URI migration and supplies current canonical entity addresses independently of session telemetry",
         "configured adapters online and recorded in desired state",
         "interactive session registers and is visible",
         "mobe upgrade resolves the v0.4.0 tag, reports its exact commit, and automatically restarts the running deployment",
         "on the upgraded deployment, explicit updateTrack resolves the movable stable tag as a daemon-quiet no-op and a missing track tag fails UPGRADE_CHECK_FAILED without fallback",
         "upgrade reports the old and fresh daemon PID plus package version before and after restart",
+        "under an isolated HOME only the supervisor's service-account-home-mismatch refusal after a completed upgrade records the automatic restart as BLOCKED (KP-237); the runner then restarts the daemon itself and the overall verdict is BLOCKED, never PASS",
         "connectors recover online with fresh worker PIDs after the upgrade",
-        "interactive session re-registers as a fresh generation on the upgraded daemon",
+        "the session agent starts again on the upgraded daemon under a fresh daemon-minted session with the same id address",
         "in-flight messages survive with stable messageId, fresh deliveryId, FIFO, and no replay after ack"
       ],
       "covers": [
@@ -625,7 +626,7 @@
       "real_environment_required": false,
       "assertions": [
         "two disposable daemons use only loopback endpoints: no discovery, no gossip, no host tailscale, DERP pinned to the local labrelay",
-        "org create publishes the owner's device; org invite returns the https link; org join from stdin runs the full bootstrap and reports org=group-demo",
+        "org create publishes the owner's device; org invite returns the mobe://join link; org join from stdin runs the full bootstrap and reports org=group-demo",
         "both nodes' org network directories converge to exactly the two devices",
         "orgfs documents replicate in both directions within bounded time",
         "bob's forwarding endpoints are sidecar-mapped tcp/127.0.0.1 ports his session dials, and alice's Zenoh listener never appears in bob's connect set",
@@ -821,6 +822,9 @@
         "revocation closes held and fresh connections and withdraws Bob's provider and service with event evidence",
         "members grants admit and then deny Carol through her manual protected service route",
         "unexpose revokes every grant for the port and restarting only Bob preserves the received entry and provider records",
+        "a model-gateway grant gives Bob one key-less managed provider in his isolated Magpie whose turns reach the synthetic upstream through Alice's Magpie",
+        "renewal, Bob's restart, revocation and expiry keep or withdraw that provider as the grant says, and the upstream key stays out of mobe state",
+        "a missing MOBE_E2E_MAGPIE blocks only the model-gateway phases",
         "bounded phases record PASS, FAIL, or BLOCKED with structured diagnostics and verified daemon teardown"
       ],
       "covers": [
@@ -846,7 +850,11 @@
         "src/mobe/cli/commands/login/**",
         "src/mobe/cli/commands/org/member/**",
         "sidecar/mobe-tailcat/internal/labrelay/**",
-        "tests/tooling/ci/runner/test_service_grant_e2e.py"
+        "tests/tooling/ci/runner/test_service_grant_e2e.py",
+        "contract/e2e/_model_gateway_fixture.py",
+        "contract/e2e/run-service-grant-model-smoke.py",
+        "src/mobe/core/edge/adapters/provider/magpie/grants.py",
+        "tests/tooling/ci/runner/test_service_grant_model_e2e.py"
       ]
     }
   ],

@@ -42,7 +42,8 @@ from mobe.core.app.processes.shutdown_stall  import (
     register_stall_signal,
     stall_dump_path,
 )
-from mobe.core.app.configuration.ownership  import DaemonOwnershipBusy, DaemonStateOwnershipFence
+from mobe.core.app.configuration.ownership import DaemonStateOwnershipFence
+from mobe.kernel import DaemonOwnershipBusy
 from mobe.kernel import (
     TEARDOWN_BUDGETED_SECONDS,
 )
@@ -51,6 +52,10 @@ if TYPE_CHECKING:
 
 from mobe.core.app.application.netendpoints.endpoints import (
     _lock_wait_timeout,
+)
+from mobe.core.edge.api import (
+    create_mobile_admission_server,
+    desired_mobile_exposure_for_app,
 )
 from mobe.core.edge.api.ipc.params import (
     JsonObject,
@@ -240,7 +245,6 @@ class _StartupMixin:
                 self._migrate_logs_at_startup()
             except Exception as error:  # noqa: BLE001 - startup must continue
                 self._warn_log_migration_failure(error)
-            self._warn_if_worker_proxy_absent()
             from mobe.core.app.onboarding.lifecycle.user_cell import recover_login_cell
             from mobe.identity import OIDC_IDENTITY_MODE, IdentitySnapshot
 
@@ -273,6 +277,7 @@ class _StartupMixin:
             # an unconfigured daemon owns no service threads or polling work.
             step(self._start_service_connect, DaemonStartupPhase.SERVICE_CONNECT)
             step(self._start_server, DaemonStartupPhase.IPC_SERVER)
+            self._start_mobile_admission()
             # daemon.json now means "serving", not "restored": it is written
             # at the phase-① boundary -- socket bound, accept about to run,
             # ping answerable -- so the CLI can key its readiness probe on it
@@ -308,6 +313,8 @@ class _StartupMixin:
             if identity_transaction_stream is not None:
                 identity_transaction_stream.close()
                 identity_transaction_stream = None
+            if endpoint := getattr(self, "_owner_device_endpoint", None):
+                endpoint.restore_selected()
             self._serve()
             # A restore step that escapes its own recovery must still fail the
             # daemon, as it did when restore ran inline -- just through the
@@ -538,65 +545,6 @@ class _StartupMixin:
                 detail="run `mobe daemon upgrade` or `mobe doctor --fix`",
             )
 
-    def _warn_if_worker_proxy_absent(self) -> None:
-        """One warning when model-vendor workers will connect directly.
-
-        The 2026-09-25 incident was a restart from a shell with no usable
-        proxy: nothing said so, and it took a 40-minute hung worker to find
-        out.  This is the cheap half of noticing -- a fact about the
-        configuration read at startup, with no network probe.  A damaged
-        setting is reported too, because every worker launch will now fail
-        on it.
-        """
-
-        from mobe.identity import (
-            WORKER_PROXY_SETTINGS_KEY,
-            WorkerProxyError,
-            ambient_proxy_absent,
-            read_worker_proxy,
-        )
-
-        try:
-            setting = read_worker_proxy(self.mobe_home)
-        except WorkerProxyError as error:
-            self._log(
-                "warn",
-                "daemon",
-                "daemon.proxy.settings_invalid",
-                code=error.code,
-                detail=str(error),
-            )
-            return
-        if ambient_proxy_absent(setting, os.environ):
-            self._log(
-                "warn",
-                "daemon",
-                "daemon.proxy.absent",
-                detail=(
-                    f"no {WORKER_PROXY_SETTINGS_KEY} setting and no "
-                    "HTTP(S)_PROXY/ALL_PROXY in the daemon environment: "
-                    "model-vendor workers will connect directly"
-                ),
-            )
-
-    def _worker_proxy_status_json(self) -> dict[str, object]:
-        """``workerProxy`` for status/ps: what the NEXT worker launch uses.
-
-        Read at request time, like the launch itself, so it never shows a
-        value the daemon cached at startup.  A damaged setting is reported,
-        not raised: ``ps`` must stay answerable while it is broken.
-        """
-
-        from mobe.identity import WorkerProxyError, read_worker_proxy
-
-        try:
-            setting = read_worker_proxy(self.mobe_home)
-        except WorkerProxyError as error:
-            return {"configured": False, "error": error.code, "detail": str(error)}
-        if setting is None:
-            return {"configured": False}
-        return {"configured": True, **setting.to_json()}
-
     def _warn_log_migration_failure(self, error: Exception) -> None:
         detail = str(error) or type(error).__name__
         print(
@@ -707,6 +655,39 @@ class _StartupMixin:
                 "one has not finished shutting down"
             ) from error
         self._lock_stream = fence.detach()
+
+    def _start_mobile_admission(self) -> None:
+        if getattr(self, "_mobile_admission_server", None) is not None:
+            return
+        server = create_mobile_admission_server(self, log=self._log)
+        try:
+            started = server.start()
+        except OSError as error:
+            self._log(
+                "warn", "daemon", "mobile.admission.start_failed", reason=type(error).__name__
+            )
+            return
+        if started:
+            self._mobile_admission_server = server
+            desired = desired_mobile_exposure_for_app(self)
+            supervisor = getattr(self, "_forwarding_supervisor", None)
+            if (
+                desired is not None
+                and supervisor is not None
+                and getattr(supervisor, "state", None) == "running"
+                and getattr(supervisor, "mobile_expose_capable", False) is True
+            ):
+                mobile_port, mobile_target = desired
+                try:
+                    supervisor.mobile_expose(mobile_port, mobile_target)
+                except Exception as error:
+                    self._log(
+                        "warn",
+                        "daemon",
+                        "mobile.admission.expose_failed",
+                        port=mobile_port,
+                        reason=type(error).__name__,
+                    )
 
     def _start_database_health(self) -> None:
         from mobe.core.app.lifecycle.health.database import DatabaseHealth

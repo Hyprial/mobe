@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from mobe.core.edge.adapters.platform import mail
-from mobe.core.edge.adapters.platform.contracts import AdapterInstanceRef, CustodyReceipt
+from mobe.core.runtime.ports.platform import AdapterInstanceRef, CustodyReceipt
 
 
 def _instance(*, instance_id: str = "mail-1", generation: int = 3) -> AdapterInstanceRef:

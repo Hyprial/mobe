@@ -9,17 +9,7 @@
 - The assertions cover served ready/catalog identity, browser session framing,
   a real agent read, a real message read, org refresh and an upstream request id.
 
- * Decision record (UA1f, 2026-11-18; PR 2941 second review)
-- The daemon creates the owner's user agent (mobe-user) on its own thread
-  after start, but agent.list hides it unless the request sets
-  includeUserAgent: true. The GUI agent read sends no such flag, so the agent
-  list of this owner, who created no agents, stays exactly [] and the
-  assertion also guards that default.
-- That guard holds only once the user agent exists: before it does, [] proves
-  nothing. ps is not HTTP exposed and daemon.status has a closed three-key
-  result, so the test waits through the existing agent.list route with
-  includeUserAgent: true (bounded, USER_AGENT_SETTLE_MS) for the marked row,
-  and only then reads the default list.
+ * Load the installed registry before daemon startup so both clients observe the same saved owner agent.
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -29,6 +19,7 @@ import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promise
 import { createServer, request as httpRequest, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
+import { DatabaseSync } from 'node:sqlite';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -40,8 +31,8 @@ import { HOST_TEST_TIMEOUT_MS, startPythonHost, type PythonHostOptions } from '.
 vi.setConfig({ testTimeout: HOST_TEST_TIMEOUT_MS });
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
-const OWNER = 'm1-real-owner';
-const NODE = 'm1-real-node';
+const OWNER = 'z2-owner@example.test';
+const NODE = 'z2-node';
 const ACTOR = `user:${OWNER}`;
 const GRANT = 'm1-real-launch-grant-'.padEnd(64, 'r');
 const cleanups: Array<() => Promise<void>> = [];
@@ -52,22 +43,6 @@ afterEach(async () => {
 
 function delay(milliseconds: number): Promise<void> {
   return new Promise((resolveDelay) => setTimeout(resolveDelay, milliseconds));
-}
-
-const USER_AGENT_SETTLE_MS = 30_000;
-
-async function waitForUserAgent(origin: string, headers: Record<string, string>): Promise<void> {
-  const deadline = Date.now() + USER_AGENT_SETTLE_MS;
-  let last: unknown = null;
-  while (Date.now() < deadline) {
-    const listed = await call(origin, '/daemon/request/agent.list', 'POST',
-      { includeUserAgent: true }, headers);
-    last = listed.json;
-    const result = listed.json.result as { agents?: Array<Record<string, unknown>> } | undefined;
-    if (listed.status === 200 && result?.agents?.some((row) => row.userAgent === true)) return;
-    await delay(200);
-  }
-  throw new Error(`the daemon never reported its user agent: ${JSON.stringify(last)}`);
 }
 
 function cleanEnvironment(root: string): NodeJS.ProcessEnv {
@@ -177,6 +152,12 @@ async function startRealServices(): Promise<{ readonly endpoint: string; readonl
   cleanups.push(() => rm(root, { recursive: true, force: true }));
   for (const name of ['home', 'state', 'user', 'runtime']) {
     await mkdir(join(root, name), { recursive: true, mode: 0o700 });
+  }
+  const registry = new DatabaseSync(join(root, 'state', 'agents.sqlite3'));
+  try {
+    registry.exec(await readFile(join(REPO_ROOT, 'tests/fixtures/user_cell/uc01/owner-agent.sql'), 'utf8'));
+  } finally {
+    registry.close();
   }
   await writeFile(join(root, 'home', 'settings.json'), JSON.stringify({ version: 1, owner: OWNER }));
   const configPath = join(root, 'request-http.json');
@@ -433,8 +414,11 @@ describe('real isolated daemon loopback', () => {
     expect(rawRead.status).toBe(200);
     expect(rawRead.json).toMatchObject({ method: 'agent.list', dispatch: 'dispatched' });
     expect(rawRead.json.requestId).toMatch(/^http-/);
+    const oldClient = await call(origin, '/daemon/request/agent.list', 'POST',
+      { includeUserAgent: true }, authenticated);
+    expect(oldClient.status).toBe(200);
+    expect(oldClient.json.result).toEqual(rawRead.json.result);
 
-    await waitForUserAgent(origin, authenticated);
     const capabilities = createConnectedGuiCapabilities(bootstrap.connection);
     await expect(capabilities.agents?.list?.()).resolves.toEqual([]);
     await expect(capabilities.messageRead?.query('outbox')).resolves.toEqual([]);

@@ -12,7 +12,7 @@ def test_image_builds_current_linux_sidecar_and_labrelay():
     runner = load_runner()
     text = (runner.ROOT / "contract/e2e/docker/Dockerfile").read_text()
     assert "COPY sidecar/mobe-tailcat" in text
-    assert "golang:1.27.1" in text
+    assert "golang:1.27.4" in text
     assert "./cmd/mobe-tailcat-labrelay" in text
     assert "./cmd/mobe-tailcat" in text
     assert "CGO_ENABLED=0" in text
@@ -67,7 +67,7 @@ def test_org_invite_join_uses_public_lifecycle_and_stdin_only(monkeypatch):
     runner = load_runner()
     space = "fixture-space"
     name = "group-e2e001-fixture"
-    invite = "https://fixture.invalid/invite?token=EPHEMERAL_TEST_TOKEN"
+    invite = "mobe://join#v2.EPHEMERAL_TEST_TOKEN"
     actor = f"agent:e2e:{runner.NODES[1]}:a.aaaaaaaaaaaaaaaaaaaaaaaaaa"
     monkeypatch.setattr(runner, "_ORG_NAMES", {space: name}, raising=False)
     calls = []

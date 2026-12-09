@@ -60,6 +60,7 @@ import json
 import subprocess
 import sysconfig
 import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -259,16 +260,6 @@ _STARTUP_EVENT_EXCLUSIONS: dict[str, str] = {
         "teardown; it names a stall and points at a stack dump, not a startup "
         "failure cause"
     ),
-    "daemon.proxy.absent": (
-        "a one-line advisory that the daemon has no workerProxy setting and no "
-        "proxy in its environment, so model-vendor workers will connect "
-        "directly; startup continues and nothing has failed"
-    ),
-    "daemon.proxy.settings_invalid": (
-        "the workerProxy section of settings.json could not be read; startup "
-        "continues, and each worker launch that needs the setting fails loudly "
-        "with the named error instead"
-    ),
     "daemon.interactive_route.not_advertised": (
         "one pre-canonical interactive session keeps receiving but is not "
         "advertised; a per-route downgrade, non-fatal"
@@ -279,6 +270,14 @@ _STARTUP_EVENT_EXCLUSIONS: dict[str, str] = {
     "logs.migration_failed": (
         "log archival failed and startup continues; a human-readable WARNING "
         "already goes to stderr from _warn_log_migration_failure"
+    ),
+    "mobile.admission.expose_failed": (
+        "replaying a persisted mobile exposure on the forwarding sidecar during "
+        "startup is additive and best-effort: failure is logged and startup continues"
+    ),
+    "mobile.admission.start_failed": (
+        "the mobile admission listener is additive and best-effort: startup "
+        "logs the bind failure and continues without interrupting daemon startup"
     ),
     "org.context.publish_failed": (
         "the org-context mesh announcement failed; startup continues and the "
@@ -772,6 +771,7 @@ def test_service_connect_construction_failure_is_a_named_startup_phase(
         "_require_orgfs_runtime",
         lambda: (_ for _ in ()).throw(TypeError("synthetic state.load mismatch")),
     )
+    before = {thread.ident for thread in threading.enumerate()}
 
     with pytest.raises(TypeError, match="synthetic state.load mismatch"):
         app.run()
@@ -779,6 +779,13 @@ def test_service_connect_construction_failure_is_a_named_startup_phase(
     assert _stderr_envelopes(capsys) == [
         {"event": "daemon.start.failed", "phase": "service-connect"}
     ]
+    assert [
+        thread.name
+        for thread in threading.enumerate()
+        if thread.name == "service-connect-scheduler"
+        and thread.is_alive()
+        and thread.ident not in before
+    ] == []
 
 
 def test_restore_failure_mirrors_envelope_and_keeps_detail_in_the_structured_log(

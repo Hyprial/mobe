@@ -1,5 +1,7 @@
 """Schemas for the service manager's actual response shapes."""
 
+from mobe.kernel import EXPOSURE_KINDS
+
 
 def obj(properties):
     return {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}
@@ -24,13 +26,17 @@ ROW = obj({
     "state": {"enum": ["failed", "listening"]}, "errorCode": NSTR,
 })
 REGISTRY = obj({"source": STR, "spaceId": NSTR, "owner": NSTR, "error": NSTR})
-GRANT_ENDPOINT = obj({
+_ENDPOINT_FIELDS = obj({
     "deviceId": STR,
     "port": {"type": "integer", "minimum": 1, "maximum": 65535},
     "name": NSTR,
     "protocol": {"enum": ["tcp", "http"]},
     "note": NSTR,
 })
+GRANT_ENDPOINT = {
+    **_ENDPOINT_FIELDS,
+    "properties": {**_ENDPOINT_FIELDS["properties"], "kind": {"enum": sorted(EXPOSURE_KINDS)}},
+}
 GRANT_RECIPIENT = {
     "anyOf": [
         {"const": "@members"},

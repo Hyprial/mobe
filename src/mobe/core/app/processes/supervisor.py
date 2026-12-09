@@ -256,6 +256,13 @@ class ManagedHarnessRuntime:
 
         return self._facade.steer(envelope, timeout=timeout)
 
+    def confirm_member_observation(
+        self, harness: str, name: str, member: str | None = None, *, timeout: float
+    ) -> None:
+        self._facade.confirm_member_observation(
+            harness, name, member, timeout=timeout
+        )
+
     def wait_ready(self, harness: str, name: str, timeout: float) -> bool:
         return self._facade.wait_ready(harness, name, timeout)
 

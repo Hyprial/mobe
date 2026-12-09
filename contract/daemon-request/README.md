@@ -98,6 +98,16 @@ reply. The command may still run or already have made changes. Check the
 operation's current state before deciding whether to submit it again.
 `ORG_ACTOR_TIMEOUT` is part of the frozen IPC error code set (负责人 2026-12-05 批准).
 
+### Model-gateway exposure with a PROXY preface
+
+`network.expose` returns `MODEL_GATEWAY_PROXY_UNSUPPORTED` when `kind` is
+`model-gateway` and `proxyProtocol` is `v2`, including when `proxyProtocol` is
+omitted and takes its `v2` default. The refusal comes before the forwarding
+sidecar is called, so nothing is exposed and no exposure record is written.
+Retry with `proxyProtocol: "none"`. The error carries no data.
+`MODEL_GATEWAY_PROXY_UNSUPPORTED` is part of the frozen IPC error code set
+(owner 2026-12-08 批准).
+
 ### Missing Agent runtime executable
 
 `agent.start` returns `HARNESS_BINARY_MISSING` when a fresh Claude, Codex or Pi
@@ -573,6 +583,15 @@ parked while the daemon starts serving is answered by the serving daemon. For an
 other operation, and on a serving daemon, the parameter is ignored and the call
 answers at once. The parameter exists on the daemon's own wire only: it is
 `x-mobe-http-forbidden`, so the HTTP projection does not accept it.
+
+`user.provider.login.status` takes the same kind of optional `waitSeconds` (0 to
+900, `x-mobe-http-forbidden`) for a subscription sign-in. The daemon parks the
+read and answers at a terminal state (`done`, `failed`, `canceled`), when
+`verificationUrl` or `userCode` differs from the start of the wait, or when the
+seconds run out, with the current flow. For both methods the IPC server keeps
+the request open for `waitSeconds` + 15 seconds; a sign-in status wait also ends
+when its client disconnects. The method table is in
+`contract/identity/provider-key-methods.md`.
 
 `until: serving` is refused with `IDENTITY_CONFLICT` by a daemon that already has an
 account (including one whose owner comes from the environment), with

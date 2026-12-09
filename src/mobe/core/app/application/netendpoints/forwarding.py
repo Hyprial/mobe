@@ -37,6 +37,7 @@ from mobe.core.app.bootstrap.discovery  import (
     ForwardingEndpoints,
     merge_endpoints,
 )
+from mobe.core.edge.api import desired_mobile_exposure_for_app
 from mobe.core.edge.services.forwarding  import (
     ForwardingSidecarError,
     ForwardingSidecarSupervisor,
@@ -48,7 +49,7 @@ from mobe.core.edge.services.forwarding.slots import (
     slot_transport,
 )
 if TYPE_CHECKING:
-    pass
+    from mobe.core.runtime.ports import SpaceAdmissionSnapshot
 
 
 
@@ -107,11 +108,13 @@ class _ForwardingOpsMixin:
             actor_host=self._actor_hosts.host_for("forwarding-supervisor"),
             own_io=True,
             desired_exposures=self._exposure_store.list,
+            desired_mobile_exposure=lambda: desired_mobile_exposure_for_app(self),
             slots=lambda: slot_store_for_app(self).endpoints(),
             slot_transport=slot_transport(),
             on_slots_reported=lambda ids: record_tcp_slot_ports(self, ids),
             up_slots=lambda: slot_store_for_app(self).specs(),
             on_installed=getattr(self, "_service_admission_installed", None),
+            admission_source=getattr(self, "_serve_org_admission", None),
         )
         self._forwarding_supervisor = supervisor
         supervisor.ensure_started()
@@ -166,6 +169,25 @@ class _ForwardingOpsMixin:
                 **event,
             )
 
+    def _serve_org_admission(self, tailnet_id: str, space_id: str, requester: str) -> dict[str, object] | None:
+        from .org_admission import serve_org_admission
+
+        return serve_org_admission(self, tailnet_id, space_id, requester)
+
+    def refresh_org_admission(self, directory_id: str, space_id: str) -> SpaceAdmissionSnapshot:
+        from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
+
+        from .org_admission import refresh_org_admission
+
+        try:
+            return refresh_org_admission(self, directory_id, space_id)
+        except ForwardingSidecarError as error:
+            raise OrgFsError("unavailable", {
+                "reason": "admission-authority-unavailable", "sidecarCode": error.code,
+            }) from error
+        except TimeoutError as error:
+            raise OrgFsError("unavailable", {"reason": "admission-authority-unavailable"}) from error
+
     def _warn_rejected_exposures(self) -> None:
         """Say out loud which persisted exposures will not be served.
 
@@ -195,6 +217,67 @@ class _ForwardingOpsMixin:
         if self._forwarding_supervisor is not None:
             return self._forwarding_supervisor.endpoints()
         return self._forwarding_discovery
+
+    def mobile_forwarding_server_public(self) -> str | None:
+        sup = self._forwarding_supervisor
+        if sup is None or getattr(sup, "state", None) != "running":
+            return None
+        fn = getattr(sup, "endpoints", None)
+        pub = getattr(getattr(fn() if callable(fn) else None, "controller", None), "server_public", None)
+        return pub if isinstance(pub, str) and len(pub) == 72 and pub.startswith("nodekey:") and all(c in "0123456789abcdef" for c in pub[8:]) else None
+
+    def mobile_forwarding_intro(self) -> tuple[str, str] | None:
+        pub = self.mobile_forwarding_server_public()
+        if pub is None:
+            return None
+        fn = getattr(self._forwarding_supervisor, "endpoints", None)
+        live = getattr(getattr(fn() if callable(fn) else None, "controller", None), "live_address", None)
+        addr = live() if callable(live) else None
+        return (addr, pub) if isinstance(addr, str) and addr.startswith("tc") and len(addr) > 2 and all(c.isalnum() or c in "_-" for c in addr[2:]) else None
+
+    def mobile_expose(
+        self, port: int, target: str, *, unexpose_previous: bool = False
+    ) -> None:
+        sup = self._forwarding_supervisor
+        if sup is None or getattr(sup, "state", None) != "running":
+            raise ForwardingSidecarError(
+                "forwarding sidecar is not ready", code="FORWARDING_UNAVAILABLE"
+            )
+        fn = getattr(sup, "endpoints", None)
+        if (fn() if callable(fn) else None) is None:
+            raise ForwardingSidecarError(
+                "forwarding sidecar is not ready", code="FORWARDING_UNAVAILABLE"
+            )
+        if getattr(sup, "mobile_expose_capable", False) is not True:
+            raise ForwardingSidecarError(
+                "forwarding sidecar does not advertise mobile-expose-v1",
+                code="SIDECAR_EXPOSE_UNSUPPORTED",
+            )
+        previous_port = getattr(sup, "mobile_exposed_port", None)
+        sup.mobile_expose(port, target)
+        if unexpose_previous and type(previous_port) is int and previous_port != port:
+            self.mobile_unexpose(previous_port)
+
+    def mobile_unexpose(self, port: int | None = None) -> None:
+        sup = self._forwarding_supervisor
+        if sup is None:
+            return
+        resolved = port if type(port) is int else getattr(sup, "mobile_exposed_port", None)
+        if type(resolved) is not int:
+            return
+        fn = getattr(sup, "mobile_unexpose", None)
+        if not callable(fn):
+            return
+        try:
+            fn(resolved)
+        except Exception as error:
+            self._log(
+                "warn",
+                "mobile",
+                "mobile.expose.unexpose_failed",
+                port=resolved,
+                reason=type(error).__name__,
+            )
 
     def _slot_mode(self) -> bool:
         """Whether forwarding dials the fixed slot pool on this daemon.
@@ -417,6 +500,24 @@ class _ForwardingOpsMixin:
         from mobe.core.domain.cells.kinds.org.network import process_leave_requests_for_app
 
         process_leave_requests_for_app(self)
+
+    def _org_leave_authority_pin(self, tailnet_id: str) -> str | None:
+        return ForwardingSidecarSupervisor.org_leave_authority_pin(self.mobe_home, tailnet_id)
+
+    def _org_leave_clear_redemption(self, tailnet_id: str) -> None:
+        ForwardingSidecarSupervisor.org_leave_clear_redemption(self.mobe_home, tailnet_id)
+
+    def _org_leave_notice(self, tailnet_id: str, space_id: str) -> None:
+        supervisor = self._forwarding_supervisor
+        if supervisor is None:
+            return
+        try:
+            supervisor.membership_request("org-leave-notice", {"tailnetId": tailnet_id, "spaceId": space_id})
+        except ForwardingSidecarError as error:
+            category = "not-admitted" if error.code in {
+                "MEMBER_REVOKED", "AUTHORITY_REQUIRED", "MEMBERSHIP_NOT_INITIALIZED",
+            } else "unavailable"
+            self._log("debug", "org", "org.leave.notice_skipped", category=category)
 
     def _retry_degraded_redemption_throttled(self) -> None:
         """Finish a degraded pending invite redemption once its backoff allows.

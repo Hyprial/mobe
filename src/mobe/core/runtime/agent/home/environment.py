@@ -18,16 +18,17 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 _LOG = logging.getLogger(__name__)
 
 OwnerSecrets = Callable[[str], "tuple[frozenset[str], tuple[Any, ...]] | None"]
 
 if TYPE_CHECKING:
+    from mobe.core.runtime.ports import ModelExecution
     from .native_imports.launch import NativeAuthLaunch
     from mobe.core.domain.cells.kinds.agent.runtime.context  import AgentRuntimeContext
     from mobe.core.domain.cells.kinds.agent.runtime.secrets import ResolvedSecret
-    from mobe.core.domain.cells.kinds.agent.state.worker_proxy  import WorkerProxyRoute
 
 __all__ = [
     "BASE_CHILD_ENVIRONMENT_NAMES",
@@ -42,7 +43,6 @@ __all__ = [
     "resolve_agent_secrets",
     "whitelist_replacement_environment",
     "derived_proxy_environment",
-    "routed_proxy_environment",
     "PROXY_ENVIRONMENT_NAMES",
     "NO_PROXY_ENVIRONMENT_NAMES",
 ]
@@ -55,6 +55,7 @@ def resolve_agent_secrets(
     agent_name: str,
     expected_grants: tuple[tuple[str, int], ...] | None = None,
     owner_secrets: OwnerSecrets | None = None,
+    logical_model: bool = False,
 ) -> tuple[ResolvedSecret, ...]:
     """Resolve one exact inventory through the shared grant resolver.
 
@@ -75,12 +76,22 @@ def resolve_agent_secrets(
         SecretResolver,
     )
 
-    held = None if owner_secrets is None else owner_secrets(agent_name)
-    slots = frozenset() if held is None else held[0]
+    held = None if logical_model or owner_secrets is None else owner_secrets(agent_name)
     grants = tuple(registry.secret_inventory(agent_name))
     observed = tuple((grant.grant_id, grant.revision) for grant in grants)
     if expected_grants is not None and observed != expected_grants:
         raise SecretResolutionError("grant-changed", agent_name, "authorize")
+    resolver = SecretResolver(Path(mobe_home), registry)
+    if logical_model:
+        service_secrets = []
+        for grant in grants:
+            purpose = grant.logical_launch_purpose()
+            if purpose == 'service':
+                service_secrets.append(resolver.resolve(agent_name, grant.grant_id, expected_grant=grant))
+            elif purpose == 'unknown':
+                _LOG.warning('Skipping grant %s with unknown service purpose for logical model launch', grant.grant_id)
+        return tuple(service_secrets)
+    slots = frozenset() if held is None else held[0]
     kept = tuple(grant for grant in grants if grant.grant_id not in slots)
     owned = () if held is None else _owner_held(registry, agent_name, slots, held[1], kept)
     for grant in grants:
@@ -89,7 +100,6 @@ def resolve_agent_secrets(
                 "legacy secret grant shadowed by the owner-key authority: agent=%s grant=%s",
                 agent_name, grant.grant_id,
             )
-    resolver = SecretResolver(Path(mobe_home), registry)
     return tuple(resolver.resolve(agent_name, grant.grant_id) for grant in kept) + owned
 
 
@@ -378,6 +388,7 @@ class ChildEnvironmentLaunch:
     # Durable creation provenance, not an inference from the actor's name.
     managed_creation: bool = False
     native_auth_launch: NativeAuthLaunch | None = field(default=None, repr=False, compare=False)
+    model_execution: ModelExecution | None = field(default=None, repr=False, compare=False, kw_only=True)
 
 
 #: The per-scheme proxy names a catch-all proxy may stand in for.
@@ -407,44 +418,8 @@ def derived_proxy_environment(environ: Mapping[str, str]) -> dict[str, str]:
     return {name: source for name in _SCHEME_PROXY_NAMES}
 
 
-#: Every name that sends a worker's traffic through a proxy.  A
-#: ``workerProxy`` route owns all six: it sets them together or removes them
-#: together, so no ambient spelling (a lowercase ``http_proxy``, a lone
-#: ``all_proxy``) survives to route a worker the setting sends direct.
 PROXY_ENVIRONMENT_NAMES = ("ALL_PROXY", "all_proxy", *_SCHEME_PROXY_NAMES)
-#: The exclusion list travels with the proxy it qualifies: meaningless
-#: without one, and removed with it.
 NO_PROXY_ENVIRONMENT_NAMES = ("NO_PROXY", "no_proxy")
-_ROUTED_PROXY_NAMES = frozenset(
-    (*PROXY_ENVIRONMENT_NAMES, *NO_PROXY_ENVIRONMENT_NAMES)
-)
-
-
-def routed_proxy_environment(
-    environ: Mapping[str, str], route: "WorkerProxyRoute"
-) -> dict[str, str]:
-    """The proxy names one worker carries under a ``workerProxy`` route.
-
-    A proxied route sets all six proxy names to the configured URL, both
-    cases, because codex reads only the uppercase per-scheme names and other
-    clients only the lowercase or catch-all ones.  ``NO_PROXY``/``no_proxy``
-    carry the configured ``noProxy``, else the daemon's own value -- tailnet
-    names and internal hosts must stay direct even though every model call
-    now goes through the proxy.  A direct route returns nothing:
-    the caller has already dropped the ambient proxy names.
-    """
-
-    if route.url is None:
-        return {}
-    routed = {name: route.url for name in PROXY_ENVIRONMENT_NAMES}
-    no_proxy = (
-        route.no_proxy
-        if route.no_proxy is not None
-        else environ.get("NO_PROXY") or environ.get("no_proxy")
-    )
-    if no_proxy:
-        routed.update({name: no_proxy for name in NO_PROXY_ENVIRONMENT_NAMES})
-    return routed
 
 
 def build_complete_child_environment(
@@ -515,10 +490,10 @@ def compose_worker_child_launch(
     channel: Any,
     environ: Mapping[str, str],
     agent_name: str,
-    worker_proxy: "WorkerProxyRoute | None" = None,
     harness: str | None = None,
     owner_secrets: OwnerSecrets | None = None,
     model_service_admission: Callable[[tuple[ResolvedSecret, ...]], Mapping[str, str]] | None = None,
+    model_execution: ModelExecution | None = None,
 ) -> ChildEnvironmentLaunch:
     """The daemon-side composition of one worker's complete environment (B1).
 
@@ -533,22 +508,17 @@ def compose_worker_child_launch(
     propagates — the worker start fails loudly; there is no ambient
     fallback and no silent secretless continuation.
 
-    ``worker_proxy`` is this launch's ``workerProxy`` route (see
-    :mod:`mobe.core.domain.cells.kinds.agent.state.worker_proxy`).  None keeps the ambient proxy
-    names plus the ``all_proxy`` derivation; a route replaces every proxy
-    name wholesale -- the daemon's own proxy values are not consulted
-    except as the ``NO_PROXY`` fallback.
+    Proxy names come from the daemon's own environment plus the
+    ``all_proxy`` derivation; mobe has no proxy setting of its own for
+    workers (owner 2026-11-27, design item 21).  A bound launch adds the
+    gateway host and the loopback names to ``NO_PROXY``/``no_proxy``.
 
     ``owner_secrets`` is passed through to :func:`resolve_agent_secrets`.
     """
 
     from mobe.core.runtime.agent.home.provisioner  import AgentHomeError
-    resolved = resolve_agent_secrets(
-        registry=registry,
-        mobe_home=mobe_home,
-        agent_name=agent_name,
-        owner_secrets=owner_secrets,
-    )
+    resolved = resolve_agent_secrets(registry=registry, mobe_home=mobe_home, agent_name=agent_name,
+                                     owner_secrets=owner_secrets, logical_model=model_execution is not None)
     generated = dict(channel.identity_environment())
     claude_executable = shutil.which("claude")
     if claude_executable:
@@ -583,9 +553,8 @@ def compose_worker_child_launch(
             runtime_context is not None
             and name in P2_CONTROLLED_ENVIRONMENT_NAMES
         )
-        and not (worker_proxy is not None and name in _ROUTED_PROXY_NAMES)
     }
-    if (runtime_context is None
+    if (model_execution is None and runtime_context is None
             and (harness or registry.require(agent_name).preferred_harness) == "claude"):
         from mobe.core.runtime.agent.home.native_credential import prepare_legacy_claude_native_root
 
@@ -600,11 +569,19 @@ def compose_worker_child_launch(
     ):
         for name in GIT_ONE_SHOT_TRIPLE:
             base[name] = environ[name]
-    if worker_proxy is None:
-        for name, value in derived_proxy_environment(environ).items():
-            base.setdefault(name, value)
-    else:
-        base.update(routed_proxy_environment(environ, worker_proxy))
+    for name, value in derived_proxy_environment(environ).items():
+        base.setdefault(name, value)
+    if model_execution is not None:
+        host = urlsplit(model_execution.gateway_url).hostname
+        if host is None:
+            raise ValueError("model gateway has no host")
+        exclusions = [
+            entry.strip() for name in NO_PROXY_ENVIRONMENT_NAMES
+            for entry in base.get(name, "").split(",") if entry.strip()
+        ]
+        exclusions.extend((host, "127.0.0.1", "localhost", "::1"))
+        no_proxy = ",".join(dict.fromkeys(exclusions))
+        base.update(dict.fromkeys(NO_PROXY_ENVIRONMENT_NAMES, no_proxy))
     generated.update(runtime_environment)
     complete = build_complete_child_environment(
         base=base, generated=generated, secrets=resolved,
@@ -626,13 +603,14 @@ def compose_worker_child_launch(
 
     native_auth_launch = None
     selected_harness = harness or registry.require(agent_name).preferred_harness
-    if (selected_harness in {"claude", "codex", "pi", "agy"}
+    if (model_execution is None and selected_harness in {"claude", "codex", "pi", "agy"}
             and "MOBE_AGENT_DIR" in generated):
         native_auth_launch = capture_native_auth_launch(
             Path(generated["MOBE_AGENT_DIR"]), selected_harness,
             import_record=registry.native_credential_import_record(agent_name),
         )
     return ChildEnvironmentLaunch(
+        model_execution=model_execution,
         environment=complete,
         actor=channel.actor,
         managed_creation=(

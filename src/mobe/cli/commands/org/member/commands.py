@@ -1,4 +1,10 @@
-"""Organization membership commands for explicit invitation, join, leave and removal."""
+"""Organization membership commands for explicit invitation, join, leave and removal.
+
+Decision record (step 5 L1, t1rd 2026-12-08, B1; t257 ruling 1): the daemon
+answers ``org.invite`` with ``short`` and ``shortLinkReason``.  ``org invite``
+only relays them: it never reads the login or contacts any service, and it
+reports every non-null reason on stderr as before, with no special case.
+"""
 
 from __future__ import annotations
 
@@ -34,9 +40,9 @@ def org_invite(
 ) -> None:
     """Invite one user and print the invite link (§5.1).
 
-    The link is a secret; the human output prefers the /j short link and
-    keeps the long link below it.  ``--json`` passes the daemon fields
-    through and adds ``short`` (null when minting degrades).
+    The link is a secret; the human output prefers the daemon's short link
+    and keeps the long link below it.  ``--json`` passes the daemon fields
+    through, including ``short`` and ``shortLinkReason``.
     """
     services = get_services()
     def render(result: Mapping[str, Any]) -> str:
@@ -52,31 +58,25 @@ def org_invite(
         return "\n".join(lines)
 
     def operation() -> CliResult:
-        from mobe.core.app.invites.shortlink import (
-            ShortLinkUnavailable,
-            shorten_invite_link,
-        )
-
         services = get_services()
         result = services.runtime.request(
-            "org.invite", {"org": _validated_org(org), "user": user}
+            "org.invite",
+            {"org": _validated_org(org), "user": user},
+            timeout_allowance=3.0,
         )
         if not isinstance(result, dict) or not isinstance(result.get("link"), str):
             raise services.CliError(
                 "INVALID_RESPONSE", "org.invite must return the https invite link"
             )
-        short: str | None = None
-        try:
-            short = shorten_invite_link(result["link"])
-        except ShortLinkUnavailable as error:
-            if error.notify:
-                progress(
-                    "org.invite.short_link_unavailable",
-                    f"短链不可用：{error}",
-                    json_output=json_output,
-                    reason=str(error),
-                )
-        return CliResult({"ok": True, **result, "short": short}, render=render)
+        reason = result.get("shortLinkReason")
+        if isinstance(reason, str) and reason:
+            progress(
+                "org.invite.short_link_unavailable",
+                f"短链不可用：{reason}",
+                json_output=json_output,
+                reason=reason,
+            )
+        return CliResult({"ok": True, **result}, render=render)
 
     services.runtime.execute(operation, json_output=json_output)
 
@@ -122,18 +122,27 @@ def org_join(
 
 def org_leave(
     org: str = typer.Argument(..., help="Organization name."),
-    yes: bool = typer.Option(False, '--yes', help='Confirm device cutoff.'),
+    yes: bool = typer.Option(False, "--yes", help="Confirm local departure."),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
-    """Leave an org: remove this device and file a leave request."""
+    """Leave an org on this machine and remove its local replicas."""
     services = get_services()
 
     def operation() -> JsonObject:
         services = get_services()
-        from ..removal import confirmed_removal
-        result = confirmed_removal(
-            services, 'org.leave', {'org': _validated_org(org)}, yes=yes
+        from ..removal import ConfirmationPrompt, confirmed_removal
+
+        name = _validated_org(org)
+        prompt = ConfirmationPrompt(
+            question=f"Leave {name!r} on this machine?",
+            unconfirmed=("CONFIRMATION_REQUIRED", "Re-run with --yes to confirm this local departure."),
+            describe=lambda _: (
+                f"Leave {name!r} on this machine and remove its local directory and ACL replicas. "
+                "An administrator can remove the remote membership separately."
+            ),
+            incomplete=("INVALID_RESPONSE", "The daemon did not confirm completion of the local departure."),
         )
+        result = confirmed_removal(services, "org.leave", {"org": name}, yes=yes, prompt=prompt)
         if not isinstance(result, dict):
             raise services.CliError("INVALID_RESPONSE", "org.leave must return an object")
         return {"ok": True, **result}

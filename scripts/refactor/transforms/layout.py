@@ -154,6 +154,9 @@ def _rebase_relative_imports(ctx: TransformContext, path: str, old_package: str)
         return index.resolve_relative(old_package, level, module)
 
     class Rebaser(cst.CSTTransformer):
+        def __init__(self):
+            self.matches = 0
+
         def leave_ImportFrom(self, original_node, updated_node):
             if not original_node.relative:
                 return updated_node
@@ -161,17 +164,19 @@ def _rebase_relative_imports(ctx: TransformContext, path: str, old_package: str)
             if base is None:
                 return updated_node
             level, module = index.relative_form(new_package, base)
-            return updated_node.with_changes(
+            rebased = updated_node.with_changes(
                 module=cst.Name(module) if module and "." not in module
                 else _dotted_or_none(module),
                 relative=[cst.Dot() for _ in range(level)],
             )
+            self.matches += int(not rebased.deep_equals(original_node))
+            return rebased
 
-    new_module = parsed.module.visit(Rebaser())
-    new_text = new_module.code
+    rebaser = Rebaser()
+    new_text = parsed.module.visit(rebaser).code
     if new_text != text:
         ctx.write_text(path, new_text, encoding)
-        return 1
+        return rebaser.matches
     return 0
 
 
@@ -301,12 +306,16 @@ def apply_rule(rule: Rule, ctx: TransformContext) -> RuleOutcome:
                 )
                 return outcome
 
+    relative_rewrites = []
     for move, old_package in moved_paths:
-        if move["to"].endswith(".py") and old_package:
-            if _rebase_relative_imports(ctx, move["to"], old_package):
+        path = move["to"]
+        if path.endswith(".py") and old_package:
+            if matches := _rebase_relative_imports(ctx, path, old_package):
+                relative_rewrites.append({"path": path, "matches": matches})
                 content_changed = True
-                changed.append(move["to"])
+                changed.append(path)
 
+    import_rewrites = []
     for sync in sync_imports:
         sync_rule = Rule(
             {
@@ -329,6 +338,7 @@ def apply_rule(rule: Rule, ctx: TransformContext) -> RuleOutcome:
             outcome.matches = len(expanded)
             return outcome
         if sub.status == "applied":
+            import_rewrites.append({"from": sync["old_module"], "to": sync["new_module"], "matches": sub.matches})
             content_changed = True
             changed.extend(sub.changed_paths)
             if sync.get("expected_matches") and sub.matches != int(sync["expected_matches"]):
@@ -390,6 +400,8 @@ def apply_rule(rule: Rule, ctx: TransformContext) -> RuleOutcome:
     outcome.matches = len(expanded)
     outcome.changed_paths = sorted(set(changed))
     outcome.detail["content_changed"] = content_changed
+    outcome.detail["import_rewrites"] = import_rewrites
+    outcome.detail["relative_import_rewrites"] = relative_rewrites
     outcome.detail["moves"] = [
         {"from": m["from"], "to": m["to"]} for m in expanded
     ]

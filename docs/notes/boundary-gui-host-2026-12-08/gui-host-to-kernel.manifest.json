@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "baseline_commit": "3af660d1e76184b7f851c0691d516ff8fb015946",
+  "rules": [
+    {
+      "rule_id": "bgh-move-b.gui-host.layout",
+      "kind": "layout_move",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 1,
+      "reason": "GuiRuntimeHost moves from core/app onboarding into kernel IPC (boundary-gui-host move-B step 3).",
+      "moves": [
+        {
+          "from": "src/mobe/core/app/application/onboarding/gui_host.py",
+          "to": "src/mobe/kernel/impl/ipc/gui_host.py",
+          "from_sha256": "8723047fb5f49a6bf437d059713442a4e45981072c794ee9f092cab1ea8fe3ef"
+        }
+      ],
+      "sync_imports": [
+        {
+          "old_module": "mobe.core.app.application.onboarding.gui_host",
+          "new_module": "mobe.kernel.impl.ipc.gui_host",
+          "expected_matches": 5
+        }
+      ]
+    },
+    {
+      "rule_id": "bgh-move-b.gui-host.package-imports",
+      "kind": "import_symbol",
+      "stage": "S2",
+      "status": "approved",
+      "expected_matches": 7,
+      "reason": "Consumers that import the gui_host module from its package take it from kernel IPC.",
+      "old_module": "mobe.core.app.application.onboarding",
+      "new_module": "mobe.kernel.impl.ipc",
+      "old_symbol": "gui_host",
+      "new_symbol": "gui_host"
+    }
+  ]
+}

@@ -69,11 +69,15 @@ v2 出现后台提醒需求时，在海外或香港独立部署单节点 TLS 443
 
 PC 保留 Go Tailcat sidecar，移动包内嵌最小 Go 客户端库，由 Rust 管理启停与句柄。锁定版用 `wgengine.NewUserspaceEngine` 与 gVisor `netstack` 承载 App 自身流量，无需 iOS Network Extension。DERP、打洞和成员控制面归网络引擎，OrgFS → Zenoh → Tailcat 的依赖方向不变。见 `sidecar/mobe-tailcat/internal/engine/clients.go` 与 `contract/sidecar-tailcat/README.md`。
 
-隔离探针在 `darwin/arm64` 以 C 宿主完成回环 DERP 下的 WireGuard TCP echo，未获准 peer 被拒。`ios/arm64` 的设备 SDK 和模拟器 SDK 分别通过 `c-archive` 编译及 C 链接，尚未验证 App 装载或握手。Android 走 NDK Clang `-buildmode=c-shared`；仅无 CGO 的 Go 依赖编译通过，探针环境缺 NDK，JNI 链接及 APK 运行仍待验。
+前期 G0 隔离短探针在 `darwin/arm64` 以 C 宿主完成回环 DERP 下的 WireGuard TCP echo，未获准 peer 被拒。前期 G0 的 iOS 托管 arm64 模拟器已实际装载 App 和 Go 库，完成握手、双端公钥校验、双向流、TCP half-close/EOF 与客户端关闭；停 relay 的未建连负对照通过，iPhone 真机未测。前期 G0 的 Android 以 NDK `c-shared` 构建的已签名 `arm64-v8a` APK 已在 macOS HVF 原生 `arm64-v8a` Android 34 模拟器以普通 App UID、SELinux Enforcing 实际装载并通过同类验证，Android 真机未测。强制 DERP 的 receive 从 11 增至 29、send 从 7 增至 25；停 relay 后 Ping 失败且成功会话数保持 1。上述前期 G0 回环探针仅证明装载与握手可行性，不构成 WP5 当前源冻结的正式验收证据，也不代表 LAN 或公网全场景验收；WP5 各端正式结论均以绑定当前源冻结 SHA-256 的实测为准。
+
+移动 `Open` 比较引介固定的目标公钥、派生每服务端客户端私钥，并在实时 `Ping` 后返回该固定公钥；`Ping` 本身不是对端身份认证。身份认证由 `DialTCPPort` 使用该固定公钥完成 WireGuard 隧道握手来建立。错误引介在无 relay 流量时本地返回 key mismatch；引介正确但派生客户端未获准入则是 relay 交互后的超时拒绝，两种证据不得混用。
+
+Android stock 路径的 `NETLINK_ROUTE` 被拒，出现 `netlinkrib: permission denied`。WP5 使用公开的 `netmon.RegisterInterfaceGetter` 适配：普通 App UID 通过 Java `NetworkInterface` 获取进程可读的接口快照，经 JNI 和 C ABI 同步复制为顶层 JSON 数组；只需要 `ACCESS_NETWORK_STATE` 级权限，不改路由、不提权，也不查询固定公网地址来猜测接口。Go 视图始终先返回合成 `lo`（`127.0.0.1/8`、`::1/128`、`UP|LOOPBACK`），再追加实际可用的 IPv4/IPv6 LAN 地址。未注入快照时明确降级为 loopback-only，不能把它表述成真实 LAN 发现。LAN 无默认路由、IPv6-only 与无 LAN 分别留真实平台证据；不可构造的拓扑记 **BLOCKED**，解析器 fixture 不代替平台验收。测试宿主早期的 `tailcat.Server.Close` 卡住由 KP-260 / #345 独立修复，服务端 `CLOSED` 日志仍不证明移动客户端关闭。
 
 ### 4.2 A · 后续安全加固的 mobe-identity-protocol
 
-纯 Rust 库接收协议数据、单调时钟、网络、浏览器和签名端口。抽取 discovery 与 issuer/同源端点校验、设备授权、pending/slow_down、取消、超时、UserInfo 和稳定 uid。UC06 共用规范序列化（UTF-16 键排序、安全整数、长度限制）、签名域分隔、严格 base64、Ed25519 验签、keyId 和合并规则。密码算法用成熟实现。PC daemon 经 `mobe-py` 新增版本化薄绑定消费同一实现，手机直接链接。现有协议入口见 `src/mobe/core/domain/cells/kinds/user/onboarding/credentials/oidc.py:155-220,275-325,332-391`、`src/mobe/core/app/login/oidc.py:152-193,213-231,402-455`，设备向量见 `tests/daemon/cells/user/devices/test_registry.py:26-73`。
+纯 Rust 库接收协议数据、单调时钟、网络、浏览器和签名端口。抽取 discovery 与 issuer/同源端点校验、设备授权、pending/slow_down、取消、超时、UserInfo 和稳定 uid。UC06 共用规范序列化（UTF-16 键排序、安全整数、长度限制）、签名域分隔、严格 base64、Ed25519 验签、keyId 和合并规则。密码算法用成熟实现。PC daemon 经 `mobe-py` 新增版本化薄绑定消费同一实现，手机直接链接。现有协议入口见 `src/mobe/core/domain/cells/kinds/user/onboarding/credentials/oidc.py:155-220,275-325,332-391`、`src/mobe/core/app/login/oidc.py:152-193,213-231,402-455`，设备向量见 `tests/daemon/cells/user/devices/test_device_registry.py:26-73`。
 
 跨语言加固包实施时，桌面继续由 daemon 完成 home 登录，手机才独立执行设备码流程并验证稳定账号。按两端和 Python binding 的字节级正负向量、错 issuer/钥、同代冲突、撤销、重启及 FFI/日志保密验收。既有 PC 凭据留在 PC。见 `contract/identity/user-key.md:3-8,53-65`。
 
@@ -127,13 +131,13 @@ PR #281 在 `5c91ac138e` 为草稿，其切片删除旧会员网关、部分 Har
 
 ## 6. 并行工作包与合流顺序
 
-先用 WP5 的短探针 G0 验证 v1 读写依赖的移动传输。iOS App 装载并握手、Android NDK 链接并运行 APK 握手两项目前均为 **BLOCKED**。G0 双端通过后，再全面开展 WP3、WP4 实施，与 WP5 合流交付第一纵切。只有 owner 明确指定，WP3、WP4 才可与探针并行。若 G0 失败，将失败证据报给 owner，由 owner 重新裁决是否采用此前调研的云端业务转发路线；未经裁决不得切换。
+WP5 短探针 G0 已在 iOS 和 Android 模拟器上通过，WP5 放行；可按既定安排开展 WP3、WP4，与 WP5 合流交付第一纵切。只有 owner 明确指定，WP3、WP4 才可与探针并行。若 G0 失败，将失败证据报给 owner，由 owner 重新裁决是否采用此前调研的云端业务转发路线；未经裁决不得切换。G0 只验证移动 App 装载、握手与客户端干净关闭，不能代替产品闭环或真机验收。
 
 第一纵切可独立于组织、云服务和后续安全加固包验收。实施前先对齐目标绑定、固定方法和授权资源、游标、写键及回执语义；涉及方法契约的实施包同步 MethodSpec、OpenAPI、生成客户端和 mock。
 
 - [ ] **WP3 · PC 移动接入（待指派）。** PC 本机启用与扫码确认、逐安装 Bearer 签发和撤销、sidecar 接入与 daemon 白名单分派。交付历史/授权附件读取、发送和原 PC 回执查询及越权拒绝。
 - [ ] **WP4 · 客户端（待指派）。** `mobe-client-core` 接共享 GUI 和原生安全存储，按目标持久化草稿、游标及待查键。交付前台读写、切机、重启和丢应答查回执。
-- [ ] **WP5 · 移动传输（待指派）。** 在两端打包 Go 库，接前台按需连接、失效重建、DERP 及关闭，实测包体、切网和功耗。
+- [ ] **WP5 · 移动传输（实施中）。** 在两端打包 Go 库，接前台按需连接、失效重建、DERP 及关闭，实测包体、切网和功耗。按 §4.1 实施 Android 公开接口适配；另验证已建立连接断网或停 relay 后移动 `Client.Close()` 有界返回且不留相关 goroutine。G0 的停 relay 负对照在建连前执行，未覆盖此关闭场景。
 - [ ] **WP1 / WP2 · 后续身份与组织加固。** `user-cell` 线负责 A、双向挑战及设备撤销向量，`org-cell` 线负责席位与 grant 投影。PC 接入线另验 OS 隔离的网关与受限 IPC。组织能力只在相应授权齐备后开放。
 - [ ] **WP6 · 二期推送桥（待指派）。** 实施 §1 单节点部署，接 APNs/FCM、地址轮换和冷暖点击。独立验收载荷 `<1KB`、关闭锁屏预览、重复/丢失/拒权、点开回原 PC 取正文与附件。桥停机时 v1 前台读写照常。
 
@@ -141,10 +145,11 @@ PR #281 在 `5c91ac138e` 为草稿，其切片删除旧会员网关、部分 Har
 
 每个门记录平台、固定提交、目标、步骤、服务端回执或拒绝和最终状态。静态文档核查不足以勾选运行时门。
 
-- [ ] **G0 · 移动端 Tailcat 装载与握手探针（WP5 先行门）。** 对回环或局域网（LAN）DERP 分别运行以下探针，两项实测均通过才勾选 G0。
+- [x] **G0 · 移动端 Tailcat 装载与握手探针（WP5 先行门）。** 对回环或局域网（LAN）DERP 分别运行以下探针，两项实测均通过。
   - iOS 模拟器或真机 App 实际装载 Tailcat 库，完成握手并干净关闭。
   - Android 以 NDK `c-shared` 链接 Tailcat 库，在模拟器或真机运行 APK，实际装载该库，完成握手并干净关闭。
 - [ ] **G1 · v1 前台扫码与读写（LAN 第一纵切）。** iOS、Android App 各自在前台用 Tailcat 配对已登录 PC A，验证 PC 确认、Bearer 安全存储、读取状态/历史/授权附件、发送一次。故意丢提交后应答，回 A 用原 `operationKey`（发送时的 `idempotencyKey`）经 `message.send.key_lookup` 取得唯一回执，服务端只有一笔效果。对照过期/重用码、未确认、撤销后旧流及越权方法/附件均拒绝。
+  - 已建立连接断网或停 relay 后，双端移动 `Client.Close()` 有界返回且不留相关 goroutine；分别记录实测结果。
 - [ ] **G2 · 切机、冻结与恢复。** A 发出后切 B，A 的迟到应答不串视图；回 A 以原键查证。让手机锁屏冻结时 PC 新增记录，期间无系统通知，手动打开 App 后重新连接、按游标补齐、更新应用内通知与未读；再验冷启动、PC 重启/换绑及撤销与提交竞争。
   - 分别让 App、daemon 落后一版。`interfaceVersion` 主版本不兼容时，两种方向均拒绝建连；核对错误携带双方版本、界面提示升级落后端。
   - 主版本兼容时分别制造目录摘要差异、请求修订差异和回执修订差异。核对获准的状态、对话列表、历史游标可读，未知扩展态显示为只读未知，升级提示不阻断浏览。以精确匹配的授权写成功为对照；失配写在界面不可用，直接提交过期或未知修订也被 daemon 拒绝，业务状态保持原值。
@@ -152,4 +157,6 @@ PR #281 在 `5c91ac138e` 为草稿，其切片删除旧会员网关、部分 Har
 
 桌面中转退出仍须独立证明 §4.3 本机等价：安装包和 wheel、bootstrap/换绑、发送与回执、关窗后继续执行，浏览器跨源与非内置页面调用被拒。二期 WP6 单独验真实 provider 投递与点击；身份、网关和 IPC 加固各按 §4.2、§4.4 验收。
 
-**当前证据。** §4.1 的桌面回环、iOS 双 SDK 编译链接各有探针结果。**G0 双端均为 BLOCKED**。iOS 缺签名设备或可用模拟器，尚未在 App 中完成装载、握手与关闭。Android 缺 NDK，尚未完成 `c-shared` 链接及 APK 内的装载、握手与关闭。G1–G3 的产品闭环、桌面等价、实际功耗及二期推送均为 **UNKNOWN**。
+**前期 G0 短探针证据（历史先行门，非 WP5 当前冻结结论）。** 前期 G0 短探针双端移动客户端 **PASS**：iOS GitHub 托管 arm64 模拟器历史 run `47675904120` 实测 App 装载、双方公钥、握手、双向流、half-close/EOF、客户端关闭及停 relay 负对照（iPhone 真机未测）；Android 在 macOS HVF 原生 `arm64-v8a` Android 34 模拟器以普通 UID、SELinux Enforcing 运行已签名 APK，完成 §4.1 所述正负对照（Android 真机未测）。早先的 Android ARM64 启动阻塞已由该轮 G0 复验解除；Android 测试宿主服务端进程退出失败另由 KP-260 独立修复，未宣称由探针修复。以上均为前期 G0 短探针结论，**不作为 WP5 当前源冻结的各端正式验收证据**；WP5 host、Rust、Android 与 iOS 各端正式结论一律以绑定当前源冻结与产物 SHA-256 的独立实测为准。G1–G3 产品闭环、桌面等价、实际功耗及二期推送均为 **UNKNOWN**。
+
+**WP5 实施证据与边界。** 每轮 host、Rust、Android 与 iOS 结果必须绑定该轮源冻结和产物 SHA-256；源字节变化后不得沿用旧轮 PASS。真实 ABI 提供 `MobeTailcatDiagnosticPing` 与 `MobeTailcatDiagnosticRecord`：移动 runner 在 App 进程内依次记录 `open`、`dial`、`close_before`、`close_after` 四阶段 JSONL，包含 registry client/stream 计数与移除所有调用参数值后的 Go 栈；保留 goroutine ID/状态、函数名和源码位置。受支持 Unix 平台使用 no-follow 打开、基于描述符的常规文件检查与 `0600` 权限，其他平台显式返回不支持。Close 验收须有 pending Read 的栈内证据和 `open ∪ close_before` 引擎 goroutine 正向对照，再比较 Close 后同 ID 引擎是否消失，并以 Dial-only 负对照证明检查器会失败；父 Go 进程或宿主线程日志不能替代移动进程观测。`/proc/<pid>/stat` 与 meminfo 仅为点采样，不证明持续负载、功耗或所有资源零泄漏。真实 LAN-without-default-route、IPv6-only 和无 LAN 拓扑在相应平台不可构造时记 **BLOCKED**，解析器测试不代替这些平台结论。真机、蜂窝切换、G1/G3 与功耗仍须独立实测。

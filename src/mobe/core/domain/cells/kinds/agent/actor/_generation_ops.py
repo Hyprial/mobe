@@ -1,4 +1,11 @@
+# KP-234 (2026-12-07, t1rd): an update that restores a snapshot carries the
+# caller's expected agent as ``expected_snapshot``; ``_update`` compares it with
+# the stored agent (ignoring ``last_active_at_ms``) while it applies the
+# update, so the fence is per agent.  The domain-wide ``expected_version``
+# refused such a swap whenever another agent was written concurrently.
 from __future__ import annotations
+
+from dataclasses import replace
 
 from mobe.core.domain.cells.kinds.agent.actor.ports import AcquireAgentRuntimeLaunchCommand
 from mobe.core.domain.cells.kinds.agent.registry._base import Agent
@@ -352,6 +359,12 @@ class _GenerationOpsMixin:
         ) or (
             command.expected_entity_token is not None
             and command.expected_entity_token != existing.entity_token
+        ) or (
+            command.expected_snapshot is not None
+            and replace(
+                existing,
+                last_active_at_ms=command.expected_snapshot.last_active_at_ms,
+            ) != command.expected_snapshot
         ):
             raise AgentUpdateConflict(
                 f"agent {command.name!r} changed since the caller projection"
@@ -500,9 +513,11 @@ class _GenerationOpsMixin:
 
     def _record_activity(self, command: RecordAgentActivityCommand) -> None:
         projected = self.projection.read_agent(command.actor)
-        if projected is not None:
+        if projected is not None and (
+            command.expected_entity_token is None or projected.entity_token == command.expected_entity_token
+        ):
             self.liveness.touch(projected.uri)
-        self._complete_activity(command, operation="activity")
+        self._complete_activity(command, operation="activity", expected_entity_token=command.expected_entity_token)
 
     def _record_activity_if_binding(
         self, command: RecordAgentActivityIfBindingCommand
@@ -540,8 +555,9 @@ class _GenerationOpsMixin:
         command: RecordAgentActivityCommand | RecordAgentActivityIfBindingCommand,
         *,
         operation: str,
+        expected_entity_token: str | None = None,
     ) -> None:
-        changed = self.registry.record_activity(command.actor)
+        changed = self.registry.record_activity(command.actor, expected_entity_token=expected_entity_token)
         agent = self.registry.get(command.actor) if changed else None
         version = self.version.bump() if changed else self.version.read()
         if changed and agent is not None:

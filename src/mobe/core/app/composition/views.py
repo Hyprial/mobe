@@ -188,8 +188,8 @@ class AgentDirectoryFacade:
     def list(self) -> tuple[Agent, ...]:
         return tuple(_agent(item) for item in self._domains.agent.read_agents())
 
-    def on_mutation(self, listener: Callable[[], None]) -> Callable[[], None]:
-        """Run *listener* after each completed agent mutation; returns the unregister."""
+    def on_mutation(self, listener: Callable[[str | None], None]) -> Callable[[], None]:
+        """Run *listener* with the mutated actor after each agent mutation; returns the unregister."""
 
         return self._domains.on_agent_mutation(listener)
 
@@ -298,7 +298,6 @@ class AgentDirectoryFacade:
     def compare_and_swap(self, expected: Agent, replacement: Agent) -> bool:
         """Restore an exact durable snapshot without overwriting a later write."""
 
-        version = self._domains.agent.version
         current = self.get(expected.actor)
         if current is None:
             return False
@@ -327,8 +326,8 @@ class AgentDirectoryFacade:
             preferred_harness=replacement.preferred_harness,
             last_harness=replacement.last_harness,
             last_session_id=replacement.last_session_id,
-            expected_version=version,
             expected_entity_token=expected.entity_token,
+            expected_snapshot=expected,
         )
         try:
             event = self._domains.call_agent(command, AgentMutationCompleted)
@@ -363,11 +362,12 @@ class AgentDirectoryFacade:
         )
         return notice
 
-    def record_activity(self, actor: str) -> bool:
+    def record_activity(self, actor: str, *, expected_entity_token: str | None = None) -> bool:
         event = self._domains.call_agent(
             RecordAgentActivityCommand(
                 correlation_id=f"agent-command:activity:{uuid.uuid4().hex}",
                 actor=actor,
+                expected_entity_token=expected_entity_token,
             ),
             AgentMutationCompleted,
         )

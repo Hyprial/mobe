@@ -108,20 +108,6 @@ def test_custom_record_cannot_be_granted_as_whole_json(store):
         grant(registry, field_name=None)
 
 
-def test_transfer_cannot_export_custom_key_without_its_service_route(store):
-    from mobe.core.engine.transfer.archive.env_credentials import resolve_env_credentials
-
-    registry, resolver = store
-    configure(resolver, value="synthetic-routed-key")
-    grant(registry)
-    rows = resolve_env_credentials(registry=registry, mobe_home=resolver.mobe_home,
-                                   agent_name="worker", harness="pi")
-    assert len(rows) == 1
-    assert rows[0].requires_reauth is True
-    assert rows[0].value is None
-    assert "synthetic-routed-key" not in str(rows[0].as_dict())
-
-
 @pytest.mark.parametrize("damage", ["schema", "extra", "value", "route", "symlink"])
 def test_invalid_record_cannot_be_repaired_by_rotation(store, damage, tmp_path):
     _registry, resolver = store

@@ -79,6 +79,13 @@ Decision (#163, core layout): the projection retains the same 268 names in
 order and the same target symbols. Only module paths changed. The old digest
 was reproduced at the first parent of the #163 merge (d331ad2ce3), and the
 new digest includes the subsequent app module regrouping (8b28062a93).
+
+Decision (D5, credential-free teleport): the pinned projection drops the six
+credential envelope bindings (EnvelopeError, load_envelope, open_envelope,
+resolve_policy, seal_envelope, write_envelope), retired with the envelope
+module because teleport no longer carries credentials. The test asserts their
+absence before hashing. The digest was re-pinned for exactly that removal;
+every other binding and the order are unchanged.
 """
 
 import ast
@@ -147,11 +154,27 @@ def test_daemon_exports_keep_names_order_targets_and_lazy_loading():
         face = web_face + (".web" if name == "with_human_web_urls" else ".webserver.interface")
         assert values["_FACADE_EXPORTS"][name] == (face, name)
         values["_FACADE_EXPORTS"][name] = (previous_module, name)
+    assert values["_FACADE_EXPORTS"]["node_owner_or_none"] == (
+        "mobe.kernel", "node_owner_or_none"
+    )
+    values["_FACADE_EXPORTS"]["node_owner_or_none"] = (
+        "mobe.core.app.configuration.identity", "node_owner_or_none"
+    )
+    for name, previous_module in (
+        ("OnboardingGatewayError", "mobe.core.app.application.onboarding.errors"),
+        ("DaemonOwnershipBusy", "mobe.core.app.configuration.ownership"),
+        ("GuiRuntimeHost", "mobe.core.app.application.onboarding.gui_host"),
+    ):
+        assert values["_FACADE_EXPORTS"][name] == ("mobe.kernel", name)
+        values["_FACADE_EXPORTS"][name] = (previous_module, name)
+    retired = {"EnvelopeError", "load_envelope", "open_envelope", "resolve_policy", "seal_envelope", "write_envelope"}
+    assert retired.isdisjoint(values["__all__"])
+    assert retired.isdisjoint(values["_FACADE_EXPORTS"])
     encoded = json.dumps(
         [values["__all__"], values["_FACADE_EXPORTS"]], sort_keys=True
     ).encode()
     assert hashlib.sha256(encoded).hexdigest() == (
-        "e12685740ac3a35f8c3914582163b2b437c5f63acc2bdd17d21b393436ea69e3"
+        "b4c0c3441eb3632c00143d9cf28d9a510d919f079c084d8f0cfabeafc8496288"
     )
     result = subprocess.run(
         [sys.executable, "-c", """

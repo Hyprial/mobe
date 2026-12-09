@@ -14,6 +14,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from mobe.core.domain.cells.service_grants import ExposureRef
 from mobe.core.domain.cells.kinds.org.network.device_key import (
     EncryptionKeyCache,
     encryption_key_reader,
@@ -25,10 +26,9 @@ from mobe.core.edge.services.service_connect import ServiceManager
 from mobe.core.domain.cells.service_grants import ServiceGrantService
 from mobe.core.domain.cells.service_grants.consumer import GrantConsumer
 from mobe.identity import DeviceRecord, write_device_record
-from mobe.kernel import atomic_json_write
+from tests.daemon.service_grants.binding import bound_grantor
 from tests.daemon.service_connect.support import FakeController, FakeStatePort, ManualScheduler
 from tests.daemon.service_grants.consumer.support import (
-    ISSUER,
     Recorder,
     device_uid,
     write_user_provider,
@@ -66,15 +66,6 @@ class World(Harness):
         self.caches: dict[str, EncryptionKeyCache] = {}
         for member in MEMBERS:
             home = self.homes[member.owner]
-            atomic_json_write(
-                home / "settings.json",
-                {
-                    "owner": member.owner,
-                    "identityMode": "oidc",
-                    "identityIssuer": ISSUER,
-                    "userId": f"subject-{member.owner}",
-                },
-            )
             write_device_record(
                 home,
                 DeviceRecord(
@@ -122,10 +113,9 @@ class World(Harness):
             store=self.store,
             home=self.homes[member.owner],
             owner=member.owner,
+            bound_grantor=bound_grantor(self.homes[member.owner], member.owner),
             local_device_id=member.device_id,
-            exposed_ports=lambda: frozenset(
-                int(item["port"]) for item in self.exposures.list()
-            ),
+            lookup_exposure=lambda port: ExposureRef.find(self.exposures.list(), port),
             now_ms=lambda: self.clock[0],
             logger=self.log,
         )

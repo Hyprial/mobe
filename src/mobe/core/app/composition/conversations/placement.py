@@ -94,7 +94,26 @@ class OwnerHomePlacement:
     def read_spaces(self, fs: Any, authority: str) -> tuple[str, ...]:
         """Every owner-home space id of *authority* a reader takes the union of."""
 
-        return tuple(ref.space_id for ref in self._cell_spaces(fs).home_spaces(authority))
+        return self.participant_spaces(fs, (authority,))
+
+    def participant_spaces(self, fs: Any, owners: tuple[str, ...]) -> tuple[str, ...]:
+        """Find spaces whose declared owners and current members both match."""
+
+        participants = sorted(set(owners))
+        if len(participants) == 1:
+            return tuple(ref.space_id for ref in self._cell_spaces(fs).home_spaces(participants[0]))
+        if fs.author not in participants:
+            return ()
+        matches = []
+        for info in fs.spaces():
+            if info.name != "mobe-chat" or info.owner not in participants:
+                continue
+            metadata = fs.space_meta(info.space_id)
+            if metadata.get("kind") != "mobe-chat" or metadata.get("owners") != participants:
+                continue
+            if sorted(row.user for row in fs.members(info.space_id)) == participants:
+                matches.append(info.space_id)
+        return tuple(sorted(matches))
 
     def write_space(self, authority: str) -> str | None:
         """The owner-home space id records of *authority* are written to."""
@@ -115,23 +134,32 @@ class OwnerHomePlacement:
 
 
 class OwnerHomeGroupPlacement:
-    """The single-owner ``GroupPlacement``: *authority*'s owner-home spaces."""
+    """Place a group in its private home or its exact participant spaces."""
 
-    def __init__(self, homes: OwnerHomePlacement, authority: str) -> None:
+    def __init__(
+        self, homes: OwnerHomePlacement, authority: str, *, participants: tuple[str, ...] | None = None,
+    ) -> None:
         self._homes = homes
         self._authority = authority
+        self._participants = (authority,) if participants is None else tuple(sorted(set(participants)))
+        if authority not in self._participants:
+            raise ValueError("group authority must be a participant")
 
     def fs(self) -> Any:
         return self._homes.fs()
 
     def write_space(self) -> str | None:
-        return self._homes.write_space(self._authority)
+        if len(self._participants) == 1:
+            return self._homes.write_space(self._authority)
+        return next(iter(self.read_spaces(self.fs())), None)
 
     def read_fs(self) -> Any:
         return self._homes.read_fs()
 
     def read_spaces(self, fs: Any) -> tuple[str, ...]:
-        return self._homes.read_spaces(fs, self._authority)
+        if len(self._participants) == 1:
+            return self._homes.read_spaces(fs, self._authority)
+        return self._homes.participant_spaces(fs, self._participants)
 
 
 __all__ = ["OwnerHomeGroupPlacement", "OwnerHomePlacement"]

@@ -34,6 +34,8 @@ from typing import Any
 
 import pytest
 
+from tests.support.members import bring_member_online
+
 from mobe.core.app.application import (
     DaemonApplication,
     DaemonRequestError,
@@ -150,20 +152,6 @@ def _application(
     return app
 
 
-def _register_session(app: DaemonApplication, actor: str, session_ref: str) -> None:
-    app.handle(
-        "session.register",
-        {
-            "actor": actor,
-            "sessionRef": session_ref,
-            "cwd": "/work",
-            "command": ["claude"],
-            "source": "claude-channel",
-            "channelConfirmed": True,
-        },
-    )
-
-
 def _official(app: DaemonApplication, name: str) -> str:
     """The address agent ``name`` hosted here is reached at: its record's URI."""
 
@@ -175,15 +163,15 @@ def _official(app: DaemonApplication, name: str) -> str:
 def _hosted_visitor(
     app: DaemonApplication, *, session_ref: str = "visitor-session"
 ) -> str:
-    """Host the visitor; its carrier registers under the name-form URI.
+    """Host the visitor and bring it online as a member under its pinned owner.
 
-    The daemon boundary canonicalizes that URI to the record's official
-    address, which is what every later call and verdict names.
+    Its harness row canonicalizes to the record's official address, which is
+    what every later call and verdict names.
     """
 
     app.handle("agent.create", {"name": "native"})
     app.agents.create_transfer_hosted("visitor", pinned_owner="guest")
-    _register_session(app, VISITOR_URI, session_ref)
+    bring_member_online(app, "visitor", session_ref, cwd="/work", create=False, pinned_owner="guest")
     return _official(app, "visitor")
 
 
@@ -460,7 +448,7 @@ def _second_visitor(
     app: DaemonApplication, name: str, session_ref: str, owner: str = "guest2"
 ) -> str:
     app.agents.create_transfer_hosted(name, pinned_owner=owner)
-    _register_session(app, f"agent:{owner}:{NODE}:{name}", session_ref)
+    bring_member_online(app, name, session_ref, cwd="/work", create=False, pinned_owner=owner)
     return _official(app, name)
 
 

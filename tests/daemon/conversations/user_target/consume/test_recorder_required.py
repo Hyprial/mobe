@@ -1,126 +1,134 @@
-"""UA2b item 3: ``user:<owner>`` is queued here only while a recorder will ack it.
-
-Without a composed, open conversation recorder or with the cell runtime gone,
-nothing would ever acknowledge the queued row and its sender would be told
-"expired unread" after the hold TTL; such a send keeps the push-only path,
-which for an unbound sender is the push through this node's user agent
-cell (I7a).  With the cell runtime gone an agent sender's binding is
-unknown, so its push-only send is refused (I3, contract 3.2 row 6).
-A message recorded only as a placeholder (S2: body kept in the queue) is
-acknowledged once its owner push went out, because the owner already has
-the text; a placeholder that was never pushed (a reply) stays queued.
-"""
-
-from __future__ import annotations
+"""What happens to a received owner row while the recorder or its body is unavailable."""
 
 import pytest
 
 from mobe.core.domain.messaging.inbox import DEFAULT_HOLD_TTL_MS
-from tests.daemon.acceptance.acceptance_support import HOUR_MS, send
+from mobe.core.edge.adapters.platform.lark.outbound.sdk_base import LarkSdkError
+from mobe.kernel import DaemonRequestError, ipc_errors
+from tests.daemon.acceptance.acceptance_support import HOUR_MS, send, session
 from tests.daemon.conversations.bypass.bypass_support import settle, stored
-from tests.daemon.conversations.user_target.user_target_support import boot_with_user_agent
+from tests.daemon.conversations.user_target.user_target_support import (
+    BOUND_TARGET, boot_with_bound_owner, bound_sender as bound_sender,
+)
 from tests.support.golden.app import ADAPTER, ALPHA, OWNER_USER, golden_daemon as golden_daemon
-from tests.support.identity.cell_push import bind_user_agent, fail_chats
+from tests.support.identity.cell_push import bind_user_agent, edit_gateway, fail_chats, install_cell, push_cell, user_agent_cell
 
 
-def _assert_push_only(daemon, answer) -> None:
-    [delivery] = answer["deliveries"]
+PUBLIC_RECIPIENT = BOUND_TARGET
+
+
+@pytest.fixture(params=["absent", "closed"])
+def without_recorder(golden_daemon, monkeypatch, request):
+    if request.param == "closed":
+        daemon = boot_with_bound_owner(golden_daemon, monkeypatch, user_agent=True).daemon
+        daemon.app._conversation_recorder_closed = True
+    else:
+        daemon = golden_daemon(bound_owner=True, user_agent=True)
+        assert getattr(daemon.app, "_conversation_recorder", None) is None
+    bind_user_agent(daemon.app, ADAPTER)
+    return daemon
+
+
+def _expect_refusal(submit, daemon):
+    with pytest.raises(DaemonRequestError) as refused:
+        submit()
+    assert refused.value.code == ipc_errors.TARGET_UNRESOLVED
+    assert not daemon.app._inbox.pending_messages(BOUND_TARGET)
+    assert not daemon.app._inbox.pending_messages(OWNER_USER)
+    assert not daemon.gateway.calls and not daemon.user_delivery.requests
+
+
+@pytest.mark.parametrize("has_route", [True, False], ids=["named-adapter", "no-adapter"])
+def test_unavailable_recorder_on_a_retained_installation(without_recorder, has_route):
+    daemon = without_recorder
+    if not has_route:
+        install_cell(daemon.app, user_agent_cell(daemon.app, {}))
+    if not has_route or PUBLIC_RECIPIENT != OWNER_USER:
+        _expect_refusal(lambda: send(daemon.app, ALPHA, OWNER_USER, "no-recorder"), daemon)
+        return
+    answer = send(daemon.app, ALPHA, OWNER_USER, "no-recorder")
+    delivery, = answer["deliveries"]
     assert (delivery["queued"], delivery["via"]) == (False, "user-agent")
     assert "pushed" not in delivery and "receiverAdapter" not in delivery
     assert stored(daemon.app, delivery["messageId"]) == {}
     assert [call[0] for call in daemon.gateway.calls] == ["oc_dm_chat"]
-    assert daemon.user_delivery.requests == []
-
-
-def test_without_a_composed_recorder_the_send_keeps_the_push_only_path(golden_daemon) -> None:
-    daemon = golden_daemon(user_agent=True, links=False)
-    assert getattr(daemon.app, "_conversation_recorder", None) is None
-    bind_user_agent(daemon.app, ADAPTER)
-
-    _assert_push_only(daemon, send(daemon.app, ALPHA, OWNER_USER, "no-recorder"))
+    assert not daemon.user_delivery.requests
     assert daemon.app.handle("targets", {"kind": "user"})["targets"] == []
 
 
-def test_a_closed_recorder_keeps_the_push_only_path(golden_daemon, monkeypatch) -> None:
-    booted = boot_with_user_agent(golden_daemon, monkeypatch)
-    bind_user_agent(booted.app, ADAPTER)
-    booted.app._conversation_recorder_closed = True
-
-    _assert_push_only(booted.daemon, send(booted.app, ALPHA, OWNER_USER, "gone-recorder"))
-
-
-def test_a_closed_cell_runtime_refuses_an_agent_push_only_send(golden_daemon, monkeypatch) -> None:
-    """I3 (contract 3.2 row 6, 3.4): an unknown binding must not choose a chat.
-
-    The sender's cell cannot be read, so its copy is not pushed, and the
-    push-only send is refused.
-    """
-
-    from mobe.kernel import DaemonRequestError, ipc_errors
-
-    booted = boot_with_user_agent(golden_daemon, monkeypatch)
+def test_an_unreadable_cell_cannot_route_an_old_address(golden_daemon, monkeypatch):
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch, user_agent=True)
     booted.app._cell_runtime_closed = True
-
     with pytest.raises(DaemonRequestError) as refused:
         send(booted.app, ALPHA, OWNER_USER, "gone-cells")
+    expected = ipc_errors.USER_DELIVERY_UNAVAILABLE if PUBLIC_RECIPIENT == OWNER_USER else ipc_errors.TARGET_UNRESOLVED
+    assert refused.value.code == expected
 
-    assert refused.value.code == ipc_errors.USER_DELIVERY_UNAVAILABLE
 
-
-def test_a_pushed_placeholder_is_acknowledged_and_never_expires_unread(
-    golden_daemon, monkeypatch
-) -> None:
-    booted = boot_with_user_agent(golden_daemon, monkeypatch)
+@pytest.mark.parametrize(("target", "redacted", "reposts"), [(BOUND_TARGET, False, False), (BOUND_TARGET, True, False), (OWNER_USER, True, True)])
+@pytest.mark.parametrize("lost_first_reply", [False, True])
+def test_recording_and_same_operation_replay(
+    golden_daemon, monkeypatch, bound_sender, target, redacted, reposts, lost_first_reply,
+):
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch, user_agent=True)
     app = booted.app
-    bind_user_agent(app, ADAPTER)
-    answer = send(app, ALPHA, OWNER_USER, "big-note")
-    message_id = answer["messageId"]
-    assert answer["deliveries"][0]["pushed"] is True
-    monkeypatch.setattr(
-        booted.recorder, "_redact",
-        lambda draft: None if draft.message.message_id == message_id else draft,
-    )
+    agent = app.agents.require("alpha")
+    edit_gateway(app, defaultRoute="dm")
+    install_cell(app, push_cell(agent, {agent.uri: ("harness", None), "im": ("adapter", ADAPTER)}))
+    params = {**session(ALPHA), "summary": "recorder", "message": "recorder", "idempotencyKey": "recorder"}
 
+    def submit():
+        if target == BOUND_TARGET:
+            return bound_sender(app, params)["deliveries"][0]
+        return app.handle("message.send", {**params, "to": [target]})["deliveries"][0]
+
+    retired = target == OWNER_USER and PUBLIC_RECIPIENT != OWNER_USER
+    with monkeypatch.context() as sending:
+        if lost_first_reply:
+            fail_chats(booted.daemon.gateway, sending, {"oc_dm_chat": LarkSdkError("returned no message id")})
+        if retired:
+            _expect_refusal(submit, booted.daemon)
+        else:
+            first = submit()
+    if retired:
+        _expect_refusal(submit, booted.daemon)
+        return
+    mid = first["messageId"]
+    assert first["pushed"] is (not lost_first_reply)
+    if lost_first_reply:
+        assert first["pushCode"] == ipc_errors.SUBMIT_OUTCOME_UNKNOWN
+    if redacted:
+        monkeypatch.setattr(booted.recorder, "_redact", lambda row: None if row.message.message_id == mid else row)
     settle(booted)
 
-    assert app._inbox.pending_messages(OWNER_USER) == ()
-    booted.daemon.clock.advance(DEFAULT_HOLD_TTL_MS + HOUR_MS)
-    pruned = app._inbox.prune_inbox(now_ms=booted.daemon.clock.ms())
-    assert message_id not in {item.message_id for item in pruned}
+    def pending():
+        return [row.message_id for row in app._inbox.pending_messages(target)]
+
+    assert pending() == ([mid] if redacted and (not reposts or lost_first_reply) else [])
+    if lost_first_reply:
+        replay = submit()
+        assert replay["messageId"] == mid and replay["pushed"] is reposts
+        if not reposts:
+            assert replay == first
+        settle(booted)
+    held = redacted and not reposts
+    assert pending() == ([mid] if held else [])
+    if not held:
+        booted.daemon.clock.advance(DEFAULT_HOLD_TTL_MS + HOUR_MS)
+        pruned = app._inbox.prune_inbox(now_ms=booted.daemon.clock.ms())
+        assert mid not in {item.message_id for item in pruned}
 
 
-def test_a_placeholder_recorded_before_its_push_went_out_is_acked_by_the_retry(
-    golden_daemon, monkeypatch
-) -> None:
-    """The first push has an unknown outcome (answered, A-7), the placeholder
-    is recorded, and the caller's same-key replay pushes again: the row is
-    acknowledged then, not left to the TTL."""
-
-    from mobe.core.edge.adapters.platform.lark.outbound.sdk_base import LarkSdkError
-    from mobe.kernel import ipc_errors
-
-    booted = boot_with_user_agent(golden_daemon, monkeypatch)
-    app = booted.app
-    bind_user_agent(app, ADAPTER)
-    gateway = booted.daemon.gateway
-    send_chat = gateway.send_chat
-    fail_chats(gateway, monkeypatch, {"oc_dm_chat": LarkSdkError("returned no message id")})
-
-    first = send(app, ALPHA, OWNER_USER, "late-push")
-    message_id = first["messageId"]
-    assert (first["deliveries"][0]["pushed"], first["deliveries"][0]["pushCode"]) == (
-        False, ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
-    )
-    monkeypatch.setattr(gateway, "send_chat", send_chat)
-    monkeypatch.setattr(
-        booted.recorder, "_redact",
-        lambda draft: None if draft.message.message_id == message_id else draft,
-    )
-    settle(booted)
-    assert [m.message_id for m in app._inbox.pending_messages(OWNER_USER)] == [message_id]
-
-    again = send(app, ALPHA, OWNER_USER, "late-push")
-    settle(booted)
-
-    assert again["deliveries"][0]["pushed"] is True
-    assert app._inbox.pending_messages(OWNER_USER) == ()
+def test_bound_uid_keeps_the_original_message_until_a_recorder_can_ack_it(without_recorder, bound_sender):
+    daemon = without_recorder
+    app = daemon.app
+    params = {**session(ALPHA), "summary": "recorder offline", "message": "keep this message",
+              "idempotencyKey": "recorder-offline"}
+    first = bound_sender(app, params)
+    delivery, = first["deliveries"]
+    assert delivery["accepted"] and delivery["target"] == BOUND_TARGET
+    assert not delivery["pushed"]
+    assert bound_sender(app, params)["deliveries"] == [delivery]
+    assert [row.message_id for row in app._inbox.pending_messages(BOUND_TARGET)] == [first["messageId"]]
+    assert set(stored(app, first["messageId"])) == {"inbox", "sender_copies"}
+    assert not daemon.gateway.calls and not daemon.user_delivery.requests

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import pytest
 
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from .enumeration import _application
@@ -36,14 +37,13 @@ def pinned_binary(monkeypatch):
 
 
 @pytest.fixture
-def lifecycle_host(app):
+def managed_lifecycle():
     from types import SimpleNamespace
     from mobe.core.app.composition import AgentIdentityProjectionView, CorrelatedDomainEvents, HarnessPortClient
     from mobe.core.runtime.harness.actor.actor import HarnessRuntimeActor
 
-    actors = []
-
-    def install(start, *, register_actor=None, automatic_restore_allowed=None):
+    @contextmanager
+    def install(app, start, *, register_actor=None, automatic_restore_allowed=None):
         def registration(*args):
             return SimpleNamespace(close=lambda: None)
 
@@ -56,9 +56,21 @@ def lifecycle_host(app):
         app._presence = SimpleNamespace(actor_online=lambda _: False, is_blocked=lambda _: False)
         app._start_lifecycle_manager(transport=SimpleNamespace(declare_liveliness=registration, subscribe=registration, declare_queryable=registration),
                                      inbox=app._inbox, local_delivery=SimpleNamespace(register_actor=register_actor or registration), harnesses=app._harnesses)
-        actors.append(actor)
+        try:
+            yield app
+        finally:
+            try:
+                app._close()
+            finally:
+                actor.close_runtime(15)
 
-    yield install
-    app._close()
-    for actor in actors:
-        actor.close_runtime(15)
+    return install
+
+
+@pytest.fixture
+def lifecycle_host(app, managed_lifecycle):
+    with ExitStack() as stack:
+        def install(start, **kwargs):
+            stack.enter_context(managed_lifecycle(app, start, **kwargs))
+
+        yield install

@@ -202,10 +202,10 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
   lost response/中断后以相同 tailnet/device/port 重跑；待决操作不能换目标，禁止删回执强行重做。
   这不是在线转移、自动选举或自动回滚。维护协议与验收见仓库
   `docs/design/tailcat-cycle-fix-contract-2026-10-27.md`。
-- `mobe config set workerProxy.url <url|"">` / `workerProxy.vendors openai,anthropic` / `workerProxy.noProxy <list>`
-  —— mobe 自己的 worker 代理(Allen 2026-09-25 定):列出的模型厂商(默认 openai、anthropic)的 worker 走代理,
-  其它厂商(deepseek、智谱、kimi)的 worker **去掉**代理直连;下一个 worker 启动即生效,不用重启 daemon;
-  url 置空即清除。没配置时沿用 daemon 自己环境里的代理(含 all_proxy)。⛔ 重启生产 daemon 时不要剥掉代理变量。
+- worker 的上游代理不再由 mobe 管理(owner 2026-11-27 第 21 条):`workerProxy.*` 设置与 `mobe config set workerProxy.*`
+  已删除,settings.json 里残留的 `workerProxy` 段不再读取。worker 沿用 daemon 自己环境里的代理(含 all_proxy 派生);
+  绑定逻辑模型的 worker 经本机 Magpie 网关,启动时 `NO_PROXY`/`no_proxy` 自动含网关地址与回环名,访问上游的代理由 Magpie 自己负责。
+  ⛔ 重启生产 daemon 时不要剥掉代理变量。
 - `mobe config set dispatch.reminder "<text>"` —— `workflow plan` / `workflow run` 附带的派单 tier 提醒
   (Allen 2026-09-28 定:执行节点用 fast、规划设计节点用 strong;只是提醒,不改派单)。
   文本存在 `<MOBE_HOME>/dispatch-policy.json`,文件缺失时用出厂默认;置空字符串即关闭。
@@ -426,8 +426,8 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
   see-actors/send-to 为 principal URI JSON 数组；tool-surface 为名称 JSON 数组（`channel` 能力已退役）；shared-path 为 `{"path":"/absolute/path","mode":"ro|rw"}`。
   本片只记账与格式校验，不限制运行权限，不代替 secret grant，也不证明调用方身份；执行者记为本机 host owner。
 - `mobe agent teleport <name> --to <node> [--dry-run | --yes] [--json]`
-  — 经 daemon 网络把本机 agent 连同 home 与会话迁到另一个节点：本机停止并导出，目标恢复同一会话，
-  成功后本机的 agent 与 home 被移除。`--to` 是目标的 node id（对方 daemon 的 `MOBE_NODE_ID`，未设置时为对方 home 里 `node-id` 文件的值），
+  — 经 daemon 网络把本机 agent 连同 home 与会话迁到另一个节点：本机停止并导出，目标保存同一会话和已提交的逻辑模型 ID，状态为 `stopped`，凭据留在本机。
+  目标确认持久化后本机的 agent 与 home 被移除。需要运行时，在目标执行 `mobe agent start <name>`；启动时校验目标的模型网关。`--to` 是目标的 node id（对方 daemon 的 `MOBE_NODE_ID`，未设置时为对方 home 里 `node-id` 文件的值），
   不是 SSH 主机名，也没有 host 解析。只允许在同一用户 owner 的主机之间迁移。只迁已有 agent home、headless、harness 为 claude/codex/pi、无 pinned adapter、
   cwd 未设置或为 `<home>/workspace` 的 agent；缺少 home 时，源端预检和 readiness 会给出 `mobe agent start <harness> --name <agent> --headless`。daemon 在该次受管启动中按原身份准备 home。启动完成后重试检查。以该 agent 为执行主体的 routine（含已停用的）随 agent 迁移：本机先暂停原本启用的 routine 并等在途任务
   结束（上限 120 s，超时为 `TELEPORT_IN_FLIGHT_TIMEOUT`，agent 与 routine 原样恢复），目标先以暂停状态创建（YAML 里指向源 agent 的 URI 改写为目标 agent），
@@ -503,12 +503,11 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
     留 `auth.json`。创建、修复、升级迁移和交互启动都执行同一规则。
     旧的非 OpenAI home 若已有 `auth.json`,系统不会删除:它会移到该 agent 的私有 state 路径
     `<MOBE_HOME>/agents/<name>/state/credential-backups/codex/auth.json`(重名加 `.1`、`.2` 等,普通文件且 0600),并发出
-    `CODEX_CUSTOM_PROVIDER_AUTH_BACKUP` notice;`mobe doctor` 的 `codex-credential-backups` 项也会列出
-    agent 与绝对 backup path,不含 secret 内容。要把该 agent 切回 OpenAI:先停止/替换非 OpenAI
-    启动规格并明确选 `--provider openai`,再执行
-    `mobe agent provider login codex --actor <name> --force --source <doctor 给出的绝对 backup path>`,
-    然后重启 agent;不要直接把文件复制回 projection/native home。确认新 OpenAI 启动正常后,可把旧
-    backup 移到同权限的批准归档位置;只要文件仍在上述目录,doctor 会继续提示。
+    `CODEX_CUSTOM_PROVIDER_AUTH_BACKUP` notice。要把该 agent 切回 OpenAI，先停止或替换非 OpenAI
+    启动规格并明确选 `--provider openai`，再执行
+    `mobe agent provider login codex --actor <name> --force --source <notice 给出的绝对 backup path>`，
+    然后重启 agent。确认新 OpenAI 启动正常后，可把旧 backup 移到同权限的批准归档位置。
+    `mobe doctor --json` 的 `model-catalog` 项通过 daemon 读取一次模型目录，逐成员显示逻辑模型可用、缺失、网关不可达或未绑定。
   - 新建默认：Claude 使用前述带 `--actor` 的引用流程；Codex/Pi 可用
     `mobe agent provider login <p> --default` 记录默认名称（回执带 previous）。
     Codex/Pi 的 `agent create` 仍从本机登录复制，结果 `providerSeed.state` 为

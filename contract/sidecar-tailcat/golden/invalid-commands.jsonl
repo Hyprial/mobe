@@ -15,6 +15,10 @@
 {"v":7,"op":"up","requestId":"up","keyFile":"/tmp/key","addressFile":"/tmp/address","membershipStore":"/tmp/membership.json","owner":"alice","deviceId":"a","inboundTarget":"unix:/tmp/private/zenoh.sock","peerPort":7447,"controlPort":7447}
 {"v":7,"op":"up","keyFile":"/tmp/key","addressFile":"/tmp/address","membershipStore":"/tmp/membership.json","owner":"alice","deviceId":"a","inboundTarget":"unix:/tmp/private/zenoh.sock"}
 {"v":7,"op":"expose","port":8449,"target":"unix:/tmp/private/backend","proxyProtocol":"v2","admission":"any"}
+{"v":7,"op":"mobile-expose","requestId":"r","port":7449,"target":"tcp:127.0.0.1:8080"}
+{"v":7,"op":"mobile-expose","port":7449,"target":"unix:/run/mobe/app.sock"}
+{"v":7,"op":"mobile-expose","requestId":"r","port":80,"target":"unix:/run/mobe/app.sock"}
+{"v":7,"op":"mobile-unexpose","port":7449}
 {"v":7,"op":"expose","requestId":"r","port":8448,"target":"tcp:127.0.0.1:8081","proxyProtocol":"","admission":"keys"}
 {"v":7,"op":"expose","requestId":"r","port":8448,"target":"tcp:127.0.0.1:8081","proxyProtocol":"","admission":"keys","keys":null}
 {"v":7,"op":"expose","requestId":"r","port":8448,"target":"tcp:127.0.0.1:8081","proxyProtocol":"","admission":"allow","keys":[]}
@@ -32,6 +36,8 @@
 {"v":7,"op":"member-revoke","requestId":"r","params":{"operationId":"op","tailnetId":"org-space","deviceIds":["b"],"expectedRevision":9007199254740992,"confirmed":true,"reason":"test"}}
 {"v":7,"op":"member-revoke","requestId":"r","params":{"operationId":"op","tailnetId":"org-space","deviceIds":["b"],"expectedRevision":1,"reason":"missing confirmation"}}
 {"v":7,"op":"membership-status","requestId":"r","params":null}
+{"v":7,"op":"org-admission-fetch","requestId":"r","params":{"tailnetId":"org-space"}}
+{"v":7,"op":"org-leave-notice","requestId":"r","params":{"tailnetId":"org-space"}}
 {"v":7,"op":"status","extra":1}
 {"v":7,"op":"map-peer","peer":"a","address":"tcPlaceholder"}
 {"v":7,"op":"map-peer","peer":"a","address":"tcPlaceholder","slot":"relative"}

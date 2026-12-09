@@ -5,13 +5,14 @@ is driven here through ``watch_principal`` with the same finalizer an embedding
 host runs (shut the server down, then close the live host; that order is pinned for
 the real embedding host in ``tests/shell/gui/host/local``).
 
-The listener, the host and the identity snapshot are fakes; what is pinned is
+The listener, the host and the daemon's owner answer
+(``GuiRuntimeHost.account_owner``) are fakes; what is pinned is
 the loop's decisions: one server for the life of the host, a rebind (the owner from
-durable state, the same listen fields) after the old host is closed on an observed daemon change of a bootstrap or a serving host,
+the daemon, the same listen fields) after the old host is closed on an observed daemon change of a bootstrap or a serving host,
 only attaching reopens, a daemon that is gone never ends the host (it waits for
 one to return), a transient rebind refusal is waited out and logged once per
-distinct code, and only an owner that disagrees with the identity snapshot is
-refused after the drain budget.
+distinct code, and only an owner that disagrees with the daemon's first owner
+answer is refused after the drain budget.
 """
 
 from __future__ import annotations
@@ -100,7 +101,7 @@ def harness(tmp_path, monkeypatch):
             state.events.append("shutdown")
 
     state.Server = Server
-    monkeypatch.setattr(gui, "read_identity_snapshot", lambda home: SimpleNamespace(owner=state.owner))
+    monkeypatch.setattr(gui.GuiRuntimeHost, "account_owner", staticmethod(lambda socket_path: state.owner))
     return state
 
 
@@ -265,7 +266,6 @@ def test_a_contract_refusal_at_the_rebind_ends_the_host(tmp_path, monkeypatch, h
 def test_reopen_waits_without_a_deadline_while_no_daemon_answers(tmp_path, monkeypatch, harness):
     import threading
 
-    previous = FakeHost(tmp_path, phase="bootstrap", forwarding=True)
     stop = threading.Event()
     attempts = []
 
@@ -276,7 +276,7 @@ def test_reopen_waits_without_a_deadline_while_no_daemon_answers(tmp_path, monke
         raise DaemonOwnershipBusy("no daemon answers yet")
 
     monkeypatch.setattr(gui, "new_host", new_host)
-    assert gui.reopen(_config(tmp_path, drain=0.05), stop, previous) is None
+    assert gui.reopen(_config(tmp_path, drain=0.05), stop) is None
     assert len(attempts) == 6 and all(extra == {"attach_only": True} for extra in attempts)
 
 
@@ -297,7 +297,7 @@ def test_a_host_whose_daemon_is_gone_stays_until_stopped_and_never_hosts(tmp_pat
     assert harness.servers[0].down is True
 
 
-def test_the_snapshot_losing_its_owner_does_not_end_a_serving_host(tmp_path, monkeypatch, harness):
+def test_the_daemon_answering_no_owner_does_not_end_a_serving_host(tmp_path, monkeypatch, harness):
     first = FakeHost(tmp_path, phase="serving", forwarding=False)
     harness.owner = None
     polls = []
@@ -309,21 +309,20 @@ def test_the_snapshot_losing_its_owner_does_not_end_a_serving_host(tmp_path, mon
         return False
 
     first.daemon_changed = daemon_changed
-    monkeypatch.setattr(gui, "new_host", lambda config, **extra: pytest.fail("reopened on a snapshot alone"))
+    monkeypatch.setattr(gui, "new_host", lambda config, **extra: pytest.fail("reopened on an owner answer alone"))
     assert _serve(harness, _config(tmp_path), first) == 0
     assert first.closed is True and harness.rebinds == []
 
 
-def test_an_owner_that_disagrees_with_the_snapshot_is_bounded_by_the_drain_budget(tmp_path, monkeypatch, harness):
+def test_an_owner_that_disagrees_with_the_first_daemon_answer_is_bounded_by_the_drain_budget(tmp_path, monkeypatch, harness):
     import threading
 
-    previous = FakeHost(tmp_path, phase="serving", forwarding=False)
-    harness.owner = "snapshot-owner@example.test"
+    harness.owner = "first-answer-owner@example.test"
     other = FakeHost(tmp_path, phase="serving", forwarding=False)
     other.owner = OWNER
     monkeypatch.setattr(gui, "new_host", lambda config, **extra: other)
     with pytest.raises(StartupRefusal) as refusal:
-        gui.reopen(_config(tmp_path, drain=0.3), threading.Event(), previous)
+        gui.reopen(_config(tmp_path, drain=0.3), threading.Event())
     assert refusal.value.code == "PRINCIPAL_CONFIG_MISMATCH"
     assert other.closed is True
 

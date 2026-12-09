@@ -6,7 +6,7 @@ import pytest
 
 from mobe.identity import OnboardingSubject
 
-from mobe.core.app.application.onboarding.errors import OnboardingGatewayError
+from mobe.kernel import OnboardingGatewayError
 from mobe.core.app.application.onboarding.first_run.port import (
     FirstRunAttemptPort,
 )
@@ -21,7 +21,7 @@ from mobe.core.edge.api.request_catalog.onboarding.state import CallContext, Sur
 
 SUBJECT = OnboardingSubject(
     issuer="https://issuer.example.test",
-    user_id="user-123",
+    user_id="ou_" + "1" * 32,
     device_uid="12345678123442348234123456789abc",
 )
 SURFACE = Surface(
@@ -108,7 +108,8 @@ def test_bind_and_confirm_derive_the_sender_from_the_verified_owner():
         conversation_id="c.1",
         request_message_id="m.request",
     )
-    assert service.calls[0][1]["trusted_sender"] == "user:alice"
+    assert service.calls[0][1]["trusted_sender"] == f"user:u.{SUBJECT.user_id}"
+    assert service.calls[0][1]["legacy_sender"] == "user:alice"
 
     port.confirm(
         _context(),
@@ -117,7 +118,7 @@ def test_bind_and_confirm_derive_the_sender_from_the_verified_owner():
         expected_receipt_revision=0,
         operation_key="opkey-1",
     )
-    assert service.calls[1][1]["trusted_sender"] == "user:alice"
+    assert service.calls[1][1]["trusted_sender"] == f"user:u.{SUBJECT.user_id}"
 
 
 def test_begin_passes_only_the_agent_and_operation_key():

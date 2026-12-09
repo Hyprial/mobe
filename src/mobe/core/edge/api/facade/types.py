@@ -44,8 +44,9 @@ if TYPE_CHECKING:
         OwnerStoreUnavailable as OwnerStoreUnavailable,
     )
     from mobe.core.app.application.onboarding.bootstrap.wire import BootstrapWireHost as BootstrapWireHost
-    from mobe.core.app.application.onboarding.errors import OnboardingGatewayError as OnboardingGatewayError
-    from mobe.core.app.application.onboarding.gui_host import GuiRuntimeHost as GuiRuntimeHost
+    from mobe.kernel import DaemonOwnershipBusy as DaemonOwnershipBusy
+    from mobe.kernel import OnboardingGatewayError as OnboardingGatewayError
+    from mobe.kernel import GuiRuntimeHost as GuiRuntimeHost
     from mobe.core.app.onboarding.operations import OperationReceiptError as OperationReceiptError
     from mobe.core.edge.adapters.platform.lark.credentials.authorization import create_lark_authorization_service as create_lark_authorization_service
     from mobe.core.domain.cells import observability as cell_observation
@@ -96,10 +97,9 @@ if TYPE_CHECKING:
     from mobe.core.app.application.start_backoff import read_start_failures as read_start_failures
     from mobe.core.edge.services.forwarding.membership.migration import read_degraded_redemption as read_degraded_redemption
     from mobe.core.app.configuration.ownership import (
-        DaemonOwnershipBusy as DaemonOwnershipBusy, DaemonStateOwnershipFence as DaemonStateOwnershipFence, wait_for_state_ownership as wait_for_state_ownership,
+        DaemonStateOwnershipFence as DaemonStateOwnershipFence, wait_for_state_ownership as wait_for_state_ownership,
     )
     from mobe.core.runtime.agent.desired_state.store import DesiredStateStore as DesiredStateStore
-    from mobe.core.engine.transfer.archive.envelope import EnvelopeError as EnvelopeError
     from mobe.core.app.configuration.impl.forwarding_config import (
         FORWARDING_SETTINGS_KEY as FORWARDING_SETTINGS_KEY, ForwardingConfigurationError as ForwardingConfigurationError,
     )
@@ -222,7 +222,6 @@ if TYPE_CHECKING:
     from mobe.core.domain.pac.contracts.workflow import launch as launch
     from mobe.core.app.bootstrap.adapter_registration import list_gateway_routes as list_gateway_routes
     from mobe.core.app.configuration.home_guard import live_daemon_pid as live_daemon_pid
-    from mobe.core.engine.transfer.archive.envelope import load_envelope as load_envelope
     from mobe.core.domain.pac.contracts.workflow import load_workflow_text as load_workflow_text
     from mobe.core.edge.adapters.transport.network.tailcat import locate_tailcat_sidecar as locate_tailcat_sidecar
     from mobe.core.app.configuration.impl.forwarding_config import managed_inbound_target_from_listener as managed_inbound_target_from_listener
@@ -232,9 +231,8 @@ if TYPE_CHECKING:
         no_progress_budget_seconds as no_progress_budget_seconds, no_progress_notice as no_progress_notice,
     )
     from mobe.core.domain.pac.views.context import node_context as node_context
-    from mobe.core.app.configuration.identity import node_owner_or_none as node_owner_or_none
+    from mobe.kernel import node_owner_or_none as node_owner_or_none
     from mobe.core.edge.adapters.platform.lark.state.readers import observed_chats as observed_chats
-    from mobe.core.engine.transfer.archive.envelope import open_envelope as open_envelope
     from mobe.core.edge.adapters.platform.lark.credentials.identities import open_identity_store as open_identity_store
     from mobe.core.edge.api.mcp.channel.ownership import _owner_process_status as owner_process_status
     import mobe.core.domain.pac.views.missions as pac_missions
@@ -267,7 +265,6 @@ if TYPE_CHECKING:
     from mobe.core.edge.adapters.harness.pi.loader import resolve_approved_pi_project as resolve_approved_pi_project
     from mobe.core.edge.adapters.platform.lark.credentials.onboarding import resolve_lark_app_credential as resolve_lark_app_credential
     from mobe.core.app.configuration.identity import resolve_node_owner as resolve_node_owner
-    from mobe.core.engine.transfer.archive.envelope import resolve_policy as resolve_policy
     from mobe.core.app.configuration.network_profile import resolve_profile as resolve_profile
     from mobe.core.app.autoupdate.alert import restart_failure_detail as restart_failure_detail
     from mobe.core.app.correlation.readiness_budget import restore_followup_budget_seconds as restore_followup_budget_seconds
@@ -279,7 +276,6 @@ if TYPE_CHECKING:
     )
     from mobe.core.app.upgrade.steps.mcp_entry import legacy_processes as legacy_processes
     from mobe.core.edge.adapters.platform.lark.credentials.scopes import scope_apply_url as scope_apply_url
-    from mobe.core.engine.transfer.archive.envelope import seal_envelope as seal_envelope
     from mobe.core.domain.cells.kinds.org.document import serialize_document as serialize_document
     from mobe.core.edge.services.orgfs_web.webserver.interface import serve as serve
     from mobe.core.edge.api.mcp.channel.session import serve_channel_stdio as serve_channel_stdio
@@ -312,7 +308,6 @@ if TYPE_CHECKING:
     from mobe.core.edge.adapters.transport.network.tailcat import verify_tailcat_sidecar as verify_tailcat_sidecar
     from mobe.core.edge.services.orgfs_web.web import with_human_web_urls as with_human_web_urls
     from mobe.core.domain.messaging.dispatch.matrix import workflow_reminders as workflow_reminders
-    from mobe.core.engine.transfer.archive.envelope import write_envelope as write_envelope
     from mobe.core.app.autoupdate.alert import write_failure_marker as write_failure_marker
     from mobe.core.app.configuration.impl.forwarding_config import write_forwarding_mode as write_forwarding_mode
     from mobe.core.app.application.model_binding.configure.settings import write_model_binding_operation_limit as write_model_binding_operation_limit
@@ -330,7 +325,7 @@ __all__ = [
     'ClaudeRuntimeError', 'CodexAppServerRpcError', 'CodexInteractiveAppServer', 'CodexInteractiveCarrier', 'CodexInteractiveResumeError', 'CodexInteractiveResumePending',
     'CodexLaunchInputs',
     'DECLARED_HARNESSES', 'DEFAULT_PROFILE',
-    'DaemonApplication', 'DaemonOwnershipBusy', 'DaemonStateOwnershipFence', 'DesiredStateStore', 'EnvelopeError',
+    'DaemonApplication', 'DaemonOwnershipBusy', 'DaemonStateOwnershipFence', 'DesiredStateStore',
     'FORWARDING_SETTINGS_KEY', 'ForwardingConfigurationError', 'GuiRuntimeHost', 'HookConsumersDeps', 'IDENTITY_KINDS',
     'IPC_MESSAGE_READ_BODY', 'IPC_MESSAGE_SETTLE_HINT', 'Identity', 'LARK_ONBOARDING_REQUIRED_EVENTS', 'LarkOnboardingError',
     'ManagementError', 'MediaFetchError', 'NetworkProfile',
@@ -351,18 +346,18 @@ __all__ = [
     'downgrade_adapter_state', 'downgrade_adapter_state_result', 'ensure_device_key', 'ensure_dispatch_policy',
     'ensure_lark_gateway_addable', 'events_since', 'execution_container', 'export_bundle', 'fetch_media', 'find_lark_cli', 'find_pi_package_root', 'follow_lifetime',
     'harness_desired_generation', 'interactive_channel_config_args', 'is_human_facing_requester', 'lark_lifecycle', 'lark_reauth', 'latest_start_failure', 'launch',
-    'legacy_processes', 'list_gateway_routes', 'live_daemon_pid', 'load_envelope', 'load_workflow_text', 'locate_tailcat_sidecar', 'managed_inbound_target_from_listener', 'name', 'network_isolated_from_environment',
+    'legacy_processes', 'list_gateway_routes', 'live_daemon_pid', 'load_workflow_text', 'locate_tailcat_sidecar', 'managed_inbound_target_from_listener', 'name', 'network_isolated_from_environment',
     'no_progress_budget_seconds', 'no_progress_notice', 'node_context', 'node_owner_or_none', 'observed_chats',
-    'open_envelope', 'open_identity_store', 'owner_process_status', 'pac_missions', 'pac_overview', 'parse_document', 'parse_media_ref', 'pi_sdk_launch_from_public_projection', 'pi_session_id',
+    'open_identity_store', 'owner_process_status', 'pac_missions', 'pac_overview', 'parse_document', 'parse_media_ref', 'pi_sdk_launch_from_public_projection', 'pi_session_id',
     'pi_session_target', 'planned_to_json', 'probe_capabilities', 'probe_combinations', 'process_cpu_seconds',
     'read_degraded_redemption', 'read_last_run', 'read_process_identity', 'read_profile', 'read_settings_identity', 'read_start_failures', 'reauthorize_lark_app', 'receive_bundle', 'recorded_candidate_json', 'recorded_capabilities', 'remove_gateway_route', 'remove_lark_gateway', 'replied_chats', 'request_scope_authorization', 'resolve', 'resolve_approved_pi_project',
-    'resolve_codex_executable', 'resolve_lark_app_credential', 'resolve_legacy_pi_resume_session', 'resolve_node_owner', 'resolve_policy', 'resolve_profile', 'restart_failure_detail',
-    'restore_followup_budget_seconds', 'run_mcp_entry', 'run_self_check', 'run_upgrade_steps', 'scope_apply_url', 'seal_envelope',
+    'resolve_codex_executable', 'resolve_lark_app_credential', 'resolve_legacy_pi_resume_session', 'resolve_node_owner', 'resolve_profile', 'restart_failure_detail',
+    'restore_followup_budget_seconds', 'run_mcp_entry', 'run_self_check', 'run_upgrade_steps', 'scope_apply_url',
     'serialize_document', 'serve', 'serve_channel_stdio', 'serve_worker_stdio', 'signal_channel_recovery', 'silence_broken_pipe',
     'snapshot', 'start_failure_line', 'summary_from_text', 'support', 'sync_identities', 'tcp_probe', 'transfer_container',
     'unavailable_notice', 'updates', 'upgrade_step_status', 'url_opener', 'valid_scope_name', 'validate_bundle', 'validate_claude_auth_environment', 'validate_document',
     'validate_legacy_claude_auth', 'validate_profile', 'verify_tailcat_sidecar', 'views_missions', 'views_overview', 'views_work_items', 'wait_for_state_ownership', 'with_human_web_urls',
-    'workflow_reminders', 'write_envelope', 'write_failure_marker', 'write_forwarding_mode', 'write_model_binding_operation_limit', 'write_last_run', 'write_org_fetch_source', 'write_profile',
+    'workflow_reminders', 'write_failure_marker', 'write_forwarding_mode', 'write_model_binding_operation_limit', 'write_last_run', 'write_org_fetch_source', 'write_profile',
     'write_settings_identity', 'write_settings_owner', 'write_workflow_reminder',
     'UserKey', 'OwnerScope', 'OwnerStorePort', 'OwnerStoreUnavailable',
     'LocalOwnerStore', 'OWNER_SCOPE_LOCAL',

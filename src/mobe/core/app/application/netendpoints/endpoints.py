@@ -100,12 +100,8 @@ def compose_daemon_worker_launch(
     """The daemon's child-environment factory body, one call per worker launch.
 
     Every managed carrier -- pi, codex app-server, the Claude agent SDK
-    and jev -- receives its environment from here, so
-    this is the one place the ``workerProxy`` route is decided.  It is read
-    per launch, never at startup: ``mobe config set workerProxy.*``
-    applies to the next worker without a daemon restart, and a damaged
-    setting fails THIS start loudly.  Module level so the wiring itself is
-    testable without building a daemon.
+    and jev -- receives its environment from here.  Module level so the
+    wiring itself is testable without building a daemon.
 
     ``app`` is the daemon that owns this launch; with it, the owner-key
     authority (read per launch behind its settings gate) supplies the slots it
@@ -113,7 +109,6 @@ def compose_daemon_worker_launch(
     """
 
     from mobe.identity import compose_worker_child_launch
-    from mobe.identity import launch_worker_proxy_route
     from mobe.core.edge.adapters.provider.provider_key_management.launch import launch_resolver
     from mobe.core.runtime.agent.model_routes import route_environment
 
@@ -127,6 +122,24 @@ def compose_daemon_worker_launch(
     if app is None and spec.model_binding is not None:
         raise PiModelBindingError(codes.MODEL_AUTH_UNAVAILABLE, "authorize", "unreadable")
     binding = None if app is None else select(app, spec)
+    from mobe.core.runtime.agent.interface import LogicalConfiguration
+
+    if binding is not None and isinstance(binding.configuration, LogicalConfiguration):
+        from mobe.core.app.application.model_binding.configure.service import gateway_binding
+
+        runtime, gateway = gateway_binding(
+            app, {"name": spec.name, "member": binding.member_id},
+            supports=lambda harness, mode: harness in ("pi", "claude", "codex"),
+        )
+        from mobe.core.app.application.model_binding.admission import saved_session_model
+        saved = saved_session_model(app.desired_state.load().harnesses, spec) if spec.session_ref else None
+        execution = gateway.prepare_launch(runtime, binding.binding_ref, binding.binding_revision,
+                                           resume_model=saved)
+        launch = compose_worker_child_launch(registry=registry, mobe_home=mobe_home, channel=channel,
+                                             environ=environ, agent_name=spec.name, harness=spec.harness,
+                                             model_execution=execution)
+        select(app, spec)
+        return launch
     resolved_binding = None
 
     def admit(secrets):
@@ -144,7 +157,6 @@ def compose_daemon_worker_launch(
             environ=environ,
             agent_name=spec.name,
             harness=spec.harness,
-            worker_proxy=launch_worker_proxy_route(mobe_home, spec),
             owner_secrets=None if app is None else launch_resolver(app, registry=registry),
             model_service_admission=admit,
         )

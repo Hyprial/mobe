@@ -2,8 +2,9 @@
 
 The daemon owns the runtime catalog.  This module never mutates it and never
 infers an identity binding from a parameter name: only ``httpBinding`` from
-the daemon response enters a route.  The local ``daemon_catalog()`` projection
-is used for one declaration-digest comparison, never to build routes.  A route
+the daemon response enters a route.  The packaged contract projection
+(``daemon_request_declarations()``) is used for one declaration-digest
+comparison, never to build routes.  A route
 that is ``not-ready`` only because of the daemon's phase carries one of
 ``PHASE_REASONS``; the route set and both digests do not depend on the phase.
 """

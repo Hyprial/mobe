@@ -16,13 +16,12 @@
 #   two sources naming different principals refuse the node and log
 #   ``supplier-owner-conflict``.  A failing hint or index refuses the node and
 #   logs ``supplier-owner-unresolved``, as the mesh did.
-# - The device-owner index of a directory space is keyed by the space's meta
-#   and tree vectors and rebuilt when either moves: the index is a function of
-#   the tree's ``directory/devices`` rows, the trash and the member table, so
-#   this invalidates it after every accepted update that can change it (the
-#   ruling's "any accepted update"); a content-only update cannot.  The
-#   rebuild drops the cache entry of ``RuntimeDirectory._device_owner_index``
-#   and its meta watch first, so that builder never stacks watches.
+# - The device-owner index of a directory space is keyed by its meta and tree
+#   vectors. These cover the device rows, trash and membership used by the
+#   index. Read the catalog and scan the space before acquiring the cache lock
+#   to publish a (vectors, index) pair. A space read can resolve a supplier
+#   while holding the space lock, so taking a space lock under the cache lock
+#   would invert that order.
 # - An abandoned join forgets the device index it may have cached for the
 #   temporary space.
 # - ``_maintain_spaces`` (the due anti-entropy tick of ``RuntimeDirectory``)
@@ -167,6 +166,16 @@
 #   that has none (skipping spaces being purged or joined), so a space a
 #   failed tail left listed syncs again without another join.
 #   The join shortcut does not answer for a space being purged.
+# - KP-216 (2026-12-07): a holder the join found offline after its pull is
+#   classified from that one observation.  The error used to be built by
+#   ``_join_error``, which looked at the holder's presence again; the presence
+#   predicate is shared with the directory ingress and the sync workers and
+#   reads a live view, so a holder that returned between the two looks was
+#   reported ``not-a-member`` without ``reason: supplier-not-online`` and
+#   ``OrgNetworkService._join_with_retry`` raised it instead of retrying.
+#   The offline branch now builds the retryable error directly
+#   (``_supplier_offline_error``).  ``_join_error`` keeps its single look for
+#   a failed round, which has not observed the holder's presence yet.
 """Per-space sync assembly, node gate and join of the state runtime."""
 
 from __future__ import annotations
@@ -326,14 +335,12 @@ class StateLifecycle:
     def _device_owner_index(self, directory_space: str) -> dict[str, str]:
         key = self._directory_index_key(directory_space)
         with self._supplier_device_lock:
-            current = self._directory_index_keys.get(directory_space) == key
-            cached = self._supplier_device_owners.get(directory_space) if current else None
-        if cached is not None:
-            return cached
-        self._forget_device_index(directory_space)
-        index = super()._device_owner_index(directory_space)
+            cached = self._supplier_device_indexes.get(directory_space)
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        index = self._scan_device_owner_index(directory_space)
         with self._supplier_device_lock:
-            self._directory_index_keys[directory_space] = key
+            self._supplier_device_indexes[directory_space] = (key, index)
         return index
 
     def _directory_index_key(self, directory_space: str) -> tuple[bytes, bytes]:
@@ -342,12 +349,7 @@ class StateLifecycle:
 
     def _forget_device_index(self, space_id: str) -> None:
         with self._supplier_device_lock:
-            self._directory_index_keys.pop(space_id, None)
-            watch = self._supplier_device_watches.pop(space_id, None)
-            self._supplier_device_owners.pop(space_id, None)
-        close = getattr(watch, "close", None)
-        if callable(close):
-            close()
+            self._supplier_device_indexes.pop(space_id, None)
 
     def _holder_discovery(self, space_id: str) -> Callable[[], tuple[str, ...]]:
         def discover() -> tuple[str, ...]:
@@ -827,7 +829,7 @@ class StateLifecycle:
                     keep(self._join_error(space_id, holder, exc.code, exc.details, str(exc)))
                     continue
                 if not self._supplier_online(holder):
-                    keep(self._join_error(space_id, holder, "not-a-member", {}, "supplier went offline"))
+                    keep(self._supplier_offline_error(space_id, holder, "supplier went offline"))
                     continue
                 if not gate(holder):
                     keep(OrgFsError(
@@ -855,13 +857,19 @@ class StateLifecycle:
         self, space_id: str, holder: str, code: str, details: Any, message: str
     ) -> OrgFsError:
         if not self._supplier_online(holder):
-            return OrgFsError(
-                "not-a-member",
-                {"spaceId": space_id, "supplier": holder, "reason": "supplier-not-online",
-                 "message": message or "supplier is not an online host"},
-            )
+            return self._supplier_offline_error(space_id, holder, message)
         values = {str(key): value for key, value in dict(details or {}).items()}
         return OrgFsError(code, {**values, "spaceId": space_id, "supplier": holder, "message": message})
+
+    @staticmethod
+    def _supplier_offline_error(space_id: str, holder: str, message: str) -> OrgFsError:
+        """The retryable error of a holder that is offline (design §9 R5)."""
+
+        return OrgFsError(
+            "not-a-member",
+            {"spaceId": space_id, "supplier": holder, "reason": "supplier-not-online",
+             "message": message or "supplier is not an online host"},
+        )
 
 
 __all__ = [

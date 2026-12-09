@@ -307,13 +307,7 @@ class RuntimeSpacePurge:
         if mesh is not None:
             mesh.close(timeout=5.0)
 
-        with self._supplier_device_lock:
-            watch = self._supplier_device_watches.pop(space_id, None)
-            self._supplier_device_owners.pop(space_id, None)
-        if watch is not None:
-            close = getattr(watch, "close", None)
-            if callable(close):
-                close()
+        self._forget_device_index(space_id)
         with self._pending_announces_lock:
             self._holders.pop(space_id, None)
             self._known_holders.pop(space_id, None)
@@ -513,6 +507,19 @@ class RuntimeSpacePurge:
                         spaceId=space_id,
                         detail=str(error),
                     )
+
+    def _discard_member_replica(self, space_id: str) -> None:
+        """Use the deletion fence after member departure has validated the binding."""
+        intent = self._read_space_purge_intent(space_id)
+        if intent is None:
+            if self._space_info(space_id) is None:
+                self._raise_layout_refusal(space_id)
+                self._space_purge_readback(space_id)
+                return
+            self._validate_space_storage_paths(space_id)
+            self._write_space_purge_intent(space_id, "prepared")
+            intent = _SpacePurgeIntent("prepared")
+        self._finish_space_purge(space_id, intent)
 
     def purge_space(self, space_id: str) -> dict[str, object]:
         """Remove one local replica without emitting a replicated delete."""

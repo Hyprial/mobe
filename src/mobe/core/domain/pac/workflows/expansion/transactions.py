@@ -12,7 +12,7 @@ from mobe.identity import (
     PacError,
     parse_principal,
 )
-from mobe.kernel import parse_agent_uri, parse_user_uri
+from mobe.kernel import is_user_id_segment, parse_agent_uri, parse_user_uri
 from mobe.core.domain.pac.storage.agent_uris import AgentReader, node_owner_matches
 from mobe.core.domain.pac.graphs.flags import write_flag_in_transaction
 from mobe.core.domain.pac.storage.journal import append_event
@@ -277,7 +277,7 @@ __all__ = [
 ]
 
 
-def _local_identity(created_by: str, actor: str) -> tuple[str, str]:
+def _local_identity(created_by: str, actor: str, placeholder_owner: str) -> tuple[str, str]:
     """Resolve the child's local owner and machine without lossy URI splitting."""
 
     parsed_agent = parse_agent_uri(created_by)
@@ -288,6 +288,11 @@ def _local_identity(created_by: str, actor: str) -> tuple[str, str]:
     actor_parts = actor.split(":", 3)
     actor_machine = actor_parts[2] if len(actor_parts) == 4 else "local"
     if parsed_user is not None:
+        if is_user_id_segment(parsed_user):
+            origin = parse_agent_uri(placeholder_owner)
+            if origin is None or origin[2] != "pac-expansion":
+                raise PacError(PAC_EXPANSION_INVALID, "expansion placeholder has no origin agent identity")
+            return origin[0], actor_machine
         return parsed_user, actor_machine
     if created_by and created_by.strip() == created_by and ":" not in created_by:
         return created_by, actor_machine
@@ -311,9 +316,10 @@ def complete_prepared_expansion(
     )
 
     graph = reactor._require_graph(context.parent_graph_id)
-    local_owner, machine = _local_identity(graph["created_by"], actor)
     db = reactor._store.write()
     try:
+        placeholder = reactor._store.node(context.parent_graph_id, context.placeholder_node_id)
+        local_owner, machine = _local_identity(graph["created_by"], actor, placeholder.owner if placeholder else "")
         event, alert_rows, _ = accept_prepared_expansion_in_transaction(
             reactor._store,
             context,

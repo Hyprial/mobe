@@ -50,6 +50,14 @@ from .services import (
     service_status_request,
     unmap_service_request,
 )
+from .slots.mobile_expose import MobileExposeMixin
+from .slots.telemetry import (
+    _error_class,
+    _integer,
+    _invalid,
+    _parse_close,
+    _parse_telemetry_identity,
+)
 
 
 _DEFAULT_TIMEOUT = 10.0
@@ -60,7 +68,7 @@ _RESPONSE_BUFFER_CAPACITY = 128
 _RESPONSE_BUFFER_MAX_AGE_SECONDS = 60.0
 
 
-class ForwardingSidecarController(MembershipWireMixin):
+class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin):
     """Own one candidate sidecar process and its closed v7 JSON-lines wire."""
 
     def __init__(
@@ -96,7 +104,11 @@ class ForwardingSidecarController(MembershipWireMixin):
             raise ValueError("forwarding sidecar up request must name an addressFile")
         self._timeout = timeout
         self._on_exit = on_exit
+        self._admission_source: Callable[[str, str, str], dict[str, object] | None] | None = None
         self._expose_capable = False
+        self._mobile_expose_capable = False
+        self._mobile_exposed_port: int | None = None
+        self._mobile_exposed_target: str | None = None
         self._service_capable = False
         self._client_key_derivation_capable = False
         self._forwarding_request_ids = False
@@ -192,7 +204,8 @@ class ForwardingSidecarController(MembershipWireMixin):
         assert self._process.stdout is not None
         try:
             for line in self._process.stdout:
-                self._events.put(line)
+                if not self._reply_to_admission_read(line):
+                    self._events.put(line)
         finally:
             self._events.put(None)
 
@@ -392,6 +405,10 @@ class ForwardingSidecarController(MembershipWireMixin):
                 code="SIDECAR_PROTOCOL_MISMATCH",
             )
         self._expose_capable = {"expose", "unexpose", "peer-key"} <= capability_set
+        self._mobile_expose_capable = {
+            "mobile-expose-v1",
+            "forwarding-request-id-v1",
+        } <= capability_set
         self._service_capable = "service-connect-v1" in capability_set
         self._forwarding_request_ids = "forwarding-request-id-v1" in capability_set
         self._client_key_derivation_capable = {
@@ -754,6 +771,8 @@ class ForwardingSidecarController(MembershipWireMixin):
             self._terminate_owned_process()
 
     def _terminate_owned_process(self) -> None:
+        self._mobile_exposed_port = None
+        self._mobile_exposed_target = None
         if self._process.poll() is None:
             self._process.terminate()
             try:
@@ -773,7 +792,6 @@ class ForwardingSidecarController(MembershipWireMixin):
                     pass
 
 
-_BASE_ERRORS = {"eof", "reset", "timeout", "canceled"}
 _DIAL_ERRORS = {"canceled", "timeout", "refused", "unreachable", "neterr", "other"}
 _DIAL_REASON_KEYS = {"timeout", "refused", "neterr", "other"}
 _NEW_DIAL_KEYS = {
@@ -784,32 +802,7 @@ _NEW_DIAL_KEYS = {
     "closeReasons",
     "lastDialAtMs",
 }
-_CLOSE_SIDES = {"local", "peer", "both"}
 _MAX_SLOTS = 256
-_MAX_OTHER_LENGTH = 40
-
-
-def _integer(value: object, *, maximum: int | None = None) -> bool:
-    return (
-        isinstance(value, int)
-        and not isinstance(value, bool)
-        and value >= 0
-        and (maximum is None or value <= maximum)
-    )
-
-
-def _error_class(value: object) -> bool:
-    if not isinstance(value, str):
-        return False
-    return value in _BASE_ERRORS or (
-        value.startswith("other:")
-        and 6 < len(value) <= 6 + _MAX_OTHER_LENGTH
-        and all(character.isalnum() or character in "._-" for character in value[6:])
-    )
-
-
-def _invalid() -> ForwardingSidecarError:
-    return ForwardingSidecarError("forwarding status has invalid connection telemetry")
 
 
 def parse_connection_telemetry(value: object) -> dict[str, Any] | None:
@@ -925,66 +918,3 @@ def parse_connection_telemetry(value: object) -> dict[str, Any] | None:
             normalized["lastDialError"] = item["lastDialError"]
         normalized_slots.append(normalized)
     return {"ringCapacity": capacity, "slots": normalized_slots}
-
-
-def _parse_telemetry_identity(
-    value: dict[str, Any],
-) -> tuple[str | None, int | None]:
-    slot = value.get("slot")
-    if "slot" in value and (not isinstance(slot, str) or not slot):
-        raise _invalid()
-    port = value["mapPort"]
-    if port is None:
-        if slot is None:
-            raise _invalid()
-    elif not _integer(port, maximum=65535) or port == 0:
-        raise _invalid()
-    return slot, port
-
-
-def _parse_close(
-    value: object, *, peer: str, slot: str | None, port: int | None
-) -> dict[str, Any]:
-    base_keys = {
-        "peer",
-        "mapPort",
-        "bytesIn",
-        "bytesOut",
-        "durationMs",
-        "closeSide",
-        "errors",
-    }
-    if not isinstance(value, dict) or set(value) not in (
-        base_keys,
-        base_keys | {"slot"},
-    ):
-        raise _invalid()
-    close_slot, close_port = _parse_telemetry_identity(value)
-    errors = value["errors"]
-    if (
-        value["peer"] != peer
-        or close_slot != slot
-        or close_port != port
-        or not _integer(value["bytesIn"])
-        or not _integer(value["bytesOut"])
-        or not _integer(value["durationMs"])
-        or not isinstance(value["closeSide"], str)
-        or value["closeSide"] not in _CLOSE_SIDES
-        or not isinstance(errors, dict)
-        or set(errors) != {"in", "out"}
-        or not _error_class(errors["in"])
-        or not _error_class(errors["out"])
-    ):
-        raise _invalid()
-    normalized = {
-        "peer": peer,
-        "mapPort": port,
-        "bytesIn": value["bytesIn"],
-        "bytesOut": value["bytesOut"],
-        "durationMs": value["durationMs"],
-        "closeSide": value["closeSide"],
-        "errors": {"in": errors["in"], "out": errors["out"]},
-    }
-    if slot is not None:
-        normalized["slot"] = slot
-    return normalized

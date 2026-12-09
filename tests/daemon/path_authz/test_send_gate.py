@@ -16,10 +16,15 @@ from mobe.core.edge.adapters.platform.lark import LarkSdkGateway
 from mobe.core.app.application import DaemonApplication, DaemonRequestError
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
 from mobe.core.domain.cells.user_agent import CREATED, PRESENT, run_user_agent_ensure
+from mobe.core.domain.messaging.inbox import LocalFirstDeliveryTransport, MemoryDeliveryTransport
+from tests.daemon.conversations.user_target.user_target_support import BOUND_TARGET, bound_sender as bound_sender, pin_owner
 from tests.daemon.routing.test_route_outbound import FakeChatGateway, FakeInbox, _home
-from tests.support.identity.cell_push import bind_user_agent
+from tests.support.golden.app import OWNER_UID
+from tests.support.identity.cell_push import bind_user_agent, edit_gateway, install_cell, push_cell
+from tests.support.identity.receiving import propose_receiving_device
+from tests.support.members import bring_member_online
 
-OWNER_TARGET = "user:alice"
+OWNER_TARGET = BOUND_TARGET
 ACTOR_NAME = "worker"
 ACTOR = f"agent:alice:sender-mac:{ACTOR_NAME}"
 SESSION = "session-worker"
@@ -48,27 +53,19 @@ def gated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         node_id="sender-mac",
         mobe_home=home,
         owner="alice",
-    **_deep_module_daemon_dependencies())
+        user_id=OWNER_UID,
+        **_deep_module_daemon_dependencies(),
+    )
+    pin_owner(app, monkeypatch, "alice")
+    app._local_delivery = LocalFirstDeliveryTransport(MemoryDeliveryTransport())
     app._inbox = FakeInbox()
     app._harnesses = object()  # type: ignore[assignment]
     app._presence = object()  # type: ignore[assignment]
     monkeypatch.setattr(
         LarkSdkGateway, "from_credentials", lambda app_id, secret, **_: gateway
     )
-    assert run_user_agent_ensure(app) in (CREATED, PRESENT)
-    bind_user_agent(app, "alicesmith-mobe-e2e", default_route="py-test")
-    app.handle("agent.create", {"name": ACTOR_NAME})
-    app.handle(
-        "session.register",
-        {
-            "actor": ACTOR_NAME,
-            "sessionRef": SESSION,
-            "cwd": str(repo),
-            "command": ["test-carrier"],
-            "source": "claude-channel",
-            "runtime": "claude_interactive",
-        },
-    )
+    edit_gateway(app, defaultRoute="py-test")
+    bring_member_online(app, ACTOR_NAME, SESSION, cwd=repo)
     app_homes: dict[str, Path] = {}
     for name, session_ref, app_dir in (
         (APP_NAME, APP_SESSION, APP_NAME),
@@ -79,24 +76,22 @@ def gated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         reports = home / "apps" / app_dir / "reports"
         agent_home.mkdir(parents=True, exist_ok=True)
         reports.mkdir(parents=True, exist_ok=True)
-        app.handle("agent.create", {"name": name})
-        app.handle(
-            "session.register",
-            {
-                "actor": name,
-                "sessionRef": session_ref,
-                "cwd": str(agent_home),
-                "command": ["test-app-carrier"],
-                "source": "claude-channel",
-                "runtime": "claude_interactive",
-            },
-        )
+        bring_member_online(app, name, session_ref, cwd=agent_home)
         app_homes[name] = agent_home
+    live_runtime = app._cell_runtime
+    assert run_user_agent_ensure(app) in (CREATED, PRESENT)
+    bind_user_agent(app, "alicesmith-mobe-e2e", default_route="py-test")
+    for name in (ACTOR_NAME, *app_homes):
+        agent = app.agents.require(name)
+        install_cell(app, push_cell(agent, {
+            agent.uri: ("harness", None), "im": ("adapter", "alicesmith-mobe-e2e"),
+        }))
     workspace = home / "agents" / ACTOR_NAME / "workspace"
     workspace.mkdir(parents=True, exist_ok=True)
-    return {
+    yield {
         "app": app,
         "gateway": gateway,
+        "live_runtime": live_runtime,
         "home": home,
         "repo": repo,
         "outside": outside,
@@ -105,28 +100,26 @@ def gated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         "app_reports": home / "apps" / APP_NAME / "reports",
         "other_app_reports": home / "apps" / OTHER_APP_NAME / "reports",
     }
+    app._cell_runtime = live_runtime
+
+
+def _attachment(sender: dict[str, str], path: Path):
+    return {
+        **sender,
+        "summary": "see attachment", "message": "see attachment", "idempotencyKey": f"op-{path.name}",
+        "resourcePaths": [{"path": str(path), "kind": "file"}],
+    }
 
 
 def _ipc_send(app: DaemonApplication, sender: dict[str, str], path: Path):
-    return app.handle(
-        "message.send",
-        {
-            **sender,
-            "to": [OWNER_TARGET],
-            "summary": "see attachment",
-            "message": "see attachment",
-            "idempotencyKey": f"op-{path.name}",
-            "resourcePaths": [{"path": str(path), "kind": "file"}],
-        },
-        _trusted_message_origin="ipc",
-    )
+    return app.handle("message.send", {**_attachment(sender, path), "to": [OWNER_TARGET]}, _trusted_message_origin="ipc")
 
 
 _SESSION = {"from": ACTOR_NAME, "sessionRef": SESSION}
 _APP_SESSION = {"from": APP_NAME, "sessionRef": APP_SESSION}
 _OTHER_APP_SESSION = {"from": OTHER_APP_NAME, "sessionRef": OTHER_APP_SESSION}
 _IMPOSTOR_SESSION = {"from": IMPOSTOR_NAME, "sessionRef": IMPOSTOR_SESSION}
-_OPERATOR = {"from": "user:alice"}
+_OPERATOR = {"from": OWNER_TARGET}
 
 
 def _refused(gated, sender: dict[str, str], path: Path) -> DaemonRequestError:
@@ -175,18 +168,147 @@ def test_unauthenticated_claim_may_attach_nothing(gated) -> None:
     assert error.data["reason"] == "caller-not-authenticated"
 
 
-def test_operator_attaches_anywhere_but_the_mobe_home(gated) -> None:
-    (gated["outside"] / "notes.txt").write_text("operator bytes")
+def _select_receiving_device(gated):
+    from mobe.core.domain.cells.kinds.user.interface import ReceivingDevice
 
-    _ipc_send(gated["app"], _OPERATOR, gated["outside"] / "notes.txt")
-    assert gated["gateway"].file_calls[0][1:3] == ("notes.txt", b"operator bytes")
+    app = gated["app"]
+    runtime = app._cell_runtime = gated["live_runtime"]
+    assert runtime.identity.authority == BOUND_TARGET
+    service, registry, policy, approvals, revision = propose_receiving_device(
+        app, runtime, "alicesmith-mobe-e2e", "py-test",
+    )
+    committed = service.select_initial(policy, approvals, expect_revision=revision)
+    assert ReceivingDevice.from_cell(runtime.lookup(committed.cell_id)) == policy
+    edit_gateway(app, defaultRoute="allen-dm")
+    return service, registry, policy
+
+
+def test_operator_text_send_with_reply_to_posts_once_to_the_selected_device(gated, bound_sender):
+    app = gated["app"]
+    request = {**_OPERATOR, "message": "question", "summary": "question",
+               "idempotencyKey": "question-before-selection"}
+    original = bound_sender(app, request)
+    assert original["deliveries"][0]["accepted"] and not gated["gateway"].calls
+    _select_receiving_device(gated)
+
+    answer = {**request, "message": "answer", "summary": "answer",
+              "replyTo": original["messageId"], "idempotencyKey": "selected-answer"}
+    first = bound_sender(app, answer)
+    replay = bound_sender(app, answer)
+    delivery, = first["deliveries"]
+    assert (delivery["target"], delivery["via"], delivery["pushed"]) == (BOUND_TARGET, "selected-device", True)
+    assert replay["deliveries"] == first["deliveries"]
+    assert [chat for chat, _, _ in gated["gateway"].calls] == ["oc_group_chat"]
+
+
+def test_default_adapter_route_alone_does_not_select_a_receiving_device(gated, bound_sender):
+    path = gated["outside"] / "not-selected.txt"
+    path.write_text("no external copy")
+    [delivery] = bound_sender(gated["app"], _attachment(_OPERATOR, path))["deliveries"]
+    assert delivery["accepted"] and not delivery["pushed"]
+    assert not gated["gateway"].calls and not gated["gateway"].file_calls
+
+
+@pytest.mark.parametrize("sender", [_OPERATOR, {**_OPERATOR, "onBehalfOf": ACTOR_NAME}], ids=["own-route", "sender-cell"])
+def test_bound_uid_operator_attaches_anywhere_but_the_mobe_home(gated, bound_sender, sender) -> None:
+    if sender == _OPERATOR:
+        _select_receiving_device(gated)
+    path = gated["outside"] / "notes.txt"
+    path.write_text("operator bytes")
+
+    first = bound_sender(gated["app"], _attachment(sender, path))
+    replay = bound_sender(gated["app"], _attachment(sender, path))
+    assert replay["deliveries"] == first["deliveries"]
+    assert first["deliveries"][0]["accepted"] and first["deliveries"][0]["pushed"]
+    assert first["deliveries"][0]["via"] == ("selected-device" if sender == _OPERATOR else "cell")
+    assert [row[:3] for row in gated["gateway"].file_calls] == [("oc_group_chat", "notes.txt", b"operator bytes")]
+    assert [row[0] for row in gated["gateway"].calls] == ["oc_group_chat"]
 
     gated["gateway"].calls.clear()
     gated["gateway"].file_calls.clear()
-    error = _refused(
-        gated, _OPERATOR, gated["home"] / "secrets" / "lark-alicesmith-mobe-e2e.json"
-    )
-    assert error.data["reason"] == "mobe-home"
+    with pytest.raises(DaemonRequestError) as failure:
+        bound_sender(gated["app"], _attachment(sender, gated["home"] / "secrets" / "lark-alicesmith-mobe-e2e.json"))
+    assert failure.value.code == "ATTACHMENT_PATH_REFUSED" and failure.value.data["reason"] == "mobe-home"
+    assert not gated["gateway"].calls and not gated["gateway"].file_calls
+
+
+def test_selected_operator_route_is_not_a_fallback_for_an_unbound_agent(gated, bound_sender):
+    app = gated["app"]
+    _select_receiving_device(gated)
+    app.handle("agent.create", {"name": "no-adapter"})
+    path = gated["outside"] / "no-agent-route.txt"
+    path.write_text("operator acting for an agent")
+    [delivery] = bound_sender(app, _attachment({**_OPERATOR, "onBehalfOf": "no-adapter"}, path))["deliveries"]
+    assert delivery["accepted"] and not delivery["pushed"]
+    assert not gated["gateway"].calls and not gated["gateway"].file_calls
+
+
+@pytest.mark.parametrize("interrupt", ["login", "generation", "roster", "fence"])
+def test_selected_copy_preserves_text_receipt_if_admission_changes_before_file(gated, bound_sender, monkeypatch, interrupt):
+    from mobe.core.domain.cells.kinds.user.interface import DeviceRegistry
+    from mobe.core.runtime.ports.interface import HandoffError
+    from mobe.identity import IdentityCredential, identity_credential_path, write_identity_credential
+
+    app, gateway = gated["app"], gated["gateway"]
+    service, registry, policy = _select_receiving_device(gated)
+    send_text = gateway.send_chat
+
+    def after_text(*args, **kwargs):
+        native = send_text(*args, **kwargs)
+        if interrupt == "login":
+            identity_credential_path(mobe_home=app.mobe_home).unlink()
+        elif interrupt == "generation":
+            write_identity_credential(IdentityCredential(1, app.user_issuer, "fixture-only", "2026-01-02T00:00:00Z", 2),
+                                      identity_credential_path(mobe_home=app.mobe_home))
+        elif interrupt == "roster":
+            app._user_device_delivery(lambda: DeviceRegistry(registry.identity, ()))
+        else:
+            with pytest.raises(HandoffError, match="waiting for original operation receipts"):
+                service.journal.release(policy.document(), {**policy.document(), "epoch": 2})
+        return native
+
+    monkeypatch.setattr(gateway, "send_chat", after_text)
+    path = gated["outside"] / "not-posted.txt"
+    path.write_text("not a confirmed upload")
+    [delivery] = bound_sender(app, _attachment(_OPERATOR, path))["deliveries"]
+    assert delivery["accepted"] and delivery["pushed"] and delivery["pushCode"] == "TARGET_UNRESOLVED"
+    assert "resourceDeliveries" not in delivery
+    assert len(gateway.calls) == 1 and not gateway.file_calls
+
+
+@pytest.mark.parametrize(("target", "expected"), [
+    ("user:alice", None), (BOUND_TARGET, "selected-device"),
+])
+def test_operator_attachment_from_an_installation_with_a_user_agent_chat(gated, target, expected):
+    app, gateway = gated["app"], gated["gateway"]
+    source = gated["outside"] / "notes.txt"
+    source.write_text("operator bytes")
+    secret = gated["home"] / "secrets" / "lark-alicesmith-mobe-e2e.json"
+    if target == BOUND_TARGET:
+        _select_receiving_device(gated)
+
+    def submit(path):
+        params = _attachment(_OPERATOR, path)
+        return app.handle("message.send", {**params, "to": [target]}, _trusted_message_origin="ipc")
+
+    if expected is None:
+        for path in (source, secret):
+            with pytest.raises(DaemonRequestError) as refused:
+                submit(path)
+            assert refused.value.code == "TARGET_UNRESOLVED"
+            assert not gateway.calls and not gateway.file_calls
+        return
+
+    [delivery] = submit(source)["deliveries"]
+    assert delivery["accepted"] and delivery["via"] == expected
+    assert delivery.get("pushed") is (True if target == BOUND_TARGET else None)
+    assert [row[1:3] for row in gateway.file_calls] == [("notes.txt", b"operator bytes")]
+    gateway.calls.clear()
+    gateway.file_calls.clear()
+    with pytest.raises(DaemonRequestError) as refused:
+        submit(secret)
+    assert refused.value.code == "ATTACHMENT_PATH_REFUSED" and refused.value.data["reason"] == "mobe-home"
+    assert not gateway.calls and not gateway.file_calls
 
 
 def _assert_home_refusal_without_path(

@@ -152,6 +152,12 @@ def _validated_claude_launch_environment(
         base_environment = whitelist_replacement_environment(os.environ, env or {})
     if runtime_context is not None:
         _validate_runtime_context_environment(runtime_context, base_environment)
+    if getattr(complete_launch, 'model_execution', None) is not None:
+        from mobe.core.edge.adapters.harness.claude.interface import gateway_environment
+
+        base_environment, provider = gateway_environment(spec, complete_launch, base_environment)
+        return runtime_context, base_environment, provider
+    if runtime_context is not None:
         prepare_claude_runtime_context(runtime_context)
         base_environment = {
             **base_environment,
@@ -385,6 +391,8 @@ class IsolatedAgentSdkClient:
             "model": spec.model or _option_value(spec.args, "--model"),
             "extraArgs": _extra_args(spec.args),
         }
+        if getattr(complete_launch, 'model_execution', None) is not None:
+            self.options['extraArgs']['settings'] = str(Path(base_environment['CLAUDE_CONFIG_DIR']) / 'settings.json')
         if resume is not None:
             self.options["resume"] = resume
         elif session_id is not None:

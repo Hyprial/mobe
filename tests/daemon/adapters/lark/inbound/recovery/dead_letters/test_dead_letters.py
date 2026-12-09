@@ -22,9 +22,9 @@ from ..support import (
 
 
 def test_forward_failure_preserves_body_in_dead_letters(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, _lark, harness, _routes = make_adapter(tmp_path, actor)
+    adapter, _lark, harness, _routes = make_adapter(tmp_path, actor, actor_host=actor_host)
     harness.fail = True
 
     outcome = None
@@ -53,8 +53,8 @@ def test_forward_failure_preserves_body_in_dead_letters(
     assert not LarkStateStore(tmp_path / "lark-state.sqlite3").seen_message("om_lost")
 
 
-def test_no_target_dm_dead_letters_body_and_still_guides(tmp_path: Path) -> None:
-    adapter, lark, _harness, _routes = make_adapter(tmp_path)
+def test_no_target_dm_dead_letters_body_and_still_guides(tmp_path: Path, actor_host) -> None:
+    adapter, lark, _harness, _routes = make_adapter(tmp_path, actor_host=actor_host)
 
     outcome = None
 
@@ -73,10 +73,10 @@ def test_no_target_dm_dead_letters_body_and_still_guides(tmp_path: Path) -> None
 
 
 def test_dead_letter_log_contains_references_but_never_original_content(
-    tmp_path: Path,
+    tmp_path: Path, actor_host,
 ) -> None:
     logger = Logger.adapter(tmp_path, name="test")
-    adapter, _lark, _harness, _routes = make_adapter(tmp_path, logger=logger)
+    adapter, _lark, _harness, _routes = make_adapter(tmp_path, logger=logger, actor_host=actor_host)
     message = inbound_message(
         "om_visible",
         chat_id="oc_visible",
@@ -115,7 +115,7 @@ def test_dead_letter_log_contains_references_but_never_original_content(
 
 
 def test_dead_letter_backlog_notifies_once_per_window_across_restart(
-    tmp_path: Path,
+    tmp_path: Path, actor_host,
 ) -> None:
     current = [datetime(2026, 8, 16, 9, 5, tzinfo=UTC)]
     notifications: list[tuple[str, str]] = []
@@ -132,7 +132,7 @@ def test_dead_letter_backlog_notifies_once_per_window_across_restart(
         notify_operator=notify,
         dead_letter_alert_threshold=3,
         utcnow=clock,
-    )
+    actor_host=actor_host)
     assert adapter._record_dead_letter(
         inbound_message("om_1", text="first body"), reason="forward-error"
     )
@@ -157,7 +157,7 @@ def test_dead_letter_backlog_notifies_once_per_window_across_restart(
         notify_operator=notify,
         dead_letter_alert_threshold=3,
         utcnow=clock,
-    )
+    actor_host=actor_host)
     assert restarted._record_dead_letter(
         inbound_message("om_4"), reason="no-target"
     )
@@ -178,7 +178,7 @@ def test_dead_letter_backlog_notifies_once_per_window_across_restart(
 
 
 def test_dead_letter_backlog_retries_after_notification_failure(
-    tmp_path: Path,
+    tmp_path: Path, actor_host,
 ) -> None:
     attempts: list[tuple[str, str]] = []
 
@@ -191,7 +191,7 @@ def test_dead_letter_backlog_retries_after_notification_failure(
         notify_operator=notify,
         dead_letter_alert_threshold=1,
         utcnow=lambda: datetime(2026, 8, 16, 9, 5, tzinfo=UTC),
-    )
+    actor_host=actor_host)
 
     assert adapter._record_dead_letter(
         inbound_message("om_retry_1", text="first secret body"),
@@ -219,7 +219,7 @@ def test_dead_letter_backlog_retries_after_notification_failure(
 
 
 def test_dead_letter_threshold_reuses_alarm_emitter_vocabulary(
-    tmp_path: Path,
+    tmp_path: Path, actor_host,
 ) -> None:
     notifications: list[tuple[str, str]] = []
     logger = Logger.adapter(tmp_path, name="test")
@@ -229,7 +229,7 @@ def test_dead_letter_threshold_reuses_alarm_emitter_vocabulary(
         notify_operator=lambda text, key: not notifications.append((text, key)),
         dead_letter_alert_threshold=1,
         utcnow=lambda: datetime(2026, 8, 16, 9, 5, tzinfo=UTC),
-    )
+    actor_host=actor_host)
 
     assert adapter._record_dead_letter(
         inbound_message("om_threshold"), reason="forward-error"
@@ -257,8 +257,8 @@ def test_dead_letter_threshold_reuses_alarm_emitter_vocabulary(
     assert all(item["reason"] == "dead-letter-backlog" for item in threshold)
 
 
-def test_ignored_group_message_is_not_dead_lettered(tmp_path: Path) -> None:
-    adapter, _lark, _harness, _routes = make_adapter(tmp_path)
+def test_ignored_group_message_is_not_dead_lettered(tmp_path: Path, actor_host) -> None:
+    adapter, _lark, _harness, _routes = make_adapter(tmp_path, actor_host=actor_host)
 
     sdk_event(
         adapter.handle_sdk_event,
@@ -271,8 +271,8 @@ def test_ignored_group_message_is_not_dead_lettered(tmp_path: Path) -> None:
     assert adapter.dead_letters() == ()
 
 
-def test_unparseable_event_dead_letters_best_effort(tmp_path: Path) -> None:
-    adapter, _lark, _harness, _routes = make_adapter(tmp_path)
+def test_unparseable_event_dead_letters_best_effort(tmp_path: Path, actor_host) -> None:
+    adapter, _lark, _harness, _routes = make_adapter(tmp_path, actor_host=actor_host)
 
     outcome = None
 
@@ -298,9 +298,9 @@ def test_unparseable_event_dead_letters_best_effort(tmp_path: Path) -> None:
 
 
 def test_unknown_live_message_is_dead_lettered_without_raw_content(
-    tmp_path: Path,
+    tmp_path: Path, actor_host,
 ) -> None:
-    adapter, _lark, _harness, _routes = make_adapter(tmp_path)
+    adapter, _lark, _harness, _routes = make_adapter(tmp_path, actor_host=actor_host)
     outcome = None
 
     def capture(event):  # type: ignore[no-untyped-def]
@@ -342,9 +342,9 @@ def test_unknown_live_message_is_dead_lettered_without_raw_content(
 
 
 def test_untrusted_type_is_canonicalized_before_metadata_and_dead_letter(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, _lark, harness, _routes = make_adapter(tmp_path, actor)
+    adapter, _lark, harness, _routes = make_adapter(tmp_path, actor, actor_host=actor_host)
     raw_type = "bad\nAuthorization: Bearer must-not-persist"
     message = inbound_message(
         "om_bad_type",
@@ -413,11 +413,11 @@ def test_dead_letters_are_truncated_bounded_and_credential_free(
 
 
 def test_repeated_failure_upserts_one_dead_letter(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
     """The same lost message reprocessed must not grow the trail."""
 
-    adapter, _lark, harness, _routes = make_adapter(tmp_path, actor)
+    adapter, _lark, harness, _routes = make_adapter(tmp_path, actor, actor_host=actor_host)
     harness.fail = True
 
     message = inbound_message("om_lost", chat_type="p2p", text="deploy is red")
@@ -430,12 +430,12 @@ def test_repeated_failure_upserts_one_dead_letter(
 
 
 def test_failed_forward_then_recover_delivers_and_clears_dead_letter(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
     """End-to-end of the incident: delivery failed at event time; the body was
     preserved; an operator replays by native id once the daemon is back."""
 
-    adapter, lark, harness, _routes = make_adapter(tmp_path, actor)
+    adapter, lark, harness, _routes = make_adapter(tmp_path, actor, actor_host=actor_host)
     harness.fail = True
     sdk_event(adapter.handle_sdk_event, event_id="evt_1", message_id="om_lost")
     assert [letter.message_id for letter in adapter.dead_letters()] == ["om_lost"]
@@ -453,8 +453,8 @@ def test_failed_forward_then_recover_delivers_and_clears_dead_letter(
     assert adapter.dead_letters() == ()
 
 
-def test_reconcile_suppresses_guidance_but_dead_letters(tmp_path: Path) -> None:
-    adapter, lark, harness, _routes = make_adapter(tmp_path)
+def test_reconcile_suppresses_guidance_but_dead_letters(tmp_path: Path, actor_host) -> None:
+    adapter, lark, harness, _routes = make_adapter(tmp_path, actor_host=actor_host)
     # Prior failed delivery puts oc_dm in the scan set without a pin.
     sdk_event(adapter.handle_sdk_event, event_id="evt_1", message_id="om_orphan")
     assert [letter.message_id for letter in adapter.dead_letters()] == ["om_orphan"]
@@ -477,11 +477,11 @@ def test_reconcile_suppresses_guidance_but_dead_letters(tmp_path: Path) -> None:
 
 
 def test_existing_dead_letter_history_probe_stays_healthy_without_rebuild(
-    tmp_path: Path,
+    tmp_path: Path, actor_host,
 ) -> None:
     """Real adapter history must not rediscover one audit record forever."""
 
-    adapter, lark, harness, _routes = make_adapter(tmp_path)
+    adapter, lark, harness, _routes = make_adapter(tmp_path, actor_host=actor_host)
     sdk_event(adapter.handle_sdk_event, event_id="evt_1", message_id="om_orphan")
     lark.history["oc_dm"] = (
         inbound_message("om_orphan", create_time="1720000002000"),
@@ -523,9 +523,9 @@ def test_existing_dead_letter_history_probe_stays_healthy_without_rebuild(
 
 
 def test_reconcile_dead_letters_unsupported_message_once(
-    tmp_path: Path, actor: ActorTarget
+    tmp_path: Path, actor: ActorTarget, actor_host
 ) -> None:
-    adapter, lark, _harness, _routes = make_adapter(tmp_path, actor)
+    adapter, lark, _harness, _routes = make_adapter(tmp_path, actor, actor_host=actor_host)
     sdk_event(adapter.handle_sdk_event, event_id="evt_seed", message_id="om_seed")
     unsupported = inbound_message(
         "om_future",

@@ -18,8 +18,10 @@
     "login",
     "message",
     "meta",
+    "mobile",
     "org",
     "profile",
+    "provider",
     "routine",
     "service",
     "socialware",
@@ -29,17 +31,17 @@
     "workflow"
   ],
   "counts": {
-    "nodes": 262,
-    "rootInclusiveNodes": 263,
-    "leaves": 209,
-    "groups": 53,
-    "groupsIncludingRoot": 54,
+    "nodes": 278,
+    "rootInclusiveNodes": 279,
+    "leaves": 221,
+    "groups": 57,
+    "groupsIncludingRoot": 58,
     "executableGroups": 4,
-    "entries": 213,
+    "entries": 225,
     "hiddenNodes": 6,
     "directHiddenNodes": 3,
     "hiddenEntries": 4,
-    "visibleEntries": 209,
+    "visibleEntries": 221,
     "rootParams": 0
   },
   "commands": [
@@ -412,6 +414,24 @@
           "hidden": false,
           "type": "str",
           "help": null,
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--event"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Keep entries whose event starts with this text (for example zenoh.session).",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -2603,6 +2623,251 @@
       ]
     },
     {
+      "path": "provider",
+      "family": "provider",
+      "kind": "group",
+      "hidden": false,
+      "directHidden": false,
+      "executable": false,
+      "callbackModule": null,
+      "help": "Manage model service accounts and keys.",
+      "params": []
+    },
+    {
+      "path": "provider list",
+      "family": "provider",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.provider.commands",
+      "help": "List configured providers and the references available for logout.",
+      "params": [
+        {
+          "opts": [
+            "--provider"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Show only this provider ID.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Print the result as JSON.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "provider login",
+      "family": "provider",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.provider.commands",
+      "help": "Add an API key (hidden prompt or --stdin) or sign in to a subscription.",
+      "params": [
+        {
+          "opts": [
+            "provider"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Gateway preset ID or configured provider ID.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--stdin"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Read one API key line from non-interactive stdin.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--subscription"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Sign in to a subscription account; shows a link and a code and waits.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Print the result as JSON.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "provider logout",
+      "family": "provider",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.provider.commands",
+      "help": "Remove a single key or subscription account from a provider.",
+      "params": [
+        {
+          "opts": [
+            "provider"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Configured provider ID from provider list.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--key-id"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Remove this key reference from provider list.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--account-id"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Remove this subscription account reference from provider list.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--yes"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Confirm removal without prompting.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Print the result as JSON.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
       "path": "message",
       "family": "message",
       "kind": "group",
@@ -4451,7 +4716,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.config.settings",
-      "help": "Set an operator switch in settings.json.\n\n``autoUpgrade`` (spec autoupdate-isolated-home r1) gates every automatic\nself-upgrade: the daemon scheduler and its ``autoupdate run`` child skip\nuntil this is explicitly ``true``.  The manual\n``mobe daemon upgrade`` is an operator's explicit act and stays ungated.\n\n``forwarding.mode`` is the durable forwarding switch: ``auto`` (the\ndefault) forwards through the sidecar on a sidecar-joined home, ``off``\ndisables it -- including any explicit or generated forwarding variables\n-- and ``on`` refuses to start the daemon without it.\n``MOBE_FORWARDING`` in the daemon's environment still wins.  It takes\neffect on the next daemon start.\n\n``workerProxy.*`` is mobe's own proxy for model-vendor workers:\n``url`` (http/https; empty clears the whole setting and restores the\nambient behaviour), ``vendors`` (the model-vendor families that use it,\ndefault ``openai,anthropic``; every other vendor's worker gets NO proxy\nvariables) and ``noProxy`` (the workers' ``NO_PROXY``; empty keeps the\ndaemon's own).  It is read at each worker launch, so it applies to the\nnext launch without a daemon restart.",
+      "help": "Set an operator switch in settings.json.\n\n``autoUpgrade`` (spec autoupdate-isolated-home r1) gates every automatic\nself-upgrade: the daemon scheduler and its ``autoupdate run`` child skip\nuntil this is explicitly ``true``.  The manual\n``mobe daemon upgrade`` is an operator's explicit act and stays ungated.\n\n``forwarding.mode`` is the durable forwarding switch: ``auto`` (the\ndefault) forwards through the sidecar on a sidecar-joined home, ``off``\ndisables it -- including any explicit or generated forwarding variables\n-- and ``on`` refuses to start the daemon without it.\n``MOBE_FORWARDING`` in the daemon's environment still wins.  It takes\neffect on the next daemon start.",
       "params": [
         {
           "opts": [
@@ -4463,7 +4728,7 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "Config key (supported: autoUpgrade, lsRemoteTimeoutSeconds, forwarding.mode, org.fetchSource, workerProxy.url, workerProxy.vendors, workerProxy.noProxy, dispatch.reminder, modelBinding.operationLimit).",
+          "help": "Config key (supported: autoUpgrade, lsRemoteTimeoutSeconds, forwarding.mode, org.fetchSource, dispatch.reminder, modelBinding.operationLimit).",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -4481,7 +4746,7 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "New value (autoUpgrade: true|false; lsRemoteTimeoutSeconds: positive seconds; forwarding.mode: off|auto|on; org.fetchSource: mesh|orgfs; workerProxy.url: http(s) URL, empty clears; workerProxy.vendors: comma list; workerProxy.noProxy: NO_PROXY list, empty = ambient; dispatch.reminder: text, empty disables).",
+          "help": "New value (autoUpgrade: true|false; lsRemoteTimeoutSeconds: positive seconds; forwarding.mode: off|auto|on; org.fetchSource: mesh|orgfs; dispatch.reminder: text, empty disables).",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -4802,24 +5067,6 @@
         },
         {
           "opts": [
-            "--include-user-agent"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Also list this machine's user agent (your own agent, no harness).",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
             "--json"
           ],
           "secondaryOpts": [],
@@ -5056,7 +5303,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.agent.teleport",
-      "help": "Move an agent, its home and its session to another node.\n\nThe agent is stopped here, its home is sent to the target daemon, resumed\nthere on the same session, and then removed from this node.  The target\nmust be a node id reachable through the daemon network.  If the outcome on\nthe target cannot be confirmed the command fails with\nTELEPORT_UNRESOLVED, the source agent stays stopped, and the error lists\nthe manual check.  The peer is not authenticated beyond the transport.",
+      "help": "Move an agent, its home and its session to another node.\n\nThe target daemon saves the session and logical model selection in a\nstopped agent. After confirmation the source copy is removed. The target\nmust be a node id reachable through the daemon network.  If the outcome on\nthe target cannot be confirmed the command fails with\nTELEPORT_UNRESOLVED, the source agent stays stopped, and the error lists\nthe manual check.  The peer is not authenticated beyond the transport.",
       "params": [
         {
           "opts": [
@@ -9540,7 +9787,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.org.member.commands",
-      "help": "Invite one user and print the invite link (§5.1).\n\nThe link is a secret; the human output prefers the /j short link and\nkeeps the long link below it.  ``--json`` passes the daemon fields\nthrough and adds ``short`` (null when minting degrades).",
+      "help": "Invite one user and print the invite link (§5.1).\n\nThe link is a secret; the human output prefers the daemon's short link\nand keeps the long link below it.  ``--json`` passes the daemon fields\nthrough, including ``short`` and ``shortLinkReason``.",
       "params": [
         {
           "opts": [
@@ -9654,7 +9901,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.org.member.commands",
-      "help": "Leave an org: remove this device and file a leave request.",
+      "help": "Leave an org on this machine and remove its local replicas.",
       "params": [
         {
           "opts": [
@@ -9684,7 +9931,7 @@
           "multiple": false,
           "hidden": false,
           "type": "boolean",
-          "help": "Confirm device cutoff.",
+          "help": "Confirm local departure.",
           "nargs": 1,
           "metavar": null,
           "default": false,
@@ -10521,7 +10768,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.org.member.commands",
-      "help": "Invite one user and print the invite link (§5.1).\n\nThe link is a secret; the human output prefers the /j short link and\nkeeps the long link below it.  ``--json`` passes the daemon fields\nthrough and adds ``short`` (null when minting degrades).",
+      "help": "Invite one user and print the invite link (§5.1).\n\nThe link is a secret; the human output prefers the daemon's short link\nand keeps the long link below it.  ``--json`` passes the daemon fields\nthrough, including ``short`` and ``shortLinkReason``.",
       "params": [
         {
           "opts": [
@@ -11114,7 +11361,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.service.network",
-      "help": "Publish one local service on the org network with caller identity.\n\nThe exposure carries PROXY protocol v2 with the caller's node key (TLV\n0xE0), so the service behind it can resolve which organization member connected.",
+      "help": "Publish one local service on the org network with caller identity.\n\nThe exposure carries PROXY protocol v2 with the caller's node key (TLV\n0xE0), so the service behind it can resolve which organization member connected.\n``--kind model-gateway`` marks the local model gateway; the kind stays\nwith this machine's record and is never sent to the sidecar.",
       "params": [
         {
           "opts": [
@@ -11166,6 +11413,24 @@
           "nargs": 1,
           "metavar": null,
           "default": "v2",
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--kind"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Service kind: model-gateway. Omit for a general service.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
           "choices": [],
           "min": null,
           "max": null
@@ -13271,7 +13536,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.profile.commands",
-      "help": "Show the current home's network profile (read-only; no daemon).\n\nThe whole non-secret record, including ``inviteBaseUrl`` — the https\nhost invite links are rendered against (§5.1).",
+      "help": "Show the current home's network profile (read-only; no daemon).\n\nThe whole non-secret record.",
       "params": [
         {
           "opts": [
@@ -13398,24 +13663,6 @@
           "hidden": false,
           "type": "str",
           "help": "Public OIDC client id for this issuer (D-U2-1: public value, not a secret; mobe login presents it to the issuer).",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--invite-base-url"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "https base URL of the invite landing page (§5.1; stored as inviteBaseUrl, validated by NetworkProfile). Omit for the built-in placeholder.",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -16035,6 +16282,783 @@
       ]
     },
     {
+      "path": "user device",
+      "family": "user",
+      "kind": "group",
+      "hidden": false,
+      "directHidden": false,
+      "executable": false,
+      "callbackModule": null,
+      "help": "Inspect and approve this home's device membership.",
+      "params": []
+    },
+    {
+      "path": "user device status",
+      "family": "user",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.user.device",
+      "help": "Read this device's locally corroborated state and current login generation.",
+      "params": [
+        {
+          "opts": [
+            "device"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Device UID of the owner member.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Write the result as a single JSON object.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "user device approve",
+      "family": "user",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.user.device",
+      "help": "Approve the exact device, key, generation and state in the signed event.",
+      "params": [
+        {
+          "opts": [
+            "--event-file"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "path",
+          "help": "Signed public device membership event, in JSON.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--login-generation"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "int range",
+          "help": "Generation from user device status.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": 1,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Write the result as a single JSON object.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "user device register-local",
+      "family": "user",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.user.device",
+      "help": "Sign and approve one membership event for this provisioned local device.",
+      "params": [
+        {
+          "opts": [
+            "device"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Device UID of the owner member.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--key-id"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Expected public key ID from mobe user key status.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--generation"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "int range",
+          "help": "Generation of this device membership event.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": 1,
+          "max": null
+        },
+        {
+          "opts": [
+            "--state"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Explicitly choose active or revoked.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--login-generation"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "int range",
+          "help": "Generation from user device status.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": 1,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Write the result as a single JSON object.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "user device pairing",
+      "family": "user",
+      "kind": "group",
+      "hidden": false,
+      "directHidden": false,
+      "executable": false,
+      "callbackModule": null,
+      "help": "Pair devices with an operator-confirmed public record.",
+      "params": []
+    },
+    {
+      "path": "user device pairing propose",
+      "family": "user",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.user.device",
+      "help": "Show the first device's public pairing proposal and fingerprint.",
+      "params": [
+        {
+          "opts": [
+            "device"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Device UID of the owner member.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--key-id"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Expected local device key ID.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--login-generation"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "int range",
+          "help": "Generation from user device status.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": 1,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Write the result as a single JSON object.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "user device pairing confirm",
+      "family": "user",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.user.device",
+      "help": "Confirm the first device's pairing proposal and return its signed confirmation.",
+      "params": [
+        {
+          "opts": [
+            "--record-file"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "path",
+          "help": "JSON output from pairing propose.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--fingerprint"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Pairing fingerprint independently checked by the owner.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--login-generation"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "int range",
+          "help": "Generation from user device status.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": 1,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Write the result as a single JSON object.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "user device pairing join",
+      "family": "user",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.user.device",
+      "help": "Pin the first device's confirmed pairing record on this device.",
+      "params": [
+        {
+          "opts": [
+            "--record-file"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "path",
+          "help": "JSON output from pairing confirm.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--fingerprint"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Pairing fingerprint independently checked by the owner.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--login-generation"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "int range",
+          "help": "Generation from user device status.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": 1,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Write the result as a single JSON object.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "user device receiver",
+      "family": "user",
+      "kind": "group",
+      "hidden": false,
+      "directHidden": false,
+      "executable": false,
+      "callbackModule": null,
+      "help": "Approve and select the owner's first receiving device.",
+      "params": []
+    },
+    {
+      "path": "user device receiver vote",
+      "family": "user",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.user.device",
+      "help": "Sign a vote for the paired first device and its named route at this revision.",
+      "params": [
+        {
+          "opts": [
+            "--adapter"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Configured adapter name on the first device.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--route"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Configured route name on that adapter.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--expect-revision"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "int range",
+          "help": "Current User Cell revision.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": 1,
+          "max": null
+        },
+        {
+          "opts": [
+            "--fingerprint"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Pairing fingerprint independently checked by the owner.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--login-generation"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "int range",
+          "help": "Generation from user device status.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": 1,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Write the result as a single JSON object.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "user device receiver select",
+      "family": "user",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.user.device",
+      "help": "Install the first receiver on the designated device with a majority of signed votes.",
+      "params": [
+        {
+          "opts": [
+            "--adapter"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Configured adapter name on the first device.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--route"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Configured route name on that adapter.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--expect-revision"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "int range",
+          "help": "Current User Cell revision.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": 1,
+          "max": null
+        },
+        {
+          "opts": [
+            "--fingerprint"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Pairing fingerprint independently checked by the owner.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--login-generation"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "int range",
+          "help": "Generation from user device status.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": 1,
+          "max": null
+        },
+        {
+          "opts": [
+            "--approval-file"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": true,
+          "hidden": false,
+          "type": "path",
+          "help": "JSON output from receiver vote. Repeat for other devices.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Write the result as a single JSON object.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
       "path": "user key",
       "family": "user",
       "kind": "group",
@@ -16184,43 +17208,43 @@
       ]
     },
     {
-      "path": "user provider",
-      "family": "user",
+      "path": "mobile",
+      "family": "mobile",
       "kind": "group",
       "hidden": false,
       "directHidden": false,
       "executable": false,
       "callbackModule": null,
-      "help": "Manage model service accounts.",
+      "help": "Pair mobile clients and manage mobile device bindings.",
       "params": []
     },
     {
-      "path": "user provider list",
-      "family": "user",
+      "path": "mobile pair",
+      "family": "mobile",
       "kind": "leaf",
       "hidden": false,
       "directHidden": false,
       "executable": true,
-      "callbackModule": "mobe.cli.commands.user.provider",
-      "help": "List configured providers and the references available for logout.",
+      "callbackModule": "mobe.cli.commands.mobile.commands",
+      "help": "Create a mobile pairing session and activate the mobile Tailcat ingress port.",
       "params": [
         {
           "opts": [
-            "--provider"
+            "--port"
           ],
           "secondaryOpts": [],
           "required": false,
           "isFlag": false,
           "multiple": false,
           "hidden": false,
-          "type": "str",
-          "help": "Show only this provider ID.",
+          "type": "int range",
+          "help": "Tailcat port for mobile ingress (default 7449).",
           "nargs": 1,
           "metavar": null,
           "default": null,
           "choices": [],
-          "min": null,
-          "max": null
+          "min": 1024,
+          "max": 65535
         },
         {
           "opts": [
@@ -16232,7 +17256,7 @@
           "multiple": false,
           "hidden": false,
           "type": "boolean",
-          "help": "Print the result as JSON.",
+          "help": "Emit JSON only.",
           "nargs": 1,
           "metavar": null,
           "default": false,
@@ -16243,51 +17267,15 @@
       ]
     },
     {
-      "path": "user provider login",
-      "family": "user",
+      "path": "mobile status",
+      "family": "mobile",
       "kind": "leaf",
       "hidden": false,
       "directHidden": false,
       "executable": true,
-      "callbackModule": "mobe.cli.commands.user.provider",
-      "help": "Import one API key from non-TTY stdin, creating its preset on first use.",
+      "callbackModule": "mobe.cli.commands.mobile.commands",
+      "help": "Show the current mobile pairing state and paired mobile devices.",
       "params": [
-        {
-          "opts": [
-            "provider"
-          ],
-          "secondaryOpts": [],
-          "required": true,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Gateway preset ID or configured provider ID.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--api-key-stdin"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Read one API key from non-interactive stdin.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
         {
           "opts": [
             "--json"
@@ -16298,7 +17286,7 @@
           "multiple": false,
           "hidden": false,
           "type": "boolean",
-          "help": "Print the result as JSON.",
+          "help": "Emit JSON only.",
           "nargs": 1,
           "metavar": null,
           "default": false,
@@ -16309,18 +17297,18 @@
       ]
     },
     {
-      "path": "user provider logout",
-      "family": "user",
+      "path": "mobile confirm",
+      "family": "mobile",
       "kind": "leaf",
       "hidden": false,
       "directHidden": false,
       "executable": true,
-      "callbackModule": "mobe.cli.commands.user.provider",
-      "help": "Remove a single key or subscription account from a provider.",
+      "callbackModule": "mobe.cli.commands.mobile.commands",
+      "help": "Confirm a pending mobile pairing request for the specified client nodekey.",
       "params": [
         {
           "opts": [
-            "provider"
+            "client_public"
           ],
           "secondaryOpts": [],
           "required": true,
@@ -16328,64 +17316,10 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "Configured provider ID from provider list.",
+          "help": "Pending mobile client nodekey to confirm.",
           "nargs": 1,
           "metavar": null,
           "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--key-id"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Remove this key reference from provider list.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--account-id"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Remove this subscription account reference from provider list.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--yes"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Confirm removal without prompting.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
           "choices": [],
           "min": null,
           "max": null
@@ -16400,7 +17334,73 @@
           "multiple": false,
           "hidden": false,
           "type": "boolean",
-          "help": "Print the result as JSON.",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "mobile revoke",
+      "family": "mobile",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.mobile.commands",
+      "help": "Revoke a paired mobile device binding.",
+      "params": [
+        {
+          "opts": [
+            "--binding-id"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Binding identifier to revoke.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--client-public"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Mobile client nodekey to revoke.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
           "nargs": 1,
           "metavar": null,
           "default": false,

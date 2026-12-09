@@ -6,7 +6,8 @@
   "The workflow service (control/workflows-live) runs without the PAC graph authority, PacActorService or RemoteWorkflow, and its cadence runs only at explicit _tick calls; production runs it on its own threads.",
   "The link service thread is suppressed: every link pass is an explicit tick at a recorded point, so link states and inFlight counts are those after the ticks the scenario shows.",
   "agents and workflows (control/agents.json, control/workflows.json) record a daemon with no routine or workflow service: AGENT_DEFAULT_ROUTINE_UNAVAILABLE and WORKFLOW_UNAVAILABLE are degraded-mode values; control/routines.json and control/workflows-live.json record the live services.",
-  "Presence is the production _LocalPresence over the registered session routes; there is no remote node, so node-offline and remote presence branches are not recorded.",
+  "Presence is the production _LocalPresence over the persona routes of the registered agents and the AgentLiveness verdict; there is no remote node, so node-offline and remote presence branches are not recorded.",
+  "alpha, beta and gamma are daemon-launched claude members (harness spec, projected session ref, live interactive binding), but the harness supervisor double reports no status rows: convergence/top-inspect.json rows have no connector source and runtime null, where a real member shows its supervised connector.",
   "retention/interaction-after-drop composes the S6 conversation recorder unstarted over an isolated in-process LocalOrgFs (no cell params, so the 7 d code default applies) and drives it and the inbox sweep at explicit steps; production runs both on their own threads and cadence.",
   "Agents are minted in name form (addressing.ID_FORM_MINTING pinned False by the harness): the goldens were recorded before release/v0.5.5.4 made id-form minting the default (UUID addressing, #2546); release's own suites cover the id-form default.",
   "convergence/top-inspect uses a controlled empty process sample for deterministic metrics; the actual host ps and socket are exercised by a separate integration test.",
@@ -16,15 +17,15 @@
   "control/agents.json": "0e90dee9cb898499f7ccfd7eb85b03396dcc93fd0d65e13d14c6dd7d9c9c0dcf",
   "control/routines.json": "f0aa1dac7b22ad49dbc10a48c236d62781b7e95fe7e39be2a2f82b141b375379",
   "control/sessions.json": "da2af4e71f32c04eacf381d43c5d9a7c9a03448afae036c30175c321e36cbe8f",
-  "control/workflows-live.json": "1bb9533ebdfb1d608ccaf259a776480d87e25a942eb8b4dffd49736e22a2c43d",
+  "control/workflows-live.json": "ce38cfb7267a463b68358b1c88776764a4472af032749a32f0a694a79ab99315",
   "control/workflows.json": "56d0ec6a9f40b9130aeee6be5605d23908cd0353b36d762f3de977f93e8b9bcf",
-  "convergence/top-inspect.json": "b9861dff18d661f00db08ac8ad54ddbabdff3c8210ad32f79a5e15f06fe838aa",
+  "convergence/top-inspect.json": "4482bbf6a4679c413e67c5080380aba09c25d2ba3159e586db3415e80e43c368",
   "convergence/workflow-node-context.json": "32abb293bf5f5b3374a84b58b4d7d4937322774c63bef95d3454a318d22d43f4",
   "message/agent-roundtrip-enforced.json": "d032ea7838cb0635a9c51b3466eafc3334c6433e3858d650c54d51f8e3be4d3b",
   "message/agent-roundtrip.json": "90a5cc96249d4e523d76b7a577243c4dbea06143fec3a94a1ce16dd6339d4837",
   "message/operator.json": "d28ba33d8b9b69155ff01265fd5f04de2753ceaebd07cc2d3c9c9b4b5b3840ba",
-  "message/refusals.json": "17e18e86a83f4c83a776728abd4471816990b1f57be20b177bbf239dd9afe79b",
-  "message/user-and-route.json": "f91d81a753a4c88393205ed4eabcf0f8ea8d086ba6e8c48ae111ca3f6126980d",
+  "message/refusals.json": "0b7f7642184257d65e9bee53c2542295a08b5d0f8110843c9b76e4c341810be2",
+  "message/user-and-route.json": "fad405b264e239dbd6a2cdaa5103055c3033150c123c9dbb9892808daffee93d",
   "request_methods/grant-simulations.json": "89241b36264bd0fc711129aa3c3085b464a83a61d581fcf4ecb7c77f88c0d271",
   "request_methods/pac-gc-preview.json": "540c5aa1dcc38af91c9a38199b485e90e3719290d6e2d3c234fc21f730633c93",
   "request_methods/routine-plan.json": "c587a0a79491b514ab55e1faee9132ea059324c8d7ef51907bf7c96b7f4dfde6",
@@ -441,6 +442,10 @@
    "covered": false,
    "reason": "Dispatch matrix resolution; not touched by S2-S7."
   },
+  "doctor.model-catalog": {
+   "covered": false,
+   "reason": "Directory reachability and saved logical selections require a model directory fixture. Covered by tests/daemon/application/actors/model_configuration/test_gateway.py."
+  },
   "down": {
    "covered": false,
    "reason": "Daemon/harness shutdown control; not touched by S2-S7."
@@ -611,7 +616,7 @@
    "errorCodes": [
     "INVALID_ARGUMENT",
     "SENDER_NOT_AUTHENTICATED",
-    "SESSION_SUPERSEDED",
+    "STALE_SESSION",
     "SUMMARY_REQUIRED",
     "TARGET_UNRESOLVED",
     "UNSUPPORTED_TARGET"
@@ -655,6 +660,22 @@
     "message/refusals"
    ],
    "errorCodes": []
+  },
+  "mobile.pair.confirm": {
+   "covered": false,
+   "reason": "Internal mobile pairing management method covered by isolated tests/daemon/mobile unit and registry tests; golden harness has no live Tailcat forwarding sidecar."
+  },
+  "mobile.pair.create": {
+   "covered": false,
+   "reason": "Internal mobile pairing management method covered by isolated tests/daemon/mobile unit and registry tests; golden harness has no live Tailcat forwarding sidecar."
+  },
+  "mobile.pair.revoke": {
+   "covered": false,
+   "reason": "Internal mobile pairing management method covered by isolated tests/daemon/mobile unit and registry tests; golden harness has no live Tailcat forwarding sidecar."
+  },
+  "mobile.pair.status": {
+   "covered": false,
+   "reason": "Internal mobile pairing management method covered by isolated tests/daemon/mobile unit and registry tests; golden harness has no live Tailcat forwarding sidecar."
   },
   "network.expose": {
    "covered": false,
@@ -1174,15 +1195,43 @@
    "covered": false,
    "reason": "Release tooling; not touched by phase A."
   },
+  "user.device.approve": {
+   "covered": false,
+   "reason": "The golden harness has no bound operator login and authenticated owner-home device history; the serving catalog is exercised by test_device_operator."
+  },
+  "user.device.pairing.confirm": {
+   "covered": false,
+   "reason": "Pairing requires the bound operator and the designated device key. test_device_operator exercises the local CLI and IPC."
+  },
+  "user.device.pairing.join": {
+   "covered": false,
+   "reason": "Joining requires a pairing record confirmed by the designated device. test_device_operator exercises the local CLI and IPC."
+  },
+  "user.device.pairing.propose": {
+   "covered": false,
+   "reason": "Pairing requires an admitted device roster and its local key. test_device_operator exercises the local CLI and IPC."
+  },
+  "user.device.receiver.select": {
+   "covered": false,
+   "reason": "Receiver selection requires a confirmed pairing, its operator and signed votes. test_device_operator exercises the CLI and IPC."
+  },
+  "user.device.receiver.vote": {
+   "covered": false,
+   "reason": "Receiver voting requires a confirmed pairing and the member's local key. test_device_operator exercises the CLI and IPC."
+  },
+  "user.device.registerLocal": {
+   "covered": false,
+   "reason": "Registering requires a provisioned device key and bound local operator. test_device_operator exercises the serving catalog."
+  },
+  "user.device.status": {
+   "covered": false,
+   "reason": "The golden harness has no bound operator login and authenticated owner-home device history; the serving catalog is exercised by test_device_operator."
+  },
   "user.provider.list": {
    "covered": false,
    "reason": "User provider credentials were added after G0; the golden harness has no external provider account."
   },
   "user.provider.login": {
-   "covered": false,
-   "reason": "User provider credentials were added after G0; the golden harness has no external provider account."
-  },
-  "user.provider.logout": {
    "covered": false,
    "reason": "User provider credentials were added after G0; the golden harness has no external provider account."
   },
@@ -1195,6 +1244,10 @@
    "reason": "User provider credentials were added after G0; the golden harness has no external provider account."
   },
   "user.provider.login.status": {
+   "covered": false,
+   "reason": "User provider credentials were added after G0; the golden harness has no external provider account."
+  },
+  "user.provider.logout": {
    "covered": false,
    "reason": "User provider credentials were added after G0; the golden harness has no external provider account."
   },

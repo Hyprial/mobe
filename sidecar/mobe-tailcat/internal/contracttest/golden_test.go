@@ -112,3 +112,23 @@ func TestGoldenPinsDERPMapFields(t *testing.T) {
 		t.Fatal("golden running events do not pin the DERP map source")
 	}
 }
+
+func TestGoldenPinsMobileExposeCapabilityAndEvents(t *testing.T) {
+	commands, err := os.ReadFile(filepath.Join(goldenDir, "commands.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(commands, []byte(`"op":"mobile-expose"`)) ||
+		!bytes.Contains(commands, []byte(`"op":"mobile-unexpose"`)) {
+		t.Fatal("golden commands do not pin mobile-expose and mobile-unexpose")
+	}
+	events, err := os.ReadFile(filepath.Join(goldenDir, "events.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(events, []byte(`"mobile-expose-v1"`)) ||
+		!bytes.Contains(events, []byte(`"event":"mobile-exposed"`)) ||
+		!bytes.Contains(events, []byte(`"event":"mobile-unexposed"`)) {
+		t.Fatal("golden events do not pin mobile-expose-v1 capability and events")
+	}
+}

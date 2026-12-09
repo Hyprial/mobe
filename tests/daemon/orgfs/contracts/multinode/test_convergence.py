@@ -13,6 +13,12 @@
 #   the expected digest, size and holders (from mesh/test_orgfs_p1_integration.py
 #   ``test_cold_cache_blob_unavailable_then_fetches_when_holder_returns``),
 #   or the bytes themselves if the implementation already has them.
+# - KP-218 (2026-12-08): the owner's resident space sync, which answers the
+#   member's holder query, is created asynchronously after ``invite`` (by the
+#   post-commit network effect).  ``_pair`` joins only after
+#   ``owner.runtime._mesh`` has returned that sync, as ``_joined`` does in
+#   members/test_members.py (KP-283).  Before it, a join that overtook the
+#   creation failed with ``no-holder-online``.
 """Two-node convergence contracts."""
 
 from __future__ import annotations
@@ -28,6 +34,7 @@ def _pair(orgfs_impl, tmp_path, mode: str = "rw"):
     connection = orgfs_impl.connect(owner, member)
     space = owner.facade.create_space("team")
     owner.facade.invite(space.space_id, "user:member", mode)
+    assert owner.runtime._mesh(space.space_id) is not None
     member.facade.join(space.space_id)
     return owner, member, connection, space.space_id
 

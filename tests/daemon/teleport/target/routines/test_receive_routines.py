@@ -26,7 +26,7 @@ from .support import (
 )
 
 
-def test_receive_creates_routines_paused_between_activate_and_start(
+def test_receive_creates_routines_paused_between_activate_and_save(
     tmp_path: Path,
 ) -> None:
     service, host, routines, _receiver, packed = routine_service(tmp_path)
@@ -37,7 +37,7 @@ def test_receive_creates_routines_paused_between_activate_and_start(
         "activate",
         f"create_paused:{NIGHTLY}",
         f"create_paused:{WEEKLY}",
-        "start",
+        "save_stopped",
     ]
     assert routines.created == {NIGHTLY: False, WEEKLY: False}
 
@@ -106,26 +106,25 @@ def test_name_taken_after_prepare_is_a_routine_conflict(tmp_path: Path) -> None:
     assert code == "TELEPORT_ROUTINE_CONFLICT"
     assert "land" not in host.calls
     assert not [call for call in host.calls if call.startswith("create_paused")]
-    assert host.landed == set() and host.running == set()
+    assert host.landed == set() and host.stopped == set()
     assert service.state("op-1") is None
     assert staging_entries(receiver) == []
 
 
-def test_start_failure_removes_created_routines_in_reverse_order(tmp_path: Path) -> None:
+def test_save_failure_removes_created_routines_in_reverse_order(tmp_path: Path) -> None:
     service, host, routines, receiver, packed = routine_service(tmp_path)
-    host.failures["start"] = RuntimeError("resume broke")
+    host.failures["save_stopped"] = RuntimeError("resume broke")
     code = error_code(service.receive, receive_request("op-1", packed, routines=PAYLOADS))
-    assert code == "TELEPORT_STRICT_RESUME_FAILED"
-    after_start = host.calls[host.calls.index("start") + 1 :]
-    assert after_start == [
-        "stop",
+    assert code == "TELEPORT_LANDING_FAILED"
+    after_save = host.calls[host.calls.index("save_stopped") + 1 :]
+    assert after_save == [
         f"routine_remove:{WEEKLY}",
         f"routine_remove:{NIGHTLY}",
         "deactivate",
         "undo_landing",
     ]
     assert routines.created == {}
-    assert host.running == set() and host.landed == set()
+    assert host.stopped == set() and host.landed == set()
     assert service.state("op-1") is None
     assert staging_entries(receiver) == []
 
@@ -147,7 +146,7 @@ def test_create_failure_removes_the_routines_already_created(
         error_code(service.receive, receive_request("op-1", packed, routines=PAYLOADS))
         == code
     )
-    assert "start" not in host.calls
+    assert "save_stopped" not in host.calls
     after_create = host.calls[host.calls.index(f"create_paused:{WEEKLY}") + 1 :]
     assert after_create == [f"routine_remove:{NIGHTLY}", "deactivate", "undo_landing"]
     assert routines.created == {}

@@ -190,7 +190,7 @@ _TEST_APPLICATIONS: list[DaemonApplication] = []
 
 
 @pytest.fixture(autouse=True)
-def _close_test_applications():  # type: ignore[no-untyped-def]
+def _close_test_applications(actor_host):  # type: ignore[no-untyped-def]
     yield
     while _TEST_APPLICATIONS:
         app = _TEST_APPLICATIONS.pop()
@@ -342,7 +342,7 @@ def _scheduled_routine(
 
 def add_bound_routine(app: DaemonApplication, name: str, agent: str) -> str:
     text = _scheduled_routine(name, address(app, agent))
-    return app.handle("routine.add", {"yaml": text, "actor": f"user:{OWNER}"})["name"]
+    return app.handle("routine.add", {"yaml": text, "actor": f"user:{app.owner}"})["name"]
 
 
 def legacy_home_template(agent: Any) -> tuple[str, str]:

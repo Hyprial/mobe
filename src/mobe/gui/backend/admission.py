@@ -42,7 +42,6 @@ from pathlib import Path
 from typing import Any, Literal
 
 from mobe import __version__
-from mobe.daemon import daemon_catalog, node_owner_or_none
 from mobe.kernel import (
     PrivateAccessUnsupported,
     RequestPortError,
@@ -50,15 +49,17 @@ from mobe.kernel import (
     configured_harness_state_dir,
     configured_mobe_home,
     daemon_socket_path,
+    daemon_request_declarations,
     daemon_request_once,
     ipc_errors,
     manysys,
+    node_owner_or_none,
     resolve_node_id,
     secure_private_directory,
 )
 
 from ..errors import GuiError
-from ...core.edge.api.request_http.catalog import CatalogProblem, build_view
+from ...core.edge.api.request_http import CatalogProblem, build_view
 
 SOURCE_DRIVERS = frozenset({"daemon", "contract-mock"})
 MOCK_OWNER = "contract-mock"
@@ -575,7 +576,7 @@ def verify_ready_daemon(
             ping,
             catalog,
             socket_path=str(socket_path),
-            local_entries=daemon_catalog()["methods"],
+            local_entries=daemon_request_declarations(),
         )
     except CatalogProblem as error:
         raise GuiError(
@@ -650,7 +651,7 @@ def verify_bootstrap_daemon(
             ping,
             catalog,
             socket_path=str(socket_path),
-            local_entries=daemon_catalog()["methods"],
+            local_entries=daemon_request_declarations(),
         )
     except CatalogProblem as error:
         raise GuiError(

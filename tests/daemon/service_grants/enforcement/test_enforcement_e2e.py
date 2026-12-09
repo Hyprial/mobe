@@ -615,9 +615,16 @@ def test_a_revoke_that_fails_during_unexpose_is_logged_and_does_not_raise(make_r
 
     result = rig.build(revoke_all_for_port=refused).forget_port(PORT)
 
-    assert result == {"port": PORT, "revoked": [], "failed": [{"org": "*", "code": "OSError"}]}
+    assert result == {
+        "port": PORT,
+        "revoked": [],
+        "failed": [{"org": "*", "grantId": None, "code": "SERVICE_UNAVAILABLE"}],
+    }
     [(level, fields)] = rig.logged(UNEXPOSE_FAILED)
-    assert (level, fields) == ("warn", {"port": PORT, "org": "*", "code": "OSError"})
+    assert (level, fields) == (
+        "warn",
+        {"port": PORT, "org": "*", "grantId": None, "code": "SERVICE_UNAVAILABLE", "errorType": "OSError"},
+    )
     assert enforcer.last_set(PORT) == "keys"
 
 
@@ -751,7 +758,7 @@ def test_an_unexpose_of_another_port_waits_for_no_step_of_a_derivation(
     finally:
         derivation.finish()
 
-    assert outcome == [None]
+    assert outcome == [[]]
     assert THIRD_PORT not in _exposed_ports(rig)
     assert _ops(rig, THIRD_PORT)[-1] == "unexpose"
     assert _ops(rig, PORT)[-1] == "expose"
@@ -783,7 +790,7 @@ def test_an_unexpose_waits_for_the_push_of_its_own_port_and_that_wait_is_ordered
     assert waiting
     assert _done_within(unexposer, WAIT_BOUND), outcome
     derivation.finish()
-    assert outcome == [None]
+    assert outcome == [[]]
     assert _ops(rig, PORT)[-2:] == ["expose", "unexpose"]
     assert PORT not in _exposed_ports(rig)
     assert _granted(rig) == [kept]
@@ -857,7 +864,7 @@ def test_a_derivation_that_listed_a_port_before_its_unexpose_pushes_nothing_for_
     assert _done_within(unexposer, WAIT_BOUND), outcome
     derivation.finish()
 
-    assert outcome == [None]
+    assert outcome == [[]]
     assert _ops(rig, OTHER_PORT)[-1] == "unexpose"
     assert len(rig.exposes(port=OTHER_PORT)) == pushes_before
     assert OTHER_PORT not in _exposed_ports(rig)
@@ -886,7 +893,7 @@ def test_a_port_exposed_again_after_its_unexpose_gets_its_set_from_a_later_deriv
     assert rig.exposes(port=PORT)[-1]["keys"] == [BOB_KEY]
     unexposer, outcome = _unexpose(rig, enforcer, PORT)
     assert _done_within(unexposer, WAIT_BOUND), outcome
-    assert outcome == [None]
+    assert outcome == [[]]
     assert PORT not in _exposed_ports(rig)
     assert _granted(rig) == []
 

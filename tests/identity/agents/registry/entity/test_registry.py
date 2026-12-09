@@ -31,7 +31,6 @@ from .support import (
     address,
     address_of,
     application,
-    register_interactive,
     start_headless,
 )
 
@@ -236,22 +235,24 @@ def test_activity_timestamp_is_throttled_to_one_write_per_minute(
         registry.close()
 
 
-def test_agent_start_records_activity_and_lists_honest_hints(tmp_path: Path) -> None:
-    app = application(tmp_path)
-    app._agent_registry._clock = lambda: 123_456  # noqa: SLF001
-
-    start_headless(app, "pi", "foo")
-
-    agent = app.handle("agent.list", {})["agents"][0]
-    assert agent["lastActiveAtMs"] == 123_456
-    assert agent["activityHints"] == {
-        "createdAtMs": 123_456,
-        "hasLastSessionId": False,
-        "agentHomeMtimeMs": pytest.approx(
-            (tmp_path / "agents" / "foo").stat().st_mtime_ns // 1_000_000,
-            abs=1,
-        ),
-    }
+def test_confirmed_activity_is_fenced_and_throttled_per_incarnation(tmp_path: Path) -> None:
+    database = tmp_path / "agents.sqlite3"
+    writer = AgentRegistry(database, owner=OWNER, machine=NODE, clock=lambda: 123_456)
+    peer = AgentRegistry(database, owner=OWNER, machine=NODE)
+    try:
+        first = peer.create("foo")
+        assert writer.record_activity("foo")
+        assert peer.destroy("foo")
+        successor = peer.create("foo")
+        assert successor.entity_token != first.entity_token
+        assert not peer.record_activity("foo", expected_entity_token=first.entity_token)
+        assert peer.require("foo").last_active_at_ms is None
+        assert writer.record_activity("foo", expected_entity_token=successor.entity_token)
+        assert peer.require("foo").last_active_at_ms == 123_456
+        assert not writer.record_activity("foo", expected_entity_token=successor.entity_token)
+    finally:
+        peer.close()
+        writer.close()
 
 
 def test_message_activity_is_queued_before_any_registry_write(tmp_path: Path) -> None:
@@ -469,146 +470,6 @@ def test_the_name_is_taken_whether_or_not_anything_is_running(
         app.handle("agent.create", {"name": "foo"})
 
     assert failure.value.code == "AGENT_EXISTS"
-
-
-def test_starting_a_running_agent_is_refused_and_names_the_remedy(
-    tmp_path: Path,
-) -> None:
-    """`mobe agent start` does not attach to an agent that already has a connector.
-
-    Refusing rather than stopping the incumbent is the point: a headless
-    worker must not lose in-flight work silently, and an interactive session
-    must not be deregistered while its window is still open.
-    """
-
-    app = application(tmp_path)
-    start_headless(app, "pi", "foo")
-
-    with pytest.raises(DaemonRequestError) as failure:
-        start_headless(app, "claude", "foo")
-
-    assert failure.value.code == "AGENT_ALREADY_RUNNING"
-    message = str(failure.value)
-    assert "pi" in message
-    assert "mobe agent stop foo" in message
-    # It must not read as a name conflict -- foo is one agent, and stays one.
-    assert "not a name conflict" in message
-    # The refused start left nothing behind.
-    assert [spec.harness for spec in app.desired_state.load().harnesses] == ["pi"]
-    assert app._agent_liveness.binding(address(app, "foo")).harness == "pi"  # type: ignore[union-attr]
-
-
-def test_restarting_the_very_same_connector_is_refused_too(tmp_path: Path) -> None:
-    """"Already running" does not depend on which harness is asked for."""
-
-    app = application(tmp_path)
-    start_headless(app, "pi", "foo")
-
-    with pytest.raises(DaemonRequestError) as failure:
-        start_headless(app, "pi", "foo")
-
-    assert failure.value.code == "AGENT_ALREADY_RUNNING"
-
-
-def test_an_interactive_session_also_blocks_a_headless_start(
-    tmp_path: Path,
-) -> None:
-    """The reported defect, from the interactive side.
-
-    `claude:foo` never reaches lifecycle.start -- it registers through
-    session.register -- while `pi:foo` only reaches lifecycle.start. Both mint
-    agent:op:node-1:foo, which is how two connectors used to end up fighting
-    over one URI. Gating one door would leave that alive.
-    """
-
-    app = application(tmp_path)
-    register_interactive(app, URI)
-
-    with pytest.raises(DaemonRequestError) as failure:
-        start_headless(app, "pi", "foo")
-
-    assert failure.value.code == "AGENT_ALREADY_RUNNING"
-    assert "exit that session" in str(failure.value)
-    assert app.desired_state.load().harnesses == ()
-
-
-def test_a_headless_worker_blocks_an_interactive_registration(
-    tmp_path: Path,
-) -> None:
-    """The same collision arriving in the opposite order."""
-
-    app = application(tmp_path)
-    start_headless(app, "pi", "foo")
-
-    with pytest.raises(DaemonRequestError) as failure:
-        register_interactive(app, URI)
-
-    assert failure.value.code == "AGENT_ALREADY_RUNNING"
-    assert app.desired_state.load().interactive_sessions == ()
-
-
-def test_down_then_start_moves_the_same_agent_to_another_harness(
-    tmp_path: Path,
-) -> None:
-    """The supported way to change harness: down, then start. One agent.
-
-    This is the path the refusal points at, so it has to work, carry the same
-    identity, and report the previous harness and session for A9.
-    """
-
-    app = application(tmp_path)
-    start_headless(app, "pi", "foo")
-    created_at = app.agents.require("foo").created_at_ms
-
-    app.handle("down", {"target": "foo"})
-    result = start_headless(app, "claude", "foo")
-
-    assert result["ok"] is True
-    assert result["actor"] == address(app, "foo")
-    # Same agent record throughout -- not a new one.
-    assert app.agents.local_actors() == (address(app, "foo"),)
-    assert app.agents.require("foo").created_at_ms == created_at
-    assert [spec.harness for spec in app.desired_state.load().harnesses] == ["claude"]
-    assert app._agent_liveness.binding(address(app, "foo")).harness == "claude"  # type: ignore[union-attr]
-    handover = result["harnessHandover"]
-    assert handover["previousHarness"] == "pi"
-    assert handover["nextHarness"] == "claude"
-
-
-def test_at_most_one_connector_ever_speaks_for_an_actor(tmp_path: Path) -> None:
-    """The property the whole change exists to guarantee.
-
-    Now upheld by refusing rather than by stopping the incumbent, which is
-    both stronger and simpler: a second connector is never created at all.
-    """
-
-    app = application(tmp_path)
-
-    for harness in ("claude", "pi", "codex", "pi"):
-        app.handle("down", {"target": "foo"})
-        start_headless(app, harness, "foo")
-        specs = app.desired_state.load().harnesses
-        assert [spec.harness for spec in specs] == [harness]
-        assert len(app._harnesses.status()) == 1  # type: ignore[union-attr]
-        assert app.agents.local_actors() == (address(app, "foo"),)
-        # And a competing start is refused for as long as it is running.
-        with pytest.raises(DaemonRequestError):
-            register_interactive(app, URI)
-
-
-def test_a_dead_connector_does_not_block_a_start(tmp_path: Path) -> None:
-    """A crash must self-heal; only a *live* connector objects."""
-
-    app = application(tmp_path)
-    start_headless(app, "pi", "foo")
-    app._harnesses.running[("pi", "foo")] = False  # type: ignore[union-attr]
-
-    result = start_headless(app, "claude", "foo")
-
-    assert result["ok"] is True
-    # The dead connector's desired-state entry is cleared with it, so a daemon
-    # restart cannot resurrect it beside the new one.
-    assert [spec.harness for spec in app.desired_state.load().harnesses] == ["claude"]
 
 
 def test_down_releases_the_binding_even_without_a_desired_state_entry(

@@ -20,10 +20,12 @@ from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as Futur
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 
-from mobe.core.app.actor_custody import ActorHostCustody
 from mobe.kernel import ActorSpec, AdmissionResult
+
+if TYPE_CHECKING:
+    from mobe.kernel import ActorHost
 
 # The acknowledgment emoji this adapter applies to accepted inbound
 # messages (and clears when its own reply wins the native reply index).
@@ -688,10 +690,9 @@ class ReactionEffectsRuntime:
         effect_ttl: float = DEFAULT_EFFECT_TTL_SECONDS,
         overflow_ttl: float = DEFAULT_OVERFLOW_TTL_SECONDS,
         clock: Callable[[], float] = time.time,
-        actor_host=None,
+        actor_host: ActorHost,
     ) -> None:
         self.path = path
-        self._hosts = ActorHostCustody(actor_host, owner="lark")
         self._cell = None
         self._closing = False
         self._store = _ReactionEffectStore(
@@ -731,7 +732,7 @@ class ReactionEffectsRuntime:
         # so it must not vanish into the no-op default the way an overflow
         # report may.  Keep the caller's channel and whether one was given.
         self._overflow_report = overflow_report
-        self._cell = self._hosts.host.spawn(
+        self._cell = actor_host.spawn(
             ActorSpec(
                 name=f"lark-reaction-effects:{path.parent.name}",
                 handler_factory=lambda: _ReactionEffectHandler(
@@ -807,7 +808,6 @@ class ReactionEffectsRuntime:
         self.wait_idle(max(0.0, deadline - time.monotonic()))
         self._closing = True
         stopped = cell.drain(max(0.0, deadline - time.monotonic())).complete
-        self._hosts.shutdown(max(0.0, deadline - time.monotonic()))
         self._ack_lane.close()
         self._reply_lane.close()
         if not stopped:

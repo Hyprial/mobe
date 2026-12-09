@@ -158,6 +158,33 @@ def test_commit_status_exception_does_not_apply_to_other_grants(name, job, scope
     assert len(found) == 1 and f"job {job} permissions grants {scope_name}: {level}" in found[0].message, found
 
 
+def test_the_actor_turn_audit_may_read_statuses_and_actions():
+    job = TREE["gate.yml"]["jobs"]["actor-turn-audit"]
+    assert job["permissions"] == {"contents": "read", "actions": "read", "pull-requests": "read", "statuses": "read"}
+    assert "permissions" not in TREE["gate.yml"] or set(TREE["gate.yml"]["permissions"]) <= scope.JOB_TOKEN_SCOPES
+    assert scope.job_permission_offenders({"jobs": {"actor-turn-audit": job}}, "gate.yml") == []
+
+
+@pytest.mark.parametrize(
+    "name,job,scope_name,level",
+    [
+        ("gate.yml", "static", "statuses", "read"),
+        ("gate.yml", "pytest", "actions", "read"),
+        ("other.yml", "actor-turn-audit", "statuses", "read"),
+        ("other.yml", "actor-turn-audit", "actions", "read"),
+        ("gate.yml", "actor-turn-audit", "checks", "read"),
+        ("gate.yml", "actor-turn-audit", "deployments", "read"),
+        ("gate.yml", "actor-turn-audit", "contents", "write"),
+        ("gate.yml", "actor-turn-audit", "statuses", "write"),
+        ("gate.yml", "actor-turn-audit", "actions", "write"),
+    ],
+)
+def test_actor_turn_audit_exception_does_not_apply_to_other_grants(name, job, scope_name, level):
+    document = {"jobs": {job: {"permissions": {scope_name: level}}}}
+    found = scope.job_permission_offenders(document, name)
+    assert len(found) == 1 and f"job {job} permissions grants {scope_name}: {level}" in found[0].message, found
+
+
 def test_every_job_token_in_the_tree_is_on_the_whitelist():
     for name, document in TREE.items():
         assert scope.job_permission_offenders(document, name) == []
@@ -173,9 +200,59 @@ def test_a_s3_no_workflow_reads_the_body_from_the_event_and_hygiene_reads_it_liv
     assert "PR_BODY" not in step["env"] and "PR_CREATED_AT" not in step["env"]
 
 
+SECRET_FINDING = "references a secret"
+
+
 def test_the_event_body_scan_reads_values_not_comments():
     text = "# never read github.event.pull_request.body here\non: pull_request\njobs: {}\n"
     assert scope.event_body_offenders(policy.load(text), "wf.yml") == []
+
+
+@pytest.mark.parametrize(
+    "case_id,mutate",
+    [
+        ("KP256-dot-in-run", lambda job, _t: job["steps"].append({"run": "echo ${{ secrets.DEPLOY_KEY }}"})),
+        ("KP256-bracket-in-run", lambda job, _t: job["steps"].append({"run": "echo ${{ secrets['DEPLOY_KEY'] }}"})),
+        (
+            "KP256-format-bracket-in-run",
+            lambda job, _t: job["steps"].append({"run": "echo ${{ secrets[format('{0}_KEY', matrix.target)] }}"}),
+        ),
+        ("KP256-whole-object-in-run", lambda job, _t: job["steps"].append({"run": "echo ${{ toJSON(secrets) }}"})),
+        ("KP256-dot-in-step-env", lambda job, _t: check_step(job)["env"].update(TOKEN="${{ secrets.DEPLOY_KEY }}")),
+        ("KP256-dot-in-job-env", lambda job, _t: job.update(env={"DEPLOY_TOKEN": "${{ secrets.DEPLOY_KEY }}"})),
+        (
+            "KP256-bracket-in-step-env",
+            lambda job, _t: check_step(job)["env"].update(TOKEN="${{ secrets['DEPLOY_KEY'] }}"),
+        ),
+        (
+            "KP256-whole-object-in-step-env",
+            lambda job, _t: check_step(job)["env"].update(ALL="${{ toJSON(secrets) }}"),
+        ),
+    ],
+)
+def test_every_spelling_of_a_secret_in_the_hygiene_file_is_reported(case_id, mutate):
+    """``secrets.NAME`` is one spelling; bracket, ``format`` and ``toJSON`` read the same values."""
+
+    tree = hygiene_tree(mutate)
+    messages = [item.message for item in scope.live_body_offenders(tree[HYGIENE], HYGIENE)]
+    assert any(SECRET_FINDING in message for message in messages), (case_id, messages)
+
+
+@pytest.mark.parametrize(
+    "case_id,mutate",
+    [
+        ("word-run", lambda job, _t: job["steps"].append({"run": "echo nosecrets_here"})),
+        ("suffix-run", lambda job, _t: job["steps"].append({"run": "echo secretsauce"})),
+        ("underscore-run", lambda job, _t: job["steps"].append({"run": "echo my_secrets"})),
+        ("word-env", lambda job, _t: check_step(job)["env"].update(X="nosecrets_here")),
+        ("suffix-env", lambda job, _t: check_step(job)["env"].update(X="secretsauce")),
+    ],
+)
+def test_a_longer_word_that_contains_secrets_is_not_a_secret_reference(case_id, mutate):
+    """The check is a whole-word match: a word that merely contains ``secrets`` reads no secret."""
+
+    tree = hygiene_tree(mutate)
+    assert scope.live_body_offenders(tree[HYGIENE], HYGIENE) == [], case_id
 
 
 @pytest.mark.parametrize(
@@ -393,3 +470,123 @@ def test_tag_job_may_read_actions_only_for_manual_dev_publication():
     job["permissions"]["actions"] = "read"
     job["if"] = "github.ref == 'refs/heads/dev'"
     assert scope.job_permission_offenders(document, "release-tag.yml")
+
+
+INTERNAL_PUBLISH = "internal-publish.yml"
+INTERNAL_IF = "github.ref == 'refs/heads/dev'"
+INTERNAL_JOB_PERMISSIONS = {"contents": "read", "actions": "write"}
+
+
+def internal_publish_document(**overrides) -> dict:
+    """The daily internal publication exactly as owner 2026-12-07 approved it."""
+
+    job = {
+        "if": INTERNAL_IF,
+        "permissions": dict(INTERNAL_JOB_PERMISSIONS),
+        "runs-on": "ubuntu-24.04",
+        "steps": [{"run": "uv run --no-project python scripts/ci/internal_publish.py"}],
+        **overrides.pop("job", {}),
+    }
+    return {
+        "on": {"schedule": [{"cron": "50 15 * * *"}], "workflow_dispatch": None},
+        "permissions": {"contents": "read"},
+        "jobs": {"publish": job},
+        **overrides,
+    }
+
+
+def test_the_daily_internal_publication_may_dispatch_from_its_schedule():
+    """The one registered exception: a scheduled job may hold actions: write.
+
+    Owner 2026-12-07 (KP-256 step 2). The job dispatches wheel-release for the
+    internal track only and holds no secret; wheel-release's own publish job
+    and its gates still write R2 and the Release.
+
+    The job's permissions are contents: read and actions: write. A job-level
+    block replaces the workflow default, so the job names contents: read again
+    for its own checkout, and actions: write already includes actions: read: a
+    scope carries one level, so the two cannot both be spelled out.
+    """
+
+    assert scope.job_permission_offenders(internal_publish_document(), INTERNAL_PUBLISH) == []
+    for level in ("read", "write"):
+        document = internal_publish_document()
+        document["jobs"]["publish"]["permissions"] = {"contents": "read", "actions": level}
+        assert scope.job_permission_offenders(document, INTERNAL_PUBLISH) == [], level
+
+
+@pytest.mark.parametrize(
+    "case_id,mutate",
+    [
+        ("other-file", lambda document: None),
+        ("other-job", lambda document: document["jobs"].update({"other": document["jobs"].pop("publish")})),
+        ("extra-push-trigger", lambda document: document["on"].update(push={})),
+        ("extra-workflow-run-trigger", lambda document: document["on"].update(workflow_run={})),
+        ("no-schedule", lambda document: document["on"].pop("schedule")),
+        ("if-padded", lambda document: document["jobs"]["publish"].update({"if": INTERNAL_IF + " "})),
+        ("if-prefixed-space", lambda document: document["jobs"]["publish"].update({"if": " " + INTERNAL_IF})),
+        ("if-appended", lambda document: document["jobs"]["publish"].update({"if": INTERNAL_IF + " && true"})),
+        ("if-dropped", lambda document: document["jobs"]["publish"].pop("if")),
+        ("if-parens", lambda document: document["jobs"]["publish"].update({"if": f"({INTERNAL_IF})"})),
+        ("reads-a-secret", lambda document: document["jobs"]["publish"]["steps"].append(
+            {"run": "echo ${{ secrets.R2_SECRET_ACCESS_KEY }}"})),
+        ("secret-in-env", lambda document: document["jobs"]["publish"].update(
+            env={"GH_TOKEN": "${{ secrets.GH_PAT }}"})),
+        ("secret-by-bracket", lambda document: document["jobs"]["publish"]["steps"].append(
+            {"run": "echo ${{ secrets['R2_SECRET_ACCESS_KEY'] }}"})),
+        ("secret-by-computed-bracket", lambda document: document["jobs"]["publish"]["steps"].append(
+            {"run": "echo ${{ secrets[format('{0}_ACCESS_KEY', matrix.name)] }}"})),
+        ("secret-whole-object", lambda document: document["jobs"]["publish"]["steps"].append(
+            {"run": "echo ${{ toJSON(secrets) }}"})),
+        ("top-permissions-widened", lambda document: document["permissions"].update({"contents": "write"})),
+        ("top-permissions-missing", lambda document: document.pop("permissions")),
+        ("top-permissions-read-all", lambda document: document.update({"permissions": "read-all"})),
+        ("top-permissions-none", lambda document: document.update({"permissions": "none"})),
+        ("job-adds-contents-write", lambda document: document["jobs"]["publish"]["permissions"].update({"contents": "write"})),
+    ],
+)
+def test_the_daily_internal_publication_exception_holds_only_for_its_exact_shape(case_id, mutate):
+    """Every other shape of the same file is reported, as before the exception."""
+
+    document = internal_publish_document()
+    name = "other.yml" if case_id == "other-file" else INTERNAL_PUBLISH
+    mutate(document)
+    assert document != internal_publish_document() or case_id == "other-file", case_id
+    found = scope.job_permission_offenders(document, name)
+    assert found, case_id
+    assert all("only contents and pull-requests may be read" in item.message for item in found), case_id
+
+
+@pytest.mark.parametrize("scope_name,level", [
+    ("actions", "none"), ("contents", "write"), ("contents", "none"),
+    ("id-token", "write"), ("packages", "write"), ("statuses", "write"), ("pull-requests", "write"),
+])
+def test_the_daily_internal_publication_exception_grants_no_other_scope(scope_name, level):
+    """Only contents: read and actions (read or write) pass; any other grant is reported.
+
+    ``actions: read`` is allowed by the ruling and is the lesser grant; the
+    workflow itself asks only for actions: write.
+    """
+
+    document = internal_publish_document()
+    document["jobs"]["publish"]["permissions"] = {"contents": "read", scope_name: level}
+    found = scope.job_permission_offenders(document, INTERNAL_PUBLISH)
+    assert len(found) == 1 and f"grants {scope_name}: {level}" in found[0].message, (scope_name, level, found)
+
+
+def test_the_manual_publication_rules_are_untouched_by_the_internal_exception():
+    """The six earlier grants still require a workflow_dispatch-only workflow."""
+
+    job = {"if": "github.ref == 'refs/heads/dev' && !inputs.dry_run", "permissions": {"actions": "write"}}
+    document = {"on": {"schedule": [{"cron": "50 15 * * *"}], "workflow_dispatch": None},
+                "permissions": {"contents": "read"}, "jobs": {"dispatch": job}}
+    assert scope.job_permission_offenders(document, "release-tag.yml")
+    assert scope.job_permission_offenders(document, "wheel-release.yml")
+    read_only = {"on": {"schedule": [{"cron": "50 15 * * *"}], "workflow_dispatch": None},
+                 "permissions": {"contents": "read"}, "jobs": {"admit": {**job, "permissions": {"actions": "read"}}}}
+    assert scope.job_permission_offenders(read_only, "wheel-release.yml")
+    fixed = {"on": {"workflow_dispatch": None}, "jobs": {"dispatch": job}}
+    assert scope.job_permission_offenders(fixed, "release-tag.yml") == []
+    del job["permissions"]["actions"]
+    job["permissions"]["actions"] = "read"
+    assert scope.job_permission_offenders(fixed, "release-tag.yml")

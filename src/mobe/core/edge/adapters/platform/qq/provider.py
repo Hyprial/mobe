@@ -19,11 +19,8 @@ from urllib.parse import urlsplit
 
 from websockets.exceptions import ConnectionClosed
 
-from mobe.core.edge.adapters.platform.common.transport import (
+from mobe.core.runtime.ports import (
     HttpEffectState,
-    observe_connection_closed,
-)
-from mobe.core.edge.adapters.platform.contracts import (
     AdapterCloseOutcome,
     AdapterHealth,
     AdapterInstanceRef,
@@ -451,7 +448,7 @@ class QQOfficialBotRuntime:
             pass
 
     async def _handle_connection_closed(self, error: ConnectionClosed) -> None:
-        observation = observe_connection_closed(
+        observation = self._components.effects.observe_connection_closed(
             error, generation=self._components.gateway.generation
         )
         code = observation.rcvd_code

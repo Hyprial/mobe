@@ -23,6 +23,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Callable, Literal, Mapping, Protocol
 
+from mobe.core.runtime.ports import SpaceMember, SpaceMembersSnapshot
 from mobe.kernel import ipc_errors
 
 NodeRef = str
@@ -135,12 +136,13 @@ class NodeInfo:
 
 @dataclass(frozen=True, slots=True)
 class TextReadSnapshot:
-    """One immutable text and node-identity observation from the facade owner."""
+    """One immutable observation. Recorded authors are unsigned storage metadata."""
 
     content: str
     version: str
     node: NodeInfo
     content_revision: str | None = None
+    recorded_authors: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -187,9 +189,17 @@ class OrgFs(Protocol):
         self, space_id: str, user: str, mode: MemberMode = "rw"
     ) -> MemberInfo: ...
 
+    def invite_if_member_row(
+        self, space_id: str, user: str, mode: MemberMode, *, expected: SpaceMember | None, added_at: str,
+    ) -> SpaceMember:
+        """Create an exact new generation if the committed row is absent or matches a tombstone."""
+        ...
+
     def remove_member(self, space_id: str, user: str) -> None: ...
 
     def members(self, space_id: str) -> tuple[MemberInfo, ...]: ...
+
+    def read_space_members(self, space_id: str) -> SpaceMembersSnapshot: ...
 
     def join(self, space_id: str, *, timeout: float | None = None) -> SpaceInfo: ...
 
@@ -205,7 +215,9 @@ class OrgFs(Protocol):
 
     def read_text(self, space_id: str, node: NodeRef) -> tuple[str, str]: ...
 
-    def read_text_snapshot(self, space_id: str, node: NodeRef) -> TextReadSnapshot: ...
+    def read_text_snapshot(
+        self, space_id: str, node: NodeRef, *, include_recorded_authors: bool = False
+    ) -> TextReadSnapshot: ...
 
     def document_authors(self, space_id: str, node: NodeRef) -> tuple[str, ...]: ...
 

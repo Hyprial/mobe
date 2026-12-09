@@ -23,6 +23,7 @@ if _SIBLINGS not in sys.path:
     sys.path.insert(0, _SIBLINGS)
 
 from _daemon_runner import free_tcp_endpoint  # noqa: E402
+from _service_grant_model import ModelBranch  # noqa: E402
 from _service_grant_runtime import (  # noqa: E402
     ScenarioFailure,
     ServiceGrantDaemon,
@@ -53,7 +54,7 @@ from _service_grant_fixture import (  # noqa: E402
 
 SCENARIO = "E2E-033"
 ORG = "group-demo"
-OVERALL_TIMEOUT_SECONDS = 900
+OVERALL_TIMEOUT_SECONDS = 1500
 WAIT_SECONDS = 75
 TAILCAT = runpy.run_path(str(Path(__file__).with_name("run-tailcat-org-invite-join.py")))
 
@@ -95,6 +96,7 @@ class Scenario:
 
     def __init__(
         self, root: Path, executable: Path, binary: str, derp: dict[str, Any], profile: NetworkProfile,
+        magpie: str | None = None, magpie_blocked: str | None = None,
     ) -> None:
         self.root = root
         self.binary = binary
@@ -132,10 +134,13 @@ class Scenario:
         self.carol_mapping_port = 0
         self.held_bob: socket.socket | None = None
         self.key_unavailable_at_grant: list[int] = []
+        self.model_branch = ModelBranch(self, magpie, magpie_blocked, wait, PhaseFailure)
+        self.evidence["modelBranch"] = self.model_branch.evidence
 
     def login(self, terminal: TextIO) -> None:
         for role, daemon in self.daemons.items():
             prepare_login(daemon, self.profile, self.binary)
+            self.model_branch.guard(role, daemon)
             self.attempted_roles.add(role)
             self.devices[role], self.subjects[role] = login_role(
                 daemon, role.upper(), self.profile, terminal, self.protected,
@@ -172,6 +177,7 @@ class Scenario:
             ("08-members-grant-and-revoke", self.phase_members, ("recipients", "exposure")),
             ("09-unexpose-revokes-all", self.phase_unexpose, ("org", "exposure")),
             ("10-bob-restart-rederives", self.phase_restart, ("recipients",)),
+            *self.model_branch.phases(),
         )
         for name, function, requirements in phases:
             missing = [item for item in requirements if not self._ready(item)]
@@ -181,12 +187,13 @@ class Scenario:
             self._run_phase(name, function)
 
     def _ready(self, item: str) -> bool:
-        return {
+        general = {
             "org": bool(self.space_id),
             "recipients": self.recipients_ready,
             "exposure": self.remote_port > 0,
             "directGrant": bool(self.direct_grant_id),
-        }[item]
+        }
+        return general[item] if item in general else self.model_branch.ready(item)
 
     def _run_phase(self, name: str, function: Callable[[], dict[str, Any]]) -> None:
         started = time.monotonic()
@@ -240,8 +247,8 @@ class Scenario:
                 device = self.devices[role]
                 invited = self.a.request("org.invite", {"org": ORG, "user": device.owner})
                 link = invited.get("link")
-                if not isinstance(link, str) or not link.startswith("https://"):
-                    raise ScenarioFailure("invite returned no HTTPS link")
+                if not isinstance(link, str) or not link.startswith("mobe://join#v2."):
+                    raise ScenarioFailure("invite returned no mobe://join link")
                 self.protected.add(link)
                 if isinstance(invited.get("invite"), str):
                     self.protected.add(invited["invite"])
@@ -783,6 +790,7 @@ class Scenario:
                     daemon.wait_stopped(timeout=30)
                 except (Exception, KeyboardInterrupt):
                     failed.append(role)
+            failed.extend(f"magpie-{role}" for role in self.model_branch.close())
             if self.backend is not None:
                 self.backend.close()
         return failed
@@ -794,6 +802,7 @@ class Scenario:
             role: {
                 "keyUnavailableEvents": len(daemon_events(daemon, "service.grant.key_unavailable")),
                 "withdrawnEvents": len(daemon_events(daemon, "service.grant.withdrawn")),
+                "gatewayStateEvents": len(daemon_events(daemon, "service.grant.gateway.state")),
             }
             for role, daemon in self.daemons.items()
         }

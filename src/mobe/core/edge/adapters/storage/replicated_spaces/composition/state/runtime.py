@@ -43,9 +43,12 @@ from typing import TYPE_CHECKING, Any
 from mobe.kernel import ActorCell, EffectRequest, ipc_errors
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
+from mobe.core.runtime.ports import SpaceAdmissionSnapshot
+from mobe.core.edge.adapters.storage.replicated_spaces.membership.snapshot import decode_snapshot
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.checkout import RuntimeCheckout
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.directory import RuntimeDirectory
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.lifecycle import RuntimeLifecycle
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.member_departure import RuntimeMemberDeparture
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.space_purge import RuntimeSpacePurge
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.content import StateContent
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores import StateStoreRegistry, classify_spaces
@@ -79,6 +82,7 @@ class OrgFsRuntime(
     RuntimeLifecycle,
     RuntimeCheckout,
     RuntimeSpacePurge,
+    RuntimeMemberDeparture,
 ):
     """Own all OrgFS resources of one daemon generation on the state store."""
 
@@ -105,7 +109,6 @@ class OrgFsRuntime(
         self._announce_instrumentation_enabled = announce_instrumentation_enabled
         self.owner_notifier = owner_notifier
         self._device_owner_hint = device_owner_hint
-        self._directory_index_keys: dict[str, tuple[bytes, bytes]] = {}
         self._catalog_retries: dict[str, tuple[int, float]] = {}
         self._join_locks: dict[str, _JoinLock] = {}
         self._join_locks_guard = Lock()
@@ -151,8 +154,7 @@ class OrgFsRuntime(
         self._session: TransportSession | None = None
         self._supplier_online: Callable[[str], bool] = lambda _supplier: True
         self._holder_candidates: Callable[[], tuple[str, ...]] = lambda: ()
-        self._supplier_device_owners: dict[str, dict[str, str]] = {}
-        self._supplier_device_watches: dict[str, object] = {}
+        self._supplier_device_indexes: dict[str, tuple[tuple[bytes, bytes], dict[str, str]]] = {}
         self._supplier_device_lock = Lock()
         self._meshes: dict[str, Any] = {}
         self._supplier_sync_health = SupplierSyncHealth()
@@ -183,7 +185,25 @@ class OrgFsRuntime(
         self._directory_sync_last: dict[str, str] = {}
         self._directory_capacity = self._directory_mailbox_capacity()
         self._directory_deferred: list[EffectRequest[_DirectoryEffectBatch]] = []
+        self._member_departure_lock = Lock()
         self._resume_space_purges()
+        self._resume_member_departures()
+
+    def admission_description(self, space_id: str, requester: str) -> bytes:
+        """Read committed data for a requester authenticated by the control transport."""
+        return self.facade._admission_description(space_id, requester)
+
+    def receive_admission_description(
+        self, space_id: str, raw: bytes, *, expected_version: int | None,
+    ) -> SpaceAdmissionSnapshot:
+        """Commit data from the app's authenticated authority exchange."""
+        try:
+            snapshot = decode_snapshot(raw, space_id)
+        except (TypeError, ValueError) as error:
+            raise OrgFsError("invalid-argument", {"reason": "invalid-admission-description"}) from error
+        return self.facade._install_replica_admission_snapshot(
+            space_id, snapshot, expected_version=expected_version,
+        )
 
     def _abandon_construction(self) -> None:
         """Release what a failed startup scan already opened."""
@@ -292,14 +312,6 @@ class OrgFsRuntime(
             if registration is not None:
                 registration.close()
                 setattr(self, name, None)
-        with self._supplier_device_lock:
-            watches = tuple(self._supplier_device_watches.values())
-            self._supplier_device_watches.clear()
-            self._supplier_device_owners.clear()
-        for watch in watches:
-            close = getattr(watch, "close", None)
-            if callable(close):
-                close()
         if not self._close_directory_ingress(timeout=CLOSE_TIMEOUT_SECONDS):
             raise TimeoutError("orgfs directory effects did not drain")
         with self._resource_lock:
@@ -311,6 +323,8 @@ class OrgFsRuntime(
             self.facade.detach_sync(space_id)
         if not self.facade.close_effects(timeout=CLOSE_TIMEOUT_SECONDS):
             raise TimeoutError("orgfs post-commit effects did not drain")
+        with self._supplier_device_lock:
+            self._supplier_device_indexes.clear()
         with self._resource_lock:
             self._meshes.clear()
         with self._pending_announces_lock:

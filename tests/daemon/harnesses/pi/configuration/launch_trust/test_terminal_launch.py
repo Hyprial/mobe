@@ -98,6 +98,28 @@ def test_terminal_approval_recovery_preserves_original_model_options(launch_inpu
     assert f'--cwd {kwargs["cwd"]} --provider openai --resume local:pi -- --approve --model=chosen' in str(caught.value)
 
 
+def test_gateway_terminal_loads_only_private_model_state(launch_inputs):
+    from mobe.core.runtime.agent.home.environment import ChildEnvironmentLaunch, CompleteChildEnvironment
+    from mobe.core.runtime.ports import ModelExecution
+
+    spec, kwargs = launch_inputs
+    spec = replace(spec, args=('--approve',), model='group/work',
+                   model_binding={'bindingRef': 'test', 'bindingRevision': 1})
+    home = kwargs['context'].roots.agent_home
+    execution = ModelExecution(spec.model, 'http://127.0.0.1:9876')
+    complete = ChildEnvironmentLaunch(CompleteChildEnvironment((('MOBE_AGENT_DIR', str(home)),)),
+                                      spec.name, model_execution=execution)
+    launch = prepare_pi_terminal(spec, **kwargs, gateway_launch=complete)
+    payload = json.loads(launch.argv[-1])
+    assert (payload['modelProvider'], payload['model']) == ('magpie', spec.model)
+    native = Path(payload['nativeRoot'])
+    assert native.is_relative_to(home) and native != kwargs['context'].roots.native_root
+    assert launch.environment['PI_CODING_AGENT_DIR'] == str(native)
+    config = json.loads((native / 'models.json').read_bytes())['providers']['magpie']
+    assert config['models'][0]['baseUrl'] == execution.gateway_url
+    assert json.loads((native / 'settings.json').read_bytes())['defaultModel'] == spec.model
+
+
 def test_terminal_checks_launch_identity(launch_inputs):
     spec, kwargs = launch_inputs
     for invalid in (replace(spec, headless=True), replace(spec, harness='claude'),

@@ -35,7 +35,7 @@ def prepare_codex_terminals(
     spec: HarnessLaunchSpec, *, context: AgentRuntimeContext, command: tuple[str, ...], cwd: Path,
     generation_dir: Path, environment: Mapping[str, str], session_ref: str | None = None,
     config_args: tuple[str, ...] = (), interactive_channel: Mapping[str, object] | None = None,
-    secret_environment_names: tuple[str, ...] = (),
+    secret_environment_names: tuple[str, ...] = (), gateway_launch=None,
 ) -> CodexTerminalPair:
     """Build both programs for a private generation. The caller owns the directory and process lifetime."""
     socket = generation_socket(generation_dir)
@@ -71,8 +71,19 @@ def prepare_codex_terminals(
         env.pop('MOBE_WORKER_SESSION_REF', None)
         env.update(MOBE_AGENT_SESSION='1', MOBE_WORKER_ACTOR=str(interactive_channel['actor']),
                    MOBE_WORKER_SESSION_REF_FILE=str(generation_dir / 'session-ref'))
-    client = CodexMemberClient.from_runtime_context(
-        generation_dir, context=context, spec=spec, expected_home=context.roots.native_root, cwd=cwd, command=command,
+    if gateway_launch is not None:
+        from ..launch.gateway import gateway_home
+        root = gateway_home(spec, gateway_launch)
+        env['CODEX_HOME'] = str(root)
+        options = dict(native_root=root, session_root=root / 'sessions', projection_root=context.roots.projection_root,
+                       model_provider='magpie', gateway_execution=gateway_launch.model_execution)
+    else:
+        root = context.roots.native_root
+        options = dict(native_root=root, session_root=context.roots.session_root, projection_root=context.roots.projection_root,
+                       shared_credential=context.shared_credential, authority_prepared=context.authority_prepared,
+                       model_provider=spec.model_provider)
+    client = CodexMemberClient(
+        generation_dir, **options, expected_home=root, cwd=cwd, command=command,
         env=env, config_args=server_config, expected_session_flags=parse_session_flags(server_config),
         secret_environment_names=secret_environment_names, plugin_names=plugins, policy=policy,
     )

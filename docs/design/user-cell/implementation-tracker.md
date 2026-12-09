@@ -1,5 +1,13 @@
 # User Cell 实施台账
 
+## 12 月 9 日收口决定
+
+按负责人确认的边界，User Cell 管理用户自己的文件和服务授权，处理底层拒绝。Org Cell 负责加入组织与默认权限，OrgFS 维护并执行空间权限。组织邀请、并发建空间和退组由对应业务线验收。跨线联调可另行记录。
+
+[UC12 #328](https://github.com/Hyprial/mobe/pull/328)、[UC13 #485](https://github.com/Hyprial/mobe/pull/485)、[UC14 #494](https://github.com/Hyprial/mobe/pull/494) 已合入 dev，三项的托管 gate 和架构检查均通过。[UC15 #495](https://github.com/Hyprial/mobe/pull/495) 的提交 `faa123a38` 修复租约诊断测试的时序，本机 home 测试 51 项通过。该提交仍待托管检查和独审确认。#495 合入后，按实际合并记录完成本台账的最终审核。后续签发和消费接线按 [BetterAuth #354](https://github.com/Hyprial/mobe/pull/354) 推进。
+
+## 历史计划
+
 工作区中运行 `gh pr view 147 --web` 可打开合并顺序、独审、CI 和内网看板。历史证据的可点击链接汇集在 #147 的评论 `7400502440`。下文保留 PR 号、评论号、Actions 运行号与提交；历史文件可用 `git show <提交>:<路径>` 读取。
 
 [设计与首登 JSON](architecture-and-implementation.md) · WIP 文档 PR #147 · [内网实时进度](http://100.79.192.7:18828/user-cell/) · L1–L6 架构、存储图及原始证据（`24bd429e6cd2322f1d59ae9da6c7f6f9931ce89e:docs/reference/architecture-2026-12-03/README.md`）

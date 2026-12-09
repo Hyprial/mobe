@@ -128,6 +128,7 @@ class UpdateAgentCommand:
     expected_version: int | None = None
     expected_entity_token: str | None = None
     preserve_harness_args: bool = False
+    expected_snapshot: object = None
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -202,6 +203,7 @@ class ReleaseAgentCommand:
 class RecordAgentActivityCommand:
     correlation_id: str
     actor: str
+    expected_entity_token: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

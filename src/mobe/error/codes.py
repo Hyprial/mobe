@@ -226,8 +226,9 @@
 # sees one stable surface.
 #
 # >>> TRANSFER_CREDENTIALS
-# Minted by transfer.receive when the credential staging/bundle is absent
-# or incomplete (daemon IPC error channel).
+# Retired, no producer. transfer.receive minted it when the credential
+# staging/bundle was absent or incomplete; #352 (D5, credential-free teleport)
+# removed that staging path. Kept because the registry is grow-only.
 #
 # >>> TRANSFER_CONTAINER
 # Minted by the container pipeline (docker run/volume/load failures),
@@ -245,6 +246,9 @@
 # its policy would fall back to the host key without the host owner's grant.
 # The target refuses before anything is written; it never opens the envelope
 # and never touches the host's own credentials behind the operator's back.
+# Retired, no producer, and CREDENTIAL_ENVELOPE_INVALID likewise: neither had a
+# producer before #352, which then removed the credential envelope module.
+# Both are kept because the registry is grow-only.
 #
 # >>> SANDBOX_SMOKE_FAILED
 # Minted by transfer.receive when the mapping-time sandbox smoke exercises
@@ -288,6 +292,13 @@
 # 2026-12-03 A8 (owner approved): PI_P2_LAUNCH_UNTRUSTED (formerly a class
 # attribute of the Pi adapter's trust error) becomes this code, with the same
 # `data.harness`.
+#
+# >>> MODEL_GATEWAY_PROXY_UNSUPPORTED
+# t1rd ruling 2026-12-08 (KP-223 gap B); frozen-set membership: owner
+# 2026-12-08 批准.  network.expose refuses kind
+# model-gateway with proxyProtocol v2, the default included, before the sidecar
+# is called.  Magpie answers a connection that opens with a PROXY v2 header
+# with 400, so such an exposure would admit a grant and then fail every call.
 #
 # >>> ALL_CODES
 #: Every registered proto-facing code.  Membership is frozen by test; a
@@ -469,6 +480,7 @@ MEMBERSHIP_SIDECAR_TIMEOUT = "MEMBERSHIP_SIDECAR_TIMEOUT"
 ORG_ACTOR_TIMEOUT = "ORG_ACTOR_TIMEOUT"
 FORWARDING_RECONCILE_TIMEOUT = "FORWARDING_RECONCILE_TIMEOUT"
 FORWARDING_RECONCILE_FAILED = "FORWARDING_RECONCILE_FAILED"
+MODEL_GATEWAY_PROXY_UNSUPPORTED = "MODEL_GATEWAY_PROXY_UNSUPPORTED"
 ROUTINE_SCHEMA_ERROR = "ROUTINE_SCHEMA_ERROR"
 ENFORCEMENT_ERROR = "ENFORCEMENT_ERROR"
 ENFORCEMENT_SCOPE_INVALID = "ENFORCEMENT_SCOPE_INVALID"

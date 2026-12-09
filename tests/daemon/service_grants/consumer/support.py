@@ -19,6 +19,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
+from mobe.core.domain.cells.service_grants import ExposureRef
 from mobe.core.domain.cells.kinds.org.network.device_key import ensure_encryption_key
 from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
 from mobe.core.domain.cells.kinds.org.network.state import add_left_org
@@ -26,7 +27,8 @@ from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRunti
 from mobe.core.edge.services.service_connect import ServiceManager
 from mobe.core.domain.cells.service_grants import ServiceGrantService
 from mobe.identity import DEVICE_RECORD_RELPATH, DeviceRecord, DirectoryDevice, write_device_record
-from mobe.kernel import atomic_json_write, write_private_file_atomic
+from mobe.kernel import write_private_file_atomic
+from tests.daemon.service_grants.binding import ISSUER, bound_grantor, pin_account
 
 from tests.daemon.service_connect.support import ManualScheduler
 
@@ -35,7 +37,6 @@ OTHER_ORG = "group-other"
 SECRET = "SYNTHETIC-RECIPIENT-KEY-0123456789ABCDEF"
 PORT = 8447
 OTHER_PORT = 8448
-ISSUER = "https://issuer.example.test"
 KEY_FIELD = "KEY"
 
 
@@ -117,15 +118,7 @@ def account_home(home: Path, *, owner: str, device_id: str) -> Path:
     """A home with a complete committed account: settings, device record, secrets dir."""
 
     home.mkdir(mode=0o700)
-    atomic_json_write(
-        home / "settings.json",
-        {
-            "owner": owner,
-            "identityMode": "oidc",
-            "identityIssuer": ISSUER,
-            "userId": f"subject-{owner}",
-        },
-    )
+    pin_account(home, owner)
     write_device_record(
         home,
         DeviceRecord(
@@ -137,7 +130,6 @@ def account_home(home: Path, *, owner: str, device_id: str) -> Path:
             name=device_id,
         ),
     )
-    (home / "secrets").mkdir(mode=0o700)
     (home / "secrets" / "providers").mkdir(mode=0o700)
     return home
 
@@ -185,8 +177,9 @@ def grantor(
         store=directory["store"],
         home=directory["alice_home"],
         owner="alice",
+        bound_grantor=bound_grantor(directory["alice_home"], "alice"),
         local_device_id="device-a",
-        exposed_ports=lambda: frozenset(ports),
+        lookup_exposure=lambda port: ExposureRef(port) if port in ports else None,
         now_ms=clock,
     )
 
