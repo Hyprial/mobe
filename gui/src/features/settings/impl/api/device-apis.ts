@@ -5,11 +5,14 @@
  * - restart makes a fresh idempotency key for each confirmation (16 random bytes, base64url, 22 characters).
  *   When the outcome is unknown it resends once with the same key; the daemon answers the replay with
  *   `replayed: true`. A dispatched refusal is never resent.
+ * - A restart answer that fails the shape check may still have been accepted, so it is reported as
+ *   DAEMON_RESTART_RESULT_INVALID with dispatch `unknown` and not resent; the page says the outcome is unknown
+ *   rather than that the restart failed (critic-509 m1, 2026-12-09).
  * - Reads pass their AbortSignal through; log.page sends a cursor only when there is one.
  */
-import { ClientError, accessRefusal, type MethodAccess } from '../../../../client';
+import { ClientError, EnvelopeError, accessRefusal, type MethodAccess } from '../../../../client';
 import type { GeneratedClient } from '../../../../client/generated';
-import type { AutoupdateStatusResult, DaemonStatusResult, LogPageResult } from '../../../../client/generated/types';
+import type { AutoupdateStatusResult, DaemonRestartResult, DaemonStatusResult, LogPageResult } from '../../../../client/generated/types';
 import {
   checkDaemonStatus,
   checkDeviceList,
@@ -51,6 +54,19 @@ function restartKey(): string {
   return btoa(text).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+function restartResultInvalid(): EnvelopeError {
+  return new EnvelopeError('DAEMON_RESTART_RESULT_INVALID', 'daemon.restart answered with a malformed result', {
+    method: 'daemon.restart',
+    requestId: null,
+    status: null,
+    dispatch: 'unknown',
+    catalogDigest: null,
+    attempts: 1,
+    startedAt: Date.now(),
+    durationMs: 0,
+  });
+}
+
 function outcomeUnknown(error: unknown): boolean {
   return error instanceof ClientError && (error.dispatch === 'unknown' || error.code === 'SUBMIT_OUTCOME_UNKNOWN');
 }
@@ -59,11 +75,17 @@ export function createDeviceApis({ client, methodAccess }: DeviceApisInput): Dev
   const admits = (method: string) => accessRefusal(methodAccess, method) === null;
   const restart = async (): Promise<RestartReceipt> => {
     const params = { idempotencyKey: restartKey() };
+    let result: DaemonRestartResult;
     try {
-      return checkRestart(await client.daemon.restart(params));
+      result = await client.daemon.restart(params);
     } catch (error) {
       if (!outcomeUnknown(error)) throw error;
-      return checkRestart(await client.daemon.restart(params));
+      result = await client.daemon.restart(params);
+    }
+    try {
+      return checkRestart(result);
+    } catch {
+      throw restartResultInvalid();
     }
   };
   return {

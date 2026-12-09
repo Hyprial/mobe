@@ -73,6 +73,13 @@ describe('daemon restart', () => {
     expect(invoke.mock.calls[0]![1]).toEqual(invoke.mock.calls[1]![1]);
   });
 
+  it('reports a malformed answer as an unknown outcome and does not resend', async () => {
+    const { client, invoke } = clientFor({ 'daemon.restart': { operationId: 'op', state: 'queued' } });
+    const apis = createDeviceApis({ client, methodAccess: open });
+    await expect(apis.restart!()).rejects.toMatchObject({ code: 'DAEMON_RESTART_RESULT_INVALID', dispatch: 'unknown' });
+    expect(invoke).toHaveBeenCalledTimes(1);
+  });
+
   it('does not resend after a dispatched refusal', async () => {
     const invoke = vi.fn().mockRejectedValue(new DomainError('CALLER_NOT_AUTHORIZED', 'no', null, { dispatch: 'dispatched' } as never));
     const apis = createDeviceApis({ client: createGeneratedClient({ invoke }), methodAccess: open });
