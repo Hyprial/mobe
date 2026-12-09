@@ -1,6 +1,6 @@
 /**
  * Decision record (S3/S4 browser acceptance, 2026-11-10..2026-11-23)
- * - Drives `AgentDetail` -> `平台绑定` tab `解除绑定` flow across all 5
+ * - Covers the retired Contacts detail view's `平台绑定` tab and its `解除绑定` flow across all 5
  *   non-replaying scenarios (`normal-success`, `lost-response-null`,
  *   `lost-response-same`, `explicit-retry-success`, `lost-response-third`).
  * - The page names the bound agent by its targets `displayName`, never by the

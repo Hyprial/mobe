@@ -75,7 +75,6 @@ function renderPreview(source: OrgDomainSource, scenario: Exclude<OrgDevScenario
       <FixtureApp
         dataMode="fixture"
         agentSeed={preview.agentSeed}
-        agentGateway={preview.agentGateway}
         chatSeed={preview.chatSeed}
       />
     </OrgDomainProvider>,

@@ -39,7 +39,7 @@
   layer is present by the time the product root has children. This module
   must not import `./index`, `./DevPreviewApp` or `./tools` statically.
  */
-import { StrictMode, useMemo, useRef, useSyncExternalStore } from 'react';
+import { StrictMode, useMemo, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from '../App';
 import type { GuiCapabilities } from '../app/capabilities';
@@ -51,9 +51,8 @@ import { buildManagedAgent } from '../state/agent-selectors';
 import { createFixtureAccountActions, createFixtureState } from './fixtures/fixture-state';
 import { buildAgentScenario, isJ2Scenario, type J2Scenario } from './j2-scenarios';
 import { buildChatSeed, isJ3Scenario } from './chat-scenarios';
-import { createSessionAgentGateway } from './session/linked-gateways';
 import { selectAgentSeed, selectChatSeed, selectConnections, selectChatTargets } from './session/session-selectors';
-import type { LinkedSession, SessionAction } from './session/session-types';
+import type { LinkedSession } from './session/session-types';
 import { createFixtureDevToolsContext, getDevPreviewStore, type DevScenarioState } from './fixture-tools';
 
 const SCENARIO_PARAM = 'mobeScenario';
@@ -114,11 +113,6 @@ async function connectArchiveDirectory(scenario: ScenarioSnapshot): Promise<Dire
   return { client, methodAccess, agents: createAgentsApi(client, methodAccess) };
 }
 
-interface LinkedComposition {
-  readonly session: LinkedSession;
-  readonly dispatchSession: (action: SessionAction) => void;
-}
-
 function FixtureProductRoot({
   scenario,
   chatSeed,
@@ -127,42 +121,33 @@ function FixtureProductRoot({
 }: {
   readonly scenario: ScenarioSnapshot;
   readonly chatSeed?: ChatSeed;
-  readonly linked: LinkedComposition | null;
+  readonly linked: LinkedSession | null;
   readonly directory?: DirectoryCapabilities;
 }) {
   const capabilities = useMemo<GuiCapabilities>(
     () => Object.freeze({ account: createFixtureAccountActions(), ...directory }),
     [directory],
   );
-  const agentScenario = useMemo(
+  const agentSeed = useMemo(
     () => (!directory && isJ2Scenario(scenario.j2) ? buildAgentScenario(scenario.j2) : undefined),
     [directory, scenario.j2],
-  );
-  const sessionRef = useRef<LinkedSession | null>(null);
-  sessionRef.current = linked?.session ?? null;
-  const dispatchSession = linked?.dispatchSession;
-  const sessionGateway = useMemo(
-    () => (dispatchSession
-      ? createSessionAgentGateway(() => sessionRef.current as LinkedSession, dispatchSession)
-      : undefined),
-    [dispatchSession],
   );
   const stateSeed = useMemo<StateSeed | undefined>(() => {
     if (linked) {
       return {
-        targets: selectChatTargets(linked.session),
-        connections: selectConnections(linked.session),
-        threads: selectChatSeed(linked.session)?.threads,
+        targets: selectChatTargets(linked),
+        connections: selectConnections(linked),
+        threads: selectChatSeed(linked)?.threads,
       };
     }
-    if (!agentScenario) return undefined;
+    if (!agentSeed) return undefined;
     return {
-      connections: agentScenario.seed.connections,
-      targets: agentScenario.seed.agents.map((record) => {
+      connections: agentSeed.connections,
+      targets: agentSeed.agents.map((record) => {
         const view = buildManagedAgent(
           record,
-          agentScenario.seed.connections,
-          agentScenario.seed.organizations ?? [],
+          agentSeed.connections,
+          agentSeed.organizations ?? [],
         );
         return {
           id: view.id,
@@ -177,15 +162,14 @@ function FixtureProductRoot({
         };
       }),
     };
-  }, [linked, agentScenario]);
+  }, [linked, agentSeed]);
   const initialState = useMemo(() => createFixtureState(undefined, chatSeed), [chatSeed]);
   return (
     <App
       key={JSON.stringify(scenario)}
       capabilities={capabilities}
       initialState={initialState}
-      agentSeed={linked ? selectAgentSeed(linked.session) : agentScenario?.seed}
-      agentGateway={linked ? sessionGateway : agentScenario?.gateway}
+      agentSeed={linked ? selectAgentSeed(linked) : agentSeed}
       stateSeed={stateSeed}
     />
   );
@@ -222,12 +206,7 @@ export async function renderDevEntry(root: HTMLElement): Promise<void> {
       () => ({ j2: storeScenario.j2, j3: storeScenario.j3 }),
       [storeScenario.j2, storeScenario.j3],
     );
-    const linked = useMemo<LinkedComposition | null>(
-      () => (new URLSearchParams(window.location.search).get(SCENARIO_PARAM) !== null
-        ? null
-        : { session: storeSession, dispatchSession: store.dispatchSession }),
-      [storeSession],
-    );
+    const linked = archived === null ? storeSession : null;
     const chatSeed = useMemo(
       () => (linked === null && isJ3Scenario(scenario.j3) ? buildChatSeed(scenario.j3) : undefined),
       [linked, scenario.j3],

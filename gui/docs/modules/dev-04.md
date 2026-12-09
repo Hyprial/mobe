@@ -54,9 +54,9 @@
 | 位置 | 内容 | 接入（他人文件里的改动） |
 | --- | --- | --- |
 | 开始页 | 组织提醒卡（待处理邀请、迁入请求）；登录后的邀请确认（每次打开只提示一次） | `StartPage.tsx` 挂 `OrgReminderCards`、`PostLoginInvites` |
-| Agent 列表 | 卡片上的组织徽标；按组织筛选（单独一行；选中的组织排第一并高亮） | `AgentList.tsx` |
-| Agent 详情 | 所属组织汇总（头部事实行）；组织分区渲染在详情「关联」页签的组织卡内（implG4 前在详情底部）：所属组织（加入、移出）、通信（link 的添加与收回）、迁移（向导与进度） | `AgentDetail.tsx` 保留 `orgSections` 插槽并渲染进「关联」页签，`ContactsPage.tsx` 传入 `AgentOrgPanel` |
-| 新建 Agent | 默认当前组织，不提供“不加入组织”（设计第 7 节） | `AgentForm.tsx` |
+| 通讯录 | Agent 目录、对象面板入口和创建入口 | `app/routes/org.tsx` 装配共享 `ContactsScreen` |
+| Agent 编辑 | 通过共享编辑页管理 Agent 的 Cell 成员 | `features/agents/impl/edit/AgentEditView.tsx` |
+| 新建 Agent | 从通讯录进入共享创建页，入口由会话的 `agent.create` 能力控制 | `app/routes/org.tsx` 与 `features/agents/impl/edit/AgentEditView.tsx` |
 | 聊天 | 发送被拒：显示原因与修复入口（加入组织、邀请对方、查看通信权限），修复后手动重试；观察期只提示，不拒绝 | `AgentChatSection.tsx` 与 `AgentHistoryField.tsx` 提供 `renderAfterMessage` 插槽，`ChatPage.tsx` 传入 `ChatRefusalHint` |
 
 ## 状态与文案

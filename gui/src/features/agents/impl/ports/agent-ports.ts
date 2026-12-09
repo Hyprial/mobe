@@ -4,8 +4,6 @@
  *   `createAgentsApi`, `createAgentAdapterBindingsFromClient` and `createAdapterRoutesApi`. Each port exists only when
  *   the session may call its method (`accessRefusal` is null) and the client has the handler; otherwise it is absent and
  *   the control it backs is not rendered.
- * - The plan places this at `impl/ports.ts`; `impl/` already holds seven files until P3 removes ContactsPage and the
- *   old views go, so it lives in `impl/ports/` (recorded in the P2 report).
  * - A created agent is named by its `agentId` when the daemon returns one and by its actor otherwise; both resolve.
  * - An adapter member stores the adapter's name token (`cell.members[ref].adapter`, the name `adapter.routes.list`
  *   takes), so an adapter's id on the page is its `adapter.list` name.

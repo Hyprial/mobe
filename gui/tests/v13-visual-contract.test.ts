@@ -89,7 +89,6 @@ describe('PR-A P3 notifications', () => {
 describe('PR-A P4 agent, connections and provider login', () => {
   it('sizes agent form controls and dialog', () => {
     const controls = block(primitivesCss, '.ui-native-control');
-    expect(read('src/features/agents/impl/AgentForm.tsx')).toContain('className="ui-native-control"');
     expect(controls).toContain('padding: 0 var(--ui-space-5);');
     expect(controls).toContain('border-radius: var(--ui-radius-pill);');
     expect(controls).toContain('min-height: var(--ui-control-height-md);');

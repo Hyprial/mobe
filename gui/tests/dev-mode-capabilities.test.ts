@@ -10,7 +10,6 @@ describe('WP3 scope carries no build-mode product branches', () => {
     '../src/dev/session/initial-session.ts',
     '../src/dev/session/session-reducer.ts',
     '../src/dev/session/session-selectors.ts',
-    '../src/dev/session/linked-gateways.ts',
     '../src/dev/chat-scenarios.ts',
     '../src/dev/j2-scenarios.ts',
     '../src/dev/remaining-scenarios.ts',

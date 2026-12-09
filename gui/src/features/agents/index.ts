@@ -16,10 +16,6 @@
 
 import './impl/agents.css';
 
-export { AgentDetail } from './impl/AgentDetail';
-export { AgentForm, keyCompatibleWithHarness } from './impl/AgentForm';
-export { AgentList } from './impl/AgentList';
-export { CredentialsTab } from './impl/detail/CredentialsTab';
 export { OverviewTab } from './impl/detail/OverviewTab';
 export { PlatformBindingsTab } from './impl/detail/PlatformBindingsTab';
 export { RelationsTab } from './impl/detail/RelationsTab';

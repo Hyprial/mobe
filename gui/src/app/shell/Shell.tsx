@@ -87,7 +87,6 @@ export interface AppShellProps {
   readonly state: AppState;
   readonly dispatch: Dispatch<AppAction>;
   readonly agentSeed?: CompositionInputs['agentSeed'];
-  readonly agentGateway?: CompositionInputs['agentGateway'];
   readonly hiddenPages?: ReadonlySet<GuiPage>;
   readonly registry?: RouteRegistry;
 }
@@ -164,7 +163,6 @@ interface ShellBodyProps extends AppShellProps {
 
 function ShellBody({
   agentSeed,
-  agentGateway,
   hiddenPages: composedHidden,
   registry = ROUTE_REGISTRY,
   state: committedState,
@@ -195,8 +193,8 @@ function ShellBody({
     [methodAccess],
   );
   const composition = useMemo<CompositionInputs>(
-    () => ({ agentSeed, agentGateway }),
-    [agentSeed, agentGateway],
+    () => ({ agentSeed }),
+    [agentSeed],
   );
 
   const hidden = new Set<GuiPage>(composedHidden ?? []);
@@ -322,7 +320,7 @@ function ShellBody({
     const render = pillModule?.objectOrgPill;
     if (!pillModule || !render) return null;
     return (subject: ObjectPanelSubject) => <Slot render={() => render({ ...contextFor(pillModule), subject })} />;
-  }, [pillModule, capabilities, route, state, shellState, authenticated, agentSeed, agentGateway, dispatch, shell, canCall]);
+  }, [pillModule, capabilities, route, state, shellState, authenticated, agentSeed, dispatch, shell, canCall]);
 
   const modal = shellState.popover && isShellModal(shellState.popover) && hasPopover(shellState.popover)
     ? renderPopover(shellState.popover)

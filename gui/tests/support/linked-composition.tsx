@@ -3,7 +3,7 @@
  * (session-backed Agent and chat models) without the floating tools or the hash-driven store, so product-flow
  * tests stay deterministic.
  */
-import { useMemo, useReducer, useRef } from 'react';
+import { useMemo, useReducer } from 'react';
 import { App } from '../../src/App';
 import { DEMO_BASELINE } from './demo-baseline';
 import { createInitialSession } from '../../src/dev/session/initial-session';
@@ -13,11 +13,10 @@ import {
   type J4Scenario,
   type J10Scenario,
 } from '../../src/dev/remaining-scenarios';
-import { createSessionAgentGateway } from '../../src/dev/session/linked-gateways';
 import { SessionToolbar } from '../../src/dev/SessionToolbar';
 import { createFixtureAccountActions } from '../../src/dev/fixtures/fixture-state';
 import { sessionReducer } from '../../src/dev/session/session-reducer';
-import type { LinkedSession, SessionAction } from '../../src/dev/session/session-types';
+import type { SessionAction } from '../../src/dev/session/session-types';
 import {
   selectAgentSeed,
   selectChatSeed,
@@ -35,13 +34,7 @@ export function LinkedPreviewComposition({
   const [session, dispatch] = useReducer(sessionReducer, undefined, () =>
     applyJ4Scenario(applyJ10Scenario(createInitialSession(), j10), j4),
   );
-  const sessionRef = useRef(session);
-  sessionRef.current = session;
   const dispatchSession = (action: SessionAction) => dispatch(action);
-  const sessionGateway = useMemo(
-    () => createSessionAgentGateway(() => sessionRef.current as LinkedSession, dispatchSession),
-    [],
-  );
   const capabilities = useMemo(
     () => Object.freeze({ account: createFixtureAccountActions() }),
     [],
@@ -57,7 +50,6 @@ export function LinkedPreviewComposition({
         threads: selectChatSeed(session)?.threads,
       }}
       agentSeed={selectAgentSeed(session)}
-      agentGateway={sessionGateway}
     />
       <SessionToolbar session={session} onAction={dispatchSession} />
     </>

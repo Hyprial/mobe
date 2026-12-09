@@ -15,9 +15,8 @@
  * - A popover is registered as its render function, or as `{ render, gatedBy }` when it belongs to a page of another
  *   name (P5, 2026-12-09, for P4's `devices` → `device`). It is offered only while its gate page is not hidden by
  *   `available`; without `gatedBy` the gate is the page of the same name, and a popover named like no page has none.
- * - `composition` carries what an entry injects for the old pages (Agent seed and gateway). It shrinks as the
- *   slices replace those pages; new pages read capabilities and ports only. The legacy chat runtime field is gone
- *   with the old chat pages (P1 layer G, 2026-12-09): the chat page reads its ports only.
+ * - `composition` carries the Agent seed an entry injects. Route modules obtain their write handlers from
+ *   capabilities and ports.
  */
 import type { Dispatch, ReactNode } from 'react';
 import type { MethodAccess } from '../../client';
@@ -31,7 +30,6 @@ import type {
   ObjectPanelSubject,
   ShellPopover,
 } from '../../state/routes';
-import type { AgentMutationGateway } from '../../features/agents';
 import type { AgentSeed } from '../../state/agent-selectors';
 import type { AppAction, AppState, NoticeAction } from '../../state/types';
 import type { GuiCapabilities } from '../capabilities';
@@ -149,5 +147,4 @@ export function defineRouteModule<Ports>(module: RouteModule<Ports>): RouteModul
 
 export interface CompositionInputs {
   readonly agentSeed?: AgentSeed;
-  readonly agentGateway?: AgentMutationGateway;
 }

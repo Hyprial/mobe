@@ -15,14 +15,12 @@ import { useReducer } from 'react';
 import { App } from '../src/App';
 import { AppShell } from '../src/app/AppShell';
 import { GuiCapabilitiesProvider, type GuiCapabilities } from '../src/app/capabilities';
-import { createLocalAgentGateway } from '../src/features/agents';
 import { createOrgLiveSource } from '../src/features/org';
 import { appReducer, createEmptyState } from '../src/state/appReducer';
 import { landingRoute, type GuiPage } from '../src/state/routes';
 import { AUTHENTICATED_TEST_CAPABILITIES, demoFixtureState, signedInDeviceCapabilities } from './support/demo-baseline';
 
 const AGENT_SOURCE = { agents: [], connections: [], organizations: [] };
-const GATEWAY = createLocalAgentGateway({ agents: [], connections: [], organizations: [] });
 const SIGNED_IN = AUTHENTICATED_TEST_CAPABILITIES;
 const AGENT_DIRECTORY = { list: async () => [] };
 const CHAT_ENTRY: GuiCapabilities = { ...SIGNED_IN, chatTargets: async () => [] };
@@ -213,7 +211,7 @@ describe('app shell', () => {
 
   it.each(['avatar', 'agent-edit'] as const)('lands on the chat page when only the page name %s was remembered', (page) => {
     const seen: string[] = [];
-    render(<App initialState={demoFixtureState()} agentSeed={AGENT_SOURCE} agentGateway={GATEWAY} capabilities={SIGNED_IN}
+    render(<App initialState={demoFixtureState()} agentSeed={AGENT_SOURCE} capabilities={SIGNED_IN}
       initialPage={page} onPageChange={(next) => { if (seen[seen.length - 1] !== next) seen.push(next); }} />);
     expect(seen[0]).toBe('chat');
     expect(document.querySelector('.app-frame')?.getAttribute('data-shell-page')).toBe('chat');
@@ -222,7 +220,7 @@ describe('app shell', () => {
 
   it('returns to a remembered page that needs no parameters', () => {
     const seen: string[] = [];
-    render(<App initialState={demoFixtureState()} agentSeed={AGENT_SOURCE} agentGateway={GATEWAY} capabilities={SIGNED_IN}
+    render(<App initialState={demoFixtureState()} agentSeed={AGENT_SOURCE} capabilities={SIGNED_IN}
       initialPage="settings" onPageChange={(next) => { if (seen[seen.length - 1] !== next) seen.push(next); }} />);
     expect(seen[0]).toBe('settings');
   });

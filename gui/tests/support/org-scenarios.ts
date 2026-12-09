@@ -8,14 +8,9 @@
  * the OrgGateway members when P3 removes them.
  */
 import {
-  buildManagedAgent,
   type AgentSeed,
   type AgentSeedRecord,
 } from '../../src/state/agent-selectors';
-import {
-  createLocalAgentGateway,
-  type AgentMutationGateway,
-} from '../../src/features/agents';
 import type { ConnectionSummary } from '../../src/state/gui-view-model';
 import type { ChatSeed } from '../../src/state/types';
 import {
@@ -24,7 +19,6 @@ import {
   type OrgDetail,
   type OrgDomainSnapshot,
   type OrgDomainSource,
-  type OrgStore,
   type OrgSummary,
 } from '../../src/features/org';
 import { createFixtureGateway } from './org-fixture-gateway';
@@ -63,7 +57,6 @@ export function isOrgDevScenario(value: string): value is OrgDevScenario {
 export interface OrgDevPreview {
   readonly source: OrgDomainSource;
   readonly agentSeed: AgentSeed;
-  readonly agentGateway?: AgentMutationGateway;
   readonly chatSeed: ChatSeed;
 }
 
@@ -189,34 +182,6 @@ const CHAT_SEED: ChatSeed = {
     ],
   },
 };
-
-/**
- * Agent 页的内存写入（与 J2 开发数据相同的本地网关）。新建成功时把表单选的组织
- * 写进组织数据，Agent 卡片随即显示该组织标签。
- */
-function linkedAgentGateway(seed: AgentSeed, store: () => OrgStore | null): AgentMutationGateway {
-  const base = createLocalAgentGateway({
-    agents: seed.agents.map((record) => buildManagedAgent(record, seed.connections, seed.organizations)),
-    connections: seed.connections,
-    organizations: seed.organizations,
-  });
-  return {
-    update: (agentId, draft) => base.update(agentId, draft),
-    delete: (agentId) => base.delete(agentId),
-    async create(draft) {
-      const result = await base.create(draft);
-      const target = store();
-      const orgId = draft.organizationId;
-      if (result.kind === 'created' && target && orgId) {
-        target.update((current) => ({
-          ...current,
-          agentOrgs: { ...(current.agentOrgs ?? {}), [result.agent.id]: [orgId] },
-        }));
-      }
-      return result;
-    },
-  };
-}
 
 function emptyOrgs(): OrgDomainSnapshot {
   const base = ownerSnapshot();
@@ -344,17 +309,12 @@ export function buildOrgDevPreview(
   const orgs = initial.orgs ?? [];
   const withNetwork = orgs.some((org) => org.kind === 'work');
   const seed = agentSeed(orgs, withNetwork);
-  let store: OrgStore | null = null;
   return {
     source: {
       initial,
-      createGateway: (next) => {
-        store = next;
-        return createFixtureGateway(next, options);
-      },
+      createGateway: (next) => createFixtureGateway(next, options),
     },
     agentSeed: seed,
-    agentGateway: linkedAgentGateway(seed, () => store),
     chatSeed: withNetwork ? CHAT_SEED : { ...CHAT_SEED, threads: { 'agent-squire': CHAT_SEED.threads?.['agent-squire']?.slice(0, 2) ?? [] } },
   };
 }

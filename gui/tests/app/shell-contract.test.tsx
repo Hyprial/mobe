@@ -139,7 +139,7 @@ describe('ctx.composition', () => {
   it('carries the Agent seed and gateway only: no chat runtime reaches a module', async () => {
     await renderReady(<Harness />);
     const composition = renders.at(-1)?.composition;
-    expect(composition && Object.keys(composition).sort()).toEqual(['agentGateway', 'agentSeed']);
+    expect(composition && Object.keys(composition).sort()).toEqual(['agentSeed']);
   });
 });
 
