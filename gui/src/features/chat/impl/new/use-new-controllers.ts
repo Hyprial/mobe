@@ -9,7 +9,8 @@
  *   - Form validation failures emit toasts (「先给群聊起个名字」「群聊名称最多 200 个字符」「至少选择一位成员」)
  *     without sending a request.
  *   - Success refreshes the shared directory (when present) and navigates to `{ page: 'chat', conversationId }`.
- *   - Definitive rejection emits toast 「创建群聊暂不可用。」 and preserves the form.
+ *   - Definitive rejection emits the shared unavailable toast for 创建群聊 (`unavailableText`, built at run time like
+ *     every refusal, so no copy is added to the unavailable-copy ledger) and preserves the form.
  *   - Unknown outcome stays in-place and retries with the exact same `idempotencyKey` via `retryCreateGroup`.
  *   - Refusals before dispatch are routed to `useNotifyUnavailable` by `GroupAdminController`.
  * - Candidate members intersect `targets` with `useAgentDirectory` when `capabilities.agents` is wired (matching
@@ -17,7 +18,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { GuiCapabilities } from '../../../../app/capabilities';
-import { useNotifyUnavailable } from '../../../../components/notifications';
+import { unavailableText, useNotifyUnavailable } from '../../../../components/notifications';
 import type { SessionTarget } from '../../../../state/gui-view-model';
 import type { GuiRoute } from '../../../../state/routes';
 import { agentTargetDisplayName } from '../../../agent-chat';
@@ -219,7 +220,7 @@ export function useGroupNewController({
       refreshDirectory?.();
       navigate({ page: 'chat', conversationId: detail.conversationId });
     } else if (groupAdmin?.getSnapshot().create.status === 'rejected') {
-      toast('创建群聊暂不可用。');
+      toast(unavailableText('创建群聊'));
     }
   };
   const actions: GroupNewActions = {
