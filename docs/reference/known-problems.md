@@ -255,6 +255,7 @@
 | KP-309 | Codex 交互成员终端被杀、成员代数变化后，旧载体零间隔重复 `inbox-watch` register（实测 36 s 约 3.8 万行）；随后 stop 报 `HARNESS_IO_FAILED`、start 报 `TERMINAL_STILL_FINISHING`，成员无法重启 | a、b 已随 #518 合入 dev；c 已定位到 `keep` 保留的终端，修复覆盖新启动的 Codex 成员 |
 | KP-310 | codex-cli 0.171 一轮后在 native 根写 `session_index.jsonl` 与 `.lock`，不在允许清单，Codex 成员再次启动被拒 `AGENT_HOME_ACCESS_FAILED` | 已修复（#516，2026-12-09 合入 dev） |
 | KP-311 | 成员 turn 回执按 id 形 agent URI 解析 hooks 配置路径时抛 `InvalidAgentNameError`，回执永不确认，`hooks.member_turn_retry` 持续刷屏（实测 6 分 23 秒 63,197 行） | 已修复（#515，2026-12-09 合入 dev） |
+| KP-400 | Codex 载体有待处理投递时，未在测试的 2 秒窗口内开始回合 | 旧载体的误等待已随 #511 退役；成员路径保留延迟投影回归（#526） |
 | KP-420 | E2E-004 A8 在 gateway 重启后收到原生回复，history backfill 拒绝入站，未出现 `harness.request.accepted` | 已修复本地复现的权限分类缺陷，待凭据环境重验 |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
@@ -3357,6 +3358,16 @@
 - 决定：修（协调者 2026-12-09）。路径解析先经 `agents.local_actor` 取本地名，名字形与 URI 形落到同一 home。修复 PR #515，2026-12-09 合入 dev（bfc0dd91b）。
 - 依据：读码 + 探针（URI 使 `resolve_workspace_path` 抛错，`prevalidate_home` 与 `local_actor` 可正常解析）+ 上述 E2E。
 - 负责人：hc 终端后端线（hc-terminal-backend）。
+
+## KP-400 Codex 载体在途投递测试未在 2 秒内开始回合
+
+- 现象与依据：dev `979f7a44bc` 的 gate run `48264205421`、pytest (1) job `148165363188` 中，`tests/daemon/harnesses/codex/test_codex_carrier_inbox_watch.py::test_inflight_delivery_never_holds_before_settlement` 第 360 行 `server.started.wait(2.0)` 返回 `False`。该提交早于 #518。日志未记录这两秒内的请求序列。
+- 影响：该测试在开始检查 settlement 之前就失败；仅凭 CI 断言不能判定产品是否发出了 `message.pending.wait`。
+- 规避：无已验证的用户侧规避；不以加长超时代替诊断。
+- 确定性对照：原用例在未改产品上单跑通过。仅把 actor 处理已接收 `CarrierFetched` 的时刻延后至第三次 list 或第一次 wait：未改产品在第二次 list 后发出 `message.pending.wait(holdMs=2000)`，此时才放行 actor；同一行 `server.started.wait(2.0)` 失败。在此交错下，载体已将 prompt 写成 `FETCHED`，去重逻辑因此把消息当作已知；决定是否等待时却只看 actor 快照和 pump 是否空闲。该机制足以产生 CI 的症状，但 CI 当时的线程交错没有记录。
+- 处理（2026-12-09）：#526 曾在旧载体上查询持久 `FETCHED` 记录以禁止误等待，同一探针通过。随后 #511 合入 dev（`e7711f4d0`），旧载体及其 hold 判定退役，现行 Codex 成员载体固定 `use_wait=False`。不恢复旧分支，也不保留无调用者的存储查询。
+- 回归：在现行成员路径延后 actor 投影，确认 `FETCHED` 已落盘；观察轮询实际选择的动作，至少两次 list、没有 wait。放行投影后只启动一个回合。临时将 `use_wait=False` 改为 `True` 时，“没有 wait”断言失败。原在途结算用例的 2 秒启动时限保持不变。
+- 负责人：hc 终端后端线。
 
 ## KP-420 E2E-004 A8 在 gateway 重启后遭遇 `backfill-unavailable`
 
