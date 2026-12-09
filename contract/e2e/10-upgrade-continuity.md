@@ -101,7 +101,9 @@ retaining `upgradeCompleted: true` plus the resolved tag and commit.
 5. Start a real old-package stdio Channel child through an MCP client, and
    confirm `mobe daemon status` reports its build/protocol and owner-fence telemetry.
 6. Register an additional interactive session over daemon IPC and confirm it
-   via `identity.whoami` and `mobe daemon status`.
+   via `identity.whoami` and `mobe daemon status`. It stays registered and
+   unfinished across the upgrade, as a user's would; the runner no longer ends
+   it with the old release's `session.unregister` before upgrading (KP-238).
 7. Send two in-flight messages and capture their stable `messageId`s plus the
    first message's pre-upgrade `deliveryId`. Capture the public `Agent.agent_id`
    of the Channel, interactive session, and driver from the installed old
@@ -111,29 +113,45 @@ retaining `upgradeCompleted: true` plus the resolved tag and commit.
 8. Publish version tag `v0.4.0` to the disposable remote and run `mobe upgrade`
    under the live daemon; confirm the result reports the exact tag and commit,
    old/new PID and package version, and a completed automatic restart. The same
-   held-open MCP client must survive, retain its honest start-time build
-   version, and complete a fresh `harness_whoami` tool call against the new
-   daemon; durable desired state alone cannot fake that call.
-   Read those same logical records through the installed new public registry,
-   require their original agent ids to remain unchanged, and pin their current
-   canonical entity URIs. Session telemetry is compared with this independent
-   mapping, retaining the original session/PID/birth, build/protocol, lease,
-   current epoch, and held-client tool-call proofs. A recreated incarnation,
-   foreign session, or different entity address remains a failure.
+   held-open old MCP client must survive the upgrade with the same stdio child.
+   Read the Channel, session agent and driver records through the installed
+   new public registry, require their original agent ids to remain unchanged,
+   and pin their current canonical entity URIs. A recreated incarnation or a
+   different entity address remains a failure.
    The registry's static `covers` paths select impact checks; they do not
    establish a passing execution of this scenario.
-9. Start a new-package Channel and confirm it reports the upgraded build/protocol
-    and owner-fence telemetry and completes a first tool call. The former check of
-    the CLI foreground `mobe agent start claude` launcher's generated config is
-    removed: S7 (`a749be6544`) replaced that launcher with the daemon-managed
-    member terminal and S9 deletes it, so the object no longer exists. S10's
-    acceptance covers the replacement (the daemon-managed Claude member terminal
-    starts after the upgrade).
-10. Restart once more; the same new held-open Channel client must complete a
-    fresh tool call without MCP reconnect. Drain both messages in FIFO order
-    and restart again to prove no replay. After restart, full-state reads wait
-    at most 30 seconds on light `ping.restorePending`; a restore timeout or
-    IPC failure remains a failure, never an invented empty inbox.
+9. The upgraded daemon explicitly refuses the held-open old Channel (t1rd
+   ruling 3, 2026-12-08): it has no `session.register` and keeps no shim for
+   it. The old child stays up and logs `METHOD_NOT_FOUND` for its own retired
+   session calls on its stderr, its `harness_whoami` is answered with
+   `sessionRegistered: false` under the new daemon epoch, it makes no further
+   current-generation tool call, and `mobe daemon status` lists no interactive
+   session for it. Members come back through `agent.start`.
+10. Before the session agent starts again, the desired state and
+    `mobe daemon status` list no interactive row, and
+    `mobe agent config rebind <session agent> --source <its config> --dry-run`
+    passes the same quiescence proof a real rebind takes (KP-238). Then
+    `mobe agent start --headless` starts it under a fresh daemon-minted session
+    with the same id address.
+11. Drain both messages in FIFO order and restart to prove no replay. After
+    restart, full-state reads wait at most 30 seconds on light
+    `ping.restorePending`; a restore timeout or IPC failure remains a failure,
+    never an invented empty inbox.
+
+Removed checks, with the reason and where the replacement lives:
+
+- The check of the CLI foreground `mobe agent start claude` launcher's
+  generated config: S7 (`a749be6544`) replaced that launcher with the
+  daemon-managed member terminal and S9 deletes it, so the object no longer
+  exists. S10 acceptance item 9 covers the replacement (the daemon-managed
+  Claude member terminal starts after the upgrade).
+- `new-channel-daemon-restart` and `new-channel-replay-restart` (t1rd ruling
+  (a), 2026-12-09): both held a new-package stdio Channel open as a
+  self-registering interactive session across daemon restarts. After S9 the
+  Channel runs only as a launch-owned member, so the object under test no
+  longer exists. S10 acceptance items 3 (an ordered daemon stop and start takes
+  over live member terminals) and 9 take them over; until S10 lands nothing
+  covers them, and this scenario must not be read as covering them.
 
 ## Assertions
 
@@ -141,8 +159,9 @@ retaining `upgradeCompleted: true` plus the resolved tag and commit.
   the canonical source.
 - Starting the configured adapters brings them online and records them in
   desired state.
-- The interactive session registers and is visible to `identity.whoami` and
-  `mobe daemon status`.
+- On the old daemon the interactive session registers and is visible to
+  `identity.whoami` and `mobe daemon status`, and it is still registered when
+  the upgrade starts.
 - `mobe upgrade` moves the running deployment to the `v0.4.0` tagged commit,
   reports `resolvedTag` + `resolvedCommit`, and records exact before/after
   `{pid, epoch, version}` facts. Both PID and epoch change, the after-version
@@ -170,18 +189,22 @@ retaining `upgradeCompleted: true` plus the resolved tag and commit.
   `UPGRADE_CHECK_FAILED` without falling back to the highest version tag.
 - All connectors recover online with fresh worker PIDs after the upgrade
   restart.
+- No interactive row survives the upgrade: the desired-state document and
+  `mobe daemon status` list `interactiveSessions: []`, and
+  `mobe agent config rebind --dry-run` on the session agent is not refused with
+  `AGENT_CONFIG_REBIND_NOT_QUIESCENT` (KP-238).
 - The session agent registered on the old daemon starts again on the upgraded
   daemon as a daemon-managed headless member under a fresh minted session: the
   same id address, a new session generation, listed among the daemon's agents.
   Nothing on the upgraded daemon registers a session by hand; the retired
   `session.register` is not a replacement surface.
-- An old loaded Channel reaches the new daemon through the same held-open MCP
-  client while retaining its honest old build version; replacing the package
-  on disk does not rewrite it.
-- A newly launched Channel reports the upgraded build/protocol and owner fence
-  and survives a daemon restart without MCP client reconnect.
-- Pre-upgrade role names remain historical inputs. Current post-upgrade Channel,
-  session, and driver reads/sends use the independently pinned entity URIs;
+- The held-open old Channel is explicitly refused rather than carried over: the
+  same stdio child survives the upgrade, its retired session calls come back
+  `METHOD_NOT_FOUND`, its `harness_whoami` reports `sessionRegistered: false`
+  under the new epoch, it never makes a current-generation call, and no
+  interactive row appears for it.
+- Pre-upgrade role names remain historical inputs. Current post-upgrade session
+  and driver reads/sends use the independently pinned entity URIs;
   supported bare CLI ACK aliases still exercise their normal public resolver.
   Neither legacy send-address acceptance nor a weaker lease is introduced.
 - `mobe doctor`/`ps` generation data is additive and does not claim that durable
