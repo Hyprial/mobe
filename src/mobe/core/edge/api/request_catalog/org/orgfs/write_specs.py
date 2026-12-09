@@ -32,6 +32,7 @@ from .wire import (
     NODE,
     LAYOUT_UNSUPPORTED_ERRORS,
     ORG_CONTEXT_ERRORS,
+    ORG_SPACE_MEMBERSHIP_ERRORS,
     PATH_ERRORS,
     PURGE_ERRORS,
     SESSION_ERRORS,
@@ -318,9 +319,14 @@ ORGFS_SPACE_PURGE_SPEC = _write_spec(
 ORGFS_CHECKOUT_SPEC = _write_spec(
     "orgfs.checkout", _CHECKOUT_PARAMS, _CHECKOUT_RESULT, errors=_SPACE_WRITE_ERRORS
 )
-ORGFS_INVITE_SPEC = _write_spec("orgfs.invite", _INVITE_PARAMS, MEMBER, errors=_SPACE_WRITE_ERRORS)
+ORGFS_INVITE_SPEC = _write_spec(
+    "orgfs.invite", _INVITE_PARAMS, MEMBER, errors=_SPACE_WRITE_ERRORS + ORG_SPACE_MEMBERSHIP_ERRORS
+)
 ORGFS_REMOVE_MEMBER_SPEC = _write_spec(
-    "orgfs.remove_member", _REMOVE_MEMBER_PARAMS, _OK, errors=_SPACE_WRITE_ERRORS
+    "orgfs.remove_member",
+    _REMOVE_MEMBER_PARAMS,
+    _OK,
+    errors=_SPACE_WRITE_ERRORS + ORG_SPACE_MEMBERSHIP_ERRORS,
 )
 ORGFS_JOIN_SPEC = _write_spec("orgfs.join", _JOIN_PARAMS, SPACE)
 
