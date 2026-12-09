@@ -187,7 +187,7 @@ npm run test:acceptance
 
 ## 7. 结论
 
-- 前端：**代码基本完成，但未集成**。P1/P2 缺 PR，P3 在评审；`intg` 只有 F/C/P4/P5 及若干修复；`dev` 是旧 GUI。
+- 前端：**代码基本完成，但未集成**。P1/P2 缺 PR；P3 #532 已合 intg；`intg` 有 F/C/P4/P5/P3；`dev` 是旧 GUI。
 - 后端：W1 方法完整；33 个 W2/W4 方法只有声明；`agent.model.*`/`doctor.model-catalog` 已实现但 GUI 未接；`identity.users.add` 没有调用方。
 - 接线：127/160 有调用方；真正要补的只有 5 个方法，其余是 legacy/有意不接。
 - 最大风险不是“方法不够”，而是 **P1–P3 未合入 intg、intg 未同步 dev**，以及验收测试仍在用旧契约（stable uid、orgfs restore、shell locator）。
