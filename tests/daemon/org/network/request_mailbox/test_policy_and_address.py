@@ -1,0 +1,735 @@
+"""Red-green tests for P2 BetterAuth mailbox org policy, public address, recovery, and IPC."""
+
+from __future__ import annotations
+
+import base64
+from datetime import UTC, datetime
+import json
+from pathlib import Path
+import threading
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from mobe.core.app.composition.actors import ActorHostRegistry
+from mobe.core.domain.cells.kinds.org import interface as org_interface
+from mobe.core.domain.cells.kinds.org.cell_actor.registry import close_org_cell_actors
+from mobe.core.domain.cells.kinds.org.network import ipc as org_ipc
+from mobe.core.domain.cells.kinds.org.network.directory import InvalidDeviceDiagnostics
+from mobe.core.domain.cells.kinds.org.network.request import (
+    ADDRESS_SCHEME,
+    MailboxClosed,
+    MailboxCreated,
+    MailboxReplyReceipt,
+    MailboxRequestPage,
+    OrgAddress,
+    RequestMailboxPorts,
+    decode_address,
+    encode_address,
+    ipc_org_address,
+    ipc_org_request_policy_set,
+    org_accept_requests,
+    read_accept_requests,
+    read_private_mailbox,
+)
+from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, OrgNetworkService
+from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
+from mobe.identity import (
+    CasbinOrgPolicy,
+    DeviceRecord,
+    ORG_META_DOC,
+    ROLE_ADMIN,
+    ROLE_OWNER,
+    default_role_grants_document,
+    role_grants_from_document,
+    write_device_record,
+)
+from mobe.kernel import DaemonRequestError, ipc_errors, secure_private_directory
+from tests.daemon.orgfs.contracts.support.network import FakeNetwork
+from tests.support.tailnet_membership import FakeMembershipSidecar, key, member
+
+OWNER = "owner@example"
+MEMBER = "member@example"
+ADMIN = "admin@example"
+ORG = "group-acme"
+ISSUER = "https://auth.example.com"
+NOW = datetime.now(UTC).replace(microsecond=0)
+
+
+@pytest.fixture(autouse=True)
+def isolated_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("MOBE_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("HARNESS_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("MOBE_PEER_DISCOVERY", "0")
+
+
+def _write_home(root: Path, sidecar: FakeMembershipSidecar) -> Path:
+    secure_private_directory(root / "state", create=True)
+    write_device_record(
+        root,
+        DeviceRecord(
+            device_id=sidecar.local["deviceId"],
+            owner=sidecar.local["owner"],
+            server_public=sidecar.local["serverPublic"],
+            client_public=sidecar.local["masterPublic"],
+        ),
+    )
+    return root
+
+
+class _FakeMailboxPort:
+    def __init__(
+        self,
+        *,
+        issuer: str = ISSUER,
+        on_create: Any = None,
+        on_close: Any = None,
+        on_lookup: Any = None,
+    ) -> None:
+        self._issuer = issuer
+        self._on_create = on_create
+        self._on_close = on_close
+        self._on_lookup = on_lookup
+        self.created_calls: list[dict[str, Any]] = []
+        self.closed_calls: list[dict[str, Any]] = []
+        self._by_org_id: dict[str, MailboxCreated] = {}
+        self._private_caps: dict[str, str] = {}
+
+    def create_mailbox(self, org_id: str, *, timeout: float | None = None) -> MailboxCreated:
+        if self._on_create is not None:
+            self._on_create()
+        assert not org_id.startswith("group-"), "org name must never be sent to create_mailbox"
+        idx = len(self.created_calls) + 1
+        created = MailboxCreated(
+            mailbox_id=f"mbx-{idx}",
+            issuer=self._issuer,
+            created_at_ms=1_791_028_800_000,
+        )
+        self._by_org_id[org_id] = created
+        self._private_caps[created.mailbox_id] = f"cap-hidden-{idx}"
+        self.created_calls.append({"org_id": org_id, "timeout": timeout, "created": created})
+        return created
+
+    def lookup_mailbox_for_org(self, org_id: str) -> MailboxCreated | None:
+        if self._on_lookup is not None:
+            self._on_lookup()
+        return self._by_org_id.get(org_id)
+
+    def list_requests(
+        self, mailbox_id: str, *, cursor: str | None = None, limit: int | None = None, timeout: float | None = None
+    ) -> MailboxRequestPage:
+        return MailboxRequestPage(items=(), next_cursor=cursor)
+
+    def reply_request(
+        self,
+        mailbox_id: str,
+        request_id: str,
+        *,
+        decision: str,
+        reply_ciphertext: str | None = None,
+        error_code: str | None = None,
+        retry_after_ms: int | None = None,
+        timeout: float | None = None,
+    ) -> MailboxReplyReceipt:
+        return MailboxReplyReceipt(mailbox_id=mailbox_id, request_id=request_id, status="replied")
+
+    def close_mailbox(self, mailbox_id: str, *, timeout: float | None = None) -> MailboxClosed:
+        if self._on_close is not None:
+            self._on_close()
+        self.closed_calls.append({"mailbox_id": mailbox_id, "timeout": timeout})
+        self._private_caps.pop(mailbox_id, None)
+        for oid, rec in list(self._by_org_id.items()):
+            if rec.mailbox_id == mailbox_id:
+                del self._by_org_id[oid]
+        return MailboxClosed(mailbox_id=mailbox_id, closed=True)
+
+
+class _UnusedPort:
+    def verify_request(self, *_a: Any, **_k: Any) -> Any:
+        raise AssertionError("verify_request must not be called")
+
+    def issue_and_encrypt(self, *_a: Any, **_k: Any) -> Any:
+        raise AssertionError("issue_and_encrypt must not be called")
+
+
+def _b64url(text: str) -> str:
+    return base64.urlsafe_b64encode(text.encode("utf-8")).rstrip(b"=").decode("ascii")
+
+
+def test_public_address_codec_strict_four_fields_and_no_secrets_or_tailnet_id() -> None:
+    server = key("server-node-owner")
+    addr = OrgAddress(
+        org=ORG,
+        issuer=ISSUER + "/",
+        mailbox_id="mbx-12345",
+        authority_server_public=server,
+    )
+    encoded = encode_address(addr)
+    assert encoded.startswith(ADDRESS_SCHEME)
+    decoded = decode_address(f" '{encoded}' \n")
+    assert decoded == OrgAddress(
+        org=ORG,
+        issuer=ISSUER,
+        mailbox_id="mbx-12345",
+        authority_server_public=server,
+    )
+
+    body = encoded.removeprefix(ADDRESS_SCHEME)
+    raw = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)).decode("utf-8"))
+    assert raw == {
+        "org": ORG,
+        "issuer": ISSUER,
+        "mailboxId": "mbx-12345",
+        "authorityServerPublic": server,
+    }
+    assert set(raw) == {"org", "issuer", "mailboxId", "authorityServerPublic"}
+
+    bad_payloads = (
+        {"org": ORG, "tailnetId": "sp-1", "authorityServerPublic": server},
+        {"org": ORG, "issuer": ISSUER, "mailboxId": "mbx-1", "authorityServerPublic": server, "tailnetId": "sp-1"},
+        {"org": ORG, "issuer": ISSUER, "mailboxId": "mbx-1", "authorityServerPublic": server, "endpoint": "1.2.3.4:7447"},
+        {"org": ORG, "issuer": ISSUER, "mailboxId": "mbx-1", "authorityServerPublic": server, "psk": "secret"},
+        {"org": "invalid", "issuer": ISSUER, "mailboxId": "mbx-1", "authorityServerPublic": server},
+        {"org": ORG, "issuer": "http://insecure.example", "mailboxId": "mbx-1", "authorityServerPublic": server},
+        {"org": ORG, "issuer": ISSUER, "mailboxId": "bad space", "authorityServerPublic": server},
+        {"org": ORG, "issuer": ISSUER, "mailboxId": "mbx-1", "authorityServerPublic": "bad-key"},
+    )
+    for payload in bad_payloads:
+        with pytest.raises(ValueError):
+            decode_address(ADDRESS_SCHEME + _b64url(json.dumps(payload)))
+
+    dup = (
+        f'{{"org":"{ORG}","org":"{ORG}","issuer":"{ISSUER}",'
+        f'"mailboxId":"mbx-1","authorityServerPublic":"{server}"}}'
+    )
+    for bad in (None, "", ADDRESS_SCHEME, "mobe-request:v1:" + body, ADDRESS_SCHEME + _b64url(dup)):
+        with pytest.raises(ValueError):
+            decode_address(bad)
+
+    assert hasattr(org_interface, "ipc_org_address")
+    assert hasattr(org_interface, "ipc_org_request_policy_set")
+    assert not hasattr(org_interface, "ipc_org_request")
+    assert not hasattr(MailboxCreated, "capability")
+
+
+def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    network = FakeNetwork()
+    authority = FakeMembershipSidecar(owner=OWNER, device_id="node-owner", now_ms=None)
+    logs: list[tuple[str, str, str, dict[str, Any]]] = []
+    policy_events: list[tuple[str, str, bool]] = []
+    in_actor_turn = {"active": False}
+    port_in_turn: list[bool] = []
+    lookup_in_turn: list[bool] = []
+    sidecar_in_turn: list[tuple[str, bool]] = []
+    store_lock_in_turn: list[bool] = []
+    notify_in_turn: list[bool] = []
+
+    def tracked_membership_request(op: str, params: dict[str, Any]) -> dict[str, Any]:
+        sidecar_in_turn.append((op, in_actor_turn["active"]))
+        return authority.membership_request(op, params)
+
+    def tracked_policy_changed(org_name: str, sid: str, accept: bool) -> None:
+        notify_in_turn.append(in_actor_turn["active"])
+        policy_events.append((org_name, sid, accept))
+
+    mailbox_port = _FakeMailboxPort(
+        on_create=lambda: port_in_turn.append(in_actor_turn["active"]),
+        on_close=lambda: port_in_turn.append(in_actor_turn["active"]),
+        on_lookup=lambda: lookup_in_turn.append(in_actor_turn["active"]),
+    )
+    ports = RequestMailboxPorts(
+        mailbox=mailbox_port,
+        verifier=_UnusedPort(),
+        issuer=_UnusedPort(),
+        deployed_issuer=lambda: ISSUER,
+    )
+
+    owner_home = _write_home(tmp_path / "owner-home", authority)
+    actor_hosts = ActorHostRegistry()
+    owner_rt = OrgFsRuntime(
+        tmp_path / "owner-state",
+        node_id="node-owner",
+        author=f"user:{OWNER}",
+        actor_host=actor_hosts.host_for("orgfs"),
+    )
+    owner_rt.bind_transport(
+        network.add_node("node-owner"),
+        supplier_online=network.online_for("node-owner"),
+        holder_candidates=lambda: network.peers_of("node-owner"),
+        observe_supplier_online=network.observe_for("node-owner"),
+    )
+    owner_svc = OrgNetworkService(
+        fs=owner_rt.facade,
+        home=owner_home,
+        node_id="node-owner",
+        owner=OWNER,
+        invalid_devices=InvalidDeviceDiagnostics(),
+        map_peer=lambda _p, _a: 41000,
+        read_own_address=lambda: authority.local["address"],
+        membership_request=tracked_membership_request,
+        request_mailbox_ports=ports,
+        deployed_issuer=lambda: ISSUER,
+        on_request_policy_changed=tracked_policy_changed,
+        logger=lambda lvl, area, ev, **fields: logs.append((lvl, area, ev, fields)),
+        join_timeout_seconds=5.0,
+        sleep=lambda _s: None,
+        now=lambda: NOW,
+    )
+    owner_app = SimpleNamespace(
+        mobe_home=owner_home,
+        owner=OWNER,
+        node_id="node-owner",
+        user_issuer=ISSUER,
+        _actor_hosts=actor_hosts,
+        _request_mailbox_ports=ports,
+        _on_org_request_policy_changed=tracked_policy_changed,
+        _log=lambda lvl, area, ev, **fields: logs.append((lvl, area, ev, fields)),
+        _require_orgfs_runtime=lambda: owner_rt,
+    )
+
+    member_sidecar = authority.for_device(MEMBER, "node-member")
+    member_home = _write_home(tmp_path / "member-home", member_sidecar)
+    member_hosts = ActorHostRegistry()
+    member_rt = OrgFsRuntime(
+        tmp_path / "member-state",
+        node_id="node-member",
+        author=f"user:{MEMBER}",
+        actor_host=member_hosts.host_for("orgfs"),
+    )
+    member_rt.bind_transport(
+        network.add_node("node-member"),
+        supplier_online=network.online_for("node-member"),
+        holder_candidates=lambda: network.peers_of("node-member"),
+        observe_supplier_online=network.observe_for("node-member"),
+    )
+    member_svc = OrgNetworkService(
+        fs=member_rt.facade,
+        home=member_home,
+        node_id="node-member",
+        owner=MEMBER,
+        invalid_devices=InvalidDeviceDiagnostics(),
+        map_peer=lambda _p, _a: 41000,
+        read_own_address=lambda: member_sidecar.local["address"],
+        membership_request=member_sidecar.membership_request,
+        join_timeout_seconds=5.0,
+        sleep=lambda _s: None,
+        now=lambda: NOW,
+    )
+
+    try:
+        created = owner_svc.create(ORG)
+        space_id = created["spaceId"]
+        authority.grant_spaces_on_redeem(owner_rt.facade)
+
+        assert read_accept_requests(owner_rt.facade, space_id) is False
+        assert org_accept_requests(owner_rt.facade, ORG) is False
+        assert owner_svc.network(ORG)["acceptRequests"] == {ORG: False}
+        with pytest.raises(OrgNetworkError) as before_err:
+            owner_svc.address(ORG)
+        assert before_err.value.code == "ORG_REQUESTS_CLOSED"
+
+        monkeypatch.setattr(org_ipc, "_request_service", lambda _app: owner_svc)
+        from mobe.core.domain.cells.kinds.org.cell_actor.actor import OrgCellActor
+
+        orig_dispatch = OrgCellActor._dispatch
+
+        def tracked_dispatch(self: Any, op: Any) -> Any:
+            def wrapped() -> Any:
+                in_actor_turn["active"] = True
+                try:
+                    return op()
+                finally:
+                    in_actor_turn["active"] = False
+
+            return orig_dispatch(self, wrapped)
+
+        monkeypatch.setattr(OrgCellActor, "_dispatch", tracked_dispatch)
+        from mobe.core.domain.cells.kinds.org.network.request import policy as policy_mod
+
+        orig_space_lock = policy_mod.mailbox_space_lock
+
+        def tracked_space_lock(home: Path, sid: str, *, timeout: float | None = None) -> Any:
+            store_lock_in_turn.append(in_actor_turn["active"])
+            return orig_space_lock(home, sid, timeout=timeout)
+
+        monkeypatch.setattr(policy_mod, "mailbox_space_lock", tracked_space_lock)
+        sidecar_in_turn.clear()
+        lookup_in_turn.clear()
+        store_lock_in_turn.clear()
+        notify_in_turn.clear()
+
+        from mobe.identity import MailboxNotLoggedIn
+
+        def expired_session(_space_id):
+            raise MailboxNotLoggedIn("relogin-required")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(mailbox_port, "create_mailbox", expired_session)
+            with pytest.raises(DaemonRequestError) as expired:
+                ipc_org_request_policy_set(owner_app, {"org": ORG, "accept": True})
+            assert expired.value.code == "IDENTITY_UNBOUND"
+            assert read_accept_requests(owner_rt.facade, space_id) is False
+
+        orig_put_meta = owner_svc._store.put_org_meta
+        crash_once = {"hit": True}
+
+        def crash_on_first_commit(org_name: str, record: dict[str, Any]) -> None:
+            if crash_once["hit"]:
+                crash_once["hit"] = False
+                raise RuntimeError("crash-before-local-commit")
+            orig_put_meta(org_name, record)
+
+        owner_svc._store.put_org_meta = crash_on_first_commit  # type: ignore[method-assign]
+        with pytest.raises(DaemonRequestError):
+            ipc_org_request_policy_set(owner_app, {"org": ORG, "accept": True})
+        assert len(mailbox_port.created_calls) == 1
+        assert mailbox_port.created_calls[0]["org_id"] == space_id
+        assert read_accept_requests(owner_rt.facade, space_id) is False
+
+        assert ipc_org_request_policy_set(owner_app, {"org": ORG, "accept": True}) == {
+            "org": ORG,
+            "accept": True,
+        }
+        assert len(mailbox_port.created_calls) == 1
+        assert port_in_turn == [False]
+        assert lookup_in_turn and all(not active for active in lookup_in_turn)
+        assert sidecar_in_turn and all(not active for _op, active in sidecar_in_turn)
+        assert store_lock_in_turn and all(not active for active in store_lock_in_turn)
+        assert notify_in_turn and all(not active for active in notify_in_turn)
+        assert policy_events[-1] == (ORG, space_id, True)
+        assert owner_svc.network(ORG)["acceptRequests"] == {ORG: True}
+
+        public_meta = json.loads(owner_rt.facade.read_text(space_id, ORG_META_DOC)[0])
+        assert public_meta["acceptRequests"] is True
+        assert public_meta["requestMailbox"] == {"issuer": ISSUER, "mailboxId": "mbx-1"}
+        assert "cap-hidden" not in json.dumps(public_meta)
+
+        private_rec = read_private_mailbox(owner_home, space_id)
+        assert private_rec is not None
+        assert "capability" not in private_rec
+        assert private_rec["mailboxId"] == "mbx-1"
+        assert private_rec["state"] == "active"
+
+        expected_addr = {
+            "org": ORG,
+            "issuer": ISSUER,
+            "mailboxId": "mbx-1",
+            "authorityServerPublic": key("server-node-owner"),
+            "address": encode_address(
+                OrgAddress(ORG, ISSUER, "mbx-1", key("server-node-owner"))
+            ),
+        }
+        assert ipc_org_address(owner_app, {"org": ORG}) == expected_addr
+
+        link = owner_svc.invite(ORG)["link"]
+        member_svc.join(link)
+        assert member_svc.address(ORG) == expected_addr
+        assert member_svc.network(ORG)["acceptRequests"] == {ORG: True}
+
+        with pytest.raises(OrgNetworkError) as mem_err:
+            member_svc.set_request_policy(ORG, False)
+        assert mem_err.value.code == "ORG_ACTION_NOT_AUTHORIZED"
+
+        grants = role_grants_from_document(default_role_grants_document())
+        admin_policy = CasbinOrgPolicy({ORG: {OWNER: ROLE_OWNER, ADMIN: ROLE_ADMIN}}, grants)
+        admin_svc = OrgNetworkService(
+            fs=owner_rt.facade,
+            home=owner_home,
+            node_id="node-owner",
+            owner=ADMIN,
+            policy=admin_policy,
+            invalid_devices=InvalidDeviceDiagnostics(),
+            map_peer=lambda _p, _a: 41000,
+            read_own_address=lambda: authority.local["address"],
+            membership_request=authority.membership_request,
+            request_mailbox_ports=ports,
+            deployed_issuer=lambda: ISSUER,
+            sleep=lambda _s: None,
+            now=lambda: NOW,
+        )
+        assert admin_svc.set_request_policy(ORG, True) == {"org": ORG, "accept": True}
+        assert len(mailbox_port.created_calls) == 1
+
+        assert ipc_org_request_policy_set(owner_app, {"org": ORG, "accept": False}) == {
+            "org": ORG,
+            "accept": False,
+        }
+        assert len(mailbox_port.closed_calls) == 1
+        assert mailbox_port.closed_calls[0]["mailbox_id"] == "mbx-1"
+        assert port_in_turn == [False, False]
+        assert all(not active for active in lookup_in_turn)
+        assert all(not active for _op, active in sidecar_in_turn)
+        assert all(not active for active in store_lock_in_turn)
+        assert all(not active for active in notify_in_turn)
+        assert policy_events[-1] == (ORG, space_id, False)
+        assert owner_svc.network(ORG)["acceptRequests"] == {ORG: False}
+        closed_priv = read_private_mailbox(owner_home, space_id)
+        assert closed_priv is not None and closed_priv["state"] == "closed"
+
+        assert ipc_org_request_policy_set(owner_app, {"org": ORG, "accept": True}) == {
+            "org": ORG,
+            "accept": True,
+        }
+        table = authority.tailnets[space_id]
+        successor = member(OWNER, "node-successor")
+        table["members"]["node-successor"] = successor
+        authority.membership_request(
+            "authority-repin",
+            {
+                "operationId": "repin-1",
+                "tailnetId": space_id,
+                "expectedRevision": table["revision"],
+                "confirmed": True,
+                "authority": {
+                    field: successor[field]
+                    for field in ("owner", "deviceId", "masterPublic", "serverPublic", "address")
+                }
+                | {"controlPort": 7448},
+            },
+        )
+        repinned = owner_svc.address(ORG)
+        assert repinned["authorityServerPublic"] == successor["serverPublic"]
+        assert decode_address(repinned["address"]).authority_server_public == successor["serverPublic"]
+        with pytest.raises(OrgNetworkError) as non_auth_err:
+            owner_svc.set_request_policy(ORG, False)
+        assert non_auth_err.value.code == "ORG_ACTION_NOT_AUTHORIZED"
+
+        for bad_params in ({}, {"org": ORG, "accept": 1}, {"org": ORG, "accept": True, "x": 1}):
+            with pytest.raises(DaemonRequestError) as bad:
+                ipc_org_request_policy_set(owner_app, bad_params)
+            assert bad.value.code == ipc_errors.INVALID_ARGUMENT
+
+        unwired_svc = OrgNetworkService(
+            fs=owner_rt.facade,
+            home=owner_home,
+            node_id="node-owner",
+            owner=OWNER,
+            invalid_devices=InvalidDeviceDiagnostics(),
+            map_peer=lambda _p, _a: 41000,
+            read_own_address=lambda: authority.local["address"],
+            membership_request=authority.membership_request,
+            deployed_issuer=lambda: ISSUER,
+            network_isolated=True,
+            sleep=lambda _s: None,
+            now=lambda: NOW,
+        )
+        with pytest.raises(OrgNetworkError) as unavail_err:
+            unwired_svc.set_request_policy(ORG, True)
+        assert unavail_err.value.code == ipc_errors.SERVICE_UNAVAILABLE
+
+        for label, status_fn, expected_code in (
+            ("missing-sidecar", None, "MEMBERSHIP_NOT_INITIALIZED"),
+            ("missing-table", lambda _op, _p: {"tailnets": []}, "ORG_ACTION_NOT_AUTHORIZED"),
+            (
+                "closed-tailnet",
+                lambda _op, _p: {
+                    "tailnets": [
+                        {
+                            "tailnetId": space_id,
+                            "closed": True,
+                            "role": "authority",
+                            "authorityDeviceId": "node-owner",
+                        }
+                    ]
+                },
+                "ORG_ACTION_NOT_AUTHORIZED",
+            ),
+            (
+                "wrong-role",
+                lambda _op, _p: {
+                    "tailnets": [
+                        {
+                            "tailnetId": space_id,
+                            "closed": False,
+                            "role": "member",
+                            "authorityDeviceId": "node-owner",
+                        }
+                    ]
+                },
+                "ORG_ACTION_NOT_AUTHORIZED",
+            ),
+        ):
+            guarded_mailbox = _FakeMailboxPort()
+            guarded_ports = RequestMailboxPorts(
+                mailbox=guarded_mailbox,
+                verifier=_UnusedPort(),
+                issuer=_UnusedPort(),
+                deployed_issuer=lambda: ISSUER,
+            )
+            guarded_svc = OrgNetworkService(
+                fs=owner_rt.facade,
+                home=owner_home,
+                node_id="node-owner",
+                owner=OWNER,
+                invalid_devices=InvalidDeviceDiagnostics(),
+                map_peer=lambda _p, _a: 41000,
+                read_own_address=lambda: authority.local["address"],
+                membership_request=status_fn,
+                request_mailbox_ports=guarded_ports,
+                deployed_issuer=lambda: ISSUER,
+                sleep=lambda _s: None,
+                now=lambda: NOW,
+            )
+            with pytest.raises(OrgNetworkError) as guard_err:
+                guarded_svc.set_request_policy(ORG, True)
+            assert guard_err.value.code == expected_code, label
+            assert guarded_mailbox.created_calls == [], label
+
+        serialized_logs = json.dumps(logs)
+        assert "cap-hidden" not in serialized_logs
+        assert ADDRESS_SCHEME not in serialized_logs
+        assert key("server-node-owner") not in serialized_logs
+        assert successor["serverPublic"] not in serialized_logs
+    finally:
+        close_org_cell_actors(owner_app)
+        network.forget("node-member")
+        network.forget("node-owner")
+        member_rt.close()
+        owner_rt.close()
+        member_hosts.shutdown(5.0)
+        actor_hosts.shutdown(5.0)
+
+
+def test_policy_operation_lock_serializes_concurrent_enable_and_close(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    network = FakeNetwork()
+    authority = FakeMembershipSidecar(owner=OWNER, device_id="node-owner", now_ms=None)
+    gate = {
+        "block_create": False,
+        "create_entered": threading.Event(),
+        "create_release": threading.Event(),
+        "second_create_entered": threading.Event(),
+        "close_entered": threading.Event(),
+        "create_count": 0,
+    }
+
+    def on_create() -> None:
+        gate["create_count"] += 1
+        if gate["block_create"]:
+            if not gate["create_entered"].is_set():
+                gate["create_entered"].set()
+                assert gate["create_release"].wait(timeout=5.0)
+            else:
+                gate["second_create_entered"].set()
+
+    def on_close() -> None:
+        gate["close_entered"].set()
+
+    mailbox_port = _FakeMailboxPort(on_create=on_create, on_close=on_close)
+    ports = RequestMailboxPorts(
+        mailbox=mailbox_port,
+        verifier=_UnusedPort(),
+        issuer=_UnusedPort(),
+        deployed_issuer=lambda: ISSUER,
+    )
+    owner_home = _write_home(tmp_path / "owner-home", authority)
+    actor_hosts = ActorHostRegistry()
+    owner_rt = OrgFsRuntime(
+        tmp_path / "owner-state",
+        node_id="node-owner",
+        author=f"user:{OWNER}",
+        actor_host=actor_hosts.host_for("orgfs"),
+    )
+    owner_rt.bind_transport(
+        network.add_node("node-owner"),
+        supplier_online=network.online_for("node-owner"),
+        holder_candidates=lambda: network.peers_of("node-owner"),
+        observe_supplier_online=network.observe_for("node-owner"),
+    )
+    owner_svc = OrgNetworkService(
+        fs=owner_rt.facade,
+        home=owner_home,
+        node_id="node-owner",
+        owner=OWNER,
+        invalid_devices=InvalidDeviceDiagnostics(),
+        map_peer=lambda _p, _a: 41000,
+        read_own_address=lambda: authority.local["address"],
+        membership_request=authority.membership_request,
+        request_mailbox_ports=ports,
+        deployed_issuer=lambda: ISSUER,
+        join_timeout_seconds=5.0,
+        sleep=lambda _s: None,
+        now=lambda: NOW,
+    )
+    owner_app = SimpleNamespace(
+        mobe_home=owner_home,
+        owner=OWNER,
+        node_id="node-owner",
+        user_issuer=ISSUER,
+        _actor_hosts=actor_hosts,
+        _request_mailbox_ports=ports,
+        _require_orgfs_runtime=lambda: owner_rt,
+    )
+    try:
+        created = owner_svc.create(ORG)
+        space_id = created["spaceId"]
+        monkeypatch.setattr(org_ipc, "_request_service", lambda _app: owner_svc)
+
+        gate["block_create"] = True
+        results: dict[str, Any] = {}
+        errors: list[BaseException] = []
+
+        def run_call(label: str, accept: bool) -> None:
+            try:
+                results[label] = ipc_org_request_policy_set(
+                    owner_app, {"org": ORG, "accept": accept}
+                )
+            except BaseException as error:  # noqa: BLE001
+                errors.append(error)
+
+        t1 = threading.Thread(target=run_call, args=("first", True), daemon=True)
+        t2 = threading.Thread(target=run_call, args=("second", True), daemon=True)
+        t1.start()
+        assert gate["create_entered"].wait(timeout=3.0)
+        t2.start()
+        assert not gate["second_create_entered"].wait(timeout=0.15)
+        gate["create_release"].set()
+        t1.join(timeout=5.0)
+        t2.join(timeout=5.0)
+        assert not errors
+        assert results["first"] == {"org": ORG, "accept": True}
+        assert results["second"] == {"org": ORG, "accept": True}
+        assert len(mailbox_port.created_calls) == 1
+        assert read_accept_requests(owner_rt.facade, space_id) is True
+
+        gate["block_create"] = False
+        assert ipc_org_request_policy_set(owner_app, {"org": ORG, "accept": False}) == {
+            "org": ORG,
+            "accept": False,
+        }
+        assert len(mailbox_port.closed_calls) == 1
+
+        gate["create_entered"] = threading.Event()
+        gate["create_release"] = threading.Event()
+        gate["close_entered"] = threading.Event()
+        gate["block_create"] = True
+        results.clear()
+
+        t_enable = threading.Thread(target=run_call, args=("enable", True), daemon=True)
+        t_close = threading.Thread(target=run_call, args=("close", False), daemon=True)
+        t_enable.start()
+        assert gate["create_entered"].wait(timeout=3.0)
+        t_close.start()
+        assert not gate["close_entered"].wait(timeout=0.15)
+        gate["create_release"].set()
+        t_enable.join(timeout=5.0)
+        t_close.join(timeout=5.0)
+        assert not errors
+        assert results["enable"] == {"org": ORG, "accept": True}
+        assert results["close"] == {"org": ORG, "accept": False}
+        assert len(mailbox_port.created_calls) == 2
+        assert mailbox_port.closed_calls[-1]["mailbox_id"] == "mbx-2"
+        assert read_accept_requests(owner_rt.facade, space_id) is False
+        meta = json.loads(owner_rt.facade.read_text(space_id, ORG_META_DOC)[0])
+        assert meta["requestMailbox"] is None
+        priv = read_private_mailbox(owner_home, space_id)
+        assert priv is not None and priv["state"] == "closed"
+    finally:
+        close_org_cell_actors(owner_app)
+        network.forget("node-owner")
+        owner_rt.close()
+        actor_hosts.shutdown(5.0)

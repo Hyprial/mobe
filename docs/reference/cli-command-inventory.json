@@ -31,17 +31,17 @@
     "workflow"
   ],
   "counts": {
-    "nodes": 278,
-    "rootInclusiveNodes": 279,
-    "leaves": 221,
-    "groups": 57,
-    "groupsIncludingRoot": 58,
+    "nodes": 282,
+    "rootInclusiveNodes": 283,
+    "leaves": 224,
+    "groups": 58,
+    "groupsIncludingRoot": 59,
     "executableGroups": 4,
-    "entries": 225,
+    "entries": 228,
     "hiddenNodes": 6,
     "directHiddenNodes": 3,
     "hiddenEntries": 4,
-    "visibleEntries": 221,
+    "visibleEntries": 224,
     "rootParams": 0
   },
   "commands": [
@@ -9876,6 +9876,102 @@
       ]
     },
     {
+      "path": "org address",
+      "family": "org",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.org.member.commands",
+      "help": "Show the shareable organization address for one-step join requests.",
+      "params": [
+        {
+          "opts": [
+            "org"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Organization name.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "org request",
+      "family": "org",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.org.member.commands",
+      "help": "Request and join an organization in one step using its shareable address.",
+      "params": [
+        {
+          "opts": [
+            "address"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Shareable organization address returned by 'mobe org address', or '-' to read it from stdin.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
       "path": "org leave",
       "family": "org",
       "kind": "leaf",
@@ -10704,6 +10800,101 @@
           "hidden": false,
           "type": "boolean",
           "help": "Skip the owner confirmation (validation still applies).",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "org request-policy",
+      "family": "org",
+      "kind": "group",
+      "hidden": false,
+      "directHidden": false,
+      "executable": false,
+      "callbackModule": null,
+      "help": "Manage whether an organization accepts one-step join requests.",
+      "params": []
+    },
+    {
+      "path": "org request-policy set",
+      "family": "org",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.org.member.commands",
+      "help": "Open or close one-step join requests for an organization (owner/admin).",
+      "params": [
+        {
+          "opts": [
+            "org"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Organization name.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--accept"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Accept one-step join requests sent to this organization's address.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--closed"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Close join requests so only explicit invite links can join.",
           "nargs": 1,
           "metavar": null,
           "default": false,

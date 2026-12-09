@@ -121,6 +121,8 @@ type Command struct {
 	RemotePort       int
 	RecordGeneration int
 	LocalPort        int
+	MailboxSeal      *MailboxSealCommand
+	MailboxOpen      *MailboxOpenCommand
 }
 
 // PeerMapping is one entry of the peers array on state events: the
@@ -208,8 +210,12 @@ type Event struct {
 	Op                  string                `json:"op,omitempty"`
 	Data                json.RawMessage       `json:"data,omitempty"`
 	Readiness           *membership.Readiness `json:"readiness,omitempty"`
-	TailnetID           string                `json:"tailnetId,omitempty"`
-	Revision            *uint64               `json:"revision,omitempty"`
+	TailnetID             string                `json:"tailnetId,omitempty"`
+	Revision              *uint64               `json:"revision,omitempty"`
+	AuthorityServerPublic string                `json:"authorityServerPublic,omitempty"`
+	Ciphertext            string                `json:"ciphertext,omitempty"`
+	ExpiresAtMs           *int64                `json:"expiresAtMs,omitempty"`
+	Payload               string                `json:"payload,omitempty"`
 }
 
 // Capabilities is the fixed capability list announced on hello.
@@ -403,6 +409,10 @@ func ParseCommand(line []byte) (Command, error) {
 		return parseMobileExpose(line, raw)
 	case "mobile-unexpose":
 		return parseMobileUnexpose(line, raw)
+	case "mailbox-seal":
+		return parseMailboxSeal(line, raw)
+	case "mailbox-open":
+		return parseMailboxOpen(line, raw)
 	case "unexpose":
 		if err := onlyKeys(raw, "v", "op", "requestId", "port"); err != nil {
 			return Command{}, err
@@ -782,6 +792,8 @@ var eventFields = map[string][]string{
 	"membership-result":  {"requestId", "op", "data"},
 	"membership-changed": {"tailnetId", "revision", "code"},
 	"org-member-admit":   {"requestId", "data"},
+	"mailbox-sealed":     {"requestId", "authorityServerPublic", "ciphertext"},
+	"mailbox-opened":     {"requestId", "expiresAtMs", "payload"},
 	"readiness":          {"readiness"},
 	"exited":             {},
 }
@@ -867,6 +879,11 @@ func ParseEvent(line []byte) (Event, error) {
 	}
 	if name == "mobile-exposed" || name == "mobile-unexposed" {
 		if err := validateMobileEvent(event); err != nil {
+			return Event{}, err
+		}
+	}
+	if name == "mailbox-sealed" || name == "mailbox-opened" {
+		if err := validateMailboxEvent(raw, event); err != nil {
 			return Event{}, err
 		}
 	}

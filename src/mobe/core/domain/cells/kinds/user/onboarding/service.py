@@ -314,6 +314,32 @@ class IdentityCredentialService(IdentityCredentialPort):
             timeout=timeout,
         )
 
+    def create_org_request_mailbox(
+        self,
+        home: Path,
+        *,
+        resolve_principal: Callable[[], Any],
+        transport: HttpTransport,
+        wire_contract: Any = None,
+    ) -> Any:
+        """Build a credential-owned ``OrgRequestMailboxPort`` bound to ``home`` and ``transport``."""
+
+        from mobe.identity import IdentityTransactionBusy, IdentityTransactionLock
+
+        from .credentials.mailbox import OrgRequestMailboxService
+
+        target = Path(home)
+        return OrgRequestMailboxService(
+            target,
+            resolve_principal=resolve_principal,
+            transport=transport,
+            acquire_lock=lambda wait: IdentityTransactionLock.acquire(
+                target, timeout=_MINT_TIMEOUT_SECONDS if wait is None else wait
+            ),
+            busy=IdentityTransactionBusy,
+            wire_contract=wire_contract,
+        )
+
     def revoke_refresh_token(
         self,
         home: Path,

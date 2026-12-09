@@ -474,10 +474,19 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 		var p CreateParams
 		json.Unmarshal(r.Params, &p)
 		now := time.Now().UnixMilli()
-		if !ID(p.SpaceID, 1024) || p.ExpiresAtMs <= now || p.ExpiresAtMs > now+3600000 {
+		if !ID(p.SpaceID, 1024) || p.ExpiresAtMs <= now || p.ExpiresAtMs > now+3600000 || !validInviteBinding(p.BoundOwner, p.BoundSubject, p.BoundClientPublic) {
 			return nil, fail("BAD_REQUEST")
 		}
-		invite := Invite{InviteID: randomToken(), Token: randomToken(), SpaceID: p.SpaceID, ExpiresAtMs: p.ExpiresAtMs, State: "issued"}
+		invite := Invite{
+			InviteID:          randomToken(),
+			Token:             randomToken(),
+			SpaceID:           p.SpaceID,
+			BoundOwner:        p.BoundOwner,
+			BoundSubject:      p.BoundSubject,
+			BoundClientPublic: p.BoundClientPublic,
+			ExpiresAtMs:       p.ExpiresAtMs,
+			State:             "issued",
+		}
 		current.Invites[invite.InviteID] = invite
 		result = map[string]any{"invite": InviteV3{3, id, current.Authority, invite.InviteID, invite.Token, invite.ExpiresAtMs}}
 	case "invite-redeem":

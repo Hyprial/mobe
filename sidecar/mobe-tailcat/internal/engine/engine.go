@@ -93,8 +93,10 @@ var (
 	ErrAlreadyUp    = errors.New("engine is already up")
 	ErrPeerUnknown  = errors.New("unknown peer")
 	ErrPortInUse    = errors.New("port already in use")
-	ErrBadInput     = errors.New("bad input")
-	ErrInsecureDERP = errors.New("DERP map must not set InsecureForTests")
+	ErrBadInput          = errors.New("bad input")
+	ErrInsecureDERP      = errors.New("DERP map must not set InsecureForTests")
+	ErrMailboxBoxInvalid = keys.ErrMailboxBoxInvalid
+	ErrMailboxBoxExpired = keys.ErrMailboxBoxExpired
 )
 
 type connPair struct {
@@ -143,6 +145,7 @@ type Engine struct {
 	derpMapURL    string
 	derpMapSource string
 	material      keys.Material
+	owner         string
 	allowKeys     *tailcat.KeySet
 	allowAny      atomic.Bool
 
@@ -299,6 +302,7 @@ func (e *Engine) Up(ctx context.Context, cfg UpConfig) (serverPublic, clientPubl
 		e.derpMapSource = "default"
 	}
 	e.material = material
+	e.owner = cfg.Owner
 	e.ctx = engineCtx
 	e.cancel = cancel
 	e.inboundPairs = make(map[*connPair]struct{})
@@ -381,6 +385,37 @@ func (e *Engine) DeriveClientPublic(serverPublic string) (string, error) {
 		return "", err
 	}
 	return derived.Public().String(), nil
+}
+
+func (e *Engine) MailboxSeal(binding keys.MailboxSealBinding, payload string) (string, string, error) {
+	e.mu.Lock()
+	if !e.up {
+		e.mu.Unlock()
+		return "", "", ErrNotUp
+	}
+	serverPrivate := e.material.ServerPrivate
+	e.mu.Unlock()
+	authPub, ciphertext, err := keys.SealMailbox(serverPrivate, binding, payload, time.Now().UnixMilli())
+	if errors.Is(err, keys.ErrMailboxBadInput) {
+		return "", "", ErrBadInput
+	}
+	return authPub, ciphertext, err
+}
+
+func (e *Engine) MailboxOpen(authorityServerPublic string, binding keys.MailboxOpenBinding, ciphertext string) (string, int64, error) {
+	e.mu.Lock()
+	if !e.up {
+		e.mu.Unlock()
+		return "", 0, ErrNotUp
+	}
+	clientPrivate := e.material.ClientPrivate
+	expectedOwner := e.owner
+	e.mu.Unlock()
+	payload, expiresAtMs, err := keys.OpenMailbox(clientPrivate, authorityServerPublic, binding, expectedOwner, ciphertext, time.Now().UnixMilli())
+	if errors.Is(err, keys.ErrMailboxBadInput) {
+		return "", 0, ErrBadInput
+	}
+	return payload, expiresAtMs, err
 }
 
 func parseAllowList(list []string) (*tailcat.KeySet, error) {
