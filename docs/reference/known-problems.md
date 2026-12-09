@@ -259,7 +259,8 @@
 | KP-311 | 成员 turn 回执按 id 形 agent URI 解析 hooks 配置路径时抛 `InvalidAgentNameError`，回执永不确认，`hooks.member_turn_retry` 持续刷屏（实测 6 分 23 秒 63,197 行） | 已修复（#515，2026-12-09 合入 dev） |
 | KP-400 | Codex 载体有待处理投递时，未在测试的 2 秒窗口内开始回合 | 旧载体的误等待已随 #511 退役；成员路径保留延迟投影回归（#526） |
 | KP-420 | E2E-004 A8 在 gateway 重启后收到原生回复，history backfill 拒绝入站，未出现 `harness.request.accepted` | 已修复（#529；凭据运行 `48282228649` 的 A8 PASS） |
-| KP-421 | E2E-004 A12 错用 SDK 归一化正文摘要比对 Harness 文件正文，误拒符合契约的取件提示 | 已修复本地验证器，待凭据环境复验 A12/A13 |
+| KP-421 | E2E-004 A12 错用 SDK 归一化正文摘要比对 Harness 文件正文，误拒符合契约的取件提示 | 已修复（#537；凭据运行 `48300671911` 的 A12/A13 PASS） |
+| KP-422 | E2E-004 A16 的 outbound daemon 缺少配对 UID，且失败证据复制整棵状态目录 | 已修复测试运行器；凭据环境 A16/A14/A15/A10 待复验 |
 | KP-402 | `HarnessRuntimeActor.close_runtime` 在 `_close_lifecycle_in_actor` 超时（`terminalized=False`）时仍无条件关闭 `_persistence`，导致后续未提交回执被拒（`HARNESS_PERSISTENCE_OVERLOADED: Harness persistence admission is closed`）、回执卡在未完成且重试 `close_runtime` 持续返回 `False` | 已修复（结算仍待定时不关 `_persistence`，直接返回 `False` 供重试接续；actor 已拒收时照旧拆除） |
 | KP-403 | 无 saga journal 的孤儿未完成删除回执，在 daemon 重启时被 `_expire_previous_generation_lifecycle_state` 经 `rollback_harness_lifecycle` 回滚，已删除的 harness 行重新写回 `desired_state.harnesses` | 暂不修（2026-12-09，发版后与 U0c 设计对齐；设计意图 UNKNOWN） |
 
@@ -3424,6 +3425,18 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 规避：无已验证的规避方式；不能去掉取件提示或放宽摘要相等断言。
 - 决定：分别对归一化正文和实际 Harness 正文取摘要，文件与图片的 Harness 预期包含契约规定的取件提示；报告使用实际接收正文的摘要。不改产品。合入后由发布协调者在获批环境复验。
 - 依据：54 字符差值与本次测试 adapter 的取件提示长度一致。无凭据测试用真实归一化器和 adapter 构造 Harness 正文，修复前正确的文件和图片被误拒，去掉提示反而被接受；修复后只接受正确的正文和提示，富文本行为不变。
+- 负责人：0.5.5.5 发布协调线。
+- 复验：#537 合入后，凭据运行 `48300671911` 在 dev `e33e1c5b73` 上的 A12 和 A13 均为 PASS。首个失败是 A16（KP-422）；A14/A15/A10 为 BLOCKED。
+
+## KP-422 E2E-004 A16 缺少配对 UID，失败证据保全尝试复制 daemon 状态
+
+- 现象：凭据运行 `48300671911` 的 A16 在绑定发送方 cell 时收到 `DAEMON_ERROR: cell runtime is unavailable`，同次运行报告 `failure-state preserve failed: Error`。
+- 影响：未到达原生附件发送，A14/A15/A10 随后 BLOCKED。整树保全可能只复制一部分文件，还可能带出测试凭据或 daemon 私有状态；此次上传产物通过证据扫描，未上传该状态目录。
+- 根因：运行器只固定了 `MOBE_OWNER`，未配对 `MOBE_USER_ID`，也可能继承调用方 UID。缺 UID 时产品按设计不装配 cell runtime；`DAEMON_ERROR` 是 `agent.cell.get` 已声明并直接返回的错误。保全使用 `copytree`；无凭据复现中，仍存在的 IPC socket 和悬空凭据软链接各自可引发 `shutil.Error`。原运行没有保留失败的具体路径，无法断定是哪一条。
+- 规避：修复前不要借用主机 UID 补齐测试身份，不要手工归档整个测试目录；仅收集经扫描的 gateway 日志和证据。
+- 决定：为 outbound daemon 固定合成 owner/UID，初始化前登记停止回调，在移除临时目录前清理；失败时只保全允许的 gateway 证据文件，不跟随软链接，不改产品。
+- 依据：无凭据、真实 daemon 的 `agent cell show` 按原样报错，修复后 `show/apply` 绑定成功；注入 setup 失败仍保留原异常并移除 socket。证据保全测试确认所有允许的日志保留且状态和凭据不被复制。
+- 状态：本地回归通过；A16/A14/A15/A10 的真实环境验收待发布协调者在获批环境复跑。
 - 负责人：0.5.5.5 发布协调线。
 
 ## KP-402 `HarnessRuntimeActor.close_runtime` 在 `terminalized=False` 时仍永久关闭 `_persistence`，导致未提交回执卡死且重试关闭失败

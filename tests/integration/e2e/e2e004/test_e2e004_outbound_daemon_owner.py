@@ -13,7 +13,11 @@ import importlib.util
 import json
 import os
 import sys
+from contextlib import ExitStack
 from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[4]
 RUNNER = ROOT / "contract" / "e2e" / "run-feishu-roundtrip.py"
@@ -38,6 +42,7 @@ def test_outbound_daemon_home_gets_the_isolation_owner(
     monkeypatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("MOBE_OWNER", "developer-real-identity")
+    monkeypatch.setenv("MOBE_USER_ID", "ou_00000000000000000000000000000000")
     monkeypatch.setenv("MOBE_ZENOH_CONNECT", "tcp/should-be-scrubbed:7447")
     monkeypatch.setenv("MOBE_WORKER_ACTOR", "agent:prod:node:worker")
     monkeypatch.setenv("MOBE_WORKER_SESSION_REF", "production-session")
@@ -45,6 +50,7 @@ def test_outbound_daemon_home_gets_the_isolation_owner(
     root = tmp_path / "outbound-daemon"
     environment = runner.outbound_daemon_environment(root / "home", root / "state")
     assert environment["MOBE_OWNER"] == "e2e"
+    assert environment["MOBE_USER_ID"] == sys.modules["_daemon_runner"].paired_user_id("e2e")
     assert environment["MOBE_HOME"] == str(root / "home")
     assert environment["HARNESS_STATE_DIR"] == str(root / "state")
     assert "MOBE_ZENOH_CONNECT" not in environment
@@ -82,7 +88,10 @@ def test_outbound_sender_is_a_daemon_started_member_in_the_attachment_cwd(
         return {"ok": True}
 
     monkeypatch.setattr(runner, "mobe_cli", cli)
-    _, environment, _ = runner.prepare_outbound_daemon(tmp_path, chat_id="fixture-chat")
+    with ExitStack() as cleanup:
+        _, environment, _ = runner.prepare_outbound_daemon(
+            tmp_path, chat_id="fixture-chat", cleanup=cleanup
+        )
     commands = [args[2:] for args, _ in calls]
     [init_environment] = [env for args, env in calls if args[2:3] == ("init",)]
     assert (Path(init_environment["PATH"].split(os.pathsep)[0]) / "codex").is_file()
@@ -104,3 +113,46 @@ def test_outbound_sender_is_a_daemon_started_member_in_the_attachment_cwd(
     assert environment["E2E_OUTBOUND_USER_TARGET"] == "user:e2e"
     config = json.loads((root / "home" / "channels.json").read_text())
     assert config["gateways"][0]["defaultRoute"] == "e2e-outbound-file"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="outbound fixture uses a POSIX fake Codex wrapper")
+@pytest.mark.parametrize("fail_during_setup", (False, True), ids=("bind-cell", "cleanup-after-failure"))
+def test_outbound_cell_setup_in_real_daemon_without_lark_credentials(
+    monkeypatch: pytest.MonkeyPatch, fail_during_setup: bool
+) -> None:
+    runner = load_runner()
+    executable = Path(sys.executable).with_name("mobe")
+    monkeypatch.setenv("MOBE_BIN", str(executable))
+    monkeypatch.delenv("MOBE_USER_ID", raising=False)
+    monkeypatch.setattr(runner, "injected_app_credentials", lambda: ("app", "fixture"))
+    cli = runner.mobe_cli
+    failure = runner.ContractFailure("fixture setup failed after daemon init")
+
+    def offline_cli(executable, environment, *args, **kwargs):
+        if args[0] == "init":
+            home = Path(environment["MOBE_HOME"])
+            (home / "channels.json").unlink()
+            (home / "secrets" / f"lark-{runner.APP_NAME}.json").unlink()
+        elif fail_during_setup and args[:3] == ("agent", "cell", "apply"):
+            assert (Path(environment["HARNESS_STATE_DIR"]) / "daemon.sock").exists()
+            raise failure
+        return cli(executable, environment, *args, **kwargs)
+
+    monkeypatch.setattr(runner, "mobe_cli", offline_cli)
+    with TemporaryDirectory(prefix="a16-", dir=runner._flow.short_temp_root()) as temporary:
+        root = Path(temporary)
+        daemon = root / "outbound-daemon"
+        state = daemon / "state"
+        environment = runner.outbound_daemon_environment(daemon / "home", state)
+        if fail_during_setup:
+            with pytest.raises(runner.ContractFailure) as caught, ExitStack() as cleanup:
+                runner.prepare_outbound_daemon(root, chat_id="fixture-chat", cleanup=cleanup)
+            assert caught.value is failure
+        else:
+            with ExitStack() as cleanup:
+                runner.prepare_outbound_daemon(root, chat_id="fixture-chat", cleanup=cleanup)
+                shown = cli(
+                    executable, environment, "agent", "cell", "show", runner.OUTBOUND_SENDER, "--json"
+                )
+                assert shown["cell"]["params"]["cell.members"]["im"]["adapter"] == runner.APP_NAME
+        assert not (state / "daemon.sock").exists()

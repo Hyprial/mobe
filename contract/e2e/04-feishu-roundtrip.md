@@ -156,8 +156,11 @@ reachable as "unknown" either, so the unknown-type case is deterministic too.
   Its route result contains the text message ID plus one file-level native
   message ID, file name, MIME type, byte size, upload type, and file key. The
   user identity reads that attachment back and downloads byte-for-byte content
-  equal to the source. The test home only symlinks the approved read-only test
-  credential; it never copies a secret or touches the production daemon.
+  equal to the source. The outbound daemon uses a synthetic owner and matching
+  UID so its cell runtime can bind the test adapter to the sender. The test
+  home either symlinks the approved read-only credential or receives the
+  approved CI credential in a private file; it never touches the production
+  daemon.
 - A `merge_forward` message normalizes as `merge_forward`, forwards exactly one
   Harness request carrying the merged-forward stand-in text, and is not
   dead-lettered. A child image/file ref is shell-aware:
@@ -180,7 +183,9 @@ reachable as "unknown" either, so the unknown-type case is deterministic too.
 - Evidence lines contain timestamps, nonce, Harness IDs, native message IDs,
   stable digest labels for the resolved chat/open-user identity, and routing
   outcomes, but no raw chat/open-user ID, token, App secret, dead-letter body,
-  or request plaintext.
+  or request plaintext. On failure, only `evidence.ndjson` and the two gateway
+  generations' stdout/stderr files are preserved, never daemon state or
+  credential files.
 
 Run with the project environment that contains `lark-oapi`:
 
