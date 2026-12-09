@@ -1,6 +1,6 @@
 # 五端打包 workflow
 
-日期：2026-12-09。状态：设计定稿（owner 2026-12-09 已裁定），S1 实施中。
+日期：2026-12-09。状态：设计定稿（owner 2026-12-09 已裁定），S2 实施中（S1 已试跑全绿）。
 范围：macOS arm64、Windows x86-64、Linux x86-64、Android arm64、iOS arm64 五端安装包，由一个 GitHub Actions workflow 按同一源提交构建。
 起点：owner 2026-12-09「准备建立完整的5端打包workflow」，同日裁定五端范围、包格式、候选包发布方式与签名阶段划分。
 
@@ -16,7 +16,7 @@
 | --- | --- | --- | --- | --- | --- |
 | macOS arm64 | `clients/native/src-tauri`（Tauri 桌面壳，内置 PBS Python 运行时，`mobe gui` 子进程） | `scripts/build/package-macos-shell.sh` | `mobe.app` + `.dmg` | 默认 ad hoc；`--developer-id` 走 `packaging/clients/sign_bundle.py` 签名、公证、staple | S1 接入 `package-clients.yml`（候选 ad hoc） |
 | Windows x86-64 | 同一桌面壳，`launcher/src/platform/windows.rs` 已有 | 计划 `scripts/build/package-windows-shell.ps1`（S3） | NSIS 安装包（S3） | S3 候选未正式签名；S4 正式签名 | S1 占位（`if: false`），S3 启用 |
-| Linux x86-64 | 同一桌面壳 | 计划 `scripts/build/package-linux-shell.sh`（S2；`runtime-lock.json` 已有 `x86_64-unknown-linux-gnu` 运行时，只供 staging 测试） | AppImage + deb（S2） | S2 候选；无平台代码签名要求 | S1 占位（`if: false`），S2 启用 |
+| Linux x86-64 | 同一桌面壳 | `scripts/build/package-linux-shell.sh`（内置 `runtime-lock.json` 的 `x86_64-unknown-linux-gnu` PBS 运行时） | AppImage + deb | 候选未签名；无平台代码签名要求 | S2 接入 `package-clients.yml`（复用 `wheels` `linux/amd64` 产物 + `xvfb` 启动冒烟） |
 | Android arm64 | 同一 Tauri 2.12.3 源，`tauri.android.conf.json`，移动端不跑 daemon，经 Tailcat 连 PC | `scripts/build/package-android-apk.sh` | 签名 APK + `manifest.json` | `MOBE_ANDROID_KEYSTORE` 指定时用它（不存在即失败）；未指定时在输出目录生成本地 PKCS12 keystore 签名 | S1 接入 `package-clients.yml`（候选本地 keystore） |
 | iOS arm64 | 同上，`tauri.ios.conf.json` | `scripts/build/package-ios-app.sh`（simulator / device） | `Mobe.app`（zip 归档）+ `manifest.json`，无 `.ipa` | 只 ad hoc（KP-100 签名隔离，拒绝其它身份） | S1 接入 `package-clients.yml`（候选 ad hoc） |
 
@@ -43,10 +43,10 @@
   - `formal`（预留给 S4）：在 `admit`、各端构建作业与 `release` 作业中保留明确分支入口；S1–S3 传入 `formal` 时 fail-closed 立即失败并说明正式签名未启用，不在任何作业引用 secret。
 - 作业：
   1. `admit`：`ubuntu-24.04`，校验 `workflow_dispatch` 且 ref 为 `refs/heads/dev`、源提交 40 位 SHA（须为当前 `dev` 祖先）、`platforms` 子集与 `signing == candidate`，解析版本号与各端开关。
-  2. `wheels`：复用 `wheel-release.yml` 的原生构建与安装冒烟方式（不改 `wheel-release.yml`，避免触碰其 `workflow_dispatch`-only 权限门禁）。S1 构建 `darwin/arm64`（`macos-15`）；S2 加入 `linux/amd64`（`ubuntu-24.04` + `manylinux2014`），S3 加入 `windows/amd64`（`windows-2025`）。
+  2. `wheels`：复用 `wheel-release.yml` 的原生构建与安装冒烟方式（不改 `wheel-release.yml`，避免触碰其 `workflow_dispatch`-only 权限门禁）。S1–S2 构建 `darwin/arm64`（`macos-15`）与 `linux/amd64`（`ubuntu-24.04` + `manylinux2014`）；S3 加入 `windows/amd64`（`windows-2025`）。
   3. `desktop-macos`：`macos-15`，调用 `scripts/build/package-macos-shell.sh --source-sha "$SOURCE_SHA" --out "$RUNNER_TEMP/macos-out"`（ad hoc，含 `verify_staged`、`verify_bundle`、`smoke_sigterm`、`smoke_kill9` 与 `collect`），补发标准化 `manifest.json` 并上传候选产物。
-  4. `desktop-windows`：`windows-2025`，S1 占位作业（`if: false`），属 S3（`scripts/build/package-windows-shell.ps1`，NSIS 安装包 + 内置 Windows PBS 运行时 + 托管 runner 启动冒烟）。
-  5. `desktop-linux`：`ubuntu-24.04`，S1 占位作业（`if: false`），属 S2（`scripts/build/package-linux-shell.sh`，AppImage + deb + 内置 Linux PBS 运行时 + 托管 runner 启动冒烟）。
+  4. `desktop-windows`：`windows-2025`，占位作业（`if: false`），属 S3（`scripts/build/package-windows-shell.ps1`，NSIS 安装包 + 内置 Windows PBS 运行时 + 托管 runner 启动冒烟）。
+  5. `desktop-linux`：`ubuntu-24.04`，下载 `wheels` 的 `client-wheel-linux-amd64`，调用 `scripts/build/package-linux-shell.sh --source-sha "$SOURCE_SHA" --wheel <whl> --out "$RUNNER_TEMP/linux-out"`（Tauri `appimage,deb`，内置 `x86_64-unknown-linux-gnu` PBS 运行时，双格式 `verify_runtime.py` 校验 + `dbus-run-session -- xvfb-run -a` 启动冒烟），补发标准化 `manifest.json` 并上传候选产物。
   6. `mobile-android`：`ubuntu-24.04` + runner 预装 SDK/NDK/JDK（缺 `android-34` / `build-tools;34.0.0` 时经 `sdkmanager` 补齐），调用 `scripts/build/package-android-apk.sh arm64`，不传 `MOBE_ANDROID_KEYSTORE`（本地临时 keystore 仅留工作目录，绝不上传 `.p12`），输出 APK、标准化 `manifest.json`、验签/DEX 日志与 `SHA256SUMS`。
   7. `mobile-ios`：`macos-15`，调用 `scripts/build/package-ios-app.sh simulator` 与 `device`（仅 ad hoc），用 `ditto` 分别打包为 `.app.zip` 单文件，输出标准化 `manifest.json`、`codesign`/`otool` 日志与 `SHA256SUMS`（`.ipa` 留待 S4 正式签名）。
   8. `manifest`：`ubuntu-24.04`，下载本次 run 所有已启用端的产物与 `manifest.json`，逐文件重算并核对 SHA-256 与 `sourceCommit`，生成总清单 `clients-manifest.json` 与根级 `SHA256SUMS`，归集发布包 artifact。

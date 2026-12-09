@@ -1,4 +1,4 @@
-# Five-platform client packaging workflow (S1: skeleton + macOS / Android / iOS + manifest + prerelease).
+# Five-platform client packaging workflow (S2: macOS / Linux / Android / iOS + manifest + prerelease).
 #
 # Decision record (file header; no inline comments below per repository rule):
 # - Owner ruling 2026-12-09 (design: docs/design/five-platform-packaging-workflow-2026-12-09.md):
@@ -12,13 +12,15 @@
 # - Triggers:
 #   * workflow_dispatch (inputs: sha, track, platforms, signing) restricted to refs/heads/dev, matching
 #     wheel-release.yml's dev-only dispatch discipline and gate_scope_policy.py's release grant rule.
-# - Jobs in S1:
+# - Jobs in S2:
 #   * admit: validates ref, commit ancestry in dev, platforms subset, and signing == 'candidate'.
 #   * wheels: reuses wheel-release.yml's native wheel build and smoke check (without modifying
-#     wheel-release.yml's workflow_dispatch-only gate). S1 builds darwin/arm64; S2 adds linux/amd64;
-#     S3 adds windows/amd64.
+#     wheel-release.yml's workflow_dispatch-only gate). Builds darwin/arm64 and linux/amd64
+#     (manylinux2014); S3 adds windows/amd64.
 #   * desktop-macos: macos-15 running scripts/build/package-macos-shell.sh (ad-hoc candidate only).
-#   * desktop-windows / desktop-linux: S3 / S2 placeholders disabled via if: false.
+#   * desktop-linux: ubuntu-24.04 running scripts/build/package-linux-shell.sh with --wheel from
+#     wheels (AppImage + deb, bundled x86_64-unknown-linux-gnu PBS runtime, xvfb launch smokes).
+#   * desktop-windows: S3 placeholder disabled via if: false.
 #   * mobile-android: ubuntu-24.04 running scripts/build/package-android-apk.sh arm64 (local ephemeral
 #     keystore kept out of uploaded artifacts).
 #   * mobile-ios: macos-15 running scripts/build/package-ios-app.sh for simulator and device (ad-hoc).
@@ -127,6 +129,10 @@ jobs:
           - runner: macos-15
             target: darwin/arm64
             slug: darwin-arm64
+          - runner: ubuntu-24.04
+            target: linux/amd64
+            slug: linux-amd64
+            image: quay.io/pypa/manylinux2014_x86_64@sha256:8519110f0fe4b92533ca2a75f9207491ca15cca74a26937de3e21897d9f5f7ab
     defaults:
       run:
         shell: bash
@@ -148,7 +154,8 @@ jobs:
         with:
           go-version-file: sidecar/mobe-tailcat/go.mod
           cache: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - if: runner.os != 'Linux'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: "24"
           package-manager-cache: false
@@ -162,7 +169,14 @@ jobs:
           rustup default "$RUSTUP_TOOLCHAIN"
           rustc -vV
           uv python install 3.12
-      - name: Build native wheel
+      - name: Build Linux wheel in manylinux2014
+        if: runner.os == 'Linux'
+        env:
+          IMAGE: ${{ matrix.image }}
+          MOBE_BUILD_SOURCE_REMOTE: ${{ github.server_url }}/${{ github.repository }}.git
+        run: bash scripts/build/wheel-manylinux.sh "$IMAGE" "$RUNNER_TEMP/wheels"
+      - name: Build macOS or Windows wheel
+        if: runner.os != 'Linux'
         env:
           MOBE_BUILD_SOURCE_REMOTE: ${{ github.server_url }}/${{ github.repository }}.git
         run: |
@@ -282,12 +296,87 @@ jobs:
 
   desktop-linux:
     needs: [admit, wheels]
-    if: false
+    if: needs.admit.outputs.run_linux == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    env:
+      SOURCE_SHA: ${{ needs.admit.outputs.source_sha }}
+      MOBE_RELEASE_TRACK: ${{ needs.admit.outputs.track }}
+      SIGNING_MODE: ${{ needs.admit.outputs.signing }}
+      EXPECTED_VERSION: ${{ needs.admit.outputs.version }}
+      UV_PYTHON: "3.12"
     steps:
-      - name: S2 placeholder (Linux x86-64 AppImage + deb)
-        run: echo "Linux x86-64 AppImage + deb packaging is scheduled for S2 (scripts/build/package-linux-shell.sh)"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.admit.outputs.source_sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: client-wheel-linux-amd64
+          path: ${{ runner.temp }}/wheel-in
+      - name: Install Linux Tauri, AppImage, deb and Xvfb dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            xvfb \
+            dbus-x11 \
+            xauth
+      - name: Select pinned Rust and Python toolchains
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup default "$RUSTUP_TOOLCHAIN"
+          uv python install 3.12
+          rustc -vV
+          cargo --version
+      - name: Package Linux x86-64 desktop shell (AppImage + deb)
+        run: |
+          set -euo pipefail
+          if [[ "$SIGNING_MODE" != "candidate" ]]; then
+            echo "formal Linux signing is reserved for S4" >&2
+            exit 1
+          fi
+          wheels=("$RUNNER_TEMP"/wheel-in/*manylinux_2_17_x86_64*.whl)
+          test "${#wheels[@]}" = 1
+          bash scripts/build/package-linux-shell.sh \
+            --source-sha "$SOURCE_SHA" \
+            --wheel "${wheels[0]}" \
+            --out "$RUNNER_TEMP/linux-out"
+      - name: Emit normalized Linux manifest
+        run: uv run --no-project --python 3.12 python scripts/build/client_packaging_manifest.py emit-linux "$RUNNER_TEMP/linux-out"
+      - name: Upload Linux candidate package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: client-linux-x86_64
+          path: ${{ runner.temp }}/linux-out/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - name: Upload Linux failure evidence
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        timeout-minutes: 5
+        with:
+          name: client-linux-x86_64-failure-evidence
+          path: ${{ runner.temp }}/linux-out/
+          if-no-files-found: ignore
+          retention-days: 7
 
   mobile-android:
     needs: admit
@@ -473,6 +562,7 @@ jobs:
       REQUESTED_PLATFORMS: ${{ needs.admit.outputs.platforms }}
       RUN_WHEELS: ${{ needs.admit.outputs.run_wheels }}
       RUN_MACOS: ${{ needs.admit.outputs.run_macos }}
+      RUN_LINUX: ${{ needs.admit.outputs.run_linux }}
       RUN_ANDROID: ${{ needs.admit.outputs.run_android }}
       RUN_IOS: ${{ needs.admit.outputs.run_ios }}
     steps:
@@ -538,8 +628,8 @@ jobs:
           - Source commit: \`${SOURCE_SHA}\`
           - Track: \`${MOBE_RELEASE_TRACK}\`
           - Version: \`${EXPECTED_VERSION}\`
-          - Signing mode: \`${SIGNING_MODE}\` (macOS / iOS ad-hoc; Android local ephemeral test keystore; formal signing is scheduled for S4)
-          - Deferred platforms in S1: Linux x86-64 AppImage + deb (S2), Windows x86-64 NSIS (S3)
+          - Signing mode: \`${SIGNING_MODE}\` (macOS / iOS ad-hoc; Linux unsigned; Android local ephemeral test keystore; formal signing is scheduled for S4)
+          - Deferred platforms: Windows x86-64 NSIS (S3)
 
           ### Checksums (\`SHA256SUMS\`)
 

@@ -6,8 +6,8 @@ Decision record (owner 2026-12-09; docs/design/five-platform-packaging-workflow-
   admit, per-platform manifest normalization, and combined SHA-256 verification
   logic be exercised directly in local dry runs without touching CI runners.
 - Enforces fail-closed candidate constraints: formal signing is rejected until
-  S4, Windows (S3) and Linux (S2) are tracked as deferred platforms, and every
-  packaged file is re-hashed and checked against sourceCommit before release.
+  S4, Windows (S3) is tracked as a deferred platform, and every packaged file
+  is re-hashed and checked against sourceCommit before release.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 KNOWN_PLATFORMS = ("macos", "windows", "linux", "android", "ios")
-ENABLED_S1_PLATFORMS = frozenset({"macos", "android", "ios"})
+ENABLED_PLATFORMS = frozenset({"macos", "linux", "android", "ios"})
 TRACKS = frozenset({"internal", "nightly", "stable"})
 SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
 VERSION_RE = re.compile(r"^[0-9]+(?:\.[0-9]+)+$")
@@ -90,11 +90,11 @@ def cmd_admit(_args: argparse.Namespace) -> int:
             sys.exit(f"invalid platforms {raw_platforms!r}; allowed: all or comma-separated {allowed}")
         selected = [p for p in KNOWN_PLATFORMS if p in set(parts)]
 
-    active = [p for p in selected if p in ENABLED_S1_PLATFORMS]
+    active = [p for p in selected if p in ENABLED_PLATFORMS]
     if not active:
         sys.exit(
-            f"no S1-enabled platforms in selection {selected}; "
-            "windows is scheduled for S3 and linux is scheduled for S2"
+            f"no enabled platforms in selection {selected}; "
+            "windows is scheduled for S3"
         )
 
     base_version = _git("show", f"{source_sha}:VERSION")
@@ -112,7 +112,7 @@ def cmd_admit(_args: argparse.Namespace) -> int:
         "track": track,
         "signing": signing,
         "platforms": ",".join(selected),
-        "run_wheels": "true" if "macos" in selected_set else "false",
+        "run_wheels": "true" if ({"macos", "linux"} & selected_set) else "false",
         "run_macos": "true" if "macos" in selected_set else "false",
         "run_windows": "true" if "windows" in selected_set else "false",
         "run_linux": "true" if "linux" in selected_set else "false",
@@ -129,7 +129,7 @@ def cmd_admit(_args: argparse.Namespace) -> int:
             f"- Track / version: `{track}` / `{version}`",
             f"- Signing mode: `{signing}` (candidate only; formal signing reserved for S4)",
             f"- Requested platforms: `{','.join(selected)}`",
-            f"- Active in S1: `{','.join(active)}` (Linux = S2, Windows = S3)",
+            f"- Active in S2: `{','.join(active)}` (Windows = S3)",
             "",
         ]
     )
@@ -201,6 +201,64 @@ def cmd_emit_macos(args: argparse.Namespace) -> int:
                 "bytes": dmg.stat().st_size,
                 "sha256": _sha256_file(dmg),
             }
+        ],
+        "runtimeManifest": {
+            "filename": runtime_manifest.name,
+            "bytes": runtime_manifest.stat().st_size,
+            "sha256": _sha256_file(runtime_manifest),
+        },
+        "evidenceFiles": evidence_files,
+    }
+    _write_json(out_dir / "manifest.json", manifest)
+    return 0
+
+
+def cmd_emit_linux(args: argparse.Namespace) -> int:
+    """Emit normalized manifest.json for candidate Linux x86-64 AppImage and deb outputs."""
+
+    out_dir = Path(args.out_dir)
+    appimages = sorted(out_dir.glob("*.AppImage"))
+    debs = sorted(out_dir.glob("*.deb"))
+    if len(appimages) != 1:
+        sys.exit(f"expected exactly one .AppImage in {out_dir}, found {[p.name for p in appimages]}")
+    if len(debs) != 1:
+        sys.exit(f"expected exactly one .deb in {out_dir}, found {[p.name for p in debs]}")
+    appimage = appimages[0]
+    deb = debs[0]
+    runtime_manifest = out_dir / "runtime-manifest.json"
+    if not runtime_manifest.is_file():
+        sys.exit(f"missing {runtime_manifest}")
+
+    evidence_files = sorted(
+        p.name for p in out_dir.glob("*.json")
+        if p.name not in {"manifest.json", "runtime-manifest.json"}
+    )
+    manifest = {
+        "platform": "linux",
+        "arch": "x86_64",
+        "format": "appimage+deb",
+        "sourceCommit": os.environ["SOURCE_SHA"],
+        "track": os.environ["MOBE_RELEASE_TRACK"],
+        "version": os.environ["EXPECTED_VERSION"],
+        "runnerScope": "github-hosted-ubuntu-24.04",
+        "signing": {
+            "mode": "candidate",
+            "method": "none",
+            "distributable": False,
+        },
+        "artifacts": [
+            {
+                "filename": appimage.name,
+                "kind": "appimage",
+                "bytes": appimage.stat().st_size,
+                "sha256": _sha256_file(appimage),
+            },
+            {
+                "filename": deb.name,
+                "kind": "deb",
+                "bytes": deb.stat().st_size,
+                "sha256": _sha256_file(deb),
+            },
         ],
         "runtimeManifest": {
             "filename": runtime_manifest.name,
@@ -328,12 +386,14 @@ def cmd_combine(args: argparse.Namespace) -> int:
     expected_platforms: list[tuple[str, str]] = []
     if os.environ.get("RUN_MACOS") == "true":
         expected_platforms.append(("macos", "client-macos-arm64"))
+    if os.environ.get("RUN_LINUX") == "true":
+        expected_platforms.append(("linux", "client-linux-x86_64"))
     if os.environ.get("RUN_ANDROID") == "true":
         expected_platforms.append(("android", "client-android-arm64"))
     if os.environ.get("RUN_IOS") == "true":
         expected_platforms.append(("ios", "client-ios-arm64"))
     if not expected_platforms:
-        sys.exit("no S1-enabled client platforms were built")
+        sys.exit("no enabled client platforms were built")
 
     platform_records: dict[str, Any] = {}
     release_files: list[dict[str, Any]] = []
@@ -417,7 +477,6 @@ def cmd_combine(args: argparse.Namespace) -> int:
         "requestedPlatforms": [p for p in os.environ.get("REQUESTED_PLATFORMS", "").split(",") if p],
         "builtPlatforms": list(platform_records.keys()),
         "deferredPlatforms": {
-            "linux": "S2 (AppImage + deb)",
             "windows": "S3 (NSIS)",
         },
         "wheels": wheels_records,
@@ -471,6 +530,10 @@ def build_parser() -> argparse.ArgumentParser:
     macos_p = sub.add_parser("emit-macos")
     macos_p.add_argument("out_dir")
     macos_p.set_defaults(func=cmd_emit_macos)
+
+    linux_p = sub.add_parser("emit-linux")
+    linux_p.add_argument("out_dir")
+    linux_p.set_defaults(func=cmd_emit_linux)
 
     android_p = sub.add_parser("emit-android")
     android_p.add_argument("raw_manifest")
