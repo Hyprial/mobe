@@ -353,6 +353,7 @@ def _windows_shell() -> str:
 
 def _windows_processes() -> list[dict[str, Any]]:
     script = (
+        "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
         "Get-CimInstance Win32_Process | "
         "Select-Object ProcessId,ParentProcessId,Name,ExecutablePath,CommandLine | "
         "ConvertTo-Json -Compress"
@@ -360,7 +361,8 @@ def _windows_processes() -> list[dict[str, Any]]:
     probe = subprocess.run(
         [_windows_shell(), "-NoProfile", "-Command", script],
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
         timeout=PS_TIMEOUT,
     )
@@ -406,13 +408,13 @@ def carriers(root: Path, command: str | None = None) -> list[int]:
     root = Path(root)
     found: set[int] = set()
     if sys.platform == "win32":
-        root_marker = str(root).lower()
-        cmd_marker = command.lower() if command else None
+        root_marker = str(root).replace("\\", "/").lower()
+        cmd_marker = command.replace("\\", "/").lower() if command else None
         for row in _windows_processes():
             pid = row.get("ProcessId")
             if not isinstance(pid, int) or pid == os.getpid():
                 continue
-            haystack = f"{row.get('ExecutablePath') or ''} {row.get('CommandLine') or ''}".lower()
+            haystack = f"{row.get('ExecutablePath') or ''} {row.get('CommandLine') or ''}".replace("\\", "/").lower()
             if root_marker in haystack or (cmd_marker is not None and cmd_marker in haystack):
                 found.add(pid)
         return sorted(pid for pid in found if _alive(pid))

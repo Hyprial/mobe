@@ -17,6 +17,10 @@
 #   * workflow_dispatch only (inputs: sha, track, platforms, signing), restricted to refs/heads/dev,
 #     matching wheel-release.yml's dev-only dispatch discipline and gate_scope_policy.py.
 #     No pull_request or pull_request_target trigger may exist in this workflow.
+# - Wheel fan-out: wheel-macos, wheel-windows, and wheel-linux are independent
+#   per-platform jobs gated by admit's platform selection; each desktop job
+#   depends only on its own platform wheel so an unselected or queued runner
+#   on one platform never blocks or skips the other desktop platforms.
 # - Security: all external actions pinned to full 40-char commit SHAs; top-level permissions are
 #   contents: read; only release requests contents: write; checkout uses persist-credentials: false;
 #   no caching or credential uploads in desktop-macos-signed.
@@ -75,6 +79,9 @@ jobs:
       signing: ${{ steps.plan.outputs.signing }}
       platforms: ${{ steps.plan.outputs.platforms }}
       run_wheels: ${{ steps.plan.outputs.run_wheels }}
+      run_wheel_macos: ${{ steps.plan.outputs.run_wheel_macos }}
+      run_wheel_windows: ${{ steps.plan.outputs.run_wheel_windows }}
+      run_wheel_linux: ${{ steps.plan.outputs.run_wheel_linux }}
       run_macos: ${{ steps.plan.outputs.run_macos }}
       run_macos_signed: ${{ steps.plan.outputs.run_macos_signed }}
       run_windows: ${{ steps.plan.outputs.run_windows }}
@@ -108,36 +115,20 @@ jobs:
           INPUT_SIGNING: ${{ inputs.signing }}
         run: uv run --no-project --python 3.12 python scripts/build/client_packaging_manifest.py admit
 
-  wheels:
+  wheel-macos:
     needs: admit
-    if: needs.admit.outputs.run_wheels == 'true'
-    runs-on: ${{ matrix.runner }}
+    if: needs.admit.outputs.run_wheel_macos == 'true'
+    runs-on: macos-15
     timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-15
-            target: darwin/arm64
-            slug: darwin-arm64
-          - runner: windows-2025
-            target: windows/amd64
-            slug: windows-amd64
-          - runner: ubuntu-24.04
-            target: linux/amd64
-            slug: linux-amd64
-            image: quay.io/pypa/manylinux2014_x86_64@sha256:8519110f0fe4b92533ca2a75f9207491ca15cca74a26937de3e21897d9f5f7ab
     defaults:
       run:
         shell: bash
     env:
       SOURCE_SHA: ${{ needs.admit.outputs.source_sha }}
       MOBE_RELEASE_TRACK: ${{ needs.admit.outputs.track }}
-      MOBE_TAILCAT_TARGET: ${{ matrix.target }}
+      MOBE_TAILCAT_TARGET: darwin/arm64
       UV_PYTHON: "3.12"
     steps:
-      - if: runner.os == 'Windows'
-        run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ needs.admit.outputs.source_sha }}
@@ -150,8 +141,7 @@ jobs:
         with:
           go-version-file: sidecar/mobe-tailcat/go.mod
           cache: false
-      - if: runner.os != 'Linux'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: "24"
           package-manager-cache: false
@@ -165,51 +155,165 @@ jobs:
           rustup default "$RUSTUP_TOOLCHAIN"
           rustc -vV
           uv python install 3.12
-      - name: Build Linux wheel in manylinux2014
-        if: runner.os == 'Linux'
-        env:
-          IMAGE: ${{ matrix.image }}
-          MOBE_BUILD_SOURCE_REMOTE: ${{ github.server_url }}/${{ github.repository }}.git
-        run: bash scripts/build/wheel-manylinux.sh "$IMAGE" "$RUNNER_TEMP/wheels"
-      - name: Build macOS or Windows wheel
-        if: runner.os != 'Linux'
+      - name: Build macOS arm64 wheel
         env:
           MOBE_BUILD_SOURCE_REMOTE: ${{ github.server_url }}/${{ github.repository }}.git
-        run: |
-          set -euo pipefail
-          if [[ "$RUNNER_OS" == macOS ]]; then
-            export CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_DEBUG=true
-          fi
-          bash scripts/build/build-wheel.sh "$RUNNER_TEMP/wheels"
+          CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_DEBUG: "true"
+        run: bash scripts/build/build-wheel.sh "$RUNNER_TEMP/wheels"
       - name: Install, smoke-check and manifest the wheel
         env:
           EXPECTED_VERSION: ${{ needs.admit.outputs.version }}
-          TARGET_SLUG: ${{ matrix.slug }}
+          TARGET_SLUG: darwin-arm64
         run: |
           set -euo pipefail
           uv venv --python 3.12 "$RUNNER_TEMP/wheel-smoke"
           bin="$RUNNER_TEMP/wheel-smoke/bin"
-          venv_python="$bin/python"
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            bin="$RUNNER_TEMP/wheel-smoke/Scripts"
-            venv_python="$bin/python.exe"
-          fi
           wheels=("$RUNNER_TEMP"/wheels/*.whl)
           test "${#wheels[@]}" = 1
-          uv pip install --python "$venv_python" "${wheels[0]}"
-          "$venv_python" -I -c 'import os; from importlib.metadata import version; from mobe._core import actors; assert actors.ENGINE_ABI_VERSION == 1; assert version("mobe") == os.environ["EXPECTED_VERSION"]'
+          uv pip install --python "$bin/python" "${wheels[0]}"
+          "$bin/python" -I -c 'import os; from importlib.metadata import version; from mobe._core import actors; assert actors.ENGINE_ABI_VERSION == 1; assert version("mobe") == os.environ["EXPECTED_VERSION"]'
           MOBE_HOME="$RUNNER_TEMP/smoke-home" "$bin/mobe" version --json
           uv run --no-project --python 3.12 python scripts/build/client_packaging_manifest.py emit-wheel "${wheels[0]}" "$RUNNER_TEMP/wheels"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: client-wheel-${{ matrix.slug }}
+          name: client-wheel-darwin-arm64
+          path: ${{ runner.temp }}/wheels/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  wheel-windows:
+    needs: admit
+    if: needs.admit.outputs.run_wheel_windows == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      SOURCE_SHA: ${{ needs.admit.outputs.source_sha }}
+      MOBE_RELEASE_TRACK: ${{ needs.admit.outputs.track }}
+      MOBE_TAILCAT_TARGET: windows/amd64
+      UV_PYTHON: "3.12"
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.admit.outputs.source_sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: sidecar/mobe-tailcat/go.mod
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Verify native host and select toolchains
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(go env GOHOSTOS)/$(go env GOHOSTARCH)" = "$MOBE_TAILCAT_TARGET"
+          go version
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup default "$RUSTUP_TOOLCHAIN"
+          rustc -vV
+          uv python install 3.12
+      - name: Build Windows amd64 wheel
+        env:
+          MOBE_BUILD_SOURCE_REMOTE: ${{ github.server_url }}/${{ github.repository }}.git
+        run: bash scripts/build/build-wheel.sh "$RUNNER_TEMP/wheels"
+      - name: Install, smoke-check and manifest the wheel
+        env:
+          EXPECTED_VERSION: ${{ needs.admit.outputs.version }}
+          TARGET_SLUG: windows-amd64
+        run: |
+          set -euo pipefail
+          uv venv --python 3.12 "$RUNNER_TEMP/wheel-smoke"
+          bin="$RUNNER_TEMP/wheel-smoke/Scripts"
+          wheels=("$RUNNER_TEMP"/wheels/*.whl)
+          test "${#wheels[@]}" = 1
+          uv pip install --python "$bin/python.exe" "${wheels[0]}"
+          "$bin/python.exe" -I -c 'import os; from importlib.metadata import version; from mobe._core import actors; assert actors.ENGINE_ABI_VERSION == 1; assert version("mobe") == os.environ["EXPECTED_VERSION"]'
+          MOBE_HOME="$RUNNER_TEMP/smoke-home" "$bin/mobe" version --json
+          uv run --no-project --python 3.12 python scripts/build/client_packaging_manifest.py emit-wheel "${wheels[0]}" "$RUNNER_TEMP/wheels"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: client-wheel-windows-amd64
+          path: ${{ runner.temp }}/wheels/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  wheel-linux:
+    needs: admit
+    if: needs.admit.outputs.run_wheel_linux == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      SOURCE_SHA: ${{ needs.admit.outputs.source_sha }}
+      MOBE_RELEASE_TRACK: ${{ needs.admit.outputs.track }}
+      MOBE_TAILCAT_TARGET: linux/amd64
+      UV_PYTHON: "3.12"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.admit.outputs.source_sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: sidecar/mobe-tailcat/go.mod
+          cache: false
+      - name: Verify native host and select toolchains
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(go env GOHOSTOS)/$(go env GOHOSTARCH)" = "$MOBE_TAILCAT_TARGET"
+          go version
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup default "$RUSTUP_TOOLCHAIN"
+          rustc -vV
+          uv python install 3.12
+      - name: Build Linux wheel in manylinux2014
+        env:
+          IMAGE: quay.io/pypa/manylinux2014_x86_64@sha256:8519110f0fe4b92533ca2a75f9207491ca15cca74a26937de3e21897d9f5f7ab
+          MOBE_BUILD_SOURCE_REMOTE: ${{ github.server_url }}/${{ github.repository }}.git
+        run: bash scripts/build/wheel-manylinux.sh "$IMAGE" "$RUNNER_TEMP/wheels"
+      - name: Install, smoke-check and manifest the wheel
+        env:
+          EXPECTED_VERSION: ${{ needs.admit.outputs.version }}
+          TARGET_SLUG: linux-amd64
+        run: |
+          set -euo pipefail
+          uv venv --python 3.12 "$RUNNER_TEMP/wheel-smoke"
+          bin="$RUNNER_TEMP/wheel-smoke/bin"
+          wheels=("$RUNNER_TEMP"/wheels/*.whl)
+          test "${#wheels[@]}" = 1
+          uv pip install --python "$bin/python" "${wheels[0]}"
+          "$bin/python" -I -c 'import os; from importlib.metadata import version; from mobe._core import actors; assert actors.ENGINE_ABI_VERSION == 1; assert version("mobe") == os.environ["EXPECTED_VERSION"]'
+          MOBE_HOME="$RUNNER_TEMP/smoke-home" "$bin/mobe" version --json
+          uv run --no-project --python 3.12 python scripts/build/client_packaging_manifest.py emit-wheel "${wheels[0]}" "$RUNNER_TEMP/wheels"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: client-wheel-linux-amd64
           path: ${{ runner.temp }}/wheels/
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
 
   desktop-macos:
-    needs: [admit, wheels]
+    needs: [admit, wheel-macos]
     if: needs.admit.outputs.run_macos == 'true' && needs.admit.outputs.signing == 'candidate'
     runs-on: macos-15
     timeout-minutes: 90
@@ -414,7 +518,7 @@ jobs:
           fi
 
   desktop-windows:
-    needs: [admit, wheels]
+    needs: [admit, wheel-windows]
     if: needs.admit.outputs.run_windows == 'true'
     runs-on: windows-2025
     timeout-minutes: 90
@@ -500,7 +604,7 @@ jobs:
           retention-days: 7
 
   desktop-linux:
-    needs: [admit, wheels]
+    needs: [admit, wheel-linux]
     if: needs.admit.outputs.run_linux == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -747,7 +851,7 @@ jobs:
           retention-days: 14
 
   manifest:
-    needs: [admit, wheels, desktop-macos, desktop-macos-signed, desktop-windows, desktop-linux, mobile-android, mobile-ios]
+    needs: [admit, wheel-macos, wheel-windows, wheel-linux, desktop-macos, desktop-macos-signed, desktop-windows, desktop-linux, mobile-android, mobile-ios]
     if: >-
       always() &&
       needs.admit.result == 'success' &&
@@ -763,6 +867,9 @@ jobs:
       SIGNING_MODE: ${{ needs.admit.outputs.signing }}
       REQUESTED_PLATFORMS: ${{ needs.admit.outputs.platforms }}
       RUN_WHEELS: ${{ needs.admit.outputs.run_wheels }}
+      RUN_WHEEL_MACOS: ${{ needs.admit.outputs.run_wheel_macos }}
+      RUN_WHEEL_WINDOWS: ${{ needs.admit.outputs.run_wheel_windows }}
+      RUN_WHEEL_LINUX: ${{ needs.admit.outputs.run_wheel_linux }}
       RUN_MACOS: ${{ needs.admit.outputs.run_macos }}
       RUN_WINDOWS: ${{ needs.admit.outputs.run_windows }}
       RUN_LINUX: ${{ needs.admit.outputs.run_linux }}

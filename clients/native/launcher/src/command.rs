@@ -21,7 +21,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 #[cfg(windows)]
-pub const RUNTIME_INTERPRETER: &str = "runtime/python.exe";
+pub const RUNTIME_INTERPRETER: &str = "runtime\\python.exe";
 #[cfg(not(windows))]
 pub const RUNTIME_INTERPRETER: &str = "runtime/bin/python3.12";
 pub const RUNTIME_PREFIX: &[&str] = &["-I", "-m", "mobe.cli"];

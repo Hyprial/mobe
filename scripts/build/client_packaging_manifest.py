@@ -126,6 +126,9 @@ def cmd_admit(_args: argparse.Namespace) -> int:
         "signing": signing,
         "platforms": ",".join(selected),
         "run_wheels": "true" if (run_macos_candidate or "windows" in selected_set or "linux" in selected_set) else "false",
+        "run_wheel_macos": "true" if run_macos_candidate else "false",
+        "run_wheel_windows": "true" if "windows" in selected_set else "false",
+        "run_wheel_linux": "true" if "linux" in selected_set else "false",
         "run_macos": "true" if "macos" in selected_set else "false",
         "run_macos_signed": "true" if run_macos_signed else "false",
         "run_windows": "true" if "windows" in selected_set else "false",
@@ -613,7 +616,22 @@ def cmd_combine(args: argparse.Namespace) -> int:
 
     wheels_records: list[dict[str, Any]] = []
     if os.environ.get("RUN_WHEELS") == "true":
-        wheel_dirs = sorted(artifacts_root.glob("client-wheel-*"))
+        expected_wheel_dirs: list[Path] = []
+        per_platform_wheel_flags = (
+            ("RUN_WHEEL_MACOS", "client-wheel-darwin-arm64"),
+            ("RUN_WHEEL_WINDOWS", "client-wheel-windows-amd64"),
+            ("RUN_WHEEL_LINUX", "client-wheel-linux-amd64"),
+        )
+        if any(flag in os.environ for flag, _ in per_platform_wheel_flags):
+            for flag, dirname in per_platform_wheel_flags:
+                if os.environ.get(flag) == "true":
+                    wdir = artifacts_root / dirname
+                    if not wdir.is_dir():
+                        sys.exit(f"{flag} is true but missing wheel artifact directory: {wdir}")
+                    expected_wheel_dirs.append(wdir)
+            wheel_dirs = expected_wheel_dirs
+        else:
+            wheel_dirs = sorted(artifacts_root.glob("client-wheel-*"))
         if not wheel_dirs:
             sys.exit("RUN_WHEELS is true but no client-wheel-* artifact directory was found")
         for wheel_dir in wheel_dirs:

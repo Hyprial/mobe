@@ -154,6 +154,17 @@ def _build_app_env(root: Path, appdir: Path, *, app_home: bool) -> tuple[dict[st
     return env, state, expected_home
 
 
+def _launcher_log_tail(root: Path, limit: int = 4000) -> str:
+    logs = sorted(root.rglob("launcher.log"))
+    chunks: list[str] = []
+    for path in logs:
+        if path.is_file():
+            rel = path.relative_to(root).as_posix()
+            text = path.read_text(encoding="utf-8", errors="replace")[-limit:]
+            chunks.append(f"=== {rel} ===\n{text}")
+    return "\n".join(chunks)[-limit:]
+
+
 def _start_app(entrypoint: Path, appdir: Path, env: dict[str, str], log: Path) -> subprocess.Popen[bytes]:
     with log.open("ab") as sink:
         return subprocess.Popen(
@@ -263,6 +274,14 @@ def _drive(
     if problem:
         if log.is_file():
             evidence["appLogTail"] = log.read_text(encoding="utf-8", errors="replace")[-2000:]
+        launcher_tail = _launcher_log_tail(root)
+        if launcher_tail:
+            evidence["launcherLogTail"] = launcher_tail
+        evidence["appChildren"] = [
+            {"pid": child, "command": text.replace(str(appdir), "<appdir>")}
+            for child, parent, text in _processes()
+            if parent == shell.pid
+        ]
         steps.append(Step("launch", "FAIL", problem))
         return
 
@@ -358,6 +377,10 @@ def _cleanup(held: _Held, evidence: dict[str, Any], keep: bool) -> str | None:
     log = root / "app.log"
     if "appLogTail" not in evidence and log.is_file():
         evidence["appLogTail"] = log.read_text(encoding="utf-8", errors="replace")[-2000:]
+    if "launcherLogTail" not in evidence:
+        launcher_tail = _launcher_log_tail(root)
+        if launcher_tail:
+            evidence["launcherLogTail"] = launcher_tail
     for shell in held.shells:
         if shell.poll() is None:
             try:

@@ -19,6 +19,17 @@ Decision record (S3 Windows packaging, 2026-12-09):
 - Filters direct child processes to the bundled Python CLI (`mobe.cli`) so
   WebView2 helper processes (`msedgewebview2.exe`) do not cause false positives
   on the single-CLI invariant.
+- Normalizes path separators (`\\` -> `/`) when matching `cli_children` so
+  Windows mixed-slash command lines or `\\\\?\\` extended-length prefixes from
+  Rust `canonicalize()` still match the bundled interpreter cleanly without
+  weakening the `parent == appPid` + bundled interpreter + `mobe.cli` +
+  `len(cli) == 1` assertions (run 48323493922 `smoke_close` diagnosis).
+- Refuses `--app-home` on Windows with `BLOCKED preflight`: Tauri 2's
+  `app.path().home_dir()` uses `dirs::home_dir()` -> Win32
+  `SHGetKnownFolderPath(FOLDERID_Profile)` and ignores `USERPROFILE`/`HOME`,
+  so omitting `MOBE_HOME` would touch the real user profile
+  `C:\\Users\\<user>\\.mobe` instead of `<root>\\u\\.mobe` (run 48323493922
+  `smoke_kill` root cause; violates test isolation).
 - Verifies launch.url creation and consumption within the 60 s grant TTL,
   optional second-start single-instance check, single isolated daemon, graceful
   window close (`--stop close`) or hard process kill + Job Object cleanup +
@@ -78,13 +89,28 @@ def running_shells() -> list[int]:
     return sorted(pid for pid, _, name, _ in _processes() if name.lower() == "mobe-desktop.exe")
 
 
+def _norm(value: str) -> str:
+    return value.replace("\\", "/").lower()
+
+
 def cli_children(parent_pid: int, interpreter: str) -> list[tuple[int, str]]:
-    needle = interpreter.lower()
+    needle = _norm(interpreter)
     return [
         (child, text)
         for child, parent, _, text in _processes()
-        if parent == parent_pid and needle in text.lower() and "mobe.cli" in text.lower()
+        if parent == parent_pid and needle in _norm(text) and "mobe.cli" in text.lower()
     ]
+
+
+def _launcher_log_tail(root: Path, limit: int = 4000) -> str:
+    logs = sorted(root.rglob("launcher.log"))
+    chunks: list[str] = []
+    for path in logs:
+        if path.is_file():
+            rel = path.relative_to(root).as_posix()
+            text = path.read_text(encoding="utf-8", errors="replace")[-limit:]
+            chunks.append(f"=== {rel} ===\n{text}")
+    return "\n".join(chunks)[-limit:]
 
 
 def _wait(predicate: Any, timeout: float, step: float = 0.1) -> float | None:
@@ -205,6 +231,15 @@ def _drive(
     if sys.platform != "win32":
         steps.append(Step("preflight", "BLOCKED", f"Windows smoke requires win32 host, got {sys.platform}"))
         return
+    if app_home:
+        steps.append(
+            Step(
+                "preflight",
+                "BLOCKED",
+                "Tauri home_dir() on Windows resolves Win32 FOLDERID_Profile and ignores USERPROFILE/HOME; --app-home cannot isolate without touching the real user profile",
+            )
+        )
+        return
     others = running_shells()
     if others:
         steps.append(Step("preflight", "BLOCKED", f"mobe-desktop.exe already running: {others}"))
@@ -237,6 +272,9 @@ def _drive(
     if problem:
         if log.is_file():
             evidence["appLogTail"] = log.read_text(encoding="utf-8", errors="replace")[-2000:]
+        launcher_tail = _launcher_log_tail(root)
+        if launcher_tail:
+            evidence["launcherLogTail"] = launcher_tail
         steps.append(Step("launch", "FAIL", problem))
         return
 
@@ -244,6 +282,22 @@ def _drive(
     evidence["launchUrlConsumedAfterSeconds"] = round(consumed or 0.0, 2)
     unused_empty = not app_home or (not any((root / "h").iterdir()) and not any((root / "s").iterdir()))
     home_ok = len(cli) == 1 and unused_empty
+    if not home_ok:
+        all_rows = _processes()
+        evidence["appChildren"] = [
+            {"pid": child, "ppid": parent, "name": name, "command": text.replace(str(install_dir), "<installDir>")}
+            for child, parent, name, text in all_rows
+            if parent == shell.pid
+        ]
+        needle = _norm(interpreter)
+        evidence["pythonProcesses"] = [
+            {"pid": child, "ppid": parent, "name": name, "command": text.replace(str(install_dir), "<installDir>")}
+            for child, parent, name, text in all_rows
+            if name.lower() == "python.exe" or needle in _norm(text)
+        ]
+        launcher_tail = _launcher_log_tail(root)
+        if launcher_tail:
+            evidence["launcherLogTail"] = launcher_tail
     steps.append(
         Step(
             "launch",
@@ -334,6 +388,10 @@ def _cleanup(held: _Held, evidence: dict[str, Any], keep: bool) -> str | None:
     log = root / "app.log"
     if "appLogTail" not in evidence and log.is_file():
         evidence["appLogTail"] = log.read_text(encoding="utf-8", errors="replace")[-2000:]
+    if "launcherLogTail" not in evidence:
+        launcher_tail = _launcher_log_tail(root)
+        if launcher_tail:
+            evidence["launcherLogTail"] = launcher_tail
     for shell in held.shells:
         if shell.poll() is None:
             try:

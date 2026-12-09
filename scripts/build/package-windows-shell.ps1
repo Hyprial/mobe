@@ -19,6 +19,9 @@
 #   any manifest or SHA-256 assertion (verifying NSIS leaves the runtime byte-identical).
 # - `smoke_close` and `smoke_kill` run `packaging/clients/smoke_windows_bundle.py`
 #   against the installed NSIS directory (`-SkipSmoke` skips both and reports SKIPPED).
+#   Both use explicit isolated `MOBE_HOME`/`HARNESS_STATE_DIR` (not `--app-home`)
+#   because Tauri 2's `home_dir()` on Windows resolves Win32 `FOLDERID_Profile`
+#   and ignores `USERPROFILE`/`HOME` (run 48323493922 `smoke_kill` root cause).
 # - Candidate only: unsigned (Windows code-signing certificate pending S4), no secrets,
 #   no publishing. `collect` always runs to preserve evidence / `NOT-BUILT.txt`, silently
 #   uninstalls the temporary NSIS verification install, and writes LF-formatted SHA256SUMS.
@@ -462,7 +465,6 @@ function Stage-SmokeKill {
             '--install-dir', $INSTALL_DIR,
             '--root-parent', $tempParent,
             '--stop', 'kill',
-            '--app-home',
             '--evidence', (Join-Path $script:ResolvedOut 'smoke-kill.json')
         )
     }
