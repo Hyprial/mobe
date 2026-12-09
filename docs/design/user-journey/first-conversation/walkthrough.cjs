@@ -23,10 +23,12 @@ const assert = require("node:assert/strict");
       const click = (name) =>
         page.getByRole("button", { name, exact: true }).click();
       await page.getByRole("heading", { name: "你好，我是 mobe" }).waitFor();
-      await click("登录或注册");
+      await click("立即加入");
       if (width === 390) {
-        await click("先回到 mobe");
-        await click("返回授权页");
+        await click("重新开始");
+        await page.getByRole("heading", { name: "你好，我是 mobe" }).waitFor();
+        assert.equal(await page.locator(".setup-steps").count(), 0);
+        await click("立即加入");
         await click("注册示例账号");
         await click("注册并授权");
       } else {
@@ -36,10 +38,12 @@ const assert = require("node:assert/strict");
       await click("返回账号登录");
       await page.getByRole("heading", { name: "登录 mobe 账号" }).waitFor();
       await click("使用示例账号登录");
-      await page.getByRole("heading", { name: "连接一个 AI 工具" }).waitFor();
+      await page
+        .getByRole("heading", { name: "为 mobe 配置 AI 引擎" })
+        .waitFor();
       assert.equal(await page.locator(".setup-steps li.done").count(), 2);
       if (width === 390) {
-        await click("我还没有这些工具");
+        await click("我还没有这些引擎");
         await click("从 Pi 开始");
         await page.reload({ waitUntil: "domcontentloaded" });
         assert.equal(
@@ -53,7 +57,7 @@ const assert = require("node:assert/strict");
         await click("已准备好，连接 Pi");
         assert.equal(
           await page
-            .getByRole("combobox", { name: "AI 工具", exact: true })
+            .getByRole("combobox", { name: "AI 引擎", exact: true })
             .inputValue(),
           "Pi",
         );
@@ -133,10 +137,10 @@ const assert = require("node:assert/strict");
         );
         await page.locator("img.first-wave").waitFor();
         assert.equal(await page.getByRole("button").count(), 1);
-        await click("登录或注册");
+        await click("立即加入");
         await click("使用示例账号登录");
         await page
-          .getByRole("combobox", { name: "AI 工具", exact: true })
+          .getByRole("combobox", { name: "AI 引擎", exact: true })
           .selectOption(name);
         await page
           .getByLabel("授权方式")

@@ -46,7 +46,7 @@ html.setup-open .app{visibility:hidden}
 const key='mobe-first-conversation-v3:'+location.pathname;
 let state;try{state=JSON.parse(localStorage.getItem(key))}catch{}
 state=state||{step:'welcome',messages:[]};
-const legacy={install:'welcome',installed:'welcome',device:'initializing',connect:'method',ready:'chat'};
+const legacy={waiting:'welcome',install:'welcome',installed:'welcome',device:'initializing',connect:'method',ready:'chat'};
 state.step=legacy[state.step]||state.step;
 if(state.step!=='chat')document.documentElement.classList.add('setup-open');
 const save=()=>localStorage.setItem(key,JSON.stringify(state));
@@ -127,14 +127,14 @@ function mascot() {
 }
 function setupStage(step){
   if(step==='welcome')return -1;
-  if(['auth','register','waiting'].includes(step))return 0;
+  if(['auth','register'].includes(step))return 0;
   if(['initializing','deviceError'].includes(step))return 1;
   return 2;
 }
 function setupNavigation(step){
   const stage=setupStage(step);
   const list=element('ol');list.className='setup-steps';list.setAttribute('aria-label','首次设置进度');
-  ['账号登录','设备准备','连接工具'].forEach((text,i)=>{
+  ['账号登录','设备准备','接入引擎'].forEach((text,i)=>{
     const item=element('li');const done=i<stage;
     item.className=done?'done':i===stage?'current':'pending';
     if(i===stage)item.setAttribute('aria-current','step');
@@ -143,7 +143,7 @@ function setupNavigation(step){
     item.setAttribute('aria-label',text+'，'+(done?'已完成':i===stage?'当前步骤':'待完成'));list.append(item);
   });
   panel.append(list);
-  const back={auth:'welcome',register:'auth',waiting:'auth',initializing:'auth',deviceError:'auth',tool:'auth',guide:'tool',piGuide:'guide',checking:'tool'};
+  const back={register:'auth',initializing:'auth',deviceError:'auth',tool:'auth',guide:'tool',piGuide:'guide',checking:'tool'};
   if(back[step]){
     const title=step==='tool'?'返回账号登录':'返回上一步';
     const b=button(title,()=>go(back[step]),'setup-back');
@@ -151,7 +151,7 @@ function setupNavigation(step){
   }
 }
 function adapterForm() {
-  heading('连接一个 AI 工具','选择工具和授权方式，连接后即可和 mobe 聊天。');
+  heading('为 mobe 配置 AI 引擎','选择引擎和授权方式，接入后即可和 mobe 聊天。');
   const form=element('form');form.className='adapter-form';panel.append(form);
   function field(parent,title,control){
     const label=element('label',title);label.htmlFor=control.id;
@@ -162,7 +162,7 @@ function adapterForm() {
     for(const [value,text] of entries){const opt=element('option',text);opt.value=value;select.append(opt)}
     select.value=value;field(form,title,select);return select;
   }
-  const vendor=dropdown('setup-tool',Object.keys(providers).map(name=>[name,name]),tool(),'AI 工具');
+  const vendor=dropdown('setup-tool',Object.keys(providers).map(name=>[name,name]),tool(),'AI 引擎');
   const mode=dropdown('setup-mode',[['key','API key'],['login','账号登录']],state.mode||'key','授权方式');
   const credentials=element('div');form.append(credentials);
   const hint=element('small');hint.id='credential-hint';
@@ -203,7 +203,7 @@ function adapterForm() {
     event.preventDefault();
     if(!submit.disabled)go('checking');
   };
-  button('我还没有这些工具',()=>go('guide'),'link');
+  button('我还没有这些引擎',()=>go('guide'),'link');
 }
 function progress(next) {
   const bar=element('progress');bar.setAttribute('aria-label','正在处理');panel.append(bar);
@@ -212,7 +212,7 @@ function progress(next) {
 function draw(){
   const shell=document.querySelector('.app');
   const step=state.step,open=step!=='chat',name=tool();
-  shell.inert=open;layer.hidden=!open;reset.hidden=step==='welcome';
+  shell.inert=open;layer.hidden=!open;reset.hidden=step==='welcome'||step==='auth';
   document.documentElement.classList.toggle('setup-open',open);
   layer.replaceChildren();
   if(!open)return;
@@ -220,22 +220,20 @@ function draw(){
   layer.append(panel);
   if(step==='welcome'){
     mascot();panel.className='welcome';
-    panel.append(element('small','首次使用'));setupNavigation(step);
+
     heading('你好，我是 mobe','欢迎加入新世纪的agent网络。');
-    button('登录或注册',()=>go('auth'),'primary');
+    button('立即加入',()=>go('auth'),'primary');
   }else{
-    panel.append(element('small',['auth','register'].includes(step)?'浏览器授权 · 模拟':'首次使用 · 本机模拟'));
+    if(!['auth','register'].includes(step))panel.append(element('small','首次使用 · 本机模拟'));
     setupNavigation(step);
     switch(step){
       case 'auth':
-        heading('登录 mobe 账号','在浏览器中完成授权后，将自动返回 mobe。');
+        heading('登录 mobe 账号');
         button('使用示例账号登录',()=>go('initializing'),'primary');
-        button('注册示例账号',()=>go('register'));button('先回到 mobe',()=>go('waiting'),'link');break;
+        button('注册示例账号',()=>go('register'));button('重新开始',()=>{state={messages:state.messages};go('welcome')},'link');break;
       case 'register':
         heading('创建 mobe 账号','使用示例账号体验注册和授权。');
         button('注册并授权',()=>go('initializing'),'primary');break;
-      case 'waiting':
-        heading('等待登录完成','请回到授权页完成登录。');button('返回授权页',()=>go('auth'),'primary');break;
       case 'initializing':
         heading('正在准备当前设备','账号已登录。正在检查这台电脑的运行环境。');
         progress(()=>go(navigator.onLine?'tool':'deviceError'));break;
@@ -243,7 +241,7 @@ function draw(){
         heading('设备准备未完成','网络已断开。恢复连接后，可以重新检查设备。');button('重试',()=>go('initializing'),'primary');break;
       case 'tool': adapterForm();break;
       case 'guide':
-        heading('选择你的第一个工具','Pi 可以连接多种模型服务。准备好 Pi 后，回到这里继续。');
+        heading('从 Pi 开始使用 mobe','Pi 可以连接多种模型服务。准备好 Pi 后，回到这里继续。');
         button('从 Pi 开始',()=>go('piGuide',{tool:'Pi'}),'primary');break;
       case 'piGuide': {
         heading('准备 Pi','按下面的顺序完成准备，mobe 会保留当前进度。');
@@ -255,7 +253,7 @@ function draw(){
         button('已准备好，连接 Pi',()=>go('tool',{tool:'Pi'}),'primary');break;
       }
       case 'checking':
-        heading('正在连接 '+name,'正在检查工具和授权。');
+        heading('正在连接 '+name,'正在检查引擎和授权。');
         progress(()=>{go('chat');const status=element('div','已连接 '+name);status.id='first-toast';status.setAttribute('role','status');document.body.append(status);setTimeout(()=>status.remove(),2400)});break;
       default:return go('welcome');
     }
