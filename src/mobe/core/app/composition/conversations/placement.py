@@ -94,7 +94,26 @@ class OwnerHomePlacement:
     def read_spaces(self, fs: Any, authority: str) -> tuple[str, ...]:
         """Every owner-home space id of *authority* a reader takes the union of."""
 
-        return tuple(ref.space_id for ref in self._cell_spaces(fs).home_spaces(authority))
+        return self.participant_spaces(fs, (authority,))
+
+    def participant_spaces(self, fs: Any, owners: tuple[str, ...]) -> tuple[str, ...]:
+        """Find spaces whose declared owners and current members both match."""
+
+        participants = sorted(set(owners))
+        if len(participants) == 1:
+            return tuple(ref.space_id for ref in self._cell_spaces(fs).home_spaces(participants[0]))
+        if fs.author not in participants:
+            return ()
+        matches = []
+        for info in fs.spaces():
+            if info.name != "mobe-chat" or info.owner not in participants:
+                continue
+            metadata = fs.space_meta(info.space_id)
+            if metadata.get("kind") != "mobe-chat" or metadata.get("owners") != participants:
+                continue
+            if sorted(row.user for row in fs.members(info.space_id)) == participants:
+                matches.append(info.space_id)
+        return tuple(sorted(matches))
 
     def write_space(self, authority: str) -> str | None:
         """The owner-home space id records of *authority* are written to."""
