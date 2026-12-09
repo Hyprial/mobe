@@ -36,7 +36,7 @@ import pytest
 from mobe.core.domain.cells.kinds.org.network import binding as org_binding
 from mobe.core.domain.cells.kinds.org.network.policy import ACL_POLICY_DOC
 from mobe.core.domain.cells.kinds.org.network.tailnet.budget import JoinBudget
-from mobe.identity import ORG_META_DOC
+from mobe.identity import ORG_META_DOC, decode_invite
 from mobe.kernel import DaemonRequestError
 from tests.daemon.org_membership.invites.test_join_late_bodies import (
     INVITEE,
@@ -144,10 +144,17 @@ def _joined_with_held_bodies(
     tmp_path: Path, owner_org: OwnerOrg, gates: tuple[SyncGate, ...], **node: Any
 ) -> InviteeNode:
     invitee = InviteeNode(tmp_path, owner_org, gates=gates, **node)
-    invitee.runtime.facade.join(owner_org.directory_id)
-    invitee.runtime.facade.join(owner_org.acl_id)
-    for gate in gates:
-        assert gate.reached.wait(2.0)
+    try:
+        invitee.service._redeem_tailnet(decode_invite(owner_org.link))
+        invitee.runtime.facade.join(owner_org.directory_id)
+        invitee.runtime.facade.join(owner_org.acl_id)
+        for gate in gates:
+            assert gate.reached.wait(2.0)
+    except BaseException:
+        for gate in gates:
+            gate.open()
+        invitee.close()
+        raise
     return invitee
 
 

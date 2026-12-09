@@ -301,6 +301,7 @@ class ForwardingSidecarSupervisor(ForwardingOrgLeaveMixin):
         up_slots: Callable[[], tuple[str, ...]] | None = None,
         on_installed: Callable[[], object] | None = None,
         admission_source: Callable[[str, str, str], dict[str, object] | None] | None = None,
+        org_member_admitter: Callable[[str, str, str, str, str, str], str] | None = None,
     ) -> None:
         self._environ = dict(environ)
         self._event_log = event_log
@@ -332,6 +333,7 @@ class ForwardingSidecarSupervisor(ForwardingOrgLeaveMixin):
         self._up_slots = up_slots
         self._on_installed = on_installed
         self._admission_source = admission_source
+        self._org_member_admitter = org_member_admitter
         self._lock = threading.Lock()
         self._endpoints: ForwardingEndpoints | None = None
         self._failures: deque[float] = deque()
@@ -818,49 +820,36 @@ class ForwardingSidecarSupervisor(ForwardingOrgLeaveMixin):
 
         controller: Any | None = None
         try:
-            controller = self._controller_factory(self._launch_environ(), _exit)
-            if self._admission_source is not None:
-                controller.set_admission_description_source(self._admission_source)
+            if self._controller_factory is _environment_controller:
+                controller = ForwardingSidecarController.from_environment(
+                    self._launch_environ(), on_exit=_exit,
+                    admission_source=self._admission_source,
+                    org_member_admitter=self._org_member_admitter,
+                )
+            else:
+                controller = self._controller_factory(self._launch_environ(), _exit)
+                if self._admission_source is not None:
+                    controller.set_admission_description_source(self._admission_source)
+                if self._org_member_admitter is not None:
+                    controller.set_org_member_admitter(self._org_member_admitter)
             exposure_control = ExposureControl(controller)
             self._report_slots(controller)
             for exposure in self._desired_exposures():
-                # A single exposure the sidecar refuses is logged and skipped;
-                # it must not stop peer forwarding from starting.
                 try:
-                    exposure_control.expose(
-                        sidecar_exposure(exposure), admission=ADMISSION_KEYS, keys=()
-                    )
+                    exposure_control.expose(sidecar_exposure(exposure), admission=ADMISSION_KEYS, keys=())
                 except ForwardingSidecarError as error:
-                    self._event_log(
-                        "error",
-                        "network.exposure.rejected",
-                        port=exposure.get("port"),
-                        detail=str(error)[:500],
-                    )
+                    self._event_log("error", "network.exposure.rejected", port=exposure.get("port"), detail=str(error)[:500])
             try:
                 mobile_desired = self._desired_mobile_exposure()
             except Exception as error:
-                self._event_log(
-                    "warn",
-                    "network.mobile_exposure.resolve_failed",
-                    errorType=type(error).__name__,
-                    detail=str(error)[:500],
-                )
+                self._event_log("warn", "network.mobile_exposure.resolve_failed", errorType=type(error).__name__, detail=str(error)[:500])
                 mobile_desired = None
-            if (
-                mobile_desired is not None
-                and getattr(controller, "mobile_expose_capable", False) is True
-            ):
+            if mobile_desired is not None and getattr(controller, "mobile_expose_capable", False) is True:
                 mobile_port, mobile_target = mobile_desired
                 try:
                     controller.mobile_expose(mobile_port, mobile_target)
                 except ForwardingSidecarError as error:
-                    self._event_log(
-                        "warn",
-                        "network.mobile_exposure.rejected",
-                        port=mobile_port,
-                        detail=str(error)[:500],
-                    )
+                    self._event_log("warn", "network.mobile_exposure.rejected", port=mobile_port, detail=str(error)[:500])
         except Exception as error:  # noqa: BLE001 - visible no-fallback path
             if controller is not None:
                 try:

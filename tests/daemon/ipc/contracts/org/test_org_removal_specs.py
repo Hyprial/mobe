@@ -187,6 +187,7 @@ def test_each_removal_handler_forwards_to_its_ipc_entry(
 
 def test_batch_one_declarations_keep_the_real_error_codes() -> None:
     specs = {spec.name: spec for spec, *_ in ORG_BINDINGS}
+    assert "MEMBER_CONFLICT" in {error.code for error in specs["org.execute"].errors}
     assert {
         "LAST_AUTHORITY_REFUSED",
         "SELF_REVOKE_REFUSED",

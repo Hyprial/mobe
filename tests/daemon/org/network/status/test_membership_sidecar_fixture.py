@@ -99,11 +99,11 @@ def test_announce_and_revoke_replay_before_revision_check():
 def test_invite_binding_and_repin_guards():
     sidecar, params = initialized()
     invite = sidecar.membership_request("invite-create", {
-        "operationId": "invite", "tailnetId": "org", "owner": "carol@example",
+        "operationId": "invite", "tailnetId": "org", "spaceId": "org",
         "expiresAtMs": sidecar.now_ms + 3600000,
     })["invite"]
-    assert set(invite) == {"version", "tailnetId", "authority", "inviteId", "token", "owner", "expiresAtMs"}
-    assert invite["version"] == 2
+    assert set(invite) == {"version", "tailnetId", "authority", "inviteId", "token", "expiresAtMs"}
+    assert invite["version"] == 3
     assert len(invite["token"]) == 43
     carol = sidecar.for_device("carol@example", "node-c")
     request = {"operationId": "redeem", "invite": invite}

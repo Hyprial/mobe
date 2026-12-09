@@ -13,7 +13,7 @@ describe('J5 scenarios now feed the shared organization domain', () => {
   it.each(['unavailable', 'failure'] as const)('does not fabricate state for %s actions', async plan => {
     const { gateway, dispatch, get } = harness(plan); const before = get();
     expect((await gateway.createOrg('design')).kind).toBe(plan === 'failure' ? 'failed' : 'unavailable');
-    expect((await gateway.createInvite('preview-linked-org', 'person@example.invalid')).kind).toBe(plan === 'failure' ? 'failed' : 'unavailable');
+    expect((await gateway.createInvite('preview-linked-org')).kind).toBe(plan === 'failure' ? 'failed' : 'unavailable');
     expect((await gateway.joinByLink('preview-code', () => undefined)).kind).toBe(plan === 'failure' ? 'failed' : 'unavailable');
     expect(get()).toBe(before); expect(dispatch).not.toHaveBeenCalled();
   });
@@ -28,7 +28,7 @@ describe('J5 scenarios now feed the shared organization domain', () => {
     const fetch = vi.fn(); vi.stubGlobal('fetch', fetch);
     try {
       const { gateway, dispatch } = harness('success');
-      expect((await gateway.createInvite('preview-linked-org', 'person@example.invalid')).kind).toBe('ok');
+      expect((await gateway.createInvite('preview-linked-org')).kind).toBe('ok');
       const progress = vi.fn(); expect((await gateway.joinByLink('preview-code', progress)).kind).toBe('ok');
       expect(progress.mock.calls.flat()).toEqual(['connect','join','register','peers']);
       expect(dispatch).toHaveBeenCalledWith({ type: 'org-invite' });

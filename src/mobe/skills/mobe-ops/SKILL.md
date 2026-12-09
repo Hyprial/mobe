@@ -138,9 +138,9 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
 - 组织网络：`mobe org create <org>` 建组织。客户端超时后用同名命令重试。daemon 会按创建者专属 intent 恢复，不会重复建 space。
   只有显式 `creating` / `partial` 状态表示创建未完成。生命周期标记缺失、缺少 state 或 JSON 损坏时按 ACL 绑定回退：有绑定为 `legacy-active`，无绑定为 `partial`。JSON 损坏、未知状态及无效/内容未到达的设备行会出现在 `org network --json` 的 `dataProblems` 与 doctor 警告中；设备行问题不阻断同一空间的其它有效设备。
   设备发布失败时，create 输出 `published:false`、`ok:false` 并退出 1，可同名重试。`org network` 的不可用原因是 `creating`、`partial` 或 `policy-denied`。
-  `mobe org repair [org]` 默认只读列出不完整创建。显式 `--apply` 才恢复当前 owner 的候选。不得用生产运行做测试。`mobe org invite <org> --user <u>` 生成 `mobe://join#v2…` 长邀请链接
-  （另附可复制的 `mobe org join '<链接>'`；托管短链服务已退役，不再生成短链，
-  `--json` 不再包含 `short` / `shortLinkReason`；链接含连接凭据，私发勿贴群，只发给被邀请人）；
+  `mobe org repair [org]` 默认只读列出不完整创建。显式 `--apply` 才恢复当前 owner 的候选。不得用生产运行做测试。`mobe org invite <org>` 生成不绑定特定受邀人的 `mobe://join#v3…` 长邀请链接
+  （另附可复制的 `mobe org join '<链接>'`；不再接受 `--user`，`--json` 不包含 `user` / `member` / `aclMember`；托管短链服务已退役，不再生成短链，
+  `--json` 也不再包含 `short` / `shortLinkReason`；链接含连接凭据，私发勿贴群，只发给被邀请人）；
   把邀请链接私发给对方，由对方用 `mobe org join <链接|->` 加入。
   用 `org list`、`org network [<org>]` 查看状态。退出后要重新加入时使用显式邀请链接，
   `org join` 成功后清除本机退出记录。
@@ -159,7 +159,7 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
   设备 key 在 `mobe login` 时生成；
   `mobe doctor` 的 `tailcat-sidecar`、`device-key` 两项缺失时为 warn，存在但无效时为 fail。
 - Tailnet 升级：daemon 与边车须同时升级到 stdio v7（跨机器的边车间控制协议仍为 v1，同机 daemon 与边车须同批升级），维护窗口先升级固定 authority；
-  不支持混合版本或自动选举。旧邀请返回 `INVITE_VERSION_UNSUPPORTED`，须重新签发 v2。
+  不支持混合版本或自动选举。旧邀请（含 v1 及带受邀人的 v2）会被拒绝，须重新签发 v3。
   成员表只由边车维护；Directory 是发布副本，不是准入来源。一次性离线迁移遇到
   `MIGRATION_AUTHORITY_MISSING` 时补齐明确的 owner 设备 pin，禁止任意选择设备（0.5.5.1.1）：
   先 `mobe org migration-status --json` 看每个 org space 的 pin/回执/accepted-rejected-dropped/

@@ -251,6 +251,8 @@
 | KP-341 | `test_concurrent_first_service_calls_construct_and_close_exactly_one_manager` 稳定红「进程内仍有 `service-connect-scheduler` 存活线程」：同一 worker 先跑的启动失败用例漏了一个 scheduler 线程（`_build_service_manager` 在 try 之外调 `_grant_source()`） | 已修复（0.5.5.5 发版前；产品先取 grant source 再起 scheduler，测试只看本用例自己的线程） |
 | KP-342 | `test_confirming_a_member_whose_exit_was_handled_is_answered_at_once` 偶发 `record.process` 仍为 `ProcessOwner`：用例只做 50 次无间隔 reconcile，负载下退出还没被观察到就停了 | 已修复（0.5.5.5 发版前，只改测试：带 5 s 期限和短暂 sleep 等到退出处理完成） |
 | KP-360 | Tailcat closecheck 子测试 `TestPublicServerCloseRelayRestart/restored-no-rogue` 偶发 `stopped relay still listening` | 不修，待观察（非 org 离开改动引入：两点测试二进制逐字节相同，复现率都是 1/10；原因未证明） |
+| KP-365 | 已加入组织的用户在第二台设备上兑换 v3 邀请时收到 `MEMBER_CONFLICT` | 发版后增加已有设备担保 |
+| KP-366 | v2、v3 组织邀请链接携带服务端长期传输 PSK；v3 不限接收人，转发扩大影响 | 发版后改用收件箱交付，并逐项验证控制操作的传输 peer 绑定 |
 | KP-380 | Python 会话 host `--port 0` 可能分到 Fetch 规范的 bad port（6665–6669、6697、10080 等），浏览器拒连，GUI 打不开 | 待修（0.5.5.5 发版后开 PR；bad-port 表与 Contract Mock 同一来源） |
 | KP-309 | Codex 交互成员终端被杀、成员代数变化后，旧载体零间隔重复 `inbox-watch` register（实测 36 s 约 3.8 万行）；随后 stop 报 `HARNESS_IO_FAILED`、start 报 `TERMINAL_STILL_FINISHING`，成员无法重启 | a、b 已随 #518 合入 dev；c 已定位到 `keep` 保留的终端，修复覆盖新启动的 Codex 成员 |
 | KP-310 | codex-cli 0.171 一轮后在 native 根写 `session_index.jsonl` 与 `.lock`，不在允许清单，Codex 成员再次启动被拒 `AGENT_HOME_ACCESS_FAILED` | 已修复（#516，2026-12-09 合入 dev） |
@@ -3376,6 +3378,34 @@
 - 决定：修（owner 2026-12-09，进 0.5.5.5）。`PacGraphStore.active_graph_ids()` 在 SQL 中只取已激活且未关闭的图（与 tick 时钟任务同一谓词，`tick_clock_jobs` 改为复用它），`FilePacJournal.snapshots()` 只对这些图快照；`snapshot()` 公共契约不变，开放图的快照逐字节不变。不加缓存、不拆池：修后单次成本随开放图数增长（线上 42 张约 2 s），worker 占用回到秒级，FIFO 能正常推进，因此不另做池隔离。
 - 依据：#523 的线上证据与独立进程计时；测试 `tests/biz/routines/actors/test_routine_pac_journal.py::test_file_pac_journal_snapshots_only_open_activated_graphs`（2 张开放图 + 1 张未激活 + 40 张已关闭：修前 `_structure` / `_requests_and_counts` 各 43 次，修后各 2 次，快照与直接 `snapshot()` 相等）。线上修后实测：UNKNOWN（发版部署后复核队列是否排空）。
 - 负责人：PAC routine 源修复（#528，分支 `fix/pac-journal-snapshot-closed-graphs`）。
+
+## KP-365 已有成员的第二台设备不能用一次性链接加入
+
+- 现象与影响：v3 邀请在首次兑换时绑定 authority 握手认证的派生客户端公钥。新设备自报的用户名已在目标组织的目录、ACL 或角色表中时，准入返回 `MEMBER_CONFLICT`。根组织还检查 Tailcat 成员表。子组织允许父成员使用已绑定的原设备加入。
+- 规避：已有设备可继续使用。目前没有保留原成员资格并授权第二台设备的操作。离开或移除会改变成员资格，不能用来给现有成员增加设备。
+- 残留风险：传输只认证设备密钥，用户名由设备自报。一个尚未加入的 uid 可能被抢先登记；旧版同样缺少 uid 持有证明。
+- 决定与依据：0.5.5.5 的准入优先保护已有成员及其角色；发版后增加由已入组设备担保新设备的流程。负责人：org-cell 维护线（2026-12-09）。
+
+## KP-366 一次性组织邀请携带服务端长期传输 PSK
+
+v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tailcat 地址，其中包含 WireGuard 预共享密钥（PSK）。PSK 随服务端设备的密钥文件生成，使用同一份设备材料的组织共享它。链接到期、兑换、移除成员或普通重启后，该 PSK 仍然有效。目前没有经验证的运维轮换流程。v2 的接收人检查发生在兑换时，收件人此前已可读取地址；v3 不限接收人，转发还会扩大能抢先兑换的设备范围。
+
+下表为源码核对结果。假设非成员持有完整可用的地址，并以自己的设备密钥建立连接。
+
+| 入口 | 非成员的可达范围与准入边界 |
+|---|---|
+| Tailcat 隧道和 membership 控制监听 | 可以建立隧道并到达控制监听。远程管理操作受方法白名单限制。 |
+| 邀请兑换 | 非成员可以提交兑换。加入仍需通过邀请有效期、一次性消费、设备绑定及组织准入检查。 |
+| 名单读取、成员通告、成员撤销 | 常规路径核对名单和设备身份；关闭状态另有名单同步路径，撤销还涉及回执。各控制分支的传输 peer 绑定仍待逐项主动验证。 |
+| 组织准入描述和离开通知 | 服务端核对活动成员与其已绑定的传输 peer。 |
+| Zenoh / OrgFS 和普通服务暴露 | 数据通道和 `allow` 服务检查活动名单；`keys` 服务再检查显式公钥。显式 `any` 服务可由非成员到达，后续访问取决于目标服务自身的鉴权。 |
+| 移动设备入口 | 启用时可到达 hello 与配对入口；受保护的 RPC 另查配对授权、绑定 bearer 和隧道身份。 |
+| 本机管理 IPC | 持有远端邀请不会使本机管理监听对外开放。 |
+
+- 规避：通过私密渠道把链接交给预期加入者，避免放入公开讨论、工单或日志。发生误发时，按长期设备传输凭据泄漏处理；等待邀请到期无法撤回已经分发的 PSK。
+- 决定：0.5.5.5 按计划交付 P1。发版后改用收件箱方案，使邀请链接不再携带 PSK；在隔离环境逐个主动验证 membership 控制分支的传输 peer 绑定，覆盖拒绝、回执及关闭状态。
+- 依据：v2、v3 邀请编码、sidecar 密钥加载、Tailcat 地址序列化与各入口准入逻辑的源码审查。三设备 E2E 已验证一次性兑换；控制分支的主动验证仍待完成。
+- 负责人：org-cell 维护线（2026-12-09）。
 
 ## KP-400 Codex 载体在途投递测试未在 2 秒内开始回合
 

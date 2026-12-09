@@ -26,7 +26,7 @@ _REQUESTS = (
     ("org.create", {"org": _ORG}),
     ("org.repair", {"org": _ORG}),
     ("org.repair", {"apply": True}),
-    ("org.invite", {"org": _ORG, "user": "user:bob@example.test"}),
+    ("org.invite", {"org": _ORG}),
     ("org.execute", {}),
     ("org.join", {}),
     ("org.leave", {"org": _ORG}),
@@ -54,10 +54,9 @@ def _join_link() -> str:
         workflow_sha256=hashlib.sha256(workflow.encode()).hexdigest(),
         expires_at=expires.isoformat(),
         tailnet={
-            'version': 2,
+            'version': 3,
             'tailnetId': space_id,
             'inviteId': 'fixture-invite',
-            'owner': 'alice',
             'token': 't' * 43,
             'expiresAtMs': int(expires.timestamp() * 1000),
             'authority': {

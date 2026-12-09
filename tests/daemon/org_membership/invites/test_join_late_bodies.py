@@ -311,11 +311,12 @@ class OwnerOrg:
         created = self.service.create(ORG)
         self.directory_id = created["spaceId"]
         self.acl_id = created["aclSpaceId"]
-        self.link = self.service.invite(ORG, INVITEE)["link"]
+        self.membership.grant_spaces_on_redeem(self.runtime.facade)
+        self.link = self.service.invite(ORG)["link"]
 
     def create_sub_org(self, name: str = SUB_ORG) -> dict[str, str]:
         created = self.service.create(name, parent=ORG)
-        link = self.service.invite(name, INVITEE)["link"]
+        link = self.service.invite(name)["link"]
         return {
             "org": name,
             "directory_id": created["spaceId"],
@@ -338,6 +339,7 @@ class InviteeNode:
         owner: OwnerOrg,
         *,
         node: str = "node-joiner",
+        username: str = INVITEE,
         gates: tuple[SyncGate, ...] = (),
         join_timeout_seconds: float = 30.0,
     ) -> None:
@@ -348,7 +350,7 @@ class InviteeNode:
         self.runtime = OrgFsRuntime(
             root / f"{node}-state",
             node_id=node,
-            author=f"user:{INVITEE}",
+            author=f"user:{username}",
             actor_host=self.actor_hosts.host_for("orgfs"),
         )
         session = owner.network.add_node(node)
@@ -361,7 +363,7 @@ class InviteeNode:
             holder_candidates=lambda: owner.network.peers_of(node),
             observe_supplier_online=owner.network.observe_for(node),
         )
-        self.membership = owner.membership.for_device(INVITEE, node)
+        self.membership = owner.membership.for_device(username, node)
         self.runtime.bind_device_owner_hint(TailnetDeviceOwners(
             lambda: self.membership.membership_request("membership-status", {}), ttl=0,
         ))
@@ -373,7 +375,7 @@ class InviteeNode:
         )
         self.app = SimpleNamespace(
             mobe_home=self.home,
-            owner=INVITEE,
+            owner=username,
             node_id=node,
             _actor_hosts=self.actor_hosts,
             _log=lambda *_a, **_k: None,
@@ -618,7 +620,7 @@ def test_partial_join_survives_actor_reclamation(
         assert device_mismatch.value.code == "INVITE_CONSUMED"
         write_device_record(invitee.home, device)
 
-        legacy = owner_org.service.invite(ORG, INVITEE)["link"]
+        legacy = owner_org.service.invite(ORG)["link"]
         legacy_token = decode_invite(legacy).token
         invitee.service._join_tokens.consume(hashlib.sha256(legacy_token.encode()).hexdigest())
         with pytest.raises(DaemonRequestError) as legacy_replay:
@@ -708,9 +710,9 @@ def test_legacy_org_without_org_meta_does_not_wait_or_fail(
     """Legitimate unknown-doc (legacy org without directory/org.json) never waits or fails (GUARD)."""
 
     owner_org.runtime.facade.remove(owner_org.directory_id, ORG_META_DOC)
-    cli_link = owner_org.service.invite(ORG, INVITEE)["link"]
+    cli_link = owner_org.service.invite(ORG)["link"]
     invitee_ipc = InviteeNode(tmp_path, owner_org, node="node-legacy-ipc")
-    invitee_cli = InviteeNode(tmp_path, owner_org, node="node-legacy-cli")
+    invitee_cli = InviteeNode(tmp_path, owner_org, node="node-legacy-cli", username="second@example")
     try:
         awaited_spaces: list[str] = []
         original_await = invitee_ipc.runtime.await_content

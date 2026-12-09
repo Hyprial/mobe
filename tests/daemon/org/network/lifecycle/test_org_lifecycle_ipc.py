@@ -36,7 +36,6 @@ from tests.daemon.org.cell_actor.test_org_cell_actor import (
     ALICE_DEVICE_UID,
     ALICE_OWNER,
     ALICE_UID,
-    BOB_OWNER,
     _OrgApp,
 )
 
@@ -90,7 +89,7 @@ def test_never_created_org_cell_is_not_backfilled(app: _OrgApp) -> None:
     org_cell_actors(app).for_org(ORG).roster()
     assert _org_cell(app, space_id) is None
     with pytest.raises(DaemonRequestError) as refused:
-        ipc_org_invite(app, {"org": ORG, "user": f"user:{BOB_OWNER}"})
+        ipc_org_invite(app, {"org": ORG})
     assert refused.value.code == "ORG_CELL_UNBOUND"
     assert _org_cell(app, space_id) is None
 
@@ -98,10 +97,7 @@ def test_never_created_org_cell_is_not_backfilled(app: _OrgApp) -> None:
 def test_unbound_error_keeps_its_code_on_the_wire(app: _OrgApp) -> None:
     _legacy_org(app)
 
-    assert (
-        _wire_code(app, "org.invite", {"org": ORG, "user": f"user:{BOB_OWNER}"})
-        == "ORG_CELL_UNBOUND"
-    )
+    assert _wire_code(app, "org.invite", {"org": ORG}) == "ORG_CELL_UNBOUND"
 
 
 def test_deletion_errors_keep_their_codes_on_the_wire(app: _OrgApp) -> None:

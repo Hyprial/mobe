@@ -6481,7 +6481,7 @@
     "kind": "success",
     "name": "bootstrap-complete",
     "params": {
-     "link": "mobe-invite:v2:eyJhY2xTcGFjZUlkIjoic3BhY2UtbW9iZS1kZXYtYWNsIiwiZXhwaXJlc0F0IjoiOTk5OS0wMS0wMVQwMDowMDowMFoiLCJpbnZpdGVyIjoiYWxpY2UiLCJpbnZpdGVyQWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImludml0ZXJEZXZpY2UiOiJub2RlLWF1dGhvcml0eSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2Iiwic3BhY2VJZCI6InNwYWNlLW1vYmUtZGV2IiwidGFpbG5ldCI6eyJhdXRob3JpdHkiOnsiYWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImNvbnRyb2xQb3J0Ijo3NDQ4LCJkZXZpY2VJZCI6Im5vZGUtYXV0aG9yaXR5IiwibWFzdGVyUHVibGljIjoibm9kZWtleToxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwib3duZXIiOiJhbGljZSIsInNlcnZlclB1YmxpYyI6Im5vZGVrZXk6MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMiJ9LCJleHBpcmVzQXRNcyI6MjUzMzcwNzY0ODAwMDAwLCJpbnZpdGVJZCI6Imludml0ZS1leGFtcGxlIiwib3duZXIiOiJib2IiLCJ0YWlsbmV0SWQiOiJzcGFjZS1tb2JlLWRldiIsInRva2VuIjoic3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3NzcyIsInZlcnNpb24iOjJ9LCJ0b2tlbiI6InN5bnRoZXRpYy1leGFtcGxlIiwid29ya2Zsb3dTaGEyNTYiOiJmNWZmNzQ1MDkyNTMxNjUyNTZiMzllMDlkYTJiNmFhZWM3NWFmOTJlNzRlZWQ4NzZlOTEzYTE4YTgyMTY5MmRjIiwid29ya2Zsb3dZYW1sIjoic3RlcHM6XG4tIGtpbmQ6IGNvbm5lY3QtaW52aXRlclxuLSBraW5kOiBqb2luLW9yZ1xuLSBraW5kOiByZWdpc3Rlci1kZXZpY2Vcbi0ga2luZDogY29ubmVjdC1tZW1iZXJzXG52ZXJzaW9uOiAxXG4ifQ"
+     "link": "mobe-invite:v3:eyJhY2xTcGFjZUlkIjoic3BhY2UtbW9iZS1kZXYtYWNsIiwiZXhwaXJlc0F0IjoiOTk5OS0wMS0wMVQwMDowMDowMFoiLCJpbnZpdGVyIjoiYWxpY2UiLCJpbnZpdGVyQWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImludml0ZXJEZXZpY2UiOiJub2RlLWF1dGhvcml0eSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2Iiwic3BhY2VJZCI6InNwYWNlLW1vYmUtZGV2IiwidGFpbG5ldCI6eyJhdXRob3JpdHkiOnsiYWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImNvbnRyb2xQb3J0Ijo3NDQ4LCJkZXZpY2VJZCI6Im5vZGUtYXV0aG9yaXR5IiwibWFzdGVyUHVibGljIjoibm9kZWtleToxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwib3duZXIiOiJhbGljZSIsInNlcnZlclB1YmxpYyI6Im5vZGVrZXk6MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMiJ9LCJleHBpcmVzQXRNcyI6MjUzMzcwNzY0ODAwMDAwLCJpbnZpdGVJZCI6Imludml0ZS1leGFtcGxlIiwidGFpbG5ldElkIjoic3BhY2UtbW9iZS1kZXYiLCJ0b2tlbiI6InNzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3MiLCJ2ZXJzaW9uIjozfSwidG9rZW4iOiJzeW50aGV0aWMtZXhhbXBsZSIsIndvcmtmbG93U2hhMjU2IjoiZjVmZjc0NTA5MjUzMTY1MjU2YjM5ZTA5ZGEyYjZhYWVjNzVhZjkyZTc0ZWVkODc2ZTkxM2ExOGE4MjE2OTJkYyIsIndvcmtmbG93WWFtbCI6InN0ZXBzOlxuLSBraW5kOiBjb25uZWN0LWludml0ZXJcbi0ga2luZDogam9pbi1vcmdcbi0ga2luZDogcmVnaXN0ZXItZGV2aWNlXG4tIGtpbmQ6IGNvbm5lY3QtbWVtYmVyc1xudmVyc2lvbjogMVxuIn0"
     },
     "result": {
      "org": "group-mobe-dev",
@@ -6531,7 +6531,7 @@
     "kind": "domain-error",
     "name": "expired-invite",
     "params": {
-     "link": "mobe-invite:v2:eyJhY2xTcGFjZUlkIjoic3BhY2UtbW9iZS1kZXYtYWNsIiwiZXhwaXJlc0F0IjoiMjAwMC0wMS0wMVQwMDowMDowMFoiLCJpbnZpdGVyIjoiYWxpY2UiLCJpbnZpdGVyQWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImludml0ZXJEZXZpY2UiOiJub2RlLWF1dGhvcml0eSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2Iiwic3BhY2VJZCI6InNwYWNlLW1vYmUtZGV2IiwidGFpbG5ldCI6eyJhdXRob3JpdHkiOnsiYWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImNvbnRyb2xQb3J0Ijo3NDQ4LCJkZXZpY2VJZCI6Im5vZGUtYXV0aG9yaXR5IiwibWFzdGVyUHVibGljIjoibm9kZWtleToxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwib3duZXIiOiJhbGljZSIsInNlcnZlclB1YmxpYyI6Im5vZGVrZXk6MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMiJ9LCJleHBpcmVzQXRNcyI6OTQ2Njg0ODAwMDAwLCJpbnZpdGVJZCI6Imludml0ZS1leGFtcGxlIiwib3duZXIiOiJib2IiLCJ0YWlsbmV0SWQiOiJzcGFjZS1tb2JlLWRldiIsInRva2VuIjoic3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3NzcyIsInZlcnNpb24iOjJ9LCJ0b2tlbiI6InN5bnRoZXRpYy1leGFtcGxlIiwid29ya2Zsb3dTaGEyNTYiOiJmNWZmNzQ1MDkyNTMxNjUyNTZiMzllMDlkYTJiNmFhZWM3NWFmOTJlNzRlZWQ4NzZlOTEzYTE4YTgyMTY5MmRjIiwid29ya2Zsb3dZYW1sIjoic3RlcHM6XG4tIGtpbmQ6IGNvbm5lY3QtaW52aXRlclxuLSBraW5kOiBqb2luLW9yZ1xuLSBraW5kOiByZWdpc3Rlci1kZXZpY2Vcbi0ga2luZDogY29ubmVjdC1tZW1iZXJzXG52ZXJzaW9uOiAxXG4ifQ"
+     "link": "mobe-invite:v3:eyJhY2xTcGFjZUlkIjoic3BhY2UtbW9iZS1kZXYtYWNsIiwiZXhwaXJlc0F0IjoiMjAwMC0wMS0wMVQwMDowMDowMFoiLCJpbnZpdGVyIjoiYWxpY2UiLCJpbnZpdGVyQWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImludml0ZXJEZXZpY2UiOiJub2RlLWF1dGhvcml0eSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2Iiwic3BhY2VJZCI6InNwYWNlLW1vYmUtZGV2IiwidGFpbG5ldCI6eyJhdXRob3JpdHkiOnsiYWRkcmVzcyI6InRjcDovLzEyNy4wLjAuMTo3NDQ3I3N5bnRoZXRpYyIsImNvbnRyb2xQb3J0Ijo3NDQ4LCJkZXZpY2VJZCI6Im5vZGUtYXV0aG9yaXR5IiwibWFzdGVyUHVibGljIjoibm9kZWtleToxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwib3duZXIiOiJhbGljZSIsInNlcnZlclB1YmxpYyI6Im5vZGVrZXk6MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMiJ9LCJleHBpcmVzQXRNcyI6OTQ2Njg0ODAwMDAwLCJpbnZpdGVJZCI6Imludml0ZS1leGFtcGxlIiwidGFpbG5ldElkIjoic3BhY2UtbW9iZS1kZXYiLCJ0b2tlbiI6InNzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3MiLCJ2ZXJzaW9uIjozfSwidG9rZW4iOiJzeW50aGV0aWMtZXhhbXBsZSIsIndvcmtmbG93U2hhMjU2IjoiZjVmZjc0NTA5MjUzMTY1MjU2YjM5ZTA5ZGEyYjZhYWVjNzVhZjkyZTc0ZWVkODc2ZTkxM2ExOGE4MjE2OTJkYyIsIndvcmtmbG93WWFtbCI6InN0ZXBzOlxuLSBraW5kOiBjb25uZWN0LWludml0ZXJcbi0ga2luZDogam9pbi1vcmdcbi0ga2luZDogcmVnaXN0ZXItZGV2aWNlXG4tIGtpbmQ6IGNvbm5lY3QtbWVtYmVyc1xudmVyc2lvbjogMVxuIn0"
     }
    }
   ],
@@ -6677,58 +6677,34 @@
   ],
   "org.invite": [
    {
-    "description": "one invite with the https, deep-link and token forms",
+    "description": "one recipient-free invitation with its join command",
     "kind": "success",
     "name": "invite-created",
     "params": {
-     "org": "group-mobe-dev",
-     "user": "user:bob@example"
+     "org": "group-mobe-dev"
     },
     "result": {
-     "aclMember": {
-      "mode": "ro",
-      "spaceId": "space-mobe-dev-acl",
-      "user": "user:bob@example"
-     },
      "aclSpaceId": "space-mobe-dev-acl",
-     "command": "mobe org join 'mobe://join#v2.example-payload'",
-     "deepLink": "mobe://join#v2.example-payload",
+     "command": "mobe org join 'mobe://join#v3.example-payload'",
+     "deepLink": "mobe://join#v3.example-payload",
      "expiresAt": "2026-11-02T10:30:00Z",
-     "invite": "mobe-invite:v2:example-payload",
-     "link": "mobe://join#v2.example-payload",
-     "member": {
-      "mode": "rw",
-      "spaceId": "space-mobe-dev",
-      "user": "user:bob@example"
-     },
+     "invite": "mobe-invite:v3:example-payload",
+     "link": "mobe://join#v3.example-payload",
      "org": "group-mobe-dev",
-     "spaceId": "space-mobe-dev",
-     "user": "user:bob@example"
+     "spaceId": "space-mobe-dev"
     }
    },
    {
-    "description": "user is required alongside org",
+    "description": "only the organization is accepted when issuing a link",
     "error": {
      "code": "INVALID_ARGUMENT",
-     "message": "user must be a non-empty string"
+     "message": "unexpected parameter: user"
     },
     "kind": "invalid-params",
-    "name": "user-missing",
-    "params": {
-     "org": "group-mobe-dev"
-    }
-   },
-   {
-    "description": "a user:<owner> URI may not carry another colon",
-    "error": {
-     "code": "INVALID_ARGUMENT",
-     "message": "user identity owner must not contain ':'"
-    },
-    "kind": "semantic-param-error",
-    "name": "user-not-a-user-uri",
+    "name": "recipient-field-rejected",
     "params": {
      "org": "group-mobe-dev",
-     "user": "a:b"
+     "user": "user:bob@example"
     }
    },
    {
@@ -6740,8 +6716,7 @@
     "kind": "domain-error",
     "name": "policy-denies-missing-org",
     "params": {
-     "org": "group-missing",
-     "user": "user:bob@example"
+     "org": "group-missing"
     }
    },
    {
@@ -6753,8 +6728,7 @@
     "kind": "domain-error",
     "name": "address-not-written",
     "params": {
-     "org": "group-mobe-dev",
-     "user": "user:bob@example"
+     "org": "group-mobe-dev"
     }
    }
   ],
@@ -6764,7 +6738,7 @@
     "kind": "success",
     "name": "all-steps-executed",
     "params": {
-     "link": "mobe://join#v2.example-payload"
+     "link": "mobe://join#v3.example-payload"
     },
     "result": {
      "org": "group-mobe-dev",
@@ -6812,7 +6786,7 @@
     "kind": "domain-error",
     "name": "malformed-link",
     "params": {
-     "link": "https://invite.example.org/wrong#v2.abc"
+     "link": "https://invite.example.org/wrong#v3.abc"
     }
    },
    {
@@ -6824,7 +6798,7 @@
     "kind": "domain-error",
     "name": "expired-link",
     "params": {
-     "link": "mobe://join#v2.expired-payload"
+     "link": "mobe://join#v3.expired-payload"
     }
    },
    {
@@ -6839,7 +6813,7 @@
     "kind": "domain-error",
     "name": "holder-offline",
     "params": {
-     "link": "mobe://join#v2.example-payload"
+     "link": "mobe://join#v3.example-payload"
     }
    }
   ],
@@ -42667,7 +42641,12 @@
     {
      "code": "INVITE_INVALID",
      "dataSchema": null,
-     "description": "the invitation is invalid for the signed-in user"
+     "description": "the invitation is invalid or was issued with a recipient on v2"
+    },
+    {
+     "code": "MEMBER_CONFLICT",
+     "dataSchema": null,
+     "description": "the claimed user already belongs to the organization"
     },
     {
      "code": "INVITE_CONSUMED",
@@ -43405,47 +43384,16 @@
      "org": {
       "minLength": 1,
       "type": "string"
-     },
-     "user": {
-      "minLength": 1,
-      "type": "string"
      }
     },
     "required": [
-     "org",
-     "user"
+     "org"
     ],
     "type": "object"
    },
    "resultSchema": {
     "additionalProperties": false,
     "properties": {
-     "aclMember": {
-      "additionalProperties": false,
-      "properties": {
-       "mode": {
-        "enum": [
-         "ro",
-         "rw"
-        ],
-        "type": "string"
-       },
-       "spaceId": {
-        "minLength": 1,
-        "type": "string"
-       },
-       "user": {
-        "minLength": 1,
-        "type": "string"
-       }
-      },
-      "required": [
-       "spaceId",
-       "user",
-       "mode"
-      ],
-      "type": "object"
-     },
      "aclSpaceId": {
       "minLength": 1,
       "type": "string"
@@ -43470,41 +43418,11 @@
       "minLength": 1,
       "type": "string"
      },
-     "member": {
-      "additionalProperties": false,
-      "properties": {
-       "mode": {
-        "enum": [
-         "ro",
-         "rw"
-        ],
-        "type": "string"
-       },
-       "spaceId": {
-        "minLength": 1,
-        "type": "string"
-       },
-       "user": {
-        "minLength": 1,
-        "type": "string"
-       }
-      },
-      "required": [
-       "spaceId",
-       "user",
-       "mode"
-      ],
-      "type": "object"
-     },
      "org": {
       "minLength": 1,
       "type": "string"
      },
      "spaceId": {
-      "minLength": 1,
-      "type": "string"
-     },
-     "user": {
       "minLength": 1,
       "type": "string"
      }
@@ -43513,14 +43431,11 @@
      "org",
      "spaceId",
      "aclSpaceId",
-     "user",
      "link",
      "deepLink",
      "command",
      "invite",
-     "expiresAt",
-     "member",
-     "aclMember"
+     "expiresAt"
     ],
     "type": "object"
    },
@@ -43573,7 +43488,12 @@
     {
      "code": "INVITE_INVALID",
      "dataSchema": null,
-     "description": "the invitation is invalid for the signed-in user"
+     "description": "the invitation is invalid or was issued with a recipient on v2"
+    },
+    {
+     "code": "MEMBER_CONFLICT",
+     "dataSchema": null,
+     "description": "the claimed user already belongs to the organization"
     },
     {
      "code": "INVITE_CONSUMED",

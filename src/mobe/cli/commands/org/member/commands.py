@@ -27,12 +27,9 @@ def _read_link_argument(link: str) -> str:
 
 def org_invite(
     org: str = typer.Argument(..., help="Organization name."),
-    user: str = typer.Option(
-        ..., "--user", help="Username to invite (directory rw, ACL ro)."
-    ),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
-    """Invite one user and print the invite link (§5.1).
+    """Create a recipient-free org invite link and print it (§5.1).
 
     The link is a secret; ``--json`` passes the daemon fields through.
     """
@@ -50,7 +47,7 @@ def org_invite(
         services = get_services()
         result = services.runtime.request(
             "org.invite",
-            {"org": _validated_org(org), "user": user},
+            {"org": _validated_org(org)},
         )
         if not isinstance(result, dict) or not isinstance(result.get("link"), str):
             raise services.CliError(
@@ -61,8 +58,8 @@ def org_invite(
     services.runtime.execute(operation, json_output=json_output)
 
 def _org_join_via_ipc(method: str, link: str, *, json_output: bool) -> None:
-    """Body of ``org join``: every link form — https URL, ``mobe://``
-    deep link, bare token, bare ``v1.`` — is passed through untouched;
+    """Body of ``org join``: every link form — ``mobe://`` deep link,
+    bare token, bare ``v3.`` — is passed through untouched;
     decoding is the daemon's job (§5.1)."""
     services = get_services()
 
@@ -90,8 +87,8 @@ def org_join(
     link: str = typer.Argument(
         ...,
         help=(
-            "The invite link — https URL, mobe:// deep link, bare token "
-            "or 'v1.<payload>' — or '-' to read it from stdin (keeps the "
+            "The invite link — mobe:// deep link, bare token "
+            "or 'v3.<payload>' — or '-' to read it from stdin (keeps the "
             "secret out of the shell history)."
         ),
     ),

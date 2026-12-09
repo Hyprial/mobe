@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -16,13 +17,20 @@ from threading import Event
 from typing import Any
 
 import pytest
+from tests.daemon.cells.runtime.cell_runtime_support import uid_for
+from tests.daemon.org.cell_actor.replica_support import link_replicas
+from tests.daemon.org.cell_actor.test_org_cell_actor import (
+    ALICE_DEVICE_UID,
+    BOB_DEVICE_UID,
+    _OrgApp,
+)
 from tests.support.tailnet_membership import confirm_ipc_removal
 
 from mobe.core.domain.cells.kinds.org.network.ipc import (
-    _request_service,
     ipc_org_create,
     ipc_org_delete,
     ipc_org_invite,
+    ipc_org_join,
     ipc_org_leave,
     ipc_org_network,
     ipc_org_remove,
@@ -117,52 +125,102 @@ def _member_modes(app: _App, name: str) -> dict[str, str]:
     }
 
 
-def test_invite_and_remove_sync_acl_membership_through_org_ipc(apps) -> None:
-    owner, _bob = apps
-    ipc_org_create(owner, {"org": "group-acme"})
-
-    ipc_org_invite(owner, {"org": "group-acme", "user": f"user:{BOB}"})
-
-    assert _member_modes(owner, "group-acme")[f"user:{BOB}"] == "rw"
-    assert _member_modes(owner, "group-acme-acl")[f"user:{BOB}"] == "ro"
-
-    removed = confirm_ipc_removal(ipc_org_remove, owner, {"org": "group-acme", "user": f"user:{BOB}"})
-    assert removed["phase"] == "complete"
-
-    assert f"user:{BOB}" not in _member_modes(owner, "group-acme")
-    assert f"user:{BOB}" not in _member_modes(owner, "group-acme-acl")
+def _seed_member(app: _App, created: dict[str, Any], user: str) -> None:
+    """Seed an existing historical member into the directory (rw) and ACL (ro) spaces."""
+    fs = app._runtime.facade
+    principal = f"user:{user}"
+    fs.invite(created["spaceId"], principal, "rw")
+    fs.invite(created["aclSpaceId"], principal, "ro")
 
 
-def test_org_invite_refuses_success_when_the_acl_write_fails(apps, monkeypatch) -> None:
-    owner, _bob = apps
-    created = ipc_org_create(owner, {"org": "group-acme"})
-    member = f"user:{BOB}"
-    fs = owner._runtime.facade
-    real_invite = fs.invite
-    writes = []
+@contextmanager
+def _redemption_pair(tmp_path: Path):
+    """Authority and joiner nodes wired with real v3 admission and replicated OrgFS."""
+    owner_rt = OrgFsRuntime(
+        tmp_path / "owner-state", node_id="node-a", author=f"user:{OWNER}"
+    )
+    bob_rt = OrgFsRuntime(
+        tmp_path / "bob-state", node_id="node-b", author=f"user:{BOB}"
+    )
+    owner = _OrgApp(
+        tmp_path,
+        owner=OWNER,
+        user_id=uid_for(f"user:{OWNER}"),
+        node_id="node-a",
+        device_uid=ALICE_DEVICE_UID,
+        runtime=owner_rt,
+    )
+    bob = _OrgApp(
+        tmp_path,
+        owner=BOB,
+        user_id=uid_for(f"user:{BOB}"),
+        node_id="node-b",
+        device_uid=BOB_DEVICE_UID,
+        runtime=bob_rt,
+        sidecar=owner._forwarding_supervisor.for_device(BOB, "node-b"),
+    )
+    link_replicas(owner, bob)
+    try:
+        yield owner, bob
+    finally:
+        bob.close()
+        owner.close()
+        bob_rt.close()
+        owner_rt.close()
 
-    def invite_with_acl_failure(space_id, user, mode):
-        writes.append(space_id)
-        if space_id == created["aclSpaceId"]:
-            assert _member_modes(owner, "group-acme")[member] == "rw"
-            raise OrgFsError("store-failed")
-        return real_invite(space_id, user, mode)
 
-    monkeypatch.setattr(fs, "invite", invite_with_acl_failure)
+def test_invite_and_remove_sync_acl_membership_through_org_ipc(tmp_path: Path) -> None:
+    with _redemption_pair(tmp_path) as (owner, bob):
+        ipc_org_create(owner, {"org": "group-acme"})
 
-    with pytest.raises(OrgFsError) as failed:
-        _request_service(owner).invite("group-acme", member)
+        invite = ipc_org_invite(owner, {"org": "group-acme"})
+        assert f"user:{BOB}" not in _member_modes(owner, "group-acme")
+        assert f"user:{BOB}" not in _member_modes(owner, "group-acme-acl")
 
-    assert failed.value.code == "store-failed"
-    assert writes == [created["spaceId"], created["aclSpaceId"]]
-    assert member not in _member_modes(owner, "group-acme-acl")
+        ipc_org_join(bob, {"link": invite["link"]})
+
+        assert _member_modes(owner, "group-acme")[f"user:{BOB}"] == "rw"
+        assert _member_modes(owner, "group-acme-acl")[f"user:{BOB}"] == "ro"
+
+        removed = confirm_ipc_removal(ipc_org_remove, owner, {"org": "group-acme", "user": f"user:{BOB}"})
+        assert removed["phase"] == "complete"
+
+        assert f"user:{BOB}" not in _member_modes(owner, "group-acme")
+        assert f"user:{BOB}" not in _member_modes(owner, "group-acme-acl")
+
+
+def test_org_invite_refuses_success_when_the_acl_write_fails(tmp_path: Path, monkeypatch) -> None:
+    with _redemption_pair(tmp_path) as (owner, bob):
+        created = ipc_org_create(owner, {"org": "group-acme"})
+        invite = ipc_org_invite(owner, {"org": "group-acme"})
+        member = f"user:{BOB}"
+        fs = owner._runtime.facade
+        real_invite = fs.invite_if_member_row
+        writes: list[str] = []
+
+        def invite_with_acl_failure(space_id, user, mode, *, expected, added_at):
+            writes.append(space_id)
+            if space_id == created["aclSpaceId"]:
+                assert _member_modes(owner, "group-acme")[member] == "rw"
+                raise OrgFsError("store-failed")
+            return real_invite(space_id, user, mode, expected=expected, added_at=added_at)
+
+        monkeypatch.setattr(fs, "invite_if_member_row", invite_with_acl_failure)
+
+        with pytest.raises(DaemonRequestError) as failed:
+            ipc_org_join(bob, {"link": invite["link"]})
+
+        assert failed.value.code == "AUTHORITY_UNREACHABLE"
+        assert writes == [created["spaceId"], created["aclSpaceId"]]
+        assert member not in _member_modes(owner, "group-acme-acl")
+        assert "node-b" not in owner._forwarding_supervisor.tailnets[created["spaceId"]]["members"]
 
 
 def test_permission_decision_comes_from_acl_document_and_fails_closed(apps) -> None:
     owner, bob = apps
     created = ipc_org_create(owner, {"org": "group-acme"})
-    ipc_org_invite(owner, {"org": "group-acme", "user": f"user:{BOB}"})
-    ipc_org_invite(owner, {"org": "group-acme", "user": f"user:{CAROL}"})
+    _seed_member(owner, created, BOB)
+    _seed_member(owner, created, CAROL)
 
     with pytest.raises(DaemonRequestError) as denied:
         ipc_org_remove(bob, {"org": "group-acme", "user": f"user:{CAROL}"})
@@ -188,7 +246,7 @@ def test_permission_decision_comes_from_acl_document_and_fails_closed(apps) -> N
     assert f"user:{CAROL}" not in _member_modes(owner, "group-acme")
     assert f"user:{CAROL}" not in _member_modes(owner, "group-acme-acl")
 
-    ipc_org_invite(owner, {"org": "group-acme", "user": f"user:{CAROL}"})
+    _seed_member(owner, created, CAROL)
     owner._runtime.facade.remove(created["aclSpaceId"], ACL_POLICY_DOC)
     with pytest.raises(DaemonRequestError) as fail_closed:
         ipc_org_remove(bob, {"org": "group-acme", "user": f"user:{CAROL}"})
@@ -678,8 +736,8 @@ def test_create_binds_acl_by_id_and_ignores_foreign_name_squats(apps) -> None:
         )
         assert "aclSpaceId" not in json.loads(lifecycle)
 
-        ipc_org_invite(owner, {"org": "group-acme", "user": f"user:{BOB}"})
-        ipc_org_invite(owner, {"org": "group-acme", "user": f"user:{CAROL}"})
+        _seed_member(owner, created, BOB)
+        _seed_member(owner, created, CAROL)
         post_restart = reopened.facade.create_space("group-acme-acl")
         reopened.facade.mkdir(post_restart.space_id, "policy")
         reopened.facade.write_text(
@@ -708,8 +766,8 @@ def test_create_binds_acl_by_id_and_ignores_foreign_name_squats(apps) -> None:
 def test_member_written_directory_document_binding_is_ignored(state_apps) -> None:
     owner, _bob = state_apps
     created = ipc_org_create(owner, {"org": "group-acme"})
-    ipc_org_invite(owner, {"org": "group-acme", "user": f"user:{BOB}"})
-    ipc_org_invite(owner, {"org": "group-acme", "user": f"user:{CAROL}"})
+    _seed_member(owner, created, BOB)
+    _seed_member(owner, created, CAROL)
 
     decoy = owner._runtime.facade.create_space("member-policy-decoy")
     owner._runtime.facade.mkdir(decoy.space_id, "policy")
