@@ -9,10 +9,36 @@
 #   top-level /tmp, /var, /etc) preserves the unresolved lexical path so downstream
 #   hard gates reject the link instead of silently following it, while normal paths
 #   on macOS and POSIX still resolve canonical system prefixes.
+# Decision record (boundary-gui-host admission slice, 2026-12-08):
+# - ``node_owner_or_none`` reads the ``owner`` field of the MOBE home settings
+#   file. It moved here from
+#   ``mobe.core.domain.cells.kinds.user.onboarding.identity_record`` because it
+#   is plain configuration file reading with no credential, crypto or network
+#   step, which module-structure-target 6.1 assigns to ``kernel``. The GUI
+#   host's admission needs the owner BEFORE any daemon request, so it cannot
+#   come from the daemon: an ownerless home is told apart from a serving one by
+#   this read, and the ping that follows is compared against it.
+# - It lives in this already-present module, not a new one, so the
+#   post-install primed module set (``post_install_surface.json``) does not
+#   change. The definition lives here only; ``identity_record`` imports it.
+#   Its sibling readers of the same file (``settings_path``,
+#   ``resolve_node_owner``, ``write_settings_owner`` and the strict admission
+#   readers) stay in the User Cell kind: they decide what an identity record
+#   means, this one only reads one field.
+# - ``_settings_path`` is repeated rather than shared: kernel cannot import the
+#   Cell kind. Both select ``<home>/settings.json`` from the same explicit home
+#   or the same ``configured_mobe_home`` rule;
+#   ``test_settings_path_prefers_explicit_home`` in
+#   ``tests/identity/onboarding/test_identity_record.py`` pins that they agree.
+# - The lenient read is kept byte for byte: a missing file is no owner, an
+#   unreadable or non-object file raises ``ValueError`` naming the path, the
+#   ``MOBE_OWNER`` override outranks the file and is refused when it has an
+#   exact identity id shape, and an owner containing ``':'`` is refused.
 """The explicit initialization boundary for the configured MOBE home."""
 
 from __future__ import annotations
 
+import json
 import os
 import stat
 from collections.abc import Callable, Mapping
@@ -24,6 +50,7 @@ from mobe.kernel.impl.manysys.interface import (
     PrivateAccessUnsupported,
     secure_private_directory,
 )
+from mobe.kernel.impl.primitives.uri import is_identity_id_segment
 
 
 def _is_allowed_system_symlink(step: Path, target: Path) -> bool:
@@ -186,3 +213,44 @@ def child_state_environment(mobe_home: Path, state_dir: Path) -> dict[str, str]:
     if state != home / "state":
         environment["HARNESS_STATE_DIR"] = str(state)
     return environment
+
+
+def _settings_path(env: Mapping[str, str], mobe_home: Path | None) -> Path:
+    if mobe_home is not None:
+        return Path(mobe_home) / "settings.json"
+    return configured_mobe_home(env)[0] / "settings.json"
+
+
+def _settings_owner(path: Path) -> str | None:
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, json.JSONDecodeError) as error:
+        raise ValueError(f"cannot parse {path}: {error}") from error
+    if not isinstance(record, dict):
+        raise ValueError(f"cannot parse {path}: top level is not an object")
+    owner = record.get("owner")
+    if owner is None:
+        return None
+    if not isinstance(owner, str) or not owner.strip():
+        raise ValueError(f"{path} owner must be a non-empty string; got {owner!r}")
+    return owner.strip()
+
+
+def node_owner_or_none(
+    environ: Mapping[str, str] | None = None,
+    *,
+    mobe_home: Path | None = None,
+) -> str | None:
+    """Optional node identity with the same policy as ``resolve_node_owner``."""
+
+    env = os.environ if environ is None else environ
+    owner = env.get("MOBE_OWNER", "").strip()
+    if owner and is_identity_id_segment(owner.lower()):
+        raise ValueError("MOBE_OWNER must not have an exact identity id shape")
+    if not owner:
+        owner = _settings_owner(_settings_path(env, mobe_home))
+    if owner is not None and ":" in owner:
+        raise ValueError(f"owner must not contain ':'; got {owner!r}")
+    return owner

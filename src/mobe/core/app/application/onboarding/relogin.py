@@ -21,12 +21,11 @@ from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
 from mobe.identity import OIDC_IDENTITY_MODE, IdentityBegin
-from mobe.kernel import ipc_errors
+from mobe.kernel import OnboardingGatewayError, ipc_errors
 
 from mobe.core.edge.api.request_catalog.onboarding import CallContext
 from mobe.core.edge.api.request_catalog.onboarding.specs import DEVICE_ENSURE_FAILED
 
-from .errors import OnboardingGatewayError
 
 if TYPE_CHECKING:
     from .first_login.completion import FirstLoginRun

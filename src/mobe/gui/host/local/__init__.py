@@ -54,8 +54,8 @@ from typing import Any, Callable
 import httpx
 
 from ...errors import GuiError
+from ....core.edge.api.request_http import Rebound, RequestHttpServer, StartupRefusal
 from ....core.edge.api.request_http.bootstrap.gui import LiveHost, local_gui_config, open_gui_host, watch_principal
-from ....core.edge.api.request_http.server import Rebound, RequestHttpServer, StartupRefusal
 from ..config import AuthorityUnavailable, HostConfig, Principal
 
 EXIT_WATCHER_FAILED = 3

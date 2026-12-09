@@ -38,7 +38,6 @@ from mobe.kernel import DaemonRequestError, ipc_errors
 
 from mobe.core.edge.api.request_catalog.onboarding import CallContext, Surface
 
-from .errors import OnboardingGatewayError
 
 _EXACT_PAIRS = frozenset(
     {("bootstrap", "local-bootstrap"), ("serving", "local-gui")}
@@ -310,7 +309,6 @@ class _OnboardingAssemblyMixin:
 
 
 __all__ = [
-    "OnboardingGatewayError",
     "_OnboardingAssemblyMixin",
     "admitted_onboarding_context",
     "current_onboarding_context",

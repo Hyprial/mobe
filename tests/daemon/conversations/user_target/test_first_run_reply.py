@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from mobe.core.app.application.onboarding.first_run.port import FirstRunAttemptPort
-from mobe.core.app.application.onboarding.errors import OnboardingGatewayError
+from mobe.kernel import OnboardingGatewayError
 from mobe.core.edge.api.request_catalog.onboarding.state import CallContext, Surface
 from mobe.core.app.application.onboarding.first_run.selection import (
     bound_request_sender,

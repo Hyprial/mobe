@@ -23,7 +23,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[4]
 SCRIPT = ROOT / "scripts/ci/check_request_contracts.py"
 SEED = ROOT / "scripts/ci/a03-contract-seed.json"
-SPEC = importlib.util.spec_from_file_location("request_contract_gate", SCRIPT)
+DECLARATIONS = "src/mobe/kernel/impl/contracts/daemon/request_declarations/declarations.json"
+SPEC =importlib.util.spec_from_file_location("request_contract_gate", SCRIPT)
 GATE = importlib.util.module_from_spec(SPEC)
 assert SPEC.loader is not None
 SPEC.loader.exec_module(GATE)
@@ -478,16 +479,32 @@ def test_current_projection_drift_is_rejected_by_the_production_gate(
     tmp_path: Path,
 ) -> None:
     repo = tmp_path / "repo"
-    script = repo / GATE.OPENAPI_GATE
-    script.parent.mkdir(parents=True)
-    shutil.copy2(ROOT / GATE.OPENAPI_GATE, script)
+    for relative in (*GATE.OPENAPI_GATES, "contract/daemon-request/openapi.json", DECLARATIONS):
+        target = repo / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / relative, target)
     snapshot = repo / "contract/daemon-request/openapi.json"
-    snapshot.parent.mkdir(parents=True)
-    shutil.copy2(ROOT / "contract/daemon-request/openapi.json", snapshot)
 
     assert GATE._run_openapi_gate(repo)["status"] == "PASS"
     snapshot.write_text("{}\n", encoding="utf-8")
     assert GATE._run_openapi_gate(repo)["status"] == "FAIL"
+
+
+def test_declaration_projection_drift_is_rejected_by_the_openapi_gate(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    for relative in (*GATE.OPENAPI_GATES, "contract/daemon-request/openapi.json", DECLARATIONS):
+        target = repo / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / relative, target)
+    projection = repo / DECLARATIONS
+
+    assert GATE._run_openapi_gate(repo)["status"] == "PASS"
+    projection.write_text("{}\n", encoding="utf-8")
+    gate = GATE._run_openapi_gate(repo)
+    assert gate["status"] == "FAIL"
+    assert "dump_daemon_request_declarations.py --write" in gate["stderr"]
 
 
 def test_altered_accepted_sha_is_rejected(tmp_path: Path) -> None:
@@ -666,6 +683,12 @@ def _gate_fixture(tmp_path: Path) -> Path:
             "Path('gate-calls.log').open('a').write('openapi\\n')\n"
             "sys.exit(1 if os.environ.get('A04_TEST_FAIL_GATE') == 'openapi' else 0)\n"
         ),
+        "scripts/verify/dump_daemon_request_declarations.py": (
+            "import os, sys\n"
+            "from pathlib import Path\n"
+            "Path('gate-calls.log').open('a').write('declarations\\n')\n"
+            "sys.exit(1 if os.environ.get('A04_TEST_FAIL_GATE') == 'declarations' else 0)\n"
+        ),
         "scripts/ci/check_import_ratchet.py": (
             "import json, os, sys\n"
             "from pathlib import Path\n"
@@ -692,7 +715,7 @@ def _gate_fixture(tmp_path: Path) -> Path:
     return repo
 
 
-@pytest.mark.parametrize("failing", [None, "openapi", "importRatchet", "legacyMethods"])
+@pytest.mark.parametrize("failing", [None, "openapi", "declarations", "importRatchet", "legacyMethods"])
 def test_check_runs_all_three_gates_and_propagates_any_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str | None
 ) -> None:
@@ -712,7 +735,7 @@ def test_check_runs_all_three_gates_and_propagates_any_failure(
 
     assert set(report["gates"]) == {"openapi", "importRatchet", "legacyMethods"}
     calls = set((repo / "gate-calls.log").read_text(encoding="utf-8").split())
-    assert calls == {"openapi", "importRatchet", "legacyMethods"}
+    assert calls == {"openapi", "declarations", "importRatchet", "legacyMethods"}
     if failing is None:
         assert report["status"] == "PASS", report
     else:
