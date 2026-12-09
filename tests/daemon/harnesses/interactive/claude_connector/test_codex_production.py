@@ -326,3 +326,32 @@ def test_native_thread_can_appear_after_cold_catalog_read(monkeypatch):
     monkeypatch.setattr(codex, 'monotonic', lambda: clock[0])
     monkeypatch.setattr(codex, 'sleep', advance)
     assert codex._thread(SimpleNamespace(member_thread=member_thread), None) == 'native-id'
+
+
+@pytest.mark.parametrize(('change', 'code'), [
+    ('program-ended', 'SESSION_SUPERSEDED'),
+    ('absent', 'SESSION_SUPERSEDED'),
+    ('launch-replaced', 'SESSION_SUPERSEDED'),
+    ('unknown', 'STALE_SESSION'),
+    ('host-lost', 'STALE_SESSION'),
+])
+def test_carrier_verify_silences_a_launch_that_cannot_come_back(adopted_pair, monkeypatch, change, code):
+    from mobe.core.app.terminals.connector.codex import _DaemonCarrier
+    from mobe.kernel import DaemonRequestError, ipc_errors
+
+    process, _, _ = adopted_pair
+    relay = _DaemonCarrier(process, SimpleNamespace())
+    relay._verify()
+    evidence = {
+        'program-ended': TerminalEvidence.PROGRAM_ENDED,
+        'absent': TerminalEvidence.ABSENT,
+        'unknown': TerminalEvidence.UNKNOWN,
+        'host-lost': TerminalEvidence.HOST_LOST,
+    }
+    if change == 'launch-replaced':
+        monkeypatch.setattr(process, 'token', 'replacement-launch')
+    else:
+        monkeypatch.setattr(process, '_observed', lambda: evidence[change])
+    with pytest.raises(DaemonRequestError) as failure:
+        relay._verify()
+    assert failure.value.code == getattr(ipc_errors, code)
