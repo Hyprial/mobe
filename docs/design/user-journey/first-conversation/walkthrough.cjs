@@ -38,15 +38,21 @@ const assert = require("node:assert/strict");
         await click("从 Pi 开始");
         await page.reload({ waitUntil: "domcontentloaded" });
         await click("已准备好，连接 Pi");
-        await click("使用 API 密钥");
-        await page.getByRole("combobox").selectOption("deepseek");
-        await click("使用示例密钥并连接");
+        assert.equal(
+          await page
+            .getByRole("combobox", { name: "AI 工具", exact: true })
+            .inputValue(),
+          "Pi",
+        );
+        await page.getByLabel("授权方式").selectOption("key");
+        await page
+          .getByLabel("API 密钥", { exact: true })
+          .fill("demo-walkthrough");
       } else {
-        await click("Codex");
-        await click("使用已有登录");
-        await click("选择示例登录文件");
-        await click("连接 Codex");
+        await page.getByLabel("授权方式").selectOption("login");
+        await click("使用示例文件");
       }
+      await click("连接");
       await click("试用一段例子");
       const box = page.locator("textarea:visible,input:visible").last();
       assert.match(await box.inputValue(), /周五/);
@@ -89,16 +95,20 @@ const assert = require("node:assert/strict");
         assert.equal(await page.getByRole("button").count(), 1);
         await click("登录或注册");
         await click("使用示例账号登录");
-        await click(name);
+        await page
+          .getByRole("combobox", { name: "AI 工具", exact: true })
+          .selectOption(name);
+        await page
+          .getByLabel("授权方式")
+          .selectOption(keyMode ? "key" : "login");
         if (keyMode) {
-          await click("使用 API 密钥");
-          await page.getByRole("combobox").selectOption(provider);
-          await click("使用示例密钥并连接");
+          await page
+            .getByLabel("API 密钥", { exact: true })
+            .fill("demo-" + provider);
         } else {
-          await click("使用已有登录");
-          await click("选择示例登录文件");
-          await click("连接 " + name);
+          await click("使用示例文件");
         }
+        await click("连接");
         await page.getByText("已连接 " + name, { exact: true }).waitFor();
         await page.getByRole("button", { name: "试用一段例子" }).waitFor();
         await page.close();

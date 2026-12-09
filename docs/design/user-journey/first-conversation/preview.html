@@ -25,10 +25,15 @@ html.setup-open .app{visibility:hidden}
 #first-reset[hidden]{display:none}
 #first-toast{position:fixed;bottom:85px;left:50%;transform:translateX(-50%);border-radius:20px;padding:9px 16px;background:#283428;color:white;font:14px system-ui;z-index:1100;pointer-events:none}
 @media(max-width:759px){.first-wave{width:calc(100% + 48px);margin-left:-24px;margin-right:-24px}}
+#setup-layer .adapter-form label{display:block;font-size:13px;font-weight:600;margin-bottom:5px}
+#setup-layer .adapter-form input{box-sizing:border-box;width:100%;min-height:42px;border:1px solid #cdd2c7;border-radius:10px;background:#fff;padding:10px 12px}
+#setup-layer .adapter-form input[type=file]{font-size:12px}
+#setup-layer .adapter-form small{display:block;font-size:12px;color:#687064;margin-top:6px}
+#setup-layer .adapter-form .sample{background:none;color:#395431;width:auto;font-size:12px;text-decoration:underline;padding:4px 0}
 </style>
 <script>
 (()=> {
-const key='mobe-first-conversation-v1:'+location.pathname;
+const key='mobe-first-conversation-v2:'+location.pathname;
 let state;try{state=JSON.parse(localStorage.getItem(key))}catch{}
 state=state||{step:'welcome',messages:[]};
 const legacy={install:'welcome',installed:'welcome',device:'initializing',connect:'method',ready:'chat'};
@@ -94,7 +99,57 @@ function mascot() {
   }
   panel.append(media);
 }
-function chooseTool(name) {go('method',{tool:name,filesChosen:false,provider:providers[name][0]});}
+function adapterForm() {
+  heading('连接一个 AI 工具','选择工具和授权方式，连接后即可和 mobe 聊天。');
+  const form=element('form');form.className='adapter-form';panel.append(form);
+  function field(parent,title,control){
+    const label=element('label',title);label.htmlFor=control.id;
+    parent.append(label,control);
+  }
+  function dropdown(id,entries,value,title){
+    const select=element('select');select.id=id;
+    for(const [value,text] of entries){const opt=element('option',text);opt.value=value;select.append(opt)}
+    select.value=value;field(form,title,select);return select;
+  }
+  const vendor=dropdown('setup-tool',Object.keys(providers).map(name=>[name,name]),tool(),'AI 工具');
+  const mode=dropdown('setup-mode',[['key','API key'],['login','账号登录']],state.mode||'key','授权方式');
+  const credentials=element('div');form.append(credentials);
+  const hint=element('small');hint.id='credential-hint';
+  const submit=element('button','连接');submit.type='submit';submit.className='primary';
+  form.append(submit);
+  function replaceCredential(){
+    state.tool=vendor.value;state.mode=mode.value;save();
+    credentials.replaceChildren();submit.disabled=true;
+    const input=element('input');input.id='setup-credential';input.setAttribute('aria-describedby',hint.id);
+    const sample=element('button');sample.type='button';sample.className='sample';
+    if(mode.value==='key'){
+      input.type='password';input.placeholder='输入示例密钥';input.autocomplete='off';
+      field(credentials,'API 密钥',input);
+      hint.textContent='本机模拟。可使用示例密钥，无需真实凭据。';
+      input.oninput=()=>{submit.disabled=!input.value.trim()};
+      sample.textContent='使用示例密钥';
+      sample.onclick=()=>{input.value='demo-'+vendor.value.toLowerCase().replaceAll(' ','-');input.oninput()};
+    }else{
+      const required=loginFiles[vendor.value];const description='所需文件：'+required.join('、');
+      input.type='file';input.multiple=required.length>1;
+      field(credentials,'登录文件',input);hint.textContent=description;
+      input.onchange=()=>{
+        const names=Array.from(input.files,file=>file.name);
+        submit.disabled=names.length!==required.length||!required.every(name=>names.includes(name));
+        hint.textContent=submit.disabled?description:'已选择：'+names.join('、');
+      };
+      sample.textContent='使用示例文件';
+      sample.onclick=()=>{input.value='';hint.textContent='已选示例：'+required.join('、');submit.disabled=false};
+    }
+    credentials.append(hint,sample);
+  }
+  vendor.onchange=replaceCredential;mode.onchange=replaceCredential;replaceCredential();
+  form.onsubmit=event=>{
+    event.preventDefault();
+    if(!submit.disabled)go('checking');
+  };
+  button('我还没有这些工具',()=>go('guide'),'link');
+}
 function progress(next) {
   const bar=element('progress');bar.setAttribute('aria-label','正在处理');panel.append(bar);
   timer=setTimeout(next,1000);
@@ -102,7 +157,7 @@ function progress(next) {
 function draw(){
   const shell=document.querySelector('.app');
   const step=state.step,open=step!=='chat',name=tool();
-  shell.inert=open;layer.hidden=!open;reset.hidden=open;
+  shell.inert=open;layer.hidden=!open;reset.hidden=step==='welcome';
   document.documentElement.classList.toggle('setup-open',open);
   layer.replaceChildren();
   if(!open)return;
@@ -130,10 +185,7 @@ function draw(){
         progress(()=>go(navigator.onLine?'tool':'deviceError'));break;
       case 'deviceError':
         heading('设备准备未完成','网络已断开。恢复连接后，可以重新检查设备。');button('重试',()=>go('initializing'),'primary');break;
-      case 'tool':
-        heading('连接一个 AI 工具','你想让 mobe 使用哪个工具来处理任务？');
-        for(const name of Object.keys(providers))button(name,()=>chooseTool(name),'choice');
-        button('我还没有这些工具',()=>go('guide'),'link');break;
+      case 'tool': adapterForm();break;
       case 'guide':
         heading('选择你的第一个工具','Pi 可以连接多种模型服务。准备好 Pi 后，回到这里继续。');
         button('从 Pi 开始',()=>go('piGuide',{tool:'Pi'}),'primary');button('返回工具列表',()=>go('tool'),'link');break;
@@ -143,27 +195,7 @@ function draw(){
         for(const line of ['打开 Pi 官方指南，在这台电脑上安装 Pi。','启动 Pi，输入 /login，选择已有订阅或 API 密钥对应的服务。','在 Pi 中发送一条消息。收到回复后，回到这里。'])list.append(element('li',line));
         panel.append(list);
         const a=element('a','打开 Pi 官方入门指南 ↗');a.href='https://docs.pi.dev/latest/quickstart';a.target='_blank';a.rel='noopener noreferrer';panel.append(a);
-        button('已准备好，连接 Pi',()=>chooseTool('Pi'),'primary');button('返回工具列表',()=>go('tool'),'link');break;
-      }
-      case 'method':
-        heading('连接 '+name,'选择 mobe 使用这个工具的授权方式。');
-        button('使用已有登录',()=>go('loginFiles',{filesChosen:false}),'choice');
-        button('使用 API 密钥',()=>go('key'),'choice');button('更换工具',()=>go('tool'),'link');break;
-      case 'loginFiles':
-        heading('使用 '+name+' 的登录','使用该工具在本机生成的登录文件。演示提供示例文件。');
-        if(state.filesChosen){
-          panel.append(element('p',loginFiles[name].join('、')));
-          button('连接 '+name,()=>go('checking'),'primary');
-        }else button('选择示例登录文件',()=>go('loginFiles',{filesChosen:true}),'primary');
-        button('更换授权方式',()=>go('method'),'link');break;
-      case 'key': {
-        heading('使用 API 密钥','选择模型服务。演示使用示例密钥。');
-        const label=element('label','模型服务');label.htmlFor='model-provider';const select=element('select');select.id=label.htmlFor;
-        for(const id of providers[name]){const opt=element('option',providerNames[id]);opt.value=id;select.append(opt)}
-        select.value=providers[name].includes(state.provider)?state.provider:providers[name][0];
-        select.onchange=()=>{state.provider=select.value;save()};panel.append(label,select);
-        button('使用示例密钥并连接',()=>go('checking',{provider:select.value}),'primary');
-        button('更换授权方式',()=>go('method'),'link');break;
+        button('已准备好，连接 Pi',()=>go('tool',{tool:'Pi'}),'primary');button('返回工具列表',()=>go('tool'),'link');break;
       }
       case 'checking':
         heading('正在连接 '+name,'正在检查工具和授权。');
