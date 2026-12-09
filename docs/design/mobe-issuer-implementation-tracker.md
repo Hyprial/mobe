@@ -26,8 +26,8 @@ owner 要求把 mobe 接线改成 GitHub 原生 stacked PR：先定每层任务�
 - mobe #534 已 merge 最新 dev、解决 native inventory 冲突；本地相关测试 92 passed。architecture-review 仍报 `split-required`，指出 contract/implementation 混合、state 运行期新鲜度未闭合、quarantine 恢复与契约不符。
 - 容量 4096 只在自动化测试覆盖；Worker 精确 version 待 infra-ops 从 deploy task #368 补。
 - A 层 #549 已 APPROVE（head `1e5f18ee`），同 head CI 全绿，已转 Ready 并留言“可以合并”，等 owner 合。
-- B 层 #534 已 rebase 到 A 分支、去掉 contract diff，base A，head `ef69897d`；新增“当前 key 被撤销时持久化 revocation、删除旧 binding、把本地记录置为 retired，下次登录换新 key”的修复；本地 33 个 issuer 测试与结构门已过，待复审/CI。
-- C 层 #551（base B，head `abcb4db6`）：identity-service `with_access_token` + bridge + daemon login composition；新增 4 个测试，288 个相关测试通过；全量 pytest 被无关的 `test_interactive_turn_drain`（private terminal host unavailable）阻塞，未转 Ready、未发评审。
+- B 层 #534 已 rebase 到 A 分支、去掉 contract diff，base A，head `ef69897d`；撤销 key 的 R1/R2 已修（retired + 删除旧 binding），`cc-betterauth-review` 已 APPROVE；等同一 head CI 后转 Ready。
+- C 层 #551（base B，head `abcb4db6`）：identity-service `with_access_token` + bridge + daemon login composition；新增 4 个测试，288 个相关测试通过；已发 `cc-betterauth-review` 单独评审；全量 pytest 仍被无关的 `test_interactive_turn_drain`（private terminal host unavailable）阻塞，未转 Ready。
 - GitHub native stack：#555（A→B→C，base `dev`），由官方 `gh-stack link` 创建；A 已 Ready 并留言“可以合并”。
 
 ## 12 月 8 日部署决定
