@@ -23,7 +23,7 @@
  *   the draft holds members, connections or a responsibility, it then reads the new cell and publishes the draft against
  *   it; the avatar draft is saved by the composition. A failure in either step moves the draft to the new agent's key and
  *   opens its edit page with the reason (decision #9). A created agent always lands on its edit page. An unknown create
- *   outcome is never retried or guessed by name: it says 「创建结果未知」 and offers the contacts page when it exists.
+ *   outcome is retained with its draft. The user can check contacts, explicitly send a new request, or discard the draft.
  * - Start after create runs only when the draft has a harness member and the start port exists (decision #10); the toast
  *   says 正在启动 only after the start call succeeded. The work directory is editable only while creating (decision #12).
  * - Harness model drafts are separate from cell structure. Publish the member structure first, then let configure
@@ -229,7 +229,7 @@ function initialState(mode: AgentEditMode, drafts: AgentDraftStore | undefined, 
     routes: {},
     editor: null,
     review: false,
-    publish: IDLE,
+    publish: stored?.createUnknown ? { state: 'unknown' } : IDLE,
     creating: false,
     responsibilityError: null,
     readOnlyStructure: false,
@@ -243,6 +243,7 @@ function retainedDraft(state: EditState): AgentEditDraft {
     ...(state.pendingModel === null ? {} : { pendingModel: state.pendingModel }),
     ...(Object.keys(state.modelEdits).length === 0 ? {} : { modelEdits: state.modelEdits }),
     ...(state.overlaps.length > 0 ? { overlaps: state.overlaps } : {}),
+    ...(state.base === null && state.publish.state === 'unknown' ? { createUnknown: true } : {}),
     cwd: state.cwd, startAfterCreate: state.startAfterCreate, tab: state.tab,
   };
 }
@@ -708,12 +709,13 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     patch({ pendingModel: null, publish: IDLE, modelStatus: {}, review: false, tab: 'members' });
   };
 
-  const create = useCallback(async () => {
+  const create = useCallback(async (retry = false) => {
     const current = inputRef.current;
     const write = current.ports;
     const s = stateRef.current;
     const name = s.displayName.trim();
-    if (!creating || name === '' || !write?.create || publishing.current) return;
+    if (!active.current || !creating || name === '' || !write?.create || publishing.current) return;
+    if (retry !== (s.publish.state === 'unknown')) return;
     if (rejectTooLong() || !modelInputsValid(s)) return;
     const seq = loadSeq.current;
     const live = () => seq === loadSeq.current;
@@ -724,9 +726,13 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       try {
         created = await write.create({ name, cwd: s.cwd.trim() || null });
       } catch (error) {
-        if (!live()) return;
-        patch({ creating: false });
         const failure = methodFailureMessage(CREATE_DECLARED_ERROR_TEXT, toAgentRequestError(error));
+        const publish: AgentEditPublish = retry || failure.dispatch === 'unknown' ? { state: 'unknown' } : IDLE;
+        if (publish.state === 'unknown') current.drafts?.set('create', retainedDraft({ ...s, publish }));
+        if (!live()) return;
+        patch((latest) => publish.state === 'unknown'
+          ? { ...s, adapters: latest.adapters, agentDirectory: latest.agentDirectory, publish }
+          : { creating: false });
         const open = inputRef.current.onOpenContacts;
         current.shell.notify({
           tone: 'error',
@@ -969,7 +975,15 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       } : {}),
       onDiscard: discard,
     } : {}),
-    ...(creating && ports?.create ? { onCreate: () => { void create(); } } : {}),
+    ...(creating && ports?.create ? state.publish.state === 'unknown' ? {
+      onRetryCreate: () => { void create(true); },
+      onOpenContacts: input.onOpenContacts,
+      onDiscard: () => {
+        if (publishing.current || stateRef.current.publish.state !== 'unknown') return;
+        drafts?.clear(key);
+        setState({ ...initialState(mode, undefined, true), adapters: state.adapters, agentDirectory: state.agentDirectory });
+      },
+    } : { onCreate: () => { void create(); } } : {}),
     onBackToEdit: () => {
       const { publish } = stateRef.current;
       if (publish.state === 'busy' || publish.state === 'unknown') return;

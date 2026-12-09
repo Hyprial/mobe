@@ -18,6 +18,7 @@ export interface AgentEditDraft {
   readonly draft: CellDraft;
   readonly displayName: string;
   readonly pendingRename?: string;
+  readonly createUnknown?: true;
   readonly modelEdits?: ModelEdits;
   readonly pendingModel?: AgentModelConfigureRequest;
   readonly overlaps?: readonly string[];

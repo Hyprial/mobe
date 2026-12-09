@@ -218,7 +218,12 @@ function AgentCreatePage({ ctx }: { readonly ctx: Ctx }) {
     } : {}),
     ...(contactsShown ? { onOpenContacts: () => ref.current.navigate({ page: 'contacts' }) } : {}),
   });
-  return <AgentEditView model={model} actions={actions} />;
+  const discard = actions.onDiscard;
+  const onDiscard = discard && (() => {
+    ref.current.avatarDraft.clear(NEW_AGENT_AVATAR);
+    discard();
+  });
+  return <AgentEditView model={model} actions={{ ...actions, onDiscard }} />;
 }
 
 function avatarPageKey(subject: AvatarPageSubject): string {
