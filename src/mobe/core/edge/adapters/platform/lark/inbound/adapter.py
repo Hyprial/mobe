@@ -37,6 +37,7 @@ Decision block — alarms are injected (boundary slice B1b, 2026-12-08):
 
 from __future__ import annotations
 
+import functools
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -46,7 +47,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from mobe.core.edge.adapters.platform.lark.contracts.reply_bridge import lark_reply_adapter
 from mobe.kernel import Logger
-from mobe.kernel import configured_mobe_home
+from mobe.kernel import configured_mobe_home, release_off_turn
 
 from mobe.core.edge.adapters.platform.lark.contracts.messages import (
     canonical_lark_message_type,
@@ -530,7 +531,7 @@ class LarkAdapter(
         # value.  Keep that seam leak-free while explicit worker shutdown uses
         # close() for a real bounded drain.
         try:
-            self.close(0.0)
+            release_off_turn(functools.partial(self.close, 0.0))
         except Exception:
             pass
 

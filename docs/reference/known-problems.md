@@ -187,7 +187,7 @@
 | KP-210 | 双节点会话读取测试中，第二节点显式加入并推进一个扫描周期后，会话列表偶发为空 | 已修复（只改测试） |
 | KP-211 | POSIX 上只改 `HOME` 跑 pytest，服务单元保护检查仍会枚举宿主账号的服务目录 | 已用夹具 home 隔离，本机与托管 Windows 红绿通过，待晋级 |
 | KP-212 | `org.join` 不验证加入者的 OIDC 身份：加入证明的两端已实现，尚未接线；权威端比较的是自报的 owner | 已分期（Org Cell C 片接线，依赖 UID 邀请栈）；接线前只把邀请发给可信设备 |
-| KP-214 | 运行时守卫在 actor turn 内观测到 9 处阻塞等待（12 行），尚未做环分析 | 已入 only-out 基线（4 行经 owner override 补录），环分析排在 KP-213 修复之后 |
+| KP-214 | 运行时守卫在 actor turn 内观测到 9 处阻塞等待（12 行），尚未做环分析 | `EffectLane.close` 位点已修复（已从基线删除）；其余位点已入 only-out 基线（4 行经 owner override 补录），环分析排在 KP-213 修复之后 |
 | KP-215 | 本机离开停在 `orgfs-pending` 后，重新打开的离开对话框预览被判过期，GUI 无法续完离开 | 暂不修（读代码推出，未复现），排期待定 |
 | KP-216 | org join 重试用例偶发在重试之前就抛出 `not-a-member: supplier went offline` | 已修（(b) 产品修复；(a) 用例不再依赖真实时钟） |
 | KP-217 | actor turn 静态扫描解不出 `self.<attr>.method(...)` 这类经实例属性持有的端口调用，只经这类边可达的阻塞等待会漏报 | 已知限制，修法见正文；KP-213 门的运行时守卫部分兜底 |
@@ -257,7 +257,10 @@
 | KP-311 | 成员 turn 回执按 id 形 agent URI 解析 hooks 配置路径时抛 `InvalidAgentNameError`，回执永不确认，`hooks.member_turn_retry` 持续刷屏（实测 6 分 23 秒 63,197 行） | 已修复（#515，2026-12-09 合入 dev） |
 | KP-410 | routine 的 pac-journal 源每次对 PAC 库全部图（含已关闭）做完整快照，单次约 6 分钟，占满 4 个 routine effect worker，scheduled routine 被饿死 | 修复中（#528，0.5.5.5；只快照已激活且未关闭的图） |
 | KP-400 | Codex 载体有待处理投递时，未在测试的 2 秒窗口内开始回合 | 旧载体的误等待已随 #511 退役；成员路径保留延迟投影回归（#526） |
-| KP-420 | E2E-004 A8 在 gateway 重启后收到原生回复，history backfill 拒绝入站，未出现 `harness.request.accepted` | 已修复本地复现的权限分类缺陷，待凭据环境重验 |
+| KP-420 | E2E-004 A8 在 gateway 重启后收到原生回复，history backfill 拒绝入站，未出现 `harness.request.accepted` | 已修复（#529；凭据运行 `48282228649` 的 A8 PASS） |
+| KP-421 | E2E-004 A12 错用 SDK 归一化正文摘要比对 Harness 文件正文，误拒符合契约的取件提示 | 已修复本地验证器，待凭据环境复验 A12/A13 |
+| KP-402 | `HarnessRuntimeActor.close_runtime` 在 `_close_lifecycle_in_actor` 超时（`terminalized=False`）时仍无条件关闭 `_persistence`，导致后续未提交回执被拒（`HARNESS_PERSISTENCE_OVERLOADED: Harness persistence admission is closed`）、回执卡在未完成且重试 `close_runtime` 持续返回 `False` | 已修复（结算仍待定时不关 `_persistence`，直接返回 `False` 供重试接续；actor 已拒收时照旧拆除） |
+| KP-403 | 无 saga journal 的孤儿未完成删除回执，在 daemon 重启时被 `_expire_previous_generation_lifecycle_state` 经 `rollback_harness_lifecycle` 回滚，已删除的 harness 行重新写回 `desired_state.harnesses` | 暂不修（2026-12-09，发版后与 U0c 设计对齐；设计意图 UNKNOWN） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -2304,6 +2307,10 @@
 - 依据：kp213 审计 §2.5；守卫汇总报告（`actor_turn_waits.py aggregate`/`runtime`）；2026-12-07 裁定 `effects.py:340` 并入本条。
 - 决定：环分析排在 KP-213 修复之后。KP-213 修复会改变 org turn 内的等待（A1、A2、A5），先修再分析，避免分析对象随修复变化。分析后逐行决定修复或保留，并更新基线行与本条目。
 - 实测：上面的命中次数取自上述全量守卫运行。环分析未做（UNKNOWN）。
+- 进度（2026-12-09，`EffectLane.close` 位点已修复）：
+  - 新现象：gate `48252878346`（dev `799543a8d3`，`harness-runtime`，1 hit，1.16 ms）与 #489 gate `48194000449` 两次出现 `EffectLane.close`（`Thread.join`）；#518 的 `pytest(3)` 两次红（`orgfs-space-*-state`，`hits=3`）。
+  - 两类根因：(1) `dispatch-offers`：`src/mobe/core/domain/messaging/dispatch/runtime/offers.py` 的 `_receive` → `_EffectLanes.acknowledge` 在 worker lane 排空时直接调 `lane.close(0.05)`，在回合线程内 join；(2) `harness-runtime` / `orgfs-space-*-state` 等随机 actor：回合线程分配内存触发 GC，终结器（`__del__` / `weakref.finalize`）在回合线程上调用完整 `close()`/`close_effects()`，进而进入 `EffectLane.close` 等阻塞等待。
+  - 修法：(1) `EffectLane` 新增只发信号的 `stop()`（置 `_closed` 并唤醒，不 join），`close()` 保持原语义；`_EffectLanes.acknowledge` 改调 `lane.stop()` 并将退役 lane 移入 `_retired`，由回合外的 `_EffectLanes.close()` 统一 join；(2) 新增进程级终结器释放器 `src/mobe/core/engine/off_turn_release`（`release_off_turn`）：主线程就地同步执行以保留 `_fd_hygiene` 与 Windows 临时目录清理语义（native 与 reference 两种引擎的 actor 回合均不在主线程运行），非主线程经 `queue.SimpleQueue` 交由惰性启动的 daemon 线程顺序释放、异常记日志后继续处理、`os.register_at_fork` 重置子进程状态；将 `DaemonApplication` 的 3 处 `weakref.finalize` 以及 `FacadeEffects`、`BlobAuthority`、`OrgFsRuntime`、`OrgContextMesh`、`LarkAdapter` 的 `__del__` 统一经 `release_off_turn` 释放；(3) 从 `scripts/ci/actor-turn-waits-baseline.json` 删除 `dispatch-offers` / `EffectLane.close` 基线行。KP-214 其余位点状态不变。
 - 负责人：org-cell 线（t2dp 协调）。
 
 ## KP-215 本机离开停在 `orgfs-pending` 后，重新打开的离开对话框预览被判过期，GUI 无法续完离开
@@ -3386,5 +3393,43 @@
 - 影响：只收群聊 @mention 的 App 即使已收到实时回复，也可能在重启后被可选的 history 查询挡住。此次运行未验证重启后的路由与后续场景。
 - 规避：无已验证的规避方式。
 - 决定：将已识别的 history 权限拒绝归入 blocked chat，继续处理实时入站并保留历史检查点。合入后由发布协调者在获批的凭据环境重跑 E2E-004。
-- 依据：无凭据用例重开同一 SQLite 状态，history 可读时通过，注入消息列表 `230027` 时复现同一个错误。修复后两个用例均走原生回复索引。凭据运行的产物缺少 history 响应码，实际触发码待重验。
+- 依据：无凭据用例重开同一 SQLite 状态，history 可读时通过，注入消息列表 `230027` 时复现同一个错误。修复后两个用例均走原生回复索引。最初运行的产物缺少 history 响应码，不能回溯实际触发码。
+- 复验：#529 合入后，GitHub Actions 凭据运行 `48282228649` 在 dev `5d90dea4f8` 上的 A8 PASS，A9、A11 也通过。此次运行的首个红项另见 KP-421。
 - 负责人：0.5.5.5 发布协调线。
+
+## KP-421 E2E-004 A12 用归一化正文误判含取件提示的 Harness 正文
+
+- 现象：GitHub Actions 凭据运行 `48282228649` 在 dev `5d90dea4f8` 上，A12 的同一文件事件已转发且被 Harness 接收：SDK 正文 126 字符，Harness 正文 180 字符；A12 报 `file agent-visible text differs from the normalized body`。
+- 影响：验证器在原生回复检查前停止，A13/A14/A15/A16 及 A10 都未得到验收结果。无证据表明此次文件未送达。
+- 规避：无已验证的规避方式；不能去掉取件提示或放宽摘要相等断言。
+- 决定：分别对归一化正文和实际 Harness 正文取摘要，文件与图片的 Harness 预期包含契约规定的取件提示；报告使用实际接收正文的摘要。不改产品。合入后由发布协调者在获批环境复验。
+- 依据：54 字符差值与本次测试 adapter 的取件提示长度一致。无凭据测试用真实归一化器和 adapter 构造 Harness 正文，修复前正确的文件和图片被误拒，去掉提示反而被接受；修复后只接受正确的正文和提示，富文本行为不变。
+- 负责人：0.5.5.5 发布协调线。
+
+## KP-402 `HarnessRuntimeActor.close_runtime` 在 `terminalized=False` 时仍永久关闭 `_persistence`，导致未提交回执卡死且重试关闭失败
+
+- 现象：排查 KP-401 相关关闭路径时，确定性探针复现两类边界失效（基线 `c68372e8ec`）：
+  - **B1（期限在 actor 回合 1 调用 `_persistence.submit()` 前到期）**：`close_runtime(0.2) -> False`（`entered_term=True`），返回后立即观测 `_persistence._effects.snapshot()` 为 `EffectLaneSnapshot(outstanding=0, rejected=0, completion_retries=0, closed=True)`。放行回合 1 后：`seen=[]`，`desired.receipts=1`，`read_harness` 仍为 `running=True`（`version=14`），`LifecycleMutationFailed=0`，`HarnessLifecycleTerminalized=0`，并产生 `PortCommandRejected(code='HARNESS_PERSISTENCE_OVERLOADED', detail='Harness persistence admission is closed')`。随后放行挂起 I/O 并重试 `close_runtime(0.5) -> False`（耗时 `0.5002s`），`desired.receipts` 仍为 `1`。
+  - **B2（存在 ≥2 条未完成回执，期限在第 1 条持久化期间到期）**：`before close: receipts=2`；`close_runtime(0.2) -> False`（`first_committed=True`）。放行第 1 条后：第 1 条已入队得以结算（`seen=['direct-remove-1:forward:0']`，`read_harness(1)=None`），但第 2 条在 `_terminalize_next` 提交时同样报 `PortCommandRejected(code='HARNESS_PERSISTENCE_OVERLOADED', detail='Harness persistence admission is closed')`，`desired.receipts=1`，`read_harness(2)` 仍为 `running=True`（`version=30`）；放行 I/O 后重试 `close_runtime(0.5) -> False`（耗时 `0.5001s`），`desired.receipts` 仍为 `1`。
+- 影响：只要单次 `close_runtime(timeout)` 在所有未完成 harness lifecycle 回执完成提交前超时，同一运行实例内该 `HarnessRuntimeActor` 的 `_persistence` 永久不可用——尚未提交的回执无法结算，投影与持久化状态滞留，且之后无论重调多少次 `close_runtime` 都会持续超时返回 `False`（`HarnessPortClient.stop` 与 `HarnessRuntimeFacade.stop` 的 `drain_complete` 持续为 `False`）。
+- 根因：`src/mobe/core/runtime/harness/actor/behaviors/lifecycle.py` 的 `close_runtime` 在 `terminalized = self._close_lifecycle_in_actor(deadline)` 返回 `False` 后，未提前返回，继续无条件调用 `self._persistence.close(max(0.0, deadline - time.monotonic()))`，把 `_persistence` 的 `EffectLane._closed` 永久置 `True`。之后在途的 `_terminalize_incomplete_lifecycle` / `_terminalize_next` 或后续 `close_runtime` 重试向 `_persistence` 提交持久化操作时全部被拒。
+- 修法：`_close_lifecycle_in_actor` 区分三种结果——`"settled"`（已完成或无 handle）、`"pending"`（命令已被接受但在期限内未结算，或持续 `OVERLOADED` 到期限）与 `"closed"`（actor 已停止/停止中/隔离等不再接收命令）。`close_runtime` 仅在 `"pending"` 时提前 `return False`、不关闭 `_persistence`（保留 `_persistence` / `_result_effects` / `_io` / `_cell` 供重试接续，与函数内既有的 `if not drained: return False`、`if not stopped: return False` 一致）；在 `"closed"` 时照旧向下拆除 `_persistence` 与后续 lane 再返回 `False`，维持原有语义。已核对全仓调用方（`HarnessPortClient.stop`、`HarnessRuntimeFacade.stop` 及其上游 `DaemonApplication._close_harnesses_before_agent_domains`、`ManagedHarnessRuntime.stop`）对返回 `False` 的处理保持兼容。回归测试位于 `tests/daemon/lifecycle/failed/test_close_keeps_persistence.py`（B1、B2 两条先红后绿，另有一条验证 actor 已不能接收时仍拆除 `_persistence` 的守卫用例）。
+- 规避：修复前，`close_runtime` 使用足够长的期限，或重启 daemon。
+- restore 核实结论（代码审计 + 未修基线探针实证）：
+  - **`restore` 路径本身不接手结算未完成回执**：`DesiredStateStore.incomplete_harness_lifecycle_receipts()`（`src/mobe/core/runtime/agent/desired_state/store.py:600`）仅在 `src/mobe/core/app/state_persistence/ports.py:244-245` 作为 `DesiredQuery` 暴露，全仓 `src/mobe/` 无生产调用方。`HarnessRuntimeActor.__init__`（`src/mobe/core/runtime/harness/actor/actor.py:210-214`）仅读取 `incomplete_harness_lifecycle_resources()` 初始化 `_lifecycle_effect_resources`，`_on_restore`（`src/mobe/core/runtime/harness/actor/behaviors/lifecycle.py:506-516`）命中时只将该目标记为 `deferred` 跳过（`_settle_deferred_restore_target`），不启动也不结算回执。未修 B1 留下 `('direct-remove:forward:0', False)` 后，独立新建 `HarnessRuntimeActor` 执行 `restore((spec,))` 实测返回 `HarnessRestoreProjection(attempted=1, restored=0, failed=0, deferred=1)`，未启动进程且回执仍停留在 `completed=False`。
+  - **完整 daemon 重启的清理发生在 restore 之前**：`DaemonApplication._start_runtime` 在构造 harness actor 与 lifecycle manager 之前执行 `_expire_previous_generation_lifecycle_state()`（`src/mobe/core/app/application/wiring/transport.py:294` → `src/mobe/core/app/application/startup.py:571-628`）。对于带 saga journal 的未完成删除回执（`LifecycleOperation.remove`），`backfill_domain_attested_effects` 将对应 `lifecycle_effects` 回填为 `completed`，`expire_interrupted_lifecycle_receipts()` 跳过 rollback 并删除回执（探针中前代退出时该 saga 已落盘为 `compensated`/`PORT_CLOSING`，重启清扫后保持 `harnesses=[]`、`receipts=()`；前代仍处于 `running` 未落终态时经 B1 退出再重启的完整 saga 补偿行为本轮未单独实测，记为 `UNKNOWN`）。重启时孤儿删除回执的处理另见 KP-403。
+- 决定：修（发版前，2026-12-09）。
+- 依据：探针 B1/B2 加两条红→绿回归测试（及一条验证 actor 拒收时继续拆除 `_persistence` 的测试）。
+- 负责人：发版线（release-0555）。
+- 状态：已修复。
+
+## KP-403 无 saga journal 的孤儿删除回执在 daemon 重启时被回滚，已删除的 harness 重新出现
+
+- 现象：当 `desired_state` 中残留没有对应 saga journal 记录（`lifecycle_operations` / `lifecycle_effects` 中无对应项）的未完成 harness 删除回执（`domain="harness"`, `completed=False`）时，下次 daemon 启动执行 `_expire_previous_generation_lifecycle_state()`（`src/mobe/core/app/application/wiring/transport.py:294` → `src/mobe/core/app/application/startup.py:571-611`）：`backfill_domain_attested_effects` 跳过该回执，随后 `DesiredStateStore.expire_interrupted_lifecycle_receipts()`（`src/mobe/core/runtime/agent/desired_state/store.py:751-796`）因 `_journal_effect_completed` 返回 `False` 而调用 `rollback_harness_lifecycle()`（`store.py:615-673`）。对删除回执，该函数看到 `resource.active == False` 后，从 `resource.payload` 恢复 `HarnessLaunchSpec` 并重新写回 `state.harnesses`（同时置 `resource.active = True` 并删除回执）。未修基线 `c68372e8ec` 探针实测：盘上原为 `harnesses=[], receipts=[('direct-remove:forward:0', False)]`，执行 `_expire_previous_generation_lifecycle_state()` 后变为 `harnesses=['bi3-worker'], receipts=[]`。
+- 触发条件：只在进程崩溃或被强杀、且 `close` 还没完成（未完成删除回执滞留盘上）时出现；正常关闭路径由 `close_runtime` 经 `FAIL_HARNESS_REMOVAL` 结算，不触发该分支。
+- 设计意图：是否符合 U0c 对中断生命周期的设计：UNKNOWN。
+- 影响：上述非正常退出后，若存在无 saga journal 对应项的孤儿删除回执，重启后此前已删除的 harness 行会重新出现在 `desired_state.harnesses` 中，并参与后续启动恢复。
+- 规避：避免在删除回执未结算时强杀 daemon 进程；若重启后已删除的 harness 重新出现，重新执行移除操作。
+- 决定：本次不修，发版后与 U0c 设计对齐（2026-12-09）。
+- 依据：`src/mobe/core/app/application/wiring/transport.py:294`、`src/mobe/core/app/application/startup.py:571-611`、`src/mobe/core/runtime/agent/desired_state/store.py:615-673,751-796` 代码路径及基线 `c68372e8ec` 探针实证。
+- 负责人：发版线（release-0555）。

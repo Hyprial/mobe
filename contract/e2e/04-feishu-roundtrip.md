@@ -140,14 +140,16 @@ reachable as "unknown" either, so the unknown-type case is deterministic too.
   body matches the contract exactly -- title line, paragraph lines, and each
   link contributing its visible label and never its href -- reaches the agent
   with that same body, is answered by a native reply, and is not dead-lettered.
-- `[REAL ENV]` A `file` message reaches the agent as
-  `[Lark file: <name> ref:<message_id>/<file_key>]` and an `image` message as
+- `[REAL ENV]` A `file` message normalizes to
+  `[Lark file: <name> ref:<message_id>/<file_key>]` and an `image` message to
   `[Lark image ref:<message_id>/<image_key>]`: never empty, never an
   `[Unreadable ...]` or `[Unsupported ...]` placeholder. The `ref` handle is
   the input to `mobe adapter media get` (2026-08-14 ruling: media retrieval is
   a directed pull through the adapter, not a coordinator API replay). The
-  Harness request names the exact command with its configured adapter name.
-  Each is answered by a native reply and neither is dead-lettered.
+  Harness request contains the exact normalized body, then a blank line and
+  `[Fetch media: mobe adapter media get <adapter> <ref>]`, with `<adapter>`
+  replaced by the configured adapter name. Each is answered by a native
+  reply and neither is dead-lettered.
 - `[REAL ENV]` The exact checkout's public `mobe message send --file` command, running
   against a disposable `MOBE_HOME`/`HARNESS_STATE_DIR`, uploads a file through
   the approved test App and sends a native `file` message to the user's bot DM.
