@@ -80,6 +80,7 @@
 - 09:20Z 重启后组成：34 = 13 pac-journal + 14 pac.status + 1 pac.start（本 routine）+ 5 scheduled + 1 taskwarrior；队头 21830（在前进）、队尾 21870、本 routine 的 effect 前面还有 23 个。组成与重启前几乎一致，说明积压是按同一机制重建的，不是重启残留。
 - 重启进程本身没有反复失败：08:42:48 起来后一直存活，09:03:00 单次 `daemon.ready`；没有 `daemon.start.failed` / `backoff`。启动较慢（actor-runtime 阶段 ~17m40s），并有一次 `harness.recovery.failed`（declared=43，降级启动后由 reconcile 重试），属启动恢复慢，不是重启循环。
 - 09:45Z 本 routine 的首轮终于进入 in-flight；09:49:17Z work 节点完成，脚本 rc=0，7 项全 200/302。routine 侧的 `pac.status` effect 21895 仍排在拥塞的 effect 池后面，`outcomes` 暂时仍为空；工作本身已完成。
+- 11:10Z 第二轮完成（10:29:27Z admitted，11:09:27Z 才派发，延迟约 40 分钟，rc=0 全绿）；随后 11:29:18Z 第三槽位仍 `skipped cycle-busy`：10:29 周期的 `pac.status` effect 21961 仍 pending、attempts=0，前面还有 26 条（14 source.query + 12 pac.status）。11:30Z 队列共 32 条 = 18 source.query + 14 pac.status，队头 attempts=0。即 routine 自己的工作节点完成后，仍要等 status effect 落账才能关闭周期——积压按同一机制持续重建。
 - 09:39Z owner 要求显式启动 9 个离线 harness。09:41–09:45 第一批失败：两次 harness-start 生命周期超时（66s / 80s），另一个因 cwd 缺失立即失败；其余 6 个未继续盲试。09:51Z owner 决定“等 OrgFS 恢复再说”，不再尝试；等 OrgFS 恢复后再起。harness-start 与 open-mesh 120s 超时同窗口，属 P2 的影响面。
 - 建议方向（未在本 PR 实现，交研发评估）：
   1. 在 SQL 层只取“已激活且未关闭”的图，再逐张 `snapshot()`；
