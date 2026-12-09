@@ -52,7 +52,7 @@
 | 槽位/顺序 | 卡 | PR | 当前状态 |
 |---|---|---|---|
 | SLOT 1 / #1 | GUI01a playwright-cache | #539 | **MERGED** `08a54011962ff1beeb45823ae2e45c47376b7b4b`（2026-12-09） |
-| SLOT 2 / #2 | GUI02 stable UID | #542 | Draft；评审 APPROVE @ `31b037497`；评审后 CI rerun 中 |
+| SLOT 2 / #2 | GUI02 stable UID | #542 | **Ready**；APPROVE + CI 全绿 @ `31b037497`；已留言“可以合并” |
 | SLOT 3 / #3 | GUI05 wheel 冒烟 | #552 | Draft；已送评审 @ `eff0a353` |
 | 队列 #4 | GUI06a legacy 审计 | #554 | Draft；已送复审 @ `0a3081f3`；220 全集盘点，审计是删除第 0 步 |
 | 队列 #5 | GUI06b legacy 删除 1–3 个 | 待开 | 审计获批后 |
@@ -136,7 +136,7 @@
 | PR | 状态 | 按流程缺什么 |
 |---|---|---|
 | #539 | **MERGED** `08a54011962ff1beeb45823ae2e45c47376b7b4b` | 已回填 merge SHA；PR 留言/CI/评审均已记录 |
-| #542 | **Draft（WIP）**；评审 APPROVE @ `31b037497` | CI rerun 中；绿后 ready、合并留言、owner 合并 |
+| #542 | **Ready**；APPROVE + CI 全绿 @ `31b037497` | 已留言“可以合并”；槽位已空出 |
 | #552 | **Draft（WIP）**；已送评审 @ `eff0a353` | 评审 APPROVE 后跑 CI；绿后留言“可以合并”，再转 Ready |
 | #554 | **Draft（WIP）**；220 全集审计，已送复审 @ `0a3081f3` | 评审 APPROVE 后跑 CI；绿后留言“可以合并”，再转 Ready |
 | #536 | 本 WIP doc，Draft；static 过，pytest 部分 pending | 本文更新；owner review |
