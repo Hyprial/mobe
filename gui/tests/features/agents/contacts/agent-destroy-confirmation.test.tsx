@@ -1,8 +1,8 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { contractExamples } from '../../../src/dev/contract-mock';
-import type { AgentDestroyPreviewResult } from '../../../src/client/generated/types';
-import { AgentDeleteDialog } from '../../../src/features/agents/impl/destroy/AgentDeleteDialog';
+import { contractExamples } from '../../../../src/dev/contract-mock';
+import type { AgentDestroyPreviewResult } from '../../../../src/client/generated/types';
+import { AgentDeleteDialog } from '../../../../src/features/agents/impl/destroy/AgentDeleteDialog';
 
 const preview = contractExamples('agent.destroy.preview').find(row => row.name === 'ready')!.result as unknown as AgentDestroyPreviewResult;
 

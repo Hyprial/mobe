@@ -1,21 +1,21 @@
-import { createTestAgentsApi as createAgentsApi } from '../../unified-backend/agents-test-client';
+import { createTestAgentsApi as createAgentsApi } from '../../../unified-backend/agents-test-client';
 import { render, renderHook, screen, waitFor, within } from '@testing-library/react';
-import { useAgentDirectory } from '../../../src/features/agents/impl/api/use-agent-directory';
+import { useAgentDirectory } from '../../../../src/features/agents/impl/api/use-agent-directory';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
-import { FixtureApp } from '../../../src/dev/FixtureApp';
-import { AgentList } from '../../../src/features/agents/impl/AgentList';
-import { type AgentsApi } from '../../../src/features/agents/impl/api';
-import { authenticatedTestActions } from '../../support/demo-baseline';
+import { FixtureApp } from '../../../../src/dev/FixtureApp';
+import { AgentList } from '../../../../src/features/agents/impl/AgentList';
+import { type AgentsApi } from '../../../../src/features/agents/impl/api';
+import { authenticatedTestActions } from '../../../support/demo-baseline';
 import {
   AGENTS_LIST_ROWS_DATA,
   AGENTS_LIST_ROWS_EMPTY,
   AGENTS_SECRET_GRANTS_EMPTY,
   type AgentsListRowFixture,
   type AgentsSecretGrantFixture,
-} from '../../fixtures/agents/agent-list';
-import { openFromPlus } from '../../support/shell-navigation';
+} from '../../../fixtures/agents/agent-list';
+import { openFromPlus } from '../../../support/shell-navigation';
 
 // Radix Select 在 jsdom 打开弹出层需要这些 API 存在（真实浏览器原生提供）。
 beforeAll(() => {

@@ -1,14 +1,14 @@
-import { createMockAgentAdapterBindings } from '../../fixtures/agents/adapter-bindings';
+import { createMockAgentAdapterBindings } from '../../../fixtures/agents/adapter-bindings';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MethodRefusedError } from '../../../src/client';
-import { expectUnavailableToast, renderWithNotifications } from '../../support/notify-harness';
+import { MethodRefusedError } from '../../../../src/client';
+import { expectUnavailableToast, renderWithNotifications } from '../../../support/notify-harness';
 import {
 
   type AgentAdapterBindingsApi,
   type AgentAdapterBindingRow,
-} from '../../../src/features/agents/impl/api/agent-adapter-bindings';
-import { PlatformBindingsTab } from '../../../src/features/agents/impl/detail/PlatformBindingsTab';
+} from '../../../../src/features/agents/impl/api/agent-adapter-bindings';
+import { PlatformBindingsTab } from '../../../../src/features/agents/impl/detail/PlatformBindingsTab';
 
 const AGENT = 'agent:owner:node:a.squire';
 

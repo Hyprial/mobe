@@ -1,6 +1,52 @@
 # dev-02 Agent 创建与管理
 
-> 历史模块设计与场景记录，保留当时的说明。当前页面、术语和后端接线请查 [统一方法对账](../../../docs/design/gui-v0.1-method-plan-2026-11-13.md)，不按本文旧状态表继续补方法。
+> 「当前实现」一节是 GUI rework P2（2026-12-09）后的页面与接线；其后的「旧通讯录 Agent 管理」是历史记录，保留当时的说明，不再扩展。
+> 方法与后端接线另见 [统一方法对账](../../../docs/design/gui-v0.1-method-plan-2026-11-13.md)。
+
+## 当前实现（GUI rework P2，2026-12-09）
+
+组合在 `gui/src/app/routes/agents.tsx`：页面 `agent-create`、`agent-edit`、`avatar`，对象面板 `panels.agent`。
+预览与正式入口使用同一套视图，只有数据来源（Contract Mock 或 daemon）与端口不同。
+每个页面都由视图、视图模型和动作端口组成。端口只在会话可调用对应方法时存在；缺少端口时不渲染对应控件，也不伪造成功。
+
+| 页面 / 面板 | 可用条件 | 实现 |
+| --- | --- | --- |
+| `agent-create` 创建 Agent | 已连接且目录提供 `agent.create` | 与编辑页共用 `AgentEditView` 和 `useAgentEditController`（`features/agents/impl/edit/`） |
+| `agent-edit` 编辑 Agent | 已连接且目录提供 `agent.cell.get` | 同上；分区在 `impl/edit/sections/`，发布前确认在 `impl/edit/review/` |
+| `panels.agent` Agent 对象面板 | 外壳按 subject 打开，无单独可用条件；没有 `agent.list` 端口时面板说明无法读取列表 | `AgentPanelView`、`useAgentPanelController`（`impl/panel/`） |
+| `avatar` 头像页（Agent、用户、群聊共用） | 已连接且目录同时提供 `avatar.list` 与 `avatar.set` | `features/avatar/impl/page/`；数据层是共享头像加载器 `features/avatar/impl/data/` |
+
+### 创建与编辑
+
+- 页签：基础信息、成员、消息流向、运行。未发布的修改按 agentId（新建时为 `create`）存进草稿存储；草稿基于旧修订时自动迁移到新 cell 之上。
+- 发布：先检查职责长度，再带完整参数调用 `agent.cell.update`；只有名字变了才调用 `agent.rename`。修订冲突时保留草稿，toast 带「刷新」；结果未知时不重发。
+- 创建分两步：先 `agent.create`，如果草稿里有成员、连接或职责，再读新 cell 并发布草稿。第二步失败时，草稿按新的 agentId 移过去，打开编辑页并显示原因。创建结果未知时不重试，提示「创建结果未知」；通讯录页可用时提供「去通讯录查看」。
+- 「创建后立即启动」只在草稿里有 harness 成员且有 start 端口时出现。工作目录只在创建时可编辑，建后只读。
+- 模型绑定（`impl/api/model-binding.ts`）目前只定义端口和状态（未绑定、配置中、已配置、失败、修订冲突）；端口为空，因此添加 harness 与选择模型的控件不渲染。等模型契约进入 intg 后再接线。
+
+### 对象面板
+
+- 同时读 `agent.list` 和 `agent.cell.get`（后者有端口时）。Agent 已被删除时面板自行关闭并提示。
+- 提供启用开关、重命名对话框，以及与编辑页共用的删除对话框 `DeleteAgentDialog`。删除后关闭面板；若该 Agent 的编辑页正开着，回到聊天。
+- 「编辑」、成员行、「网关账号」和 recap 链接（「这个对话推送到动态的 recap →」）这几个跳转都先关闭面板，并且只在目标页面可用时出现；recap 链接还要求当前是有会话的聊天路由。
+
+### 头像页
+
+- 返回目标：Agent（有 id）→ 返回 Agent 设置；新建 Agent → 返回创建 Agent；用户 → 返回用户设置；新建群聊 → 返回新建群聊；已有群聊 → 返回对话。
+- 已存在的主体以 `avatar.set` 保存，并带上读取到的 `expectedRevision`。修订冲突时保留选择，提示「头像刚被改过，已刷新」。新建主体（`agent:new`、`group:new`）的选择存为外壳头像草稿。Agent 创建页在创建后以 `expectedRevision: 0` 保存；群聊发起页的接线由群聊模块负责。
+- 图片限 JPG / PNG、5 MB 以内，上传时显示进度，可以取消。
+- 预览（Contract Mock）：`avatar.list` 未声明 selectors，因此对任意主体都返回 `three-subjects` 例子（worker 修订 1）。`avatar.set` 按 `subject`、`look`、`imageId` 选例子：worker 只有琥珀色偏斜水滴（`set-look`）能保存成功，其他外观返回 `MOCK_EXAMPLE_MISSING`。
+
+### 尚未完成
+
+- 旧的 `AgentList` / `AgentDetail` / `AgentForm` 仍由 `pages/ContactsPage.tsx` 使用，`app/routes/org.tsx` 也仍读 `composition.agentGateway`。等 P3 切换通讯录路由并删除旧页后，再另开 PR 删除这些旧视图和 `Shell.tsx` 中的 `agentGateway` 行。
+- 创建时传显示名（C5 `displayName`）尚未落地，目前把输入的名字作为 `name` 传入。
+
+### 验证
+
+- vitest：`tests/features/agents/edit/`、`tests/features/agents/panel/`、`tests/features/agents/model-binding.test.ts` 和 `tests/features/avatar/`。
+
+## 旧通讯录 Agent 管理（历史记录）
 
 开发预览默认渲染连续会话（J1 → J2 → J5 → J6 → J7 → J10 → J4）；Agent 的消息渠道状态由会话的 `messageConnection` 单一投影，不再有 `channelState` 字段；下方的场景下拉只作定向回归注入，选中任一非默认值才切回旧组合。正式构建的 Agent 写操作只显示状态句：`Agent 创建暂不可用。`
 
@@ -9,7 +55,7 @@
 - 状态：已实现，候选冻结后由独立 QA 与 Reviewer 审查
 - 设计参考：`gui/docs/modules/dev-02-prototype.html`（三视图原型：列表 / 详情管理 / 创建表单）
 
-## 行为
+### 行为
 
 | 区域 | 行为 |
 | --- | --- | --- |
@@ -26,7 +72,7 @@
 | 删除 | 模块内 `alertdialog` 二次确认：标题、取消、确认、Esc 关闭、初始焦点在取消、关闭后焦点回“删除”按钮 |
 | 找不到 | 详情 ID 不存在时留在 Agent 页，`role=status` 显示“找不到该 Agent”，经面包屑父级返回列表 |
 
-## 详情页签（凭据与授权 / 运行；implG4 重构，原管理面板并入页签）
+### 详情页签（凭据与授权 / 运行；implG4 重构，原管理面板并入页签）
 
 遵循 0.5.5.3 设计 `docs/design/provider-key-ownership-2026-10-29.md` §7（秘钥属于用户、Agent 只持 grant、界面永不显示明文）与 org 模型设计（卡片 org 标签）。
 
@@ -47,18 +93,18 @@
 - **接口提案（待集成人）**：扩展 seed 目前只能由测试直渲染 `ContactsPage` 注入；需要集成人把 `agentExtensions` 沿 `App → AppShell` 传入（与 `agentSeed` 同型），开发预览才能演示在线 / 已授权等注入态。
 - **接口提案（待集成人，场景种子）**：开发预览默认体验应为「Squire 预配置好、归属个人组织」。现状差距：连续会话 J1 完成后 Squire 已带模型与渠道（`session-reducer.ts` squire 步），但 `SessionAgent` 无组织字段、且 J5 之前 `session.org` 为 null → 详情显示「未加入组织」；基线 fixture 的 Squire 渠道显示「状态未确认」。请求：在 `dev/session`（或基线 fixture，由集成人裁定落点）注入「个人组织」（如 `org-personal` / 「个人组织」），并让 Squire 自 J1/J2 起归属之；组织页在 J5 团队组织出现前的显示口径由 dev-04 协调。本 PR 不改 `dev/**`（track 规则）。
 
-## 登录服务商流程（研发补齐）
+### 登录服务商流程（研发补齐）
 
 连接页「登录服务商」打开页内对话框：provider（claude/codex/pi）→ 凭据方式（本机 CLI OAuth / 粘贴 API Key）→ 保存并校验（三段内存延迟）。依据 mvp-required-flows.md M1 与 #2077；API Key 只在输入框与一次提交中短暂存在，不落存储、不打日志。生产构建网关固定 unavailable（提示「凭据操作暂不可用。」），绝不显示成功；开发/测试走内存网关，成功后 provider 进入列表（本地条目退出登录为纯内存移除，零网络）。
 
-## 统一通知
+### 统一通知
 
 - **Toast 队列**（`components/ToastHost.tsx`）：所有动作反馈入队（最多 4 条，去重键为文案+来源），info/success 4s 自动消失，warning/error 常驻；容器为唯一 `role=status` live region。
 - **通知中心**（`components/NotificationCenter.tsx`，Rail 底部铃铛）：铃铛为无边框纯图标，位于「我的账号」触发器旁（`rail-foot` 同排）；有未读时仅显示无数字小红点（数字保留在 `aria-label`「通知中心，N 条未读」供读屏）。warning/error 落历史（最多 20 条），打开清零，可清空；空态「暂无通知，状态未确认」。条目显示来源行：操作类通知为操作 id（如 `connection.adapter.manage`）、登录流程为 `provider-login`；旧 `set-notice` 镜像与未知来源诚实显示「来源未确认」。事件源接入（`provider.grant.blocked`、`org.invite.pending` 等）等后端事件面。
 - 旧 `set-notice` 单槽横幅保留兼容：reducer 镜像进 toast 队列（含「暂不可用/操作失败」文案落中心），`confirm-logout` 亦镜像。
 - `useStubAction` 与占位适配器已随 PR 1e 删除（无调用方）；不可用提示由各控件经 `push-notice` 直接给出。
 
-## 状态映射
+### 状态映射
 
 Agent 可用状态只由模型凭据连接推导（GUI 无“模型服务”概念，产品只有 agent / harness / model 三级）：
 
@@ -73,7 +119,7 @@ Agent 可用状态只由模型凭据连接推导（GUI 无“模型服务”概�
 
 基线数据里 fixture 明确标记为已停用的 Agent（运营执行）在没有绑定模型时仍显示已停用；这是既有 fixture 语义，不新增状态来源。
 
-## 开发场景
+### 开发场景
 
 | 场景 | 内容 |
 | --- | --- | --- |
@@ -84,7 +130,7 @@ Agent 可用状态只由模型凭据连接推导（GUI 无“模型服务”概�
 
 创建成功由 M-04 / M-05 内的本地网关产生；失败与未知结果没有场景编号，只由测试注入的网关覆盖。选择器只提供上述 4 项，不新增编号。
 
-## 边界
+### 边界
 
 - 默认网关固定返回不可用，不产生成功文案。
 - 开发预览与测试网关都在内存中工作：业务请求 0，`localStorage` 与 `sessionStorage` 写入 0。
@@ -92,7 +138,7 @@ Agent 可用状态只由模型凭据连接推导（GUI 无“模型服务”概�
 - 未接真实后端，未做 J4 / J6 及以上旅程；readiness / move / restore / secret 等高级运维不在本轮。
 - 组件只消费 `components/primitives` 公共 API；标准按钮与卡片外壳已迁 Button/Card 基件（#2080 shadcn 适配层，保留旧 className 布局钩子；`contacts-card`/`connection-card` 用 `padding="lg"` 维持 24px）。表单单选下拉已迁 Select 基件（Radix，2026-10-29 dev-02 批次；来源与本地修改见 `gui/docs/shadcn.md`）：创建表单的首选 harness、编辑表单的所属组织与登录服务商对话框的 provider 选择；创建时不选择组织。保留原生元素的例外：filter-chip / contact-card（非标准按钮形态）、AgentDetail 外壳 `section`（共享选择器以 `[data-selected="true"]` 定位，primitives Card 会覆写该属性）与删除确认框两个 ref 焦点按钮。
 
-## 验证
+### 验证
 
 - 单元：`tests/modules/dev02/j2-agents.test.tsx`（29 个用例）、`tests/modules/dev02/agent-manage.test.tsx`（14 个用例：扩展维度、管理面板状态、占位动作不显成功、引导跳转、表单新字段）、`tests/contacts.test.tsx`、`tests/app-shell.test.tsx`、`tests/dev-preview-scenarios.test.tsx`。
 - 浏览器：`tests/modules/dev02/j2-browser-contract.mjs`，6 视口 × 开发/生产。

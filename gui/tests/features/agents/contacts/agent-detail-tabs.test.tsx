@@ -13,24 +13,24 @@
  *   (onNavigateConnections) left with the connections page; the prop is gone from
  *   AgentDetail and CredentialsTab.
  */
-import { createTestAgentsApi as createAgentsApi } from '../../unified-backend/agents-test-client';
+import { createTestAgentsApi as createAgentsApi } from '../../../unified-backend/agents-test-client';
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
-import { FixtureApp } from '../../../src/dev/FixtureApp';
-import { AgentDetail } from '../../../src/features/agents/impl/AgentDetail';
-import { getAgentExtension } from '../../../src/features/agents/impl/agent-extensions';
+import { FixtureApp } from '../../../../src/dev/FixtureApp';
+import { AgentDetail } from '../../../../src/features/agents/impl/AgentDetail';
+import { getAgentExtension } from '../../../../src/features/agents/impl/agent-extensions';
 import {
   type AgentsApi,
-} from '../../../src/features/agents/impl/api';
-import { MethodRefusedError } from '../../../src/client';
-import { AgentOrgPanel } from '../../../src/features/org';
-import { authenticatedTestActions } from '../../support/demo-baseline';
+} from '../../../../src/features/agents/impl/api';
+import { MethodRefusedError } from '../../../../src/client';
+import { AgentOrgPanel } from '../../../../src/features/org';
+import { authenticatedTestActions } from '../../../support/demo-baseline';
 
 import {
   AGENTS_DETAIL_AVAILABLE,
-} from '../../fixtures/agents/agent-detail';
+} from '../../../fixtures/agents/agent-detail';
 import {
   AGENTS_DETAIL_ROWS_HOME,
   AGENTS_ROUTINE_ROWS,
@@ -43,12 +43,12 @@ import {
   type AgentsRoutineRowFixture,
   type AgentsRoutineStatusFixture,
   type AgentsWorkflowRunFixture,
-} from '../../fixtures/agents/agent-detail-tabs';
+} from '../../../fixtures/agents/agent-detail-tabs';
 import {
   AGENTS_LIST_ROWS_EMPTY,
   type AgentsListRowFixture,
-} from '../../fixtures/agents/agent-list';
-import { openFromPlus } from '../../support/shell-navigation';
+} from '../../../fixtures/agents/agent-list';
+import { openFromPlus } from '../../../support/shell-navigation';
 
 // Radix Select 在 jsdom 打开弹出层需要这些 API 存在（真实浏览器原生提供）。
 beforeAll(() => {

@@ -1,13 +1,13 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { DomainError } from '../../../src/client';
-import type { GeneratedClient } from '../../../src/client/generated';
+import { DomainError } from '../../../../src/client';
+import type { GeneratedClient } from '../../../../src/client/generated';
 import {
   createAgentAdapterBindingsFromClient,
   type AgentAdapterBindingsApi,
   type AgentAdapterBindingRow,
-} from '../../../src/features/agents/impl/api/agent-adapter-bindings';
-import { PlatformBindingsTab } from '../../../src/features/agents/impl/detail/PlatformBindingsTab';
+} from '../../../../src/features/agents/impl/api/agent-adapter-bindings';
+import { PlatformBindingsTab } from '../../../../src/features/agents/impl/detail/PlatformBindingsTab';
 
 const AGENT = 'agent:owner:node:a.worker';
 

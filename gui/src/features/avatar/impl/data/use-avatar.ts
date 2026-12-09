@@ -6,7 +6,7 @@
  *   tick into one `avatar.list`.
  * - `useAvatars` returns a map rebuilt only when the store changes or the set of keys changes.
  */
-import { useEffect, useMemo, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { AvatarKey, ResolvedAvatar } from './avatar-keys';
 import { fallbackSnapshot } from './avatar-store';
 import { sourceOf, storeOf, type AvatarPorts } from './ports';
@@ -25,6 +25,31 @@ export function useAvatar(ports: AvatarPorts | undefined, key: AvatarKey): Resol
     if (store && ports) store.request([key], sourceOf(ports));
   }, [store, ports, key]);
   return snapshot;
+}
+
+/** Reads a draft image by id and releases its URL when the consumer leaves. */
+export function useAvatarImage(ports: AvatarPorts | undefined, imageId: string | null): string | null {
+  const read = ports?.readImage;
+  const [image, setImage] = useState<{ id: string; url: string; read: NonNullable<AvatarPorts['readImage']> } | null>(null);
+  useEffect(() => {
+    setImage(null);
+    if (!read || imageId === null) return;
+    let active = true;
+    let loaded: string | null = null;
+    void read(imageId).then((url) => {
+      if (!active) {
+        URL.revokeObjectURL(url);
+        return;
+      }
+      loaded = url;
+      setImage({ id: imageId, url, read });
+    }, () => {});
+    return () => {
+      active = false;
+      if (loaded !== null) URL.revokeObjectURL(loaded);
+    };
+  }, [read, imageId]);
+  return image && image.id === imageId && image.read === read ? image.url : null;
 }
 
 /** The current avatars for several keys, in one map keyed by the given keys. */

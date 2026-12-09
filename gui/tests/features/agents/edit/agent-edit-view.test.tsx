@@ -1,0 +1,259 @@
+/**
+ * GUI rework P2 (2026-12-09; P2-plan §1.1–§1.6, §2.1, F §9.1–§9.8): the Agent edit page view.
+ * The page has exactly one back control (the shell's), no button named like a shell control, controls whose
+ * action is missing are not rendered, the review sheet replaces the tabs, a conflict or unknown outcome offers
+ * only 「刷新」, and the create button waits for a name. The view is fed view models directly; no daemon.
+ */
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { describe, expect, it, vi } from 'vitest';
+
+import { ShellLayoutContext } from '../../../../src/components/shell';
+import { AgentEditView } from '../../../../src/features/agents/impl/edit/AgentEditView';
+import {
+  buildAgentEditViewModel,
+  type AgentEditActions,
+  type AgentEditSource,
+  type AgentEditViewModel,
+} from '../../../../src/features/agents/impl/edit/agent-edit-view-model';
+import { draftFromCell, emptyDraft, setResponsibility, type CellDocument } from '../../../../src/features/agents/impl/edit/cell-draft';
+
+const SHELL_NAMES = /^(新建|返回|返回对话|设备|动态|我的账号)$/;
+
+function cell(): CellDocument {
+  return {
+    cellId: 'c.1',
+    revision: 4,
+    members: [
+      { ref: 'lead', role: 'harness' },
+      { ref: 'helper', role: 'harness' },
+      { ref: 'lark', role: 'adapter' },
+    ],
+    params: {
+      'cell.members': { lead: { kind: 'claude', model: 'opus' }, helper: { kind: 'codex' }, lark: { adapter: 'lark-research' } },
+      'cell.entry': 'lead',
+      'cell.connections': [{ from: 'lead', on: 'user', to: 'lark' }],
+      responsibility: '整理周报',
+    },
+  };
+}
+
+function model(overrides: Partial<AgentEditSource> = {}): AgentEditViewModel {
+  const base = cell();
+  return buildAgentEditViewModel({
+    mode: { kind: 'edit', agentId: 'research' },
+    status: 'ready',
+    tab: 'basics',
+    base,
+    snapshot: null,
+    draft: draftFromCell(base),
+    agentId: 'research',
+    displayName: 'Research',
+    baseDisplayName: 'Research',
+    look: { shape: 'bean', hue: 'blue' },
+    baseLook: { shape: 'bean', hue: 'blue' },
+    image: null,
+    ownerName: 'Alice',
+    responsibilitySupported: true,
+    readOnlyStructure: false,
+    adapters: [{ adapterId: 'lark-research', name: 'Research 机器人', agent: 'research', online: true }],
+    routes: {},
+    cwd: '~/work/research',
+    startAfterCreate: true,
+    runState: '已停止',
+    editor: null,
+    review: false,
+    publish: { state: 'idle' },
+    ...overrides,
+  });
+}
+
+function actions(overrides: Partial<AgentEditActions> = {}): AgentEditActions {
+  return {
+    onTab: vi.fn(),
+    onName: vi.fn(),
+    onOpenMember: vi.fn(),
+    onSetAdapter: vi.fn(),
+    onRemoveMember: vi.fn(),
+    onSetEntry: vi.fn(),
+    onAddConnection: vi.fn(),
+    onOpenConnection: vi.fn(),
+    onEditConnection: vi.fn(),
+    onRemoveConnection: vi.fn(),
+    onCloseEditor: vi.fn(),
+    onBackToEdit: vi.fn(),
+    onRefresh: vi.fn(),
+    onRetry: vi.fn(),
+    ...overrides,
+  };
+}
+
+function inShell(node: ReactNode) {
+  return render(
+    <ShellLayoutContext.Provider value={{ compact: false, back: () => undefined, backLabel: '返回对话' }}>{node}</ShellLayoutContext.Provider>,
+  );
+}
+
+function pageButtonNames(): string[] {
+  return screen.getAllByRole('button').map((button) => button.getAttribute('aria-label') ?? button.textContent ?? '');
+}
+
+describe('AgentEditView', () => {
+  it('shows the entry chooser with no selection when several harnesses have no valid entry', () => {
+    const base = cell();
+    inShell(<AgentEditView model={model({ tab: 'members', draft: { ...draftFromCell(base), entry: 'missing' } })} actions={actions()} />);
+    expect(screen.getByRole('combobox', { name: '入口成员' }).textContent).toBe('选择入口成员');
+    expect(screen.queryByText('harness · 入口')).toBeNull();
+  });
+
+  it('renders a read-only flow row without its editor or add button', () => {
+    inShell(<AgentEditView model={model({ tab: 'flow', editor: { kind: 'connection', index: 0 } })} actions={actions({
+      onAddConnection: undefined, onOpenConnection: undefined, onEditConnection: undefined, onRemoveConnection: undefined,
+    })} />);
+    expect(screen.getByText(/lead → lark/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /lead → lark|添加连接/ })).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+  it('draws one back control from the shell and no page button with a shell name', () => {
+    inShell(
+      <AgentEditView
+        model={model()}
+        actions={actions({ onReview: vi.fn(), onDiscard: vi.fn(), onDelete: vi.fn(), onChangeAvatar: vi.fn() })}
+      />,
+    );
+    expect(screen.getByRole('heading', { name: '编辑 Research' })).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: '返回对话' })).toHaveLength(1);
+    const pageNames = pageButtonNames().filter((name) => name !== '返回对话');
+    expect(pageNames.filter((name) => SHELL_NAMES.test(name.trim()))).toEqual([]);
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['基础信息', '成员', '消息流向', '运行']);
+    expect(screen.getByRole('button', { name: '检查并发布' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '删除 Agent' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '更换头像' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '放弃改动' })).toBeNull();
+    expect(screen.getByText('各页的改动一起检查、一起发布（cell 当前版本 r4）。')).toBeInTheDocument();
+  });
+
+  it('leaves out every control whose action is missing', () => {
+    inShell(<AgentEditView model={model({ tab: 'members' })} actions={actions()} />);
+    expect(screen.queryByRole('button', { name: '检查并发布' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '删除 Agent' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '＋ 添加 harness 成员' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '＋ 添加平台接入' })).toBeNull();
+  });
+
+  it('shows members with runtime words and opens the member editor', () => {
+    const onOpenMember = vi.fn();
+    inShell(<AgentEditView model={model({ tab: 'members' })} actions={actions({ onOpenMember, onAddHarness: vi.fn(), onAddAdapter: vi.fn() })} />);
+    const lead = screen.getByRole('button', { name: /harness · 入口\s*lead\s*Claude Code · opus/ });
+    fireEvent.click(lead);
+    expect(onOpenMember).toHaveBeenCalledWith('lead');
+    expect(screen.getByRole('button', { name: /^harness\s*helper\s*Codex · 未选模型/ })).toBeInTheDocument();
+    expect(screen.getAllByText('未创建')).toHaveLength(2);
+    expect(screen.getByRole('button', { name: '＋ 添加 harness 成员' })).toBeInTheDocument();
+    expect(screen.getByLabelText('入口成员')).toBeInTheDocument();
+  });
+
+  it('keeps the owner user agent from adding or removing harness members', () => {
+    inShell(
+      <AgentEditView
+        model={model({ tab: 'members', readOnlyStructure: true, editor: { kind: 'member', ref: 'lead' } })}
+        actions={actions({ onAddHarness: vi.fn(), onSetHarnessKind: vi.fn() })}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: '＋ 添加 harness 成员' })).toBeNull();
+    const dialog = screen.getByRole('dialog', { name: 'harness 成员 lead' });
+    expect(within(dialog).queryByRole('button', { name: '移除成员' })).toBeNull();
+    expect(within(dialog).getByText('Claude Code')).toBeInTheDocument();
+  });
+
+  it('removes a harness member from its editor', () => {
+    const onRemoveMember = vi.fn();
+    inShell(<AgentEditView model={model({ tab: 'members', editor: { kind: 'member', ref: 'helper' } })} actions={actions({ onRemoveMember })} />);
+    const dialog = screen.getByRole('dialog', { name: 'harness 成员 helper' });
+    expect(within(dialog).getByText('allow / deny 未声明')).toBeInTheDocument();
+    expect(within(dialog).getByText('未选模型')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: '移除成员' }));
+    expect(onRemoveMember).toHaveBeenCalledWith('helper');
+  });
+
+  it('replaces the tabs with the review sheet and publishes from it', () => {
+    const onPublish = vi.fn();
+    const draft = setResponsibility(draftFromCell(cell()), '写日报');
+    inShell(<AgentEditView model={model({ review: true, draft })} actions={actions({ onPublish })} />);
+    expect(screen.queryByRole('tablist')).toBeNull();
+    expect(screen.getByRole('heading', { name: '发布前确认' })).toBeInTheDocument();
+    expect(screen.getByText('整理周报 → 写日报')).toBeInTheDocument();
+    expect(screen.getByText(/cell 版本 r4 → r5。发布时带上 expectedRevision 4/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '发布' }));
+    expect(onPublish).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: '返回修改' })).toBeInTheDocument();
+  });
+
+  it('says there is nothing to publish without a button named 返回', () => {
+    inShell(<AgentEditView model={model({ review: true })} actions={actions({ onPublish: vi.fn() })} />);
+    expect(screen.getByRole('heading', { name: '没有改动' })).toBeInTheDocument();
+    expect(screen.getByText('草稿和 cell 当前版本 r4 一样，不需要发布。')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '发布' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '返回' })).toBeNull();
+  });
+
+  it.each([
+    [{ state: 'conflict', current: 7 } as const, '发布失败：cell 已是 r7。刷新后草稿还在，请重新确认。'],
+    [{ state: 'unknown' } as const, '请求已发出但没有收到结果，不会自动重发。刷新后核对 cell 当前版本。'],
+  ])('offers only 刷新 after %o', (publish, text) => {
+    const onRefresh = vi.fn();
+    const draft = setResponsibility(draftFromCell(cell()), '写日报');
+    inShell(<AgentEditView model={model({ review: true, draft, publish })} actions={actions({ onPublish: vi.fn(), onRefresh })} />);
+    expect(screen.getByText(text)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '发布' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }));
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for a name before 创建 and shows create-only run fields', () => {
+    const onCreate = vi.fn();
+    const create = (displayName: string) => model({
+      mode: { kind: 'create' }, base: null, agentId: null, draft: emptyDraft(), displayName, baseDisplayName: null, baseLook: null, cwd: '', tab: 'run',
+    });
+    const { rerender } = inShell(<AgentEditView model={create('')} actions={actions({ onCreate, onCwd: vi.fn(), onStartAfterCreate: vi.fn() })} />);
+    expect(screen.getByRole('heading', { name: '创建 Agent' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '创建' })).toBeDisabled();
+    expect(screen.getByLabelText('工作目录')).toHaveAttribute('placeholder', '留空则由 daemon 自动创建');
+    expect(screen.queryByRole('switch', { name: '创建后立即启动' })).toBeNull();
+    rerender(
+      <ShellLayoutContext.Provider value={{ compact: false, back: () => undefined, backLabel: '返回对话' }}>
+        <AgentEditView model={create('Ops')} actions={actions({ onCreate })} />
+      </ShellLayoutContext.Provider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '创建' }));
+    expect(onCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('links the gateway account to the device page only when it is reachable', () => {
+    const onOpenDevice = vi.fn();
+    const { unmount } = inShell(<AgentEditView model={model({ tab: 'run' })} actions={actions({ onOpenDevice })} />);
+    fireEvent.click(screen.getByRole('button', { name: '网关账号（所有 Agent 共用）' }));
+    expect(onOpenDevice).toHaveBeenCalledTimes(1);
+    unmount();
+    inShell(<AgentEditView model={model({ tab: 'run' })} actions={actions()} />);
+    expect(screen.queryByRole('button', { name: '网关账号（所有 Agent 共用）' })).toBeNull();
+    expect(screen.getByText('网关账号（所有 Agent 共用）')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['loading', /正在加载/],
+    ['gone', /这个 Agent 已不存在/],
+  ] as const)('replaces the tabs while %s', (status, text) => {
+    inShell(<AgentEditView model={model({ status })} actions={actions()} />);
+    expect(screen.queryByRole('tablist')).toBeNull();
+    expect(screen.getByText(text)).toBeInTheDocument();
+  });
+
+  it('retries a failed read', () => {
+    const onRetry = vi.fn();
+    inShell(<AgentEditView model={model({ status: 'error', error: '读取 cell 失败。' })} actions={actions({ onRetry })} />);
+    expect(screen.getByText('读取 cell 失败。')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '重试' }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+});
