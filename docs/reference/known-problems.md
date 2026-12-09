@@ -3200,6 +3200,7 @@
   - a. `inbox_watch` 中 register 被 `STALE_SESSION` 拒绝时按注册失败走退避（上限 5 s），不再清零 `_register_at`。这是跨实现契约：`contract/inbox-watch/README.md` 加规则与新 golden case，Python 与 TS 移植（`pi_inbox_watch.ts`）同改，PR 写 Contract-Impact。
   - b. 成员代数变化时 `_DaemonCarrier._verify` 回 `SESSION_SUPERSEDED`，旧载体双 lane 静默退出。
   - a、b 已在 #518 合入 dev（`17ad7fddd`）。空枚举或暂时无法读取证据时仍按 `STALE_SESSION` 重试；绑定已被取代时返回 `SESSION_SUPERSEDED`。
+  - #518 合入后在 `17ad7fddd` 用真实 Codex 成员复跑：旧会话先收到 11 次 `STALE_SESSION` 注册拒绝，相邻间隔约为 0.5、1、2、4 秒，随后稳定在约 5 秒。旧 launch 改变后，同一会话的下一次注册收到 `SESSION_SUPERSEDED`；直到观测窗口结束的 14.9 秒内，没有后续 register 或 heartbeat 日志。daemon 停机清理另有一次 `turn-report-retry`，不属于 inbox-watch 注册或心跳。该基线未包含 c，仍不能 stop 后重启。
   - c. 新启动的 Codex app-server 和 TUI 均传 `keep=False`，使程序退出后可以按已有双终端清理流程结束该代成员。进程身份核对仍然生效。已用 `keep=True` 创建的终端沿用原设置。回归测试分别覆盖两种角色退出，修复前两例均失败。在 `17ad7fddd` 上应用修复后，Codex 连接器、交互恢复与终端焦点集 174 项全部通过。
   - c 的隔离实测（`88fb64e61` 加相同启动选项修复；真实 Codex 成员，本地模型应答）：第二轮请求挂起时终止 TUI，首个退出样本为 `finished` / `PROGRAM_ENDED`，app-server 此时仍为 `live`。随后私有 core 关闭，stop、重新 start 均返回 `ok:true`；重启后发送的新消息在 `member_turn_completions` 中有对应消息 ID 的 `completed` 记录。真实 app-server 退出未单独复跑。
 - 依据：隔离 home E2E（dev ad04d3df4，Codex 成员脚本：一轮完成、第二轮挂起、杀终端、释放、重启）；intg/hc-terminal-backend 上同一场景 deactivate 547 ms 后 `HARNESS_IO_FAILED`。
