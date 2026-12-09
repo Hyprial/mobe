@@ -26,11 +26,17 @@ SAVED_CONFIGURATION = obj({
     "intentDigest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
 })
 JEV_SELECTION = obj({"harness": {"const": "jev"}, "mode": {"const": "headless"}, "model": TEXT})
-JEV_BINDING = obj({**JEV_SELECTION["properties"], "schemaVersion": {"const": 2},
-                   "intentDigest": SAVED_CONFIGURATION["properties"]["intentDigest"]})
+LOGICAL_SELECTION = obj({key: CONFIGURATION["properties"][key] for key in ("harness", "mode", "model")})
+
+
+def saved_selection(selection):
+    return obj({**selection["properties"], "schemaVersion": {"const": 2},
+                "intentDigest": SAVED_CONFIGURATION["properties"]["intentDigest"]})
+
+
 TARGET = {"name": TEXT, "member": TEXT, "operationId": TEXT}
 CONFIGURE_PARAMS = obj({**TARGET, "expectedBindingRevision": REVISION,
-    "expectedCellRevision": POSITIVE, "configuration": {"oneOf": [CONFIGURATION, JEV_SELECTION]}},
+    "expectedCellRevision": POSITIVE, "configuration": {"oneOf": [CONFIGURATION, JEV_SELECTION, LOGICAL_SELECTION]}},
     ["name", "operationId", "expectedBindingRevision", "expectedCellRevision", "configuration"])
 CANCEL_PARAMS = obj({**TARGET, "expectedBindingRevision": REVISION},
                     ["name", "operationId", "expectedBindingRevision"])
@@ -45,7 +51,8 @@ OPERATION = obj({
 RESULT = obj({
     "ok": {"const": True}, "agentId": TEXT, "member": TEXT,
     "binding": {"anyOf": [{"type": "null"}, obj({"bindingRef": TEXT,
-        "bindingRevision": POSITIVE, "configuration": {"oneOf": [SAVED_CONFIGURATION, JEV_BINDING]}})]},
+        "bindingRevision": POSITIVE, "configuration": {"oneOf": [
+            SAVED_CONFIGURATION, saved_selection(JEV_SELECTION), saved_selection(LOGICAL_SELECTION)]}})]},
     "operation": {"anyOf": [{"type": "null"}, OPERATION]},
     "cell": obj({"cellId": TEXT, "revision": NULL_REVISION,
                  "intentMatches": {"type": ["boolean", "null"]}}),
@@ -70,6 +77,9 @@ ERRORS = tuple(MethodError(code) for code in (
         (codes.MODEL_OPERATION_CAPACITY_EXCEEDED, "bind", ["operation-capacity"]),
     ))
 
+MISSING_MODEL = MethodError(codes.TARGET_NOT_FOUND, obj({
+    "phase": {"const": "validate"}, "reason": {"const": "model-not-found"},
+}))
 GATEWAY_ERROR = MethodError(codes.SERVICE_UNAVAILABLE, {**obj({"phase": TEXT, "reason": TEXT, "gatewayStatus": {"type": "integer"}}, ["phase", "reason"]), "oneOf": [
     obj({"phase": {"const": "validate"}, "reason": {"const": "gateway-refused"},
          "gatewayStatus": {"type": "integer", "minimum": 100, "maximum": 599}}),
