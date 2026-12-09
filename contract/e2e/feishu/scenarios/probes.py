@@ -132,14 +132,19 @@ def nontext_roundtrip(
     )
     if harness.get("target_actor_id") != _ports.ACTOR.actor_id:
         raise ContractFailure(f"{label} did not reach the expected actor")
-    # The agent-visible text is what Harness received, not merely what the
-    # normalizer produced; assert on that copy too.
-    if expected_text is not None and harness.get("text_digest") != text_digest(
-        expected_text
-    ):
-        raise ContractFailure(
-            f"{label} agent-visible text differs from the normalized body"
-        )
+    if expected_text is not None:
+        expected_agent_text = expected_text
+        if expected_message_type in {"file", "image"}:
+            expected_agent_text += (
+                f"\n\n[Fetch media: mobe adapter media get {_ports.APP_NAME} <ref>]"
+            )
+        expected_agent_digest = text_digest(expected_agent_text)
+        if harness.get("text_digest") != expected_agent_digest:
+            raise ContractFailure(
+                f"{label} agent-visible text differs from the expected Harness body "
+                f"(expected digest {expected_agent_digest}, "
+                f"observed {harness.get('text_digest')} length {harness.get('text_length')})"
+            )
     reply_text = f"CONTRACT_LARK_{label.upper()}_REPLY_{nonce}"
     command_id, delivery_id = _ports.issue_delivery(
         command_dir,
@@ -190,6 +195,7 @@ def nontext_roundtrip(
         "reply_native": native_reply_id,
         "message_type": sdk.get("message_type"),
         "text_length": sdk.get("text_length"),
+        "agent_text_digest": harness.get("text_digest"),
         "dead_letters": len(after),
         "reply_text": reply_text,
     }
