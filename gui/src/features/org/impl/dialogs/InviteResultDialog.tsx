@@ -70,12 +70,6 @@ export function InviteResultDialog({
           <dt>有效期</dt>
           <dd>1 小时内有效（{result.expiresAt} 前）</dd>
         </div>
-        {result.shortLink ? (
-          <div>
-            <dt>短链接</dt>
-            <dd>{result.shortLink}</dd>
-          </div>
-        ) : null}
       </dl>
       <p className="org-copy-result" role="status" aria-live="polite">
         {copied}

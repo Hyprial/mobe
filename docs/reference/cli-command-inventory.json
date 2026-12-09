@@ -9787,7 +9787,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.org.member.commands",
-      "help": "Invite one user and print the invite link (§5.1).\n\nThe link is a secret; the human output prefers the daemon's short link\nand keeps the long link below it.  ``--json`` passes the daemon fields\nthrough, including ``short`` and ``shortLinkReason``.",
+      "help": "Invite one user and print the invite link (§5.1).\n\nThe link is a secret; ``--json`` passes the daemon fields through.",
       "params": [
         {
           "opts": [
@@ -10768,7 +10768,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.org.member.commands",
-      "help": "Invite one user and print the invite link (§5.1).\n\nThe link is a secret; the human output prefers the daemon's short link\nand keeps the long link below it.  ``--json`` passes the daemon fields\nthrough, including ``short`` and ``shortLinkReason``.",
+      "help": "Invite one user and print the invite link (§5.1).\n\nThe link is a secret; ``--json`` passes the daemon fields through.",
       "params": [
         {
           "opts": [

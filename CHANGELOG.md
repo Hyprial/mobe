@@ -654,6 +654,9 @@ All notable changes to mobe are documented here.
 自 v0.4.6 起的 dev 工作（含深模块仓库重构，见 [docs/design/refactor-plan-deep-modules-2026-10-01.md](docs/design/refactor-plan-deep-modules-2026-10-01.md)）；
 条目随下次发版归档。
 
+### Removed
+- 托管邀请短链服务退役（owner 2026-12-09）：删除 daemon 侧短链签发路径（`core/app/invites/shortlink.py`、`core/app/application/invites/`、`IdentityCredentialPort.mint_invite_short_link` 及 `OidcClient.post_text`）、`org.invite` 应答中的 `short` 与 `shortLinkReason` 字段、`SHORT_LINK_*` 原因码、CLI 的 `org.invite.short_link_unavailable` stderr 提示与短链优先展示、GUI 邀请弹窗中的短链展示，以及 `contract/wire/org-invite-short-link.md`。`org.invite` 与 `org.join` 继续只使用 `mobe://join#v2…` 长链接；历史托管 `/j/…` 短链不再解析。无迁移代码，见[迁移说明](docs/guides/migration-invite-short-link-retired.md)。
+
 ### Changed
 - daemon: 受管无界面 claude worker 不再被内置规则禁止执行 `mobe agent stop`（`WORKER_CLI_DENY_TOOLS` 去掉该项；
   `agent destroy`、`daemon`、`init`、`org`、`daemon upgrade` 等其余禁令不变）。依据 Allen 2026-11-04 18:08 的裁定

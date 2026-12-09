@@ -1,10 +1,4 @@
-"""Organization membership commands for explicit invitation, join, leave and removal.
-
-Decision record (step 5 L1, t1rd 2026-12-08, B1; t257 ruling 1): the daemon
-answers ``org.invite`` with ``short`` and ``shortLinkReason``.  ``org invite``
-only relays them: it never reads the login or contacts any service, and it
-reports every non-null reason on stderr as before, with no special case.
-"""
+"""Organization membership commands for explicit invitation, join, leave and removal."""
 
 from __future__ import annotations
 
@@ -15,7 +9,7 @@ import typer
 from mobe.cli.commands.common.services import get_services
 from collections.abc import Mapping
 from mobe.cli.commands.common.support import JsonObject
-from mobe.cli.output import CliResult, progress
+from mobe.cli.output import CliResult
 from mobe.cli.commands.org.member.render import join_progress
 
 
@@ -40,18 +34,13 @@ def org_invite(
 ) -> None:
     """Invite one user and print the invite link (§5.1).
 
-    The link is a secret; the human output prefers the daemon's short link
-    and keeps the long link below it.  ``--json`` passes the daemon fields
-    through, including ``short`` and ``shortLinkReason``.
+    The link is a secret; ``--json`` passes the daemon fields through.
     """
     services = get_services()
     def render(result: Mapping[str, Any]) -> str:
         command = result.get("command")
-        short = result.get("short")
         link = result["link"]
-        lines = [short if isinstance(short, str) and short else link]
-        if isinstance(short, str) and short:
-            lines.append(f"长链：{link}")
+        lines = [link]
         if isinstance(command, str) and command:
             lines.append(f"或在终端执行：{command}")
         lines.append("（私发，勿贴群）")
@@ -62,19 +51,10 @@ def org_invite(
         result = services.runtime.request(
             "org.invite",
             {"org": _validated_org(org), "user": user},
-            timeout_allowance=3.0,
         )
         if not isinstance(result, dict) or not isinstance(result.get("link"), str):
             raise services.CliError(
-                "INVALID_RESPONSE", "org.invite must return the https invite link"
-            )
-        reason = result.get("shortLinkReason")
-        if isinstance(reason, str) and reason:
-            progress(
-                "org.invite.short_link_unavailable",
-                f"短链不可用：{reason}",
-                json_output=json_output,
-                reason=reason,
+                "INVALID_RESPONSE", "org.invite must return the invite link"
             )
         return CliResult({"ok": True, **result}, render=render)
 

@@ -37,9 +37,8 @@ record digests. Verification links and codes stay in the attended login terminal
 
 1. Log in as Alice (A), Bob (B), and Carol (C), then start their daemons. Alice
    creates `group-demo`. Bob and Carol join using links issued to their committed
-   owners. The runner calls `org.invite` on the local daemon to keep the link
-   out of hosted short-link minting, then passes it to `mobe org join -` over
-   stdin and checks all four bootstrap steps. Require three replicated device
+   owners. The runner calls `org.invite` on the local daemon, then passes the
+   invite link to `mobe org join -` over stdin and checks all four bootstrap steps. Require three replicated device
    rows on every node with matching owner and device records and an encryption
    public-key pair.
 2. Expose Alice's echo port with PROXY v2. Share a dedicated OrgFS service catalog

@@ -15,7 +15,7 @@
  *   两个发布标志为 null，表示未尝试发布，不能补成 true 或丢失。create 不返回 role/state/机器数：它们留 null/unknown，
  *   由随后的 org.list 刷新补齐，不按 “刚创建” 猜成 owner/active。
  * - `org.invite` 映射为现有 `InviteResult`：`command` → `joinCommand`，
- *   `expiresAt`（UTC ISO）→ 本地 hh:mm，`shortLink` 固定 null（后端没有短链）。
+ *   `expiresAt`（UTC ISO）→ 本地 hh:mm。
  *   `deepLink` / `invite` 只做形状校验，不进入视图模型。
  * - `org.join` 映射为 `OrgJoinOutcome`：`connect-inviter`/`join-org`/
  *   `register-device`/`connect-members` 依次映射到现有 `JoinStep`；未声明的 kind
@@ -396,7 +396,6 @@ function checkInvite(result: OrgInviteResult): InviteResult {
     link: result.link,
     joinCommand: result.command,
     expiresAt: localClock(result.expiresAt),
-    shortLink: null,
   };
 }
 

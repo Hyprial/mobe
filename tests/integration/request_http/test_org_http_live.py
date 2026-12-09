@@ -25,11 +25,6 @@ Decision record (OrgFS package D4b, 2026-11-25)
 - ``orgfs.restore`` lost its ``version`` (design §1.1), so the domain error
   that keeps its data through the registry and HTTP is now the restore of a
   node removed with ``permanent: true``: ``unknown-doc`` naming the node.
-
-Decision record (step 5 L1, 2026-12-08)
-- No login, so ``org.invite`` answers ``SHORT_LINK_NOT_LOGGED_IN``; the daemon's
-  ``MOBE_SHORTLINK_ENDPOINT`` is a closed loopback port (a sent POST would be
-  ``SHORT_LINK_UNREACHABLE``), so the real service is never reached.
 """
 
 from __future__ import annotations
@@ -122,7 +117,6 @@ def _in_process_http(server: RequestHttpServer, isolation: Isolation) -> HttpPro
 def org_daemon(isolation: Isolation):
     """A real daemon whose only double is the documented membership port."""
 
-    isolation.env["MOBE_SHORTLINK_ENDPOINT"] = "http://127.0.0.1:9/j"
     process = DaemonProcess(
         isolation,
         pythonpath=REPO_ROOT,
@@ -694,8 +688,8 @@ def test_org_invite_success_returns_the_three_real_link_forms(
         "user": "user:bob@example",
         "mode": "ro",
     }
-    assert result["short"] is None
-    assert result["shortLinkReason"] == "SHORT_LINK_NOT_LOGGED_IN"
+    assert "short" not in result
+    assert "shortLinkReason" not in result
 
 
 def test_org_invite_parameter_rejection_and_fail_closed_policy(

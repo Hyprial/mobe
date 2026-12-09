@@ -10,14 +10,6 @@ Decision record (org lifecycle batch 2, 2026-11-02)
 - Result fixtures are the shapes a real isolated daemon returned over AF_UNIX
   (see docs/notes/org-lifecycle-batch2-2026-11-02); the negative cases pin the
   fields the GUI depends on.
-
-Decision record (invite short link, step 5 L1, 2026-12-08)
-- ``org.invite`` answers ``short`` and ``shortLinkReason`` on top of what
-  ``ipc_org_invite`` returns (B1).  The fixture is the ``ipc_org_invite``
-  answer; the handler result adds the two fields, and an application without
-  the short-link service answers ``SHORT_LINK_NOT_LOGGED_IN``.  The former
-  negative case (``short`` refused as an unknown key) became: both fields are
-  required and a free-text reason is refused.
 """
 
 from __future__ import annotations
@@ -106,9 +98,6 @@ _ORG_INVITE_RESULT = {
         "mode": "ro",
     },
 }
-
-_NOT_LOGGED_IN = {"short": None, "shortLinkReason": "SHORT_LINK_NOT_LOGGED_IN"}
-_ORG_INVITE_ANSWER = {**_ORG_INVITE_RESULT, **_NOT_LOGGED_IN}
 
 _ORG_JOIN_RESULT = {
     "org": "group-mobe-dev",
@@ -311,7 +300,7 @@ def test_create_result_needs_both_spaces_and_both_publish_flags() -> None:
 
 
 def test_invite_result_carries_the_three_forms_and_both_member_modes() -> None:
-    assert _accepts(ORG_INVITE_SPEC.result_schema, _ORG_INVITE_ANSWER)
+    assert _accepts(ORG_INVITE_SPEC.result_schema, _ORG_INVITE_RESULT)
     for field in (
         "link",
         "deepLink",
@@ -319,21 +308,23 @@ def test_invite_result_carries_the_three_forms_and_both_member_modes() -> None:
         "invite",
         "member",
         "aclMember",
-        "short",
-        "shortLinkReason",
     ):
         assert not _accepts(
             ORG_INVITE_SPEC.result_schema,
-            {key: value for key, value in _ORG_INVITE_ANSWER.items() if key != field},
+            {key: value for key, value in _ORG_INVITE_RESULT.items() if key != field},
         ), field
     wrong_mode = {
-        **_ORG_INVITE_ANSWER,
-        "member": {**_ORG_INVITE_ANSWER["member"], "mode": "admin"},
+        **_ORG_INVITE_RESULT,
+        "member": {**_ORG_INVITE_RESULT["member"], "mode": "admin"},
     }
     assert not _accepts(ORG_INVITE_SPEC.result_schema, wrong_mode)
     assert not _accepts(
         ORG_INVITE_SPEC.result_schema,
-        {**_ORG_INVITE_ANSWER, "shortLinkReason": "short link service timed out"},
+        {**_ORG_INVITE_RESULT, "short": "https://s.example.invalid/1"},
+    )
+    assert not _accepts(
+        ORG_INVITE_SPEC.result_schema,
+        {**_ORG_INVITE_RESULT, "shortLinkReason": "SHORT_LINK_NOT_LOGGED_IN"},
     )
 
 
@@ -391,7 +382,7 @@ def test_every_handler_forwards_to_the_real_ipc_entry(
     ) == _ORG_CREATE_RESULT
     assert METHOD_REGISTRY.invoke(
         app, "org.invite", {"org": "group-mobe-dev", "user": "user:bob"}
-    ) == _ORG_INVITE_ANSWER
+    ) == _ORG_INVITE_RESULT
     assert METHOD_REGISTRY.invoke(
         app, "org.join", {"link": "v2.payload"}
     ) == _ORG_JOIN_RESULT
