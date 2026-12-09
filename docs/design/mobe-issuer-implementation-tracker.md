@@ -22,7 +22,9 @@
 
 ## OrgFS 对密钥的依赖
 
-已对照 mobe dev `2f9c2741` 与 Org Cell 设计 `90eda5ea`。接收者需要分别回答两个问题：这把公钥是否属于授权人；该人在这个空间是否仍有权写此对象。前者由 issuer 绑定与撤销声明证明。后者继续走受保护段的成员、writer、对象身份和策略版本检查，包括重命名、删除重建及远端合并。User Cell 的撤销与成员新鲜度仍按 UC12–13 验收。设备加密及网络准入继续使用其现有密钥。[Org Cell #144](https://github.com/Hyprial/mobe/pull/144) · [User Cell #147](https://github.com/Hyprial/mobe/pull/147)
+BetterAuth 为设备的业务签名公钥出具绑定与撤销声明。接收端用它核对公钥归属，再通过现有空间准入与受保护段检查核对成员、writer、对象身份及策略版本。Org Cell 决定组织成员与角色，OrgFS 执行空间权限，User Cell 使用已有写权处理本人的服务授权、撤销与离线恢复。重命名、删除重建和远端合并同样须经过对象权限检查。[权限边界 #513](https://github.com/Hyprial/mobe/pull/513)
+
+组织加入另按 #512 的设计推进。申请方通过 `org.request` 发起申请，邀请方确认设备，兑换邀请时由 Tailcat 核对已认证发送方的 `MasterPublic` 与邀请绑定的公钥。此流程独立于 BetterAuth 的业务签名密钥签发；签发端 PR 1 可以直接开工。[组织加入设计 #512](https://github.com/Hyprial/mobe/pull/512)
 
 现有 service grant 作者记录没有签名。生产 purpose 清单为空，`orgfs.commit-as-user` 仅预留。首个消费点要固定签名用途、签名内容与对象的对应关系，并验证篡改、换主体、撤销及旧记录的处理。OrgFS 同步记录的作者或时钟不能单独作为证明。旧密钥契约预留了 `directory/user-keys/<owner>/<leaf>` 并引用 #2078 的个人 org 命名；OC4 后个人 org 已退役。下述提案为 PR 2 指定现有 owner-home 的解析规则和文件名，授权发布须经实际读写测试才能启用。[密钥契约](https://github.com/Hyprial/mobe/blob/321c554d/contract/identity/user-key.md#L225-L235) · [OC4 变更](https://github.com/Hyprial/mobe/blob/321c554d/docs/guides/migration-org-no-personal.md#L5-L9)
 
@@ -51,7 +53,7 @@
 | 条件 PR · 可信个人空间解析与授权发布 | GitHub · `Hyprial/mobe` → `dev`，归 OrgFS | PR 2 先从一个经认证的主体走一遍现有读写端口，确认缺口后才开 | 如果需要修改 OrgFS 的空间解析或受保护写入契约，先于 PR 2 的发布接线合入。端口已有则直接在 PR 2 写集成测试。 |
 | 发布 PR · 已验 Worker 进入生产 | Forgejo · `Infrastructure/hyprial-betterauth` → `main` | staging 实签与回退演练通过后准备 | 只带入已验签发变更。按获批窗口先迁生产 D1，再合受保护的 `main` 触发 Worker 部署。 |
 
-涉及两个常规实现 PR，按需增加一个 OrgFS 实现 PR。Forgejo 的生产发布 PR 和远端 D1 运维动作单独记账。UC12 已随 #328 进入 mobe `dev`；#485、#494、#495 各自跟进服务授权恢复、会话空间、旧入口退役。它们不阻塞 PR 1，也不能替代跨设备验签或公钥发布验收。[UC12](https://github.com/Hyprial/mobe/pull/328) · [UC13](https://github.com/Hyprial/mobe/pull/485) · [UC14](https://github.com/Hyprial/mobe/pull/494) · [UC15](https://github.com/Hyprial/mobe/pull/495)
+涉及两个常规实现 PR，按需增加一个 OrgFS 实现 PR。Forgejo 的生产发布 PR 和远端 D1 运维动作单独记账。UC12–15 的 #328、#485、#494、#495 均已合入 dev。跨设备业务签名验签、可信发布及生产撤销由本计划验收。[UC12](https://github.com/Hyprial/mobe/pull/328) · [UC13](https://github.com/Hyprial/mobe/pull/485) · [UC14](https://github.com/Hyprial/mobe/pull/494) · [UC15](https://github.com/Hyprial/mobe/pull/495)
 
 ### PR 1 · BetterAuth 如何出具证明
 
@@ -64,7 +66,7 @@
 
 1. **daemon 登录后接线。** 在 onboarding 的首次登录、同主体重新登录及续订路径复用本地 user-key 和现有凭据刷新机制。设备就绪后向 PR 1 取绑定，在最后 7 天续订，登出或身份切换时隔离旧状态。签发不可用时保留正常登录和本地收件，返回相应的 user-key 状态。
 2. **验证与持久化。** 给 `core/app/user_key/verifier.py` 的 `OwnerKeyPort` 注入可信 owner→主体映射、配置的 issuer/JWKS、绑定和撤销来源。在 daemon 按完整 `(issuer, subject)` 持久化已验证的序号、时间及检查集合变化所需的状态。重启后继续拒绝回退、同序号换集合和更高序号丢失已撤销项；同集合正常刷新可以通过。
-3. **授权发布与首个业务用途。** 核实 `user_key/publication/` 所需的个人空间读写能力。为首个获准业务对象写明 purpose、对象标识、版本、规范签名字节及旧记录行为，然后接入其作者签名与接收端验证。在具体用途完成验收前，生产签名清单保持关闭。service grant 可以作为候选，`orgfs.commit-as-user` 当前为预留用途；即使密钥可信，OrgFS 仍须独立验证该空间的 writer 和策略。
+3. **授权发布与首个业务用途。** 核实 `user_key/publication/` 所需的个人空间读写能力。为首个获准业务对象写明 purpose、对象标识、版本、规范签名字节及旧记录行为，然后接入其作者签名与接收端验证。在具体用途完成验收前，生产签名清单保持关闭。PR 2 在启用前须记录获准的具体对象和用途，并用该对象验证跨设备签名、撤销后的拒绝和重启后的旧声明拒绝。service grant 可以作为候选，`orgfs.commit-as-user` 当前为预留用途；即使密钥可信，OrgFS 仍须独立验证该空间的 writer 和策略。
 4. **提交证据。** 在两个独立 daemon 上验证设备 A 登录、建 key、Worker 实签，设备 B 得到 `verified`；本人重新认证并撤销后，B 取得新鲜声明返回 `absent`。模拟离线直到过期、重启后读到旧声明、主体切换、越权写入，分别检查 `unavailable`、拒绝回退和写入拒绝。同时验收登录和本地收件。同步 `contract/identity/user-key.md`、用途清单与选定的业务对象契约。
 
 ### 条件 PR · OrgFS 的交付判据
@@ -79,6 +81,6 @@
 
 当前阶段已完成依赖核对与部署规划。两仓真实签发、跨设备撤销、生产授权发布及上线迁移待实施。
 
-12 月 9 日核实 BetterAuth `main@3447db5` 源码快照及 mobe `dev@8096ec97`。安装的 mobe 0.5.5.5 完成真实设备登录，结果同时包含 `identity.committed=true`、`device.ready=true`、`device.userKey.state=unbound`。该结果覆盖设备登录，跨设备 user-key 信任仍待两仓实签。四组 mobe 焦点测试（绑定、JWKS、OrgFS 受保护段、bound grantor）复跑 111 passed，复用安装 wheel 的原生 actor 模块。BetterAuth 远端 dev 和线上制品 SHA 尚待发布时复核。[编码实现](https://github.com/Hyprial/mobe/blob/8096ec97/src/mobe/core/domain/cells/kinds/user/user_key/crypto.py#L50-L67) · [长度边界](https://github.com/Hyprial/mobe/blob/8096ec97/src/mobe/core/domain/cells/kinds/user/user_key/binding.py#L66-L78)
+12 月 9 日核实 BetterAuth `main@3447db5` 源码快照及 mobe `dev@8096ec97`。安装的 mobe 0.5.5.5 完成真实设备登录，结果同时包含 `identity.committed=true`、`device.ready=true`、`device.userKey.state=unbound`。该结果覆盖设备登录，跨设备 user-key 信任仍待两仓实签。四组 mobe 焦点测试（绑定、JWKS、OrgFS 受保护段、bound grantor）复跑 111 passed，复用安装 wheel 的原生 actor 模块。12 月 9 日复核 BetterAuth 远端 dev 为 `c660d07`，未发现 user-key 签发实现。生产发布前仍须核对实际 Worker 制品 SHA。[编码实现](https://github.com/Hyprial/mobe/blob/8096ec97/src/mobe/core/domain/cells/kinds/user/user_key/crypto.py#L50-L67) · [长度边界](https://github.com/Hyprial/mobe/blob/8096ec97/src/mobe/core/domain/cells/kinds/user/user_key/binding.py#L66-L78)
 
 12 月 8 日在 UC11 已审实现 `084df90c` 复跑现有验证器与 OrgFS 基线：`uv run --no-sync pytest -q tests/identity/provider_keys/user_key/test_binding_prerequisite.py tests/daemon/user_key/binding/test_jwks.py tests/daemon/service_grants/test_protected_section_orgfs.py`，81 passed。范围仅含既有绑定校验、JWKS 与受保护段。
