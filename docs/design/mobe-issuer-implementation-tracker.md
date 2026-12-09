@@ -1,5 +1,23 @@
 # mobe issuer 实施台账
 
+## 12 月 9 日 GitHub native stack PR 计划（待 pi-mobe-gui 确认流程）
+
+owner 要求把 mobe 接线改成 GitHub 原生 stacked PR：先定每层任务和内容，再开发；E2E 测试 PR 独立；评审位统一为 `cc-betterauth-review`。下面是暂定 stack，未开始编码。
+
+| 层 | PR / 分支 / base | 任务 | 内容 | 合入条件 |
+|---|---|---|---|---|
+| A · contract | 新 PR；`docs/user-key-issuer-state-contract`；base `dev` | 只定义消费端契约，解决 #534 的 normative/implementation 混合 | `contract/identity/user-key.md`：issuer state 是登录/identity-refresh 快照，不是运行期第二权威；token 过期 fail closed；quarantine 需人工移除后下次登录恢复；`binding.name == local owner` 与重启语义 | `cc-betterauth-review` 通过；文档/契约 CI；先合 |
+| B · implementation | #534；`feat/mobe-user-key-consumer`；base 层 A | 消费端核心实现 | `IssuerClient`、`IssuerState`、`ensure_login_binding`、`OwnerKeyPort` sources、`Store.mark_bound`、测试、native inventory；不含 contract diff、bridge/composition、E2E | A 合入后 rebase；本地焦点测试/结构门/ruff；architecture-review 绿 |
+| C · bridge/composition | 新 PR；`feat/user-key-issuer-login-bridge`；base 层 B | 把签发接到登录生命周期 | identity-service 的 refresh/access-token 桥（access token 留在 credential service，sign callback 完成 challenge/bind）；daemon login composition；按 A 的快照/刷新语义，不把 state 变成运行期权威 | B 合入后；fake issuer 集成测试；登录不因绑定失败而失败 |
+| D · E2E | 新 PR；`test/user-key-issuer-e2e`；base `dev`（独立，不进入 stack） | 两台真实 daemon 的验收测试 | 设备 A 登录/绑定；设备 B 得到 verified；撤销后 absent；过期/重启/回滚返回 unavailable；两个真实 daemon + staging issuer | C 合入后执行；不修改产品实现；PASS/FAIL/BLOCKED 如实记录 |
+
+当前状态：
+
+- BetterAuth #18/#19/#20 已合入 dev，staging D1 `0006` 与 `MOBE_USER_KEY_ISSUER_ENABLED=true` 已生效；#25 的 §8.3.4 记录已合入；#26（t287）仍开着，包含 username 修复与 `org.request` mailbox/`0007` 迁移，等 owner 迁移审批后才能合。
+- staging 签发端验收主路径已过；`displayUsername != username` 时 `binding.name` 仍取 displayUsername，已复现为已知问题。
+- mobe #534 已 merge 最新 dev、解决 native inventory 冲突；本地相关测试 92 passed。architecture-review 仍报 `split-required`，指出 contract/implementation 混合、state 运行期新鲜度未闭合、quarantine 恢复与契约不符。
+- 容量 4096 只在自动化测试覆盖；Worker 精确 version 待 infra-ops 从 deploy task #368 补。
+
 ## 12 月 8 日部署决定
 
 **现有登录可沿用当前 BetterAuth 部署。新增签发能力计划在 12/11 上线前集中迁移一次，先完成小范围实签。**周四仍须用安装 wheel 的共享 GUI 和真实 daemon 验收账号流程。如果实际客户端与线上 discovery 不兼容，先定位客户端、配置或服务端差异，再由 owner 审批具体部署变更。[周计划 #436](https://github.com/Hyprial/mobe/pull/436)
