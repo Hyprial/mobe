@@ -5,9 +5,6 @@
  *   reopen reads raise warning toasts (`${subject}暂不可用。`) with `method · CODE` as notice source while keeping
  *   controls operable and without inline failure claims; failed or refused target-directory reads show a failure
  *   with a retry button rather than an empty state; deleted legacy chat symbols stay absent from `gui/src`.
- * - Gaps tracked via `it.todo`: `chatViewModel` currently maps `history.status === 'unread'` with zero messages to
- *   `status: 'empty'`, rendering `还没有消息` instead of withholding an empty-history claim after refused first reads
- *   or refused discovery reads.
  * - jsdom evidence with hand-written ports only; it proves neither a real daemon nor a browser.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -373,7 +370,19 @@ describe('refused history read on the connected view', () => {
     expectNoticeSource('conversations.history · METHOD_NOT_FOUND');
   });
 
-  it.todo('raises one notification and claims neither an empty list nor a missing conversation on a first read');
+  it('raises one notification and makes no empty or missing conversation claim on a refused first read', async () => {
+    const caps = connected({
+      messageRead: { ...read, query, history: async () => { throw refused; } },
+      chatSend: createChatSendApi(sendPort().port, { storage: memoryStorage() }),
+      chatSession: { actor: 'user:owner', generation: 'one' },
+    });
+    render(<NotifyShell><Harness capabilities={caps} route={{ conversationId: DOC_C1 }} /></NotifyShell>);
+    expect(await screen.findByText('读取消息暂不可用。')).toBeInTheDocument();
+    expect(document.querySelector('output[data-notice-sources]')).toHaveAttribute('data-notice-sources', 'conversations.history · METHOD_NOT_FOUND');
+    expect(screen.getByText('对话历史尚未确认。')).toBeInTheDocument();
+    expect(document.querySelector('[data-page="chat"]')).not.toHaveTextContent(/还没有消息|暂无消息|还没有会话|找不到对话/);
+    expect(screen.getByRole('textbox', { name: '发消息' })).toBeEnabled();
+  });
 });
 
 describe('refused and failed start-up reads on the connected view', () => {
@@ -390,9 +399,19 @@ describe('refused and failed start-up reads on the connected view', () => {
     expect(screen.getByRole('textbox', { name: '发消息' })).toBeEnabled();
   });
 
-  it.todo('shows the target without a conversation claim when message.query is refused');
-
-  it.todo('shows the target without a conversation claim when conversations.list is refused');
+  it.each([
+    ['message.query', 'query'],
+    ['conversations.list', 'conversations'],
+  ] as const)('shows the target without a conversation claim when %s is refused', async (method, field) => {
+    const refuse = vi.fn(async () => { throw new MethodRefusedError(method, 'METHOD_NOT_FOUND'); });
+    const caps = connected({ ...sendable(), messageRead: { ...empty, [field]: refuse } });
+    render(<Harness capabilities={caps} route={{ targetUri: TARGET }} />);
+    expect(await screen.findByText('对话历史尚未确认。')).toBeInTheDocument();
+    expect(refuse).toHaveBeenCalled();
+    expect(screen.getByRole('heading', { name: TARGET })).toBeInTheDocument();
+    expect(document.querySelector('[data-page="chat"]')).not.toHaveTextContent(/今天想和|还没有消息|暂无消息|还没有会话|找不到对话/);
+    expect(screen.getByRole('textbox', { name: '发消息' })).toBeEnabled();
+  });
 
   it('keeps a dispatched failure of the target read as a failure with a retry, not an empty directory', async () => {
     let calls = 0;

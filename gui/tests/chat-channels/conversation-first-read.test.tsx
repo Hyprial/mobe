@@ -581,7 +581,15 @@ describe('ChatView presents the first read of a group conversation', () => {
     expect(screen.getByText(QUEUE_ONLY)).toBeInTheDocument();
   });
 
-  it.todo('says only the local queue is being read when the group record failed and the queue holds nothing');
+  it('says only the local queue is being read when the group record failed and the queue holds nothing', async () => {
+    const caps = groupPage(async () => ({ entries: [], nextCursor: null, recordAvailable: false, pageCompleteness: 'unknown' }));
+    render(<Harness capabilities={caps} route={{ conversationId: GROUP_ID }} />);
+    expect(await screen.findByText(QUEUE_ONLY)).toBeInTheDocument();
+    const list = screen.getByRole('list', { name: '消息' });
+    expect(within(list).queryByRole('listitem')).not.toBeInTheDocument();
+    expect(screen.queryByText(SYNCING)).not.toBeInTheDocument();
+    expect(screen.queryByText(EMPTY_VIEW)).not.toBeInTheDocument();
+  });
 
   it('keeps the unrecorded-body line and the membership rows distinct from the syncing notice', async () => {
     const caps = groupPage(async () => ({

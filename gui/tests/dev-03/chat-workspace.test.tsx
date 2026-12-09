@@ -8,7 +8,6 @@
  *   open/close, displayName rendering without repeating raw agent URIs, user message delivery labels, and header
  *   back-button/subject-pill ordering.
  * - Per-conversation draft preservation is already covered in `gui/tests/chat.test.tsx` and is not duplicated here.
- * - Tracks per-conversation scroll restoration and focus restoration to `打开对象面板` on panel close in `it.todo`.
  * - jsdom evidence with hand-written ports only; it proves neither a real daemon nor a browser.
  */
 import { useState } from 'react';
@@ -316,8 +315,6 @@ describe('ChatView workspace behaviors', () => {
     expect(scroller.scrollTop).toBe(1200);
   });
 
-  it.todo('restores each conversation reading position when switching away and back');
-
   it('opens the object panel from the subject pill and closes it from ObjectPanelFrame', async () => {
     const user = userEvent.setup();
     function PanelShell() {
@@ -345,8 +342,6 @@ describe('ChatView workspace behaviors', () => {
     await user.click(within(panel).getByRole('button', { name: '关闭面板' }));
     expect(screen.queryByRole('complementary', { name: '研究者' })).not.toBeInTheDocument();
   });
-
-  it.todo('returns keyboard focus to the 打开对象面板 trigger button when the object panel closes');
 
   it('displays the target displayName instead of repeating the raw agent URI in recents and chat header', async () => {
     const address = 'agent:owner:node:squire';

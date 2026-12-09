@@ -4,8 +4,7 @@
  *   stays actionable on the landing route and across target switches with key lookup and explicit abandon only,
  *   never auto-resends, preserves drafts after abandon, keeps late lookup results bound to their owning target,
  *   and offers one retry when the chat target directory fails to load.
- * - An unsettled key disables sending, including submission with Enter. Focus restoration after abandon remains
- *   an `it.todo`.
+ * - An unsettled key disables sending, including submission with Enter.
  * - jsdom evidence with hand-written ports only; it proves neither a real daemon nor a browser.
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -178,7 +177,27 @@ it('offers one retry for a failed chat directory read instead of a dead page', a
   expect(screen.queryByText(/聊天对象读取失败/)).not.toBeInTheDocument();
 });
 
-it.todo('returns focus to the next useful control after the owner abandons the key');
+it.each([
+  ['open chat', { targetUri }],
+  ['landing', {}],
+] as const)('restores focus after the owner abandons the key on %s', async (page, route) => {
+  const { storage } = memory(key);
+  const send = createChatSendApi({
+    send: async () => ({}),
+    keyLookup: async () => ({ status: 'unknown', reason: 'not-found' }),
+  }, { storage });
+  render(<Harness capabilities={capabilities(send)} route={route} />);
+  const abandon = await screen.findByRole('button', { name: '放弃该操作键' });
+  abandon.focus();
+  expect(abandon).toHaveFocus();
+  fireEvent.click(abandon);
+  expect(abandon).not.toBeInTheDocument();
+  if (page === 'open chat') {
+    expect(await screen.findByRole('textbox', { name: '发消息' })).toHaveFocus();
+  } else {
+    expect(document.querySelector('[data-page="chat"]')).toHaveFocus();
+  }
+});
 
 it('unblocks sending after the owner abandons a selected-target unknown send', async () => {
   let fail = true;
