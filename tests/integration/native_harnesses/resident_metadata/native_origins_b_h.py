@@ -473,6 +473,7 @@ NATIVE_ORIGINS_PART = {
     "core/edge/adapters/harness/python_worker/binding.py": ("resident", ("new-module: validate the packaged Jev worker gateway binding",)),
     "core/app/user_key/issuer/__init__.py": ("resident", ("new-module: mobe user-key issuer client, durable state and login binding (PR2)",)),
     "core/app/user_key/issuer/client.py": ("resident", ("new-module: mobe user-key issuer client (PR2)",)),
+    "core/app/user_key/issuer/bridge.py": ("resident", ("new-module: mobe user-key issuer login bridge (PR3)",)),
     "core/app/user_key/issuer/login.py": ("resident", ("new-module: mobe user-key issuer login binding (PR2)",)),
     "core/app/user_key/issuer/sources.py": ("resident", ("new-module: mobe user-key issuer verifier sources (PR2)",)),
     "core/app/user_key/issuer/state.py": ("resident", ("new-module: mobe user-key issuer durable state (PR2)",)),

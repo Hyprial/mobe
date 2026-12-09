@@ -64,6 +64,7 @@ from mobe.identity import (
     AuthProfile,
     HttpTransport,
     IdentityBegin,
+    IdentityCredentialPort,
     IdentityError,
     read_device_record,
 )
@@ -343,6 +344,7 @@ class BootstrapOnboardingGateway:
         profile_resolver: Callable[[Path], AuthProfile] | None = None,
         provisioner: DeviceProvisioner | None = None,
         transport: HttpTransport | None = None,
+        identity_factory: Callable[[], IdentityCredentialPort] | None = None,
         user_key: Callable[[Path, Path, str, Any], dict[str, Any]] | None = None,
     ) -> None:
         self._runtime = runtime
@@ -350,7 +352,19 @@ class BootstrapOnboardingGateway:
         self._profile_resolver = profile_resolver or default_profile_resolver
         self._provisioner = provisioner
         self._transport = transport
-        self._user_key = user_key or ensure_login_user_key
+        self._identity_factory = identity_factory
+        if user_key is not None:
+            self._user_key = user_key
+        elif identity_factory is not None and transport is not None:
+            from mobe.core.app.user_key.issuer.bridge import login_user_key_step
+
+            self._user_key = login_user_key_step(
+                identity_factory=identity_factory,
+                profile_resolver=self._profile_resolver,
+                transport=transport,
+            )
+        else:
+            self._user_key = ensure_login_user_key
         self._first_login: FirstLogin | None = None
         self._begin_by_key: dict[str, tuple[str, IdentityBegin]] = {}
         self._begin_by_id: dict[str, IdentityBegin] = {}

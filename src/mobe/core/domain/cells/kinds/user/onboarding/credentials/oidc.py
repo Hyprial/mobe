@@ -154,7 +154,30 @@ class OidcClient:
             request_headers.setdefault(
                 "Content-Type", "application/x-www-form-urlencoded"
             )
-        request = urllib.request.Request(url, data=body, headers=request_headers)
+        return self._request(url, body, request_headers, timeout)
+
+    def request_json_body(
+        self,
+        url: str,
+        *,
+        document: Mapping[str, Any],
+        headers: Mapping[str, str] | None = None,
+        timeout: float | None = None,
+    ) -> tuple[int, Any]:
+        request_headers = dict(headers or {})
+        request_headers.setdefault("User-Agent", USER_AGENT)
+        request_headers.setdefault("Content-Type", "application/json")
+        body = json.dumps(dict(document), separators=(",", ":")).encode("utf-8")
+        return self._request(url, body, request_headers, timeout)
+
+    def _request(
+        self,
+        url: str,
+        body: bytes | None,
+        headers: Mapping[str, str],
+        timeout: float | None,
+    ) -> tuple[int, Any]:
+        request = urllib.request.Request(url, data=body, headers=dict(headers))
         try:
             with self._opener.open(
                 request, timeout=_HTTP_TIMEOUT_S if timeout is None else timeout

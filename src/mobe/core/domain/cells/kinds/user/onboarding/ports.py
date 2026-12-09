@@ -315,6 +315,27 @@ class IdentityCredentialPort(Protocol):
         """
         ...
 
+    def with_access_token(
+        self,
+        home: Path,
+        *,
+        issuer: str,
+        client_id: str,
+        transport: HttpTransport,
+        action: Callable[
+            [Callable[[str, Mapping[str, object]], tuple[int, Any]], Callable[[str], Any]],
+            Any,
+        ],
+        timeout: float = 30.0,
+        lock_held: bool = False,
+    ) -> Any:
+        """Refresh once and run ``action(post_json, get_json)`` without exposing the token.
+
+        The action receives a JSON POST carrying the bearer credential and a
+        public JSON GET; the access token stays inside the credential service.
+        """
+        ...
+
 
 __all__ = [
     "AuthProfile",

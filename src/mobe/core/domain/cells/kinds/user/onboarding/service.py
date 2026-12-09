@@ -28,6 +28,9 @@
 # - Nothing is sent and the answer is ``skipped`` when the lock is busy, the
 #   lock_held check fails or the home is missing.  The method never raises; an
 #   unexpected failure is ``unreachable`` because a POST may have left.
+# - ``with_access_token`` is the only access-token consumption path: it refreshes
+#   once, gives the action a bearer JSON POST and a public JSON GET, and never
+#   returns or logs the token.
 """In-process identity-credential service behind the public onboarding port."""
 
 from __future__ import annotations
@@ -313,6 +316,84 @@ class IdentityCredentialService(IdentityCredentialPort):
             transport=transport,
             timeout=timeout,
         )
+
+    def with_access_token(
+        self,
+        home: Path,
+        *,
+        issuer: str,
+        client_id: str,
+        transport: HttpTransport,
+        action: Callable[
+            [Callable[[str, Mapping[str, object]], tuple[int, Any]], Callable[[str], Any]],
+            Any,
+        ],
+        timeout: float = _MINT_TIMEOUT_SECONDS,
+        lock_held: bool = False,
+    ) -> Any:
+        """Refresh once and run an action with a token-bearing JSON POST."""
+
+        from datetime import UTC
+
+        from mobe.identity import IdentityTransactionBusy, IdentityTransactionLock
+
+        from .credentials.credential_store import write_login_credential
+        from .credentials.oidc import OidcClient
+        from .credentials.refresh import refresh_locked
+
+        target = Path(home)
+        if not target.is_dir():
+            raise IdentityWorkerError("HOME_UNAVAILABLE", "home is not a directory")
+        deadline = time.monotonic() + timeout
+
+        def remaining() -> float:
+            return max(0.05, deadline - time.monotonic())
+
+        def run() -> Any:
+            client = OidcClient(transport)
+            profile = AuthProfile(issuer=issuer, client_id=client_id)
+            tokens = refresh_locked(
+                target,
+                issuer=issuer,
+                client_id=client_id,
+                fetch_endpoints=lambda wait: client.fetch_endpoints(profile, timeout=wait),
+                post_token=lambda url, data, wait: client.request_json(
+                    url, data=data, timeout=wait
+                ),
+                write_credential=write_login_credential,
+                now=lambda: datetime.now(UTC),
+                remaining=remaining,
+            )
+
+            def post_json(url: str, document: Mapping[str, object]) -> tuple[int, Any]:
+                return client.request_json_body(
+                    url,
+                    document=document,
+                    headers={"Authorization": f"Bearer {tokens.access_token}"},
+                    timeout=remaining(),
+                )
+
+            def get_json(url: str) -> Any:
+                status, payload = client.request_json(url, timeout=remaining())
+                if not 200 <= status < 300:
+                    raise IdentityError(
+                        "ISSUER_UNREACHABLE",
+                        f"issuer answered HTTP {status} for a public document",
+                    )
+                return payload
+
+            return action(post_json, get_json)
+
+        if lock_held or IdentityTransactionLock.is_held_in_process(target):
+            return run()
+        try:
+            lock = IdentityTransactionLock.acquire(target, timeout=timeout)
+        except IdentityTransactionBusy as error:
+            raise IdentityWorkerError(
+                "IDENTITY_LOCK_REQUIRED", "identity transaction is busy"
+            ) from error
+        with lock:
+            return run()
 
     def revoke_refresh_token(
         self,
