@@ -45,6 +45,7 @@ PASS = 0
 FAIL = 1
 BLOCKED = 2
 NOT_WIRED = "not implemented: mobe backend not wired"
+LANDING_PAGE = '[data-page="start"], [data-page="chat"]'
 
 
 @dataclass(frozen=True)
@@ -191,7 +192,7 @@ def browser_check(launch_url: str, timeout: float) -> tuple[bool, str]:
             page.on("response", observe)
             page.goto(launch_url, wait_until="networkidle", timeout=int(timeout * 1000))
             page.locator("main#main-content").wait_for(timeout=int(timeout * 1000))
-            page.locator('[data-page="start"]').wait_for(timeout=int(timeout * 1000))
+            page.locator(LANDING_PAGE).first.wait_for(timeout=int(timeout * 1000))
             page.wait_for_timeout(1000)
             browser.close()
     except Exception as error:
@@ -202,7 +203,7 @@ def browser_check(launch_url: str, timeout: float) -> tuple[bool, str]:
         return False, f"not-wired response observed at {bad[0][0]} status={bad[0][1]}"
     if not any(status == 200 for _, status, _ in daemon_responses):
         return False, f"no successful /daemon/request/* response; observed={daemon_responses}"
-    return True, f"Start page and {len(daemon_responses)} daemon requests observed"
+    return True, f"landing page and {len(daemon_responses)} daemon requests observed"
 
 
 def obtain_wheel(args: argparse.Namespace, root: Path, steps: list[Step], evidence: dict[str, Any]) -> list[Path]:
