@@ -26,9 +26,10 @@ def _args(tmp_path: Path, **overrides: object) -> argparse.Namespace:
     return argparse.Namespace(**values)
 
 
-def test_landing_page_accepts_the_old_start_and_the_reworked_chat() -> None:
+def test_landing_page_accepts_start_chat_and_first_run() -> None:
     assert '[data-page="start"]' in acceptance.LANDING_PAGE
     assert '[data-page="chat"]' in acceptance.LANDING_PAGE
+    assert '[data-page="first-run"]' in acceptance.LANDING_PAGE
 
 
 def test_interpreter_probe_rejects_malformed_probe_without_raising(tmp_path, monkeypatch) -> None:
