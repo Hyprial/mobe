@@ -424,9 +424,8 @@ export type OrgResult<T = undefined> =
 export interface InviteResult {
   readonly link: string;
   readonly joinCommand: string;
-  /** 失效时间，本地时间 hh:mm；界面显示为“1 小时内有效（hh:mm 前）”。 */
+  /** 本地失效时间，界面显示为「hh:mm 到期」。 */
   readonly expiresAt: string;
-  /** 旧表单视图兼容字段；现行契约保持 null。 */
 }
 
 export type JoinStep = 'connect' | 'join' | 'register' | 'peers';
