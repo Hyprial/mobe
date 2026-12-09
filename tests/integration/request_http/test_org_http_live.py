@@ -663,7 +663,7 @@ def test_org_invite_success_returns_the_three_real_link_forms(
     deep_link = result["deepLink"]
     command = result["command"]
     token = result["invite"]
-    link_shaped = link.startswith("https://") and "/join#v2." in link
+    link_shaped = link.startswith("mobe://join#v2.") and link == deep_link
     assert link_shaped, {
         "invite": "link-shape-mismatch",
         "sha256": _invite_marker(link),

@@ -1,10 +1,10 @@
 """A4 GUI admission: account-only serving behind the GUI host.
 
-The host admits its phase from durable state and the daemon's ping.  These
-tests prove, over the real loopback request entry:
+The host admits its phase from the daemon's ping and its owner from the daemon's
+``onboarding.status``.  These tests prove, over the real loopback request entry:
 
-* a serving home projects the owner read from its own settings, and losing that
-  account refuses serving methods (account-only callability);
+* a serving home projects the owner its daemon reports, and a daemon that no
+  longer reports one refuses serving methods (account-only callability);
 * untrusted ``owner``/``phase``/``home``/``view`` body fields cannot construct a
   context or change the projection;
 * the legacy four-method freeze and the B/A5 disabled methods stay intact.
@@ -24,11 +24,11 @@ import urllib.request
 import pytest
 
 from mobe import __version__
-from mobe.core.app.application.onboarding import gui_host
+from mobe.kernel.impl.ipc import gui_host
 from mobe.core.app.application.onboarding.bootstrap.dispatcher import (
     BOOTSTRAP_CALLABLE_METHODS,
 )
-from mobe.core.app.application.onboarding.gui_host import (
+from mobe.kernel.impl.ipc.gui_host import (
     DISABLED_METHODS,
     GuiRuntimeHost,
     METHODS,
@@ -119,7 +119,9 @@ def test_serving_projects_the_account_surface_and_forwards_all_of_it(
     monkeypatch.setenv("MOBE_HOME", str(home))
     state = tmp_path / "state"
     state.mkdir(mode=0o700)
-    recorder = _RecordingDaemon(ping=_ping_answer(), catalog=_account_catalog())
+    recorder = _RecordingDaemon(
+        ping=_ping_answer(), catalog=_account_catalog(), owner="serving-owner"
+    )
     monkeypatch.setattr(gui_host, "daemon_request_once", recorder)
     host = GuiRuntimeHost(home, state_dir=state)
     try:
@@ -150,9 +152,7 @@ def test_serving_projects_the_account_surface_and_forwards_all_of_it(
             ("onboarding.status", {"owner": "forged"}, host.socket_path, None)
         ]
 
-        (home / "settings.json").write_text(
-            json.dumps({"version": 1}), encoding="utf-8"
-        )
+        recorder.owner = None
         catalog = host("daemon.catalog", {}, socket_path=host.socket_path)
         states = {entry["name"]: entry for entry in catalog["methods"]}
         assert states["onboarding.status"]["state"] == "not-ready"
@@ -335,11 +335,12 @@ def test_serving_child_refuses_a_missing_or_foreign_actor(
 class _RecordingDaemon:
     """A daemon client stand-in that records every forwarded call."""
 
-    def __init__(self, *, ping=None, catalog=None, error=None):
+    def __init__(self, *, ping=None, catalog=None, error=None, owner=None):
         self.calls: list[tuple[str, dict, Path, float | None]] = []
         self._ping = ping
         self._catalog = catalog
         self._error = error
+        self.owner = owner
 
     def __call__(self, method, params=None, *, socket_path, timeout=None):
         self.calls.append((method, dict(params or {}), Path(socket_path), timeout))
@@ -349,6 +350,8 @@ class _RecordingDaemon:
             return dict(self._ping or {})
         if method == "daemon.catalog":
             return dict(self._catalog or {})
+        if method == "onboarding.status" and not params:
+            return {"ok": True, "phase": "serving", "owner": self.owner}
         return {"ok": True, "method": method, "params": dict(params or {})}
 
 
@@ -413,7 +416,7 @@ def _serving_daemon(owner: str = "serving-owner") -> _RecordingDaemon:
             for entry in daemon_catalog()["methods"]
         ],
     }
-    return _RecordingDaemon(ping=_ping_answer(owner), catalog=catalog)
+    return _RecordingDaemon(ping=_ping_answer(owner), catalog=catalog, owner=owner)
 
 
 def _serving_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, owner: str = "serving-owner"):
@@ -520,7 +523,9 @@ def test_serving_catalog_overlays_the_daemon_methods(
         ],
     }
     monkeypatch.setattr(
-        gui_host, "daemon_request_once", _RecordingDaemon(catalog=catalog)
+        gui_host,
+        "daemon_request_once",
+        _RecordingDaemon(catalog=catalog, owner="serving-owner"),
     )
     try:
         projection = host("daemon.catalog", {}, socket_path=host.socket_path)
@@ -584,7 +589,9 @@ def test_serving_host_never_opens_the_onboarding_journal(
     monkeypatch.setenv("MOBE_HOME", str(home))
     state = tmp_path / "state"
     state.mkdir(mode=0o700)
-    recorder = _RecordingDaemon(ping=_ping_answer(), catalog=_account_catalog())
+    recorder = _RecordingDaemon(
+        ping=_ping_answer(), catalog=_account_catalog(), owner="serving-owner"
+    )
     monkeypatch.setattr(gui_host, "daemon_request_once", recorder)
     host = GuiRuntimeHost(home, state_dir=state)
     try:

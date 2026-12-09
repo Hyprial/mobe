@@ -16,14 +16,14 @@ from ..support import (
 )
 
 
-def test_start_and_stop_commit_desired_intent_inside_actor_effect() -> None:
+def test_start_and_stop_commit_desired_intent_inside_actor_effect(actor_host) -> None:
     desired = _DesiredState()
     launcher = _Launcher()
     runtime = AdapterRuntime(
         launcher,
         ChannelConfiguration(gateways=(_gateway("a"),)),
         desired_state=desired,
-    )
+    actor_host=actor_host)
     try:
         assert runtime.start("a") is True
         assert desired.active == {"a"}
@@ -35,7 +35,7 @@ def test_start_and_stop_commit_desired_intent_inside_actor_effect() -> None:
         runtime.stop()
 
 
-def test_stop_failure_keeps_desired_intent_and_reconcile_can_recover() -> None:
+def test_stop_failure_keeps_desired_intent_and_reconcile_can_recover(actor_host) -> None:
     desired = _DesiredState()
     fail_stop = True
 
@@ -58,7 +58,7 @@ def test_stop_failure_keeps_desired_intent_and_reconcile_can_recover() -> None:
         ChannelConfiguration(gateways=(_gateway("a"),)),
         desired_state=desired,
         retry_interval=0.0,
-    )
+    actor_host=actor_host)
     try:
         assert runtime.start("a") is True
         with pytest.raises(RuntimeError, match="injected stop failure"):
@@ -77,7 +77,7 @@ def test_stop_failure_keeps_desired_intent_and_reconcile_can_recover() -> None:
         runtime.stop()
 
 
-def test_start_persistence_failure_stops_uncommitted_process() -> None:
+def test_start_persistence_failure_stops_uncommitted_process(actor_host) -> None:
     process = _Process(71)
 
     class Desired(_DesiredState):
@@ -94,7 +94,7 @@ def test_start_persistence_failure_stops_uncommitted_process() -> None:
         Launcher(),
         ChannelConfiguration(gateways=(_gateway("a"),)),
         desired_state=Desired(),
-    )
+    actor_host=actor_host)
     try:
         with pytest.raises(AdapterStartError, match="persistence failure"):
             runtime.start("a")
@@ -107,7 +107,7 @@ def test_start_persistence_failure_stops_uncommitted_process() -> None:
         runtime.stop()
 
 
-def test_stop_effect_completion_reassociates_after_actor_generation_restart() -> None:
+def test_stop_effect_completion_reassociates_after_actor_generation_restart(actor_host) -> None:
     desired = _DesiredState()
     stop_entered = threading.Event()
     release_stop = threading.Event()
@@ -129,7 +129,7 @@ def test_stop_effect_completion_reassociates_after_actor_generation_restart() ->
         Launcher(),
         ChannelConfiguration(gateways=(_gateway("a"),)),
         desired_state=desired,
-    )
+    actor_host=actor_host)
     assert runtime.start("a") is True
     failures: list[BaseException] = []
 
@@ -198,7 +198,7 @@ def test_stop_effect_completion_reassociates_after_actor_generation_restart() ->
         runtime.stop()
 
 
-def test_shutdown_fences_blocked_spawn_and_terminates_its_caller() -> None:
+def test_shutdown_fences_blocked_spawn_and_terminates_its_caller(actor_host) -> None:
     entered = threading.Event()
     release = threading.Event()
     processes: list[_Process] = []
@@ -215,7 +215,7 @@ def test_shutdown_fences_blocked_spawn_and_terminates_its_caller() -> None:
     runtime = AdapterRuntime(
         BlockedLauncher(),
         ChannelConfiguration(gateways=(_gateway("a"),)),
-    )
+    actor_host=actor_host)
     failures: list[BaseException] = []
 
     def start() -> None:
@@ -249,7 +249,7 @@ def test_shutdown_fences_blocked_spawn_and_terminates_its_caller() -> None:
     assert runtime.stop() is True
 
 
-def test_shutdown_reports_blocked_process_stop_until_custody_releases() -> None:
+def test_shutdown_reports_blocked_process_stop_until_custody_releases(actor_host) -> None:
     stop_entered = threading.Event()
     release_stop = threading.Event()
 
@@ -267,7 +267,7 @@ def test_shutdown_reports_blocked_process_stop_until_custody_releases() -> None:
 
     runtime = AdapterRuntime(
         Launcher(), ChannelConfiguration(gateways=(_gateway("a"),))
-    )
+    , actor_host=actor_host)
     assert runtime.start("a") is True
     began = time.monotonic()
     with pytest.raises(RuntimeError, match="timed out|did not drain"):
@@ -278,7 +278,7 @@ def test_shutdown_reports_blocked_process_stop_until_custody_releases() -> None:
     assert runtime.stop(timeout=2.0) is True
 
 
-def test_a_worker_that_refused_to_stop_stays_registered_desired_and_running() -> None:
+def test_a_worker_that_refused_to_stop_stays_registered_desired_and_running(actor_host) -> None:
     """A failed rollback must degrade the entry to unsettled, never to absent.
 
     The effect side already keeps a worker that refused to stop, but actor
@@ -315,7 +315,7 @@ def test_a_worker_that_refused_to_stop_stays_registered_desired_and_running() ->
         Launcher(),
         ChannelConfiguration(gateways=(_gateway("a"),)),
         desired_state=RefusingDesiredState(),
-    )
+    actor_host=actor_host)
 
     with pytest.raises(Exception):
         runtime.start("a")
@@ -344,6 +344,7 @@ def test_a_worker_that_refused_to_stop_stays_registered_desired_and_running() ->
 
 
 def test_shutdown_does_not_report_success_while_a_worker_is_still_held(
+    actor_host,
 ) -> None:
     """Success must mean the registry is empty, and a retry must reclaim it.
 
@@ -372,7 +373,7 @@ def test_shutdown_does_not_report_success_while_a_worker_is_still_held(
 
     runtime = AdapterRuntime(
         Launcher(), ChannelConfiguration(gateways=(_gateway("a"),))
-    )
+    , actor_host=actor_host)
     assert runtime.start("a") is True
 
     with pytest.raises(RuntimeError, match="still holds a"):
@@ -387,7 +388,7 @@ def test_shutdown_does_not_report_success_while_a_worker_is_still_held(
     assert not runtime._processes
 
 
-def test_the_unsettled_code_is_public_and_survives_a_healthy_refresh() -> None:
+def test_the_unsettled_code_is_public_and_survives_a_healthy_refresh(actor_host) -> None:
     """A caller needs a code to branch on, not just prose in `error`."""
 
     stop_allowed = threading.Event()
@@ -417,7 +418,7 @@ def test_the_unsettled_code_is_public_and_survives_a_healthy_refresh() -> None:
         Launcher(),
         ChannelConfiguration(gateways=(_gateway("a"),)),
         desired_state=RefusingDesiredState(),
-    )
+    actor_host=actor_host)
     with pytest.raises(Exception):
         runtime.start("a")
 
@@ -514,7 +515,7 @@ def test_discard_stop_failure_keeps_the_worker_registered() -> None:
         effects.close(1.0)
 
 
-def test_a_second_stop_does_not_race_an_in_flight_stop() -> None:
+def test_a_second_stop_does_not_race_an_in_flight_stop(actor_host) -> None:
     """Drain before retrying: two stops on one worker is a different bug."""
 
     release = threading.Event()
@@ -536,7 +537,7 @@ def test_a_second_stop_does_not_race_an_in_flight_stop() -> None:
 
     runtime = AdapterRuntime(
         Launcher(), ChannelConfiguration(gateways=(_gateway("a"),))
-    )
+    , actor_host=actor_host)
     assert runtime.start("a") is True
 
     # The exact message depends on which guard trips first; the point here is
@@ -642,7 +643,7 @@ def test_shutdown_result_reports_failure_and_code_for_a_stranded_worker() -> Non
         effects.close(1.0)
 
 
-def test_a_partial_settlement_keeps_the_still_held_worker_running() -> None:
+def test_a_partial_settlement_keeps_the_still_held_worker_running(actor_host) -> None:
     """Settlement cardinality: all released, all held, and one of each.
 
     The single-adapter case hid this. Clearing every gateway and hardcoding
@@ -676,7 +677,7 @@ def test_a_partial_settlement_keeps_the_still_held_worker_running() -> None:
     runtime = AdapterRuntime(
         Launcher(),
         ChannelConfiguration(gateways=(_gateway("a"), _gateway("b"))),
-    )
+    actor_host=actor_host)
     assert runtime.start("a") is True
     assert runtime.start("b") is True
 
@@ -716,14 +717,14 @@ def test_a_partial_settlement_keeps_the_still_held_worker_running() -> None:
 
 
 def test_completion_during_shutdown_uses_the_captured_cell(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, actor_host,
 ) -> None:
     from mobe.core.edge.adapters.platform.lark.runtime.commands import _IoResult
     from mobe.kernel import AdmissionResult
 
     runtime = AdapterRuntime(
         _Launcher(), ChannelConfiguration(gateways=(_gateway("a"),))
-    )
+    , actor_host=actor_host)
     try:
         completion = runtime._effects._completion  # type: ignore[attr-defined]
         told: list[object] = []
@@ -754,7 +755,7 @@ def test_completion_during_shutdown_uses_the_captured_cell(
 
 
 def test_submit_after_stop_uses_the_captured_cell(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, actor_host,
 ) -> None:
     from concurrent.futures import Future
 
@@ -762,7 +763,7 @@ def test_submit_after_stop_uses_the_captured_cell(
 
     runtime = AdapterRuntime(
         _Launcher(), ChannelConfiguration(gateways=(_gateway("a"),))
-    )
+    , actor_host=actor_host)
     try:
         future: Future[int] = Future()
         future.set_result(7)
@@ -793,7 +794,7 @@ def test_submit_after_stop_uses_the_captured_cell(
 
 
 def test_port_admission_after_stop_uses_the_captured_cell(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, actor_host,
 ) -> None:
     from concurrent.futures import Future
 
@@ -801,7 +802,7 @@ def test_port_admission_after_stop_uses_the_captured_cell(
 
     runtime = AdapterRuntime(
         _Launcher(), ChannelConfiguration(gateways=(_gateway("a"),))
-    )
+    , actor_host=actor_host)
     try:
         told: list[object] = []
 

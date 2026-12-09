@@ -32,7 +32,7 @@ def failure(monkeypatch, payload, *, raw=False, invite=INVITE):
 
 
 def test_valid_v2_invite_removes_decoded_bearers_and_private_addresses(monkeypatch):
-    from mobe.identity import InviteLink, invite_https_url
+    from mobe.identity import InviteLink, invite_deep_link
 
     expires = datetime.now(UTC) + timedelta(hours=1)
     workflow = "private workflow"
@@ -55,7 +55,7 @@ def test_valid_v2_invite_removes_decoded_bearers_and_private_addresses(monkeypat
                           "address": address, "controlPort": 7448},
         },
     )
-    invite = invite_https_url(link, "https://join.invalid")
+    invite = invite_deep_link(link)
     message = failure(monkeypatch, {
         "code": "DAEMON_ERROR", "error": f"rejected {org_token} {address} {tailnet_token} PRIVATE_ADDRESS_PSK",
     }, invite=invite)

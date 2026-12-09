@@ -2,11 +2,36 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 from mobe.core.engine import AdmissionResult
 from mobe.kernel.impl.log.writer import LogWriter
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def test_kernel_import_loads_no_core_module() -> None:
+    """The writer takes engine types from the kernel face only when it is constructed."""
+
+    probe = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys, mobe.kernel; "
+            "print(sorted(name for name in sys.modules if name == 'mobe.core' or name.startswith('mobe.core.')))",
+        ],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
+    )
+    assert probe.returncode == 0, probe.stderr
+    assert probe.stdout.strip() == "[]"
 
 
 def test_exact_prefix_completes_before_later_blocked_write(actor_host) -> None:

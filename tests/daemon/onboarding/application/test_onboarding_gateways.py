@@ -12,9 +12,6 @@ import json
 from dataclasses import dataclass
 import pytest
 
-from mobe.core.app.application.onboarding.errors import (
-    OnboardingGatewayError,
-)
 from mobe.core.app.application.onboarding.provisioning import (
     DeviceProvisioningError,
 )
@@ -52,7 +49,7 @@ from mobe.identity import (
     OnboardingSubject,
     read_onboarding_subject,
 )
-from mobe.kernel import ipc_errors
+from mobe.kernel import OnboardingGatewayError, ipc_errors
 
 ISSUER = "https://issuer.example.test"
 OWNER = "alice@example.test"

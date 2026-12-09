@@ -9,7 +9,7 @@ from email import policy
 from email.message import Message
 from email.parser import BytesParser
 
-from ..contracts import MailDeliveryObservation
+from mobe.core.runtime.ports import MailDeliveryObservation
 from .state import MailStateStore
 
 

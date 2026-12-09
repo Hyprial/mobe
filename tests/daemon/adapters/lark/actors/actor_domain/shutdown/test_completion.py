@@ -21,9 +21,9 @@ from ..support import _Launcher
     ],
 )
 def test_shutdown_completion_releases_pending_after_terminal_admission(
-    admissions: tuple[AdmissionResult, ...],
+    admissions: tuple[AdmissionResult, ...], actor_host,
 ) -> None:
-    runtime = AdapterRuntime(_Launcher(), ChannelConfiguration(gateways=()))
+    runtime = AdapterRuntime(_Launcher(), ChannelConfiguration(gateways=()), actor_host=actor_host)
     closed_cell = runtime._cell
     assert runtime.stop() is True
     entered = threading.Event()

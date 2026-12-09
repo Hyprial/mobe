@@ -85,6 +85,27 @@
 # - Native resident source verification regenerates its evidence from a fixed
 #   Git anchor. The static job checks out full history and verifies it before
 #   any exact event-base fetch with --depth=1 can truncate that history.
+# - Actor turn waits (KP-213 CI hard gate, owner 2026-12-07; t1rd rulings).
+#   The static step "Actor turn waits (<sha>)" parses src/mobe and compares
+#   with the head ledger only; it never runs product code. Every pytest shard
+#   runs with MOBE_TURN_GUARD=observe; its Actor turn guard step requires guard
+#   reports when the shard ran tests, aggregates that shard's reports, prints
+#   the shard's totals to the log and compares them with the ledger. Judging
+#   per shard equals judging the merged report: the runtime check only looks
+#   for rows the ledger lacks, a row is new in the merge exactly when it is new
+#   in some shard (same union), and a ledger row no shard hit is allowed idle.
+#   So no job downloads artifacts and the gate keeps its single upload step.
+#   Growth against the base ledger is judged by architecture-review, which has
+#   the trusted replay result. actor-turn-audit is the fail-closed backstop on
+#   a push to dev, where the merged code is trusted: ledger growth needs the
+#   review's actor-turn-waits success on the merged PR head or an owner forced
+#   merge with override rows. It always runs so the gate never accepts a
+#   skipped job; on other events it exits 0 and says so. Its read-only
+#   permissions are declared on that job only: pull-requests:read for the
+#   merged PR and merged_by, statuses:read for the actor-turn-waits status on
+#   the PR head, actions:read to confirm that the status's target_url is a run
+#   of .github/workflows/architecture-review.yml (a status written with
+#   another token under the same context is not accepted).
 name: gate
 
 on:
@@ -146,6 +167,8 @@ jobs:
             echo "== ${gate}"
             uv run --no-project --python "${PYTHON_VERSION}" python "scripts/ci/${gate}.py"
           done
+      - name: Actor turn waits (${{ github.sha }})
+        run: uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/actor_turn_waits.py ast
       - name: Old product names outside the whitelist
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -346,6 +369,8 @@ jobs:
           export MOBE_BIN="${PWD}/.venv/bin/mobe"
           test -x "${MOBE_BIN}"
           mkdir -p "${RUNNER_TEMP}/pytest-results"
+          export MOBE_TURN_GUARD=observe
+          export MOBE_TURN_GUARD_DIR="${RUNNER_TEMP}/pytest-results/turn-guard"
           remaining=$(( SHARD_DEADLINE - $(date +%s) ))
           uv run --locked --no-sync --with libcst==1.9.0 python scripts/ci/gate_shard.py \
             "${remaining}" "${RUNNER_TEMP}/pytest-results/shard-${{ matrix.shard }}.xml" -q \
@@ -355,6 +380,19 @@ jobs:
             -p no:cacheprovider \
             --basetemp="${RUNNER_TEMP}/pytest-tmp" \
             "@${RUNNER_TEMP}/shard-files.txt"
+      - name: Actor turn guard (${{ github.sha }})
+        run: |
+          set -euo pipefail
+          results="${RUNNER_TEMP}/pytest-results"
+          if [ ! -e "${results}/shard-${{ matrix.shard }}.xml" ]; then
+            echo "ACTOR_TURN_GUARD_NOT_APPLICABLE shard=${{ matrix.shard }} ran no tests"
+            exit 0
+          fi
+          test -n "$(find "${results}/turn-guard" -name 'turn-waits-*.json' -print -quit)"
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/actor_turn_waits.py aggregate \
+            --dir "${results}/turn-guard" --out "${results}/turn-guard-${{ matrix.shard }}.json"
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/actor_turn_waits.py runtime \
+            --report "${results}/turn-guard-${{ matrix.shard }}.json"
       - name: Upload the JUnit result
         id: upload_junit
         if: always()
@@ -366,9 +404,40 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
+  actor-turn-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      statuses: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Actor turn ledger audit (${{ github.sha }})
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR_TURN_OWNER: ${{ vars.ACTOR_TURN_OWNER }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          PUSH_AFTER_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME}" != push ] || [ "${GITHUB_REF}" != refs/heads/dev ]; then
+            echo "ACTOR_TURN_AUDIT_NOT_APPLICABLE event=${GITHUB_EVENT_NAME} ref=${GITHUB_REF}"
+            exit 0
+          fi
+          git -c credential.helper= fetch --no-tags --depth=2 origin "${PUSH_BEFORE_SHA}" "${PUSH_AFTER_SHA}"
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/actor_turn_audit.py \
+            --before "${PUSH_BEFORE_SHA}" --after "${PUSH_AFTER_SHA}"
+
   gate:
     if: always()
-    needs: [static, pytest]
+    needs: [static, pytest, actor-turn-audit]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -376,8 +445,10 @@ jobs:
         env:
           STATIC: ${{ needs.static.result }}
           PYTEST: ${{ needs.pytest.result }}
+          AUDIT: ${{ needs.actor-turn-audit.result }}
         run: |
           set -euo pipefail
-          echo "static=${STATIC} pytest=${PYTEST}"
+          echo "static=${STATIC} pytest=${PYTEST} audit=${AUDIT}"
           test "${STATIC}" = success
           test "${PYTEST}" = success
+          test "${AUDIT}" = success

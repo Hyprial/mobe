@@ -568,8 +568,8 @@ def _run(
 
                 invited = _invite_command(daemon_a, "invite", ORG, "--user", owner_b)
                 link = invited.get("link")
-                if not isinstance(link, str) or not link.startswith("https://"):
-                    raise ScenarioFailure("org invite returned no HTTPS link")
+                if not isinstance(link, str) or not link.startswith("mobe://join#v2."):
+                    raise ScenarioFailure("org invite returned no mobe://join link")
 
                 joined = _invite_command(daemon_b, "join", "-", link=link)
                 if joined.get("org") != ORG or joined.get("spaceId") != space_id:

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""E2E-009: a clean first run creates no worker or messaging configuration.
+"""E2E-009: inspect the agent and adapter registries after a clean first run.
 
-``mobe init`` on a disposable home creates the home, starts the daemon and
-stops there: the registry contains no agent except the daemon’s reserved
-user agent. No adapter is configured and no adapter request is issued.  The retired ``mobe init onboarding`` group accepts
+The daemon starts in a disposable home. The scenario checks the stored
+agent rows as well as the public lists after the first init, repeated init
+and a restart. The retired ``mobe init onboarding`` group accepts
 neither its subcommands nor any of the old step ids; every such argv exits 2
 with no business result before any daemon contact.
 
@@ -114,9 +114,8 @@ def _assert_nothing_was_created(daemon: IsolatedDaemon, label: str) -> None:
         raise AssertionError(f"{label}: init configured adapter(s): {names}")
     database = daemon.root / "state/agents.sqlite3"
     with sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True) as connection:
-        registered = connection.execute("SELECT actor, capabilities FROM agents ORDER BY actor").fetchall()
-    unexpected = [actor for actor, facts in registered
-                  if actor != "mobe-user" or json.loads(facts or "{}").get("template") != "user"]
+        registered = connection.execute("SELECT actor FROM agents ORDER BY actor")
+        unexpected = [actor for actor, in registered]
     if unexpected:
         raise AssertionError(f"{label}: agent registry contains {unexpected}")
 
@@ -171,20 +170,20 @@ def run(report: Report, root: Path, mobe: Path) -> None:
         if not launch_result_is_ready(started):
             raise AssertionError(f"init did not report a ready daemon: {started}")
         _assert_nothing_was_created(daemon, "first init")
-        report.add("PASS", "first-run.no-agent", "clean init registered no worker or adapter")
+        report.add("PASS", "first-run.no-agent", "verified the clean home's agent registry and empty adapter list")
 
         again = daemon.command("init", "--no-service", "--json")
         if again.get("alreadyRunning") is not True:
             raise AssertionError(f"a second init did not reuse the daemon: {again}")
         _assert_nothing_was_created(daemon, "second init")
-        report.add("PASS", "first-run.idempotent", "no worker or adapter after repeated init")
+        report.add("PASS", "first-run.idempotent", "verified the same registries after repeated init")
 
         daemon.stop()
         restart = daemon.start()
         if not launch_result_is_ready(restart):
             raise AssertionError(f"restart did not report a ready daemon: {restart}")
         _assert_nothing_was_created(daemon, "daemon restart")
-        report.add("PASS", "first-run.after-restart", "no worker or adapter after daemon restore")
+        report.add("PASS", "first-run.after-restart", "verified the same registries after daemon restart")
 
         _assert_retired_surface(mobe, daemon.env)
         report.add(

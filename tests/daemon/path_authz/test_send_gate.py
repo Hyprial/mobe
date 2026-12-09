@@ -22,8 +22,9 @@ from tests.daemon.routing.test_route_outbound import FakeChatGateway, FakeInbox,
 from tests.support.golden.app import OWNER_UID
 from tests.support.identity.cell_push import bind_user_agent, edit_gateway, install_cell, push_cell
 from tests.support.identity.receiving import propose_receiving_device
+from tests.support.members import bring_member_online
 
-OWNER_TARGET = "user:alice"
+OWNER_TARGET = BOUND_TARGET
 ACTOR_NAME = "worker"
 ACTOR = f"agent:alice:sender-mac:{ACTOR_NAME}"
 SESSION = "session-worker"
@@ -64,18 +65,7 @@ def gated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         LarkSdkGateway, "from_credentials", lambda app_id, secret, **_: gateway
     )
     edit_gateway(app, defaultRoute="py-test")
-    app.handle("agent.create", {"name": ACTOR_NAME})
-    app.handle(
-        "session.register",
-        {
-            "actor": ACTOR_NAME,
-            "sessionRef": SESSION,
-            "cwd": str(repo),
-            "command": ["test-carrier"],
-            "source": "claude-channel",
-            "runtime": "claude_interactive",
-        },
-    )
+    bring_member_online(app, ACTOR_NAME, SESSION, cwd=repo)
     app_homes: dict[str, Path] = {}
     for name, session_ref, app_dir in (
         (APP_NAME, APP_SESSION, APP_NAME),
@@ -86,18 +76,7 @@ def gated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         reports = home / "apps" / app_dir / "reports"
         agent_home.mkdir(parents=True, exist_ok=True)
         reports.mkdir(parents=True, exist_ok=True)
-        app.handle("agent.create", {"name": name})
-        app.handle(
-            "session.register",
-            {
-                "actor": name,
-                "sessionRef": session_ref,
-                "cwd": str(agent_home),
-                "command": ["test-app-carrier"],
-                "source": "claude-channel",
-                "runtime": "claude_interactive",
-            },
-        )
+        bring_member_online(app, name, session_ref, cwd=agent_home)
         app_homes[name] = agent_home
     live_runtime = app._cell_runtime
     assert run_user_agent_ensure(app) in (CREATED, PRESENT)
@@ -297,18 +276,39 @@ def test_selected_copy_preserves_text_receipt_if_admission_changes_before_file(g
     assert len(gateway.calls) == 1 and not gateway.file_calls
 
 
-def test_operator_attaches_anywhere_but_the_mobe_home(gated) -> None:
-    (gated["outside"] / "notes.txt").write_text("operator bytes")
+@pytest.mark.parametrize(("target", "expected"), [
+    ("user:alice", None), (BOUND_TARGET, "selected-device"),
+])
+def test_operator_attachment_from_an_installation_with_a_user_agent_chat(gated, target, expected):
+    app, gateway = gated["app"], gated["gateway"]
+    source = gated["outside"] / "notes.txt"
+    source.write_text("operator bytes")
+    secret = gated["home"] / "secrets" / "lark-alicesmith-mobe-e2e.json"
+    if target == BOUND_TARGET:
+        _select_receiving_device(gated)
 
-    _ipc_send(gated["app"], _OPERATOR, gated["outside"] / "notes.txt")
-    assert gated["gateway"].file_calls[0][1:3] == ("notes.txt", b"operator bytes")
+    def submit(path):
+        params = _attachment(_OPERATOR, path)
+        return app.handle("message.send", {**params, "to": [target]}, _trusted_message_origin="ipc")
 
-    gated["gateway"].calls.clear()
-    gated["gateway"].file_calls.clear()
-    error = _refused(
-        gated, _OPERATOR, gated["home"] / "secrets" / "lark-alicesmith-mobe-e2e.json"
-    )
-    assert error.data["reason"] == "mobe-home"
+    if expected is None:
+        for path in (source, secret):
+            with pytest.raises(DaemonRequestError) as refused:
+                submit(path)
+            assert refused.value.code == "TARGET_UNRESOLVED"
+            assert not gateway.calls and not gateway.file_calls
+        return
+
+    [delivery] = submit(source)["deliveries"]
+    assert delivery["accepted"] and delivery["via"] == expected
+    assert delivery.get("pushed") is (True if target == BOUND_TARGET else None)
+    assert [row[1:3] for row in gateway.file_calls] == [("notes.txt", b"operator bytes")]
+    gateway.calls.clear()
+    gateway.file_calls.clear()
+    with pytest.raises(DaemonRequestError) as refused:
+        submit(secret)
+    assert refused.value.code == "ATTACHMENT_PATH_REFUSED" and refused.value.data["reason"] == "mobe-home"
+    assert not gateway.calls and not gateway.file_calls
 
 
 def _assert_home_refusal_without_path(

@@ -26,6 +26,13 @@ Auto-compact itself is left alone.  Claude Code enables it by default
 (``autoCompactEnabled: true``; only ``DISABLE_COMPACT``/``DISABLE_AUTO_COMPACT``
 turn it off), so the launch states a window and does not force the switch --
 a user who disabled auto-compaction keeps that choice.
+
+Decision (t1rd 2026-12-08): the managed SDK client merges the host
+environment, so a test process that inherited either variable (an agent shell
+started by Claude Code does) saw that value as an operator choice and three
+tests went red locally while CI stayed green.  Every test in this module starts
+with both names removed from the process environment; a test that wants an
+operator value passes it in the launch environment it builds.
 """
 
 from __future__ import annotations
@@ -71,6 +78,14 @@ def spec(
         model_provider=provider,
         model=model,
     )
+
+
+@pytest.fixture(autouse=True)
+def _no_inherited_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Remove the two window variables the test process may have inherited."""
+
+    monkeypatch.delenv(MAX_CONTEXT_ENV, raising=False)
+    monkeypatch.delenv(WINDOW_ENV, raising=False)
 
 
 def environment(**extra: str) -> dict[str, str]:

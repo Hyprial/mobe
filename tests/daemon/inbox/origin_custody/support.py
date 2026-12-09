@@ -16,7 +16,7 @@ from mobe.core.domain.messaging.inbox import (
     MemoryDeliveryTransport,
 )
 from mobe.core.app.runtime import DaemonEventBridge
-from mobe.kernel import HarnessLaunchSpec
+from tests.support.members import bring_member_online
 from mobe.core.app.daemon_wiring import daemon_dependencies as _app_injections
 from tests.support.runtime.cell_delivery import AdmittingCellDelivery
 
@@ -209,17 +209,10 @@ def register_managed_worker(
     harnesses: RecordingHarnesses,
     harness_kind: str = "codex",
 ) -> str:
-    if app.agents.get(name) is None:
-        app.handle("agent.create", {"name": name})
-    spec = HarnessLaunchSpec(
-        name=name,
-        harness=harness_kind,
-        cwd=f"/work/{name}",
-        headless=True,
-    )
-    app.desired_state.upsert_harness(spec)
-    harnesses.worker_refs[(harness_kind, name)] = worker_ref
     app._harnesses = harnesses  # type: ignore[assignment]
+    bring_member_online(
+        app, name, worker_ref, harness=harness_kind, headless=True, cwd=f"/work/{name}"
+    )
     return app.agents.require(name).uri
 
 

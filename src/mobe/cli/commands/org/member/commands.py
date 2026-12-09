@@ -122,18 +122,27 @@ def org_join(
 
 def org_leave(
     org: str = typer.Argument(..., help="Organization name."),
-    yes: bool = typer.Option(False, '--yes', help='Confirm device cutoff.'),
+    yes: bool = typer.Option(False, "--yes", help="Confirm local departure."),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
-    """Leave an org: remove this device and file a leave request."""
+    """Leave an org on this machine and remove its local replicas."""
     services = get_services()
 
     def operation() -> JsonObject:
         services = get_services()
-        from ..removal import confirmed_removal
-        result = confirmed_removal(
-            services, 'org.leave', {'org': _validated_org(org)}, yes=yes
+        from ..removal import ConfirmationPrompt, confirmed_removal
+
+        name = _validated_org(org)
+        prompt = ConfirmationPrompt(
+            question=f"Leave {name!r} on this machine?",
+            unconfirmed=("CONFIRMATION_REQUIRED", "Re-run with --yes to confirm this local departure."),
+            describe=lambda _: (
+                f"Leave {name!r} on this machine and remove its local directory and ACL replicas. "
+                "An administrator can remove the remote membership separately."
+            ),
+            incomplete=("INVALID_RESPONSE", "The daemon did not confirm completion of the local departure."),
         )
+        result = confirmed_removal(services, "org.leave", {"org": name}, yes=yes, prompt=prompt)
         if not isinstance(result, dict):
             raise services.CliError("INVALID_RESPONSE", "org.leave must return an object")
         return {"ok": True, **result}

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Merge-blocking PR-hygiene gates (standard library + git only).
 
-Three rules, each its own subcommand, so a red CI step names the rule it failed
+Four rules, each its own subcommand, so a red CI step names the rule it failed
 on instead of collapsing separate contracts into one anonymous failure:
 
 1. ``merge-tree``      -- materialise the merge of HEAD with ``origin/<base>``
@@ -21,6 +21,12 @@ on instead of collapsing separate contracts into one anonymous failure:
    whitespace and leading HTML comments, must be ``Submitted-by: agent:<URI>``.
    Forgejo's author is the shared account, so the body is the only carrier of
    the submitting agent's identity.
+
+4. ``architecture-section`` -- when the architecture review would hand the PR
+   to the model (``architecture_review.section_required``), the body must carry
+   a ``## Architecture`` section with its five keys (owner, 2026-12-08). The
+   section is parsed by ``architecture_section``, the same parser the review
+   uses; other PRs pass with a note that the section is not required.
 
 ``source-branch`` remains a no-op compatibility command for older workflow
 revisions. Allen's 2026-11-08 dev-first flow retires release-first admission;
@@ -62,6 +68,8 @@ except ModuleNotFoundError:  # direct ``python scripts/ci/check_pr_hygiene.py``
         ignored_git_environment_warning,
         uncredentialed_subprocess_environment,
     )
+
+from scripts.ci import architecture_review, architecture_section  # noqa: E402
 
 REGISTRY_CONFIG = ROOT / "scripts" / "ci" / "registry-union.json"
 IDENTITY_CONFIG = ROOT / "scripts" / "ci" / "pr-identity.json"
@@ -707,6 +715,24 @@ def source_branch_errors(base_ref: str, head_ref: str) -> list[str]:
     return []
 
 
+def architecture_section_errors(body: str, files: object) -> list[str]:
+    """Require ``## Architecture`` exactly when the architecture review would reach the model."""
+
+    if not isinstance(files, list) or not all(isinstance(file, dict) and "filename" in file for file in files):
+        raise RuleFailure("architecture-section: the files file must be the JSON list of the PR's changed files")
+    if not architecture_review.section_required(files, body):
+        print(
+            "architecture-section: 本 PR 不需要 ## Architecture 一节"
+            "（未改动 src/mobe/、登记的生成物或其登记表，正文也没有 replay 声明）"
+        )
+        return []
+    text, missing = architecture_section.parse(body)
+    if missing:
+        return [architecture_section.message(text, missing)]
+    print("architecture-section: ## Architecture 一节齐全")
+    return []
+
+
 def _print(errors: list[str], warnings: list[str]) -> int:
     for warning in warnings:
         print(f"WARNING {warning}")
@@ -736,6 +762,9 @@ def main(argv: list[str] | None = None) -> int:
     identity.add_argument("--config", type=Path, default=IDENTITY_CONFIG)
     identity.add_argument("--pr-number", default=None)
     identity.add_argument("--created-at", default=None)
+    section = sub.add_parser("architecture-section")
+    section.add_argument("--body-file", type=Path, required=True)
+    section.add_argument("--files-file", type=Path, required=True)
     source = sub.add_parser("source-branch")
     source.add_argument("--base-ref", required=True)
     source.add_argument("--head-ref", required=True)
@@ -752,6 +781,9 @@ def main(argv: list[str] | None = None) -> int:
                 args.base_ref, args.root, args.merged_root, args.config, args.remote
             )
             return _print(errors, [])
+        if args.rule == "architecture-section":
+            files = json.loads(args.files_file.read_text(encoding="utf-8"))
+            return _print(architecture_section_errors(args.body_file.read_text(encoding="utf-8"), files), [])
         if args.rule == "submitted-by":
             errors, warnings = identity_errors(
                 args.body_file.read_text(encoding="utf-8"),

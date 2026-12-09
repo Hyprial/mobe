@@ -25,6 +25,7 @@ from mobe.core.domain.cells.kinds.org.network.ipc import (
 from mobe.core.domain.cells.kinds.org.network.state import add_org_acl_grant
 from mobe.identity import ORG_META_DOC
 from mobe.core.domain.cells.kinds.user.device import DeviceRecord, address_path, write_device_record
+from tests.support.members import bring_member_online
 from tests.support.tailnet_membership import FakeMembershipSidecar, key
 from mobe.kernel import DaemonRequestError, ipc_errors
 from mobe.core.app.daemon_wiring import (
@@ -101,12 +102,17 @@ def _prime_agent_dependencies(application) -> None:
 
 
 def _register_agent_session(
-    application, name: str, session_ref: str, *, runtime: str = "claude_interactive"
+    application, name: str, session_ref: str, *, runtime: str | None = None
 ) -> None:
+    """Put ``name`` online as a member; a ``runtime`` claim needs ``session.register``."""
+
     _prime_agent_dependencies(application)
     application.handle("agent.create", {"name": name})
     cwd = application.mobe_home.parent / "repo"
     cwd.mkdir(parents=True, exist_ok=True)
+    if runtime is None:
+        bring_member_online(application, name, session_ref, cwd=cwd, create=False)
+        return
     application.handle(
         "session.register",
         {

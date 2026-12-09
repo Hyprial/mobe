@@ -2,7 +2,7 @@
 # - allow/revoke/status are thin calls to the agent.provider.* owner-key methods.
 # - The CLI option is --actor, but the IPC param is always "agent": an "actor" key makes
 #   the router treat the caller as an agent, and preauthorize refuses it.
-# - Worker shells are refused before any IPC with the same rule as `user provider`.
+# - Worker shells are refused before any IPC with the same rule as `provider`.
 # - revoke does no controlled restart in this phase; a running agent is reported by the
 #   daemon as restart.state "not-supported" and the CLI warns on stderr.
 """``mobe agent provider allow|revoke|status``: grant your own keys to agents."""
