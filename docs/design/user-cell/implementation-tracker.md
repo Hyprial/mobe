@@ -101,6 +101,16 @@ Allen 在 #147（评论 `7400586808`）确认 #163 已合入。#167 调整了 `c
 
 负责人指定 UC12 → UC13 → UC14 → UC15 作为同一组 stacked PR 交付。UC12 继续使用 #328；UC13、UC14、UC15 的 PR 在有可验证增量后分别指向前一层。UC14 的产品依赖仍按上表，栈顺序用于集成和审核。#147 最后收齐合入 SHA 与验收证据。各片固定 head 和直接 base，分别记录开发测试、CC 独审、托管检查及实机边界，负责人手动合入。实施节点使用 Pi 的 `deepseek-flash`，独审由 `cc-user-cell-review` 承担。运行记录为 `wf-cf52df9c9609408b86e47012c0a7571b`。
 
+12 月 9 日，负责人改由 codex-user-cell 直接实施，独审继续交 cc-user-cell-review。GitHub 原生 Stack #491 已按下表顺序读回，每层直接基于前一层的 head。
+
+| 实施 PR | 提交 | 本次验证与剩余验收 |
+|---|---|---|
+| [UC12 #328](https://github.com/Hyprial/mobe/pull/328) | `66f72dac3` | 修复托管第二分片读取 daemon.ready 的时序，两项真实 daemon 测试通过。普通成员凭据兑现、席位和 personal writer 仍依赖 Org 接口。 |
+| [UC13 #485](https://github.com/Hyprial/mobe/pull/485) | `71cdc132e` | 目录读取失败后只保留未到期的缓存授权，163 项通过。D4 的授权与成员两份新鲜修订仍待集成。 |
+| [UC14 #494](https://github.com/Hyprial/mobe/pull/494) | `56e6f4bd9` | 查询已有空间时核对参与者与实际成员，17 项通过。跨 owner 创建、共享文档写入、恢复及退出的整体验收待完成。 |
+| [UC15 #495](https://github.com/Hyprial/mobe/pull/495) | `749014224` | 固定本提交的隔离 daemon E2E-009 首启、重复 init、重启和退役入口 4/4 通过，检查持久库无默认 Routine 和 PAC 图。架构与场景测试 794 项通过，旧安装、跨 owner 和两 owner 设备夹具 30 项通过。跨物理机与真实外部 IM 验收待完成。 |
+
+
 ### UC11 拆分决定（12 月 8 日）
 
 这次切换可用一次 Routine 告警验收。告警落到登录账号的稳定 UID；Mac 与另一台已登录设备中，只有选定的设备向外部 IM 推送；它推送后若在写回执前断线，重试取回同一操作的结果。没有已确认接收设备时，本机照常收件并暂停外推。首登和重启都不再为这个人创建隐藏 Agent。
