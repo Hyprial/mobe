@@ -3502,3 +3502,12 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定：不改产品代码（2026-12-10，t1rd）。实现符合 `src/mobe/gui/host/web/devtools.py` 文件头决策记录（2026-11-16）：不带开关时 `/docs` 交给页面源的单页回退。AGENTS.md 的表述后续单独修正。
 - 依据：`src/mobe/gui/host/web/devtools.py:1-5` 决策记录；`gui/tests/acceptance/support/browser.mjs:272-274` 断言；GUI 改版线收口 wheel smoke 记录。
 - 负责人：GUI 改版线（AGENTS.md 表述修正）。
+
+## KP-425 GUI mock 来源门禁的首次落地扫描器摘要未随 `.forgejo`→`.github` 改名更新
+
+- 现象：`scripts/ci/check_gui_mock_source.selftest.mjs:452` 断言 `FIRST_SEED_SCANNER_SHA256 === scannerDigest(BASE_CONFIG)`，在 dev `072b701a64` 上失败：常量 `447e6db2…`，按当前 `scripts/ci/gui-mock-source-scanner.json` 计算为 `1b7810eb…`。对照：`40c82afe46` PASS，`f38a014ac0`（#78）起 FAIL。#78 把扫描器配置的 `launchScanRoots` 从 `.forgejo` 改为 `.github`，但没有同步更新这个常量。
+- 影响：该自测只在 `gate-gui` 运行，所以 dev 的 gate 不受影响。门禁本身只在 base 没有 ledger 的首次落地时才用这个摘要；dev 和 main 已有 ledger，平时的只减不增比较不读它。常量过期期间，首次落地路径会以 `seed-scanner-mismatch` 拒绝。
+- 规避：无需规避。
+- 决定：已修（2026-12-10，t1rd）。常量更新为 `1b7810ebcf31da422d3e7f9cf6e7e0daa030747f0baf5c68e945e997a0a745ae`。复核：在当前配置上只把 `.github` 改回 `.forgejo`，算出的摘要正好是旧常量 `447e6db2…`，说明自 #78 起配置只有这一处改名，扫描范围没有缩小。
+- 依据：`scripts/ci/check_gui_mock_source.mjs` 文件头决策记录（首次落地双摘要钉）；GUI 改版线 P1 复核记录。
+- 负责人：GUI 改版线。
