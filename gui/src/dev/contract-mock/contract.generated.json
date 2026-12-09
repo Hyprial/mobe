@@ -3177,49 +3177,75 @@
         ],
         "properties": {
           "configuration": {
-            "additionalProperties": false,
-            "properties": {
-              "authKind": {
-                "const": "connection"
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "authKind": {
+                    "const": "connection"
+                  },
+                  "configRevision": {
+                    "maximum": 9007199254740991,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "connectionRef": {
+                    "maxLength": 512,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "harness": {
+                    "enum": [
+                      "pi",
+                      "claude",
+                      "codex"
+                    ]
+                  },
+                  "mode": {
+                    "enum": [
+                      "headless",
+                      "interactive"
+                    ]
+                  },
+                  "model": {
+                    "maxLength": 512,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "authKind",
+                  "model",
+                  "harness",
+                  "mode",
+                  "connectionRef",
+                  "configRevision"
+                ],
+                "type": "object"
               },
-              "configRevision": {
-                "maximum": 9007199254740991,
-                "minimum": 1,
-                "type": "integer"
-              },
-              "connectionRef": {
-                "maxLength": 512,
-                "minLength": 1,
-                "type": "string"
-              },
-              "harness": {
-                "enum": [
-                  "pi",
-                  "claude",
-                  "codex"
-                ]
-              },
-              "mode": {
-                "enum": [
-                  "headless",
-                  "interactive"
-                ]
-              },
-              "model": {
-                "maxLength": 512,
-                "minLength": 1,
-                "type": "string"
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "harness": {
+                    "const": "jev"
+                  },
+                  "mode": {
+                    "const": "headless"
+                  },
+                  "model": {
+                    "maxLength": 512,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "harness",
+                  "mode",
+                  "model"
+                ],
+                "type": "object"
               }
-            },
-            "required": [
-              "authKind",
-              "model",
-              "harness",
-              "mode",
-              "connectionRef",
-              "configRevision"
-            ],
-            "type": "object"
+            ]
           },
           "expectedBindingRevision": {
             "maximum": 9007199254740991,

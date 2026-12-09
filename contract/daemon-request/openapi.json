@@ -12953,54 +12953,89 @@
                               "type": "integer"
                             },
                             "configuration": {
-                              "additionalProperties": false,
-                              "properties": {
-                                "authKind": {
-                                  "const": "connection"
+                              "oneOf": [
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "authKind": {
+                                      "const": "connection"
+                                    },
+                                    "configRevision": {
+                                      "maximum": 9007199254740991,
+                                      "minimum": 1,
+                                      "type": "integer"
+                                    },
+                                    "connectionRef": {
+                                      "maxLength": 512,
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "harness": {
+                                      "enum": [
+                                        "pi",
+                                        "claude",
+                                        "codex"
+                                      ]
+                                    },
+                                    "intentDigest": {
+                                      "pattern": "^[0-9a-f]{64}$",
+                                      "type": "string"
+                                    },
+                                    "mode": {
+                                      "enum": [
+                                        "headless",
+                                        "interactive"
+                                      ]
+                                    },
+                                    "model": {
+                                      "maxLength": 512,
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "authKind",
+                                    "model",
+                                    "harness",
+                                    "mode",
+                                    "connectionRef",
+                                    "configRevision",
+                                    "intentDigest"
+                                  ],
+                                  "type": "object"
                                 },
-                                "configRevision": {
-                                  "maximum": 9007199254740991,
-                                  "minimum": 1,
-                                  "type": "integer"
-                                },
-                                "connectionRef": {
-                                  "maxLength": 512,
-                                  "minLength": 1,
-                                  "type": "string"
-                                },
-                                "harness": {
-                                  "enum": [
-                                    "pi",
-                                    "claude",
-                                    "codex"
-                                  ]
-                                },
-                                "intentDigest": {
-                                  "pattern": "^[0-9a-f]{64}$",
-                                  "type": "string"
-                                },
-                                "mode": {
-                                  "enum": [
-                                    "headless",
-                                    "interactive"
-                                  ]
-                                },
-                                "model": {
-                                  "maxLength": 512,
-                                  "minLength": 1,
-                                  "type": "string"
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "harness": {
+                                      "const": "jev"
+                                    },
+                                    "intentDigest": {
+                                      "pattern": "^[0-9a-f]{64}$",
+                                      "type": "string"
+                                    },
+                                    "mode": {
+                                      "const": "headless"
+                                    },
+                                    "model": {
+                                      "maxLength": 512,
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "schemaVersion": {
+                                      "const": 2
+                                    }
+                                  },
+                                  "required": [
+                                    "harness",
+                                    "mode",
+                                    "model",
+                                    "schemaVersion",
+                                    "intentDigest"
+                                  ],
+                                  "type": "object"
                                 }
-                              },
-                              "required": [
-                                "authKind",
-                                "model",
-                                "harness",
-                                "mode",
-                                "connectionRef",
-                                "configRevision",
-                                "intentDigest"
-                              ],
-                              "type": "object"
+                              ]
                             }
                           },
                           "required": [
@@ -13275,15 +13310,54 @@
                         },
                         "data": {
                           "additionalProperties": false,
+                          "oneOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "phase": {
+                                  "const": "validate"
+                                },
+                                "reason": {
+                                  "enum": [
+                                    "invalid-connection",
+                                    "invalid-selection",
+                                    "operation-limit-setting"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "phase",
+                                "reason"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "phase": {
+                                  "const": "bind"
+                                },
+                                "reason": {
+                                  "const": "binding-format"
+                                }
+                              },
+                              "required": [
+                                "phase",
+                                "reason"
+                              ],
+                              "type": "object"
+                            }
+                          ],
                           "properties": {
                             "phase": {
-                              "const": "validate"
+                              "maxLength": 512,
+                              "minLength": 1,
+                              "type": "string"
                             },
                             "reason": {
-                              "enum": [
-                                "invalid-connection",
-                                "operation-limit-setting"
-                              ]
+                              "maxLength": 512,
+                              "minLength": 1,
+                              "type": "string"
                             }
                           },
                           "required": [
@@ -13702,49 +13776,75 @@
                 ],
                 "properties": {
                   "configuration": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "authKind": {
-                        "const": "connection"
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "authKind": {
+                            "const": "connection"
+                          },
+                          "configRevision": {
+                            "maximum": 9007199254740991,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "connectionRef": {
+                            "maxLength": 512,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "harness": {
+                            "enum": [
+                              "pi",
+                              "claude",
+                              "codex"
+                            ]
+                          },
+                          "mode": {
+                            "enum": [
+                              "headless",
+                              "interactive"
+                            ]
+                          },
+                          "model": {
+                            "maxLength": 512,
+                            "minLength": 1,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "authKind",
+                          "model",
+                          "harness",
+                          "mode",
+                          "connectionRef",
+                          "configRevision"
+                        ],
+                        "type": "object"
                       },
-                      "configRevision": {
-                        "maximum": 9007199254740991,
-                        "minimum": 1,
-                        "type": "integer"
-                      },
-                      "connectionRef": {
-                        "maxLength": 512,
-                        "minLength": 1,
-                        "type": "string"
-                      },
-                      "harness": {
-                        "enum": [
-                          "pi",
-                          "claude",
-                          "codex"
-                        ]
-                      },
-                      "mode": {
-                        "enum": [
-                          "headless",
-                          "interactive"
-                        ]
-                      },
-                      "model": {
-                        "maxLength": 512,
-                        "minLength": 1,
-                        "type": "string"
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "harness": {
+                            "const": "jev"
+                          },
+                          "mode": {
+                            "const": "headless"
+                          },
+                          "model": {
+                            "maxLength": 512,
+                            "minLength": 1,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "harness",
+                          "mode",
+                          "model"
+                        ],
+                        "type": "object"
                       }
-                    },
-                    "required": [
-                      "authKind",
-                      "model",
-                      "harness",
-                      "mode",
-                      "connectionRef",
-                      "configRevision"
-                    ],
-                    "type": "object"
+                    ]
                   },
                   "expectedBindingRevision": {
                     "maximum": 9007199254740991,
@@ -13853,54 +13953,89 @@
                               "type": "integer"
                             },
                             "configuration": {
-                              "additionalProperties": false,
-                              "properties": {
-                                "authKind": {
-                                  "const": "connection"
+                              "oneOf": [
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "authKind": {
+                                      "const": "connection"
+                                    },
+                                    "configRevision": {
+                                      "maximum": 9007199254740991,
+                                      "minimum": 1,
+                                      "type": "integer"
+                                    },
+                                    "connectionRef": {
+                                      "maxLength": 512,
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "harness": {
+                                      "enum": [
+                                        "pi",
+                                        "claude",
+                                        "codex"
+                                      ]
+                                    },
+                                    "intentDigest": {
+                                      "pattern": "^[0-9a-f]{64}$",
+                                      "type": "string"
+                                    },
+                                    "mode": {
+                                      "enum": [
+                                        "headless",
+                                        "interactive"
+                                      ]
+                                    },
+                                    "model": {
+                                      "maxLength": 512,
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "authKind",
+                                    "model",
+                                    "harness",
+                                    "mode",
+                                    "connectionRef",
+                                    "configRevision",
+                                    "intentDigest"
+                                  ],
+                                  "type": "object"
                                 },
-                                "configRevision": {
-                                  "maximum": 9007199254740991,
-                                  "minimum": 1,
-                                  "type": "integer"
-                                },
-                                "connectionRef": {
-                                  "maxLength": 512,
-                                  "minLength": 1,
-                                  "type": "string"
-                                },
-                                "harness": {
-                                  "enum": [
-                                    "pi",
-                                    "claude",
-                                    "codex"
-                                  ]
-                                },
-                                "intentDigest": {
-                                  "pattern": "^[0-9a-f]{64}$",
-                                  "type": "string"
-                                },
-                                "mode": {
-                                  "enum": [
-                                    "headless",
-                                    "interactive"
-                                  ]
-                                },
-                                "model": {
-                                  "maxLength": 512,
-                                  "minLength": 1,
-                                  "type": "string"
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "harness": {
+                                      "const": "jev"
+                                    },
+                                    "intentDigest": {
+                                      "pattern": "^[0-9a-f]{64}$",
+                                      "type": "string"
+                                    },
+                                    "mode": {
+                                      "const": "headless"
+                                    },
+                                    "model": {
+                                      "maxLength": 512,
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "schemaVersion": {
+                                      "const": 2
+                                    }
+                                  },
+                                  "required": [
+                                    "harness",
+                                    "mode",
+                                    "model",
+                                    "schemaVersion",
+                                    "intentDigest"
+                                  ],
+                                  "type": "object"
                                 }
-                              },
-                              "required": [
-                                "authKind",
-                                "model",
-                                "harness",
-                                "mode",
-                                "connectionRef",
-                                "configRevision",
-                                "intentDigest"
-                              ],
-                              "type": "object"
+                              ]
                             }
                           },
                           "required": [
@@ -14175,15 +14310,54 @@
                         },
                         "data": {
                           "additionalProperties": false,
+                          "oneOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "phase": {
+                                  "const": "validate"
+                                },
+                                "reason": {
+                                  "enum": [
+                                    "invalid-connection",
+                                    "invalid-selection",
+                                    "operation-limit-setting"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "phase",
+                                "reason"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "phase": {
+                                  "const": "bind"
+                                },
+                                "reason": {
+                                  "const": "binding-format"
+                                }
+                              },
+                              "required": [
+                                "phase",
+                                "reason"
+                              ],
+                              "type": "object"
+                            }
+                          ],
                           "properties": {
                             "phase": {
-                              "const": "validate"
+                              "maxLength": 512,
+                              "minLength": 1,
+                              "type": "string"
                             },
                             "reason": {
-                              "enum": [
-                                "invalid-connection",
-                                "operation-limit-setting"
-                              ]
+                              "maxLength": 512,
+                              "minLength": 1,
+                              "type": "string"
                             }
                           },
                           "required": [
@@ -14367,6 +14541,85 @@
                               "enum": [
                                 "operation-capacity"
                               ]
+                            }
+                          },
+                          "required": [
+                            "phase",
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SERVICE_UNAVAILABLE"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "oneOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "gatewayStatus": {
+                                  "maximum": 599,
+                                  "minimum": 100,
+                                  "type": "integer"
+                                },
+                                "phase": {
+                                  "const": "validate"
+                                },
+                                "reason": {
+                                  "const": "gateway-refused"
+                                }
+                              },
+                              "required": [
+                                "phase",
+                                "reason",
+                                "gatewayStatus"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "phase": {
+                                  "const": "validate"
+                                },
+                                "reason": {
+                                  "const": "gateway-unavailable"
+                                }
+                              },
+                              "required": [
+                                "phase",
+                                "reason"
+                              ],
+                              "type": "object"
+                            }
+                          ],
+                          "properties": {
+                            "gatewayStatus": {
+                              "type": "integer"
+                            },
+                            "phase": {
+                              "maxLength": 512,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "reason": {
+                              "maxLength": 512,
+                              "minLength": 1,
+                              "type": "string"
                             }
                           },
                           "required": [
@@ -14691,54 +14944,89 @@
                               "type": "integer"
                             },
                             "configuration": {
-                              "additionalProperties": false,
-                              "properties": {
-                                "authKind": {
-                                  "const": "connection"
+                              "oneOf": [
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "authKind": {
+                                      "const": "connection"
+                                    },
+                                    "configRevision": {
+                                      "maximum": 9007199254740991,
+                                      "minimum": 1,
+                                      "type": "integer"
+                                    },
+                                    "connectionRef": {
+                                      "maxLength": 512,
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "harness": {
+                                      "enum": [
+                                        "pi",
+                                        "claude",
+                                        "codex"
+                                      ]
+                                    },
+                                    "intentDigest": {
+                                      "pattern": "^[0-9a-f]{64}$",
+                                      "type": "string"
+                                    },
+                                    "mode": {
+                                      "enum": [
+                                        "headless",
+                                        "interactive"
+                                      ]
+                                    },
+                                    "model": {
+                                      "maxLength": 512,
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "authKind",
+                                    "model",
+                                    "harness",
+                                    "mode",
+                                    "connectionRef",
+                                    "configRevision",
+                                    "intentDigest"
+                                  ],
+                                  "type": "object"
                                 },
-                                "configRevision": {
-                                  "maximum": 9007199254740991,
-                                  "minimum": 1,
-                                  "type": "integer"
-                                },
-                                "connectionRef": {
-                                  "maxLength": 512,
-                                  "minLength": 1,
-                                  "type": "string"
-                                },
-                                "harness": {
-                                  "enum": [
-                                    "pi",
-                                    "claude",
-                                    "codex"
-                                  ]
-                                },
-                                "intentDigest": {
-                                  "pattern": "^[0-9a-f]{64}$",
-                                  "type": "string"
-                                },
-                                "mode": {
-                                  "enum": [
-                                    "headless",
-                                    "interactive"
-                                  ]
-                                },
-                                "model": {
-                                  "maxLength": 512,
-                                  "minLength": 1,
-                                  "type": "string"
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "harness": {
+                                      "const": "jev"
+                                    },
+                                    "intentDigest": {
+                                      "pattern": "^[0-9a-f]{64}$",
+                                      "type": "string"
+                                    },
+                                    "mode": {
+                                      "const": "headless"
+                                    },
+                                    "model": {
+                                      "maxLength": 512,
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "schemaVersion": {
+                                      "const": 2
+                                    }
+                                  },
+                                  "required": [
+                                    "harness",
+                                    "mode",
+                                    "model",
+                                    "schemaVersion",
+                                    "intentDigest"
+                                  ],
+                                  "type": "object"
                                 }
-                              },
-                              "required": [
-                                "authKind",
-                                "model",
-                                "harness",
-                                "mode",
-                                "connectionRef",
-                                "configRevision",
-                                "intentDigest"
-                              ],
-                              "type": "object"
+                              ]
                             }
                           },
                           "required": [
@@ -15013,15 +15301,54 @@
                         },
                         "data": {
                           "additionalProperties": false,
+                          "oneOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "phase": {
+                                  "const": "validate"
+                                },
+                                "reason": {
+                                  "enum": [
+                                    "invalid-connection",
+                                    "invalid-selection",
+                                    "operation-limit-setting"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "phase",
+                                "reason"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "phase": {
+                                  "const": "bind"
+                                },
+                                "reason": {
+                                  "const": "binding-format"
+                                }
+                              },
+                              "required": [
+                                "phase",
+                                "reason"
+                              ],
+                              "type": "object"
+                            }
+                          ],
                           "properties": {
                             "phase": {
-                              "const": "validate"
+                              "maxLength": 512,
+                              "minLength": 1,
+                              "type": "string"
                             },
                             "reason": {
-                              "enum": [
-                                "invalid-connection",
-                                "operation-limit-setting"
-                              ]
+                              "maxLength": 512,
+                              "minLength": 1,
+                              "type": "string"
                             }
                           },
                           "required": [
@@ -100004,15 +100331,54 @@
           "code": "MODEL_CONFIGURATION_INVALID",
           "dataSchema": {
             "additionalProperties": false,
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "phase": {
+                    "const": "validate"
+                  },
+                  "reason": {
+                    "enum": [
+                      "invalid-connection",
+                      "invalid-selection",
+                      "operation-limit-setting"
+                    ]
+                  }
+                },
+                "required": [
+                  "phase",
+                  "reason"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "phase": {
+                    "const": "bind"
+                  },
+                  "reason": {
+                    "const": "binding-format"
+                  }
+                },
+                "required": [
+                  "phase",
+                  "reason"
+                ],
+                "type": "object"
+              }
+            ],
             "properties": {
               "phase": {
-                "const": "validate"
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
               },
               "reason": {
-                "enum": [
-                  "invalid-connection",
-                  "operation-limit-setting"
-                ]
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
               }
             },
             "required": [
@@ -100222,54 +100588,89 @@
                     "type": "integer"
                   },
                   "configuration": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "authKind": {
-                        "const": "connection"
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "authKind": {
+                            "const": "connection"
+                          },
+                          "configRevision": {
+                            "maximum": 9007199254740991,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "connectionRef": {
+                            "maxLength": 512,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "harness": {
+                            "enum": [
+                              "pi",
+                              "claude",
+                              "codex"
+                            ]
+                          },
+                          "intentDigest": {
+                            "pattern": "^[0-9a-f]{64}$",
+                            "type": "string"
+                          },
+                          "mode": {
+                            "enum": [
+                              "headless",
+                              "interactive"
+                            ]
+                          },
+                          "model": {
+                            "maxLength": 512,
+                            "minLength": 1,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "authKind",
+                          "model",
+                          "harness",
+                          "mode",
+                          "connectionRef",
+                          "configRevision",
+                          "intentDigest"
+                        ],
+                        "type": "object"
                       },
-                      "configRevision": {
-                        "maximum": 9007199254740991,
-                        "minimum": 1,
-                        "type": "integer"
-                      },
-                      "connectionRef": {
-                        "maxLength": 512,
-                        "minLength": 1,
-                        "type": "string"
-                      },
-                      "harness": {
-                        "enum": [
-                          "pi",
-                          "claude",
-                          "codex"
-                        ]
-                      },
-                      "intentDigest": {
-                        "pattern": "^[0-9a-f]{64}$",
-                        "type": "string"
-                      },
-                      "mode": {
-                        "enum": [
-                          "headless",
-                          "interactive"
-                        ]
-                      },
-                      "model": {
-                        "maxLength": 512,
-                        "minLength": 1,
-                        "type": "string"
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "harness": {
+                            "const": "jev"
+                          },
+                          "intentDigest": {
+                            "pattern": "^[0-9a-f]{64}$",
+                            "type": "string"
+                          },
+                          "mode": {
+                            "const": "headless"
+                          },
+                          "model": {
+                            "maxLength": 512,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "schemaVersion": {
+                            "const": 2
+                          }
+                        },
+                        "required": [
+                          "harness",
+                          "mode",
+                          "model",
+                          "schemaVersion",
+                          "intentDigest"
+                        ],
+                        "type": "object"
                       }
-                    },
-                    "required": [
-                      "authKind",
-                      "model",
-                      "harness",
-                      "mode",
-                      "connectionRef",
-                      "configRevision",
-                      "intentDigest"
-                    ],
-                    "type": "object"
+                    ]
                   }
                 },
                 "required": [
@@ -100542,15 +100943,54 @@
           "code": "MODEL_CONFIGURATION_INVALID",
           "dataSchema": {
             "additionalProperties": false,
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "phase": {
+                    "const": "validate"
+                  },
+                  "reason": {
+                    "enum": [
+                      "invalid-connection",
+                      "invalid-selection",
+                      "operation-limit-setting"
+                    ]
+                  }
+                },
+                "required": [
+                  "phase",
+                  "reason"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "phase": {
+                    "const": "bind"
+                  },
+                  "reason": {
+                    "const": "binding-format"
+                  }
+                },
+                "required": [
+                  "phase",
+                  "reason"
+                ],
+                "type": "object"
+              }
+            ],
             "properties": {
               "phase": {
-                "const": "validate"
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
               },
               "reason": {
-                "enum": [
-                  "invalid-connection",
-                  "operation-limit-setting"
-                ]
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
               }
             },
             "required": [
@@ -100683,6 +101123,73 @@
             "type": "object"
           },
           "description": ""
+        },
+        {
+          "code": "SERVICE_UNAVAILABLE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "gatewayStatus": {
+                    "maximum": 599,
+                    "minimum": 100,
+                    "type": "integer"
+                  },
+                  "phase": {
+                    "const": "validate"
+                  },
+                  "reason": {
+                    "const": "gateway-refused"
+                  }
+                },
+                "required": [
+                  "phase",
+                  "reason",
+                  "gatewayStatus"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "phase": {
+                    "const": "validate"
+                  },
+                  "reason": {
+                    "const": "gateway-unavailable"
+                  }
+                },
+                "required": [
+                  "phase",
+                  "reason"
+                ],
+                "type": "object"
+              }
+            ],
+            "properties": {
+              "gatewayStatus": {
+                "type": "integer"
+              },
+              "phase": {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              "reason": {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "phase",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": ""
         }
       ],
       "httpBinding": {
@@ -100706,49 +101213,75 @@
         "additionalProperties": false,
         "properties": {
           "configuration": {
-            "additionalProperties": false,
-            "properties": {
-              "authKind": {
-                "const": "connection"
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "authKind": {
+                    "const": "connection"
+                  },
+                  "configRevision": {
+                    "maximum": 9007199254740991,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "connectionRef": {
+                    "maxLength": 512,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "harness": {
+                    "enum": [
+                      "pi",
+                      "claude",
+                      "codex"
+                    ]
+                  },
+                  "mode": {
+                    "enum": [
+                      "headless",
+                      "interactive"
+                    ]
+                  },
+                  "model": {
+                    "maxLength": 512,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "authKind",
+                  "model",
+                  "harness",
+                  "mode",
+                  "connectionRef",
+                  "configRevision"
+                ],
+                "type": "object"
               },
-              "configRevision": {
-                "maximum": 9007199254740991,
-                "minimum": 1,
-                "type": "integer"
-              },
-              "connectionRef": {
-                "maxLength": 512,
-                "minLength": 1,
-                "type": "string"
-              },
-              "harness": {
-                "enum": [
-                  "pi",
-                  "claude",
-                  "codex"
-                ]
-              },
-              "mode": {
-                "enum": [
-                  "headless",
-                  "interactive"
-                ]
-              },
-              "model": {
-                "maxLength": 512,
-                "minLength": 1,
-                "type": "string"
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "harness": {
+                    "const": "jev"
+                  },
+                  "mode": {
+                    "const": "headless"
+                  },
+                  "model": {
+                    "maxLength": 512,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "harness",
+                  "mode",
+                  "model"
+                ],
+                "type": "object"
               }
-            },
-            "required": [
-              "authKind",
-              "model",
-              "harness",
-              "mode",
-              "connectionRef",
-              "configRevision"
-            ],
-            "type": "object"
+            ]
           },
           "expectedBindingRevision": {
             "maximum": 9007199254740991,
@@ -100812,54 +101345,89 @@
                     "type": "integer"
                   },
                   "configuration": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "authKind": {
-                        "const": "connection"
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "authKind": {
+                            "const": "connection"
+                          },
+                          "configRevision": {
+                            "maximum": 9007199254740991,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "connectionRef": {
+                            "maxLength": 512,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "harness": {
+                            "enum": [
+                              "pi",
+                              "claude",
+                              "codex"
+                            ]
+                          },
+                          "intentDigest": {
+                            "pattern": "^[0-9a-f]{64}$",
+                            "type": "string"
+                          },
+                          "mode": {
+                            "enum": [
+                              "headless",
+                              "interactive"
+                            ]
+                          },
+                          "model": {
+                            "maxLength": 512,
+                            "minLength": 1,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "authKind",
+                          "model",
+                          "harness",
+                          "mode",
+                          "connectionRef",
+                          "configRevision",
+                          "intentDigest"
+                        ],
+                        "type": "object"
                       },
-                      "configRevision": {
-                        "maximum": 9007199254740991,
-                        "minimum": 1,
-                        "type": "integer"
-                      },
-                      "connectionRef": {
-                        "maxLength": 512,
-                        "minLength": 1,
-                        "type": "string"
-                      },
-                      "harness": {
-                        "enum": [
-                          "pi",
-                          "claude",
-                          "codex"
-                        ]
-                      },
-                      "intentDigest": {
-                        "pattern": "^[0-9a-f]{64}$",
-                        "type": "string"
-                      },
-                      "mode": {
-                        "enum": [
-                          "headless",
-                          "interactive"
-                        ]
-                      },
-                      "model": {
-                        "maxLength": 512,
-                        "minLength": 1,
-                        "type": "string"
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "harness": {
+                            "const": "jev"
+                          },
+                          "intentDigest": {
+                            "pattern": "^[0-9a-f]{64}$",
+                            "type": "string"
+                          },
+                          "mode": {
+                            "const": "headless"
+                          },
+                          "model": {
+                            "maxLength": 512,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "schemaVersion": {
+                            "const": 2
+                          }
+                        },
+                        "required": [
+                          "harness",
+                          "mode",
+                          "model",
+                          "schemaVersion",
+                          "intentDigest"
+                        ],
+                        "type": "object"
                       }
-                    },
-                    "required": [
-                      "authKind",
-                      "model",
-                      "harness",
-                      "mode",
-                      "connectionRef",
-                      "configRevision",
-                      "intentDigest"
-                    ],
-                    "type": "object"
+                    ]
                   }
                 },
                 "required": [
@@ -101171,15 +101739,54 @@
           "code": "MODEL_CONFIGURATION_INVALID",
           "dataSchema": {
             "additionalProperties": false,
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "phase": {
+                    "const": "validate"
+                  },
+                  "reason": {
+                    "enum": [
+                      "invalid-connection",
+                      "invalid-selection",
+                      "operation-limit-setting"
+                    ]
+                  }
+                },
+                "required": [
+                  "phase",
+                  "reason"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "phase": {
+                    "const": "bind"
+                  },
+                  "reason": {
+                    "const": "binding-format"
+                  }
+                },
+                "required": [
+                  "phase",
+                  "reason"
+                ],
+                "type": "object"
+              }
+            ],
             "properties": {
               "phase": {
-                "const": "validate"
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
               },
               "reason": {
-                "enum": [
-                  "invalid-connection",
-                  "operation-limit-setting"
-                ]
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
               }
             },
             "required": [
@@ -101382,54 +101989,89 @@
                     "type": "integer"
                   },
                   "configuration": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "authKind": {
-                        "const": "connection"
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "authKind": {
+                            "const": "connection"
+                          },
+                          "configRevision": {
+                            "maximum": 9007199254740991,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "connectionRef": {
+                            "maxLength": 512,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "harness": {
+                            "enum": [
+                              "pi",
+                              "claude",
+                              "codex"
+                            ]
+                          },
+                          "intentDigest": {
+                            "pattern": "^[0-9a-f]{64}$",
+                            "type": "string"
+                          },
+                          "mode": {
+                            "enum": [
+                              "headless",
+                              "interactive"
+                            ]
+                          },
+                          "model": {
+                            "maxLength": 512,
+                            "minLength": 1,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "authKind",
+                          "model",
+                          "harness",
+                          "mode",
+                          "connectionRef",
+                          "configRevision",
+                          "intentDigest"
+                        ],
+                        "type": "object"
                       },
-                      "configRevision": {
-                        "maximum": 9007199254740991,
-                        "minimum": 1,
-                        "type": "integer"
-                      },
-                      "connectionRef": {
-                        "maxLength": 512,
-                        "minLength": 1,
-                        "type": "string"
-                      },
-                      "harness": {
-                        "enum": [
-                          "pi",
-                          "claude",
-                          "codex"
-                        ]
-                      },
-                      "intentDigest": {
-                        "pattern": "^[0-9a-f]{64}$",
-                        "type": "string"
-                      },
-                      "mode": {
-                        "enum": [
-                          "headless",
-                          "interactive"
-                        ]
-                      },
-                      "model": {
-                        "maxLength": 512,
-                        "minLength": 1,
-                        "type": "string"
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "harness": {
+                            "const": "jev"
+                          },
+                          "intentDigest": {
+                            "pattern": "^[0-9a-f]{64}$",
+                            "type": "string"
+                          },
+                          "mode": {
+                            "const": "headless"
+                          },
+                          "model": {
+                            "maxLength": 512,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "schemaVersion": {
+                            "const": 2
+                          }
+                        },
+                        "required": [
+                          "harness",
+                          "mode",
+                          "model",
+                          "schemaVersion",
+                          "intentDigest"
+                        ],
+                        "type": "object"
                       }
-                    },
-                    "required": [
-                      "authKind",
-                      "model",
-                      "harness",
-                      "mode",
-                      "connectionRef",
-                      "configRevision",
-                      "intentDigest"
-                    ],
-                    "type": "object"
+                    ]
                   }
                 },
                 "required": [

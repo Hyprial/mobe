@@ -138,12 +138,21 @@ All three have module-level MethodSpecs, closed params/results/errors and HTTP P
 projections. There is no worker permission or caller-provided trusted identity.
 
 Configure requires `operationId`, `expectedBindingRevision` (zero for an initial
-binding), `expectedCellRevision` and `configuration`: `authKind=connection`,
-`harness=pi`, `mode=headless`, exact manually supplied `model`, `connectionRef`
-and `configRevision`. The server derives intentDigest. Other declared harness/mode
-combinations refuse `MODEL_COMBINATION_UNSUPPORTED`; no defaults or alternate Key
-are substituted. Secret/grant authorization precedes preparation and is repeated
-when a pending operation resumes. Saving does not start a process or call a model.
+binding), `expectedCellRevision` and one of these closed configurations.
+
+- A saved Pi connection uses `authKind=connection`, `harness=pi`, `mode=headless`,
+  `model`, `connectionRef` and `configRevision`. Grant authorization precedes
+  preparation and repeats when a pending operation resumes.
+- A Jev selection uses `harness=jev`, `mode=headless` and an instance-qualified
+  `model`. A single ordinary gateway inference to `/v1/systemone` validates the
+  selection before preparation. A gateway refusal returns `SERVICE_UNAVAILABLE`
+  with `phase=validate`, `reason=gateway-refused` and numeric `gatewayStatus`.
+  An operation replay after preparation reuses the probe. If the daemon stops
+  after sending the probe but before recording preparation, a retry can send
+  another probe. The saved logical configuration carries `schemaVersion=2`.
+
+The server derives `intentDigest`. A separate start reads the saved binding and
+checks its revision and Cell intent before handing execution inputs to the worker.
 
 Preparation atomically stores the candidate and the original Cell member's kind/model
 (including absent keys). Its immutable coordination plan contains schemaVersion=1,

@@ -39,9 +39,12 @@ class CellIntentPort(Protocol):
     def write(self, current: CellSnapshot, intent: dict) -> None: ...
 
 
-def refuse(code, reason, phase="bind"):
+def refuse(code, reason, phase="bind", *, gateway_status=None):
+    data = {"phase": phase, "reason": reason}
+    if gateway_status is not None:
+        data["gatewayStatus"] = gateway_status
     raise DaemonRequestError(
-        code, f"{code}: {phase}/{reason}", data={"phase": phase, "reason": reason}
+        code, f"{code}: {phase}/{reason}", data=data
     )
 
 
@@ -83,8 +86,11 @@ class Coordinator:
         except Exception:
             refuse(codes.MODEL_CONFIGURATION_INCOMPLETE, "state-unreadable")
 
+    def read_status(self):
+        return self._call("status", self.agent_id, self.member)
+
     def status(self):
-        result = self._call("status", self.agent_id, self.member)
+        result = self.read_status()
         if (
             result.binding is not None
             and not isinstance(result.binding.configuration, self.configuration_type)
@@ -244,7 +250,9 @@ class Coordinator:
                     coordination=plan.to_json(),
                 )
             if state.pending is not None and authorize is not None:
-                authorize(config)
+                already_probed = isinstance(config, LogicalConfiguration) and config.harness == 'jev'
+                if not already_probed:
+                    authorize(config)
             return self._apply(old)
 
     def _apply(self, operation):

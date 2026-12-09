@@ -3,14 +3,14 @@
 from functools import partial
 
 from mobe.kernel import HttpBinding, IdentityBinding, IdempotencySpec, MethodSpec
-from .schemas import CANCEL_PARAMS, CONFIGURE_PARAMS, ERRORS, RESULT, STATUS_PARAMS
+from .schemas import CANCEL_PARAMS, CONFIGURE_PARAMS, ERRORS, RESULT, STATUS_PARAMS, GATEWAY_ERROR
 
 CONFIGURE = MethodSpec(
     name="agent.model.configure", owner="daemon.agent.model", mode="unary",
     mutates=True, retry="never", audience=("local-operator",),
     http_exposed=True, http_binding=HttpBinding(IdentityBinding("none")),
     confirmation="none", idempotency=IdempotencySpec(mode="never", scope="model-operation-id"),
-    params_schema=CONFIGURE_PARAMS, result_schema=RESULT, errors=ERRORS,
+    params_schema=CONFIGURE_PARAMS, result_schema=RESULT, errors=(*ERRORS, GATEWAY_ERROR),
 )
 STATUS = MethodSpec(
     name="agent.model.status", owner="daemon.agent.model", mode="unary",

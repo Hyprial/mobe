@@ -6,6 +6,7 @@ from mobe.core.app.application.model_binding.configure.service import gateway_bi
 from mobe.core.runtime.agent.interface import logical_configuration
 from mobe.core.runtime.ports import ModelExecution, ModelProviderError
 from mobe.kernel import DaemonRequestError
+from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile import rig as rig
 from .test_coordinator import setup as setup
 
 
@@ -373,3 +374,101 @@ def test_cancel_prepared_selection_offline_and_cleanup_blocks_launch(
     runtime.store.mark_cleanup(runtime.agent_id, "entity", "attempt")
     with pytest.raises(DaemonRequestError, match="destroy-cleanup-pending"):
         models.prepare_launch(runtime, op.binding_ref, 1)
+def test_resuming_a_prepared_jev_binding_does_not_repeat_inference(setup, gateway, monkeypatch):
+    from mobe.core.app.application.model_binding.configure.service import launchable
+
+    app, agent, *_ = setup
+    runtime, _ = gateway_binding(app, {'name': agent.actor}, supports=launchable)
+    probes = []
+    app.model_provider.probe_decision_model = probes.append
+    selection = {'harness': 'jev', 'mode': 'headless', 'model': 'typesafe/jev-preview'}
+    with monkeypatch.context() as patch:
+        def interrupt(_operation):
+            raise OSError('fixture interrupted after prepare')
+        patch.setattr(runtime, '_apply', interrupt)
+        with pytest.raises(OSError):
+            runtime.configure_selection('decision', 0, 1, selection)
+    assert runtime.status().pending is not None
+    runtime.configure_selection('decision', 0, 1, selection)
+    assert probes == [selection['model']]
+
+
+def test_jev_probes_once_and_fences_the_revision_during_prepare(setup, gateway):
+    from mobe.core.app.application.model_binding.configure.service import launchable
+    from mobe.core.runtime.ports import DecisionModelExecution
+
+    app, agent, *_ = setup
+    runtime, models = gateway_binding(app, {"name": agent.actor}, supports=launchable)
+    ident = "typesafe/jev-latest"
+    selection = {"harness": "jev", "mode": "headless", "model": ident}
+    probes = []
+    app.model_provider.probe_decision_model = probes.append
+    with pytest.raises(DaemonRequestError) as exc:
+        runtime.configure_selection("interactive", 0, 1, {**selection, "mode": "interactive"})
+    assert exc.value.code == "MODEL_COMBINATION_UNSUPPORTED"
+    first = runtime.configure_selection("create", 0, 1, selection)
+
+    runtime.configure_selection("create", 0, 1, selection)
+    assert probes == [ident]
+
+    def change_during_preparation(requested):
+        runtime.configure_selection("change", 1, 2, selection)
+        return DecisionModelExecution(requested, "http://127.0.0.1:9", "synthetic")
+
+    app.model_provider.prepare_decision_model = change_during_preparation
+    with pytest.raises(DaemonRequestError, match="revision-mismatch"):
+        models.prepare_launch(runtime, first.binding_ref, 1)
+
+
+def test_public_jev_configuration_reports_sanitized_refusal_and_replays(setup, gateway, tmp_path):
+    from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+
+    app, agent, *_ = setup
+    app.mobe_home = tmp_path
+    params = {"name": agent.actor, "operationId": "select", "expectedBindingRevision": 0,
+              "expectedCellRevision": 1,
+              "configuration": {"harness": "jev", "mode": "headless", "model": "typesafe/jev-preview"}}
+
+    def invoke(action, body):
+        return METHOD_REGISTRY.invoke(app, "agent.model." + action, body, trusted_message_origin="ipc")
+
+    def deny(_):
+        raise ModelProviderError("private upstream detail", gateway_status=429)
+
+    app.model_provider.probe_decision_model = deny
+    with pytest.raises(DaemonRequestError) as caught:
+        invoke("configure", params)
+    assert caught.value.code == "SERVICE_UNAVAILABLE"
+    assert caught.value.data == {"phase": "validate", "reason": "gateway-refused", "gatewayStatus": 429}
+    assert "private upstream detail" not in str(caught.value)
+    assert invoke("status", {"name": agent.actor})["binding"] is None
+    probes = []
+    app.model_provider.probe_decision_model = probes.append
+    saved = invoke("configure", params)["binding"]
+    assert saved["configuration"]["model"] == "typesafe/jev-preview"
+    assert invoke("configure", params)["binding"] == saved
+    assert invoke("status", {"name": agent.actor})["binding"] == saved
+    assert probes == ["typesafe/jev-preview"]
+
+
+def test_agent_start_requires_and_uses_saved_jev_binding(rig):
+    app, launcher = rig
+    app.handle("agent.create", {"name": "chooser"})
+    start = {"name": "chooser", "harness": "jev", "cwd": app.test_workspace}
+    with pytest.raises(DaemonRequestError, match="agent.model.configure"):
+        app.handle("agent.start", start)
+    assert not launcher.launches
+    probes = []
+    app.model_provider = Provider()
+    app.model_provider.probe_decision_model = probes.append
+    status = app.handle("agent.model.status", {"name": "chooser"}, _trusted_message_origin="ipc")
+    model = "typesafe/jev-preview"
+    app.handle("agent.model.configure", {
+        "name": "chooser", "operationId": "first", "expectedBindingRevision": 0,
+        "expectedCellRevision": status["cell"]["revision"],
+        "configuration": {"harness": "jev", "mode": "headless", "model": model},
+    }, _trusted_message_origin="ipc")
+    assert app.handle("agent.start", start)["running"]
+    assert launcher.launches[-1][0].model == model
+    assert launcher.launches[-1][0].model_binding["bindingRevision"] == 1
+    assert probes == [model]

@@ -1,13 +1,14 @@
 """Local model execution through the user's independently managed gateway."""
 
 import os
+import re
 import subprocess
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from mobe.core.runtime.ports import ModelExecution, ModelProviderError
+from mobe.core.runtime.ports import DecisionModelExecution, ModelExecution, ModelProviderError
 from mobe.kernel import (
     PrivateAccessUnsupported,
     ProcessFileLock,
@@ -66,12 +67,37 @@ def _online() -> tuple[Gateway, tuple[str, ...]] | None:
         return None
 
 
+def _decision_gateway(model_id: str) -> Gateway:
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*", model_id) or model_id.startswith("group/"):
+        raise ModelProviderError("invalid_decision_model")
+    gateway = discover()
+    gateway.verify()
+    return gateway
+
+
 class MagpieProvider:
     def __init__(self, directory: Path) -> None:
         self.directory = directory
 
     def list_models(self) -> tuple[str, ...]:
         return _catalog()[1]
+
+    def prepare_decision_model(self, model_id: str) -> DecisionModelExecution:
+        gateway = _decision_gateway(model_id)
+        return DecisionModelExecution(model_id, gateway.url, "magpie")
+
+    def probe_decision_model(self, model_id: str) -> None:
+        gateway = _decision_gateway(model_id)
+        response = gateway.request("/v1/systemone", token="magpie", payload={
+            "model": model_id, "state": "1", "questions": {"check": {"type": "noul", "instructions": "Is this 1?"}},
+        })
+        answers = response.get("answers")
+        answer = answers.get("check") if isinstance(answers, dict) else None
+        if not isinstance(answer, dict) or answer.get("type") != "noul":
+            raise ModelProviderError("gateway_response")
+        probability = answer.get("noul")
+        if type(probability) not in (int, float) or not 0 <= probability <= 1:
+            raise ModelProviderError("gateway_response")
 
     def ready(self) -> tuple[Gateway, tuple[str, ...]]:
         ready = _online()

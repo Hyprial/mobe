@@ -470,4 +470,5 @@ NATIVE_ORIGINS_PART = {
     "core/edge/adapters/storage/replicated_spaces/composition/member_departure/__init__.py": ("resident", ("new-module: OrgFS runtime discard of a left org's directory and ACL replicas, with restart resume",)),
     "core/app/terminals/topology.py": ("resident", ("new-module: refuse peers hosted by this home's private hc core for operator-only requests",)),
     "core/runtime/ports/adapter_spec.py": ("resident", ("new-module: adapter intent record owned by runtime ports, moved from the platform adapter edge",)),
+    "core/edge/adapters/harness/python_worker/binding.py": ("resident", ("new-module: validate the packaged Jev worker gateway binding",)),
 }

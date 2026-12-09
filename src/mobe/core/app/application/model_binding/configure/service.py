@@ -1,6 +1,6 @@
 """Public model operations select an owned incarnation before reading credentials.
 
-Saving configuration does not start a process or send a model request. Runtime
+Saving a Jev binding verifies the selected model with one gateway request. Runtime
 authorization is rechecked by the common launch authority on every launch.
 """
 
@@ -35,6 +35,10 @@ def target(app, params):
     if member == agent.actor:
         member = agent.uri
     return agent, text(member)
+
+
+def launchable(harness, mode):
+    return harness in ("pi", "claude", "codex") or (harness, mode) == ("jev", "headless")
 
 
 def gateway_binding(app, params, *, supports):
@@ -134,11 +138,24 @@ def handle(app, method, params):
         operation_id = params.get("operationId")
         if operation_id is not None:
             text(operation_id)
+        selection = params.get("configuration", {})
+        decision = selection.get("harness") == "jev" and "authKind" not in selection
+        if method in ("status", "cancel"):
+            state = coordinator.read_status()
+            decision = (state.binding is not None and state.binding.configuration.harness == "jev"
+                        or any(op.candidate.harness == "jev" for op in state.operations))
+        if decision:
+            coordinator, _ = gateway_binding(app, params, supports=launchable)
         if method == "status":
             return report(coordinator, operation_id)
         expected = integer(params["expectedBindingRevision"])
         if method == "cancel":
             result = coordinator.cancel(operation_id, expected)
+        elif decision:
+            result = coordinator.configure_selection(
+                operation_id, expected, integer(params["expectedCellRevision"]), selection,
+                operation_limit=operation_limit(app.mobe_home),
+            )
         else:
             config = configuration(params["configuration"], member)
             result = coordinator.configure(
