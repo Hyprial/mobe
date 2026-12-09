@@ -25,6 +25,9 @@
  *   development tools.
  * - Every loop over matched rules is preceded by a positive control: the matcher must find the selectors under
  *   test, or the loop passes on nothing.
+ * - The shell's way back is pressed inside `.app-back-bar` (GUI rework P4, 2026-12-09). The settings page is now
+ *   framed by `ShellPage`, which draws its own back; the stylesheet hides the bar then, but jsdom computes no
+ *   `:has()`, so both buttons are in the document.
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -167,7 +170,7 @@ describe('phone layout', () => {
     stubViewport(1440);
     const { container } = render(<PhoneHarness page="settings" />);
     expect(container.querySelector('.app-frame')?.getAttribute('data-shell-page')).toBe('settings');
-    fireEvent.click(screen.getByRole('button', { name: '返回对话' }));
+    fireEvent.click(within(backBar(container) as HTMLElement).getByRole('button', { name: '返回对话' }));
     expect(container.querySelector('.app-frame')?.getAttribute('data-shell-page')).toBe('chat');
   });
 
@@ -245,21 +248,21 @@ describe('the way back and the chat landing', () => {
     stubViewport(1440);
     const { container } = render(<RouteHarness path={[{ page: 'chat', conversationId: 'c.x' }, { page: 'settings' }]} />);
     expect(frame(container)?.getAttribute('data-shell-page')).toBe('settings');
-    fireEvent.click(screen.getByRole('button', { name: '返回对话' }));
+    fireEvent.click(within(backBar(container) as HTMLElement).getByRole('button', { name: '返回对话' }));
     expect(routeOf(container)).toEqual({ page: 'chat', conversationId: 'c.x' });
   });
 
   it('returns a page to the chat page when no conversation was recorded', () => {
     stubViewport(1440);
     const { container } = render(<RouteHarness path={[{ page: 'settings' }]} />);
-    fireEvent.click(screen.getByRole('button', { name: '返回对话' }));
+    fireEvent.click(within(backBar(container) as HTMLElement).getByRole('button', { name: '返回对话' }));
     expect(routeOf(container)).toEqual({ page: 'chat' });
   });
 
   it('keeps the way back to the last conversation on a phone', () => {
     stubViewport(390);
     const { container } = render(<RouteHarness path={[{ page: 'chat', conversationId: 'c.x' }, { page: 'settings' }]} />);
-    fireEvent.click(screen.getByRole('button', { name: '返回' }));
+    fireEvent.click(within(backBar(container) as HTMLElement).getByRole('button', { name: '返回' }));
     expect(routeOf(container)).toEqual({ page: 'chat', conversationId: 'c.x' });
   });
 

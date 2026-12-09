@@ -5,6 +5,10 @@ Decision: the key is free-form cell data read and written as-is through
 to a string of 1-500 characters, so a longer, empty or non-string value is
 refused with ``INVALID_ARGUMENT`` before the cell runtime is touched.  The
 read leaves it open, so a stored value outside the bound is still read.
+
+Decision (2026-12-09): the published ``responsibility-too-long`` example must
+be what the registry really answers, so a test replays its params and compares
+code, message and data with the refusal.
 """
 
 from __future__ import annotations
@@ -20,9 +24,10 @@ from mobe.core.edge.api.request_catalog.agent.cell import (
     AGENT_CELL_UPDATE,
     AGENT_CELL_UPDATE_SPEC,
     CELL_BINDINGS,
+    CELL_EXAMPLES,
 )
 from mobe.core.edge.api.request_catalog.registry import MethodRegistry
-from mobe.kernel import DaemonRequestError, ipc_errors
+from mobe.kernel import DaemonRequestError, example_to_json, ipc_errors
 from tests.daemon.application.cell_admin.test_service import (
     AGENT_URI,
     _make_app,
@@ -93,3 +98,22 @@ def test_a_stored_value_outside_the_bound_is_still_read(stored: Any) -> None:
     app, _ = _make_app(cell=cell, snapshot=_make_snapshot(revision=7, effective_revision=7))
     fetched = registry.invoke(app, AGENT_CELL_GET, {"name": "worker"})
     assert fetched["cell"]["params"]["responsibility"] == stored
+
+
+def test_the_too_long_example_is_the_real_refusal() -> None:
+    registry, app = _registry_and_app()
+    (case,) = [
+        example_to_json(case)
+        for examples in CELL_EXAMPLES
+        if examples.method == AGENT_CELL_UPDATE
+        for case in examples.cases
+        if case.name == "responsibility-too-long"
+    ]
+    assert len(case["params"]["params"]["responsibility"]) > MAX
+    with pytest.raises(DaemonRequestError) as refused:
+        registry.invoke(app, AGENT_CELL_UPDATE, case["params"])
+    actual = {"code": refused.value.code, "message": str(refused.value)}
+    if refused.value.data is not None:
+        actual["data"] = refused.value.data
+    assert actual == case["error"]
+    assert app._cell_runtime.update_calls == []

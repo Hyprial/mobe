@@ -3,6 +3,10 @@
  * slots come from the route modules. They are mounted the way compositions do and asserted through roles
  * and names. Tests of the old rail's groups and separators were deleted with it; `Sidebar` has its own
  * file (`tests/app/sidebar.test.tsx`).
+ * Decision record (GUI rework P4 layer D, 2026-12-09): 用户设置 is a list; 外观 is a sub-page. The device page is
+ * reached from the sidebar's devices popover, and exists for a signed-in account with a device read; the
+ * device-status card and its not-ready line are gone with the old page. Whether the devices trigger is drawn
+ * without a device page is the shell's popover gate (P5).
  */
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -76,6 +80,7 @@ describe('app shell', () => {
     await user.click(screen.getByRole('button', { name: '我的账号' }));
     await user.click(screen.getByRole('button', { name: '用户设置' }));
     expect(screen.getByRole('heading', { level: 1, name: '用户设置' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^外观/ }));
     expect(screen.getByRole('radio', { name: '跟随系统' })).toBeChecked();
     expect(document.querySelector('.app-frame')?.getAttribute('data-shell-page')).toBe('settings');
   });
@@ -145,7 +150,7 @@ describe('app shell', () => {
 
   it('with chat hidden too, lands on settings when neither contacts nor the organisation has a source', () => {
     const { container } = render(<ShellHarness page="feed" hidden={new Set<GuiPage>(['feed', 'chat'])} agentSource={false} />);
-    expect(container.querySelector('[data-page="settings"]')).not.toBeNull();
+    expect(container.querySelector('.app-frame')?.getAttribute('data-shell-page')).toBe('settings');
   });
 
   it('falls back to the chat page, the default route, when the requested page is unavailable', () => {
@@ -186,39 +191,24 @@ describe('app shell', () => {
     void user;
   });
 
-  const deviceNotReady = (status: 'unauthenticated' | 'authenticated') => ({
-    account: {
-      getAccountState: async () => ({
-        account: status === 'authenticated' ? { status, owner: 'test@example.invalid' } : { status },
-        device: { status: 'not-ready' as const },
-      }),
-    },
-  });
-
-  it('hides the device destination while the account is signed out, even for a device that is not ready', async () => {
-    const view = render(<ShellHarness page="device" capabilities={deviceNotReady('unauthenticated') as GuiCapabilities} />);
-    await waitFor(() => expect(document.querySelector('[data-page="device"]')).toBeNull());
-    expect(screen.queryByRole('button', { name: /设备/ })).toBeNull();
+  it('does not keep the device route while the account is signed out, even with a device read', async () => {
+    const signedOut: GuiCapabilities = { ...signedInDeviceCapabilities(), account: {
+      getAccountState: async () => ({ account: { status: 'unauthenticated' as const }, device: { status: 'not-ready' as const } }),
+    } };
+    const view = render(<ShellHarness page="device" capabilities={signedOut} />);
+    await waitFor(() => expect(document.querySelector('.app-frame')?.getAttribute('data-shell-page')).not.toBe('device'));
+    expect(screen.queryByRole('button', { name: '设备' })).toBeNull();
     view.unmount();
   });
 
-  it('offers the device destination for a signed-in device that is not ready, and the page says so', async () => {
-    render(<ShellHarness page="device" capabilities={deviceNotReady('authenticated') as GuiCapabilities} />);
-    expect(await screen.findByRole('button', { name: '设备' })).toBeInTheDocument();
-    expect(document.querySelector('[data-page="device"]')).not.toBeNull();
-    expect(screen.getByRole('region', { name: '设备状态' })).toHaveTextContent('设备尚未初始化');
-    expect(screen.queryByRole('button', { name: '初始化当前设备' })).toBeNull();
-  });
-
-  it('opens the device page when a card is there and marks it current', async () => {
+  it('opens the device page from the devices popover for a signed-in account with a device read', async () => {
     const user = userEvent.setup();
     render(<App capabilities={signedInDeviceCapabilities()} />);
 
-    const device = screen.getByRole('button', { name: '设备' });
-    await user.click(device);
-    expect(device).toHaveAttribute('aria-current', 'page');
-    expect(document.querySelector('[data-page="device"]')).not.toBeNull();
-    expect(screen.getByRole('heading', { level: 1, name: '设备' })).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: '设备' }));
+    await user.click(await screen.findByRole('button', { name: '这台设备 的设置' }));
+    await waitFor(() => expect(document.querySelector('.app-frame')?.getAttribute('data-shell-page')).toBe('device'));
+    expect(screen.getByRole('heading', { level: 1, name: '这台设备' })).toBeInTheDocument();
   });
 
   it.each(['avatar', 'agent-edit'] as const)('lands on the chat page when only the page name %s was remembered', (page) => {

@@ -15,6 +15,15 @@ describe('route registry', () => {
     expect(registry.objectOrgPill).toBe('org');
   });
 
+  it('gates each popover on its gatedBy page, else on the page of the same name, else on nothing', () => {
+    const registry = createRouteRegistry([
+      { id: 'feed', pages: {}, popovers: { notifications: page, search: page } },
+      { id: 'device', pages: {}, popovers: { devices: { render: page, gatedBy: 'device' } } },
+    ]);
+    expect(registry.popovers).toEqual({ notifications: 'feed', search: 'feed', devices: 'device' });
+    expect(registry.popoverGates).toEqual({ notifications: 'notifications', devices: 'device' });
+  });
+
   it('refuses a page offered by two modules', () => {
     expect(() => createRouteRegistry([
       { id: 'conversations', pages: { chat: page } },
@@ -70,7 +79,7 @@ describe('registry tables', () => {
       { id: 'conversations', pages: { chat: page, 'chat-new': page }, available: { chat: () => true }, popovers: { search: page }, panels: { agent: page }, sidebar: { recents: page }, objectOrgPill: page },
       { id: 'device', pages: { settings: page } },
     ]);
-    for (const table of [registry.modules, registry.pages, registry.available, registry.popovers, registry.panels, registry.sidebar]) {
+    for (const table of [registry.modules, registry.pages, registry.available, registry.popovers, registry.popoverGates, registry.panels, registry.sidebar]) {
       for (const [key, owner] of Object.entries(table)) expect(owner, key).toBeDefined();
     }
   });

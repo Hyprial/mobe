@@ -51,11 +51,9 @@ describe('settings account surface', () => {
       status: 'authenticated',
       owner: 'settings@example.invalid',
     }));
-    expect(
-      await screen.findByText(
-        'settings@example.invalid',
-      ),
-    ).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: '账号与登录' }));
+    expect(await screen.findByText('settings@example.invalid（本机账号）')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '登录 mobe' })).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/设备状态：/)).not.toBeInTheDocument();
   });
 

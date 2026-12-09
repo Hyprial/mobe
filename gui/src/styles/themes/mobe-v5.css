@@ -11,6 +11,9 @@
      In the dark theme the card and the popover are olive 3 (#212220), one step above the sidebar (olive 2), so a
      menu or a card opened over the sidebar keeps a step of contrast. The remaining values are Radix public scale
      steps.
+   - The field fill (--input) is the sidebar fill (--sidebar) in both themes, as the prototype's borderless fields use
+     background: var(--side); it must differ from the page, card and popover surfaces so a field stays visible on
+     them (GUI rework, 2026-12-09: the light --input was #ffffff and fields vanished on white surfaces).
    - mobé paper colours (D11/D12) are product extensions (--mobe-*); they are the same in both themes. The old
      avatar-wash names stay only until the chat views that use them are replaced.
    - Light values live on :root and [data-theme="light"]; dark values live on .dark and [data-theme="dark"]. The
@@ -78,7 +81,7 @@
   --ink-4: #8e8c99;
   --border: #dfe2df;
   --border-strong: #d7dad7;
-  --input: #ffffff;
+  --input: #f8faf8;
   --ring: #05001d73;
   --overlay: rgba(0, 0, 0, 0.2);
   --avatar-wash-blue: #e1e9ff;
