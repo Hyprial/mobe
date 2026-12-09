@@ -1,13 +1,16 @@
 <!doctype html>
 <html lang="zh-CN">
 <head><style>
-.first-guide{position:relative;flex:none;margin:10px 2px 0;padding:18px 16px 8px;border-radius:18px;background:var(--card,#fff);border:1px solid var(--line,#dedfd6);color:var(--fg2,#53594f)}
-.first-guide p{margin:0 24px 14px 0;font-size:14px;line-height:1.6;overflow-wrap:anywhere}
-.first-guide-close{position:absolute;right:4px;top:4px;width:32px;height:32px;border-radius:50%;font-size:21px;color:var(--muted)}
-.first-guide-action{display:block;box-sizing:border-box;width:100%;min-height:42px;border-radius:999px;background:var(--inv,#263024);color:var(--on-inv,#fff);font-size:14px;font-weight:550;padding:9px 12px}
-.first-guide-pages{display:flex;align-items:center;justify-content:center;gap:12px;font-size:11px;color:var(--muted)}
-.first-guide-pages button{width:44px;height:36px;font-size:22px;border-radius:12px}
-.first-guide button:focus-visible{outline:2px solid var(--fg,#252820);outline-offset:2px}
+.first-guide-footer{margin-top:auto;flex:none;padding-top:10px}
+.first-guide{position:relative;box-sizing:border-box;margin:0 2px 10px;padding:16px 16px 12px;border-radius:18px;background:#e1eead;border:1px solid #c4d68b;color:#24371e}
+.first-guide p{margin:0 25px 12px 0;font-size:14px;font-weight:550;line-height:1.55;overflow-wrap:anywhere}
+.first-guide-close{position:absolute;right:4px;top:4px;width:32px;height:32px;border-radius:50%;font-size:20px;color:#45543c}
+.first-guide-action{display:inline-block;min-height:36px;padding:7px 16px;border-radius:999px;background:#314928;color:#fff;font-size:13px;font-weight:600}
+.first-guide-pages{display:flex;align-items:center;justify-content:center;margin:4px 0 -6px}
+.first-guide-dot{display:grid;place-items:center;width:30px;height:30px;border-radius:50%}
+.first-guide-dot::after{content:"";width:8px;height:8px;border:1.5px solid #546943;border-radius:50%;box-sizing:border-box}
+.first-guide-dot[aria-pressed=true]::after{background:#314928;border-color:#314928}
+.first-guide button:focus-visible{outline:2px solid #314928;outline-offset:2px}
 
 #setup-layer {position:fixed;inset:0;z-index:1000;background:#f4f5ef;color:#252820;display:grid;place-items:center;overflow:auto;padding:24px;box-sizing:border-box;font:15px/1.55 system-ui,sans-serif}
 #setup-layer[hidden]{display:none}
@@ -2009,13 +2012,16 @@ class Component extends DCLogic {
     const openOrg=()=>this.setState({detail:null,pop:'orgDialog',orgMode:role==='alice'?'create':'join',orgName:''});
     const missingAgent=(window.firstRun.agents||[]).some(agent=>!d.members.includes(agent.id));
     const steps=[];
-    if(!joined)steps.push({id:'org',text:'加入或创建组织，和同事一起协作。',label:'加入或创建组织',action:openOrg});
-    if(joined&&admin&&!d.orgMembers.some(id=>id!==role))steps.push({id:'invite',text:joined?'邀请同事加入组织，一起协作。':'先加入组织，再邀请同事一起协作。',label:joined?'邀请同事':'加入或创建组织',action:joined?()=>this.jAction('invite'):openOrg});
-    if((!joined&&role==='alice')||joined&&admin&&(!d.group||!d.members.includes(role)||missingAgent))steps.push({id:'group',text:!joined?'先选群成员，再创建组织开始讨论。':d.group?'把专属 Agent 加到群聊，一起讨论。':'创建群聊，把专属 Agent 带进讨论。',label:d.group&&joined?'添加到群聊':'创建群聊',action:d.group&&joined?()=>this.jOpenMemberPicker():()=>this.setState({detail:'act:newGroup',pop:null})});
+    if(!joined)steps.push({id:'org',text:'和同事加入同一个组织，就能找到彼此。',label:'加入或创建组织',action:openOrg});
+    if(joined&&admin&&!d.orgMembers.some(id=>id!==role))steps.push({id:'invite',text:'把链接发给同事，邀请对方加入你的组织。',label:'邀请同事',action:()=>this.jAction('invite')});
+    if((!joined&&role==='alice')||joined&&admin&&(!d.group||!d.members.includes(role)||missingAgent))steps.push({id:'group',text:d.group&&joined?'把你的助手加进群，同事就能直接提问。':'建个群，让同事和助手一起讨论手头的事。',label:d.group&&joined?'添加到群聊':'创建群聊',action:d.group&&joined?()=>this.jOpenMemberPicker():()=>this.setState({detail:'act:newGroup',pop:null})});
     const index=Math.max(0,steps.findIndex(x=>x.id===stored.page)),step=steps[index];
-    v.firstGuideVisible=!stored.closed&&!!step;v.firstGuideText=step?.text||'';v.firstGuideLabel=step?.label||'';v.firstGuideAction=step?.action||(()=>{});v.firstGuidePosition=steps.length?(index+1)+' / '+steps.length:'';v.firstGuidePaging=steps.length>1;
-    const move=offset=>this.firstGuideWrite({closed:false,page:steps[(index+offset+steps.length)%steps.length].id});
-    v.firstGuidePrevious=()=>move(-1);v.firstGuideNext=()=>move(1);v.firstGuideClose=()=>this.firstGuideWrite({closed:true,page:step?.id||'org'});
+    v.firstGuideVisible=!stored.closed&&!!step;v.firstGuideText=step?.text||'';v.firstGuideLabel=step?.label||'';v.firstGuideAction=step?.action||(()=>{});v.firstGuidePaging=steps.length>1;
+    v.firstGuideDots=steps.map((item,i)=>({
+      name:'查看提示：'+item.label,pressed:String(i===index),
+      pick:()=>this.firstGuideWrite({closed:false,page:item.id})
+    }));
+    v.firstGuideClose=()=>this.firstGuideWrite({closed:true,page:step?.id||'org'});
   }
   jPref(k,value) {const prefs=Object.assign({},this.state.prefs,{[k]:value});try{localStorage.setItem(this._jDraftKey,JSON.stringify(Object.fromEntries(Object.entries(prefs).filter(([key])=>key.startsWith('ng:')))));}catch{this.flash('建群选择未能保存。请保留当前页面。');}this.setState({prefs});}
   jContinueOrg() {this.jPref('ng:pendingOrg',true);this.setState({detail:null,pop:'orgDialog',orgMode:this._jRole==='alice'?'create':'join',orgName:''});}
@@ -4952,7 +4958,7 @@ button .sc-host[data-sc-name="Av"]{pointer-events:none}
   </div>
 
   <div style="padding: 6px 12px 2px; font-size: 12px; color: var(--muted)">最近会话</div>
-  <div style="display: flex; flex-direction: column; gap: 2px">
+  <div style="display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow-y: auto">
     <sc-for list="{{ convRows }}" as="c" hint-placeholder-count="5">
       <button type="button" class="hv" onClick="{{ c.pick }}" style="box-sizing: border-box; display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border-radius: 18px; text-align: left; {{ c.bg }}">
         <dc-import name="Av" who="{{ c.who }}" hint-size="36px,36px"></dc-import>
@@ -4969,20 +4975,21 @@ button .sc-host[data-sc-name="Av"]{pointer-events:none}
   </div>
 
 
+  <div class="first-guide-footer">
   <sc-if value="{{ firstGuideVisible }}">
     <section class="first-guide" aria-label="协作引导">
       <button type="button" class="first-guide-close hv" aria-label="关闭引导" onClick="{{ firstGuideClose }}">×</button>
       <p>{{ firstGuideText }}</p>
       <button type="button" class="first-guide-action hv" onClick="{{ firstGuideAction }}">{{ firstGuideLabel }}</button>
-      <sc-if value="{{ firstGuidePaging }}"><div class="first-guide-pages">
-        <button type="button" class="hv" aria-label="上一张" onClick="{{ firstGuidePrevious }}">‹</button>
-        <span>{{ firstGuidePosition }}</span>
-        <button type="button" class="hv" aria-label="下一张" onClick="{{ firstGuideNext }}">›</button>
+      <sc-if value="{{ firstGuidePaging }}"><div class="first-guide-pages" role="group" aria-label="切换提示">
+        <sc-for list="{{ firstGuideDots }}" as="dot">
+          <button type="button" class="first-guide-dot hv" aria-label="{{ dot.name }}" aria-pressed="{{ dot.pressed }}" onClick="{{ dot.pick }}"></button>
+        </sc-for>
       </div></sc-if>
     </section>
   </sc-if>
 
-  <div style="margin-top: auto; padding-top: 12px; display: flex; align-items: center; gap: 10px">
+  <div style="display: flex; align-items: center; gap: 10px">
     <button type="button" onClick="{{ openMe }}" aria-label="我的账号" style="position: relative; border-radius: 999px; box-shadow: 0 0 0 3px var(--side); display: inline-flex">
       <dc-import name="Av" who="{{ meWho }}" hint-size="44px,44px"></dc-import>
     </button>
@@ -4991,6 +4998,7 @@ button .sc-host[data-sc-name="Av"]{pointer-events:none}
       <sc-if value="{{ hasUnseen }}" hint-placeholder-val="{{ true }}"><span data-dec8-feed-dot aria-label="有未读动态" style="display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent)"></span></sc-if>
     </button>
     <button type="button" class="circ white hv" aria-label="设备：{{ curDevName }}" title="设备" onClick="{{ openDev }}" style="flex: none; width: 44px; height: 44px"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="2.5" y="4" width="14" height="10.5" rx="2"></rect><path d="M6.5 18.5h6M9.5 14.5v4"></path><rect x="17" y="8.5" width="4.5" height="11" rx="1.3"></rect></svg></button>
+  </div>
   </div>
 </aside>
 
@@ -6028,13 +6036,16 @@ class Component extends DCLogic {
     const openOrg=()=>this.setState({detail:null,pop:'orgDialog',orgMode:role==='alice'?'create':'join',orgName:''});
     const missingAgent=(window.firstRun.agents||[]).some(agent=>!d.members.includes(agent.id));
     const steps=[];
-    if(!joined)steps.push({id:'org',text:'加入或创建组织，和同事一起协作。',label:'加入或创建组织',action:openOrg});
-    if(joined&&admin&&!d.orgMembers.some(id=>id!==role))steps.push({id:'invite',text:joined?'邀请同事加入组织，一起协作。':'先加入组织，再邀请同事一起协作。',label:joined?'邀请同事':'加入或创建组织',action:joined?()=>this.jAction('invite'):openOrg});
-    if((!joined&&role==='alice')||joined&&admin&&(!d.group||!d.members.includes(role)||missingAgent))steps.push({id:'group',text:!joined?'先选群成员，再创建组织开始讨论。':d.group?'把专属 Agent 加到群聊，一起讨论。':'创建群聊，把专属 Agent 带进讨论。',label:d.group&&joined?'添加到群聊':'创建群聊',action:d.group&&joined?()=>this.jOpenMemberPicker():()=>this.setState({detail:'act:newGroup',pop:null})});
+    if(!joined)steps.push({id:'org',text:'和同事加入同一个组织，就能找到彼此。',label:'加入或创建组织',action:openOrg});
+    if(joined&&admin&&!d.orgMembers.some(id=>id!==role))steps.push({id:'invite',text:'把链接发给同事，邀请对方加入你的组织。',label:'邀请同事',action:()=>this.jAction('invite')});
+    if((!joined&&role==='alice')||joined&&admin&&(!d.group||!d.members.includes(role)||missingAgent))steps.push({id:'group',text:d.group&&joined?'把你的助手加进群，同事就能直接提问。':'建个群，让同事和助手一起讨论手头的事。',label:d.group&&joined?'添加到群聊':'创建群聊',action:d.group&&joined?()=>this.jOpenMemberPicker():()=>this.setState({detail:'act:newGroup',pop:null})});
     const index=Math.max(0,steps.findIndex(x=>x.id===stored.page)),step=steps[index];
-    v.firstGuideVisible=!stored.closed&&!!step;v.firstGuideText=step?.text||'';v.firstGuideLabel=step?.label||'';v.firstGuideAction=step?.action||(()=>{});v.firstGuidePosition=steps.length?(index+1)+' / '+steps.length:'';v.firstGuidePaging=steps.length>1;
-    const move=offset=>this.firstGuideWrite({closed:false,page:steps[(index+offset+steps.length)%steps.length].id});
-    v.firstGuidePrevious=()=>move(-1);v.firstGuideNext=()=>move(1);v.firstGuideClose=()=>this.firstGuideWrite({closed:true,page:step?.id||'org'});
+    v.firstGuideVisible=!stored.closed&&!!step;v.firstGuideText=step?.text||'';v.firstGuideLabel=step?.label||'';v.firstGuideAction=step?.action||(()=>{});v.firstGuidePaging=steps.length>1;
+    v.firstGuideDots=steps.map((item,i)=>({
+      name:'查看提示：'+item.label,pressed:String(i===index),
+      pick:()=>this.firstGuideWrite({closed:false,page:item.id})
+    }));
+    v.firstGuideClose=()=>this.firstGuideWrite({closed:true,page:step?.id||'org'});
   }
   jPref(k,value) {const prefs=Object.assign({},this.state.prefs,{[k]:value});try{localStorage.setItem(this._jDraftKey,JSON.stringify(Object.fromEntries(Object.entries(prefs).filter(([key])=>key.startsWith('ng:')))));}catch{this.flash('建群选择未能保存。请保留当前页面。');}this.setState({prefs});}
   jContinueOrg() {this.jPref('ng:pendingOrg',true);this.setState({detail:null,pop:'orgDialog',orgMode:this._jRole==='alice'?'create':'join',orgName:''});}
