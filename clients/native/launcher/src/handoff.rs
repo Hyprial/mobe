@@ -29,6 +29,12 @@
 //!   no `GetFileType == FILE_TYPE_DISK` check, so a device or pipe path that
 //!   opens and reports a regular file could block the read. The path comes
 //!   from the launcher's own child; the risk is recorded, not tested.
+//! - Windows CRLF (S3 run 48334530769, 2026-12-09): `write_handoff` in Python
+//!   opens `launch.url` with `os.fdopen(fd, "w", encoding="utf-8")`, which
+//!   translates `\n` to `\r\n` on Windows. On `#[cfg(windows)]`, a single
+//!   trailing `\r` immediately before the final `\n` is stripped while empty
+//!   lines, extra `\r`, and interior `\r` remain refused as `WrongLineCount`;
+//!   Unix keeps strict LF-only framing.
 
 use std::fmt::{Display, Formatter};
 use std::fs::{self, File, OpenOptions};
@@ -129,7 +135,9 @@ pub fn read_handoff(
     }
     let line =
         std::str::from_utf8(&bytes[..bytes.len() - 1]).map_err(|_| HandoffError::InvalidUtf8)?;
-    if line.ends_with('\r') || line.is_empty() {
+    #[cfg(windows)]
+    let line = line.strip_suffix('\r').unwrap_or(line);
+    if line.ends_with('\r') || line.contains('\r') || line.is_empty() {
         return Err(HandoffError::WrongLineCount);
     }
     let parsed = Url::parse(line).map_err(|_| HandoffError::InvalidUrl)?;
@@ -291,10 +299,18 @@ mod tests {
                 "http://127.0.0.1:41234/#grant=a",
                 HandoffError::WrongLineCount,
             ),
+            #[cfg(not(windows))]
             (
                 "http://127.0.0.1:41234/#grant=a\r\n",
                 HandoffError::WrongLineCount,
             ),
+            #[cfg(windows)]
+            (
+                "http://127.0.0.1:41234/#grant=a\r\r\n",
+                HandoffError::WrongLineCount,
+            ),
+            #[cfg(windows)]
+            ("\r\n", HandoffError::WrongLineCount),
             ("\n", HandoffError::WrongLineCount),
             (
                 "http://127.0.0.1:41235/#grant=a\n",
@@ -414,5 +430,14 @@ mod tests {
         }
         let (_dir, path) = make_file("http://127.0.0.1:41234/#grant=abc%2B%3D%26def\n");
         assert!(read_handoff(&path, &origin).is_ok());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn accepts_single_crlf_handoff_line_on_windows() {
+        let (_dir, path) = make_file("http://127.0.0.1:41234/#grant=abc%2B123\r\n");
+        let origin = Url::parse("http://127.0.0.1:41234").unwrap();
+        let value = read_handoff(&path, &origin).unwrap();
+        assert_eq!(value.as_str(), "http://127.0.0.1:41234/#grant=abc%2B123");
     }
 }

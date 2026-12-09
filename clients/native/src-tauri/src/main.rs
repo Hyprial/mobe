@@ -30,6 +30,9 @@
 //!   path that skipped `ExitRequested`) runs the same stop synchronously.
 //! - SIGTERM or SIGKILL of the shell itself is not handled: the child sees EOF
 //!   on its stdin pipe and stops by `--stdin-stop`.
+//! - Windows WebView2 serves Tauri bundled assets on `http://tauri.localhost/`
+//!   rather than `tauri://localhost/`, so `STATUS_PAGE` uses the platform's
+//!   scheme/host so status and error navigation are allowed by `on_navigation`.
 
 #[cfg(not(mobile))]
 use mobe_shell_launcher::{
@@ -47,7 +50,9 @@ use std::thread;
 #[cfg(not(mobile))]
 use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder};
 
-#[cfg(not(mobile))]
+#[cfg(all(not(mobile), windows))]
+const STATUS_PAGE: &str = "http://tauri.localhost/index.html";
+#[cfg(all(not(mobile), not(windows)))]
 const STATUS_PAGE: &str = "tauri://localhost/index.html";
 #[cfg(not(mobile))]
 const WINDOW: &str = "main";
