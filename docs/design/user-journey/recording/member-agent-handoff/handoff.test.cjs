@@ -123,25 +123,9 @@ async function creationCases(browser, width) {
     "无 Research 的评审",
   );
   assert.equal(await research.isChecked(), false);
-  await p
-    .getByRole("button", { name: "邀请小周加入组织", exact: true })
-    .click();
-  assert.ok(
-    (await p.getByLabel("组织邀请链接").inputValue()).includes("invite="),
-  );
-  await closeDetail(p);
-  await side(p);
-  await p.getByRole("button", { name: "新建", exact: true }).click();
-  await p.getByRole("button", { name: "新建群聊", exact: true }).click();
   assert.equal(
-    await p.getByLabel("群聊名称").inputValue(),
-    "无 Research 的评审",
-  );
-  assert.equal(
-    await p
-      .getByRole("checkbox", { name: "mobe · Alice 的 Agent", exact: true })
-      .isChecked(),
-    true,
+    await p.getByRole("button", { name: "邀请小周加入组织", exact: true }).count(),
+    0,
   );
   assert.equal((await snapshot(p)).members.length, 0);
   await p.reload({ waitUntil: "domcontentloaded" });
@@ -297,6 +281,7 @@ async function rejectCode(p, text, button) {
         })
         .check();
       await a.getByRole("button", { name: "创建群聊", exact: true }).click();
+      assert.deepEqual((await snapshot(a)).members, ["alice", "research"]);
       await side(a);
       await side(a);
       await a.getByRole("button", { name: "新建", exact: true }).click();
@@ -328,7 +313,10 @@ async function rejectCode(p, text, button) {
         .getByRole("dialog")
         .getByRole("button", { name: "加入组织", exact: true })
         .click();
-      assert.equal((await snapshot(z)).messages.length, 0);
+      const joined = await snapshot(z);
+      assert.ok(joined.orgMembers.includes("zhou"));
+      assert.deepEqual(joined.members, ["alice", "research"]);
+      assert.equal(joined.messages.length, 0);
       assert.equal(
         (await z.evaluate(() => HandoffDemo.attempt("add-zhou"))).ok,
         false,
@@ -348,6 +336,7 @@ async function rejectCode(p, text, button) {
         .click();
       await closeDetail(a);
       await z.locator('input[aria-label="发消息"]').waitFor();
+      assert.ok((await snapshot(z)).members.includes("zhou"));
       await send(a, "内部备注：预算80万。");
       await send(z, "@Research 小团队该怎么设计 memory 架构？");
       await z.waitForFunction(() =>
