@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { createBackendConnection } from '../../src/app/backend';
 import { TransportError } from '../../src/client';
-import { createDiagnosticApiFromClient } from '../../src/features/settings';
+import { createDeviceApis } from '../../src/features/settings';
 
 const descriptor = { interfaceVersion: 1 as const, driver: 'daemon' as const, phase: 'ready' as const,
   generation: 'settings-g1', catalogDigest: 'settings-catalog' };
@@ -9,9 +9,9 @@ const descriptor = { interfaceVersion: 1 as const, driver: 'daemon' as const, ph
 it('rejects calls retained by the settings adapter after the common connection retires', async () => {
   const invoke = vi.fn();
   const connection = createBackendConnection({ invoke }, descriptor);
-  const diagnostic = createDiagnosticApiFromClient(connection.client);
+  const diagnostic = createDeviceApis({ client: connection.client }).diagnostic!;
   connection.retire();
-  for (const call of [() => diagnostic.read(), () => connection.client.agent.provider.logout({ actor: 'actor', provider: 'pi' })]) {
+  for (const call of [() => diagnostic(), () => connection.client.agent.provider.logout({ actor: 'actor', provider: 'pi' })]) {
     await expect(call()).rejects.toMatchObject({ code: 'BACKEND_CONNECTION_RETIRED', dispatch: 'not-dispatched',
       diagnostics: { attempts: 0, requestId: null, catalogDigest: descriptor.catalogDigest } });
   }
@@ -26,7 +26,7 @@ it('rejects settings reads missing from or disabled by the pinned catalog and di
     { name: 'agent.provider.default', callable: true, state: 'ready', mutates: true },
     { name: 'agent.provider.logout', callable: true, state: 'ready', mutates: true },
   ] });
-  await expect(createDiagnosticApiFromClient(connection.client).read()).rejects.toMatchObject({
+  await expect(createDeviceApis({ client: connection.client }).diagnostic!()).rejects.toMatchObject({
     code: 'METHOD_NOT_FOUND', dispatch: 'not-dispatched', diagnostics: { attempts: 0 },
   });
   await expect(connection.client.agent.provider.logout({ actor: 'actor', provider: 'pi' }))

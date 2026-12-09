@@ -3,6 +3,8 @@
  * - Enters Settings through the ordinary account menu (`我的账号` -> the `用户设置`
  *   button of the `账号` menu), never a page-level test capability. (GUI rework F,
  *   2026-12-09: the trigger was `我的账号与 Agent 设置菜单` and 用户设置 a menu item.)
+ * - The page's account entry is awaited as 「账号登录」 or 「账号」 (GUI rework P4 layer D, 2026-12-09): the
+ *   sign-in block shows only while signed out or unconfirmed; signed in, the 账号 group holds 账号与登录.
  * - Reads dispatched method names, parameters, and the pinned `/daemon/session`
  *   catalog from the wire and asserts all Settings dispatches are read-only
  *   for both `contract-mock` (`success`) and `daemon` (`empty`).
@@ -58,7 +60,7 @@ async function runSettingsBrowser(handoffPath, launchUrl, origin, secrets = []) 
     await page.getByRole('menu', { name: '账号' }).getByRole('button', { name: '用户设置' }).click();
     await page.getByRole('heading', { level: 1, name: '用户设置' }).waitFor();
 
-    await page.locator('section[aria-label="账号登录"]').waitFor();
+    await page.locator('section[aria-label="账号登录"], section[aria-label="账号"]').first().waitFor();
     const sessionCatalog = (await Promise.all(sessionBodies)).filter(Boolean).at(-1);
     assert.ok(sessionCatalog, 'the Settings page must retain the pinned session catalog');
     const requestHeaders = methodRequests.map((entry) => entry.headers);

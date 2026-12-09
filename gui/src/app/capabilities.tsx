@@ -24,7 +24,8 @@
   readers and the provider login-file ports are gone from this composition.
   `account` carries the sign-in, logout and status actions the settings account
   section uses. `localManagement`, `upgradeStatus`, `logs` and `diagnostic`
-  stay until the device page is rebuilt.
+  were removed when P4 rebuilt the device page: its route module builds its
+  own ports from the client (GUI rework P4, 2026-12-09).
 - Decision record (GUI rework F, critic-486 M2, 2026-12-09): the shell hands a route module the connection's
   `beginTransition` so a page can enter the reconnecting state before it restarts the daemon (P4-R7). It is
   given only when the connection has one, and it always reports a reconnect: the sign-out transition stays with
@@ -34,14 +35,6 @@
 import { createContext, useContext, type ReactNode } from 'react';
 import { accessRefusal, type MethodAccess } from '../client';
 import type { GeneratedClient } from '../client/generated';
-import {
-  createDiagnosticApiFromClient,
-  createSettingsReadApis,
-  type DiagnosticApi,
-  type LocalManagementApi,
-  type LogsApi,
-  type UpgradeStatusApi,
-} from '../features/settings';
 import {
   createChatChannelsDaemonApi,
   createChatSendApi,
@@ -65,10 +58,6 @@ import type { BackendConnection } from './backend';
 /** App composition only. Pages never select a process, endpoint or credential store. */
 export interface GuiCapabilities {
   readonly account: AccountActions;
-  readonly localManagement?: LocalManagementApi;
-  readonly logs?: LogsApi;
-  readonly diagnostic?: DiagnosticApi;
-  readonly upgradeStatus?: UpgradeStatusApi;
   readonly platformIntegrations?: PlatformIntegrationsApi;
   readonly agentAdapterBindings?: AgentAdapterBindingsApi;
   readonly messageRead?: MessageReadApi;
@@ -103,7 +92,6 @@ export function createConnectedGuiCapabilities(connection: BackendConnection): G
   const methodAccess: MethodAccess = connection.methodAccess;
   const chat = createChatChannelsDaemonApi(client, methodAccess);
   const accountPort = createConnectedAccountPort(client, methodAccess);
-  const reads = createSettingsReadApis(client);
   const served = (method: string) => accessRefusal(methodAccess, method) === null;
   const targetsReadable = accessRefusal(methodAccess, 'targets', { kind: 'agent' }) === null;
   const messagesReadable = ['message.query', 'conversations.list']
@@ -142,12 +130,6 @@ export function createConnectedGuiCapabilities(connection: BackendConnection): G
     client,
     methodAccess,
     ...(agents === undefined ? {} : { agents }),
-    ...(served('daemon.status') ? { localManagement: reads.localManagement } : {}),
-    ...(served('autoupdate.status') ? {
-      upgradeStatus: served('upgrade.steps.status') ? reads.upgradeStatus : { status: reads.upgradeStatus.status },
-    } : {}),
-    ...(served('log.page') ? { logs: reads.logs } : {}),
-    ...(served('top.snapshot') ? { diagnostic: createDiagnosticApiFromClient(client) } : {}),
     ...(accessRefusal(methodAccess, 'adapter.list') === null
       ? { platformIntegrations: createPlatformIntegrationsApiFromClient({ adapter: client.adapter, management: client.management }, methodAccess) } : {}),
     agentAdapterBindings: createAgentAdapterBindingsFromClient(client, methodAccess),

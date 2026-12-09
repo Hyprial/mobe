@@ -12,6 +12,10 @@
  * keep their toast half: toasts are dropped when a confirmed identity changes and kept otherwise.
  * Through the shell `expectNoBellAndNoReason` asserts that no bell is drawn while no module supplies a
  * notifications popover and that no surface shows a refusal's reason.
+ * Decision record (GUI rework P4 layer D, 2026-12-09): 用户设置 is a list with sub-pages. Signed out, the list
+ * opens with the sign-in block (`账号登录`); signed in, the account, 刷新账号状态 and 退出本机登录 are on the
+ * 账号与登录 sub-page, and 退出本机登录 asks through the shared logout confirmation (退出登录). The device
+ * destination follows the device ports: without a connection there are none and the route lands elsewhere.
  */
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -64,6 +68,11 @@ function Shell({ actions }: { readonly actions: AccountActions }) {
     initialState={createEmptyState('complete')} initialPage="settings" />;
 }
 
+async function openAccount(user: ReturnType<typeof userEvent.setup>, owner = 'owner@example.invalid') {
+  await user.click(await screen.findByRole('button', { name: '账号与登录' }));
+  expect(await screen.findByText(`${owner}（本机账号）`)).toBeInTheDocument();
+}
+
 function expectNoBellAndNoReason(): void {
   expect(screen.queryByRole('button', { name: /^通知/ })).toBeNull();
   expect(document.body.textContent ?? '').not.toMatch(/METHOD_NOT_FOUND|来源 ·/);
@@ -84,7 +93,7 @@ describe('refused account calls notify on use', () => {
     expect(client.auth.login.begin).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: '登录 mobe' })).toBeEnabled();
     expect(screen.getByText('未登录')).toBeInTheDocument();
-    expect(document.querySelector('.settings-card')!.textContent).not.toMatch(/暂不可用|不可用/);
+    expect(document.querySelector('.user-settings__sign-in')!.textContent).not.toMatch(/暂不可用|不可用/);
     expectNoBellAndNoReason();
   });
 
@@ -95,13 +104,13 @@ describe('refused account calls notify on use', () => {
       ? { available: false, code: 'METHOD_NOT_FOUND' } : { available: true };
     const user = userEvent.setup();
     render(<Shell actions={actionsOf(client, access)} />);
-    expect(await screen.findByText('owner@example.invalid')).toBeInTheDocument();
+    await openAccount(user);
     refused = true;
 
     await user.click(screen.getByRole('button', { name: '刷新账号状态' }));
 
     expectUnavailableToast('刷新账号状态暂不可用。');
-    expect(screen.getByText('owner@example.invalid')).toBeInTheDocument();
+    expect(screen.getByText('owner@example.invalid（本机账号）')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '刷新账号状态' })).toBeEnabled();
     expect(client.onboarding.status).toHaveBeenCalledTimes(1);
   });
@@ -110,16 +119,17 @@ describe('refused account calls notify on use', () => {
     const client = fakeClient(status({ authenticated: true, owner: 'owner@example.invalid' } as never));
     const user = userEvent.setup();
     render(<Shell actions={actionsOf(client, refusing('auth.logout'))} />);
-    const logout = await screen.findByRole('button', { name: '退出本机登录' });
+    await openAccount(user);
+    const logout = screen.getByRole('button', { name: '退出本机登录' });
     expect(logout).toBeEnabled();
     expect(screen.queryByText(/暂不支持/)).not.toBeInTheDocument();
 
     await user.click(logout);
-    await user.click(await screen.findByRole('button', { name: '确认退出' }));
+    await user.click(await screen.findByRole('button', { name: '退出登录' }));
 
     expectUnavailableToast('退出本机登录暂不可用。');
     expect(client.auth.logout).not.toHaveBeenCalled();
-    expect(screen.getByText('owner@example.invalid')).toBeInTheDocument();
+    expect(screen.getByText('owner@example.invalid（本机账号）')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '退出本机登录' })).toBeEnabled();
     expect(screen.queryByText('账号退出')).not.toBeInTheDocument();
     expectNoBellAndNoReason();
@@ -129,7 +139,7 @@ describe('refused account calls notify on use', () => {
     const client = fakeClient(status({ authenticated: true, owner: 'owner@example.invalid' } as never));
     const { logoutAccount: _logout, ...withoutLogout } = actionsOf(client, refusing());
     render(<Shell actions={withoutLogout} />);
-    expect(await screen.findByText('owner@example.invalid')).toBeInTheDocument();
+    await openAccount(userEvent.setup());
     expect(screen.queryByRole('button', { name: '退出本机登录' })).not.toBeInTheDocument();
     expect(screen.queryByText(/暂不支持|不支持退出/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '刷新账号状态' })).toBeEnabled();
@@ -272,7 +282,7 @@ describe('toasts follow the signed-in session', () => {
     const harness = scripted();
     const user = userEvent.setup();
     render(<Shell actions={harness.actions} />);
-    expect(await screen.findByText('owner@example.invalid')).toBeInTheDocument();
+    await openAccount(user);
     harness.refuse(true);
     await user.click(screen.getByRole('button', { name: '刷新账号状态' }));
     expectUnavailableToast('刷新账号状态暂不可用。');
@@ -300,35 +310,25 @@ describe('toasts follow the signed-in session', () => {
     const { harness, user } = await raised();
     harness.relogin('other@example.invalid');
     await user.click(screen.getByRole('button', { name: '刷新账号状态' }));
-    expect(await screen.findByText('other@example.invalid')).toBeInTheDocument();
+    expect(await screen.findByText('other@example.invalid（本机账号）')).toBeInTheDocument();
     expect(document.querySelector('.toast-host')).toBeNull();
   });
 
   it('keeps the toast when the same owner is confirmed again', async () => {
     const { user } = await raised();
     await user.click(screen.getByRole('button', { name: '刷新账号状态' }));
-    expect(await screen.findByText('owner@example.invalid')).toBeInTheDocument();
+    expect(await screen.findByText('owner@example.invalid（本机账号）')).toBeInTheDocument();
     expectUnavailableToast('刷新账号状态暂不可用。');
   });
 });
 
 describe('the device destination without any content', () => {
-  it('is hidden and its route redirects when status is refused and no card port exists', async () => {
+  it('redirects its route when status is refused and no device port exists', async () => {
     const client = fakeClient(status());
     render(<App capabilities={{ account: actionsOf(client, refusing('onboarding.status')) }}
       initialState={createEmptyState('complete')} initialPage="device" />);
     await screen.findByRole('button', { name: '我的账号' });
-    await waitFor(() => expect(document.querySelector('[data-page="device"]')).toBeNull());
-    expect(screen.queryByRole('button', { name: /^设备$/ })).not.toBeInTheDocument();
-  });
-
-  it('stays visible while the status read is served', async () => {
-    const client = fakeClient(status());
-    const account = { ...actionsOf(client, refusing()), initializeDevice: async () => ({ status: 'failed' as const, message: '未完成' }) };
-    render(<App capabilities={{ account }}
-      initialState={createEmptyState('complete')} initialPage="device" />);
-    expect(await screen.findByRole('button', { name: '初始化当前设备' })).toBeInTheDocument();
-    expect(document.querySelector('[data-page="device"]')).not.toBeNull();
+    await waitFor(() => expect(document.querySelector('.app-frame')?.getAttribute('data-shell-page')).not.toBe('device'));
   });
 });
 
@@ -337,7 +337,7 @@ describe('the status read the page starts by itself', () => {
     const client = fakeClient(status());
     render(<Shell actions={actionsOf(client, refusing('onboarding.status'))} />);
     const login = await screen.findByRole('button', { name: '登录 mobe' });
-    const card = document.querySelector('.settings-card')!;
+    const card = document.querySelector('.user-settings__sign-in')!;
     expect(client.onboarding.status).not.toHaveBeenCalled();
     expect(card.querySelector('[role="status"]')).toBeNull();
     expect(card.querySelector('.state-error, [role="alert"]')).toBeNull();
