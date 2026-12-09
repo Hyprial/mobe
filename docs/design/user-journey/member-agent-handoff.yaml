@@ -4,6 +4,10 @@ status: J01–J04 已有双角色本机演示原型。真实账号与设备间�
 baseline:
   pull_request: 272
   commit: c0609ca22e863b2904820e8acef7d8cd62d3ad76
+  preview_source:
+    path: docs/design/user-journey/prototype/current.html
+    commit: c0cac268e88e8848f2f6e7f5d15f19b2afeab723
+    sha256: 3484b56d58e5faaecff0b1322d04da12fc899964a97fe66abac395d1f017c9e7
   existing_contract: docs/design/user-journey/group-feed.yaml
   coverage: 现有影片从成员已经在群里开始。原型没有指定 Research 和 Code 分别属于谁。
   implementation_commit: 7c08378f2a8678c9e1559151b9a6b5cb9144c06e
