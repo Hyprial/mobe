@@ -9810,6 +9810,8 @@
     },
     "result": {
      "acceptRequests": {
+      "group-acme-lab": false,
+      "group-mobe-design": false,
       "group-mobe-dev": true
      },
      "dataProblems": [],

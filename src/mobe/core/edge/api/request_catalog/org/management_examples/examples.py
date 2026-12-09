@@ -20,6 +20,9 @@ Decision record (daemon-request examples, 2026-11-03)
   among the three joined organizations.  It is the projection the real
   ``network_view`` returns for those directories, with bob's and carol's
   devices both mapped by the sidecar, and it is reached by its ``org`` param.
+  ``acceptRequests`` has one key per joined org, as ``network_view`` returns
+  it: only alice's root accepts join requests (merge with the org request
+  mailbox, 2026-12-09); it is not inherited from ``configured-network``.
 """
 
 from __future__ import annotations
@@ -141,6 +144,7 @@ _PEER_ENDPOINTS = {"node-2": "tcp/127.0.0.1:41002", "node-3": "tcp/127.0.0.1:410
 _SUB_ORG_NETWORK_RESULT = {
     **_NETWORK_RESULT,
     "orgs": _MULTI_ORGS,
+    "acceptRequests": {name: name == _ORG for name in _MULTI_ORGS},
     "directory": {
         "group-acme-lab": [_device_row("node-1", "alice", "1"), _device_row("node-3", "carol", "5")],
         _SUB_ORG: [_device_row("node-1", "alice", "1"), _device_row("node-2", "bob", "3")],
