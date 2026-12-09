@@ -465,6 +465,7 @@ NATIVE_ORIGINS_PART = {
     "core/edge/api/request_catalog/identity/binding/device.py": ("resident", ("new-module: local operator device status and approval methods",)),
     "core/app/composition/cell_delivery/receiver/selection.py": ("resident", ("new-module: apply paired owner votes to the first UC08 receiving selection",)),
     "core/app/composition/cell_delivery/records.py": ("resident", ("new-module: persist and verify owner device events in User Cell homes",)),
+    "core/app/application/netendpoints/gateway_pass.py": ("resident", ("new-module: withdraw model-gateway providers when their grant ends (D4 slice 5)",)),
     "core/app/application/netendpoints/org_admission.py": ("resident", ("new-module: serve and install OrgFS admission descriptions over the fixed Tailcat authority",)),
     "core/domain/cells/kinds/org/network/lifecycle/leave.py": ("resident", ("new-module: member self-departure confirmation, journal and local recovery for org leave",)),
     "core/edge/adapters/storage/replicated_spaces/composition/member_departure/__init__.py": ("resident", ("new-module: OrgFS runtime discard of a left org's directory and ACL replicas, with restart resume",)),
