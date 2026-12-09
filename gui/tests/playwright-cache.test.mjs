@@ -1,6 +1,6 @@
 // gui/tests/playwright-cache.test.mjs — scripts/ci/ci-playwright-cache.sh 的契约测试。
 // 决策记录：
-// - 范围：本文件只新增测试；runtime 实现（ci/gui-cache-runtime）与 workflow 接线
+// - 范围：本文件维护脚本契约测试；runtime 实现（ci/gui-cache-runtime）与 workflow 接线
 //   （ci/gui-cache-workflow）由兄弟工作包提供，实现缺失时本套测试必须 RED
 //   （RED 基线 ci/gui-cache-acceleration 6fd998f57，证据见 PR 正文）。
 // - 被测接口：bash scripts/ci/ci-playwright-cache.sh <fallback-dir>，cwd=repo 根。
@@ -601,10 +601,11 @@ afterAll(() => {
   fs.rmSync(SUITE_TMP, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
 }, 120000);
 
+it("exists at scripts/ci/ci-playwright-cache.sh", () => {
+  expect(fs.existsSync(SCRIPT), `${SCRIPT} missing`).toBe(true);
+});
+
 describe.skipIf(process.platform !== "linux")("ci-playwright-cache.sh (Linux CI only)", () => {
-  it("exists at scripts/ci/ci-playwright-cache.sh", () => {
-    expect(fs.existsSync(SCRIPT), `${SCRIPT} missing`).toBe(true);
-  });
 
   it("provisions once into the persistent cache, then a valid cache skips npx entirely", () => {
     const c = writeFakes(newCase("provision"), { npxMode: "good", mounts: "mounted" });
@@ -896,7 +897,7 @@ describe.skipIf(process.platform !== "linux")("ci-playwright-cache.sh (Linux CI 
 
 });
 
-const realEnabled = process.env.GUI_CACHE_REAL_CHROMIUM === "1";
+const realEnabled = process.platform === "linux" && process.env.GUI_CACHE_REAL_CHROMIUM === "1";
 const realCase = realEnabled ? it : it.skip;
 realCase(
   "real chromium: cache hit skips install and launches a real browser [NOT_RUN unless GUI_CACHE_REAL_CHROMIUM=1]",
