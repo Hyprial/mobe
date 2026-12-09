@@ -149,8 +149,8 @@ async function agentCreateSequence(page) {
   await editor.getByRole('heading', { level: 1, name: '创建 Agent', exact: true }).waitFor({ timeout: 5_000 });
   await editor.getByRole('button', { name: /^返回(?:对话)?$/ }).click({ timeout: 5_000 });
   await editor.waitFor({ state: 'hidden', timeout: 5_000 });
-  await onPage(page, 'contacts');
-  await directoryAgent(page).waitFor({ timeout: 5_000 });
+  await onPage(page, 'chat');
+  await openContacts(page);
 }
 
 async function accountMenuSequence(page) {

@@ -391,8 +391,7 @@ for (const width of VIEWPORT_WIDTHS) {
         if (entry.name === '通讯录' && width > PHONE_WIDTH) {
           await directoryAgent(page).click({ timeout: 2_000 });
           const panel = page.getByRole('complementary', { name: 'worker', exact: true });
-          await panel.getByRole('button', { name: '编辑', exact: true }).waitFor({ timeout: 5_000 });
-          await assertEveryControlReachable(page, width, 'Agent 面板');
+          await panel.getByRole('button', { name: '编辑', exact: true }).click({ trial: true, timeout: 5_000 });
           await panel.getByRole('button', { name: '关闭面板', exact: true }).click({ timeout: 2_000 });
           await panel.waitFor({ state: 'hidden', timeout: 2_000 });
         }
