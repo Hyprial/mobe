@@ -71,3 +71,27 @@ def launch_row(app, agent, member, row):
         model_provider=connection_provider(config),
         model_binding=snapshot(binding),
     )
+
+
+def configuration_row(app, agent):
+    """The agent row's ``modelConfiguration``: the agent's own member binding as saved.
+
+    Decision (2026-12-09): an agent left without a binding, such as a routine
+    coordinator whose model did not bind, is visible on ``agent.list`` and
+    ``ps``.  The row reads the binding store only, never the gateway or Keys.
+    ``configured`` means a logical binding exists; ``pending`` means an
+    operation is prepared without one; otherwise ``unbound``.  A legacy binding
+    counts as unbound because launch admission refuses it the same way.
+    """
+    from mobe.core.runtime.agent.interface import LogicalConfiguration
+
+    state = None if agent.agent_id is None else app.desired_state.model_binding_store.status(
+        agent.agent_id, agent.uri)
+    binding = None if state is None else state.binding
+    if binding is not None and not isinstance(binding.configuration, LogicalConfiguration):
+        binding = None
+    if binding is not None:
+        return {"modelConfiguration": {"state": "configured", "binding": {
+            **snapshot(binding), "configuration": binding.configuration.to_json()}}}
+    pending = state is not None and state.pending is not None
+    return {"modelConfiguration": {"state": "pending" if pending else "unbound", "binding": None}}

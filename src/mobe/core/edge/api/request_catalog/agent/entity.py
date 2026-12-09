@@ -47,6 +47,8 @@ from mobe.core.domain.cells.observability.model import (
 from mobe.identity import HOSTED_BY_VALUES, AgentError, AgentHomeError
 from mobe.kernel import DaemonRequestError, ipc_errors
 
+from ..model.schemas import SAVED_CONFIGURATION
+
 _STRING = {"type": "string", "minLength": 1}
 
 _CAPABILITIES = {"type": "object"}
@@ -311,6 +313,35 @@ AGENT_IDENTITY_SNAPSHOT = {
 }
 
 
+_MODEL_CONFIGURATION = {
+    "type": "object",
+    "description": (
+        "The agent's own member binding as saved: configured (a logical binding exists), "
+        "pending (an operation is prepared without one) or unbound. Read from saved state only."
+    ),
+    "properties": {
+        "state": {"enum": ["configured", "pending", "unbound"]},
+        "binding": {
+            "oneOf": [
+                {"type": "null"},
+                {
+                    "type": "object",
+                    "properties": {
+                        "bindingRef": _STRING,
+                        "bindingRevision": {"type": "integer", "minimum": 1},
+                        "configuration": SAVED_CONFIGURATION,
+                    },
+                    "required": ["bindingRef", "bindingRevision", "configuration"],
+                    "additionalProperties": False,
+                },
+            ]
+        },
+    },
+    "required": ["state", "binding"],
+    "additionalProperties": False,
+}
+
+
 def agent_status_row(*, with_activity: bool, include_user_agent: bool = False) -> dict[str, Any]:
     """The ``_agent_status_json`` row shape.
 
@@ -376,6 +407,7 @@ def agent_status_row(*, with_activity: bool, include_user_agent: bool = False) -
         "recoveryStatus": {"enum": ["failed", "cleaned"]},
         "recoveryError": _RECOVERY_ERROR,
         "recoveryCleanup": _RECOVERY_CLEANUP,
+        "modelConfiguration": _MODEL_CONFIGURATION,
     }
     required = [
         "uri",

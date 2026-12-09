@@ -160,3 +160,39 @@ def test_an_unbindable_model_is_refused_and_a_later_pass_binds_the_same_agent(
     app._ensure_routine_coordinator(routine, recovering=True)
     assert _binding(app)["configuration"]["model"] == "group/later"
     assert len(launcher.launches) == 1
+
+
+def _rows(app: Any, name: str) -> list[dict[str, Any]]:
+    listed = app.handle("agent.list", {})["agents"]
+    shown = app.handle("ps", {})["agents"]
+    return [
+        next(row for row in rows if row["actor"] == name) for rows in (listed, shown)
+    ]
+
+
+def test_a_coordinator_left_unbound_shows_unbound_in_agent_list_and_ps(
+    rig: Any,
+) -> None:
+    app, _launcher = rig
+    gateway = install_gateway(app)
+    routine = _routine(
+        app,
+        {
+            "harness": "pi",
+            "model": "group/later",
+            "cwd": app.test_workspace,
+            "args": [],
+        },
+    )
+
+    _refused(app, routine)
+
+    for row in _rows(app, "coordinator"):
+        assert row["modelConfiguration"] == {"state": "unbound", "binding": None}
+    gateway.models = (*gateway.models, "group/later")
+    app._ensure_routine_coordinator(routine, recovering=True)
+    for row in _rows(app, "coordinator"):
+        configuration = row["modelConfiguration"]
+        assert configuration["state"] == "configured"
+        assert configuration["binding"]["configuration"]["model"] == "group/later"
+        assert configuration["binding"] == _binding(app)

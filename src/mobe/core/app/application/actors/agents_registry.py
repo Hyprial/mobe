@@ -795,6 +795,7 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
             agent.uri
         ) or self._agent_recovery_cleanups.get(agent.actor)
         from mobe.core.domain.cells.user_agent.admin import user_agent_row_fields
+        from mobe.core.app.application.model_binding.facts import configuration_row
         from mobe.identity import shared_credential_status
 
         credential_status = shared_credential_status(
@@ -823,11 +824,8 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
             **self._restore_agent_projection(
                 agent, now_ms=self._restore_now_ms()
             ),
-            **(
-                {"sharedCredentials": credential_status}
-                if credential_status
-                else {}
-            ),
+            **({"sharedCredentials": credential_status} if credential_status else {}),
+            **configuration_row(self, agent),
             **(
                 {
                     "recoveryStatus": "failed",

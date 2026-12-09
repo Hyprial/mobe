@@ -322,6 +322,10 @@
       "runtimeIncarnation": "<runtime-incarnation:str>",
       "epoch": "<uuid4#2>",
       "revision": 1
+     },
+     "modelConfiguration": {
+      "state": "unbound",
+      "binding": null
      }
     },
     "providerDefault": null
@@ -412,6 +416,10 @@
       "runtimeIncarnation": "<runtime-incarnation:str>",
       "epoch": "<uuid4#2>",
       "revision": 2
+     },
+     "modelConfiguration": {
+      "state": "unbound",
+      "binding": null
      }
     },
     "providerDefault": null

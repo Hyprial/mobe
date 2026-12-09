@@ -8647,6 +8647,88 @@
                             "null"
                           ]
                         },
+                        "modelConfiguration": {
+                          "additionalProperties": false,
+                          "description": "The agent's own member binding as saved: configured (a logical binding exists), pending (an operation is prepared without one) or unbound. Read from saved state only.",
+                          "properties": {
+                            "binding": {
+                              "oneOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "bindingRef": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "bindingRevision": {
+                                      "minimum": 1,
+                                      "type": "integer"
+                                    },
+                                    "configuration": {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "harness": {
+                                          "enum": [
+                                            "pi",
+                                            "claude",
+                                            "codex"
+                                          ]
+                                        },
+                                        "intentDigest": {
+                                          "pattern": "^[0-9a-f]{64}$",
+                                          "type": "string"
+                                        },
+                                        "mode": {
+                                          "enum": [
+                                            "headless",
+                                            "interactive"
+                                          ]
+                                        },
+                                        "model": {
+                                          "maxLength": 512,
+                                          "minLength": 1,
+                                          "type": "string"
+                                        },
+                                        "schemaVersion": {
+                                          "const": 2
+                                        }
+                                      },
+                                      "required": [
+                                        "schemaVersion",
+                                        "model",
+                                        "harness",
+                                        "mode",
+                                        "intentDigest"
+                                      ],
+                                      "type": "object"
+                                    }
+                                  },
+                                  "required": [
+                                    "bindingRef",
+                                    "bindingRevision",
+                                    "configuration"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            "state": {
+                              "enum": [
+                                "configured",
+                                "pending",
+                                "unbound"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "state",
+                            "binding"
+                          ],
+                          "type": "object"
+                        },
                         "owner": {
                           "minLength": 1,
                           "type": "string"
@@ -12480,6 +12562,88 @@
                               "string",
                               "null"
                             ]
+                          },
+                          "modelConfiguration": {
+                            "additionalProperties": false,
+                            "description": "The agent's own member binding as saved: configured (a logical binding exists), pending (an operation is prepared without one) or unbound. Read from saved state only.",
+                            "properties": {
+                              "binding": {
+                                "oneOf": [
+                                  {
+                                    "type": "null"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "bindingRef": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "bindingRevision": {
+                                        "minimum": 1,
+                                        "type": "integer"
+                                      },
+                                      "configuration": {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "harness": {
+                                            "enum": [
+                                              "pi",
+                                              "claude",
+                                              "codex"
+                                            ]
+                                          },
+                                          "intentDigest": {
+                                            "pattern": "^[0-9a-f]{64}$",
+                                            "type": "string"
+                                          },
+                                          "mode": {
+                                            "enum": [
+                                              "headless",
+                                              "interactive"
+                                            ]
+                                          },
+                                          "model": {
+                                            "maxLength": 512,
+                                            "minLength": 1,
+                                            "type": "string"
+                                          },
+                                          "schemaVersion": {
+                                            "const": 2
+                                          }
+                                        },
+                                        "required": [
+                                          "schemaVersion",
+                                          "model",
+                                          "harness",
+                                          "mode",
+                                          "intentDigest"
+                                        ],
+                                        "type": "object"
+                                      }
+                                    },
+                                    "required": [
+                                      "bindingRef",
+                                      "bindingRevision",
+                                      "configuration"
+                                    ],
+                                    "type": "object"
+                                  }
+                                ]
+                              },
+                              "state": {
+                                "enum": [
+                                  "configured",
+                                  "pending",
+                                  "unbound"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "state",
+                              "binding"
+                            ],
+                            "type": "object"
                           },
                           "owner": {
                             "minLength": 1,
@@ -19479,6 +19643,88 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "modelConfiguration": {
+                          "additionalProperties": false,
+                          "description": "The agent's own member binding as saved: configured (a logical binding exists), pending (an operation is prepared without one) or unbound. Read from saved state only.",
+                          "properties": {
+                            "binding": {
+                              "oneOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "bindingRef": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "bindingRevision": {
+                                      "minimum": 1,
+                                      "type": "integer"
+                                    },
+                                    "configuration": {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "harness": {
+                                          "enum": [
+                                            "pi",
+                                            "claude",
+                                            "codex"
+                                          ]
+                                        },
+                                        "intentDigest": {
+                                          "pattern": "^[0-9a-f]{64}$",
+                                          "type": "string"
+                                        },
+                                        "mode": {
+                                          "enum": [
+                                            "headless",
+                                            "interactive"
+                                          ]
+                                        },
+                                        "model": {
+                                          "maxLength": 512,
+                                          "minLength": 1,
+                                          "type": "string"
+                                        },
+                                        "schemaVersion": {
+                                          "const": 2
+                                        }
+                                      },
+                                      "required": [
+                                        "schemaVersion",
+                                        "model",
+                                        "harness",
+                                        "mode",
+                                        "intentDigest"
+                                      ],
+                                      "type": "object"
+                                    }
+                                  },
+                                  "required": [
+                                    "bindingRef",
+                                    "bindingRevision",
+                                    "configuration"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            "state": {
+                              "enum": [
+                                "configured",
+                                "pending",
+                                "unbound"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "state",
+                            "binding"
+                          ],
+                          "type": "object"
                         },
                         "owner": {
                           "minLength": 1,
@@ -94173,6 +94419,88 @@
                   "null"
                 ]
               },
+              "modelConfiguration": {
+                "additionalProperties": false,
+                "description": "The agent's own member binding as saved: configured (a logical binding exists), pending (an operation is prepared without one) or unbound. Read from saved state only.",
+                "properties": {
+                  "binding": {
+                    "oneOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "bindingRef": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "bindingRevision": {
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "configuration": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "harness": {
+                                "enum": [
+                                  "pi",
+                                  "claude",
+                                  "codex"
+                                ]
+                              },
+                              "intentDigest": {
+                                "pattern": "^[0-9a-f]{64}$",
+                                "type": "string"
+                              },
+                              "mode": {
+                                "enum": [
+                                  "headless",
+                                  "interactive"
+                                ]
+                              },
+                              "model": {
+                                "maxLength": 512,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "schemaVersion": {
+                                "const": 2
+                              }
+                            },
+                            "required": [
+                              "schemaVersion",
+                              "model",
+                              "harness",
+                              "mode",
+                              "intentDigest"
+                            ],
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "bindingRef",
+                          "bindingRevision",
+                          "configuration"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "state": {
+                    "enum": [
+                      "configured",
+                      "pending",
+                      "unbound"
+                    ]
+                  }
+                },
+                "required": [
+                  "state",
+                  "binding"
+                ],
+                "type": "object"
+              },
               "owner": {
                 "minLength": 1,
                 "type": "string"
@@ -97141,6 +97469,88 @@
                   "null"
                 ]
               },
+              "modelConfiguration": {
+                "additionalProperties": false,
+                "description": "The agent's own member binding as saved: configured (a logical binding exists), pending (an operation is prepared without one) or unbound. Read from saved state only.",
+                "properties": {
+                  "binding": {
+                    "oneOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "bindingRef": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "bindingRevision": {
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "configuration": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "harness": {
+                                "enum": [
+                                  "pi",
+                                  "claude",
+                                  "codex"
+                                ]
+                              },
+                              "intentDigest": {
+                                "pattern": "^[0-9a-f]{64}$",
+                                "type": "string"
+                              },
+                              "mode": {
+                                "enum": [
+                                  "headless",
+                                  "interactive"
+                                ]
+                              },
+                              "model": {
+                                "maxLength": 512,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "schemaVersion": {
+                                "const": 2
+                              }
+                            },
+                            "required": [
+                              "schemaVersion",
+                              "model",
+                              "harness",
+                              "mode",
+                              "intentDigest"
+                            ],
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "bindingRef",
+                          "bindingRevision",
+                          "configuration"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "state": {
+                    "enum": [
+                      "configured",
+                      "pending",
+                      "unbound"
+                    ]
+                  }
+                },
+                "required": [
+                  "state",
+                  "binding"
+                ],
+                "type": "object"
+              },
               "owner": {
                 "minLength": 1,
                 "type": "string"
@@ -97850,6 +98260,88 @@
                   "string",
                   "null"
                 ]
+              },
+              "modelConfiguration": {
+                "additionalProperties": false,
+                "description": "The agent's own member binding as saved: configured (a logical binding exists), pending (an operation is prepared without one) or unbound. Read from saved state only.",
+                "properties": {
+                  "binding": {
+                    "oneOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "bindingRef": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "bindingRevision": {
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "configuration": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "harness": {
+                                "enum": [
+                                  "pi",
+                                  "claude",
+                                  "codex"
+                                ]
+                              },
+                              "intentDigest": {
+                                "pattern": "^[0-9a-f]{64}$",
+                                "type": "string"
+                              },
+                              "mode": {
+                                "enum": [
+                                  "headless",
+                                  "interactive"
+                                ]
+                              },
+                              "model": {
+                                "maxLength": 512,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "schemaVersion": {
+                                "const": 2
+                              }
+                            },
+                            "required": [
+                              "schemaVersion",
+                              "model",
+                              "harness",
+                              "mode",
+                              "intentDigest"
+                            ],
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "bindingRef",
+                          "bindingRevision",
+                          "configuration"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "state": {
+                    "enum": [
+                      "configured",
+                      "pending",
+                      "unbound"
+                    ]
+                  }
+                },
+                "required": [
+                  "state",
+                  "binding"
+                ],
+                "type": "object"
               },
               "owner": {
                 "minLength": 1,
@@ -98793,6 +99285,88 @@
                   "string",
                   "null"
                 ]
+              },
+              "modelConfiguration": {
+                "additionalProperties": false,
+                "description": "The agent's own member binding as saved: configured (a logical binding exists), pending (an operation is prepared without one) or unbound. Read from saved state only.",
+                "properties": {
+                  "binding": {
+                    "oneOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "bindingRef": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "bindingRevision": {
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "configuration": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "harness": {
+                                "enum": [
+                                  "pi",
+                                  "claude",
+                                  "codex"
+                                ]
+                              },
+                              "intentDigest": {
+                                "pattern": "^[0-9a-f]{64}$",
+                                "type": "string"
+                              },
+                              "mode": {
+                                "enum": [
+                                  "headless",
+                                  "interactive"
+                                ]
+                              },
+                              "model": {
+                                "maxLength": 512,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "schemaVersion": {
+                                "const": 2
+                              }
+                            },
+                            "required": [
+                              "schemaVersion",
+                              "model",
+                              "harness",
+                              "mode",
+                              "intentDigest"
+                            ],
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "bindingRef",
+                          "bindingRevision",
+                          "configuration"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "state": {
+                    "enum": [
+                      "configured",
+                      "pending",
+                      "unbound"
+                    ]
+                  }
+                },
+                "required": [
+                  "state",
+                  "binding"
+                ],
+                "type": "object"
               },
               "owner": {
                 "minLength": 1,
@@ -100038,6 +100612,88 @@
                     "string",
                     "null"
                   ]
+                },
+                "modelConfiguration": {
+                  "additionalProperties": false,
+                  "description": "The agent's own member binding as saved: configured (a logical binding exists), pending (an operation is prepared without one) or unbound. Read from saved state only.",
+                  "properties": {
+                    "binding": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "bindingRef": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "bindingRevision": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "configuration": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "harness": {
+                                  "enum": [
+                                    "pi",
+                                    "claude",
+                                    "codex"
+                                  ]
+                                },
+                                "intentDigest": {
+                                  "pattern": "^[0-9a-f]{64}$",
+                                  "type": "string"
+                                },
+                                "mode": {
+                                  "enum": [
+                                    "headless",
+                                    "interactive"
+                                  ]
+                                },
+                                "model": {
+                                  "maxLength": 512,
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "schemaVersion": {
+                                  "const": 2
+                                }
+                              },
+                              "required": [
+                                "schemaVersion",
+                                "model",
+                                "harness",
+                                "mode",
+                                "intentDigest"
+                              ],
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "bindingRef",
+                            "bindingRevision",
+                            "configuration"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "state": {
+                      "enum": [
+                        "configured",
+                        "pending",
+                        "unbound"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "binding"
+                  ],
+                  "type": "object"
                 },
                 "owner": {
                   "minLength": 1,
@@ -104710,6 +105366,88 @@
                   "string",
                   "null"
                 ]
+              },
+              "modelConfiguration": {
+                "additionalProperties": false,
+                "description": "The agent's own member binding as saved: configured (a logical binding exists), pending (an operation is prepared without one) or unbound. Read from saved state only.",
+                "properties": {
+                  "binding": {
+                    "oneOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "bindingRef": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "bindingRevision": {
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "configuration": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "harness": {
+                                "enum": [
+                                  "pi",
+                                  "claude",
+                                  "codex"
+                                ]
+                              },
+                              "intentDigest": {
+                                "pattern": "^[0-9a-f]{64}$",
+                                "type": "string"
+                              },
+                              "mode": {
+                                "enum": [
+                                  "headless",
+                                  "interactive"
+                                ]
+                              },
+                              "model": {
+                                "maxLength": 512,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "schemaVersion": {
+                                "const": 2
+                              }
+                            },
+                            "required": [
+                              "schemaVersion",
+                              "model",
+                              "harness",
+                              "mode",
+                              "intentDigest"
+                            ],
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "bindingRef",
+                          "bindingRevision",
+                          "configuration"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "state": {
+                    "enum": [
+                      "configured",
+                      "pending",
+                      "unbound"
+                    ]
+                  }
+                },
+                "required": [
+                  "state",
+                  "binding"
+                ],
+                "type": "object"
               },
               "owner": {
                 "minLength": 1,
