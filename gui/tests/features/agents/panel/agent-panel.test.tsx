@@ -6,6 +6,8 @@
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { HttpTransport } from '../../../../src/client';
+import type { GeneratedClient } from '../../../../src/client/generated';
 import type { AgentCellGetResult, AgentDestroyPreviewResult } from '../../../../src/client/generated/types';
 import { agentsModule } from '../../../../src/app/routes/agents';
 import { connectContractMock, type Selection } from '../../../../src/dev/contract-mock/index';
@@ -194,6 +196,43 @@ describe('Agent panel against the Contract Mock', () => {
     expect(screen.getByRole('button', { name: '重命名' })).toBeTruthy();
   });
 
+  it.each([
+    ['agent.destroy.preview', '删除 Agent'],
+    ['agent.destroy', '删除 Agent'],
+    ['agent.rename', '重命名'],
+  ])('hides the action and sends no request when %s is denied', async (method, label) => {
+    const bootstrap = await connectContractMock({ scenario: 'success' });
+    const invoke = vi.spyOn(HttpTransport.prototype, 'invoke');
+    try {
+      const methodAccess = (name: string) => (name === method
+        ? { available: false, code: 'METHOD_NOT_CALLABLE' }
+        : bootstrap.connection.methodAccess(name));
+      mount(createAgentPorts({ client: bootstrap.connection.client, methodAccess }).panel);
+      await screen.findByRole('heading', { name: 'worker' });
+      expect(screen.queryByRole('button', { name: label })).toBeNull();
+      const methods = invoke.mock.calls.map(([name]) => name);
+      expect(methods).toContain('agent.list');
+      expect(methods).not.toContain(method);
+      if (label === '删除 Agent') expect(methods).not.toContain('agent.destroy.preview');
+    } finally {
+      invoke.mockRestore();
+    }
+  });
+
+  it.each(['preview', 'execute'] as const)('hides deletion when the generated %s handler is absent', async (missing) => {
+    const { connection } = await connectContractMock({ scenario: 'success' });
+    const original = connection.client;
+    const previewPort = vi.fn(original.agent.destroy.preview);
+    const executePort = vi.fn((params: Parameters<typeof original.agent.destroy>[0]) => original.agent.destroy(params));
+    const destroy = missing === 'preview' ? executePort : { preview: previewPort };
+    const client = { ...original, agent: { ...original.agent, destroy } } as unknown as GeneratedClient;
+    mount(createAgentPorts({ client, methodAccess: connection.methodAccess }).panel);
+    await screen.findByRole('heading', { name: 'worker' });
+    expect(screen.queryByRole('button', { name: '删除 Agent' })).toBeNull();
+    expect(previewPort).not.toHaveBeenCalled();
+    expect(executePort).not.toHaveBeenCalled();
+  });
+
   it('registers the agent panel in the agents route module', () => {
     expect(typeof agentsModule.panels?.agent).toBe('function');
   });
@@ -256,6 +295,61 @@ describe('Agent panel on fake ports', () => {
     expect(runtime).toHaveBeenCalledWith('start', 'worker');
     expect(shell.toast).toHaveBeenCalledWith('启动已受理，运行中。');
     expect(screen.getByText('运行中 · 本机')).toBeTruthy();
+  });
+
+  it('stops the Agent once and uses its reread state and working directory', async () => {
+    const list = vi.fn<NonNullable<AgentPanelPorts['list']>>()
+      .mockResolvedValueOnce([row('online')])
+      .mockResolvedValueOnce([row('offline', { cwd: '/work/relocated' })]);
+    const runtime = vi.fn<RuntimeActionHandler>().mockResolvedValue({
+      tone: 'status', text: '已停止。', dispatched: true,
+    });
+    const { shell } = mount({ list, runtime }, { agentId: 'a.worker' });
+    const toggle = await screen.findByRole('switch', { name: '启用' });
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByText('/work/worker')).toBeTruthy();
+    await act(async () => { fireEvent.click(toggle); });
+    await screen.findByText('/work/relocated');
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByText('已停止')).toBeTruthy();
+    expect(runtime).toHaveBeenCalledExactlyOnceWith('stop', 'a.worker');
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(shell.toast).toHaveBeenCalledExactlyOnceWith('已停止。');
+    expect(shell.notify).not.toHaveBeenCalled();
+  });
+
+  it('does not infer runtime or Cell facts from directory identity alone', async () => {
+    const { shell } = mount({ list: async () => [row('unknown', { cwd: null })] });
+    await screen.findByRole('heading', { name: 'Worker' });
+    expect(screen.getByText('状态未知')).toBeTruthy();
+    expect(screen.queryByText('运行中 · 本机')).toBeNull();
+    expect(screen.queryByText('已停止')).toBeNull();
+    expect(screen.queryByText('工作目录')).toBeNull();
+    expect(screen.queryByText('还没有成员')).toBeNull();
+    expect(shell.toast).not.toHaveBeenCalled();
+  });
+
+  it.each(['preview', 'execute'] as const)('presents a late %s refusal without dismissing or reporting a deleted Agent', async (stage) => {
+    const denied = async () => { throw new AgentRequestError('CALLER_NOT_AUTHORIZED', 'opaque denial', 'dispatched'); };
+    const previewDestroy = vi.fn(stage === 'preview' ? denied : async () => preview(Number.MAX_SAFE_INTEGER));
+    const destroy = vi.fn(denied);
+    const { shell, onDeleted } = mount({ list: async () => [row('offline')], previewDestroy, destroy });
+    fireEvent.click(await screen.findByRole('button', { name: '删除 Agent' }));
+    const dialog = await screen.findByRole('dialog', { name: '删除 Worker' });
+    if (stage === 'execute') {
+      await within(dialog).findByText('/home/worker');
+      await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '删除 Agent' })); });
+      expect(destroy).toHaveBeenCalledExactlyOnceWith('op-1');
+    } else {
+      expect(destroy).not.toHaveBeenCalled();
+    }
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('当前身份无权执行该操作。');
+    expect(previewDestroy).toHaveBeenCalledExactlyOnceWith('worker');
+    expect(onDeleted).not.toHaveBeenCalled();
+    expect(shell.close).not.toHaveBeenCalled();
+    expect(shell.toast).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+    expect(screen.getByRole('heading', { name: 'Worker' })).toBeTruthy();
   });
 
   it('bounces the switch back and toasts the declared text when stop fails', async () => {
