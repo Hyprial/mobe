@@ -28,10 +28,16 @@
 #   that state needs no case here.
 # - These cases live in their own directory because inventory/ already has
 #   its seven direct files and test_unified_member_start.py stays unchanged.
+# - Credential-method retirement (2026-12-09): a member starts only with a
+#   logical model binding, so each case binds the worker before its start.
+#   The interactive fixture composes the child environment with the daemon
+#   like the production wiring does; without the daemon a bound launch is
+#   refused as authorize/unreadable before the window is reached.
 """A reuse that runs after the ended member was shelved must not be refused."""
 
 from __future__ import annotations
 
+import os
 import threading
 from dataclasses import replace
 from uuid import uuid4
@@ -39,6 +45,7 @@ from uuid import uuid4
 import pytest
 
 from mobe.kernel import DaemonRequestError
+from tests.identity.agents.registry.entity.support import bind_member
 
 HOLD_SECONDS = 20.0
 REUSE = dict(name='worker', existing='reuse', harness='pi', runtime='headless')
@@ -59,6 +66,7 @@ def _record_confirmations(app, monkeypatch, before=lambda: None):
 
 @pytest.fixture
 def interactive_member(app, pinned_binary, lifecycle_host, tmp_path, monkeypatch):
+    from mobe.core.app.application import compose_daemon_worker_launch
     from mobe.core.app.terminals import members
     from mobe.core.app.terminals.connector import MemberTerminalConnector
     from mobe.core.runtime.harness import HarnessLauncher
@@ -74,9 +82,15 @@ def interactive_member(app, pinned_binary, lifecycle_host, tmp_path, monkeypatch
         return build_worker_channel(actor=app.agents.require(spec.name).uri, session_ref=str(uuid4()),
                                     mobe_home=app.mobe_home, state_dir=app.state_dir)
 
-    launcher = HarnessLauncher(interactive_connectors={'claude': connector}, worker_channel_factory=channel)
+    def environment(spec, worker_channel):
+        return compose_daemon_worker_launch(registry=app._agent_registry, mobe_home=app.mobe_home, spec=spec,
+                                            channel=worker_channel, environ=os.environ, app=app)
+
+    launcher = HarnessLauncher(interactive_connectors={'claude': connector}, worker_channel_factory=channel,
+                               child_environment_factory=environment)
     lifecycle_host(launcher.start, automatic_restore_allowed=connector.automatic_restore_allowed)
     try:
+        bind_member(app, 'worker', 'claude', mode='interactive')
         app.handle('agent.start', {'name': 'worker', 'harness': 'claude', 'mode': 'interactive', 'cwd': str(tmp_path)})
         argv, _ = supervisor.launches[0]
         native = argv[argv.index('--session-id') + 1]
@@ -210,7 +224,8 @@ def test_running_headless_worker_is_refused_without_confirmation(app, pinned_bin
     from mobe.kernel import HarnessLaunchSpec
     from tests.daemon.harnesses.actors.authority.support import _Process
 
-    agent = app.agents.create('worker')
+    bind_member(app, 'worker', 'pi')
+    agent = app.agents.require('worker')
     app.desired_state.upsert_harness(HarnessLaunchSpec('pi', agent.actor, True, cwd=str(tmp_path), status='stopped'))
     lifecycle_host(lambda spec: _Process())
     started = app.handle('agent.start', {'name': 'worker', 'mode': 'headless'})

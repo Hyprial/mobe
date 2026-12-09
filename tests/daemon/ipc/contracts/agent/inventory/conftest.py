@@ -6,6 +6,13 @@ Decision record (S4 merge, 2026-12-03)
   fixture defined twice would let the two files fake a different PATH.
 - Provider retirement (2026-12-09): ``app`` names a user so the cell runtime
   composes and a member can be bound before it starts.
+- Credential-method retirement (2026-12-09): a bound member is a cell
+  member, and the cell reconciler verifies its launch policy from the
+  worker's ready frame.  ``managed_lifecycle`` therefore answers that
+  handshake for every stand-in process the way the production worker
+  channel does (``member_launch_policy`` at launch, the ready frame's
+  ``authority``, ``record_launch_process``); without it a bound claude
+  member is stopped and relaunched on every reconcile pass.
 """
 
 from __future__ import annotations
@@ -42,6 +49,35 @@ def pinned_binary(monkeypatch):
     monkeypatch.setattr(shutil_module, "which", lambda name: f"/fake/bin/{name}")
 
 
+def _acknowledging(app, start):
+    """Launch through *start* and answer the policy handshake like the production worker."""
+
+    from mobe.core.app.composition.cells.reconcile import member_launch_policy
+    from mobe.core.domain.cells.reconcile.policy import policy_digest, protocol_version
+
+    def launch(spec):
+        policy = member_launch_policy(app, spec)
+        process = start(spec)
+        ready = {"type": "ready"}
+        if policy is not None:
+            options = dict(policy.launch_options)
+            ready["authority"] = {
+                "enabled": True,
+                "protocol": protocol_version(),
+                "policyDigest": policy_digest(
+                    harness=spec.harness, headless=spec.headless,
+                    allow=list(options.get("allowedTools", [])),
+                    deny=list(options.get("disallowedTools", [])),
+                ),
+                "version": policy.version,
+            }
+        process.last_ready = ready
+        app._cell_member_policies.record_launch_process(spec, process)
+        return process
+
+    return launch
+
+
 @pytest.fixture
 def managed_lifecycle():
     from types import SimpleNamespace
@@ -54,7 +90,7 @@ def managed_lifecycle():
             return SimpleNamespace(close=lambda: None)
 
         events = CorrelatedDomainEvents()
-        actor = HarnessRuntimeActor(SimpleNamespace(start=start), event_sink=events, desired_state=app.desired_state,
+        actor = HarnessRuntimeActor(SimpleNamespace(start=_acknowledging(app, start)), event_sink=events, desired_state=app.desired_state,
                                    automatic_restore_allowed=automatic_restore_allowed,
                                    agent_identity=AgentIdentityProjectionView(app._agent_session_domains))
         app._harnesses = HarnessPortClient(actor, events)

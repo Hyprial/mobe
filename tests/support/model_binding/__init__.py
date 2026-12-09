@@ -43,10 +43,11 @@ def bind_model(app, name, *, member=None, harness="pi", mode="headless", model=T
     target = {"name": name, **({} if member is None else {"member": member})}
     status = _invoke(app, "agent.model.status", target)
     binding = status["binding"]
+    revision = 0 if binding is None else binding["bindingRevision"]
     result = _invoke(app, "agent.model.configure", {
         **target,
-        "operationId": f"test-bind:{name}:{member or ''}:{harness}:{mode}:{model}",
-        "expectedBindingRevision": 0 if binding is None else binding["bindingRevision"],
+        "operationId": f"test-bind:{name}:{member or ''}:{harness}:{mode}:{model}:{revision}",
+        "expectedBindingRevision": revision,
         "expectedCellRevision": status["cell"]["revision"],
         "configuration": {"harness": harness, "mode": mode, "model": model},
     })
