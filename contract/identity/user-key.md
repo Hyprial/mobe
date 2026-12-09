@@ -209,12 +209,30 @@ Lookup results:
 
 Within one port instance, revocation sequence and issued-at cannot decrease,
 revoked IDs cannot disappear, and equal sequence cannot change the revoked set.
-This memory is **not** a durable revocation ledger or global freshness proof.
-This local slice does not claim restart/cross-daemon revocation persistence;
-production activation must provide that state via the approved lifecycle/storage
-integration. No second database or inbox is introduced. The trust adapter also
-requires binding public key, deviceUid and sub to match the local signing record.
-Local `bound` state remains insufficient, and the production signer stays off.
+The daemon-side issuer state persists only already verified binding and
+revocation documents and re-seeds that sequence memory after a restart. It is
+scoped by owner, issuer and subject at
+`identity/user-key-issuer/<owner-slug>/<sha256(issuer NUL subject)[:32]>/state.json`
+(0700 directory, 0600 atomic file), so an issuer or subject switch uses a new
+file and an owner-slug collision is refused by the stored owner field. It is not
+a second database, inbox or shared cross-daemon ledger. It is a cache, not the
+authority: runtime signing still requires the cached binding and revocation
+documents to verify, and the issuer remains the source of truth for freshness.
+The snapshot is replaced only by a successful binding step during login, or by
+an identity refresh supplied by the login/identity service; this contract does
+not define daemon-side polling. Two real daemon E2E remains a release gate. A
+revocation issued after that snapshot is not visible until the next refresh; it
+remains invisible no longer than the revocation document's `exp` (the issuer
+contract caps that at 86,400 seconds), after which verification fails closed
+rather than treating stale evidence as fresh. The state file is a
+verified-document cache: a removed file is refetched at the next login; a
+quarantined file is not auto-recovered and requires the local operator/user to
+remove it before the next login can refetch. Deleting the file cannot resurrect
+a revoked key. The trust adapter also requires binding public key, deviceUid and
+sub to match the local signing record, and requires the binding `name` claim to
+equal the local owner string used for `lookup`. `name` comes from the issuer's
+`preferred_username`; it is not a separate owner field. Local `bound` state
+remains insufficient, and the production signer stays off.
 
 The shared JWKS reader enforces exact discovery issuer, same HTTP(S) origin for
 jwks_uri, no URL credentials/fragment, RS256/signature-use RSA keys, unique kid,
