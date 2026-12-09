@@ -132,7 +132,16 @@ const assert = require("node:assert/strict");
         await guide.getByRole("button", {name: "邀请同事", exact:true}).waitFor();
         const firstCard = await guide.innerText();
         const inactiveDot = guide.locator(".first-guide-dot[aria-pressed=false]");
+        const action = guide.locator(".first-guide-action");
+        const before = await action.boundingBox();
+        const dots = await guide.locator(".first-guide-dot").evaluateAll(nodes => nodes.map(node => {
+          const { x, y, height } = node.getBoundingClientRect();
+          return { x, y, height };
+        }));
+        assert.equal(dots[0].x, dots[1].x);
+        assert.ok(dots[0].y + dots[0].height <= dots[1].y);
         await inactiveDot.click();
+        assert.deepEqual(await action.boundingBox(), before);
         assert.equal(await guide.locator(".first-guide-dot[aria-pressed=true]").count(), 1);
         const cardBounds = await guide.boundingBox();
         const accountBounds = await page.getByRole("button", {name:"我的账号"}).boundingBox();
