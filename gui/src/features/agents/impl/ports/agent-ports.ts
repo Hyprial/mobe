@@ -15,12 +15,15 @@
  * - The panel's ports come from the same `createAgentsApi`: 启用 is `createRuntimeActionHandler`, present only when both
  *   `agent.start` and `agent.stop` are; delete needs both `agent.destroy.preview` and `agent.destroy`; the library port
  *   is `createLibraryPort`.
+ * Decision record (GUI rework P2 layer 6, 2026-12-09; P2-plan §3.4, v2.12):
+ * - `model` is `createModelBindingPorts()`, empty until the binding contract reaches intg, so no model control renders.
  */
 import { accessRefusal, type MethodAccess } from '../../../../client';
 import type { GeneratedClient } from '../../../../client/generated';
 import { createAgentsApi, type AgentsApi } from '../api';
 import { createRuntimeActionHandler } from '../api/contract-gateway';
 import { createAgentAdapterBindingsFromClient } from '../api/agent-adapter-bindings';
+import { createModelBindingPorts, type HarnessModelPorts } from '../api/model-binding';
 import { draftStoreFor, type AgentDraftStore } from '../edit/draft-store';
 import type { AgentEditPorts } from '../edit/use-agent-edit-controller';
 import { createLibraryPort } from '../panel/library-api';
@@ -35,6 +38,7 @@ export interface AgentPortInput {
 export interface AgentPorts {
   readonly edit: AgentEditPorts;
   readonly panel: AgentPanelPorts;
+  readonly model: HarnessModelPorts;
   readonly drafts: AgentDraftStore;
 }
 
@@ -107,7 +111,12 @@ export function createAgentPorts(input: AgentPortInput): AgentPorts {
   let ports = byAccess.get(input.methodAccess);
   if (!ports) {
     const edit = buildEditPorts(input.client, input.methodAccess);
-    ports = { edit, panel: buildPanelPorts(input.client, input.methodAccess, edit), drafts: draftStoreFor(input.client) };
+    ports = {
+      edit,
+      panel: buildPanelPorts(input.client, input.methodAccess, edit),
+      model: createModelBindingPorts(),
+      drafts: draftStoreFor(input.client),
+    };
     byAccess.set(input.methodAccess, ports);
   }
   return ports;

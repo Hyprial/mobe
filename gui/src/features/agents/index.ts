@@ -10,6 +10,8 @@
  *   the composition in app/routes/agents.tsx is their only consumer.
  * - GUI rework P2 layer 5 (2026-12-09): the Agent object panel's view and controller, and the delete dialog the edit
  *   page shares with it, are public here for the same composition.
+ * - GUI rework P2 layer 6 (2026-12-09): the model binding port and state types are public (P2-plan §3.4); the factory
+ *   stays inside impl/ports.
  */
 
 import './impl/agents.css';
@@ -71,6 +73,16 @@ export {
   type AgentPanelShell,
 } from './impl/panel/use-agent-panel-controller';
 export { DeleteAgentDialog, type DeleteAgentDialogProps } from './impl/panel/DeleteAgentDialog';
+export type {
+  AgentModelBindingState,
+  AgentModelConfiguration,
+  AgentModelConfigureRequest,
+  AgentModelHarness,
+  AgentModelMode,
+  AgentModelOption,
+  AgentModelStatus,
+  HarnessModelPorts,
+} from './impl/api/model-binding';
 export {
   getAgentExtension,
   type AgentExtensionSeed,
