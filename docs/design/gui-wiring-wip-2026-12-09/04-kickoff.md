@@ -25,7 +25,7 @@
 7. 最终 head 评审通过 + 同 head CI 绿。
 8. PR 留言“可以合并”，写范围、评审 SHA、CI、缺口、未测、合并 base。
 9. **留言后把 Draft 转为 Ready**（`gh pr ready`）；不要留着 Draft 等合并。
-10. owner/yaosh 手动合并；agent 不自合；合并后回填 merge SHA、Kanban、WIP doc。
+10. owner/yaosh 批量手动合并；agent 不自合；合并后补 merge SHA、Kanban、WIP doc。槽位在 Ready + 留言 + 回填后即空出，不阻塞下一张。
 
 ## 2. 我们的范围
 
@@ -47,7 +47,7 @@
 
 ## 3. 队列与槽位
 
-严格按下面顺序推进；**最多 3 个在途 PR**（Draft / 评审 / 等 CI 合计）。一个槽位只有在 PR 合并、PR 留言“可以合并”、Kanban 和本 WIP doc 回填完成后才空出，再从队列取下一个。禁止插队、禁止同时开超过 3 个。
+严格按下面顺序推进；**最多 3 个在途 PR**（Draft / 评审 / 等 CI 合计）。一个槽位在 PR 达到 **Ready + 留言“可以合并” + Kanban 和本 WIP doc 回填** 后即可空出，不等 owner 点击合并；owner 会批量合并，合并 SHA 后补。禁止插队、禁止同时开超过 3 个。
 
 | 槽位/顺序 | 卡 | PR | 当前状态 |
 |---|---|---|---|
