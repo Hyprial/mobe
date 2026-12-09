@@ -41,10 +41,16 @@ export interface AddPatch {
   readonly keepExisting?: boolean;
 }
 
+export interface AddPreset {
+  readonly provider: string;
+  readonly method: AddMethod;
+  readonly keepExisting?: boolean;
+}
+
 export interface ProviderKeysActions {
   readonly onRefresh: () => void;
   readonly onToggle: (provider: string) => void;
-  readonly onOpenAdd?: (preset?: { readonly provider: string; readonly method: AddMethod }) => void;
+  readonly onOpenAdd?: (preset?: AddPreset) => void;
   readonly onChangeAdd: (patch: AddPatch) => void;
   readonly onSubmitKey?: (take: TakeSecret) => void;
   readonly onBeginLogin?: () => void;
@@ -136,9 +142,9 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
     onUnknown: latchUnknown,
   });
 
-  const openAdd = useCallback((preset?: { readonly provider: string; readonly method: AddMethod }) => {
+  const openAdd = useCallback((preset?: AddPreset) => {
     const method: AddMethod = preset?.method ?? (api.importKey ? 'api-key' : 'subscription');
-    setDialog({ kind: 'add', provider: preset?.provider ?? '', method, keepExisting: false, busy: false, error: null });
+    setDialog({ kind: 'add', provider: preset?.provider ?? '', method, keepExisting: preset?.keepExisting ?? false, busy: false, error: null });
   }, [api.importKey]);
 
   const changeAdd = useCallback((patch: AddPatch) => {
@@ -288,6 +294,9 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
       providers: gateway === 'running' ? toProviderRows(entries, expanded) : [],
       dialog: dialogModel,
       canAdd: api.importKey !== undefined || api.beginLogin !== undefined,
+      canImportKey: api.importKey !== undefined,
+      canLogin: api.beginLogin !== undefined,
+      writable: gateway === 'running',
       canRemove: api.removeCredential !== undefined,
     };
   }, [api, dialog, entries, expanded, gateway, outcomeUnknown, refreshing, subscription.login]);

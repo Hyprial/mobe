@@ -5,6 +5,9 @@
  * - Dialog models carry no secret. The key and the callback address live only in uncontrolled inputs that the
  *   controller reads and clears; nothing here can hold them.
  * - A verification address is offered as a link only when it is http(s); anything else is dropped.
+ * - `writable` is true only for a running gateway: loading, a failed read, a silent service and a caller who may
+ *   not manage providers all draw the add entries disabled (provider-settings.md §3.1; critic-509 M2,
+ *   2026-12-09).
  */
 import type { LoginState, ProviderCredential, ProviderEntry } from './provider-accounts-api';
 
@@ -72,6 +75,9 @@ export interface ProviderKeysViewModel {
   readonly providers: readonly ProviderRowModel[];
   readonly dialog: ProviderDialogModel | null;
   readonly canAdd: boolean;
+  readonly canImportKey: boolean;
+  readonly canLogin: boolean;
+  readonly writable: boolean;
   readonly canRemove: boolean;
 }
 

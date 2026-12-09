@@ -176,6 +176,69 @@ describe('removing a credential', () => {
   });
 });
 
+describe('a gateway that is not running', () => {
+  it.each([
+    ['SERVICE_UNAVAILABLE', '模型账号服务没有响应'],
+    ['CALLER_NOT_AUTHORIZED', '没有管理 provider 的权限'],
+    ['DAEMON_ERROR', '读取失败，列表状态未知'],
+  ])('disables adding and drops the running sentence after %s', async (code, title) => {
+    renderWithNotifications(<Page api={fakeApi([], { list: vi.fn(async () => { throw failure(code, 'list'); }) })} />);
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '添加' })).toBeDisabled();
+    expect(screen.queryByText(/所有 Agent 共用下面的账号和 Key/)).toBeNull();
+  });
+
+  it('keeps the failed-read title for a failed read only', async () => {
+    const { unmount } = renderWithNotifications(<Page api={fakeApi([], { list: vi.fn(async () => { throw failure('SERVICE_UNAVAILABLE', 'list'); }) })} />);
+    expect(await screen.findByText(/模型网关可能没有安装或没有运行/)).toBeInTheDocument();
+    expect(screen.queryByText('读取失败，列表状态未知')).toBeNull();
+    unmount();
+    renderWithNotifications(<Page api={fakeApi([], { list: vi.fn(async () => { throw failure('CALLER_NOT_AUTHORIZED', 'list'); }) })} />);
+    expect(await screen.findByText('当前身份不能管理 provider。')).toBeInTheDocument();
+    expect(screen.queryByText('读取失败，列表状态未知')).toBeNull();
+  });
+
+  it('disables adding while the first read is pending', async () => {
+    renderWithNotifications(<Page api={fakeApi([], { list: vi.fn(() => new Promise<ProviderEntry[]>(() => undefined)) })} />);
+    expect(await screen.findByRole('button', { name: '添加' })).toBeDisabled();
+  });
+});
+
+describe('a provider row', () => {
+  it('says whether the provider is enabled', async () => {
+    renderWithNotifications(<Page api={fakeApi([openai, { ...openai, provider: 'zeta', enabled: false }])} />);
+    expect(await screen.findByRole('button', { name: /openai/ })).toHaveTextContent('已启用');
+    expect(screen.getByRole('button', { name: /zeta/ })).toHaveTextContent('已停用');
+  });
+
+  it('offers another key for the same provider, keeping the existing ones', async () => {
+    renderWithNotifications(<Page api={fakeApi()} />);
+    fireEvent.click(await screen.findByRole('button', { name: /openai/ }));
+    fireEvent.click(screen.getByRole('button', { name: '再添加一把 Key' }));
+    const dialog = await screen.findByRole('dialog', { name: '添加 provider' });
+    expect(within(dialog).getByLabelText('Provider 名')).toHaveValue('openai');
+    expect(within(dialog).getByRole('tab', { name: 'API Key' })).toHaveAttribute('aria-selected', 'true');
+    expect(within(dialog).getByLabelText('作为新的一把 Key 添加')).toBeChecked();
+  });
+
+  it('offers another subscription login for the same provider', async () => {
+    renderWithNotifications(<Page api={fakeApi()} />);
+    fireEvent.click(await screen.findByRole('button', { name: /openai/ }));
+    fireEvent.click(screen.getByRole('button', { name: '再登录一个账号' }));
+    const dialog = await screen.findByRole('dialog', { name: '添加 provider' });
+    expect(within(dialog).getByLabelText('Provider 名')).toHaveValue('openai');
+    expect(within(dialog).getByRole('tab', { name: '订阅账号' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('draws only the entries whose ports exist', async () => {
+    const { beginLogin: _b, ...rest } = fakeApi();
+    renderWithNotifications(<Page api={rest} />);
+    fireEvent.click(await screen.findByRole('button', { name: /openai/ }));
+    expect(screen.getByRole('button', { name: '再添加一把 Key' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '再登录一个账号' })).toBeNull();
+  });
+});
+
 describe('ports the catalog does not admit', () => {
   it('draws no add or remove control when those ports are absent', async () => {
     const { importKey: _i, beginLogin: _b, removeCredential: _r, ...rest } = fakeApi();

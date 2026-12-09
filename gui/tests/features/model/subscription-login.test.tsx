@@ -113,6 +113,23 @@ describe('subscription login', () => {
     expect(within(canceled).getByText('已取消登录，没有添加账号。')).toBeInTheDocument();
   });
 
+  it('offers to start again or close after a cancellation', async () => {
+    const api = fakeApi({ loginStatus: vi.fn(async () => flow('canceled')) });
+    const dialog = await startLogin(api);
+    await advance(2000);
+    expect(within(dialog).queryByRole('button', { name: '完成' })).toBeNull();
+    expect(within(dialog).getByRole('button', { name: '关闭' })).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: '重新开始' }));
+    await flush();
+    expect(api.beginLogin).toHaveBeenCalledTimes(2);
+  });
+
+  it('offers no callback form before the login has an operation', async () => {
+    const dialog = await startLogin(fakeApi({ beginLogin: vi.fn(() => new Promise<LoginFlow>(() => undefined)) }));
+    expect(within(dialog).getByText('正在开始登录…')).toBeInTheDocument();
+    expect(within(dialog).queryByText('浏览器跳到 localhost 打不开？')).toBeNull();
+  });
+
   it('treats Esc as cancel while running and sends the cancel once', async () => {
     const api = fakeApi();
     const dialog = await startLogin(api);

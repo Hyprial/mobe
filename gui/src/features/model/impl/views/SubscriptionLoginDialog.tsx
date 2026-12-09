@@ -5,6 +5,8 @@
  * - The verification link opens a new window with `noopener noreferrer`; the model offers it only when it is
  *   http(s).
  * - The callback address field is uncontrolled and of type password; submitting reads and clears it.
+ * - A canceled login offers 重新开始 / 关闭 like a failed one. The callback form appears only once the login has
+ *   left `starting`, so a pasted address always has an operation to go to (critic-509 M2, 2026-12-09).
  */
 import { useId, useRef } from 'react';
 import { Button, Dialog, Field, type DialogAction } from '../../../../components/primitives';
@@ -44,7 +46,7 @@ export function SubscriptionLoginDialog({ model, actions }: SubscriptionLoginDia
   };
   const buttons: DialogAction[] = running
     ? [{ label: '取消登录', onClick: actions.onCancelLogin, variant: 'secondary' }]
-    : model.phase === 'failed'
+    : model.phase === 'failed' || model.phase === 'canceled'
       ? [
           { label: '关闭', onClick: actions.onCloseDialog, variant: 'secondary' },
           { label: '重新开始', onClick: actions.onRetryLogin, variant: 'primary' },
@@ -77,7 +79,7 @@ export function SubscriptionLoginDialog({ model, actions }: SubscriptionLoginDia
         {model.phase === 'stalled' ? (
           <Button variant="secondary" size="sm" onClick={actions.onRecheckLogin}>重新检查</Button>
         ) : null}
-        {running && model.canCallback && actions.onSubmitCallback ? (
+        {running && model.phase !== 'starting' && model.canCallback && actions.onSubmitCallback ? (
           <details className="model-login__callback">
             <summary>{LOGIN_COPY.callbackHelp}</summary>
             <p className="model-login__hint">把浏览器地址栏里的完整地址粘贴到这里。</p>

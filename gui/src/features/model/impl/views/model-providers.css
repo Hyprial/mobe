@@ -99,6 +99,16 @@
   padding: var(--ui-space-2) 0;
 }
 
+.model-provider__state {
+  margin-inline-start: var(--ui-space-2);
+}
+
+.model-credential--more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-2);
+}
+
 .model-credential__id {
   font-family: var(--ui-font-mono);
   font-size: var(--ui-text-sm);
