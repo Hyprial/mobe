@@ -38153,6 +38153,11 @@
      "description": ""
     },
     {
+     "code": "MODEL_GATEWAY_PROXY_UNSUPPORTED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
      "code": "FORWARDING_UNAVAILABLE",
      "dataSchema": null,
      "description": ""
