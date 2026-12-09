@@ -25,6 +25,10 @@ assert the counter does not move — a classifier that counts everything must
 go red here, not just pass the one true-dispatch pin.  Mutations (drop (a),
 drop (b)) are verified outside this file by editing the classifier, running
 these samples, and reading red.
+
+Credential-method retirement (2026-12-09): the daemon carries the unit user
+identity so a cell runtime can compose; the dispatch gate's interactive
+member binds its logical model through it before its start.
 """
 
 from __future__ import annotations
@@ -56,6 +60,7 @@ from mobe.core.domain.messaging.inbox.links.io import (
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
 from tests.support.actor_hosts import new_actor_host
 from tests.support.runtime._tmp import mobe_test_tmp_root
+from tests.support.runtime.environment import UNIT_USER_ID
 
 NODE = "gate-node"
 PI_NAME = "pi-worker"
@@ -140,6 +145,7 @@ def _application(tmp_path: Path, inbox: InboxService, home: Path) -> DaemonAppli
         socket_path=tmp_path / "daemon.sock",
         node_id=NODE,
         owner="allen",
+        user_id=UNIT_USER_ID,
     **_deep_module_daemon_dependencies())
     app._inbox = inbox
     app._presence = LoopbackPresence()

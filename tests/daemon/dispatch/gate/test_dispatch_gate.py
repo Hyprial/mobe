@@ -23,6 +23,7 @@ from tests.daemon.harnesses.actors.authority.support import _Launcher
 from tests.daemon.lifecycle.restart.test_lifecycle_restart_compensation import _LocalDelivery, _Transport
 from tests.daemon.dispatch.without.test_dispatch_without_pac import harness as harness
 from tests.support.pac import TIER_LAUNCHES, load_authored_workflow
+from tests.identity.agents.registry.entity.support import bind_member
 
 
 @pytest.fixture
@@ -46,9 +47,9 @@ def interactive_address(harness, monkeypatch, tmp_path):
         transport=_Transport(), inbox=app._inbox,
         local_delivery=_LocalDelivery(), harnesses=app._harnesses,
     )
+    bind_member(app, PI_NAME, "pi", mode="interactive")
     started = app.handle("agent.start", {
         "name": PI_NAME, "harness": "pi", "mode": "interactive", "cwd": str(workspace),
-        "provider": "kimi-coding", "model": "k3",
     })
     assert started["running"] and len(launcher.processes) == 1
     agent = app.agents.require(PI_URI)
