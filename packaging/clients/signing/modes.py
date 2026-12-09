@@ -48,6 +48,12 @@
 #   itself, so the helpers (audit, gatekeeper, the launch check) stay in one
 #   place and a test that replaces one of them there is seen here too. Moved
 #   out of sign_bundle.py to keep that file under the 1000-line limit.
+# - S4b (2026-12-10): when `--verify-only` is called without `--identity` or
+#   `--discover-identity`, `verify_output` skips `preflight_signer()` so it
+#   never queries the signing keychain after `lock-keychain` has restored the
+#   user search list; `check_leaf` still enforces the 3-cert Apple Root CA
+#   chain while `audit` enforces Developer ID Application authority and
+#   consistent Team ID across app, inner Mach-Os, dmg, and BUILD-INFO.txt.
 """--check-only and --verify-only of the Developer ID signing tool (macOS arm64)."""
 
 from __future__ import annotations
@@ -142,7 +148,8 @@ def verify_output(run: Any, sb: Any) -> None:
     """--verify-only: every check of a finished output directory, the final artifact."""
 
     run.host()
-    run.preflight_signer()
+    if run.args.identity is not None or run.args.discover_identity:
+        run.preflight_signer()
     dmgs = sorted(run.out.glob("mobe_*_aarch64-signed.dmg"))
     apps = sorted((run.out / "app").glob("*.app"))
     if len(dmgs) != 1 or len(apps) != 1:
@@ -160,7 +167,7 @@ def verify_output(run: Any, sb: Any) -> None:
         run.evidence["machoSigned"] = len(inner)
         work = Path(tempfile.mkdtemp(prefix="hsv"))
         try:
-            sb.check_leaf(tools, app, run.identity, work)
+            sb.check_leaf(tools, app, run.identity or None, work)
         finally:
             shutil.rmtree(work, ignore_errors=True)
         tools.must("codesign", "--verify", "--strict", "--verbose=2", str(dmg))

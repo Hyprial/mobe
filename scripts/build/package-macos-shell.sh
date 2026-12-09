@@ -174,6 +174,14 @@
 #   (review 38872: this file had reached the 1000-line limit).
 # - The file can be sourced without running (the tests call single stages with
 #   fake tools on PATH); init_paths recomputes every path from ROOT.
+# - S4b (t1rd / owner 2026-12-10): three-stage formal CI split so zero build,
+#   verification, smoke, or bundled-Python code runs while the signing keychain
+#   is unlocked: (1) `--build-only` (locked); (2) `--developer-id --from-staged
+#   <staged> --skip-prenotarize-launch` (unlocked: ONLY sign_preflight, sign
+#   without pre-notarize runtime-launch, and unverified handoff); (3) `--smoke-
+#   signed <signed-stage>` (after `if: always()` lock: keychain-free
+#   verify_signed incl. runtime-launch, both smokes, fail-closed collect_signed).
+#   Candidate and local single-invocation `--developer-id` modes are unchanged.
 # - Works on the bash 3.2 of macOS: no associative arrays, mapfile, or
 #   empty-array expansion under `set -u`.
 
@@ -219,6 +227,10 @@ source "$(dirname "${BASH_SOURCE[0]}")/macos-package/signed-collect.sh"
 
 OUT=""
 DEVELOPER_ID=0
+BUILD_ONLY=0
+SIGN_ONLY_DIR=""
+SMOKE_SIGNED_DIR=""
+SKIP_PRENOTARIZE_LAUNCH=0
 IDENTITY_ARG=""
 NOTARY_PROFILE=""
 NOTARY_MINUTES=""
@@ -251,6 +263,14 @@ Options:
                          fresh temporary directory removed at exit)
   --skip-smoke           skip the two launch smokes (a machine without a
                          window server); reported as SKIPPED, never as passed
+  --build-only           run build and bundle verification stages only, staging
+                         mobe.app, wheel, and build metadata into --out without
+                         signing or smokes (for locked-keychain CI builds)
+  --smoke-signed <dir>   verify a --from-staged unverified handoff directory
+                         (verify_signed --extract-to), run both launch smokes on
+                         the quarantined signed app copy, and collect the final
+                         signed bundle into --out (keychain locked; needs
+                         --source-sha, refuses --skip-smoke)
   --source-sha <40-hex>  refuse unless HEAD is this commit and the tree is clean
   -h, --help             show this help
 
@@ -261,6 +281,14 @@ Developer ID signing (off unless --developer-id is given):
                          --notary-profile; refuses --skip-smoke. The signed
                          dmg is named mobe_<version>_aarch64-signed.dmg
                          and is collected only when every stage passed
+  --from-staged <dir>    with --developer-id: run only sign_preflight and sign
+                         from a --build-only directory, writing an unverified
+                         handoff for post-lock --smoke-signed
+  --skip-prenotarize-launch
+                         with --developer-id --from-staged: forward to
+                         sign_bundle.py so no bundled Python runs while the
+                         keychain is unlocked (post-lock verify_signed still
+                         runs runtime-launch)
   --identity <40-hex>    SHA-1 of the Developer ID Application identity
   --discover-identity    use the single valid Developer ID Application identity
   --notary-profile <p>   name of the stored notary credentials profile
@@ -304,6 +332,10 @@ parse_args() {
             --tauri-cli-dir) [ "$#" -ge 2 ] || die_usage "--tauri-cli-dir needs a directory"; TAURI_CLI_DIR="$2"; shift 2 ;;
             --source-sha) [ "$#" -ge 2 ] || die_usage "--source-sha needs a commit"; SOURCE_SHA="$2"; shift 2 ;;
             --skip-smoke) SKIP_SMOKE=1; shift ;;
+            --build-only) BUILD_ONLY=1; shift ;;
+            --from-staged) [ "$#" -ge 2 ] || die_usage "--from-staged needs a staged directory"; SIGN_ONLY_DIR="$2"; shift 2 ;;
+            --smoke-signed) [ "$#" -ge 2 ] || die_usage "--smoke-signed needs a signed-handoff directory"; SMOKE_SIGNED_DIR="$2"; shift 2 ;;
+            --skip-prenotarize-launch) SKIP_PRENOTARIZE_LAUNCH=1; shift ;;
             --developer-id) DEVELOPER_ID=1; shift ;;
             --identity) [ "$#" -ge 2 ] || die_usage "--identity needs a SHA-1"; [ -z "${IDENTITY_ARG}" ] || die_usage "give one of --identity and --discover-identity"; check_identity "$2"; IDENTITY_ARG="--identity=$2"; shift 2 ;;
             --discover-identity) [ -z "${IDENTITY_ARG}" ] || die_usage "give one of --identity and --discover-identity"; IDENTITY_ARG="--discover-identity"; shift ;;
@@ -324,9 +356,23 @@ check_identity() {
 }
 
 check_signing_options() {
+    if [ "${BUILD_ONLY}" -eq 1 ]; then
+        [ "${DEVELOPER_ID}" -eq 0 ] || die_usage "--build-only cannot be combined with --developer-id"
+        [ -z "${SIGN_ONLY_DIR}" ] || die_usage "--build-only cannot be combined with --from-staged"
+        [ -z "${SMOKE_SIGNED_DIR}" ] || die_usage "--build-only cannot be combined with --smoke-signed"
+    fi
+    if [ -n "${SMOKE_SIGNED_DIR}" ]; then
+        [ "${DEVELOPER_ID}" -eq 0 ] || die_usage "--smoke-signed cannot be combined with --developer-id"
+        [ -z "${SIGN_ONLY_DIR}" ] || die_usage "--smoke-signed cannot be combined with --from-staged"
+        [ -n "${SOURCE_SHA}" ] || die_usage "--smoke-signed needs --source-sha: a signed artifact names a clean commit"
+        [ "${SKIP_SMOKE}" -eq 0 ] || die_usage "--smoke-signed refuses --skip-smoke: both smokes run on the signed app"
+    fi
+    if [ "${SKIP_PRENOTARIZE_LAUNCH}" -eq 1 ]; then
+        [ "${DEVELOPER_ID}" -eq 1 ] && [ -n "${SIGN_ONLY_DIR}" ] || die_usage "--skip-prenotarize-launch requires --developer-id and --from-staged"
+    fi
     if [ "${DEVELOPER_ID}" -eq 0 ]; then
-        if [ -n "${IDENTITY_ARG}${NOTARY_PROFILE}${NOTARY_MINUTES}" ]; then
-            die_usage "--identity, --discover-identity, --notary-profile and --notary-timeout-minutes need --developer-id"
+        if [ -n "${IDENTITY_ARG}${NOTARY_PROFILE}${NOTARY_MINUTES}${SIGN_ONLY_DIR}" ]; then
+            die_usage "--identity, --discover-identity, --notary-profile, --notary-timeout-minutes and --from-staged need --developer-id"
         fi
         return 0
     fi
@@ -646,7 +692,15 @@ stage_collect() {
     local dmgs=0 dmg file build
     cd "${ROOT}"
     mkdir -p "${OUT}"
-    if [ "${DEVELOPER_ID}" -eq 1 ]; then
+    if [ "${BUILD_ONLY}" -eq 1 ]; then
+        collect_build_only
+        exit 0
+    fi
+    if [ "${DEVELOPER_ID}" -eq 1 ] && [ -n "${SIGN_ONLY_DIR}" ]; then
+        collect_signed_handoff
+        exit 0
+    fi
+    if [ "${DEVELOPER_ID}" -eq 1 ] || [ -n "${SMOKE_SIGNED_DIR}" ]; then
         collect_signed
         exit 0
     fi
@@ -718,6 +772,9 @@ stage_sign() {
     if [ -n "${NOTARY_MINUTES}" ]; then
         set -- "$@" --notary-timeout-minutes "${NOTARY_MINUTES}"
     fi
+    if [ "${SKIP_PRENOTARIZE_LAUNCH}" -eq 1 ]; then
+        set -- "$@" --skip-prenotarize-launch
+    fi
     uv run --no-project --python "${PYTHON_VERSION}" python packaging/clients/sign_bundle.py "$@" --mark-unfinished
     test -f "${SIGNED}/UNFINISHED.txt"
 }
@@ -727,21 +784,35 @@ stage_verify_signed() {
     detach_mounts_under "${FINAL}"
     rm -rf "${FINAL}"
     short_parent hss
-    uv run --no-project --python "${PYTHON_VERSION}" python packaging/clients/sign_bundle.py --verify-only \
-        "${IDENTITY_ARG}" --out "${SIGNED}" --evidence "${OUT}/verify-signed.json" --root-parent "${TEMP_PARENT}" \
-        --extract-to "${FINAL}" --mark-unfinished
+    set -- --verify-only
+    if [ -n "${IDENTITY_ARG}" ]; then
+        set -- "$@" "${IDENTITY_ARG}"
+    fi
+    set -- "$@" --out "${SIGNED}" --evidence "${OUT}/verify-signed.json" \
+        --root-parent "${TEMP_PARENT}" --extract-to "${FINAL}" --mark-unfinished
+    uv run --no-project --python "${PYTHON_VERSION}" python packaging/clients/sign_bundle.py "$@"
     test -f "${FINAL}/UNFINISHED.txt"
 }
 
 BUILD_PATH="source host node toolchain tauri_cli wheel stage verify_staged build_app"
 ALL_STAGES="source host node toolchain tauri_cli wheel stage verify_staged build_app verify_bundle smoke_sigterm smoke_kill9 collect"
+BUILD_ONLY_STAGES="source host node toolchain tauri_cli wheel stage verify_staged build_app verify_bundle collect"
 SIGNED_BUILD_PATH="source host node toolchain sign_preflight tauri_cli wheel stage verify_staged build_app"
 SIGNED_STAGES="source host node toolchain sign_preflight tauri_cli wheel stage verify_staged build_app verify_bundle sign verify_signed smoke_sigterm smoke_kill9 collect"
+SIGN_ONLY_BUILD_PATH="source host sign_preflight"
+SIGN_ONLY_STAGES="source host sign_preflight sign collect"
+SMOKE_SIGNED_BUILD_PATH="source host verify_signed"
+SMOKE_SIGNED_STAGES="source host verify_signed smoke_sigterm smoke_kill9 collect"
 
 prepare_signed_mode() {
     unset MOBE_SIGN_BUNDLE_TOOL_PATH
-    BUILD_PATH="${SIGNED_BUILD_PATH}"
-    ALL_STAGES="${SIGNED_STAGES}"
+    if [ -n "${SIGN_ONLY_DIR}" ]; then
+        BUILD_PATH="${SIGN_ONLY_BUILD_PATH}"
+        ALL_STAGES="${SIGN_ONLY_STAGES}"
+    else
+        BUILD_PATH="${SIGNED_BUILD_PATH}"
+        ALL_STAGES="${SIGNED_STAGES}"
+    fi
     case "${IDENTITY_ARG}" in
         --identity=*) echo "Developer ID signing requested (--developer-id): identity <identity> (given, not printed), notary profile ${NOTARY_PROFILE}" ;;
         *) echo "Developer ID signing requested (--developer-id): the single valid identity is discovered, notary profile ${NOTARY_PROFILE}" ;;
@@ -750,6 +821,11 @@ prepare_signed_mode() {
 
 signed_stage() {
     if [ "${DEVELOPER_ID}" -eq 1 ]; then
+        if [ "$1" = verify_signed ] && [ -n "${SIGN_ONLY_DIR}" ]; then
+            return 0
+        fi
+        build_stage "$1"
+    elif [ "$1" = verify_signed ] && [ -n "${SMOKE_SIGNED_DIR}" ]; then
         build_stage "$1"
     fi
 }
@@ -804,6 +880,8 @@ main() {
     parse_args "$@"
     cd "${ROOT}"
     check_source_sha
+    validate_sign_only_dir
+    validate_smoke_signed_dir
 
     if [ -z "${OUT}" ]; then
         OUT="${DEFAULT_OUT}"
@@ -815,17 +893,26 @@ main() {
         fi
     fi
     trap cleanup EXIT
+    if [ "${BUILD_ONLY}" -eq 1 ]; then
+        ALL_STAGES="${BUILD_ONLY_STAGES}"
+    fi
+    if [ -n "${SMOKE_SIGNED_DIR}" ]; then
+        BUILD_PATH="${SMOKE_SIGNED_BUILD_PATH}"
+        ALL_STAGES="${SMOKE_SIGNED_STAGES}"
+    fi
     if [ "${DEVELOPER_ID}" -eq 1 ]; then
         prepare_signed_mode
     fi
     if [ -n "${SIGNING_CLEARED}" ]; then
         echo "signing variables cleared from the environment: ${SIGNING_CLEARED}"
     fi
-    if [ -z "${TAURI_CLI_DIR}" ]; then
-        OWN_TAURI_DIR="$(mktemp -d "${TMPDIR:-/tmp}/tauri-cli.XXXXXX")"
-        TAURI_CLI_DIR="${OWN_TAURI_DIR}"
-    else
-        TAURI_CLI_DIR="$(absolute "${TAURI_CLI_DIR}")"
+    if [ -z "${SIGN_ONLY_DIR}" ] && [ -z "${SMOKE_SIGNED_DIR}" ]; then
+        if [ -z "${TAURI_CLI_DIR}" ]; then
+            OWN_TAURI_DIR="$(mktemp -d "${TMPDIR:-/tmp}/tauri-cli.XXXXXX")"
+            TAURI_CLI_DIR="${OWN_TAURI_DIR}"
+        else
+            TAURI_CLI_DIR="$(absolute "${TAURI_CLI_DIR}")"
+        fi
     fi
     mkdir -p "${WORK}"
     rm -f "${WORK}/source-info.txt" "${WORK}/tool-versions.txt" "${WORK}/node-bin"
@@ -833,33 +920,45 @@ main() {
     build_stage source
     if [ "${STOPPED}" -eq 0 ]; then
         mkdir -p "${OUT}"
-        if [ "${DEVELOPER_ID}" -eq 1 ]; then
+        if [ "${DEVELOPER_ID}" -eq 1 ] || [ -n "${SMOKE_SIGNED_DIR}" ]; then
             write_not_signed "unknown: the run did not finish (it was killed or is still running)"
+        fi
+        if [ -n "${SIGN_ONLY_DIR}" ]; then
+            prepare_sign_only
+        fi
+        if [ -n "${SMOKE_SIGNED_DIR}" ]; then
+            prepare_smoke_signed
         fi
     fi
     build_stage host
-    build_stage node
-    if [ -f "${WORK}/node-bin" ]; then
-        PATH="$(cat "${WORK}/node-bin"):${PATH}"
-        export PATH
+    if [ -z "${SIGN_ONLY_DIR}" ] && [ -z "${SMOKE_SIGNED_DIR}" ]; then
+        build_stage node
+        if [ -f "${WORK}/node-bin" ]; then
+            PATH="$(cat "${WORK}/node-bin"):${PATH}"
+            export PATH
+        fi
+        build_stage toolchain
     fi
-    build_stage toolchain
     signed_stage sign_preflight
-    build_stage tauri_cli
-    PATH="${TAURI_CLI_DIR}/bin:${PATH}"
-    export PATH
-    build_stage wheel
-    build_stage stage
-    build_stage verify_staged
-    build_stage build_app
-    build_stage verify_bundle
+    if [ -z "${SIGN_ONLY_DIR}" ] && [ -z "${SMOKE_SIGNED_DIR}" ]; then
+        build_stage tauri_cli
+        PATH="${TAURI_CLI_DIR}/bin:${PATH}"
+        export PATH
+        build_stage wheel
+        build_stage stage
+        build_stage verify_staged
+        build_stage build_app
+        build_stage verify_bundle
+    fi
     signed_stage sign
     signed_stage verify_signed
-    if [ "${DEVELOPER_ID}" -eq 1 ]; then
+    if [ "${DEVELOPER_ID}" -eq 1 ] || [ -n "${SMOKE_SIGNED_DIR}" ]; then
         APP="${FINAL}/app/mobe.app"
     fi
-    smoke_stage smoke_sigterm
-    smoke_stage smoke_kill9
+    if [ "${BUILD_ONLY}" -eq 0 ] && [ -z "${SIGN_ONLY_DIR}" ]; then
+        smoke_stage smoke_sigterm
+        smoke_stage smoke_kill9
+    fi
 
     list_app_data
     echo "==> collect"

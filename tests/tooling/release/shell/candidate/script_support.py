@@ -192,6 +192,7 @@ case "$1" in
     esac
     bundle=target/release/bundle
     mkdir -p "${bundle}/macos/mobe.app/Contents/Resources/runtime" "${bundle}/dmg"
+    if [ -f runtime/runtime-manifest.json ]; then cp runtime/runtime-manifest.json "${bundle}/macos/mobe.app/Contents/Resources/runtime/"; fi
     if [ -z "${FAKE_NO_DMG:-}" ]; then printf 'dmg bytes' > "${bundle}/dmg/mobe_0.0.0_aarch64.dmg"; fi
     ;;
 esac

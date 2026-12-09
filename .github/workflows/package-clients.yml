@@ -6,13 +6,17 @@
 #     AppImage + deb (S2), Android arm64 (S1), and iOS arm64 (S1). No additional architectures.
 #   * Candidate packages are published automatically to GitHub Releases marked prerelease with a clear
 #     "not formally signed / for testing only" notice.
-#   * S4a (macOS formal signing, communicator runner constraints 2026-12-09):
+#   * S4a/S4b (macOS formal signing & narrowed keychain unlock window, 2026-12-09/10):
 #     - signing=formal switches macOS to desktop-macos-signed (Developer ID + notarization + stapling)
 #       running on the dedicated [macos-signing] runner (without self-hosted) under the approval-gated
 #       environment release-signing. Other platforms remain candidate builds until their credentials arrive.
-#     - Unlocks /Users/mobe-release-ci/signing.keychain-db via stdin using MACOS_SIGNING_KEYCHAIN_PASSWORD
-#       (scoped strictly to the unlock step's env), adds it to the user search list, verifies Team ID
-#       X477ZWLC8H, and always locks + restores the original user keychain search list on job exit.
+#     - All dependency installs and builds (npm, cargo, tauri-cli, wheel, runtime staging, bundle verify)
+#       run first with `--build-only` while the signing keychain stays locked.
+#     - Only after the unsigned bundle is staged does the job record the original search list, unlock
+#       /Users/mobe-release-ci/signing.keychain-db via stdin using MACOS_SIGNING_KEYCHAIN_PASSWORD
+#       (scoped strictly to the unlock step's env), run `--developer-id --from-staged` on the staged
+#       directory, and immediately lock + restore the original user keychain search list in an
+#       `if: always()` step before Team ID verification, manifest emission, and artifact upload.
 # - Triggers:
 #   * workflow_dispatch only (inputs: sha, track, platforms, signing), restricted to refs/heads/dev,
 #     matching wheel-release.yml's dev-only dispatch discipline and gate_scope_policy.py.
@@ -429,6 +433,16 @@ jobs:
           go version
           node --version
           npm --version
+      - name: Build unsigned macOS arm64 app bundle and runtime (keychain locked)
+        env:
+          MOBE_BUILD_SOURCE_REMOTE: ${{ github.server_url }}/${{ github.repository }}.git
+          CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_DEBUG: "true"
+        run: |
+          set -euo pipefail
+          bash scripts/build/package-macos-shell.sh \
+            --build-only \
+            --source-sha "$SOURCE_SHA" \
+            --out "$RUNNER_TEMP/macos-staged"
       - name: Record original user keychain search list
         run: |
           set -euo pipefail
@@ -460,16 +474,42 @@ jobs:
           else
             security list-keychains -d user -s "$SIGNING_KEYCHAIN"
           fi
-      - name: Package, Developer ID sign and notarize macOS arm64 desktop shell
+      - name: Developer ID sign, notarize, and staple staged macOS app bundle
         env:
           MOBE_BUILD_SOURCE_REMOTE: ${{ github.server_url }}/${{ github.repository }}.git
-          CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_DEBUG: "true"
         run: |
           set -euo pipefail
           bash scripts/build/package-macos-shell.sh \
             --developer-id \
+            --from-staged "$RUNNER_TEMP/macos-staged" \
+            --skip-prenotarize-launch \
             --discover-identity \
             --notary-profile "$NOTARY_PROFILE" \
+            --source-sha "$SOURCE_SHA" \
+            --out "$RUNNER_TEMP/macos-signed-stage"
+      - name: Lock signing keychain and restore user search list
+        if: always()
+        run: |
+          set -euo pipefail
+          security lock-keychain "$SIGNING_KEYCHAIN" || true
+          if [[ -s "$RUNNER_TEMP/original-keychains.txt" ]]; then
+            orig=()
+            while IFS= read -r kc; do
+              if [[ -n "$kc" ]]; then
+                orig+=("$kc")
+              fi
+            done < "$RUNNER_TEMP/original-keychains.txt"
+            if [[ "${#orig[@]}" -gt 0 ]]; then
+              security list-keychains -d user -s "${orig[@]}"
+            fi
+          fi
+      - name: Verify signed macOS artifact, run launch smokes, and collect release bundle (keychain locked)
+        env:
+          MOBE_BUILD_SOURCE_REMOTE: ${{ github.server_url }}/${{ github.repository }}.git
+        run: |
+          set -euo pipefail
+          bash scripts/build/package-macos-shell.sh \
+            --smoke-signed "$RUNNER_TEMP/macos-signed-stage" \
             --source-sha "$SOURCE_SHA" \
             --out "$RUNNER_TEMP/macos-out"
       - name: Verify signed artifact Team ID matches X477ZWLC8H
@@ -497,25 +537,11 @@ jobs:
         timeout-minutes: 5
         with:
           name: client-macos-arm64-failure-evidence
-          path: ${{ runner.temp }}/macos-out/
+          path: |
+            ${{ runner.temp }}/macos-out/
+            ${{ runner.temp }}/macos-signed-stage/
           if-no-files-found: ignore
           retention-days: 7
-      - name: Lock signing keychain and restore user search list
-        if: always()
-        run: |
-          set -euo pipefail
-          security lock-keychain "$SIGNING_KEYCHAIN" || true
-          if [[ -s "$RUNNER_TEMP/original-keychains.txt" ]]; then
-            orig=()
-            while IFS= read -r kc; do
-              if [[ -n "$kc" ]]; then
-                orig+=("$kc")
-              fi
-            done < "$RUNNER_TEMP/original-keychains.txt"
-            if [[ "${#orig[@]}" -gt 0 ]]; then
-              security list-keychains -d user -s "${orig[@]}"
-            fi
-          fi
 
   desktop-windows:
     needs: [admit, wheel-windows]

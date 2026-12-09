@@ -179,6 +179,7 @@ ENTRY_POINT_NAMERS = {
     _SHELL_TESTS + "candidate/script_support.py": "test harness: runs the script with fake tools",
     _SHELL_TESTS + "candidate/signed/__init__.py": "test package docstring",
     _SHELL_TESTS + "candidate/signed/test_signed_collect.py": "test of the script's signed collection",
+    _SHELL_TESTS + "candidate/signed/test_split_build_sign.py": "test of the script's S4b --build-only and --from-staged split",
     _SHELL_TESTS + "candidate/test_candidate_steps.py": "test of single script stages",
     _SHELL_TESTS + "candidate/test_package_script.py": "test of the script",
     _SHELL_TESTS + "candidate/test_package_script_signed.py": "test of the script's --developer-id mode",
@@ -192,6 +193,7 @@ ENTRY_POINT_NAMERS = {
     _SHELL_TESTS + "signing/hardening/test_defence_in_depth.py": "test of sign_bundle.py",
     _SHELL_TESTS + "signing/hardening/test_notary_evidence.py": "test of sign_bundle.py",
     _SHELL_TESTS + "signing/hardening/test_unfinished_marker.py": "test of sign_bundle.py --mark-unfinished",
+    _SHELL_TESTS + "signing/policy/test_keychain_unlock_window.py": "policy test of the S4b macOS keychain unlock window",
     _SHELL_TESTS + "signing/policy/test_repository_scan.py": "policy test",
     _SHELL_TESTS + "signing/test_signing_only_by_switch.py": "this test",
     _SHELL_TESTS + "test_shell_bundle_config.py": "test of the bundle configuration the script passes",
@@ -319,9 +321,12 @@ def _signing_job_shape_offenders(document: dict[str, Any], workflow_name: str, j
     if any(APPLE_SECRET.search(text) for text in _strings_of(non_step_job)):
         offenders.append(f"{workflow_name}::{job_name}: Apple/keychain secret must appear only in the unlock step's env")
     secret_steps: list[dict[str, Any]] = []
+    build_step_idx: int | None = None
     unlock_step_idx: int | None = None
     record_step_idx: int | None = None
     package_step_idx: int | None = None
+    lock_step_idx: int | None = None
+    smoke_step_idx: int | None = None
     team_step_idx: int | None = None
     cleanup_steps: list[dict[str, Any]] = []
     for idx, step in enumerate(steps):
@@ -345,20 +350,38 @@ def _signing_job_shape_offenders(document: dict[str, Any], workflow_name: str, j
         if "security list-keychains -d user" in run_text and "list-keychains -d user -s" not in run_text:
             record_step_idx = idx
         if "package-macos-shell.sh" in run_text:
-            package_step_idx = idx
-            for required_flag in ("--developer-id", "--discover-identity", "--notary-profile", "--source-sha"):
-                if required_flag not in run_text:
-                    offenders.append(f"{workflow_name}::{job_name}: package step missing {required_flag!r}")
+            if "--build-only" in run_text:
+                build_step_idx = idx
+                if "--developer-id" in run_text or "--from-staged" in run_text or "--smoke-signed" in run_text:
+                    offenders.append(f"{workflow_name}::{job_name}: build-only step must not pass --developer-id, --from-staged, or --smoke-signed")
+                if "--source-sha" not in run_text:
+                    offenders.append(f"{workflow_name}::{job_name}: build-only step missing '--source-sha'")
+            elif "--smoke-signed" in run_text:
+                smoke_step_idx = idx
+                if "--developer-id" in run_text or "--from-staged" in run_text or "--build-only" in run_text:
+                    offenders.append(f"{workflow_name}::{job_name}: smoke-signed step must not pass --developer-id, --from-staged, or --build-only")
+                if "--source-sha" not in run_text:
+                    offenders.append(f"{workflow_name}::{job_name}: smoke-signed step missing '--source-sha'")
+            else:
+                package_step_idx = idx
+                for required_flag in ("--developer-id", "--from-staged", "--skip-prenotarize-launch", "--discover-identity", "--notary-profile", "--source-sha"):
+                    if required_flag not in run_text:
+                        offenders.append(f"{workflow_name}::{job_name}: package step missing {required_flag!r}")
         if "TeamIdentifier=" in run_text and "EXPECTED_TEAM_ID" in run_text:
             team_step_idx = idx
         if str(step.get("if") or "").strip() == "always()" and "lock-keychain" in run_text and "list-keychains -d user -s" in run_text:
             cleanup_steps.append(step)
+            lock_step_idx = idx
     if len(secret_steps) != 1:
         offenders.append(f"{workflow_name}::{job_name}: expected exactly 1 step holding {SIGNING_SECRET_NAME}, found {len(secret_steps)}")
-    if record_step_idx is None or unlock_step_idx is None or package_step_idx is None or team_step_idx is None:
-        offenders.append(f"{workflow_name}::{job_name}: missing required step(s) (record={record_step_idx}, unlock={unlock_step_idx}, package={package_step_idx}, team={team_step_idx})")
-    elif not (record_step_idx < unlock_step_idx < package_step_idx < team_step_idx):
-        offenders.append(f"{workflow_name}::{job_name}: steps out of order (record={record_step_idx}, unlock={unlock_step_idx}, package={package_step_idx}, team={team_step_idx})")
+    if None in (build_step_idx, record_step_idx, unlock_step_idx, package_step_idx, lock_step_idx, smoke_step_idx, team_step_idx):
+        offenders.append(
+            f"{workflow_name}::{job_name}: missing required step(s) (build={build_step_idx}, record={record_step_idx}, unlock={unlock_step_idx}, package={package_step_idx}, lock={lock_step_idx}, smoke={smoke_step_idx}, team={team_step_idx})"
+        )
+    elif not (build_step_idx < record_step_idx < unlock_step_idx < package_step_idx < lock_step_idx < smoke_step_idx < team_step_idx):
+        offenders.append(
+            f"{workflow_name}::{job_name}: steps out of order (build={build_step_idx}, record={record_step_idx}, unlock={unlock_step_idx}, package={package_step_idx}, lock={lock_step_idx}, smoke={smoke_step_idx}, team={team_step_idx})"
+        )
     if len(cleanup_steps) != 1:
         offenders.append(f"{workflow_name}::{job_name}: expected exactly 1 if: always() lock+restore keychain cleanup step, found {len(cleanup_steps)}")
     return offenders
