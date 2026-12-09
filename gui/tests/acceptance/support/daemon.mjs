@@ -111,15 +111,17 @@ export async function startRealDaemon(root, {
   throughProxy = false,
   membershipDouble = false,
   prepareHome = true,
+  bindAccount = false,
   skipFirstRun = true,
   dropMethod = 'agent.create',
   armAfterMethod = null,
   onDrop = null,
 } = {}) {
   await prepareRoot(root);
-  if (prepareHome) await prepareDaemonHome(root);
+  if (prepareHome) await prepareDaemonHome(root, { bindAccount });
   const socketPath = join(root, 'state', 'daemon.sock');
   const env = cleanEnvironment(root);
+  if (bindAccount) delete env.MOBE_USER_ID;
   const argv = membershipDouble
     ? [PYTHON, '-m', 'tests.support.tailnet_daemon', 'daemon', 'run']
     : [MOBE, 'daemon', 'run'];

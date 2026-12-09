@@ -136,7 +136,7 @@ function PanelSlot({
     canChangeAvatar: false,
     navigate: vi.fn(),
     openPanel: (next) => { if (!next) onClose(); },
-    toast: vi.fn(),
+    notify: vi.fn(),
   });
   return <GroupPanel {...view} />;
 }
@@ -174,7 +174,7 @@ function CreateGroup({ capabilities, navigate }: {
   readonly capabilities: GuiCapabilities;
   readonly navigate: () => void;
 }) {
-  const view = useGroupNewController({ capabilities, navigate, toast: vi.fn() });
+  const view = useGroupNewController({ capabilities, navigate, notify: vi.fn() });
   return <GroupNewView {...view} />;
 }
 

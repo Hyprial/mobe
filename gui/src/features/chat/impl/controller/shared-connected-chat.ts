@@ -20,18 +20,35 @@ type Reporter = NonNullable<ConnectedChatPort['reportUnavailable']>;
 interface SharedEntry {
   readonly controller: ConnectedChatController;
   readonly reporter: { current: Reporter | undefined };
+  readonly scope: { current?: ChatSessionScope };
   users: number;
   stop: (() => void) | null;
 }
 
+type ChatSessionScope = NonNullable<GuiCapabilities['chatSession']> & {
+  send?: GuiCapabilities['chatSend'];
+};
+
 const SHARED = new WeakMap<GuiCapabilities, SharedEntry>();
+let activeSession: ChatSessionScope | undefined;
+
+function activateChatSession({ chatSession, chatSend }: GuiCapabilities): ChatSessionScope | undefined {
+  if (activeSession?.actor !== chatSession?.actor || activeSession?.generation !== chatSession?.generation) {
+    activeSession?.send?.clear('identity-change');
+    activeSession = chatSession ? { ...chatSession, send: chatSend } : undefined;
+  } else if (activeSession && chatSend) {
+    activeSession.send = chatSend;
+  }
+  return activeSession;
+}
 
 function entryFor(capabilities: GuiCapabilities): SharedEntry | null {
   const { chatTargets, messageRead } = capabilities;
   if (!messageRead) return null;
   const known = SHARED.get(capabilities);
-  if (known) return known;
+  if (known && (!known.scope.current || known.scope.current === activeSession)) return known;
   const reporter: SharedEntry['reporter'] = { current: undefined };
+  const scope: SharedEntry['scope'] = {};
   const controller = new ConnectedChatController({
     targets: chatTargets,
     query: view => messageRead.query(view),
@@ -40,9 +57,10 @@ function entryFor(capabilities: GuiCapabilities): SharedEntry | null {
     history: (documentId, cursor, mode) => messageRead.history(documentId, cursor, mode),
     send: chatTargets ? capabilities.chatSend : undefined,
     identity: capabilities.chatSession?.actor,
+    isCurrentSession: () => scope.current !== undefined && scope.current === activeSession,
     reportUnavailable: (subject, detail) => reporter.current?.(subject, detail),
   });
-  const entry: SharedEntry = { controller, reporter, users: 0, stop: null };
+  const entry: SharedEntry = { controller, reporter, scope, users: 0, stop: null };
   SHARED.set(capabilities, entry);
   return entry;
 }
@@ -55,7 +73,9 @@ export function useSharedConnectedChat(
   const entry = entryFor(capabilities);
   if (entry && reportUnavailable) entry.reporter.current = reportUnavailable;
   useEffect(() => {
+    const scope = activateChatSession(capabilities);
     if (!entry) return undefined;
+    entry.scope.current = scope;
     entry.users += 1;
     if (entry.users === 1) {
       void entry.controller.start();
@@ -68,6 +88,6 @@ export function useSharedConnectedChat(
         entry.stop = null;
       }
     };
-  }, [entry]);
+  }, [capabilities, entry]);
   return entry?.controller ?? null;
 }

@@ -87,9 +87,9 @@ export function SearchView({ model, actions }: SearchViewProps) {
         <div className="chat-search__body">
           {model.status === 'loading' ? (
             <LoadingState title="正在读取对话" />
-          ) : model.status === 'error' ? (
+          ) : model.status === 'error' || model.status === 'unconfirmed' ? (
             <ErrorState
-              title="对话列表读取失败"
+              title={model.status === 'unconfirmed' ? '对话列表尚未确认' : '对话列表读取失败'}
               message={model.error ?? '对话目录暂时读不到。'}
               retryable={actions.onRetry !== undefined}
               onRetry={actions.onRetry}

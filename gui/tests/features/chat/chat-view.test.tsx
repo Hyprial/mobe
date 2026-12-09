@@ -322,11 +322,21 @@ describe('Recap in the connected chat', () => {
     expect(addTags).toHaveBeenNthCalledWith(2, { conversationId: GROUP, recapId: draft.recapId, tags: ['待办'], expectedRevision: 2 });
   });
 
-  it('keeps the same summarize key across an unknown request and does not resend by itself', async () => {
+  it.each([
+    ['connection loss', new Error('lost response')],
+    ['domain dispatch unknown', new DomainError('SUBMIT_OUTCOME_UNKNOWN', 'unknown', null, {
+      method: 'recap.request', requestId: null, status: 200, dispatch: 'unknown',
+      catalogDigest: null, attempts: 1, startedAt: NOW, durationMs: 1,
+    })],
+    ['daemon unavailable', new DomainError('DAEMON_UNAVAILABLE', 'unavailable', null, {
+      method: 'recap.request', requestId: null, status: 200, dispatch: 'dispatched',
+      catalogDigest: null, attempts: 1, startedAt: NOW, durationMs: 1,
+    })],
+  ])('keeps the same summarize key after %s without resending by itself', async (_label, failure) => {
     const { capabilities } = world();
     const status = vi.fn(async () => ({ canSummarize: true, newMessageCount: 2, reason: null, running: null }));
     const request = vi.fn(async ({ idempotencyKey }: { idempotencyKey: string }) => ({ operationId: idempotencyKey, state: 'accepted' as const, replayed: true }));
-    request.mockRejectedValueOnce(new Error('lost response'));
+    request.mockRejectedValueOnce(failure);
     render(<Harness capabilities={capabilities} route={{ conversationId: GROUP }} navigate={vi.fn()} recap={{ status, request }} />);
     const summarize = await screen.findByRole('button', { name: '总结新消息' });
     await waitFor(() => expect(summarize).toBeEnabled());

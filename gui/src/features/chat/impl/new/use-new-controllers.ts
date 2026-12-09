@@ -16,9 +16,9 @@
  * - Candidate members intersect `targets` with `useAgentDirectory` when `capabilities.agents` is wired (matching
  *   `buildGroupMemberCandidates`); without an agents port, deliverable agent targets carrying `agentId` are listed.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { GuiCapabilities } from '../../../../app/capabilities';
-import { unavailableText, useNotifyUnavailable } from '../../../../components/notifications';
+import { unavailableText, useNotifyUnavailable, type Notify } from '../../../../components/notifications';
 import type { SessionTarget } from '../../../../state/gui-view-model';
 import type { GuiRoute } from '../../../../state/routes';
 import { agentTargetDisplayName } from '../../../agent-chat';
@@ -179,7 +179,7 @@ export function useChatNewController({
 export interface GroupNewControllerInput {
   readonly capabilities: GuiCapabilities;
   readonly navigate: (route: GuiRoute) => void;
-  readonly toast: (message: string) => void;
+  readonly notify: Notify;
   readonly backToChat?: () => void;
   readonly avatar?: AvatarPorts;
   readonly people?: ConversationPorts['people'];
@@ -194,7 +194,7 @@ export interface GroupNewController {
 export function useGroupNewController({
   capabilities,
   navigate,
-  toast,
+  notify,
   backToChat,
   avatar,
   people,
@@ -206,6 +206,8 @@ export function useGroupNewController({
 
   const { refreshDirectory, retry, candidateSeeds, candidateStatus, candidateError } = useGroupCandidates(capabilities, reportUnavailable, people);
   const { controller: groupAdmin, snapshot: groupAdminState } = useSharedGroupAdmin(capabilities.groupAdmin, reportUnavailable);
+  const generation = useRef(0);
+  useLayoutEffect(() => () => { generation.current += 1; }, [groupAdmin]);
   const [name, setName] = useState(() => groupAdminState.create.status === 'unknown' ? groupAdminState.create.title : '');
   const [selectedIds, setSelectedIds] = useState<readonly string[]>(() =>
     groupAdminState.create.status === 'unknown' ? groupAdminState.create.members : []);
@@ -215,13 +217,17 @@ export function useGroupNewController({
   const model = groupNewViewModel({ available: groupAdmin !== null, candidateStatus, candidateError,
     candidates: candidateSeeds, name, selectedIds, createState: groupAdminState.create, avatars });
 
-  const finish = (detail: Awaited<ReturnType<NonNullable<typeof groupAdmin>['createGroup']>>) => {
-    if (detail) {
-      refreshDirectory?.();
-      navigate({ page: 'chat', conversationId: detail.conversationId });
-    } else if (groupAdmin?.getSnapshot().create.status === 'rejected') {
-      toast(unavailableText('创建群聊'));
-    }
+  const settle = (receipt: ReturnType<NonNullable<typeof groupAdmin>['createGroup']>) => {
+    const started = generation.current;
+    void receipt.then(detail => {
+      if (started !== generation.current) return;
+      if (detail) {
+        refreshDirectory?.();
+        navigate({ page: 'chat', conversationId: detail.conversationId });
+      } else if (groupAdmin?.getSnapshot().create.status === 'rejected') {
+        notify({ tone: 'error', text: unavailableText('创建群聊') });
+      }
+    });
   };
   const actions: GroupNewActions = {
     onName: setName,
@@ -229,13 +235,15 @@ export function useGroupNewController({
     onCreate: groupAdmin ? () => {
       const validation = validateGroupCreate(name, selectedIds);
       if (!validation.ok) {
-        toast(validation.error.toast);
+        notify({ tone: 'warning', text: validation.error.toast });
         return;
       }
-      void groupAdmin.createGroup(validation.title, validation.members).then(finish);
+      settle(groupAdmin.createGroup(validation.title, validation.members));
     } : undefined,
     onRetryCreate: groupAdmin && groupAdminState.create.status === 'unknown'
-      ? () => { void groupAdmin.retryCreateGroup().then(finish); } : undefined,
+      ? () => settle(groupAdmin.retryCreateGroup()) : undefined,
+    onDismissCreate: groupAdmin && groupAdminState.create.status === 'unknown'
+      ? () => groupAdmin.dismissCreateState() : undefined,
     onRetryCandidates: retry,
     onBack: backToChat,
   };

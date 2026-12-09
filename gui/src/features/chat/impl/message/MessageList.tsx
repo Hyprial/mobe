@@ -131,7 +131,9 @@ export function MessageList({
             return <li key={item.id} className="chat-stream__time" role="separator" aria-label={item.label}>{item.label}</li>;
           }
           if (item.kind === 'event') {
-            return <li key={item.id} className="chat-stream__event" data-message-id={item.id}>{item.text}</li>;
+            return <li key={item.id} className="chat-stream__event" data-message-id={item.id}>
+              {item.bodyNotRecorded ? '这条消息没有保存正文。' : item.text}
+            </li>;
           }
           return (
             <MessageRow key={item.id} item={item} onOpenReference={onOpenReference} onQuote={onQuote}

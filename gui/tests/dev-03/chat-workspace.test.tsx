@@ -8,9 +8,7 @@
  *   open/close, displayName rendering without repeating raw agent URIs, user message delivery labels, and header
  *   back-button/subject-pill ordering.
  * - Per-conversation draft preservation is already covered in `gui/tests/chat.test.tsx` and is not duplicated here.
- * - Tracks missing user behaviors as `it.todo` gaps: per-conversation scroll restoration across route switches,
- *   returning focus to `打开对象面板` when `ObjectPanelFrame` closes, and guarding assistant rows from rendering a
- *   `delivery` label in `chatItems`.
+ * - Tracks per-conversation scroll restoration and focus restoration to `打开对象面板` on panel close in `it.todo`.
  * - jsdom evidence with hand-written ports only; it proves neither a real daemon nor a browser.
  */
 import { useState } from 'react';
@@ -382,7 +380,7 @@ describe('ChatView workspace behaviors', () => {
           { id: 'u-failed', targetId: AGENT_A_URI, author: 'user', text: '失败消息', delivery: 'failed' },
           { id: 'u-unknown', targetId: AGENT_A_URI, author: 'user', text: '未知消息', delivery: 'unknown' },
           { id: 'u-sent', targetId: AGENT_A_URI, author: 'user', text: '已送达消息', delivery: 'sent' },
-          { id: 'r-reply', targetId: AGENT_A_URI, author: 'assistant', text: '回答' },
+          { id: 'r-reply', targetId: AGENT_A_URI, author: 'assistant', text: '回答', delivery: 'failed' },
         ],
       },
     });
@@ -394,8 +392,6 @@ describe('ChatView workspace behaviors', () => {
     expect(container.querySelector('[data-message-id="u-sent"] .chat-message__delivery')).toBeNull();
     expect(container.querySelector('[data-message-id="r-reply"] .chat-message__delivery')).toBeNull();
   });
-
-  it.todo('omits delivery labels on assistant messages even if a delivery field is present on the message');
 
   it('renders the shell back button before the subject pill inside the chat header', () => {
     const onBack = vi.fn();

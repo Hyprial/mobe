@@ -74,7 +74,7 @@
   dispatch is an ordinary failure and is bounded the same way. Attempts are
   silent; after the last one the entry becomes `error` with the last failure
   text, or, when every sweep succeeded without the head, with
-  会话目录里还没有这段会话，暂时读不到历史消息。可点“刷新消息”重试。 Opening the chat again is a user read
+  会话目录里还没有这段会话，暂时读不到历史消息。 Opening the chat again is a user read
   and gives the attempts a new budget. An entry left in `error` stays until a
   user-caused read succeeds (刷新消息, reopening, selecting the conversation, a
   recovered send); no timer re-reads it. An accepted send in `error` is such a
@@ -175,6 +175,7 @@ export interface ConnectedChatPort {
   readonly reportUnavailable?: (subject: string, detail: UnavailableDetail) => void;
   /** Trusted host identity; used only to label the reader's own messages. */
   readonly identity?: string;
+  readonly isCurrentSession?: () => boolean;
 }
 
 export interface ConnectedChatOperation {
@@ -275,9 +276,13 @@ function targetOf(row: ConnectedChatTargetRow): SessionTarget {
   };
 }
 
-function authorOf(from: string, identity?: string): ConversationMessage['author'] {
-  if (identity) return from === identity ? 'user' : 'assistant';
-  return from.startsWith('user:') ? 'user' : 'assistant';
+function authorOf(
+  { from, to }: HistoryPage['entries'][number], peer: string, identity?: string,
+): ConversationMessage['author'] {
+  if (!identity) return from.startsWith('user:') ? 'user' : 'assistant';
+  if (from === identity) return 'user';
+  const ownerAlias = identity.startsWith('user:') && !identity.startsWith('user:u.');
+  return ownerAlias && from.startsWith('user:u.') && to === peer ? 'user' : 'assistant';
 }
 
 function messageOf(
@@ -287,7 +292,7 @@ function messageOf(
 ): ConversationMessage {
   const system = entry.messageClass === 'system';
   return {
-    id: entry.messageId, targetId, author: system ? 'system' : authorOf(entry.from, identity), text: entry.message,
+    id: entry.messageId, targetId, author: system ? 'system' : authorOf(entry, targetId, identity), text: entry.message,
     createdAt: new Date(entry.createdAtMs).toISOString(),
     ...(entry.bodyOmitted === undefined ? {} : { bodyNotRecorded: true }),
   };
@@ -420,8 +425,10 @@ export class ConnectedChatController {
     }
     if (epoch !== this.startEpoch) return;
     this.update({ status: 'ready', notice, conversationsUnknown: unknown, conversationTargetIds: [...this.conversations.keys()] });
-    this.update({ recoveryPending: send !== undefined && send.pendingOperationKey() !== null });
-    if (send) await this.recover(epoch);
+    if (send && this.port.isCurrentSession?.() !== false) {
+      this.update({ recoveryPending: send.pendingOperationKey() !== null });
+      await this.recover(epoch);
+    }
   }
 
   private applyDirectory(dir: { readonly sessions: ConversationHead[]; readonly groups: GroupHead[]; readonly groupsUnknown: boolean }, withTargets = false): void {
@@ -495,10 +502,11 @@ export class ConnectedChatController {
   /** Re-reads only the stored operation key; it never dispatches a send. */
   async recover(epoch = this.startEpoch): Promise<void> {
     const send = this.port.send;
-    if (!send) return;
+    if (!send || this.port.isCurrentSession?.() === false) return;
     const generation = ++this.recoveryEpoch;
     const result = await send.recover().catch(() => undefined);
-    if (!result || epoch !== this.startEpoch || generation !== this.recoveryEpoch) return;
+    if (!result || epoch !== this.startEpoch || generation !== this.recoveryEpoch
+      || this.port.isCurrentSession?.() === false) return;
     if (result.status === 'idle') {
       this.pendingOwner = null;
       this.update({
@@ -552,6 +560,7 @@ export class ConnectedChatController {
 
   /** Explicit owner cancel of the tab-local key; it never claims the send failed. */
   abandon(): void {
+    if (this.port.isCurrentSession?.() === false) return;
     this.recoveryEpoch += 1;
     this.pendingOwner = null;
     this.recoveryOwnsNotice = false;
@@ -636,7 +645,7 @@ export class ConnectedChatController {
   async send(targetId: string, text: string): Promise<void> {
     const send = this.port.send;
     const entry = this.snapshot.entries[targetId] ?? EMPTY_ENTRY;
-    if (!send || !this.port.identity) return;
+    if (!send || !this.port.identity || this.port.isCurrentSession?.() === false) return;
     if (!this.snapshot.targets.some(target => target.id === targetId)) return;
     if (entry.operation?.status === 'in-flight') return;
     if (text.trim().length === 0) return;
@@ -649,6 +658,7 @@ export class ConnectedChatController {
     const outcome = await send.send({
       to: [targetId], message: text, ...(conversationId === null ? {} : { conversationId }),
     });
+    if (this.port.isCurrentSession?.() === false) return;
     if (!this.snapshot.targets.some(target => target.id === targetId)) return;
     if ((this.snapshot.entries[targetId]?.conversationId ?? null) !== conversationId) return;
     if (outcome.status === 'accepted') {
@@ -905,7 +915,7 @@ export class ConnectedChatController {
     }
     this.entry(targetId, {
       historyStatus: 'error',
-      historyError: failure ?? `会话目录里还没有这段会话，暂时读不到历史消息。可点“刷新消息”重试。`,
+      historyError: failure ?? `会话目录里还没有这段会话，暂时读不到历史消息。`,
     });
   }
 

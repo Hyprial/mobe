@@ -5,8 +5,8 @@
  *   `conversationId` on a first send and adopting the daemon-returned id, bounded directory re-reads, key lookup
  *   settlement, rendering unrecorded bodies and inline system events without the record, and preserving sent rows
  *   across reopen failures and loading races.
- * - Gaps tracked via `it.todo`: system entries with `bodyOmitted` drop `bodyNotRecorded` in `chatItems`, and
- *   `ChatView` / `useChatController` omits the `历史尚未读取，这里只显示你刚发送的消息。` notice when an `unread`
+ * - Gaps tracked via `it.todo`: `ChatView` / `useChatController` omits the
+ *   `历史尚未读取，这里只显示你刚发送的消息。` notice when an `unread`
  *   or `error` entry holds only locally sent messages.
  * - jsdom evidence with hand-written ports only; it proves neither a real daemon nor a browser.
  */
@@ -210,6 +210,23 @@ it('starts one conversation per agent: the first send adopts the default id and 
   ]);
 });
 
+it('labels the bound user’s durable send as mine when the host identifies the reader by owner name', async () => {
+  const subject = 'user:u.0b6f3c1e-1d2a-4c55-9f00-5a1e2d3c4b5a';
+  const controller = new ConnectedChatController({
+    targets: async () => [targetRow()], query: async () => [], identity: OWNER,
+    conversations: async () => ({ entries: [head(DEFAULT_DOCUMENT, DEFAULT, 2)], nextCursor: null }),
+    history: async () => ({ entries: [
+      message('owner-send', DEFAULT, { from: subject }),
+      message('agent-reply', DEFAULT, { from: TARGET, to: subject, intent: 'reply', createdAtMs: 2000 }),
+    ], nextCursor: null }),
+  });
+  await controller.start();
+  controller.select(TARGET);
+  await waitFor(() => expect(controller.getSnapshot().entries[TARGET].messages.map(row => [row.id, row.author])).toEqual([
+    ['owner-send', 'user'], ['agent-reply', 'assistant'],
+  ]));
+});
+
 it('keeps a first send unread and stops re-reading when the directory re-read is refused, without a notification', async () => {
   const reports: unknown[] = [];
   const { send, read } = world();
@@ -399,7 +416,13 @@ describe('ChatView renders the document', () => {
     expect(screen.getByText('本次读取仅返回本地队列中的消息。')).toBeInTheDocument();
   });
 
-  it.todo('explains an unrecorded body on a system entry');
+  it('explains an unrecorded body on a system entry', async () => {
+    openDoc([message('system-omitted', DEFAULT, { messageClass: 'system', message: '', bodyOmitted: 'too-large' })], true);
+    const list = await screen.findByRole('list', { name: '消息' });
+    const event = list.querySelector('[data-message-id="system-omitted"]');
+    expect(event).toHaveClass('chat-stream__event');
+    expect(event).toHaveTextContent('这条消息没有保存正文。');
+  });
 });
 
 describe('review findings on PR 2936', () => {
@@ -596,7 +619,7 @@ describe('the directory re-read after a first send is bounded', () => {
     expect(attach).toHaveLength(6);
     const gaps = attach.slice(1).map((at, index) => at - attach[index]);
     gaps.forEach((gap, index) => expect(gap).toBeGreaterThanOrEqual(2000 * 2 ** index));
-    expect(screen.getByText('会话目录里还没有这段会话，暂时读不到历史消息。可点“刷新消息”重试。')).toBeInTheDocument();
+    expect(screen.getByText('会话目录里还没有这段会话，暂时读不到历史消息。')).toBeInTheDocument();
     expect(within(screen.getByRole('list', { name: '消息' })).getByText('first')).toBeInTheDocument();
     const settled = reads.length;
     await runFor(10 * 60_000);

@@ -5,7 +5,7 @@
  *   (validation toasts, create navigation, rejection toast preserving form, unknown retry reusing idempotencyKey).
  * - jsdom evidence with hand-written ports only.
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createWebGuiCapabilities, type GuiCapabilities } from '../../../src/app/capabilities';
 import { DomainError, TransportError } from '../../../src/client';
 import {
@@ -99,10 +99,10 @@ function GroupNewHarness({
 }: {
   readonly capabilities: GuiCapabilities;
   readonly navigate: (route: GuiRoute) => void;
-  readonly toast: (message: string) => void;
+  readonly toast: Parameters<typeof useGroupNewController>[0]['notify'];
   readonly people?: Parameters<typeof useGroupNewController>[0]['people'];
 }) {
-  const view = useGroupNewController({ capabilities, navigate, toast, people });
+  const view = useGroupNewController({ capabilities, navigate, notify: toast, people });
   return <GroupNewView {...view} />;
 }
 
@@ -250,12 +250,12 @@ describe('group-new controller and view', () => {
     await screen.findByRole('switch', { name: 'Worker · Agent' });
     const submit = screen.getByRole('button', { name: '创建群聊' });
     fireEvent.click(submit);
-    expect(toast).toHaveBeenLastCalledWith('先给群聊起个名字');
+    expect(toast).toHaveBeenLastCalledWith({ tone: 'warning', text: '先给群聊起个名字' });
     expect(createGroup).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText('群聊名称'), { target: { value: '网络架构讨论' } });
     fireEvent.click(submit);
-    expect(toast).toHaveBeenLastCalledWith('至少选择一位成员');
+    expect(toast).toHaveBeenLastCalledWith({ tone: 'warning', text: '至少选择一位成员' });
     expect(createGroup).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
   });
@@ -293,7 +293,7 @@ describe('group-new controller and view', () => {
     fireEvent.click(workerSwitch);
     fireEvent.click(screen.getByRole('button', { name: '创建群聊' }));
 
-    await waitFor(() => expect(toast).toHaveBeenCalledWith('创建群聊暂不可用。'));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith({ tone: 'error', text: '创建群聊暂不可用。' }));
     expect(screen.getByLabelText('群聊名称')).toHaveValue('评审群');
     expect(workerSwitch).toHaveAttribute('aria-checked', 'true');
     expect(navigate).not.toHaveBeenCalled();
@@ -327,6 +327,46 @@ describe('group-new controller and view', () => {
     await waitFor(() => expect(navigate).toHaveBeenCalledWith({ page: 'chat', conversationId: CREATED_GROUP_ID }));
     expect(keys).toHaveLength(2);
     expect(keys[0]).toBe(keys[1]);
+  });
+
+  it('allows dismissal after remount and starts a different intent with a fresh key', async () => {
+    const createGroup = vi.fn<GroupAdminApi['createGroup']>();
+    createGroup.mockRejectedValueOnce(new TransportError('network', 'DAEMON_UNAVAILABLE', 'connection dropped', DIAGNOSTICS));
+    createGroup.mockImplementation(async (params) => makeGroupDetail(params.title, params.members));
+    const capabilities = groupCapabilities(createGroup);
+    const navigate = vi.fn();
+    const props = { capabilities, navigate, toast: vi.fn() };
+    const form = render(<GroupNewHarness {...props} />);
+    fireEvent.click(await screen.findByRole('switch', { name: 'Worker · Agent' }));
+    fireEvent.change(screen.getByLabelText('群聊名称'), { target: { value: '原群名' } });
+    fireEvent.click(screen.getByRole('button', { name: '创建群聊' }));
+    await screen.findByText('结果未知。');
+    form.unmount();
+
+    render(<GroupNewHarness {...props} />);
+    fireEvent.click(await screen.findByRole('button', { name: '放弃' }));
+    const name = screen.getByLabelText('群聊名称');
+    expect(name).toBeEnabled();
+    expect(name).toHaveValue('原群名');
+    fireEvent.change(name, { target: { value: '另一个群' } });
+    fireEvent.click(screen.getByRole('button', { name: '创建群聊' }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith({ page: 'chat', conversationId: CREATED_GROUP_ID }));
+    expect(createGroup.mock.calls.map(([params]) => params.title)).toEqual(['原群名', '另一个群']);
+    expect(createGroup.mock.calls[0]?.[0].idempotencyKey).not.toBe(createGroup.mock.calls[1]?.[0].idempotencyKey);
+  });
+
+  it('does not navigate after a create receipt arrives on an unmounted form', async () => {
+    let complete!: (detail: GroupDetail) => void;
+    const createGroup = vi.fn(() => new Promise<GroupDetail>(resolve => { complete = resolve; }));
+    const navigate = vi.fn();
+    const form = render(<GroupNewHarness capabilities={groupCapabilities(createGroup)} navigate={navigate} toast={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('switch', { name: 'Worker · Agent' }));
+    fireEvent.change(screen.getByLabelText('群聊名称'), { target: { value: '新群' } });
+    fireEvent.click(screen.getByRole('button', { name: '创建群聊' }));
+    expect(createGroup).toHaveBeenCalledOnce();
+    form.unmount();
+    await act(async () => { complete(makeGroupDetail('新群', [WORKER_ID])); });
+    expect(navigate).not.toHaveBeenCalled();
   });
 
   it('offers people only from the admitted directory and sends their owner-based member ids', async () => {

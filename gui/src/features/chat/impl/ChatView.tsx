@@ -135,7 +135,12 @@ export function ChatView({ model, actions }: ChatViewProps) {
       </header>
       <h1 className="sr-only">{model.subject?.title ?? '聊天'}</h1>
       {model.notice && <p className="chat-view__line" role="status">{model.notice}</p>}
-      {model.staleNotice && <p className="chat-view__line chat-view__line--stale" role="status">{model.staleNotice}</p>}
+      {model.staleNotice && (
+        <div className="chat-view__line chat-view__line--stale">
+          <span role="status">{model.staleNotice}</span>
+          {actions.onRetryRead && <Button variant="ghost" onClick={actions.onRetryRead}>重试</Button>}
+        </div>
+      )}
       <div className="chat-view__body">
         <Body model={model} actions={actions} />
       </div>

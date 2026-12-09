@@ -10,10 +10,10 @@
  *   resent automatically.
  * - Removing members has no entry (owner decision #4); the controller keeps the adapter.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { GuiCapabilities } from '../../../../app/capabilities';
 import { defaultMobeLook, type AvatarSubject } from '../../../../components/avatar';
-import { useNotifyUnavailable } from '../../../../components/notifications';
+import { useNotifyUnavailable, type Notify } from '../../../../components/notifications';
 import type { GuiRoute, ObjectPanelSubject } from '../../../../state/routes';
 import { avatarKey, useAvatar, useAvatars, type AvatarKey, type ResolvedAvatar } from '../../../avatar';
 import type { GroupMember } from '../../../chat-channels';
@@ -34,7 +34,7 @@ export interface GroupPanelInput {
   readonly canChangeAvatar: boolean;
   readonly navigate: (route: GuiRoute) => void;
   readonly openPanel: (subject: ObjectPanelSubject | null) => void;
-  readonly toast: (message: string) => void;
+  readonly notify: Notify;
 }
 
 const USER_PREFIX = 'user:';
@@ -56,10 +56,10 @@ function avatarOf(kind: 'user' | 'agent', id: string, name: string, resolved: Re
 }
 
 export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPanelModel; readonly actions: GroupPanelActions } {
-  const { conversationId: id, capabilities, ports, canCall, navigate, openPanel, toast } = input;
-  const notify = useNotifyUnavailable();
-  const notifyRef = useRef(notify);
-  notifyRef.current = notify;
+  const { conversationId: id, capabilities, ports, canCall, navigate, openPanel, notify } = input;
+  const notifyUnavailable = useNotifyUnavailable();
+  const notifyRef = useRef(notifyUnavailable);
+  notifyRef.current = notifyUnavailable;
   const report = useCallback((...args: Reporter) => notifyRef.current(...args), []);
 
   const { controller, snapshot } = useSharedGroupAdmin(capabilities.groupAdmin, report);
@@ -67,6 +67,12 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
   const [draft, setDraft] = useState<string | null>(null);
   const [selected, setSelected] = useState<readonly string[]>([]);
   const [stoppedAt, setStoppedAt] = useState<string | null>(null);
+  const addView = useRef<symbol | null>(null);
+  const addRun = useRef<symbol | null>(null);
+  useLayoutEffect(() => {
+    if (view === 'add') addView.current = Symbol();
+    return () => { addView.current = null; };
+  }, [controller, id, view]);
   useEffect(() => {
     if (controller) void controller.ensureMembersLoaded(id, { requireManagementPermission: true });
   }, [controller, id]);
@@ -80,6 +86,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
 
   const candidates = useGroupCandidates(capabilities, report, ports?.people, view === 'add');
   const present = useMemo(() => new Set(members.map(row => row.memberId)), [members]);
+  const remaining = selected.filter(member => !present.has(member));
   const openSeeds = useMemo(() => candidates.candidateSeeds.filter(seed => !present.has(seed.id)), [candidates.candidateSeeds, present]);
 
   const keys = useMemo(() => [...members.map(memberKey), ...openSeeds.map(candidateAvatarKey)], [members, openSeeds]);
@@ -107,23 +114,27 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
   const failed = ownAdd && failedId && (ownAdd.status === 'unknown' || ownAdd.status === 'rejected')
     ? { id: failedId, notice: ownAdd.message } : null;
 
-  const runAdds = async (queue: readonly string[]) => {
-    if (!controller) return;
-    for (const member of queue) {
-      setStoppedAt(member);
-      const result = await controller.addMember(id, member);
-      if (!result) return;
-      setSelected(current => current.filter(row => row !== member));
-    }
-    setStoppedAt(null);
-    setView('members');
+  const leaveAdd = (next: 'members' | 'edit') => {
+    addView.current = null;
+    setView(next);
   };
-  const continueAfter = (member: string) => {
-    const rest = selected.filter(row => row !== member);
-    setSelected(rest);
-    setStoppedAt(null);
-    if (rest.length > 0) void runAdds(rest);
-    else setView('members');
+  const runAdds = async (queue: readonly string[], retryMember?: string) => {
+    const scope = addView.current;
+    if (!controller || scope === null || addRun.current !== null || controller.getSnapshot().addMember.status === 'pending') return;
+    addRun.current = scope;
+    try {
+      const members = retryMember ? [retryMember, ...queue.filter(member => member !== retryMember)] : queue;
+      for (const member of members) {
+        setStoppedAt(member);
+        const result = member === retryMember ? await controller.retryAddMember() : await controller.addMember(id, member);
+        if (addView.current !== scope || !result) return;
+        setSelected(current => current.filter(row => row !== member));
+      }
+      setStoppedAt(null);
+      leaveAdd('members');
+    } finally {
+      addRun.current = null;
+    }
   };
 
   const model: GroupPanelModel = {
@@ -142,35 +153,32 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       status: candidates.candidateStatus === 'ready' || candidateRows.length > 0 ? 'ready' : candidates.candidateStatus,
       error: candidates.candidateError,
       candidates: candidateRows,
-      selected,
+      selected: remaining,
       failed,
     },
   };
 
   const edit = title.edit;
   const actions: GroupPanelActions = {
-    onClose: () => openPanel(null),
-    onBack: () => { setView('members'); setDraft(null); edit?.clearError(); },
+    onClose: () => { addView.current = null; openPanel(null); },
+    onBack: () => { leaveAdd('members'); setDraft(null); edit?.clearError(); },
     onRetryRead: controller ? () => { void controller.loadMembers(id); } : undefined,
-    onOpenMember: subject => openPanel(subject),
-    onEdit: edit ? () => setView('edit') : undefined,
+    onOpenMember: subject => { addView.current = null; openPanel(subject); },
+    onEdit: edit ? () => leaveAdd('edit') : undefined,
     onAvatar: input.canChangeAvatar ? () => navigate({ page: 'avatar', subject: { kind: 'group', conversationId: id } }) : undefined,
     onTitleDraft: value => { setDraft(value); edit?.clearError(); },
     onSaveTitle: edit ? () => {
-      void edit.save(draft ?? shownTitle, false, report, toast).then(ok => { if (ok) { setDraft(null); setView('members'); } });
+      void edit.save(draft ?? shownTitle, false, report, notify).then(ok => { if (ok) { setDraft(null); setView('members'); } });
     } : undefined,
     onConfirmTitle: edit && title.state.phase === 'unknown' ? () => {
-      void edit.save(draft ?? shownTitle, true, report, toast).then(ok => { if (ok) { setDraft(null); setView('members'); } });
+      void edit.save(draft ?? shownTitle, true, report, notify).then(ok => { if (ok) { setDraft(null); setView('members'); } });
     } : undefined,
     onAdd: canAdd ? () => setView('add') : undefined,
     onToggle: (member, checked) => setSelected(current =>
       checked ? [...new Set([...current, member])] : current.filter(row => row !== member)),
-    onAddSelected: () => { if (selected.length > 0 && !failed) void runAdds(selected); },
+    onAddSelected: () => { if (remaining.length > 0 && !failed) void runAdds(remaining); },
     onRetryCandidates: candidates.retry,
-    onRetryMember: controller && ownAdd?.status === 'unknown' ? () => {
-      const member = ownAdd.member;
-      void controller.retryAddMember().then(result => { if (result) continueAfter(member); });
-    } : undefined,
+    onRetryMember: ownAdd?.status === 'unknown' ? () => { void runAdds(remaining, ownAdd.member); } : undefined,
     onDismissMember: controller && failed ? () => {
       controller.dismissAddMemberState();
       const rest = selected.filter(row => row !== failed.id);

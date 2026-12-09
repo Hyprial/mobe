@@ -186,7 +186,7 @@ export function chatViewModel(input: ChatModelInput): ChatViewModel {
       draft: input.draft ?? '',
       capability,
       sending: outgoing?.status === 'pending',
-      blocked: outgoing?.status === 'pending' || (subject?.kind === 'group' && outgoing?.status === 'unknown'),
+      blocked: input.recovery != null || outgoing?.status === 'pending' || (subject?.kind === 'group' && outgoing?.status === 'unknown'),
       quote: input.quote ?? null,
       mentions: input.mentions ?? [],
       mentionCandidates: capability === 'ready' && subject?.kind === 'group' ? input.mentionCandidates ?? null : null,

@@ -29,7 +29,7 @@ export interface SearchResultItem {
   readonly avatar: AvatarSubject;
 }
 
-export type SearchStatus = 'loading' | 'ready' | 'empty' | 'error' | 'unavailable';
+export type SearchStatus = RecentsStatus;
 
 export interface SearchViewModel {
   readonly status: SearchStatus;
@@ -100,8 +100,8 @@ export function searchViewModel(input: SearchModelInput): SearchViewModel {
     if (input.directoryStatus === 'error') {
       return { status: 'error', query, results: [], error: input.error ?? null };
     }
-    if (input.directoryStatus === 'unavailable') {
-      return { status: 'unavailable', query, results: [], error: null };
+    if (input.directoryStatus === 'unavailable' || input.directoryStatus === 'unconfirmed') {
+      return { status: input.directoryStatus, query, results: [], error: null };
     }
     return { status: 'empty', query, results: [], error: null };
   }

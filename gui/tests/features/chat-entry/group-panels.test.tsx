@@ -5,7 +5,7 @@
  *   (partial failure kept on its row, 重试 reusing the key, 放弃 clearing it) and the person panel name source.
  * - jsdom evidence with hand-written ports only.
  */
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { conversationsModule } from '../../../src/app/routes/conversations';
 import { createWebGuiCapabilities, type GuiCapabilities } from '../../../src/app/capabilities';
 import { DomainError, TransportError } from '../../../src/client';
@@ -16,7 +16,7 @@ import {
   usePersonPanel,
   type ConversationPorts,
 } from '../../../src/features/chat';
-import type { GroupAdminApi, GroupDetail, GroupMember, MessageReadApi } from '../../../src/features/chat-channels';
+import { GroupAdminController, type GroupAdminApi, type GroupDetail, type GroupMember, type MessageReadApi } from '../../../src/features/chat-channels';
 import type { ObjectPanelSubject } from '../../../src/state/routes';
 
 const GROUP_ID = 'g.panelgroupaaaaaaaaaaaaaaaa';
@@ -83,12 +83,12 @@ interface HarnessProps {
   readonly caps: GuiCapabilities;
   readonly ports?: Partial<ConversationPorts>;
   readonly openPanel?: (subject: ObjectPanelSubject | null) => void;
-  readonly toast?: (message: string) => void;
+  readonly toast?: Parameters<typeof useGroupPanel>[0]['notify'];
 }
 
 function GroupHarness({ caps, ports, openPanel = vi.fn(), toast = vi.fn() }: HarnessProps) {
   const view = useGroupPanel({ conversationId: GROUP_ID, capabilities: caps, ports: ports as ConversationPorts | undefined,
-    canCall: () => true, canChangeAvatar: false, navigate: vi.fn(), openPanel, toast });
+    canCall: () => true, canChangeAvatar: false, navigate: vi.fn(), openPanel, notify: toast });
   return <GroupPanel {...view} />;
 }
 
@@ -158,11 +158,15 @@ describe('group panel title edit', () => {
     expect(screen.getByLabelText('群聊名称')).toHaveValue('新名字');
   });
 
-  it('reconfirms an unknown result with the same key and title, then shows the new name', async () => {
+  it.each([
+    ['domain dispatch unknown', new DomainError('SUBMIT_OUTCOME_UNKNOWN', 'unknown', null, DIAGNOSTICS)],
+    ['daemon unavailable', new DomainError('DAEMON_UNAVAILABLE', 'unavailable', null, { ...DIAGNOSTICS, dispatch: 'dispatched' })],
+    ['transport disconnect', new TransportError('network', 'DAEMON_UNAVAILABLE', 'dropped', DIAGNOSTICS)],
+  ])('reconfirms %s with the same title and key', async (_label, failure) => {
     const keys: string[] = [];
     const setTitle = vi.fn(async (params: TitleParams) => {
       keys.push(params.idempotencyKey);
-      if (keys.length === 1) throw new TransportError('network', 'DAEMON_UNAVAILABLE', 'dropped', DIAGNOSTICS);
+      if (keys.length === 1) throw failure;
       return titleResult(params);
     });
     render(<GroupHarness caps={capabilities({})} ports={{ setTitle }} />);
@@ -186,7 +190,7 @@ describe('group panel title edit', () => {
     fireEvent.click(await screen.findByRole('button', { name: '编辑' }));
     fireEvent.change(screen.getByLabelText('群聊名称'), { target: { value: '   ' } });
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
-    expect(toast).toHaveBeenCalledWith('先给群聊起个名字');
+    expect(toast).toHaveBeenCalledWith({ tone: 'warning', text: '先给群聊起个名字' });
     expect(setTitle).not.toHaveBeenCalled();
   });
 });
@@ -238,6 +242,37 @@ describe('group panel add members', () => {
     expect(addMember).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('switch', { name: 'Research' })).toHaveAttribute('aria-checked', 'false');
     expect(screen.getByRole('switch', { name: 'Writer' })).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('starts one add run and leaves the edit view alone when a member receipt arrives', async () => {
+    type AddResult = Awaited<ReturnType<GroupAdminApi['addMember']>>;
+    let complete!: (value: AddResult) => void;
+    const addMember = vi.fn<GroupAdminApi['addMember']>(() => new Promise(resolve => { complete = resolve; }));
+    const add = vi.spyOn(GroupAdminController.prototype, 'addMember');
+    try {
+      const caps = capabilities({ addMember });
+      const ports = { setTitle: async (params: TitleParams) => titleResult(params) } as ConversationPorts;
+      const { result } = renderHook(() => useGroupPanel({ conversationId: GROUP_ID, capabilities: caps, ports,
+        canCall: () => true, canChangeAvatar: false, navigate: vi.fn(), openPanel: vi.fn(), notify: vi.fn() }));
+      await waitFor(() => expect(result.current.actions.onAdd).toBeDefined());
+      act(() => { result.current.actions.onAdd?.(); });
+      act(() => {
+        result.current.actions.onToggle(RESEARCH_ID, true);
+        result.current.actions.onToggle(WRITER_ID, true);
+      });
+      const submit = result.current.actions.onAddSelected;
+      act(() => { submit(); submit(); });
+      expect(add).toHaveBeenCalledTimes(1);
+      act(() => { result.current.actions.onBack(); });
+      act(() => { result.current.actions.onEdit?.(); });
+      await act(async () => {
+        complete({ conversationId: GROUP_ID, members: [...BASE_MEMBERS, member(RESEARCH_ID, 'agent', 'Research')], entryId: null });
+      });
+      expect(result.current.model.view).toBe('edit');
+      expect(addMember.mock.calls.map(([params]) => params.member)).toEqual([RESEARCH_ID]);
+    } finally {
+      add.mockRestore();
+    }
   });
 
   it('says everyone is already in the group when no candidate is left', async () => {

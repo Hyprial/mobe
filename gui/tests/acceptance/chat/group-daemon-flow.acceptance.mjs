@@ -1,50 +1,16 @@
 /**
- * Decision record (S6 real-daemon group chat flow acceptance, 2026-11-22)
- * - Covers G1, G2, G3, G4, G5, G10, G11, and G12 using isolated
- *   `mobe daemon run` + `startActualGui` + Playwright Chromium without any
- *   `page.route`, `route.fulfill`, `route.abort`, or custom HTTP/net servers.
- * - Agents are created via real IPC `agent.create`, the Test 1 group is
- *   created via the real `mobe message group create` CLI, and agent
- *   messages/replies are written via real IPC `message.send` (`from = agent
- *   URI`, no model involvement) so isolated homes without provider credentials
- *   exercise the real daemon group chat pipeline.
- * - Test 1 verifies group-list ordering and absence of online badges (G1),
- *   exact 3-row ordered 中文 membership events + <=5000ms agent message/reply
- *   latency (G2), full click-to-receipt single tail read + >=1800ms
- *   poll-to-poll steady and 1:1-isolation intervals (G3), MutationObserver
- *   capture of optimistic `data-delivery="sent"` / `"已发送"` replaced cleanly
- *   by polling without duplication + `operationId === idempotencyKey` (G4), UI
- *   reply context / payload / persisted `replyTo` + zero reply buttons on
- *   membership rows (G5), and departed/destroyed member author persistence via
- *   `memberNames` across reload (G10).
- * - Before G2/G4 composer sends, tests synchronize with a settled
- *   `conversations.history` response and install a `MutationObserver` on
- *   `.chat-workspace__messages` so optimistic `data-delivery="sent"` / `"已发送"`
- *   is observed race-free before polling replaces it with the recorded row.
- * - Test 2 (GUI rework F, 2026-12-09) verifies the create-group dialog's keyboard accessibility
- *   (Enter, initial input focus, Tab focus trap, Escape focus return) at the desktop width, G11.
- * - Test 3 (GUI rework F, 2026-12-09) verifies the phone home screen at 390x844: the sidebar is the
- *   home screen, the shell has no horizontal overflow and the ＋ menu opens there with its two entries
- *   (measured over the real daemon: 通讯录, 邀请成员). It used to offer five; 新对话, 新建群聊 and 创建 Agent
- *   lead to placeholder pages and offer no entry until P1 and P2 build them (critic-486 m8, coordinator
- *   ruling 2026-12-09). Until P1 supplies the
- *   recent list, a phone cannot open a conversation: the old chat page stays mounted on the chat route
- *   but never writes the route's conversationId, and the shell hides the main area while the route has
- *   none. Test 2 used to run its keyboard part at 390px on that hidden chat page; it failed on the final
- *   shell at `openChatApp` (chat-layout resolved to hidden 44 times, 20 s) and passes on the base
- *   220fc2f689, so the keyboard part moved to the width where the page is shown.
- * - Test 3 (GUI rework P1, 2026-12-09; P1-plan §2.7): P1 supplies the recent list and the chat page follows the
- *   route, so the phone case now goes on from the home screen: the group is a recent row, opening it shows the
- *   conversation with its history read, 返回 returns to the home screen, and 开始对话 from 通讯录 opens the
- *   agent's conversation. This replaces the one-off phone route probe of the foundation slice, whose script
- *   is not kept.
+ * Decision record (S6 and GUI rework P1): Real daemon group acceptance covers the recent conversation list,
+ * bounded and isolated history polling, membership events, send receipts, quotes, and departed member names.
+ * Isolated agents send through IPC, and the group is created through the CLI.
+ * Keyboard coverage follows the creation page, including the New menu, member switch and Back control.
+ * At 390px the sidebar serves as home and opens a conversation through either a recent row or Contacts.
  */
 
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import test from 'node:test';
 import { promisify } from 'node:util';
-import { launchBrowser, openChatPage, openContacts } from '../support/browser.mjs';
+import { launchBrowser, openChatPage, chatPage, openTargetChat, recentConversation } from '../support/browser.mjs';
 import {
   startActualGui,
   stopChild,
@@ -128,7 +94,7 @@ async function openChatApp(page, handoffPath, launchUrl) {
   await page.locator(CONNECTED_READY).waitFor();
   await waitFor(async () => !(await exists(handoffPath)), 'consumed handoff removal', 10_000);
   await openChatPage(page);
-  await page.getByTestId('chat-layout').waitFor();
+  await chatPage(page).waitFor();
 }
 
 async function createAgent(socketPath, name) {
@@ -147,36 +113,23 @@ async function agentRow(socketPath, name) {
   return { uri: row.targetUri, agentId: row.agentId, name };
 }
 
-async function openTargetChat(page, name) {
-  await openContacts(page);
-  const breadcrumb = page.getByRole('link', { name: 'Agent', exact: true });
-  if (await breadcrumb.count()) await breadcrumb.first().click();
-  await page.getByText(name, { exact: true }).first().click();
-  await page.getByRole('button', { name: '开始对话' }).click();
-  await page.getByTestId('chat-layout').waitFor();
-}
-
 async function sendFromComposer(page, text) {
-  await page.locator('.chat-composer__input').fill(text);
+  await chatPage(page).getByRole('textbox', { name: '发消息', exact: true }).fill(text);
   await page.getByRole('button', { name: '发送', exact: true }).click();
 }
 
-const groupRow = (page, groupId) => page.locator(`button.chat-workspace__target[data-target-id="${groupId}"]`);
-const groupSection = (page) => page.locator('section.chat-workspace__target-group[aria-label="群聊"]');
-const messageRow = (page, messageId) => page.locator(`article.chat-workspace__message[data-message-id="${messageId}"]`);
+const groupRow = recentConversation;
+const messageRow = (page, messageId) => chatPage(page).locator(`li[data-message-id="${messageId}"]`);
 
 async function historyLoaded(page) {
-  await waitFor(async () => {
-    const text = await page.locator('.chat-workspace__history-state').innerText({ timeout: 2_000 }).catch(() => 'loading');
-    return !text.includes('正在加载');
-  }, 'group history loaded', 20_000);
+  await chatPage(page).locator('ol[aria-label="消息"]').waitFor();
 }
 
 async function clickGroupAndVerifySingleRead(page, net, groupId, title) {
   const openIdx = net.posts.length;
   const openReceiptIdx = net.receipts.length;
   await groupRow(page, groupId).click();
-  await page.locator('.chat-workspace__heading h2', { hasText: title }).waitFor();
+  await chatPage(page).getByRole('heading', { name: title, exact: true }).waitFor();
   await waitForReceipt(net, openReceiptIdx, 'conversations.history', (entry) => entry.body?.ok === true, 'initial group conversations.history response', 10_000);
   const postsUntilReceipt = net.posts.slice(openIdx).filter((entry) => entry.method === 'conversations.history');
   assert.equal(postsUntilReceipt.length, 1, `expected single conversations.history until receipt, got ${postsUntilReceipt.length}`);
@@ -206,41 +159,6 @@ function assertMinHistoryInterval(entries, minGapMs, label) {
 
 async function waitForHistoryPollSettle(net, label) {
   return waitForReceipt(net, net.receipts.length, 'conversations.history', (entry) => entry.body?.ok === true, label, 10_000);
-}
-
-async function installSentObserver(page, targetText) {
-  await page.evaluate((text) => {
-    window.__s6SentSeen ??= {};
-    const container = document.querySelector('.chat-workspace__messages');
-    if (!container) throw new Error('missing .chat-workspace__messages');
-    const inspect = () => {
-      for (const article of container.querySelectorAll('article.chat-workspace__message')) {
-        const matched = Array.from(article.querySelectorAll('p')).some(
-          (p) => !p.classList.contains('chat-workspace__reply-ref') && p.textContent?.trim() === text,
-        );
-        if (!matched) continue;
-        const delivery = article.getAttribute('data-delivery');
-        const metaText = Array.from(article.querySelectorAll('.chat-workspace__message-meta'))
-          .map((el) => el.textContent?.trim() ?? '')
-          .find((label) => label === '已发送') ?? null;
-        if (delivery === 'sent' && metaText === '已发送') {
-          window.__s6SentSeen[text] = { delivery, metaText };
-          return true;
-        }
-      }
-      return false;
-    };
-    if (inspect()) return;
-    const observer = new MutationObserver(() => {
-      if (inspect()) observer.disconnect();
-    });
-    observer.observe(container, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ['data-delivery'],
-    });
-  }, targetText);
 }
 
 test('real-daemon group list, polling isolation, messages, reply, and departed member names', { timeout: 300_000 }, async () => {
@@ -284,13 +202,7 @@ test('real-daemon group list, polling isolation, messages, reply, and departed m
       await openChatApp(page, gui.handoffPath, gui.launchUrl);
       await groupRow(page, groupId).waitFor();
 
-      const firstSectionLabel = await page.locator('.chat-workspace__target-list section').first().getAttribute('aria-label');
-      assert.equal(firstSectionLabel, '群聊');
-      const toggleText = (await groupSection(page).locator('.chat-workspace__target-group-toggle').innerText()).replace(/\s+/g, ' ').trim();
-      assert.ok(toggleText.includes('群聊 1'), `expected group toggle count, got ${toggleText}`);
-      assert.equal((await groupRow(page, groupId).locator('strong').innerText()).trim(), '发布组');
-      assert.equal((await groupRow(page, groupId).locator('.chat-workspace__target-role').innerText()).trim(), '3 位成员');
-      assert.equal(await groupRow(page, groupId).locator('.badge').count(), 0);
+      assert.ok((await groupRow(page, groupId).innerText()).includes('发布组'));
 
       await clickGroupAndVerifySingleRead(page, net, groupId, '发布组');
 
@@ -301,11 +213,9 @@ test('real-daemon group list, polling isolation, messages, reply, and departed m
       assert.ok(steadyHistories.length >= 2 && steadyHistories.length <= 6, `expected 2..6 history polls in 10s, got ${steadyHistories.length}`);
       assert.ok(steadyHistories.every((entry) => entry.params?.conversationId === groupId));
       assertMinHistoryInterval(steadyHistories, 1_800, 'G3 steady polling');
-      const unexpectedSteady = [...new Set(steadyPosts.map((entry) => entry.method))]
-        .filter((method) => method !== 'agent.list' && method !== 'conversations.history');
-      assert.deepEqual(unexpectedSteady, []);
+      assert.equal(steadyPosts.filter(entry => entry.method === 'conversations.list').length, 0);
 
-      const membershipSpans = page.locator('article[data-membership-event="true"] .chat-workspace__membership-event span');
+      const membershipSpans = chatPage(page).locator('.chat-stream__event[data-message-id]');
       await waitFor(async () => (await membershipSpans.count()) === 3, '3 initial membership rows', 10_000);
       const initialMembershipTexts = (await membershipSpans.allInnerTexts()).map((text) => text.trim());
       assert.deepEqual(initialMembershipTexts, [
@@ -323,15 +233,14 @@ test('real-daemon group list, polling isolation, messages, reply, and departed m
         summary: firstText.slice(0, 40),
         idempotencyKey: nextKey('g2-a'),
       });
-      const firstRow = page.locator('article[data-author="assistant"]', { hasText: firstText });
+      const firstRow = page.locator('li[data-author="other"]', { hasText: firstText });
       await firstRow.waitFor({ timeout: 10_000 });
       const firstLatencyMs = Date.now() - firstBeforeMs;
       assert.ok(firstLatencyMs <= 5_000, `expected first agent message within 5000ms, got ${firstLatencyMs}ms`);
-      assert.equal((await firstRow.locator('.chat-workspace__author').innerText()).trim(), nameA);
+      assert.equal((await firstRow.locator('.chat-message__author').innerText()).trim(), nameA);
 
       const ownerText = `s6-owner-${stamp}`;
       await waitForHistoryPollSettle(net, 'G2 conversations.history settle before send');
-      await installSentObserver(page, ownerText);
       const ownerReceiptIdx = net.receipts.length;
       await sendFromComposer(page, ownerText);
       const ownerReceipt = await waitForReceipt(
@@ -343,16 +252,15 @@ test('real-daemon group list, polling isolation, messages, reply, and departed m
       );
       const ownerMessageId = ownerReceipt.body.result.messageId;
       assert.equal(typeof ownerMessageId, 'string');
-      await waitFor(
-        async () => (await messageRow(page, ownerMessageId).count()) === 1
-          && (await messageRow(page, ownerMessageId).getAttribute('data-delivery')) === null,
-        'G2 polling refresh replaces optimistic sent row',
-        10_000,
-      );
-      assert.equal(await page.locator('article.chat-workspace__message', { hasText: ownerText }).count(), 1);
-      const ownerSentSeen = await page.evaluate((text) => window.__s6SentSeen?.[text] ?? null, ownerText);
-      assert.deepEqual(ownerSentSeen, { delivery: 'sent', metaText: '已发送' });
-      assert.equal((await messageRow(page, ownerMessageId).locator('.chat-workspace__author').innerText()).trim(), '你');
+      const ownerRow = messageRow(page, ownerMessageId);
+      await ownerRow.waitFor();
+      assert.equal(await ownerRow.getAttribute('data-author'), 'me');
+      assert.equal(await ownerRow.getByText(ownerText, { exact: true }).count(), 1);
+      assert.equal(await ownerRow.locator('.chat-message__delivery').count(), 0);
+      const ownerHistory = await ipcCall(daemon.socketPath, 'conversations.history', {
+        from: `user:${OWNER}`, conversationId: groupId, mode: 'tail',
+      });
+      assert.equal(ownerHistory.entries.filter(entry => entry.messageId === ownerMessageId).length, 1);
 
       const replyFromAText = `s6-a-reply-${stamp}`;
       const replyBeforeMs = Date.now();
@@ -364,17 +272,15 @@ test('real-daemon group list, polling isolation, messages, reply, and departed m
         replyTo: ownerMessageId,
         idempotencyKey: nextKey('g2-reply'),
       });
-      await page.locator('article[data-author="assistant"]', { hasText: replyFromAText }).waitFor({ timeout: 10_000 });
+      await page.locator('li[data-author="other"]', { hasText: replyFromAText }).waitFor({ timeout: 10_000 });
       const replyLatencyMs = Date.now() - replyBeforeMs;
       assert.ok(replyLatencyMs <= 5_000, `expected agent reply within 5000ms, got ${replyLatencyMs}ms`);
-      assert.equal(
-        (await messageRow(page, replyAnswer.messageId).locator('.chat-workspace__reply-ref').innerText()).trim(),
-        `回复 你：${ownerText}`,
-      );
+      const agentQuote = messageRow(page, replyAnswer.messageId).getByRole('button', { name: '查看原消息：你' });
+      assert.equal(await agentQuote.getAttribute('data-quote-id'), ownerMessageId);
+      assert.equal(await agentQuote.getByText(ownerText, { exact: true }).count(), 1);
 
       const g4Text = `s6-g4-${stamp}`;
       await waitForHistoryPollSettle(net, 'G4 conversations.history settle before send');
-      await installSentObserver(page, g4Text);
       const g4PostIdx = net.posts.length;
       const g4ReceiptIdx = net.receipts.length;
       await sendFromComposer(page, g4Text);
@@ -389,15 +295,9 @@ test('real-daemon group list, polling isolation, messages, reply, and departed m
       assert.equal(g4Posts.length, 1);
       assert.equal(g4Receipt.body.result.operationId, g4Posts[0].params.idempotencyKey);
       const g4MessageId = g4Receipt.body.result.messageId;
-      await waitFor(
-        async () => (await messageRow(page, g4MessageId).count()) === 1
-          && (await messageRow(page, g4MessageId).getAttribute('data-delivery')) === null,
-        'G4 polling refresh replaces optimistic sent row',
-        10_000,
-      );
-      assert.equal(await page.locator('article.chat-workspace__message', { hasText: g4Text }).count(), 1);
-      const g4SentSeen = await page.evaluate((text) => window.__s6SentSeen?.[text] ?? null, g4Text);
-      assert.deepEqual(g4SentSeen, { delivery: 'sent', metaText: '已发送' });
+      await messageRow(page, g4MessageId).waitFor();
+      assert.equal(await chatPage(page).getByText(g4Text, { exact: true }).count(), 1);
+      assert.equal(await messageRow(page, g4MessageId).locator('.chat-message__delivery').count(), 0);
       const g4History = await ipcCall(daemon.socketPath, 'conversations.history', {
         from: `user:${OWNER}`,
         conversationId: groupId,
@@ -405,16 +305,14 @@ test('real-daemon group list, polling isolation, messages, reply, and departed m
       });
       assert.equal(g4History.entries.some((entry) => entry.messageId === g4MessageId), true);
 
-      await messageRow(page, firstAnswer.messageId).locator('.chat-workspace__message-actions button', { hasText: '回复' }).click();
-      assert.equal(
-        (await page.locator('.chat-composer__context-text').innerText()).trim(),
-        `正在回复 ${nameA}：${firstText}`,
-      );
+      await messageRow(page, firstAnswer.messageId).getByRole('button', { name: /^回复：/ }).click();
+      const composerQuote = chatPage(page).getByRole('group', { name: `回复 ${nameA}`, exact: true });
+      assert.equal(await composerQuote.getByText(firstText, { exact: true }).count(), 1);
       const g5Text = `s6-g5-reply-${stamp}`;
       const g5PostIdx = net.posts.length;
       const g5ReceiptIdx = net.receipts.length;
       await sendFromComposer(page, g5Text);
-      await page.locator('article[data-author="user"]', { hasText: g5Text }).first().waitFor({ timeout: 15_000 });
+      await page.locator('li[data-author="me"]', { hasText: g5Text }).first().waitFor({ timeout: 15_000 });
       const g5Receipt = await waitForReceipt(
         net,
         g5ReceiptIdx,
@@ -426,16 +324,10 @@ test('real-daemon group list, polling isolation, messages, reply, and departed m
       assert.equal(g5Posts.length, 1);
       assert.equal(g5Posts[0].params.replyTo, firstAnswer.messageId);
       const g5MessageId = g5Receipt.body.result.messageId;
-      await waitFor(
-        async () => (await messageRow(page, g5MessageId).count()) === 1
-          && (await messageRow(page, g5MessageId).getAttribute('data-delivery')) === null,
-        'G5 polling refresh updates reply row',
-        10_000,
-      );
-      assert.equal(
-        (await messageRow(page, g5MessageId).locator('.chat-workspace__reply-ref').innerText()).trim(),
-        `回复 ${nameA}：${firstText}`,
-      );
+      const replyQuote = messageRow(page, g5MessageId).getByRole('button', { name: `查看原消息：${nameA}` });
+      await replyQuote.waitFor();
+      assert.equal(await replyQuote.getAttribute('data-quote-id'), firstAnswer.messageId);
+      assert.equal(await replyQuote.getByText(firstText, { exact: true }).count(), 1);
       const g5History = await ipcCall(daemon.socketPath, 'conversations.history', {
         from: `user:${OWNER}`,
         conversationId: groupId,
@@ -444,19 +336,17 @@ test('real-daemon group list, polling isolation, messages, reply, and departed m
       const g5Entry = g5History.entries.find((entry) => entry.messageId === g5MessageId);
       assert.equal(g5Entry?.replyTo?.messageId, firstAnswer.messageId);
 
-      const membershipRows = await page.locator('article[data-membership-event="true"]').count();
-      const membershipReplyButtons = await page.locator('article[data-membership-event="true"] .chat-workspace__message-actions button').count();
-      const normalRows = await page.locator('article.chat-workspace__message:not([data-membership-event])').count();
-      const normalReplyButtons = await page.locator('article.chat-workspace__message:not([data-membership-event]) .chat-workspace__message-actions button').count();
-      assert.equal(membershipRows, 3);
-      assert.equal(membershipReplyButtons, 0);
-      assert.equal(normalReplyButtons, normalRows);
+      const events = chatPage(page).locator('.chat-stream__event[data-message-id]');
+      const messages = chatPage(page).locator('li[data-author][data-message-id]');
+      assert.equal(await events.count(), 3);
+      assert.equal(await events.getByRole('button', { name: /^回复：/ }).count(), 0);
+      assert.equal(await messages.getByRole('button', { name: /^回复：/ }).count(), await messages.count());
 
       await openTargetChat(page, nameB);
       const oneToOneText = `s6-1to1-${stamp}`;
       const oneToOneReceiptIdx = net.receipts.length;
       await sendFromComposer(page, oneToOneText);
-      await page.locator('article[data-author="user"]', { hasText: oneToOneText }).first().waitFor({ timeout: 15_000 });
+      await page.locator('li[data-author="me"]', { hasText: oneToOneText }).first().waitFor({ timeout: 15_000 });
       await waitForReceipt(
         net,
         oneToOneReceiptIdx,
@@ -474,13 +364,10 @@ test('real-daemon group list, polling isolation, messages, reply, and departed m
       assert.equal(isoHistories.filter((entry) => entry.params?.conversationId !== groupId).length, 0);
       assert.ok(isoHistories.length >= 2 && isoHistories.length <= 5, `expected bounded group polls in 8s, got ${isoHistories.length}`);
       assertMinHistoryInterval(isoHistories, 1_800, 'G3 isolation polling');
-      assert.deepEqual(
-        [...new Set(isoPosts.map((entry) => entry.method))].filter((m) => m !== 'agent.list' && m !== 'conversations.history'),
-        [],
-      );
+      assert.equal(isoPosts.filter(entry => entry.method === 'conversations.list').length, 0);
 
       const backToBIdx = net.posts.length;
-      await page.locator(`button.chat-workspace__target[data-target-id="${rowB.uri}"]`).click();
+      await openTargetChat(page, nameB);
       await waitFor(
         () => net.posts.slice(backToBIdx).some(
           (entry) => entry.method === 'conversations.history' && entry.params?.conversationId !== groupId,
@@ -499,7 +386,7 @@ test('real-daemon group list, polling isolation, messages, reply, and departed m
       });
       await page.getByText(`你移除了 ${nameA}`, { exact: false }).waitFor({ timeout: 10_000 });
       assert.equal(
-        (await messageRow(page, firstAnswer.messageId).locator('.chat-workspace__author').innerText()).trim(),
+        (await messageRow(page, firstAnswer.messageId).locator('.chat-message__author').innerText()).trim(),
         nameA,
       );
 
@@ -510,15 +397,15 @@ test('real-daemon group list, polling isolation, messages, reply, and departed m
       await page.reload({ waitUntil: 'networkidle' });
       await page.locator(CONNECTED_READY).waitFor();
       await openChatPage(page);
-      await page.getByTestId('chat-layout').waitFor();
+      await chatPage(page).waitFor();
       await groupRow(page, groupId).click();
       await historyLoaded(page);
 
       assert.equal(
-        (await messageRow(page, firstAnswer.messageId).locator('.chat-workspace__author').innerText()).trim(),
+        (await messageRow(page, firstAnswer.messageId).locator('.chat-message__author').innerText()).trim(),
         nameA,
       );
-      const allAuthors = await page.locator('article.chat-workspace__message .chat-workspace__author').allInnerTexts();
+      const allAuthors = await page.locator('li.chat-message .chat-message__author').allInnerTexts();
       assert.equal(allAuthors.filter((text) => /^a\./.test(text.trim())).length, 0);
       const ipcHistoryAfter = await ipcCall(daemon.socketPath, 'conversations.history', {
         from: `user:${OWNER}`,
@@ -575,43 +462,41 @@ async function waitForPhoneScreen(page, home, label) {
 }
 
 async function backToPhoneHome(page) {
-  await page.locator('.app-back-bar').getByRole('button', { name: '返回', exact: true }).click();
+  await chatPage(page).getByRole('button', { name: '返回', exact: true }).click();
   await waitForPhoneScreen(page, true, 'the phone home screen after 返回');
-  assert.equal(await page.locator('.chat-workspace__heading h2').count(), 0, '返回 closes the open conversation');
+  assert.equal(await chatPage(page).getAttribute('data-chat-kind'), 'none', '返回 closes the open conversation');
 }
 
-async function assertCreateDialogKeyboard(page) {
-  const createButton = page.getByRole('button', { name: '新建群聊' });
-  assert.equal(await createButton.isVisible(), true);
+async function assertCreatePageKeyboard(page, firstMember) {
+  const sidebar = page.getByRole('navigation', { name: '侧栏', exact: true });
+  const createButton = sidebar.getByRole('button', { name: '新建', exact: true });
   await createButton.focus();
   await page.keyboard.press('Enter');
-  await page.getByRole('dialog').filter({ hasText: '新建群聊' }).waitFor();
-  const initialFocus = await page.evaluate(() => ({
-    tag: document.activeElement?.tagName ?? null,
-    inDialog: Boolean(document.activeElement?.closest('.ui-dialog')),
-  }));
-  assert.equal(initialFocus.inDialog, true);
-  assert.equal(initialFocus.tag, 'INPUT');
-
-  for (let step = 0; step < 8; step += 1) {
-    await page.keyboard.press('Tab');
-    const insideDialog = await page.evaluate(() => Boolean(document.activeElement?.closest('.ui-dialog')));
-    assert.equal(insideDialog, true, `Tab step ${step + 1} escaped .ui-dialog`);
-  }
-
-  await page.keyboard.press('Escape');
-  await waitFor(async () => (await page.getByRole('dialog').count()) === 0, 'create dialog closed by Escape', 5_000);
-  const afterEscape = await page.evaluate(() => ({
-    label: (document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent ?? '').trim(),
-    inDialog: Boolean(document.activeElement?.closest('.ui-dialog')),
-  }));
-  assert.equal(afterEscape.inDialog, false);
-  assert.equal(afterEscape.label, '新建群聊');
+  const menu = page.getByRole('menu', { name: '新建', exact: true });
+  const entry = menu.getByRole('menuitem', { name: '新建群聊', exact: true });
+  await entry.focus();
+  await page.keyboard.press('Enter');
+  const form = page.locator('[data-page="group-new"]');
+  await form.getByRole('heading', { name: '新建群聊', exact: true }).waitFor();
+  const title = form.getByRole('textbox', { name: '群聊名称', exact: true });
+  await title.focus();
+  await page.keyboard.type('键盘创建');
+  assert.equal(await title.inputValue(), '键盘创建');
+  const member = form.getByRole('switch', { name: `${firstMember} · Agent`, exact: true });
+  await member.focus();
+  await page.keyboard.press('Space');
+  assert.equal(await member.getAttribute('aria-checked'), 'true');
+  assert.equal(await form.getByRole('button', { name: '创建群聊', exact: true }).isEnabled(), true);
+  const back = form.getByRole('button', { name: '返回对话', exact: true });
+  await back.focus();
+  await page.keyboard.press('Enter');
+  await form.waitFor({ state: 'hidden' });
+  await openChatPage(page);
 }
 
-test('real-daemon create-group dialog keyboard accessibility: Enter, initial input focus, Tab trap, Escape focus return', { timeout: 300_000 }, async () => {
+test('real-daemon create-group page is operable by keyboard', { timeout: 300_000 }, async () => {
   if (!driverEnabled('daemon')) {
-    recordNotRun('actual-cli group-daemon-dialog-a11y', 'filtered by MOBE_ACCEPTANCE_DRIVERS');
+    recordNotRun('actual-cli group-daemon-create-keyboard', 'filtered by MOBE_ACCEPTANCE_DRIVERS');
     return;
   }
   await withRoot('mobe-gui-group-s6-dialog-', async (root) => {
@@ -629,7 +514,7 @@ test('real-daemon create-group dialog keyboard accessibility: Enter, initial inp
 
       await openChatApp(page, gui.handoffPath, gui.launchUrl);
       await groupRow(page, fixture.groupId).waitFor();
-      await assertCreateDialogKeyboard(page);
+      await assertCreatePageKeyboard(page, fixture.agentName);
 
       const overflow = await page.evaluate(() => ({
         scrollWidth: document.documentElement.scrollWidth,
@@ -643,7 +528,7 @@ test('real-daemon create-group dialog keyboard accessibility: Enter, initial inp
       await browser.close();
       browser = null;
       await terminateGuiAndCheck(gui, { daemon });
-      process.stdout.write(`PASS actual-cli group-daemon-dialog-a11y groupId=${fixture.groupId}\n`);
+      process.stdout.write(`PASS actual-cli group-daemon-create-keyboard groupId=${fixture.groupId}\n`);
     } finally {
       if (browser !== null) await browser.close().catch(() => undefined);
       if (gui !== null && gui.child.exitCode === null) await stopChild(gui.child);
@@ -687,7 +572,7 @@ test('real-daemon phone home at 390px: the sidebar is the home screen, a recent 
           shellPage: frame.getAttribute('data-shell-page'),
           sidebar: rect(sidebar),
           main: rect(main),
-          chatLayoutCount: document.querySelectorAll('[data-testid="chat-layout"]').length,
+          chatLayoutCount: document.querySelectorAll('section[data-page="chat"]').length,
           scrollWidth: document.documentElement.scrollWidth,
           innerWidth: window.innerWidth,
         };
@@ -696,7 +581,7 @@ test('real-daemon phone home at 390px: the sidebar is the home screen, a recent 
       assert.equal(home.home, true, 'the chat route without a conversation is the home screen on a phone');
       assert.equal(home.sidebar.visible, true);
       assert.equal(home.main.visible, false, 'the main area is hidden on the home screen');
-      assert.equal(home.chatLayoutCount, 1, 'the old chat page stays mounted');
+      assert.equal(home.chatLayoutCount, 1, 'the shared chat page stays mounted');
       assert.ok(Math.abs(home.sidebar.width - 390) <= 1, `the sidebar fills the width: ${JSON.stringify(home.sidebar)}`);
       assert.ok(home.scrollWidth <= home.innerWidth, `expected no horizontal overflow, got ${JSON.stringify(home)}`);
 
@@ -704,8 +589,7 @@ test('real-daemon phone home at 390px: the sidebar is the home screen, a recent 
       const menu = page.getByRole('menu', { name: '新建' });
       await menu.waitFor();
       const entries = await menu.getByRole('menuitem').evaluateAll((nodes) => nodes.map((node) => node.textContent?.trim() ?? ''));
-      assert.equal(entries.length, 2, `the ＋ menu offers every entry over the real daemon: ${JSON.stringify(entries)}`);
-      for (const entry of ['通讯录', '邀请成员']) {
+      for (const entry of ['新对话', '新建群聊', '通讯录', '邀请成员']) {
         assert.equal(entries.some((label) => label.startsWith(entry)), true, `the ＋ menu offers ${entry}: ${JSON.stringify(entries)}`);
       }
       const menuBox = await menu.boundingBox();
@@ -723,7 +607,7 @@ test('real-daemon phone home at 390px: the sidebar is the home screen, a recent 
       await waitForPhoneScreen(page, false, 'a conversation screen after opening a recent row');
       const opened = await phoneFrame(page);
       assert.deepEqual(opened, { home: false, shellPage: 'chat', mainVisible: true }, 'a recent row opens its conversation');
-      await page.locator('.chat-workspace__heading h2', { hasText: fixture.title }).waitFor();
+      await chatPage(page).getByRole('heading', { name: fixture.title, exact: true }).waitFor();
       await waitFor(async () => net.posts.slice(historyFrom).some((entry) => entry.method === 'conversations.history'
         && entry.params?.conversationId === fixture.groupId), 'the group history read on open', 10_000);
       await backToPhoneHome(page);
@@ -732,7 +616,7 @@ test('real-daemon phone home at 390px: the sidebar is the home screen, a recent 
       await waitForPhoneScreen(page, false, 'a conversation screen after 开始对话');
       assert.deepEqual(await phoneFrame(page), { home: false, shellPage: 'chat', mainVisible: true },
         '开始对话 opens the conversation on a phone');
-      await page.locator('.chat-workspace__heading h2', { hasText: fixture.agentName }).waitFor();
+      await chatPage(page).getByRole('heading', { name: fixture.agentName, exact: true }).waitFor();
       await backToPhoneHome(page);
 
       assert.deepEqual(net.pageErrors, []);

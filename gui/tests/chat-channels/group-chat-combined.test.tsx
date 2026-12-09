@@ -41,7 +41,7 @@ function PanelSlot({
     canChangeAvatar: false,
     navigate: vi.fn(),
     openPanel: (next) => { if (!next) onClose(); },
-    toast: vi.fn(),
+    notify: vi.fn(),
   });
   return <GroupPanel {...view} />;
 }

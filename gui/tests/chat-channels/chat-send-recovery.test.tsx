@@ -2,11 +2,10 @@
  * Decision record (P1 layer G, 2026-12-09):
  * - Direct-chat send, key storage failure, refresh recovery and non-canonical target refusal driven through
  *   `capabilities.chatSend` + `capabilities.chatSession.actor` on `useChatController` + `ChatView`.
- * - Gaps tracked via `it.todo`: clearing and fencing the tab-local operation key when `chatSession.actor` changes
- *   (no controller or hook currently calls `chatSend.clear('identity-change')` after `SingleAgentChatSend` was removed).
+ * - The tab-local recovery key and in-flight receipts follow the trusted session scope.
  * - jsdom evidence with hand-written ports only; it proves neither a real daemon nor a browser.
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createWebGuiCapabilities, type GuiCapabilities } from '../../src/app/capabilities';
 import { ChatView, useChatController } from '../../src/features/chat';
 import {
@@ -184,11 +183,58 @@ it('keeps an unknown recovery key, offers manual lookup and never resends', asyn
   expect(values.get(CHAT_SEND_OPERATION_KEY_NAME)).toBe('k'.repeat(43));
 });
 
-it.todo('clears the pending key when the authenticated identity changes');
+it('clears the previous identity key before a remounted chat can look it up', async () => {
+  const { storage, values } = memoryStorage({ [CHAT_SEND_OPERATION_KEY_NAME]: 'k'.repeat(43) });
+  const old = frozenPort(async (params) => acceptedSend(params));
+  const next = frozenPort(async (params) => acceptedSend(params));
+  const oldCapabilities = buildCapabilities({ chatSend: createChatSendApi(old.port, { storage }) });
+  const newCapabilities = buildCapabilities({ actor: 'user:other', chatSend: createChatSendApi(next.port, { storage }) });
+  const original = render(<Harness capabilities={oldCapabilities} route={{ conversationId: DOCUMENT }} />);
+  await screen.findByRole('button', { name: '查询原消息结果' });
+  original.unmount();
 
-it.todo('ignores a prior identity lookup that resolves after identity change');
+  render(<Harness capabilities={newCapabilities} route={{ conversationId: DOCUMENT }} />);
+  await screen.findByRole('textbox', { name: '发消息' });
+  expect(values.has(CHAT_SEND_OPERATION_KEY_NAME)).toBe(false);
+  expect(next.calls).toEqual([]);
+  expect(screen.queryByRole('button', { name: '查询原消息结果' })).not.toBeInTheDocument();
+});
 
-it.todo('ignores a prior identity send result after identity change');
+function deferredResponse() {
+  let resolve!: (value: unknown) => void;
+  const promise = new Promise<unknown>(complete => { resolve = complete; });
+  return { promise, resolve };
+}
+
+it.each(['lookup', 'send'] as const)('fences a previous identity %s receipt from the new tab operation', async (kind) => {
+  const key = 'A'.repeat(43);
+  const { storage, values } = memoryStorage(kind === 'lookup' ? { [CHAT_SEND_OPERATION_KEY_NAME]: key } : {});
+  const delayed = deferredResponse();
+  const old = frozenPort(() => delayed.promise, () => delayed.promise);
+  const next = frozenPort(async () => { throw new Error('connection lost after dispatch'); });
+  const randomBytes = () => new Uint8Array(32);
+  const oldCapabilities = buildCapabilities({ chatSend: createChatSendApi(old.port, { storage, randomBytes }) });
+  const newCapabilities = buildCapabilities({ actor: 'user:other', chatSend: createChatSendApi(next.port, { storage, randomBytes }) });
+  const navigate = vi.fn();
+  const view = render(<Harness capabilities={oldCapabilities} route={{ conversationId: DOCUMENT }} navigate={navigate} />);
+  if (kind === 'send') await typeAndSend('previous identity message');
+  await waitFor(() => expect(old.calls).toHaveLength(1));
+
+  view.rerender(<Harness capabilities={newCapabilities} route={{ conversationId: DOCUMENT }} navigate={navigate} />);
+  await typeAndSend('new identity message');
+  await waitFor(() => expect(next.calls.map(call => call.method)).toEqual(['message.send']));
+  expect(values.get(CHAT_SEND_OPERATION_KEY_NAME)).toBe(key);
+  navigate.mockClear();
+  await act(async () => {
+    delayed.resolve(kind === 'lookup'
+      ? { status: 'accepted', commandId: key, conversationId: RECOVERED_CONVERSATION, messageId: 'previous-message' }
+      : acceptedSend(old.calls[0].params as ChatSendParams));
+  });
+  expect(navigate).not.toHaveBeenCalled();
+  expect(values.get(CHAT_SEND_OPERATION_KEY_NAME)).toBe(key);
+  expect(screen.queryByText('previous identity message')).not.toBeInTheDocument();
+  expect(screen.getByRole('textbox', { name: '发消息' })).toHaveValue('new identity message');
+});
 
 it('refuses a non-canonical agent target without dispatching', async () => {
   const { storage, values } = memoryStorage();

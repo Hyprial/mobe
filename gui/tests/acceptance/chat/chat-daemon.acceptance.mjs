@@ -21,14 +21,14 @@
  * - Test 3 stops the daemon with `SIGTERM` (`stopChild`), verifies polling
  *   failure preserves loaded messages, unlinks stale `daemon.sock`, restarts
  *   daemon on the same root (`prepareHome: false, skipFirstRun: false`), and
- *   verifies manual `刷新消息` clears the error with 0 post-restart 5xx errors.
+ *   verifies history resumes with 0 post-restart 5xx errors.
  */
 
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import { launchBrowser, openChatPage, openContacts } from '../support/browser.mjs';
+import { launchBrowser, openChatPage, chatPage, openTargetChat, recentConversation } from '../support/browser.mjs';
 import {
   startActualGui,
   stopChild,
@@ -73,25 +73,15 @@ function attachRecorder(page, origin) {
       params,
     });
   });
-  page.on('response', (response) => {
+  page.on('response', async (response) => {
     const url = new URL(response.url());
     if (url.origin !== origin || !url.pathname.startsWith('/daemon/request/')) return;
     const requestAtMs = requestTimes.get(response.request()) ?? Date.now();
-    receipts.push(
-      response.json().then((body) => ({
-        atMs: Date.now(),
-        requestAtMs,
-        method: decodeURIComponent(url.pathname.slice('/daemon/request/'.length)),
-        status: response.status(),
-        body,
-      })).catch(() => ({
-        atMs: Date.now(),
-        requestAtMs,
-        method: decodeURIComponent(url.pathname.slice('/daemon/request/'.length)),
-        status: response.status(),
-        body: null,
-      })),
-    );
+    const body = await response.json().catch(() => null);
+    receipts.push({
+      requestAtMs, method: decodeURIComponent(url.pathname.slice('/daemon/request/'.length)),
+      status: response.status(), body,
+    });
   });
   return { posts, receipts, pageErrors };
 }
@@ -101,7 +91,7 @@ async function openChatApp(page, handoffPath, launchUrl) {
   await page.locator(CONNECTED_READY).waitFor();
   await waitFor(async () => !(await exists(handoffPath)), 'consumed handoff removal', 10_000);
   await openChatPage(page);
-  await page.getByTestId('chat-layout').waitFor();
+  await chatPage(page).waitFor();
 }
 
 async function createAgent(socketPath, name) {
@@ -139,22 +129,9 @@ async function documentIdOf(socketPath, agentAddress, conversationId) {
   return head?.conversationId ?? null;
 }
 
-async function openTargetChat(page, name) {
-  await openContacts(page);
-  const breadcrumb = page.getByRole('link', { name: 'Agent', exact: true });
-  if (await breadcrumb.count()) await breadcrumb.first().click();
-  await page.getByText(name, { exact: true }).first().click();
-  await page.getByRole('button', { name: '开始对话' }).click();
-  await page.getByTestId('chat-layout').waitFor();
-}
-
 async function sendMessage(page, text) {
-  await page.locator('.chat-composer__input').fill(text);
+  await chatPage(page).getByRole('textbox', { name: '发消息', exact: true }).fill(text);
   await page.getByRole('button', { name: '发送' }).click();
-}
-
-async function settledReceipts(net) {
-  return (await Promise.all(net.receipts)).filter(Boolean);
 }
 
 test('real-daemon 1:1 chat happy path, reply, sender label, polling rate, and messageId parity', { timeout: 300_000 }, async () => {
@@ -168,7 +145,7 @@ test('real-daemon 1:1 chat happy path, reply, sender label, polling rate, and me
     let browser = null;
     try {
       await prepareRoot(root);
-      daemon = await startRealDaemon(root);
+      daemon = await startRealDaemon(root, { bindAccount: true });
       const unique = `s5-agent-${process.pid}-${Date.now()}`;
       await createAgent(daemon.socketPath, unique);
       const agent = await agentUri(daemon.socketPath, unique);
@@ -180,7 +157,7 @@ test('real-daemon 1:1 chat happy path, reply, sender label, polling rate, and me
 
       await openChatApp(page, gui.handoffPath, gui.launchUrl);
       await openTargetChat(page, unique);
-      await page.getByText('还没有会话；发送第一条消息后会开始新会话。').waitFor();
+      await chatPage(page).and(page.locator('[data-chat-status="empty"]')).waitFor();
 
       const firstText = `s5-first-${Date.now()}`;
       await sendMessage(page, firstText);
@@ -193,8 +170,8 @@ test('real-daemon 1:1 chat happy path, reply, sender label, polling rate, and me
       assert.equal(Object.hasOwn(firstSendPost.params ?? {}, 'conversationId'), false);
 
       let sendAnswer = null;
-      await waitFor(async () => {
-        const resolved = await settledReceipts(net);
+      await waitFor(() => {
+        const resolved = net.receipts;
         sendAnswer = resolved.find((entry) => entry.method === 'message.send' && entry.body?.ok === true);
         return sendAnswer !== undefined;
       }, 'first message.send response', 20_000);
@@ -204,8 +181,8 @@ test('real-daemon 1:1 chat happy path, reply, sender label, polling rate, and me
       assert.ok(adoptedId.length > 0);
       assert.equal(typeof sentMessageId, 'string');
 
-      await page.locator(`article[data-message-id="${sentMessageId}"]:not([data-delivery="sent"])`).waitFor({ timeout: 20_000 });
-      assert.equal(await page.locator('article', { hasText: firstText }).count(), 1);
+      await page.locator(`li[data-message-id="${sentMessageId}"]`).waitFor({ timeout: 20_000 });
+      assert.equal(await chatPage(page).locator('li[data-message-id]', { hasText: firstText }).count(), 1);
       assert.equal(await page.getByText('已发送').count(), 0);
       assert.equal(await page.getByText('历史尚未读取，这里只显示你刚发送的消息。').count(), 0);
 
@@ -229,9 +206,12 @@ test('real-daemon 1:1 chat happy path, reply, sender label, polling rate, and me
       );
 
       const replyText = `s5-reply-${Date.now()}`;
-      const reply = await sendAs(daemon.socketPath, agent, `user:${OWNER}`, replyText);
-      await page.locator('article[data-author="assistant"]', { hasText: replyText }).waitFor({ timeout: 15_000 });
-      const resolvedAfterReply = await settledReceipts(net);
+      const { targets } = await ipcCall(daemon.socketPath, 'targets', { kind: 'user' });
+      const inbox = targets.find(target => target.status === 'local-inbox');
+      assert.ok(inbox?.targetUri, 'the isolated daemon advertises a canonical local inbox');
+      const reply = await sendAs(daemon.socketPath, agent, inbox.targetUri, replyText, adoptedId);
+      await page.locator('li[data-author="other"]', { hasText: replyText }).waitFor({ timeout: 15_000 });
+      const resolvedAfterReply = net.receipts;
       const replyEntry = resolvedAfterReply
         .flatMap((entry) => (entry.method === 'conversations.history' ? (entry.body?.result?.entries ?? []) : []))
         .find((entry) => entry.messageId === reply.messageId);
@@ -241,15 +221,15 @@ test('real-daemon 1:1 chat happy path, reply, sender label, polling rate, and me
       const secondText = `s5-second-${Date.now()}`;
       const sendCountBefore = net.posts.filter((entry) => entry.method === 'message.send').length;
       await sendMessage(page, secondText);
-      await page.locator('article[data-author="user"]', { hasText: secondText }).first().waitFor({ timeout: 20_000 });
+      await page.locator('li[data-author="me"]', { hasText: secondText }).first().waitFor({ timeout: 20_000 });
       const secondSendPost = net.posts.filter((entry) => entry.method === 'message.send')[sendCountBefore];
       assert.equal(secondSendPost?.params?.conversationId, adoptedId);
 
-      const ownRow = page.locator(`article[data-message-id="${sentMessageId}"]`);
-      assert.equal(await ownRow.getAttribute('data-author'), 'user');
-      assert.equal((await ownRow.locator('.chat-workspace__author').innerText()).trim(), '你');
-      const replyAuthor = await page.locator(`article[data-message-id="${reply.messageId}"] .chat-workspace__author`).innerText();
-      assert.equal(replyAuthor.trim(), unique);
+      const ownRow = chatPage(page).locator(`li[data-message-id="${sentMessageId}"]`);
+      assert.equal(await ownRow.getAttribute('data-author'), 'me');
+      const replyRow = chatPage(page).locator(`li[data-message-id="${reply.messageId}"]`);
+      assert.equal(await replyRow.getAttribute('data-author'), 'other');
+      assert.equal(await chatPage(page).getByRole('heading', { name: unique, exact: true }).count(), 1);
 
       const rateFrom = Date.now();
       await delay(12_000);
@@ -296,20 +276,19 @@ test('real-daemon 1:1 chat recovers dropped message.send response and handles le
       await createAgent(daemon.upstreamPath, unique);
       await createAgent(daemon.upstreamPath, other);
       const uniqueUri = await agentUri(daemon.upstreamPath, unique);
-      const otherUri = await agentUri(daemon.upstreamPath, other);
 
       gui = await startActualGui({ root, driver: 'daemon', ttlMs: 300_000 });
       browser = await launchBrowser();
       const page = await browser.newPage({ viewport: { width: 1366, height: 900 } });
       page.setDefaultTimeout(20_000);
       const net = attachRecorder(page, gui.origin);
-      const activeHeading = async () => (await page.locator('.chat-workspace__heading h2').innerText()).trim();
+      const activeHeading = async () => (await chatPage(page).getByRole('heading', { level: 1 }).innerText()).trim();
 
       await openChatApp(page, gui.handoffPath, gui.launchUrl);
       await openTargetChat(page, other);
-      await page.getByText('还没有会话；发送第一条消息后会开始新会话。').waitFor();
+      await chatPage(page).and(page.locator('[data-chat-status="empty"]')).waitFor();
       await openTargetChat(page, unique);
-      await page.getByText('还没有会话；发送第一条消息后会开始新会话。').waitFor();
+      await chatPage(page).and(page.locator('[data-chat-status="empty"]')).waitFor();
 
       await sendMessage(page, `s5-drop-${Date.now()}`);
       await page.getByText('发送结果未知；不会自动重发，可用该操作键手动查询。').waitFor({ timeout: 20_000 });
@@ -317,28 +296,32 @@ test('real-daemon 1:1 chat recovers dropped message.send response and handles le
       assert.equal(daemon.proxy.dropped.length, 1);
       assert.equal(daemon.proxy.dropped[0].method, 'message.send');
 
-      await page.locator(`button.chat-workspace__target[data-target-id="${otherUri}"]`).click();
-      await page.getByText('还没有会话；发送第一条消息后会开始新会话。').waitFor();
+      await openTargetChat(page, other);
+      await chatPage(page).and(page.locator('[data-chat-status="empty"]')).waitFor();
       assert.equal(await activeHeading(), other);
       assert.equal(await page.getByRole('button', { name: '查询原消息结果' }).count(), 1);
       assert.equal(net.posts.filter((entry) => entry.method === 'message.send.key_lookup').length, 0);
 
-      await page.getByRole('button', { name: '查询原消息结果' }).click();
+      await chatPage(page).getByRole('textbox', { name: '发消息', exact: true }).fill('an unsent draft');
+      const send = chatPage(page).getByRole('button', { name: '发送', exact: true });
+      assert.equal(await send.isDisabled(), true);
+      await openTargetChat(page, unique);
+      await chatPage(page).getByRole('button', { name: '查询原消息结果' }).click();
       let lookupReceipt = null;
-      await waitFor(async () => {
-        const resolved = await settledReceipts(net);
+      await waitFor(() => {
+        const resolved = net.receipts;
         lookupReceipt = resolved.find(
           (entry) => entry.method === 'message.send.key_lookup' && entry.body?.result?.status === 'accepted',
         );
         return lookupReceipt !== undefined;
       }, 'accepted key_lookup response', 20_000);
       assert.equal(lookupReceipt.body.result.status, 'accepted');
-      await page.locator('article[data-author="user"]').first().waitFor({ timeout: 20_000 });
+      await page.locator('li[data-author="me"]').first().waitFor({ timeout: 20_000 });
       assert.equal(await activeHeading(), unique);
 
-      await page.locator(`button.chat-workspace__target[data-target-id="${otherUri}"]`).click();
-      await page.getByText('还没有会话；发送第一条消息后会开始新会话。').waitFor();
-      assert.equal(await page.locator('article.chat-workspace__message').count(), 0);
+      await openTargetChat(page, other);
+      await chatPage(page).and(page.locator('[data-chat-status="empty"]')).waitFor();
+      assert.equal(await page.locator('li.chat-message').count(), 0);
 
       const legacyId = `legacy-conv-s5-${stamp}`;
       const legacyText1 = `s5-legacy-1-${Date.now()}`;
@@ -351,39 +334,21 @@ test('real-daemon 1:1 chat recovers dropped message.send response and handles le
         );
       }, 'legacy conversation head in conversations.list', 20_000);
 
-      await openTargetChat(page, unique);
-      const trigger = page.locator('#chat-conversation');
-      await trigger.waitFor({ timeout: 20_000 });
-      await trigger.click();
-      const options = page.getByRole('option');
-      const optionCount = await options.count();
-      assert.ok(optionCount >= 2, `expected >= 2 conversation options, got ${optionCount}`);
-
-      let foundLegacy = false;
-      for (let index = 0; index < optionCount; index += 1) {
-        await options.nth(index).click();
-        const found = await page.locator('article[data-author="user"]', { hasText: legacyText1 })
-          .waitFor({ timeout: 8_000 })
-          .then(() => true)
-          .catch(() => false);
-        if (found) {
-          foundLegacy = true;
-          break;
-        }
-        await trigger.click();
-      }
-      assert.equal(foundLegacy, true, 'must locate and read the legacy conversation');
+      const legacyDocument = await documentIdOf(daemon.upstreamPath, uniqueUri, legacyId);
+      assert.ok(legacyDocument, 'a legacy conversation has a document id');
+      await page.reload({ waitUntil: 'networkidle' });
+      await openChatPage(page);
+      await recentConversation(page, legacyDocument).click();
+      await chatPage(page).locator('li[data-author="me"]', { hasText: legacyText1 }).waitFor();
 
       const legacyText2 = `s5-legacy-2-${Date.now()}`;
       const sendsBeforeLegacy = net.posts.filter((entry) => entry.method === 'message.send').length;
       await sendMessage(page, legacyText2);
-      await page.locator('article[data-author="user"]', { hasText: legacyText2 }).first().waitFor({ timeout: 20_000 });
+      await page.locator('li[data-author="me"]', { hasText: legacyText2 }).first().waitFor({ timeout: 20_000 });
       const legacySendPost = net.posts.filter((entry) => entry.method === 'message.send')[sendsBeforeLegacy];
-      const legacySendReceipt = (await settledReceipts(net))
-        .filter((entry) => entry.method === 'message.send')
-        .at(-1);
+      await waitFor(() => net.receipts.some(entry => entry.method === 'message.send'
+        && entry.body?.result?.conversationId === legacyId), 'accepted legacy-thread send', 20_000);
       assert.equal(legacySendPost?.params?.conversationId, legacyId);
-      assert.equal(legacySendReceipt?.body?.result?.conversationId, legacyId);
 
       assert.deepEqual(net.pageErrors, []);
       await browser.close();
@@ -421,23 +386,25 @@ test('real-daemon 1:1 chat survives daemon SIGTERM stop and recovers cleanly aft
 
       await openChatApp(page, gui.handoffPath, gui.launchUrl);
       await openTargetChat(page, unique);
-      await page.getByText('还没有会话；发送第一条消息后会开始新会话。').waitFor();
+      await chatPage(page).and(page.locator('[data-chat-status="empty"]')).waitFor();
 
       const firstText = `s5-before-stop-${Date.now()}`;
       await sendMessage(page, firstText);
-      await page.locator('article[data-author="user"]:not([data-delivery="sent"])', { hasText: firstText })
+      await page.locator('li[data-author="me"]', { hasText: firstText })
         .waitFor({ timeout: 20_000 });
+      await waitFor(async () => net.receipts.some(entry => entry.method === 'conversations.history'
+        && entry.body?.result?.entries?.some(row => row.message === firstText)), 'recorded message before daemon stop', 20_000);
       assert.equal(await page.getByText('已发送').count(), 0);
 
       await stopChild(daemon.child);
       await waitFor(
         async () => (await page.getByText('消息更新失败', { exact: false }).count()) > 0
-          || (await page.getByText('历史消息加载失败', { exact: false }).count()) > 0,
+          || (await page.getByText('历史消息读取失败', { exact: false }).count()) > 0,
         'polling failure notice after daemon stop',
         30_000,
       );
       assert.ok(
-        (await page.locator('article.chat-workspace__message').count()) >= 1,
+        (await page.locator('li.chat-message').count()) >= 1,
         'already-loaded messages must remain visible while daemon is stopped',
       );
 
@@ -446,21 +413,20 @@ test('real-daemon 1:1 chat survives daemon SIGTERM stop and recovers cleanly aft
       const restartAt = Date.now();
       await delay(2_000);
 
-      let recovered = false;
-      for (let attempt = 0; attempt < 2 && !recovered; attempt += 1) {
-        await page.getByRole('button', { name: '刷新消息' }).click();
-        recovered = await waitFor(
-          async () => (await page.getByText('消息更新失败', { exact: false }).count()) === 0
-            && (await page.getByText('历史消息加载失败', { exact: false }).count()) === 0
-            && (await page.locator('article[data-author="user"]').count()) >= 1,
-          'recovered message view after daemon restart',
-          20_000,
-        ).then(() => true).catch(() => false);
-      }
-      assert.equal(recovered, true, 'chat must recover cleanly after daemon restart');
+      const retry = chatPage(page).getByRole('button', { name: '重试', exact: true });
+      if (await retry.isVisible()) await retry.click();
+      await waitFor(
+        async () => (await page.getByText('消息更新失败', { exact: false }).count()) === 0
+          && (await page.getByText('历史消息读取失败', { exact: false }).count()) === 0
+          && (await chatPage(page).getByText(firstText, { exact: true }).count()) === 1
+          && net.receipts.some(entry => entry.requestAtMs >= restartAt
+            && entry.method === 'conversations.history' && entry.body?.ok === true),
+        'recorded messages and history polling recover after daemon restart',
+        20_000,
+      );
 
       await delay(500);
-      const settled = await settledReceipts(net);
+      const settled = net.receipts;
       const afterRestart = settled.filter((entry) => entry.requestAtMs >= restartAt);
       assert.ok(afterRestart.length >= 1, 'expected settled responses after restart');
       const serverErrors = afterRestart.filter((entry) => entry.status >= 500);

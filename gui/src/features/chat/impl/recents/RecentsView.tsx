@@ -27,10 +27,11 @@ export function RecentsView({ model, actions }: { readonly model: RecentsViewMod
   if (model.status === 'loading') {
     return <div className="recents" data-recents="loading"><LoadingState title="正在读取对话" /></div>;
   }
-  if (model.status === 'error') {
+  if (model.status === 'error' || model.status === 'unconfirmed') {
     return (
-      <div className="recents" data-recents="error">
-        <ErrorState title="对话列表读取失败" message={model.error ?? '对话目录暂时读不到。'}
+      <div className="recents" data-recents={model.status}>
+        <ErrorState title={model.status === 'unconfirmed' ? '对话列表尚未确认' : '对话列表读取失败'}
+          message={model.error ?? '对话目录暂时读不到。'}
           retryable={actions.onRetry !== undefined} onRetry={actions.onRetry} />
       </div>
     );

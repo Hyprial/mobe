@@ -36,10 +36,10 @@ import {
   EMPTY_GROUP_CHAT_SNAPSHOT,
   EMPTY_GROUP_SEND_SNAPSHOT,
   GROUP_POST_UNKNOWN_NOTICE,
+  GroupSendController,
   historyNotice,
   mergeGroupDisplayedMessages,
   useGroupChat,
-  useGroupSend,
   type ConnectedChatController,
   type ConnectedChatPort,
   type ConnectedChatSnapshot,
@@ -66,6 +66,32 @@ import { useReadMarker } from './use-read-marker';
 import { useTargetConversation } from './use-target-conversation';
 
 type Reporter = NonNullable<ConnectedChatPort['reportUnavailable']>;
+
+interface GroupSender {
+  readonly controller: GroupSendController;
+  port: GroupSendPort;
+}
+
+const GROUP_SENDERS = new WeakMap<GuiCapabilities, GroupSender>();
+
+function groupSender(capabilities: GuiCapabilities, port: GroupSendPort | undefined): GroupSendController | null {
+  if (!port) return null;
+  const cached = GROUP_SENDERS.get(capabilities);
+  if (cached) {
+    cached.port = port;
+    return cached.controller;
+  }
+  const entry: GroupSender = {
+    port,
+    controller: new GroupSendController({
+      ...port,
+      reportUnavailable: (subject, detail) => entry.port.reportUnavailable?.(subject, detail),
+      resolveMemberName: (groupId, memberId) => entry.port.resolveMemberName?.(groupId, memberId) ?? memberId,
+    }),
+  };
+  GROUP_SENDERS.set(capabilities, entry);
+  return entry.controller;
+}
 
 export interface ChatControllerInput {
   readonly capabilities: GuiCapabilities;
@@ -174,7 +200,7 @@ function useChatProjection({
       resolveMemberName: (groupId, memberId) => groupChat.current?.resolveMemberName(groupId, memberId) ?? memberId,
     } : undefined
   ), [capabilities.groupPost, reportUnavailable, identity]);
-  const groupSend = useGroupSend(groupSendPort);
+  const groupSend = groupSender(capabilities, groupSendPort);
   const groupSendState = useSyncExternalStore(
     groupSend?.subscribe ?? noSubscription,
     groupSend?.getSnapshot ?? (() => EMPTY_GROUP_SEND_SNAPSHOT),
@@ -359,6 +385,7 @@ function useChatProjection({
       : {
         status: directEntry.historyStatus,
         error: directEntry.historyError,
+        stale: directEntry.historyStatus === 'ready' && directEntry.historyError !== undefined,
         messages: directEntry.messages,
         canLoadOlder: Boolean(directEntry.nextCursor),
         loadingOlder: directEntry.loadingMore === true,

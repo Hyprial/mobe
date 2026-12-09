@@ -55,6 +55,7 @@ export function GroupNewView({ model, actions }: GroupNewViewProps) {
                     ? { label: '重试', onClick: actions.onRetryCreate, disabled: model.busy }
                     : undefined}
                   onDismiss={actions.onDismissCreate}
+                  dismissLabel="放弃"
                 >
                   {model.unknown.message}
                 </Notice>

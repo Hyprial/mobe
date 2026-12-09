@@ -137,7 +137,7 @@ export async function prepareRoot(root) {
   }
 }
 
-export async function prepareDaemonHome(root) {
+export async function prepareDaemonHome(root, { bindAccount = false } = {}) {
   await run(
     PYTHON,
     [
@@ -145,6 +145,7 @@ export async function prepareDaemonHome(root) {
       '--home', join(root, 'home'),
       '--state-dir', join(root, 'state'),
       '--owner', OWNER,
+      ...(bindAccount ? ['--bind-account'] : []),
       '--json',
     ],
     { cwd: REPO_ROOT, env: cleanEnvironment(root) },

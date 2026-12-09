@@ -61,6 +61,7 @@ export interface SystemEventModel {
   readonly kind: 'event';
   readonly id: string;
   readonly text: string;
+  readonly bodyNotRecorded?: true;
 }
 
 export type ChatItem = MessageItemModel | TimeSeparatorModel | SystemEventModel;
@@ -202,7 +203,8 @@ export function chatItems(messages: readonly ConversationMessage[], context: Cha
     }
     if (atMs !== null) lastAtMs = atMs;
     if (message.membershipEvent || message.author === 'system') {
-      items.push({ kind: 'event', id: message.id, text: message.text });
+      items.push({ kind: 'event', id: message.id, text: message.text,
+        ...(message.bodyNotRecorded ? { bodyNotRecorded: true } : {}) });
       lastAuthor = null;
       continue;
     }
@@ -224,7 +226,7 @@ export function chatItems(messages: readonly ConversationMessage[], context: Cha
       mentions: message.mentions ?? [],
       quote: message.replyTo ? { ...message.replyTo,
         ...(quotedRecap ? { authorName: `${context.peerName} · Recap` } : {}) } : null,
-      delivery: deliveryOf(message),
+      delivery: mine ? deliveryOf(message) : null,
       bodyNotRecorded: !recap && message.bodyNotRecorded === true,
       replyLabel: replyLabel(text),
       ...(recap ? { recap } : {}),

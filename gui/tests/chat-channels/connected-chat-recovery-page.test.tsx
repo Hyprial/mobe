@@ -4,8 +4,8 @@
  *   stays actionable on the landing route and across target switches with key lookup and explicit abandon only,
  *   never auto-resends, preserves drafts after abandon, keeps late lookup results bound to their owning target,
  *   and offers one retry when the chat target directory fails to load.
- * - Gaps tracked via `it.todo`: focus restoration after abandoning the recovery key and disabling the send button
- *   visually while a recovery key is unsettled.
+ * - An unsettled key disables sending, including submission with Enter. Focus restoration after abandon remains
+ *   an `it.todo`.
  * - jsdom evidence with hand-written ports only; it proves neither a real daemon nor a browser.
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -144,11 +144,12 @@ it('states the unknown outcome once and keeps it actionable without resending', 
   expect(screen.getAllByText('发送结果未知；不会自动重发，可用该操作键手动查询。')).toHaveLength(1);
   expect(screen.getByRole('button', { name: '查询原消息结果' })).toBeEnabled();
   expect(screen.getByRole('button', { name: '放弃该操作键' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: '发送' })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: '发送' }));
+  fireEvent.keyDown(box, { key: 'Enter' });
   await waitFor(() => expect(sent).toHaveLength(1));
+  expect(box).toHaveValue('hello');
 });
-
-it.todo('disables the composer send button while a tab-local recovery key is unsettled');
 
 it('offers one retry for a failed chat directory read instead of a dead page', async () => {
   let attempts = 0;

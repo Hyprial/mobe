@@ -146,7 +146,9 @@ class RecapSession {
       }
     } catch (error) {
       const method = methodRefusal(error);
-      if (error instanceof DomainError && error.code === 'RECAP_NOT_READY') {
+      if (!method && error instanceof ClientError && (error.dispatch === 'unknown' || error.code === 'DAEMON_UNAVAILABLE')) {
+        this.summary = { phase: 'unknown', key };
+      } else if (error instanceof DomainError && error.code === 'RECAP_NOT_READY') {
         this.summary = null;
         this.status = null;
         this.summaryNotice = summarizeReason((error.data as { reason?: unknown } | null)?.reason);

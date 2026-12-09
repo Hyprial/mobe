@@ -5,7 +5,7 @@
  */
 import { useSyncExternalStore } from 'react';
 import { ClientError, DomainError, methodRefusal } from '../../../../client';
-import type { UnavailableDetail } from '../../../../components/notifications';
+import type { Notify, UnavailableDetail } from '../../../../components/notifications';
 import { createGroupIdempotencyKey } from '../../../chat-channels';
 import { validateGroupTitle } from '../new/new-view-model';
 import type { ConversationPorts } from '../ports';
@@ -44,13 +44,13 @@ class TitleEdit {
 
   clearError = () => { if (this.state.error) this.set({ error: null }); };
 
-  async save(title: string, reconfirm: boolean, report: Report, toast: (copy: string) => void): Promise<boolean> {
+  async save(title: string, reconfirm: boolean, report: Report, notify: Notify): Promise<boolean> {
     if (this.state.phase === 'busy' || reconfirm !== (this.state.phase === 'unknown')) return false;
     let intent = this.state.intent;
     if (!intent) {
       const valid = validateGroupTitle(title);
       if (!valid.ok) {
-        toast(valid.error.toast);
+        notify({ tone: 'warning', text: valid.error.toast });
         return false;
       }
       try {
@@ -71,7 +71,9 @@ class TitleEdit {
       this.set({ phase: 'unknown' });
     } catch (error) {
       const unavailable = methodRefusal(error);
-      if (unavailable || (error instanceof ClientError && error.dispatch === 'not-dispatched')) {
+      if (!unavailable && error instanceof ClientError && (error.dispatch === 'unknown' || error.code === 'DAEMON_UNAVAILABLE')) {
+        this.set({ phase: 'unknown' });
+      } else if (unavailable || (error instanceof ClientError && error.dispatch === 'not-dispatched')) {
         this.set(reconfirm ? { phase: 'unknown' } : { phase: 'idle', intent: null });
         report('保存群聊名称', unavailable ?? { code: error instanceof ClientError ? error.code : undefined });
       } else if (error instanceof DomainError) {

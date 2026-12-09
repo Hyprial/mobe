@@ -127,10 +127,10 @@ function GroupNewHarness({
 }: {
   readonly capabilities: GuiCapabilities;
   readonly navigate?: (route: GuiRoute) => void;
-  readonly toast?: (message: string) => void;
+  readonly toast?: Parameters<typeof useGroupNewController>[0]['notify'];
   readonly backToChat?: () => void;
 }) {
-  const view = useGroupNewController({ capabilities, navigate, toast, backToChat });
+  const view = useGroupNewController({ capabilities, navigate, notify: toast, backToChat });
   return <GroupNewView {...view} />;
 }
 
@@ -161,7 +161,7 @@ describe('GroupNewView and useGroupNewController extended group creation', () =>
     await user.click(workerSwitch);
     await user.click(screen.getByRole('button', { name: '创建群聊' }));
 
-    expect(toast).toHaveBeenCalledWith('群聊名称最多 200 个字符');
+    expect(toast).toHaveBeenCalledWith({ tone: 'warning', text: '群聊名称最多 200 个字符' });
     expect(createSpy).not.toHaveBeenCalled();
 
     await user.click(screen.getByRole('button', { name: '返回对话' }));
@@ -269,7 +269,7 @@ describe('GroupNewView and useGroupNewController extended group creation', () =>
     fireEvent.click(workerSwitch);
     fireEvent.click(screen.getByRole('button', { name: '创建群聊' }));
 
-    await waitFor(() => expect(toast).toHaveBeenCalledWith('创建群聊暂不可用。'));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith({ tone: 'error', text: '创建群聊暂不可用。' }));
     expect(screen.getByLabelText('群聊名称')).toHaveValue('release');
     expect(workerSwitch).toHaveAttribute('aria-checked', 'true');
     expect(navigate).not.toHaveBeenCalled();

@@ -39,7 +39,7 @@ export interface RecentRow {
   readonly unread: number;
 }
 
-export type RecentsStatus = 'loading' | 'ready' | 'empty' | 'error' | 'unavailable';
+export type RecentsStatus = 'loading' | 'ready' | 'empty' | 'unconfirmed' | 'error' | 'unavailable';
 
 export interface RecentsViewModel {
   readonly status: RecentsStatus;
@@ -61,6 +61,7 @@ export interface RecentsSource {
   readonly targets: readonly SessionTarget[];
   readonly sessions: readonly ConversationHead[];
   readonly groups: readonly GroupHead[];
+  readonly groupsUnknown?: boolean;
 }
 
 export interface RecentsEnrichment {
@@ -179,7 +180,7 @@ export function recentsViewModel(
   if (rows.length > 0) return { status: 'ready', rows, selectedId, error: null, now };
   if (source.status === 'loading') return { status: 'loading', rows, selectedId, error: null, now };
   if (source.status === 'error') return { status: 'error', rows, selectedId, error: source.error ?? null, now };
-  return { status: 'empty', rows, selectedId, error: null, now };
+  return { status: source.groupsUnknown ? 'unconfirmed' : 'empty', rows, selectedId, error: null, now };
 }
 
 function pad(value: number): string {

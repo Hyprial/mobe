@@ -7,7 +7,7 @@
  *   3. Disabling send (read-only view) when the trusted `chatSession` is absent.
  *   4. Invalidating prior controller draft and selection when the host generation changes.
  *   5. Dropping a late target response from a previous host session after session change.
- * - Tracks missing `chatSend.clear('identity-change')` invocation on generation/actor change as an `it.todo` gap.
+ * - Clears the previous send adapter on a trusted actor or generation change.
  * - jsdom evidence with hand-written ports only; it proves neither a real daemon nor a browser.
  */
 import { useState } from 'react';
@@ -185,7 +185,25 @@ describe('ChatView connected send session and directory guards', () => {
     expect(screen.queryByDisplayValue('draft from gen one')).not.toBeInTheDocument();
   });
 
-  it.todo('clears the pending chatSend recovery key with identity-change when chatSession generation or actor changes');
+  it.each([
+    { actor: 'user:owner', generation: 'two' },
+    { actor: 'user:other', generation: 'one' },
+  ])('clears the previous adapter when the session changes to $actor at generation $generation', async (chatSession) => {
+    const clear = vi.fn();
+    const previous: GuiCapabilities = {
+      ...createWebGuiCapabilities(),
+      messageRead: makeRead(),
+      chatTargets: async () => [],
+      chatSend: { ...makeSend(), clear },
+      chatSession: { actor: 'user:owner', generation: 'one' },
+    };
+    const view = render(<ChatShell capabilities={previous} />);
+    await screen.findByText('还没有对话');
+    expect(clear).not.toHaveBeenCalled();
+
+    view.rerender(<ChatShell capabilities={{ ...previous, chatSend: makeSend(), chatSession }} />);
+    await waitFor(() => expect(clear).toHaveBeenCalledExactlyOnceWith('identity-change'));
+  });
 
   it('drops an old target response when the host session changes', async () => {
     let finishOld!: (value: readonly { targetKind: string; targetUri: string; deliverable: boolean; actor: string | null }[]) => void;

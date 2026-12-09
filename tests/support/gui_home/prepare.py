@@ -47,6 +47,7 @@ from mobe.core.app.onboarding.operations import OperationService, journal
 from mobe.core.edge.api.request_catalog.onboarding import CallContext, Surface
 from mobe.identity import (
     DeviceRecord,
+    HomeBinding,
     device_key_path,
     device_record_path,
     settings_path,
@@ -270,6 +271,7 @@ def prepare_ready_home(
     device_name: str = DEFAULT_DEVICE_NAME,
     generation: str = DEFAULT_GENERATION,
     initialize_key: str = DEFAULT_INITIALIZE_KEY,
+    bind_account: bool = False,
 ) -> ReadyHome:
     """Create an isolated, device-ready mobe home using product writers."""
 
@@ -288,7 +290,9 @@ def prepare_ready_home(
     resolved_state.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(resolved_state, 0o700)
 
-    resolved_user_id = user_id or uuid4().hex
+    generated_user_id = uuid4()
+    resolved_user_id = user_id or (str(generated_user_id) if bind_account else generated_user_id.hex)
+    home_account = HomeBinding(issuer, resolved_user_id, owner_value) if bind_account else None
     resolved_device_uid = device_uid or uuid4().hex
     node_id = mint_node_id(resolved_home)
     settings_file = write_settings_identity(
@@ -297,6 +301,7 @@ def prepare_ready_home(
         issuer=issuer,
         user_id=resolved_user_id,
         username=owner_value,
+        home_account=home_account,
         environ={},
         mobe_home=resolved_home,
     )

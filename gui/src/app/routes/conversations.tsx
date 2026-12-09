@@ -75,7 +75,7 @@ function ChatNewRoute({ ctx }: { readonly ctx: Ctx }) {
 
 function GroupNewRoute({ ctx }: { readonly ctx: Ctx }) {
   const view = useGroupNewController({ capabilities: ctx.capabilities, navigate: ctx.shell.navigate,
-    backToChat: ctx.shell.backToChat, toast: ctx.shell.toast, avatar: ctx.ports?.avatar, people: ctx.ports?.people });
+    backToChat: ctx.shell.backToChat, notify: ctx.shell.notify, avatar: ctx.ports?.avatar, people: ctx.ports?.people });
   return <GroupNewView {...view} />;
 }
 
@@ -103,7 +103,7 @@ function Recents({ ctx }: { readonly ctx: Ctx }) {
 function GroupPanelRoute({ ctx, conversationId }: { readonly ctx: Ctx; readonly conversationId: string }) {
   const avatarShown = usePageAvailable('avatar');
   const view = useGroupPanel({ conversationId, capabilities: ctx.capabilities, ports: ctx.ports, canCall: ctx.canCall,
-    canChangeAvatar: avatarShown, navigate: ctx.shell.navigate, openPanel: ctx.shell.openPanel, toast: ctx.shell.toast });
+    canChangeAvatar: avatarShown, navigate: ctx.shell.navigate, openPanel: ctx.shell.openPanel, notify: ctx.shell.notify });
   return <GroupPanel {...view} />;
 }
 

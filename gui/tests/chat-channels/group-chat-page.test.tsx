@@ -4,9 +4,9 @@
  *   recents ordering without availability badges, inline Chinese membership rows, replies, inline `@Name`
  *   mention tokens, absent composer without `groupPost`, opening the group object panel from the subject pill,
  *   inline system rows in direct conversations, omitting groups when empty and confirmed, `loadMore`,
- *   `DAEMON_UNAVAILABLE` retaining messages with a stale notice, and `CONVERSATION_NOT_MEMBER`.
- * - Tracks missing user-facing safeguards as `it.todo` gaps (`recordAvailable: false` unconfirmed state,
- *   retry after stale `DAEMON_UNAVAILABLE`, and out-of-band mention rendering).
+ *   unconfirmed directory and retry, `DAEMON_UNAVAILABLE` retaining messages with a stale notice and retry,
+ *   and `CONVERSATION_NOT_MEMBER`.
+ * - Out-of-band mention rendering remains an `it.todo`.
  * - jsdom evidence with hand-written ports only; it proves neither a real daemon nor a browser.
  */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -200,7 +200,17 @@ describe('ChatView and ConnectedRecents group chat read', () => {
     expect(ids).toEqual(['c.1']);
   });
 
-  it.todo('shows an unconfirmed group list notice instead of empty state when recordAvailable is false and refreshes on click');
+  it('shows an unconfirmed directory and lets the user retry until the daemon confirms it', async () => {
+    const conversations = vi.fn<MessageReadApi['conversations']>();
+    conversations.mockResolvedValueOnce({ entries: [], groups: [], nextCursor: null, recordAvailable: false });
+    conversations.mockResolvedValue({ entries: [], groups: [], nextCursor: null, recordAvailable: true });
+    render(<ChatShell capabilities={makeCapabilities({ conversations })} />);
+    expect(await screen.findByText('对话列表尚未确认')).toBeVisible();
+    expect(screen.queryByText('还没有对话')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '重试' }));
+    expect(await screen.findByText('还没有对话')).toBeVisible();
+    expect(conversations).toHaveBeenCalledTimes(2);
+  });
 
   it('supports loadMore, DAEMON_UNAVAILABLE with retained messages, and CONVERSATION_NOT_MEMBER', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
@@ -247,7 +257,30 @@ describe('ChatView and ConnectedRecents group chat read', () => {
     await waitFor(() => expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull());
   });
 
-  it.todo('offers a retry or refresh control to recover after DAEMON_UNAVAILABLE leaves retained messages stale');
+  it('recovers from a stale group read when the user retries', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const history = vi.fn<GroupChatReadApi['history']>();
+    history.mockResolvedValueOnce({ entries: [groupEntries[4]], nextCursor: null });
+    history.mockRejectedValueOnce(new HttpError('DAEMON_UNAVAILABLE', 'unavailable', 503, {
+      method: 'conversations.history', requestId: null, status: 503, dispatch: 'dispatched',
+      catalogDigest: null, attempts: 1, startedAt: 1, durationMs: 1,
+    }));
+    history.mockResolvedValue({
+      entries: [groupEntries[4], { ...groupEntries[5], replyTo: undefined, message: 'new history after retry' }],
+      nextCursor: null,
+    });
+    render(<ChatShell capabilities={makeCapabilities({ groupHistory: history })} initialConversationId={GROUP_ID} />);
+    expect(await screen.findByText('please cut the release')).toBeVisible();
+    await act(async () => { vi.advanceTimersByTime(2000); });
+    expect(await screen.findByText(/DAEMON_UNAVAILABLE/)).toBeVisible();
+    expect(screen.getByText('please cut the release')).toBeVisible();
+
+    fireEvent.click(screen.getByRole('button', { name: '重试' }));
+    expect(await screen.findByText('new history after retry')).toBeVisible();
+    expect(screen.getByText('please cut the release')).toBeVisible();
+    expect(screen.queryByText(/DAEMON_UNAVAILABLE/)).not.toBeInTheDocument();
+    expect(history).toHaveBeenCalledTimes(3);
+  });
 
   it.todo('renders out-of-band mentions when entry.mentions names a member absent from message text');
 });
