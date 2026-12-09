@@ -10,9 +10,13 @@ Decisions recorded here instead of inline:
   ``verify_minted_org_join_proof`` (no ``iat`` judgement) and
   ``CLIENT_AUDIENCE``, the client the member requests the token as.
 * P2 BetterAuth mailbox (2026-12-09): public address codec, injected ports,
-  policy helpers, worker lifecycle hooks, and ``ipc_org_address`` /
-  ``ipc_org_request_policy_set`` are exposed through this face from
-  ``network.request`` without pulling edge/app modules at import time.
+  policy helpers and worker lifecycle hooks are exposed through this face
+  from ``network.request``.  The ``org.address`` / ``org.request_policy.set``
+  handlers, ``join_approved_request`` and the app-bound credential issuer
+  live in the ``network.request.operations`` face: this
+  face is imported by the user credential mint on the agent_sdk launch
+  policy's import chain, which must not reach ``network.ipc`` and the
+  edge adapters behind it.
 """
 
 from .network.join.proof import (
@@ -56,8 +60,6 @@ from .network.request import (
     build_org_credential_issuer,
     decode_address,
     encode_address,
-    ipc_org_address,
-    ipc_org_request_policy_set,
     notify_org_request_policy_changed_for_app,
     org_accept_requests,
     org_address,
@@ -71,15 +73,8 @@ from .network.request import (
 from .network.request.requester import MailboxRequester
 
 
-def join_approved_request(app, link):
-    from .network.ipc import ipc_org_join
-
-    return ipc_org_join(app, {"link": link})
-
-
 __all__ = [
     "MailboxRequester",
-    "join_approved_request",
     "ADDRESS_SCHEME",
     "AdmissionPrecheckPort",
     "CLIENT_AUDIENCE",
@@ -116,8 +111,6 @@ __all__ = [
     "build_org_credential_issuer",
     "decode_address",
     "encode_address",
-    "ipc_org_address",
-    "ipc_org_request_policy_set",
     "notify_org_request_policy_changed_for_app",
     "org_accept_requests",
     "org_address",

@@ -13,7 +13,7 @@ Decisions recorded here instead of inline:
   (``approved``/``approve`` + ``reply_ciphertext`` or ``rejected``/``refuse`` +
   ``reason``/``error_code`` + optional ``retry_after_ms``).
 * Defaults to ``BetterAuthMailboxWireContract`` implementing the BetterAuth
-  HTTP v1.1 mailbox contract.  HTTP 401 ``token_client_not_allowed`` is
+  HTTP v1.2 mailbox contract.  HTTP 401 ``token_client_not_allowed`` is
   terminal (no refresh retry) and surfaces as ``MailboxNotLoggedIn``.
 * User-plane calls (``create_mailbox``, ``post_request``, ``read_request``) use
   only credential-layer ``mobe`` access tokens with pre/post ``generation`` and

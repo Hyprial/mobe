@@ -16,6 +16,7 @@ from mobe.core.app.composition.actors import ActorHostRegistry
 from mobe.core.domain.cells.kinds.org import interface as org_interface
 from mobe.core.domain.cells.kinds.org.cell_actor.registry import close_org_cell_actors
 from mobe.core.domain.cells.kinds.org.network import ipc as org_ipc
+from mobe.core.domain.cells.kinds.org.network.request.operations import ipc_org_address, ipc_org_request_policy_set
 from mobe.core.domain.cells.kinds.org.network.directory import InvalidDeviceDiagnostics
 from mobe.core.domain.cells.kinds.org.network.request import (
     ADDRESS_SCHEME,
@@ -27,8 +28,6 @@ from mobe.core.domain.cells.kinds.org.network.request import (
     RequestMailboxPorts,
     decode_address,
     encode_address,
-    ipc_org_address,
-    ipc_org_request_policy_set,
     org_accept_requests,
     read_accept_requests,
     read_private_mailbox,
@@ -207,8 +206,8 @@ def test_public_address_codec_strict_four_fields_and_no_secrets_or_tailnet_id() 
         with pytest.raises(ValueError):
             decode_address(bad)
 
-    assert hasattr(org_interface, "ipc_org_address")
-    assert hasattr(org_interface, "ipc_org_request_policy_set")
+    assert not hasattr(org_interface, "ipc_org_address")
+    assert not hasattr(org_interface, "ipc_org_request_policy_set")
     assert not hasattr(org_interface, "ipc_org_request")
     assert not hasattr(MailboxCreated, "capability")
 

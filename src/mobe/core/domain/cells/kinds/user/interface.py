@@ -24,6 +24,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
+from mobe.kernel import ipc_errors
+
 from .identity_mode import OIDC_IDENTITY_MODE as OIDC_IDENTITY_MODE
 from .impl.devices import DeviceEvent, DeviceRegistry
 from .impl.document import (
@@ -150,7 +152,7 @@ class MailboxUnauthorized(MailboxError):
 class MailboxClosedError(MailboxError):
     """Mailbox is closed or request expired and no longer accepts replies (410)."""
 
-    code = "ORG_REQUESTS_CLOSED"
+    code = ipc_errors.ORG_REQUESTS_CLOSED
 
     def __init__(
         self,
@@ -199,7 +201,7 @@ class MailboxConflict(MailboxError):
 class MailboxRateLimited(MailboxError):
     """Mailbox endpoint rate-limited the caller (429)."""
 
-    code = "RATE_LIMITED"
+    code = ipc_errors.RATE_LIMITED
 
     def __init__(
         self,

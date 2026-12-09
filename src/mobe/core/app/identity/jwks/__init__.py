@@ -7,7 +7,7 @@ Decisions recorded here instead of inline:
   before any second hop can be sent), never reads account credentials, and
   never trusts token-supplied ``jku``/``x5u``/``jwk`` headers.
 * ``JwksMailboxRequestVerifier`` implements ``RequestVerifierPort`` aligned with
-  the BetterAuth org-request mailbox HTTP v1.1 contract (§8): RS256 only,
+  the BetterAuth org-request mailbox HTTP v1.2 contract (§8): RS256 only,
   ``typ == "mobe-org-request-proof+jwt"``, ``aud == "mobe-org-request-authority"``,
   required ``sub`` and opaque non-empty ``preferred_username`` (preserved
   verbatim without syntax restriction or assuming equality with ``sub``),
@@ -57,7 +57,7 @@ from mobe.core.domain.cells.kinds.org.interface import (
     MailboxRequestInvalid, MailboxVerifierUnavailable, VerifiedMailboxRequest,
 )
 from mobe.identity import HttpTransport
-from mobe.kernel import IDENTITY_BINDING_JWKS_TTL_SECONDS
+from mobe.kernel import IDENTITY_BINDING_JWKS_TTL_SECONDS, ipc_errors
 
 MAILBOX_PROOF_TYP = "mobe-org-request-proof+jwt"
 MAILBOX_PROOF_AUD = "mobe-org-request-authority"
@@ -268,13 +268,13 @@ def _no_constant(_name: str) -> Any:
 
 def _decode_segment(segment: str) -> bytes:
     if not _SEGMENT_RE.fullmatch(segment):
-        raise MailboxRequestInvalid("INVALID_REQUEST", "segment-alphabet")
+        raise MailboxRequestInvalid(ipc_errors.INVALID_REQUEST, "segment-alphabet")
     try:
         raw = base64.urlsafe_b64decode(segment + "=" * (-len(segment) % 4))
     except ValueError:
-        raise MailboxRequestInvalid("INVALID_REQUEST", "segment-undecodable") from None
+        raise MailboxRequestInvalid(ipc_errors.INVALID_REQUEST, "segment-undecodable") from None
     if base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=") != segment:
-        raise MailboxRequestInvalid("INVALID_REQUEST", "segment-not-canonical")
+        raise MailboxRequestInvalid(ipc_errors.INVALID_REQUEST, "segment-not-canonical")
     return raw
 
 
@@ -286,9 +286,9 @@ def _json_object(raw: bytes, label: str) -> dict[str, Any]:
             parse_constant=_no_constant,
         )
     except (UnicodeDecodeError, ValueError, RecursionError):
-        raise MailboxRequestInvalid("INVALID_REQUEST", f"{label}-not-json") from None
+        raise MailboxRequestInvalid(ipc_errors.INVALID_REQUEST, f"{label}-not-json") from None
     if not isinstance(value, dict):
-        raise MailboxRequestInvalid("INVALID_REQUEST", f"{label}-not-object")
+        raise MailboxRequestInvalid(ipc_errors.INVALID_REQUEST, f"{label}-not-object")
     return value
 
 
@@ -359,30 +359,30 @@ def _wire_base64url_to_nodekey(value: Any) -> str | None:
 
 def _parse_proof_jwt(token: Any) -> tuple[str, dict[str, Any], bytes, bytes]:
     if not isinstance(token, str) or not token:
-        raise MailboxRequestInvalid("INVALID_REQUEST", "missing-proof")
+        raise MailboxRequestInvalid(ipc_errors.INVALID_REQUEST, "missing-proof")
     try:
         size = len(token.encode("utf-8"))
     except UnicodeEncodeError:
-        raise MailboxRequestInvalid("INVALID_REQUEST", "token-encoding") from None
+        raise MailboxRequestInvalid(ipc_errors.INVALID_REQUEST, "token-encoding") from None
     if size > _MAX_TOKEN_BYTES:
-        raise MailboxRequestInvalid("INVALID_REQUEST", "token-size")
+        raise MailboxRequestInvalid(ipc_errors.INVALID_REQUEST, "token-size")
     parts = token.split(".")
     if len(parts) != 3 or not all(parts):
-        raise MailboxRequestInvalid("INVALID_REQUEST", "segments")
+        raise MailboxRequestInvalid(ipc_errors.INVALID_REQUEST, "segments")
     header_raw, claims_raw, signature = (_decode_segment(part) for part in parts)
     header = _json_object(header_raw, "header")
     if not set(header) <= _HEADER_KEYS:
-        raise MailboxRequestInvalid("INVALID_REQUEST", "header-keys")
+        raise MailboxRequestInvalid(ipc_errors.INVALID_REQUEST, "header-keys")
     if header.get("alg") != "RS256":
-        raise MailboxRequestInvalid("INVALID_REQUEST", "alg")
+        raise MailboxRequestInvalid(ipc_errors.INVALID_REQUEST, "alg")
     if header.get("typ") != MAILBOX_PROOF_TYP:
-        raise MailboxRequestInvalid("INVALID_REQUEST", "typ")
+        raise MailboxRequestInvalid(ipc_errors.INVALID_REQUEST, "typ")
     kid = header.get("kid")
     if (
         not isinstance(kid, str)
         or not 1 <= len(kid.encode("utf-8", "replace")) <= _MAX_KID_BYTES
     ):
-        raise MailboxRequestInvalid("INVALID_REQUEST", "kid")
+        raise MailboxRequestInvalid(ipc_errors.INVALID_REQUEST, "kid")
     claims = _json_object(claims_raw, "claims")
     return kid, claims, f"{parts[0]}.{parts[1]}".encode("ascii"), signature
 
@@ -435,9 +435,9 @@ class JwksMailboxRequestVerifier:
             keys = _call_keys_source(self._keys_source, issuer, refresh=True)
             key = keys.get(kid)
         if not isinstance(key, rsa.RSAPublicKey):
-            raise MailboxRequestInvalid("INVALID_REQUEST", "kid-unknown")
+            raise MailboxRequestInvalid(ipc_errors.INVALID_REQUEST, "kid-unknown")
         if key.key_size < _MIN_RSA_BITS:
-            raise MailboxRequestInvalid("INVALID_REQUEST", "key-too-small")
+            raise MailboxRequestInvalid(ipc_errors.INVALID_REQUEST, "key-too-small")
         return key
 
     def verify_request(
@@ -451,11 +451,11 @@ class JwksMailboxRequestVerifier:
         """Verify ``item.request_jwt`` against ``expected_issuer`` JWKS and mailbox bindings."""
 
         if isinstance(now_ms, bool) or not isinstance(now_ms, int) or now_ms < 0:
-            raise MailboxRequestInvalid("INVALID_REQUEST", "now-invalid")
+            raise MailboxRequestInvalid(ipc_errors.INVALID_REQUEST, "now-invalid")
         if not isinstance(expected_issuer, str) or not expected_issuer:
-            raise MailboxRequestInvalid("INVALID_REQUEST", "issuer-invalid")
+            raise MailboxRequestInvalid(ipc_errors.INVALID_REQUEST, "issuer-invalid")
         if not isinstance(expected_mailbox_id, str) or not expected_mailbox_id:
-            raise MailboxRequestInvalid("INVALID_REQUEST", "mailbox-invalid")
+            raise MailboxRequestInvalid(ipc_errors.INVALID_REQUEST, "mailbox-invalid")
 
         kid, claims, signing_input, signature = _parse_proof_jwt(
             getattr(item, "request_jwt", None)
@@ -464,25 +464,25 @@ class JwksMailboxRequestVerifier:
         try:
             key.verify(signature, signing_input, padding.PKCS1v15(), hashes.SHA256())
         except InvalidSignature:
-            raise MailboxRequestInvalid("INVALID_REQUEST", "signature") from None
+            raise MailboxRequestInvalid(ipc_errors.INVALID_REQUEST, "signature") from None
 
         if claims.get("iss") != expected_issuer:
-            raise MailboxRequestInvalid("INVALID_REQUEST", "iss")
+            raise MailboxRequestInvalid(ipc_errors.INVALID_REQUEST, "iss")
         if claims.get("aud") != MAILBOX_PROOF_AUD:
-            raise MailboxRequestInvalid("INVALID_REQUEST", "aud")
+            raise MailboxRequestInvalid(ipc_errors.INVALID_REQUEST, "aud")
 
         sub = _valid_identity_claim(claims.get("sub"))
         if sub is None:
-            raise MailboxRequestInvalid("INVALID_REQUEST", "sub")
+            raise MailboxRequestInvalid(ipc_errors.INVALID_REQUEST, "sub")
         preferred_username = _valid_opaque_preferred_username(
             claims.get("preferred_username")
         )
         if preferred_username is None:
-            raise MailboxRequestInvalid("INVALID_REQUEST", "preferred-username")
+            raise MailboxRequestInvalid(ipc_errors.INVALID_REQUEST, "preferred-username")
 
         request_id = _valid_wire_id(claims.get("requestId"))
         if request_id is None or request_id != getattr(item, "request_id", None):
-            raise MailboxRequestInvalid("INVALID_REQUEST", "request-id")
+            raise MailboxRequestInvalid(ipc_errors.INVALID_REQUEST, "request-id")
 
         mailbox_id = _valid_wire_id(claims.get("mailboxId"))
         if (
@@ -490,43 +490,43 @@ class JwksMailboxRequestVerifier:
             or mailbox_id != expected_mailbox_id
             or mailbox_id != getattr(item, "mailbox_id", None)
         ):
-            raise MailboxRequestInvalid("INVALID_REQUEST", "mailbox-id")
+            raise MailboxRequestInvalid(ipc_errors.INVALID_REQUEST, "mailbox-id")
 
         item_uid = getattr(item, "uid", None)
         if not isinstance(item_uid, str) or not item_uid or sub != item_uid:
-            raise MailboxRequestInvalid("INVALID_REQUEST", "uid-mismatch")
+            raise MailboxRequestInvalid(ipc_errors.INVALID_REQUEST, "uid-mismatch")
 
         raw_device_key = _valid_text_claim(claims.get("devicePublicKey"), max_len=4096)
         if raw_device_key is None:
-            raise MailboxRequestInvalid("INVALID_REQUEST", "device-public-key")
+            raise MailboxRequestInvalid(ipc_errors.INVALID_REQUEST, "device-public-key")
         item_key = getattr(item, "device_public_key", None)
         if not isinstance(item_key, str) or not item_key or raw_device_key != item_key:
-            raise MailboxRequestInvalid("INVALID_REQUEST", "device-public-key-mismatch")
+            raise MailboxRequestInvalid(ipc_errors.INVALID_REQUEST, "device-public-key-mismatch")
         device_public_key = _wire_base64url_to_nodekey(raw_device_key)
         if device_public_key is None:
-            raise MailboxRequestInvalid("INVALID_REQUEST", "device-public-key")
+            raise MailboxRequestInvalid(ipc_errors.INVALID_REQUEST, "device-public-key")
 
         nonce = _valid_wire_nonce(claims.get("nonce"))
         if nonce is None:
-            raise MailboxRequestInvalid("INVALID_REQUEST", "nonce")
+            raise MailboxRequestInvalid(ipc_errors.INVALID_REQUEST, "nonce")
         item_nonce = getattr(item, "nonce", None)
         if not isinstance(item_nonce, str) or not item_nonce or nonce != item_nonce:
-            raise MailboxRequestInvalid("INVALID_REQUEST", "nonce-mismatch")
+            raise MailboxRequestInvalid(ipc_errors.INVALID_REQUEST, "nonce-mismatch")
 
         jti = _valid_text_claim(claims.get("jti"))
         if jti is None:
-            raise MailboxRequestInvalid("INVALID_REQUEST", "jti")
+            raise MailboxRequestInvalid(ipc_errors.INVALID_REQUEST, "jti")
 
         raw_iat = claims.get("iat")
         raw_exp = claims.get("exp")
         if not (_valid_timestamp(raw_iat) and _valid_timestamp(raw_exp)):
-            raise MailboxRequestInvalid("INVALID_REQUEST", "time-claims")
+            raise MailboxRequestInvalid(ipc_errors.INVALID_REQUEST, "time-claims")
         iat_ms = int(raw_iat * 1000)
         exp_ms = int(raw_exp * 1000)
         if exp_ms <= iat_ms:
-            raise MailboxRequestInvalid("INVALID_REQUEST", "time-claims")
+            raise MailboxRequestInvalid(ipc_errors.INVALID_REQUEST, "time-claims")
         if exp_ms - iat_ms > MAILBOX_PROOF_MAX_TTL_MS:
-            raise MailboxRequestInvalid("INVALID_REQUEST", "proof-ttl-exceeded")
+            raise MailboxRequestInvalid(ipc_errors.INVALID_REQUEST, "proof-ttl-exceeded")
 
         item_expires_at_ms = getattr(item, "expires_at_ms", None)
         if (
@@ -534,7 +534,7 @@ class JwksMailboxRequestVerifier:
             and not isinstance(item_expires_at_ms, bool)
             and item_expires_at_ms <= now_ms
         ):
-            raise MailboxRequestInvalid("REQUEST_EXPIRED", "request-expired")
+            raise MailboxRequestInvalid(ipc_errors.REQUEST_EXPIRED, "request-expired")
         if iat_ms > now_ms + self._clock_skew_ms:
             raise MailboxVerifierUnavailable("proof-iat-future")
         if exp_ms <= now_ms:

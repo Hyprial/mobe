@@ -52,6 +52,7 @@ def test_offline_request_resumes_after_process_restart(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize(('status', 'reason', 'expected'), [
     ('completed', None, 'REQUEST_EXPIRED'),
+    ('expired', None, 'REQUEST_EXPIRED'),
     ('refused', 'member_conflict', 'MEMBER_CONFLICT'),
     ('refused', 'org_request_owner_unsupported', 'ORG_REQUEST_OWNER_UNSUPPORTED'),
     ('refused', 'rate_limited', 'RATE_LIMITED'),

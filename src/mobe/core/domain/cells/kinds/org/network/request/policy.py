@@ -241,7 +241,7 @@ def org_address(service: Any, org: str) -> dict[str, Any]:
     mailbox_ref = read_request_mailbox_ref(service._fs, space.space_id)
     if mailbox_ref is None or not read_accept_requests(service._fs, space.space_id):
         raise OrgNetworkError(
-            "ORG_REQUESTS_CLOSED",
+            ipc_errors.ORG_REQUESTS_CLOSED,
             f"org {org!r} is not accepting join requests",
         )
     issuer, mailbox_id = mailbox_ref

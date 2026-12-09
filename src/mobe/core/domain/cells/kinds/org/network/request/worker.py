@@ -38,6 +38,7 @@ import time
 from typing import Any
 
 from mobe.identity import normalize_issuer
+from mobe.kernel import ipc_errors
 
 from .address import validate_issuer, validate_mailbox_id, validate_nodekey
 from .policy import read_accept_requests, read_request_mailbox_ref
@@ -324,9 +325,9 @@ def _process_one_item(
     try:
         item_mailbox = validate_mailbox_id(item.mailbox_id)
     except ValueError:
-        return reject("INVALID_REQUEST")
+        return reject(ipc_errors.INVALID_REQUEST)
     if item_mailbox != mailbox_id:
-        return reject("INVALID_REQUEST")
+        return reject(ipc_errors.INVALID_REQUEST)
 
     if cancelled():
         return "deferred"

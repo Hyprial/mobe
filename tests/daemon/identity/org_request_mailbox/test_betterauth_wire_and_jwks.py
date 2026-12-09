@@ -604,6 +604,9 @@ def test_betterauth_v1_end_to_end_with_opaque_access_token_and_jwks_verifier(
             jti=f"jti-{posted.request_id}-{server.now_sec}",
         )
 
+        pending_in_all = port.list_requests(created.mailbox_id, status="all", limit=50)
+        assert len(pending_in_all.items) == 1
+        assert pending_in_all.items[0].request_jwt
         replied = port.reply_request(
             created.mailbox_id,
             posted.request_id,
@@ -618,7 +621,7 @@ def test_betterauth_v1_end_to_end_with_opaque_access_token_and_jwks_verifier(
             decision="approve",
             reply_ciphertext=V1_REPLY_CT,
         )
-        assert replied_again.status == "replied"
+        assert replied_again == replied
 
         viewed = port.read_request(created.mailbox_id, posted.request_id)
         assert viewed.status == "replied"

@@ -1,8 +1,8 @@
-"""BetterAuth HTTP v1.1 wire contract and fail-closed unconfigured placeholder.
+"""BetterAuth HTTP v1.2 wire contract and fail-closed unconfigured placeholder.
 
 Decisions recorded here instead of inline:
 
-* ``BetterAuthMailboxWireContract`` implements ``mailbox-http-contract.md`` v1.1
+* ``BetterAuthMailboxWireContract`` implements ``mailbox-http-contract.md`` v1.2
   (2026-12-09) verbatim under ``/api/auth/mobe/org-request``.
 * Both user-plane and authority-plane routes authenticate via
   ``Authorization: Bearer <value>``.  BetterAuth ``mobe`` access tokens are
@@ -10,7 +10,7 @@ Decisions recorded here instead of inline:
   header-safe token syntax and never assumes a JWT; identity claims (``sub``
   and opaque non-empty ``preferred_username``) are verified on the RS256 proof
   JWT by the authority-side JWKS verifier.
-* Exact v1.1 wire boundaries enforced at this single boundary: 22-char base64url
+* Exact v1.2 wire boundaries enforced at this single boundary: 22-char base64url
   ``mailboxId`` and ``requestId``, ``mbc_`` + 43-char base64url capability,
   16-byte canonical unpadded base64url ``nonce`` (22 chars), 32-byte canonical
   ``nodekey:<64-lowercase-hex>`` <-> 43-char canonical unpadded base64url
@@ -173,7 +173,7 @@ def _normalize_refuse_reason(error_code: str | None) -> str:
 
 
 class BetterAuthMailboxWireContract:
-    """Concrete BetterAuth HTTP v1.1 wire adapter for ``OrgRequestMailboxService``."""
+    """Concrete BetterAuth HTTP v1.2 wire adapter for ``OrgRequestMailboxService``."""
 
     def build_create_mailbox(self) -> MailboxHttpRequest:
         return MailboxHttpRequest(

@@ -414,18 +414,15 @@ def build_org_credential_issuer(
     app: Any,
     *,
     sidecar_mailbox: SidecarMailboxPort | Callable[[], SidecarMailboxPort] | None = None,
-    service_factory: Callable[[], Any] | None = None,
+    service_factory: Callable[[], Any],
 ) -> OrgCredentialIssuer:
     """Composition-root factory for the authority-side BetterAuth ``CredentialIssuerPort``."""
 
-    from ..ipc import _request_service
-
-    resolve_service = service_factory or (lambda: _request_service(app))
     def resolve_sidecar() -> SidecarMailboxPort:
         return _resolve_sidecar_mailbox(app, sidecar_mailbox)
 
     return OrgCredentialIssuer(
-        service_factory=resolve_service,
+        service_factory=service_factory,
         sidecar_mailbox=resolve_sidecar,
     )
 

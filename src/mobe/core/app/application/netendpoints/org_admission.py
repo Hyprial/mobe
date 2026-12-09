@@ -49,6 +49,7 @@ from mobe.kernel import (
     atomic_json_write,
     canonical_user_uri,
     fsync_directory,
+    ipc_errors,
     is_user_id_segment,
     keyed_cell_id,
 )
@@ -634,7 +635,7 @@ def _uid_in_cell_strict(
     org_members = _validated_cell_org_members(cell)
     candidates = {bare_uid, principal, *extra_aliases}
     for alias in extra_aliases:
-        candidates.add(f"user:{alias}")
+        candidates.add(canonical_user_uri(alias))
     for legacy_owner, uid_ref in bindings.items():
         if bare_uid in (legacy_owner, uid_ref) or any(a in (legacy_owner, uid_ref) for a in extra_aliases):
             candidates.update({legacy_owner, uid_ref})
@@ -834,7 +835,7 @@ def precheck_org_member_admission(
         try:
             principal = canonical_user_uri(owner)
         except ValueError as error:
-            raise _AdmitFailure("ORG_REQUEST_OWNER_UNSUPPORTED") from error
+            raise _AdmitFailure(ipc_errors.ORG_REQUEST_OWNER_UNSUPPORTED) from error
         _valid_field(owner)
         extra_aliases: tuple[str, ...] = ()
         if verified_sub is not None:
@@ -843,7 +844,7 @@ def precheck_org_member_admission(
                 canonical_user_uri(sub_clean)
             except ValueError as error:
                 raise _AdmitFailure("BAD_REQUEST") from error
-            extra_aliases = (sub_clean,) if sub_clean.startswith("u.") else (sub_clean, f"u.{sub_clean}")
+            extra_aliases = (sub_clean,) if is_user_id_segment(sub_clean) else (sub_clean, f"u.{sub_clean}")
         home_raw = getattr(app, "mobe_home", None)
         if not home_raw:
             raise _AdmitFailure("AUTHORITY_UNREACHABLE")
