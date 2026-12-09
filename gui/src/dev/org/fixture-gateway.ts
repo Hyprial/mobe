@@ -271,13 +271,10 @@ export function createFixtureGateway(
       return { kind: 'ok', value: undefined };
     },
 
-    async createInvite(orgId, account) {
+    async createInvite(orgId) {
       await wait(2);
-      if (account.includes('fail')) {
-        return { kind: 'failed', message: '邀请服务没有响应，请稍后重试' };
-      }
       seq += 1;
-      const link = `https://invite.example.invalid/j/sim-${orgId.replace('org-', '')}-${seq}`;
+      const link = `mobe://join#v3.sim-${orgId.replace('org-', '')}-${seq}`;
       const expires = new Date(Date.now() + 3600_000);
       return {
         kind: 'ok',
@@ -287,38 +284,6 @@ export function createFixtureGateway(
           expiresAt: `${pad(expires.getHours())}:${pad(expires.getMinutes())}`,
         },
       };
-    },
-
-    async claimInvite(inviteId) {
-      await wait(2);
-      const invite = snapshot().receivedInvites?.find((item) => item.id === inviteId);
-      if (!invite) return { kind: 'failed', message: '邀请已不存在，请刷新' };
-      if (inviteId === 'inv-ops') {
-        return { kind: 'failed', code: 'version', message: '邀请版本过旧，请邀请人重新生成新版邀请' };
-      }
-      const existing = snapshot().orgs?.find((org) => org.name === invite.orgName);
-      // 同一组织不重复加入：其余指向该组织的邀请标为已跳过（模拟后端的处理结果）。
-      update((current) => ({
-        ...current,
-        receivedInvites:
-          current.receivedInvites
-            ?.filter((item) => item.id !== inviteId)
-            .map((item) => (item.orgName === invite.orgName ? { ...item, skipReason: '本机已在该组织' } : item)) ??
-          null,
-      }));
-      if (existing) return { kind: 'skipped', message: '本机已在该组织' };
-      const summary: OrgSummary = {
-        id: `org-${invite.orgName}`,
-        name: invite.orgName,
-        kind: 'work',
-        role: 'member',
-        lifecycle: 'active',
-        ownerLabel: invite.inviterLabel,
-        authorityDevice: false,
-        deviceCount: null,
-      };
-      addOrg(summary, joinedOrgDetail());
-      return { kind: 'ok', value: summary };
     },
 
     async joinByLink(link, onStep) {

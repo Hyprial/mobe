@@ -41,6 +41,10 @@
  *   状态分开保存，互不覆盖。
  * - `org.execute` 与 `org.join` 是同一 handler 的别名；GUI 只用 `org.join`，不重复
  *   暴露两个动作。
+ *
+ * 决策（无指定接收人的一次性邀请链接，2026-12-09）
+ * - `org.invite` 只传 `{ org }`，结果不再包含 `user`/`member`/`aclMember`；
+ *   校验 `org`/`spaceId`/`aclSpaceId`/`link`/`deepLink`/`command`/`invite`/`expiresAt`。
  */
 import type { OrgRequestClient } from './backend';
 import type {
@@ -152,7 +156,7 @@ export interface OrgRequestApi {
   listOrgs(): Promise<OrgListResult>;
   fetchContext(options?: OrgFetchOptions): Promise<OrgContextSyncResult>;
   createOrg(org: string): Promise<OrgCreateOutcome>;
-  invite(org: string, account: string): Promise<InviteResult>;
+  invite(org: string): Promise<InviteResult>;
   join(link: string): Promise<OrgJoinOutcome>;
   network(org: string): Promise<OrgNetworkResult>;
   hosts(): Promise<HostsResult>;
@@ -355,19 +359,6 @@ function checkCreate(result: OrgCreateResult): OrgCreateOutcome {
   };
 }
 
-function checkMember(value: unknown, shape: string): void {
-  if (
-    !isRecord(value) ||
-    typeof value.spaceId !== 'string' ||
-    value.spaceId.length === 0 ||
-    typeof value.user !== 'string' ||
-    value.user.length === 0 ||
-    (value.mode !== 'ro' && value.mode !== 'rw')
-  ) {
-    throw bad(shape);
-  }
-}
-
 function localClock(expiresAt: string): string {
   const when = new Date(expiresAt);
   if (Number.isNaN(when.getTime())) throw bad('expiresAt');
@@ -381,7 +372,6 @@ function checkInvite(result: OrgInviteResult): InviteResult {
     'org',
     'spaceId',
     'aclSpaceId',
-    'user',
     'link',
     'deepLink',
     'command',
@@ -390,8 +380,6 @@ function checkInvite(result: OrgInviteResult): InviteResult {
   ] as const) {
     if (typeof result[field] !== 'string' || result[field].length === 0) throw bad(field);
   }
-  checkMember(result.member, 'member');
-  checkMember(result.aclMember, 'aclMember');
   return {
     link: result.link,
     joinCommand: result.command,
@@ -639,8 +627,8 @@ export function createOrgRequestApi(client: OrgRequestClient): OrgRequestApi {
     async createOrg(org) {
       return checkCreate(await client.org.create({ org }));
     },
-    async invite(org, account) {
-      return checkInvite(await client.org.invite({ org, user: account }));
+    async invite(org) {
+      return checkInvite(await client.org.invite({ org }));
     },
     async join(link) {
       return checkJoin(await client.org.join({ link }));

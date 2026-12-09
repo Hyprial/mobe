@@ -4,7 +4,6 @@ import { UNWIRED_SNAPSHOT, createUnwiredGateway } from '../../../src/features/or
 import {
   orgDisplayName,
   orgPermissions,
-  pendingInvites,
   peopleFromMembers,
   sortOrgs,
   spaceWriteBlock,
@@ -14,7 +13,6 @@ import type { OrgDomainSnapshot, OrgGateway } from '../../../src/features/org/im
 import { validateOrgName } from '../../../src/features/org/impl/domain/validation';
 import { ORG_COPY, zh } from '../../../src/features/org/impl/domain/copy';
 import { createFixtureGateway } from '../../../src/dev/org/fixture-gateway';
-import { buildOrgDevPreview } from '../../../src/dev/org/scenarios';
 import {
   ORG_PARTNER,
   ORG_TEAM,
@@ -113,23 +111,12 @@ describe('组织领域：校验与选择器', () => {
     }
   });
 
-  it('待处理邀请不含数据源标为已跳过的邀请；未知时为 null', () => {
-    const base = ownerSnapshot();
-    const receivedInvites = [
-      { id: 'a', orgName: 'x', inviterLabel: '周屿', acceptedAt: '10-29 09:00' },
-      { id: 'b', orgName: 'x', inviterLabel: '林澄', acceptedAt: '10-29 10:00', skipReason: '本机已在该组织' },
-    ];
-    expect(pendingInvites({ ...base, receivedInvites })?.map((invite) => invite.id)).toEqual(['a']);
-    expect(pendingInvites({ ...base, receivedInvites: null })).toBeNull();
-  });
-
   it('句子里的名字：中文挨着中文不留空格，中英文、数字之间留一个空格', () => {
     expect(ORG_COPY.noSharedOrg('许沐')).toBe('你和许沐没有共同组织。');
     expect(ORG_COPY.noSharedOrg('Allen')).toBe('你和 Allen 没有共同组织。');
     expect(ORG_COPY.fixJoinOrg('许沐', 'Squire')).toBe('把 Squire 加入许沐所在的组织');
     expect(ORG_COPY.fixInvite('许沐')).toBe('邀请许沐加入组织');
     expect(ORG_COPY.policyDenied('mobe-dev')).toBe('组织 mobe-dev 的通信设置不允许这条消息。');
-    expect(ORG_COPY.inviteReminder(3)).toBe('你有 3 条组织邀请');
     expect(zh`把 ${'运营执行'} 加入组织`).toBe('把运营执行加入组织');
     expect(zh`${'Squire'} 可以向 ${'许沐'} 发送。`).toBe('Squire 可以向许沐发送。');
   });
@@ -140,7 +127,7 @@ describe('未接通网关', () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
     const gateway = createUnwiredGateway();
     await expect(gateway.createOrg('team')).resolves.toMatchObject({ kind: 'unavailable' });
-    await expect(gateway.createInvite('org', 'a@b')).resolves.toMatchObject({ kind: 'unavailable' });
+    await expect(gateway.createInvite('org')).resolves.toMatchObject({ kind: 'unavailable' });
     const steps: string[] = [];
     await expect(gateway.joinByLink('link', (step) => steps.push(step))).resolves.toMatchObject({
       kind: 'unavailable',
@@ -166,31 +153,10 @@ describe('组织开发数据网关（内存）', () => {
     expect(store.get().currentOrgId).toBe(ORG_TEAM);
   });
 
-  it('领取邀请：成功、失败、跳过各自返回，不在本地推断成员', async () => {
-    const { store, gateway } = fixture();
-    await expect(gateway.claimInvite!('inv-ops')).resolves.toMatchObject({ kind: 'failed', code: 'version' });
-    const joined = await gateway.claimInvite!('inv-design');
-    expect(joined).toMatchObject({ kind: 'ok', value: { name: 'design-guild', role: 'member' } });
-    expect(store.get().details['org-design-guild'].people).toBeNull();
-    expect(store.get().receivedInvites?.map((invite) => invite.id)).toEqual(['inv-ops']);
-  });
-
   it('生成邀请：有效期只给本地时间 hh:mm，“前”由界面拼接', async () => {
     const { gateway } = fixture();
-    const result = await gateway.createInvite(ORG_TEAM, 'new@example.invalid');
+    const result = await gateway.createInvite(ORG_TEAM);
     expect(result.kind === 'ok' && result.value.expiresAt).toMatch(/^\d{2}:\d{2}$/);
-  });
-
-  it('领取邀请成功后，同一组织的其他邀请由数据源标为已跳过', async () => {
-    const preview = buildOrgDevPreview('invites');
-    if (!preview) throw new Error('invites 情形缺失');
-    const { store, gateway } = fixture(preview.source.initial);
-    await gateway.claimInvite!('inv-design');
-    const rest = store.get().receivedInvites ?? [];
-    expect(rest.map((invite) => [invite.id, invite.skipReason])).toEqual([
-      ['inv-ops', undefined],
-      ['inv-design-2', '本机已在该组织'],
-    ]);
   });
 
   it('用邀请链接加入：按四步上报进度；过期在第一步失败', async () => {

@@ -56,8 +56,8 @@
  *   文件夹的后代由 daemon 按删除批次带回（设计 §6），更早单独删除的子项留在回收站。
  *   回收站快照只记录节点 id，用来在发请求前拒绝已不在列表里的条目（ORG_TRASH_UNKNOWN）。
  * - 2026-11-22（G1）：移除 link.*（link.add/link.drop/link.list）调用及 addLink/revokeLink 网关成员。
- * - claimInvite / renameOrg / 模板 / 配置采信 / 迁移 / Agent-org 等
- *   没有 daemon 方法的动作不在网关里定义，对应控件不渲染。
+ * - renameOrg / 模板 / 配置采信 / 迁移 / Agent-org 等
+ *   没有 daemon 方法的动作不在网关里定义，对应控件不渲染（2026-12-09：移除已退役的 claimInvite）。
  * - 首次自动读取在发出前被拒绝时状态回到 unwired，导航入口与页面随之消失；用户发起的刷新保留原数据。
  *
  * 决策（Agent 目录与“我的”，owner 2026-11-21）
@@ -737,9 +737,9 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           // dialog must not turn that into "修复已完成".
           return { kind: 'ok', value: repaired };
         },
-        async createInvite(orgId, account) {
+        async createInvite(orgId) {
           try {
-            return { kind: 'ok', value: await api.invite(orgId, account) };
+            return { kind: 'ok', value: await api.invite(orgId) };
           } catch (error) {
             if (unknownOutcome(error)) return unknownFailure(error, ORG_COPY.inviteUnknown);
             return failed(error);

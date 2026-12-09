@@ -43,7 +43,7 @@ export function legacyOrgSource(model: OrgViewModel | undefined, dispatch?: (act
   return {
     initial: { ...UNWIRED_SNAPSHOT, status: 'ready', nodeOwner: model.showCreate,
       orgs: model.showMembers ? [org] : [], currentOrgId: model.showMembers ? id : null,
-      details: model.showMembers ? { [id]: detail } : {}, receivedInvites: [] },
+      details: model.showMembers ? { [id]: detail } : {} },
     createGateway: store => ({
       ...createUnwiredGateway(),
       async setCurrentOrg(orgId) {

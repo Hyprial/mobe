@@ -227,10 +227,8 @@ describe('linked development session', () => {
     await user.click(screen.getByRole('button', { name: '组织' }));
     await createOrg(user);
     await user.click(screen.getByRole('tab', { name: '邀请' }));
-    await user.type(screen.getByLabelText(/^成员账号/), 'invitee@example.invalid');
-    await user.click(screen.getByRole('button', { name: '生成邀请' }));
-    const invitation = await screen.findByRole('dialog');
-    await user.click(within(invitation).getByRole('button', { name: '关闭' }));
+    await user.click(screen.getByRole('button', { name: '生成邀请链接' }));
+    await screen.findByRole('button', { name: '复制' });
 
     await user.click(screen.getByRole('button', { name: '切换为受邀成员' }));
     expect(screen.queryByRole('heading', { name: '邀请成员' })).toBeNull();

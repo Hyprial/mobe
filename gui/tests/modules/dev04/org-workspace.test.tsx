@@ -95,30 +95,23 @@ describe('组织页：所有者视角', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'growth-team' })).toBeInTheDocument();
   });
 
-  it('发出邀请：生成中、结果对话框只有“复制邀请链接”“复制加入命令”；失败显示原因', async () => {
+  it('发出邀请：无需填写成员账号，原位展示一次性邀请链接、有效期与复制按钮', async () => {
     const { user } = renderOrgScenario('owner');
     await openRail(user, '组织');
     await user.click(screen.getByRole('button', { name: '邀请成员' }));
     expect(screen.getByRole('tab', { name: '发出邀请' })).toHaveAttribute('aria-selected', 'true');
-    const account = screen.getByLabelText(/成员账号/);
-    await user.type(account, 'fail@example.invalid');
-    await user.click(screen.getByRole('button', { name: '生成邀请' }));
-    expect(await screen.findByText('邀请链接未生成：邀请服务没有响应，请稍后重试')).toBeInTheDocument();
+    expect(screen.queryByLabelText(/成员账号/)).toBeNull();
 
-    await user.clear(account);
-    await user.type(account, 'new@example.invalid');
-    await user.click(screen.getByRole('button', { name: '生成邀请' }));
-    const result = await screen.findByRole('dialog', { name: '邀请链接已生成' });
-    expect(within(result).getByRole('button', { name: '复制邀请链接' })).toBeInTheDocument();
-    expect(within(result).getByRole('button', { name: '复制加入命令' })).toBeInTheDocument();
-    expect(within(result).queryByText(/邀请码/)).not.toBeInTheDocument();
-    expect(within(result).getByText(/mobe org join/)).toBeInTheDocument();
-    // 有效期只出现一次，“前”不重复；凭据提醒也只出现一次。
-    expect(within(result).getByText(/^1 小时内有效（\d{2}:\d{2} 前）$/)).toBeInTheDocument();
-    expect(within(result).getAllByText(/1 小时内有效/)).toHaveLength(1);
-    expect(within(result).getAllByText(/只私发给被邀请人/)).toHaveLength(1);
-    await user.click(within(result).getByRole('button', { name: '关闭' }));
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '生成邀请链接' }));
+    const result = await screen.findByText(/^mobe:\/\/join#v3\./);
+    const panel = result.closest('[data-org-invite-result]') as HTMLElement;
+    expect(panel).toBeTruthy();
+    expect(within(panel).getByRole('button', { name: '复制' })).toBeInTheDocument();
+    expect(within(panel).getByRole('button', { name: '复制加入命令' })).toBeInTheDocument();
+    expect(within(panel).queryByText(/邀请码/)).not.toBeInTheDocument();
+    expect(within(panel).getByText(/mobe org join/)).toBeInTheDocument();
+    expect(within(panel).getByText(/^1 小时内有效，只能使用一次（\d{2}:\d{2} 前）$/)).toBeInTheDocument();
+    expect(within(panel).getAllByText(/只私发给被邀请人/)).toHaveLength(1);
   });
 
   it('移除成员：侧栏面包屑可返回；预览变化后要求再次确认，提交后显示阶段', async () => {
@@ -314,33 +307,6 @@ describe('组织页：没有加入组织与收到的邀请', () => {
     expect(screen.getByRole('tab', { name: '发出邀请' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: '用邀请链接加入' })).toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: /^我收到的邀请/ })).not.toBeInTheDocument();
-  });
-
-  it('归档场景逐条领取模拟邀请：已加入、未加入（原因）、已跳过各用独立文案', async () => {
-    const { user } = renderOrgScenario('invites');
-    await user.click(await screen.findByRole('button', { name: '稍后处理' }));
-    await openRail(user, '组织');
-    await openOrgTab(user, '邀请');
-    const list = screen.getByRole('list', { name: '我收到的邀请' });
-    const rows = within(list).getAllByRole('listitem');
-    expect(rows).toHaveLength(3);
-
-    await user.click(within(rows[0]).getByRole('button', { name: '加入' }));
-    await user.click(within(screen.getByRole('dialog', { name: '加入 design-guild？' })).getByRole('button', { name: '加入' }));
-    expect(await screen.findByText('已加入 design-guild')).toBeInTheDocument();
-    expect(await screen.findByText('是否把 design-guild 设为当前组织？')).toBeInTheDocument();
-
-    await user.click(within(rows[1]).getByRole('button', { name: '加入' }));
-    await user.click(within(screen.getByRole('dialog', { name: '加入 ops-oncall？' })).getByRole('button', { name: '加入' }));
-    expect(await screen.findByText(/未加入 ops-oncall：邀请版本过旧/)).toBeInTheDocument();
-    // 版本过旧重试无效：不给“重试”。
-    expect(within(rows[1]).queryByRole('button', { name: '重试' })).not.toBeInTheDocument();
-
-    // 第一条已加入 design-guild：同一组织的另一条邀请由数据源标为已跳过，不再提供“加入”。
-    expect(within(rows[2]).getByText('已跳过：本机已在该组织')).toBeInTheDocument();
-    expect(within(rows[2]).queryByRole('button')).not.toBeInTheDocument();
-    // 角标只数还要处理的邀请：已跳过的不算。
-    expect(screen.getByRole('tab', { name: /^我收到的邀请/ })).toHaveTextContent(/^我收到的邀请\s*1 项待处理$/);
   });
 
   it('用邀请链接加入：提交后清空输入；过期显示原因与下一步，不显示成功', async () => {

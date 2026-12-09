@@ -46,7 +46,6 @@ const SOURCE: OrgDomainSource = {
     ],
     currentOrgId: ORG_ID,
     details: { [ORG_ID]: DETAIL },
-    receivedInvites: [],
   },
   createGateway: () => createUnwiredGateway(),
 };

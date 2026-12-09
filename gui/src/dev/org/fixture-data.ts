@@ -476,10 +476,6 @@ export function ownerSnapshot(): OrgDomainSnapshot {
       [ORG_TEAM]: teamDetail(),
       [ORG_PARTNER]: partnerDetail(),
     },
-    receivedInvites: [
-      { id: 'inv-design', orgName: 'design-guild', inviterLabel: '周屿', acceptedAt: '10-29 09:12' },
-      { id: 'inv-ops', orgName: 'ops-oncall', inviterLabel: '许沐', acceptedAt: '10-29 11:40' },
-    ],
     inboundMigrations: [inboundTicket()],
     outboundMigrations: {},
     thisComputer: THIS_COMPUTER,

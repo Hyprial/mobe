@@ -152,7 +152,8 @@ describe('聊天被拒提示与开始页提醒', () => {
     expect(screen.getByText('修复后点下方“重试”重新发送；不会自动重发。')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '邀请许沐加入组织' }));
     expect(screen.getByRole('tab', { name: '发出邀请' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByLabelText(/成员账号/)).toHaveValue('xu@example.invalid');
+    expect(screen.queryByLabelText(/成员账号/)).toBeNull();
+    expect(screen.getByRole('button', { name: '生成邀请链接' })).toBeInTheDocument();
 
     await openRail(user, '聊天');
     await user.click(screen.getByRole('button', { name: '把 Squire 加入许沐所在的组织' }));
@@ -180,29 +181,6 @@ describe('聊天被拒提示与开始页提醒', () => {
     expect(screen.getByRole('tab', { name: /^成员/ })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tab', { name: '设备' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('navigation', { name: '面包屑' })).toHaveTextContent('这台电脑');
-  });
-
-  it('登录后的邀请确认只出现一次；稍后处理后从提醒卡进入我收到的邀请', async () => {
-    const { user } = renderOrgScenario('invites');
-    const dialog = await screen.findByRole('dialog', { name: '你有待处理的组织邀请' });
-    expect(within(dialog).getAllByRole('button', { name: '加入' })).toHaveLength(3);
-    await user.click(within(dialog).getByRole('button', { name: '稍后处理' }));
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-
-    await openRail(user, 'Agent');
-    await openRail(user, '开始');
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '查看邀请' }));
-    expect(screen.getByRole('tab', { name: /^我收到的邀请/ })).toHaveAttribute('aria-selected', 'true');
-  });
-
-  it('组织子页签的角标只来自后端数据', async () => {
-    const { user } = renderOrgScenario('invites');
-    await user.click(await screen.findByRole('button', { name: '稍后处理' }));
-    await openRail(user, '组织');
-    expect(screen.getByRole('tab', { name: /^邀请/ })).toHaveTextContent('3');
-    await openOrgTab(user, '邀请');
-    expect(screen.getByRole('tab', { name: /^我收到的邀请/ })).toHaveTextContent('3');
   });
 });
 

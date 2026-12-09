@@ -5,7 +5,6 @@ import type {
   OrgPerson,
   OrgSpace,
   OrgSummary,
-  ReceivedInvite,
 } from './types';
 
 /** 工作组织按名称排序。 */
@@ -14,11 +13,6 @@ export function sortOrgs(orgs: readonly OrgSummary[]): readonly OrgSummary[] {
     .filter((org) => org.kind === 'work')
     .slice()
     .sort((a, b) => a.name.localeCompare(b.name));
-}
-
-/** 还要本机处理的邀请：不含数据源标为已跳过的；未知时为 null。计数、提醒与登录后确认都用它。 */
-export function pendingInvites(snapshot: OrgDomainSnapshot): readonly ReceivedInvite[] | null {
-  return snapshot.receivedInvites?.filter((invite) => !invite.skipReason) ?? null;
 }
 
 export function orgDisplayName(org: OrgSummary): string {
