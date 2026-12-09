@@ -26,6 +26,7 @@ export interface MessageListProps {
   readonly loadingOlder: boolean;
   readonly historyNotice: string | null;
   readonly onLoadOlder?: () => void;
+  readonly onLatestVisible?: () => void;
   readonly onOpenReference: (ref: string) => void;
   readonly onQuote?: (messageId: string) => void;
   readonly focusMessageId?: string | null;
@@ -40,8 +41,8 @@ function rowOf(root: HTMLElement | null, messageId: string): HTMLElement | undef
 }
 
 export function MessageList({
-  items, canLoadOlder, loadingOlder, historyNotice, onLoadOlder, onOpenReference, onQuote, focusMessageId,
-  recapActions, shareTarget,
+  items, canLoadOlder, loadingOlder, historyNotice, onLoadOlder, onLatestVisible, onOpenReference, onQuote,
+  focusMessageId, recapActions, shareTarget,
 }: MessageListProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
@@ -90,6 +91,16 @@ export function MessageList({
   }, [locating, items, loadingOlder, loadOlder]);
 
   useEffect(() => {
+    if (!onLatestVisible || focusMessageId || locating) return;
+    const visible = () => {
+      if (pinned.current && document.visibilityState !== 'hidden') onLatestVisible();
+    };
+    visible();
+    document.addEventListener('visibilitychange', visible);
+    return () => document.removeEventListener('visibilitychange', visible);
+  }, [focusMessageId, lastId, locating, onLatestVisible]);
+
+  useEffect(() => {
     if (!highlight) return undefined;
     const timer = setTimeout(() => setHighlight(null), HIGHLIGHT_MS);
     return () => clearTimeout(timer);
@@ -102,6 +113,7 @@ export function MessageList({
       onScroll={(event) => {
         const node = event.currentTarget;
         pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight <= NEAR_BOTTOM_PX;
+        if (pinned.current && !locating && document.visibilityState !== 'hidden') onLatestVisible?.();
         if (node.scrollTop <= NEAR_TOP_PX && loadOlder && !loadingOlder) loadOlder();
       }}
     >

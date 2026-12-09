@@ -15,6 +15,7 @@ import { createWebGuiCapabilities, type GuiCapabilities } from '../../../src/app
 import { DomainError } from '../../../src/client';
 import {
   ChatView,
+  ConnectedRecents,
   chatViewModel,
   useChatController,
   type ChatActions,
@@ -140,15 +141,16 @@ function world(options: WorldOptions = {}) {
   return { capabilities, calls, keyStore };
 }
 
-function Harness({ capabilities, route, navigate, openPanel, recap, toast }: {
+function Harness({ capabilities, route, navigate, openPanel, recap, toast, readPorts }: {
   readonly capabilities: GuiCapabilities;
   readonly route: { readonly conversationId?: string; readonly targetUri?: string; readonly focusMessageId?: string };
   readonly navigate: (route: GuiRoute) => void;
   readonly openPanel?: (subject: ObjectPanelSubject) => void;
   readonly recap?: Parameters<typeof useChatController>[0]['recap'];
   readonly toast?: Parameters<typeof useChatController>[0]['toast'];
+  readonly readPorts?: Parameters<typeof useChatController>[0]['readPorts'];
 }) {
-  const chat = useChatController({ capabilities, route, navigate, openPanel, recap, toast,
+  const chat = useChatController({ capabilities, route, navigate, openPanel, recap, toast, readPorts,
     shareTarget: { org: 'group-example', name: '示例组织' } });
   return <ChatView {...chat} />;
 }
@@ -159,6 +161,39 @@ function open(capabilities: GuiCapabilities, route: { conversationId?: string; t
   const view = render(<Harness capabilities={capabilities} route={route} navigate={navigate} openPanel={openPanel} />);
   return { ...view, navigate, openPanel };
 }
+
+describe('read markers in the connected chat', () => {
+  it('waits for the history to be visible, then marks the last message only once', async () => {
+    const { capabilities } = world();
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    let unreadCount = 2;
+    const unread = vi.fn(async () => [{ conversationId: GROUP, lastReadMessageId: null, preview: null, unreadCount }]);
+    const markRead = vi.fn(async (conversationId: string, throughMessageId: string) => {
+      unreadCount = 0;
+      return { conversationId, lastReadMessageId: throughMessageId, unreadCount };
+    });
+    const ports = { avatar: {}, unread, markRead };
+    try {
+      const { container } = render(<>
+        <ConnectedRecents capabilities={capabilities} ports={ports} selectedId={GROUP} onOpen={vi.fn()} />
+        <Harness capabilities={capabilities} route={{ conversationId: GROUP }} navigate={vi.fn()} readPorts={ports} />
+      </>);
+      expect(await screen.findByText('群里好')).toBeInTheDocument();
+      expect(await screen.findByText('2')).toBeInTheDocument();
+      expect(markRead).not.toHaveBeenCalled();
+      visibility.mockReturnValue('visible');
+      fireEvent(document, new Event('visibilitychange'));
+      await waitFor(() => expect(markRead).toHaveBeenCalledWith(GROUP, 'g-1'));
+      await waitFor(() => expect(screen.queryByText('2')).toBeNull());
+      expect(unread).toHaveBeenCalledTimes(2);
+      fireEvent.scroll(container.querySelector('.chat-stream')!);
+      fireEvent(document, new Event('visibilitychange'));
+      expect(markRead).toHaveBeenCalledOnce();
+    } finally {
+      visibility.mockRestore();
+    }
+  });
+});
 
 describe('Recap in the connected chat', () => {
   const draft = { recapId: 'recap-demo', anchorMessageId: 'g-1', throughMessageId: 'g-1', conversationId: GROUP,

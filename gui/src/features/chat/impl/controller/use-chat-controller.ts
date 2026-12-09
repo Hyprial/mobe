@@ -61,9 +61,10 @@ import {
 } from '../chat-view-model';
 import { chatRouteKey, routeForTarget, selectionForRoute, type ChatRouteRef, type ChatSelection } from './route-bridge';
 import type { RecapShareTarget } from '../message/recap-model';
-import type { RecapPorts } from '../ports';
+import type { ConversationPorts, RecapPorts } from '../ports';
 import { useSharedConnectedChat } from './shared-connected-chat';
 import { useRecapController } from './use-recap-controller';
+import { useReadMarker } from './use-read-marker';
 
 type Reporter = NonNullable<ConnectedChatPort['reportUnavailable']>;
 
@@ -74,6 +75,7 @@ export interface ChatControllerInput {
   readonly openPanel?: (subject: ObjectPanelSubject) => void;
   readonly avatar?: AvatarPorts;
   readonly recap?: RecapPorts;
+  readonly readPorts?: Pick<ConversationPorts, 'markRead' | 'unread'>;
   readonly shareTarget?: RecapShareTarget;
   readonly toast?: (message: string, action?: NoticeAction) => void;
 }
@@ -144,7 +146,7 @@ export function useChatController(input: ChatControllerInput): ChatController {
 }
 
 function useChatProjection({
-  capabilities, controller, route, navigate, openPanel, avatar, recap, shareTarget, toast, reportUnavailable,
+  capabilities, controller, route, navigate, openPanel, avatar, recap, readPorts, shareTarget, toast, reportUnavailable,
 }: ProjectionInput): ChatController {
   const state = useSyncExternalStore(controller?.subscribe ?? noSubscription, controller?.getSnapshot ?? (() => NO_CHAT));
   const identity = capabilities.chatSession?.actor;
@@ -274,9 +276,14 @@ function useChatProjection({
   const directEntry = directSelected ? state.entries[directSelected] : undefined;
   const confirmed = typeof directEntry?.conversationId === 'string' && directEntry.conversationId.length > 0;
   const groupOperation = groupSelected ? groupSendState.operations[groupSelected] : undefined;
-  const recapId = groupEntry?.membershipStatus ? null : groupSelected ?? (confirmed ? subject?.id ?? null : null);
-  const recaps = useRecapController({ ports: recap, conversationId: recapId, identity, toast, report: reportUnavailable,
-    messages: groupEntry?.messages ?? directEntry?.messages, viewPost: (postId) => navigate({ page: 'feed', postId }) });
+  const conversationId = groupEntry?.membershipStatus ? null : groupSelected ?? (confirmed ? subject?.id ?? null : null);
+  const entry = groupEntry ?? directEntry;
+  const recaps = useRecapController({ ports: recap, conversationId, identity, toast, report: reportUnavailable,
+    messages: entry?.messages, viewPost: (postId) => navigate({ page: 'feed', postId }) });
+  const latest = entry?.historyStatus === 'ready' && !groupEntry?.stale
+    ? entry.messages.filter(row => row.author !== 'system' && !row.membershipEvent
+      && (row.delivery === undefined || row.delivery === 'sent')).at(-1)?.id : undefined;
+  const onLatestVisible = useReadMarker(readPorts, conversationId, latest, reportUnavailable);
 
   let history: ChatHistoryInput | undefined;
   let input: Omit<ChatModelInput, 'subject' | 'now'> = {};
@@ -369,6 +376,7 @@ function useChatProjection({
   const panel = subject?.panel ?? null;
   const actions: ChatActions = {
     ...recaps.actions,
+    onLatestVisible,
     onDraftChange: (draft) => {
       if (groupSelected) {
         groupSend?.setDraft(groupSelected, draft);

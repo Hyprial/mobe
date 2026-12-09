@@ -31,10 +31,12 @@ import { LiveChatPage } from '../../pages/live';
 import {
   ChatView,
   ConnectedRecents,
+  MobeCard,
   createConversationPorts,
   useChatController,
   type ConversationPorts,
 } from '../../features/chat';
+import { SearchView, useSearchController } from '../../features/chat-search';
 import { orgDisplayName, useOrgDomain } from '../../features/org';
 import type { ChatRoute } from '../../state/routes';
 import { usePageAvailable } from '../page-availability';
@@ -62,6 +64,7 @@ function ConnectedChat({ ctx, route }: { readonly ctx: Ctx; readonly route: Chat
     openPanel: ctx.shell.openPanel,
     avatar: ctx.ports?.avatar,
     recap: ctx.ports?.recap,
+    readPorts: ctx.ports,
     shareTarget: { org, name: destination ? orgDisplayName(destination) : '当前组织' },
     toast: ctx.shell.toast,
   });
@@ -108,14 +111,21 @@ function LegacyChat({ ctx, route }: { readonly ctx: Ctx; readonly route: ChatRou
   return <ChatPage state={state} dispatch={dispatch} />;
 }
 
+function SearchRoute({ ctx }: { readonly ctx: Ctx }) {
+  const view = useSearchController({ capabilities: ctx.capabilities, ports: ctx.ports,
+    navigate: ctx.shell.navigate, closePopover: ctx.shell.closePopover });
+  return <SearchView {...view} />;
+}
+
 function Recents({ ctx }: { readonly ctx: Ctx }) {
-  const { shell, capabilities, composition } = ctx;
+  const { shell, capabilities, composition, ports } = ctx;
   const newShown = usePageAvailable('chat-new');
   if (!composition.chat.connected) return null;
   const selectedId = shell.route.page === 'chat' ? shell.route.conversationId ?? null : null;
   return (
     <ConnectedRecents
       capabilities={capabilities}
+      ports={ports}
       selectedId={selectedId}
       onOpen={conversationId => shell.navigate({ page: 'chat', conversationId })}
       onNew={newShown ? () => shell.navigate({ page: 'chat-new' }) : undefined}
@@ -144,7 +154,12 @@ export const conversationsModule = defineRouteModule<ConversationPorts>({
     'group-new': () => false,
   },
 
+  popovers: {
+    search: { render: (ctx) => <SearchRoute ctx={ctx} />, gatedBy: 'chat' },
+  },
+
   sidebar: {
+    mobeCard: () => <MobeCard />,
     recents: (ctx) => <Recents ctx={ctx} />,
   },
 });

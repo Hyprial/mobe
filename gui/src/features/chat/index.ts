@@ -10,16 +10,22 @@ export {
   type ChatSelection,
 } from './impl/controller/route-bridge';
 export {
+  recentAvatarSubject,
   recentRows,
   recentTime,
   recentsViewModel,
   type RecentRow,
+  type RecentRowAvatar,
   type RecentsActions,
+  type RecentsEnrichment,
   type RecentsSource,
   type RecentsStatus,
   type RecentsViewModel,
 } from './impl/recents/recents-view-model';
 export { RecentsView, ConnectedRecents } from './impl/recents/RecentsView';
+export { MobeCard } from './impl/recents/MobeCard';
+export { useConversationDirectory, type ConversationDirectory, type ConversationDirectoryInput }
+  from './impl/recents/use-conversation-directory';
 export {
   chatViewModel,
   type ChatActions,
@@ -59,4 +65,10 @@ export {
 } from './impl/message/message-view-model';
 export { ChatView, type ChatViewProps } from './impl/ChatView';
 export { useChatController, type ChatController, type ChatControllerInput } from './impl/controller/use-chat-controller';
-export { createConversationPorts, type ConversationPorts } from './impl/ports';
+export {
+  createConversationPorts,
+  type ConversationPorts,
+  type ConversationReadMarkResult,
+  type ConversationUnreadItem,
+  type ConversationUnreadPreview,
+} from './impl/ports';

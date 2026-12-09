@@ -1,29 +1,26 @@
 /**
- * Decision record (GUI rework P1, 2026-12-09; P1-plan §1.1, §2.7):
+ * Decision record (GUI rework P1, 2026-12-09; P1-plan §1.1, §2.3, §2.7, layer D):
  * - The recent list is the phone home and the desktop sidebar list. It renders the view model only; the connected
- *   wrapper reads the connection's shared chat controller, so the list and the open chat never disagree.
+ *   wrapper reads `useConversationDirectory` so the list, search popover and open chat share one directory read.
+ * - Each row shows avatar, name, time, optional preview subtitle (`名：文本` for groups, `还没有消息` when empty)
+ *   and optional unread badge (0 is hidden by `ListRow`). Without the `unread` port, neither preview nor badge is
+ *   drawn.
  * - Opening a row navigates to `chat.conversationId`; the chat page follows the route.
- * - Loading, failure (with retry) and empty states are explicit. Without the chat ports (preview, fixture) nothing
- *   is rendered rather than a list that cannot be real.
+ * - Loading, failure (with retry) and empty states are explicit. Without the chat ports nothing is rendered.
  * - 新对话 in the empty state appears only when the caller passes `onNew`, i.e. when the shell offers chat-new.
  */
-import { useSyncExternalStore } from 'react';
 import type { GuiCapabilities } from '../../../../app/capabilities';
-import { Avatar, defaultMobeLook, type AvatarSubject } from '../../../../components/avatar';
+import { Avatar } from '../../../../components/avatar';
 import { EmptyState, ErrorState, ListRow, LoadingState } from '../../../../components/primitives';
-import { useSharedConnectedChat } from '../controller/shared-connected-chat';
+import type { ConversationPorts } from '../ports';
 import {
+  recentAvatarSubject,
   recentTime,
-  recentsViewModel,
-  type RecentRow,
   type RecentsActions,
   type RecentsViewModel,
 } from './recents-view-model';
-
-function avatarSubject(row: RecentRow): AvatarSubject {
-  if (row.avatar.kind === 'group') return { kind: 'group', name: row.title, members: [] };
-  return { kind: row.avatar.kind, name: row.title, look: defaultMobeLook(row.avatar.stableId) };
-}
+import { useConversationDirectory } from './use-conversation-directory';
+import './recents.css';
 
 export function RecentsView({ model, actions }: { readonly model: RecentsViewModel; readonly actions: RecentsActions }) {
   if (model.status === 'unavailable') return null;
@@ -48,13 +45,16 @@ export function RecentsView({ model, actions }: { readonly model: RecentsViewMod
   }
   return (
     <nav className="recents" data-recents="ready" aria-label="最近对话">
+      <p className="recents__heading">最近</p>
       <ul className="recents__list">
         {model.rows.map(row => (
           <li key={row.conversationId} data-conversation-id={row.conversationId}>
             <ListRow
               title={row.title}
+              subtitle={row.preview ?? undefined}
               meta={recentTime(row.lastMessageAtMs, model.now)}
-              leading={<Avatar subject={avatarSubject(row)} size={36} decorative />}
+              badge={row.unread}
+              leading={<Avatar subject={recentAvatarSubject(row)} size={36} decorative />}
               selected={row.conversationId === model.selectedId}
               onClick={() => actions.onOpen(row.conversationId)}
             />
@@ -65,35 +65,28 @@ export function RecentsView({ model, actions }: { readonly model: RecentsViewMod
   );
 }
 
-/** The recent list of the connection's shared chat controller; null without the chat ports. */
+/** The recent list backed by the shared conversation directory; null without the chat ports. */
 export function ConnectedRecents({
   capabilities,
+  ports,
   selectedId,
   onOpen,
   onNew,
 }: {
   readonly capabilities: GuiCapabilities;
+  readonly ports?: Pick<ConversationPorts, 'avatar' | 'unread'>;
   readonly selectedId: string | null;
   readonly onOpen: (conversationId: string) => void;
   readonly onNew?: () => void;
 }) {
-  const controller = useSharedConnectedChat(capabilities);
-  if (!controller) return null;
-  return <ControllerRecents controller={controller} selectedId={selectedId} onOpen={onOpen} onNew={onNew} />;
-}
-
-function ControllerRecents({
-  controller,
-  selectedId,
-  onOpen,
-  onNew,
-}: {
-  readonly controller: NonNullable<ReturnType<typeof useSharedConnectedChat>>;
-  readonly selectedId: string | null;
-  readonly onOpen: (conversationId: string) => void;
-  readonly onNew?: () => void;
-}) {
-  const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
-  const model = recentsViewModel(snapshot, selectedId, Date.now());
-  return <RecentsView model={model} actions={{ onOpen, onNew, onRetry: () => { void controller.retry(); } }} />;
+  const directory = useConversationDirectory({ capabilities, ports });
+  if (directory.status === 'unavailable') return null;
+  const model: RecentsViewModel = {
+    status: directory.status,
+    rows: directory.rows,
+    selectedId,
+    error: directory.error,
+    now: Date.now(),
+  };
+  return <RecentsView model={model} actions={{ onOpen, onNew, onRetry: directory.retry }} />;
 }

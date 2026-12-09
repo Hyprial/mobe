@@ -73,6 +73,7 @@ export interface ChatActions extends RecapActions {
   readonly onSend?: (draft: string) => void;
   readonly onDraftChange: (draft: string) => void;
   readonly onLoadOlder?: () => void;
+  readonly onLatestVisible?: () => void;
   readonly onRetryRead?: () => void;
   readonly onLookupUnknown?: () => void;
   readonly onAbandonUnknown?: () => void;

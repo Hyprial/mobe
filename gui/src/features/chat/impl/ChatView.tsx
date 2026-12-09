@@ -80,6 +80,7 @@ function Body({ model, actions }: { readonly model: ChatViewModel; readonly acti
           loadingOlder={model.history.loadingOlder}
           historyNotice={model.history.notice}
           onLoadOlder={actions.onLoadOlder}
+          onLatestVisible={actions.onLatestVisible}
           onOpenReference={actions.onOpenReference}
           onQuote={actions.onQuote}
           focusMessageId={model.focusMessageId}
