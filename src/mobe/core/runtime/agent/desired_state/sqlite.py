@@ -43,7 +43,7 @@ from typing import Any
 from mobe.core.app.state_db  import StateDatabase
 from .settlements import HARNESS_SETTLEMENT_SCHEMA
 from .bindings import schema as binding_schema
-from mobe.kernel import DECLARED_HARNESSES
+from mobe.kernel import DECLARED_HARNESSES, Logger
 from mobe.core.edge.adapters.platform.rollback import backup_document
 from mobe.core.edge.adapters.platform.storage import ADAPTER_SCHEMA, read_adapters, insert_adapters, migrate_adapters
 from .services import (
@@ -519,6 +519,17 @@ class DesiredStateSqliteShadow:
         if present is None:
             return
         with self._state_db.transaction(schema=_SCHEMA) as db:
+            pending_table = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pending_session_agent_effects'"
+            ).fetchone()
+            if pending_table:
+                count = db.execute("SELECT COUNT(*) FROM pending_session_agent_effects").fetchone()[0]
+                if count:
+                    Logger.daemon(self._state_db.path.parent, name="desired-state").warn(
+                        "desired_state.discarding_session_effects",
+                        discardCount=count,
+                        guide="docs/guides/migration-interactive-sessions-retired.md",
+                    )
             db.execute("DROP TABLE IF EXISTS interactive_sessions")
             db.execute("DROP TABLE IF EXISTS pending_session_agent_effects")
 

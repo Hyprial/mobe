@@ -19,7 +19,15 @@ F（会话表）、G（Claude 交互的工具策略）、H（错误码、基线�
 1. 让每个交互会话 agent 结束当前 turn，进入空闲；
 2. 能停止的就停止：由 `mobe agent start` 起的 agent 用旧版本的 `mobe agent stop <名>`
    （或 `mobe agent stop --all`）；自行登记的 harness 会话（Claude Channel、Pi 扩展）退出该 harness；
-3. 再停止旧 daemon 并升级。
+3. 停止向旧会话派发新工作，让旧 daemon 继续运行并处理剩余 effect。用 SQLite 命令行只读查询这个 home 的状态库：
+
+   ```sh
+   state_dir="${HARNESS_STATE_DIR:-${MOBE_HOME:-$HOME/.mobe}/state}"
+   sqlite3 -readonly "$state_dir/lifecycle-operations.sqlite3" 'SELECT COUNT(*) FROM pending_session_agent_effects;'
+   ```
+
+   输出 `0` 表示该表已排空。若为正数，等待旧 daemon 处理后重查。查询报错时先核对旧 daemon 实际使用的状态目录；报错不能证明队列已排空。
+4. 确认计数为 `0` 后停止旧 daemon，在升级前对同一库再执行一次只读查询。若此时仍有待处理行，先用旧版 daemon 排空它们。新版本在删表前发现待处理行会在该状态目录的 `logs/daemon.jsonl` 写一条 `warn`，事件 `desired_state.discarding_session_effects` 中的 `discardCount` 为即将丢弃的行数，`guide` 指向本文。
 
 ### 从更早版本升级：中间版本 0.5.5.5
 
@@ -32,7 +40,7 @@ F（会话表）、G（Claude 交互的工具策略）、H（错误码、基线�
 - 0.5.5.5 是首个使用 `mobe` 包名与命令的版本，按其[升级说明](../../CHANGELOG.md#0555---2026-12-05)
   建新 home（`~/.mobe` 或 `MOBE_HOME`）、`mobe init`、`mobe login`，在 0.5.5.5 上启动一次
   daemon 后再升本版。旧 home 里的交互会话不随之进入新 home，需要的 agent 在新 home 上重新创建。
-- 已在 0.5.5.5 或之后版本上运行过的 home 直接升本版，只需做上面的 1–3 步。
+- 已在 0.5.5.5 或之后版本上运行过的 home 直接升本版，只需做上面的 1–4 步。
 
 ## 2. 删除了什么
 

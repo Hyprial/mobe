@@ -12,6 +12,8 @@ from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from mobe.core.domain.cells.kinds.agent.migration.actor import config_rebind_quiescence
 from mobe.core.runtime.agent.desired_state import DesiredState, DesiredStateStore
 
@@ -104,3 +106,25 @@ def test_store_open_drops_the_retired_session_tables(tmp_path: Path) -> None:
     document = state.to_json()
     assert document["interactiveSessions"] == []
     assert "pendingSessionAgentEffects" not in document
+
+
+@pytest.mark.parametrize("count", [0, 2])
+def test_store_warns_once_if_pending_effects_will_be_discarded(tmp_path: Path, count: int) -> None:
+    path = _seed_legacy_rows(tmp_path)
+    with closing(sqlite3.connect(tmp_path / "lifecycle-operations.sqlite3")) as db, db:
+        db.execute("DELETE FROM pending_session_agent_effects")
+        db.executemany(
+            "INSERT INTO pending_session_agent_effects(effect_id, correlation_id, operation, actor) "
+            "VALUES (?, 'correlation', 'bind', ?)",
+            [(str(i), _ACTOR) for i in range(count)],
+        )
+
+    DesiredStateStore(path)
+    DesiredStateStore(path)
+
+    log = tmp_path / "logs" / "daemon.jsonl"
+    records = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    warnings = [row for row in records if row["event"] == "desired_state.discarding_session_effects"]
+    assert [(row["level"], row["discardCount"], row["guide"]) for row in warnings] == (
+        [("warn", count, "docs/guides/migration-interactive-sessions-retired.md")] if count else []
+    )
