@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { Icon } from '../../../../components/primitives';
 import { ORG_COPY, ORG_KIND_LABELS, ORG_LIFECYCLE_LABELS } from '../domain/copy';
-import { findOrg, orgDisplayName, pendingInvites, sortOrgs } from '../domain/selectors';
+import { findOrg, orgDisplayName, sortOrgs } from '../domain/selectors';
 import type { OrgDomainSnapshot } from '../domain/types';
 
 /**
@@ -14,16 +14,12 @@ export function OrgSwitcher({
   onSwitch,
   onCreate,
   onJoin,
-  showPendingInvites = true,
-  onPendingInvites,
 }: {
   readonly snapshot: OrgDomainSnapshot;
   readonly switching: boolean;
   readonly onSwitch?: (orgId: string) => void;
   readonly onCreate: () => void;
   readonly onJoin: () => void;
-  readonly showPendingInvites?: boolean;
-  readonly onPendingInvites: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const menuId = useId();
@@ -31,7 +27,6 @@ export function OrgSwitcher({
   const menuRef = useRef<HTMLDivElement>(null);
   const current = findOrg(snapshot, snapshot.currentOrgId);
   const orgs = snapshot.orgs ? sortOrgs(snapshot.orgs) : [];
-  const inviteCount = pendingInvites(snapshot)?.length ?? null;
 
   let label: string;
   if (switching) {
@@ -171,15 +166,6 @@ export function OrgSwitcher({
           >
             {ORG_COPY.joinOrg}
           </button>
-          {showPendingInvites && <button
-            type="button"
-            role="menuitem"
-            tabIndex={-1}
-            className="org-switcher__item"
-            onClick={() => choose(onPendingInvites)}
-          >
-            {ORG_COPY.pendingInvites(inviteCount)}
-          </button>}
         </div>
       ) : null}
     </div>

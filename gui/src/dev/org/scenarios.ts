@@ -42,7 +42,6 @@ export const ORG_DEV_SCENARIOS = [
   { value: 'owner', label: '工作组织所有者（完整数据）' },
   { value: 'member', label: '工作组织成员视角' },
   { value: 'no-orgs', label: '未加入组织（空列表）' },
-  { value: 'invites', label: '已退役的账号邀请领取（仅历史模拟）' },
   { value: 'partial', label: '创建未完成，需要修复' },
   { value: 'template', label: '新组织：从模板导入' },
   { value: 'migration', label: '迁移源端与迁入请求' },
@@ -220,7 +219,6 @@ function emptyOrgs(): OrgDomainSnapshot {
     orgs: [],
     currentOrgId: null,
     details: {},
-    receivedInvites: [],
     inboundMigrations: [],
     agentOrgs: {
       'agent-squire': [],
@@ -254,7 +252,7 @@ function withExtraOrg(
 }
 
 function build(scenario: Exclude<OrgDevScenario, 'off' | 'unwired'>): OrgDomainSnapshot {
-  const owner = { ...ownerSnapshot(), receivedInvites: [] };
+  const owner = ownerSnapshot();
   switch (scenario) {
     case 'owner':
       return owner;
@@ -275,15 +273,6 @@ function build(scenario: Exclude<OrgDevScenario, 'off' | 'unwired'>): OrgDomainS
       }));
     case 'no-orgs':
       return emptyOrgs();
-    case 'invites':
-      return {
-        ...emptyOrgs(),
-        receivedInvites: [
-          { id: 'inv-design', orgName: 'design-guild', inviterLabel: '周屿', acceptedAt: '10-29 09:12' },
-          { id: 'inv-ops', orgName: 'ops-oncall', inviterLabel: '许沐', acceptedAt: '10-29 11:40' },
-          { id: 'inv-design-2', orgName: 'design-guild', inviterLabel: '林澄', acceptedAt: '10-29 13:05' },
-        ],
-      };
     case 'partial':
       return withExtraOrg(
         owner,
@@ -345,10 +334,7 @@ export function buildOrgDevPreview(
       initial,
       createGateway: (next) => {
         store = next;
-        const gateway = createFixtureGateway(next, options);
-        if (scenario === 'invites') return gateway;
-        const { claimInvite: _archivedPickup, ...currentGateway } = gateway;
-        return currentGateway;
+        return createFixtureGateway(next, options);
       },
     },
     agentSeed: seed,

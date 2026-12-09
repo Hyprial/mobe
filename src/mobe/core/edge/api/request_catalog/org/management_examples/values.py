@@ -31,11 +31,10 @@ def invite_link(*, expired: bool) -> str:
             workflow_sha256=sha256(workflow.encode()).hexdigest(),
             expires_at=expiry,
             tailnet={
-                "version": 2,
+                "version": 3,
                 "tailnetId": "space-mobe-dev",
                 "inviteId": "invite-example",
                 "token": "s" * 43,
-                "owner": "bob",
                 "expiresAtMs": 946684800000 if expired else 253370764800000,
                 "authority": {
                     "owner": "alice",

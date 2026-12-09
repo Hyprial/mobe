@@ -42,3 +42,45 @@ func TestV7MembershipContract(t *testing.T) {
 		}
 	}
 }
+
+func TestV7InviteV3AndMemberAdmitContract(t *testing.T) {
+	validCmds := []string{
+		`{"v":7,"op":"invite-create","requestId":"inv","params":{"operationId":"op-1","tailnetId":"org-space","spaceId":"sub-space","expiresAtMs":1793076000000}}`,
+	}
+	for _, line := range validCmds {
+		if _, err := ParseCommand([]byte(line)); err != nil {
+			t.Fatalf("rejected valid command %s: %v", line, err)
+		}
+	}
+	invalidCmds := []string{
+		`{"v":7,"op":"invite-create","requestId":"inv","params":{"operationId":"op-1","tailnetId":"org-space","owner":"bob","expiresAtMs":1793076000000}}`,
+		`{"v":7,"op":"invite-create","requestId":"inv","params":{"operationId":"op-1","tailnetId":"org-space","spaceId":"","expiresAtMs":1793076000000}}`,
+		`{"v":7,"op":"invite-create","requestId":"inv","params":{"operationId":"op-1","tailnetId":"org-space","expiresAtMs":1793076000000}}`,
+	}
+	for _, line := range invalidCmds {
+		if _, err := ParseCommand([]byte(line)); err == nil {
+			t.Fatalf("accepted invalid command %s", line)
+		}
+	}
+
+	peer := "nodekey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	validEvents := []string{
+		`{"v":7,"event":"org-member-admit","requestId":"admit-1","data":{"tailnetId":"root","spaceId":"sub","inviteId":"inv-1","owner":"user:bob","deviceId":"dev-1","peer":"` + peer + `"}}`,
+	}
+	for _, line := range validEvents {
+		if _, err := ParseEvent([]byte(line)); err != nil {
+			t.Fatalf("rejected valid event %s: %v", line, err)
+		}
+	}
+	invalidEvents := []string{
+		`{"v":7,"event":"org-member-admit","data":{"tailnetId":"root","spaceId":"sub","inviteId":"inv-1","owner":"user:bob","deviceId":"dev-1","peer":"` + peer + `"}}`,
+		`{"v":7,"event":"org-member-admit","requestId":"admit-1","data":{"tailnetId":"root","spaceId":"sub","inviteId":"inv-1","owner":"user:bob","deviceId":"dev-1","peer":"not-a-key"}}`,
+		`{"v":7,"event":"org-member-admit","requestId":"admit-1","data":{"tailnetId":"root","spaceId":"sub","inviteId":"inv-1","owner":"user:bob","deviceId":"dev-1"}}`,
+		`{"v":7,"event":"org-member-admit","requestId":"admit-1","data":{"tailnetId":"root","spaceId":"sub","inviteId":"inv-1","owner":"user:bob","deviceId":"dev-1","peer":"` + peer + `","extra":"x"}}`,
+	}
+	for _, line := range invalidEvents {
+		if _, err := ParseEvent([]byte(line)); err == nil {
+			t.Fatalf("accepted invalid event %s", line)
+		}
+	}
+}

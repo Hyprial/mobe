@@ -102,15 +102,6 @@ export interface OrgNetworkView {
   readonly selfDeviceId: string | null;
 }
 
-export interface ReceivedInvite {
-  readonly id: string;
-  readonly orgName: string;
-  readonly inviterLabel: string;
-  readonly acceptedAt: string;
-  /** 数据源判定不再加入时的原因（本机已在该组织，或曾主动离开）；界面只显示，不自行推断。 */
-  readonly skipReason?: string;
-}
-
 export type MigrationStatus =
   | 'awaiting-target'
   | 'verifying'
@@ -293,7 +284,6 @@ export interface ChatRefusal {
   readonly orgName?: string;
   /** 观察期：消息照常发送，只提示按新规则将被拒绝。 */
   readonly observation: boolean;
-  readonly inviteAccount?: string;
 }
 
 /** org.delete 预览（OC7）：确认时必须原样带回 operationId；phase 非 pending-confirmation 表示续删。 */
@@ -386,7 +376,6 @@ export interface OrgDomainSnapshot {
   /** 本节点 owner 才能采信配置，与组织角色无关。 */
   readonly nodeOwner: boolean;
   readonly details: Readonly<Record<string, OrgDetail>>;
-  readonly receivedInvites: readonly ReceivedInvite[] | null;
   readonly inboundMigrations: readonly MigrationTicket[] | null;
   readonly outboundMigrations: Readonly<Record<string, MigrationTicket>>;
   readonly thisComputer: ThisComputer | null;
@@ -420,7 +409,7 @@ export type OrgResult<T = undefined> =
 export interface InviteResult {
   readonly link: string;
   readonly joinCommand: string;
-  /** 失效时间，本地时间 hh:mm；界面显示为“1 小时内有效（hh:mm 前）”。 */
+  /** 失效时间，本地时间 HH:MM（跨日为“次日 HH:MM”或“MM-DD HH:MM”）。 */
   readonly expiresAt: string;
 }
 
@@ -466,8 +455,7 @@ export interface OrgGateway {
   previewRepair(orgId: string): Promise<OrgResult<readonly OrgRepairCandidate[]>>;
   /** 返回本次实际执行的修复；空数组表示没有执行任何修复。 */
   repairOrg(orgId: string): Promise<OrgResult<readonly OrgRepairApplied[]>>;
-  createInvite(orgId: string, account: string): Promise<OrgResult<InviteResult>>;
-  claimInvite?(inviteId: string): Promise<OrgResult<OrgSummary>>;
+  createInvite(orgId: string): Promise<OrgResult<InviteResult>>;
   joinByLink(
     link: string,
     onStep: (step: JoinStep) => void,
@@ -541,7 +529,6 @@ export interface OrgViewIntent {
   readonly tab: OrgTab;
   readonly segment?: string;
   readonly panel?: 'this-computer';
-  readonly prefillAccount?: string;
   readonly orgId?: string;
 }
 

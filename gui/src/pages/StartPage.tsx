@@ -2,7 +2,7 @@ import { useEffect, useState, type Dispatch } from 'react';
 import { Button, Card, Icon } from '../components/primitives';
 import { getRecentChatTarget } from '../state/selectors';
 import type { AppAction, AppState } from '../state/types';
-import { OrgReminderCards, PostLoginInvites } from '../features/org';
+import { OrgReminderCards } from '../features/org';
 import { useGuiCapabilities } from '../app/capabilities';
 import { usePageAvailable } from '../app/page-availability';
 import { useAgentDirectory } from '../features/agents';
@@ -65,7 +65,7 @@ export function StartPage({ state, dispatch, summary, onLoginRequired, firstRunP
         开始
       </h1>
 
-      {!onLoginRequired && <><OrgReminderCards dispatch={dispatch} /><PostLoginInvites /></>}
+      {!onLoginRequired && <OrgReminderCards dispatch={dispatch} />}
 
       <div className="start-bento">
         {firstRunPending && onResumeFirstRun && (

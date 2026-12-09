@@ -81,7 +81,7 @@ still carry only public codes.
    Zenoh listener as the forwarding inbound target, and the pinned sidecar
    binary.  Wait for both Tailcat address files (bounded).
 4. Alice: `mobe org create group-demo --json` (device published), then
-   `mobe org invite group-demo --user bob --json`; take the `mobe://join#v2.` link.
+   `mobe org invite group-demo --json`; take the `mobe://join#v3.` link.
 5. Bob: `mobe org join - --json` with the link on stdin; require
    `ok` and `org=demo` with every bootstrap step reporting `ok`.
 6. Verify, all with bounded waits:
@@ -102,7 +102,7 @@ still carry only public codes.
 
 ## Assertions
 
-- `org create` publishes alice's device; `org invite` returns the https
+- `org create` publishes alice's device; `org invite` returns the single-use
   link form; `org join` decodes it and runs the full bootstrap
   (connect-inviter → join-org → register-device → connect-members).
 - The directory on BOTH nodes converges to exactly devices `a` and `b` —
@@ -117,3 +117,5 @@ still carry only public codes.
   counts; with alice stopped it returns an empty answer rather than success.
 - The scenario emits exactly one terminal PASS, FAIL, or BLOCKED result
   and leaves no daemon, sidecar, or labrelay process behind.
+
+In loopback mode a third disposable device submits the consumed link and must receive `INVITE_CONSUMED`. The evidence records only this code.

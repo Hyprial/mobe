@@ -65,9 +65,6 @@ export interface OrgDomainValue {
   requestAgentView(intent: AgentViewIntent): void;
   clearOrgIntent(): void;
   clearAgentIntent(): void;
-  /** 本次打开 GUI 是否已处理过登录后的邀请确认（只提示一次）。 */
-  readonly postLoginHandled: boolean;
-  markPostLoginHandled(): void;
 }
 
 const noop = () => undefined;
@@ -87,8 +84,6 @@ const DEFAULT_VALUE: OrgDomainValue = {
   requestAgentView: noop,
   clearOrgIntent: noop,
   clearAgentIntent: noop,
-  postLoginHandled: true,
-  markPostLoginHandled: noop,
 };
 
 const OrgDomainContext = createContext<OrgDomainValue>(DEFAULT_VALUE);
@@ -139,8 +134,6 @@ export function OrgDomainProvider({
 
   const clearOrgIntent = useCallback(() => setOrgIntent(null), []);
   const clearAgentIntent = useCallback(() => setAgentIntent(null), []);
-  const [postLoginHandled, setPostLoginHandled] = useState(false);
-  const markPostLoginHandled = useCallback(() => setPostLoginHandled(true), []);
 
   const refusal = useCallback(
     (method: OrgGuardKey) => source.refusal?.(method) ?? null,
@@ -170,8 +163,6 @@ export function OrgDomainProvider({
       requestAgentView: setAgentIntent,
       clearOrgIntent,
       clearAgentIntent,
-      postLoginHandled,
-      markPostLoginHandled,
     }),
     [
       snapshot,
@@ -183,8 +174,6 @@ export function OrgDomainProvider({
       agentIntent,
       clearOrgIntent,
       clearAgentIntent,
-      postLoginHandled,
-      markPostLoginHandled,
     ],
   );
 

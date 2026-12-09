@@ -34,14 +34,11 @@ _INVITE_RESULT = {
     "org": "group-mobe-dev",
     "spaceId": "space-mobe-dev",
     "aclSpaceId": "space-mobe-dev-acl",
-    "user": "user:bob@example",
-    "link": "mobe://join#v2.example-payload",
-    "deepLink": "mobe://join#v2.example-payload",
-    "command": "mobe org join 'mobe://join#v2.example-payload'",
-    "invite": "mobe-invite:v2:example-payload",
+    "link": "mobe://join#v3.example-payload",
+    "deepLink": "mobe://join#v3.example-payload",
+    "command": "mobe org join 'mobe://join#v3.example-payload'",
+    "invite": "mobe-invite:v3:example-payload",
     "expiresAt": "2026-12-15T00:00:00+00:00",
-    "member": {"spaceId": "space-mobe-dev", "user": "user:bob@example", "mode": "rw"},
-    "aclMember": {"spaceId": "space-mobe-dev-acl", "user": "user:bob@example", "mode": "ro"},
 }
 
 
@@ -142,11 +139,11 @@ def test_org_invite_answers_long_link_only_and_makes_no_short_link_request(
         app._assemble_onboarding()
 
         result = METHOD_REGISTRY.invoke(
-            app, "org.invite", {"org": "group-mobe-dev", "user": "user:bob@example"}
+            app, "org.invite", {"org": "group-mobe-dev"}
         )
 
         assert not hasattr(app, "_invite_short_links")
-        assert calls == [{"org": "group-mobe-dev", "user": "user:bob@example"}]
+        assert calls == [{"org": "group-mobe-dev"}]
         assert result == _INVITE_RESULT
         assert "short" not in result
         assert "shortLinkReason" not in result

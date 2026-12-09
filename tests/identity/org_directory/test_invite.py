@@ -52,8 +52,8 @@ def _link(**overrides: str) -> InviteLink:
             fields["workflow_yaml"].encode("utf-8")
         ).hexdigest()
     fields['tailnet'] = {
-        'version': 2, 'tailnetId': fields['space_id'], 'inviteId': 'invite-1',
-        'token': 't' * 43, 'owner': 'invitee@example.org',
+        'version': 3, 'tailnetId': fields['space_id'], 'inviteId': 'invite-1',
+        'token': 't' * 43,
         'expiresAtMs': int(datetime.fromisoformat(fields['expires_at'].replace('Z', '+00:00')).timestamp() * 1000),
         'authority': {'owner': fields['inviter'], 'deviceId': fields['inviter_device'],
                       'masterPublic': 'nodekey:' + 'a' * 64, 'serverPublic': 'nodekey:' + 'b' * 64,
@@ -259,13 +259,13 @@ def test_a_payload_with_missing_or_bad_fields_is_refused() -> None:
         assert caught.value.code == INVITE_MALFORMED
 
 
-def test_legacy_pending_payload_requires_reissue_even_when_wrapped_as_v2():
+def test_legacy_pending_payload_requires_reissue_even_when_wrapped_as_v3():
     body = encode_invite(_link())[len(INVITE_SCHEME):]
     payload = json.loads(base64.urlsafe_b64decode(body + '=' * (-len(body) % 4)))
     del payload['tailnet']
     old = base64.urlsafe_b64encode(json.dumps(payload).encode()).rstrip(b'=').decode()
     with pytest.raises(InviteError) as caught:
-        decode_invite('v2.' + old)
+        decode_invite('v3.' + old)
     assert caught.value.code == 'INVITE_VERSION_UNSUPPORTED'
 
 
@@ -302,13 +302,13 @@ def test_deep_link_form_round_trips() -> None:
 
     link = _link()
     deep = invite_deep_link(link)
-    assert deep == f"mobe://join#v2.{_payload_of(link)}"
+    assert deep == f"mobe://join#v3.{_payload_of(link)}"
     assert decode_invite(deep) == link
 
 
-def test_bare_v2_payload_decodes() -> None:
+def test_bare_v3_payload_decodes() -> None:
     link = _link()
-    assert decode_invite(f"v2.{_payload_of(link)}") == link
+    assert decode_invite(f"v3.{_payload_of(link)}") == link
 
 
 def test_all_three_forms_of_one_link_decode_equal() -> None:
@@ -318,7 +318,7 @@ def test_all_three_forms_of_one_link_decode_equal() -> None:
     forms = [
         encode_invite(link),
         invite_deep_link(link),
-        f"v2.{_payload_of(link)}",
+        f"v3.{_payload_of(link)}",
     ]
     assert [decode_invite(form) for form in forms] == [link] * 3
 
@@ -329,7 +329,7 @@ def test_surrounding_whitespace_and_paired_quotes_are_stripped() -> None:
     assert decode_invite(f"  {text}\n") == link
     assert decode_invite(f"'{text}'") == link
     assert decode_invite(f'\n"{text}" \t') == link
-    quoted_url = f"'mobe://join#v2.{_payload_of(link)}'"
+    quoted_url = f"'mobe://join#v3.{_payload_of(link)}'"
     assert decode_invite(f" {quoted_url} ") == link
 
 
@@ -344,7 +344,7 @@ def test_surrounding_whitespace_and_paired_quotes_are_stripped() -> None:
 def test_the_retired_https_form_is_refused(base: str) -> None:
     link = _link()
     with pytest.raises(InviteError) as caught:
-        decode_invite(f"{base}#v2.{_payload_of(link)}")
+        decode_invite(f"{base}#v3.{_payload_of(link)}")
     assert caught.value.code == INVITE_MALFORMED
 
 
@@ -353,14 +353,14 @@ def test_the_retired_https_form_is_refused(base: str) -> None:
     [
         "https://invite.example.org/join",  # no fragment at all
         "https://invite.example.org/join#payload-without-marker",
-        "https://invite.example.org/#v2.abc",  # path does not end with /join
-        "https://invite.example.org/joinx#v2.abc",
-        "https://invite.example.org#v2.abc",  # no path
-        "http://invite.example.org/join#v2.abc",  # not https
-        "mobe://other#v2.abc",  # wrong deep-link authority
+        "https://invite.example.org/#v3.abc",
+        "https://invite.example.org/joinx#v3.abc",
+        "https://invite.example.org#v3.abc",
+        "http://invite.example.org/join#v3.abc",
+        "mobe://other#v3.abc",
         "mobe://join",  # no fragment
-        "mobe://join#v3.abc",  # wrong fragment version
-        "v3.abc",  # bare payload of another version
+        "mobe://join#v4.abc",
+        "v4.abc",
     ],
 )
 def test_malformed_url_forms_are_refused(text: str) -> None:
@@ -414,3 +414,11 @@ def test_sub_org_invite_rejects_self_parent_or_uninherited_tailnet() -> None:
     with pytest.raises(InviteError) as caught:
         encode_invite(same_parent)
     assert caught.value.code == INVITE_MALFORMED
+
+
+@pytest.mark.parametrize("old", ["mobe-invite:v2:payload", "mobe://join#v2.payload", "v2.payload"])
+def test_v2_invites_require_reissue(old: str) -> None:
+    with pytest.raises(InviteError) as caught:
+        decode_invite(old)
+    assert caught.value.code == "INVITE_INVALID"
+    assert "v3" in str(caught.value)

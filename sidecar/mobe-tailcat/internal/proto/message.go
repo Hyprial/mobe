@@ -781,6 +781,7 @@ var eventFields = map[string][]string{
 	"error":              {"code", "message", "requestId", "op", "data"},
 	"membership-result":  {"requestId", "op", "data"},
 	"membership-changed": {"tailnetId", "revision", "code"},
+	"org-member-admit":   {"requestId", "data"},
 	"readiness":          {"readiness"},
 	"exited":             {},
 }
@@ -832,6 +833,12 @@ func ParseEvent(line []byte) (Event, error) {
 	if name == "membership-result" {
 		if event.RequestID == "" || membership.ValidateResult(event.Op, event.Data) != nil {
 			return Event{}, ProtocolError("invalid membership result")
+		}
+	}
+	if name == "org-member-admit" {
+		var admit membership.MemberAdmitParams
+		if event.RequestID == "" || membership.DecodeFields(event.Data, &admit) != nil || !admit.Valid() {
+			return Event{}, ProtocolError("invalid org-member-admit event")
 		}
 	}
 	if name == "readiness" || (name == "state" && event.Readiness != nil) {

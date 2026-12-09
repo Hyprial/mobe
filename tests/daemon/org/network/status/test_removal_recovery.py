@@ -10,6 +10,7 @@ from mobe.cli.commands.org import removal as cli
 from tests.daemon.org.network.test_org_lifecycle import (
     BOB, _acl_member_users, _member_users, _service, home, runtime,
 )
+from tests.daemon.org.network.test_org_lifecycle import _acl_space_id
 from tests.support.tailnet_membership import member
 
 # Reuse the real-runtime fixtures, not a replacement storage implementation.
@@ -21,7 +22,8 @@ USER = 'user:' + BOB
 def setup_member(runtime, home):
     service = _service(runtime, home)
     created = service.create(ORG)
-    service.invite(ORG, USER)
+    runtime.facade.invite(created["spaceId"], USER, "rw")
+    runtime.facade.invite(created["aclSpaceId"], USER, "ro")
     table = runtime.membership_sidecar.tailnets[created['spaceId']]
     table['members']['b1'] = member(BOB, 'b1')
     return service, table
@@ -66,7 +68,8 @@ def test_confirmation_cannot_remove_reenrolled_device(runtime, home, monkeypatch
             ORG, USER, confirmed=True, operation_id=previews[0]['operationId'],
             device_ids=previews[0]['deviceIds'])
         assert other['phase'] == 'complete' and other['deviceIds'] == ['b1']
-        _service(runtime, home).invite(ORG, USER)
+        runtime.facade.invite(other["spaceId"], USER, "rw")
+        runtime.facade.invite(_acl_space_id(runtime, ORG), USER, "ro")
         table['members']['b2'] = member(BOB, 'b2')
         table['revision'] += 1
 

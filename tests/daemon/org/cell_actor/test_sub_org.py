@@ -229,10 +229,6 @@ def test_sub_org_membership_requires_parent_and_is_non_transitive(
         dept_a = ipc_org_create(app_a, {"org": "group-dept-a", "parent": "group-root"})
         dept_b = ipc_org_create(app_a, {"org": "group-dept-b", "parent": "group-root"})
 
-        with pytest.raises(DaemonRequestError) as invite_denied:
-            ipc_org_invite(app_a, {"org": "group-dept-a", "user": f"user:{BOB_OWNER}"})
-        assert invite_denied.value.code == "ORG_ACTION_NOT_AUTHORIZED"
-
         with pytest.raises(OrgNetworkError) as upsert_denied:
             org_cell_actors(app_a).for_org("group-dept-a").upsert_member(
                 OrgMemberWrite(
@@ -245,32 +241,22 @@ def test_sub_org_membership_requires_parent_and_is_non_transitive(
             )
         assert upsert_denied.value.code == "ORG_ACTION_NOT_AUTHORIZED"
 
-        root_invite = ipc_org_invite(app_a, {"org": "group-root", "user": f"user:{BOB_OWNER}"})
-        with pytest.raises(DaemonRequestError) as unconfirmed_root_denied:
-            ipc_org_invite(app_a, {"org": "group-dept-a", "user": f"user:{BOB_OWNER}"})
-        assert unconfirmed_root_denied.value.code == "ORG_ACTION_NOT_AUTHORIZED"
-
-        with pytest.raises(DaemonRequestError) as pre_join_denied:
-            ipc_org_invite(app_a, {"org": "group-dept-a", "user": f"user:{CAROL_OWNER}"})
-        assert pre_join_denied.value.code == "ORG_ACTION_NOT_AUTHORIZED"
-
-        _confirm_in_org(app_a, "group-root", BOB_OWNER, BOB_UID, BOB_DEVICE_UID)
-        sub_invite_before_bob_joins_root = ipc_org_invite(
-            app_a, {"org": "group-dept-a", "user": f"user:{BOB_OWNER}"}
-        )
+        root_invite = ipc_org_invite(app_a, {"org": "group-root"})
+        sub_invite_before_bob_joins_root = ipc_org_invite(app_a, {"org": "group-dept-a"})
         parsed = decode_invite(sub_invite_before_bob_joins_root["link"])
         assert parsed.parent_org == "group-root"
         assert parsed.tailnet is not None
+        assert parsed.tailnet["version"] == 3
         assert parsed.tailnet["tailnetId"] == root_space
+        assert "owner" not in parsed.tailnet
 
         with pytest.raises(DaemonRequestError) as join_denied:
             ipc_org_join(app_b, {"link": sub_invite_before_bob_joins_root["link"]})
         assert join_denied.value.code == "ORG_ACTION_NOT_AUTHORIZED"
 
         ipc_org_join(app_b, {"link": root_invite["link"]})
-        sub_invite_ok = ipc_org_invite(
-            app_a, {"org": "group-dept-a", "user": f"user:{BOB_OWNER}"}
-        )
+        _confirm_in_org(app_a, "group-root", BOB_OWNER, BOB_UID, BOB_DEVICE_UID)
+        sub_invite_ok = ipc_org_invite(app_a, {"org": "group-dept-a"})
         assert root_invite["link"] != sub_invite_ok["link"]
         joined = ipc_org_join(app_b, {"link": sub_invite_ok["link"]})
         assert joined["org"] == "group-dept-a"
@@ -323,9 +309,32 @@ def test_sub_org_membership_requires_parent_and_is_non_transitive(
         assert sibling_roster.tailnet_id == root_space
         assert {m.username for m in sibling_roster.members} == {ALICE_OWNER}
 
-        with pytest.raises(DaemonRequestError) as sibling_join:
-            ipc_org_invite(app_a, {"org": "group-dept-b", "user": f"user:{CAROL_OWNER}"})
-        assert sibling_join.value.code == "ORG_ACTION_NOT_AUTHORIZED"
+        with pytest.raises(OrgNetworkError) as sibling_upsert:
+            org_cell_actors(app_a).for_org("group-dept-b").upsert_member(
+                OrgMemberWrite(
+                    uid_ref=f"u.{CAROL_UID}",
+                    username=CAROL_OWNER,
+                    role="member",
+                    invited_by=f"u.{ALICE_UID}",
+                    joined_at_ms=4_000,
+                )
+            )
+        assert sibling_upsert.value.code == "ORG_ACTION_NOT_AUTHORIZED"
+        app_c = _OrgApp(
+            tmp_path,
+            owner=CAROL_OWNER,
+            user_id=CAROL_UID,
+            node_id="node-c",
+            device_uid=CAROL_DEVICE_UID,
+            sidecar=sidecar.for_device(CAROL_OWNER, "node-c"),
+        )
+        try:
+            sibling_inv = ipc_org_invite(app_a, {"org": "group-dept-b"})
+            with pytest.raises(DaemonRequestError) as sibling_join:
+                ipc_org_join(app_c, {"link": sibling_inv["link"]})
+            assert sibling_join.value.code == "ORG_ACTION_NOT_AUTHORIZED"
+        finally:
+            app_c.close()
         assert dept_a["spaceId"] != dept_b["spaceId"]
 
         fs = app_a._require_orgfs_runtime().facade
@@ -398,13 +407,13 @@ def test_parent_removal_and_leave_converge_without_auto_pruning_or_revoking_on_s
     try:
         root = ipc_org_create(app, {"org": "group-root"})
         root_space = root["spaceId"]
-        root_inv = ipc_org_invite(app, {"org": "group-root", "user": f"user:{BOB_OWNER}"})
+        root_inv = ipc_org_invite(app, {"org": "group-root"})
         ipc_org_join(app_b, {"link": root_inv["link"]})
         _confirm_in_org(app, "group-root", BOB_OWNER, BOB_UID, BOB_DEVICE_UID)
 
         dept = ipc_org_create(app, {"org": "group-dept", "parent": "group-root"})
         dept_space = dept["spaceId"]
-        dept_inv = ipc_org_invite(app, {"org": "group-dept", "user": f"user:{BOB_OWNER}"})
+        dept_inv = ipc_org_invite(app, {"org": "group-dept"})
         ipc_org_join(app_b, {"link": dept_inv["link"]})
         _confirm_in_org(app, "group-dept", BOB_OWNER, BOB_UID, BOB_DEVICE_UID)
         owner_fs = app._require_orgfs_runtime().facade
@@ -437,7 +446,7 @@ def test_parent_removal_and_leave_converge_without_auto_pruning_or_revoking_on_s
         for fs in (owner_fs, bob_runtime.facade):
             assert bob_principal not in {row.user for row in fs.members(dept_space)}
         assert {m.username for m in dept_actor.roster().members} == {ALICE_OWNER}
-        re_invite = ipc_org_invite(app, {"org": "group-dept", "user": bob_principal})
+        re_invite = ipc_org_invite(app, {"org": "group-dept"})
         rejoined = ipc_org_join(app_b, {"link": re_invite["link"]})
         assert rejoined["spaceId"] == dept_space
         assert bob_principal in {row.user for row in owner_fs.members(dept_space)}
@@ -487,9 +496,21 @@ def test_parent_removal_and_leave_converge_without_auto_pruning_or_revoking_on_s
             assert snapshot.out_of_parent_members == expected_out
             assert roster.out_of_parent_members == expected_out
 
-        with pytest.raises(DaemonRequestError) as post_remove_invite:
-            ipc_org_invite(app, {"org": "group-dept", "user": f"user:{BOB_OWNER}"})
-        assert post_remove_invite.value.code == "ORG_ACTION_NOT_AUTHORIZED"
+        post_remove_inv = ipc_org_invite(app, {"org": "group-dept"})
+        with pytest.raises(DaemonRequestError) as post_remove_join:
+            ipc_org_join(app_b, {"link": post_remove_inv["link"]})
+        assert post_remove_join.value.code == "ORG_ACTION_NOT_AUTHORIZED"
+        with pytest.raises(OrgNetworkError) as post_remove_upsert:
+            dept_actor.upsert_member(
+                OrgMemberWrite(
+                    uid_ref=f"u.{BOB_UID}",
+                    username=BOB_OWNER,
+                    role="member",
+                    invited_by=f"u.{ALICE_UID}",
+                    joined_at_ms=4_000,
+                )
+            )
+        assert post_remove_upsert.value.code == "ORG_ACTION_NOT_AUTHORIZED"
 
         OrgFsDirectoryStore(app._require_orgfs_runtime().facade).put_org_meta(
             "group-root", {"state": "deleted"}
@@ -541,12 +562,12 @@ def test_sub_org_leave_and_repair_preserve_inherited_tailnet(tmp_path: Path) -> 
     try:
         root = ipc_org_create(app_a, {"org": "group-root"})
         root_space = root["spaceId"]
-        root_inv = ipc_org_invite(app_a, {"org": "group-root", "user": f"user:{BOB_OWNER}"})
+        root_inv = ipc_org_invite(app_a, {"org": "group-root"})
         ipc_org_join(app_b, {"link": root_inv["link"]})
         _confirm_in_org(app_a, "group-root", BOB_OWNER, BOB_UID, BOB_DEVICE_UID)
 
         ipc_org_create(app_a, {"org": "group-dept", "parent": "group-root"})
-        dept_inv = ipc_org_invite(app_a, {"org": "group-dept", "user": f"user:{BOB_OWNER}"})
+        dept_inv = ipc_org_invite(app_a, {"org": "group-dept"})
         ipc_org_join(app_b, {"link": dept_inv["link"]})
         _confirm_in_org(app_a, "group-dept", BOB_OWNER, BOB_UID, BOB_DEVICE_UID)
 
@@ -626,12 +647,12 @@ def test_member_readonly_lookup_does_not_initialize_cell_runtime_or_write_cell(
     link_replicas(app_a, app_b)
     try:
         root = ipc_org_create(app_a, {"org": "group-root"})
-        root_inv = ipc_org_invite(app_a, {"org": "group-root", "user": f"user:{BOB_OWNER}"})
+        root_inv = ipc_org_invite(app_a, {"org": "group-root"})
         ipc_org_join(app_b, {"link": root_inv["link"]})
         _confirm_in_org(app_a, "group-root", BOB_OWNER, BOB_UID, BOB_DEVICE_UID)
 
         ipc_org_create(app_a, {"org": "group-dept", "parent": "group-root"})
-        dept_inv = ipc_org_invite(app_a, {"org": "group-dept", "user": f"user:{BOB_OWNER}"})
+        dept_inv = ipc_org_invite(app_a, {"org": "group-dept"})
 
         assert getattr(app_b, "_cell_runtime", None) is None
         assert not (app_b.state_dir / "cells.sqlite3").exists()
@@ -645,7 +666,7 @@ def test_member_readonly_lookup_does_not_initialize_cell_runtime_or_write_cell(
         assert runtime_b.index().of_kind("org") == ()
 
         ipc_org_create(app_a, {"org": "group-other-dept", "parent": "group-root"})
-        fresh = ipc_org_invite(app_a, {"org": "group-other-dept", "user": f"user:{BOB_OWNER}"})
+        fresh = ipc_org_invite(app_a, {"org": "group-other-dept"})
         assert ipc_org_join(app_b, {"link": fresh["link"]})["org"] == "group-other-dept"
         assert runtime_b.index().of_kind("org") == ()
         assert ensure_owner_org_cell(app_b, org="group-root", space_id=root["spaceId"]) is None

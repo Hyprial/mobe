@@ -279,29 +279,23 @@ func TestRemoteControlBootstrapInviteAndTransportBinding(t *testing.T) {
 	if !authority.Admits(derived) {
 		t.Fatal("announced derived key denied")
 	}
+	authority.SetMemberAdmitProvider(func(context.Context, MemberAdmitParams) error { return nil })
 	var created struct {
-		Invite InviteV2 `json:"invite"`
+		Invite InviteV3 `json:"invite"`
 	}
-	json.Unmarshal(invoke(t, authority, "invite-create", CreateParams{"invite", "tn", "owner-c", time.Now().Add(time.Hour - time.Second).UnixMilli()}), &created)
+	json.Unmarshal(invoke(t, authority, "invite-create", CreateParams{"invite", "tn", "tn", time.Now().Add(time.Hour - time.Second).UnixMilli()}), &created)
 	c := identity("c")
-	r := request("invite-redeem", RedeemParams{OperationID: "redeem", Invite: created.Invite, ClientPublicByServer: map[string]string{a.ServerPublic: key.NewNode().Public().String()}})
-	authority.mu.Lock()
-	_, err = authority.localLocked(r, c, "wrong-peer", true)
-	authority.mu.Unlock()
-	if Code(err) != "MEMBER_CONFLICT" {
-		t.Fatal("wrong transport admitted", err)
+	wrongResp := sendControlRedeem(t, authority, c, "wrong-peer", RedeemParams{OperationID: "redeem", Invite: created.Invite, ClientPublicByServer: map[string]string{a.ServerPublic: key.NewNode().Public().String()}})
+	if wrongResp.Event != "error" || wrongResp.Code != "MEMBER_CONFLICT" {
+		t.Fatal("wrong transport admitted", wrongResp)
 	}
-	r.Params = marshal(RedeemParams{OperationID: "redeem", Invite: created.Invite, ClientPublicByServer: map[string]string{a.ServerPublic: key.NewNode().Public().String()}})
-	var p RedeemParams
-	json.Unmarshal(r.Params, &p)
-	authority.mu.Lock()
-	data, err := authority.localLocked(r, c, p.ClientPublicByServer[a.ServerPublic], true)
-	authority.mu.Unlock()
-	if err != nil {
-		t.Fatal(err)
+	peerC := key.NewNode().Public().String()
+	okResp := sendControlRedeem(t, authority, c, peerC, RedeemParams{OperationID: "redeem", Invite: created.Invite, ClientPublicByServer: map[string]string{a.ServerPublic: peerC}})
+	if okResp.Event != "membership-result" {
+		t.Fatal(okResp)
 	}
 	var roster Roster
-	json.Unmarshal(data, &roster)
+	json.Unmarshal(okResp.Data, &roster)
 	if roster.DeviceID != "c" || len(roster.Members) != 3 {
 		t.Fatal("bad redemption")
 	}
@@ -309,25 +303,19 @@ func TestRemoteControlBootstrapInviteAndTransportBinding(t *testing.T) {
 func TestRedeemedInviteCannotRenewRevokedMember(t *testing.T) {
 	a, b := identity("a"), identity("b")
 	m := openTest(t, a)
+	m.SetMemberAdmitProvider(func(context.Context, MemberAdmitParams) error { return nil })
 	initStore(t, m, a, a)
 	var out struct {
-		Invite InviteV2 `json:"invite"`
+		Invite InviteV3 `json:"invite"`
 	}
-	json.Unmarshal(invoke(t, m, "invite-create", CreateParams{"invite", "tn", b.Owner, time.Now().Add(time.Minute).UnixMilli()}), &out)
+	json.Unmarshal(invoke(t, m, "invite-create", CreateParams{"invite", "tn", "tn", time.Now().Add(time.Minute).UnixMilli()}), &out)
 	derived := key.NewNode().Public().String()
-	r := request("invite-redeem", RedeemParams{"redeem", out.Invite, map[string]string{a.ServerPublic: derived}})
-	m.mu.Lock()
-	_, err := m.localLocked(r, b, derived, true)
-	m.mu.Unlock()
-	if err != nil {
-		t.Fatal(err)
+	if resp := sendControlRedeem(t, m, b, derived, RedeemParams{"redeem", out.Invite, map[string]string{a.ServerPublic: derived}}); resp.Event != "membership-result" {
+		t.Fatal(resp)
 	}
 	invoke(t, m, "member-revoke", RevokeParams{"remove", "tn", []string{"b"}, 2, true, "test"})
-	m.mu.Lock()
-	_, err = m.localLocked(r, b, derived, true)
-	m.mu.Unlock()
-	if Code(err) != "MEMBER_REVOKED" {
-		t.Fatal("old invite renewed revoked member", err)
+	if resp := sendControlRedeem(t, m, b, derived, RedeemParams{"redeem", out.Invite, map[string]string{a.ServerPublic: derived}}); resp.Event != "error" || resp.Code != "MEMBER_REVOKED" {
+		t.Fatal("old invite renewed revoked member", resp)
 	}
 }
 
@@ -490,7 +478,7 @@ func TestTailnetShutdownIsConfirmedAuthorityTerminalAndRevokesMembers(t *testing
 	if _, err := m.Execute(ctx, request("member-announce", AnnounceParams{OperationID: "after", TailnetID: "tn", Address: a.Address, ClientPublicByServer: map[string]string{}})); Code(err) != "MEMBER_REVOKED" {
 		t.Fatal("announce survived shutdown", err)
 	}
-	if _, err := m.Execute(ctx, request("invite-create", CreateParams{OperationID: "invite", TailnetID: "tn", Owner: b.Owner, ExpiresAtMs: time.Now().Add(time.Minute).UnixMilli()})); Code(err) != "MEMBER_REVOKED" {
+	if _, err := m.Execute(ctx, request("invite-create", CreateParams{OperationID: "invite", TailnetID: "tn", SpaceID: "tn", ExpiresAtMs: time.Now().Add(time.Minute).UnixMilli()})); Code(err) != "MEMBER_REVOKED" {
 		t.Fatal("invite creation survived shutdown", err)
 	}
 	fetched := invoke(t, m, "roster-fetch", FetchParams{TailnetID: "tn"})
@@ -732,5 +720,174 @@ func TestOrgAdmissionFetchRejectsWrongResponseBinding(t *testing.T) {
 		if Code(err) != "AUTHORITY_PIN_MISMATCH" {
 			t.Fatalf("mismatched binding %+v: %v", data, err)
 		}
+	}
+}
+
+func TestInviteV3ZeroWriteRejectionReleasesClaimForOtherPeer(t *testing.T) {
+	a, b, c := identity("a"), identity("b"), identity("c")
+	m := openTest(t, a)
+	initStore(t, m, a, a)
+	storePath := m.path
+	derive := m.derive
+
+	peerB := key.NewNode().Public().String()
+	peerC := key.NewNode().Public().String()
+
+	cases := []struct {
+		internalCode string
+		externalCode string
+	}{
+		{"NO_WRITE_MEMBER_CONFLICT", "MEMBER_CONFLICT"},
+		{"NO_WRITE_ORG_ACTION_NOT_AUTHORIZED", "ORG_ACTION_NOT_AUTHORIZED"},
+		{"NO_WRITE_INVITE_INVALID", "INVITE_INVALID"},
+		{"NO_WRITE_AUTHORITY_REQUIRED", "AUTHORITY_REQUIRED"},
+	}
+	inv := createInviteV3(t, m, "inv-zero-write", "tn", "tn", time.Now().Add(30*time.Minute).UnixMilli())
+	for i, tc := range cases {
+		m.SetMemberAdmitProvider(func(_ context.Context, _ MemberAdmitParams) error {
+			return fail(tc.internalCode)
+		})
+		respB := sendControlRedeem(t, m, b, peerB, RedeemParams{
+			OperationID: "op-b-zw-" + tc.internalCode, Invite: inv, ClientPublicByServer: map[string]string{a.ServerPublic: peerB},
+		})
+		if respB.Event != "error" || respB.Code != tc.externalCode {
+			t.Fatalf("case %d (%s): got %+v, want %s", i, tc.internalCode, respB, tc.externalCode)
+		}
+		got := m.store.Tailnets["tn"].Invites[inv.InviteID]
+		if got.State != "issued" || got.Owner != "" || got.DeviceID != "" || got.Peer != "" || got.MasterPublic != "" || got.ServerPublic != "" {
+			t.Fatalf("case %d (%s): did not release claim back to issued: %+v", i, tc.internalCode, got)
+		}
+	}
+
+	m.Close()
+	m2, err := Open(storePath, a, derive, nil)
+	if err != nil {
+		t.Fatalf("reopen after zero-write release: %v", err)
+	}
+	defer m2.Close()
+	if persisted := m2.store.Tailnets["tn"].Invites[inv.InviteID]; persisted.State != "issued" || persisted.Peer != "" {
+		t.Fatalf("released claim not persisted across restart: %+v", persisted)
+	}
+
+	m2.SetMemberAdmitProvider(func(_ context.Context, req MemberAdmitParams) error {
+		if req.Peer != peerC || req.Owner != c.Owner || req.DeviceID != c.DeviceID {
+			return fail("BAD_REQUEST")
+		}
+		return nil
+	})
+	respC := sendControlRedeem(t, m2, c, peerC, RedeemParams{
+		OperationID: "op-c-after-zw", Invite: inv, ClientPublicByServer: map[string]string{a.ServerPublic: peerC},
+	})
+	if respC.Event != "membership-result" {
+		t.Fatalf("other peer failed after zero-write claim release: %+v", respC)
+	}
+	if _, ok := m2.store.Tailnets["tn"].Members[c.DeviceID]; !ok {
+		t.Fatal("other peer not admitted after zero-write release")
+	}
+
+	invUnknown := createInviteV3(t, m2, "inv-unknown-zw", "tn", "tn", time.Now().Add(30*time.Minute).UnixMilli())
+	d := identity("d")
+	peerD := key.NewNode().Public().String()
+	m2.SetMemberAdmitProvider(func(_ context.Context, _ MemberAdmitParams) error {
+		return fail("NO_WRITE_UNKNOWN")
+	})
+	if resp := sendControlRedeem(t, m2, b, peerB, RedeemParams{
+		OperationID: "op-b-unk-zw", Invite: invUnknown, ClientPublicByServer: map[string]string{a.ServerPublic: peerB},
+	}); resp.Event != "error" || resp.Code != "NO_WRITE_UNKNOWN" {
+		t.Fatalf("unknown zero-write code = %+v, want NO_WRITE_UNKNOWN", resp)
+	}
+	if got := m2.store.Tailnets["tn"].Invites[invUnknown.InviteID]; got.State != "claimed" || got.Peer != peerB {
+		t.Fatalf("unknown code released claim: %+v", got)
+	}
+	if resp := sendControlRedeem(t, m2, d, peerD, RedeemParams{
+		OperationID: "op-d-unk-zw", Invite: invUnknown, ClientPublicByServer: map[string]string{a.ServerPublic: peerD},
+	}); resp.Event != "error" || resp.Code != "INVITE_CONSUMED" {
+		t.Fatalf("other peer after unknown code = %+v, want INVITE_CONSUMED", resp)
+	}
+}
+
+func TestInviteV3TimeoutOrUncertainFailureKeepsClaimAndAllowsOriginalPeerRetry(t *testing.T) {
+	a, b, c := identity("a"), identity("b"), identity("c")
+	m := openTest(t, a)
+	initStore(t, m, a, a)
+
+	peerB := key.NewNode().Public().String()
+	peerC := key.NewNode().Public().String()
+
+	invTimeout := createInviteV3(t, m, "inv-timeout", "tn", "tn", time.Now().Add(30*time.Minute).UnixMilli())
+	m.SetMemberAdmitProvider(func(ctx context.Context, _ MemberAdmitParams) error {
+		<-ctx.Done()
+		return fail("AUTHORITY_UNREACHABLE")
+	})
+	reqB := Request{
+		V:         1,
+		Op:        "invite-redeem",
+		RequestID: "req-timeout",
+		Params:    marshal(RedeemParams{OperationID: "op-b-to", Invite: invTimeout, ClientPublicByServer: map[string]string{a.ServerPublic: peerB}}),
+		Sender:    &b,
+	}
+	shortCtx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer cancel()
+	if _, err := m.serveInviteRedeem(shortCtx, reqB, peerB); Code(err) != "AUTHORITY_UNREACHABLE" {
+		t.Fatalf("timeout redeem = %v, want AUTHORITY_UNREACHABLE", err)
+	}
+	if got := m.store.Tailnets["tn"].Invites[invTimeout.InviteID]; got.State != "claimed" || got.Peer != peerB {
+		t.Fatalf("timeout did not keep claim: %+v", got)
+	}
+	if respC := sendControlRedeem(t, m, c, peerC, RedeemParams{
+		OperationID: "op-c-to", Invite: invTimeout, ClientPublicByServer: map[string]string{a.ServerPublic: peerC},
+	}); respC.Event != "error" || respC.Code != "INVITE_CONSUMED" {
+		t.Fatalf("other peer after timeout = %+v, want INVITE_CONSUMED", respC)
+	}
+
+	m.SetMemberAdmitProvider(func(_ context.Context, _ MemberAdmitParams) error {
+		return fail("NO_WRITE_MEMBER_CONFLICT")
+	})
+	if respBRetryZW := sendControlRedeem(t, m, b, peerB, RedeemParams{
+		OperationID: "op-b-to", Invite: invTimeout, ClientPublicByServer: map[string]string{a.ServerPublic: peerB},
+	}); respBRetryZW.Event != "error" || respBRetryZW.Code != "MEMBER_CONFLICT" {
+		t.Fatalf("retry with zero-write code after prior uncertain attempt = %+v, want MEMBER_CONFLICT", respBRetryZW)
+	}
+	if got := m.store.Tailnets["tn"].Invites[invTimeout.InviteID]; got.State != "claimed" || got.Peer != peerB {
+		t.Fatalf("retry of already-claimed invite must NOT release claim: %+v", got)
+	}
+	if respC2 := sendControlRedeem(t, m, c, peerC, RedeemParams{
+		OperationID: "op-c-to-2", Invite: invTimeout, ClientPublicByServer: map[string]string{a.ServerPublic: peerC},
+	}); respC2.Event != "error" || respC2.Code != "INVITE_CONSUMED" {
+		t.Fatalf("other peer stole claim after retry = %+v, want INVITE_CONSUMED", respC2)
+	}
+
+	m.SetMemberAdmitProvider(func(_ context.Context, _ MemberAdmitParams) error { return nil })
+	if respBOK := sendControlRedeem(t, m, b, peerB, RedeemParams{
+		OperationID: "op-b-to", Invite: invTimeout, ClientPublicByServer: map[string]string{a.ServerPublic: peerB},
+	}); respBOK.Event != "membership-result" {
+		t.Fatalf("original peer retry after timeout failed: %+v", respBOK)
+	}
+
+	d, e := identity("d"), identity("e")
+	peerD := key.NewNode().Public().String()
+	peerE := key.NewNode().Public().String()
+	invOtherErr := createInviteV3(t, m, "inv-plain-err", "tn", "tn", time.Now().Add(30*time.Minute).UnixMilli())
+	m.SetMemberAdmitProvider(func(_ context.Context, _ MemberAdmitParams) error {
+		return fail("MEMBER_CONFLICT")
+	})
+	if respD := sendControlRedeem(t, m, d, peerD, RedeemParams{
+		OperationID: "op-d-err", Invite: invOtherErr, ClientPublicByServer: map[string]string{a.ServerPublic: peerD},
+	}); respD.Event != "error" || respD.Code != "MEMBER_CONFLICT" {
+		t.Fatalf("plain callback MEMBER_CONFLICT = %+v, want MEMBER_CONFLICT", respD)
+	}
+	if got := m.store.Tailnets["tn"].Invites[invOtherErr.InviteID]; got.State != "claimed" || got.Peer != peerD {
+		t.Fatalf("non-whitelisted callback error released claim: %+v", got)
+	}
+	if respE := sendControlRedeem(t, m, e, peerE, RedeemParams{
+		OperationID: "op-e-err", Invite: invOtherErr, ClientPublicByServer: map[string]string{a.ServerPublic: peerE},
+	}); respE.Event != "error" || respE.Code != "INVITE_CONSUMED" {
+		t.Fatalf("other peer after non-whitelisted error = %+v, want INVITE_CONSUMED", respE)
+	}
+	m.SetMemberAdmitProvider(func(_ context.Context, _ MemberAdmitParams) error { return nil })
+	if respDOK := sendControlRedeem(t, m, d, peerD, RedeemParams{
+		OperationID: "op-d-err", Invite: invOtherErr, ClientPublicByServer: map[string]string{a.ServerPublic: peerD},
+	}); respDOK.Event != "membership-result" {
+		t.Fatalf("original peer retry after non-whitelisted error failed: %+v", respDOK)
 	}
 }

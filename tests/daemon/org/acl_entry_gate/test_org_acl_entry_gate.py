@@ -405,9 +405,10 @@ def test_granting_an_agent_owned_by_someone_else_is_refused(gate) -> None:
 
 @pytest.fixture
 def member_node(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, own_daemon_application, local_membership):
-    """An owner node that invites a member, then a member node holding a
-    replica of the org's spaces (the orgfs storage is copied once the owner
-    phase is closed; the member daemon reopens it as ``user:bob``).
+    """An owner node that creates the org and seeds an existing historical
+    member (rw on directory, ro on ACL), then a member node holding a replica
+    of the org's spaces (the orgfs storage is copied once the owner phase is
+    closed; the member daemon reopens it as ``user:bob``).
     """
 
     monkeypatch.setenv("MOBE_PEER_DISCOVERY", "0")
@@ -425,7 +426,9 @@ def member_node(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, own_daemon_appl
     # orgfs journals are quiet before the copy below.
     try:
         created = _ipc(owner_app, "org.create", {"org": ORG})
-        _ipc(owner_app, "org.invite", {"org": ORG, "user": f"user:{MEMBER}"})
+        fs = owner_app._require_orgfs_runtime().facade
+        fs.invite(created["spaceId"], f"user:{MEMBER}", "rw")
+        fs.invite(created["aclSpaceId"], f"user:{MEMBER}", "ro")
     finally:
         owner_app._close()
         owner_app._close_home_lease()

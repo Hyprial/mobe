@@ -13,11 +13,10 @@ import type {
   OrgTab,
 } from '../domain/types';
 
-/** 子页签内部要打开的位置（分段、侧栏、预填）。 */
+/** 子页签内部要打开的位置（分段、侧栏）。 */
 export interface SectionIntent {
   readonly segment?: string;
   readonly panel?: 'this-computer';
-  readonly prefillAccount?: string;
 }
 
 /** 各子页签共用的上下文。 */

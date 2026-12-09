@@ -75,7 +75,6 @@ export function ChatRefusalHint({
                   domain.requestOrgView({
                     tab: 'invites',
                     segment: 'send',
-                    prefillAccount: refusal.inviteAccount,
                     orgId: inviteOrg.id,
                   });
                   dispatch({ type: 'navigate', page: 'org' });

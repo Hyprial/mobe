@@ -109,14 +109,11 @@ const INVITE_RESULT = {
   org: 'group-mobe-dev',
   spaceId: 'space-team',
   aclSpaceId: 'space-team-acl',
-  user: 'user:bob@example',
-  link: 'mobe://join#v2.example-only',
-  deepLink: 'mobe://join#v2.example-only',
-  command: "mobe org join 'mobe://join#v2.example-only'",
-  invite: 'mobe-invite:v2:example-only',
+  link: 'mobe://join#v3.example-only',
+  deepLink: 'mobe://join#v3.example-only',
+  command: "mobe org join 'mobe://join#v3.example-only'",
+  invite: 'mobe-invite:v3:example-only',
   expiresAt: '2026-11-02T09:30:00Z',
-  member: { spaceId: 'space-team', user: 'user:bob@example', mode: 'rw' },
-  aclMember: { spaceId: 'space-team-acl', user: 'user:bob@example', mode: 'ro' },
 };
 
 const JOIN_RESULT = {
@@ -171,7 +168,17 @@ const DETAIL_METHODS = [
 
 function localClock(iso: string): string {
   const when = new Date(iso);
-  return `${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}`;
+  const pad = (value: number) => String(value).padStart(2, '0');
+  const time = `${pad(when.getHours())}:${pad(when.getMinutes())}`;
+  const now = new Date();
+  const sameDay = (a: Date, b: Date) =>
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate();
+  if (sameDay(when, now)) return time;
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  if (sameDay(when, tomorrow)) return `次日 ${time}`;
+  return `${pad(when.getMonth() + 1)}-${pad(when.getDate())} ${time}`;
 }
 
 function renderLive(port: ReturnType<typeof fakePort>) {
@@ -251,14 +258,11 @@ describe('org lifecycle request adapter', () => {
 
   it('invite maps the link, command and local expiry', async () => {
     const port = fakePort(() => INVITE_RESULT);
-    const result = await createOrgRequestApiForPort(port).invite(
-      'group-mobe-dev',
-      'user:bob@example',
-    );
+    const result = await createOrgRequestApiForPort(port).invite('group-mobe-dev');
     expect(port.calls).toEqual([
       {
         method: 'org.invite',
-        params: { org: 'group-mobe-dev', user: 'user:bob@example' },
+        params: { org: 'group-mobe-dev' },
       },
     ]);
     expect(result).toEqual({
@@ -268,19 +272,19 @@ describe('org lifecycle request adapter', () => {
     });
   });
 
-  it('invite rejects a result with an invalid member mode or expiry', async () => {
+  it('invite rejects a result with a missing link or invalid expiry', async () => {
     await expect(
       createOrgRequestApiForPort(
         fakePort(() => ({
           ...INVITE_RESULT,
-          member: { ...INVITE_RESULT.member, mode: 'admin' },
+          link: '',
         })),
-      ).invite('group-mobe-dev', 'user:bob@example'),
+      ).invite('group-mobe-dev'),
     ).rejects.toThrow(/格式不正确/);
     await expect(
       createOrgRequestApiForPort(
         fakePort(() => ({ ...INVITE_RESULT, expiresAt: 'not-a-time' })),
-      ).invite('group-mobe-dev', 'user:bob@example'),
+      ).invite('group-mobe-dev'),
     ).rejects.toThrow(/格式不正确/);
   });
 
@@ -327,9 +331,9 @@ describe('org lifecycle request adapter', () => {
       createOrgRequestApiForPort(
         fakePort(() => ({
           ...INVITE_RESULT,
-          member: { ...INVITE_RESULT.member, mode: 'admin' },
+          link: '',
         })),
-      ).invite('group-mobe-dev', 'user:bob@example'),
+      ).invite('group-mobe-dev'),
       createOrgRequestApiForPort(
         fakePort(() => ({
           ...JOIN_RESULT,
@@ -467,11 +471,11 @@ describe('org lifecycle live source', () => {
     const href = window.location.href;
     const result = await source
       .createGateway(memoryStore(source.initial))
-      .createInvite('group-mobe-dev', 'user:bob@example');
+      .createInvite('group-mobe-dev');
     expect(port.calls).toEqual([
       {
         method: 'org.invite',
-        params: { org: 'group-mobe-dev', user: 'user:bob@example' },
+        params: { org: 'group-mobe-dev' },
       },
     ]);
     expect(result.kind).toBe('ok');
@@ -497,7 +501,7 @@ describe('org lifecycle live source', () => {
     const source = createOrgLiveSourceForPort(port);
     const result = await source
       .createGateway(memoryStore(source.initial))
-      .createInvite('group-mobe-dev', 'user:nobody');
+      .createInvite('group-mobe-dev');
     expect(result).toEqual({
       kind: 'failed',
       code: 'AUTHORITY_REQUIRED',
@@ -583,12 +587,12 @@ describe('org lifecycle live source', () => {
   it('keeps a malformed invite result unknown and never invents a link', async () => {
     const port = fakePort(() => ({
       ...INVITE_RESULT,
-      member: { ...INVITE_RESULT.member, mode: 'admin' },
+      link: '',
     }));
     const source = createOrgLiveSourceForPort(port);
     const result = await source
       .createGateway(memoryStore(source.initial))
-      .createInvite('group-mobe-dev', 'user:bob@example');
+      .createInvite('group-mobe-dev');
 
     expect(result).toEqual({
       kind: 'failed',
@@ -621,11 +625,11 @@ describe('org lifecycle live source', () => {
     expect(port.calls).toHaveLength(1);
   });
 
-  it('does not define the 14 actions the live source never implements', () => {
+  it('does not define the 13 actions the live source never implements', () => {
     const port = fakePort(() => ({}));
     const source = createOrgLiveSourceForPort(port);
     const gateway = source.createGateway(memoryStore(source.initial));
-    for (const name of ["claimInvite","renameOrg","listTemplates","previewImport","validateConfig","publishCandidate","adoptCandidate","decideMigration","checkMigration","planMigration","submitMigration","startMigration","cancelMigration","rollbackMigration"]) {
+    for (const name of ["renameOrg","listTemplates","previewImport","validateConfig","publishCandidate","adoptCandidate","decideMigration","checkMigration","planMigration","submitMigration","startMigration","cancelMigration","rollbackMigration"]) {
       expect(gateway[name as keyof typeof gateway], name).toBeUndefined();
     }
     expect(port.calls).toEqual([]);
@@ -706,7 +710,7 @@ describe('org lifecycle page wiring', () => {
     expect(callsFor(port, 'org.list')).toHaveLength(1);
   });
 
-  it('sends an invite from the shared section and shows the link only in the dialog', async () => {
+  it('sends an invite from the shared section and shows the link inline without persisting it', async () => {
     const port = fakePort((method) => {
       if (method === 'org.invite') return INVITE_RESULT;
       return LIST_OWNER;
@@ -716,17 +720,16 @@ describe('org lifecycle page wiring', () => {
     await user.click(screen.getByRole('button', { name: '组织' }));
     expect(await screen.findByRole('heading', { name: 'mobe-dev' })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: ORG_COPY.inviteMember }));
-    await user.type(screen.getByLabelText(/成员账号/), 'user:bob@example');
+    expect(screen.queryByLabelText(/成员账号/)).toBeNull();
     await user.click(screen.getByRole('button', { name: ORG_COPY.generateInvite }));
 
-    const result = await screen.findByRole('dialog', { name: '邀请链接已生成' });
-    expect(within(result).getByText(INVITE_RESULT.link)).toBeTruthy();
-    expect(within(result).getByText(INVITE_RESULT.command)).toBeTruthy();
-    expect(within(result).queryByText('短链接')).toBeNull();
+    expect(await screen.findByText(INVITE_RESULT.link)).toBeTruthy();
+    expect(screen.getByText(INVITE_RESULT.command)).toBeTruthy();
+    expect(screen.queryByText('短链接')).toBeNull();
     expect(callsFor(port, 'org.invite')).toEqual([
       {
         method: 'org.invite',
-        params: { org: 'group-mobe-dev', user: 'user:bob@example' },
+        params: { org: 'group-mobe-dev' },
       },
     ]);
     expect(window.localStorage.length).toBe(0);
@@ -734,7 +737,7 @@ describe('org lifecycle page wiring', () => {
     expect(window.location.href).toBe(href);
   });
 
-  it('shows an invite refusal without opening a result dialog', async () => {
+  it('shows an invite refusal without rendering an invite link', async () => {
     const port = fakePort((method) => {
       if (method === 'org.invite') {
         throw new DomainError(
@@ -750,13 +753,12 @@ describe('org lifecycle page wiring', () => {
     await user.click(screen.getByRole('button', { name: '组织' }));
     expect(await screen.findByRole('heading', { name: 'mobe-dev' })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: ORG_COPY.inviteMember }));
-    await user.type(screen.getByLabelText(/成员账号/), 'user:nobody');
     await user.click(screen.getByRole('button', { name: ORG_COPY.generateInvite }));
 
     expect(
       await screen.findByText('邀请链接未生成：只有组织的管理设备能生成邀请。'),
     ).toBeTruthy();
-    expect(screen.queryByRole('dialog', { name: '邀请链接已生成' })).toBeNull();
+    expect(document.querySelector('[data-org-invite-result]')).toBeNull();
     expect(callsFor(port, 'org.invite')).toHaveLength(1);
   });
 

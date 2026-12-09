@@ -35,6 +35,24 @@ def _blocked(scenario, *argv: str) -> str:
     return str(blocked.value)
 
 
+def test_loopback_daemon_requires_the_expected_committed_account(scenario, tmp_path) -> None:
+    from mobe.identity import HomeBinding, write_settings_identity
+
+    daemon = scenario["IsolatedDaemon"](Path(sys.executable), tmp_path, "a", tailcat_forwarding=True)
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700, exist_ok=True)
+    owner = "alice"
+    user_id = scenario["paired_user_id"](owner)
+    issuer = scenario["E2E_TEST_ISSUER"]
+    write_settings_identity(owner, mode="oidc", issuer=issuer, user_id=user_id,
+                            home_account=HomeBinding(issuer, user_id, owner), environ={}, mobe_home=home)
+    daemon.use_committed_tailcat_identity(owner, user_id, issuer)
+    assert not {"MOBE_OWNER", "MOBE_USER_ID"}.intersection(daemon.env)
+    daemon.require_no_external_triggers()
+    with pytest.raises(AssertionError, match="expected committed identity"):
+        daemon.use_committed_tailcat_identity(owner, scenario["paired_user_id"]("bob"), issuer)
+
+
 def test_no_arguments_keep_the_loopback_mode(scenario) -> None:
     args = scenario["parse_args"]([])
     assert (args.issuer, args.profile, args.client_id) == (None, None, None)

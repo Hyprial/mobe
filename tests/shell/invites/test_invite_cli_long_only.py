@@ -18,7 +18,7 @@ _COMMANDS = _REPO / "src" / "mobe" / "cli" / "commands" / "org" / "member" / "co
 def _invoke(monkeypatch, tmp_path: Path, *extra: str):
     _org_ipc_env(monkeypatch, tmp_path)
     monkeypatch.setattr(_cli_support, "_daemon_request", lambda *_a, **_k: dict(_invite_result()))
-    return CliRunner().invoke(cli.app, ["org", "invite", "group-acme", "--user", "bob", *extra])
+    return CliRunner().invoke(cli.app, ["org", "invite", "group-acme", *extra])
 
 
 def test_org_invite_command_references_no_short_link_module_or_reason() -> None:
@@ -38,6 +38,10 @@ def test_org_invite_json_has_no_short_link_fields_or_stderr(
     payload = json.loads(result.stdout)
     assert payload["ok"] is True
     assert payload["link"] == _invite_result()["link"]
+    assert payload["link"].startswith("mobe://join#v3.")
+    assert "user" not in payload
+    assert "member" not in payload
+    assert "aclMember" not in payload
     assert "short" not in payload
     assert "shortLinkReason" not in payload
     assert (result.stderr or "") == ""

@@ -4,7 +4,7 @@
 
 ## 1. 变化内容
 
-- **旧短链停止解析**：此前签发的托管 `/j/…` 邀请短链在服务端下线后将不再解析；需要加入组织的成员请由邀请人重新运行 `mobe org invite <org> --user <user>` 获取新的长链接。
+- **旧短链停止解析**：此前签发的托管 `/j/…` 邀请短链在服务端下线后将不再解析；需要加入组织的成员请由邀请人重新运行 `mobe org invite <org>` 获取新的长链接。
 - **长链接不受影响**：`org.invite` 签发且 `org.join` 消费的 `mobe://join#v2…` 长邀请链接继续照常工作。
 - **接口与输出收窄**：
   - daemon `org.invite`（IPC 与 HTTP）应答移除 `short` 与 `shortLinkReason` 字段，结果 schema（`additionalProperties: false`）不再包含或接受这两个字段。

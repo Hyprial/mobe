@@ -37,7 +37,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.kernel import DaemonRequestError, keyed_cell_id
 
-from tests.daemon.org.cell_actor.replica_support import link_replicas
+from tests.daemon.org.cell_actor.replica_support import link_replicas, seat_orgfs_member
 from tests.daemon.org.cell_actor.test_org_cell_actor import (
     ALICE_DEVICE_UID,
     ALICE_OWNER,
@@ -119,7 +119,7 @@ def test_ipc_device_removal_preserves_the_member_until_explicit_removal(
     )
     try:
         created = ipc_org_create(app, {"org": org})
-        invite = ipc_org_invite(app, {"org": org, "user": user})
+        invite = ipc_org_invite(app, {"org": org})
         link_replicas(app, bob)
         ipc_org_join(bob, {"link": invite["link"]})
         fs = app._require_orgfs_runtime().facade
@@ -254,7 +254,7 @@ def test_ipc_device_removal_recovers_the_cell_write_after_restart(
     try:
         created = ipc_org_create(app, {"org": org})
         spaces = (created["spaceId"], created["aclSpaceId"])
-        invite = ipc_org_invite(app, {"org": org, "user": user})
+        invite = ipc_org_invite(app, {"org": org})
         link_replicas(app, bob)
         ipc_org_join(bob, {"link": invite["link"]})
         tailnet = sidecar.tailnets[spaces[0]]
@@ -311,7 +311,7 @@ def test_ipc_device_removal_recovers_the_cell_write_after_restart(
         if retry == "new-seat":
             for space_id in spaces:
                 fs.remove_member(space_id, user)
-            ipc_org_invite(reopened, {"org": org, "user": user})
+            seat_orgfs_member(fs, spaces[0], spaces[1], user)
         if retry == "repin":
             _repin(reopened, spaces[0], "new-authority")
         if retry in {"replacement", "reused-keys", "new-seat", "repin"}:
@@ -373,7 +373,12 @@ def test_ipc_device_removal_preserves_a_cell_device_without_matching_key_evidenc
         org = "group-acme"
         user = f"user:{BOB_OWNER}"
         created = ipc_org_create(app, {"org": org})
-        ipc_org_invite(app, {"org": org, "user": user})
+        seat_orgfs_member(
+            app._require_orgfs_runtime().facade,
+            created["spaceId"],
+            created["aclSpaceId"],
+            user,
+        )
         actor = org_cell_actors(app).for_org(org)
         unverified = _bob_write()
         actor.upsert_member(unverified)
@@ -420,14 +425,14 @@ def test_ipc_zero_target_confirmation_cannot_remove_a_new_seat(
         fs = app._require_orgfs_runtime().facade
         spaces = {"directory": created["spaceId"], "acl": created["aclSpaceId"]}
         if replace_seat != "absent":
-            ipc_org_invite(app, params)
+            seat_orgfs_member(fs, created["spaceId"], created["aclSpaceId"], user)
         preview = ipc_org_remove(app, params)
         assert preview["phase"] == "pending-confirmation"
         assert preview["deviceIds"] == []
         assert ipc_org_remove(app, params)["operationId"] == preview["operationId"]
         if replace_seat != "absent":
             fs.remove_member(spaces[replace_seat], user)
-        ipc_org_invite(app, params)
+        seat_orgfs_member(fs, created["spaceId"], created["aclSpaceId"], user)
         confirmation = {"confirmed": True, "deviceIds": [], **params}
         with pytest.raises(DaemonRequestError) as stale:
             ipc_org_remove(app, {**confirmation, "operationId": preview["operationId"]})
@@ -459,7 +464,7 @@ def test_ipc_whole_member_removal_does_not_reuse_receipt_for_a_new_zero_device_s
         created = ipc_org_create(app, {"org": org})
         fs = app._require_orgfs_runtime().facade
         spaces = (created["spaceId"], created["aclSpaceId"])
-        ipc_org_invite(app, params)
+        seat_orgfs_member(fs, spaces[0], spaces[1], user)
         _repin(app, created["spaceId"], "other-authority")
         pending = confirm_ipc_removal(ipc_org_remove, app, params)
         assert pending["phase"] == "pending-authority"
@@ -483,7 +488,7 @@ def test_ipc_whole_member_removal_does_not_reuse_receipt_for_a_new_zero_device_s
             assert unavailable.value.code == "unavailable"
         assert ipc_org_remove(app, params)["operationId"] == first["operationId"]
 
-        ipc_org_invite(app, params)
+        seat_orgfs_member(fs, spaces[0], spaces[1], user)
         assert all(user in {row.user for row in fs.members(sid)} for sid in spaces)
         fresh = ipc_org_remove(app, params)
         assert fresh["phase"] == "pending-confirmation"
@@ -552,7 +557,7 @@ def test_ipc_unbound_org_is_reported_refused_and_safely_deletable(
         } in view["dataProblems"]
 
         with pytest.raises(DaemonRequestError) as refused:
-            ipc_org_invite(app, {"org": "group-acme", "user": f"user:{BOB_OWNER}"})
+            ipc_org_invite(app, {"org": "group-acme"})
         assert refused.value.code == "ORG_CELL_UNBOUND"
         assert "migration-oc7-org-lifecycle.md" in str(refused.value)
         assert refused.value.data is None
@@ -643,9 +648,9 @@ def test_sub_org_zero_target_confirmation_cannot_remove_a_new_seat(tmp_path: Pat
         params = {"org": "group-dept", "user": user}
         preview = ipc_org_remove(app, params)
         assert preview["deviceIds"] == []
-        ipc_org_invite(app, params)
         fs = app._require_orgfs_runtime().facade
         spaces = (created["spaceId"], created["aclSpaceId"])
+        seat_orgfs_member(fs, spaces[0], spaces[1], user)
         with pytest.raises(DaemonRequestError) as stale:
             ipc_org_remove(app, {
                 **params, "confirmed": True, "operationId": preview["operationId"], "deviceIds": [],

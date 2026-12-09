@@ -43,9 +43,10 @@ from tests.daemon.org.cell_actor.test_sub_org import (
     _network_orgs,
 )
 from tests.daemon.org.cell_actor.replica_support import link_replicas
-from tests.support.tailnet_membership import FakeMembershipSidecar
+from tests.support.tailnet_membership import FakeMembershipSidecar, member
 
 ALICE_DEVICE_UID_2 = "d" * 12 + "4" + "d" * 3 + "8" + "d" * 15
+BOB_DEVICE_UID_2 = "e" * 12 + "4" + "e" * 3 + "8" + "e" * 15
 
 
 def test_non_owner_member_cannot_create_or_repair_sub_org_or_forge_parent_binding(
@@ -74,7 +75,7 @@ def test_non_owner_member_cannot_create_or_repair_sub_org_or_forge_parent_bindin
         root = ipc_org_create(app_a, {"org": "group-root"})
         root_space = root["spaceId"]
 
-        root_inv = ipc_org_invite(app_a, {"org": "group-root", "user": f"user:{BOB_OWNER}"})
+        root_inv = ipc_org_invite(app_a, {"org": "group-root"})
         ipc_org_join(app_b, {"link": root_inv["link"]})
         _confirm_in_org(app_a, "group-root", BOB_OWNER, BOB_UID, BOB_DEVICE_UID)
 
@@ -163,8 +164,11 @@ def test_non_authority_second_device_cannot_create_or_repair_sub_org(
         root = ipc_org_create(app_a, {"org": "group-root"})
         root_space = root["spaceId"]
 
-        root_inv = ipc_org_invite(app_a, {"org": "group-root", "user": f"user:{ALICE_OWNER}"})
-        ipc_org_join(app_a2, {"link": root_inv["link"]})
+        facade_a2 = app_a2._require_orgfs_runtime().facade
+        facade_a2.mesh.join(root_space)
+        facade_a2.mesh.join(root["aclSpaceId"])
+        sidecar.tailnets[root_space]["members"]["node-a2"] = member(ALICE_OWNER, "node-a2")
+        app_a2._forwarding_supervisor.leases[root_space] = 300
 
         status_a2 = app_a2._forwarding_supervisor.membership_request("membership-status", {})
         assert status_a2["tailnets"][0]["role"] == "member"
@@ -355,15 +359,15 @@ def test_depth_two_sub_org_join_checks_all_orgfs_ancestors_before_redeeming(
         ipc_org_create(app_a, {"org": "group-dept", "parent": "group-root"})
         ipc_org_create(app_a, {"org": "group-team", "parent": "group-dept"})
 
-        root_inv = ipc_org_invite(app_a, {"org": "group-root", "user": f"user:{BOB_OWNER}"})
+        root_inv = ipc_org_invite(app_a, {"org": "group-root"})
         ipc_org_join(app_b, {"link": root_inv["link"]})
         _confirm_in_org(app_a, "group-root", BOB_OWNER, BOB_UID, BOB_DEVICE_UID)
 
-        dept_inv = ipc_org_invite(app_a, {"org": "group-dept", "user": f"user:{BOB_OWNER}"})
+        dept_inv = ipc_org_invite(app_a, {"org": "group-dept"})
         ipc_org_join(app_b, {"link": dept_inv["link"]})
         _confirm_in_org(app_a, "group-dept", BOB_OWNER, BOB_UID, BOB_DEVICE_UID)
 
-        team_inv = ipc_org_invite(app_a, {"org": "group-team", "user": f"user:{BOB_OWNER}"})
+        team_inv = ipc_org_invite(app_a, {"org": "group-team"})
 
         def redeem_count():
             return sum(op == "invite-redeem" for op, _ in app_b._forwarding_supervisor.calls)
@@ -390,5 +394,153 @@ def test_depth_two_sub_org_join_checks_all_orgfs_ancestors_before_redeeming(
         assert joined["org"] == "group-team"
         assert redeem_count() == before + 1
     finally:
+        app_b.close()
+        app_a.close()
+
+
+def test_sub_org_v3_parent_member_joins_with_original_device(tmp_path: Path) -> None:
+    """Sub-org v3 case 1: an existing parent member joins a sub-org using their original device."""
+    sidecar = FakeMembershipSidecar(owner=ALICE_OWNER, device_id="node-a", now_ms=None)
+    app_a = _OrgApp(
+        tmp_path,
+        owner=ALICE_OWNER,
+        user_id=ALICE_UID,
+        node_id="node-a",
+        device_uid=ALICE_DEVICE_UID,
+        sidecar=sidecar,
+    )
+    app_b = _OrgApp(
+        tmp_path,
+        owner=BOB_OWNER,
+        user_id=BOB_UID,
+        node_id="node-b",
+        device_uid=BOB_DEVICE_UID,
+        sidecar=sidecar.for_device(BOB_OWNER, "node-b"),
+    )
+    link_replicas(app_a, app_b)
+    try:
+        root = ipc_org_create(app_a, {"org": "group-root"})
+        root_space = root["spaceId"]
+        dept = ipc_org_create(app_a, {"org": "group-dept", "parent": "group-root"})
+
+        root_inv = ipc_org_invite(app_a, {"org": "group-root"})
+        ipc_org_join(app_b, {"link": root_inv["link"]})
+        _confirm_in_org(app_a, "group-root", BOB_OWNER, BOB_UID, BOB_DEVICE_UID)
+        before_member = dict(sidecar.tailnets[root_space]["members"]["node-b"])
+
+        dept_inv = ipc_org_invite(app_a, {"org": "group-dept"})
+        assert dept_inv["link"].startswith("mobe://join#v3.")
+        assert "user" not in dept_inv
+        assert "member" not in dept_inv
+        assert "aclMember" not in dept_inv
+
+        joined = ipc_org_join(app_b, {"link": dept_inv["link"]})
+        assert joined["org"] == "group-dept"
+        assert joined["spaceId"] == dept["spaceId"]
+        owner_fs = app_a._require_orgfs_runtime().facade
+        assert f"user:{BOB_OWNER}" in {row.user for row in owner_fs.members(dept["spaceId"])}
+        assert f"user:{BOB_OWNER}" in {row.user for row in owner_fs.members(dept["aclSpaceId"])}
+        after_member = sidecar.tailnets[root_space]["members"]["node-b"]
+        assert after_member["masterPublic"] == before_member["masterPublic"]
+        assert after_member["serverPublic"] == before_member["serverPublic"]
+        assert after_member["state"] == "active"
+    finally:
+        app_b.close()
+        app_a.close()
+
+
+def test_sub_org_v3_join_rejects_existing_sub_org_uid(tmp_path: Path) -> None:
+    """Sub-org v3 case 2: redeeming a sub-org invite when the uid already belongs to the sub-org is refused."""
+    sidecar = FakeMembershipSidecar(owner=ALICE_OWNER, device_id="node-a", now_ms=None)
+    app_a = _OrgApp(
+        tmp_path,
+        owner=ALICE_OWNER,
+        user_id=ALICE_UID,
+        node_id="node-a",
+        device_uid=ALICE_DEVICE_UID,
+        sidecar=sidecar,
+    )
+    app_b = _OrgApp(
+        tmp_path,
+        owner=BOB_OWNER,
+        user_id=BOB_UID,
+        node_id="node-b",
+        device_uid=BOB_DEVICE_UID,
+        sidecar=sidecar.for_device(BOB_OWNER, "node-b"),
+    )
+    link_replicas(app_a, app_b)
+    try:
+        ipc_org_create(app_a, {"org": "group-root"})
+        ipc_org_create(app_a, {"org": "group-dept", "parent": "group-root"})
+
+        root_inv = ipc_org_invite(app_a, {"org": "group-root"})
+        ipc_org_join(app_b, {"link": root_inv["link"]})
+        _confirm_in_org(app_a, "group-root", BOB_OWNER, BOB_UID, BOB_DEVICE_UID)
+
+        dept_inv = ipc_org_invite(app_a, {"org": "group-dept"})
+        ipc_org_join(app_b, {"link": dept_inv["link"]})
+        _confirm_in_org(app_a, "group-dept", BOB_OWNER, BOB_UID, BOB_DEVICE_UID)
+
+        duplicate_inv = ipc_org_invite(app_a, {"org": "group-dept"})
+        with pytest.raises(DaemonRequestError) as conflict:
+            ipc_org_join(app_b, {"link": duplicate_inv["link"]})
+        assert conflict.value.code == "MEMBER_CONFLICT"
+    finally:
+        app_b.close()
+        app_a.close()
+
+
+def test_sub_org_v3_join_rejects_root_member_with_different_key(tmp_path: Path) -> None:
+    """Sub-org v3 case 3: a root member presenting a different device key is refused on sub-org join."""
+    sidecar = FakeMembershipSidecar(owner=ALICE_OWNER, device_id="node-a", now_ms=None)
+    app_a = _OrgApp(
+        tmp_path,
+        owner=ALICE_OWNER,
+        user_id=ALICE_UID,
+        node_id="node-a",
+        device_uid=ALICE_DEVICE_UID,
+        sidecar=sidecar,
+    )
+    app_b = _OrgApp(
+        tmp_path,
+        owner=BOB_OWNER,
+        user_id=BOB_UID,
+        node_id="node-b",
+        device_uid=BOB_DEVICE_UID,
+        sidecar=sidecar.for_device(BOB_OWNER, "node-b"),
+    )
+    app_b_alt = _OrgApp(
+        tmp_path,
+        owner=BOB_OWNER,
+        user_id=BOB_UID,
+        node_id="node-b-alt",
+        device_uid=BOB_DEVICE_UID_2,
+        sidecar=sidecar.for_device(BOB_OWNER, "node-b-alt"),
+    )
+    try:
+        root = ipc_org_create(app_a, {"org": "group-root"})
+        root_space = root["spaceId"]
+        dept = ipc_org_create(app_a, {"org": "group-dept", "parent": "group-root"})
+
+        link_replicas(app_a, app_b)
+        root_inv = ipc_org_invite(app_a, {"org": "group-root"})
+        ipc_org_join(app_b, {"link": root_inv["link"]})
+        _confirm_in_org(app_a, "group-root", BOB_OWNER, BOB_UID, BOB_DEVICE_UID)
+
+        link_replicas(app_a, app_b_alt)
+        alt_fs = app_b_alt._require_orgfs_runtime().facade
+        alt_fs.mesh.join(root_space)
+        alt_fs.mesh.join(root["aclSpaceId"])
+
+        dept_inv = ipc_org_invite(app_a, {"org": "group-dept"})
+        with pytest.raises(DaemonRequestError) as conflict:
+            ipc_org_join(app_b_alt, {"link": dept_inv["link"]})
+        assert conflict.value.code == "MEMBER_CONFLICT"
+        owner_fs = app_a._require_orgfs_runtime().facade
+        assert f"user:{BOB_OWNER}" not in {row.user for row in owner_fs.members(dept["spaceId"])}
+        assert f"user:{BOB_OWNER}" not in {row.user for row in owner_fs.members(dept["aclSpaceId"])}
+        assert "node-b-alt" not in sidecar.tailnets[root_space]["members"]
+    finally:
+        app_b_alt.close()
         app_b.close()
         app_a.close()

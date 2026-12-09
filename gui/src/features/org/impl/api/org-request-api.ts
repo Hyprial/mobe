@@ -41,6 +41,12 @@
  *   状态分开保存，互不覆盖。
  * - `org.execute` 与 `org.join` 是同一 handler 的别名；GUI 只用 `org.join`，不重复
  *   暴露两个动作。
+ *
+ * 决策（无指定接收人的一次性邀请链接，2026-12-09）
+ * - `org.invite` 只传 `{ org }`，结果不再包含 `user`/`member`/`aclMember`；
+ *   校验 `org`/`spaceId`/`aclSpaceId`/`link`/`deepLink`/`command`/`invite`/`expiresAt`。
+ * - `expiresAt` 严格校验 RFC3339 时间戳与真实日历日期，非法值抛 `OrgResultShapeError`；
+ *   本地显示在同日给 `HH:MM`，跨到次日给 `次日 HH:MM`，其他日期给 `MM-DD HH:MM`。
  */
 import type { OrgRequestClient } from './backend';
 import type {
@@ -152,7 +158,7 @@ export interface OrgRequestApi {
   listOrgs(): Promise<OrgListResult>;
   fetchContext(options?: OrgFetchOptions): Promise<OrgContextSyncResult>;
   createOrg(org: string): Promise<OrgCreateOutcome>;
-  invite(org: string, account: string): Promise<InviteResult>;
+  invite(org: string): Promise<InviteResult>;
   join(link: string): Promise<OrgJoinOutcome>;
   network(org: string): Promise<OrgNetworkResult>;
   hosts(): Promise<HostsResult>;
@@ -355,24 +361,44 @@ function checkCreate(result: OrgCreateResult): OrgCreateOutcome {
   };
 }
 
-function checkMember(value: unknown, shape: string): void {
-  if (
-    !isRecord(value) ||
-    typeof value.spaceId !== 'string' ||
-    value.spaceId.length === 0 ||
-    typeof value.user !== 'string' ||
-    value.user.length === 0 ||
-    (value.mode !== 'ro' && value.mode !== 'rw')
-  ) {
-    throw bad(shape);
-  }
+const RFC3339_TIMESTAMP =
+  /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:[Zz]|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
+
+function sameLocalDay(left: Date, right: Date): boolean {
+  return (
+    left.getFullYear() === right.getFullYear() &&
+    left.getMonth() === right.getMonth() &&
+    left.getDate() === right.getDate()
+  );
 }
 
 function localClock(expiresAt: string): string {
+  const match = RFC3339_TIMESTAMP.exec(expiresAt);
+  if (!match) throw bad('expiresAt');
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  if (hour > 23 || minute > 59 || second > 60) throw bad('expiresAt');
+  const calendar = new Date(Date.UTC(year, month - 1, day));
+  if (
+    calendar.getUTCFullYear() !== year ||
+    calendar.getUTCMonth() !== month - 1 ||
+    calendar.getUTCDate() !== day
+  ) {
+    throw bad('expiresAt');
+  }
   const when = new Date(expiresAt);
   if (Number.isNaN(when.getTime())) throw bad('expiresAt');
   const pad = (value: number) => String(value).padStart(2, '0');
-  return `${pad(when.getHours())}:${pad(when.getMinutes())}`;
+  const time = `${pad(when.getHours())}:${pad(when.getMinutes())}`;
+  const now = new Date();
+  if (sameLocalDay(when, now)) return time;
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  if (sameLocalDay(when, tomorrow)) return `次日 ${time}`;
+  return `${pad(when.getMonth() + 1)}-${pad(when.getDate())} ${time}`;
 }
 
 function checkInvite(result: OrgInviteResult): InviteResult {
@@ -381,7 +407,6 @@ function checkInvite(result: OrgInviteResult): InviteResult {
     'org',
     'spaceId',
     'aclSpaceId',
-    'user',
     'link',
     'deepLink',
     'command',
@@ -390,8 +415,6 @@ function checkInvite(result: OrgInviteResult): InviteResult {
   ] as const) {
     if (typeof result[field] !== 'string' || result[field].length === 0) throw bad(field);
   }
-  checkMember(result.member, 'member');
-  checkMember(result.aclMember, 'aclMember');
   return {
     link: result.link,
     joinCommand: result.command,
@@ -639,8 +662,8 @@ export function createOrgRequestApi(client: OrgRequestClient): OrgRequestApi {
     async createOrg(org) {
       return checkCreate(await client.org.create({ org }));
     },
-    async invite(org, account) {
-      return checkInvite(await client.org.invite({ org, user: account }));
+    async invite(org) {
+      return checkInvite(await client.org.invite({ org }));
     },
     async join(link) {
       return checkJoin(await client.org.join({ link }));
