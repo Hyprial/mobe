@@ -53,7 +53,7 @@
 |---|---|---|---|
 | SLOT 1 / #1 | GUI01a playwright-cache | #539 | **MERGED** `08a54011962ff1beeb45823ae2e45c47376b7b4b`（2026-12-09） |
 | SLOT 2 / #2 | GUI02 stable UID | #542 | **Ready**；APPROVE + CI 全绿 @ `31b037497`；已留言“可以合并” |
-| SLOT 3 / #3 | GUI05 wheel 冒烟 | #552 | Draft；已送评审 @ `eff0a353` |
+| SLOT 3 / #3 | GUI05 wheel 冒烟 | #552 | Draft；实际 wheel 冒烟 PASS；已送复审 @ `f93fdb73` |
 | 队列 #4 | GUI06a legacy 审计 | #554 | **Ready**；APPROVE + CI 全绿 @ `9ac912bc`；已留言“可以合并”；删除需 owner 覆盖 01 |
 | 队列 #5 | GUI06b legacy 删除 1–3 个 | 待开 | 审计获批后 |
 | 队列 #6 | GUI01b contract drift | 待开 | 需 Allen 确认归属 |
@@ -127,7 +127,7 @@
 | GUI02 1:1 会话 | `604d3f43-358c-49df-a012-80c1e0b38e9b` | doing，SLOT 2（#542 Draft，rerun 排队） |
 | GUI03 feed/通知 | `7a03db7f-0304-492f-b7ec-88f0cd9a551d` | maybe，待 Allen 定 base/归属 |
 | GUI04 ACC/declared-only | `c21ccbde-b96b-416f-87b9-b03478457956` | todo；04a 可做，04b 待 Allen 定 |
-| GUI05 wheel 冒烟 | `8c9f42b5-8ee3-4803-b0c2-86d59e11bce4` | SLOT 3，#552 Draft/评审中 |
+| GUI05 wheel 冒烟 | `8c9f42b5-8ee3-4803-b0c2-86d59e11bce4` | SLOT 3；#552 Draft，实际 wheel PASS，复审中 |
 | GUI06 legacy 方法 | `f0e59e6d-9891-4e41-84cd-f09c0379a42f` | doing，队列 #4；#554 审计 Draft/评审 |
 | GUI07 GUI unit CI | `4d98e84a-cc8a-4124-b1c2-c9e5f6bf4c04` | todo；等 #539/#542/GUI01b + P2 文案 + dev-agent-journey 归属 |
 
@@ -137,7 +137,7 @@
 |---|---|---|
 | #539 | **MERGED** `08a54011962ff1beeb45823ae2e45c47376b7b4b` | 已回填 merge SHA；PR 留言/CI/评审均已记录 |
 | #542 | **Ready**；APPROVE + CI 全绿 @ `31b037497` | 已留言“可以合并”；槽位已空出 |
-| #552 | **Draft（WIP）**；已送评审 @ `eff0a353` | 评审 APPROVE 后跑 CI；绿后留言“可以合并”，再转 Ready |
+| #552 | **Draft（WIP）**；实际 wheel 冒烟 PASS；已送复审 @ `f93fdb73` | 评审 APPROVE 后跑 CI；绿后留言“可以合并”，再转 Ready |
 | #554 | **Ready**；APPROVE + CI 全绿 @ `9ac912bc` | 已留言“可以合并”；删除范围待 owner 批准 |
 | #536 | 本 WIP doc，Draft；static 过，pytest 部分 pending | 本文更新；owner review |
 
