@@ -441,7 +441,6 @@ NATIVE_ORIGINS_PART = {
     "core/edge/services/forwarding/slots/mobile_expose.py": ("resident", ("new-module: mobile-expose-v1 wire operations mixin for forwarding controller",)),
     "core/edge/adapters/provider/magpie/grants.py": ("resident", ("new-module: recipient Magpie provider for a model-gateway service grant (D4 slice 4)",)),
     "core/runtime/agent/desired_state/registrations.py": ("resident", ("new-module: desired-state agent registration helpers moved out of the retired sessions.py (S9 layer F3)",)),
-    "core/edge/adapters/platform/interface.py": ("resident", ("new-module: platform adapter intent record public face (S9 layer F3)",)),
     "core/runtime/ports/platform/__init__.py": ("resident", ("new-module: staged adapter library from bfbf09540",)),
     "core/runtime/ports/platform/content.py": ("resident", ("new-module: staged adapter library from bfbf09540",)),
     "core/runtime/ports/platform/driver.py": ("resident", ("new-module: staged adapter library from bfbf09540",)),
@@ -470,4 +469,5 @@ NATIVE_ORIGINS_PART = {
     "core/domain/cells/kinds/org/network/lifecycle/leave.py": ("resident", ("new-module: member self-departure confirmation, journal and local recovery for org leave",)),
     "core/edge/adapters/storage/replicated_spaces/composition/member_departure/__init__.py": ("resident", ("new-module: OrgFS runtime discard of a left org's directory and ACL replicas, with restart resume",)),
     "core/app/terminals/topology.py": ("resident", ("new-module: refuse peers hosted by this home's private hc core for operator-only requests",)),
+    "core/runtime/ports/adapter_spec.py": ("resident", ("new-module: adapter intent record owned by runtime ports, moved from the platform adapter edge",)),
 }

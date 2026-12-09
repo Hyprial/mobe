@@ -5,7 +5,7 @@ from .observation import RuntimeFactsGrant
 from dataclasses import dataclass
 from collections.abc import Mapping
 from mobe.kernel import HarnessLaunchSpec
-from mobe.core.edge.adapters.platform.spec import AdapterSpec
+from mobe.core.runtime.ports import AdapterSpec
 import hashlib
 import json
 from typing import TYPE_CHECKING, Protocol, TypeAlias

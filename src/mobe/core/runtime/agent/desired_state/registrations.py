@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 
 from mobe.kernel import DesiredStateError, HarnessLaunchSpec
-from mobe.core.edge.adapters.platform.interface import AdapterSpec, DEFAULT_ADAPTER_PROVIDER
+from mobe.core.runtime.ports import AdapterSpec, DEFAULT_ADAPTER_PROVIDER
 from mobe.core.runtime.agent.desired_state.documents import DesiredState, ZenohEndpoints
 
 

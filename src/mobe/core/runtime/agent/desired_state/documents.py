@@ -26,7 +26,7 @@ from .bindings import codec as binding_codec
 from .bindings.models import Binding, Operation, Cleanup
 
 
-from mobe.core.edge.adapters.platform.spec import AdapterSpec, split_legacy_launch_rows
+from mobe.core.runtime.ports import AdapterSpec, split_legacy_launch_rows
 from mobe.kernel import DECLARED_HARNESSES
 from mobe.kernel import MemberLaunchKey
 
