@@ -53,23 +53,42 @@ const assert = require("node:assert/strict");
         await click("使用示例文件");
       }
       await click("连接");
-      await click("试用一段例子");
+      const samples = [
+        ["想想晚饭吃什么", "鸡蛋"],
+        ["写一条请假消息", "半天假"],
+        ["列一份行李清单", "行李"],
+        ["解释一个词", "云存储"],
+        ["翻译一句话", "英文"],
+        ["安排周末待办", "周末"],
+      ];
+      for (const [label, word] of samples) {
+        await click(label);
+        assert.ok(
+          (
+            await page
+              .locator("textarea:visible,input:visible")
+              .last()
+              .inputValue()
+          ).includes(word),
+        );
+        assert.equal(await page.locator(".chat-msg").count(), 0);
+      }
       const box = page.locator("textarea:visible,input:visible").last();
-      assert.match(await box.inputValue(), /周五/);
+      assert.match(await box.inputValue(), /周末/);
       await box.press("Enter");
       await page
-        .getByText(/为周五的演示/)
+        .getByText(/先去还书/)
         .first()
         .waitFor();
-      await box.fill("改到周四，先列最急的两件事");
+      await box.fill("只有半小时，先做哪一件？");
       await box.press("Enter");
       await page
-        .getByText(/按周四的安排/)
+        .getByText(/半小时先去还书/)
         .first()
         .waitFor();
       await page.reload({ waitUntil: "domcontentloaded" });
       await page
-        .getByText(/按周四的安排/)
+        .getByText(/半小时先去还书/)
         .first()
         .waitFor();
       console.log(width, "pass");
@@ -110,7 +129,7 @@ const assert = require("node:assert/strict");
         }
         await click("连接");
         await page.getByText("已连接 " + name, { exact: true }).waitFor();
-        await page.getByRole("button", { name: "试用一段例子" }).waitFor();
+        await page.getByRole("button", { name: "列一份行李清单" }).waitFor();
         await page.close();
       }
     }

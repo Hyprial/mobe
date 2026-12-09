@@ -40,13 +40,29 @@ const legacy={install:'welcome',installed:'welcome',device:'initializing',connec
 state.step=legacy[state.step]||state.step;
 if(state.step!=='chat')document.documentElement.classList.add('setup-open');
 const save=()=>localStorage.setItem(key,JSON.stringify(state));
-const example='周五要给同事演示原型，帮我排一下准备顺序。';
+const starters = [
+  {label:'想想晚饭吃什么', prompt:'冰箱里有鸡蛋、西红柿和剩米饭，今晚做什么简单又好吃？',
+   answer:'可以做番茄鸡蛋炒饭。先把鸡蛋炒到刚凝固，盛出来；再炒软番茄，加入米饭炒散。最后倒回鸡蛋，加一点盐，炒到米饭热透就能出锅。'},
+  {label:'写一条请假消息', prompt:'我明天下午要请半天假，帮我给主管写一条简短、自然的消息。',
+   answer:'我想明天下午请半天假，手头要紧的事会提前安排好。你看方便吗？'},
+  {label:'列一份行李清单', prompt:'周末去朋友家住一晚，只带一个背包，帮我列一份行李清单。',
+   answer:'一晚的背包可以这样装：换洗衣物和袜子、牙刷和洗漱用品、手机充电线、钥匙和证件。出门前看一下天气，再决定要不要加把折叠伞。'},
+  {label:'解释一个词', prompt:'云存储是什么意思？用一个生活中的例子解释给我听。',
+   answer:'比如你把手机里的照片上传到网盘，照片就保存在服务商的电脑上了。换一台设备登录同一个账号，仍能打开这些照片，这就是云存储。'},
+  {label:'翻译一句话', prompt:'帮我把“我可能会晚到十分钟，你们先点菜吧”翻成自然的英文。',
+   answer:'I might be about ten minutes late. Go ahead and order without me.'},
+  {label:'安排周末待办', prompt:'周末要还书、买菜和洗衣服。图书馆中午关门，帮我排个顺序。',
+   answer:'先去还书，赶在图书馆中午关门前办完。回程顺路买菜，回家再洗衣服。这样只需出门一趟。'}
+];
 function reply(text,previous){
+ const starter=starters.find(item=>item.prompt===text.trim());
+ if(starter)return starter.answer;
+ if(previous.includes('图书馆中午关门')&&/半小时|先做哪/.test(text))return '半小时先去还书，因为图书馆中午关门。买菜和洗衣服都可以等回来再安排。';
  const day=text.match(/周[一二三四五六日天]/)?.[0]||previous.match(/周[一二三四五六日天]/)?.[0]||'演示前';
  if(/演示|原型/.test(text+' '+previous))return /最急|两件|周四/.test(text)&&previous?'按'+day+'的安排，先做两件事：① 今天确定要演示的一条用户旅程。② 用这条旅程跑通原型，记下会卡住的步骤。':'为'+day+'的演示，建议先定下要讲的一条用户旅程，再用原型走通每一步，最后留时间彩排。你希望我先帮你细化哪一步？';
  return '关于「'+text.slice(0,72)+'」，'+(previous?'结合刚才的任务，':'')+'可以先定下交付物和截止时间。你希望最后得到一份清单、一段说明，还是一个具体方案？';
 }
-window.firstRun={get messages(){return state.messages},example,send(app,text,context){
+window.firstRun={get messages(){return state.messages},starters,send(app,text,context){
  if(state.step!=='chat')return null;
  const id=()=>crypto.randomUUID(),prior=state.messages.filter(m=>m.from==='me').at(-1)?.text||'';
  const msg={id:id(),from:'me',text,...context},answer={id:id(),from:'mobe',text:reply(text,prior)};
@@ -166,7 +182,7 @@ function draw(){
   if(step==='welcome'){
     mascot();panel.className='welcome';
     panel.append(element('small','首次使用'));
-    heading('你好，我是 mobe','我是你的个人助手。连接一个 AI 工具，就可以把第一件事交给我。');
+    heading('你好，我是 mobe','欢迎加入新世纪的agent网络。');
     button('登录或注册',()=>go('auth'),'primary');
   }else{
     panel.append(element('small',['auth','register'].includes(step)?'浏览器授权 · 模拟':'首次使用 · 本机模拟'));
@@ -2017,7 +2033,7 @@ class Component extends DCLogic {
       v.jCandidates=all.filter(x=>(x.name+' '+x.type+' '+x.sub).toLowerCase().includes(query));v.jNoCandidates=!v.jCandidates.length;v.jSelected=all.filter(x=>selected(x.id)&&!x.disabled);v.jCount='已选 '+v.jSelected.length+' 位';v.jEmpty=!v.jSelected.length;v.jGroupName=d.group.name;v.jSelectedNote='确定后添加到当前群聊。';v.jQuery=s.prefs['am:query']||'';v.jSearch=ev=>this.setState({prefs:Object.assign({},this.state.prefs,{'am:query':ev.target.value})});v.jPrimary='确定';v.jSubmit=()=>this.jConfirmMembers();v.jDisabled=!admin||!v.jSelected.length;
       v.jCancel=()=>{this._jAddGroupId=null;this.setState({detail:null,panel:false,prefs:Object.fromEntries(Object.entries(this.state.prefs).filter(([key])=>!key.startsWith('am:')))});};v.jManage=()=>this.setState({detail:'j:members',panel:false});v.jPickerVisible=true;v.showBlocks=false;
     }
-    v.suggestions=this.state.conv==='mobe'?[{text:'试用一段例子',pick:()=>this.setState({draft:window.firstRun.example})}]:[];return v;
+    v.suggestions=this.state.conv==='mobe'?window.firstRun.starters.map(item=>({text:item.label,pick:()=>this.setState({draft:item.prompt})})):[];return v;
   }
 
   createGroup(cands) {return this.jCreateGroup();}
@@ -5970,7 +5986,7 @@ class Component extends DCLogic {
       v.jCandidates=all.filter(x=>(x.name+' '+x.type+' '+x.sub).toLowerCase().includes(query));v.jNoCandidates=!v.jCandidates.length;v.jSelected=all.filter(x=>selected(x.id)&&!x.disabled);v.jCount='已选 '+v.jSelected.length+' 位';v.jEmpty=!v.jSelected.length;v.jGroupName=d.group.name;v.jSelectedNote='确定后添加到当前群聊。';v.jQuery=s.prefs['am:query']||'';v.jSearch=ev=>this.setState({prefs:Object.assign({},this.state.prefs,{'am:query':ev.target.value})});v.jPrimary='确定';v.jSubmit=()=>this.jConfirmMembers();v.jDisabled=!admin||!v.jSelected.length;
       v.jCancel=()=>{this._jAddGroupId=null;this.setState({detail:null,panel:false,prefs:Object.fromEntries(Object.entries(this.state.prefs).filter(([key])=>!key.startsWith('am:')))});};v.jManage=()=>this.setState({detail:'j:members',panel:false});v.jPickerVisible=true;v.showBlocks=false;
     }
-    v.suggestions=this.state.conv==='mobe'?[{text:'试用一段例子',pick:()=>this.setState({draft:window.firstRun.example})}]:[];return v;
+    v.suggestions=this.state.conv==='mobe'?window.firstRun.starters.map(item=>({text:item.label,pick:()=>this.setState({draft:item.prompt})})):[];return v;
   }
 
   createGroup(cands) {return this.jCreateGroup();}
