@@ -10,9 +10,13 @@
  *   but has no chat-object directory (`chatTargets`) lists and reads participant-scoped direct conversations with
  *   the send port left unbound, which replaces the deleted read-only reader
  *   (P1 layer G, 2026-12-09; P1-plan §2.5).
+ * - The inbox/outbox query port is handed to the controller only while the served catalog admits `message.query`
+ *   (#569 mobile guard, 2026-12-09). The mobile whitelist does not, so the phone reader issues only
+ *   conversations.list and conversations.history instead of asking a method its connection refuses.
  */
 import { useEffect } from 'react';
 import type { GuiCapabilities } from '../../../../app/capabilities';
+import { accessRefusal } from '../../../../client';
 import { ConnectedChatController, pollHistory, type ConnectedChatPort } from '../../../chat-channels';
 
 type Reporter = NonNullable<ConnectedChatPort['reportUnavailable']>;
@@ -51,7 +55,8 @@ function entryFor(capabilities: GuiCapabilities): SharedEntry | null {
   const scope: SharedEntry['scope'] = {};
   const controller = new ConnectedChatController({
     targets: chatTargets,
-    query: view => messageRead.query(view),
+    ...(accessRefusal(capabilities.methodAccess, 'message.query') === null
+      ? { query: (view: 'inbox' | 'outbox') => messageRead.query(view) } : {}),
     conversations: (cursor, kinds) => messageRead.conversations(cursor, kinds),
     includeGroups: capabilities.groupChatRead !== undefined,
     history: (documentId, cursor, mode) => messageRead.history(documentId, cursor, mode),

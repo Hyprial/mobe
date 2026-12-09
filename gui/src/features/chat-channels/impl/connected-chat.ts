@@ -129,6 +129,11 @@
   composition hands the target port down only when its method is callable. The
   target directory and message read ports are required here: the page does not
   mount the controller without them.
+- `message.query` port (#569 mobile guard, 2026-12-09): the port is optional. A
+  composition whose catalog does not admit `message.query` (the mobile
+  whitelist) hands none, and start-up then reads the conversation directory
+  alone and marks `conversationsUnknown`, the same state a refused query
+  leaves, without asking a method the catalog refuses.
  */
 
 import { useMemo } from 'react';
@@ -166,7 +171,7 @@ export interface ConnectedChatTargetRow extends SendDirectoryTarget {
 
 export interface ConnectedChatPort {
   readonly targets?: (kind: 'agent') => Promise<readonly ConnectedChatTargetRow[]>;
-  readonly query: (view: 'inbox' | 'outbox') => Promise<readonly QueryEntry[]>;
+  readonly query?: (view: 'inbox' | 'outbox') => Promise<readonly QueryEntry[]>;
   readonly conversations?: (cursor?: string, kinds?: readonly ConversationKind[]) => Promise<ConversationPage>;
   readonly includeGroups?: boolean;
   readonly history?: (documentId: string, cursor?: string, mode?: HistoryMode) => Promise<HistoryPage>;
@@ -393,8 +398,8 @@ export class ConnectedChatController {
     this.update({ targets: eligible.map(targetOf), error: undefined, sessions: [], groups: [], groupsUnknown: false, conversationTargetIds: [] });
 
     let notice: string | undefined;
-    let unknown = false;
-    try {
+    let unknown = query === undefined;
+    if (query) try {
       const [inbox, outbox] = await Promise.all([query('inbox'), query('outbox')]);
       if (epoch !== this.startEpoch) return;
       for (const session of sendSessionsFromMessages([...inbox, ...outbox], eligible)) {

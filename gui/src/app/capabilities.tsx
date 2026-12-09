@@ -30,6 +30,9 @@
   `beginTransition` so a page can enter the reconnecting state before it restarts the daemon (P4-R7). It is
   given only when the connection has one, and it always reports a reconnect: the sign-out transition stays with
   the account logout, which calls the connection itself.
+- Decision record (#569 mobile guard, 2026-12-09): `beginTransition` precedes one action only, the daemon restart,
+  so it is handed down only while the served catalog admits `daemon.restart`. A catalog without it (the mobile
+  whitelist) gets no transition, and the mobile boundary gate sees the capability gated by a PC-only method.
  */
 
 import { createContext, useContext, type ReactNode } from 'react';
@@ -145,7 +148,8 @@ export function createConnectedGuiCapabilities(connection: BackendConnection): G
     chatSend,
     ...(targetsReadable
       ? { chatTargets: async (kind: 'agent') => (await client.targets({ kind })).targets } : {}),
-    ...(connection.beginTransition ? { beginTransition: () => connection.beginTransition?.('reconnect') } : {}),
+    ...(connection.beginTransition && served('daemon.restart')
+      ? { beginTransition: () => connection.beginTransition?.('reconnect') } : {}),
     ...(chatSession ? { chatSession } : {}),
     ...(accessRefusal(methodAccess, 'org.list') === null
       ? { orgSource: createOrgLiveSource(client, methodAccess), orgSourceKind: 'host' as const }

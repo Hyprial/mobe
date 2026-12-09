@@ -158,6 +158,21 @@ describe('the connected capabilities hand the connection’s transition on', () 
   it('and not at all where the connection has none', () => {
     expect('beginTransition' in createConnectedGuiCapabilities(connectionWith())).toBe(false);
   });
+
+  const servingConnection = (methods: readonly string[], beginTransition: (reason: string) => void) => createBackendConnection({
+    async invoke<TResult>(): Promise<TResult> { throw new Error('no method is called here'); },
+  }, {
+    interfaceVersion: 1, driver: 'daemon', phase: 'ready', generation: 'g1', catalogDigest: 'sha256:catalog',
+    methods: methods.map(name => ({ name, callable: true, state: 'available', mutates: false })),
+  } as never, { beginTransition });
+
+  it('only while the served catalog admits daemon.restart, the one action it precedes', () => {
+    const mobileCatalog = ['conversations.history', 'conversations.list', 'conversations.post', 'daemon.status', 'message.send'];
+    expect('beginTransition' in createConnectedGuiCapabilities(servingConnection(mobileCatalog, vi.fn()))).toBe(false);
+    const beginTransition = vi.fn();
+    createConnectedGuiCapabilities(servingConnection([...mobileCatalog, 'daemon.restart'], beginTransition)).beginTransition!();
+    expect(beginTransition).toHaveBeenCalledWith('reconnect');
+  });
 });
 
 describe('the organisation page’s availability', () => {
