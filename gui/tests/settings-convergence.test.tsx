@@ -56,7 +56,7 @@ describe('settings user/org convergence', () => {
     const user = userEvent.setup();
     render(<App capabilities={signedInDeviceCapabilities()} />);
 
-    await user.click(screen.getByRole('button', { name: '设备' }));
+    await user.click(await screen.findByRole('button', { name: '设备' }));
     await user.click(await screen.findByRole('button', { name: '这台设备 的设置' }));
 
     await waitFor(() => expect(document.querySelector('.app-frame')?.getAttribute('data-shell-page')).toBe('device'));

@@ -10,8 +10,8 @@
  *   by port. Signed out, or with no device read, the destination is absent and its route falls back. The four
  *   sections open only for this machine; a section named for another device, or whose port is absent, shows the
  *   device page.
- * - The devices popover trigger is drawn by the shell from the registry alone; gating it on the device page waits
- *   for the shell's popover gate (P5, t27w 2026-12-09), after which this module declares it.
+ * - The devices popover declares `gatedBy: 'device'` (the shell's popover gate, P5 2026-12-09): its trigger is
+ *   offered only while the device page is, so signed out or with no device read there is no trigger.
  * - 用户设置 is always available (the shell falls back to it), unconnected it offers only 外观.
  * - Every page and sub-page is a ShellPage. Top-level pages use the shell's back to the chat; sub-pages go back
  *   one level with their own label (返回设备页 / 返回用户设置).
@@ -235,7 +235,10 @@ export const deviceModule = defineRouteModule<DevicePorts>({
     settings: () => true,
   },
   popovers: {
-    devices: (ctx) => (ctx.ports ? <DevicesPopoverRoute ctx={ctx} ports={ctx.ports} /> : null),
+    devices: {
+      render: (ctx) => (ctx.ports ? <DevicesPopoverRoute ctx={ctx} ports={ctx.ports} /> : null),
+      gatedBy: 'device',
+    },
     'logout-confirm': (ctx) => <LogoutConfirmRoute ctx={ctx} />,
   },
   sidebar: {

@@ -63,6 +63,7 @@ describe('device page with no card ports', () => {
 
     await waitFor(() => expect(shellPage()).not.toBeNull());
     expect(shellPage()).not.toBe('device');
+    expect(screen.queryByRole('button', { name: '设备' })).toBeNull();
   });
 
   it('keeps the device page for a signed-in account whose catalog serves a device read', async () => {
@@ -70,6 +71,7 @@ describe('device page with no card ports', () => {
 
     await waitFor(() => expect(shellPage()).toBe('device'));
     expect(screen.getByRole('heading', { level: 1, name: '这台设备' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '设备' })).toBeInTheDocument();
   });
 
   it('lands its route elsewhere while signed out, even when a device read is served', async () => {
@@ -78,6 +80,7 @@ describe('device page with no card ports', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: '我的账号' })).toBeInTheDocument());
     await waitFor(() => expect(shellPage()).not.toBe('device'));
     expect(document.querySelector('.ui-shell-page')?.textContent ?? '').not.toContain('这台设备');
+    expect(screen.queryByRole('button', { name: '设备' })).toBeNull();
   });
 });
 

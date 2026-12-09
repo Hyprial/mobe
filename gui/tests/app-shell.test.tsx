@@ -197,6 +197,7 @@ describe('app shell', () => {
     } };
     const view = render(<ShellHarness page="device" capabilities={signedOut} />);
     await waitFor(() => expect(document.querySelector('.app-frame')?.getAttribute('data-shell-page')).not.toBe('device'));
+    expect(screen.queryByRole('button', { name: '设备' })).toBeNull();
     view.unmount();
   });
 
@@ -204,7 +205,7 @@ describe('app shell', () => {
     const user = userEvent.setup();
     render(<App capabilities={signedInDeviceCapabilities()} />);
 
-    await user.click(screen.getByRole('button', { name: '设备' }));
+    await user.click(await screen.findByRole('button', { name: '设备' }));
     await user.click(await screen.findByRole('button', { name: '这台设备 的设置' }));
     await waitFor(() => expect(document.querySelector('.app-frame')?.getAttribute('data-shell-page')).toBe('device'));
     expect(screen.getByRole('heading', { level: 1, name: '这台设备' })).toBeInTheDocument();
