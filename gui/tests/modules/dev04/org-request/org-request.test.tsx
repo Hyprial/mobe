@@ -1,0 +1,508 @@
+/**
+ * Decision record (dev-org-request & NIT-R1/NIT-R2, 2026-12-09):
+ * - Covers org.request join completion, REQUEST_PENDING explicit resume & submit
+ *   locking, RATE_LIMITED cooldown, full contract rejection code Chinese mapping,
+ *   ORG_ACTOR_TIMEOUT / transport-timeout unknown status, useCountdown first-frame
+ *   semantics, and active REQUEST_PENDING countdown timer cleanup on unmount.
+ */
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { DomainError, TransportError } from '../../../../src/client';
+import { FixtureApp } from '../../../../src/dev/FixtureApp';
+import { ORG_COPY } from '../../../../src/features/org/impl/domain/copy';
+import { OrgDomainProvider } from '../../../../src/features/org/impl/domain/context';
+import { useCountdown } from '../../../../src/features/org/impl/request/OrgRequestPanels';
+import { createOrgLiveSourceForPort } from '../../../support/org-backend';
+import { openOrgTab, openRail, stubRadixPointerApis } from '../org-render';
+import {
+  LIST_EMPTY,
+  LIST_OWNER_AND_MEMBER,
+  SAMPLE_ADDRESS,
+  SAMPLE_JOIN_RESULT,
+  callsFor,
+  diagnostics,
+  fakePort,
+  networkResult,
+  renderLive,
+} from './helpers';
+
+beforeAll(stubRadixPointerApis);
+
+describe('org request mailbox: request join flow', () => {
+  it('completes org.request join with the same stepper and joined result as invite join', async () => {
+    let joined = false;
+    const port = fakePort((method) => {
+      if (method === 'org.list') {
+        return joined ? LIST_OWNER_AND_MEMBER : LIST_EMPTY;
+      }
+      if (method === 'org.request') {
+        joined = true;
+        return SAMPLE_JOIN_RESULT;
+      }
+      if (method === 'org.network') return networkResult({ 'group-mobe-dev': true });
+      return {};
+    });
+    const { user } = renderLive(port);
+    await openRail(user, '组织');
+    expect(await screen.findByText(ORG_COPY.noOrgsTitle)).toBeInTheDocument();
+    await openOrgTab(user, '邀请');
+    await user.click(screen.getByRole('tab', { name: '申请加入' }));
+
+    const input = screen.getByLabelText(/^组织地址/, { selector: 'input' });
+    await user.type(input, SAMPLE_ADDRESS);
+    await user.click(screen.getByRole('button', { name: '申请加入' }));
+
+    expect(callsFor(port, 'org.request')).toEqual([
+      { method: 'org.request', params: { address: SAMPLE_ADDRESS } },
+    ]);
+    expect(await screen.findByText('已加入 mobe-dev')).toBeInTheDocument();
+    expect(screen.getByLabelText('加入进度')).toBeInTheDocument();
+    expect(screen.getByText('连接成员')).toBeInTheDocument();
+    expect(input).toHaveValue('');
+    expect(window.localStorage.length).toBe(0);
+    expect(window.sessionStorage.length).toBe(0);
+  });
+
+  it('handles REQUEST_PENDING with disabled resume button until retryAfterMs and resumes with the same address', async () => {
+    vi.useFakeTimers();
+    try {
+      let attempts = 0;
+      const port = fakePort((method) => {
+        if (method === 'org.list') {
+          return attempts >= 2 ? LIST_OWNER_AND_MEMBER : LIST_EMPTY;
+        }
+        if (method === 'org.request') {
+          attempts += 1;
+          if (attempts === 1) {
+            throw new DomainError(
+              'REQUEST_PENDING',
+              'awaiting authority reply',
+              { requestId: 'request-example', retryAfterMs: 5000 },
+              diagnostics('dispatched', 'org.request'),
+            );
+          }
+          return SAMPLE_JOIN_RESULT;
+        }
+        if (method === 'org.network') return networkResult({ 'group-mobe-dev': true });
+        return {};
+      });
+
+      const source = createOrgLiveSourceForPort(port);
+      render(
+        <OrgDomainProvider source={source}>
+          <FixtureApp dataMode="fixture" firstRunMode="complete" />
+        </OrgDomainProvider>,
+      );
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: '组织' }));
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('tab', { name: '邀请' }));
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('tab', { name: '申请加入' }));
+      });
+
+      const input = screen.getByLabelText(/^组织地址/, { selector: 'input' });
+      await act(async () => {
+        fireEvent.change(input, { target: { value: SAMPLE_ADDRESS } });
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: '申请加入' }));
+        await Promise.resolve();
+      });
+
+      expect(screen.getByText('申请已提交，组织暂时不在线')).toBeInTheDocument();
+      const resumeBtn = screen.getByRole('button', { name: '再次查询' });
+      expect(resumeBtn).toBeDisabled();
+      expect(callsFor(port, 'org.request')).toHaveLength(1);
+
+      await act(async () => {
+        vi.advanceTimersByTime(3000);
+      });
+      expect(resumeBtn).toBeDisabled();
+      expect(callsFor(port, 'org.request')).toHaveLength(1);
+
+      await act(async () => {
+        vi.advanceTimersByTime(2500);
+      });
+      expect(resumeBtn).toBeEnabled();
+      expect(callsFor(port, 'org.request')).toHaveLength(1);
+
+      await act(async () => {
+        fireEvent.click(resumeBtn);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(callsFor(port, 'org.request')).toEqual([
+        { method: 'org.request', params: { address: SAMPLE_ADDRESS } },
+        { method: 'org.request', params: { address: SAMPLE_ADDRESS } },
+      ]);
+      expect(screen.getByText('已加入 mobe-dev')).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('disables submit during RATE_LIMITED retryAfterMs cooldown and re-enables afterwards', async () => {
+    vi.useFakeTimers();
+    try {
+      const port = fakePort((method) => {
+        if (method === 'org.list') return LIST_EMPTY;
+        if (method === 'org.request') {
+          throw new DomainError(
+            'RATE_LIMITED',
+            'too many requests',
+            { retryAfterMs: 4000 },
+            diagnostics('dispatched', 'org.request'),
+          );
+        }
+        return {};
+      });
+      const source = createOrgLiveSourceForPort(port);
+      render(
+        <OrgDomainProvider source={source}>
+          <FixtureApp dataMode="fixture" firstRunMode="complete" />
+        </OrgDomainProvider>,
+      );
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: '组织' }));
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('tab', { name: '邀请' }));
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('tab', { name: '申请加入' }));
+      });
+      await act(async () => {
+        fireEvent.change(screen.getByLabelText(/^组织地址/, { selector: 'input' }), {
+          target: { value: SAMPLE_ADDRESS },
+        });
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: '申请加入' }));
+        await Promise.resolve();
+      });
+
+      const alert = screen.getByRole('alert');
+      expect(alert).toHaveTextContent(/过于频繁/);
+      const submitBtn = screen.getByRole('button', { name: '申请加入' });
+      expect(submitBtn).toBeDisabled();
+
+      await act(async () => {
+        vi.advanceTimersByTime(4500);
+      });
+      expect(submitBtn).toBeEnabled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('maps contract org.request rejection codes to Chinese messages without meaningless retry button', async () => {
+    const cases: readonly [string, RegExp][] = [
+      ['ORG_REQUESTS_CLOSED', /已关闭加入申请/],
+      ['REQUEST_EXPIRED', /已过期/],
+      ['MEMBER_CONFLICT', /已是该组织成员/],
+      ['INVALID_ARGUMENT', /地址无效|格式错误/],
+      ['invalid-argument', /地址无效|格式错误/],
+      ['MEMBERSHIP_NOT_INITIALIZED', /组织网络尚未就绪/],
+      ['MEMBERSHIP_SIDECAR_TIMEOUT', /响应超时/],
+      ['DEVICE_RECORD_MISSING', /设备密钥/],
+      ['FORWARDING_UNAVAILABLE', /转发尚未就绪/],
+      ['no-holder-online', /在线节点/],
+      ['not-a-member', /成员同步/],
+      ['unknown-space', /组织空间/],
+      ['unavailable', /离线/],
+      ['IDENTITY_CONFLICT', /身份.*不匹配|不一致/],
+      ['IDENTITY_UNBOUND', /未绑定/],
+      ['AUTHORITY_PIN_MISMATCH', /权威身份|不一致/],
+      ['ORG_REQUEST_AUTHORITY_CHANGED', /权威设备已变更|最新/],
+      ['AUTHORITY_UNREACHABLE', /权威设备|连接/],
+      ['SERVICE_UNAVAILABLE', /离线|稍后再试/],
+      ['MEMBER_REVOKED', /已.*撤销/],
+      ['MEMBER_UNKNOWN', /上级组织/],
+      ['ORG_ACTION_NOT_AUTHORIZED', /权限/],
+    ];
+
+    for (const [code, expected] of cases) {
+      const port = fakePort((method) => {
+        if (method === 'org.list') return LIST_EMPTY;
+        if (method === 'org.request') {
+          throw new DomainError(code, `raw-${code}`, null, diagnostics('dispatched', 'org.request'));
+        }
+        return {};
+      });
+      const { user, view } = renderLive(port);
+      await openRail(user, '组织');
+      expect(await screen.findByText(ORG_COPY.noOrgsTitle)).toBeInTheDocument();
+      await openOrgTab(user, '邀请');
+      await user.click(screen.getByRole('tab', { name: '申请加入' }));
+      fireEvent.change(screen.getByLabelText(/^组织地址/, { selector: 'input' }), {
+        target: { value: SAMPLE_ADDRESS },
+      });
+      await user.click(screen.getByRole('button', { name: '申请加入' }));
+
+      const alert = await screen.findByRole('alert');
+      expect(alert, code).toHaveTextContent(expected);
+      expect(alert, code).not.toHaveTextContent(`raw-${code}`);
+      expect(within(alert).queryByRole('button', { name: '重试' }), code).toBeNull();
+      expect(screen.queryByText(/^已加入/), code).toBeNull();
+      view.unmount();
+    }
+  });
+
+  it('renders unknown warning without auto-retry on org.request transport timeout', async () => {
+    const port = fakePort((method) => {
+      if (method === 'org.list') return LIST_EMPTY;
+      if (method === 'org.request') {
+        throw new TransportError('timeout', 'REQUEST_TIMEOUT', 'timed out', diagnostics('unknown', 'org.request'));
+      }
+      return {};
+    });
+    const { user } = renderLive(port);
+    await openRail(user, '组织');
+    expect(await screen.findByText(ORG_COPY.noOrgsTitle)).toBeInTheDocument();
+    await openOrgTab(user, '邀请');
+    await user.click(screen.getByRole('tab', { name: '申请加入' }));
+    fireEvent.change(screen.getByLabelText(/^组织地址/, { selector: 'input' }), {
+      target: { value: SAMPLE_ADDRESS },
+    });
+    await user.click(screen.getByRole('button', { name: '申请加入' }));
+
+    const status = await screen.findByText(ORG_COPY.requestUnknown);
+    expect(status.closest('[role="status"]')).not.toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText(/^已加入/)).toBeNull();
+    expect(callsFor(port, 'org.request')).toHaveLength(1);
+  });
+
+  it('MAJOR-1 & MINOR-1: disables primary submit and blocks Enter during REQUEST_PENDING wait without zero-frame flash', async () => {
+    vi.useFakeTimers();
+    try {
+      const port = fakePort((method) => {
+        if (method === 'org.list') return LIST_EMPTY;
+        if (method === 'org.request') {
+          throw new DomainError(
+            'REQUEST_PENDING',
+            'awaiting authority reply',
+            { requestId: 'req-lock', retryAfterMs: 5000 },
+            diagnostics('dispatched', 'org.request'),
+          );
+        }
+        return {};
+      });
+      const source = createOrgLiveSourceForPort(port);
+      render(
+        <OrgDomainProvider source={source}>
+          <FixtureApp dataMode="fixture" firstRunMode="complete" />
+        </OrgDomainProvider>,
+      );
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: '组织' }));
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('tab', { name: '邀请' }));
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('tab', { name: '申请加入' }));
+      });
+
+      const input = screen.getByLabelText(/^组织地址/, { selector: 'input' });
+      const submitBtn = screen.getByRole('button', { name: '申请加入' });
+      await act(async () => {
+        fireEvent.change(input, { target: { value: SAMPLE_ADDRESS } });
+      });
+      await act(async () => {
+        fireEvent.click(submitBtn);
+        await Promise.resolve();
+      });
+
+      expect(screen.getByText('申请已提交，组织暂时不在线')).toBeInTheDocument();
+      expect(submitBtn).toBeDisabled();
+      expect(screen.getByRole('button', { name: '再次查询' })).toBeDisabled();
+
+      await act(async () => {
+        fireEvent.submit(input.closest('form') as HTMLFormElement);
+        await Promise.resolve();
+      });
+      expect(callsFor(port, 'org.request')).toHaveLength(1);
+
+      await act(async () => {
+        fireEvent.change(input, { target: { value: `${SAMPLE_ADDRESS}X` } });
+      });
+      expect(submitBtn).toBeEnabled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('MAJOR-2: renders ORG_ACTOR_TIMEOUT from org.request as unknown warning status instead of failure alert', async () => {
+    const port = fakePort((method) => {
+      if (method === 'org.list') return LIST_EMPTY;
+      if (method === 'org.request') {
+        throw new DomainError(
+          'ORG_ACTOR_TIMEOUT',
+          'The organization actor did not finish within the wait budget.',
+          null,
+          diagnostics('dispatched', 'org.request'),
+        );
+      }
+      return {};
+    });
+    const { user } = renderLive(port);
+    await openRail(user, '组织');
+    expect(await screen.findByText(ORG_COPY.noOrgsTitle)).toBeInTheDocument();
+    await openOrgTab(user, '邀请');
+    await user.click(screen.getByRole('tab', { name: '申请加入' }));
+    fireEvent.change(screen.getByLabelText(/^组织地址/, { selector: 'input' }), {
+      target: { value: SAMPLE_ADDRESS },
+    });
+    await user.click(screen.getByRole('button', { name: '申请加入' }));
+
+    const status = await screen.findByText(/超时.*结果未知/);
+    expect(status.closest('[role="status"]')).not.toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText(/申请未完成/)).toBeNull();
+    expect(screen.queryByText(/^已加入/)).toBeNull();
+  });
+
+  it('MINOR-2: cleans up countdown timers and ignores in-flight org.request response on unmount', async () => {
+    vi.useFakeTimers();
+    try {
+      let resolveReq!: (value: unknown) => void;
+      const port = fakePort((method) => {
+        if (method === 'org.list') return LIST_EMPTY;
+        if (method === 'org.request') {
+          return new Promise((resolve) => {
+            resolveReq = resolve;
+          });
+        }
+        return {};
+      });
+      const source = createOrgLiveSourceForPort(port);
+      const view = render(
+        <OrgDomainProvider source={source}>
+          <FixtureApp dataMode="fixture" firstRunMode="complete" />
+        </OrgDomainProvider>,
+      );
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: '组织' }));
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('tab', { name: '邀请' }));
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('tab', { name: '申请加入' }));
+      });
+      await act(async () => {
+        fireEvent.change(screen.getByLabelText(/^组织地址/, { selector: 'input' }), {
+          target: { value: SAMPLE_ADDRESS },
+        });
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: '申请加入' }));
+      });
+
+      view.unmount();
+      await act(async () => {
+        resolveReq(SAMPLE_JOIN_RESULT);
+        await Promise.resolve();
+      });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('MINOR-1: useCountdown returns positive remaining ms on the very first render when targetMs changes from null to future', () => {
+    vi.useFakeTimers();
+    try {
+      const seen: number[] = [];
+      function Probe({ target }: { readonly target: number | null }) {
+        const value = useCountdown(target);
+        seen.push(value);
+        return <output>{value}</output>;
+      }
+      const { rerender } = render(<Probe target={null} />);
+      expect(seen.at(-1)).toBe(0);
+      seen.length = 0;
+
+      const future = Date.now() + 5000;
+      rerender(<Probe target={future} />);
+      expect(seen[0]).toBeGreaterThan(0);
+      expect(seen.includes(0)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('NIT-R2: unmounting during active REQUEST_PENDING countdown clears scheduled timers from >0 to 0', async () => {
+    vi.useFakeTimers();
+    try {
+      const port = fakePort((method) => {
+        if (method === 'org.list') return LIST_EMPTY;
+        if (method === 'org.request') {
+          throw new DomainError(
+            'REQUEST_PENDING',
+            'awaiting authority reply',
+            { requestId: 'req-unmount', retryAfterMs: 5000 },
+            diagnostics('dispatched', 'org.request'),
+          );
+        }
+        return {};
+      });
+      const source = createOrgLiveSourceForPort(port);
+      const view = render(
+        <OrgDomainProvider source={source}>
+          <FixtureApp dataMode="fixture" firstRunMode="complete" />
+        </OrgDomainProvider>,
+      );
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: '组织' }));
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('tab', { name: '邀请' }));
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('tab', { name: '申请加入' }));
+      });
+      await act(async () => {
+        fireEvent.change(screen.getByLabelText(/^组织地址/, { selector: 'input' }), {
+          target: { value: SAMPLE_ADDRESS },
+        });
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: '申请加入' }));
+        await Promise.resolve();
+      });
+
+      expect(screen.getByText('申请已提交，组织暂时不在线')).toBeInTheDocument();
+      expect(vi.getTimerCount()).toBeGreaterThan(0);
+
+      view.unmount();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
