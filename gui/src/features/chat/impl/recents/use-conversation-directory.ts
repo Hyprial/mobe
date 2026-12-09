@@ -2,8 +2,8 @@
  * Decision record (GUI rework P1, 2026-12-09; P1-plan §1.1, §1.10, §2.2, §3.2 R5, §3.3 Q3, layer D):
  * - One directory hook serves both the sidebar recent list and the ⌘K search popover so neither duplicates
  *   conversation reads or disagrees on order, previews, unread counts or avatars.
- * - Conversation heads come from the connection's shared `ConnectedChatController`. Without `chatTargets` and
- *   `messageRead`, the hook reports `unavailable` with no rows.
+ * - Conversation heads come from the connection's shared `ConnectedChatController`. Without `messageRead` the hook
+ *   reports `unavailable` with no rows; a read-only connection (no `chatTargets`) lists its conversations (layer G).
  * - Previews and unread counts come only from `ports.unread` (`conversations.unread.list`). When that port is
  *   absent (or when there are no listed conversations), nothing is called and rows carry no preview or badge.
  *   A failed unread read keeps the last good summary rather than failing the directory.

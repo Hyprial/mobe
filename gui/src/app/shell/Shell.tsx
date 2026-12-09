@@ -81,9 +81,6 @@ import { Sidebar } from './Sidebar';
 import { useCompactLayout } from './use-compact-layout';
 
 export interface AppShellProps {
-  readonly connected?: boolean;
-  readonly live?: CompositionInputs['chat']['live'];
-  readonly chatContract?: CompositionInputs['chat']['chatContract'];
   readonly state: AppState;
   readonly dispatch: Dispatch<AppAction>;
   readonly agentSeed?: CompositionInputs['agentSeed'];
@@ -163,9 +160,6 @@ interface ShellBodyProps extends AppShellProps {
 }
 
 function ShellBody({
-  connected = false,
-  live,
-  chatContract,
   agentSeed,
   agentGateway,
   hiddenPages: composedHidden,
@@ -198,8 +192,8 @@ function ShellBody({
     [methodAccess],
   );
   const composition = useMemo<CompositionInputs>(
-    () => ({ chat: { connected, live, chatContract }, agentSeed, agentGateway }),
-    [connected, live, chatContract, agentSeed, agentGateway],
+    () => ({ agentSeed, agentGateway }),
+    [agentSeed, agentGateway],
   );
 
   const hidden = new Set<GuiPage>(composedHidden ?? []);
@@ -324,7 +318,7 @@ function ShellBody({
     const render = pillModule?.objectOrgPill;
     if (!pillModule || !render) return null;
     return (subject: ObjectPanelSubject) => <Slot render={() => render({ ...contextFor(pillModule), subject })} />;
-  }, [pillModule, capabilities, route, state, shellState, authenticated, connected, live, chatContract, agentSeed, agentGateway, dispatch, shell, canCall]);
+  }, [pillModule, capabilities, route, state, shellState, authenticated, agentSeed, agentGateway, dispatch, shell, canCall]);
 
   const modal = shellState.popover && isShellModal(shellState.popover) && hasPopover(shellState.popover)
     ? renderPopover(shellState.popover)

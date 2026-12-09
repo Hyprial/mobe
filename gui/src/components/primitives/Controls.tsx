@@ -4,6 +4,8 @@
  *   page tabs, tag chips and list rows. Pages pass state and callbacks; these hold no business state.
  * - An IconButton's label is its accessible name; a non-zero badge is added to the name ("通知，2 条未读").
  * - Tabs follow the WAI-ARIA tabs pattern with arrow-key movement; selection is reported, not kept.
+ * - (P1, 2026-12-09, coordinator-approved) An IconButton may be `disabled`; it then carries the attribute and takes
+ *   no clicks. Left out, it behaves as before.
  */
 import { useRef, type KeyboardEvent, type MouseEventHandler, type ReactNode } from 'react';
 import { Icon, type IconName } from './Icon';
@@ -17,11 +19,12 @@ export interface IconButtonProps {
   readonly expanded?: boolean;
   readonly controls?: string;
   readonly current?: boolean;
+  readonly disabled?: boolean;
   readonly onClick?: MouseEventHandler<HTMLButtonElement>;
   readonly className?: string;
 }
 
-export function IconButton({ icon, label, badge = 0, pressed, expanded, controls, current, onClick, className }: IconButtonProps) {
+export function IconButton({ icon, label, badge = 0, pressed, expanded, controls, current, disabled, onClick, className }: IconButtonProps) {
   const name = badge > 0 ? `${label}，${badge} 条未读` : label;
   return (
     <button
@@ -33,6 +36,7 @@ export function IconButton({ icon, label, badge = 0, pressed, expanded, controls
       aria-expanded={expanded}
       aria-controls={controls}
       aria-current={current ? 'page' : undefined}
+      disabled={disabled}
       onClick={onClick}
     >
       <Icon name={icon} size="sm" />

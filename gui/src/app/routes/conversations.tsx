@@ -12,19 +12,17 @@
  *   controller's conversations; selecting a row navigates to `chat.conversationId`.
  * - (P1 layer A, 2026-12-09; P1-plan §2.1, §2.6) A connection with the chat ports renders the new `ChatView` through
  *   `useChatController`; the route component holds no logic. The module's ports come from `createConversationPorts`
- *   (avatars through the shared loader). Other compositions (fixture, live, contract runtime, read-only reader)
- *   keep the old pages until layer G deletes them. Until layers B, E and F land, the connected chat has no mention
- *   picker, group creation or member panel.
+ *   (avatars through the shared loader).
  * - (P1 layer F, 2026-12-09; P1-plan §1.13–§1.16) This module owns the group and person object panels; the agent
  *   panel stays with the agents slice. The group panel offers 更换头像 only where the avatar page is available.
+ * - (P1 layer G, 2026-12-09; P1-plan §2.5, §2.6) The old chat pages (fixture reducer page, live and contract
+ *   runtime page, connected page, read-only reader) are deleted, so every composition renders the one `ChatView`.
+ *   Whether a connection can chat is read from its ports alone, never from a composition flag: the page renders
+ *   for every composition and shows its own notice without a port; `available.chat` and the recents read the
+ *   same ports.
  * - (P1 layer C) Until the viewed-organisation selector is exported, recap publishing uses the same shell
  *   organisation choice as the feed page; without an explicit choice the daemon selects the destination.
  */
-import { MessageSessionsSection } from '../../features/chat-channels';
-import { accessRefusal } from '../../client';
-import { ChatPage } from '../../pages/ChatPage';
-import { ConnectedChatPage } from '../../pages/ConnectedChatPage';
-import { LiveChatPage } from '../../pages/live';
 import {
   ChatNewView,
   ChatView,
@@ -50,14 +48,6 @@ import { defineRouteModule, type AvailabilityContext, type RouteContext } from '
 type Ctx = RouteContext<ConversationPorts>;
 
 function ChatRoutePage({ ctx, route }: { readonly ctx: Ctx; readonly route: ChatRoute }) {
-  const { capabilities, composition } = ctx;
-  if (composition.chat.connected && capabilities.chatTargets && capabilities.messageRead) {
-    return <ConnectedChat ctx={ctx} route={route} />;
-  }
-  return <LegacyChat ctx={ctx} route={route} />;
-}
-
-function ConnectedChat({ ctx, route }: { readonly ctx: Ctx; readonly route: ChatRoute }) {
   const { snapshot } = useOrgDomain();
   const org = ctx.shell.currentOrgId;
   const destination = snapshot.status === 'ready'
@@ -75,46 +65,6 @@ function ConnectedChat({ ctx, route }: { readonly ctx: Ctx; readonly route: Chat
     toast: ctx.shell.toast,
   });
   return <ChatView {...chat} />;
-}
-
-function LegacyChat({ ctx, route }: { readonly ctx: Ctx; readonly route: ChatRoute }) {
-  const { capabilities, state, dispatch, composition } = ctx;
-  const { connected, live, chatContract } = composition.chat;
-  const contactsShown = usePageAvailable('contacts');
-  const manageTarget = contactsShown ? (agentId: string) => dispatch({ type: 'open-agent', agentId }) : undefined;
-  const methodAccess = capabilities.methodAccess;
-  const readOnlyChat = connected && !capabilities.chatTargets
-    && accessRefusal(methodAccess, 'conversations.list') === null
-    && accessRefusal(methodAccess, 'conversations.history') === null
-    ? capabilities.messageRead : undefined;
-  if (readOnlyChat) {
-    return <section className="page page-chat" data-page="chat"><MessageSessionsSection api={readOnlyChat} /></section>;
-  }
-  if (connected) {
-    return (
-      <ConnectedChatPage
-        initialTargetId={state.chatIntentTargetId}
-        openedTargetIds={state.openedChatTargetIds}
-        onIntentConsumed={() => dispatch({ type: 'clear-chat-intent' })}
-        route={route}
-        onNavigate={ctx.shell.navigate}
-      />
-    );
-  }
-  const runtime = chatContract ?? live;
-  if (runtime) {
-    return (
-      <>
-        {live && !chatContract ? (
-          <p className="live-mode-notice" role="note">
-            {live.status === 'ready' ? '聊天和飞书已连接。' : live.status === 'error' ? '聊天和飞书未连接。' : '正在连接聊天和飞书…'}
-          </p>
-        ) : null}
-        <LiveChatPage live={runtime} onManageTarget={manageTarget} />
-      </>
-    );
-  }
-  return <ChatPage state={state} dispatch={dispatch} />;
 }
 
 function ChatNewRoute({ ctx }: { readonly ctx: Ctx }) {
@@ -136,9 +86,8 @@ function SearchRoute({ ctx }: { readonly ctx: Ctx }) {
 }
 
 function Recents({ ctx }: { readonly ctx: Ctx }) {
-  const { shell, capabilities, composition, ports } = ctx;
+  const { shell, capabilities, ports } = ctx;
   const newShown = usePageAvailable('chat-new');
-  if (!composition.chat.connected) return null;
   const selectedId = shell.route.page === 'chat' ? shell.route.conversationId ?? null : null;
   return (
     <ConnectedRecents
@@ -163,10 +112,8 @@ function PersonPanelRoute({ ctx, userId }: { readonly ctx: Ctx; readonly userId:
   return <PersonPanel {...view} />;
 }
 
-function useChatEntryAvailable({ capabilities, composition }: AvailabilityContext<ConversationPorts>): boolean {
-  return composition.chat.connected
-    ? capabilities.chatTargets !== undefined || capabilities.messageRead !== undefined
-    : composition.chat.live !== null || composition.chat.chatContract !== null;
+function useChatEntryAvailable({ capabilities }: AvailabilityContext<ConversationPorts>): boolean {
+  return capabilities.chatTargets !== undefined || capabilities.messageRead !== undefined;
 }
 
 export const conversationsModule = defineRouteModule<ConversationPorts>({
@@ -180,8 +127,7 @@ export const conversationsModule = defineRouteModule<ConversationPorts>({
 
   available: {
     chat: useChatEntryAvailable,
-    'chat-new': ({ capabilities, composition }) => composition.chat.connected
-      && Boolean(capabilities.chatTargets && capabilities.messageRead && capabilities.chatSend && capabilities.chatSession?.actor),
+    'chat-new': ({ capabilities }) => Boolean(capabilities.chatTargets && capabilities.messageRead && capabilities.chatSend && capabilities.chatSession?.actor),
     'group-new': ({ capabilities, canCall }) => Boolean(capabilities.groupAdmin) && canCall('conversations.create'),
   },
 

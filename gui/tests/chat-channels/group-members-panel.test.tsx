@@ -1,30 +1,35 @@
 /**
- * Decision record (group members panel tests, slice GC5-3, 2026-11-21):
- * - Verifies ConnectedChatPage + GroupMembersPanel: `conversations.get` is
- *   triggered only when clicking 「成员」 in the group header, renders
- *   `displayName` and `kind`, hides management controls when `canManageMembers`
- *   is false, never renders a remove button on the owner/manager row, requires
- *   Dialog confirmation before removal, updates members from mutation answers
- *   without re-reading `conversations.get`, and supports same-key retry after
- *   unknown outcomes.
+ * Decision record (P1 layer G, 2026-12-09):
+ * - Complements `tests/features/chat-entry/group-panels.test.tsx` with `useGroupPanel` + `GroupPanel` behaviors
+ *   not covered there: lazy `conversations.get` only when opening the panel from `ChatView`, local-agent candidate
+ *   filtering (`capabilities.agents` intersection), updating members from `addMember` without re-reading
+ *   `conversations.get`, gating `＋ 添加成员` on `canCall('conversations.members.add')`, localized refusal copy on
+ *   the add row, and retaining an unsettled `addMember` idempotency key across panel close and reopen.
+ * - Member-removal UI is intentionally absent from `GroupPanel` per owner decision #4 (controller coverage stays
+ *   in `group-admin-api.test.ts`).
+ * - jsdom evidence with hand-written ports only; it proves neither a real daemon nor a browser.
  */
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { GuiCapabilitiesProvider, createWebGuiCapabilities, type GuiCapabilities } from '../../src/app/capabilities';
+import { useState } from 'react';
+import { createWebGuiCapabilities, type GuiCapabilities } from '../../src/app/capabilities';
 import { DomainError, TransportError } from '../../src/client';
 import type { AgentsApi } from '../../src/features/agents';
+import { ChatView, GroupPanel, useChatController, useGroupPanel } from '../../src/features/chat';
 import type { GroupAdminApi, GroupDetail } from '../../src/features/chat-channels';
-import { ConnectedChatPage } from '../../src/pages/ConnectedChatPage';
+import type { ObjectPanelSubject } from '../../src/state/routes';
 
 const OWNER = 'user:alice';
 const GROUP_ID = 'g.5nwm5tv7i6fkxiryphjufinzvu';
 const WORKER_ID = 'a.workeraaaaaaaaaaaaaaaaaaaa';
 const REVIEWER_ID = 'a.revieweraaaaaaaaaaaaaaaaaa';
+const REMOTE_ID = 'a.remoteaaaaaaaaaaaaaaaaaaaa';
 const WORKER_URI = 'agent:alice:node:worker';
 const REVIEWER_URI = 'agent:alice:node:reviewer';
+const LEGACY_URI = 'agent:alice:node:legacy';
+const REMOTE_URI = 'agent:bob:node:remote';
 
-function makeAgentRow(uri: string, actor: string, agentId: string) {
+function makeAgentRow(uri: string, actor: string, agentId: string | null) {
   return {
     actor,
     agentId,
@@ -68,11 +73,14 @@ function makeCapabilities(overrides: Partial<GroupAdminApi> = {}): GuiCapabiliti
       list: async () => [
         makeAgentRow(WORKER_URI, 'worker', WORKER_ID),
         makeAgentRow(REVIEWER_URI, 'reviewer', REVIEWER_ID),
+        makeAgentRow(LEGACY_URI, 'legacy', null),
       ],
     } as AgentsApi,
     chatTargets: async () => [
       { targetKind: 'agent', targetUri: WORKER_URI, actor: WORKER_URI, deliverable: true, agentId: WORKER_ID, displayName: 'worker' },
       { targetKind: 'agent', targetUri: REVIEWER_URI, actor: REVIEWER_URI, deliverable: true, agentId: REVIEWER_ID, displayName: 'reviewer' },
+      { targetKind: 'agent', targetUri: LEGACY_URI, actor: LEGACY_URI, deliverable: true, agentId: null, displayName: 'legacy' },
+      { targetKind: 'agent', targetUri: REMOTE_URI, actor: REMOTE_URI, deliverable: true, agentId: REMOTE_ID, displayName: 'remote' },
     ],
     messageRead: {
       query: async () => [],
@@ -109,21 +117,63 @@ function makeCapabilities(overrides: Partial<GroupAdminApi> = {}): GuiCapabiliti
   };
 }
 
-beforeAll(() => {
-  window.Element.prototype.hasPointerCapture ??= () => false;
-  window.Element.prototype.releasePointerCapture ??= () => {};
-  window.HTMLElement.prototype.scrollIntoView ??= () => {};
-});
+function PanelSlot({
+  conversationId,
+  capabilities,
+  canCall,
+  onClose,
+}: {
+  readonly conversationId: string;
+  readonly capabilities: GuiCapabilities;
+  readonly canCall: (method: string) => boolean;
+  readonly onClose: () => void;
+}) {
+  const view = useGroupPanel({
+    conversationId,
+    capabilities,
+    ports: undefined,
+    canCall,
+    canChangeAvatar: false,
+    navigate: vi.fn(),
+    openPanel: (next) => { if (!next) onClose(); },
+    toast: vi.fn(),
+  });
+  return <GroupPanel {...view} />;
+}
 
-describe('GroupMembersPanel on ConnectedChatPage', () => {
-  it('loads members only on clicking 成员, omits remove on owner row, confirms remove in Dialog, and updates without re-reading getGroup', async () => {
+function ChatWithPanel({
+  capabilities,
+  canCall = () => true,
+}: {
+  readonly capabilities: GuiCapabilities;
+  readonly canCall?: (method: string) => boolean;
+}) {
+  const [panel, setPanel] = useState<ObjectPanelSubject | null>(null);
+  const chat = useChatController({
+    capabilities,
+    route: { conversationId: GROUP_ID },
+    navigate: vi.fn(),
+    openPanel: setPanel,
+  });
+  return (
+    <>
+      <ChatView {...chat} />
+      {panel?.kind === 'group' && (
+        <PanelSlot
+          conversationId={panel.conversationId}
+          capabilities={capabilities}
+          canCall={canCall}
+          onClose={() => setPanel(null)}
+        />
+      )}
+    </>
+  );
+}
+
+describe('GroupPanel integration with ChatView and GroupAdminController', () => {
+  it('loads members lazily on opening GroupPanel, omits remove controls, filters candidates to local agents, and updates without re-reading getGroup', async () => {
     const user = userEvent.setup();
     const getGroupSpy = vi.fn(async () => makeDetail(true));
-    const removeSpy = vi.fn<GroupAdminApi['removeMember']>(async ({ conversationId }) => ({
-      conversationId,
-      entryId: 'e-rem',
-      members: [makeDetail().members[0]],
-    }));
     const addSpy = vi.fn<GroupAdminApi['addMember']>(async ({ conversationId }) => ({
       conversationId,
       entryId: 'e-add',
@@ -133,148 +183,127 @@ describe('GroupMembersPanel on ConnectedChatPage', () => {
       ],
     }));
 
-    render(
-      <GuiCapabilitiesProvider value={makeCapabilities({ getGroup: getGroupSpy, removeMember: removeSpy, addMember: addSpy })}>
-        <ConnectedChatPage />
-      </GuiCapabilitiesProvider>,
-    );
+    render(<ChatWithPanel capabilities={makeCapabilities({ getGroup: getGroupSpy, addMember: addSpy })} />);
 
-    const groupRegion = await screen.findByRole('group', { name: '群聊' });
-    await user.click(within(groupRegion).getByRole('button', { name: /release/ }));
+    const openButton = await screen.findByRole('button', { name: '打开对象面板' });
     expect(getGroupSpy).not.toHaveBeenCalled();
 
-    await user.click(screen.getByRole('button', { name: '成员' }));
+    await user.click(openButton);
     expect(getGroupSpy).toHaveBeenCalledTimes(1);
     expect(getGroupSpy).toHaveBeenCalledWith(GROUP_ID);
 
-    const panel = await screen.findByRole('region', { name: '群成员管理' });
-    expect(await within(panel).findByText('成员名单（2）')).toBeVisible();
-    expect(within(panel).getByText('alice')).toBeVisible();
-    expect(within(panel).getByText('用户 · 所有者')).toBeVisible();
-    expect(within(panel).getByText('worker')).toBeVisible();
-    expect(within(panel).getByText('Agent')).toBeVisible();
-    expect(within(panel).queryByRole('button', { name: '移除 alice' })).not.toBeInTheDocument();
+    expect(await screen.findByText('2 位成员')).toBeVisible();
+    const list = screen.getByRole('list', { name: '群聊成员' });
+    expect(within(list).getByText('alice')).toBeVisible();
+    expect(within(list).getByText('worker')).toBeVisible();
+    expect(screen.queryByRole('button', { name: /移除/ })).not.toBeInTheDocument();
 
-    await user.click(within(panel).getByRole('button', { name: '移除 worker' }));
-    const confirmDialog = screen.getByRole('dialog', { name: '移除成员？' });
-    await user.click(within(confirmDialog).getByRole('button', { name: '取消' }));
-    expect(removeSpy).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: '＋ 添加成员' }));
+    const reviewerSwitch = await screen.findByRole('switch', { name: 'reviewer' });
+    expect(screen.queryByRole('switch', { name: 'worker' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('switch', { name: 'legacy' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('switch', { name: 'remote' })).not.toBeInTheDocument();
 
-    await user.click(within(panel).getByRole('button', { name: '移除 worker' }));
-    await user.click(within(screen.getByRole('dialog', { name: '移除成员？' })).getByRole('button', { name: '确认移除' }));
-    expect(removeSpy).toHaveBeenCalledTimes(1);
-    expect(removeSpy).toHaveBeenCalledWith(expect.objectContaining({
-      conversationId: GROUP_ID,
-      memberId: WORKER_ID,
-    }));
-    expect(getGroupSpy).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(within(panel).getByText('成员名单（1）')).toBeVisible());
-    expect(within(panel).queryByText('worker')).not.toBeInTheDocument();
+    await user.click(reviewerSwitch);
+    await user.click(screen.getByRole('button', { name: '添加' }));
 
-    await user.click(within(panel).getByRole('combobox', { name: '添加成员' }));
-    await user.click(screen.getByRole('option', { name: 'reviewer' }));
-    await user.click(within(panel).getByRole('button', { name: '添加' }));
     expect(addSpy).toHaveBeenCalledTimes(1);
     expect(addSpy).toHaveBeenCalledWith(expect.objectContaining({
       conversationId: GROUP_ID,
       member: REVIEWER_ID,
     }));
+    expect(await screen.findByText('3 位成员')).toBeVisible();
+    expect(within(screen.getByRole('list', { name: '群聊成员' })).getByText('reviewer')).toBeVisible();
     expect(getGroupSpy).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(within(panel).getByText('成员名单（3）')).toBeVisible());
-    expect(within(panel).getByText('reviewer')).toBeVisible();
   });
 
-  it('hides add and remove controls when canManageMembers is false', async () => {
+  it('hides ＋ 添加成员 when conversations.members.add is not callable even if canManageMembers is true', async () => {
     const user = userEvent.setup();
     render(
-      <GuiCapabilitiesProvider value={makeCapabilities({ getGroup: async () => makeDetail(false) })}>
-        <ConnectedChatPage />
-      </GuiCapabilitiesProvider>,
+      <ChatWithPanel
+        capabilities={makeCapabilities({ getGroup: async () => makeDetail(true) })}
+        canCall={(method) => method !== 'conversations.members.add'}
+      />,
     );
 
-    const groupRegion = await screen.findByRole('group', { name: '群聊' });
-    await user.click(within(groupRegion).getByRole('button', { name: /release/ }));
-    await user.click(screen.getByRole('button', { name: '成员' }));
-
-    const panel = await screen.findByRole('region', { name: '群成员管理' });
-    expect(await within(panel).findByText('alice')).toBeVisible();
-    expect(within(panel).queryByRole('button', { name: /移除/ })).not.toBeInTheDocument();
-    expect(within(panel).queryByRole('button', { name: '添加' })).not.toBeInTheDocument();
-    expect(within(panel).queryByRole('combobox', { name: '添加成员' })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: '打开对象面板' }));
+    expect(await screen.findByText('2 位成员')).toBeVisible();
+    expect(screen.queryByRole('button', { name: '＋ 添加成员' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /移除/ })).not.toBeInTheDocument();
   });
 
-  it('shows unknown + same-key retry and rejection Notice for add/remove mutations', async () => {
+  it('shows localized refusal copy on addMember and retains an unsettled key across closing and reopening GroupPanel', async () => {
     const user = userEvent.setup();
-    const removeKeys: string[] = [];
-    let removeMode: 'unknown' | 'rejected' | 'ok' = 'unknown';
+    const getGroupSpy = vi.fn(async () => makeDetail(true));
+    const addKeys: string[] = [];
+    let mode: 'refused' | 'unknown' | 'ok' = 'refused';
 
     render(
-      <GuiCapabilitiesProvider value={makeCapabilities({
-        addMember: async () => {
-          throw new DomainError('AGENT_NOT_FOUND', 'missing', {}, {
-            method: 'conversations.members.add',
-            requestId: 'r-1',
-            status: 404,
-            dispatch: 'dispatched',
-            catalogDigest: 'd',
-            attempts: 1,
-            startedAt: 1,
-            durationMs: 1,
-          });
-        },
-        removeMember: async ({ conversationId, idempotencyKey }) => {
-          removeKeys.push(idempotencyKey);
-          if (removeMode === 'unknown') {
-            throw new TransportError('timeout', 'REQUEST_TIMEOUT', 'timeout', {
-              method: 'conversations.members.remove',
-              requestId: null,
-              status: null,
-              dispatch: 'unknown',
-              catalogDigest: null,
-              attempts: 1,
-              startedAt: 1,
-              durationMs: 1,
-            });
-          }
-          if (removeMode === 'rejected') {
-            throw new DomainError('INVALID_ARGUMENT', 'invalid', {}, {
-              method: 'conversations.members.remove',
-              requestId: 'r-2',
-              status: 400,
-              dispatch: 'dispatched',
-              catalogDigest: 'd',
-              attempts: 1,
-              startedAt: 1,
-              durationMs: 1,
-            });
-          }
-          return { conversationId, entryId: 'e-rem', members: [makeDetail().members[0]] };
-        },
-      })}>
-        <ConnectedChatPage />
-      </GuiCapabilitiesProvider>,
+      <ChatWithPanel
+        capabilities={makeCapabilities({
+          getGroup: getGroupSpy,
+          addMember: async ({ conversationId, idempotencyKey }) => {
+            if (mode === 'refused') {
+              throw new DomainError('AGENT_NOT_FOUND', 'missing', {}, {
+                method: 'conversations.members.add',
+                requestId: 'r-1',
+                status: 404,
+                dispatch: 'dispatched',
+                catalogDigest: 'd',
+                attempts: 1,
+                startedAt: 1,
+                durationMs: 1,
+              });
+            }
+            addKeys.push(idempotencyKey);
+            if (mode === 'unknown') {
+              throw new TransportError('timeout', 'REQUEST_TIMEOUT', 'timeout', {
+                method: 'conversations.members.add',
+                requestId: null,
+                status: null,
+                dispatch: 'unknown',
+                catalogDigest: null,
+                attempts: 1,
+                startedAt: 1,
+                durationMs: 1,
+              });
+            }
+            return {
+              conversationId,
+              entryId: 'e-add',
+              members: [
+                ...makeDetail().members,
+                { memberId: REVIEWER_ID, kind: 'agent', displayName: 'reviewer', manager: false, joinedAtMs: 3000, addedBy: OWNER },
+              ],
+            };
+          },
+        })}
+      />,
     );
 
-    const groupRegion = await screen.findByRole('group', { name: '群聊' });
-    fireEvent.click(within(groupRegion).getByRole('button', { name: /release/ }));
-    fireEvent.click(screen.getByRole('button', { name: '成员' }));
-    const panel = await screen.findByRole('region', { name: '群成员管理' });
-    await within(panel).findByText('worker');
+    await user.click(await screen.findByRole('button', { name: '打开对象面板' }));
+    await user.click(await screen.findByRole('button', { name: '＋ 添加成员' }));
+    await user.click(await screen.findByRole('switch', { name: 'reviewer' }));
+    await user.click(screen.getByRole('button', { name: '添加' }));
+    expect(await screen.findByText(/找不到这个 Agent/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '放弃' }));
 
-    await user.click(within(panel).getByRole('combobox', { name: '添加成员' }));
-    await user.click(screen.getByRole('option', { name: 'reviewer' }));
-    await user.click(within(panel).getByRole('button', { name: '添加' }));
-    expect(await within(panel).findByText(/找不到这个 Agent/)).toBeVisible();
+    mode = 'unknown';
+    await user.click(screen.getByRole('switch', { name: 'reviewer' }));
+    await user.click(screen.getByRole('button', { name: '添加' }));
+    expect(await screen.findByText('结果未知。')).toBeVisible();
+    expect(addKeys).toHaveLength(1);
 
-    await user.click(within(panel).getByRole('button', { name: '移除 worker' }));
-    const dialog = screen.getByRole('dialog', { name: '移除成员？' });
-    await user.click(within(dialog).getByRole('button', { name: '确认移除' }));
-    expect(await within(dialog).findByText('结果未知。')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '关闭面板' }));
+    await user.click(screen.getByRole('button', { name: '打开对象面板' }));
+    await user.click(await screen.findByRole('button', { name: '＋ 添加成员' }));
+    expect(await screen.findByText('结果未知。')).toBeVisible();
 
-    removeMode = 'ok';
-    await user.click(within(dialog).getByRole('button', { name: '重试' }));
-    expect(removeKeys).toHaveLength(2);
-    expect(removeKeys[1]).toBe(removeKeys[0]);
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: '移除成员？' })).not.toBeInTheDocument());
+    mode = 'ok';
+    await user.click(screen.getByRole('button', { name: '重试' }));
+    await waitFor(() => expect(addKeys).toHaveLength(2));
+    expect(addKeys[1]).toBe(addKeys[0]);
+    expect(await screen.findByText('3 位成员')).toBeVisible();
+    expect(getGroupSpy).toHaveBeenCalledTimes(1);
   });
 });

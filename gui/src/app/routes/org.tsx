@@ -2,8 +2,8 @@
  * Decision record (GUI rework F, 2026-12-08; owner slice P3):
  * - Pages contacts, org and org-manage. F mounts the existing contacts and organisation pages unchanged;
  *   org-manage is a placeholder until P3 builds it.
- * - `available.contacts` needs an Agent source (directory api, or outside a live runtime an injected seed or
- *   gateway).
+ * - `available.contacts` needs an Agent source (directory api, or an injected seed or gateway). The live runtime
+ *   that used to suppress the injected ones is deleted (P1 layer G, 2026-12-09).
  * - `available.org` is the organisation page's one rule and lives here (critic-486 m7, 2026-12-09): the shell
  *   adds none of its own, so a later slice can loosen or tighten it in this file alone. It reads the
  *   organisation domain that the shell still provides (P3-F3): an availability function may use hooks and runs
@@ -22,23 +22,15 @@ import { defineRouteModule } from './types';
 export const orgModule = defineRouteModule<undefined>({
   id: 'org',
   pages: {
-    contacts: ({ state, dispatch, composition }) => {
-      const live = Boolean(composition.chat.live);
-      return (
-        <ContactsPage
-          state={state}
-          dispatch={dispatch}
-          seed={live ? undefined : composition.agentSeed}
-          gateway={live ? undefined : composition.agentGateway}
-        />
-      );
-    },
+    contacts: ({ state, dispatch, composition }) => (
+      <ContactsPage state={state} dispatch={dispatch} seed={composition.agentSeed} gateway={composition.agentGateway} />
+    ),
     org: ({ dispatch }) => <OrgPage dispatch={dispatch} />,
     'org-manage': () => <PlaceholderPage title="管理组织" />,
   },
   available: {
     contacts: ({ capabilities, composition }) => capabilities.agents?.list !== undefined
-      || (!composition.chat.live && (composition.agentSeed !== undefined || composition.agentGateway !== undefined)),
+      || composition.agentSeed !== undefined || composition.agentGateway !== undefined,
     org: () => useOrgDomain().snapshot.status !== 'unwired',
   },
 });

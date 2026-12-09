@@ -8,6 +8,8 @@
  *   keyboard, and sends the chosen ids; deleting `@Name` drops the mention. Quoting puts 回复 above the input,
  *   pre-selects the quoted agent and sends `replyTo`; a direct chat has neither. A quote, or the route's
  *   `focusMessageId`, finds its message across older pages or says it cannot.
+ * - (layer G, 2026-12-09) From the deleted chat object facts: a direct chat whose target has no agent id offers no
+ *   object panel; nothing is inferred from the address or the display name.
  * - jsdom evidence only; it proves neither the Contract Mock world, a real daemon nor a browser.
  */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -398,9 +400,43 @@ describe('ChatView renders its model', () => {
     fireEvent.click(screen.getByRole('button', { name: '关闭提示' }));
     expect(onDismissUnknown).toHaveBeenCalledTimes(1);
   });
+
+  it('disables the send button while a send is pending and while a group post result is unknown', () => {
+    const onSend = vi.fn();
+    const actions = { ...NOOP, onSend };
+    const base = { subject: SUBJECT, now: NOW, composer: 'ready' as const, draft: '在吗',
+      history: { status: 'ready' as const, messages: [] } };
+    const { rerender } = show(chatViewModel({ ...base, operation: { status: 'in-flight' } }), actions);
+    const pending = screen.getByRole('button', { name: '发送中' });
+    expect(pending).toBeDisabled();
+    fireEvent.click(pending);
+    rerender(<ChatView model={chatViewModel({ ...base, subject: { ...SUBJECT, kind: 'group' },
+      operation: { status: 'unknown', error: '结果未知，请勿重发' } })} actions={actions} />);
+    const unknownGroup = screen.getByRole('button', { name: '发送' });
+    expect(unknownGroup).toBeDisabled();
+    fireEvent.click(unknownGroup);
+    expect(onSend).not.toHaveBeenCalled();
+    rerender(<ChatView model={chatViewModel({ ...base, operation: { status: 'unknown', error: '结果未知' } })}
+      actions={actions} />);
+    const unknownDirect = screen.getByRole('button', { name: '发送' });
+    expect(unknownDirect).toBeEnabled();
+    fireEvent.click(unknownDirect);
+    expect(onSend).toHaveBeenCalledWith('在吗');
+  });
 });
 
 describe('useChatController', () => {
+  it('offers no object panel for a target without an agent id instead of inferring one from the address', async () => {
+    const { capabilities } = world();
+    const anonymous: GuiCapabilities = { ...capabilities, chatTargets: async () => [{
+      targetKind: 'agent', targetUri: WORKER, actor: WORKER, deliverable: true, displayName: 'Worker', status: 'online',
+    }] };
+    const { openPanel } = open(anonymous, { conversationId: DOCUMENT });
+    expect(await screen.findByRole('button', { name: 'mobe://share/abc' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '打开对象面板' })).toBeNull();
+    expect(openPanel).not.toHaveBeenCalled();
+  });
+
   it('opens the direct chat the route names and sends through the send port', async () => {
     const { capabilities, calls } = world();
     const { openPanel, navigate } = open(capabilities, { conversationId: DOCUMENT });

@@ -30,7 +30,7 @@
     },
     {
       "path": "gui/src/dev/chat-scenarios.ts",
-      "maxLines": 121
+      "maxLines": 102
     },
     {
       "path": "gui/src/dev/dev-module-index.css",
@@ -69,10 +69,6 @@
       "maxLines": 9
     },
     {
-      "path": "gui/src/dev/fixtures/chat-channels/scenarios.ts",
-      "maxLines": 11
-    },
-    {
       "path": "gui/src/dev/fixtures/demo.ts",
       "maxLines": 91
     },
@@ -87,14 +83,6 @@
     {
       "path": "gui/src/dev/j2-scenarios.ts",
       "maxLines": 56
-    },
-    {
-      "path": "gui/src/dev/mock/agent-chat.ts",
-      "maxLines": 70
-    },
-    {
-      "path": "gui/src/dev/mock/use-contract-runtime.ts",
-      "maxLines": 54
     },
     {
       "path": "gui/src/dev/module-registry.ts",

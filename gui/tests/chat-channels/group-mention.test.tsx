@@ -1,33 +1,38 @@
 /**
- * Decision record (group mention picker tests, slice GC5-4, 2026-11-21):
- * - Covers `ConnectedChatPage` + `GroupMentionPicker` + `GroupSendController` +
- *   `GroupAdminController`:
- *   1. Clicking `@` issues at most 1 `conversations.get` when members are not yet
- *      cached, and 0 when already loaded via 「成员」, previous `@`, or group
- *      creation.
- *   2. Multi-selecting and deselecting agent members (excluding self/user rows),
- *      displaying removable chips in the composer context row alongside
- *      「正在回复 …」, sending `mentions` in `conversations.post`, and clearing
- *      selected mentions on acceptance.
- *   3. Pre-selecting the replied-to agent when replying to an agent message
- *      (visible and removable), while pre-selecting no one on own messages or
- *      membership events.
- *   4. Keyboard operation: Tab to `@` button, Enter to open, Escape to close
- *      and restore focus to the `@` button.
+ * Decision record (P1 layer G, 2026-12-09):
+ * - Covers `useChatController` + `ChatView` composer `@` mention list + `GroupSendController` + `GroupAdminController`:
+ *   1. Typing `@` issues at most 1 `conversations.get` when members are not yet cached, and 0 when already loaded
+ *      via `GroupPanel`, a previous `@`, or `GroupNewView` group creation.
+ *   2. Multi-selecting members (excluding the reader), removing a mention by editing the draft, sending `mentions`
+ *      in `conversations.post`, and clearing selected mentions on acceptance.
+ *   3. Pre-selecting the replied-to agent (inserting `@Name `) when quoting an agent message with removal support
+ *      while keeping the quote, and pre-selecting no one on own messages or membership events.
+ *   4. Keyboard operation inside the composer `@` list (`ArrowDown`, `Escape` closing while keeping focus in the
+ *      input, and `Enter` choosing without sending).
+ * - jsdom evidence with hand-written ports only; it proves neither a real daemon nor a browser.
  */
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
-import { GuiCapabilitiesProvider, createWebGuiCapabilities, type GuiCapabilities } from '../../src/app/capabilities';
+import { useState } from 'react';
+import { createWebGuiCapabilities, type GuiCapabilities } from '../../src/app/capabilities';
 import type { AgentsApi } from '../../src/features/agents';
+import {
+  ChatView,
+  GroupNewView,
+  GroupPanel,
+  useChatController,
+  useGroupNewController,
+  useGroupPanel,
+} from '../../src/features/chat';
 import {
   GroupSendController,
   type GroupAdminApi,
   type GroupDetail,
+  type GroupHead,
   type GroupPostApi,
   type HistoryPage,
 } from '../../src/features/chat-channels';
-import { ConnectedChatPage } from '../../src/pages/ConnectedChatPage';
+import type { GuiRoute, ObjectPanelSubject } from '../../src/state/routes';
 
 const OWNER = 'user:alice';
 const GROUP_ID = 'g.5nwm5tv7i6fkxiryphjufinzvu';
@@ -120,6 +125,7 @@ function makeCapabilities(options: {
   createGroup?: GroupAdminApi['createGroup'];
   post?: GroupPostApi['post'];
   entries?: HistoryPage['entries'];
+  groups?: () => GroupHead[];
 } = {}): GuiCapabilities {
   return {
     ...createWebGuiCapabilities(),
@@ -137,7 +143,7 @@ function makeCapabilities(options: {
       query: async () => [],
       conversations: async () => ({
         entries: [],
-        groups: [{ conversationId: GROUP_ID, title: 'release', memberCount: 3, lastMessageAtMs: 3000 }],
+        groups: options.groups ? options.groups() : [{ conversationId: GROUP_ID, title: 'release', memberCount: 3, lastMessageAtMs: 3000 }],
         nextCursor: null,
         recordAvailable: true,
       }),
@@ -145,8 +151,8 @@ function makeCapabilities(options: {
       lookup: async () => ({ status: 'unknown', reason: 'not-found' }),
     },
     groupChatRead: {
-      history: async () => ({
-        entries: options.entries ?? sampleEntries,
+      history: async (conversationId) => ({
+        entries: conversationId === GROUP_ID ? (options.entries ?? sampleEntries) : [],
         nextCursor: null,
         memberNames: {
           [OWNER]: 'alice',
@@ -189,6 +195,65 @@ function makeCapabilities(options: {
     },
     chatSession: { actor: OWNER, generation: 'g-1' },
   };
+}
+
+function GroupPanelSlot({
+  conversationId,
+  capabilities,
+  onClose,
+}: {
+  readonly conversationId: string;
+  readonly capabilities: GuiCapabilities;
+  readonly onClose: () => void;
+}) {
+  const view = useGroupPanel({
+    conversationId,
+    capabilities,
+    ports: undefined,
+    canCall: () => true,
+    canChangeAvatar: false,
+    navigate: vi.fn(),
+    openPanel: (next) => { if (!next) onClose(); },
+    toast: vi.fn(),
+  });
+  return <GroupPanel {...view} />;
+}
+
+function GroupNewSlot({
+  capabilities,
+  navigate,
+}: {
+  readonly capabilities: GuiCapabilities;
+  readonly navigate: (route: GuiRoute) => void;
+}) {
+  const view = useGroupNewController({ capabilities, navigate, toast: vi.fn() });
+  return <GroupNewView {...view} />;
+}
+
+function MentionShell({ capabilities }: { readonly capabilities: GuiCapabilities }) {
+  const [route, setRoute] = useState<GuiRoute>({ page: 'chat', conversationId: GROUP_ID });
+  const [panel, setPanel] = useState<ObjectPanelSubject | null>(null);
+  const chat = useChatController({
+    capabilities,
+    route: route.page === 'chat' ? { conversationId: route.conversationId } : {},
+    navigate: setRoute,
+    openPanel: setPanel,
+  });
+  return (
+    <>
+      <button type="button" onClick={() => setRoute({ page: 'group-new' })}>进入新建群聊</button>
+      {route.page === 'group-new'
+        ? <GroupNewSlot capabilities={capabilities} navigate={setRoute} />
+        : <ChatView {...chat} />}
+      {panel?.kind === 'group' && (
+        <GroupPanelSlot
+          conversationId={panel.conversationId}
+          capabilities={capabilities}
+          onClose={() => setPanel(null)}
+        />
+      )}
+    </>
+  );
 }
 
 describe('GroupSendController mentions budget and pre-selection', () => {
@@ -249,132 +314,122 @@ describe('GroupSendController mentions budget and pre-selection', () => {
   });
 });
 
-describe('GroupMentionPicker on ConnectedChatPage', () => {
-  it('fetches conversations.get at most once on @, supports multi-select, remove, send, and clears on success', async () => {
-    const user = userEvent.setup();
+describe('ChatView composer @ mentions', () => {
+  it('fetches conversations.get at most once on @, supports multi-select, remove by edit, send, and clears on success', async () => {
     const getGroupSpy = vi.fn<GroupAdminApi['getGroup']>(async (id) => makeDetail(id));
-    const postSpy = vi.fn<GroupPostApi['post']>(async ({ conversationId }) => ({
-      status: 'accepted',
-      operationKey: 'k'.repeat(43),
-      conversationId,
-      messageId: 'm-sent-1',
-      duplicate: false,
-      notice: '消息已提交。',
-    }));
+    let sentCount = 0;
+    const postSpy = vi.fn<GroupPostApi['post']>(async ({ conversationId }) => {
+      sentCount += 1;
+      return {
+        status: 'accepted',
+        operationKey: 'k'.repeat(43),
+        conversationId,
+        messageId: `m-sent-${sentCount}`,
+        duplicate: false,
+        notice: '消息已提交。',
+      };
+    });
 
-    render(
-      <GuiCapabilitiesProvider value={makeCapabilities({ getGroup: getGroupSpy, post: postSpy })}>
-        <ConnectedChatPage />
-      </GuiCapabilitiesProvider>,
-    );
-
-    const groupRegion = await screen.findByRole('group', { name: '群聊' });
-    await user.click(within(groupRegion).getByRole('button', { name: /release/ }));
+    render(<MentionShell capabilities={makeCapabilities({ getGroup: getGroupSpy, post: postSpy })} />);
+    await screen.findByText('ready to tag');
     expect(getGroupSpy).not.toHaveBeenCalled();
 
-    const mentionButton = await screen.findByRole('button', { name: '@ 成员' });
-    await user.click(mentionButton);
+    const input = screen.getByRole('textbox', { name: '发消息' });
+    fireEvent.change(input, { target: { value: '@' } });
+    const listbox = await screen.findByRole('listbox', { name: '可提及的成员' });
+    expect(await within(listbox).findByRole('option', { name: '提及 worker，Agent' })).toBeVisible();
+    expect(within(listbox).getByRole('option', { name: '提及 reviewer，Agent' })).toBeVisible();
+    expect(within(listbox).queryByRole('option', { name: /alice/ })).not.toBeInTheDocument();
     expect(getGroupSpy).toHaveBeenCalledTimes(1);
     expect(getGroupSpy).toHaveBeenCalledWith(GROUP_ID);
 
-    const popover = await screen.findByRole('dialog', { name: '选择 @ 成员' });
-    expect(within(popover).queryByRole('checkbox', { name: /alice/ })).not.toBeInTheDocument();
-    const workerBox = within(popover).getByRole('checkbox', { name: /worker/ });
-    const reviewerBox = within(popover).getByRole('checkbox', { name: /reviewer/ });
+    fireEvent.click(within(listbox).getByRole('option', { name: '提及 worker，Agent' }));
+    expect(input).toHaveValue('@worker ');
 
-    await user.click(workerBox);
-    await user.click(reviewerBox);
-    expect(workerBox).toBeChecked();
-    expect(reviewerBox).toBeChecked();
-
-    const selectedGroup = screen.getByRole('group', { name: '已选 @ 成员' });
-    expect(within(selectedGroup).getByText('@worker')).toBeVisible();
-    expect(within(selectedGroup).getByText('@reviewer')).toBeVisible();
-
-    await user.click(reviewerBox);
-    expect(reviewerBox).not.toBeChecked();
-    expect(within(selectedGroup).queryByText('@reviewer')).not.toBeInTheDocument();
-
-    await user.click(reviewerBox);
-    expect(within(selectedGroup).getByText('@reviewer')).toBeVisible();
-
-    await user.click(within(selectedGroup).getByRole('button', { name: '移除 @worker' }));
-    expect(within(selectedGroup).queryByText('@worker')).not.toBeInTheDocument();
-    expect(screen.queryByRole('dialog', { name: '选择 @ 成员' })).not.toBeInTheDocument();
-
-    await user.click(mentionButton);
+    fireEvent.change(input, { target: { value: '@worker @' } });
+    const secondList = await screen.findByRole('listbox', { name: '可提及的成员' });
+    fireEvent.click(within(secondList).getByRole('option', { name: '提及 reviewer，Agent' }));
+    expect(input).toHaveValue('@worker @reviewer ');
     expect(getGroupSpy).toHaveBeenCalledTimes(1);
-    expect(within(screen.getByRole('dialog', { name: '选择 @ 成员' })).getByRole('checkbox', { name: /worker/ })).not.toBeChecked();
 
-    await user.click(mentionButton);
-    expect(screen.queryByRole('dialog', { name: '选择 @ 成员' })).not.toBeInTheDocument();
-
-    await user.type(screen.getByLabelText('给 release 的消息'), 'please review now');
-    await user.click(screen.getByRole('button', { name: '发送' }));
+    fireEvent.change(input, { target: { value: '@reviewer please review now' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
 
     await waitFor(() => expect(postSpy).toHaveBeenCalledTimes(1));
     expect(postSpy).toHaveBeenCalledWith({
       conversationId: GROUP_ID,
-      message: 'please review now',
+      message: '@reviewer please review now',
       mentions: [REVIEWER_ID],
     });
-    expect(screen.queryByRole('group', { name: '已选 @ 成员' })).not.toBeInTheDocument();
+    expect(input).toHaveValue('');
+
+    fireEvent.change(input, { target: { value: 'follow up' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    await waitFor(() => expect(postSpy).toHaveBeenCalledTimes(2));
+    expect(postSpy).toHaveBeenLastCalledWith({
+      conversationId: GROUP_ID,
+      message: 'follow up',
+    });
   });
 
-  it('skips conversations.get on @ when members were already loaded via 成员 or group creation', async () => {
+  it('skips conversations.get on @ when members were already loaded via GroupPanel or GroupNewView', async () => {
     const user = userEvent.setup();
+    const groups: GroupHead[] = [{ conversationId: GROUP_ID, title: 'release', memberCount: 3, lastMessageAtMs: 3000 }];
     const getGroupSpy = vi.fn<GroupAdminApi['getGroup']>(async (id) => makeDetail(id));
-    const createSpy = vi.fn<GroupAdminApi['createGroup']>(async ({ title, members }) => ({
-      conversationId: NEW_GROUP_ID,
-      title,
-      createdBy: OWNER,
-      createdAtMs: 9000,
-      members: [
-        { memberId: OWNER, kind: 'user', displayName: 'alice', manager: true, joinedAtMs: 9000, addedBy: OWNER },
-        ...members.map((id, index) => ({
-          memberId: id,
-          kind: 'agent' as const,
-          displayName: id === WORKER_ID ? 'worker' : 'reviewer',
-          manager: false,
-          joinedAtMs: 9001 + index,
-          addedBy: OWNER,
-        })),
-      ],
-    }));
+    const createSpy = vi.fn<GroupAdminApi['createGroup']>(async ({ title, members }) => {
+      groups.unshift({ conversationId: NEW_GROUP_ID, title, memberCount: members.length + 1, lastMessageAtMs: 9000 });
+      return {
+        conversationId: NEW_GROUP_ID,
+        title,
+        createdBy: OWNER,
+        createdAtMs: 9000,
+        members: [
+          { memberId: OWNER, kind: 'user', displayName: 'alice', manager: true, joinedAtMs: 9000, addedBy: OWNER },
+          ...members.map((id, index) => ({
+            memberId: id,
+            kind: 'agent' as const,
+            displayName: id === WORKER_ID ? 'worker' : 'reviewer',
+            manager: false,
+            joinedAtMs: 9001 + index,
+            addedBy: OWNER,
+          })),
+        ],
+      };
+    });
 
     render(
-      <GuiCapabilitiesProvider value={makeCapabilities({ getGroup: getGroupSpy, createGroup: createSpy })}>
-        <ConnectedChatPage />
-      </GuiCapabilitiesProvider>,
+      <MentionShell
+        capabilities={makeCapabilities({ getGroup: getGroupSpy, createGroup: createSpy, groups: () => [...groups] })}
+      />,
     );
 
-    const groupRegion = await screen.findByRole('group', { name: '群聊' });
-    await user.click(within(groupRegion).getByRole('button', { name: /release/ }));
-    await user.click(await screen.findByRole('button', { name: '成员' }));
+    await screen.findByText('ready to tag');
+    await user.click(screen.getByRole('button', { name: '打开对象面板' }));
+    await screen.findByRole('list', { name: '群聊成员' });
+    expect(getGroupSpy).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole('button', { name: '关闭面板' }));
+
+    const input = screen.getByRole('textbox', { name: '发消息' });
+    fireEvent.change(input, { target: { value: '@' } });
+    const listbox = await screen.findByRole('listbox', { name: '可提及的成员' });
+    expect(within(listbox).getByRole('option', { name: '提及 worker，Agent' })).toBeVisible();
     expect(getGroupSpy).toHaveBeenCalledTimes(1);
 
-    await user.click(screen.getByRole('button', { name: '@ 成员' }));
-    const popover = await screen.findByRole('dialog', { name: '选择 @ 成员' });
-    expect(within(popover).getByRole('checkbox', { name: /worker/ })).toBeVisible();
-    expect(getGroupSpy).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole('button', { name: '进入新建群聊' }));
+    const workerSwitch = await screen.findByRole('switch', { name: 'worker · Agent' });
+    await user.type(screen.getByLabelText('群聊名称'), 'fresh-group');
+    await user.click(workerSwitch);
+    await user.click(screen.getByRole('button', { name: '创建群聊' }));
 
-    await user.click(screen.getByRole('button', { name: '新建群聊' }));
-    const createDialog = screen.getByRole('dialog', { name: '新建群聊' });
-    await within(createDialog).findByText('worker');
-    await user.type(within(createDialog).getByLabelText(/群聊名称/), 'fresh-group');
-    await user.click(within(createDialog).getByRole('checkbox', { name: /worker/ }));
-    await user.click(within(createDialog).getByRole('button', { name: '创建' }));
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: '新建群聊' })).not.toBeInTheDocument());
-
-    await user.click(within(groupRegion).getByRole('button', { name: /fresh-group/ }));
-    await user.click(await screen.findByRole('button', { name: '@ 成员' }));
-    const newPopover = await screen.findByRole('dialog', { name: '选择 @ 成员' });
-    expect(within(newPopover).getByRole('checkbox', { name: /worker/ })).toBeVisible();
+    const newInput = await screen.findByRole('textbox', { name: '发消息' });
+    await waitFor(() => expect(newInput).toHaveAttribute('placeholder', '给 fresh-group 发消息，@ 提及成员'));
+    fireEvent.change(newInput, { target: { value: '@' } });
+    const newListbox = await screen.findByRole('listbox', { name: '可提及的成员' });
+    expect(await within(newListbox).findByRole('option', { name: '提及 worker，Agent' })).toBeVisible();
     expect(getGroupSpy).toHaveBeenCalledTimes(1);
   });
 
   it('pre-selects replied agent with removal support, ignores own/system messages, and works via keyboard', async () => {
-    const user = userEvent.setup();
     const postSpy = vi.fn<GroupPostApi['post']>(async ({ conversationId }) => ({
       status: 'accepted',
       operationKey: 'k'.repeat(43),
@@ -384,52 +439,57 @@ describe('GroupMentionPicker on ConnectedChatPage', () => {
       notice: '消息已提交。',
     }));
 
-    render(
-      <GuiCapabilitiesProvider value={makeCapabilities({ post: postSpy })}>
-        <ConnectedChatPage />
-      </GuiCapabilitiesProvider>,
-    );
+    render(<MentionShell capabilities={makeCapabilities({ post: postSpy })} />);
+    const list = await screen.findByRole('list', { name: '消息' });
+    await within(list).findByText('ready to tag');
 
-    const groupRegion = await screen.findByRole('group', { name: '群聊' });
-    await user.click(within(groupRegion).getByRole('button', { name: /release/ }));
-    const log = await screen.findByRole('log', { name: '群聊 release 的消息' });
-    await within(log).findByText('ready to tag');
+    const sysRow = list.querySelector<HTMLLIElement>('[data-message-id="m-sys-1"]')!;
+    expect(within(sysRow).queryByRole('button', { name: /^回复/ })).not.toBeInTheDocument();
 
-    const sysArticle = within(log).getByText('你创建了群聊「release」').closest('article')!;
-    expect(within(sysArticle).queryByRole('button', { name: '回复' })).not.toBeInTheDocument();
+    const ownRow = list.querySelector<HTMLLIElement>('[data-message-id="m-owner-1"]')!;
+    fireEvent.click(within(ownRow).getByRole('button', { name: '回复：please check release' }));
+    expect(screen.getByRole('group', { name: '回复 你' })).toBeVisible();
+    const input = screen.getByRole('textbox', { name: '发消息' });
+    expect(input).toHaveValue('');
 
-    const ownArticle = within(log).getByText('please check release').closest('article')!;
-    await user.click(within(ownArticle).getByRole('button', { name: '回复' }));
-    expect(screen.getByText('正在回复 你：please check release')).toBeVisible();
-    expect(screen.queryByRole('group', { name: '已选 @ 成员' })).not.toBeInTheDocument();
-
-    const workerArticle = within(log).getByText('ready to tag').closest('article')!;
-    await user.click(within(workerArticle).getByRole('button', { name: '回复' }));
-    expect(screen.getByText('正在回复 worker：ready to tag')).toBeVisible();
-    const selectedGroup = screen.getByRole('group', { name: '已选 @ 成员' });
-    expect(within(selectedGroup).getByText('@worker')).toBeVisible();
-
-    await user.click(within(selectedGroup).getByRole('button', { name: '移除 @worker' }));
-    expect(screen.queryByRole('group', { name: '已选 @ 成员' })).not.toBeInTheDocument();
-    expect(screen.getByText('正在回复 worker：ready to tag')).toBeVisible();
-
-    await user.click(within(workerArticle).getByRole('button', { name: '回复' }));
-    expect(within(screen.getByRole('group', { name: '已选 @ 成员' })).getByText('@worker')).toBeVisible();
-
-    const input = screen.getByLabelText('给 release 的消息');
-    input.focus();
+    const workerRow = list.querySelector<HTMLLIElement>('[data-message-id="m-worker-1"]')!;
+    fireEvent.click(within(workerRow).getByRole('button', { name: '回复：ready to tag' }));
+    expect(screen.getByRole('group', { name: '回复 worker' })).toBeVisible();
+    expect(input).toHaveValue('@worker ');
     expect(input).toHaveFocus();
-    await user.tab();
-    const mentionButton = screen.getByRole('button', { name: '@ 成员' });
-    expect(mentionButton).toHaveFocus();
 
-    await user.keyboard('{Enter}');
-    const popover = await screen.findByRole('dialog', { name: '选择 @ 成员' });
-    expect(popover).toBeVisible();
-    expect(within(popover).getByRole('checkbox', { name: /worker/ })).toBeChecked();
+    fireEvent.change(input, { target: { value: 'ack without ping' } });
+    expect(screen.getByRole('group', { name: '回复 worker' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    await waitFor(() => expect(postSpy).toHaveBeenCalledTimes(1));
+    expect(postSpy).toHaveBeenCalledWith({
+      conversationId: GROUP_ID,
+      message: 'ack without ping',
+      replyTo: 'm-worker-1',
+    });
 
-    await user.keyboard('{Escape}');
-    expect(screen.queryByRole('dialog', { name: '选择 @ 成员' })).not.toBeInTheDocument();
-    expect(mentionButton).toHaveFocus();
+    input.focus();
+    fireEvent.change(input, { target: { value: '@' } });
+    const listbox = await screen.findByRole('listbox', { name: '可提及的成员' });
+    const workerOpt = await within(listbox).findByRole('option', { name: '提及 worker，Agent' });
+    const reviewerOpt = within(listbox).getByRole('option', { name: '提及 reviewer，Agent' });
+    expect(workerOpt).toHaveAttribute('aria-selected', 'true');
+    expect(input).toHaveAttribute('aria-activedescendant', workerOpt.id);
+
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(reviewerOpt).toHaveAttribute('aria-selected', 'true');
+    expect(input).toHaveAttribute('aria-activedescendant', reviewerOpt.id);
+
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(screen.queryByRole('listbox', { name: '可提及的成员' })).not.toBeInTheDocument();
+    expect(input).toHaveFocus();
+
+    fireEvent.change(input, { target: { value: '' } });
+    fireEvent.change(input, { target: { value: '@' } });
+    await screen.findByRole('option', { name: '提及 worker，Agent' });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(input).toHaveValue('@worker ');
+    expect(screen.queryByRole('listbox', { name: '可提及的成员' })).not.toBeInTheDocument();
+    expect(postSpy).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,5 +1,10 @@
-import { CHAT_FIXTURE_TARGET } from '../src/dev/fixtures/chat-channels/directory';
-import { createAgentChatMock } from '../src/dev/mock/agent-chat';
+/**
+ * Decision record (GUI rework P1 layer G, 2026-12-09): the contract chat scenarios (J3 `contract-*`) and the agent-chat
+ * mock they drove are deleted with the old chat page; chat previews read the Contract Mock through the capabilities.
+ * The J3 option list loses those six values, and the directory check compares the fixture state with the fixture
+ * directory the deleted mock used to return.
+ */
+import { CHAT_FIXTURE_DIRECTORY, CHAT_FIXTURE_TARGET } from '../src/dev/fixtures/chat-channels/directory';
 import { appReducer, type StateBaseline } from '../src/state/appReducer';
 import { createFixtureState } from '../src/dev/fixtures/fixture-state';
 import { FIXTURE_AGENTS, FIXTURE_CONNECTIONS, FIXTURE_THREADS } from '../src/dev/fixtures/demo';
@@ -57,8 +62,7 @@ describe('scenario selector surfaces', () => {
       within(j3)
         .getAllByRole('option')
         .map((option) => option.getAttribute('value')),
-    ).toEqual(['baseline', 'm06', 'm07', 'm08', 'm23',
-      'contract-success', 'contract-empty', 'contract-error', 'contract-unconfigured', 'contract-unknown', 'contract-failure']);
+    ).toEqual(['baseline', 'm06', 'm07', 'm08', 'm23']);
   });
 
   it('limits the floating panel to the archived scenario selectors of the retained pages', async () => {
@@ -83,8 +87,8 @@ describe('J3 local history semantics', () => {
   });
 });
 
-it.each(['m06', 'm07', 'm08', 'm23'] as const)('%s uses the contract directory and canonical URI throughout local state', async scenario => {
-  const directory = await createAgentChatMock('success').call('targets.list') as { targets: { targetUri: string; displayName: string }[] };
+it.each(['m06', 'm07', 'm08', 'm23'] as const)('%s uses the fixture directory and canonical URI throughout local state', scenario => {
+  const directory = { targets: CHAT_FIXTURE_DIRECTORY };
   let state = createFixtureState(DEMO_BASELINE, buildChatSeed(scenario));
   expect(state.targets.map(t => ({ targetUri: t.id, displayName: t.displayName }))).toEqual(directory.targets.map(({ targetUri, displayName }) => ({ targetUri, displayName })));
   expect(state.activeTargetId).toBe(CHAT_FIXTURE_TARGET);

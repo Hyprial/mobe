@@ -1,21 +1,23 @@
 /**
- * Decision record (group create dialog tests, slice GC5-3, 2026-11-21):
- * - Covers ConnectedChatPage + GroupCreateDialog: 0 requests when opening the
- *   dialog, candidate filtering (targets with `agentId` intersected with local
- *   agents), submitting `a.<id>` members, validation, keyboard focus entry /
- *   Tab trap / Escape + trigger focus restore, every backend refusal code,
- *   unknown outcome + same-key retry, and D4 behavior (new group placed at top
- *   with highlight, not auto-opened until clicked).
+ * Decision record (P1 layer G, 2026-12-09):
+ * - Complements `tests/features/chat-entry/new-pages.test.tsx` with `useGroupNewController` + `GroupNewView`
+ *   behaviors not covered there: zero create requests on mount, local-agent candidate intersection when
+ *   `capabilities.agents` is wired (excluding targets without `agentId` and remote agents), 201-character title
+ *   rejection through the rendered form, back navigation, retaining an unsettled create key across remount plus
+ *   refreshing the shared directory on retry success, and handling all five backend refusal codes.
+ * - `GroupNewView` is a route page framed by `ShellPage` rather than a modal dialog, so modal Tab traps and
+ *   Escape-to-close focus restoration no longer apply by design; group creation now navigates directly to the
+ *   created conversation rather than leaving it unopened (layer E).
+ * - jsdom evidence with hand-written ports only; it proves neither a real daemon nor a browser.
  */
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
-import { GuiCapabilitiesProvider, createWebGuiCapabilities, type GuiCapabilities } from '../../src/app/capabilities';
+import { createWebGuiCapabilities, type GuiCapabilities } from '../../src/app/capabilities';
 import { DomainError, TransportError } from '../../src/client';
 import type { AgentsApi } from '../../src/features/agents';
-import type { GroupAdminApi, GroupChatReadApi, GroupCreateMutationState } from '../../src/features/chat-channels';
-import { GroupCreateDialog } from '../../src/features/chat-channels';
-import { ConnectedChatPage } from '../../src/pages/ConnectedChatPage';
+import { GroupNewView, useGroupNewController } from '../../src/features/chat';
+import type { GroupAdminApi, GroupChatReadApi, MessageReadApi } from '../../src/features/chat-channels';
+import type { GuiRoute } from '../../src/state/routes';
 
 const OWNER = 'user:alice';
 const WORKER_ID = 'a.workeraaaaaaaaaaaaaaaaaaaa';
@@ -50,6 +52,7 @@ function makeAgentRow(uri: string, actor: string, agentId: string | null) {
 
 function makePageCapabilities(overrides: {
   createGroup?: GroupAdminApi['createGroup'];
+  conversations?: MessageReadApi['conversations'];
   groupHistory?: GroupChatReadApi['history'];
   existingGroups?: Array<{ conversationId: string; title: string; memberCount: number; lastMessageAtMs: number }>;
 } = {}): GuiCapabilities {
@@ -70,12 +73,12 @@ function makePageCapabilities(overrides: {
     ],
     messageRead: {
       query: async () => [],
-      conversations: async () => ({
+      conversations: overrides.conversations ?? (async () => ({
         entries: [{ documentId: 'c.1', conversationId: 'conv-1', peer: WORKER_URI, lastMessageAtMs: 100 }],
         groups: overrides.existingGroups ?? [],
         nextCursor: null,
         recordAvailable: true,
-      }),
+      })),
       history: async () => ({ entries: [], nextCursor: null }),
       lookup: async () => ({ status: 'unknown', reason: 'not-found' }),
     },
@@ -116,47 +119,65 @@ function makePageCapabilities(overrides: {
   };
 }
 
-describe('GroupCreateDialog and ConnectedChatPage group creation', () => {
-  it('opens with zero requests, filters candidates to local agents with agentId, handles keyboard/focus, and validates title', async () => {
+function GroupNewHarness({
+  capabilities,
+  navigate = vi.fn(),
+  toast = vi.fn(),
+  backToChat,
+}: {
+  readonly capabilities: GuiCapabilities;
+  readonly navigate?: (route: GuiRoute) => void;
+  readonly toast?: (message: string) => void;
+  readonly backToChat?: () => void;
+}) {
+  const view = useGroupNewController({ capabilities, navigate, toast, backToChat });
+  return <GroupNewView {...view} />;
+}
+
+describe('GroupNewView and useGroupNewController extended group creation', () => {
+  it('opens with zero create requests, intersects candidates with local agents, rejects >200-char titles, and supports back navigation', async () => {
     const user = userEvent.setup();
     const createSpy = vi.fn<GroupAdminApi['createGroup']>();
-    render(<GuiCapabilitiesProvider value={makePageCapabilities({ createGroup: createSpy })}><ConnectedChatPage /></GuiCapabilitiesProvider>);
+    const toast = vi.fn();
+    const backToChat = vi.fn();
 
-    const newGroupButton = await screen.findByRole('button', { name: '新建群聊' });
-    await screen.findByRole('button', { name: /worker/ });
+    render(
+      <GroupNewHarness
+        capabilities={makePageCapabilities({ createGroup: createSpy })}
+        toast={toast}
+        backToChat={backToChat}
+      />,
+    );
 
-    await user.click(newGroupButton);
-    const dialog = screen.getByRole('dialog', { name: '新建群聊' });
+    const workerSwitch = await screen.findByRole('switch', { name: 'worker · Agent' });
+    expect(screen.getByRole('switch', { name: 'reviewer · Agent' })).toBeInTheDocument();
+    expect(screen.queryByRole('switch', { name: /legacy/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('switch', { name: /remote/ })).not.toBeInTheDocument();
     expect(createSpy).not.toHaveBeenCalled();
 
-    const titleInput = within(dialog).getByLabelText(/群聊名称/);
-    expect(titleInput).toHaveFocus();
-    expect(await within(dialog).findByText('worker')).toBeVisible();
-    expect(within(dialog).getByText('reviewer')).toBeVisible();
-    expect(within(dialog).queryByText('legacy')).not.toBeInTheDocument();
-    expect(within(dialog).queryByText('remote')).not.toBeInTheDocument();
+    const titleInput = screen.getByLabelText('群聊名称');
+    expect(titleInput).toHaveAttribute('maxlength', '200');
+    fireEvent.change(titleInput, { target: { value: 'x'.repeat(201) } });
+    await user.click(workerSwitch);
+    await user.click(screen.getByRole('button', { name: '创建群聊' }));
 
-    const submitButton = within(dialog).getByRole('button', { name: '创建' });
-    await user.click(submitButton);
-    expect(within(dialog).getByText('请输入群聊名称。')).toBeVisible();
-    expect(titleInput).toHaveFocus();
+    expect(toast).toHaveBeenCalledWith('群聊名称最多 200 个字符');
     expect(createSpy).not.toHaveBeenCalled();
 
-    submitButton.focus();
-    await user.tab();
-    const dialogFocusable = Array.from(dialog.querySelectorAll<HTMLElement>('button, input'));
-    expect(dialogFocusable).toContain(document.activeElement);
-
-    await user.keyboard('{Escape}');
-    expect(screen.queryByRole('dialog', { name: '新建群聊' })).not.toBeInTheDocument();
-    expect(newGroupButton).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: '返回对话' }));
+    expect(backToChat).toHaveBeenCalledTimes(1);
   });
 
-  it('retries with the same idempotencyKey after unknown outcome, prepends and highlights new group without auto-opening (D4)', async () => {
+  it('retains unknown create state and idempotencyKey across remount, refreshes shared directory on retry success, and navigates to the new group', async () => {
     const user = userEvent.setup();
     const seenKeys: string[] = [];
     let shouldFailUnknown = true;
-    const historySpy = vi.fn<GroupChatReadApi['history']>(async () => ({ entries: [], nextCursor: null }));
+    const conversationsSpy = vi.fn<MessageReadApi['conversations']>(async () => ({
+      entries: [{ documentId: 'c.1', conversationId: 'conv-1', peer: WORKER_URI, lastMessageAtMs: 100 }],
+      groups: [{ conversationId: 'g.old', title: 'older-group', memberCount: 2, lastMessageAtMs: 1000 }],
+      nextCursor: null,
+      recordAvailable: true,
+    }));
     const createGroup: GroupAdminApi['createGroup'] = async ({ title, members, idempotencyKey }) => {
       seenKeys.push(idempotencyKey);
       if (shouldFailUnknown) {
@@ -190,57 +211,43 @@ describe('GroupCreateDialog and ConnectedChatPage group creation', () => {
       };
     };
 
-    render(
-      <GuiCapabilitiesProvider value={makePageCapabilities({
-        createGroup,
-        groupHistory: historySpy,
-        existingGroups: [{ conversationId: 'g.old', title: 'older-group', memberCount: 2, lastMessageAtMs: 1000 }],
-      })}>
-        <ConnectedChatPage />
-      </GuiCapabilitiesProvider>,
-    );
+    const capabilities = makePageCapabilities({ createGroup, conversations: conversationsSpy });
+    const navigate = vi.fn();
+    const first = render(<GroupNewHarness capabilities={capabilities} navigate={navigate} />);
 
-    await user.click(await screen.findByRole('button', { name: '新建群聊' }));
-    const dialog = screen.getByRole('dialog', { name: '新建群聊' });
-    await within(dialog).findByText('worker');
-    await user.type(within(dialog).getByLabelText(/群聊名称/), 'release-v2');
-    await user.click(within(dialog).getByRole('checkbox', { name: /worker/ }));
-    await user.click(within(dialog).getByRole('button', { name: '创建' }));
+    const workerSwitch = await screen.findByRole('switch', { name: 'worker · Agent' });
+    await user.type(screen.getByLabelText('群聊名称'), 'release-v2');
+    await user.click(workerSwitch);
+    await user.click(screen.getByRole('button', { name: '创建群聊' }));
 
-    expect(await within(dialog).findByText('结果未知。')).toBeVisible();
+    expect(await screen.findByText('结果未知。')).toBeVisible();
     expect(seenKeys).toHaveLength(1);
+    const readsBeforeRetry = conversationsSpy.mock.calls.length;
+    first.unmount();
+
+    render(<GroupNewHarness capabilities={capabilities} navigate={navigate} />);
+    expect(await screen.findByText('结果未知。')).toBeVisible();
+    expect(screen.getByLabelText('群聊名称')).toHaveValue('release-v2');
+    expect(screen.getByRole('switch', { name: 'worker · Agent' })).toHaveAttribute('aria-checked', 'true');
 
     shouldFailUnknown = false;
-    await user.click(within(dialog).getByRole('button', { name: '重试' }));
+    await user.click(screen.getByRole('button', { name: '重试' }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith({
+      page: 'chat',
+      conversationId: 'g.newgroupaaaaaaaaaaaaaaaaaa',
+    }));
     expect(seenKeys).toHaveLength(2);
     expect(seenKeys[1]).toBe(seenKeys[0]);
-
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: '新建群聊' })).not.toBeInTheDocument());
-    expect(historySpy).not.toHaveBeenCalled();
-    expect(screen.getByText('请选择聊天对象')).toBeVisible();
-
-    const groupRegion = screen.getByRole('group', { name: '群聊' });
-    const groupButtons = within(groupRegion).getAllByRole('button').filter((btn) => btn.hasAttribute('data-target-id'));
-    expect(groupButtons.map((btn) => btn.getAttribute('data-target-id'))).toEqual([
-      'g.newgroupaaaaaaaaaaaaaaaaaa',
-      'g.old',
-    ]);
-    expect(groupButtons[0]).toHaveAttribute('data-highlighted', 'true');
-    expect(within(groupButtons[0]).getByText('2 位成员')).toBeVisible();
-
-    await user.click(groupButtons[0]);
-    expect(historySpy).toHaveBeenCalledTimes(1);
-    expect(historySpy).toHaveBeenCalledWith('g.newgroupaaaaaaaaaaaaaaaaaa', undefined, 'tail');
-    expect(groupButtons[0]).not.toHaveAttribute('data-highlighted', 'true');
+    await waitFor(() => expect(conversationsSpy.mock.calls.length).toBeGreaterThan(readsBeforeRetry));
   });
 
   it.each([
-    ['AGENT_NOT_FOUND', '找不到这个 Agent'],
-    ['UNSUPPORTED_TARGET', '不能将其他所有者的对象加入群聊'],
-    ['INVALID_ARGUMENT', '请求参数无效'],
-    ['CALLER_NOT_AUTHORIZED', '当前身份无权执行此群聊操作'],
-    ['MOCK_EXAMPLE_MISSING', '当前预览示例未覆盖这组参数'],
-  ])('shows in-place Notice when creation is rejected with %s', async (code, expectedCopy) => {
+    'AGENT_NOT_FOUND',
+    'UNSUPPORTED_TARGET',
+    'INVALID_ARGUMENT',
+    'CALLER_NOT_AUTHORIZED',
+    'MOCK_EXAMPLE_MISSING',
+  ])('emits unavailable toast and preserves form when creation is rejected with %s', async (code) => {
     const createGroup: GroupAdminApi['createGroup'] = async () => {
       throw new DomainError(code, 'rejected', {}, {
         method: 'conversations.create',
@@ -253,32 +260,18 @@ describe('GroupCreateDialog and ConnectedChatPage group creation', () => {
         durationMs: 1,
       });
     };
+    const toast = vi.fn();
+    const navigate = vi.fn();
 
-    render(<GuiCapabilitiesProvider value={makePageCapabilities({ createGroup })}><ConnectedChatPage /></GuiCapabilitiesProvider>);
-    fireEvent.click(await screen.findByRole('button', { name: '新建群聊' }));
-    const dialog = screen.getByRole('dialog', { name: '新建群聊' });
-    fireEvent.change(within(dialog).getByLabelText(/群聊名称/), { target: { value: 'release' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: '创建' }));
+    render(<GroupNewHarness capabilities={makePageCapabilities({ createGroup })} navigate={navigate} toast={toast} />);
+    const workerSwitch = await screen.findByRole('switch', { name: 'worker · Agent' });
+    fireEvent.change(screen.getByLabelText('群聊名称'), { target: { value: 'release' } });
+    fireEvent.click(workerSwitch);
+    fireEvent.click(screen.getByRole('button', { name: '创建群聊' }));
 
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent(expectedCopy);
-  });
-
-  it('rejects titles exceeding 200 characters locally without invoking onSubmit', () => {
-    const onSubmit = vi.fn();
-    const state: GroupCreateMutationState = { status: 'idle' };
-    render(
-      <GroupCreateDialog
-        open
-        candidates={[]}
-        state={state}
-        onSubmit={onSubmit}
-        onRetry={vi.fn()}
-        onClose={vi.fn()}
-      />,
-    );
-    fireEvent.change(screen.getByLabelText(/群聊名称/), { target: { value: 'x'.repeat(201) } });
-    fireEvent.click(screen.getByRole('button', { name: '创建' }));
-    expect(screen.getByText('群聊名称最多 200 个字符。')).toBeVisible();
-    expect(onSubmit).not.toHaveBeenCalled();
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('创建群聊暂不可用。'));
+    expect(screen.getByLabelText('群聊名称')).toHaveValue('release');
+    expect(workerSwitch).toHaveAttribute('aria-checked', 'true');
+    expect(navigate).not.toHaveBeenCalled();
   });
 });

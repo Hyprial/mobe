@@ -6,7 +6,10 @@
  * - Polling runs while at least one of them is mounted and stops with the last one. A remount on the same
  *   connection keeps the controller's state (selection, drafts, recovery key) instead of starting from nothing.
  * - Refusals go to the reporter of whichever user rendered last; every user hands in the same notifier.
- * - No chat directory without both `chatTargets` and `messageRead`: the hook then returns null and nothing is faked.
+ * - No chat directory without `messageRead`: the hook then returns null and nothing is faked. A connection that reads
+ *   but has no chat-object directory (`chatTargets`) gets the controller with an empty target list: it lists and reads
+ *   the conversations the daemon serves and offers no composer, which replaces the deleted read-only reader
+ *   (P1 layer G, 2026-12-09; P1-plan §2.5).
  */
 import { useEffect } from 'react';
 import type { GuiCapabilities } from '../../../../app/capabilities';
@@ -22,15 +25,16 @@ interface SharedEntry {
 }
 
 const SHARED = new WeakMap<GuiCapabilities, SharedEntry>();
+const NO_TARGETS: ConnectedChatPort['targets'] = async () => [];
 
 function entryFor(capabilities: GuiCapabilities): SharedEntry | null {
   const { chatTargets, messageRead } = capabilities;
-  if (!chatTargets || !messageRead) return null;
+  if (!messageRead) return null;
   const known = SHARED.get(capabilities);
   if (known) return known;
   const reporter: SharedEntry['reporter'] = { current: undefined };
   const controller = new ConnectedChatController({
-    targets: chatTargets,
+    targets: chatTargets ?? NO_TARGETS,
     query: view => messageRead.query(view),
     conversations: (cursor, kinds) => messageRead.conversations(cursor, kinds),
     includeGroups: capabilities.groupChatRead !== undefined,

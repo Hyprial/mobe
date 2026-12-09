@@ -1,3 +1,7 @@
+/**
+ * Decision record (GUI rework P1 layer G, 2026-12-09): `select-target` is removed from the reducer with the old
+ * fixture chat page; the cases that switched the active target now use `open-chat`, which sets it the same way.
+ */
 import { appReducer } from '../src/state/appReducer';
 import { backToChatRoute } from '../src/state/routes';
 import { createFixtureState } from '../src/dev/fixtures/fixture-state';
@@ -158,7 +162,7 @@ describe('fixture reducer', () => {
 
   it('refuses to send to an agent that needs a connection', () => {
     const selected = appReducer(createFixtureState(), {
-      type: 'select-target',
+      type: 'open-chat',
       targetId: 'agent-writer',
     });
     const drafted = appReducer(selected, {
@@ -224,7 +228,7 @@ describe('fixture reducer', () => {
       collapsed: true,
     });
     state = appReducer(state, {
-      type: 'select-target',
+      type: 'open-chat',
       targetId: 'agent-researcher',
     });
     state = appReducer(state, {
@@ -236,7 +240,7 @@ describe('fixture reducer', () => {
     expect(state.infoCollapsed).toBe(true);
 
     state = appReducer(state, {
-      type: 'select-target',
+      type: 'open-chat',
       targetId: 'agent-squire',
     });
     expect(getActiveDraft(state)).toBe('给 Squire 的草稿');
@@ -395,7 +399,7 @@ describe('per-target selection and focus restoration intent', () => {
       },
     });
     state = appReducer(state, {
-      type: 'select-target',
+      type: 'open-chat',
       targetId: 'agent-researcher',
     });
     state = appReducer(state, {
@@ -406,7 +410,7 @@ describe('per-target selection and focus restoration intent', () => {
     state = appReducer(state, { type: 'navigate', page: 'contacts' });
     state = appReducer(state, { type: 'navigate', page: 'chat' });
     state = appReducer(state, {
-      type: 'select-target',
+      type: 'open-chat',
       targetId: 'agent-squire',
     });
 

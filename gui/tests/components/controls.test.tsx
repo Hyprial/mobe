@@ -20,6 +20,17 @@ describe('IconButton', () => {
     expect(button).toHaveTextContent('2');
   });
 
+  it('is enabled by default and, when disabled, carries the attribute and ignores clicks', async () => {
+    const onClick = vi.fn();
+    const { rerender } = render(<IconButton icon="paper-plane-tilt" label="发送" onClick={onClick} />);
+    expect(screen.getByRole('button', { name: '发送' })).toBeEnabled();
+    rerender(<IconButton icon="paper-plane-tilt" label="发送" onClick={onClick} disabled />);
+    const button = screen.getByRole('button', { name: '发送' });
+    expect(button).toBeDisabled();
+    await userEvent.click(button);
+    expect(onClick).not.toHaveBeenCalled();
+  });
+
   it('hides a zero badge and reflects pressed state', () => {
     render(<IconButton icon="sidebar" label="收起侧栏" badge={0} pressed />);
     const button = screen.getByRole('button', { name: '收起侧栏' });

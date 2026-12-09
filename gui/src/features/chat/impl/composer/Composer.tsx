@@ -4,7 +4,8 @@
  *   once there is text. Enter sends, Shift+Enter breaks the line, and nothing is sent while an input method is
  *   composing.
  * - The draft is the controller's; the composer only reports changes. A send in flight disables sending, so one
- *   intent is one request.
+ *   intent is one request. (layer G) While the model is `blocked` the send button carries `disabled`, and
+ *   Enter does not send either.
  * - Attachments and voice are not drawn (P1-plan §1.4).
  * - (layer B) With mention candidates (a group the reader can post to) an `@` where a word starts opens the
  *   提及成员 list; while it is open ↑↓ move, Enter chooses instead of sending and Esc closes it until the next `@`.
@@ -36,7 +37,7 @@ export function Composer({ model, onDraftChange, onSend, onMentionsNeeded, onMen
   const [caret, setCaret] = useState(model.draft.length);
   const [dismissed, setDismissed] = useState<number | null>(null);
   const [active, setActive] = useState(0);
-  const canSend = onSend !== undefined && !model.sending && model.draft.trim().length > 0;
+  const canSend = onSend !== undefined && !model.blocked && model.draft.trim().length > 0;
 
   const candidates = model.mentionCandidates;
   const query = candidates && onMention ? mentionQuery(model.draft, caret) : null;
@@ -161,7 +162,7 @@ export function Composer({ model, onDraftChange, onSend, onMentionsNeeded, onMen
         />
         {model.draft.trim().length > 0 && onSend && (
           <IconButton icon="paper-plane-tilt" label={model.sending ? '发送中' : '发送'} className="chat-composer-float__send"
-            onClick={send} />
+            disabled={model.blocked} onClick={send} />
         )}
       </div>
     </form>

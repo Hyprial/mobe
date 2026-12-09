@@ -16,6 +16,9 @@
  * - (layer B, P1-plan §1.7, §1.8, §1.8a) A group the reader can post to has mention candidates (null elsewhere, so
  *   a direct chat has no list), the selected mentions and the quoted message. `focusMessageId` is the message the
  *   stream should find and highlight; the stream pages back to find it and says so in place when it cannot.
+ * - (layer G) `composer.blocked` mirrors the send controllers' guards: any send in flight, and a group post whose
+ *   result is unknown until it is dismissed. A direct chat may send again after an unknown result; its old key is
+ *   settled by lookup, never by a resend.
  */
 import type { AvatarSubject } from '../../../components/avatar';
 import type { ConversationMessage } from '../../../state/gui-view-model';
@@ -42,6 +45,7 @@ export interface ChatComposerModel {
   readonly draft: string;
   readonly capability: 'ready' | 'readonly';
   readonly sending: boolean;
+  readonly blocked: boolean;
   readonly quote: QuoteModel | null;
   readonly mentions: readonly { readonly id: string; readonly label: string }[];
   readonly mentionCandidates: MentionCandidatesModel | null;
@@ -178,6 +182,7 @@ export function chatViewModel(input: ChatModelInput): ChatViewModel {
       draft: input.draft ?? '',
       capability,
       sending: outgoing?.status === 'pending',
+      blocked: outgoing?.status === 'pending' || (subject?.kind === 'group' && outgoing?.status === 'unknown'),
       quote: input.quote ?? null,
       mentions: input.mentions ?? [],
       mentionCandidates: capability === 'ready' && subject?.kind === 'group' ? input.mentionCandidates ?? null : null,

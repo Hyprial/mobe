@@ -193,4 +193,16 @@ describe('chatViewModel', () => {
       .toEqual({ status: 'unknown', error: '超时' });
     expect(chatViewModel({ ...base, operation: { status: 'success' } }).outgoing).toBeNull();
   });
+
+  it('blocks the composer while a send is pending, and a group post until its unknown result is dismissed', () => {
+    const base = { subject, now: NOW, composer: 'ready' as const, history: { status: 'ready' as const, messages: [] } };
+    const group = { ...base, subject: { ...subject, kind: 'group' as const } };
+    const blocked = (input: Parameters<typeof chatViewModel>[0]) => chatViewModel(input).composer.blocked;
+    expect(blocked(base)).toBe(false);
+    expect(blocked({ ...base, operation: { status: 'in-flight' } })).toBe(true);
+    expect(blocked({ ...group, operation: { status: 'in-flight' } })).toBe(true);
+    expect(blocked({ ...group, operation: { status: 'unknown' } })).toBe(true);
+    expect(blocked({ ...base, operation: { status: 'unknown' } })).toBe(false);
+    expect(blocked({ ...group, operation: { status: 'definitive-failure', error: '拒绝' } })).toBe(false);
+  });
 });

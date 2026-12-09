@@ -3,22 +3,33 @@
  * - These tests pin the first P1 layer: the route names the open conversation (document id, group id, a session's
  *   send id, or a target URI the reducer still writes into `conversationId`), an in-page selection navigates once,
  *   and the recent list and the chat page share one controller per connection.
+ * - (layer G, 2026-12-09) The old connected chat page is deleted; the route cases render `ChatView` through
+ *   `useChatController`. The new view has no in-page target list (a conversation is opened from the recent list or
+ *   the new-chat page), so the old 'navigates once when the user selects in the page' and 'routes a target without a
+ *   conversation to its URI' cases are not ported; the route change itself is still read once.
  * - They are jsdom evidence with hand-written ports. They do not prove a real daemon, the Contract Mock world or a
  *   browser; the phone route probe covers the shell in a browser.
  */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { GuiCapabilitiesProvider, createWebGuiCapabilities, type GuiCapabilities } from '../../../src/app/capabilities';
 import {
+  ChatView,
   ConnectedRecents,
   recentRows,
   recentTime,
   recentsViewModel,
   routeForTarget,
   selectionForRoute,
+  useChatController,
 } from '../../../src/features/chat';
 import type { HistoryPage, MessageReadApi } from '../../../src/features/chat-channels';
-import { ConnectedChatPage } from '../../../src/pages/ConnectedChatPage';
-import type { ChatRoute } from '../../../src/state/routes';
+import type { GuiRoute } from '../../../src/state/routes';
+
+type ChatRouteRef = { readonly conversationId?: string; readonly targetUri?: string };
+
+function RecentsPage({ capabilities }: { readonly capabilities: GuiCapabilities }) {
+  return <ChatView {...useChatController({ capabilities, route: {}, navigate: vi.fn() })} />;
+}
 
 const OWNER = 'user:owner';
 const WORKER = 'agent:owner:node:worker';
@@ -136,55 +147,46 @@ describe('recent rows', () => {
 });
 
 describe('the chat page follows the route', () => {
-  function chat(capabilities: GuiCapabilities, route: ChatRoute, onNavigate = vi.fn()) {
-    const view = render(<GuiCapabilitiesProvider value={capabilities}>
-      <ConnectedChatPage route={route} onNavigate={onNavigate} openedTargetIds={[HELPER]} />
-    </GuiCapabilitiesProvider>);
-    const rerender = (next: ChatRoute) => view.rerender(<GuiCapabilitiesProvider value={capabilities}>
-      <ConnectedChatPage route={next} onNavigate={onNavigate} openedTargetIds={[HELPER]} />
-    </GuiCapabilitiesProvider>);
+  function Page({ capabilities, route, navigate }: {
+    readonly capabilities: GuiCapabilities; readonly route: ChatRouteRef; readonly navigate: (route: GuiRoute) => void;
+  }) {
+    return <ChatView {...useChatController({ capabilities, route, navigate })} />;
+  }
+  function chat(capabilities: GuiCapabilities, route: ChatRouteRef, onNavigate = vi.fn()) {
+    const view = render(<Page capabilities={capabilities} route={route} navigate={onNavigate} />);
+    const rerender = (next: ChatRouteRef) => view.rerender(<Page capabilities={capabilities} route={next} navigate={onNavigate} />);
     return { onNavigate, rerender, view };
   }
 
   it('opens the conversation the route names by document id, without navigating', async () => {
     const { capabilities, calls } = world();
-    const { onNavigate } = chat(capabilities, { page: 'chat', conversationId: DOCUMENT });
-    expect(await within(await screen.findByRole('log')).findByText('你好 worker')).toBeVisible();
+    const { onNavigate } = chat(capabilities, { conversationId: DOCUMENT });
+    expect(await within(await screen.findByRole('list', { name: '消息' })).findByText('你好 worker')).toBeVisible();
     expect(calls.history).toEqual([DOCUMENT]);
     expect(onNavigate).not.toHaveBeenCalled();
   });
 
   it('selects nothing on the landing route', async () => {
     const { capabilities, calls } = world();
-    chat(capabilities, { page: 'chat' });
-    await screen.findByRole('button', { name: /worker/ });
-    expect(screen.queryByRole('log')).toBeNull();
+    chat(capabilities, {});
+    await waitFor(() => expect(calls.conversations).toBeGreaterThan(0));
+    expect(screen.queryByRole('list', { name: '消息' })).toBeNull();
     expect(calls.history).toEqual([]);
   });
 
-  it('navigates once when the user selects in the page, and the new route reads nothing twice', async () => {
+  it('follows a route change once, without navigating and without reading twice', async () => {
     const { capabilities, calls } = world();
-    const { onNavigate, rerender } = chat(capabilities, { page: 'chat' });
-    fireEvent.click(await screen.findByRole('button', { name: /worker/ }));
-    expect(onNavigate).toHaveBeenCalledTimes(1);
-    expect(onNavigate).toHaveBeenLastCalledWith({ page: 'chat', conversationId: DOCUMENT });
-    rerender({ page: 'chat', conversationId: DOCUMENT });
-    expect(await within(await screen.findByRole('log')).findByText('你好 worker')).toBeVisible();
-    expect(onNavigate).toHaveBeenCalledTimes(1);
+    const { onNavigate, rerender } = chat(capabilities, {});
+    await waitFor(() => expect(calls.conversations).toBeGreaterThan(0));
+    rerender({ conversationId: DOCUMENT });
+    expect(await within(await screen.findByRole('list', { name: '消息' })).findByText('你好 worker')).toBeVisible();
+    expect(onNavigate).not.toHaveBeenCalled();
     expect(calls.history).toEqual([DOCUMENT]);
   });
 
-  it('routes a target without a conversation to its URI', async () => {
-    const { capabilities } = world();
-    const { onNavigate } = chat(capabilities, { page: 'chat' });
-    fireEvent.click(await screen.findByRole('button', { name: /helper/ }));
-    expect(onNavigate).toHaveBeenCalledTimes(1);
-    expect(onNavigate).toHaveBeenLastCalledWith({ page: 'chat', targetUri: HELPER });
-  });
-
   it.each([
-    ['the targetUri 开始对话 writes', { page: 'chat', targetUri: WORKER }],
-    ['a target id the older actions write into conversationId', { page: 'chat', conversationId: WORKER }],
+    ['the targetUri 开始对话 writes', { targetUri: WORKER }],
+    ['a target id written into conversationId', { conversationId: WORKER }],
   ] as const)('moves %s to the document id', async (_label, route) => {
     const { capabilities, calls } = world();
     const { onNavigate } = chat(capabilities, route);
@@ -195,7 +197,7 @@ describe('the chat page follows the route', () => {
 
   it('keeps a targetUri route for a target without a conversation', async () => {
     const { capabilities, calls } = world();
-    const { onNavigate } = chat(capabilities, { page: 'chat', targetUri: HELPER });
+    const { onNavigate } = chat(capabilities, { targetUri: HELPER });
     await screen.findByRole('heading', { name: /helper/ });
     expect(onNavigate).not.toHaveBeenCalled();
     expect(calls.history).toEqual([]);
@@ -203,10 +205,10 @@ describe('the chat page follows the route', () => {
 
   it('closes the open conversation when the route returns to the landing', async () => {
     const { capabilities } = world();
-    const { rerender } = chat(capabilities, { page: 'chat', conversationId: DOCUMENT });
-    await screen.findByRole('log');
-    rerender({ page: 'chat' });
-    await waitFor(() => expect(screen.queryByRole('log')).toBeNull());
+    const { rerender } = chat(capabilities, { conversationId: DOCUMENT });
+    await screen.findByRole('list', { name: '消息' });
+    rerender({});
+    await waitFor(() => expect(screen.queryByRole('list', { name: '消息' })).toBeNull());
   });
 });
 
@@ -216,7 +218,7 @@ describe('the recent list', () => {
     const onOpen = vi.fn();
     render(<GuiCapabilitiesProvider value={capabilities}>
       <ConnectedRecents capabilities={capabilities} selectedId={null} onOpen={onOpen} />
-      <ConnectedChatPage route={{}} onNavigate={vi.fn()} />
+      <RecentsPage capabilities={capabilities} />
     </GuiCapabilitiesProvider>);
     const list = await screen.findByRole('navigation', { name: '最近对话' });
     fireEvent.click(within(list).getByRole('button', { name: /worker/ }));

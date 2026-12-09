@@ -1,3 +1,7 @@
+/**
+ * Decision record (GUI rework P1 layer G, 2026-12-09): `select-target` and `open-chat-draft` are removed from the
+ * reducer with the old chat paths, so their route cases go; the targetUri cases start from an `open-chat` instead.
+ */
 import {
   backToChatRoute,
   DEFAULT_ROUTE,
@@ -82,35 +86,12 @@ function stateWithTargets() {
 }
 
 describe('the route a target selection writes', () => {
-  it('puts the selected target in the route and in the last chat record, at once', () => {
-    const selected = appReducer(stateWithTargets(), { type: 'select-target', targetId: 'a' });
-    expect(selected.activeTargetId).toBe('a');
-    expect(selected.route).toEqual({ page: 'chat', conversationId: 'a' });
-    expect(selected.shell?.lastChat).toEqual({ page: 'chat', conversationId: 'a' });
-  });
-
-  it('follows the new selection instead of the previous one', () => {
-    const first = appReducer(stateWithTargets(), { type: 'select-target', targetId: 'a' });
-    const second = appReducer(first, { type: 'select-target', targetId: 'b' });
-    expect(second.route).toEqual({ page: 'chat', conversationId: 'b' });
-    expect(second.shell?.lastChat).toEqual({ page: 'chat', conversationId: 'b' });
-  });
-
   it.each(['open-agent-chat', 'open-chat'] as const)('%s names the target as targetUri, not as a conversation id', (type) => {
-    const first = appReducer(stateWithTargets(), { type: 'select-target', targetId: 'b' });
+    const first = appReducer(stateWithTargets(), { type: 'open-chat', targetId: 'b' });
     const opened = appReducer(first, { type, targetId: 'a' });
     expect(opened.activeTargetId).toBe('a');
     expect(opened.route).toEqual({ page: 'chat', targetUri: 'a' });
     expect(opened.shell?.lastChat).toEqual({ page: 'chat', targetUri: 'a' });
-  });
-
-  it.each(['open-chat-draft'] as const)('%s names the target it opens', (type) => {
-    const first = appReducer(stateWithTargets(), { type: 'select-target', targetId: 'b' });
-    const draft = type === 'open-chat-draft' ? { draft: '你好' } : {};
-    const opened = appReducer(first, { type, targetId: 'a', ...draft } as never);
-    expect(opened.activeTargetId).toBe('a');
-    expect(opened.route).toEqual({ page: 'chat', conversationId: 'a' });
-    expect(opened.shell?.lastChat).toEqual({ page: 'chat', conversationId: 'a' });
   });
 });
 
