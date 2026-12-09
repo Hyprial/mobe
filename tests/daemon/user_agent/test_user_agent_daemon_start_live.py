@@ -50,7 +50,7 @@ def test_owner_only_home_starts_with_its_public_agent_inventory():
         harness = IsolatedHarness(Path(directory))
         harness.write_owner(OWNER)
         with _serving(harness):
-            assert "daemon.ready" in _events(harness)
+            _blocking_wait_until(lambda: "daemon.ready" in _events(harness))
             assert "user_agent.created" not in _events(harness)
             _assert_registry_and_work(harness)
 
