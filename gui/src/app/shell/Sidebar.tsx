@@ -6,6 +6,8 @@
  *   The collapse control is a desktop control: on a phone the sidebar is the home screen and has no
  *   collapsed state, so the control is not rendered there (`collapsible`).
  * - Middle: mobe card, organisation pill and recent list come from route modules; absent slots render nothing.
+ *   When a module supplies the `org-switcher` popover the pill is its anchor, as the devices button is for
+ *   `devices` (GUI rework line ruling, 2026-12-09); the pill itself stays the module's.
  * - Bottom: my account (avatar → account menu with 设置 and 退出本机登录), 动态, and the device button. The
  *   account menu's organisation line comes only from a slice (`sidebar.accountOrgLine`): without one the line is
  *   not drawn. The prototype's 「个人账号 · 还没有组织」 is demo copy and must not stand in for the user's facts. The device
@@ -120,7 +122,11 @@ export function Sidebar(props: SidebarProps) {
       {toolbar}
       <div className="app-sidebar__identity">
         {props.mobeCard}
-        {props.orgPill}
+        {hasPopover('org-switcher') ? (
+          <Anchored open={popover === 'org-switcher'} onClose={close} trigger={props.orgPill}>
+            {popover === 'org-switcher' ? renderPopover('org-switcher') : null}
+          </Anchored>
+        ) : props.orgPill}
       </div>
       <div className="app-sidebar__recents">{props.recents}</div>
       <div className="app-sidebar__footer">
