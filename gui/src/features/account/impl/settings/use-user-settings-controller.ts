@@ -12,6 +12,9 @@
  * - 退出本机登录 is one confirmation used by the account menu and the 账号与登录 page alike. Its outcome is read
  *   from the session after the call settles: logged out closes it, unknown closes it with a toast and is not
  *   retried, failed stays open with the reason, a refusal closes it (the session already reported it).
+ *   The confirm button is off while the session is busy (an account read included) or blocked by an
+ *   unconfirmed earlier logout, so a confirmation is never taken that the session would drop and then close
+ *   the dialog silently (critic-509 m2, 2026-12-09).
  * - useDisplayName is the sidebar's read of the same profile; it reads once per port set and does not follow
  *   a save made on the settings page until the next mount.
  */
@@ -239,6 +242,7 @@ export interface LogoutConfirmModel {
   readonly busy: boolean;
   readonly error: string | null;
   readonly blocked: string | null;
+  readonly canConfirm: boolean;
 }
 
 export interface LogoutConfirmActions {
@@ -256,6 +260,7 @@ export function useLogoutConfirm(
   const [settled, setSettled] = useState(0);
   const handled = useRef(0);
   const busy = session.busy === 'logout';
+  const canConfirm = session.busy === null && session.canLogout;
   const outcome = session.logoutState;
 
   useEffect(() => {
@@ -271,10 +276,10 @@ export function useLogoutConfirm(
 
   return {
     available: session.hasLogout,
-    model: { busy, error, blocked: session.canLogout ? null : LOGOUT_COPY.inspect },
+    model: { busy, error, blocked: session.canLogout ? null : LOGOUT_COPY.inspect, canConfirm },
     actions: {
       onConfirm: () => {
-        if (busy || !session.canLogout) return;
+        if (!canConfirm) return;
         setError(null);
         void session.logout().finally(() => setSettled((count) => count + 1));
       },

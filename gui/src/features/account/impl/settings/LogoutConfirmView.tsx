@@ -30,6 +30,7 @@ export function LogoutConfirmView({ model, actions }: LogoutConfirmViewProps) {
       cancelLabel="取消"
       tone="danger"
       busy={model.busy}
+      confirmDisabled={!model.busy && !model.canConfirm}
       onConfirm={actions.onConfirm}
       onCancel={actions.onCancel}
     />

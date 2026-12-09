@@ -60,8 +60,24 @@ describe('退出本机登录 confirmation', () => {
     await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
     expect(await screen.findByText(LOGOUT_COPY.unknown)).toBeInTheDocument();
     expect(await screen.findByText(LOGOUT_COPY.inspect)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '退出登录' })).toBeDisabled();
     await confirm();
     expect(logoutAccount).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not take a confirmation while the account is being read, and does not close silently', async () => {
+    const logoutAccount = vi.fn(async (): Promise<AccountLogoutResult> => ({ status: 'logged-out' }));
+    const actions: AccountActions = {
+      getAccountState: () => new Promise(() => undefined),
+      logoutAccount,
+    };
+    const close = vi.fn();
+    renderWithNotifications(<Confirm actions={actions} close={close} />);
+    await confirm();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(close).not.toHaveBeenCalled();
+    expect(logoutAccount).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: '退出登录' })).toBeDisabled();
   });
 
   it('stays open with the code when the logout failed', async () => {
