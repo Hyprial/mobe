@@ -2592,7 +2592,7 @@
 - 依据：`config_rebind_quiescence`（`src/mobe/core/domain/cells/kinds/agent/migration/actor.py`）把任何 interactive desired 行、运行中的 supervisor 或残留 binding 都判为不静默；`_ipc_down`（`src/mobe/core/app/application/actors/lifecycle_ops.py`）的按名分支只匹配 headless spec，未匹配时只释放 binding。相关条目：KP-237（同一升级场景在隔离 HOME 下的自动重启）。
 - 负责人：S9（hc-terminal-backend 线）。登记人：S8b（2026-12-07，t1rd 裁定）。
 - 修复（S9 F 层 F3，2026-12-09）：`interactive_sessions` 与 `pending_session_agent_effects` 两张表、`InteractiveSession` 与会话 effect 写入口一并删除，不写迁移代码。store 打开时对升级前 home 执行 `DROP TABLE IF EXISTS` 丢弃这两张表；`config_rebind_quiescence` 不再产出 `interactive` 与 `pending-session-effect` 两类 `desiredRows`。desired state 文档仍保留 `interactiveSessions` 键（读时须为数组、条目忽略，写出为空数组）。回归测试：`tests/daemon/desired_state/state/process/test_retired_interactive_tables.py`（以旧 DDL 预置一条 interactive 行与一条待办会话 effect，改动前红、改动后绿）。升级场景的 E2E-010 全链复测随其后的 E2E-010 层进行，结果回写本条。
-- E2E-010 复测（E2E-010 层，2026-12-09，powerstation，umask 0022，剔除 CLAUDE*/ANTHROPIC* 环境变量）：
+- E2E-010 复测（E2E-010 层，2026-12-09，Linux 测试主机，umask 0022，剔除 CLAUDE*/ANTHROPIC* 环境变量）：
   1. 候选为 E2E-010 层提交 `c1328b8a7a`，产品代码与 intg `96738ced00` 相同。从 v0.5.5.5（`5a4a15dd50`）升级，升级时 session agent 有一个已登记且未结束的交互会话。场景已去掉 `session.unregister` 规避。结果：`pass=14 fail=0 blocked=1`。唯一的 BLOCKED 是 `upgrade-auto-restart`（KP-237，隔离 HOME 下旧 CLI 的 supervisor 拒绝接管，由 runner 代为重启）。
   2. 新增的 `session-agent-quiescent` 一项 PASS：升级后的 desired state 与 `ps` 都没有 interactive 行；`agent config rebind <session agent> --dry-run` 的静默证明通过（`quiescent: true`、`desiredRows: []`），不再返回 `AGENT_CONFIG_REBIND_NOT_QUIESCENT`。之后 `session-reregistered` 由新 daemon 以新签发的会话起来，PASS。
   3. 旧 Channel 按 t1rd 裁定 3 被明确拒绝，`old-channel-rejected` PASS：`heartbeat` 与 `register` 被拒，返回 `METHOD_NOT_FOUND`；whoami 返回 `sessionRegistered=false`，所报 epoch 为新 daemon 的 epoch；没有 interactive 行；新 epoch 下没有 current-generation 调用。
@@ -3236,7 +3236,7 @@
 - 决定：发版后改为如实的错误码与文案，并同步契约（协调者 2026-12-09）。R29 层不改契约，只在 docstring 写明它们是进程拓扑保护、不是授权。修改按先红后绿：用受管 peer 调 attach、重试与设备审批，断言新码。私有 core 规则（协调者 2026-12-09 裁定，不接受「维持现状加登记」）随 #511 合入。
 - 依据：
   - 协调者 2026-12-09 对 R29 回执的裁定（两处保留，条件是写明拓扑保护并核对错误码），以及对 #511 语义冲突 1 的两次裁定（选 A；加私有 core 规则并 fail closed）。
-  - 只靠 connector 的拓扑判定在真实私有 core 下的实测（powerstation，hc 0.1.22，隔离 home）：成员终端程序的父链是 holder → systemd --user，不经过 daemon；终端已登记时拒绝，connector 为空、无 connector、未收养终端三种情形放行。加私有 core 规则后同一实测 A–E、E2（运维者自己的 hc core）与私有 core 停止后的运维者全部符合预期。
+  - 只靠 connector 的拓扑判定在真实私有 core 下的实测（Linux 测试主机，hc 0.1.22，隔离 home）：成员终端程序的父链是 holder → systemd --user，不经过 daemon；终端已登记时拒绝，connector 为空、无 connector、未收养终端三种情形放行。加私有 core 规则后同一实测 A–E、E2（运维者自己的 hc core）与私有 core 停止后的运维者全部符合预期。
   - 用例 `tests/daemon/cells/user/devices/test_operator_topology.py`（真实进程树，core 状态由 fake hc server 回答）：去掉私有 core 规则时 4 failed、3 passed（connector 为空、无 connector、未收养、fail closed 四例红），加上后 7 passed。
 - 负责人：hc-terminal-backend 线（发版后）。登记：2026-12-09；2026-12-09 合并 dev 时扩到设备审批并加私有 core 规则。
 
