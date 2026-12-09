@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Dialog, Field, Notice } from '../../../../components/primitives';
+import { Button, Dialog, Field, Notice } from '../../../../components/primitives';
 import type { IdentityUsersAddParams } from '../../../../client/generated/types';
 import { UNKNOWN_LOCAL_USER_ADD, type AddLocalUser, type AddLocalUserResult } from './contact-users';
 
@@ -58,13 +58,6 @@ export function LocalUserDialog({ add, onClose, onRefresh }: {
       title="新增本地用户"
       description="只登记到此设备的通讯录，不会邀请用户加入组织，也不会创建账号。"
       onClose={close}
-      actions={unknown ? [
-        { label: '关闭', onClick: close },
-        { label: '重读本地用户', variant: 'primary', onClick: () => { onRefresh(); onClose(); } },
-      ] : [
-        { label: '取消', disabled: busy, onClick: close },
-        { label: '新增', variant: 'primary', loading: busy, disabled: busy || !valid, onClick: () => void submit() },
-      ]}
     >
       <form onSubmit={(event) => { event.preventDefault(); void submit(); }}>
         <Field label="用户类型" htmlFor={`${id}-kind`}>
@@ -81,9 +74,21 @@ export function LocalUserDialog({ add, onClose, onRefresh }: {
         <Field label="显示名称" htmlFor={`${id}-name`} required={kind === 'guest'}>
           <input id={`${id}-name`} value={name} disabled={busy || unknown} autoComplete="off" onChange={(event) => setName(event.target.value)} />
         </Field>
-        <button type="submit" hidden />
+        {outcome ? <Notice tone={unknown ? 'warning' : 'danger'} role="alert">{outcome.text}</Notice> : null}
+        <div className="ui-dialog__actions">
+          {unknown ? (
+            <>
+              <Button onClick={close}>关闭</Button>
+              <Button variant="primary" onClick={() => { onRefresh(); onClose(); }}>重读本地用户</Button>
+            </>
+          ) : (
+            <>
+              <Button disabled={busy} onClick={close}>取消</Button>
+              <Button type="submit" variant="primary" loading={busy} disabled={!valid}>新增</Button>
+            </>
+          )}
+        </div>
       </form>
-      {outcome ? <Notice tone={unknown ? 'warning' : 'danger'} role="alert">{outcome.text}</Notice> : null}
     </Dialog>
   );
 }

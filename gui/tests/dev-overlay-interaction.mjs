@@ -13,10 +13,8 @@
  *   (the skip link): the sweep checks pointer reachability only for in-viewport
  *   controls and the skip link gets an explicit Tab/Enter keyboard-flow
  *   assertion instead.
- * - The sweep enters with `j2=m04`: a destination exists only when the
- *   composition has a source for it, and this scenario supplies an Agent seed,
- *   so the chat and Agent pages of the sweep and the 管理 Agent entry of the
- *   chat page are present.
+ * - The sweep enters with `j2=m04`: its Contract Mock directory provides the
+ *   通讯录 entry, a listed Agent and the shared create page.
  * - Retired surfaces (GUI rework F-d1, 2026-12-08): the start page and the
  *   Agent 设置 destination are deleted; the fixture composition no longer seeds
  *   the organization and device pages, so the sweep covers chat, Agent and the
@@ -27,9 +25,8 @@
  *   or below 820px the shell is two screens and a page is left with 「返回」 before
  *   the next page is opened. The way back is one of the controls the sweep walks,
  *   so it is checked for pointer reachability like every other control.
- * - 管理 Agent sits in the conversation's 信息 panel. On a phone the conversation
- *   is opened from the home list, which no slice supplies yet, so that check runs
- *   above the phone breakpoint only and says so; it is not dropped.
+ * - The desktop Agent management entry opens the object panel from the row
+ *   in 通讯录. Its close control and edit action remain reachable with the tools ball.
  */
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
@@ -96,10 +93,15 @@ async function openAccountPage(page, name) {
   await page.getByRole('menu', { name: '账号' }).getByRole('button', { name, exact: true }).click({ timeout: 2_000 });
 }
 
-async function openAgentList(page) {
+function directoryAgent(page) {
+  return page.locator('[data-contacts-group="agents"]').getByRole('button', { name: /^worker(?:\s|$)/ });
+}
+
+async function openContacts(page) {
   await goHome(page);
   await page.getByRole('button', { name: '新建', exact: true }).click({ timeout: 2_000 });
   await page.getByRole('menu', { name: '新建' }).getByRole('menuitem', { name: /^通讯录/ }).click({ timeout: 2_000 });
+  await directoryAgent(page).waitFor({ timeout: 5_000 });
 }
 
 const PAGES = [
@@ -108,8 +110,8 @@ const PAGES = [
     open: async () => undefined,
   },
   {
-    name: 'Agent',
-    open: openAgentList,
+    name: '通讯录',
+    open: openContacts,
   },
   {
     name: '用户设置',
@@ -386,25 +388,13 @@ for (const width of VIEWPORT_WIDTHS) {
         }
         await assertEveryControlReachable(page, width, entry.name);
 
-        if (entry.name === '聊天' && width > PHONE_WIDTH) {
-          const manage = page.getByRole('button', { name: '管理 Agent' });
-          await manage.scrollIntoViewIfNeeded();
-          assert.equal(
-            await manage.isVisible(),
-            true,
-            `管理 Agent should be visible at ${width}px`,
-          );
-          await manage.evaluate((element) => {
-            element.addEventListener(
-              'click',
-              (event) => {
-                event.preventDefault();
-                event.stopImmediatePropagation();
-              },
-              { capture: true, once: true },
-            );
-          });
-          await manage.click({ timeout: 2_000 });
+        if (entry.name === '通讯录' && width > PHONE_WIDTH) {
+          await directoryAgent(page).click({ timeout: 2_000 });
+          const panel = page.getByRole('complementary', { name: 'worker', exact: true });
+          await panel.getByRole('button', { name: '编辑', exact: true }).waitFor({ timeout: 5_000 });
+          await assertEveryControlReachable(page, width, 'Agent 面板');
+          await panel.getByRole('button', { name: '关闭面板', exact: true }).click({ timeout: 2_000 });
+          await panel.waitFor({ state: 'hidden', timeout: 2_000 });
         }
       }
 

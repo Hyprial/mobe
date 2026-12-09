@@ -19,7 +19,6 @@ import { appReducer, createEmptyState } from '../../src/state/appReducer';
 import { cleanup } from '@testing-library/react';
 import type { AppState } from '../../src/state/types';
 import type { GuiPage, GuiPageWithoutRequiredParams, ShellPopover } from '../../src/state/routes';
-import { createLocalAgentGateway } from '../../src/features/agents';
 import { createOrgLiveSource } from '../../src/features/org';
 import { AUTHENTICATED_TEST_CAPABILITIES } from '../support/demo-baseline';
 import { ObjectOrgPill } from '../../src/components/shell';
@@ -45,7 +44,7 @@ const probeModule: RouteModule = {
 };
 
 const registry = createRouteRegistry([probeModule]);
-const AGENT_SOURCE = { agents: [], connections: [], organizations: [] };
+const AGENT_DIRECTORY = { list: async () => [] };
 
 let changeIdentity: ((identity: string) => void) | undefined;
 let routeNow: unknown = undefined;
@@ -276,17 +275,19 @@ describe('the product org module’s availability rule', () => {
   it('offers no 邀请成员 signed out, where the shell used to offer the organisation under a connection that served it', async () => {
     const Product = () => {
       const [state, dispatch] = useReducer(appReducer, createEmptyState());
-      return <AppShell state={state} dispatch={dispatch} agentSeed={AGENT_SOURCE} agentGateway={createLocalAgentGateway(AGENT_SOURCE)} />;
+      return <AppShell state={state} dispatch={dispatch} />;
     };
     render(
-      <GuiCapabilitiesProvider value={{ ...AUTHENTICATED_TEST_CAPABILITIES, account: signedOut, orgSource: served() }}>
+      <GuiCapabilitiesProvider value={{ account: signedOut, agents: AGENT_DIRECTORY, orgSource: served() }}>
         <Product />
       </GuiCapabilitiesProvider>,
     );
     await screen.findByRole('button', { name: '去登录' });
     const sidebar = within(screen.getByRole('navigation', { name: '侧栏' }));
     await userEvent.setup().click(sidebar.getByRole('button', { name: '新建' }));
-    expect(within(screen.getByRole('menu', { name: '新建' })).queryByRole('menuitem', { name: /邀请成员/ })).toBeNull();
+    const menu = within(screen.getByRole('menu', { name: '新建' }));
+    expect(menu.getByRole('menuitem', { name: /^通讯录/ })).toBeInTheDocument();
+    expect(menu.queryByRole('menuitem', { name: /邀请成员/ })).toBeNull();
   });
 });
 

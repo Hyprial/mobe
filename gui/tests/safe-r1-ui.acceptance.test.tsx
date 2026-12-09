@@ -11,6 +11,7 @@ import userEvent from '@testing-library/user-event';
 
 import { afterEach, vi } from 'vitest';
 import { FixtureApp } from '../src/dev/FixtureApp';
+import { createFixtureAccountActions } from '../src/dev/fixtures/fixture-state';
 import { openFromPlus, openPlus, PLUS, type PlusDestination } from './support/shell-navigation';
 import { DevDataSourceNotice } from '../src/dev';
 
@@ -28,7 +29,7 @@ function renderApp(): void {
   render(
     <FixtureApp
       dataMode="fixture"
-      agentSeed={{ agents: [], connections: [], organizations: [] }}
+      capabilities={{ account: createFixtureAccountActions(), agents: { list: async () => [] } }}
     />,
   );
 }
@@ -92,6 +93,7 @@ describe('safe R1 product surface', () => {
     const sidebar = screen.getByRole('navigation', { name: '侧栏' });
     expect(within(sidebar).queryByRole('button', { name: '用户设置' })).not.toBeInTheDocument();
     const menu = await openPlus(user);
+    expect(within(menu).getByRole('menuitem', { name: /^通讯录/ })).toBeInTheDocument();
     expect(within(menu).queryByRole('menuitem', { name: /设置/ })).toBeNull();
     await user.keyboard('{Escape}');
 
@@ -110,7 +112,11 @@ describe('safe R1 product surface', () => {
 
     expectProductSurfaceHasNoPreviewCopy();
 
-    const destinations = Object.keys(PLUS) as PlusDestination[];
+    await openFromPlus(user, 'contacts');
+    expect(screen.getByRole('heading', { level: 1, name: '通讯录' })).toBeInTheDocument();
+    expectProductSurfaceHasNoPreviewCopy();
+
+    const destinations = (Object.keys(PLUS) as PlusDestination[]).filter((destination) => destination !== 'contacts');
     for (const destination of destinations) {
       const menu = await openPlus(user);
       const offered = within(menu).queryByRole('menuitem', { name: PLUS[destination] }) !== null;
