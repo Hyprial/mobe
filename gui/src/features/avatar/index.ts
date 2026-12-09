@@ -23,3 +23,4 @@ export {
   type AvatarPorts,
 } from './impl/data/ports';
 export { useAvatar, useAvatars } from './impl/data/use-avatar';
+export { AVATAR_DECLARED_ERROR_TEXT, avatarFailureMessage } from './impl/data/avatar-errors';

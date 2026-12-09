@@ -43,6 +43,23 @@
  *   文案按本表惯例写出操作结果（操作未执行）；用"不接受"而非"不支持"，因为后者属于
  *   不可用文案词表，check_gui_unavailable_copy 只许该台账收缩。
  * 2026-12-03 A8：三个 harness 命名码合并为两个中性码，名称来自 data.harness。
+ * P2 (2026-12-09) 决策记录：
+ * - 补齐 START_ONLY_ERROR_TEXT 缺失的 10 个 agent.start 声明码文案；措辞避开
+ *   check_gui_unavailable_copy 词表（如「不可用」「不支持」），且 MODEL_CONFIGURATION_INCOMPLETE
+ *   不写按钮名（由页面渲染跳转控件）。
+ * - 新增 7 张方法声明码映射表（CELL_GET / CELL_UPDATE / RENAME / DESTROY / LIST / ADAPTER /
+ *   LIBRARY），均由 SHARED_DECLARED_ERROR_TEXT 展开并叠加方法专属覆盖：
+ *   agent.rename 的 AGENT_ERROR 按契约描述覆写为含「结果未知」；
+ *   agent.destroy(.preview) 的 MODEL_CONFIGURATION_INCOMPLETE 按契约反映清理未确认/结果未知；
+ *   DAEMON_NOT_READY 仅映射在 ADAPTER_DECLARED_ERROR_TEXT 中，不进入 create/stop/start 表。
+ * - 新增 methodFailureMessage(map, error) 统一做单表投影（非 AgentRequestError 或
+ *   dispatch=unknown 一律 UNKNOWN_OUTCOME_TEXT，其余 declaredErrorText → TRANSPORT_ERROR_TEXT →
+ *   通用兜底，保留 SUBMIT_OUTCOME_UNKNOWN 的 operationId 透出）。
+ * - 新增 cellUpdateFailureMessage(error) 在查表前仅特判版本冲突（INVALID_ARGUMENT 且
+ *   data.expected/current 均为正整数），其余 INVALID_ARGUMENT 一律落表文案、不回显 message。
+ *   按 2026-12-09 契约片结论（契约对），职责超长时 daemon 回无 data 的 INVALID_ARGUMENT，
+ *   不按 data.field/maxLength 识别；另导出 RESPONSIBILITY_MAX_LENGTH = 500 与
+ *   RESPONSIBILITY_TOO_LONG_TEXT 供页面在发布前校验。
  */
 
 import { ClientError, DomainError, MethodRefusedError } from '../../../../client';
@@ -237,6 +254,16 @@ const START_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {
   SHARED_CREDENTIAL_CONFLICT: '共享凭据环境冲突，启动未完成。',
   PROVIDER_UNSAFE_PATH: 'provider 原生目录路径不安全，启动未完成。',
   UNSUPPORTED: '本机不支持该 provider 的原生目录形态，启动未执行。',
+  INTERACTIVE_KEY_CONNECTION_UNSUPPORTED: '交互式运行需要本机登录或网关账号，启动未完成。',
+  TERMINAL_STILL_FINISHING: '上一个终端仍在退出，启动未完成。请稍后再试。',
+  TERMINAL_HOST_UNAVAILABLE: '终端宿主未能承接本次启动，启动未完成。请稍后再试或重启 daemon。',
+  TERMINAL_SOCKET_PATH_TOO_LONG: '终端连接路径过长，启动未完成。请缩短 mobe home 的路径。',
+  RESUME_AGENT_RESTORE_FAILED: '无法恢复到原 Agent，启动未完成。',
+  RESUME_SESSION_NOT_FOUND: '要恢复的会话记录不存在或已失效，启动未完成。可改为新建会话。',
+  STRICT_RESUME_FAILED: '进程没有恢复到指定会话，启动未完成。',
+  MODEL_CONFIGURATION_INCOMPLETE: '这个 Agent 还没有选模型，启动未完成。',
+  MODEL_CONFIGURATION_CONFLICT: '模型配置与当前会话冲突，启动未完成。请在成员页签重新选择模型。',
+  MODEL_CONFIGURATION_INVALID: '模型配置无效，启动未完成。请在成员页签重新选择模型。',
 };
 
 export const START_DECLARED_ERROR_TEXT: Readonly<Record<string, string>> = {
@@ -244,6 +271,75 @@ export const START_DECLARED_ERROR_TEXT: Readonly<Record<string, string>> = {
   ...CREATE_ONLY_ERROR_TEXT,
   ...STOP_ONLY_ERROR_TEXT,
   ...START_ONLY_ERROR_TEXT,
+};
+
+const CELL_UPDATE_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {
+  INVALID_ARGUMENT: '参数或 cell 结构未通过校验，修改未执行。',
+  USER_AGENT_IMMUTABLE: '用户 Agent 不允许修改核心结构，本次修改未执行。',
+  ORG_SOURCE_UNREACHABLE: 'OrgFS 已断开，cell 修改未执行。请恢复连接后重试。',
+};
+
+const RENAME_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {
+  AGENT_ERROR: '重命名未正常完成或结果未知；请刷新 Agent 列表核对当前名称。',
+};
+
+const DESTROY_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {
+  PREVIEW_UNKNOWN: '未找到该删除预览，删除未执行。请重新打开删除预览。',
+  PREVIEW_EXPIRED: '删除预览已过期，删除未执行。请重新生成预览后再确认。',
+  PREVIEW_STALE: 'Agent 状态在预览后已变化，删除未执行。请重新生成预览后再确认。',
+  OPERATION_IN_PROGRESS: '该删除操作正在进行，结果未知；请核对 Agent 列表，不要重复提交。',
+  RATE_LIMITED: '删除请求过于频繁，操作未执行。请稍后再试。',
+  SUBMIT_OUTCOME_UNKNOWN: '删除受理结果未知；请核对 Agent 列表。',
+  LIFECYCLE_OPERATION_UNSETTLED: '删除指令已发出但结果未知；请核对 Agent 列表，不要盲目重试。',
+  MODEL_CONFIGURATION_INCOMPLETE: '删除时的模型绑定清理未确认，删除结果未知；请核对 Agent 列表。',
+};
+
+const ADAPTER_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {
+  DAEMON_NOT_READY: '本机平台接入服务未就绪，操作未执行。请稍后刷新重试。',
+  ADAPTER_NOT_FOUND: '未找到该平台接入，操作未完成。请刷新平台接入列表。',
+  ADAPTER_CONFIG_CONFLICT: '平台接入配置已变化，操作未完成。请刷新后重试。',
+  ROUTE_EXISTS: '路由名称已存在，操作未执行。',
+  ROUTE_NOT_FOUND: '未找到该路由，操作未完成。请刷新路由列表。',
+  ROUTE_IN_USE: '该路由仍被引用，操作未执行。请刷新路由列表。',
+  SUBMIT_OUTCOME_UNKNOWN: '路由操作受理结果未知；请刷新路由列表确认状态。',
+};
+
+const LIBRARY_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {
+  DAEMON_UNAVAILABLE: '本机服务当前无法读写资料库状态，读取未完成。请稍后重试。',
+  METHOD_NOT_FOUND: '当前 daemon 没有启用该操作，请求未执行。',
+};
+
+export const CELL_GET_DECLARED_ERROR_TEXT: Readonly<Record<string, string>> = {
+  ...SHARED_DECLARED_ERROR_TEXT,
+};
+
+export const CELL_UPDATE_DECLARED_ERROR_TEXT: Readonly<Record<string, string>> = {
+  ...SHARED_DECLARED_ERROR_TEXT,
+  ...CELL_UPDATE_ONLY_ERROR_TEXT,
+};
+
+export const RENAME_DECLARED_ERROR_TEXT: Readonly<Record<string, string>> = {
+  ...SHARED_DECLARED_ERROR_TEXT,
+  ...RENAME_ONLY_ERROR_TEXT,
+};
+
+export const DESTROY_DECLARED_ERROR_TEXT: Readonly<Record<string, string>> = {
+  ...SHARED_DECLARED_ERROR_TEXT,
+  ...DESTROY_ONLY_ERROR_TEXT,
+};
+
+export const LIST_DECLARED_ERROR_TEXT: Readonly<Record<string, string>> = {
+  ...SHARED_DECLARED_ERROR_TEXT,
+};
+
+export const ADAPTER_DECLARED_ERROR_TEXT: Readonly<Record<string, string>> = {
+  ...SHARED_DECLARED_ERROR_TEXT,
+  ...ADAPTER_ONLY_ERROR_TEXT,
+};
+
+export const LIBRARY_DECLARED_ERROR_TEXT: Readonly<Record<string, string>> = {
+  ...SHARED_DECLARED_ERROR_TEXT,
+  ...LIBRARY_ONLY_ERROR_TEXT,
 };
 
 const TRANSPORT_ERROR_TEXT: Readonly<Record<string, string>> = {
@@ -275,6 +371,72 @@ function declaredErrorText(
     }
   }
   return mapped;
+}
+
+function outcomeUnknownLabelFor(map: Readonly<Record<string, string>>): string {
+  if (map === DESTROY_DECLARED_ERROR_TEXT) {
+    return '删除';
+  }
+  if (map === ADAPTER_DECLARED_ERROR_TEXT) {
+    return '路由操作';
+  }
+  return '操作';
+}
+
+function isPositiveInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0;
+}
+
+/** Project one method failure through its declared error map without inventing certainty. */
+export function methodFailureMessage(
+  map: Readonly<Record<string, string>>,
+  error: unknown,
+  outcomeUnknownLabel = outcomeUnknownLabelFor(map),
+): AgentFailureMessage {
+  if (!(error instanceof AgentRequestError)) {
+    return { tone: 'error', text: UNKNOWN_OUTCOME_TEXT, dispatch: 'unknown' };
+  }
+  if (error.dispatch === 'unknown') {
+    return { tone: 'error', text: UNKNOWN_OUTCOME_TEXT, dispatch: 'unknown' };
+  }
+  const specific =
+    declaredErrorText(error, map, outcomeUnknownLabel) ??
+    TRANSPORT_ERROR_TEXT[error.code];
+  if (specific) {
+    return { tone: 'error', text: specific, dispatch: error.dispatch };
+  }
+  return {
+    tone: 'error',
+    text: `操作未完成（${error.code}）。`,
+    dispatch: error.dispatch,
+  };
+}
+
+export const RESPONSIBILITY_MAX_LENGTH = 500;
+export const RESPONSIBILITY_TOO_LONG_TEXT = `职责最多 ${RESPONSIBILITY_MAX_LENGTH} 个字，发布未执行。`;
+
+/** Project `agent.cell.update` failures, surfacing revision conflict before table fallback. */
+export function cellUpdateFailureMessage(error: unknown): AgentFailureMessage {
+  if (
+    error instanceof AgentRequestError &&
+    error.dispatch !== 'unknown' &&
+    error.code === 'INVALID_ARGUMENT' &&
+    error.data &&
+    typeof error.data === 'object'
+  ) {
+    const data = error.data as {
+      expected?: unknown;
+      current?: unknown;
+    };
+    if (isPositiveInteger(data.expected) && isPositiveInteger(data.current)) {
+      return {
+        tone: 'error',
+        text: `发布失败：cell 已是 r${data.current}。刷新后草稿还在，请重新确认。`,
+        dispatch: error.dispatch,
+      };
+    }
+  }
+  return methodFailureMessage(CELL_UPDATE_DECLARED_ERROR_TEXT, error);
 }
 
 export function agentFailureMessage(error: unknown): AgentFailureMessage {
