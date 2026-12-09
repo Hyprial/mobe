@@ -124,8 +124,9 @@ retaining `upgradeCompleted: true` plus the resolved tag and commit.
    ruling 3, 2026-12-08): it has no `session.register` and keeps no shim for
    it. The old child stays up and logs `METHOD_NOT_FOUND` for its own retired
    session calls on its stderr, its `harness_whoami` is answered with
-   `sessionRegistered: false` under the new daemon epoch, it makes no further
-   current-generation tool call, and `mobe daemon status` lists no interactive
+   `sessionRegistered: false` under the new daemon epoch, it makes no
+   current-generation tool call under the new epoch (its calls to the old
+   daemon before the upgrade do not count), and `mobe daemon status` lists no interactive
    session for it. Members come back through `agent.start`.
 10. Before the session agent starts again, the desired state and
     `mobe daemon status` list no interactive row, and

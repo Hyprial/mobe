@@ -67,7 +67,8 @@
 #   ``daemon contact failed (attempt N) ...: METHOD_NOT_FOUND: <op> refused``
 #   on its own stderr; its ``harness_whoami`` is still answered, with
 #   ``sessionRegistered`` false under the new daemon epoch; it never makes a
-#   current-generation tool call again and no interactive row appears.  The
+#   current-generation tool call under the new epoch (its calls to the old
+#   daemon before the upgrade are not counted) and no interactive row appears.  The
 #   probe records the last non-current whoami answer (booleans and the epoch,
 #   never payload text) so the runner can judge that.  Members come back
 #   through ``agent.start``, as the session agent does here.
@@ -320,7 +321,7 @@ def main(_entry: dict[str, Any], /):
                 f"old-version child registered build={old_version} "
                 f"protocol={old_protocol} alive with a persisted lease",
             )
-            old_tool_calls = _entry['wait_for_new_tool_call'](
+            _entry['wait_for_new_tool_call'](
                 old_channel_ready,
                 0,
                 daemon_epoch=old_epoch,
@@ -638,7 +639,6 @@ def main(_entry: dict[str, Any], /):
                 old_channel_ready,
                 old_channel_log,
                 log_offset=old_channel_log_mark,
-                successful_before=old_tool_calls,
                 daemon_epoch=new_epoch,
                 process=old_channel,
                 stage="old-channel-rejected-on-new-daemon",

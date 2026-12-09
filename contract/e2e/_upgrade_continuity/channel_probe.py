@@ -531,13 +531,14 @@ def _channel_diagnostic(_entry: dict[str, Any], /, path):
     return " ".join(text.replace("\x00", "").split()) or "empty"
 
 
-def wait_for_channel_rejected(_entry: dict[str, Any], /, path, error_log, *, log_offset, successful_before, daemon_epoch, process, stage, timeout):
+def wait_for_channel_rejected(_entry: dict[str, Any], /, path, error_log, *, log_offset, daemon_epoch, process, stage, timeout):
     """Prove the upgraded daemon refuses the held-open old Channel.
 
     The old child must stay up, log at least one METHOD_NOT_FOUND refusal of
     its own daemon calls after ``log_offset``, have its whoami answered with
-    ``sessionRegistered`` false under ``daemon_epoch``, and make no further
-    current-generation tool call.
+    ``sessionRegistered`` false under ``daemon_epoch``, and never record a
+    current-generation tool call under ``daemon_epoch``.  Calls it made
+    against the old daemon before the upgrade are legitimate and not counted.
     """
 
     deadline = _entry['time'].monotonic() + timeout
@@ -553,9 +554,10 @@ def wait_for_channel_rejected(_entry: dict[str, Any], /, path, error_log, *, log
             )
         loaded = _entry['json'].loads(path.read_text(encoding="utf-8"))
         document = loaded if isinstance(loaded, dict) else {}
-        if int(document.get("successfulToolCalls", 0)) > successful_before:
+        if daemon_epoch in (document.get("daemonEpoch"), document.get("channelCurrentEpoch")):
             raise AssertionError(
-                f"old Channel made a current-generation call during {stage}: {document}"
+                f"old Channel made a current-generation call under the upgraded "
+                f"epoch {daemon_epoch} during {stage}: {document}"
             )
         with error_log.open("rb") as stream:
             stream.seek(log_offset)

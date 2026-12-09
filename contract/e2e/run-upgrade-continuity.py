@@ -480,14 +480,13 @@ def wait_for_channel_rejected(
     error_log: Path,
     *,
     log_offset: int,
-    successful_before: int,
     daemon_epoch: str,
     process: subprocess.Popen[bytes],
     stage: str,
     timeout: float = 45.0,
 ) -> dict[str, object]:
     """Prove the upgraded daemon refuses the held-open old Channel."""
-    return _channel_probe_impl.wait_for_channel_rejected({'_channel_diagnostic': _channel_diagnostic, 'json': json, 're': re, 'time': time}, path, error_log, log_offset=log_offset, successful_before=successful_before, daemon_epoch=daemon_epoch, process=process, stage=stage, timeout=timeout)
+    return _channel_probe_impl.wait_for_channel_rejected({'_channel_diagnostic': _channel_diagnostic, 'json': json, 're': re, 'time': time}, path, error_log, log_offset=log_offset, daemon_epoch=daemon_epoch, process=process, stage=stage, timeout=timeout)
 
 
 def init_daemon_identity(init: dict[str, object]) -> dict[str, object]:
