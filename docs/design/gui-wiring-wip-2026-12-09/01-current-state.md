@@ -142,7 +142,7 @@ user.profile.set
 |---|---|---|
 | build / typecheck / module boundaries | PASS | `npm run build`、`npm run check:module-boundaries` |
 | host conformance | 72/72 PASS | 含真实 daemon loopback |
-| GUI unit | 2948 PASS / 16 FAIL | macOS 本机；15 条 `playwright-cache`（缺 `scripts/ci/ci-playwright-cache.sh` 所需环境/已删除的 `gate-gui.yml`）+ 1 条 `agents-declared-errors` |
+| GUI unit | 2948 PASS / 16 FAIL | macOS 本机；15 条 `playwright-cache`（macOS 缺 `dpkg`，且测试引用已删除的 `gate-gui.yml`）+ 1 条 `agents-declared-errors` |
 | acceptance | 27/31 PASS | 4 条失败见下 |
 
 ### 5.2 acceptance 4 条失败

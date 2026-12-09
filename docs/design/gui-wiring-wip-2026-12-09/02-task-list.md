@@ -67,7 +67,7 @@ MODEL_CONFIGURATION_INVALID
 
 | ID | 任务 | 现状 | 完成标准 |
 |---|---|---|---|
-| TST-1 | `playwright-cache` 存量失败 | 本机 macOS 15 条；P3 的 Linux 环境 3 条；测试引用已删除的 `gate-gui.yml` 和本机没有的 `dpkg` | 测试跟随当前 CI 结构（`gate.yml`）或删除失效断言；Linux CI 上 0 失败 |
+| TST-1 | `playwright-cache` 存量失败 | 本机 macOS 15 条（缺 `dpkg` + 测试引用已删除的 `gate-gui.yml`）；P3 PR 的环境 3 条 | 测试跟随当前 CI 结构（`gate.yml`）或删除失效断言；CI 环境 0 失败 |
 | TST-2 | 1:1 chat 验收 stable UID | 测试用 `from: user:<短名>`，daemon 返回 `TARGET_UNRESOLVED` | 用绑定 UID 重写测试；GUI 发送/接收/历史/已读真实通过 |
 | TST-3 | org restore 验收 | 期望两次 restore、旧批次文案；orgfs minimal 后是一次 folder restore + 新文案 | 按当前 `orgfs.restore` 语义重写断言；真实 daemon 通过 |
 | TST-4 | feed 验收 locator | `toSidebar` 点不到稳定的“返回”按钮 | 按新 shell 的 `ShellBackButton`/`data-shell-page` 更新 locator；双尺寸通过 |
