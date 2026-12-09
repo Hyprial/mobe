@@ -1,5 +1,3 @@
-import './impl/styles/agent-settings.css';
-
 export { PlatformsView } from './impl/views/PlatformsView';
 export { usePlatformsController } from './impl/use-platforms-controller';
 export type { PlatformsViewModel, PlatformsActions } from './impl/platforms-view-model';
