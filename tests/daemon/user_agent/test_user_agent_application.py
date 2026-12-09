@@ -132,11 +132,10 @@ def _start_attempts(uri: str) -> list[tuple[str, dict[str, object]]]:
     attempts: list[tuple[str, dict[str, object]]] = []
     for name in (USER_AGENT_NAME, uri):
         attempts += [
-            ("agent.start.preflight", {"name": name, "harness": "codex"}),
             ("agent.create", {"name": name, "existing": "reuse", "harness": "codex"}),
             ("agent.start", {"name": name, "harness": "codex"}),
-            ("lifecycle.start", {"provider": "codex", "name": name, "headless": True,
-                                 "cwd": "/work"}),
+            ("funnel", {"provider": "codex", "name": name, "headless": True,
+                        "cwd": "/work"}),
             ("agent.attach", {"name": name}),
         ]
     return attempts
@@ -147,7 +146,10 @@ def test_no_entrance_binds_a_harness_to_the_user_agent(tmp_path: Path) -> None:
 
     for method, params in _start_attempts(agent.uri):
         with pytest.raises(DaemonRequestError) as raised:
-            app.handle(method, params)
+            if method == "funnel":
+                app._ipc_lifecycle_start("lifecycle.start", params)  # noqa: SLF001
+            else:
+                app.handle(method, params)
         assert raised.value.code in {
             "INVALID_ARGUMENT", "INVALID_AGENT_NAME", "AGENT_EXISTS", "USER_AGENT_IMMUTABLE",
         }, (

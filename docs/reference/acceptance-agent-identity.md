@@ -129,7 +129,7 @@ T-I03 是 docstring 的可执行含义，不是 grep 注释、不只是 `hasattr
 
 | 入口 | D 的已核顺序 | session.register 是否存在 | 用来证明时序的观测点 |
 | --- | --- | --- | --- |
-| managed headless，经 CLI | CLI agent.create → lifecycle.start；saga create/bind → harness.ensure | `LifecycleSpec.session=None` 时不在计划中；不得等待它来证明完成 | CLI创建返回；第二连接读 Agent；launcher.start 进入 barrier；LifecycleMutationCompleted/operation effects |
+| managed headless，经 CLI | CLI agent.start（daemon 内 create → 启动漏斗）；saga create/bind → harness.ensure | `LifecycleSpec.session=None` 时不在计划中；不得等待它来证明完成 | CLI创建返回；第二连接读 Agent；launcher.start 进入 barrier；LifecycleMutationCompleted/operation effects |
 | managed CREATE，直接 daemon/typed lifecycle | `_create_steps` 第一项 agent.create；逐步等回执 | 仅 spec.session 非空才追加；两种输入分别验 | 真实 AgentActor DB commit与完成回执，HarnessRuntimeActor launcher调用，最终effect列表 |
 | CLI-managed TUI：claude/pi/codex | 创建请求返回后 Popen；随后会话接入 | TUI正常接入含 session.register；在进程启动前不可能用该注册当锚点 | CLI RPC/Popen seam和独立DB读取；真实TUI隔离演练确认注册属于同 actor |
 | 外部已运行会话直接接入 | 此次服务接入调用 `_ensure_agent` 补建或更新 | 请求本身是 session.register；可能已有记录，不必发生新增 | 接入前外部进程事实与记录存在性分开；接入接受/绑定前读实体；重复请求/错误身份拒绝 |

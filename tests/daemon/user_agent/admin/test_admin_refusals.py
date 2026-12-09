@@ -28,6 +28,12 @@ left the router and ``scripts/ci/legacy-method-baseline.json``, so the
 legacy-only refused list (``session.register``/``register_guarded``) and the
 five session entries of ``OTHER_NOT_A_TARGET`` left these lists with them;
 the lists stay exact against the current method set.
+
+Decision (S9 layer C/E, 2026-12-09): ``lifecycle.start``,
+``lifecycle.resume.preflight``, ``agent.start.preflight`` and
+``agent.resume.restore`` left the router and the legacy baseline, so they left
+``REFUSED_LEGACY``, ``NAME_GATED`` and ``OTHER_NOT_A_TARGET``; the internal
+start funnel keeps the name gate (``test_session_refusals``).
 """
 
 from __future__ import annotations
@@ -65,11 +71,11 @@ REFUSED_CATALOG = frozenset({
 REFUSED_LEGACY = frozenset({
     "agent.config.rebind", "agent.grant", "agent.migrate.execute",
     "agent.migrate.preflight", "agent.migrate.rollback", "agent.restore-policy",
-    "agent.resume.restore", "agent.unblock",
+    "agent.unblock",
 })
 REVOKES = frozenset({"agent.provider.revoke", "agent.revoke", "agent.secret.revoke"})
 """Allowed on purpose: revocation only removes (``test_revoke_allowed``)."""
-NAME_GATED = frozenset({"agent.create", "agent.start.preflight"})
+NAME_GATED = frozenset({"agent.create"})
 ALLOWED = REVOKES | frozenset({
     "agent.tui.attach",
     "agent.model.status",
@@ -123,7 +129,6 @@ OTHER_NOT_A_TARGET = frozenset({
     "targets", "userKey.sign", "workflow.history.list",
     "workflow.list", "workflow.node.context",
     "autoupdate.trigger", "dispatch.matrix.resolve", "down",
-    "lifecycle.resume.preflight", "lifecycle.start",
     "message.ack", "message.pending.list", "onboarding.firstRun.begin",
     "message.pending.wait", "message.read_body", "message.reply", "message.settle_hint",
     "outbox.prune", "pac.actor.stop", "pac.flag.reset", "pac.flag.set",
@@ -341,7 +346,6 @@ def _attempts(target: str) -> dict[str, dict[str, object]]:
         "agent.migrate.rollback": {"agent": target, "migrationId": "m-1",
                                    "authorizationWindow": {}},
         "agent.restore-policy": {"name": target, "policy": "always"},
-        "agent.resume.restore": {"name": target, "expected": {}, "replacement": {}},
         "agent.unblock": {"name": target},
     }
 

@@ -305,10 +305,6 @@
    "covered": false,
    "reason": "Agent lifecycle, credential and launch surface; S3 adds Agent.cell_id internally only. agent.create/list/get/resolve are recorded as the canary for that change."
   },
-  "agent.resume.restore": {
-   "covered": false,
-   "reason": "Agent lifecycle, credential and launch surface; S3 adds Agent.cell_id internally only. agent.create/list/get/resolve are recorded as the canary for that change."
-  },
   "agent.revoke": {
    "covered": false,
    "reason": "Agent lifecycle, credential and launch surface; S3 adds Agent.cell_id internally only. agent.create/list/get/resolve are recorded as the canary for that change."
@@ -342,10 +338,6 @@
    "reason": "Agent lifecycle, credential and launch surface; S3 adds Agent.cell_id internally only. agent.create/list/get/resolve are recorded as the canary for that change."
   },
   "agent.start": {
-   "covered": false,
-   "reason": "Agent lifecycle, credential and launch surface; S3 adds Agent.cell_id internally only. agent.create/list/get/resolve are recorded as the canary for that change."
-  },
-  "agent.start.preflight": {
    "covered": false,
    "reason": "Agent lifecycle, credential and launch surface; S3 adds Agent.cell_id internally only. agent.create/list/get/resolve are recorded as the canary for that change."
   },
@@ -452,14 +444,6 @@
   "identity.whoami": {
    "covered": false,
    "reason": "Identity binding surface; not touched by S2-S7."
-  },
-  "lifecycle.resume.preflight": {
-   "covered": false,
-   "reason": "Harness launch; needs real harness supervisors; not touched by S2-S7."
-  },
-  "lifecycle.start": {
-   "covered": false,
-   "reason": "Harness launch; needs real harness supervisors; not touched by S2-S7."
   },
   "log.page": {
    "covered": false,

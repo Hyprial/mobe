@@ -3,8 +3,9 @@
 No request binds an interactive session to an actor by registration any more
 (S9-A, 2026-12-08: ``session.register`` and ``session.register_guarded`` were
 deleted with their refusal tests).  A fenced pull or send as the user agent
-therefore has no session to present.  ``lifecycle.*`` starts go through the
-name gate and answer INVALID_ARGUMENT; the worker relay serves only a managed
+therefore has no session to present.  The internal start funnel goes through
+the name gate and answers INVALID_ARGUMENT (S9 layer C/E, 2026-12-09:
+``lifecycle.start`` is deleted from the wire, so the case drives the funnel); the worker relay serves only a managed
 worker's own session, which the user agent never has.
 
 Unfenced claims are outside this file: the sender-authentication rollout
@@ -95,13 +96,21 @@ def test_enforced_sender_authentication_refuses_an_unfenced_user_agent_claim(
         assert _code(app, method, params) == ipc_errors.SENDER_NOT_AUTHENTICATED, method
 
 
-def test_a_lifecycle_start_of_the_user_agent_is_refused_by_the_name_gate(
+def _funnel_code(app, params: dict[str, object]) -> str | None:  # type: ignore[no-untyped-def]
+    try:
+        app._ipc_lifecycle_start("lifecycle.start", params)  # noqa: SLF001
+    except DaemonRequestError as error:
+        return error.code
+    return None
+
+
+def test_a_funnel_start_of_the_user_agent_is_refused_by_the_name_gate(
     tmp_path: Path,
 ) -> None:
     app, agent = _ensured(tmp_path)
 
     answers = {
-        form: _code(app, "lifecycle.start", {"name": actor, "provider": "codex"})
+        form: _funnel_code(app, {"name": actor, "provider": "codex"})
         for form, actor in _spellings(agent).items()
     }
 

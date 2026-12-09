@@ -66,57 +66,13 @@ class _AgentRegistryOpsMixin:
 
     def _handle_agent(self, method: str, params: JsonObject, *, expected_secret_agent=None, resume_token: str | None = None) -> Any:
         target = expected_secret_target(self, method, params, expected_secret_agent)
-        if method in {"agent.create", "agent.start.preflight"}:
+        if method == "agent.create":
             from mobe.core.app.bootstrap.names import require_agent_name_available
             from mobe.core.domain.cells.runtime.agents import refuse_custody_launch
 
             name = self.agents.native_actor(_required_string(params.get("name"), "name"))
             require_agent_name_available(self, name)
             refuse_custody_launch(self.agents.get(name), method, params, owner=self.owner)
-        if method == "agent.resume.restore":
-            name = self.agents.native_actor(
-                _required_string(params.get("name"), "name")
-            )
-            expected = Agent.from_json(params.get("expected"), "expected")
-            requested_replacement = Agent.from_json(
-                params.get("replacement"), "replacement"
-            )
-            if (
-                expected.actor != name
-                or requested_replacement.actor != name
-                or expected.uri != requested_replacement.uri
-                or expected.entity_token != requested_replacement.entity_token
-            ):
-                raise DaemonRequestError(
-                    ipc_errors.INVALID_ARGUMENT,
-                    "guarded resume restore snapshots must name the same Agent incarnation",
-                )
-            with self._interactive_route_effect(expected.uri):
-                guard = self._resume_agent_restore_guards.get(expected.uri)
-                if guard is None or guard[1] != expected:
-                    raise DaemonRequestError(
-                        ipc_errors.RESUME_AGENT_RESTORE_FAILED,
-                        "resume start was refused, but the daemon no longer has the "
-                        "exact agent.create rollback record for this attempt",
-                    )
-                replacement = guard[0]
-                del self._resume_agent_restore_guards[expected.uri]
-                if replacement is None:
-                    raise DaemonRequestError(
-                        ipc_errors.RESUME_AGENT_RESTORE_FAILED,
-                        "resume start was refused after agent.create created a new Agent; "
-                        "automatic removal is not safe, so inspect and retire that Agent "
-                        "explicitly",
-                    )
-                restored = self.agents.compare_and_swap(expected, replacement)
-            if not restored:
-                raise DaemonRequestError(
-                    ipc_errors.RESUME_AGENT_RESTORE_FAILED,
-                    "resume start was refused, but Agent restore was refused because "
-                    "the Agent no longer matched this start attempt; inspect the later "
-                    "Agent write before retrying",
-                )
-            return {"ok": True, "restored": True, "agent": replacement.to_json()}
         if method.startswith("agent.migrate.") or method == "agent.config.rebind":
             return self._handle_agent_migration(method, params)
         if method in ("agent.grant", "agent.revoke", "agent.grants"):
@@ -333,27 +289,6 @@ class _AgentRegistryOpsMixin:
             except AgentError as error:
                 raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(error)) from error
             return {"ok": True, "revoked": revoked}
-        if method == "agent.start.preflight":
-            agent = self.agents.get(name)
-            if agent is None:
-                raise DaemonRequestError(
-                    ipc_errors.AGENT_NOT_FOUND,
-                    f"no agent named {name!r} on this machine",
-                )
-            harness = _required_string(params.get("harness"), "harness")
-            self._effective_harness_args(
-                agent.actor, harness, (),
-                ignore_stored=params.get("ignoreStoredHarnessArgs") is True,
-            )
-            runtime = str(params.get("runtime") or RUNTIME_HEADLESS)
-            with self._interactive_route_effect(agent.uri):
-                self._refuse_if_running(
-                    agent.uri, harness=harness, runtime=runtime
-                )
-            return {
-                "ok": True,
-                "agent": self._agent_status_json(agent),
-            }
         if method == "agent.create":
             # Decision A5: the one creation path. `mobe agent create` calls it
             # directly; `mobe agent start` calls it first and only then launches a
@@ -453,12 +388,6 @@ class _AgentRegistryOpsMixin:
                         ),
                         model=_optional_string_param(params.get("model"), "model"),
                     )
-                    if resume_token is None and params.get("includeResumeSnapshot") is True:
-                        assert agent is not None
-                        self._resume_agent_restore_guards[agent.uri] = (
-                            resume_before,
-                            agent,
-                        )
                 assert agent is not None
                 if effective_cwd == self._agent_session_domains.agent.resolve_workspace_path(agent.actor) and (
                     harness_name == "pi" or not Path(effective_cwd).exists()

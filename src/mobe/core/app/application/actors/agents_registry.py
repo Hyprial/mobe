@@ -552,8 +552,8 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         is then ``mobe agent stop`` followed by ``mobe agent start``, and A9 reports the
         previous harness and session id on the way back up.
 
-        ``refuse_runtimes`` narrows which incumbents object. ``lifecycle.start``
-        objects to any of them.
+        ``refuse_runtimes`` narrows which incumbents object. The start funnel
+        behind ``agent.start`` objects to any of them.
         """
 
         name = self._agent_name_for(actor)

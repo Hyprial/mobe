@@ -294,9 +294,9 @@ frame as opaque bytes. The full encoded request remains capped at 256 KiB.
 
 - **投递/会话核心**:`message.send`、`message.reply`、`message.status`、`message.ack`、`message.pending.list`、`message.pending.wait`、`outbox.list`、`outbox.prune`、`session.register`、`session.refresh`、`session.heartbeat`、`session.unregister`(后四个即 §4 channel protocol 的载体)。
 - **发现/状态**:`ping`、`ps`、`targets`、`hosts`、`top.snapshot`、`identity.whoami`。`ping` 是阶段①的轻量就绪探测(只回进程内已有字段,不碰 desired state/actor/lark);restore 完成前它是唯一随时放行的读方法——重型方法在闸门未开时立即收到 `DAEMON_RESTORING`,不在 listen backlog 里排队(`shutdown` 同属放行集,保证恢复卡死时仍可停)。
-- **外围管理**:`org.publish`/`org.fetch`、`routine.*`、`workflow.*`、`progress.list`、`lifecycle.start`、`down`、`transfer.*`、`adapter.*`、`agent.*`(二级分发)、`upgrade.steps.status`/`upgrade.steps.run`(daemon upgrade/doctor --fix 的共享步骤面)、`shutdown`。已确认无状态且无调用方的 IRC `channel.list/join/part` 空壳随 codec 一并删除。
+- **外围管理**:`org.publish`/`org.fetch`、`routine.*`、`workflow.*`、`progress.list`、`down`、`transfer.*`、`adapter.*`、`agent.*`(二级分发)、`upgrade.steps.status`/`upgrade.steps.run`(daemon upgrade/doctor --fix 的共享步骤面)、`shutdown`。已确认无状态且无调用方的 IRC `channel.list/join/part` 空壳随 codec 一并删除。
 
-**一处值得记录的显式兼容性决策**:`lifecycle.start` 的注释(`application.py:3013-3014`)说明其参数键在 wire 上刻意保留 `"provider"` 这个名字,为的是让新旧 CLI/daemon 组合在双向都能兼容——**这是当前代码里唯一一处显式为"跨版本兼容"写注释的地方**,应该被当成正例:字段名一旦上线,即使内部换了叫法(比如从 provider 改叫 harness),wire 上的 key 名不跟着动,除非走 §5 的破坏性变更流程。
+**一处值得记录的显式兼容性决策(历史)**:已删除的 wire 方法 `lifecycle.start`(受管启动现只经 `agent.start`)曾在注释里说明其参数键在 wire 上刻意保留 `"provider"` 这个名字,为的是让新旧 CLI/daemon 组合在双向都能兼容,应该被当成正例:字段名一旦上线,即使内部换了叫法(比如从 provider 改叫 harness),wire 上的 key 名不跟着动,除非走 §5 的破坏性变更流程。
 
 ### 3.6 版本协商
 

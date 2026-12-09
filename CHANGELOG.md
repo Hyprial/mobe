@@ -658,6 +658,7 @@ All notable changes to mobe are documented here.
 - `ps` 的 `interactiveSessions` 保留键、位置与类型，恒为 `[]`；`daemon.ipcStats.sessionActor` 与 `sessionPersistenceIo` 恒为零值，desired-state IO 的其余通道计入 `ipcStats.runtime`；恢复摘要的 `missing_interactive` 恒为空。
 - 成员重新启动后，旧 launch 的会话引用返回 `SESSION_SUPERSEDED`，旧载体不再重试；从未签发的引用仍为 `STALE_SESSION`。没有新增或删除错误码。
 - Claude 交互成员的 `PERMISSION_SET` 由不支持改为经启动参数的降级支持：没有确认握手，`allow` 表示 TUI 不再询问而非上限，策略变化要重启 TUI。
+- `agent.start` 声明模型网关拒绝准入时早已产生的 `SERVICE_UNAVAILABLE`（`phase: admission`、`reason: gateway-unavailable`）与 `TARGET_NOT_FOUND`（`reason: model-not-found`）：此前只有已删的 `lifecycle.start` 原样返回，`agent.start` 把它们报成 `DAEMON_ERROR`。没有新增或删除错误码，`contract/daemon-request/openapi.json` 已重生。
 - daemon: 受管无界面 claude worker 不再被内置规则禁止执行 `mobe agent stop`（`WORKER_CLI_DENY_TOOLS` 去掉该项；
   `agent destroy`、`daemon`、`init`、`org`、`daemon upgrade` 等其余禁令不变）。依据 Allen 2026-11-04 18:08 的裁定
   （经 hq-manager 转述、hr-steward 转达；Allen 18:06 亦说明 2026-10-17 裁定的 "infra controlled window" 指的是
@@ -732,7 +733,7 @@ All notable changes to mobe are documented here.
   以 StoreError（invalid document id）明确报错，而不是把文档当作不存在。
 
 ### Removed
-- 旧交互会话子系统（S9，owner 2026-12-09 逐项批准）。交互 agent 只由 daemon 以成员终端启动。删除 `session.register`、`session.register_guarded`、`session.unregister`、`session.heartbeat`、`session.refresh`、`session.turn.started`、`session.turn.ended`、已发布的 `session.turn.refresh`（载体改用成员私有的 `agent.member.turn.refresh`，`contract/daemon-request/openapi.json` 已重生）与 `agent.runtime-launch.{acquire,custody,release}`，调用返回 `METHOD_NOT_FOUND`，不留垫片。Claude Channel、Pi 扩展与交互 Codex 载体只剩成员模式。CLI 的三个交互前台启动器与 `materialize_agent_secret_environment` 删除（现行授权读取路径的核对缺口见 KP-239）。`interactive_sessions` 与 `pending_session_agent_effects` 两张表、SessionActor 与升级桥 `_import_legacy_session_agents` 删除，KP-238 随之关闭。无迁移代码，见[迁移说明](docs/guides/migration-interactive-sessions-retired.md)。
+- 旧交互会话子系统（S9，owner 2026-12-09 逐项批准）。交互 agent 只由 daemon 以成员终端启动。删除 `session.register`、`session.register_guarded`、`session.unregister`、`session.heartbeat`、`session.refresh`、`session.turn.started`、`session.turn.ended`、已发布的 `session.turn.refresh`（载体改用成员私有的 `agent.member.turn.refresh`，`contract/daemon-request/openapi.json` 已重生）、`agent.runtime-launch.{acquire,custody,release}` 与冻结的启动方法 `lifecycle.start`、`lifecycle.resume.preflight`、`agent.start.preflight`、`agent.resume.restore`（受管启动只经 `agent.start`），调用返回 `METHOD_NOT_FOUND`，不留垫片。交互转无界面的就地切换（`replaceInteractive` 及其 PID/出生栅栏与补偿）删除，换模式先 `mobe agent stop` 再 `mobe agent start --resume`。Claude Channel、Pi 扩展与交互 Codex 载体只剩成员模式。CLI 的三个交互前台启动器与 `materialize_agent_secret_environment` 删除（现行授权读取路径的核对缺口见 KP-239）。`interactive_sessions` 与 `pending_session_agent_effects` 两张表、SessionActor 与升级桥 `_import_legacy_session_agents` 删除，KP-238 随之关闭。无迁移代码，见[迁移说明](docs/guides/migration-interactive-sessions-retired.md)。
 - 移除 Kernel 的五个 PAC dispatch Python 导出及旧 `operation_key` pickle 定义路径。外部 Python 使用方见 [迁移指南](docs/guides/migration-kernel-pac-dispatch-vocabulary.md)。
 - ⚠️ **破坏性变更**：整条删除 `agent host-invite`（owner 裁定 2026-11-21：不再使用；
   teleport 只允许同一用户的 host 之间迁移）。删除 CLI 命令 `mobe agent host-invite`、

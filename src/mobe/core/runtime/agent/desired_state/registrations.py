@@ -94,7 +94,7 @@ class _DesiredStateRegistrationsMixin:
 
         This is deliberately NOT ``upsert_harness``: it rewrites only the
         ``sessionRef`` key of harnesses still present in desired state, so a
-        concurrent operator edit (args/cwd via ``lifecycle.start``, which
+        concurrent operator edit (args/cwd via ``agent.start``, which
         replaces the whole spec and thereby clears the ref) can never be
         clobbered by a stale runtime observation.  Harnesses absent from
         desired state are ignored -- a removed worker keeps no residue.

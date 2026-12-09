@@ -11,8 +11,14 @@ Decision record (A8, 2026-12-03; owner approved)
   is the one place that knows both the code and the harness.  The survival
   check therefore expects ``{"harness": ...}`` for exactly these two codes on the
   registry and IPC entries of ``agent.start``, and still expects no data for
-  every other code.  The ``lifecycle.start`` entry keeps the bare code: that
-  method does not declare the two codes and attaches no harness.
+  every other code.  The internal start funnel keeps the bare code: it declares
+  nothing and attaches no harness.
+
+Decision record (S9 layer C/E, 2026-12-09)
+- ``lifecycle.start`` and the ``replaceInteractive`` switch are gone from the
+  wire.  The survival check drives the internal funnel
+  ``_ipc_lifecycle_start`` in their place, and the switch-compensation test is
+  deleted with ``_compensate_replace``.
 """
 
 from __future__ import annotations
@@ -280,22 +286,6 @@ def test_unconfirmed_start_leaves_activity_unknown(app, pinned_binary, lifecycle
     assert agent['lastActiveAtMs'] is None
 
 
-def test_switch_compensation_releases_the_managed_agent_binding(app, pinned_binary, lifecycle_host, tmp_path):
-    from tests.daemon.harnesses.actors.authority.support import _Launcher
-
-    lifecycle_host(_Launcher().start)
-    started = app.handle('agent.start', {'name': 'foo', 'harness': 'pi', 'mode': 'headless', 'cwd': str(tmp_path)})
-    assert started['running']
-    uri = app.agents.require('foo').uri
-    spec, = app.desired_state.load().harnesses
-    assert app._agent_liveness.binding(uri).harness == spec.harness == 'pi'
-
-    app._compensate_replace(uri, spec)
-
-    assert app._agent_liveness.binding(uri) is None
-    assert app.desired_state.load().harnesses == ()
-
-
 def _change_harness_after_exit(app, launcher, tmp_path, *, replacement_ready=True):
     from tests.daemon.harnesses.actors.authority.support import WAIT_TIMEOUT_SECONDS, _wait_for
     from tests.identity.agents.registry.entity.support import StubPresence
@@ -490,7 +480,7 @@ def _assert_start_survives(app, error_code: str) -> None:
 
     app._lifecycle_manager = _TerminalManager(error_code)
     with pytest.raises(Exception) as legacy:
-        app.handle(
+        app._ipc_lifecycle_start(
             "lifecycle.start",
             {
                 "provider": "claude",
@@ -501,10 +491,10 @@ def _assert_start_survives(app, error_code: str) -> None:
             },
         )
     assert getattr(legacy.value, "code", None) == error_code, (
-        f"legacy lifecycle.start erased {error_code}: {legacy.value}"
+        f"the start funnel erased {error_code}: {legacy.value}"
     )
     assert getattr(legacy.value, "data", None) is None, (
-        f"lifecycle.start does not declare {error_code} and attaches no data: {legacy.value}"
+        f"the start funnel attaches no data to {error_code}: {legacy.value}"
     )
 
     app._lifecycle_manager = _TerminalManager(error_code)

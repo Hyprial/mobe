@@ -215,6 +215,7 @@ def test_routine_coordinator_uses_shared_matrix_resolver(monkeypatch) -> None:
         "actor": "agent:test:isolated:coordinator",
         "operation": params["operationId"],
     }
+    app._ipc_lifecycle_start = app.handle
     result = app._ensure_routine_coordinator(
         {
             "name": "selfdrive",

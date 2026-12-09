@@ -5,8 +5,9 @@ S9 删除了此前由 harness 自己向 daemon 登记的旧交互会话子系统
 设计见 [hc 终端后端实施计划 S9](../design/hc-terminal-backend-plan-2026-11-27.md)。
 没有迁移代码（owner 原则：迁移只写成给 agent 的文档）；按下面的说明处理。
 
-本文随 S9 各层更新：目前写入的是已并入的 A（旧 `session.*` 方法）、D（CLI 前台启动器与
-`agent.runtime-launch.*`）、F（会话表）与 G（Claude 交互的工具策略）。B、C、E、H 并入时在本文补记。
+本文随 S9 各层更新：目前写入的是已并入的 A（旧 `session.*` 方法）、B（`session.turn.refresh`）、
+C 与 E（冻结的启动方法与交互转无界面的就地切换）、D（CLI 前台启动器与 `agent.runtime-launch.*`）、
+F（会话表）与 G（Claude 交互的工具策略）。H 并入时在本文补记。
 
 ## 1. 升级前必须做的事
 
@@ -53,6 +54,14 @@ S9 删除了此前由 harness 自己向 daemon 登记的旧交互会话子系统
 - **`agent.runtime-launch.{acquire,custody,release}`（D）**：删除。它们是
   `materialize_agent_secret_environment` 的唯一调用者，该函数一并删除；交互成员经授权读取
   agent 库，现行读取路径不核对写入事件与指纹，见 `KP-239`。
+- **冻结的启动方法（C）**：`lifecycle.start`、`lifecycle.resume.preflight`、`agent.start.preflight`、
+  `agent.resume.restore` 删除，不留别名；这些方法从未在 `contract/daemon-request/openapi.json` 中。
+  受管启动只经 `agent.start`（`mobe agent start`），继续某次会话用 `--resume`；daemon 内部仍有一个
+  启动漏斗，供 `agent.start`、routine 协调与成员交接共用，不经 wire 暴露。
+- **交互转无界面的就地切换（E）**：`replaceInteractive` 只经 `lifecycle.start` 到达 daemon，随之删除
+  切换分支、交互承载的 PID/出生栅栏与失败补偿；`agent.binding.replaced` 事件不再产生，
+  `INTERACTIVE_CARRIER_STOP_FAILED` 仍登记但不再由现行产品产出。CLI 的 `--replace-interactive`
+  早已以 `INVALID_ARGUMENT` 拒绝，不变。
 - **会话表（F）**：`interactive_sessions`、`pending_session_agent_effects`、
   `InteractiveSession`、`desired_state/sessions.py`、SessionActor 包与升级桥
   `_import_legacy_session_agents`。
@@ -61,7 +70,9 @@ S9 删除了此前由 harness 自己向 daemon 登记的旧交互会话子系统
 
 | 调用或输出 | 结果 |
 |---|---|
-| 上面 7 个 `session.*` 方法、`session.turn.refresh`、`agent.runtime-launch.{acquire,custody,release}` | `METHOD_NOT_FOUND`（unknown daemon method） |
+| 上面 7 个 `session.*` 方法、`session.turn.refresh`、`agent.runtime-launch.{acquire,custody,release}`、`lifecycle.start`、`lifecycle.resume.preflight`、`agent.start.preflight`、`agent.resume.restore` | `METHOD_NOT_FOUND`（unknown daemon method） |
+| `mobe agent start … --replace-interactive` | `INVALID_ARGUMENT`（CLI 早已拒绝，不变） |
+| `agent.start` 遇模型网关拒绝准入 | `SERVICE_UNAVAILABLE`（`reason: gateway-unavailable`）或 `TARGET_NOT_FOUND`（`reason: model-not-found`），`phase: admission`；此前 `agent.start` 报 `DAEMON_ERROR`，只有已删的 `lifecycle.start` 返回这两个码 |
 | 升级前启动、仍在运行的旧 Claude Channel 连上新 daemon | 心跳与登记都得到 `METHOD_NOT_FOUND`；它不再代表该 agent。成员经 `mobe agent start <harness> --name <名>` 重新起（E2E-010 钉住） |
 | 成员重新启动后，旧 launch 留下的会话引用 | `SESSION_SUPERSEDED`，旧载体就此停止重试；从未签发过的引用仍为 `STALE_SESSION`，未重新启动的停止成员的引用仍为 `STALE_SESSION` |
 | `mobe ps --json` 的 `interactiveSessions` | 键、位置、类型不变，恒为 `[]` |
@@ -89,4 +100,6 @@ S9 删除了此前由 harness 自己向 daemon 登记的旧交互会话子系统
 | harness 启动后自己 `session.register` / `heartbeat` | daemon 以成员终端启动交互 agent：`mobe agent start <harness> --name <名>`；继续某次会话用 `--resume <sessionRef>` |
 | 载体 `session.turn.*` 上报 turn 边界与当前 turn（`session.turn.refresh`） | 成员私有上报入口 `agent.member.turn.*`（见 `contract/daemon-lifecycle/interactive-turn-refresh.md`） |
 | 从 `ps` 的 `interactiveSessions` 看交互 agent | `mobe agent list` |
+| 直接调用 `lifecycle.start`（含 `sessionRef`）或先 `lifecycle.resume.preflight` | `agent.start`（`mobe agent start <harness> --name <名> [--resume <sessionRef>]`），一次请求内完成创建、校验与启动 |
+| 交互转无界面：`--resume <sid> --replace-interactive` | 先 `mobe agent stop <名>`，再 `mobe agent start <harness> --name <名> --headless --resume <sid> --cwd <原 cwd>`；无界面转交互同理 |
 | 交互启动由 CLI 注入 agent 库的全部 secret | 交互成员经授权读取 agent 库；交互启动不接受 grant 与注入 key（`INTERACTIVE_KEY_CONNECTION_UNSUPPORTED`） |

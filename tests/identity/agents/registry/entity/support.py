@@ -274,7 +274,9 @@ def official_uri(app: DaemonApplication, name: str = "foo") -> str:
 
 
 def start_headless(app: DaemonApplication, harness: str, name: str) -> dict[str, Any]:
-    return app.handle(
+    """Launch ``name`` headless through the daemon's internal start funnel."""
+
+    return app._ipc_lifecycle_start(  # noqa: SLF001
         "lifecycle.start",
         {"provider": harness, "name": name, "headless": True, "cwd": "/work"},
     )

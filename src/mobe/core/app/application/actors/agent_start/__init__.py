@@ -42,8 +42,9 @@ that declares these codes.  The lifecycle result carries a bare code, so
 this orchestration is the one place that knows both the code and the
 requested harness; both exits (the explicit Pi approval refusal and a
 refusal from ``_ipc_lifecycle_start``) go through ``_with_harness``.
-``lifecycle.start`` itself attaches nothing: it is shared with other
-callers and declares neither code.
+The internal ``_ipc_lifecycle_start`` funnel itself attaches nothing: it is
+shared with the routine coordinator and member handover and declares neither
+code.
 
 2026-12-03 S4 (hc-intg): the create and lifecycle authorities run under one
 request through ``orchestrator.start_member``.  The A8 wrapper for the

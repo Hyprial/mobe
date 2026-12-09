@@ -411,7 +411,7 @@ class _RoutinesMixin:
             except (RuntimeError, ValueError) as error:
                 raise DaemonRequestError("ROUTINE_COORDINATOR_UNAVAILABLE", str(error)) from error
             launch = {"harness": choice.harness, "model": choice.model, "provider": choice.provider}
-        launched = self.handle("lifecycle.start", {
+        launched = self._ipc_lifecycle_start("lifecycle.start", {
             "provider": launch["harness"], "name": actor_name, "headless": True,
             "nickname": marker, "model": launch.get("model"),
             **({"modelProvider": launch["provider"]} if launch.get("provider") is not None else {}),

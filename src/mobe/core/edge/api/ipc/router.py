@@ -83,7 +83,6 @@ _IPC_STATS_METHODS = frozenset(
         "agent.readiness",
         "agent.rename",
         "agent.resolve",
-        "agent.resume.restore",
         "agent.restore-policy",
         "agent.restore-threshold",
         "agent.provider.login",
@@ -95,7 +94,6 @@ _IPC_STATS_METHODS = frozenset(
         # Spelled split exactly like its dispatch site (term lint).
         "agent.secret." + "provider-write",
         "agent.secret.revoke",
-        "agent.start.preflight",
         "agent.unblock",
         "autoupdate.status",
         "autoupdate.trigger",
@@ -106,8 +104,6 @@ _IPC_STATS_METHODS = frozenset(
         "identity.whoami",
         "identity.users.list",
         "identity.users.add",
-        "lifecycle.start",
-        "lifecycle.resume.preflight",
         "management.adapter.remove",
         "message.ack",
         "message.history",
@@ -432,11 +428,6 @@ class _IpcDispatchMixin:
             return self._ipc_message_settle_hint(method, params, _trusted_message_origin=_trusted_message_origin)
         if method == "outbox.prune":
             return self._ipc_outbox_prune(params)
-        if method in {
-            "lifecycle.start",
-            "lifecycle.resume.preflight",
-        }:
-            return self._ipc_lifecycle_start(method, params)
         if method == "down":
             return self._ipc_down(params)
         if method.startswith("agent.") and method not in METHOD_REGISTRY:

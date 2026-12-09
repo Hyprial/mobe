@@ -9,9 +9,14 @@ and reseed cases put ``foo`` online as a member (``bring_member_online`` with
 ``live=True``, the same Agent bind that records the clue); the reseed case
 probes an interactive bind through ``_bind_agent``, the running-incumbent
 guard the deleted registration went through, which refuses before any home
-preparation (a damaged home answers AGENT_ERROR from ``lifecycle.start``
+preparation (a damaged home answers AGENT_ERROR from the start funnel
 first).  The carrier-heartbeat case pinned ``session.heartbeat``
 and was deleted with it.
+
+Decision (S9 layer C/E, 2026-12-09): ``lifecycle.start`` and its
+``replaceInteractive`` switch are deleted, so the resume-ref refusal of the
+switch is deleted too.  The remaining starts drive the internal funnel through
+``start_headless``.
 """
 
 from __future__ import annotations
@@ -62,25 +67,6 @@ def test_a_live_binding_is_reported_and_a_dead_one_is_not(tmp_path: Path) -> Non
     liveness.bind(URI, harness="claude", runtime="interactive", session_id="s1")
     assert liveness.verdict(URI) is False
     assert liveness.live_binding(URI) is None
-
-
-def test_replace_interactive_requires_a_resume_ref(
-    tmp_path: Path,
-) -> None:
-    app = application(tmp_path)
-    bring_member_online(app, "foo", "session-1", live=True)
-    with pytest.raises(DaemonRequestError) as raised:
-        app.handle(
-            "lifecycle.start",
-            {
-                "provider": "pi",
-                "name": "foo",
-                "headless": True,
-                "cwd": "/work",
-                "replaceInteractive": True,
-            },
-        )
-    assert raised.value.code == "INVALID_ARGUMENT"
 
 
 def test_a_managed_start_preserves_the_learned_session_ref(tmp_path: Path) -> None:

@@ -149,7 +149,7 @@ def test_rebind_repairs_malformed_c_real_headless_start_and_exact_rollback(
         "cwd": str(home / "workspace"),
     }
     with pytest.raises(DaemonRequestError) as failed:
-        app.handle("lifecycle.start", start)
+        app._ipc_lifecycle_start("lifecycle.start", start)  # noqa: SLF001
     assert failed.value.code == "AGENT_HOME_ACCESS_FAILED"
     agent_before = app.agents.require("manager")
 
@@ -182,7 +182,7 @@ def test_rebind_repairs_malformed_c_real_headless_start_and_exact_rollback(
     )
     assert app._agent_registry.home_receipt("manager") == receipt_before
 
-    started = app.handle("lifecycle.start", start)
+    started = app._ipc_lifecycle_start("lifecycle.start", start)  # noqa: SLF001
     assert started["ok"] is True
     assert len(_StubPiProcess.instances) == 1
     context = _StubPiProcess.instances[0].worker_channel.runtime_context

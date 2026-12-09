@@ -30,7 +30,6 @@ from mobe.core.edge.adapters.transport.network.routing.session_route_coordinator
 )
 from mobe.core.edge.adapters.platform.lark.outbound.gateway import GatewayIoAuthority
 from mobe.core.app.autoupdate.actor import AutoUpdateAuthority as InProcessAutoUpdateScheduler
-from mobe.identity import Agent
 from mobe.identity import (
     BlockingFailureAuthority,
     RestorePolicyAuthority,
@@ -516,9 +515,6 @@ class DaemonApplication(
         self._interactive_route_lock = threading.RLock()
         self._interactive_route_effect_gates: dict[
             str, _InteractiveRouteEffectGate
-        ] = {}
-        self._resume_agent_restore_guards: dict[
-            str, tuple[Agent | None, Agent]
         ] = {}
         self._clock: Callable[[], float] = time.monotonic
         self._maintenance_scheduler = create_generation_scheduler()

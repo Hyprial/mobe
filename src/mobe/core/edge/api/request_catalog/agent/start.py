@@ -9,10 +9,18 @@ Decision record (A8, 2026-12-03; owner approved)
   (``lastError`` and ``harness``) while every other launch code keeps the bare
   ``_START_ERROR_DATA``.  The old names have no compatibility alias.
 - ``agent.start`` is the only method that declares the two codes.  The
-  lifecycle result carries a bare code, and ``lifecycle.start`` is shared with
-  other callers, so the ``agent.start`` orchestration attaches the harness
+  lifecycle result carries a bare code, and the internal start funnel is shared
+  with other callers, so the ``agent.start`` orchestration attaches the harness
   (``_with_harness`` in ``application/actors/agent_start``); nothing here
   depends on where it is attached.
+
+Decision record (S9 layer C/E, 2026-12-09)
+- A gateway-bound launch refuses in ``prepare_launch`` with
+  ``SERVICE_UNAVAILABLE`` (gateway-unavailable) or ``TARGET_NOT_FOUND``
+  (model-not-found), both in phase ``admission``.  Only the deleted
+  ``lifecycle.start`` surfaced them; ``agent.start`` answered
+  ``DAEMON_ERROR`` for an undeclared code, so both are declared here with
+  their closed phase/reason data.
 
 Decision record (implB3, 2026-11-02; revB2 REJECT @ dd52727e49)
 - The start declaration moved out of ``lifecycle.py`` because the forward
@@ -372,6 +380,21 @@ def _model_launch_errors() -> tuple[MethodError, ...]:
         for code, (phase, reasons) in MODEL_START_FAILURES.items())
 
 
+_GATEWAY_LAUNCH_FAILURES = {
+    ipc_errors.SERVICE_UNAVAILABLE: "gateway-unavailable",
+    ipc_errors.TARGET_NOT_FOUND: "model-not-found",
+}
+
+
+def _gateway_launch_errors() -> tuple[MethodError, ...]:
+    return tuple(MethodError(code, data_schema={
+        "type": "object", "additionalProperties": False,
+        "properties": {"phase": {"const": "admission"}, "reason": {"const": reason}},
+        "dependentRequired": {"phase": ["reason"], "reason": ["phase"]},
+    }, description="The model gateway refused admission of this gateway-bound launch; nothing started.")
+        for code, reason in _GATEWAY_LAUNCH_FAILURES.items())
+
+
 _START_ERRORS = _WRITE_ERRORS + (
     MethodError(
         ipc_errors.HARNESS_BINARY_MISSING,
@@ -418,6 +441,7 @@ _START_ERRORS = _WRITE_ERRORS + (
     *_start_lifecycle_errors(),
     *_start_launch_errors(),
     *_model_launch_errors(),
+    *_gateway_launch_errors(),
 )
 
 def _with_restore_error(error: MethodError) -> MethodError:

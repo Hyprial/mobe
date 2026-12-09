@@ -27,7 +27,7 @@
 #   and refuses the user agent in its handler, after that check,
 #   so a caller refused for authorization on an ordinary agent is refused the
 #   same way on the user agent.
-# - ``agent.create`` and ``agent.start.preflight`` take
+# - ``agent.create`` takes
 #   the reserved name as input: the name gate (``bootstrap.names``) refuses it
 #   with INVALID_ARGUMENT, as for any other unusable name.
 # - Rows of the status producer behind ``agent.list``/``agent.get`` carry two
@@ -93,7 +93,6 @@ LEGACY_TARGET_PARAMS: Mapping[str, str] = {
     "agent.migrate.preflight": "agent",
     "agent.migrate.rollback": "agent",
     "agent.restore-policy": "name",
-    "agent.resume.restore": "name",
     "agent.unblock": "name",
 }
 """Legacy router methods refused for the user agent, and the param naming it."""

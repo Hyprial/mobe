@@ -138,7 +138,7 @@ def test_lifecycle_route_registration_keys_on_the_id_uri(started) -> None:
 
     lifecycle = app._lifecycle_spec(spec)
     assert lifecycle.actor == lifecycle.route.route_id == id_uri
-    app.handle("lifecycle.start", spec.to_json())
+    app._ipc_lifecycle_start("lifecycle.start", spec.to_json())  # noqa: SLF001
 
     keys = KeySpace()
     assert delivery.actors == [id_uri]
