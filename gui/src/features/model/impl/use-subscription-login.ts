@@ -6,6 +6,11 @@
  * - Cancel stops the chain first and then asks the daemon once. Unmounting during a running login sends one
  *   cancel and does not wait for it.
  * - The callback address is taken from its field by the view (read, then cleared) and is never kept in state.
+ * - A failed poll is read, not counted blindly (critic-509 M3, 2026-12-09): MODEL_AUTH_UNAVAILABLE ends the login
+ *   as failed with its own sentence; a runtime refusal stops the chain on `stalled` and toasts through
+ *   onRefused; anything else counts towards the stall.
+ * - A callback whose outcome is unknown ends the dialog through onUnknown, which latches the page, and stops the
+ *   chain without cancelling, since the login may have gone through.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { methodRefusal } from '../../../client';
@@ -94,8 +99,18 @@ export function useSubscriptionLogin(api: ProviderAccountsApi, handlers: LoginHa
         if (applyFlow(flow, provider)) return;
         timer.current = setTimeout(() => poll(provider, mine), POLL_INTERVAL_MS);
       },
-      () => {
+      (error: unknown) => {
         if (mine !== generation.current) return;
+        const failure = asFailure(error, 'poll');
+        if (methodRefusal(failure)) {
+          update((current) => ({ ...current, phase: 'stalled' }));
+          handlersRef.current.onRefused(failure);
+          return;
+        }
+        if (failure.code === 'MODEL_AUTH_UNAVAILABLE') {
+          update((current) => ({ ...current, phase: 'failed', error: failureCopy(failure).text }));
+          return;
+        }
         failures.current += 1;
         if (failures.current >= STALL_AFTER) {
           update((current) => ({ ...current, phase: 'stalled' }));
@@ -184,7 +199,16 @@ export function useSubscriptionLogin(api: ProviderAccountsApi, handlers: LoginHa
           handlersRef.current.onRefused(failure);
           return;
         }
-        update((current) => ({ ...current, callbackBusy: false, callbackError: failureCopy(failure).text }));
+        const copy = failureCopy(failure);
+        if (copy.kind === 'unknown') {
+          stopChain();
+          operation.current = null;
+          phaseRef.current = null;
+          setLogin(null);
+          handlersRef.current.onUnknown();
+          return;
+        }
+        update((current) => ({ ...current, callbackBusy: false, callbackError: copy.text }));
       },
     );
   }, [applyFlow, login, stopChain, update]);

@@ -12,7 +12,7 @@ import {
   type LoginFlow,
   type ProviderAccountsApi,
 } from '../../../src/features/model';
-import { renderWithNotifications } from '../../support/notify-harness';
+import { expectUnavailableToast, renderWithNotifications } from '../../support/notify-harness';
 
 function Page({ api }: { readonly api: ProviderAccountsApi }) {
   const { model, actions } = useProviderKeysController(api);
@@ -128,6 +128,42 @@ describe('subscription login', () => {
     const dialog = await startLogin(fakeApi({ beginLogin: vi.fn(() => new Promise<LoginFlow>(() => undefined)) }));
     expect(within(dialog).getByText('正在开始登录…')).toBeInTheDocument();
     expect(within(dialog).queryByText('浏览器跳到 localhost 打不开？')).toBeNull();
+  });
+
+  it('fails at once with its own sentence when the gateway has account discovery off', async () => {
+    const api = fakeApi({ loginStatus: vi.fn(async () => { throw new ProviderRequestError('MODEL_AUTH_UNAVAILABLE', 'poll', 'dispatched'); }) });
+    const dialog = await startLogin(api);
+    await advance(2000);
+    expect(within(dialog).getByText('请在模型网关里开启订阅账号发现后再登录。')).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: '重新开始' })).toBeInTheDocument();
+    await advance(10000);
+    expect(api.loginStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops polling and says so when the status call is refused at runtime', async () => {
+    const refused = Object.assign(new ProviderRequestError('METHOD_NOT_FOUND', 'poll', 'not-dispatched'), { method: 'user.provider.login.status' });
+    const api = fakeApi({ loginStatus: vi.fn(async () => { throw refused; }) });
+    const dialog = await startLogin(api);
+    await advance(2000);
+    expectUnavailableToast('订阅账号登录暂不可用。');
+    expect(within(dialog).getByText('状态暂时读不到')).toBeInTheDocument();
+    await advance(10000);
+    expect(api.loginStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it('latches the page after a callback whose outcome is unknown and stops polling', async () => {
+    const api = fakeApi({ submitCallback: vi.fn(async () => { throw new ProviderRequestError('NETWORK_ERROR', 'callback', 'unknown'); }) });
+    const dialog = await startLogin(api);
+    fireEvent.click(within(dialog).getByText('浏览器跳到 localhost 打不开？'));
+    fireEvent.change(within(dialog).getByLabelText('回调地址'), { target: { value: 'http://localhost:1455/auth/callback?code=x' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '提交回调地址' }));
+    await flush();
+    expect(screen.queryByRole('dialog', { name: '登录 example' })).toBeNull();
+    expect(screen.getByText('操作结果未知，已暂停重复提交。请刷新列表核对。')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '添加' })).toBeDisabled();
+    await advance(10000);
+    expect(api.loginStatus).not.toHaveBeenCalled();
+    expect(api.cancelLogin).not.toHaveBeenCalled();
   });
 
   it('treats Esc as cancel while running and sends the cancel once', async () => {
