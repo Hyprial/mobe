@@ -14,7 +14,7 @@
  * - (layer B) A quoted message shows above the input as 回复 <名> with its excerpt and 取消引用; quoting moves focus
  *   to the input.
  */
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { IconButton } from '../../../../components/primitives';
 import type { ChatComposerModel } from '../chat-view-model';
 import { MentionPopover } from './MentionPopover';
@@ -27,11 +27,13 @@ export interface ComposerProps {
   readonly onMentionsNeeded?: () => void;
   readonly onMention?: (memberId: string) => void;
   readonly onCancelQuote?: () => void;
+  readonly inputRef?: RefObject<HTMLTextAreaElement | null>;
 }
 
-export function Composer({ model, onDraftChange, onSend, onMentionsNeeded, onMention, onCancelQuote }: ComposerProps) {
+export function Composer({ model, onDraftChange, onSend, onMentionsNeeded, onMention, onCancelQuote, inputRef }: ComposerProps) {
   const composing = useRef(false);
-  const input = useRef<HTMLTextAreaElement>(null);
+  const localInput = useRef<HTMLTextAreaElement>(null);
+  const input = inputRef ?? localInput;
   const pendingCaret = useRef<number | null>(null);
   const listId = useId();
   const [caret, setCaret] = useState(model.draft.length);

@@ -12,6 +12,7 @@
  * - A group the reader is not in, or a conversation without the send port, draws no input and says why.
  */
 import './chat.css';
+import { useId, useRef } from 'react';
 import { Avatar } from '../../../components/avatar';
 import { Button, Chip, EmptyState, ErrorState, LoadingState } from '../../../components/primitives';
 import { ShellBackButton } from '../../../components/shell';
@@ -36,14 +37,14 @@ function SubjectPill({ model, onOpenPanel }: { readonly model: ChatViewModel; re
     : <div className="chat-view__subject">{body}</div>;
 }
 
-function Outgoing({ model, actions }: { readonly model: ChatViewModel; readonly actions: ChatActions }) {
+function Outgoing({ model, actions, onAbandon }: ChatViewProps & { readonly onAbandon: () => void }) {
   const outgoing = model.outgoing;
   if (model.recovery) {
     return (
       <div className="chat-view__line chat-view__line--unknown" role="status">
         <span>{model.recovery.notice}</span>
         {actions.onLookupUnknown && <Button size="sm" onClick={actions.onLookupUnknown}>查询原消息结果</Button>}
-        {actions.onAbandonUnknown && <Button size="sm" variant="ghost" onClick={actions.onAbandonUnknown}>放弃该操作键</Button>}
+        {actions.onAbandonUnknown && <Button size="sm" variant="ghost" onClick={onAbandon}>放弃该操作键</Button>}
       </div>
     );
   }
@@ -126,14 +127,22 @@ export interface ChatViewProps {
 
 export function ChatView({ model, actions }: ChatViewProps) {
   const closed = model.membership === 'not-member' || model.membership === 'removed' ? model.membership : null;
+  const root = useRef<HTMLElement>(null);
+  const composerInput = useRef<HTMLTextAreaElement>(null);
+  const headingId = useId();
+  function abandon() {
+    actions.onAbandonUnknown?.();
+    const focusTarget = composerInput.current ?? root.current;
+    focusTarget?.focus({ preventScroll: true });
+  }
   return (
     <section className="chat-view" data-page="chat" data-chat-status={model.status}
-      data-chat-kind={model.subject?.kind ?? 'none'}>
+      data-chat-kind={model.subject?.kind ?? 'none'} ref={root} tabIndex={-1} aria-labelledby={headingId}>
       <header className="chat-view__head">
         <ShellBackButton />
         <SubjectPill model={model} onOpenPanel={actions.onOpenPanel} />
       </header>
-      <h1 className="sr-only">{model.subject?.title ?? '聊天'}</h1>
+      <h1 className="sr-only" id={headingId}>{model.subject?.title ?? '聊天'}</h1>
       {model.notice && <p className="chat-view__line" role="status">{model.notice}</p>}
       {model.staleNotice && (
         <div className="chat-view__line chat-view__line--stale">
@@ -144,14 +153,14 @@ export function ChatView({ model, actions }: ChatViewProps) {
       <div className="chat-view__body">
         <Body model={model} actions={actions} />
       </div>
-      <Outgoing model={model} actions={actions} />
+      <Outgoing model={model} actions={actions} onAbandon={abandon} />
       <Summarize model={model} actions={actions} />
       {closed && <p className="chat-view__line" role="note">{MEMBERSHIP_COPY[closed]}</p>}
       {!closed && model.subject && model.composer.capability === 'readonly' && (
         <p className="chat-view__line" role="note">当前连接不能发消息，只能查看。</p>
       )}
       {model.subject && model.composer.capability === 'ready' && (
-        <Composer model={model.composer} onDraftChange={actions.onDraftChange} onSend={actions.onSend}
+        <Composer model={model.composer} inputRef={composerInput} onDraftChange={actions.onDraftChange} onSend={actions.onSend}
           onMentionsNeeded={actions.onMentionsNeeded} onMention={actions.onMention} onCancelQuote={actions.onCancelQuote} />
       )}
     </section>

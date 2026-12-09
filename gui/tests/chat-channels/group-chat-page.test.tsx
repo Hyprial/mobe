@@ -6,7 +6,6 @@
  *   inline system rows in direct conversations, omitting groups when empty and confirmed, `loadMore`,
  *   unconfirmed directory and retry, `DAEMON_UNAVAILABLE` retaining messages with a stale notice and retry,
  *   and `CONVERSATION_NOT_MEMBER`.
- * - Out-of-band mention rendering remains an `it.todo`.
  * - jsdom evidence with hand-written ports only; it proves neither a real daemon nor a browser.
  */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -282,5 +281,17 @@ describe('ChatView and ConnectedRecents group chat read', () => {
     expect(history).toHaveBeenCalledTimes(3);
   });
 
-  it.todo('renders out-of-band mentions when entry.mentions names a member absent from message text');
+  it('renders structured mentions without duplicating an inline mention', async () => {
+    const caps = makeCapabilities({ groupHistory: async () => ({
+      entries: groupEntries.map(entry => entry.messageId === 'm-6'
+        ? { ...entry, message: '@你 tag is pushed' } : entry),
+      nextCursor: null,
+    }) });
+    render(<ChatShell capabilities={caps} />);
+    fireEvent.click(await screen.findByRole('button', { name: /release/ }));
+    const list = await screen.findByRole('list', { name: '消息' });
+    const row = list.querySelector<HTMLLIElement>('[data-message-id="m-6"]')!;
+    expect(within(row).getAllByText('@你')).toHaveLength(1);
+    expect(within(row).getByText('@a.deletedaaaaaaaaaaaaaaaaaaa')).toBeVisible();
+  });
 });

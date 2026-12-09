@@ -155,6 +155,11 @@ async function runChatMockBrowser(handoffPath, launchUrl, origin) {
     assert.equal(history[0].body.result.conversationId, 'c.defaultconversationaaaaaaa');
     assert.equal(history[0].body.result.legacyConversationId, 'dc.example-default-conversation');
     assert.deepEqual(history[0].body.result.entries.map((row) => row.messageId), ['message-1']);
+
+    await recentConversation(page, 'g.5nwm5tv7i6fkxiryphjufinzvu').click();
+    const reply = chat.locator('[data-message-id="177b169b-10bc-5b64-b466-385489614053"]');
+    await reply.getByText('please tag the release', { exact: true }).waitFor();
+    await reply.getByText('@worker', { exact: true }).waitFor();
     assert.deepEqual(errors, []);
     return {
       focused, sendOutcome: sendAccepted ? 'accepted' : 'unknown', lookupOutcome,

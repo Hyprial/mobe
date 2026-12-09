@@ -5,9 +5,6 @@
  *   `conversationId` on a first send and adopting the daemon-returned id, bounded directory re-reads, key lookup
  *   settlement, rendering unrecorded bodies and inline system events without the record, and preserving sent rows
  *   across reopen failures and loading races.
- * - Gaps tracked via `it.todo`: `ChatView` / `useChatController` omits the
- *   `历史尚未读取，这里只显示你刚发送的消息。` notice when an `unread`
- *   or `error` entry holds only locally sent messages.
  * - jsdom evidence with hand-written ports only; it proves neither a real daemon nor a browser.
  */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -561,8 +558,6 @@ describe('review findings on PR 2936', () => {
     expect(controller.getSnapshot().entries[TARGET].messages.map(row => [row.id, row.text])).toEqual([['sent-1', 'first']]);
   });
 
-  it.todo('shows an unattached first send without claiming a complete conversation');
-
   it('reads the newest document when one peer lists two heads under one send id', async () => {
     const NEWER = 'c.dddddddddddddddddddddddddd';
     for (const order of ['newest-first', 'oldest-first'] as const) {
@@ -605,6 +600,15 @@ describe('the directory re-read after a first send is bounded', () => {
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
     await act(() => vi.advanceTimersByTimeAsync(0));
   }
+
+  it('shows an unattached first send without claiming a complete conversation', async () => {
+    await sendFirst(async () => ({ entries: [], nextCursor: null }));
+    const list = screen.getByRole('list', { name: '消息' });
+    expect(within(list).getByText('first')).toBeInTheDocument();
+    expect(within(list).getAllByRole('listitem')).toHaveLength(1);
+    expect(screen.getByText('对话历史尚未确认。')).toBeInTheDocument();
+    expect(screen.queryByText('还没有消息')).not.toBeInTheDocument();
+  });
 
   async function runFor(ms: number) {
     for (let elapsed = 0; elapsed < ms; elapsed += 1000) await act(() => vi.advanceTimersByTimeAsync(1000));
@@ -822,7 +826,32 @@ describe('follow-ups left from PR 2937', () => {
     expect(controller.getSnapshot().entries[TARGET].messages.map(row => row.text)).toEqual(['first']);
   });
 
-  it.todo('says only the sent messages are shown when an error entry holds nothing else');
+  it('keeps the sent message visible when the first history read fails', async () => {
+    const { send, read } = world();
+    const history = vi.fn(async () => { throw new Error('offline'); });
+    const caps: GuiCapabilities = {
+      ...createWebGuiCapabilities(), chatSend: send,
+      chatTargets: async () => [targetRow()], chatSession: { actor: OWNER, generation: 'one' },
+      messageRead: {
+        ...read, history, query: async () => [], lookup: async () => ({ status: 'unknown', reason: 'not-found' }),
+      },
+    };
+    const view = render(<Harness capabilities={caps} route={{ targetUri: TARGET }} />);
+    await screen.findByText(/今天想和/);
+    fireEvent.change(screen.getByRole('textbox', { name: '发消息' }), { target: { value: 'first' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    expect(await screen.findByText('first')).toBeInTheDocument();
+    view.rerender(<Harness capabilities={caps} route={{}} />);
+    expect(await screen.findByText('选择一个对话')).toBeInTheDocument();
+    view.rerender(<Harness capabilities={caps} route={{ targetUri: TARGET }} />);
+    expect(await screen.findByText('历史消息读取失败：offline')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '重试' })).toBeEnabled();
+    expect(history).toHaveBeenCalledWith(DEFAULT_DOCUMENT, undefined, 'tail');
+    const list = screen.getByRole('list', { name: '消息' });
+    expect(within(list).getByText('first')).toBeInTheDocument();
+    expect(within(list).getAllByRole('listitem')).toHaveLength(1);
+    expect(screen.queryByText('还没有消息')).not.toBeInTheDocument();
+  });
 
   it('does not spend the last attempt on a read whose result was discarded', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
