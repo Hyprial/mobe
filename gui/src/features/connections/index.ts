@@ -1,7 +1,8 @@
 import './impl/styles/agent-settings.css';
 
-export { PlatformIntegrationsSection } from './PlatformIntegrationsSection';
-export { PlatformIntegrationDetail } from './PlatformIntegrationDetail';
+export { PlatformsView } from './impl/views/PlatformsView';
+export { usePlatformsController } from './impl/use-platforms-controller';
+export type { PlatformsViewModel, PlatformsActions } from './impl/platforms-view-model';
 export {
   createPlatformIntegrationsApiFromClient,
   PLATFORM_PROVIDERS,
@@ -15,4 +16,9 @@ export {
   type RegisterPlatformInput,
   type AdapterRegistration,
 } from './platform-integrations-api';
-export { SECRET_PROVIDER_ENVIRONMENTS, secretEntryReference, parseSecretEntryReference, secretProviderForEnvironments } from './impl/secret-entries';
+export {
+  SECRET_PROVIDER_ENVIRONMENTS,
+  secretEntryReference,
+  parseSecretEntryReference,
+  secretProviderForEnvironments,
+} from './impl/secret-entries';

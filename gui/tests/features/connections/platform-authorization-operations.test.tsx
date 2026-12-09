@@ -1,10 +1,24 @@
+/**
+ * Decision record (GUI rework P4 layer C, 2026-12-09):
+ * - Rebound authorization operation tests from PlatformIntegrationsSection to
+ *   usePlatformsController + PlatformsView.
+ */
 import { expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DomainError, HttpTransport } from '../../../src/client';
 import { createGeneratedClient } from '../../../src/client/generated';
-import { PlatformIntegrationsSection } from '../../../src/features/connections/PlatformIntegrationsSection';
-import { createPlatformIntegrationsApiFromClient } from '../../../src/features/connections/platform-integrations-api';
+import {
+  PlatformsView,
+  createPlatformIntegrationsApiFromClient,
+  usePlatformsController,
+  type PlatformIntegrationsApi,
+} from '../../../src/features/connections';
+
+function Harness({ api }: { readonly api: PlatformIntegrationsApi }) {
+  const { model, actions } = usePlatformsController(api);
+  return <PlatformsView model={model} actions={actions} />;
+}
 
 function setup() {
   const transport = new HttpTransport({ baseUrl: 'http://127.0.0.1:1', token: 'test-only' });
@@ -64,8 +78,8 @@ it('restores an existing operation after opening details without another begin',
   const { api, invoke, restore } = setup();
   restore();
   const user = userEvent.setup();
-  render(<PlatformIntegrationsSection api={api} />);
-  await user.click(await screen.findByRole('button', { name: '详情' }));
+  render(<Harness api={api} />);
+  await user.click(await screen.findByRole('button', { name: /飞书 · demo/ }));
   expect(await screen.findByRole('link', { name: '打开平台授权页面' })).toHaveAttribute('href', 'https://accounts.feishu.cn/authorize');
   expect(invoke.mock.calls.filter(call => call[0] === 'adapter.authorization.begin')).toHaveLength(0);
   await user.click(screen.getByRole('button', { name: '取消授权' }));
@@ -77,8 +91,8 @@ it('blocks another begin after a lost response and refreshes the same daemon ope
   const { api, invoke, loseReply } = setup();
   loseReply();
   const user = userEvent.setup();
-  render(<PlatformIntegrationsSection api={api} />);
-  await user.click(await screen.findByRole('button', { name: '详情' }));
+  render(<Harness api={api} />);
+  await user.click(await screen.findByRole('button', { name: /飞书 · demo/ }));
   await waitFor(() => expect(screen.getByRole('button', { name: '授权' })).toBeEnabled());
   await user.click(screen.getByRole('button', { name: '授权' }));
   expect(await screen.findByText('结果未确认')).toBeVisible();

@@ -16,6 +16,7 @@ interface OperationProgressProps {
   readonly onCancel?: () => void;
 }
 
+/** Shared polling progress view for onboard and authorization operations. */
 export function OperationProgress({ operation, busy, onRefresh, onCancel }: OperationProgressProps) {
   const pending = active(operation);
   const expiresAt = operation.expiresAt;
@@ -49,20 +50,20 @@ export function OperationProgress({ operation, busy, onRefresh, onCancel }: Oper
     && (expiresAt === undefined || expiresAt > Date.now());
   const action = operation.kind === 'add' ? '添加' : '授权';
   return (
-    <div className="platform-integrations__operation">
-      <p role="status" className="platform-integrations__operation-title">
+    <div className="platforms-operation">
+      <p role="status" className="platforms-operation__title">
         {operationLabel(operation)}{operation.simulated ? '（模拟）' : ''}
       </p>
       {handoff && operation.verificationUrl && (
-        <a className="platform-integrations__authorization-link" href={operation.verificationUrl} target="_blank" rel="noopener noreferrer">
+        <a className="platforms-operation__link" href={operation.verificationUrl} target="_blank" rel="noopener noreferrer">
           打开平台授权页面
         </a>
       )}
       {handoff && expiresAt && (
-        <p className="platform-integrations__hint">有效期至 {new Date(expiresAt).toLocaleString('zh-CN', { hour12: false })}</p>
+        <p className="platforms-hint">有效期至 {new Date(expiresAt).toLocaleString('zh-CN', { hour12: false })}</p>
       )}
       {pending && (
-        <div className="platform-integrations__actions">
+        <div className="platforms-inline-actions">
           <Button size="sm" disabled={busy || !onRefresh} onClick={onRefresh}>刷新{action}状态</Button>
           <Button variant="text" size="sm" disabled={busy || !onCancel} onClick={onCancel}>取消{action}</Button>
         </div>
