@@ -8,8 +8,8 @@ sources:
 purpose: 供交互走查和后续拍摄使用。
 status: 可用于走查，尚未录制
 calibration:
-  prototype_sha256: b95ebee317ffc09f9851a2efc7813b6632b21f0bacd239b58bdc728ef660646e
-  walkthrough_sha256: 78d34ff0e60ed80881480605ce2e8c90051507c8eab8622e41ffd0aa4c2513da
+  prototype_sha256: 274855366268d16439c7174c507902703304fd6f753595642b10439b8014a861
+  walkthrough_sha256: d6d499b76e1bf297944cc706cc545a95196c99a5c65d2f18a6800a528a01b54a
   guide_review:
     id: mobe-522-swipe-review
     prototype_sha256: b95ebee317ffc09f9851a2efc7813b6632b21f0bacd239b58bdc728ef660646e
@@ -202,6 +202,7 @@ main:
     actor: alice
     given: Alice 已创建 Acme，小周尚未接受邀请。
     steps:
+      - 在手机上点击“返回”显示侧栏。
       - 切到邀请提示。
       - 点击“邀请成员”。
       - 点击“打开小周邀请”。
@@ -231,6 +232,7 @@ main:
     actor: alice
     given: 小周已入组织，Alice 已有周末小帮手。
     steps:
+      - 在手机上点击“返回”显示侧栏。
       - 切到“创建群聊”提示。
       - 点击“创建群聊”。
       - 填写群聊名称“周末协作”。
@@ -368,6 +370,7 @@ branches:
     from: F09
     given: 侧栏至少有 2 张当前可用的协作提示。
     steps:
+      - 鼠标停在卡片上，向下滚动查看下一张，向上滚动返回上一张。
       - 点击未选中的分页点。
       - 在卡片正文上向左滑动。
       - 在卡片正文上向右滑动。
@@ -375,7 +378,7 @@ branches:
       - 刷新页面。
       - 点击原位置的“显示使用提示”。
     expected:
-      - 分页点与左右滑动都能切换可用卡片。
+      - 普通鼠标滚轮、分页点与左右滑动都能切换可用卡片。
       - 切换卡面不会触发卡片主按钮。
       - 关闭后卡片消失。
       - 原位置保留低调的恢复入口。

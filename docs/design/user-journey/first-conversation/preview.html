@@ -6994,11 +6994,13 @@ class Component extends DCLogic {
   let timer, distance = 0, turned = false;
   document.addEventListener('wheel', event => {
     const card = event.target.closest('.first-guide');
-    if (!card || event.ctrlKey || Math.abs(event.deltaX) <= Math.abs(event.deltaY) * 1.4 || card.querySelectorAll('.first-guide-dot').length < 2) return;
+    if (!card || event.ctrlKey || (!event.deltaX && !event.deltaY) || card.querySelectorAll('.first-guide-dot').length < 2) return;
     event.preventDefault();
     clearTimeout(timer);
     timer = setTimeout(() => { distance = 0; turned = false; }, 180);
-    distance += event.deltaX;
+    const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+    const pixelScale = event.deltaMode === 1 ? 40 : event.deltaMode === 2 ? card.clientHeight : 1;
+    distance += delta * pixelScale;
     if (!turned && Math.abs(distance) >= 36) { turned = true; turn(card, Math.sign(distance)); }
   }, {passive:false});
 })();

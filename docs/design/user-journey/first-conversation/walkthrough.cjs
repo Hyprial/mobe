@@ -134,6 +134,13 @@ const assert = require("node:assert/strict");
         const inactiveDot = guide.locator(".first-guide-dot[aria-pressed=false]");
         const action = guide.locator(".first-guide-action");
         const before = await action.boundingBox();
+        await guide.locator("p").hover();
+        await page.mouse.wheel(0, 100);
+        await guide.getByRole("button", {name:"创建群聊",exact:true}).waitFor();
+        // Wait for the wheel gesture to end before scrolling in the other direction.
+        await page.waitForTimeout(220);
+        await page.mouse.wheel(0, -100);
+        await guide.getByRole("button", {name:"邀请成员",exact:true}).waitFor();
         const dots = await guide.locator(".first-guide-dot").evaluateAll(nodes => nodes.map(node => {
           const { x, y, height } = node.getBoundingClientRect();
           return { x, y, height };
