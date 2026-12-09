@@ -5,11 +5,13 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 from mobe.core.domain.cells.kinds.org.network.policy import roles_from_space
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 lab = importlib.import_module("run-tailcat-org-invite-join")
 ORG = "group-migration"
 OWNER = "alice"

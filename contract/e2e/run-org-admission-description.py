@@ -33,6 +33,7 @@ from mobe.core.edge.services.forwarding.policy import FORWARD_PROTOCOL_VERSION
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _daemon_runner import E2E_TEST_ISSUER, paired_user_id  # noqa: E402
 from tests.daemon.orgfs.mesh.replication.state_support import StatePeers  # noqa: E402
 
