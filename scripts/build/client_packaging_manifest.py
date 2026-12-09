@@ -58,23 +58,15 @@ def cmd_admit(_args: argparse.Namespace) -> int:
     head_sha = os.environ["GITHUB_SHA"]
     ref_name = os.environ.get("GITHUB_REF", "")
 
-    if event_name == "workflow_dispatch":
-        if ref_name != "refs/heads/dev":
-            sys.exit(f"workflow_dispatch is allowed only from refs/heads/dev, got {ref_name!r}")
-        track = (os.environ.get("INPUT_TRACK") or "internal").strip()
-        signing = (os.environ.get("INPUT_SIGNING") or "candidate").strip()
-        raw_sha = (os.environ.get("INPUT_SHA") or "").strip()
-        source_sha = raw_sha or head_sha
-        raw_platforms = (os.environ.get("INPUT_PLATFORMS") or "all").strip()
-    elif event_name == "push":
-        if not ref_name.startswith("refs/heads/probe/package-clients-"):
-            sys.exit(f"push rehearsal is allowed only on probe/package-clients-*, got {ref_name!r}")
-        track = "internal"
-        signing = "candidate"
-        source_sha = head_sha
-        raw_platforms = "all"
-    else:
-        sys.exit(f"unsupported event: {event_name!r}")
+    if event_name != "workflow_dispatch":
+        sys.exit(f"unsupported event: {event_name!r} (only workflow_dispatch on refs/heads/dev is allowed)")
+    if ref_name != "refs/heads/dev":
+        sys.exit(f"workflow_dispatch is allowed only from refs/heads/dev, got {ref_name!r}")
+    track = (os.environ.get("INPUT_TRACK") or "internal").strip()
+    signing = (os.environ.get("INPUT_SIGNING") or "candidate").strip()
+    raw_sha = (os.environ.get("INPUT_SHA") or "").strip()
+    source_sha = raw_sha or head_sha
+    raw_platforms = (os.environ.get("INPUT_PLATFORMS") or "all").strip()
 
     if track not in TRACKS:
         sys.exit(f"unsupported track: {track!r}")

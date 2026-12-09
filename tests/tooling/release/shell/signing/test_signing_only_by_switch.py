@@ -3,10 +3,17 @@
 History: owner direction on PR #2899 (2026-11-17) kept signing out of CI and
 this file was ``test_no_signing_in_ci.py``. Owner decision 2026-11-19
 (milestone 2) reversed that for one manual workflow, ``shell-macos-signed.yml``.
-Owner decision 2026-11-20 reversed it again: packaging leaves CI entirely.
-Both packaging workflows (``shell-macos-candidate.yml``, ad hoc, and
-``shell-macos-signed.yml``) are deleted; the macOS package, ad hoc or signed,
-is built only by running ``scripts/build/package-macos-shell.sh`` by hand
+Owner decision 2026-11-20 reversed it again: packaging left CI entirely and
+both packaging workflows (``shell-macos-candidate.yml``, ad hoc, and
+``shell-macos-signed.yml``) were deleted. Owner decision 2026-12-09 (five-platform
+packaging workflow, docs/design/five-platform-packaging-workflow-2026-12-09.md)
+brought candidate ad-hoc packaging back into CI under one workflow,
+``.github/workflows/package-clients.yml``: CI performs candidate ad-hoc
+packaging only, and the former two workflows stay deleted. Every workflow
+(including ``package-clients.yml``) remains strictly barred from invoking
+``sign_bundle.py`` or passing ``--developer-id`` (KP-100 signing isolation);
+Developer ID signing still happens only by running
+``scripts/build/package-macos-shell.sh`` by hand
 (``packaging/clients/README.md`` "Package by hand").
 
 Signing has exactly one door: ``package-macos-shell.sh --developer-id`` with
@@ -25,13 +32,15 @@ Two halves:
   Behaviour of the switch (no signing without it, fail closed with it) is
   pinned with fake tools in ``candidate/test_package_script_signed.py`` and
   ``signing/bundle/``.
-- No workflow packages, signs or notarizes: no workflow file (``*.yml`` or
-  ``*.yaml``) invokes ``package-macos-shell.sh`` or ``sign_bundle.py``, passes
-  ``--developer-id``, names a signing credential, runs ``notarytool``,
-  ``stapler``, ``altool``, a keychain import or a non-ad-hoc ``codesign
-  --sign``, sets the test-only tool path or changes the account's keychains;
-  no job on the release Mac reads a secret but its checkout token, and no
-  repository file names an Apple-related secret or holds key material.
+- No workflow signs or notarizes, and only ``package-clients.yml`` may run
+  candidate macOS packaging: no workflow file (``*.yml`` or ``*.yaml``) invokes
+  ``sign_bundle.py``, passes ``--developer-id``, names a signing credential,
+  runs ``notarytool``, ``stapler``, ``altool``, a keychain import or a
+  non-ad-hoc ``codesign --sign``, sets the test-only tool path or changes the
+  account's keychains; no workflow other than ``package-clients.yml`` may
+  invoke ``package-macos-shell.sh``; no job on the release Mac reads a secret
+  but its checkout token, and no repository file names an Apple-related secret
+  or holds key material.
 
 Who names the entry points (PR #2980 re-review, item 2): a wrapper script
 that calls ``package-macos-shell.sh --developer-id`` and is itself called
@@ -88,7 +97,9 @@ SIGN_BUNDLE = PACKAGING / "sign_bundle.py"
 SIGN_MODES = PACKAGING / "signing" / "modes.py"
 TAURI_CONF = ROOT / "clients" / "native" / "src-tauri" / "tauri.conf.json"
 SWITCH = "--developer-id"
-PACKAGING_ENTRY_POINTS = ("package-macos-shell", "sign_bundle", SWITCH)
+SIGNING_ENTRY_POINTS = ("sign_bundle", SWITCH)
+PACKAGING_ENTRY_POINTS = ("package-macos-shell", *SIGNING_ENTRY_POINTS)
+PACKAGE_SCRIPT_WORKFLOWS = frozenset({"package-clients.yml"})
 DELETED_WORKFLOWS = ("shell-macos-candidate", "shell-macos-signed")
 SECRET_REFERENCE = re.compile(r"secrets\.([A-Za-z0-9_]+)")
 APPLE_SECRET = re.compile(r"secrets\.[A-Za-z0-9_]*(APPLE|P12|PFX|PASSWORD|CERTIFICATE|NOTAR|KEYCHAIN|SIGNING|IDENTITY|DEVELOPER)", re.I)
@@ -130,6 +141,7 @@ FORBIDDEN_KEYCHAIN_COMMANDS = (
 ENTRY_POINT = re.compile(r"package-macos-shell|sign_bundle\.py|--developer-id")
 _SHELL_TESTS = "tests/tooling/release/shell/"
 ENTRY_POINT_NAMERS = {
+    ".github/workflows/package-clients.yml": "owner 2026-12-09 ruling: candidate ad-hoc macOS packaging only (never sign_bundle or --developer-id)",
     "scripts/build/package-macos-shell.sh": "the package script itself (its usage text and the sign stages)",
     "scripts/build/macos-package/signed-collect.sh": "the package script's signed collection, sourced by it (BUILD-INFO.txt names the switch)",
     "scripts/ci/wheel_source_remote.py": "docstring: the signed run uses it for BUILD-INFO.txt; it calls nothing",
@@ -193,20 +205,38 @@ def _function(name: str) -> str:
     return match.group(1)
 
 
-def _packaging_lines_of_text(text: str) -> list[str]:
-    return [line.strip() for line in text.splitlines() if any(entry in line for entry in PACKAGING_ENTRY_POINTS)]
+def _packaging_lines_of_text(text: str, entries: tuple[str, ...] = PACKAGING_ENTRY_POINTS) -> list[str]:
+    return [line.strip() for line in text.splitlines() if any(entry in line for entry in entries)]
 
 
-def _packaging_lines(path: Path) -> list[str]:
-    return _packaging_lines_of_text("\n".join(_code_lines(path)))
+def _packaging_lines(path: Path, entries: tuple[str, ...] = PACKAGING_ENTRY_POINTS) -> list[str]:
+    return _packaging_lines_of_text("\n".join(_code_lines(path)), entries)
 
 
 def test_no_workflow_invokes_the_package_script_or_the_sign_tool() -> None:
     assert _packaging_lines_of_text("bash scripts/build/package-macos-shell.sh --source-sha x") == ["bash scripts/build/package-macos-shell.sh --source-sha x"]
     assert _packaging_lines_of_text("uv run python packaging/clients/sign_bundle.py --check-only") != []
     assert _packaging_lines_of_text("run: ./build.sh --developer-id") != []
-    offenders = {path.name: _packaging_lines(path) for path in _workflows() if _packaging_lines(path)}
-    assert offenders == {}, offenders
+    assert _packaging_lines_of_text("uv run python packaging/clients/sign_bundle.py --check-only", SIGNING_ENTRY_POINTS) != []
+    assert _packaging_lines_of_text("run: ./build.sh --developer-id", SIGNING_ENTRY_POINTS) != []
+    signing_offenders = {
+        path.name: _packaging_lines(path, SIGNING_ENTRY_POINTS)
+        for path in _workflows()
+        if _packaging_lines(path, SIGNING_ENTRY_POINTS)
+    }
+    assert signing_offenders == {}, signing_offenders
+    other_offenders = {
+        path.name: _packaging_lines(path, PACKAGING_ENTRY_POINTS)
+        for path in _workflows()
+        if path.name not in PACKAGE_SCRIPT_WORKFLOWS and _packaging_lines(path, PACKAGING_ENTRY_POINTS)
+    }
+    assert other_offenders == {}, other_offenders
+    active_packagers = {
+        path.name
+        for path in _workflows()
+        if path.name in PACKAGE_SCRIPT_WORKFLOWS and _packaging_lines(path, ("package-macos-shell",))
+    }
+    assert active_packagers == set(PACKAGE_SCRIPT_WORKFLOWS)
 
 
 def test_the_packaging_workflows_stay_deleted() -> None:

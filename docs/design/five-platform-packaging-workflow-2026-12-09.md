@@ -37,13 +37,12 @@
 文件：`.github/workflows/package-clients.yml`。
 
 - 触发：
-  - `workflow_dispatch`（输入 `sha`、`track`、`platforms`、`signing`；`platforms` 默认 `all`，`signing` 默认 `candidate`），只允许从 `refs/heads/dev` 派发，沿用 `wheel-release.yml` 的 dev 派发校验；不挂在 PR 上，不进 gate。
-  - `push` 到 `probe/package-clients-*` 分支：仅用于合并前在临时试跑分支验证构建与清单汇总，**不触发 `release` 作业**；合并前按协调者意见决定删除或保留该试跑触发（PR 正文写明理由）。
+  - 仅 `workflow_dispatch`（输入 `sha`、`track`、`platforms`、`signing`；`platforms` 默认 `all`，`signing` 默认 `candidate`），只允许从 `refs/heads/dev` 派发，沿用 `wheel-release.yml` 的 dev 派发校验并与 `gate_scope_policy.py` 的发布授权模型对齐；不挂在 PR 上，不进 gate。
 - 签名开关预留（`inputs.signing`）：
   - `candidate`（默认，S1–S3 唯一启用模式）：macOS / iOS 仅 ad hoc，Android 仅输出目录临时本地 keystore，不引用任何 secret。
   - `formal`（预留给 S4）：在 `admit`、各端构建作业与 `release` 作业中保留明确分支入口；S1–S3 传入 `formal` 时 fail-closed 立即失败并说明正式签名未启用，不在任何作业引用 secret。
 - 作业：
-  1. `admit`：`ubuntu-24.04`，校验允许的 ref（`dev` 的 `workflow_dispatch` 或 `probe/package-clients-*` 的 `push`）、源提交 40 位 SHA（`workflow_dispatch` 须为当前 `dev` 祖先）、`platforms` 子集与 `signing == candidate`，解析版本号与各端开关。
+  1. `admit`：`ubuntu-24.04`，校验 `workflow_dispatch` 且 ref 为 `refs/heads/dev`、源提交 40 位 SHA（须为当前 `dev` 祖先）、`platforms` 子集与 `signing == candidate`，解析版本号与各端开关。
   2. `wheels`：复用 `wheel-release.yml` 的原生构建与安装冒烟方式（不改 `wheel-release.yml`，避免触碰其 `workflow_dispatch`-only 权限门禁）。S1 构建 `darwin/arm64`（`macos-15`）；S2 加入 `linux/amd64`（`ubuntu-24.04` + `manylinux2014`），S3 加入 `windows/amd64`（`windows-2025`）。
   3. `desktop-macos`：`macos-15`，调用 `scripts/build/package-macos-shell.sh --source-sha "$SOURCE_SHA" --out "$RUNNER_TEMP/macos-out"`（ad hoc，含 `verify_staged`、`verify_bundle`、`smoke_sigterm`、`smoke_kill9` 与 `collect`），补发标准化 `manifest.json` 并上传候选产物。
   4. `desktop-windows`：`windows-2025`，S1 占位作业（`if: false`），属 S3（`scripts/build/package-windows-shell.ps1`，NSIS 安装包 + 内置 Windows PBS 运行时 + 托管 runner 启动冒烟）。
@@ -51,8 +50,8 @@
   6. `mobile-android`：`ubuntu-24.04` + runner 预装 SDK/NDK/JDK（缺 `android-34` / `build-tools;34.0.0` 时经 `sdkmanager` 补齐），调用 `scripts/build/package-android-apk.sh arm64`，不传 `MOBE_ANDROID_KEYSTORE`（本地临时 keystore 仅留工作目录，绝不上传 `.p12`），输出 APK、标准化 `manifest.json`、验签/DEX 日志与 `SHA256SUMS`。
   7. `mobile-ios`：`macos-15`，调用 `scripts/build/package-ios-app.sh simulator` 与 `device`（仅 ad hoc），用 `ditto` 分别打包为 `.app.zip` 单文件，输出标准化 `manifest.json`、`codesign`/`otool` 日志与 `SHA256SUMS`（`.ipa` 留待 S4 正式签名）。
   8. `manifest`：`ubuntu-24.04`，下载本次 run 所有已启用端的产物与 `manifest.json`，逐文件重算并核对 SHA-256 与 `sourceCommit`，生成总清单 `clients-manifest.json` 与根级 `SHA256SUMS`，归集发布包 artifact。
-  9. `release`：`ubuntu-24.04`，**仅 `workflow_dispatch && github.ref == 'refs/heads/dev'` 时运行**，单独申请 `permissions: { contents: write }`（其余作业与顶层均 `contents: read`）。校验 `SHA256SUMS` 后用 `gh release create --prerelease`（重复触发同 tag 时验证为 prerelease 后更新）创建 tag `clients-<track>-<shortsha>`，上传各端产物、`clients-manifest.json` 与 `SHA256SUMS`，并在说明中显式标注「未正式签名，仅供测试」。
-- 安全与门禁：所有外部 action 钉 40 位 commit SHA；顶层 `permissions: { contents: read }`；不引用任何 secret；不用 `pull_request_target`。合入 `dev` 前须经协调者/owner 审批同步更新三处既有策略门禁白名单：`tests/support/ci_download/gate_scope_policy.py`（`package-clients.yml` `release` 作业的 `contents: write` 授权）、`tests/tooling/ci/tailcat_wheel/test_wheel_builds_record_public_remote.py`（`DECLARED` 登记）、`tests/tooling/release/shell/signing/test_signing_only_by_switch.py`（解除 2026-11-20「无 CI 打包」旧禁令，保留「CI 永不传 `--developer-id` / 不碰证书」的 KP-100 硬门）。
+  9. `release`：`ubuntu-24.04`，`if: github.ref == 'refs/heads/dev'`（全 workflow 仅 `workflow_dispatch`），单独申请 `permissions: { contents: write }`（其余作业与顶层均 `contents: read`）。校验 `SHA256SUMS` 后用 `gh release create --prerelease`（重复触发同 tag 时验证为 prerelease 后更新）创建 tag `clients-<track>-<shortsha>`，上传各端产物、`clients-manifest.json` 与 `SHA256SUMS`，并在说明中显式标注「未正式签名，仅供测试」。
+- 安全与门禁：所有外部 action 钉 40 位 commit SHA；顶层 `permissions: { contents: read }`；不引用任何 secret；不用 `pull_request_target`。三处策略门禁白名单已同步更新：`tests/support/ci_download/gate_scope_policy.py`（登记 `package-clients.yml` `release` 作业的 `contents: write` 授权）、`tests/tooling/ci/tailcat_wheel/test_wheel_builds_record_public_remote.py`（`DECLARED` 登记为 `publish`）、`tests/tooling/release/shell/signing/test_signing_only_by_switch.py`（拆分禁令：仅允许 `package-clients.yml` 调用 `package-macos-shell.sh` 做候选 ad hoc 打包，所有 workflow 仍严禁 `sign_bundle` 与 `--developer-id`）。
 
 ## 5. 分步施工
 

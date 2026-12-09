@@ -11,8 +11,7 @@
 #     inputs.signing == 'formal' is requested (reserved for S4).
 # - Triggers:
 #   * workflow_dispatch (inputs: sha, track, platforms, signing) restricted to refs/heads/dev, matching
-#     wheel-release.yml's dev-only dispatch discipline.
-#   * push to probe/package-clients-* branches for pre-merge rehearsal only; release never runs on push.
+#     wheel-release.yml's dev-only dispatch discipline and gate_scope_policy.py's release grant rule.
 # - Jobs in S1:
 #   * admit: validates ref, commit ancestry in dev, platforms subset, and signing == 'candidate'.
 #   * wheels: reuses wheel-release.yml's native wheel build and smoke check (without modifying
@@ -31,7 +30,7 @@
 #   contents: read; no pull_request_target; no signing credentials.
 
 name: package-clients
-run-name: package-clients ${{ github.event_name == 'workflow_dispatch' && format('{0} {1} platforms={2} signing={3}', inputs.track, inputs.sha || github.sha, inputs.platforms, inputs.signing) || format('probe {0} {1}', github.ref_name, github.sha) }}
+run-name: package-clients ${{ inputs.track }} ${{ inputs.sha || github.sha }} platforms=${{ inputs.platforms }} signing=${{ inputs.signing }}
 
 on:
   workflow_dispatch:
@@ -58,9 +57,6 @@ on:
         options: [candidate, formal]
         required: true
         default: candidate
-  push:
-    branches:
-      - 'probe/package-clients-*'
 
 permissions:
   contents: read
@@ -75,7 +71,7 @@ env:
 
 jobs:
   admit:
-    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev') || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/probe/package-clients-'))
+    if: github.ref == 'refs/heads/dev'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -93,20 +89,14 @@ jobs:
       run_android: ${{ steps.plan.outputs.run_android }}
       run_ios: ${{ steps.plan.outputs.run_ios }}
     steps:
-      - name: Require dev dispatch or probe branch push
+      - name: Require dev dispatch
         env:
           EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref }}
         run: |
           set -euo pipefail
-          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            test "$REF_NAME" = "refs/heads/dev"
-          elif [[ "$EVENT_NAME" == "push" ]]; then
-            [[ "$REF_NAME" == refs/heads/probe/package-clients-* ]]
-          else
-            echo "unsupported event: $EVENT_NAME" >&2
-            exit 1
-          fi
+          test "$EVENT_NAME" = "workflow_dispatch"
+          test "$REF_NAME" = "refs/heads/dev"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
@@ -510,7 +500,7 @@ jobs:
 
   release:
     needs: [admit, manifest]
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev'
+    if: github.ref == 'refs/heads/dev'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

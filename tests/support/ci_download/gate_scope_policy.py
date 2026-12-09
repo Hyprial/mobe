@@ -18,9 +18,11 @@ published by an architecture-review.yml run (KP-213 CI hard gate, owner
 Why actions: write is granted only to a manual dispatch (release_grant_allowed):
 a human starts the publication chain. A pull request, an automatic event or an
 automatic job whose dependencies were tampered with must not be able to trigger
-a publication, so the six registered job grants of the three release workflows
-require a workflow that only workflow_dispatch can start (020d635ac1 and
-54f01b15fa, 2026-12-05). The id-token and statuses grants above are registered
+a publication, so the registered job grants of the release workflows require a
+workflow that only workflow_dispatch can start (020d635ac1 and 54f01b15fa,
+2026-12-05; extended 2026-12-09 per owner ruling for package-clients.yml's
+release job, which publishes candidate prereleases with contents: write only on
+refs/heads/dev). The id-token and statuses grants above are registered
 separately.
 
 The one exception is the publish job of internal-publish.yml (owner 2026-12-07,
@@ -352,6 +354,7 @@ def release_grant_allowed(document: dict[str, Any], name: str, job_name: str, jo
         ("wheel-release.yml", "admit"): {("actions", "read")},
         ("pypi-publish.yml", "candidate"): {("actions", "read")},
         ("wheel-release.yml", "publish"): {("actions", "read"), ("contents", "write")},
+        ("package-clients.yml", "release"): {("contents", "write")},
     }
     if (scope, level) not in grants.get((name, job_name), set()):
         return False
