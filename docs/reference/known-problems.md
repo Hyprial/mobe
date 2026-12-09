@@ -211,6 +211,7 @@
 | KP-255 | internal 轨道尚未以新包名发布，轨道推进缺自动化入口 | 已修复（2026-12-07 nightly 与 internal 以新包名重新发布） |
 | KP-256 | track 推进缺自动化：internal 与 nightly 只能手工推进 | 部分修复（第 1 步 internal tag 自动快进、第 2 步 internal wheel 每日自动发布均已实施；nightly 双 E2E 自动晋升待修） |
 | KP-258 | 签名身份 `check` 偶发误报 identity not found：`grep -q` 提前退出，pipefail 下写端 SIGPIPE | 已修复（本 PR，分支 `fix/signing-check-sigpipe`：管道上的读端一律读到输入结尾，不再提前退出） |
+| KP-259 | restore 结算测试偶发红：1 秒启动超时在 CI 负载下被超过，测试桩缺 `mark_harness_failed` | 已修复（本 PR，分支 `fix/kp259-restore-stub`：只改测试） |
 | KP-260 | 强制 DERP 时 Tailcat 服务端重绑后关闭挂起 | 修复候选（上游补丁，本机回归先红后绿，未合入） |
 | KP-270 | 登录刷新在锁外读凭据、发请求，并发两次会重放同一 refresh token | 修复中（本 PR：读→请求→写回整段持身份事务锁） |
 | KP-271 | issuer 已轮换但应答未写回时，本机留着旧 refresh token | 修复中（本 PR：刷新意图 + 请求预算与短链展示解耦） |
@@ -2699,6 +2700,16 @@
 - 修复：上述四处的读端改为读到输入结尾：`grep -q` 换成 `grep -c` 再比较计数，awk 的 `exit` 换成标志变量；`team_from_subject` 的 `| head -n 1` 同形（其失败状态被参数位置的命令替换丢弃，输出不变），一并换成 `sed -n 1p`。here-string 可以去掉管道，但脚本既有规则禁止 here-document 与 here-string（bash 3.2 用临时文件承载），由 `test_forbidden_constructs_are_absent` 守护，故不用。脚本文件头决策块记录此规则。测试侧 fake `security` 增加 `FAKE_PAD`，把列表加长到远超管道缓冲（20000 行），并以默认动作接收 SIGPIPE，与真实工具一致；新增的三个测试由此确定性地复现，不依赖时序。同一结构也出现在 `scripts/ci/ci-ensure-rust.sh`（`verify_tools` 的 rustc host 检查，会拒绝匹配的 host）与 `scripts/verify/tagaccept.sh`（条件 ③ 的摘要检查，会把带摘要的绿运行报成 NO summary line），已由 #488 之后的跟进 PR（分支 `fix/ci-scripts-sigpipe`）改为从 here-string 读取已捕获的值，并各有一个先红后绿的测试（这两个文件不禁止 here-string）。
 - 规避：修复前遇到该误报时重跑 `check`。
 - 依据：gate run `48102833188` attempt 1、job `147621741781`；上述 strace 与钉核计数；本 PR 的先红后绿与变异对照。真实 macOS 上的 `check` 未在本次运行（UNKNOWN）。
+- 负责人：发布线（release-0555）。
+
+## KP-259 restore 结算测试偶发红：1 秒启动超时在 CI 负载下被超过，测试桩缺 `mark_harness_failed`
+
+- 现象：#489 的 gate run `48194000449`（job `147928874796`）与 dev `ad04d3df48` 的 gate run `48241829442`（job `148090500338`，pytest (2)，1 failed / 8623 passed）中，`tests/daemon/application/restore/test_daemon_restore_settlement.py::test_restore_returns_when_a_lifecycle_effect_owns_one_target` 报 `RuntimeError: AttributeError: '_StubDesiredState' object has no attribute 'mark_harness_failed'`；#489 所在 dev 提交 `422ae1d91f` 自身的 gate 为绿，`ad04d3df48` 的 gate 未重跑。
+- 影响：只影响测试，产品行为不变；会挡住 dev push gate，从而挡住 internal 指针前进。
+- 根因：该用例 `start_timeout_seconds=1.0`，CI 负载下启动计时器超时使一个目标判失败，restore 经 `_persist_restore_failure` 提交 `MARK_HARNESS_FAILED`，而桩没有这个方法。只补桩不够：桩按生产语义在无行时返回 `False`，restore 判 `"Failed restore status was not committed"` 并拒绝整批；探针中启动慢 1.5 秒时，1 秒超时抛该错误，30 秒超时返回 `(3, 2, 0, 1)`。
+- 修复：桩补 `mark_harness_failed` 与 `load`，签名与行为对齐 `DesiredStateStore`，并修正现有返回注解；新增确定性启动失败测试；新增契约检查（桩的公开方法签名须与 `DesiredStateStore` 一致，且覆盖 restore 可达方法，操作名取自 `DesiredStateOperation`）；用例启动超时改为 30 秒，新增慢启动测试（1 秒红、30 秒绿）。
+- 规避：修复前遇到时重跑失败作业。
+- 依据：上述两次 gate run；探针；本 PR 的先红后绿与两次变异对照。
 - 负责人：发布线（release-0555）。
 
 ## KP-260 强制 DERP 时 Tailcat 服务端重绑后关闭挂起
