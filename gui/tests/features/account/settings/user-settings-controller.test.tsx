@@ -183,6 +183,25 @@ describe('用户设置 · 显示名称', () => {
     expect(screen.getByRole('button', { name: '保存' })).toBeEnabled();
   });
 
+  it('shows no old name once the ports lose the profile read', async () => {
+    const first = profilePort();
+    function Switchable() {
+      const [apis, setApis] = useState<UserProfileApis>(first.apis);
+      return (
+        <>
+          <button type="button" onClick={() => setApis({ set: first.set })}>换连接</button>
+          <Page accountActions={signedIn()} profile={apis} section="profile" />
+        </>
+      );
+    }
+    renderWithNotifications(<Switchable />);
+    expect(await screen.findByText('Old')).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: '换连接' }));
+    await waitFor(() => expect(screen.queryByText('Old')).toBeNull());
+    expect(screen.queryByText('显示名称')).toBeNull();
+    expect(first.get).toHaveBeenCalledTimes(1);
+  });
+
   it('offers a retry when the profile read fails', async () => {
     const get = vi.fn<(signal?: AbortSignal) => Promise<UserProfile>>()
       .mockRejectedValueOnce(new Error('offline'))
