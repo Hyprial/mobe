@@ -1,0 +1,79 @@
+/**
+ * Decision record (GUI rework P2, 2026-12-09; P2-plan §1.6):
+ * - 「检查并发布」 is a state inside the edit page, not a route. It shows the grouped diff with 「发布」, or 「没有改动」
+ *   when publishing would change nothing.
+ * - The way back is 「返回修改」 in both cases, never 「返回」: on phones the shell's own back control is named 「返回」 and
+ *   a page button with the same name would be found in its place.
+ * - A revision conflict and an unknown outcome both offer 「刷新」 only; nothing is resent automatically.
+ */
+import { Button, Notice } from '../../../../../components/primitives';
+import type { AgentEditActions, AgentEditPublish, AgentEditReview } from '../agent-edit-view-model';
+
+export interface ReviewSheetProps {
+  readonly review: NonNullable<AgentEditReview>;
+  readonly publish: AgentEditPublish;
+  readonly actions: Pick<AgentEditActions, 'onPublish' | 'onBackToEdit' | 'onRefresh'>;
+}
+
+function PublishState({ publish, onRefresh }: { readonly publish: AgentEditPublish; readonly onRefresh: () => void }) {
+  if (publish.state === 'conflict') {
+    const text = publish.message ?? `发布失败：cell 已是 r${publish.current ?? '?'}。刷新后草稿还在，请重新确认。`;
+    return <Notice tone="warning" role="alert" title="版本冲突" action={{ label: '刷新', onClick: onRefresh }}>{text}</Notice>;
+  }
+  if (publish.state === 'unknown') {
+    return (
+      <Notice tone="warning" role="alert" title="发布结果未知" action={{ label: '刷新', onClick: onRefresh }}>
+        {publish.message ?? '请求已发出但没有收到结果，不会自动重发。刷新后核对 cell 当前版本。'}
+      </Notice>
+    );
+  }
+  return null;
+}
+
+export function ReviewSheet({ review, publish, actions }: ReviewSheetProps) {
+  if (review.kind === 'no-change') {
+    return (
+      <div className="agent-edit__review">
+        <h2 className="agent-edit__review-title">没有改动</h2>
+        <p className="agent-edit__lead">
+          {review.revision === null ? '草稿是空的，不需要发布。' : `草稿和 cell 当前版本 r${review.revision} 一样，不需要发布。`}
+        </p>
+        <div className="agent-edit__footer">
+          <Button variant="secondary" onClick={actions.onBackToEdit}>返回修改</Button>
+        </div>
+      </div>
+    );
+  }
+  const busy = publish.state === 'busy';
+  const blocked = publish.state === 'conflict' || publish.state === 'unknown';
+  return (
+    <div className="agent-edit__review">
+      <h2 className="agent-edit__review-title">发布前确认</h2>
+      {review.groups.map((group) => (
+        <section key={group.section} className="agent-edit__group" aria-label={group.title}>
+          <h3 className="agent-edit__group-title">{group.title}</h3>
+          <ul className="agent-edit__diff">
+            {group.lines.map((line, index) => (
+              <li key={`${line.label}:${index}`}>
+                <span className="agent-edit__diff-label">{line.label}</span>
+                <span className="agent-edit__diff-value">{line.value}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+      {review.from !== null && review.to !== null ? (
+        <p className="agent-edit__note">
+          {`cell 版本 r${review.from} → r${review.to}。发布时带上 expectedRevision ${review.from}；如果有人刚改过，会提示刷新，草稿保留，可以重新确认。`}
+        </p>
+      ) : null}
+      <PublishState publish={publish} onRefresh={actions.onRefresh} />
+      <div className="agent-edit__footer">
+        {actions.onPublish && !blocked ? (
+          <Button variant="primary" loading={busy} onClick={actions.onPublish}>发布</Button>
+        ) : null}
+        <Button variant="secondary" disabled={busy} onClick={actions.onBackToEdit}>返回修改</Button>
+      </div>
+    </div>
+  );
+}

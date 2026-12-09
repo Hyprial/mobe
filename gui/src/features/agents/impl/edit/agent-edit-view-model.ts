@@ -1,0 +1,486 @@
+/**
+ * Decision record (GUI rework P2, 2026-12-09; P2-plan §1.1–§1.6, §2.3):
+ * - The edit page is one pure view over `AgentEditViewModel`; create and edit share it. The controller (layer 4)
+ *   gathers the cell, its snapshot, the adapters and the draft into `AgentEditSource`, and `buildAgentEditViewModel`
+ *   turns that into rows and labels. The view never reads the draft or calls the daemon.
+ * - An action the controller cannot back is left out of `AgentEditActions`, and the view then does not render its
+ *   control. A view model never carries a pretend success.
+ * - Harness runtime words come from the snapshot phase: missing → 未创建, starting → 启动中, ready / in-turn → 就绪,
+ *   stopping / stopped → 已停止, failed → 失败 with the daemon's last error. A member without a snapshot row is 未创建.
+ * - The entry picker appears only with two or more harness members; the flow empty hint names the adapter default
+ *   route only when an adapter member exists.
+ * - Adapter candidates are the free adapters plus the one this member already holds; occupied rows name the agent that
+ *   holds an adapter, or 「本 Agent 的另一个成员」 when another member of this draft holds it.
+ * - Connection options follow the daemon's routing rule without copying the parser: `user` goes to an adapter member,
+ *   `done` / `ask` go to another harness member. The daemon still decides validity on publish.
+ */
+import type { AvatarSubject, MobeLook } from '../../../../components/avatar';
+import type { AgentCellGetResult } from '../../../../client/generated/types';
+import type { AgentEditTab } from '../../../../state/routes';
+import {
+  ADAPTER_ROLE,
+  adapterRoute,
+  edges,
+  effectiveEntry,
+  harnessRefs,
+  HARNESS_ROLE,
+  type CellDocument,
+  type CellDraft,
+  type ConnectionDraft,
+} from './cell-draft';
+import { connectionSummary, diffGroups, type DiffExtra, type DiffGroup } from './cell-diff';
+
+export type AgentEditMode = { readonly kind: 'create' } | { readonly kind: 'edit'; readonly agentId: string; readonly tab?: AgentEditTab };
+export type CellSnapshot = NonNullable<AgentCellGetResult['snapshot']>;
+export type HarnessRuntime = 'uncreated' | 'starting' | 'ready' | 'stopped' | 'failed';
+export type ConnectionTrigger = 'user' | 'done' | 'ask';
+
+export const EDIT_TABS: readonly { readonly id: AgentEditTab; readonly label: string }[] = [
+  { id: 'basics', label: '基础信息' },
+  { id: 'members', label: '成员' },
+  { id: 'flow', label: '消息流向' },
+  { id: 'run', label: '运行' },
+];
+
+export const HARNESS_KINDS: readonly { readonly id: string; readonly label: string }[] = [
+  { id: 'claude', label: 'Claude Code' },
+  { id: 'codex', label: 'Codex' },
+  { id: 'pi', label: 'Pi' },
+];
+
+export const RUNTIME_LABEL: Readonly<Record<HarnessRuntime, string>> = {
+  uncreated: '未创建',
+  starting: '启动中',
+  ready: '就绪',
+  stopped: '已停止',
+  failed: '失败',
+};
+
+export interface AdapterInfo {
+  readonly adapterId: string;
+  readonly name: string;
+  readonly agent: string | null;
+  readonly online: boolean;
+}
+
+export interface HarnessMemberRow {
+  readonly ref: string;
+  readonly kind: string | null;
+  readonly kindLabel: string;
+  readonly model: string | null;
+  readonly isEntry: boolean;
+  readonly runtime: HarnessRuntime;
+  readonly lastError: string | null;
+}
+
+export interface AdapterMemberRow {
+  readonly ref: string;
+  readonly adapterId: string | null;
+  readonly adapterName: string;
+  readonly route: string | null;
+  readonly online: boolean | null;
+}
+
+export interface ConnectionRow {
+  readonly index: number;
+  readonly from: string;
+  readonly to: string;
+  readonly on: readonly string[];
+  readonly label: string;
+}
+
+export interface ModelOption {
+  readonly id: string;
+  readonly label: string;
+}
+
+export interface AdapterCandidate {
+  readonly adapterId: string;
+  readonly name: string;
+}
+
+export interface OccupiedRow {
+  readonly adapterId: string;
+  readonly name: string;
+  readonly holder: string;
+}
+
+export type AgentEditEditor =
+  | {
+      readonly kind: 'harness';
+      readonly ref: string;
+      readonly harness: string | null;
+      readonly model: string | null;
+      readonly models: readonly ModelOption[] | null;
+      readonly allow: number;
+      readonly deny: number;
+      readonly runtime: HarnessRuntime;
+      readonly lastError: string | null;
+    }
+  | {
+      readonly kind: 'adapter';
+      readonly ref: string;
+      readonly adapterId: string | null;
+      readonly route: string | null;
+      readonly candidates: readonly AdapterCandidate[];
+      readonly occupied: readonly OccupiedRow[];
+      readonly routes: readonly string[] | null;
+    }
+  | {
+      readonly kind: 'connection';
+      readonly index: number;
+      readonly from: string;
+      readonly on: ConnectionTrigger;
+      readonly to: string;
+      readonly route: string | null;
+      readonly fromOptions: readonly string[];
+      readonly toOptions: readonly string[];
+      readonly routes: readonly string[] | null;
+    };
+
+export type AgentEditReview =
+  | null
+  | { readonly kind: 'no-change'; readonly revision: number | null }
+  | { readonly kind: 'diff'; readonly from: number | null; readonly to: number | null; readonly groups: readonly DiffGroup[] };
+
+export interface AgentEditPublish {
+  readonly state: 'idle' | 'busy' | 'conflict' | 'unknown';
+  readonly current?: number;
+  readonly message?: string;
+}
+
+export interface AgentEditViewModel {
+  readonly status: 'loading' | 'ready' | 'error' | 'gone' | 'unavailable';
+  readonly error: string | null;
+  readonly mode: 'create' | 'edit';
+  readonly title: string;
+  readonly tab: AgentEditTab;
+  readonly revision: number | null;
+  readonly readOnlyStructure: boolean;
+  readonly basics: {
+    readonly displayName: string;
+    readonly responsibility: string | null;
+    readonly responsibilityError: string | null;
+    readonly avatar: AvatarSubject;
+    readonly ownerName: string;
+  };
+  readonly members: {
+    readonly harness: readonly HarnessMemberRow[];
+    readonly adapters: readonly AdapterMemberRow[];
+    readonly entry: { readonly value: string; readonly options: readonly string[] } | null;
+  };
+  readonly flow: { readonly connections: readonly ConnectionRow[]; readonly emptyHint: string };
+  readonly run: {
+    readonly cwd: string;
+    readonly cwdEditable: boolean;
+    readonly startAfterCreate: boolean | null;
+    readonly runState: string | null;
+  };
+  readonly editor: AgentEditEditor | null;
+  readonly review: AgentEditReview;
+  readonly publish: AgentEditPublish;
+  readonly creating: boolean;
+  readonly dirty: boolean;
+}
+
+export interface AgentEditActions {
+  readonly onTab: (tab: AgentEditTab) => void;
+  readonly onName: (value: string) => void;
+  readonly onResponsibility?: (value: string) => void;
+  readonly onChangeAvatar?: () => void;
+  readonly onAddHarness?: () => void;
+  readonly onAddAdapter?: () => void;
+  readonly onOpenMember: (ref: string) => void;
+  readonly onSetHarnessKind?: (ref: string, kind: string) => void;
+  readonly onSetModel?: (ref: string, model: string) => void;
+  readonly onSetAdapter: (ref: string, adapterId: string) => void;
+  readonly onSetRoute?: (ref: string, route: string | null) => void;
+  readonly onRemoveMember: (ref: string) => void;
+  readonly onSetEntry: (ref: string) => void;
+  readonly onAddConnection: () => void;
+  readonly onOpenConnection: (index: number) => void;
+  readonly onEditConnection: (index: number, patch: Partial<Pick<ConnectionDraft, 'from' | 'to' | 'route'>> & { readonly on?: ConnectionTrigger }) => void;
+  readonly onRemoveConnection: (index: number) => void;
+  readonly onCloseEditor: () => void;
+  readonly onCwd?: (value: string) => void;
+  readonly onStartAfterCreate?: (on: boolean) => void;
+  readonly onReview?: () => void;
+  readonly onCreate?: () => void;
+  readonly onPublish?: () => void;
+  readonly onBackToEdit: () => void;
+  readonly onRefresh: () => void;
+  readonly onDiscard?: () => void;
+  readonly onDelete?: () => void;
+  readonly onOpenDevice?: () => void;
+  readonly onRetry: () => void;
+}
+
+export type EditorTarget = { readonly kind: 'member'; readonly ref: string } | { readonly kind: 'connection'; readonly index: number };
+
+export interface AgentEditSource {
+  readonly mode: AgentEditMode;
+  readonly status: 'loading' | 'ready' | 'error' | 'gone' | 'unavailable';
+  readonly error?: string | null;
+  readonly tab: AgentEditTab;
+  readonly base: CellDocument | null;
+  readonly snapshot: CellSnapshot | null;
+  readonly draft: CellDraft;
+  readonly agentId: string | null;
+  readonly displayName: string;
+  readonly baseDisplayName: string | null;
+  readonly look: MobeLook | null;
+  readonly baseLook?: MobeLook | null;
+  readonly image: string | null;
+  readonly imageChange?: 'uploaded' | 'removed';
+  readonly ownerName: string;
+  readonly responsibilitySupported: boolean;
+  readonly responsibilityError?: string | null;
+  readonly readOnlyStructure: boolean;
+  readonly adapters: readonly AdapterInfo[] | null;
+  readonly routes: Readonly<Record<string, readonly string[]>>;
+  readonly cwd: string;
+  readonly startAfterCreate: boolean;
+  readonly runState: string | null;
+  readonly editor: EditorTarget | null;
+  readonly review: boolean;
+  readonly publish: AgentEditPublish;
+  readonly creating?: boolean;
+  readonly models?: readonly ModelOption[] | null;
+}
+
+function stringField(data: Readonly<Record<string, unknown>> | null, key: string): string | null {
+  const value = data?.[key];
+  return typeof value === 'string' && value !== '' ? value : null;
+}
+
+function ruleCount(data: Readonly<Record<string, unknown>> | null, key: string): number {
+  const value = data?.[key];
+  return Array.isArray(value) ? value.length : 0;
+}
+
+/** Display label of a harness kind; unknown kinds show as written and a missing kind as 本机默认. */
+export function harnessKindLabel(kind: string | null): string {
+  if (kind === null) return '本机默认';
+  return HARNESS_KINDS.find((item) => item.id === kind)?.label ?? kind;
+}
+
+/** Maps a snapshot phase to the page's runtime word. */
+export function runtimeOf(phase: string | null | undefined): HarnessRuntime {
+  switch (phase) {
+    case 'starting':
+      return 'starting';
+    case 'ready':
+    case 'in-turn':
+      return 'ready';
+    case 'stopping':
+    case 'stopped':
+      return 'stopped';
+    case 'failed':
+      return 'failed';
+    default:
+      return 'uncreated';
+  }
+}
+
+function snapshotMember(snapshot: CellSnapshot | null, ref: string) {
+  return snapshot?.members.find((member) => member.name === ref) ?? null;
+}
+
+function adapterName(adapters: readonly AdapterInfo[] | null, adapterId: string | null): string {
+  if (adapterId === null) return '未选择接入';
+  return adapters?.find((adapter) => adapter.adapterId === adapterId)?.name ?? adapterId;
+}
+
+function connectionTrigger(connection: ConnectionDraft): ConnectionTrigger {
+  const first = connection.on[0];
+  return first === 'done' || first === 'ask' ? first : 'user';
+}
+
+function memberData(draft: CellDraft, ref: string) {
+  return draft.members.find((member) => member.ref === ref) ?? null;
+}
+
+function adapterRefs(draft: CellDraft): readonly string[] {
+  return draft.members.filter((member) => member.role === ADAPTER_ROLE).map((member) => member.ref);
+}
+
+function adapterEditor(source: AgentEditSource, ref: string): AgentEditEditor {
+  const member = memberData(source.draft, ref);
+  const adapterId = stringField(member?.data ?? null, 'adapter');
+  const heldHere = new Map<string, string>();
+  for (const other of source.draft.members) {
+    const id = stringField(other.data, 'adapter');
+    if (other.role === ADAPTER_ROLE && other.ref !== ref && id !== null) heldHere.set(id, other.ref);
+  }
+  const adapters = source.adapters ?? [];
+  const candidates = adapters
+    .filter((adapter) => adapter.adapterId === adapterId || (!heldHere.has(adapter.adapterId) && (adapter.agent === null || adapter.agent === source.agentId)))
+    .map((adapter) => ({ adapterId: adapter.adapterId, name: adapter.name }));
+  const occupied = adapters.flatMap((adapter): OccupiedRow[] => {
+    if (adapter.adapterId === adapterId) return [];
+    if (heldHere.has(adapter.adapterId)) return [{ adapterId: adapter.adapterId, name: adapter.name, holder: '本 Agent 的另一个成员' }];
+    if (adapter.agent !== null && adapter.agent !== source.agentId) return [{ adapterId: adapter.adapterId, name: adapter.name, holder: `已绑定给 ${adapter.agent}` }];
+    return [];
+  });
+  return {
+    kind: 'adapter',
+    ref,
+    adapterId,
+    route: adapterRoute(source.draft, ref),
+    candidates,
+    occupied,
+    routes: adapterId === null ? null : source.routes[adapterId] ?? null,
+  };
+}
+
+function connectionEditor(source: AgentEditSource, index: number): AgentEditEditor | null {
+  const connection = edges(source.draft)[index];
+  if (!connection) return null;
+  const on = connectionTrigger(connection);
+  const harness = harnessRefs(source.draft);
+  const toOptions = on === 'user' ? adapterRefs(source.draft) : harness.filter((ref) => ref !== connection.from);
+  const target = memberData(source.draft, connection.to);
+  const targetAdapter = target?.role === ADAPTER_ROLE ? stringField(target.data, 'adapter') : null;
+  return {
+    kind: 'connection',
+    index,
+    from: connection.from,
+    on,
+    to: connection.to,
+    route: connection.route,
+    fromOptions: harness,
+    toOptions,
+    routes: targetAdapter === null ? null : source.routes[targetAdapter] ?? null,
+  };
+}
+
+function editorOf(source: AgentEditSource, harness: readonly HarnessMemberRow[]): AgentEditEditor | null {
+  const target = source.editor;
+  if (target === null) return null;
+  if (target.kind === 'connection') return connectionEditor(source, target.index);
+  const member = memberData(source.draft, target.ref);
+  if (member === null) return null;
+  if (member.role === ADAPTER_ROLE) return adapterEditor(source, member.ref);
+  const row = harness.find((item) => item.ref === member.ref);
+  return {
+    kind: 'harness',
+    ref: member.ref,
+    harness: stringField(member.data, 'kind'),
+    model: stringField(member.data, 'model'),
+    models: source.models ?? null,
+    allow: ruleCount(member.data, 'allow'),
+    deny: ruleCount(member.data, 'deny'),
+    runtime: row?.runtime ?? 'uncreated',
+    lastError: row?.lastError ?? null,
+  };
+}
+
+function reviewOf(source: AgentEditSource): AgentEditReview {
+  if (!source.review) return null;
+  const groups = diffGroups(source.base, source.draft, diffExtra(source), {
+    adapter: (adapterId: string) => adapterName(source.adapters, adapterId),
+  });
+  const revision = source.base?.revision ?? null;
+  if (groups.length === 0) return { kind: 'no-change', revision };
+  return { kind: 'diff', from: revision, to: revision === null ? null : revision + 1, groups };
+}
+
+function diffExtra(source: AgentEditSource): DiffExtra {
+  const baseLook = source.baseLook ?? null;
+  const create = source.mode.kind === 'create';
+  return {
+    name: [source.baseDisplayName ?? '', source.displayName],
+    look: baseLook !== null && source.look !== null ? [baseLook, source.look] : undefined,
+    image: source.imageChange,
+    cwd: create ? ['', source.cwd.trim()] : undefined,
+  };
+}
+
+/** Builds the edit page's view model from what the controller holds. Pure; no daemon calls. */
+export function buildAgentEditViewModel(source: AgentEditSource): AgentEditViewModel {
+  const { draft, snapshot } = source;
+  const entry = effectiveEntry(draft);
+  const harness = draft.members
+    .filter((member) => member.role === HARNESS_ROLE)
+    .map((member): HarnessMemberRow => {
+      const live = snapshotMember(snapshot, member.ref);
+      const runtime = runtimeOf(live?.phase);
+      const kind = stringField(member.data, 'kind');
+      return {
+        ref: member.ref,
+        kind,
+        kindLabel: harnessKindLabel(kind),
+        model: stringField(member.data, 'model'),
+        isEntry: member.ref === entry,
+        runtime,
+        lastError: runtime === 'failed' ? live?.lastError ?? null : null,
+      };
+    });
+  const adapters = draft.members
+    .filter((member) => member.role === ADAPTER_ROLE)
+    .map((member): AdapterMemberRow => {
+      const adapterId = stringField(member.data, 'adapter');
+      const info = source.adapters?.find((adapter) => adapter.adapterId === adapterId) ?? null;
+      return {
+        ref: member.ref,
+        adapterId,
+        adapterName: adapterName(source.adapters, adapterId),
+        route: adapterRoute(draft, member.ref),
+        online: info === null ? null : info.online,
+      };
+    });
+  const refs = harnessRefs(draft);
+  const connections = edges(draft).map((connection, index): ConnectionRow => ({
+    index,
+    from: connection.from,
+    to: connection.to,
+    on: connection.on,
+    label: connectionSummary(connection),
+  }));
+  const create = source.mode.kind === 'create';
+  const name = source.baseDisplayName ?? source.displayName;
+  const review = reviewOf(source);
+  return {
+    status: source.status,
+    error: source.error ?? null,
+    mode: source.mode.kind,
+    title: create ? '创建 Agent' : `编辑 ${name || (source.mode.kind === 'edit' ? source.mode.agentId : '')}`,
+    tab: source.tab,
+    revision: source.base?.revision ?? null,
+    readOnlyStructure: source.readOnlyStructure,
+    basics: {
+      displayName: source.displayName,
+      responsibility: source.responsibilitySupported ? draft.responsibility ?? '' : null,
+      responsibilityError: source.responsibilityError ?? null,
+      avatar: { kind: 'agent', name: source.displayName || 'Agent', look: source.look, image: source.image },
+      ownerName: source.ownerName,
+    },
+    members: {
+      harness,
+      adapters,
+      entry: refs.length >= 2 && entry !== null ? { value: entry, options: refs } : null,
+    },
+    flow: {
+      connections,
+      emptyHint: adapters.length > 0 ? '推送走接入的默认路由' : '只在 mobe 里回复',
+    },
+    run: {
+      cwd: source.cwd,
+      cwdEditable: create,
+      startAfterCreate: create && refs.length > 0 ? source.startAfterCreate : null,
+      runState: create ? null : source.runState,
+    },
+    editor: editorOf(source, harness),
+    review,
+    publish: source.publish,
+    creating: source.creating ?? false,
+    dirty: review === null ? !draftIsEmpty(source) : review.kind === 'diff',
+  };
+}
+
+function draftIsEmpty(source: AgentEditSource): boolean {
+  if (source.mode.kind === 'create') {
+    return source.displayName.trim() === '' && source.draft.members.length === 0 && source.cwd.trim() === '';
+  }
+  return reviewOf({ ...source, review: true })?.kind !== 'diff';
+}
