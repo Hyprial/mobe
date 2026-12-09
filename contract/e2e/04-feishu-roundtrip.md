@@ -156,11 +156,13 @@ reachable as "unknown" either, so the unknown-type case is deterministic too.
   Its route result contains the text message ID plus one file-level native
   message ID, file name, MIME type, byte size, upload type, and file key. The
   user identity reads that attachment back and downloads byte-for-byte content
-  equal to the source. The outbound daemon uses a synthetic owner and matching
-  UID so its cell runtime can bind the test adapter to the sender. The test
-  home either symlinks the approved read-only credential or receives the
-  approved CI credential in a private file; it never touches the production
-  daemon.
+  equal to the source. The disposable outbound daemon starts from a pinned
+  synthetic account in its own settings, without an account login credential
+  or inherited owner/UID overrides. The sender cell binds the test adapter and
+  the send targets that same account as `user:u.<sub>`, not `user:<owner>`.
+  The test home either symlinks the approved read-only App credential or
+  receives the approved CI App credential in a private file; it never touches
+  the production daemon.
 - A `merge_forward` message normalizes as `merge_forward`, forwards exactly one
   Harness request carrying the merged-forward stand-in text, and is not
   dead-lettered. A child image/file ref is shell-aware:

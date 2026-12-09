@@ -21,6 +21,15 @@ Allen 于 2026-11-08 确认改为 dev-first：所有完成的修改先经 PR 进
 - `v<VERSION>` 是不可变版本锚点，`stable` 是正式分发轨道；不新增名为 `release` 或
   `releases/v<VERSION>` 的发布 tag。GitHub 是候选提交与标签的权威来源，`main` 保留历史角色。
 
+### 版本号规则
+
+- 版本号采用 `X.Y.Z.minor`：
+  - `X`：根本变化；
+  - `Y`：重大改进与架构变更；
+  - `Z`：功能改进；
+  - `minor`：小修复；为 `0` 时正式发布可省略（例如 `0.5.6`）。
+- 正式版（`stable` 轨道与 `v<VERSION>` tag）只使用纯数字版本号；`internal` 与 `nightly` 轨道附本地段 `+g<短 SHA>`（如 `<VERSION>+g<sha7>`）。
+
 ## 2. 从候选到正式发布
 
 在 GitHub 默认分支 `dev` 手动派发。记录工具所在的 workflow SHA、候选 SHA 和每次的 run ID。以下命令中的 `SHA` 为已评估的完整提交，`TAG` 为候选的 `v<VERSION>`。每次 dispatch 后到 Actions 读取对应 run，等待它结束再继续。

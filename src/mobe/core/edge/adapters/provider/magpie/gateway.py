@@ -38,6 +38,8 @@ class Gateway:
                 headers['Content-Type'] = 'application/json'
                 connection.request('POST', path, json.dumps(payload).encode(), headers)
             response = connection.getresponse()
+            if path == '/v1/systemone' and response.status != 200:
+                raise ModelProviderError('decision_refused', gateway_status=response.status)
             if response.status == 204 and path.endswith(('/cancel', '/callback')):
                 return {}
             if response.status == 400 and token is not None:
