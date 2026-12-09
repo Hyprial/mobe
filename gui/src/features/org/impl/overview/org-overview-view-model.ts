@@ -114,7 +114,7 @@ export interface OrgOverviewInput {
   readonly filesRefused?: boolean;
 }
 
-function ancestry(orgs: readonly OrgSummary[], org: OrgSummary): readonly OrgSummary[] {
+export function ancestry(orgs: readonly OrgSummary[], org: OrgSummary): readonly OrgSummary[] {
   const byId = new Map(orgs.map((row) => [row.id, row]));
   const chain: OrgSummary[] = [org];
   const seen = new Set([org.id]);
@@ -136,7 +136,7 @@ function card(key: StatCard['key'], count: number | null, label: string, note?: 
   };
 }
 
-function personRow(person: OrgPerson): PersonRow {
+export function personRow(person: OrgPerson): PersonRow {
   return {
     id: person.id,
     owner: person.account,
@@ -145,6 +145,17 @@ function personRow(person: OrgPerson): PersonRow {
     isMe: person.isMe,
     target: person.isMe ? null : (person.chatTargetId ?? person.id),
   };
+}
+
+export function subOrgLead(child: OrgSummary): string {
+  return child.role === 'owner' ? '负责人 我' : '负责人未确认';
+}
+
+export function subOrgRows(snapshot: OrgDomainSnapshot, children: readonly OrgSummary[]): readonly SubOrgRow[] {
+  return children.map((child) => {
+    const names = (snapshot.orgAgentDirectory?.[child.id] ?? []).map((agent) => agent.name);
+    return { id: child.id, name: child.name, subtitle: [subOrgLead(child), ...names].join(' · ') };
+  });
 }
 
 function knownMachine(label: string): boolean {
@@ -275,11 +286,7 @@ export function orgOverviewModel(input: OrgOverviewInput): OrgOverviewModel {
     stats,
     people: detail.people?.map(personRow) ?? null,
     agents: directory?.map(agentRow) ?? null,
-    subOrgs: children.map((child) => {
-      const names = (snapshot.orgAgentDirectory?.[child.id] ?? []).map((agent) => agent.name);
-      const lead = child.role === 'owner' ? '负责人 我' : '负责人未确认';
-      return { id: child.id, name: child.name, subtitle: [lead, ...names].join(' · ') };
-    }),
+    subOrgs: subOrgRows(snapshot, children),
     machines,
     spaces,
     filesFailed,

@@ -1,6 +1,6 @@
 /**
  * Decision record (GUI rework F, 2026-12-08; owner slice P3):
- * - Pages contacts, org and org-manage. F mounts the existing contacts and organisation pages unchanged;
+ * - Pages contacts, org and org-manage. F mounted the existing contacts and organisation pages unchanged;
  *   org-manage is a placeholder until P3 builds it.
  * - `available.contacts` needs an Agent source (directory api, or outside a live runtime an injected seed or
  *   gateway).
@@ -23,10 +23,14 @@
  *   (chat for 发消息, org-manage for 编辑组织) and hands them to the screen.
  * - `createPorts` adds the shared avatar loader, `avatar: createAvatarPorts(input)`; the organisation pages only
  *   read avatars through it.
+ *
+ * Decision record (GUI rework P3 layer C, 2026-12-09; P3-plan §1.4):
+ * - `pages['org-manage']` is the manage page; it reads the route's `orgId` and tab and the same avatar ports.
  */
 import {
   ObjectOrgPillScreen,
   OrgDialogScreen,
+  OrgManageScreen,
   OrgOverviewScreen,
   OrgPillScreen,
   OrgSwitcherScreen,
@@ -34,7 +38,6 @@ import {
   useOrgDomain,
 } from '../../features/org';
 import { createAvatarPorts, type AvatarPorts } from '../../features/avatar';
-import { PlaceholderPage } from '../../components/shell';
 import { ContactsPage } from '../../pages/ContactsPage';
 import type { GuiRoute } from '../../state/routes';
 import { usePageAvailable } from '../page-availability';
@@ -76,7 +79,9 @@ export const orgModule = defineRouteModule<OrgPorts>({
       );
     },
     org: (ctx) => <OrgOverviewRoute ctx={ctx} route={ctx.route} />,
-    'org-manage': () => <PlaceholderPage title="管理组织" />,
+    'org-manage': (ctx) => (
+      <OrgManageScreen shell={ctx.shell} route={{ orgId: ctx.route.orgId, tab: ctx.route.tab }} avatarPorts={ctx.ports?.avatar} />
+    ),
   },
   available: {
     contacts: ({ capabilities, composition }) => capabilities.agents?.list !== undefined

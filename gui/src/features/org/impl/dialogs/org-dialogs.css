@@ -1,0 +1,53 @@
+/*
+ * Decision record (GUI rework P3 layer C, 2026-12-09): styles for the manage page's dialogs (new sub-organisation,
+ * delete sub-organisation, remove member) and the removal preview they share. Values are `--ui-*` tokens only.
+ */
+.org-manage-dialog__input {
+  width: 100%;
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface);
+  color: var(--ui-ink-1);
+  font-size: var(--ui-text-sm);
+}
+
+.org-manage-dialog__facts {
+  display: grid;
+  gap: var(--ui-space-2);
+  margin: 0 0 var(--ui-space-3);
+}
+
+.org-manage-dialog__facts dt {
+  color: var(--ui-ink-3);
+  font-size: var(--ui-text-xs);
+}
+
+.org-manage-dialog__facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.org-manage-dialog__devices {
+  display: grid;
+  gap: var(--ui-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.org-manage-dialog__tag {
+  margin-left: var(--ui-space-2);
+  color: var(--ui-warning);
+  font-size: var(--ui-text-xs);
+}
+
+.org-manage-dialog__note {
+  margin: var(--ui-space-2) 0 0;
+  color: var(--ui-ink-3);
+  font-size: var(--ui-text-sm);
+}
+
+.org-manage-dialog__stages {
+  margin: var(--ui-space-3) 0;
+}

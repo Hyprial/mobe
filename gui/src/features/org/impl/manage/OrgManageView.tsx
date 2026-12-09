@@ -1,0 +1,222 @@
+/*
+ * Decision record (GUI rework P3 layer C, 2026-12-09; P3-plan §1.4, F v3 §9.1, §9.3):
+ * - The page is a `ShellPage` titled 管理组织 with the organisation's name and path; back goes to the overview
+ *   with 返回组织 (a sub-page, so it passes both `onBack` and `backLabel`). The page draws no back control itself.
+ * - `data-page="org-manage"` sits on the body's root; each tab panel carries `data-org-section="<tab>"`.
+ * - Each tab opens with one sentence on what it holds; the prototype's sentences about the org cell's roster and
+ *   cell versions are left out (§4.1-2). There is no footer: no 检查并发布 and no 放弃改动 (owner #16).
+ * - Rows open a sheet beside the list; dialogs (invite, remove, new and delete sub-organisation) are one at a time.
+ *   The invite dialog is the overview's, not a copy.
+ */
+import type { ReactNode } from 'react';
+import { Avatar } from '../../../../components/avatar';
+import { Button, EmptyState, ErrorState, ListRow, LoadingState, Tabs } from '../../../../components/primitives';
+import { ShellPage } from '../../../../components/shell';
+import type { AvatarPorts } from '../../../avatar';
+import { DeleteOrgDialog } from '../dialogs/DeleteOrgDialog';
+import { InviteDialog } from '../dialogs/InviteDialog';
+import { NewSubOrgDialog } from '../dialogs/NewSubOrgDialog';
+import { RemoveMemberDialog } from '../dialogs/RemoveMemberDialog';
+import type { OrgEntryShell } from '../entry/use-org-entry-controller';
+import { personAvatarKey } from '../overview/use-org-overview-controller';
+import { MemberSheet } from './MemberSheet';
+import { ORG_MANAGE_TAB_LABELS } from './org-manage-view-model';
+import { SubOrgSheet } from './SubOrgSheet';
+import { useOrgManage, type OrgManageController, type OrgManageRoute } from './use-org-manage-controller';
+import './org-manage.css';
+
+const TAB_LEADS = {
+  basics: '组织的名称与所有者。名称暂不能修改。',
+  roster: '组织里的成员与他们的设备。点一行查看成员。',
+  'sub-orgs': '你已加入的子组织。子组织的设备由根组织管理。',
+} as const;
+
+function Basics({ controller }: { readonly controller: OrgManageController }) {
+  const { model } = controller;
+  if (!model.org) return null;
+  return (
+    <dl className="org-manage__facts">
+      <div>
+        <dt>组织名称</dt>
+        <dd>{model.org.name}</dd>
+      </div>
+      <div>
+        <dt>所有者</dt>
+        <dd>{model.ownerLabel}</dd>
+      </div>
+      <div>
+        <dt>OrgFS 空间</dt>
+        <dd>{model.org.path}</dd>
+      </div>
+    </dl>
+  );
+}
+
+function Roster({ controller }: { readonly controller: OrgManageController }) {
+  const { model, avatars } = controller;
+  return (
+    <>
+      {controller.onInvite ? (
+        <div className="org-manage__actions">
+          <Button variant="secondary" size="sm" onClick={controller.onInvite}>邀请成员</Button>
+        </div>
+      ) : null}
+      <ul className="org-manage__list">
+        {(model.roster ?? []).map((person) => {
+          const avatar = avatars.get(personAvatarKey(person.owner));
+          return (
+            <li key={person.id}>
+              <ListRow
+                leading={<Avatar subject={{ kind: 'person', name: person.name, look: avatar?.look ?? null, image: avatar?.image ?? null }} size={32} decorative />}
+                title={person.name}
+                subtitle={person.isMe ? `${person.subtitle} · 我` : person.subtitle}
+                selected={model.member?.person.id === person.id}
+                onClick={() => controller.onOpenMember(person.id)}
+              />
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}
+
+function SubOrgs({ controller }: { readonly controller: OrgManageController }) {
+  const { model } = controller;
+  return (
+    <>
+      {controller.onNewSubOrg ? (
+        <div className="org-manage__actions">
+          <Button variant="secondary" size="sm" onClick={controller.onNewSubOrg}>新建子组织</Button>
+        </div>
+      ) : null}
+      {model.subOrgs.length === 0 ? <p className="org-manage__hint">还没有你已加入的子组织。</p> : (
+        <ul className="org-manage__list">
+          {model.subOrgs.map((row) => (
+            <li key={row.id}>
+              <ListRow
+                leading={<Avatar subject={{ kind: 'org', name: row.name }} size={32} decorative />}
+                title={row.name}
+                subtitle={row.subtitle}
+                selected={model.subOrg?.id === row.id}
+                onClick={() => controller.onOpenSubOrg(row.id)}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+function Sheet({ controller }: { readonly controller: OrgManageController }): ReactNode {
+  const { model, avatars } = controller;
+  if (model.tab === 'roster' && model.member) {
+    return (
+      <MemberSheet
+        sheet={model.member}
+        avatar={avatars.get(personAvatarKey(model.member.person.owner))}
+        onClose={controller.onCloseSheet}
+        onRemove={controller.onRemoveMember}
+      />
+    );
+  }
+  if (model.tab === 'sub-orgs' && model.subOrg) {
+    return <SubOrgSheet sheet={model.subOrg} onClose={controller.onCloseSheet} onDelete={controller.onDeleteSubOrg} />;
+  }
+  return null;
+}
+
+function Body({ controller }: { readonly controller: OrgManageController }): ReactNode {
+  const { model } = controller;
+  switch (model.status) {
+    case 'loading':
+      return <LoadingState title="正在读取组织" />;
+    case 'error':
+      return <ErrorState title="组织读取失败" message={model.error ?? ''} retryable retryLabel="重新读取" onRetry={controller.onRetry} />;
+    case 'empty':
+      return <EmptyState title="还没有可以管理的组织" />;
+    case 'missing':
+      return <EmptyState title="这个组织不在你的组织列表里" description="它可能已被删除，或你已离开。" />;
+    default:
+      return (
+        <>
+          <Tabs
+            label="管理组织页签"
+            value={model.tab}
+            items={model.tabs.map((tab) => ({ id: tab, label: ORG_MANAGE_TAB_LABELS[tab] }))}
+            onChange={controller.onTab}
+            className="org-manage__tabs"
+          />
+          <div className="org-manage__split">
+            <section className="org-manage__panel" role="tabpanel" aria-label={ORG_MANAGE_TAB_LABELS[model.tab]} data-org-section={model.tab}>
+              <p className="org-manage__lead">{TAB_LEADS[model.tab]}</p>
+              {model.tab === 'roster' ? <Roster controller={controller} />
+                : model.tab === 'sub-orgs' ? <SubOrgs controller={controller} />
+                  : <Basics controller={controller} />}
+            </section>
+            <Sheet controller={controller} />
+          </div>
+        </>
+      );
+  }
+}
+
+function Dialogs({ controller }: { readonly controller: OrgManageController }): ReactNode {
+  const { model, dialog } = controller;
+  const org = model.org;
+  if (!dialog || !org) return null;
+  switch (dialog.kind) {
+    case 'invite':
+      return <InviteDialog orgId={org.id} orgName={org.name} onClose={controller.onCloseDialog} />;
+    case 'remove':
+      return (
+        <RemoveMemberDialog
+          orgId={org.id}
+          orgName={org.name}
+          person={{ id: dialog.person.id, name: dialog.person.name }}
+          subSeat={model.isSub}
+          onSubmitted={controller.onRemovalSubmitted}
+          onClose={controller.onCloseDialog}
+        />
+      );
+    case 'new-sub-org':
+      return <NewSubOrgDialog parentId={org.id} parentName={org.name} onCreated={controller.onSubOrgCreated} onClose={controller.onCloseDialog} />;
+    case 'delete-sub-org':
+      return (
+        <DeleteOrgDialog
+          orgId={dialog.orgId}
+          orgName={dialog.orgName}
+          onDeleted={() => controller.onSubOrgDeleted(dialog.orgId, dialog.orgName)}
+          onClose={controller.onCloseDialog}
+        />
+      );
+  }
+}
+
+export function OrgManageView({ controller }: { readonly controller: OrgManageController }) {
+  const org = controller.model.org;
+  return (
+    <ShellPage
+      title={org ? `管理组织 · ${org.name}` : '管理组织'}
+      onBack={controller.onBack}
+      backLabel={controller.onBack ? '返回组织' : undefined}
+      className="org-manage"
+    >
+      <div className="org-manage__body" data-page="org-manage">
+        <Body controller={controller} />
+      </div>
+      <Dialogs controller={controller} />
+    </ShellPage>
+  );
+}
+
+export interface OrgManageScreenProps {
+  readonly shell: OrgEntryShell;
+  readonly route: OrgManageRoute;
+  readonly avatarPorts?: AvatarPorts;
+}
+
+export function OrgManageScreen({ shell, route, avatarPorts }: OrgManageScreenProps) {
+  return <OrgManageView controller={useOrgManage(shell, route, avatarPorts)} />;
+}

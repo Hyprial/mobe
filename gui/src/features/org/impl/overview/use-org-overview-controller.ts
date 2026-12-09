@@ -52,17 +52,17 @@ export function agentAvatarKey(agentId: string): AvatarKey {
   return avatarKey({ kind: 'agent', agentId });
 }
 
-export function useOrgOverview(
-  shell: OrgEntryShell,
-  route: OrgOverviewRoute,
-  access: OrgPageAccess,
-  avatarPorts: AvatarPorts | undefined,
-): OrgOverviewController {
-  const domain = useOrgDomain();
-  const { snapshot, gateway } = domain;
-  const viewedId = route.orgId ?? resolveViewedOrgId(shell.currentOrgId, snapshot);
+export interface ViewedOrgDetail {
+  readonly viewedId: string | null;
+  readonly detailError: string | null;
+  readonly retry: () => void;
+}
+
+/** Resolves the viewed organisation and reads its detail once; shared by the overview and manage pages. */
+export function useViewedOrgDetail(shell: Pick<OrgEntryShell, 'currentOrgId'>, routeOrgId: string | undefined): ViewedOrgDetail {
+  const { snapshot, gateway } = useOrgDomain();
+  const viewedId = routeOrgId ?? resolveViewedOrgId(shell.currentOrgId, snapshot);
   const [detailError, setDetailError] = useState<{ readonly id: string; readonly message: string } | null>(null);
-  const [inviteOpen, setInviteOpen] = useState(false);
   const requested = useRef(new Set<string>());
   const alive = useRef(true);
   useEffect(() => {
@@ -86,11 +86,36 @@ export function useOrgOverview(
     load(viewedId);
   });
 
+  return {
+    viewedId,
+    detailError: detailError !== null && detailError.id === viewedId ? detailError.message : null,
+    retry: () => {
+      if (snapshot.orgs === null || viewedId === null) {
+        void gateway.refresh(null);
+        return;
+      }
+      setDetailError(null);
+      load(viewedId);
+    },
+  };
+}
+
+export function useOrgOverview(
+  shell: OrgEntryShell,
+  route: OrgOverviewRoute,
+  access: OrgPageAccess,
+  avatarPorts: AvatarPorts | undefined,
+): OrgOverviewController {
+  const domain = useOrgDomain();
+  const { snapshot } = domain;
+  const { viewedId, detailError, retry } = useViewedOrgDetail(shell, route.orgId);
+  const [inviteOpen, setInviteOpen] = useState(false);
+
   const model = orgOverviewModel({
     snapshot,
     viewedId,
     requestedTab: route.tab,
-    detailError: detailError !== null && detailError.id === viewedId ? detailError.message : null,
+    detailError,
     inviteOffered: domain.refusal('createInvite') === null,
     filesRefused: domain.tabRefusal('files') !== null,
   });
@@ -119,13 +144,6 @@ export function useOrgOverview(
     onMessage: access.chat ? (targetUri) => shell.navigate({ page: 'chat', targetUri }) : undefined,
     onOpenOrg: (orgId, tab) => shell.navigate(tab === undefined ? { page: 'org', orgId } : { page: 'org', orgId, tab }),
     onJoinOrCreate: joinOrCreate,
-    onRetry: () => {
-      if (snapshot.orgs === null || viewedId === null) {
-        void gateway.refresh(null);
-        return;
-      }
-      setDetailError(null);
-      load(viewedId);
-    },
+    onRetry: retry,
   };
 }

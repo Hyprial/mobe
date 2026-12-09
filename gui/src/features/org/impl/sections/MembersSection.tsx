@@ -196,9 +196,11 @@ export function MembersSection({ api, fallback }: { readonly api: WorkspaceApi; 
 
       {removing ? (
         <RemoveMemberDialog
-          api={api}
           orgId={org.id}
-          person={removing}
+          orgName={org.name}
+          person={{ id: removing.id, name: removing.displayName }}
+          subSeat={false}
+          onSubmitted={(text) => api.notify(text)}
           onClose={() => setRemoving(null)}
         />
       ) : null}

@@ -21,6 +21,7 @@ export { OrgDialogScreen } from './impl/entry/OrgDialogView';
 export { OrgPillScreen } from './impl/entry/OrgPill';
 export { OrgSwitcherScreen } from './impl/entry/OrgSwitcherView';
 export { useAccountOrgLine, type OrgEntryShell } from './impl/entry/use-org-entry-controller';
+export { OrgManageScreen } from './impl/manage/OrgManageView';
 export { OrgOverviewScreen } from './impl/overview/OrgOverviewView';
 export type { OrgPageAccess } from './impl/overview/use-org-overview-controller';
 export {
