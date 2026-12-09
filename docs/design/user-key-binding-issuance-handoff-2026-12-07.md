@@ -1,6 +1,6 @@
 # 任务书：BetterAuth 承担 user-key 绑定签发
 
-> 可直接转发。自含背景，不依赖任何会话上下文。
+> 12 月 9 日复核。逐个 PR 的仓库、分支、依赖、验收和发布顺序见[实施台账](mobe-issuer-implementation-tracker.md)。本文件定义两仓共用的签发与验证契约。
 
 ## 背景
 
@@ -10,21 +10,11 @@ mobe（仓库 `Hyprial/mobe`）有一套「user-key」机制：每个 `(OIDC sub
 
 - **验证器已写好，签发方不存在。** mobe 侧 `verify_binding` 与 `verify_revocations` 完整，有测试；生产装配里信任源是 `unavailable_binding`，`Signer` 默认 `enabled=False`，`user_key/publication` 拒绝发布。契约 `contract/identity/user-key.md` 写明「未交付生产发行 / 撤销 / 发布」。
 - 现在的后果：service grant 的作者未签名（known problem KP-180）。
-- 已定的方向：签发方由自建的登录服务 **Hyprial BetterAuth** 承担（仓库 `Infrastructure/hyprial-betterauth`，Cloudflare Workers + D1）。它已经有一个 `jwt` 插件，持有 RS256 密钥对并通过 `jwks_uri` 公布公钥。评估结论是「签发方随手机端 WP1 加固包实施；在此之前冻结 mobe 侧的悬空验证器，不再扩展」。
+- 签发方由自建的登录服务 **Hyprial BetterAuth** 承担（仓库 `Infrastructure/hyprial-betterauth`，Cloudflare Workers + D1）。已有 `jwt` 插件持有 RS256 密钥对，通过 `jwks_uri` 公布公钥。隔离互通沿用 mobe 现有验证器，生产启用仍需核对手机端 WP1。
 
-本任务是把签发方做出来，并把 mobe 侧的信任源接上。**规模较大，横跨两个仓库，且需要先取得一项范围决定。**
+## 已确认的实施边界
 
-## 先决条件：范围决定（必须先拿到）
-
-BetterAuth 仓库的 `AGENTS.md` 写明：没有新的 owner 决定，不得扩大 MVP 范围。本任务要给它新增「替其它服务签发凭证」的职责，属于范围扩大。
-
-开工前请 owner 明确确认：
-
-1. BetterAuth 承担 user-key 绑定与撤销声明的签发。
-2. 撤销账本（每个用户的 `seq` 与已撤销 `keyId` 列表）存在 BetterAuth 的 D1 里。
-3. 绑定请求由谁发起、凭什么鉴权（见「待决定」一节）。
-
-拿到确认之前，只做只读调研，不改代码。
+Owner 已确认 BetterAuth 为配置的 issuer 下的主体签发绑定和撤销声明，D1 持久保存撤销事实。daemon 以公共客户端身份申请，Worker 从已验证凭据取得主体并验证申请设备持有相应的 Ed25519 私钥。两仓可先在隔离环境开发；生产启用沿用[实施台账](mobe-issuer-implementation-tracker.md)的 WP1、用途与运维验收条件。
 
 ## 要读的材料
 
@@ -58,8 +48,8 @@ BetterAuth 仓库的 `AGENTS.md` 写明：没有新的 owner 决定，不得扩�
 | claims 键集合 | **恰好** `iss, aud, sub, name, owner, keyId, publicKey, keyAlg, deviceUid, iat, nbf, exp, jti`，一个不多一个不少 |
 | `owner` | **恰好** `"mobe"` |
 | `keyAlg` | **恰好** `"Ed25519"` |
-| `keyId` | 等于 `key_id(publicKey)`，即 `ed25519:<32 字节十六进制>` |
-| `publicKey` | base64url 解码后恰好 32 字节 |
+| `keyId` | `ed25519:` 加原始公钥字节的 SHA-256 摘要的前 32 个小写十六进制字符（16 字节摘要前缀） |
+| `publicKey` | 32 字节 Ed25519 公钥的规范标准 Base64，保留尾部填充。JWT 的三个段单独采用无填充 base64url。 |
 | 时间 | `iat <= nbf <= now < exp <= iat + 30 * 86400`；三者都是非负整数 |
 | 其余字符串 | 1–1024 字符，无控制字符、无代理对 |
 
@@ -69,20 +59,20 @@ BetterAuth 仓库的 `AGENTS.md` 写明：没有新的 owner 决定，不得扩�
 |---|---|
 | `typ` | `"mobe-user-key-revocations+jwt"` |
 | claims 键集合 | **恰好** `iss, aud, sub, seq, revokedKeyIds, iat, exp` |
-| `seq` | 非负整数，单调递增；验证器拒绝回退 |
-| `revokedKeyIds` | 列表，≤ 4096 项，无重复，每项形如 `ed25519:<32 字节十六进制>` |
+| `seq` | 非负安全整数。新增撤销项时递增，重复撤销幂等；同集合可按原序号刷新时间。接收端检查历史以拒绝回退。 |
+| `revokedKeyIds` | 唯一 keyId 的完整列表，每项为 `ed25519:` 加 32 个小写十六进制字符。列表上限 4,096 项，同时整枚紧凑 JWT 长度须 ≤65,536 个 ASCII 字符。 |
 | 时间 | `iat <= now < exp <= iat + 86400`（一天） |
 
-验证器的序列记忆只在本进程内，**不是**持久账本，也不是跨 daemon 的新鲜度证明。
+当前验证器在本进程内记住序号、签发时间和撤销集合。PR 2 要让这些检查跨 daemon 重启生效。两仓以完整编码后的凭证做容量边界测试。即使新集合超出传输预算，D1 仍须保留全部撤销并停止签出新证明；已有缓存按原有有效期到期。
 
 ## 范围
 
 ### BetterAuth 侧
 
-1. **绑定签发端点。** 输入用户的 `sub`、设备 `deviceUid`、Ed25519 `publicKey`，签发上面形状的绑定声明。
+1. **绑定签发端点。** Worker 校验 `mobe` 公共客户端的访问凭据，从服务端认证结果派生 `sub` 及其对应的用户名。设备提交 `deviceUid`、Ed25519 `publicKey` 和与本次申请关联的持钥证明。绑定 JWT 的 `owner` 固定为 `mobe`，`name` 填写与主体对应的本地 owner 名称。
 2. **撤销端点与账本。** 按用户维护 `seq` 与 `revokedKeyIds`；提供签发撤销声明的端点；声明有效期一天。
 3. **迁移。** 新增一个编号的迁移文件。**已应用的迁移不可修改。**
-4. **鉴权路径。** 见「待决定」。
+4. **鉴权路径。** Worker 内部验证凭据对应的主体、客户端、账号及令牌有效状态；撤销操作要求同一主体重新认证。公共客户端继续使用既有登录配置。
 5. **测试。** 用 mobe 验证器的规则写夹具：至少覆盖键集合多一个 / 少一个、`typ` 不符、`aud` 不符、`owner` 不符、`exp` 超过 30 天、RSA 2048 边界。
 6. **文档。** 威胁模型重审；runbook 增加运维条目。
 
@@ -99,15 +89,11 @@ BetterAuth 仓库的 `AGENTS.md` 写明：没有新的 owner 决定，不得扩�
 - 设备证书与 tailnet authority 客户端。它们与 Tailcat 现行准入重叠，是否删除由 owner 另行决定。
 - 用 BetterAuth 承担组织成员、邀请、席位、授权。已有裁定：BetterAuth 只做登录，目录空间决定成员。
 
-## 待决定（需要 owner）
+## 生命周期与发布前要补齐的决定
 
-| # | 问题 | 备注 |
-|---|---|---|
-| 1 | 绑定请求凭什么鉴权 | `mobe` 是公共客户端，手里只有 opaque access token。RFC 7662 introspect 对公共客户端**不开放**（实测无 secret 调用返回 401 `invalid_client`）。可选：(a) 在 Worker 内部直接查 `oauthAccessToken` 表校验；(b) 新增一个只给 `mobe` 用的内部校验；(c) 给签发端点单独配一个 confidential client。任何一种都要进威胁模型 |
-| 2 | 谁能撤销一把 key | 用户本人从任一已登录设备？还是只能从被撤销的设备？丢失设备场景要求前者 |
-| 3 | 绑定的有效期 | 验证器上限 30 天。到期后由哪一方续订、离线设备怎么办 |
-| 4 | 用户删除账号或被停用时，绑定如何失效 | BetterAuth 目前没有 admin 插件与封禁功能，撤销会话只能手写 SQL |
-| 5 | 过期数据的保留期 | BetterAuth 目前没有清理任务 |
+- 本人可从另一台设备重新认证后撤销丢失设备的 key。服务端按主体原子保存序号和已撤销集合。绑定最多 30 天，最后 7 天由 daemon 续订；接收端要求 24 小时以内有效的撤销声明。
+- 账号删除、单次令牌或会话撤销、持久停用分别验收。BetterAuth 当前 runbook 仅覆盖前两类。PR 1 需说明持久停用状态从何处读取，或在发布前由 owner 明确调整这项交付。已经签发的离线证明按原期限失效。
+- PR 2 要确定首个获准签名的对象与版本、规范签名字节、接收端权限检查和旧记录处理。已预留的 purpose 仍须逐项获准并通过业务验收。
 
 ## 纪律
 
@@ -149,7 +135,7 @@ BetterAuth 仓库的 `AGENTS.md` 写明：没有新的 owner 决定，不得扩�
 BetterAuth：
 
 - [ ] 绑定声明能被 mobe 的 `verify_binding` 原样通过（用真实的 RS256 密钥对与真实的 JWKS 路径，不是手写夹具）。
-- [ ] 撤销声明能被 `verify_revocations` 原样通过；`seq` 回退被拒。
+- [ ] 撤销声明由原版 `verify_revocations` 通过；用状态化 `OwnerKeyPort` 验收序号回退、同序号集合变化与同集合正常刷新。覆盖最后可传输的一枚、下一次撤销、重复撤销及并发操作。
 - [ ] 键集合、`typ`、`aud`、`owner`、`keyAlg`、时长上限各有一条拒绝测试。
 - [ ] `npm run typecheck && npm test && npm run build` 通过；OIDC 契约测试不变红。
 - [ ] 威胁模型文档更新，覆盖「签发端点的鉴权」与「撤销权限」。
@@ -167,4 +153,4 @@ mobe：
 - **在线依赖**：绑定与撤销都要求能访问 BetterAuth。离线设备在绑定过期后无法证明自己的 key。
 - **版本漂移**：验证器的声明集合是精确匹配。任何一方改字段，另一方立即全量拒绝。建议在两个仓库里放同一份形状夹具，并互相引用提交号。
 - **BetterAuth 的 refresh 整族失效**：BetterAuth 对同一 token 重复吊销、或重放轮换前的 refresh token，会删掉该账号在该 client 下的全部 refresh。若绑定流程要用 refresh token，必须串行并按身份代次 CAS 写回轮换结果。
-- **范围**：这件事横跨两个仓库，建议先出一份只读的实施计划并经评审，再动手。
+- **发布**：Forgejo 的 `dev` 和 `main` 分别触发 staging 和生产代码部署。两个环境都要先应用对应的 D1 迁移；回退 Worker 时保留已提交的撤销事实。

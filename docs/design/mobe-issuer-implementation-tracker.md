@@ -16,8 +16,9 @@
 1. 产品名称为 **mobe issuer**。只信任配置的 BetterAuth issuer，按完整 issuer 与 subject 识别用户。此次不兼容 Casdoor，不导入旧账号或接受旧 token，不按显示名合并身份。已绑定旧 issuer 的 home 保留其历史，新主体使用与其绑定的 home。
 2. Worker 在服务端校验当前公共客户端凭据并派生主体；签发绑定前验证申请设备持有对应 Ed25519 私钥。登录私钥、设备私钥及其签名各有用途，公共客户端无须配置共享 secret。
 3. 绑定有效期最多 30 天，最后 7 天由 daemon 续订；撤销声明最多 24 小时。无新鲜证明时受保护操作返回 unavailable，本机收件与登录照常工作。
-4. 本人从另一台设备重新认证后可撤销丢失设备的 key。D1 按主体原子更新撤销集合与序号；重复撤销幂等，同一 keyId 永久撤销。客户端跨重启保留已见最高序号，同序号内容变化或序号倒退均拒绝。账号停用或删除后停止新签与续订，验收已有证明的新鲜度边界。
-5. 本轮只交付原任务书的绑定、撤销、最小可信查询和首个明确授权的使用场景。撤销事实持久保留；达到契约的 4096 项容量时须显式失败并保持拒绝，禁止截断历史。验收通过再开生产用途。
+4. 本人从另一台设备重新认证后可撤销丢失设备的 key。D1 按主体原子更新撤销集合与序号，重复撤销幂等，同一 keyId 永久撤销。接收端跨重启记住已验证的状态，同一序号允许对同一集合重新签发新鲜声明，拒绝集合变化、已撤销项消失以及序号或签发时间倒退。
+5. 撤销事实持久保留。mobe 同时限制列表最多 4,096 项、整枚紧凑 JWT 最长 65,536 个 ASCII 字符。4,096 个当前格式的 keyId 仅紧凑 JSON 数组就有 176,129 字节。签发方须按完整凭证长度检查，超限时仍记录撤销，停止为该主体签出无法完整表达的新声明或续绑定，禁止截掉旧项。已在对端缓存的有效声明按其原到期时间失效，最长 24 小时。
+6. 账号删除或持久停用后应停止新签和续订。BetterAuth `3447db5` 的 runbook 仅提供会话及令牌撤销和账号删除。PR 1 需分别提供它们的用例，并说明持久停用状态的权威来源；没有该来源时，停用验收保持未完成，上线前由 owner 明确决定补齐或调整范围。
 
 ## OrgFS 对密钥的依赖
 
@@ -25,17 +26,44 @@
 
 现有 service grant 作者记录没有签名。生产 purpose 清单为空，`orgfs.commit-as-user` 仅预留。首个消费点要固定签名用途、签名内容与对象的对应关系，并验证篡改、换主体、撤销及旧记录的处理。OrgFS 同步记录的作者或时钟不能单独作为证明。个人目录公钥发布路径当前拒绝普通写入；契约把生产发布挂在可信个人空间解析（原任务 #2078）与经过鉴权的发布接线。隔离试签可先验两设备的可信查询。生产启用依赖实际 resolver 与写入权限测试，缺失时保持关闭。[密钥契约](https://github.com/Hyprial/mobe/blob/2f9c2741/contract/identity/user-key.md) · [用途清单](https://github.com/Hyprial/mobe/blob/2f9c2741/contract/fixtures/user-key/purposes.json)
 
-## 实施与合并顺序
+## 仓库、PR 与合入次序
 
-| 顺序 | 交付 | 完成依据 |
-|---|---|---|
-| 1 · BetterAuth 实现 PR | 使用已有 RS256/JWKS 实现绑定与撤销签发、持钥证明、账号状态校验，增加 D1 迁移、幂等更新与威胁模型。先在隔离 Worker 与 D1 使用测试账号。 | 真实签名与该 Worker 的 JWKS 通过 mobe 原验证器；篡改、过期、错误用途、并发撤销及重复请求覆盖。原 OIDC 契约、typecheck、test、build 通过。 |
-| 2 · mobe 实现 PR | daemon 登录后取绑定与续订；接入 OwnerKeyPort 的查询和撤销；接入最小授权发布与具体消费路径。按固定契约样本与 PR 1 并行开发。 | 两台隔离设备实测登录、建 key、签发、对端 verified、撤销后 absent；证明过期或 JWKS 不可达得到 unavailable。验证重启拒绝回退、换主体拒绝、OrgFS 写者准入仍生效、普通登录收件可用。 |
-| 条件前置 · OrgFS PR | 仅当现有可信个人空间 resolver 或授权发布端口无法承载第二项时独立交付缺口，先于 mobe 生产接线合入。 | 发布限于已认证主体的正确空间与路径；跨主体写、越权变更、伪造发布均被拒绝。无需独立改动时与 PR 2 一并验收。 |
-| 上线窗口 · 两仓同一批次 | 小范围实签、撤销演练和独审/CI 通过，核对 #436 的 wheel 真实登录及原交接的手机 WP1 启用条件。记录两仓 SHA、迁移编号和回退版本。先应用 D1 迁移，再发布 Worker，冒烟通过后开启 mobe 消费端。 | 生产一次迁移。异常则关闭新用途、回退 Worker，保留 D1 已提交的撤销事实。未通过小范围验收时沿用当前登录部署。 |
+| 交付 | 仓库及目标分支 | 可以开始的时间 | 合入或启用的条件 |
+|---|---|---|---|
+| 本计划 #354 | GitHub · `Hyprial/mobe` → `dev` | 已开 Draft | 在本 PR 记录契约、各实现 PR 链接、验收和 SHA。实现分别进下列仓库。 |
+| PR 1 · 绑定与撤销签发 | Forgejo · `Infrastructure/hyprial-betterauth` → `dev` | 现在可开功能分支和 Draft | 先完成下列签发与鉴权测试，再由 infra-ops 对 staging 执行新增 D1 迁移，之后才能合入会自动发布 staging 的 `dev`。 |
+| PR 2 · daemon 获取、验证及首个用途 | GitHub · `Hyprial/mobe` → `dev` | 可与 PR 1 并行，用相同的固定样本开发 | 接入 PR 1 的隔离实签走通两设备流程；生产启用另须通过用途、可信发布和撤销验收。 |
+| 条件 PR · 可信个人空间解析与授权发布 | GitHub · `Hyprial/mobe` → `dev`，归 OrgFS | PR 2 先从一个经认证的主体走一遍现有读写端口，确认缺口后才开 | 如果需要修改 OrgFS 的空间解析或受保护写入契约，先于 PR 2 的发布接线合入。端口已有则直接在 PR 2 写集成测试。 |
+| 发布 PR · 已验 Worker 进入生产 | Forgejo · `Infrastructure/hyprial-betterauth` → `main` | staging 实签与回退演练通过后准备 | 只带入已验签发变更。按获批窗口先迁生产 D1，再合受保护的 `main` 触发 Worker 部署。 |
 
-#354 为现有 Draft 台账，预计另开 **2 个实现 PR**；发生上述 OrgFS 前置时为 **3 个**。两仓各自记录独审、CI、验收环境和合入 SHA。完整任务书的勾选项实证齐备后将本 PR 转 Ready。[交接验收](user-key-binding-issuance-handoff-2026-12-07.md) · [上线周计划 #436](https://github.com/Hyprial/mobe/pull/436)
+涉及两个常规实现 PR，按需增加一个 OrgFS 实现 PR。Forgejo 的生产发布 PR 和远端 D1 运维动作单独记账。UC12 已随 #328 进入 mobe `dev`；#485、#494、#495 各自跟进服务授权恢复、会话空间、旧入口退役。它们不阻塞 PR 1，也不能替代跨设备验签或公钥发布验收。[UC12](https://github.com/Hyprial/mobe/pull/328) · [UC13](https://github.com/Hyprial/mobe/pull/485) · [UC14](https://github.com/Hyprial/mobe/pull/494) · [UC15](https://github.com/Hyprial/mobe/pull/495)
+
+### PR 1 · BetterAuth 如何出具证明
+
+1. **接口与身份。** 在 Worker 定义绑定申请与续订、重新认证后的本人撤销、接收端可用的最小可信查询。写明每种请求的调用者、返回值、查询权限、重试及错误语义。Worker 验证公共客户端 `mobe` 的凭据，检查客户端、有效期、撤销状态与账号，取出服务端认定的 `iss/sub` 和对应用户名。绑定及续订时，以有期限的一次性挑战把申请主体、设备 UID、待绑定公钥和本次操作关联起来，验证相应 Ed25519 私钥的持有证明。查询只返回投递验签所需的信息。
+2. **签发与互通。** 从 `src/auth.ts` 已有的 RS256/JWKS 接入专用签发逻辑，保持登录 discovery、公共客户端和既有 token 端点的行为。按[任务书的字段表](user-key-binding-issuance-handoff-2026-12-07.md)序列化，优先用含标准 Base64 特殊字符及填充的样本做互通。隔离 Worker 实签两种 JWT，由未改动的 mobe 验证器用同一 Worker 公布的 JWKS 验证。
+3. **D1 和生命周期。** 从目标分支领取下一个未用迁移号，新增签发所需状态、一次性挑战消费状态及按主体归档的永久撤销账本。明确原子边界，使并发撤销、重试、续订与撤销交错后的状态一致；同一 keyId 已撤销就不能重新签发。测试最后一枚可传输的完整声明与下一次撤销：事实仍落账，查询显式不可用，不再签发旧快照。分别测试令牌失效、账号删除和持久停用的处理。
+4. **提交证据。** 检查跨主体、错误客户端、过期或重复挑战、错密钥、错用途、并发及重复撤销、容量边界。更新 `docs/threat-model.md` 和 `docs/runbook.md`，记录公钥查询、D1 顺序、回退时保留撤销事实。附 `npm run typecheck`、`npm test`、`npm run build`、原 OIDC 契约与隔离实签结果。Draft 和 CI 阶段使用本地或隔离资源。
+
+### PR 2 · mobe 如何使用证明
+
+1. **daemon 登录后接线。** 在 onboarding 的首次登录、同主体重新登录及续订路径复用本地 user-key 和现有凭据刷新机制。设备就绪后向 PR 1 取绑定，在最后 7 天续订，登出或身份切换时隔离旧状态。签发不可用时保留正常登录和本地收件，返回相应的 user-key 状态。
+2. **验证与持久化。** 给 `core/app/user_key/verifier.py` 的 `OwnerKeyPort` 注入可信 owner→主体映射、配置的 issuer/JWKS、绑定和撤销来源。在 daemon 按完整 `(issuer, subject)` 持久化已验证的序号、时间及检查集合变化所需的状态。重启后继续拒绝回退、同序号换集合和更高序号丢失已撤销项；同集合正常刷新可以通过。
+3. **授权发布与首个业务用途。** 核实 `user_key/publication/` 所需的个人空间读写能力。为首个获准业务对象写明 purpose、对象标识、版本、规范签名字节及旧记录行为，然后接入其作者签名与接收端验证。在具体用途完成验收前，生产签名清单保持关闭。service grant 可以作为候选，`orgfs.commit-as-user` 当前为预留用途；即使密钥可信，OrgFS 仍须独立验证该空间的 writer 和策略。
+4. **提交证据。** 在两个独立 daemon 上验证设备 A 登录、建 key、Worker 实签，设备 B 得到 `verified`；本人重新认证并撤销后，B 取得新鲜声明返回 `absent`。模拟离线直到过期、重启后读到旧声明、主体切换、越权写入，分别检查 `unavailable`、拒绝回退和写入拒绝。同时验收登录和本地收件。同步 `contract/identity/user-key.md`、用途清单与选定的业务对象契约。
+
+### 条件 PR · OrgFS 的交付判据
+
+由 OrgFS 维护者在 mobe 仓库复用个人空间的既有规则，提供从可信主体到正确个人空间的解析，以及经授权的 user-key 文档发布与读取。测试两个不同主体、错误空间、普通写入、远端合并和撤销后的权限。验收时要能指出谁判定密钥归属、谁判定空间写权，以及 PR 2 调用的具体端口。普通成员空间或会话参与者空间不能替代该验收。
+
+### 发布与回退
+
+1. **Staging。** infra-ops 先对 staging D1 应用新增迁移，再合入 Forgejo `dev`。使用部署后的 Worker 做登录回归和两设备实签、撤销演练，记录两仓 SHA、Worker 版本、迁移号及实测结果。
+2. **生产。** 核对 #436 安装 wheel 的共享 GUI 与真实 daemon 登录、手机 WP1 启用条件及首个业务用途。owner 批准窗口后先迁生产 D1，再合入 Forgejo `main`。公网登录冒烟与签发验收都通过后，才开启 mobe 对应消费点。
+3. **回退。** 首先关闭新用途，必要时回退 Worker，复测现有 OIDC 登录。保留 D1 中已经生效的撤销和序号。不可达或声明过期的接收端继续对受保护操作返回不可用。完整证据回填 #354 后转 Ready。[交接验收](user-key-binding-issuance-handoff-2026-12-07.md) · [上线周计划 #436](https://github.com/Hyprial/mobe/pull/436)
 
 当前阶段已完成依赖核对与部署规划。两仓真实签发、跨设备撤销、生产授权发布及上线迁移待实施。
+
+12 月 9 日核实 BetterAuth `main@3447db5` 源码快照及 mobe `dev@8096ec97`。安装的 mobe 0.5.5.5 完成真实设备登录，结果同时包含 `identity.committed=true`、`device.ready=true`、`device.userKey.state=unbound`。该结果覆盖设备登录，跨设备 user-key 信任仍待两仓实签。四组 mobe 焦点测试（绑定、JWKS、OrgFS 受保护段、bound grantor）复跑 111 passed，复用安装 wheel 的原生 actor 模块。BetterAuth 远端 dev 和线上制品 SHA 尚待发布时复核。[编码实现](https://github.com/Hyprial/mobe/blob/8096ec97/src/mobe/core/domain/cells/kinds/user/user_key/crypto.py#L50-L67) · [长度边界](https://github.com/Hyprial/mobe/blob/8096ec97/src/mobe/core/domain/cells/kinds/user/user_key/binding.py#L66-L78)
 
 12 月 8 日在 UC11 已审实现 `084df90c` 复跑现有验证器与 OrgFS 基线：`uv run --no-sync pytest -q tests/identity/provider_keys/user_key/test_binding_prerequisite.py tests/daemon/user_key/binding/test_jwks.py tests/daemon/service_grants/test_protected_section_orgfs.py`，81 passed。范围仅含既有绑定校验、JWKS 与受保护段。
