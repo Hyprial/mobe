@@ -39,6 +39,11 @@ Decision record (contract surface zeroing plan, D1 and D5; owner approved
   temporary directory, with the inbox, harness and presence ports replaced by
   stubs.  The harness binaries are patched into PATH so the binary refusal does
   not depend on what the host has installed.
+- Provider retirement (2026-12-09): a start that creates its agent must carry
+  ``modelConfiguration``, or it is refused as ``INVALID_ARGUMENT`` before any
+  harness check.  The behavior tests send one for the started harness through
+  the deterministic gateway port, so they still reach the funnel and the Pi
+  approval check; the app names a user so the cell runtime can bind the member.
 """
 
 from __future__ import annotations
@@ -47,8 +52,11 @@ from pathlib import Path
 
 import pytest
 
+from mobe.core.app.composition.cells import close_cell_runtime
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
 from mobe.kernel import DaemonRequestError
+from tests.support.model_binding import TEST_MODEL, install_gateway
+from tests.support.runtime.environment import UNIT_USER_ID
 
 NEUTRAL_CREDENTIAL_MISSING = "HARNESS_CREDENTIAL_MISSING"
 NEUTRAL_LAUNCH_UNTRUSTED = "HARNESS_LAUNCH_UNTRUSTED"
@@ -90,6 +98,7 @@ def _application(root: Path):
         socket_path=root / "d.sock",
         owner="inventory-owner",
         node_id="inventory-node",
+        user_id=UNIT_USER_ID,
         **daemon_dependencies(),
     )
     app._inbox = _Unused()  # type: ignore[assignment]
@@ -118,6 +127,7 @@ def app(monkeypatch, tmp_path):
     try:
         yield application
     finally:
+        close_cell_runtime(application)
         application._close()
         application._close_home_lease()
 
@@ -139,6 +149,11 @@ def _names_a_harness(code: str) -> bool:
     return False
 
 
+def _selection(app, harness: str) -> dict:
+    install_gateway(app)
+    return {"modelConfiguration": {"harness": harness, "mode": "headless", "model": TEST_MODEL}}
+
+
 @pytest.mark.parametrize("harness", ["claude", "codex"])
 def test_start_reports_the_neutral_credential_code_with_the_harness(
     app, monkeypatch, tmp_path, harness
@@ -157,7 +172,7 @@ def test_start_reports_the_neutral_credential_code_with_the_harness(
     with pytest.raises(DaemonRequestError) as refused:
         app.handle(
             "agent.start",
-            {"name": "worker", "harness": harness, "cwd": str(cwd)},
+            {"name": "worker", "harness": harness, "cwd": str(cwd), **_selection(app, harness)},
         )
     assert reached, "the start must reach the lifecycle funnel"
     assert reached[0]["provider"] == harness
@@ -178,7 +193,10 @@ def test_unapproved_pi_start_reports_the_neutral_code_with_the_harness(
     with pytest.raises(DaemonRequestError) as refused:
         app.handle(
             "agent.start",
-            {"name": "worker", "harness": "pi", "approve": False, "cwd": str(cwd)},
+            {
+                "name": "worker", "harness": "pi", "approve": False, "cwd": str(cwd),
+                **_selection(app, "pi"),
+            },
         )
     error = refused.value
     assert error.code == NEUTRAL_LAUNCH_UNTRUSTED

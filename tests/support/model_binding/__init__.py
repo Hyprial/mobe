@@ -8,7 +8,8 @@ write binding records by hand.
 ``save_session`` writes the stopped desired row that a bound run leaves behind
 (2026-12-09): a resume of a bound member is admitted only when such a row names
 the session with the member's current binding, and the row is launch state, not
-a binding record.
+a binding record.  ``session_root`` names where that resume looks for the
+transcript: the binding's private directory, not the harness's own home.
 """
 
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
@@ -92,3 +93,13 @@ def save_session(app, name, session_ref, *, harness="pi", member=None, headless=
                        "bindingRevision": binding["bindingRevision"]},
         **fields,
     ))
+
+
+def session_root(app, name, *, harness="pi", member=None):
+    """Return the private directory where a bound resume of ``name`` looks for its transcript."""
+    from mobe.core.runtime.ports.interface import binding_directory
+
+    row = next(item for item in app.desired_state.load().harnesses
+               if item.name == name and (item.member or name) == (member or name)
+               and item.harness == harness and item.status == "stopped")
+    return binding_directory(row, app._agent_registry.home_receipt(name).path)

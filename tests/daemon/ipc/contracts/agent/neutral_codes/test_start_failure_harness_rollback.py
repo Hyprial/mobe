@@ -15,15 +15,27 @@ Decision record (A8 contract surface zeroing, 2026-12-03; S4 merge review 2026-1
   transcript file the test can write.
 - The neutral codes are written as literals for the reason given in
   ``test_start_failure_harness.py``.
+- Provider retirement (2026-12-09): a resume of a harness member is admitted
+  only with a logical binding and a stopped row naming the session under that
+  binding.  ``_bound_resume`` configures the member through the daemon method
+  and leaves that row, so the start still reaches the funnel and its rollback;
+  the app names a user so the cell runtime can bind the member.  The Pi
+  transcript is written flat in the binding root's ``sessions`` directory,
+  where a bound resume looks for it (coordinator ruling 2026-12-09), instead
+  of under ``PI_CODING_AGENT_DIR``.
 """
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 
+from mobe.core.app.composition.cells import cell_runtime, close_cell_runtime
 from mobe.kernel import DaemonRequestError
+from tests.support.model_binding import bind_model, save_session, session_root
+from tests.support.runtime.environment import UNIT_USER_ID
 
 NEUTRAL_CREDENTIAL_MISSING = "HARNESS_CREDENTIAL_MISSING"
 NEUTRAL_LAUNCH_UNTRUSTED = "HARNESS_LAUNCH_UNTRUSTED"
@@ -48,6 +60,7 @@ def _application(root: Path):
         socket_path=root / "d.sock",
         owner="inventory-owner",
         node_id="inventory-node",
+        user_id=UNIT_USER_ID,
         **daemon_dependencies(),
     )
     app._inbox = type("_Unused", (), {})()  # type: ignore[assignment]
@@ -76,20 +89,31 @@ def app(monkeypatch, tmp_path):
     try:
         yield application
     finally:
+        close_cell_runtime(application)
         application._close()
         application._close_home_lease()
+
+
+def _bound_resume(app, name: str, session_ref: str) -> Path:
+    from mobe.core.edge.adapters.harness.pi.session import pi_session_id
+
+    cell_runtime(app)
+    bind_model(app, name, harness="pi")
+    save_session(app, name, session_ref, harness="pi")
+    sessions = session_root(app, name, harness="pi") / "sessions"
+    sessions.mkdir(parents=True)
+    identifier = pi_session_id(session_ref)
+    transcript = sessions / f"2026-12-09_{identifier}.jsonl"
+    transcript.write_text(json.dumps({"type": "session", "id": identifier}) + "\n", encoding="utf-8")
+    return transcript
 
 
 @pytest.mark.parametrize("code", [NEUTRAL_LAUNCH_UNTRUSTED, NEUTRAL_CREDENTIAL_MISSING])
 def test_neutral_code_keeps_its_harness_when_the_resume_rollback_fails(
     app, monkeypatch, tmp_path, code
 ) -> None:
-    from tests.daemon.lifecycle.primitives.test_resume import _pi_transcript
-
     before = app.agents.create("worker", model="prior")
-    agent_dir = tmp_path / "pi"
-    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(agent_dir))
-    _pi_transcript(agent_dir, tmp_path, "session-1")
+    _bound_resume(app, before.actor, "session-1")
 
     def refuse(_method, params, **_fence):
         app.agents.rename(before.actor, "newer-name")
@@ -120,16 +144,12 @@ def test_failed_resume_restores_the_directory_a_plain_start_would_keep(
     app, monkeypatch, tmp_path
 ) -> None:
     """The ``cwd`` contract: a plain start keeps its selection, a resume undoes it."""
-    from tests.daemon.lifecycle.primitives.test_resume import _pi_transcript
-
     old = tmp_path / "old"
     new = tmp_path / "new"
     old.mkdir()
     new.mkdir()
     before = app.agents.create("worker", cwd=str(old))
-    agent_dir = tmp_path / "pi"
-    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(agent_dir))
-    _pi_transcript(agent_dir, new, "session-1")
+    _bound_resume(app, before.actor, "session-1")
     seen = []
 
     def refuse(_method, params, **_fence):
