@@ -7,6 +7,7 @@ public JWKS; the action returns only signed binding/revocation documents.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+import logging
 from pathlib import Path
 import time
 from typing import Any
@@ -18,6 +19,12 @@ from mobe.identity import HttpTransport, IdentityCredentialPort
 from .client import IssuerClient
 from .login import ensure_login_user_key_and_binding
 
+_LOG = logging.getLogger(__name__)
+
+
+def _fallback(reason: object) -> None:
+    _LOG.warning("user-key binding fallback: %s", type(reason).__name__)
+
 
 def user_key_binding(
     identity: IdentityCredentialPort,
@@ -27,6 +34,7 @@ def user_key_binding(
     client_id: str,
     transport: HttpTransport,
     timeout: float = 30.0,
+    lock_held: bool = False,
 ) -> tuple[Callable[..., Mapping[str, Any]], Callable[[], Mapping[str, Any]]]:
     """Return the issue callback and the verified-key cache for one login step."""
 
@@ -61,6 +69,7 @@ def user_key_binding(
             transport=transport,
             action=action,
             timeout=timeout,
+            lock_held=lock_held,
         )
 
     def keys() -> Mapping[str, Any]:
@@ -75,6 +84,7 @@ def login_user_key_step(
     profile_resolver: Callable[[Path], Any],
     transport: HttpTransport,
     clock: Callable[[], float] = time.time,
+    lock_held: bool = False,
 ) -> Callable[[Path, Path, str, Any], Mapping[str, Any]]:
     """Compose the local key step with the credential-service binding step."""
 
@@ -82,7 +92,8 @@ def login_user_key_step(
         try:
             profile = profile_resolver(Path(home))
             identity = identity_factory()
-        except Exception:
+        except Exception as error:
+            _fallback(error)
             return ensure_login_user_key(Path(home), Path(state_dir), owner, device)
         try:
             issue_binding, keys = user_key_binding(
@@ -91,6 +102,7 @@ def login_user_key_step(
                 issuer=profile.issuer,
                 client_id=profile.client_id,
                 transport=transport,
+                lock_held=lock_held,
             )
             return ensure_login_user_key_and_binding(
                 Path(home),
@@ -102,7 +114,8 @@ def login_user_key_step(
                 keys=keys,
                 now=clock(),
             )
-        except Exception:
+        except Exception as error:
+            _fallback(error)
             return ensure_login_user_key(Path(home), Path(state_dir), owner, device)
         finally:
             identity.close()

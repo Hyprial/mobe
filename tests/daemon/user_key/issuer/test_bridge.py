@@ -13,13 +13,14 @@ class _Identity:
         self.kwargs = None
         self.closed = False
 
-    def with_access_token(self, home, *, issuer, client_id, transport, action, timeout):
+    def with_access_token(self, home, *, issuer, client_id, transport, action, timeout, lock_held=False):
         self.kwargs = {
             "home": home,
             "issuer": issuer,
             "client_id": client_id,
             "transport": transport,
             "timeout": timeout,
+            "lock_held": lock_held,
         }
         calls = []
 
@@ -79,6 +80,7 @@ def test_user_key_binding_uses_the_credential_action_and_returns_only_documents(
         "client_id": "mobe",
         "transport": identity.kwargs["transport"],
         "timeout": 7.0,
+        "lock_held": False,
     }
     assert [call[0].rsplit("/", 1)[-1] for call in identity.calls] == [
         "challenge", "bind", "lookup",

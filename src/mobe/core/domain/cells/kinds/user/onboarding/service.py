@@ -42,6 +42,7 @@ from pathlib import Path
 import threading
 import time
 from typing import Any, Callable, Literal, Mapping
+from urllib.parse import urlsplit
 
 from .ports import (
     AuthProfile,
@@ -344,6 +345,15 @@ class IdentityCredentialService(IdentityCredentialPort):
         target = Path(home)
         if not target.is_dir():
             raise IdentityWorkerError("HOME_UNAVAILABLE", "home is not a directory")
+        parsed_issuer = urlsplit(issuer)
+        if (parsed_issuer.scheme not in {"http", "https"}
+                or not parsed_issuer.hostname
+                or parsed_issuer.username is not None
+                or parsed_issuer.password is not None
+                or parsed_issuer.fragment):
+            raise IdentityError("ISSUER_UNREACHABLE", "issuer is not an absolute origin")
+        issuer_port = parsed_issuer.port or (443 if parsed_issuer.scheme == "https" else 80)
+        issuer_origin = (parsed_issuer.scheme, parsed_issuer.hostname.lower(), issuer_port)
         deadline = time.monotonic() + timeout
 
         def remaining() -> float:
@@ -366,6 +376,15 @@ class IdentityCredentialService(IdentityCredentialPort):
             )
 
             def post_json(url: str, document: Mapping[str, object]) -> tuple[int, Any]:
+                parsed = urlsplit(url)
+                port = parsed.port or (443 if parsed.scheme == "https" else 80)
+                if ((parsed.scheme, (parsed.hostname or "").lower(), port) != issuer_origin
+                        or parsed.username is not None or parsed.password is not None
+                        or parsed.fragment):
+                    raise IdentityError(
+                        "ISSUER_UNREACHABLE",
+                        "refusing a bearer POST to another origin",
+                    )
                 return client.request_json_body(
                     url,
                     document=document,
@@ -384,7 +403,11 @@ class IdentityCredentialService(IdentityCredentialPort):
 
             return action(post_json, get_json)
 
-        if lock_held or IdentityTransactionLock.is_held_in_process(target):
+        if lock_held:
+            if not IdentityTransactionLock.is_held_in_process(target):
+                raise IdentityWorkerError(
+                    "IDENTITY_LOCK_REQUIRED", "identity transaction lock is not held"
+                )
             return run()
         try:
             lock = IdentityTransactionLock.acquire(target, timeout=timeout)
