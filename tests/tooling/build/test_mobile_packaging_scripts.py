@@ -6,6 +6,8 @@ Decisions (W4c feat/mobile-packaging-verify, 2026-12-07):
   rejection (KP-100: the iOS script signs ad hoc only), explicit keystore
   fail-closed behavior, semantic build-tools selection, NDK tool checks, and
   zero writes to ~/.android or ~/Library/Android.
+- Verifies build-tailcat-mobile.sh Linux host compatibility (GNU stat -c %s and
+  linux-x86_64 NDK prebuilt detection) plus fail-closed behavior on an empty NDK.
 """
 
 from __future__ import annotations
@@ -18,6 +20,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 ANDROID_SCRIPT = ROOT / "scripts" / "build" / "package-android-apk.sh"
 IOS_SCRIPT = ROOT / "scripts" / "build" / "package-ios-app.sh"
+TAILCAT_MOBILE_SCRIPT = ROOT / "scripts" / "build" / "build-tailcat-mobile.sh"
+TAILCAT_GO_MOD = ROOT / "sidecar" / "mobe-tailcat" / "go.mod"
 
 
 def _env(tmp_path: Path, extra: dict[str, str] | None = None) -> dict[str, str]:
@@ -148,3 +152,83 @@ def test_ios_packaging_script_help_and_fail_closed_env(tmp_path: Path) -> None:
     linux_identity = _run(IOS_SCRIPT, linux_env, "simulator")
     assert linux_identity.returncode != 0 and "ad-hoc signing (-) only" in linux_identity.stderr
     assert list(home.iterdir()) == []
+
+
+def _go_mod_version() -> str:
+    for line in TAILCAT_GO_MOD.read_text(encoding="utf-8").splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0] == "go":
+            return parts[1]
+    raise AssertionError("go directive not found in sidecar/mobe-tailcat/go.mod")
+
+
+def test_build_tailcat_mobile_supports_linux_ndk_and_gnu_stat(tmp_path: Path) -> None:
+    """build-tailcat-mobile.sh selects linux-x86_64 NDK and GNU stat -c %s on Linux hosts."""
+
+    required_go = _go_mod_version()
+    fake_bin = tmp_path / "fake-bin"
+    cc_log = tmp_path / "cc.log"
+    _exec(fake_bin / "uname", "printf 'Linux\\n'\n")
+    _exec(
+        fake_bin / "stat",
+        "if [ \"$1\" = \"-c\" ] && [ \"$2\" = \"%s\" ]; then\n"
+        "  wc -c < \"$3\" | tr -d ' '\n"
+        "  exit 0\n"
+        "fi\n"
+        "printf 'unexpected stat args: %s\\n' \"$*\" >&2\n"
+        "exit 1\n",
+    )
+    _exec(
+        fake_bin / "file",
+        "case \"$1\" in\n"
+        "  *android-arm64-v8a*) printf '%s: ELF 64-bit LSB shared object, ARM aarch64\\n' \"$1\" ;;\n"
+        "  *android-x86_64*) printf '%s: ELF 64-bit LSB shared object, x86-64\\n' \"$1\" ;;\n"
+        "  *) printf '%s: data\\n' \"$1\" ;;\n"
+        "esac\n",
+    )
+    _exec(
+        fake_bin / "go",
+        f"if [ \"$1\" = \"version\" ]; then\n"
+        f"  printf 'go version go{required_go} linux/amd64\\n'\n"
+        f"  exit 0\n"
+        f"fi\n"
+        f"printf '%s\\n' \"$CC\" >> \"{cc_log}\"\n"
+        f"out=''\n"
+        f"while [ $# -gt 0 ]; do\n"
+        f"  if [ \"$1\" = \"-o\" ]; then out=\"$2\"; shift 2; continue; fi\n"
+        f"  shift\n"
+        f"done\n"
+        f"printf 'stub-so' > \"$out\"\n",
+    )
+
+    ndk = tmp_path / "ndk"
+    (ndk / "toolchains" / "llvm" / "prebuilt" / "linux-x86_64" / "bin").mkdir(parents=True)
+    out = tmp_path / "out"
+    env = _env(
+        tmp_path,
+        {
+            "MOBE_MOBILE_OUT": str(out),
+            "ANDROID_NDK_ROOT": str(ndk),
+            "GO_BIN": str(fake_bin / "go"),
+        },
+    )
+    env["PATH"] = f"{fake_bin}:{env['PATH']}"
+
+    ok = _run(TAILCAT_MOBILE_SCRIPT, env, "android")
+    assert ok.returncode == 0, ok.stderr
+    artifacts = (out / "artifacts.tsv").read_text(encoding="utf-8")
+    assert "android-arm64-v8a\traw\t7\t" in artifacts
+    assert "android-x86_64\tstripped\t7\t" in artifacts
+    recorded_cc = cc_log.read_text(encoding="utf-8")
+    assert "linux-x86_64/bin/aarch64-linux-android26-clang" in recorded_cc
+    assert "linux-x86_64/bin/x86_64-linux-android26-clang" in recorded_cc
+
+    empty_ndk = tmp_path / "empty-ndk"
+    empty_ndk.mkdir()
+    bad = _run(
+        TAILCAT_MOBILE_SCRIPT,
+        {**env, "MOBE_MOBILE_OUT": str(tmp_path / "out-bad"), "ANDROID_NDK_ROOT": str(empty_ndk)},
+        "android",
+    )
+    assert bad.returncode != 0
+    assert "Android NDK has no supported host toolchain" in bad.stderr
