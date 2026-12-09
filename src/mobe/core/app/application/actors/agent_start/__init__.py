@@ -152,7 +152,7 @@ class _AgentStartMixin:
                 "preferred harness by creating the agent first",
             )
         if harness == "jev":
-            from mobe.core.domain.cells.runtime.agents import refuse_external_launch, refuse_foreign_owner_launch
+            from mobe.core.domain.cells.interface import refuse_external_launch, refuse_foreign_owner_launch
 
             refuse_external_launch(agent)
             refuse_foreign_owner_launch(agent, self.owner)
