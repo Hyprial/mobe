@@ -28,6 +28,7 @@ from mobe.core.app.application.onboarding.bootstrap.dispatcher import (
 )
 from mobe.kernel.impl.ipc.gui_host import GuiRuntimeHost
 from mobe.kernel import canonical_user_uri, ipc_errors
+from mobe.core.edge.api.request_catalog.daemon.declared import DECLARED_ONLY_REASON, declared_only_names
 from mobe.core.edge.api.request_http.config import (
     DEFAULT_BUDGETS,
     RequestHttpConfig,
@@ -113,11 +114,17 @@ class PhaseDaemon:
         if self.phase == "bootstrap":
             return _dispatcher(self.epoch).catalog()
         methods = []
+        declared_only = declared_only_names()
         for entry in daemon_catalog()["methods"]:
-            state = "available" if entry["httpExposed"] else "disabled"
-            item = {**entry, "declared": True, "state": state, "callable": state == "available", "reason": None}
-            if entry["name"] in self.overrides:
-                item.update(self.overrides[entry["name"]])
+            name = entry["name"]
+            if name in declared_only:
+                state, reason = "unsupported", DECLARED_ONLY_REASON
+            else:
+                state = "available" if entry["httpExposed"] else "disabled"
+                reason = None
+            item = {**entry, "declared": True, "state": state, "callable": state == "available", "reason": reason}
+            if name in self.overrides:
+                item.update(self.overrides[name])
             methods.append(item)
         return {
             "schemaVersion": 1,

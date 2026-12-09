@@ -493,10 +493,18 @@ def _frozen_catalog() -> JsonObject:
     return export_catalog(METHOD_REGISTRY.specs, metaschema=False)
 
 
-def daemon_catalog() -> JsonObject:
-    """Return the complete declared catalog as pure JSON-safe data."""
+def daemon_catalog(*, include_declared_only_state: bool = False) -> JsonObject:
+    """Return the declarations, with the registry's fixed availability if requested."""
 
-    return copy.deepcopy(_frozen_catalog())
+    document = copy.deepcopy(_frozen_catalog())
+    if include_declared_only_state:
+        from .daemon.declared import DECLARED_ONLY_REASON, declared_only_names
+
+        declared_only = declared_only_names()
+        for entry in document["methods"]:
+            if entry["name"] in declared_only:
+                entry.update(state="unsupported", callable=False, reason=DECLARED_ONLY_REASON)
+    return document
 
 
 def daemon_openapi() -> JsonObject:
