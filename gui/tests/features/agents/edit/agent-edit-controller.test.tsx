@@ -577,6 +577,33 @@ describe('edit controller edge cases on fake ports', () => {
     expect(second.shell.notify.mock.calls[0]![0].action).toBeUndefined();
   });
 
+  it('retains an unknown create on return from contacts and allows an explicit retry or discard', async () => {
+    const drafts = createAgentDraftStore();
+    const create = vi.fn().mockRejectedValue(new AgentRequestError('TRANSPORT_FAILED', 'socket closed', 'unknown'));
+    const input = { mode: { kind: 'create' } as const, ports: { create }, drafts };
+    const first = harness(input);
+    act(() => {
+      first.result.current.actions.onName?.('Ops');
+      first.result.current.actions.onCwd?.('/work');
+    });
+    await act(async () => { first.result.current.actions.onCreate?.(); });
+    expect(first.result.current.actions.onCreate).toBeUndefined();
+    first.unmount();
+
+    const returned = harness(input);
+    expect(returned.result.current.model.publish.state).toBe('unknown');
+    expect(create).toHaveBeenCalledTimes(1);
+    await act(async () => { returned.result.current.actions.onRetryCreate?.(); });
+    expect(create.mock.calls).toEqual([[{ name: 'Ops', cwd: '/work' }], [{ name: 'Ops', cwd: '/work' }]]);
+    act(() => returned.result.current.actions.onDiscard?.());
+    expect(returned.result.current.model.publish.state).toBe('idle');
+    expect(returned.result.current.model.basics.displayName).toBe('');
+    expect(returned.result.current.actions.onRetryCreate).toBeUndefined();
+    expect(create).toHaveBeenCalledTimes(2);
+    returned.unmount();
+    expect(harness(input).result.current.model.basics.displayName).toBe('');
+  });
+
   it('treats an unknown publish as published when 刷新 finds the next revision holding the draft', async () => {
     let current = cellAt(4);
     const ports: AgentEditPorts = {

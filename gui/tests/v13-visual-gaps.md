@@ -9,7 +9,7 @@
 | P4b `.model-service-row` | 连接页点击「添加模型服务」 | 按钮点击 5s 超时，行卡不渲染（0）→ **不可达** |
 | X1 开始页三卡片 | 开始页直接访问 | `.start-page` 无 recent/board/recommendation 卡片（0），当前契约数据无对应区块 → **不可达** |
 
-已真实渲染并测量：P1（设置页 Button 与 `.ui-field` 输入）、P2（聊天页 `.chat-workspace`）、P4a（Agent 页 `.agent-form` 与删除确认 `.agent-dialog`）、P4b（连接页 `.provider-login` 与其中的 API Key 输入）。
+在上述基座上真实渲染并测量了 P1（设置页 Button 与 `.ui-field` 输入）、P2（聊天页 `.chat-workspace`）、P4a（当时的 Agent 创建表单与删除确认）、P4b（连接页 `.provider-login` 与其中的 API Key 输入）。P4a 记录适用于当时的页面。当前共享创建页从 `agent-create` 打开，创建丢应答场景由 [`agent-create-loss.acceptance.mjs`](acceptance/agents/agent-create-loss.acceptance.mjs) 验收。
 
 上述 3 个不可达目标需要产品侧提供可达数据或入口后再验收，本 PR-A 不以 probe 或 CSS 文本替代真实渲染。
 

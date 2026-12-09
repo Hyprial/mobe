@@ -11,7 +11,7 @@
  *   返回对话, 设备, 动态 or 我的账号, which the shell already uses.
  */
 import { ShellPage } from '../../../../components/shell';
-import { Button, EmptyState, ErrorState, LoadingState, Tabs } from '../../../../components/primitives';
+import { Button, EmptyState, ErrorState, LoadingState, Notice, Tabs } from '../../../../components/primitives';
 import { EDIT_TABS, type AgentEditActions, type AgentEditViewModel } from './agent-edit-view-model';
 import { ReviewSheet } from './review/ReviewSheet';
 import { AdapterMemberEditor } from './sections/AdapterMemberEditor';
@@ -91,6 +91,20 @@ function Body({ model, actions }: AgentEditViewProps) {
   }
   if (model.status === 'gone') return <EmptyState title="这个 Agent 已不存在" />;
   if (model.status === 'unavailable') return <EmptyState title="暂时无法编辑这个 Agent" description={model.error ?? undefined} />;
+  if (model.mode === 'create' && model.publish.state === 'unknown') {
+    return (
+      <>
+        <Notice tone="warning" role="alert" title="创建结果未知">
+          请求可能已生效。请先去通讯录核对 Agent 列表。重试会再次发送创建请求，可能创建重复的 Agent。
+        </Notice>
+        <div className="agent-edit__footer">
+          {actions.onOpenContacts ? <Button variant="primary" disabled={model.creating} onClick={actions.onOpenContacts}>去通讯录查看</Button> : null}
+          {actions.onRetryCreate ? <Button variant="secondary" loading={model.creating} onClick={actions.onRetryCreate}>重试创建</Button> : null}
+          {actions.onDiscard ? <Button variant="secondary" disabled={model.creating} onClick={actions.onDiscard}>放弃草稿</Button> : null}
+        </div>
+      </>
+    );
+  }
   if (model.review !== null) return <ReviewSheet review={model.review} publish={model.publish} modelSaveBlocked={model.modelSaveBlocked} actions={actions} />;
   return (
     <>

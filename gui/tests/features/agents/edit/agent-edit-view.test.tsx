@@ -305,6 +305,24 @@ describe('AgentEditView', () => {
     expect(onCreate).toHaveBeenCalledTimes(1);
   });
 
+  it('shows deliberate recovery actions after an unknown create', () => {
+    const onRetryCreate = vi.fn();
+    const onDiscard = vi.fn();
+    const onOpenContacts = vi.fn();
+    inShell(<AgentEditView model={model({
+      mode: { kind: 'create' }, base: null, agentId: null, draft: emptyDraft(), publish: { state: 'unknown' },
+    })} actions={actions({ onRetryCreate, onDiscard, onOpenContacts })} />);
+    expect(screen.getByRole('alert').textContent).toContain('创建结果未知');
+    expect(screen.getByRole('alert').textContent).toContain('重试会再次发送创建请求');
+    expect(screen.queryByRole('button', { name: /^创建$/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '去通讯录查看' }));
+    fireEvent.click(screen.getByRole('button', { name: '重试创建' }));
+    fireEvent.click(screen.getByRole('button', { name: '放弃草稿' }));
+    expect(onOpenContacts).toHaveBeenCalledTimes(1);
+    expect(onRetryCreate).toHaveBeenCalledTimes(1);
+    expect(onDiscard).toHaveBeenCalledTimes(1);
+  });
+
   it('links the gateway account to the device page only when it is reachable', () => {
     const onOpenDevice = vi.fn();
     const { unmount } = inShell(<AgentEditView model={model({ tab: 'run' })} actions={actions({ onOpenDevice })} />);
