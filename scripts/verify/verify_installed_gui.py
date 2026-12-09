@@ -171,7 +171,8 @@ def stop_process(process: subprocess.Popen[str] | None, timeout: float = 10.0) -
 
 def visible_landing_page(page: Any, timeout: float) -> str:
     handle = page.wait_for_selector(LANDING_PAGE, state="visible", timeout=int(timeout * 1000))
-    return handle.get_attribute("data-page") if handle is not None else "unknown"
+    value = handle.get_attribute("data-page") if handle is not None else None
+    return value or "unknown"
 
 
 def browser_check(launch_url: str, timeout: float) -> tuple[bool, str]:

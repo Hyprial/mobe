@@ -61,6 +61,11 @@ def test_visible_landing_page_reports_unknown_without_a_handle() -> None:
     assert acceptance.visible_landing_page(page, 2) == "unknown"
 
 
+def test_visible_landing_page_reports_unknown_with_an_empty_attribute() -> None:
+    page = _Page(_Handle(None))
+    assert acceptance.visible_landing_page(page, 2) == "unknown"
+
+
 def test_interpreter_probe_rejects_malformed_probe_without_raising(tmp_path, monkeypatch) -> None:
     valid, detail = _probe(monkeypatch, tmp_path, "not-json")
     assert valid is False
