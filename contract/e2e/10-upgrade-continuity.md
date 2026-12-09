@@ -130,8 +130,9 @@ retaining `upgradeCompleted: true` plus the resolved tag and commit.
    session for it. Members come back through `agent.start`.
 10. Before the session agent starts again, the desired state and
     `mobe daemon status` list no interactive row, and
-    `mobe agent config rebind <session agent> --source <its config> --dry-run`
-    passes the same quiescence proof a real rebind takes (KP-238). Then
+    `mobe agent config rebind <session agent> --source <private copy of its config> --dry-run`
+    passes the same quiescence proof a real rebind takes (KP-238). The copy has
+    directories 700 and files 600, which rebind requires of every staging entry. Then
     `mobe agent start --headless` starts it under a fresh daemon-minted session
     with the same id address.
 11. Drain both messages in FIFO order and restart to prove no replay. After

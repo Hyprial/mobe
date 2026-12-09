@@ -60,7 +60,10 @@
 #   ``ps`` list no interactive row, and ``agent config rebind --dry-run`` on
 #   the session agent passes the same quiescence proof a real rebind takes
 #   (S8b run 9 saw AGENT_CONFIG_REBIND_NOT_QUIESCENT there).  Only then does
-#   ``session-reregistered`` start the agent again.
+#   ``session-reregistered`` start the agent again.  The dry-run source is a
+#   private copy of the member personality (directories 700, files 600):
+#   rebind checks every entry of its staging tree, and the shared fake-member
+#   helper creates the personality with default modes.
 # - The held-open old Channel is refused, not carried over (t1rd ruling 3,
 #   2026-12-08): the post-S9 daemon has no ``session.register`` and keeps no
 #   shim for it.  The old child stays up and logs each refused daemon call as
@@ -680,9 +683,17 @@ def main(_entry: dict[str, Any], /):
                 raise AssertionError(
                     f"the upgraded daemon lists interactive sessions: {upgraded_sessions}"
                 )
+            rebind_source = root / "rebind-source"
+            for folder, _, names in member_personality.walk():
+                target = rebind_source / folder.relative_to(member_personality)
+                target.mkdir(mode=0o700)
+                target.chmod(0o700)
+                for name in names:
+                    (target / name).write_bytes((folder / name).read_bytes())
+                    (target / name).chmod(0o600)
             rebind = _entry['mobe'](executable, [
                 "agent", "config", "rebind", _entry['SESSION_ACTOR'],
-                "--source", str(member_personality), "--dry-run", "--json",
+                "--source", str(rebind_source), "--dry-run", "--json",
             ], env, exits=(0, 1))
             receipt = rebind.get("receipt")
             quiescence = receipt.get("quiescence") if isinstance(receipt, dict) else None
