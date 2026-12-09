@@ -151,6 +151,12 @@ class _AgentStartMixin:
                 "agent.start needs a harness: pass harness, or register a "
                 "preferred harness by creating the agent first",
             )
+        if harness == "jev":
+            if binding is None:
+                raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT,
+                                         "Configure a Jev binding with agent.model.configure before starting.")
+            if any(key in params for key in ("provider", "model", "sessionRef")) or not headless:
+                raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "Start Jev headless with its saved model binding.")
         selected = pin(self, HarnessLaunchSpec(harness, name, headless, member=requested_member,
                        model=requested_model, model_provider=requested_provider))
         if "approve" in params:
@@ -253,9 +259,9 @@ class _AgentStartMixin:
             "cwd": str(cwd),
             "member": requested_member or name,
         }
-        if binding is None and requested_provider is not None and harness != "jev":
+        if binding is None and requested_provider is not None:
             create_params["provider"] = requested_provider
-        if binding is None and requested_model is not None and harness != "jev":
+        if binding is None and requested_model is not None:
             create_params["model"] = requested_model
         inherited = retained.args if retained is not None else ()
         args = list(params.get("args", inherited))
@@ -283,9 +289,9 @@ class _AgentStartMixin:
         }
         if command:
             launch["command"] = command
-        if requested_provider is not None and harness != "jev":
+        if requested_provider is not None:
             launch["modelProvider"] = requested_provider
-        if requested_model is not None and harness != "jev":
+        if requested_model is not None:
             launch["model"] = requested_model
         if selected.model_binding is not None:
             launch.update(modelBinding=dict(selected.model_binding), model=selected.model,

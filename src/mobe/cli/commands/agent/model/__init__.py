@@ -44,8 +44,8 @@ def target(name, member, operation_id=None):
 def configure(
     name: str = typer.Argument(..., help="Agent name or URI."),
     model: str = typer.Option(..., "--model", help="Exact model ID; never inferred or substituted."),
-    connection: str = typer.Option(..., "--connection", help="Saved connection reference, not a Key."),
-    config_revision: int = typer.Option(..., "--config-revision", help="Saved connection revision; required only with --connection."),
+    connection: str | None = typer.Option(None, "--connection", help="Saved connection reference, not a Key."),
+    config_revision: int | None = typer.Option(None, "--config-revision", help="Saved connection revision; required only with --connection."),
     binding_revision: int = typer.Option(..., "--binding-revision", help="Current binding revision; 0 for first configuration."),
     cell_revision: int = typer.Option(..., "--cell-revision", help="Current agent Cell revision."),
     operation_id: str = typer.Option(..., "--operation-id", help="Unique ID; retry the same ID and exact input after read-back."),
@@ -55,12 +55,17 @@ def configure(
     json_output: bool = typer.Option(False, "--json", help="Emit one machine-readable JSON result."),
 ):
     """Save an exact model connection without starting the agent."""
+    configuration = {"harness": harness, "mode": mode, "model": model}
+    if harness == "jev":
+        if mode != "headless" or connection is not None or config_revision is not None:
+            raise typer.BadParameter("Jev requires headless mode and a gateway model ID without connection options.")
+    elif connection is None or config_revision is None:
+        raise typer.BadParameter("Supply --connection and --config-revision for a saved connection.")
+    else:
+        configuration.update(authKind="connection", connectionRef=connection, configRevision=config_revision)
     params = {
         **target(name, member, operation_id), "expectedBindingRevision": binding_revision,
-        "expectedCellRevision": cell_revision, "configuration": {
-            "authKind": "connection", "harness": harness, "mode": mode, "model": model,
-            "connectionRef": connection, "configRevision": config_revision,
-        },
+        "expectedCellRevision": cell_revision, "configuration": configuration,
     }
     execute(lambda: get_services().runtime.request("agent.model.configure", params), json_output)
 

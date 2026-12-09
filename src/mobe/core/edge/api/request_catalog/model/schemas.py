@@ -25,9 +25,12 @@ SAVED_CONFIGURATION = obj({
     **CONFIGURATION["properties"],
     "intentDigest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
 })
+JEV_SELECTION = obj({"harness": {"const": "jev"}, "mode": {"const": "headless"}, "model": TEXT})
+JEV_BINDING = obj({**JEV_SELECTION["properties"], "schemaVersion": {"const": 2},
+                   "intentDigest": SAVED_CONFIGURATION["properties"]["intentDigest"]})
 TARGET = {"name": TEXT, "member": TEXT, "operationId": TEXT}
 CONFIGURE_PARAMS = obj({**TARGET, "expectedBindingRevision": REVISION,
-    "expectedCellRevision": POSITIVE, "configuration": CONFIGURATION},
+    "expectedCellRevision": POSITIVE, "configuration": {"oneOf": [CONFIGURATION, JEV_SELECTION]}},
     ["name", "operationId", "expectedBindingRevision", "expectedCellRevision", "configuration"])
 CANCEL_PARAMS = obj({**TARGET, "expectedBindingRevision": REVISION},
                     ["name", "operationId", "expectedBindingRevision"])
@@ -42,7 +45,7 @@ OPERATION = obj({
 RESULT = obj({
     "ok": {"const": True}, "agentId": TEXT, "member": TEXT,
     "binding": {"anyOf": [{"type": "null"}, obj({"bindingRef": TEXT,
-        "bindingRevision": POSITIVE, "configuration": SAVED_CONFIGURATION})]},
+        "bindingRevision": POSITIVE, "configuration": {"oneOf": [SAVED_CONFIGURATION, JEV_BINDING]}})]},
     "operation": {"anyOf": [{"type": "null"}, OPERATION]},
     "cell": obj({"cellId": TEXT, "revision": NULL_REVISION,
                  "intentMatches": {"type": ["boolean", "null"]}}),
@@ -52,9 +55,11 @@ ERRORS = tuple(MethodError(code) for code in (
     codes.INVALID_ARGUMENT, codes.CALLER_NOT_AUTHORIZED, codes.TARGET_NOT_AUTHORIZED,
     codes.AGENT_NOT_FOUND, codes.USER_AGENT_IMMUTABLE, codes.ORG_SOURCE_UNREACHABLE,
     codes.DAEMON_ERROR,
-)) + tuple(MethodError(code, obj({"phase": {"const": phase}, "reason": {"enum": reasons}}))
+)) + (MethodError(codes.MODEL_CONFIGURATION_INVALID, {**obj({"phase": TEXT, "reason": TEXT}), "oneOf": [
+    obj({"phase": {"const": "validate"}, "reason": {"enum": ["invalid-connection", "invalid-selection", "operation-limit-setting"]}}),
+    obj({"phase": {"const": "bind"}, "reason": {"const": "binding-format"}}),
+]}),) + tuple(MethodError(code, obj({"phase": {"const": phase}, "reason": {"enum": reasons}}))
     for code, phase, reasons in (
-        (codes.MODEL_CONFIGURATION_INVALID, "validate", ["invalid-connection", "operation-limit-setting"]),
         (codes.MODEL_CONFIGURATION_CONFLICT, "bind", ["revision-mismatch", "cell-revision-mismatch",
             "cell-intent-mismatch", "operation-digest-mismatch", "operation-already-completed",
             "agent-incarnation-changed"]),
@@ -64,3 +69,9 @@ ERRORS = tuple(MethodError(code) for code in (
         (codes.MODEL_COMBINATION_UNSUPPORTED, "admission", ["runtime-option", "mode"]),
         (codes.MODEL_OPERATION_CAPACITY_EXCEEDED, "bind", ["operation-capacity"]),
     ))
+
+GATEWAY_ERROR = MethodError(codes.SERVICE_UNAVAILABLE, {**obj({"phase": TEXT, "reason": TEXT, "gatewayStatus": {"type": "integer"}}, ["phase", "reason"]), "oneOf": [
+    obj({"phase": {"const": "validate"}, "reason": {"const": "gateway-refused"},
+         "gatewayStatus": {"type": "integer", "minimum": 100, "maximum": 599}}),
+    obj({"phase": {"const": "validate"}, "reason": {"const": "gateway-unavailable"}}),
+]})

@@ -27,6 +27,9 @@ from mobe.core.edge.adapters.harness.python_worker import PythonHarnessProcess
 from mobe.core.runtime.harness.worker_channel import build_worker_channel
 
 
+from .support import BINDING, bound_spec, child_launch
+
+
 def _environment(state_dir: Path | None = None) -> dict[str, str]:
     environment = {
         name: value
@@ -35,16 +38,13 @@ def _environment(state_dir: Path | None = None) -> dict[str, str]:
     }
     if state_dir is not None:
         environment["HARNESS_STATE_DIR"] = str(state_dir)
-        # The worker reads TYPESAFE_API_KEY from ~/.config/typesafe/env when the
-        # environment has none.  An inherited real HOME would hand these tests
-        # the machine owner's key -- and a real call to the service.
         home = state_dir.parent / "isolated-home"
         home.mkdir(parents=True, exist_ok=True)
         environment["HOME"] = str(home)
     return environment
 
 
-def _process(tmp_path: Path, *, on_turn_completed=None) -> PythonHarnessProcess:  # type: ignore[no-untyped-def]
+def _process(tmp_path: Path, *, on_turn_completed=None, url=BINDING.url) -> PythonHarnessProcess:  # type: ignore[no-untyped-def]
     spec = HarnessLaunchSpec(
         "jev",
         "route-chooser",
@@ -59,8 +59,8 @@ def _process(tmp_path: Path, *, on_turn_completed=None) -> PythonHarnessProcess:
         ),
     )
     return PythonHarnessProcess(
-        spec,
-        env=_environment(tmp_path / "state"),
+        bound_spec(spec),
+        complete_launch=child_launch(_environment(tmp_path / "state"), url),
         on_turn_completed=on_turn_completed,
     )
 
@@ -112,8 +112,8 @@ def test_python_worker_skips_a_consumed_delivery_before_writing_the_call(
         ),
     )
     process = PythonHarnessProcess(
-        spec,
-        env=_environment(state_dir),
+        bound_spec(spec),
+        complete_launch=child_launch(_environment(state_dir)),
         worker_channel=channel,
     )
     writer = process._write_frame  # noqa: SLF001 - pre-write admission probe
@@ -408,8 +408,21 @@ def test_missing_worker_generation_marker_distrusts_turn_statistics(tmp_path: Pa
     assert read_worker_turn_stats(log_path) is None
 
 
-def test_missing_typesafe_key_preserves_permanent_error_code(tmp_path: Path) -> None:
-    process = _process(tmp_path)
+def test_gateway_authentication_failure_is_permanent_and_redacted(tmp_path: Path) -> None:
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class Reject(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.send_error(401, "synthetic-private-upstream-diagnostic")
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Reject)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    process = _process(tmp_path, url=f"http://127.0.0.1:{server.server_port}")
     try:
         delivery = HarnessDelivery(
             "id-auth", "conversation", "sender", "route-chooser",
@@ -428,8 +441,13 @@ def test_missing_typesafe_key_preserves_permanent_error_code(tmp_path: Path) -> 
                 break
             time.sleep(0.025)
         assert result and result[0].failure_code == "PROVIDER_AUTHENTICATION_FAILED"
+        assert "synthetic-private-upstream-diagnostic" not in repr(result)
+        assert BINDING.key not in repr(result)
     finally:
         process.stop()
+        server.shutdown()
+        server.server_close()
+        thread.join(2)
 
 
 def test_the_jev_ready_frame_keeps_exactly_its_published_keys(tmp_path: Path) -> None:

@@ -31,6 +31,7 @@ from mobe.kernel import ProcessLiveness, ProcessLivenessState
 from mobe.kernel import ipc_errors
 from mobe.kernel import HarnessLaunchSpec
 from mobe.kernel import Logger
+from .binding import LAUNCH_ENV, WorkerBinding
 
 from mobe.core.runtime.harness.capabilities  import concurrency
 from mobe.core.runtime.harness.protocol.common  import HarnessStartError, summarize_stderr
@@ -138,6 +139,23 @@ class PythonWorkerTurnAdapter(ConcurrentTurnProcess):
             if complete_launch is not None
             else (dict(env) if env is not None else {})
         )
+        self._env = {k: v for k, v in self._env.items() if not k.startswith("TYPESAFE_") and k != LAUNCH_ENV}
+        execution = getattr(complete_launch, "model_execution", None)
+        self._binding = None
+        if execution is not None:
+            from mobe.core.runtime.ports import DecisionModelExecution
+
+            if not isinstance(execution, DecisionModelExecution):
+                raise HarnessStartError(self.kind, (), "decision model binding is required")
+            if not spec.model_binding or execution.model_id != spec.model:
+                raise HarnessStartError(self.kind, self.command, "decision model binding mismatch")
+            if self.command != _DEFAULT_COMMAND:
+                raise HarnessStartError(self.kind, (), "decision worker requires the packaged command")
+            self.command = (sys.executable, "-I", "-B", *_DEFAULT_COMMAND[1:])
+            self._binding = WorkerBinding(spec.model, execution.gateway_url, execution.gateway_key)
+            self._env[LAUNCH_ENV] = self._binding.encode()
+        elif self.command == _DEFAULT_COMMAND or complete_launch is not None:
+            raise HarnessStartError(self.kind, self.command, "decision model binding is required")
         self._logger = logger or self._make_logger()
         self._delivery_projection_failure_kinds: set[str] = set()
         self._on_turn_completed = on_turn_completed
@@ -544,7 +562,7 @@ class PythonWorkerTurnAdapter(ConcurrentTurnProcess):
             self._ready_error = "worker ready script hash is invalid"
             self._protocol_failure(self._ready_error)
             return
-        if frame.get("credentialSource") not in {None, "environment", "file"}:
+        if frame.get("credentialSource") != "gateway":
             self._ready_error = "worker ready credential source is invalid"
             self._protocol_failure(self._ready_error)
             return
@@ -553,7 +571,7 @@ class PythonWorkerTurnAdapter(ConcurrentTurnProcess):
             self._protocol_failure(self._ready_error)
             return
         config = frame.get("effectiveConfig")
-        if not isinstance(config, dict) or config.get("concurrency") != self.max_in_flight or config.get("mode") != "pool" or config.get("protocolVersion") != 1:
+        if self._binding is None or config != self._binding.effective_config(self.max_in_flight, 1):
             self._ready_error = "worker ready effective config is invalid"
             self._protocol_failure(self._ready_error)
             return

@@ -223,7 +223,7 @@ class HarnessLauncher:
 
         launch = (None if self._child_environment_factory is None or channel is None
                   else self._child_environment_factory(spec, channel))
-        if ((spec.harness == 'agy' and spec.headless or spec.harness in ('claude', 'pi', 'codex'))
+        if ((spec.harness in ('agy', 'jev') and spec.headless or spec.harness in ('claude', 'pi', 'codex'))
                 and spec.model_binding is not None
                 and isinstance(launch, ChildEnvironmentLaunch) and launch.model_execution is not None
                 and launch.model_execution.model_id == spec.model and spec.model_provider is None):
@@ -309,15 +309,11 @@ class HarnessLauncher:
         """Build the Jev worker with one identity and one complete env."""
 
         channel = self._worker_channel_for(spec)
-        complete_launch = None
-        env = self._legacy_env
-        if self._child_environment_factory is not None and channel is not None:
-            complete_launch = self._child_environment_factory(spec, channel)
-            if complete_launch is not None:
-                env = None
+        complete_launch = self._complete_launch_for(spec, channel)
+        if complete_launch is None or complete_launch.model_execution is None:
+            raise HarnessStartError("jev", (), "decision model binding is required")
         return PythonHarnessProcess(
             spec,
-            env=env,
             worker_channel=channel,
             command=spec.command or None,
             complete_launch=complete_launch,
