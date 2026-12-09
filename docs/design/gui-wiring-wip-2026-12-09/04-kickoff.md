@@ -44,11 +44,31 @@
 - 33 个 declared-only 方法的 daemon 实现；
 - BetterAuth issuer 部署。
 
-## 3. PR 计划
+## 3. 队列与槽位
+
+严格按下面顺序推进；**最多 3 个在途 PR**（Draft / 评审 / 等 CI 合计）。一个槽位只有在 PR 合并、PR 留言“可以合并”、Kanban 和本 WIP doc 回填完成后才空出，再从队列取下一个。禁止插队、禁止同时开超过 3 个。
+
+| 槽位/顺序 | 卡 | PR | 当前状态 |
+|---|---|---|---|
+| SLOT 1 / #1 | GUI01a playwright-cache | #539 | Draft；已送 `cc-mobe-gui-review` @ `551c5bc` |
+| SLOT 2 / #2 | GUI02 stable UID | #542 | Draft；rerun 排队 |
+| SLOT 3 / #3 | GUI05 wheel 冒烟 | 待开 | 从 dev 切 Draft |
+| 队列 #4 | GUI06a legacy 审计 | 待开 | SLOT 空出后开始 |
+| 队列 #5 | GUI06b legacy 删除 1–3 个 | 待开 | 审计获批后 |
+| 队列 #6 | GUI01b contract drift | 待开 | 需 Allen 确认归属 |
+| 队列 #7 | GUI04a ACC harness | 待开 | dev 可承载部分 |
+| 队列 #8 | GUI07 GUI unit CI | 待开 | 等前序清零 |
+
+不在队列：
+
+- GUI03（feed locator）、GUI04b（declared-only 实跑）：Allen 明确列给本线，但 dev 上没有页面/测试；等 Allen 定 base/归属。
+- GUI08、GUI09：不在 Allen 清单，已移除。
+
+## 4. PR 计划
 
 当前可执行 **8–10 个独立 dev PR**。所有 PR 都从 `dev` 切，不把新 GUI 测试提前做成 intg PR。Allen 明确列给本线、但 `dev` 上无法干净执行的两项单独列出，等 Allen 定 base/归属。
 
-### 3.1 现在可执行（dev）
+### 4.1 现在可执行（dev）
 
 | PR | 卡 | 内容 | 主要文件 | 验收 |
 |---|---|---|---|---|
@@ -63,7 +83,7 @@
 
 `GUI06b` 是 1–3 个 PR，取决于审计结果；不预先假设一个 family 一个 PR。其余为 1 个 PR。
 
-### 3.2 Allen 明确列给本线，但 dev 上不能干净执行
+### 4.2 Allen 明确列给本线，但 dev 上不能干净执行
 
 | 卡 | 事实 | 需要 Allen 定 |
 |---|---|---|
@@ -72,12 +92,12 @@
 
 这两项按“dev 为 base”无法直接开 PR，因此不放进当前 8–10 个 PR。
 
-### 3.3 不属于本线/未分配
+### 4.3 不属于本线/未分配
 
 - **GUI08 org restore、GUI09 主流程证据**：不在 Allen 的 2026-12-09 清单里，是之前的推断，已从本计划移除；不领卡、不开 PR。
 - **user cell GUI 页面**：`identity.users.add` + 通讯录入口按 Allen 的留言归 GUI 重构线 P3。当前 intg 的 `features/account/impl/contacts/` 只调用 `identity.users.list`，**没有 `identity.users.add` 入口**；这是 P3 的后续缺口，不是本线任务。
 
-### 3.4 TST-5 GUI unit CI 的真实阻塞
+### 4.4 TST-5 GUI unit CI 的真实阻塞
 
 `dev@421bf6c28` 上除 `playwright-cache` 外，实测还有 4 条真实失败：
 
@@ -88,36 +108,37 @@
 
 因此 TST-5 不能只等 #539/#542；要么 Allen 把 `dev-agent-journey` 也交给本线，要么由重构线修 `agent.start` 文案和 mock 行为。
 
-## 4. Stack 规则
+## 5. Stack 规则
 
 - 当前这组任务**不需要 native stack**：各 PR 文件不互相依赖，可并行合。
 - 只有后一个 PR 修改前一个 PR 新增/改动的文件时，才用 GitHub 原生 stack：底层从 `dev` 切，层 base 指向下一层分支；用 GitHub 网页 `Create stack` 链接（`gh 2.105.0` 没有 `--stack`）。
 - 不在开发中途临时加层；stack 规划先写进本文件或 PR 正文。
 - `intg/<line>` 是整条线的集成分支，不是我们的 PR base；本线不使用。
 
-## 5. Kanban
+## 6. Kanban
 
 项目 `gui-wiring`。卡按可演示结果拆，PR 按可独立验收拆；一张卡可关联多条 PR。
 
 | 卡 | UUID | 当前状态 |
 |---|---|---|
-| GUI01 验收基线 | `424a0e2c-8cac-452c-8960-f749f0456fe9` | doing（#539） |
-| GUI02 1:1 会话 | `604d3f43-358c-49df-a012-80c1e0b38e9b` | doing（#542） |
+| GUI00 队列与槽位 | `e0a1f11a-e99e-456e-802e-ddbce9c278ee` | todo（队列规则卡） |
+| GUI01 验收基线 | `424a0e2c-8cac-452c-8960-f749f0456fe9` | doing，SLOT 1（#539 Draft，评审中） |
+| GUI02 1:1 会话 | `604d3f43-358c-49df-a012-80c1e0b38e9b` | doing，SLOT 2（#542 Draft，rerun 排队） |
 | GUI03 feed/通知 | `7a03db7f-0304-492f-b7ec-88f0cd9a551d` | maybe，待 Allen 定 base/归属 |
 | GUI04 ACC/declared-only | `c21ccbde-b96b-416f-87b9-b03478457956` | todo；04a 可做，04b 待 Allen 定 |
-| GUI05 wheel 冒烟 | `8c9f42b5-8ee3-4803-b0c2-86d59e11bce4` | todo |
+| GUI05 wheel 冒烟 | `8c9f42b5-8ee3-4803-b0c2-86d59e11bce4` | SLOT 3，待开 |
 | GUI06 legacy 方法 | `f0e59e6d-9891-4e41-84cd-f09c0379a42f` | todo |
 | GUI07 GUI unit CI | `4d98e84a-cc8a-4124-b1c2-c9e5f6bf4c04` | todo；等 #539/#542/GUI01b + P2 文案 + dev-agent-journey 归属 |
 
-## 6. 当前进度
+## 7. 当前进度
 
 | PR | 状态 | 按流程缺什么 |
 |---|---|---|
-| #539 | Ready；checks 全绿 | `cc-mobe-gui-review` 独立评审；“可以合并”留言；owner 合并；合并 SHA/卡/WIP doc 回填 |
-| #542 | Ready；`pytest (2)`/`gate` 红（两个基线 flake） | 先转 Draft；rerun 绿；独立评审；ready；合并留言；owner 合并 |
+| #539 | **Draft（WIP）**；checks 全绿 | 已送 `cc-mobe-gui-review` @ `551c5bc`；等评审；“可以合并”留言；owner 合并；回填 |
+| #542 | **Draft（WIP）**；rerun 已排队 | rerun 绿；送评审；ready；合并留言；owner 合并 |
 | #536 | 本 WIP doc，Draft；static 过，pytest 部分 pending | 本文更新；owner review |
 
-## 7. 完成定义
+## 8. 完成定义
 
 - 当前 8–10 个 dev PR 全部按流程合并；GUI unit CI 绿。
 - GUI03/GUI04b 在 Allen 定 base/归属后有明确结论；不属于本线的 GUI08/GUI09 不进入本线完成定义。
