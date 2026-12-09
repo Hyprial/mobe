@@ -12,12 +12,13 @@
  * settings, file editing, migration, template, rename, repair or leave controls, so their opener and toast
  * cases left with the old page. Create and join run from the join-or-create dialog; a refused invite has no
  * control at all. Remove member returns with the manage page.
+ * Decision record (GUI rework P3 final layer, 2026-12-09): the old workspace and the start-page reminder cards
+ * are deleted, so their empty-source and link-gating cases left with them; the new pages' link gating is in
+ * tests/features/org. The Agent page's organisation panel stays until the contacts route switch.
  */
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { vi } from 'vitest';
 import { App } from '../../../src/App';
-import { PageAvailabilityProvider } from '../../../src/app/page-availability';
 import { createBackendConnection } from '../../../src/app/backend';
 import { createConnectedGuiCapabilities } from '../../../src/app/capabilities';
 import { HttpError, TransportError, type RequestDiagnostics } from '../../../src/client';
@@ -26,13 +27,11 @@ import { FixtureApp } from '../../../src/dev/FixtureApp';
 import { OrgDomainProvider, type OrgDomainSource } from '../../../src/features/org/impl/domain/context';
 import { createOrgLiveSource } from '../../../src/features/org/impl/domain/live-source';
 import { orgMethodRefusal } from '../../../src/features/org/impl/api/method-access';
-import { UNWIRED_SOURCE } from '../../../src/features/org/impl/domain/context';
 import type { OrgGateway, OrgResult } from '../../../src/features/org/impl/domain/types';
-import { OrgReminderCards, OrgWorkspace } from '../../../src/features/org';
 import { authenticatedTestActions } from '../../support/demo-baseline';
 import { expectUnavailableToast } from '../../support/notify-harness';
 import { orgBackendFor } from '../../support/org-backend';
-import { openOrgTab, openRail, stubRadixPointerApis } from './org-render';
+import { openRail, stubRadixPointerApis } from './org-render';
 
 beforeAll(stubRadixPointerApis);
 
@@ -259,65 +258,6 @@ describe('controls follow the source: absent when the action is not implemented,
     expect(screen.queryByRole('heading', { name: '迁移' })).toBeNull();
   });
 });
-
-describe('the workspace renders nothing without a source', () => {
-  it('OrgWorkspace under UNWIRED_SOURCE is empty and the gateway answers without text', async () => {
-    const { container } = render(
-      <OrgDomainProvider source={UNWIRED_SOURCE}>
-        <OrgWorkspace dispatch={vi.fn()} />
-      </OrgDomainProvider>,
-    );
-    expect(container).toBeEmptyDOMElement();
-  });
-});
-
-describe('links to other destinations render only when the target is available', () => {
-  function renderWorkspace(hidden: readonly ('contacts' | 'chat' | 'org')[]) {
-    const user = userEvent.setup();
-    render(
-      <OrgDomainProvider source={previewSource('owner')}>
-        <PageAvailabilityProvider hiddenPages={new Set(hidden)}>
-          <OrgWorkspace dispatch={vi.fn()} />
-        </PageAvailabilityProvider>
-      </OrgDomainProvider>,
-    );
-    return user;
-  }
-
-  it('overview and members: unavailable destinations hide their links', async () => {
-    const hiddenUser = renderWorkspace(['contacts', 'chat']);
-    expect(screen.queryByRole('button', { name: '在此组织新建 Agent' })).toBeNull();
-    await openOrgTab(hiddenUser, '成员');
-    expect(screen.queryByRole('button', { name: '在此组织新建' })).toBeNull();
-    await hiddenUser.click(screen.getByRole('button', { name: '查看成员陈墨' }));
-    expect(screen.queryByRole('button', { name: '发消息' })).toBeNull();
-    expect(screen.queryByRole('button', { name: '在 Agent 页打开' })).toBeNull();
-  });
-
-  it('the same screens keep communication links when the targets are available', async () => {
-    const user = renderWorkspace([]);
-    expect(screen.queryByRole('button', { name: '在此组织新建 Agent' })).toBeNull();
-    await openOrgTab(user, '成员');
-    expect(screen.queryByRole('button', { name: '在此组织新建' })).toBeNull();
-    await user.click(screen.getByRole('button', { name: '查看成员陈墨' }));
-    expect(screen.getByRole('button', { name: '发消息' })).toBeInTheDocument();
-  });
-
-  it('start-page reminder cards need the 组织 destination', () => {
-    render(
-      <OrgDomainProvider source={previewSource('invites')}>
-        <PageAvailabilityProvider hiddenPages={new Set(['org'])}>
-          <OrgReminderProbe />
-        </PageAvailabilityProvider>
-      </OrgDomainProvider>,
-    );
-    expect(screen.queryByRole('button', { name: '查看邀请' })).toBeNull();
-  });
-});
-
-function OrgReminderProbe() {
-  return <OrgReminderCards dispatch={vi.fn()} />;
-}
 
 describe('rewritten org strings', () => {
   it('the member invite line is the product rule, without a reason', async () => {

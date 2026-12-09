@@ -37,8 +37,6 @@ export { ChatRefusalHint } from './impl/crosstab/ChatRefusalHint';
 export { AgentOrgBadges, AgentOrgSummary } from './impl/crosstab/AgentOrgBadges';
 export { AgentOrgPanel } from './impl/crosstab/AgentOrgPanel';
 export { ALL_ORGS, AgentOrgFilter, useAgentOrgFilter } from './impl/crosstab/AgentOrgFilter';
-export { OrgReminderCards, PostLoginInvites } from './impl/crosstab/OrgReminderCards';
-export { OrgWorkspace } from './impl/workspace/OrgWorkspace';
 export type {
   ConfigValidation,
   ConfigVersion,

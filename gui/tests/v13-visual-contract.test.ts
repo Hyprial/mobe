@@ -18,8 +18,6 @@ const chatCss = read('src/features/agent-chat/impl/chat.css');
 const notificationCss = read('src/components/notification.css');
 const agentsCss = read('src/features/agents/impl/agents.css');
 const platformsCss = read('src/features/connections/impl/views/platforms.css');
-const machinesCss = read('src/features/network/impl/machines.css');
-const topologyViewsCss = read('src/features/org/impl/sections/topology-views.css');
 
 const escape = (selector: string) => selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -106,13 +104,4 @@ describe('PR-A P4 agent, connections and provider login', () => {
   });
 
 
-});
-
-describe('PR-A X2 non-overlapping page hunks', () => {
-  it('rounds the machines row and topology node', () => {
-    const machines = block(machinesCss, '.org-machines-row');
-    expect(machines).toContain('padding: var(--ui-space-3) 0;');
-    expect(machines).toContain('border-bottom: 1px solid var(--ui-border);');
-    expect(block(topologyViewsCss, '.org-graph__node')).toContain('border-radius: var(--ui-radius-md);');
-  });
 });

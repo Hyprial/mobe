@@ -3,8 +3,8 @@ import { Notice, Stepper, type StepDefinition } from '../../../../components/pri
 import { MACHINE_STATUS_LABELS, ORG_COPY, zh } from '../domain/copy';
 import { useOrgDomain } from '../domain/context';
 import type { MigrationCheck, MigrationTicket, OrgMachineRecord } from '../domain/types';
-import { OrgDialog } from '../dialogs/OrgDialog';
-import { MigrationPlanView } from '../dialogs/MigrationPlanView';
+import { OrgDialog } from '../workspace/OrgDialog';
+import { MigrationPlanView } from '../workspace/MigrationPlanView';
 import { resultMessage } from '../workspace/api';
 import { useBusy } from '../workspace/controls';
 

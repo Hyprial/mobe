@@ -26,7 +26,7 @@ import { useOrgManage, type OrgManageController, type OrgManageRoute } from './u
 import './org-manage.css';
 
 const TAB_LEADS = {
-  basics: '组织的名称与所有者。名称暂不能修改。',
+  basics: '组织的名称与所有者。',
   roster: '组织里的成员与他们的设备。点一行查看成员。',
   'sub-orgs': '你已加入的子组织。子组织的设备由根组织管理。',
 } as const;
