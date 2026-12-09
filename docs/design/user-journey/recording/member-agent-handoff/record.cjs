@@ -23,7 +23,7 @@ assert(!(record && argv.includes("--trial")), "Choose --record or --trial.");
 const hash = (file) =>
   crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 const source = path.resolve(
-  arg("--prototype") || path.join(__dirname, "preview.html"),
+  arg("--prototype") || path.join(__dirname, "recorded-preview.html"),
 );
 const approvedSha = arg("--approved-sha");
 if (record)
@@ -635,7 +635,7 @@ if (encodeExisting) {
         events,
         observedIds: ids,
         source: {
-          prototype: "preview.html",
+          prototype: path.basename(source),
           prototypeSha256: sourceSha,
           planSha256: planHashes,
           recordingScriptSha256: hash(__filename),

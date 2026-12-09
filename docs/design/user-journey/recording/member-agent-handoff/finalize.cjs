@@ -16,7 +16,7 @@ const at = (name) => {
   return e;
 };
 assert.equal(t.source.mode, "real CDP capture");
-assert.equal(hash(path.join(root, "preview.html")), t.source.prototypeSha256);
+assert.equal(hash(path.join(root, "recorded-preview.html")), t.source.prototypeSha256);
 t.cues = t.cues.filter(
   (c) => !["result", "research-result", "estimate"].includes(c.id),
 );

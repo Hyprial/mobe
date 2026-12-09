@@ -1,6 +1,6 @@
 ---
 id: member-agent-handoff
-prototype: preview.html
+prototype: recorded-preview.html
 prototypeSha256: a7706734ec2ab8176c912947053ac550a7f359bfeec6ecd7611221250e27abbd
 fps: 25
 width: 1920
@@ -12,6 +12,8 @@ output: out/member-agent-handoff.mp4
 ---
 
 # 成员带 Agent 接力
+
+[体验当前原型](preview.html) · [查看本片录制时的界面](recorded-preview.html)
 
 ## 录制主线
 

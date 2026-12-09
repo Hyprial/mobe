@@ -6,7 +6,7 @@ const hash = (p) =>
   crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex");
 const t = JSON.parse(fs.readFileSync("timeline.json"));
 assert.equal(
-  hash("preview.html"),
+  hash("recorded-preview.html"),
   "a7706734ec2ab8176c912947053ac550a7f359bfeec6ecd7611221250e27abbd",
 );
 assert.equal(t.fps, 25);

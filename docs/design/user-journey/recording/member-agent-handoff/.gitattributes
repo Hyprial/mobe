@@ -1,0 +1,2 @@
+# Preserve the exact bytes used to record film 7.
+recorded-preview.html -text whitespace=-blank-at-eol

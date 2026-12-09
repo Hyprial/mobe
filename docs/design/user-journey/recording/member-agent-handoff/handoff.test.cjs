@@ -9,7 +9,8 @@ const { chromium } = require(
 );
 const source = path.join(__dirname, "preview.html"),
   url = pathToFileURL(source).href;
-const snapshot = (p) => p.evaluate(() => HandoffDemo.snapshot());
+const snapshot = (p) =>
+  p.evaluate(() => JSON.parse(JSON.stringify(HandoffDemo.snapshot())));
 async function side(p) {
   const add = p.getByRole("button", { name: "新建", exact: true });
   if (!(await add.isVisible()))
@@ -18,9 +19,21 @@ async function side(p) {
 async function closeDetail(p) {
   await p.getByRole("button", { name: "返回对话", exact: true }).click();
 }
-async function members(p) {
+async function memberPicker(p) {
   await p.getByRole("button", { name: "打开对象面板", exact: true }).click();
   await p.getByRole("button", { name: "＋ 添加成员", exact: true }).click();
+}
+async function members(p) {
+  await memberPicker(p);
+  await p
+    .getByRole("button", { name: "群成员与 Agent 申请", exact: true })
+    .click();
+}
+async function pickMembers(p, names) {
+  await memberPicker(p);
+  for (const name of names)
+    await p.getByRole("checkbox", { name, exact: true }).check();
+  await p.getByRole("button", { name: "确定", exact: true }).click();
 }
 async function send(p, text) {
   await p.locator('input[aria-label="发消息"]').fill(text);
@@ -124,7 +137,9 @@ async function creationCases(browser, width) {
   );
   assert.equal(await research.isChecked(), false);
   assert.equal(
-    await p.getByRole("button", { name: "邀请小周加入组织", exact: true }).count(),
+    await p
+      .getByRole("button", { name: "邀请小周加入组织", exact: true })
+      .count(),
     0,
   );
   assert.equal((await snapshot(p)).members.length, 0);
@@ -148,11 +163,7 @@ async function creationCases(browser, width) {
     0,
     "未入群Research不得回答",
   );
-  await members(p);
-  await p
-    .getByRole("button", { name: "添加 Research 到群", exact: true })
-    .click();
-  await closeDetail(p);
+  await pickMembers(p, ["Research · Alice 的 Agent"]);
   await send(p, "@Research 小团队怎么设计 memory？");
   assert.equal(
     (await snapshot(p)).messages.filter((m) => m.author === "research").length,
@@ -239,13 +250,237 @@ async function rejectCode(p, text, button) {
   assert.equal((await snapshot(p)).messages.length, before);
 }
 
+async function inGroupCases(browser, width) {
+  const context = await browser.newContext({
+    viewport: { width, height: width === 390 ? 844 : 900 },
+    isMobile: width === 390,
+    hasTouch: width === 390,
+  });
+  await context.route(/^https?:/, (r) => r.abort());
+  const a = await context.newPage(),
+    z = await context.newPage(),
+    errors = [];
+  for (const p of [a, z]) {
+    p.setDefaultTimeout(5000);
+    p.on("pageerror", (e) => errors.push(e.message));
+  }
+  await a.goto(url + "?viewer=alice", { waitUntil: "domcontentloaded" });
+  await side(a);
+  await a.getByRole("button", { name: "加入 / 创建组织", exact: true }).click();
+  await a.getByRole("dialog").locator("input").fill("Acme");
+  await a
+    .getByRole("dialog")
+    .getByRole("button", { name: "创建组织", exact: true })
+    .click();
+  await side(a);
+  await a.getByRole("button", { name: "新建", exact: true }).click();
+  await a.getByRole("button", { name: "新建群聊", exact: true }).click();
+  await a
+    .getByRole("checkbox", { name: "Research · Alice 的 Agent", exact: true })
+    .check();
+  await a.getByRole("button", { name: "创建群聊", exact: true }).click();
+  await send(a, "原有讨论需要保留。");
+  const original = await snapshot(a);
+  await memberPicker(a);
+  assert.equal(await a.getByLabel("群聊名称").count(), 0);
+  assert.equal(
+    await a.getByRole("button", { name: "先创建组织", exact: true }).count(),
+    0,
+  );
+  assert.equal(
+    await a.getByRole("button", { name: "添加小周到群", exact: true }).count(),
+    0,
+  );
+  assert.equal(
+    await a
+      .getByRole("checkbox", { name: "Research · Alice 的 Agent", exact: true })
+      .isDisabled(),
+    true,
+  );
+  assert.equal(
+    await a
+      .getByRole("checkbox", { name: "Research · Alice 的 Agent", exact: true })
+      .isChecked(),
+    true,
+  );
+  assert.equal(
+    await a.getByRole("checkbox", { name: "小周", exact: true }).isDisabled(),
+    true,
+  );
+  assert.equal(
+    await a
+      .getByRole("checkbox", { name: "Code · 小周的 Agent", exact: true })
+      .isDisabled(),
+    true,
+  );
+  assert.ok(
+    await a.getByText("已在群 · Alice 的 MacBook", { exact: true }).count(),
+  );
+  await a
+    .locator(".j-person")
+    .filter({ has: a.getByText("mobe", { exact: true }) })
+    .click();
+  assert.equal(await a.getByText("已选 1 位", { exact: true }).count(), 1);
+  assert.deepEqual((await snapshot(a)).members, original.members);
+  await a.getByRole("button", { name: "取消", exact: true }).click();
+  await memberPicker(a);
+  assert.equal(await a.getByText("已选 0 位", { exact: true }).count(), 1);
+  await a.getByRole("button", { name: "取消", exact: true }).click();
+  await side(a);
+  await a.getByRole("button", { name: "新建", exact: true }).click();
+  await a.getByRole("button", { name: "邀请成员", exact: true }).click();
+  const invite = await a.getByLabel("组织邀请链接").inputValue();
+  await closeDetail(a);
+  await z.goto(invite, { waitUntil: "domcontentloaded" });
+  await side(z);
+  await z.getByRole("button", { name: "加入 / 创建组织", exact: true }).click();
+  await z
+    .getByRole("dialog")
+    .getByRole("button", { name: "加入", exact: true })
+    .click();
+  await z.getByRole("dialog").locator("input").fill(invite);
+  await z
+    .getByRole("dialog")
+    .getByRole("button", { name: "加入组织", exact: true })
+    .click();
+  await a.waitForFunction(() =>
+    HandoffDemo.snapshot().orgMembers.includes("zhou"),
+  );
+  if (
+    !(await a
+      .getByRole("button", { name: "打开对象面板", exact: true })
+      .isVisible())
+  )
+    await a
+      .getByRole("button", { name: /设计评审群/ })
+      .first()
+      .click();
+  await memberPicker(a);
+  await a.getByLabel("搜索联系人或 Agent").fill("小周");
+  await a.getByRole("checkbox", { name: "小周", exact: true }).focus();
+  await a.keyboard.press("Space");
+  await a.getByLabel("搜索联系人或 Agent").fill("mobe");
+  await a
+    .getByRole("checkbox", { name: "mobe · Alice 的 Agent", exact: true })
+    .check();
+  await a.getByLabel("搜索联系人或 Agent").fill("无结果");
+  assert.equal(await a.getByText("已选 2 位", { exact: true }).count(), 1);
+  await a.getByRole("button", { name: "移除 小周", exact: true }).click();
+  assert.equal(await a.getByText("已选 1 位", { exact: true }).count(), 1);
+  await a.getByLabel("搜索联系人或 Agent").fill("小周");
+  await a.getByRole("checkbox", { name: "小周", exact: true }).check();
+  await a.getByLabel("搜索联系人或 Agent").fill("");
+  assert.deepEqual((await snapshot(a)).members, original.members);
+  const cb = await a.locator(".j-candidates").boundingBox(),
+    sb = await a.locator(".j-selected").boundingBox();
+  assert.ok(width === 390 ? sb.y < cb.y : sb.x > cb.x);
+  assert.ok(
+    await a.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+  );
+  if (process.env.HANDOFF_EVIDENCE_DIR) {
+    fs.mkdirSync(process.env.HANDOFF_EVIDENCE_DIR, { recursive: true });
+    await a.screenshot({
+      path: path.join(
+        process.env.HANDOFF_EVIDENCE_DIR,
+        "in-group-" + width + ".png",
+      ),
+      timeout: 15000,
+    });
+  }
+  await a.getByRole("button", { name: "确定", exact: true }).click();
+  const added = await snapshot(a);
+  assert.deepEqual(
+    new Set(added.members),
+    new Set(["alice", "research", "mobe", "zhou"]),
+  );
+  assert.equal(added.group.id, original.group.id);
+  assert.deepEqual(added.messages, original.messages);
+  assert.equal(added.records.length, original.records.length + 3);
+  await z.waitForFunction(() =>
+    HandoffDemo.snapshot().members.includes("zhou"),
+  );
+  assert.deepEqual((await snapshot(z)).messages, original.messages);
+  await a.reload({ waitUntil: "domcontentloaded" });
+  assert.deepEqual((await snapshot(a)).members, added.members);
+  assert.deepEqual((await snapshot(a)).messages, original.messages);
+  await memberPicker(a);
+  assert.equal(
+    await a.getByRole("checkbox", { name: "小周", exact: true }).isDisabled(),
+    true,
+  );
+  assert.equal(
+    await a.getByRole("button", { name: "确定", exact: true }).isDisabled(),
+    true,
+  );
+  await a.getByRole("button", { name: "取消", exact: true }).click();
+  await memberPicker(z);
+  assert.equal(
+    await z.getByRole("button", { name: "确定", exact: true }).isDisabled(),
+    true,
+  );
+  assert.equal(
+    (await z.evaluate(() => HandoffDemo.attempt("add-zhou"))).ok,
+    false,
+  );
+  assert.equal(
+    (await z.evaluate(() => HandoffDemo.attempt("approve-code"))).ok,
+    false,
+  );
+  await z
+    .getByRole("button", { name: "群成员与 Agent 申请", exact: true })
+    .click();
+  assert.equal(
+    await z.getByRole("button", { name: "申请带入 Code", exact: true }).count(),
+    1,
+  );
+  assert.deepEqual(errors, []);
+  await context.close();
+  const legacy = {
+    v: 1,
+    org: { id: "org-legacy", name: "Acme", owner: "alice" },
+    group: { id: "group-legacy", name: "历史评审群" },
+    orgMembers: ["alice", "zhou"],
+    members: ["alice", "research"],
+    messages: [
+      { id: "legacy-research-1", author: "research", text: "原有方案保留。" },
+    ],
+    records: ["历史建群记录"],
+    deliveries: [],
+    invite: null,
+    request: null,
+  };
+  const old = await browser.newContext({
+    viewport: { width, height: width === 390 ? 844 : 900 },
+    isMobile: width === 390,
+    hasTouch: width === 390,
+  });
+  await old.route(/^https?:/, (r) => r.abort());
+  await old.addInitScript((d) => {
+    const k = "mobe-film7-native:v1:" + location.pathname;
+    if (!localStorage.getItem(k)) localStorage.setItem(k, JSON.stringify(d));
+  }, legacy);
+  const p = await old.newPage();
+  p.setDefaultTimeout(5000);
+  await p.goto(url + "?viewer=alice", { waitUntil: "domcontentloaded" });
+  await pickMembers(p, ["mobe · Alice 的 Agent"]);
+  await p.reload({ waitUntil: "domcontentloaded" });
+  const kept = await snapshot(p);
+  assert.equal(kept.group.id, legacy.group.id);
+  assert.deepEqual(kept.messages, legacy.messages);
+  assert.equal(kept.records[0], legacy.records[0]);
+  assert.deepEqual(kept.members, ["alice", "research", "mobe"]);
+  await old.close();
+  console.log(JSON.stringify({ width, inGroupCases: "PASS", legacy: "PASS" }));
+}
+
 (async () => {
   const browser = await chromium.launch();
   try {
     for (const width of [1440, 390]) {
       await creationCases(browser, width);
+      await inGroupCases(browser, width);
       const context = await browser.newContext({
-        viewport: { width, height: 900 },
+        viewport: { width, height: width === 390 ? 844 : 900 },
         isMobile: width === 390,
         hasTouch: width === 390,
       });
@@ -330,11 +565,7 @@ async function rejectCode(p, text, button) {
           .getByRole("button", { name: /设计评审群/ })
           .first()
           .click();
-      await members(a);
-      await a
-        .getByRole("button", { name: "添加小周到群", exact: true })
-        .click();
-      await closeDetail(a);
+      await pickMembers(a, ["小周"]);
       await z.locator('input[aria-label="发消息"]').waitFor();
       assert.ok((await snapshot(z)).members.includes("zhou"));
       await send(a, "内部备注：预算80万。");
