@@ -27,7 +27,7 @@ func Open(path string, self Sender, derive Derive, dial Dial) (*Manager, error) 
 	if err != nil {
 		return nil, fail("MEMBERSHIP_STORE_INVALID")
 	}
-	m := &Manager{path: path, unlock: unlock, self: self, derive: derive, dial: dial, leases: map[string]time.Time{}, codes: map[string]string{}, expanded: map[string]AnnounceParams{}, suspended: map[string]bool{}, timers: map[string]*time.Timer{}, store: Store{SchemaVersion: 1, Tailnets: map[string]*Tailnet{}, Operations: map[string]Receipt{}}}
+	m := &Manager{path: path, unlock: unlock, self: self, derive: derive, dial: dial, leases: map[string]time.Time{}, codes: map[string]string{}, expanded: map[string]AnnounceParams{}, claiming: map[string]chan struct{}{}, suspended: map[string]bool{}, timers: map[string]*time.Timer{}, store: Store{SchemaVersion: 1, Tailnets: map[string]*Tailnet{}, Operations: map[string]Receipt{}}}
 	if _, err := os.Lstat(path); err == nil {
 		if privatefs.File(path) != nil {
 			unlock()

@@ -25,13 +25,13 @@ func localDERP(t *testing.T) *engine.DERPOverride {
 	return &engine.DERPOverride{Host: d.Host, DERPPort: d.DERPPort, STUNPort: d.STUNPort, InsecureForTests: true}
 }
 
-func issue(t *testing.T, a, b *node, op string) membership.InviteV2 {
+func issue(t *testing.T, a *node, op string) membership.InviteV3 {
 	t.Helper()
 	var out struct {
-		Invite membership.InviteV2 `json:"invite"`
+		Invite membership.InviteV3 `json:"invite"`
 	}
 	if err := json.Unmarshal(call(t, a, "invite-create", membership.CreateParams{
-		OperationID: op, TailnetID: "tn", Owner: b.row.Owner,
+		OperationID: op, TailnetID: "tn", SpaceID: "tn",
 		ExpiresAtMs: time.Now().Add(10 * time.Minute).UnixMilli(),
 	}), &out); err != nil {
 		t.Fatal("cannot decode invitation")
@@ -76,7 +76,7 @@ func rawDial(t *testing.T, client *tailcat.Client, port uint16) net.Conn {
 	return conn
 }
 
-func redemption(t *testing.T, from, to *node, invite membership.InviteV2, op string) membership.Request {
+func redemption(t *testing.T, from, to *node, invite membership.InviteV3, op string) membership.Request {
 	t.Helper()
 	derived, err := from.e.DeriveClientPublic(to.row.ServerPublic)
 	if err != nil {
@@ -122,7 +122,7 @@ func TestE2E029AdmissionDeny(t *testing.T) {
 	derp := localDERP(t)
 	a, b, mallory := start(t, "a", derp), start(t, "b", derp), start(t, "mallory", derp)
 	initNode(t, a, a, "tn", []membership.Member{a.row})
-	good := issue(t, a, b, "honest")
+	good := issue(t, a, "honest")
 	call(t, b, "invite-redeem", membership.RedeemParams{OperationID: "join-b", Invite: good})
 	// Count real backend connections: zero payload is not enough to prove
 	// that an unauthorised transport never reached the private backend.
@@ -147,7 +147,7 @@ func TestE2E029AdmissionDeny(t *testing.T) {
 	if baseline != 1 {
 		t.Fatal("honest positive control did not reach the backend")
 	}
-	candidate := issue(t, a, mallory, "negative")
+	candidate := issue(t, a, "negative")
 	before := fetch(t, a, "tn")
 	client := rawClient(t, mallory, a)
 	bad := candidate
@@ -216,7 +216,7 @@ func TestE2E030JoinResume(t *testing.T) {
 		}
 		time.Sleep(time.Second)
 	}
-	invite := issue(t, a, b, "resume-invite")
+	invite := issue(t, a, "resume-invite")
 	client := rawClient(t, b, a)
 	conn := rawDial(t, client, 7448)
 	request := redemption(t, b, a, invite, "resume-redemption")
