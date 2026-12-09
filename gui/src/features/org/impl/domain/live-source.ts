@@ -100,7 +100,6 @@ import type {
   OrgGateway,
   OrgLifecycle,
   OrgMachineRecord,
-  OrgRepairApplied,
   OrgResult,
   OrgRole,
   OrgSpace,
@@ -610,12 +609,6 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         return store.get().orgs?.find((org) => org.id === fallback.id) ?? fallback;
       }
 
-      function nodeRef(nodeId: string): string {
-        return nodeId.startsWith('id:') || nodeId.startsWith('orgfs:')
-          ? nodeId
-          : `id:${nodeId}`;
-      }
-
       /** 写动作返回后的结果校验失败按 unknown 处理；预览过期统一 stale。 */
       function writeFailure(error: unknown): OrgResult<never> {
         if (isStale(error)) return staleFailure();
@@ -642,14 +635,6 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
 
       return {
         refresh,
-        async setCurrentOrg(orgId) {
-          const current = store.get();
-          if (!current.orgs?.some((org) => org.id === orgId)) {
-            return { kind: 'failed', message: '组织不在当前列表中，请刷新后重试。' };
-          }
-          store.update((state) => ({ ...state, currentOrgId: orgId }));
-          return { kind: 'ok', value: undefined };
-        },
         async loadOrgDetail(orgId) {
           const generation = (detailLoadGeneration.get(orgId) ?? 0) + 1;
           detailLoadGeneration.set(orgId, generation);
@@ -666,24 +651,6 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             return { kind: 'ok', value: undefined };
           } catch (error) {
             return withMessage(failed(error), ORG_COPY.refreshFailed(reasonFor(error)));
-          }
-        },
-        async syncContext() {
-          try {
-            const value = await api.fetchContext({ timeoutSeconds: 2, requestMode: 'neighbors' });
-            return { kind: 'ok', value };
-          } catch (error) {
-            if (methodRefusal(error) !== null) return failed(error);
-            if (unknownOutcome(error)) {
-              const code = errorCode(error);
-              return {
-                kind: 'failed',
-                ...(code === undefined ? {} : { code }),
-                message: ORG_COPY.syncConfigUnknown,
-                unknown: true,
-              };
-            }
-            return withMessage(failed(error), ORG_COPY.syncConfigFailed(reasonFor(error)));
           }
         },
         async createOrg(name, parent) {
@@ -726,25 +693,6 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           await refresh(null);
           return { kind: 'ok', value: undefined };
         },
-        async previewRepair(orgId) {
-          try {
-            return { kind: 'ok', value: await api.previewRepair(orgId) };
-          } catch (error) {
-            return writeFailure(error);
-          }
-        },
-        async repairOrg(orgId) {
-          let repaired: readonly OrgRepairApplied[];
-          try {
-            repaired = await api.repair(orgId);
-          } catch (error) {
-            return writeFailure(error);
-          }
-          await refresh(orgId);
-          // An empty list means the daemon executed no automatic repair; the
-          // dialog must not turn that into "修复已完成".
-          return { kind: 'ok', value: repaired };
-        },
         async createInvite(orgId, account) {
           try {
             return { kind: 'ok', value: await api.invite(orgId, account) };
@@ -784,93 +732,6 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         },
         async removeMember(orgId, personId, revision) {
           return applyRemoval(() => api.remove(orgId, personId, revision), orgId);
-        },
-        async retryMachine(orgId) {
-          let result: { readonly published: boolean; readonly orgfsPublished: boolean };
-          try {
-            result = await api.publish();
-          } catch (error) {
-            return writeFailure(error);
-          }
-          await refresh(orgId);
-          if (!result.published || !result.orgfsPublished) {
-            return {
-              kind: 'failed',
-              message: '本机组织记录未全部发布，请查看本机服务状态后重试。',
-            };
-          }
-          return { kind: 'ok', value: undefined };
-        },
-        async saveFile(orgId, spaceId, path, content, _baseVersion, versionKey) {
-          if (versionKey === undefined || versionKey.length === 0) {
-            return {
-              kind: 'failed',
-              code: 'ORG_VERSION_UNKNOWN',
-              message: '当前文件内容没有绑定原始版本，请刷新后再保存。',
-            };
-          }
-          const bound = rawVersions.get(`${spaceId}:${path}`);
-          if (bound !== versionKey) {
-            return {
-              kind: 'failed',
-              code: 'ORG_VERSION_STALE',
-              message: '文件版本已变化，请刷新后再保存。',
-            };
-          }
-          try {
-            const node = await orgfs.write(spaceId, path, content, versionKey);
-            await refresh(orgId);
-            return {
-              kind: 'ok',
-              value: { version: fileVersion(node.version), versionKey: node.version },
-            };
-          } catch (error) {
-            return writeFailure(error);
-          }
-        },
-        async createEntry(orgId, spaceId, path, kind) {
-          try {
-            if (kind === 'folder') await orgfs.mkdir(spaceId, path);
-            else await orgfs.write(spaceId, path, '', undefined, true);
-          } catch (error) {
-            return writeFailure(error);
-          }
-          await refresh(orgId);
-          return { kind: 'ok', value: undefined };
-        },
-        async moveEntry(orgId, spaceId, from, to) {
-          try {
-            await orgfs.move(spaceId, from, to);
-          } catch (error) {
-            return writeFailure(error);
-          }
-          await refresh(orgId);
-          return { kind: 'ok', value: undefined };
-        },
-        async deleteEntry(orgId, spaceId, path) {
-          try {
-            await orgfs.remove(spaceId, path);
-          } catch (error) {
-            return writeFailure(error);
-          }
-          await refresh(orgId);
-          return { kind: 'ok', value: undefined };
-        },
-        async restoreEntry(orgId, spaceId, trashId) {
-          if (!trashKeys.has(`${spaceId}:${trashId}`)) {
-            return {
-              kind: 'failed',
-              code: 'ORG_TRASH_UNKNOWN',
-              message: '回收站信息已变化，请刷新后再恢复。',
-            };
-          }
-          try {
-            await orgfs.restore(spaceId, nodeRef(trashId));
-          } catch (error) {
-            return writeFailure(error);
-          }
-          await refresh(orgId);
-          return { kind: 'ok', value: undefined };
         },
       };
     },

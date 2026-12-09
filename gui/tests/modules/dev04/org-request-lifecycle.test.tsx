@@ -613,23 +613,13 @@ describe('org lifecycle live source', () => {
     expect(port.calls).toEqual([]);
   });
 
-  it('changes the current organization locally without a backend write', async () => {
+  it('carries none of the 18 actions retired with the old workspace', () => {
     const port = fakePort(() => ({}));
     const source = createOrgLiveSourceForPort(port);
-    const store = memoryStore({
-      ...source.initial,
-      status: 'ready',
-      currentOrgId: 'org-one',
-      orgs: [
-        { id: 'org-one', name: 'one', kind: 'work', role: 'owner', lifecycle: 'active', ownerLabel: null, authorityDevice: false, deviceCount: 1, parentId: null, tailnetId: null },
-        { id: 'org-two', name: 'two', kind: 'work', role: 'member', lifecycle: 'active', ownerLabel: null, authorityDevice: false, deviceCount: 1, parentId: null, tailnetId: null },
-      ],
-    });
-    const gateway = source.createGateway(store);
-    await expect(gateway.setCurrentOrg?.('org-two')).resolves.toMatchObject({ kind: 'ok' });
-    expect(store.get().currentOrgId).toBe('org-two');
-    await expect(gateway.setCurrentOrg?.('missing')).resolves.toMatchObject({ kind: 'failed' });
-    expect(store.get().currentOrgId).toBe('org-two');
+    const gateway = source.createGateway(memoryStore(source.initial)) as unknown as Record<string, unknown>;
+    for (const name of ["setCurrentOrg","syncContext","previewRepair","repairOrg","claimInvite","renameOrg","listTemplates","previewImport","validateConfig","publishCandidate","adoptCandidate","retryMachine","saveFile","createEntry","moveEntry","deleteEntry","restoreEntry","decideMigration"]) {
+      expect(gateway[name], name).toBeUndefined();
+    }
     expect(port.calls).toEqual([]);
   });
 });

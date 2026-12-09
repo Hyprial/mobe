@@ -465,16 +465,11 @@ export interface OrgRepairApplied {
  * 动作返回 `unavailable`（可带 refusal），由 useOrgDomain 的网关统一发出通知。
  */
 export interface OrgGateway {
-  setCurrentOrg?(orgId: string): Promise<OrgResult>;
   /** `parent` 为上级组织 id 时新建子组织（org.create 的 parent）。 */
   createOrg(name: string, parent?: string): Promise<OrgResult<OrgSummary>>;
   previewDelete(orgId: string): Promise<OrgResult<OrgDeletePreview>>;
   deleteOrg(orgId: string, operationId: string): Promise<OrgResult>;
-  previewRepair(orgId: string): Promise<OrgResult<readonly OrgRepairCandidate[]>>;
-  /** 返回本次实际执行的修复；空数组表示没有执行任何修复。 */
-  repairOrg(orgId: string): Promise<OrgResult<readonly OrgRepairApplied[]>>;
   createInvite(orgId: string, account: string): Promise<OrgResult<InviteResult>>;
-  claimInvite?(inviteId: string): Promise<OrgResult<OrgSummary>>;
   joinByLink(
     link: string,
     onStep: (step: JoinStep) => void,
@@ -485,40 +480,10 @@ export interface OrgGateway {
    * 切换查看对象时由页面显式调用，绝不自动调用 org.fetch。
    */
   loadOrgDetail(orgId: string): Promise<OrgResult>;
-  /** 显式动作：调用 org.fetch 暂存候选，页面加载时不自动调用。 */
-  syncContext(): Promise<OrgResult<OrgContextSyncResult>>;
   previewRemoveMember(orgId: string, personId: string): Promise<OrgResult<RemovalPreview>>;
   removeMember(orgId: string, personId: string, revision: number): Promise<OrgResult>;
   previewLeave(orgId: string): Promise<OrgResult<LeavePreview>>;
   leaveOrg(orgId: string, operationId: string): Promise<OrgResult>;
-  renameOrg?(orgId: string, name: string): Promise<OrgResult>;
-  listTemplates?(): Promise<OrgResult<readonly OrgTemplate[]>>;
-  previewImport?(
-    orgId: string,
-    source: { readonly templateId: string } | { readonly fileName: string; readonly text: string },
-  ): Promise<OrgResult<ImportPreview>>;
-  validateConfig?(orgId: string, config: OrgConfig): Promise<OrgResult<ConfigValidation>>;
-  publishCandidate?(orgId: string, config: OrgConfig): Promise<OrgResult>;
-  adoptCandidate?(orgId: string, version: number): Promise<OrgResult>;
-  saveFile(
-    orgId: string,
-    spaceId: string,
-    path: string,
-    content: string,
-    baseVersion: number,
-    versionKey?: string,
-  ): Promise<OrgResult<OrgSaveResult>>;
-  createEntry(
-    orgId: string,
-    spaceId: string,
-    path: string,
-    kind: 'file' | 'folder',
-  ): Promise<OrgResult>;
-  moveEntry(orgId: string, spaceId: string, from: string, to: string): Promise<OrgResult>;
-  deleteEntry(orgId: string, spaceId: string, path: string): Promise<OrgResult>;
-  restoreEntry(orgId: string, spaceId: string, trashId: string): Promise<OrgResult>;
-  retryMachine(orgId: string, machineId: string): Promise<OrgResult>;
-  decideMigration?(ticketId: string, decision: MigrationDecision): Promise<OrgResult>;
   joinAgentOrg?(agentId: string, orgId: string): Promise<OrgResult>;
   leaveAgentOrg?(agentId: string, orgId: string): Promise<OrgResult>;
   checkMigration?(

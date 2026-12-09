@@ -13,9 +13,8 @@
  * - Unprovided tabs (PR 1f/F6): the live source never supplies 拓扑 or 统计
  *   data, so those tabs are not rendered (nor linked) in the formal build.
  *   A source without `provides` (fixtures, previews) keeps every tab.
- * - createEntry serves two controls: opening 新建 is refused only when neither
- *   entry kind can be created; submitting checks the chosen kind
- *   (createFolder -> orgfs.mkdir, createFile -> orgfs.write).
+ * - GUI rework P3 (2026-12-09, owner #19-#23): the gateway no longer carries sync, repair, publish retry or
+ *   OrgFS editing, so their catalog rows and the createEntry special case are gone with them.
  */
 import { accessRefusal, type MethodAccess, type MethodRefusal } from '../../../../client';
 import type { OrgGuardKey } from '../domain/unwired';
@@ -23,25 +22,15 @@ import type { OrgTab } from '../domain/types';
 
 const CATALOG_METHODS: Readonly<Partial<Record<OrgGuardKey, readonly string[]>>> = {
   refresh: ['org.list'],
-  syncContext: ['org.fetch'],
   createOrg: ['org.create'],
   previewDelete: ['org.delete'],
   deleteOrg: ['org.delete'],
-  previewRepair: ['org.repair'],
-  repairOrg: ['org.repair'],
   createInvite: ['org.invite'],
   joinByLink: ['org.join'],
   previewLeave: ['org.leave'],
   leaveOrg: ['org.leave'],
   previewRemoveMember: ['org.remove'],
   removeMember: ['org.remove'],
-  retryMachine: ['org.publish'],
-  saveFile: ['orgfs.write'],
-  createFolder: ['orgfs.mkdir'],
-  createFile: ['orgfs.write'],
-  moveEntry: ['orgfs.move'],
-  deleteEntry: ['orgfs.remove'],
-  restoreEntry: ['orgfs.restore'],
 };
 
 const TAB_READS: Readonly<Partial<Record<OrgTab, readonly (readonly string[])[]>>> = {
@@ -78,11 +67,6 @@ export function orgMethodRefusal(
   access: MethodAccess | undefined,
   method: OrgGuardKey,
 ): MethodRefusal | null {
-  if (method === 'createEntry') {
-    const folder = orgMethodRefusal(access, 'createFolder');
-    const file = orgMethodRefusal(access, 'createFile');
-    return folder !== null && file !== null ? file : null;
-  }
   for (const catalogMethod of CATALOG_METHODS[method] ?? []) {
     const refusal = accessRefusal(access, catalogMethod);
     if (refusal !== null) return refusal;

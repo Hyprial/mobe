@@ -36,8 +36,6 @@ import { openRail, stubRadixPointerApis } from './org-render';
 beforeAll(stubRadixPointerApis);
 
 const NEVER_IMPLEMENTED = [
-  'claimInvite', 'renameOrg', 'listTemplates', 'previewImport',
-  'validateConfig', 'publishCandidate', 'adoptCandidate', 'decideMigration',
   'checkMigration', 'planMigration',
   'submitMigration', 'startMigration', 'cancelMigration', 'rollbackMigration',
 ] as const;
@@ -61,7 +59,7 @@ function previewSource(
     ...(refusal ? { refusal } : {}),
     createGateway: (store) => {
       const gateway: Record<string, unknown> = { ...preview.source.createGateway(store) };
-      if (strip) for (const name of ['setCurrentOrg', ...NEVER_IMPLEMENTED]) delete gateway[name];
+      if (strip) for (const name of NEVER_IMPLEMENTED) delete gateway[name];
       const base = gateway as unknown as OrgGateway;
       return { ...gateway, ...override, ...(wrap ? wrap(base, store) : {}) } as unknown as OrgGateway;
     },
@@ -176,7 +174,7 @@ describe('formal composition over the live org source', () => {
     }
   });
 
-  it('the live gateway defines none of the 14 unsupported actions and gates every defined write on the catalog', () => {
+  it('the live gateway defines none of the 6 migration actions and gates every defined write on the catalog', () => {
     const access = (method: string) => method === 'org.invite'
       ? { available: false as const, code: 'WRITE_METHOD_UNVERIFIED' }
       : { available: true as const };
