@@ -1,0 +1,265 @@
+# Independent mobile regression guard CI workflow (owner 2026-12-09).
+# Keeps desktop-only harness/daemon-launching code out of Android and iOS Tauri
+# builds across three layers:
+#   1. Dependency layer (check_mobile_deps.py: cargo tree on Android/iOS targets
+#      plus Android cargo check --lib without NDK linking).
+#   2. Rust source layer (check_mobile_rust_source.py: lexical/cfg-aware check
+#      on mobile-reachable Rust crates and src-tauri mobile entry).
+#   3. GUI layer (check_mobile_gui_boundary.mjs against admission.py single
+#      source of truth + shrink-only GAP-03 baseline, plus Vitest runtime guard).
+# PR runs are fast and path-filtered (including admission.py and gui/src/**)
+# and run mobile Rust/Go/GUI unit tests. Full unsigned Android APK (ubuntu-24.04)
+# and ad-hoc iOS simulator .app (macos-15) packaging + emulator/simulator launch
+# smoke jobs run on workflow_dispatch and nightly schedule only, with no release
+# publication (owner 2026-12-09: must package and boot cleanly without crashing).
+name: mobile-guard
+
+on:
+  pull_request:
+    branches: [dev, main]
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'src/mobe/core/edge/api/request_catalog/mobile/**'
+      - 'gui/**'
+      - 'clients/native/**'
+      - 'crates/**'
+      - 'sidecar/mobe-tailcat/mobile/**'
+      - 'sidecar/mobe-tailcat/go.mod'
+      - 'sidecar/mobe-tailcat/go.sum'
+      - 'scripts/ci/*mobile*'
+      - 'scripts/build/build-tailcat-mobile.sh'
+      - 'scripts/build/package-android-apk.sh'
+      - 'scripts/build/package-ios-app.sh'
+      - 'tests/tooling/ci/mobile_guard/**'
+      - 'tests/tooling/build/test_mobile_packaging_scripts.py'
+      - '.github/workflows/mobile-guard.yml'
+  workflow_dispatch:
+    inputs:
+      run_packaging:
+        description: "Run unsigned Android and iOS packaging jobs"
+        type: boolean
+        default: true
+  schedule:
+    - cron: "17 20 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-guard-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  UV_VERSION: "0.11.7"
+  RUSTUP_TOOLCHAIN: "1.93.1"
+
+jobs:
+  mobile-guards:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Install Rust toolchain and mobile targets
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup target add --toolchain "$RUSTUP_TOOLCHAIN" aarch64-linux-android x86_64-linux-android
+          rustc -vV
+      - name: Install GUI dependencies and build gui/dist
+        run: |
+          set -euo pipefail
+          npm --prefix gui ci
+          npm --prefix gui run build
+      - name: Layer 1 - Mobile Cargo dependency tree and Android cargo check
+        run: |
+          set -euo pipefail
+          uv run --no-project --python 3.12 python scripts/ci/check_mobile_deps.py \
+            --cargo-check-targets aarch64-linux-android,x86_64-linux-android
+      - name: Layer 2 - Mobile-reachable Rust source guard
+        run: |
+          set -euo pipefail
+          uv run --no-project --python 3.12 python scripts/ci/check_mobile_rust_source.py
+      - name: Layer 3 - Mobile GUI boundary and whitelist guard
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${PR_BASE_SHA}" ]]; then
+            node scripts/ci/check_mobile_gui_boundary.mjs --base-ref "${PR_BASE_SHA}"
+          else
+            node scripts/ci/check_mobile_gui_boundary.mjs
+          fi
+      - name: Layer 3 - Mobile GUI runtime boundary Vitest tests
+        run: |
+          set -euo pipefail
+          (cd gui && npx vitest run tests/app/mobile-boundary.test.tsx tests/app/mobile-shell.test.tsx)
+      - name: Mobile guard and packaging script self-tests
+        run: |
+          set -euo pipefail
+          uv sync --python 3.12 --extra test --frozen
+          uv run pytest tests/tooling/ci/mobile_guard/ tests/tooling/build/test_mobile_packaging_scripts.py
+
+  mobile-unit-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: sidecar/mobe-tailcat/go.mod
+          cache: false
+      - name: Install Rust toolchain
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustc -vV
+          go version
+      - name: Rust mobile crate unit tests
+        run: |
+          set -euo pipefail
+          cargo test --locked --manifest-path crates/Cargo.toml -p mobe-client-core -p mobe-tailcat-mobile
+          cargo test --locked --manifest-path clients/native/Cargo.toml -p mobe-mobile-bridge
+      - name: Go mobile tailcat unit tests
+        run: |
+          set -euo pipefail
+          (cd sidecar/mobe-tailcat && go test ./mobile/...)
+
+  package-android-unsigned:
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.run_packaging != false)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: sidecar/mobe-tailcat/go.mod
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Install Rust Android targets and GUI dependencies
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup target add --toolchain "$RUSTUP_TOOLCHAIN" aarch64-linux-android x86_64-linux-android
+          npm --prefix gui ci
+      - name: Build Android APKs (arm64 + x86_64) and run emulator launch smoke
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          ndk_root="${ANDROID_NDK_ROOT:-${ANDROID_NDK_LATEST_HOME:-}}"
+          if [[ -z "$ndk_root" || ! -d "$ndk_root" ]]; then
+            ndk_root="$(find "$sdk_root/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          fi
+          jdk_home="${JAVA_HOME_17_X64:-${JAVA_HOME:-}}"
+          test -d "$sdk_root"
+          test -d "$ndk_root"
+          test -d "$jdk_home"
+          if [[ ! -f "$sdk_root/platforms/android-34/android.jar" ]]; then
+            set +o pipefail
+            yes | "$sdk_root/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk_root" "platforms;android-34" "build-tools;34.0.0" >/dev/null
+            sdk_rc="${PIPESTATUS[1]}"
+            set -o pipefail
+            test "$sdk_rc" -eq 0
+          fi
+          export ANDROID_SDK_ROOT="$sdk_root"
+          export ANDROID_NDK_ROOT="$ndk_root"
+          export JAVA_HOME="$jdk_home"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/mobe-android-cargo-target"
+          export GOMODCACHE="$RUNNER_TEMP/mobe-android-gomod"
+          export GOCACHE="$RUNNER_TEMP/mobe-android-gocache"
+          export MOBE_ANDROID_OUT="$RUNNER_TEMP/mobe-android-out"
+          bash scripts/build/package-android-apk.sh arm64
+          cat "$MOBE_ANDROID_OUT/manifest.json"
+          export MOBE_ANDROID_OUT="$RUNNER_TEMP/mobe-android-out-x86_64"
+          export MOBE_SKIP_GUI_BUILD=1
+          bash scripts/build/package-android-apk.sh x86_64
+          cat "$MOBE_ANDROID_OUT/manifest.json"
+          if [[ -e /dev/kvm && ! -w /dev/kvm ]] && command -v sudo >/dev/null 2>&1; then
+            sudo chmod 666 /dev/kvm || true
+          fi
+          export MOBE_ANDROID_SMOKE_OUT="$RUNNER_TEMP/mobe-android-smoke"
+          bash scripts/ci/smoke-android-emulator.sh "$MOBE_ANDROID_OUT/mobe-mobile-x86_64.apk"
+      - name: Upload Android packaging manifest and smoke log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        timeout-minutes: 5
+        with:
+          name: mobile-android-evidence
+          path: |
+            ${{ runner.temp }}/mobe-android-out/manifest.json
+            ${{ runner.temp }}/mobe-android-out-x86_64/manifest.json
+            ${{ runner.temp }}/mobe-android-smoke/logcat.txt
+          retention-days: 3
+          if-no-files-found: ignore
+
+  package-ios-unsigned:
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.run_packaging != false)
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: sidecar/mobe-tailcat/go.mod
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Install Rust iOS targets and build GUI
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup target add --toolchain "$RUSTUP_TOOLCHAIN" aarch64-apple-ios aarch64-apple-ios-sim
+          npm --prefix gui ci
+          npm --prefix gui run build
+      - name: Layer 1 - iOS cargo check with Xcode SDK
+        run: |
+          set -euo pipefail
+          uv run --no-project --python 3.12 python scripts/ci/check_mobile_deps.py \
+            --cargo-check-targets aarch64-apple-ios,aarch64-apple-ios-sim
+      - name: Build iOS simulator app bundle and run simulator launch smoke
+        run: |
+          set -euo pipefail
+          export MOBE_IOS_OUT="$RUNNER_TEMP/mobe-ios-out"
+          export MOBE_SKIP_GUI_BUILD=1
+          bash scripts/build/package-ios-app.sh simulator
+          cat "$MOBE_IOS_OUT/manifest.json"
+          export MOBE_IOS_SMOKE_OUT="$RUNNER_TEMP/mobe-ios-smoke"
+          bash scripts/ci/smoke-ios-simulator.sh "$MOBE_IOS_OUT/Mobe.app"
+      - name: Upload iOS packaging manifest and smoke logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        timeout-minutes: 5
+        with:
+          name: mobile-ios-evidence
+          path: |
+            ${{ runner.temp }}/mobe-ios-out/manifest.json
+            ${{ runner.temp }}/mobe-ios-smoke/app-stdout.log
+            ${{ runner.temp }}/mobe-ios-smoke/app-stderr.log
+            ${{ runner.temp }}/mobe-ios-smoke/sim-log.txt
+          retention-days: 3
+          if-no-files-found: ignore

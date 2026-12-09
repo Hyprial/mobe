@@ -10,6 +10,9 @@
 #   and tauri 2.12.3 generate the real Kotlin host (TauriActivity, WryActivity,
 #   Rust, RustWebView, Ipc), builds via isolated Gradle, signs via env-passed
 #   passwords, verifies apksigner + dexdump host classes, and emits manifest.json.
+# - ABI modes (2026-12-09): defaults to arm64 (arm64-v8a) and also supports
+#   x86_64 so Linux CI runners with x86_64 KVM Android emulators can install
+#   and launch-smoke the packaged APK natively.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -21,7 +24,7 @@ usage() {
     cat <<'EOF'
 usage:
   MOBE_ANDROID_OUT=<dir> ANDROID_SDK_ROOT=<sdk> ANDROID_NDK_ROOT=<ndk> JAVA_HOME=<jdk> \
-    scripts/build/package-android-apk.sh [arm64]
+    scripts/build/package-android-apk.sh [arm64|x86_64]
 required env: MOBE_ANDROID_OUT, ANDROID_SDK_ROOT, ANDROID_NDK_ROOT, JAVA_HOME
 optional env: GO_BIN, CARGO_BIN, RUSTC_BIN, CARGO_HOME, GOMODCACHE, GRADLE_BIN,
   MOBE_ANDROID_GRADLE_DIST_ZIP, MOBE_ANDROID_API (default 34), MOBE_ANDROID_BUILD_TOOLS,
@@ -58,7 +61,29 @@ run_python() {
 
 if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then usage; exit 0; fi
 ABI_MODE="${1:-arm64}"
-[[ "$ABI_MODE" == "arm64" ]] || fail "unsupported target ABI mode: $ABI_MODE (expected: arm64)"
+case "$ABI_MODE" in
+    arm64)
+        ANDROID_ABI="arm64-v8a"
+        RUST_TARGET="aarch64-linux-android"
+        NDK_COMPILER_PREFIX="aarch64-linux-android26"
+        CC_ENV_NAME="CC_aarch64_linux_android"
+        AR_ENV_NAME="AR_aarch64_linux_android"
+        LINKER_ENV_NAME="CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"
+        EXPECTED_ELF="ELF 64-bit LSB shared object, ARM aarch64"
+        ;;
+    x86_64)
+        ANDROID_ABI="x86_64"
+        RUST_TARGET="x86_64-linux-android"
+        NDK_COMPILER_PREFIX="x86_64-linux-android26"
+        CC_ENV_NAME="CC_x86_64_linux_android"
+        AR_ENV_NAME="AR_x86_64_linux_android"
+        LINKER_ENV_NAME="CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER"
+        EXPECTED_ELF="ELF 64-bit LSB shared object, x86-64"
+        ;;
+    *)
+        fail "unsupported target ABI mode: $ABI_MODE (expected: arm64 or x86_64)"
+        ;;
+esac
 
 OUT="${MOBE_ANDROID_OUT:-}"
 [[ -n "$OUT" ]] || fail "MOBE_ANDROID_OUT is required and must point to an isolated directory"
@@ -163,7 +188,7 @@ for tool in "$ZIPALIGN_BIN" "$APKSIGNER_BIN" "$DEXDUMP_BIN"; do
 done
 
 NDK_BIN="$NDK_ROOT/toolchains/llvm/prebuilt/$(ndk_host)/bin"
-NDK_CLANG="$NDK_BIN/aarch64-linux-android26-clang"
+NDK_CLANG="$NDK_BIN/${NDK_COMPILER_PREFIX}-clang"
 NDK_AR="$NDK_BIN/llvm-ar"
 NDK_STRIP="$NDK_BIN/llvm-strip"
 NDK_READOBJ="$NDK_BIN/llvm-readobj"
@@ -187,24 +212,24 @@ env HOME="$ISOLATED_JVM_HOME" MOBE_MOBILE_OUT="$TAILCAT_OUT" GO_BIN="$GO_BIN" CA
     GOENV="$GOENV" GOTELEMETRY="off" GOTELEMETRYDIR="$GOTELEMETRYDIR" XDG_CACHE_HOME="$XDG_CACHE_HOME" \
     XDG_CONFIG_HOME="$XDG_CONFIG_HOME" "$SCRIPT_DIR/build-tailcat-mobile.sh" android
 
-TAILCAT_SO="$TAILCAT_OUT/stripped/android-arm64-v8a/libmobe_tailcat_mobile.so"
+TAILCAT_SO="$TAILCAT_OUT/stripped/android-$ANDROID_ABI/libmobe_tailcat_mobile.so"
 [[ -f "$TAILCAT_SO" ]] || fail "missing built tailcat library: $TAILCAT_SO"
 
 ANDROID_APP_DIR="$OUT/android-app"
 KOTLIN_OUT_DIR="$ANDROID_APP_DIR/app/src/main/java/app/mobe/mobile"
 rm -rf "$ANDROID_APP_DIR"
-mkdir -p "$KOTLIN_OUT_DIR" "$ANDROID_APP_DIR/app/src/main/assets" "$ANDROID_APP_DIR/app/src/main/jniLibs/arm64-v8a"
+mkdir -p "$KOTLIN_OUT_DIR" "$ANDROID_APP_DIR/app/src/main/assets" "$ANDROID_APP_DIR/app/src/main/jniLibs/$ANDROID_ABI"
 
-env CC_aarch64_linux_android="$NDK_CLANG" AR_aarch64_linux_android="$NDK_AR" \
-    CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_CLANG" CARGO_TARGET_DIR="$CARGO_TARGET_DIR" \
+env "${CC_ENV_NAME}=$NDK_CLANG" "${AR_ENV_NAME}=$NDK_AR" \
+    "${LINKER_ENV_NAME}=$NDK_CLANG" CARGO_TARGET_DIR="$CARGO_TARGET_DIR" \
     RUSTC="$RUSTC_BIN" WRY_ANDROID_KOTLIN_FILES_OUT_DIR="$KOTLIN_OUT_DIR" \
     WRY_ANDROID_PACKAGE="app.mobe.mobile" WRY_ANDROID_LIBRARY="mobe_native_shell" \
     TAURI_ANDROID_PROJECT_PATH="$ANDROID_APP_DIR" TAURI_ANDROID_PACKAGE_UNESCAPED="app.mobe.mobile" \
-    RUSTFLAGS="-L native=$TAILCAT_OUT/stripped/android-arm64-v8a -l dylib=mobe_tailcat_mobile" \
-    "$CARGO_BIN" build --locked --release --lib --target aarch64-linux-android \
+    RUSTFLAGS="-L native=$TAILCAT_OUT/stripped/android-$ANDROID_ABI -l dylib=mobe_tailcat_mobile" \
+    "$CARGO_BIN" build --locked --release --lib --target "$RUST_TARGET" \
     --features tauri/custom-protocol --manifest-path "$ROOT/clients/native/src-tauri/Cargo.toml"
 
-RUST_SO_RAW="$CARGO_TARGET_DIR/aarch64-linux-android/release/libmobe_native_shell.so"
+RUST_SO_RAW="$CARGO_TARGET_DIR/$RUST_TARGET/release/libmobe_native_shell.so"
 [[ -f "$RUST_SO_RAW" ]] || fail "missing built Rust mobile shell library: $RUST_SO_RAW"
 
 for gen in TauriActivity.kt WryActivity.kt Rust.kt RustWebView.kt RustWebViewClient.kt RustWebChromeClient.kt Ipc.kt Logger.kt PermissionHelper.kt; do
@@ -226,13 +251,13 @@ mkdir -p "$ANDROID_APP_DIR/tauri-android/src"
 cp -R "$TAURI_ANDROID_SRC/src/main" "$ANDROID_APP_DIR/tauri-android/src/main"
 [[ -f "$TAURI_ANDROID_SRC/consumer-rules.pro" ]] && cp "$TAURI_ANDROID_SRC/consumer-rules.pro" "$ANDROID_APP_DIR/tauri-android/consumer-rules.pro"
 
-cp "$TAILCAT_SO" "$ANDROID_APP_DIR/app/src/main/jniLibs/arm64-v8a/libmobe_tailcat_mobile.so"
-SHELL_SO_STAGED="$ANDROID_APP_DIR/app/src/main/jniLibs/arm64-v8a/libmobe_native_shell.so"
+cp "$TAILCAT_SO" "$ANDROID_APP_DIR/app/src/main/jniLibs/$ANDROID_ABI/libmobe_tailcat_mobile.so"
+SHELL_SO_STAGED="$ANDROID_APP_DIR/app/src/main/jniLibs/$ANDROID_ABI/libmobe_native_shell.so"
 cp "$RUST_SO_RAW" "$SHELL_SO_STAGED"
 "$NDK_STRIP" --strip-unneeded "$SHELL_SO_STAGED"
 
 SHELL_FILE_DESC="$(file "$SHELL_SO_STAGED")"
-[[ "$SHELL_FILE_DESC" == *"ELF 64-bit LSB shared object, ARM aarch64"* ]] || fail "unexpected format: $SHELL_FILE_DESC"
+[[ "$SHELL_FILE_DESC" == *"$EXPECTED_ELF"* ]] || fail "unexpected format: $SHELL_FILE_DESC"
 [[ "$("$NDK_READOBJ" --needed-libs "$SHELL_SO_STAGED")" == *"libmobe_tailcat_mobile.so"* ]] || \
     fail "libmobe_native_shell.so does not declare DT_NEEDED on libmobe_tailcat_mobile.so"
 
@@ -315,7 +340,7 @@ android {
   defaultConfig {
     applicationId = "app.mobe.mobile"; minSdk = 26; targetSdk = $API_LEVEL
     versionCode = 1; versionName = "0.2.0"
-    ndk { abiFilters += listOf("arm64-v8a") }
+    ndk { abiFilters += listOf("$ANDROID_ABI") }
   }
   buildTypes { getByName("release") { isMinifyEnabled = false } }
   compileOptions { sourceCompatibility = JavaVersion.VERSION_1_8; targetCompatibility = JavaVersion.VERSION_1_8 }
@@ -357,8 +382,8 @@ fi
 
 UNSIGNED_APK="$ANDROID_APP_DIR/app/build/outputs/apk/release/app-release-unsigned.apk"
 [[ -f "$UNSIGNED_APK" ]] || fail "missing Gradle unsigned APK output: $UNSIGNED_APK"
-ALIGNED_APK="$OUT/mobe-mobile-arm64-v8a-aligned.apk"
-SIGNED_APK="$OUT/mobe-mobile-arm64-v8a.apk"
+ALIGNED_APK="$OUT/mobe-mobile-$ANDROID_ABI-aligned.apk"
+SIGNED_APK="$OUT/mobe-mobile-$ANDROID_ABI.apk"
 "$ZIPALIGN_BIN" -f -p 4 "$UNSIGNED_APK" "$ALIGNED_APK"
 
 if [[ -n "$EXPLICIT_KEYSTORE" ]]; then
@@ -396,9 +421,9 @@ for cls in "Lapp/mobe/mobile/MainActivity;" "Lapp/mobe/mobile/TauriActivity;" "L
 done
 
 MANIFEST_PATH="$OUT/manifest.json"
-run_python - "$SIGNED_APK" "$SHELL_SO_STAGED" "$TAILCAT_SO" "$ROOT/gui/dist/index.html" "$VERIFY_LOG" "$DEX_CLASSES_LOG" "$MANIFEST_PATH" "$API_LEVEL" <<'PY'
+run_python - "$SIGNED_APK" "$SHELL_SO_STAGED" "$TAILCAT_SO" "$ROOT/gui/dist/index.html" "$VERIFY_LOG" "$DEX_CLASSES_LOG" "$MANIFEST_PATH" "$API_LEVEL" "$ANDROID_ABI" <<'PY'
 import hashlib, json, os, sys, zipfile
-apk, shell_so, tailcat_so, idx_html, v_log, d_log, m_path, api = sys.argv[1:]
+apk, shell_so, tailcat_so, idx_html, v_log, d_log, m_path, api, abi = sys.argv[1:]
 def sha(p):
     h = hashlib.sha256()
     with open(p, "rb") as f:
@@ -411,11 +436,11 @@ dex_txt = open(d_log, encoding="utf-8").read()
 req = ["Lapp/mobe/mobile/MainActivity;", "Lapp/mobe/mobile/TauriActivity;", "Lapp/mobe/mobile/WryActivity;", "Lapp/mobe/mobile/Rust;", "Lapp/mobe/mobile/RustWebView;", "Lapp/mobe/mobile/Ipc;"]
 manifest = {
     "platform": "android", "packageId": "app.mobe.mobile", "versionName": "0.2.0",
-    "minSdk": 26, "targetSdk": int(api), "abis": ["arm64-v8a"],
+    "minSdk": 26, "targetSdk": int(api), "abis": [abi],
     "apk": {"path": apk, "bytes": os.path.getsize(apk), "sha256": sha(apk)},
     "embeddedLibraries": {
-        "lib/arm64-v8a/libmobe_native_shell.so": {"bytes": os.path.getsize(shell_so), "sha256": sha(shell_so)},
-        "lib/arm64-v8a/libmobe_tailcat_mobile.so": {"bytes": os.path.getsize(tailcat_so), "sha256": sha(tailcat_so)},
+        f"lib/{abi}/libmobe_native_shell.so": {"bytes": os.path.getsize(shell_so), "sha256": sha(shell_so)},
+        f"lib/{abi}/libmobe_tailcat_mobile.so": {"bytes": os.path.getsize(tailcat_so), "sha256": sha(tailcat_so)},
     },
     "frontendIndexSha256": sha(idx_html), "apkEntryCount": len(entries),
     "hasClassesDex": "classes.dex" in entries, "hasAssetsIndex": "assets/index.html" in entries,

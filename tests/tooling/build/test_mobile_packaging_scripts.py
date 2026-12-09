@@ -113,6 +113,9 @@ def test_android_packaging_rejects_home_out_missing_keystore_and_validates_sdk_n
     _exec(ndk_bin / "llvm-strip")
     readobj_res = _run(ANDROID_SCRIPT, _env(tmp_path, base))
     assert readobj_res.returncode != 0 and "missing NDK llvm-readobj" in readobj_res.stderr
+
+    x86_res = _run(ANDROID_SCRIPT, _env(tmp_path, base), "x86_64")
+    assert x86_res.returncode != 0 and "x86_64-linux-android26-clang" in x86_res.stderr
     assert list(home.iterdir()) == []
 
 
