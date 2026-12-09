@@ -4,6 +4,8 @@
  * - Every inner control stops click propagation so action buttons never trigger blank-area card navigation.
  * - In liked/saved lists (`asLink`), an accessible `role="link"` control with keyboard activation opens the original
  *   post; otherwise blank-area clicks open the source conversation when openable.
+ * - Follows prototype 06: tags sit at the end of the summary text, the 评论/喜欢/收藏 actions show only their icon
+ *   and count (the word stays as the accessible name), 分享 keeps its word and 查看对话 ends with a chevron.
  * - Read dwell observes the card body element (excluding expanded replies) via `useFullVisibility`.
  */
 import { useCallback, useRef, type KeyboardEvent, type MouseEvent } from 'react';
@@ -145,14 +147,13 @@ export function FeedCard({ card, copied, actions }: FeedCardProps) {
           </Button>
         ) : null}
 
-        <p className="feed-card__summary">{card.summary}</p>
-
-        {card.tags.length > 0 ? (
-          <div className="feed-card__tags">
-            {card.tags.map((tag) => (
-              actions.onTag ? (
+        <p className="feed-card__summary">
+          {card.summary}
+          {card.tags.map((tag) => (
+            <span key={tag} className="feed-card__tag-slot">
+              {' '}
+              {actions.onTag ? (
                 <Button
-                  key={tag}
                   variant="text"
                   size="compact"
                   className="feed-card__tag"
@@ -162,13 +163,13 @@ export function FeedCard({ card, copied, actions }: FeedCardProps) {
                   #{tag}
                 </Button>
               ) : (
-                <span key={tag} className="feed-card__tag feed-card__tag--static">
+                <span className="feed-card__tag feed-card__tag--static">
                   #{tag}
                 </span>
-              )
-            ))}
-          </div>
-        ) : null}
+              )}
+            </span>
+          ))}
+        </p>
 
         {hasActions ? (
           <div className="feed-card__actions">
@@ -181,7 +182,7 @@ export function FeedCard({ card, copied, actions }: FeedCardProps) {
                 onClick={stopAnd(() => actions.onToggleReplies?.(card.postId))}
               >
                 <Icon name="comment" size="sm" active={card.replies !== null} />
-                <span>评论</span>
+                <span className="ui-visually-hidden">评论</span>
                 <span className="feed-card__count">{card.replyCount}</span>
               </Button>
             ) : null}
@@ -220,7 +221,7 @@ export function FeedCard({ card, copied, actions }: FeedCardProps) {
                 onClick={stopAnd(() => actions.onToggleLike?.(card.postId))}
               >
                 <Icon name="heart" size="sm" active={card.liked} />
-                <span>喜欢</span>
+                <span className="ui-visually-hidden">喜欢</span>
                 <span className="feed-card__count">{card.likeCount}</span>
               </Button>
             ) : null}
@@ -235,7 +236,7 @@ export function FeedCard({ card, copied, actions }: FeedCardProps) {
                 onClick={stopAnd(() => actions.onToggleSave?.(card.postId))}
               >
                 <Icon name="bookmark" size="sm" active={card.saved} />
-                <span>收藏</span>
+                <span className="ui-visually-hidden">收藏</span>
               </Button>
             ) : null}
 
@@ -248,6 +249,7 @@ export function FeedCard({ card, copied, actions }: FeedCardProps) {
                 onClick={stopAnd(() => actions.onOpenSource?.(card.postId))}
               >
                 <span>查看对话</span>
+                <Icon name="caret-right" size="sm" />
               </Button>
             ) : null}
           </div>

@@ -4,7 +4,7 @@
  * - Uses `ShellPage` without `onBack` so the shell owns the back target and label at every width. When a subtitle is
  *   present it sits directly under the heading inside the title node.
  * - The filter menu owns only its local open/close state (button with `aria-expanded` + `Menu`), closing on select,
- *   outside click and Escape. Controls whose action callback is `undefined` are omitted completely.
+ *   outside click and Escape. Its trigger reads 「筛选」 with a trailing chevron as in prototype 06. Controls whose action callback is `undefined` are omitted completely.
  * - Focusing a card scrolls it into view at most once per `focusPostId` after the card appears in the DOM.
  */
 import { useEffect, useId, useRef, useState } from 'react';
@@ -108,13 +108,14 @@ export function FeedView({ model, actions }: FeedViewProps) {
             ref={triggerRef}
             variant="secondary"
             size="sm"
-            leadingIcon={<Icon name="funnel" size="sm" />}
+            className="feed-filter__trigger"
             aria-expanded={menuOpen}
             aria-haspopup="menu"
             aria-controls={menuOpen ? menuId : undefined}
             onClick={() => setMenuOpen((open) => !open)}
           >
             筛选
+            <Icon name="caret-down" size="sm" />
           </Button>
           {menuOpen ? (
             <div id={menuId} className="feed-filter__popover">
