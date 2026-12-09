@@ -1670,37 +1670,7 @@
         "count": 1
       }
     },
-    "gui/src/dev/org/fixture-data.ts": {
-      "Hyprial": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 1
-      },
-      "harness-bridge": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 1
-      }
-    },
-    "gui/src/features/onboarding/impl/assets/README.md": {
-      "Hyprial": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 1
-      }
-    },
     "gui/tests/auth-client.test.ts": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 3
-      }
-    },
-    "gui/tests/native-host.test.tsx": {
       "hyprial": {
         "categories": [
           "company_domain"
