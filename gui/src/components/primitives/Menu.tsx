@@ -4,6 +4,8 @@
  *   it and closes it. Items call back and never navigate by themselves.
  * - ConfirmDialog wraps Dialog for the one-question confirmations (退出登录, 删除 Agent, 移除设备); the caller runs
  *   the action and passes `busy` while it is in flight.
+ * - `confirmDisabled` lets the caller keep the dialog open with the confirm button off when the action cannot
+ *   run now, so a click never does nothing silently (GUI rework P4, critic-509 m2, 2026-12-09).
  */
 import { Fragment, useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { Dialog } from './Dialog';
@@ -77,6 +79,7 @@ export interface ConfirmDialogProps {
   readonly cancelLabel?: string;
   readonly tone?: 'default' | 'danger';
   readonly busy?: boolean;
+  readonly confirmDisabled?: boolean;
   readonly onConfirm: () => void;
   readonly onCancel: () => void;
 }
@@ -89,6 +92,7 @@ export function ConfirmDialog({
   cancelLabel = '取消',
   tone = 'default',
   busy = false,
+  confirmDisabled = false,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
@@ -99,7 +103,7 @@ export function ConfirmDialog({
       onClose={onCancel}
       actions={[
         { label: cancelLabel, onClick: onCancel, variant: 'secondary', disabled: busy },
-        { label: confirmLabel, onClick: onConfirm, variant: tone === 'danger' ? 'danger' : 'primary', loading: busy },
+        { label: confirmLabel, onClick: onConfirm, variant: tone === 'danger' ? 'danger' : 'primary', loading: busy, disabled: confirmDisabled },
       ]}
     >
       {body}
