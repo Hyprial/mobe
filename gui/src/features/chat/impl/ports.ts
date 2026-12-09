@@ -47,13 +47,19 @@ export function createConversationPorts(input: AvatarPortInput): ConversationPor
   const served = (method: string) => accessRefusal(methodAccess, method) === null;
   const conversations = client.conversations;
   const unread = served('conversations.unread.list') && conversations?.unread?.list
-    ? async (ids?: readonly string[]) => (await conversations.unread.list(ids ? { conversationIds: [...ids] } : {})).items
+    ? async function listUnread(ids?: readonly string[]) {
+      return (await conversations.unread.list(ids ? { conversationIds: [...ids] } : {})).items;
+    }
     : undefined;
   const markRead = served('conversations.read.mark') && conversations?.read?.mark
-    ? (conversationId: string, throughMessageId: string) => conversations.read.mark({ conversationId, throughMessageId })
+    ? function markConversationRead(conversationId: string, throughMessageId: string) {
+      return conversations.read.mark({ conversationId, throughMessageId });
+    }
     : undefined;
   const find = served('conversations.find') && conversations?.find
-    ? async (target: string) => (await conversations.find({ target })).conversationId
+    ? async function findConversation(target: string) {
+      return (await conversations.find({ target })).conversationId;
+    }
     : undefined;
   const users = client.identity?.users;
   const people = served('identity.users.list') && users?.list
