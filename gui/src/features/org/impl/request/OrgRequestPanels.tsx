@@ -1,19 +1,15 @@
 /**
- * Decision record (dev-org-request, 2026-12-09):
- * - OrgAddressPanel (in InvitesSection > send) requests org.address({ org }) on
- *   explicit click, shows the shareable address inline with copy action, never
- *   writes the address to logs/URL/storage, separates failure vs unknown notices,
- *   and clears state & discards late responses on org switch or unmount.
- * - RequestJoin (in InvitesSection > request) submits org.request({ address }),
- *   reuses the 4-step Stepper and joined display on completion, handles
- *   REQUEST_PENDING with a disabled-until-retryAfterMs explicit resume button
- *   (no automatic polling), enforces RATE_LIMITED cooldown, and maps every
- *   contract error code to Chinese copy without meaningless retry actions.
- * - RequestPolicyControl (in SettingsSection > basic) reads org.network's
- *   acceptRequests[org] (missing key = unknown, never defaulted to on/off),
- *   renders a role="switch" when known or explicit enable/disable actions when
- *   unknown, updates strictly from org.request_policy.set's returned accept
- *   value, and keeps failure/unknown notices distinct without mutating state.
+ * Decision record (dev-org-request & critic-531, 2026-12-09):
+ * - Placed in impl/request/ to keep impl/sections/ direct file count unchanged
+ *   (MINOR-3).
+ * - useCountdown derives remaining ms synchronously from targetMs - Date.now()
+ *   on every render so transitioning from null to a future timestamp never
+ *   flashes 0 / enabled on the first frame (MINOR-1).
+ * - RequestJoin disables the primary submit button and blocks form submission
+ *   (including Enter) while REQUEST_PENDING retryAfterMs is active for the same
+ *   address (MAJOR-1); editing the input clears awaiting state and re-enables.
+ * - RequestPolicyControl tracks pendingTarget (true/false/null) so only the
+ *   clicked button shows loading while the other stays disabled (NIT-1).
  */
 import { useEffect, useRef, useState } from 'react';
 import { Button, Field, Notice, Stepper, type StepDefinition } from '../../../../components/primitives';
@@ -41,24 +37,20 @@ function formatClock(timestampMs: number): string {
   return `${pad(when.getHours())}:${pad(when.getMinutes())}:${pad(when.getSeconds())}`;
 }
 
-function useCountdown(targetMs: number | null): number {
-  const [remaining, setRemaining] = useState(() =>
-    targetMs === null ? 0 : Math.max(0, targetMs - Date.now()),
-  );
+/** 同步计算距目标时刻的剩余毫秒数，并按秒级边界调度重渲染直至归零。 */
+export function useCountdown(targetMs: number | null): number {
+  const [, setTick] = useState(0);
+  const remaining = targetMs === null ? 0 : Math.max(0, targetMs - Date.now());
 
   useEffect(() => {
-    if (targetMs === null) {
-      setRemaining(0);
-      return;
-    }
+    if (targetMs === null) return;
     const left = Math.max(0, targetMs - Date.now());
-    setRemaining(left);
     if (left === 0) return;
 
     let timer: ReturnType<typeof setTimeout> | null = null;
     const schedule = () => {
       const current = Math.max(0, targetMs - Date.now());
-      setRemaining(current);
+      setTick((value) => value + 1);
       if (current === 0) return;
       const delay = current > 1000 ? ((current - 1) % 1000) + 1 : current;
       timer = setTimeout(schedule, delay);
@@ -258,12 +250,22 @@ export function RequestJoin({ api }: { readonly api: WorkspaceApi }) {
   const pendingRemaining = useCountdown(pendingTarget);
   const rateLimitRemaining = useCountdown(rateLimitUntil);
   const busy = state.kind === 'pending' || state.kind === 'running';
+  const pendingLocked =
+    state.kind === 'awaiting' && pendingRemaining > 0 && address.trim() === state.address;
 
   if (!requestJoin) return null;
 
   async function submit(rawAddress: string): Promise<void> {
     if (!requestJoin || inFlight.current) return;
     if (rateLimitUntil !== null && rateLimitUntil > Date.now()) return;
+    const trimmed = rawAddress.trim();
+    if (
+      state.kind === 'awaiting' &&
+      state.resumeAt > Date.now() &&
+      trimmed === state.address
+    ) {
+      return;
+    }
     const invalid = validateOrgAddress(rawAddress);
     setError(invalid);
     if (invalid) {
@@ -274,7 +276,6 @@ export function RequestJoin({ api }: { readonly api: WorkspaceApi }) {
     requestGen.current += 1;
     const gen = requestGen.current;
     inFlight.current = true;
-    const trimmed = rawAddress.trim();
     setState({ kind: 'pending' });
     try {
       const result = await requestJoin(trimmed, (step) => {
@@ -388,7 +389,12 @@ export function RequestJoin({ api }: { readonly api: WorkspaceApi }) {
         />
       </Field>
       <div className="org-actions">
-        <Button type="submit" variant="primary" loading={busy} disabled={busy || rateLimitRemaining > 0}>
+        <Button
+          type="submit"
+          variant="primary"
+          loading={busy}
+          disabled={busy || rateLimitRemaining > 0 || pendingLocked}
+        >
           {busy ? ORG_COPY.processing : ORG_COPY.requestJoin}
         </Button>
       </div>
@@ -471,7 +477,7 @@ interface LocalPolicyOverride {
 export function RequestPolicyControl({ api }: { readonly api: WorkspaceApi }) {
   const { org, detail, perms, gateway } = api;
   const setRequestPolicy = gateway.setRequestPolicy;
-  const [busy, setBusy] = useState(false);
+  const [pendingTarget, setPendingTarget] = useState<boolean | null>(null);
   const [feedback, setFeedback] = useState<PolicyFeedback>({ kind: 'idle' });
   const [localOverride, setLocalOverride] = useState<LocalPolicyOverride | null>(null);
   const [rateLimitUntil, setRateLimitUntil] = useState<number | null>(null);
@@ -481,7 +487,7 @@ export function RequestPolicyControl({ api }: { readonly api: WorkspaceApi }) {
   useEffect(() => {
     requestGen.current += 1;
     inFlight.current = false;
-    setBusy(false);
+    setPendingTarget(null);
     setFeedback({ kind: 'idle' });
     setLocalOverride(null);
     setRateLimitUntil(null);
@@ -491,6 +497,7 @@ export function RequestPolicyControl({ api }: { readonly api: WorkspaceApi }) {
   }, [org?.id]);
 
   const rateLimitRemaining = useCountdown(rateLimitUntil);
+  const busy = pendingTarget !== null;
 
   if (!org || !perms.invite || !setRequestPolicy) return null;
 
@@ -512,7 +519,7 @@ export function RequestPolicyControl({ api }: { readonly api: WorkspaceApi }) {
     requestGen.current += 1;
     const gen = requestGen.current;
     inFlight.current = true;
-    setBusy(true);
+    setPendingTarget(nextAccept);
     setFeedback({ kind: 'idle' });
     try {
       const outcome = await setRequestPolicy(org.id, nextAccept);
@@ -552,7 +559,7 @@ export function RequestPolicyControl({ api }: { readonly api: WorkspaceApi }) {
     } finally {
       if (gen === requestGen.current) {
         inFlight.current = false;
-        setBusy(false);
+        setPendingTarget(null);
       }
     }
   }
@@ -605,7 +612,7 @@ export function RequestPolicyControl({ api }: { readonly api: WorkspaceApi }) {
           <Button
             type="button"
             variant="secondary"
-            loading={busy}
+            loading={pendingTarget === true}
             disabled={busy || rateLimitRemaining > 0}
             onClick={() => void applyPolicy(true)}
           >
@@ -614,7 +621,7 @@ export function RequestPolicyControl({ api }: { readonly api: WorkspaceApi }) {
           <Button
             type="button"
             variant="secondary"
-            loading={busy}
+            loading={pendingTarget === false}
             disabled={busy || rateLimitRemaining > 0}
             onClick={() => void applyPolicy(false)}
           >

@@ -5,7 +5,7 @@ import type { OrgConfig, OrgContextSyncResult, OrgResult } from '../domain/types
 import { ConfigEditorDialog, TemplateWizardDialog } from '../dialogs/ConfigDialogs';
 import { RoutesTable, StructureView } from './ConfigViews';
 import { AdoptDialog, DeleteOrgDialog, LeaveOrgDialog, RenameDialog } from '../dialogs/SettingsDialogs';
-import { RequestPolicyControl } from './OrgRequestPanels';
+import { RequestPolicyControl } from '../request/OrgRequestPanels';
 import type { WorkspaceApi } from '../workspace/api';
 import {
   OrgReadStateBlock,

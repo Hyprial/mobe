@@ -93,7 +93,7 @@ import {
 import type { OrgStore, OrgDomainSource } from '../domain/context';
 import { UNWIRED_SNAPSHOT } from '../domain/unwired';
 import { orgMethodRefusal, orgTabProvided, orgTabRefusal } from '../api/method-access';
-import { ORG_COPY, ORG_DELETE_REASONS, ORG_FAILURE_REASONS, ORG_POLICY_REASONS } from '../domain/copy';
+import { ORG_COPY, ORG_DELETE_REASONS, ORG_FAILURE_REASONS } from '../domain/copy';
 import { orgNameFromId, peopleFromMembers, sameUser } from '../domain/selectors';
 import { orgIdFromName } from '../domain/validation';
 import type {
@@ -127,6 +127,12 @@ import {
   type OrgJoinOutcome,
 } from '../api/org-request-api';
 import type { OrgBackendClient } from '../api/backend';
+import {
+  commitAcceptRequests,
+  createOrgRequestActions,
+  errorMetadata,
+  readAcceptRequests,
+} from '../request/request-actions';
 
 function roleOf(value: string | null): OrgRole | null {
   return value === 'owner' || value === 'member' ? value : null;
@@ -177,32 +183,6 @@ function errorCode(error: unknown): string | undefined {
 
 type OrgFailure = Extract<OrgResult<never>, { readonly kind: 'failed' | 'unavailable' }>;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
-function positiveMs(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0
-    ? Math.ceil(value)
-    : undefined;
-}
-
-function errorMetadata(error: unknown): {
-  readonly requestId?: string;
-  readonly retryAfterMs?: number;
-} {
-  if (!(error instanceof DomainError) || !isRecord(error.data)) return {};
-  const requestId =
-    typeof error.data.requestId === 'string' && error.data.requestId.length > 0
-      ? error.data.requestId
-      : undefined;
-  const retryAfterMs = positiveMs(error.data.retryAfterMs);
-  return {
-    ...(requestId === undefined ? {} : { requestId }),
-    ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
-  };
-}
-
 function failed(error: unknown): OrgFailure {
   const refusal = methodRefusal(error);
   if (refusal !== null) return { kind: 'unavailable', refusal };
@@ -215,18 +195,6 @@ function failed(error: unknown): OrgFailure {
     ...(unknown ? { unknown: true as const } : {}),
     ...errorMetadata(error),
   };
-}
-
-function policyFailure(error: unknown): OrgFailure {
-  if (error instanceof DomainError && ORG_POLICY_REASONS[error.code] !== undefined) {
-    return {
-      kind: 'failed',
-      code: error.code,
-      message: ORG_POLICY_REASONS[error.code],
-      ...errorMetadata(error),
-    };
-  }
-  return failed(error);
 }
 
 function withMessage(failure: OrgFailure, message: string): OrgResult<never> {
@@ -358,6 +326,7 @@ function detailFor(
   filesStatus: 'ready' | 'error',
   trashStatus: 'ready' | 'error',
   healthy: boolean,
+  acceptRequests: boolean | null,
 ): OrgDetail {
   const hostStatus = new Map(hosts.map((host) => [host.nodeId, host.status]));
   const rows = network?.directory?.[org] ?? [];
@@ -401,13 +370,6 @@ function detailFor(
     selfOwner,
     agents,
   });
-  const acceptRequestsMap = network?.acceptRequests;
-  const acceptRequests: boolean | null =
-    isRecord(acceptRequestsMap) &&
-    Object.prototype.hasOwnProperty.call(acceptRequestsMap, org) &&
-    typeof acceptRequestsMap[org] === 'boolean'
-      ? acceptRequestsMap[org]
-      : null;
   return {
     people,
     agents: placedAgents,
@@ -449,6 +411,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
       // Per-org generation for switch-triggered detail reads; a late response
       // from an older selection must not overwrite a newer one.
       const detailLoadGeneration = new Map<string, number>();
+      const confirmedPolicyByOrg = new Map<string, boolean>();
 
       interface DetailRead {
         readonly detail: OrgDetail;
@@ -537,6 +500,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             nodesR.status === 'fulfilled' ? 'ready' : 'error',
             trashR.status === 'fulfilled' ? 'ready' : 'error',
             healthy,
+            readAcceptRequests(org, network),
           ),
           versions,
           trash: trashEntries,
@@ -615,13 +579,27 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           if (accepted !== null && target !== null) {
             commitAux(spaceByOrg.get(target) ?? null, accepted);
           }
+          const committedDetail =
+            accepted !== null && target !== null
+              ? {
+                  ...accepted.detail,
+                  acceptRequests: commitAcceptRequests(
+                    target,
+                    accepted.detail.acceptRequests ?? null,
+                    confirmedPolicyByOrg,
+                  ),
+                }
+              : null;
           store.update((state) => {
             const details = { ...state.details };
             const listed = new Set(orgs.map((org) => org.id));
+            for (const key of [...confirmedPolicyByOrg.keys()]) {
+              if (!listed.has(key)) confirmedPolicyByOrg.delete(key);
+            }
             for (const key of Object.keys(details)) {
               if (!listed.has(key)) delete details[key];
             }
-            if (accepted !== null && target !== null) details[target] = accepted.detail;
+            if (committedDetail !== null && target !== null) details[target] = committedDetail;
             return {
               ...state,
               status: 'ready',
@@ -687,8 +665,21 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         }
       }
 
+      const requestActions = createOrgRequestActions({
+        api,
+        store,
+        detailLoadGeneration,
+        confirmedPolicyByOrg,
+        failed,
+        unknownOutcome,
+        unknownFailure,
+        refresh,
+        listedOrg,
+      });
+
       return {
         refresh,
+        ...requestActions,
         async setCurrentOrg(orgId) {
           const current = store.get();
           if (!current.orgs?.some((org) => org.id === orgId)) {
@@ -706,9 +697,17 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
               return { kind: 'ok', value: undefined };
             }
             commitAux(spaceByOrg.get(orgId) ?? null, read);
+            const committedDetail = {
+              ...read.detail,
+              acceptRequests: commitAcceptRequests(
+                orgId,
+                read.detail.acceptRequests ?? null,
+                confirmedPolicyByOrg,
+              ),
+            };
             store.update((state) => ({
               ...state,
-              details: { ...state.details, [orgId]: read.detail },
+              details: { ...state.details, [orgId]: committedDetail },
             }));
             return { kind: 'ok', value: undefined };
           } catch (error) {
@@ -800,14 +799,6 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             return failed(error);
           }
         },
-        async getOrgAddress(orgId) {
-          try {
-            return { kind: 'ok', value: await api.address(orgId) };
-          } catch (error) {
-            if (unknownOutcome(error)) return unknownFailure(error, ORG_COPY.orgAddressUnknown);
-            return failed(error);
-          }
-        },
         async joinByLink(link, onStep) {
           let outcome: OrgJoinOutcome;
           try {
@@ -819,38 +810,6 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           for (const step of outcome.steps) onStep(step);
           await refresh(null);
           return { kind: 'ok', value: listedOrg(outcome.org) };
-        },
-        async requestJoin(address, onStep) {
-          let outcome: OrgJoinOutcome;
-          try {
-            outcome = await api.requestJoin(address);
-          } catch (error) {
-            if (unknownOutcome(error)) return unknownFailure(error, ORG_COPY.requestUnknown);
-            return failed(error);
-          }
-          for (const step of outcome.steps) onStep(step);
-          await refresh(null);
-          return { kind: 'ok', value: listedOrg(outcome.org) };
-        },
-        async setRequestPolicy(orgId, accept) {
-          try {
-            const value = await api.setRequestPolicy(orgId, accept);
-            store.update((state) => {
-              const current = state.details[orgId];
-              if (!current) return state;
-              return {
-                ...state,
-                details: {
-                  ...state.details,
-                  [orgId]: { ...current, acceptRequests: value.accept },
-                },
-              };
-            });
-            return { kind: 'ok', value };
-          } catch (error) {
-            if (unknownOutcome(error)) return unknownFailure(error, ORG_COPY.requestPolicyUnknown);
-            return policyFailure(error);
-          }
         },
         async previewLeave(orgId) {
           try {

@@ -19,6 +19,7 @@ import { ORG_COPY } from '../../../src/features/org/impl/domain/copy';
 import { OrgDomainProvider } from '../../../src/features/org/impl/domain/context';
 import { createOrgLiveSource } from '../../../src/features/org/impl/domain/live-source';
 import { orgMethodRefusal } from '../../../src/features/org/impl/api/method-access';
+import { useCountdown } from '../../../src/features/org/impl/request/OrgRequestPanels';
 import {
   ORG_RESULT_INVALID,
   OrgResultShapeError,
@@ -231,9 +232,9 @@ describe('org request mailbox: org address display and copy', () => {
     const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const port = fakePort((method) => {
+    const port = fakePort((method, params) => {
       if (method === 'org.list') return LIST_TWO_OWNED_ORGS;
-      if (method === 'org.address') return SAMPLE_ADDRESS_RESULT;
+      if (method === 'org.address') return { ...SAMPLE_ADDRESS_RESULT, org: String(params.org) };
       if (method === 'org.network') return networkResult({ 'group-mobe-dev': true });
       return {};
     });
@@ -615,7 +616,6 @@ describe('org request mailbox: request join flow', () => {
       ['MEMBER_REVOKED', /已.*撤销/],
       ['MEMBER_UNKNOWN', /上级组织/],
       ['ORG_ACTION_NOT_AUTHORIZED', /权限/],
-      ['ORG_ACTOR_TIMEOUT', /超时/],
     ];
 
     for (const [code, expected] of cases) {
@@ -668,6 +668,174 @@ describe('org request mailbox: request join flow', () => {
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.queryByText(/^已加入/)).toBeNull();
     expect(callsFor(port, 'org.request')).toHaveLength(1);
+  });
+
+  it('MAJOR-1 & MINOR-1: disables primary submit and blocks Enter during REQUEST_PENDING wait without zero-frame flash', async () => {
+    vi.useFakeTimers();
+    try {
+      const port = fakePort((method) => {
+        if (method === 'org.list') return LIST_EMPTY;
+        if (method === 'org.request') {
+          throw new DomainError(
+            'REQUEST_PENDING',
+            'awaiting authority reply',
+            { requestId: 'req-lock', retryAfterMs: 5000 },
+            diagnostics('dispatched', 'org.request'),
+          );
+        }
+        return {};
+      });
+      const source = createOrgLiveSourceForPort(port);
+      render(
+        <OrgDomainProvider source={source}>
+          <FixtureApp dataMode="fixture" firstRunMode="complete" />
+        </OrgDomainProvider>,
+      );
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: '组织' }));
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('tab', { name: '邀请' }));
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('tab', { name: '申请加入' }));
+      });
+
+      const input = screen.getByLabelText(/^组织地址/, { selector: 'input' });
+      const submitBtn = screen.getByRole('button', { name: '申请加入' });
+      await act(async () => {
+        fireEvent.change(input, { target: { value: SAMPLE_ADDRESS } });
+      });
+      await act(async () => {
+        fireEvent.click(submitBtn);
+        await Promise.resolve();
+      });
+
+      expect(screen.getByText('申请已提交，组织暂时不在线')).toBeInTheDocument();
+      expect(submitBtn).toBeDisabled();
+      expect(screen.getByRole('button', { name: '再次查询' })).toBeDisabled();
+
+      await act(async () => {
+        fireEvent.submit(input.closest('form') as HTMLFormElement);
+        await Promise.resolve();
+      });
+      expect(callsFor(port, 'org.request')).toHaveLength(1);
+
+      await act(async () => {
+        fireEvent.change(input, { target: { value: `${SAMPLE_ADDRESS}X` } });
+      });
+      expect(submitBtn).toBeEnabled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('MAJOR-2: renders ORG_ACTOR_TIMEOUT from org.request as unknown warning status instead of failure alert', async () => {
+    const port = fakePort((method) => {
+      if (method === 'org.list') return LIST_EMPTY;
+      if (method === 'org.request') {
+        throw new DomainError(
+          'ORG_ACTOR_TIMEOUT',
+          'The organization actor did not finish within the wait budget.',
+          null,
+          diagnostics('dispatched', 'org.request'),
+        );
+      }
+      return {};
+    });
+    const { user } = renderLive(port);
+    await openRail(user, '组织');
+    expect(await screen.findByText(ORG_COPY.noOrgsTitle)).toBeInTheDocument();
+    await openOrgTab(user, '邀请');
+    await user.click(screen.getByRole('tab', { name: '申请加入' }));
+    fireEvent.change(screen.getByLabelText(/^组织地址/, { selector: 'input' }), {
+      target: { value: SAMPLE_ADDRESS },
+    });
+    await user.click(screen.getByRole('button', { name: '申请加入' }));
+
+    const status = await screen.findByText(/超时.*结果未知/);
+    expect(status.closest('[role="status"]')).not.toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText(/申请未完成/)).toBeNull();
+    expect(screen.queryByText(/^已加入/)).toBeNull();
+  });
+
+  it('MINOR-2: cleans up countdown timers and ignores in-flight org.request response on unmount', async () => {
+    vi.useFakeTimers();
+    try {
+      let resolveReq!: (value: unknown) => void;
+      const port = fakePort((method) => {
+        if (method === 'org.list') return LIST_EMPTY;
+        if (method === 'org.request') {
+          return new Promise((resolve) => {
+            resolveReq = resolve;
+          });
+        }
+        return {};
+      });
+      const source = createOrgLiveSourceForPort(port);
+      const view = render(
+        <OrgDomainProvider source={source}>
+          <FixtureApp dataMode="fixture" firstRunMode="complete" />
+        </OrgDomainProvider>,
+      );
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: '组织' }));
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('tab', { name: '邀请' }));
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('tab', { name: '申请加入' }));
+      });
+      await act(async () => {
+        fireEvent.change(screen.getByLabelText(/^组织地址/, { selector: 'input' }), {
+          target: { value: SAMPLE_ADDRESS },
+        });
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: '申请加入' }));
+      });
+
+      view.unmount();
+      await act(async () => {
+        resolveReq(SAMPLE_JOIN_RESULT);
+        await Promise.resolve();
+      });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('MINOR-1: useCountdown returns positive remaining ms on the very first render when targetMs changes from null to future', () => {
+    vi.useFakeTimers();
+    try {
+      const seen: number[] = [];
+      function Probe({ target }: { readonly target: number | null }) {
+        const value = useCountdown(target);
+        seen.push(value);
+        return <output>{value}</output>;
+      }
+      const { rerender } = render(<Probe target={null} />);
+      expect(seen.at(-1)).toBe(0);
+      seen.length = 0;
+
+      const future = Date.now() + 5000;
+      rerender(<Probe target={future} />);
+      expect(seen[0]).toBeGreaterThan(0);
+      expect(seen.includes(0)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -820,5 +988,197 @@ describe('org request mailbox: accept requests policy switch', () => {
     await user.click(screen.getByRole('button', { name: '显示组织地址' }));
     await waitFor(() => expectUnavailableToast('显示组织地址暂不可用。'));
     expect(callsFor(port, 'org.address')).toHaveLength(0);
+  });
+
+  it('MAJOR-3: rejects mismatched result.org in org.address and org.request_policy.set as unknown shape error', async () => {
+    const mismatchAddressApi = createOrgRequestApiForPort(
+      fakePort(() => ({ ...SAMPLE_ADDRESS_RESULT, org: 'group-other-org' })),
+    );
+    await expect(mismatchAddressApi.address('group-mobe-dev')).rejects.toMatchObject({
+      name: OrgResultShapeError.name,
+      code: ORG_RESULT_INVALID,
+      dispatch: 'unknown',
+    });
+
+    const mismatchPolicyApi = createOrgRequestApiForPort(
+      fakePort(() => ({ org: 'group-other-org', accept: false })),
+    );
+    await expect(mismatchPolicyApi.setRequestPolicy('group-mobe-dev', false)).rejects.toMatchObject({
+      name: OrgResultShapeError.name,
+      code: ORG_RESULT_INVALID,
+      dispatch: 'unknown',
+    });
+  });
+
+  it('MAJOR-3: prevents in-flight loadOrgDetail from reverting setRequestPolicy and preserves confirmed value when detail loads without key', async () => {
+    let resolveNetwork!: (value: unknown) => void;
+    let networkCall = 0;
+    const port = fakePort((method, params) => {
+      if (method === 'org.list') return LIST_TWO_OWNED_ORGS;
+      if (method === 'org.network') {
+        networkCall += 1;
+        if (networkCall === 1) return networkResult({ 'group-mobe-dev': true });
+        if (networkCall === 2) {
+          return new Promise((resolve) => {
+            resolveNetwork = resolve;
+          });
+        }
+        return networkResult({});
+      }
+      if (method === 'org.request_policy.set') {
+        return { org: params.org, accept: params.accept };
+      }
+      return {};
+    });
+
+    const source = createOrgLiveSourceForPort(port);
+    let snap = source.initial;
+    const gateway = source.createGateway({
+      get: () => snap,
+      update: (next) => {
+        snap = next(snap);
+      },
+    });
+    await gateway.refresh(null);
+    expect(snap.details['group-mobe-dev']?.acceptRequests).toBe(true);
+
+    const inFlightLoad = gateway.loadOrgDetail('group-mobe-dev');
+    const setRes = await gateway.setRequestPolicy!('group-mobe-dev', false);
+    expect(setRes).toEqual({ kind: 'ok', value: { org: 'group-mobe-dev', accept: false } });
+    expect(snap.details['group-mobe-dev']?.acceptRequests).toBe(false);
+
+    resolveNetwork(networkResult({ 'group-mobe-dev': true }));
+    await inFlightLoad;
+    expect(snap.details['group-mobe-dev']?.acceptRequests).toBe(false);
+
+    await gateway.loadOrgDetail('group-mobe-dev');
+    expect(snap.details['group-mobe-dev']?.acceptRequests).toBe(false);
+  });
+
+  it('MINOR-2 & NIT-1: covers policy RATE_LIMITED cooldown, all error codes, opposite returned accept, double-click/org-switch guards, and single-button loading', async () => {
+    const policyCodes: readonly [string, RegExp][] = [
+      ['INVALID_ARGUMENT', /参数/],
+      ['unknown-space', /空间/],
+      ['AUTHORITY_UNREACHABLE', /权威设备/],
+      ['IDENTITY_CONFLICT', /身份/],
+      ['IDENTITY_UNBOUND', /未绑定/],
+      ['SERVICE_UNAVAILABLE', /离线|稍后再试/],
+    ];
+    for (const [code, pattern] of policyCodes) {
+      const errPort = fakePort(() => {
+        throw new DomainError(code, `raw-${code}`, null, diagnostics('dispatched', 'org.request_policy.set'));
+      });
+      const source = createOrgLiveSourceForPort(errPort);
+      let snap = source.initial;
+      const gw = source.createGateway({ get: () => snap, update: (fn) => { snap = fn(snap); } });
+      const res = await gw.setRequestPolicy!('group-mobe-dev', true);
+      expect(res, code).toMatchObject({ kind: 'failed', code });
+      if (res.kind === 'failed') {
+        expect(res.message, code).toMatch(pattern);
+        expect(res.message, code).not.toBe(`raw-${code}`);
+      }
+    }
+
+    let resolvePolicy!: (value: unknown) => void;
+    const unknownBtnPort = fakePort((method) => {
+      if (method === 'org.list') return LIST_TWO_OWNED_ORGS;
+      if (method === 'org.network') return networkResult({});
+      if (method === 'org.request_policy.set') {
+        return new Promise((resolve) => {
+          resolvePolicy = resolve;
+        });
+      }
+      return {};
+    });
+    const first = renderLive(unknownBtnPort);
+    await openRail(first.user, '组织');
+    expect(await screen.findByRole('heading', { name: 'mobe-dev' })).toBeInTheDocument();
+    await openOrgTab(first.user, '设置');
+    const enableBtn = await screen.findByRole('button', { name: '开启接受申请' });
+    const disableBtn = screen.getByRole('button', { name: '关闭接受申请' });
+    await first.user.click(enableBtn);
+    expect(enableBtn).toHaveAttribute('aria-busy', 'true');
+    expect(disableBtn).toBeDisabled();
+    expect(disableBtn).not.toHaveAttribute('aria-busy', 'true');
+
+    await first.user.click(screen.getByLabelText('查看组织'));
+    await first.user.click(screen.getByRole('option', { name: 'acme-lab' }));
+    resolvePolicy({ org: 'group-mobe-dev', accept: true });
+    await waitFor(() => expect(callsFor(unknownBtnPort, 'org.request_policy.set')).toHaveLength(1));
+    expect(screen.getByRole('heading', { name: 'acme-lab' })).toBeInTheDocument();
+    expect(screen.queryByRole('switch', { name: /接受申请/ })).toBeNull();
+    first.view.unmount();
+
+    let resolveDouble!: (value: unknown) => void;
+    const oppositePort = fakePort((method) => {
+      if (method === 'org.list') return LIST_TWO_OWNED_ORGS;
+      if (method === 'org.network') return networkResult({ 'group-mobe-dev': true });
+      if (method === 'org.request_policy.set') {
+        return new Promise((resolve) => {
+          resolveDouble = resolve;
+        });
+      }
+      return {};
+    });
+    const second = renderLive(oppositePort);
+    await openRail(second.user, '组织');
+    expect(await screen.findByRole('heading', { name: 'mobe-dev' })).toBeInTheDocument();
+    await openOrgTab(second.user, '设置');
+    const toggle = await screen.findByRole('switch', { name: /接受申请/ });
+    await second.user.click(toggle);
+    await second.user.click(toggle);
+    expect(callsFor(oppositePort, 'org.request_policy.set')).toHaveLength(1);
+    resolveDouble({ org: 'group-mobe-dev', accept: true });
+    await waitFor(() => expect(toggle).toBeEnabled());
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+    second.view.unmount();
+
+    vi.useFakeTimers();
+    try {
+      const ratePort = fakePort((method) => {
+        if (method === 'org.list') return LIST_TWO_OWNED_ORGS;
+        if (method === 'org.network') return networkResult({ 'group-mobe-dev': true });
+        if (method === 'org.request_policy.set') {
+          throw new DomainError(
+            'RATE_LIMITED',
+            'too many policy updates',
+            { retryAfterMs: 4000 },
+            diagnostics('dispatched', 'org.request_policy.set'),
+          );
+        }
+        return {};
+      });
+      const source = createOrgLiveSourceForPort(ratePort);
+      render(
+        <OrgDomainProvider source={source}>
+          <FixtureApp dataMode="fixture" firstRunMode="complete" />
+        </OrgDomainProvider>,
+      );
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: '组织' }));
+      });
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('tab', { name: '设置' }));
+      });
+      const rateToggle = screen.getByRole('switch', { name: /接受申请/ });
+      await act(async () => {
+        fireEvent.click(rateToggle);
+        await Promise.resolve();
+      });
+      expect(screen.getByRole('alert')).toHaveTextContent(/过于频繁/);
+      expect(rateToggle).toBeDisabled();
+      expect(rateToggle).toHaveAttribute('aria-checked', 'true');
+
+      await act(async () => {
+        vi.advanceTimersByTime(4500);
+      });
+      expect(rateToggle).toBeEnabled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

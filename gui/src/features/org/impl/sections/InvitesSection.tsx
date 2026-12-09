@@ -24,7 +24,7 @@ import type { InviteResult, JoinStep, OrgSummary } from '../domain/types';
 import { validateInviteLink } from '../domain/validation';
 import { resultMessage, type WorkspaceApi } from '../workspace/api';
 import { SectionHeader, TabList, TabPanel, type TabItem } from '../workspace/controls';
-import { OrgAddressPanel, RequestJoin } from './OrgRequestPanels';
+import { OrgAddressPanel, RequestJoin } from '../request/OrgRequestPanels';
 
 type Segment = 'send' | 'join' | 'request';
 

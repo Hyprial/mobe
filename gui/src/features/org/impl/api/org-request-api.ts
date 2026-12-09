@@ -440,11 +440,12 @@ function checkInvite(result: OrgInviteResult): InviteResult {
 const ORG_ADDRESS_PATTERN = /^mobe-org:v1:[A-Za-z0-9_-]+$/;
 const NODEKEY_PATTERN = /^nodekey:[0-9a-f]{64}$/;
 
-function checkAddress(result: OrgAddressResult): OrgAddressView {
+function checkAddress(result: OrgAddressResult, expectedOrg: string): OrgAddressView {
   if (!isRecord(result)) throw bad('address');
   for (const field of ['org', 'issuer', 'mailboxId'] as const) {
     if (typeof result[field] !== 'string' || result[field].length === 0) throw bad(field);
   }
+  if (result.org !== expectedOrg) throw bad('org');
   if (
     typeof result.authorityServerPublic !== 'string' ||
     !NODEKEY_PATTERN.test(result.authorityServerPublic)
@@ -463,11 +464,14 @@ function checkAddress(result: OrgAddressResult): OrgAddressView {
   };
 }
 
-function checkRequestPolicy(result: OrgRequestPolicySetResult): OrgRequestPolicyView {
+function checkRequestPolicy(
+  result: OrgRequestPolicySetResult,
+  expectedOrg: string,
+): OrgRequestPolicyView {
   if (
     !isRecord(result) ||
     typeof result.org !== 'string' ||
-    result.org.length === 0 ||
+    result.org !== expectedOrg ||
     typeof result.accept !== 'boolean'
   ) {
     throw bad('requestPolicy');
@@ -719,7 +723,7 @@ export function createOrgRequestApi(client: OrgRequestClient): OrgRequestApi {
       return checkInvite(await client.org.invite({ org }));
     },
     async address(org) {
-      return checkAddress(await client.org.address({ org }));
+      return checkAddress(await client.org.address({ org }), org);
     },
     async join(link) {
       return checkJoin(await client.org.join({ link }));
@@ -728,7 +732,7 @@ export function createOrgRequestApi(client: OrgRequestClient): OrgRequestApi {
       return checkJoin(await client.org.request({ address }));
     },
     async setRequestPolicy(org, accept) {
-      return checkRequestPolicy(await client.org.requestPolicy.set({ org, accept }));
+      return checkRequestPolicy(await client.org.requestPolicy.set({ org, accept }), org);
     },
     async network(org) {
       return checkNetwork(await client.org.network({ org }));

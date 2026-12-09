@@ -203,7 +203,7 @@ export const ORG_FAILURE_REASONS: Readonly<Record<string, string>> = {
   MEMBERSHIP_STORE_INVALID: '组织网络状态无法读取。',
   MEMBERSHIP_SIDECAR_TIMEOUT: '组织网络响应超时。',
   AUTHORITY_REQUIRED: '只有组织的管理设备能生成邀请。',
-  AUTHORITY_UNREACHABLE: '组织网络地址尚未就绪。',
+  AUTHORITY_UNREACHABLE: '无法连接到组织权威设备。',
   BAD_REQUEST: '组织网络设置无效。',
   ORG_CELL_UNBOUND: '该旧组织未绑定组织单元，请先完成迁移后再操作。',
   ORG_ALREADY_DELETED: '该组织已在本机删除，无法继续操作。',
