@@ -13,8 +13,20 @@
  *   to the preview's `operationId` that ends in `complete` and drops the row and the daemon's `org.list` entry.
  * - The old workspace's OrgFS editing, trash, purge and statistics checks are gone with those surfaces
  *   (owner #19-#23); the files tab is a read-only list and is covered in `org-surfaces`.
- * - The `contract-mock` leg is `NOT_RUN`: Contract Mock `empty` `onboarding.status` returns
- *   `authenticated=false`, so the shell shows the login page instead of the organisation page.
+ * - The `contract-mock` leg runs the `success` scenario: a signed-in principal and the one owner organisation
+ *   `group-mobe-dev`. Creating `mobe-dev` selects the contract example `created-and-published`
+ *   (`org` is its selector), and the stateless list re-read still holds that row, so the page lands on it.
+ *   It checks the local name refusal, the one request and its params, the toast, the heading, the pill and the
+ *   tabs. Idempotency and the owner's OrgFS membership are daemon state and stay in the daemon leg.
+ * - On the mock the 成员 tab is absent, by the page's rule that a tab without data is not drawn: the contract's
+ *   `orgfs.spaces` example lists only `example-space`, not the `space-mobe-dev` of the `org.list` example, so the
+ *   space owner is unknown and the member list is null (measured 2026-12-09). The leg asserts that cause, not
+ *   just the tab list.
+ * - The mock leg cannot start from no organisation. The launcher selects one whole scenario
+ *   (`MOBE_GUI_CONTRACT_MOCK_SCENARIO`), and the only `onboarding.status` example in the `empty` scenario,
+ *   where `org.list` returns `no-joined-orgs`, is `fresh-bootstrap` with `authenticated=false`, so the shell
+ *   shows the login page. Mixing a signed-in status with an empty list needs per-method selection in the
+ *   Python launcher, outside the GUI slice; the empty pill is covered by the daemon leg.
  */
 
 import assert from 'node:assert/strict';
@@ -35,13 +47,53 @@ import {
 } from './org-page.mjs';
 
 const ORG_TABS = ['概览', '成员', '子组织', '机器', '文件', '邀请'];
+const MOCK_NAME = 'mobe-dev';
+const MOCK_ORG = `group-${MOCK_NAME}`;
 const mode = process.env.MOBE_ORG_CREATE_MODE === 'normal' ? 'normal' : 'dev';
 
 test('org-create: the pill creates an organisation, the page shows it, and a second create is idempotent', { timeout: 300_000 }, async () => {
   if (!driverEnabled('contract-mock')) {
     recordNotRun('org-create contract-mock', 'filtered by MOBE_ACCEPTANCE_DRIVERS');
   } else {
-    recordNotRun('org-create contract-mock', 'contract-mock empty onboarding.status returns authenticated=false so the shell renders the login page');
+    await withOrgApp({ prefix: 'mobe-gui-org-create-mock-', mode, scenario: 'success' }, async ({ gui, app }) => {
+      const { page } = app;
+      await waitFor(async () => app.answered('org.list').length > 0, 'org.list read', 15_000);
+      const listed = app.answered('org.list')[0].body?.result?.orgs?.map((org) => org.org);
+      assert.deepEqual(listed, [MOCK_ORG]);
+      const dialog = await openOrgDialog(page);
+      const pillLabel = await sidebarPill(page).getAttribute('aria-label');
+
+      await dialog.getByLabel('组织名称').fill('Bad Name');
+      await dialog.getByRole('button', { name: '创建组织', exact: true }).click();
+      await dialog.getByText('只能使用小写字母、数字和连字符').waitFor();
+      assert.equal(app.sent('org.create').length, 0, 'an invalid name sends nothing');
+
+      await dialog.getByLabel('组织名称').fill(MOCK_NAME);
+      const created = await nextResponse(page, 'org.create', () =>
+        dialog.getByRole('button', { name: '创建组织', exact: true }).click());
+      assert.equal(created.status, 200);
+      assert.equal(created.body?.ok, true);
+      assert.equal(created.body.result.org, MOCK_ORG);
+      assert.equal(created.body.result.existed, false);
+      await page.getByText(`已创建组织 ${MOCK_NAME} · OrgFS 空间已就绪`).waitFor();
+      await dialog.waitFor({ state: 'hidden' });
+      assert.deepEqual(app.sent('org.create').map((entry) => entry.params), [{ org: MOCK_ORG }]);
+
+      const main = mainArea(page);
+      await main.getByRole('heading', { level: 1, name: MOCK_NAME, exact: true }).waitFor();
+      assert.equal(await shellPage(page), 'org');
+      await waitFor(async () => (await sidebarPill(page).getAttribute('aria-label')) === '当前组织，点击切换', 'pill shows the organisation', 10_000);
+      assert.match(await sidebarPill(page).innerText(), new RegExp(MOCK_NAME));
+      const spaceIds = app.answered('orgfs.spaces').flatMap((entry) => entry.body?.result?.spaces?.map((space) => space.space_id) ?? []);
+      assert.equal(spaceIds.length > 0, true, 'orgfs.spaces was read');
+      assert.equal(spaceIds.includes(created.body.result.spaceId), false, 'the contract spaces example does not hold the new space');
+      assert.deepEqual(await orgTabNames(page), ORG_TABS.filter((tab) => tab !== '成员'));
+
+      await assertNoCredentialLeak(app, [gui.grant, ...gui.secrets]);
+      assert.deepEqual(app.errors, []);
+      process.stdout.write(`EVIDENCE org-create contract-mock ${JSON.stringify({ pillLabel, spaceIds, created: created.body.result })}\n`);
+      process.stdout.write('PASS org-create contract-mock: success scenario, invalid name refused locally, contract example create lands on the organisation page\n');
+    });
   }
   if (!driverEnabled('daemon')) {
     recordNotRun('org-create daemon', 'filtered by MOBE_ACCEPTANCE_DRIVERS');

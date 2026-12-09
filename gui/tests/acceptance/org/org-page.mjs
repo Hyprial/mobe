@@ -7,6 +7,8 @@
  *   proxy saw. `org.invite` and `org.join` carry credentials: their bodies are never kept, only that they were
  *   sent, and their responses are kept only as status and error code.
  * - Selectors are the accessible names measured on the daemon driver on 2026-12-09 (P3-report, 真 daemon 探查).
+ * - `withOrgApp` takes a Contract Mock `scenario` for the preview entry: the same `mobe gui` launcher with the
+ *   `contract-mock` driver and no daemon, so both entries run the same page and the same recording.
  */
 
 import assert from 'node:assert/strict';
@@ -24,22 +26,26 @@ function methodOf(url, origin) {
   return /^(org|orgfs)\./.test(method) ? method : null;
 }
 
-export async function withOrgApp({ prefix, mode = 'dev', daemonOptions, seed }, body) {
+export async function withOrgApp({ prefix, mode = 'dev', daemonOptions, seed, scenario }, body) {
   await withRoot(prefix, async (root) => {
     let daemon;
     let gui;
     let browser;
     try {
       await prepareRoot(root);
-      daemon = await startRealDaemon(root, daemonOptions);
-      await seed?.(daemon);
-      gui = await startActualGui({ root, driver: 'daemon', mode });
+      if (scenario === undefined) {
+        daemon = await startRealDaemon(root, daemonOptions);
+        await seed?.(daemon);
+        gui = await startActualGui({ root, driver: 'daemon', mode });
+      } else {
+        gui = await startActualGui({ root, driver: 'contract-mock', mode, scenario });
+      }
       browser = await launchBrowser();
       const app = await openApp(browser, gui);
       await body({ daemon, gui, app });
       await browser.close();
       browser = undefined;
-      await terminateGuiAndCheck(gui, { daemon });
+      await terminateGuiAndCheck(gui, daemon ? { daemon } : undefined);
     } finally {
       await browser?.close();
       if (gui?.child.exitCode === null) await stopChild(gui.child);

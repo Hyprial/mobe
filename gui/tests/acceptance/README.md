@@ -19,10 +19,10 @@ gui/tests/acceptance/
     dev-tools.acceptance.mjs   `--with-dev-tools` matrix (`N`, `N-daemon`, `M`, `D`) and `/docs` Try-it-out checks
     live-source.acceptance.mjs Live-source HMR/reload (`L`, `L-plain`) and `gui dev` over real daemon (`L-daemon`)
   org/
-    org-create.acceptance.mjs   Local org creation, nullable publication, owner row, duplicate creation, and sub-org creation and two-step deletion
+    org-create.acceptance.mjs   Org creation on both drivers (Contract Mock `success`, real daemon: nullable publication, owner row, duplicate creation), and sub-org creation and two-step deletion
     org-unknown.acceptance.mjs  Dropped `org.create` and follow-up `org.list` responses, no write replay, and manual read recovery
     org-surfaces.acceptance.mjs Organisation tabs, read-only files, member removal preview, and invalid-link join refusal
-    org-page.mjs               Shared organisation navigation and redacted request observations
+    org-page.mjs               Shared organisation app start (daemon or Contract Mock), navigation and redacted request observations
   agents/
     agent-create-loss.acceptance.mjs  G6 `agent.create` lost response without retry
     lark-unbind.acceptance.mjs        Lark adapter conditional unbind across 5 non-replaying IPC-drop scenarios
