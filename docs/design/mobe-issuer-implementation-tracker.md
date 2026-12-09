@@ -25,7 +25,7 @@ owner 要求把 mobe 接线改成 GitHub 原生 stacked PR：先定每层任务�
 - staging 签发端验收主路径已过；`displayUsername != username` 时 `binding.name` 仍取 displayUsername，已复现为已知问题。
 - mobe #534 已 merge 最新 dev、解决 native inventory 冲突；本地相关测试 92 passed。architecture-review 仍报 `split-required`，指出 contract/implementation 混合、state 运行期新鲜度未闭合、quarantine 恢复与契约不符。
 - 容量 4096 只在自动化测试覆盖；Worker 精确 version 待 infra-ops 从 deploy task #368 补。
-- A 层已开 Draft PR #549（head `950626d7`），已请 `cc-betterauth-review` 评审；A 过后再把 #534 rebase 成 B。
+- A 层已开 Draft PR #549；`cc-betterauth-review` 首轮 CHANGES_REQUIRED 的 5 条文字修正已完成，新 head `1e5f18ee`，等待复审。A 过后再把 #534 rebase 成 B。
 
 ## 12 月 8 日部署决定
 
