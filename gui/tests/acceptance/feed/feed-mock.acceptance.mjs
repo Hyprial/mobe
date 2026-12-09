@@ -139,7 +139,13 @@ async function feedFlows(page, requests, label) {
   await waitFor(async () => (await feedPage(page).locator('[data-post-id]').count()) === 0, 'liked list emptied', 10_000);
   result.likedEmpty = await feedPage(page).locator('[data-post-id]').count();
   result.unlike = requests.of('feed.like.set').at(-1) ?? null;
+  await feedPage(page).getByText('暂无符合筛选的动态。').waitFor();
+  const showAll = feedPage(page).getByRole('button', { name: '查看全部动态' });
+  result.likedShowAll = await showAll.isVisible();
   await snap(page, `${label}-liked-empty`);
+  await showAll.click();
+  await waitFor(async () => (await feedPage(page).locator('[data-post-id]').count()) > 0, 'show all lists posts again', 10_000);
+  result.showAllCards = await feedPage(page).locator('[data-post-id]').count();
   return result;
 }
 
@@ -244,6 +250,8 @@ test('actual CLI Contract Mock feed and notifications at 1440 and 390', { timeou
         assert.equal(result.feed.relatedFocused, true, viewport.name);
         assert.equal(result.feed.likedCards, 1, viewport.name);
         assert.equal(result.feed.likedEmpty, 0, viewport.name);
+        assert.equal(result.feed.likedShowAll, true, viewport.name);
+        assert.equal(result.feed.showAllCards, 3, viewport.name);
         assert.deepEqual(result.feed.unlike, { postId: RELEASE, liked: false }, viewport.name);
         assert.equal(result.notifications.page, true, viewport.name);
         assert.equal(result.notifications.device, true, viewport.name);
