@@ -40,19 +40,78 @@ async function creationCases(browser, width) {
   await p.getByRole("button", { name: "新建", exact: true }).click();
   await p.getByRole("button", { name: "新建群聊", exact: true }).click();
   await p.getByLabel("群聊名称").fill("无 Research 的评审");
-  const research = p.getByRole("switch", {
+  assert.equal(
+    await p.getByRole("checkbox", { name: "小周", exact: true }).isDisabled(),
+    true,
+  );
+  assert.equal(await p.getByText("已选 0 位", { exact: true }).count(), 1);
+  await p
+    .locator(".j-person")
+    .filter({ has: p.getByText("Research", { exact: true }) })
+    .click();
+  assert.equal(
+    await p
+      .getByRole("checkbox", { name: "Research · Alice 的 Agent", exact: true })
+      .isChecked(),
+    true,
+  );
+  await p.getByRole("button", { name: "移除 Research", exact: true }).click();
+  const candidateBox = await p.locator(".j-candidates").boundingBox(),
+    selectedBox = await p.locator(".j-selected").boundingBox();
+  assert.ok(
+    width === 390
+      ? selectedBox.y < candidateBox.y
+      : selectedBox.x > candidateBox.x,
+  );
+  assert.ok(
+    await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+  );
+  await p.getByLabel("搜索联系人或 Agent").fill("Research");
+  await p
+    .getByRole("checkbox", { name: "Research · Alice 的 Agent", exact: true })
+    .focus();
+  await p.keyboard.press("Space");
+  await p.getByLabel("搜索联系人或 Agent").fill("mobe");
+  await p
+    .getByRole("checkbox", { name: "mobe · Alice 的 Agent", exact: true })
+    .check();
+  assert.equal(await p.getByText("已选 2 位", { exact: true }).count(), 1);
+  await p.getByLabel("搜索联系人或 Agent").fill("没有这个名字");
+  assert.equal(
+    await p.getByText("没有匹配的联系人或 Agent。", { exact: true }).count(),
+    1,
+  );
+  assert.equal(await p.getByText("已选 2 位", { exact: true }).count(), 1);
+  await p.getByRole("button", { name: "移除 Research", exact: true }).click();
+  assert.equal((await snapshot(p)).members.length, 0);
+  await p.getByRole("button", { name: "取消", exact: true }).click();
+  await side(p);
+  await p.getByRole("button", { name: "新建", exact: true }).click();
+  await p.getByRole("button", { name: "新建群聊", exact: true }).click();
+  assert.equal(await p.getByText("已选 0 位", { exact: true }).count(), 1);
+  assert.equal(await p.getByLabel("搜索联系人或 Agent").inputValue(), "");
+  assert.equal(await p.getByLabel("群聊名称").inputValue(), "设计评审群");
+  await p.getByLabel("群聊名称").fill("无 Research 的评审");
+  await p
+    .getByRole("checkbox", { name: "mobe · Alice 的 Agent", exact: true })
+    .check();
+
+  const research = p.getByRole("checkbox", {
     name: "Research · Alice 的 Agent",
     exact: true,
   });
-  await research.click();
-  assert.equal(
-    await research.getAttribute("aria-checked"),
-    "false",
-    "Research必须能真正取消",
-  );
-  await p
-    .getByRole("switch", { name: "mobe · Alice 的 Agent", exact: true })
-    .click();
+  assert.equal(await research.isChecked(), false, "新建群默认不选成员");
+
+  if (process.env.HANDOFF_EVIDENCE_DIR) {
+    fs.mkdirSync(process.env.HANDOFF_EVIDENCE_DIR, { recursive: true });
+    await p.screenshot({
+      path: path.join(
+        process.env.HANDOFF_EVIDENCE_DIR,
+        "picker-" + width + ".png",
+      ),
+      timeout: 15000,
+    });
+  }
   await p.getByRole("button", { name: "先创建组织", exact: true }).click();
   await p.getByRole("dialog").locator("input").fill("Acme");
   await p
@@ -63,7 +122,28 @@ async function creationCases(browser, width) {
     await p.getByLabel("群聊名称").inputValue(),
     "无 Research 的评审",
   );
-  assert.equal(await research.getAttribute("aria-checked"), "false");
+  assert.equal(await research.isChecked(), false);
+  await p
+    .getByRole("button", { name: "邀请小周加入组织", exact: true })
+    .click();
+  assert.ok(
+    (await p.getByLabel("组织邀请链接").inputValue()).includes("invite="),
+  );
+  await closeDetail(p);
+  await side(p);
+  await p.getByRole("button", { name: "新建", exact: true }).click();
+  await p.getByRole("button", { name: "新建群聊", exact: true }).click();
+  assert.equal(
+    await p.getByLabel("群聊名称").inputValue(),
+    "无 Research 的评审",
+  );
+  assert.equal(
+    await p
+      .getByRole("checkbox", { name: "mobe · Alice 的 Agent", exact: true })
+      .isChecked(),
+    true,
+  );
+  assert.equal((await snapshot(p)).members.length, 0);
   await p.reload({ waitUntil: "domcontentloaded" });
   await side(p);
   await p.getByRole("button", { name: "新建", exact: true }).click();
@@ -72,7 +152,7 @@ async function creationCases(browser, width) {
     await p.getByLabel("群聊名称").inputValue(),
     "无 Research 的评审",
   );
-  assert.equal(await research.getAttribute("aria-checked"), "false");
+  assert.equal(await research.isChecked(), false);
   await p.getByRole("button", { name: "创建群聊", exact: true }).click();
   let data = await snapshot(p);
   assert.deepEqual(data.members, ["alice", "mobe"]);
@@ -144,11 +224,11 @@ async function creationCases(browser, width) {
   await side(a);
   await a.getByRole("button", { name: "新建", exact: true }).click();
   await a.getByRole("button", { name: "新建群聊", exact: true }).click();
-  await a
-    .getByRole("switch", { name: "Research · Alice 的 Agent", exact: true })
-    .click();
-  await a.getByRole("switch", { name: "小周", exact: true }).click();
-  assert.equal(await a.getByRole("switch", { name: /Code/ }).count(), 0);
+  await a.getByRole("checkbox", { name: "小周", exact: true }).click();
+  assert.equal(
+    await a.getByRole("checkbox", { name: /Code/ }).isDisabled(),
+    true,
+  );
   await a.getByRole("button", { name: "创建群聊", exact: true }).click();
   assert.deepEqual((await snapshot(a)).members, ["alice", "zhou"]);
   await z.waitForFunction(() =>
@@ -210,6 +290,12 @@ async function rejectCode(p, text, button) {
       await a.getByRole("button", { name: "新建", exact: true }).click();
       await a.getByRole("button", { name: "新建群聊", exact: true }).click();
       await a.getByLabel("群聊名称").fill("设计评审群");
+      await a
+        .getByRole("checkbox", {
+          name: "Research · Alice 的 Agent",
+          exact: true,
+        })
+        .check();
       await a.getByRole("button", { name: "创建群聊", exact: true }).click();
       await side(a);
       await side(a);
