@@ -1,3 +1,9 @@
+# Decision (KP-402): close_runtime returns False without closing _persistence
+# only when _close_lifecycle_in_actor reports "pending" (command accepted but
+# unsettled before deadline, or overloaded until deadline). When the actor can
+# no longer admit commands ("closed", e.g. stopped/stopping/quarantined),
+# close_runtime preserves pre-fix teardown of _persistence and downstream lanes
+# before returning False.
 """Lifecycle command behaviour for the harness runtime actor."""
 
 from __future__ import annotations
@@ -7,7 +13,7 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import replace
-from typing import cast
+from typing import Literal, cast
 from mobe.identity import AgentAlreadyRunning
 from mobe.kernel import AdmissionResult
 from mobe.core.app.state_persistence.impl.desired_state_io  import (
@@ -335,7 +341,10 @@ class _LifecycleBehavior:
         for timer in tuple(self._lifecycle_retry_timers.values()):
             timer.cancel()
         self._lifecycle_retry_timers.clear()
-        terminalized = self._close_lifecycle_in_actor(deadline)
+        terminalize_status = self._close_lifecycle_in_actor(deadline)
+        if terminalize_status == "pending":
+            return False
+        terminalized = terminalize_status == "settled"
         if self._persistence is not None:
             if not self._persistence.close(
                 max(0.0, deadline - time.monotonic())
@@ -380,13 +389,15 @@ class _LifecycleBehavior:
         return drained and terminalized
 
 
-    def _close_lifecycle_in_actor(self, deadline: float) -> bool:
+    def _close_lifecycle_in_actor(
+        self, deadline: float
+    ) -> Literal["settled", "pending", "closed"]:
         from mobe.core.app.lifecycle.lifecycle_receipts  import (
             TerminalizeHarnessLifecycleCommand, HarnessLifecycleTerminalized,
         )
 
         if self._handle is None:
-            return True
+            return "settled"
         command = TerminalizeHarnessLifecycleCommand(
             f"harness:closing:{uuid.uuid4().hex}", ipc_errors.HARNESS_RUNTIME_CLOSING,
             "Harness runtime closed before its lifecycle process effect completed",
@@ -399,14 +410,18 @@ class _LifecycleBehavior:
 
         self.subscribe_events(observe)
         try:
-            while time.monotonic() < deadline:
+            while True:
                 admission = self._admit(command)
                 if admission is AdmissionResult.ACCEPTED:
-                    return settled.wait(max(0.0, deadline - time.monotonic()))
+                    if settled.wait(max(0.0, deadline - time.monotonic())):
+                        return "settled"
+                    return "pending"
                 if admission is not AdmissionResult.OVERLOADED:
-                    return False
-                time.sleep(min(0.002, max(0.0, deadline - time.monotonic())))
-            return False
+                    return "closed"
+                remaining = deadline - time.monotonic()
+                if remaining <= 0.0:
+                    return "pending"
+                time.sleep(min(0.002, remaining))
         finally:
             self._event_sinks.remove(observe)
 
