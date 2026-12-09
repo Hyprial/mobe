@@ -11,9 +11,9 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { MethodRefusedError, TransportError } from '../../../src/client';
-import { ShellLayoutContext } from '../../../src/components/shell';
-import { connectContractMock } from '../../../src/dev/contract-mock/index.ts';
+import { MethodRefusedError, TransportError } from '../../../../src/client';
+import { ShellLayoutContext } from '../../../../src/components/shell';
+import { connectContractMock } from '../../../../src/dev/contract-mock/index.ts';
 import {
   PlatformsView,
   createPlatformIntegrationsApiFromClient,
@@ -23,8 +23,8 @@ import {
   type PlatformIntegrationsApi,
   type PlatformsActions,
   type PlatformsViewModel,
-} from '../../../src/features/connections';
-import { expectUnavailableToast, renderWithNotifications } from '../../support/notify-harness';
+} from '../../../../src/features/connections';
+import { expectUnavailableToast, renderWithNotifications } from '../../../support/notify-harness';
 
 beforeAll(() => {
   window.Element.prototype.hasPointerCapture ??= () => false;
