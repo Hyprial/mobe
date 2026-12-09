@@ -33,6 +33,7 @@
 ## 3. 规则
 
 1. **组织空间只由组织层管成员。** 对已经绑定到某个组织的空间（该组织的目录空间或 ACL 空间），`orgfs.invite` / `orgfs.remove_member` 必须拒绝，并给出如实的错误码，提示改用 `org.invite` / `org.remove`。否则会产生绕过 org-cell 的成员：它有 OrgFS 成员行，却没有 Tailcat 成员身份和邀请记录。
+   实现（2026-12-09 裁定）：守卫在 daemon 的 `orgfs.*` 入口（`orgfs_bridge`）。目录空间（含子组织的目录空间）返回新码 `ORGFS_ORG_SPACE_MEMBERSHIP_VIA_ORG`，data 为 `{method, org, use}`，`use` 是 `org.invite` 或 `org.remove`；ACL 空间保留原有的 `ORGFS_ACL_SPACE_EXTERNAL_MUTATION`。组织层自己经 OrgFS facade 改成员，不经过这个入口，不受影响。
 2. **个人空间由原语管。** 用户自己创建、没有绑定到任何组织的空间，就是“个人伪组织”的空间，`orgfs.invite` / `orgfs.remove_member` 照常可用。
 3. **user-cell 代码不写权限。** user cell 的源码（第 4 节列出的范围）不调用、也不导入任何写成员、写角色、写准入策略的接口。需要权限时，由 org-cell 授予；user-cell 只使用。
 4. **受保护段的作者规则由 org 声明，由 OrgFS 执行。** user-cell 只写自己名下的段，不另造作者校验。
