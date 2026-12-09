@@ -246,6 +246,7 @@
 | KP-309 | Codex 交互成员终端被杀、成员代数变化后，旧载体零间隔重复 `inbox-watch` register（实测 36 s 约 3.8 万行）；随后 stop 报 `HARNESS_IO_FAILED`、start 报 `TERMINAL_STILL_FINISHING`，成员无法重启 | a、b 已随 #518 合入 dev；c 已定位到 `keep` 保留的终端，修复覆盖新启动的 Codex 成员 |
 | KP-310 | codex-cli 0.171 一轮后在 native 根写 `session_index.jsonl` 与 `.lock`，不在允许清单，Codex 成员再次启动被拒 `AGENT_HOME_ACCESS_FAILED` | 已修复（#516，2026-12-09 合入 dev） |
 | KP-311 | 成员 turn 回执按 id 形 agent URI 解析 hooks 配置路径时抛 `InvalidAgentNameError`，回执永不确认，`hooks.member_turn_retry` 持续刷屏（实测 6 分 23 秒 63,197 行） | 已修复（#515，2026-12-09 合入 dev） |
+| KP-410 | routine 的 pac-journal 源每次对 PAC 库全部图（含已关闭）做完整快照，单次约 6 分钟，占满 4 个 routine effect worker，scheduled routine 被饿死 | 修复中（0.5.5.5；只快照已激活且未关闭的图） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -3223,3 +3224,13 @@
 - 决定：修（协调者 2026-12-09）。路径解析先经 `agents.local_actor` 取本地名，名字形与 URI 形落到同一 home。修复 PR #515，2026-12-09 合入 dev（bfc0dd91b）。
 - 依据：读码 + 探针（URI 使 `resolve_workspace_path` 抛错，`prevalidate_home` 与 `local_actor` 可正常解析）+ 上述 E2E。
 - 负责人：hc 终端后端线（hc-terminal-backend）。
+
+## KP-410 routine 的 pac-journal 源全量快照 PAC 库，占满 routine effect 池，scheduled routine 不执行
+
+- 现象：2026-12-09 线上一个新加的 scheduled routine admitted 后从未执行，后续槽位以 `cycle-busy` / `daemon-downtime` 跳过。`routine_effects` 积压 33–34 个、全部 attempts=0，队头约 90 分钟不动；两次线程栈（间隔 6 分钟）里 4 个 `*-routine-effect-*` worker 都停在 `FilePacJournal.snapshots()` → `subscription.snapshot()` → `_structure` / `_requests_and_counts`。现场记录见 #523（`records/routine-pac-journal-freeze-2026-12-09.md`）。
+- 根因（读码，安装版 58a6ab9 与 dev c68372e8ec 相同）：`src/mobe/core/domain/pac/routine/execution/source.py` 的 `FilePacJournal.snapshots()` 遍历 `PacGraphStore.graph_ids()`（不过滤）并逐张 `snapshot()`；`snapshot()` 先算结构与请求折叠，再读 `closed_at`；`query_pac_journal` 随后丢弃未激活或已关闭的快照。线上 PAC 库 8085 张图中 8043 张已关闭，单图约 44 ms，单次全量约 355 s。每个 pac-journal 源 effect 都扫一遍，4 个 worker 被占满，FIFO 中排在后面的 scheduled effect 长期得不到执行。
+- 影响：与 pac-journal 源共用 routine effect 池的所有 routine 可能被饿死；不是全死锁，廉价 effect 偶尔在 worker 空隙中执行。重启 daemon 只清掉在途扫描，积压按同一机制重建。
+- 规避：无可靠规避；暂停 pac-journal 源的 routine 可让池恢复（未实测）。
+- 决定：修（owner 2026-12-09，进 0.5.5.5）。`PacGraphStore.active_graph_ids()` 在 SQL 中只取已激活且未关闭的图（与 tick 时钟任务同一谓词，`tick_clock_jobs` 改为复用它），`FilePacJournal.snapshots()` 只对这些图快照；`snapshot()` 公共契约不变，开放图的快照逐字节不变。不加缓存、不拆池：修后单次成本随开放图数增长（线上 42 张约 2 s），worker 占用回到秒级，FIFO 能正常推进，因此不另做池隔离。
+- 依据：#523 的线上证据与独立进程计时；测试 `tests/biz/routines/actors/test_routine_pac_journal.py::test_file_pac_journal_snapshots_only_open_activated_graphs`（2 张开放图 + 1 张未激活 + 40 张已关闭：修前 `_structure` / `_requests_and_counts` 各 43 次，修后各 2 次，快照与直接 `snapshot()` 相等）。线上修后实测：UNKNOWN（发版部署后复核队列是否排空）。
+- 负责人：PAC routine 源修复（分支 `fix/pac-journal-snapshot-closed-graphs`）。
