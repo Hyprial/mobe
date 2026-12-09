@@ -6,7 +6,7 @@ sources:
   - ./walkthrough.cjs
   - ./guide-cards.md
 purpose: 供交互走查和后续拍摄使用。
-status: 首次使用主线已录制，分支留作走查。
+status: 已录制首次使用主片和三支分支短片。
 calibration:
   prototype_sha256: 274855366268d16439c7174c507902703304fd6f753595642b10439b8014a861
   walkthrough_sha256: d6d499b76e1bf297944cc706cc545a95196c99a5c65d2f18a6800a528a01b54a
@@ -34,7 +34,13 @@ roles:
   zhou: 受邀成员，加入组织后再由 Alice 添加到群。
   assistant: Alice 在任务回复下创建的待办助手。
 capture:
-  state: 主片覆盖 F01–F14，B01–B10 未录制。
+  state: 主片覆盖 F01–F14。已录制 B08、B02、B07。
+  branch_plan:
+    script: ./recording/BRANCHES.md
+    compositions: ./recording/branches.json
+    filming_order: [B08, B02, B07]
+    reserve: [B06]
+    verify_only: [B01, B03, B04, B05, B09, B10]
   project: ./recording/
   script: ./recording/SCRIPT.md
   timing_file: ./recording/timeline.json
@@ -299,7 +305,7 @@ branches:
       - 重新开始回到无步骤条的欢迎页。
       - 断网时显示设备准备未完成和“重试”。
       - 恢复连接后可点击重试继续。
-    shot: 分支补拍；不插入主线。
+    shot: 仅验收注册、返回和断线重试。
   - id: B02
     title: 切换引擎及授权方式
     from: F04
@@ -318,7 +324,7 @@ branches:
       Claude Code: [.credentials.json]
       Pi: [auth.json, models-store.json]
       Antigravity: [antigravity-oauth-token]
-    shot: 仅验证组合；分支镜头展示一种文件授权即可。
+    shot: 独立短片。选择 Codex 和账号登录，用示例 auth.json 连接并进入聊天。其余引擎与授权组合列入验收。
   - id: B03
     title: 关闭 Pi 指引保留当前输入
     from: F03
@@ -329,7 +335,7 @@ branches:
     expected:
       - 返回原表单时输入仍在。
       - 关闭不会自动连接或切换到聊天。
-    shot: 分支补拍；只拍输入保持。
+    shot: 仅验收关闭指引后保留输入。
   - id: B04
     title: 使用其他首问示例
     from: F05
@@ -349,7 +355,7 @@ branches:
       - 普通问候不触发创建助手提示。
       - 行李任务显示“创建行李助手”。
       - 待办任务显示“创建待办助手”。
-    shot: 分支补拍；行李助手与待办助手择一展示。
+    shot: 仅验收各示例的草稿和对应创建入口。
   - id: B05
     title: 跳过或暂存个人助手
     from: F07
@@ -388,7 +394,7 @@ branches:
       - 刷新后仍保持关闭。
       - 恢复后重新显示当前条件下可用的提示。
       - 仅有 1 张卡时不出现无效翻页。
-    shot: 单独拍卡片操作；手机展示真实手势。
+    shot: 备选帮助短片，本轮暂缓。
   - id: B07
     title: 先选成员再设置组织
     from: F12
@@ -405,7 +411,7 @@ branches:
       - 刷新也保留未提交建群草稿。
       - 明确点击建群页“取消”会丢弃本次草稿。
       - 再次新开无草稿时已选人数为 0。
-    shot: 分支补拍；拍到返回选择器时选择仍在。
+    shot: 独立短片。建组织前和返回后分别展示群名与已选助手，最后确认建群。
   - id: B08
     title: 已有群再添加助手或成员
     from: F12
@@ -422,7 +428,7 @@ branches:
       - 确定前选择不会入群。
       - 确定后保留原群和原消息。
       - 群内“打开对象面板”→“成员”→“＋ 添加成员”也能进入。
-    shot: 拍到选择器与确认动作；保留当前群名。
+    shot: 独立短片。从已有消息的群开始，拍到添加助手、确认入群、小周提问及助手在同一群的回复。
   - id: B09
     title: 成员权限和身份隔离
     from: F11
@@ -437,7 +443,7 @@ branches:
       - 接受组织邀请不等于加入群。
       - 重复接受不会产生重复成员或虚假未读。
       - 仅 Alice 管理群成员。
-    shot: 仅验证；主线只展示有效邀请。
+    shot: 仅验收，优先检查群权限与私聊隔离。
   - id: B10
     title: 旧记录继续使用
     from: F07

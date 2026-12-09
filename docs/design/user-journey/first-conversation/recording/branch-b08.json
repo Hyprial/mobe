@@ -1,0 +1,370 @@
+{
+  "id": "BranchB08",
+  "asset": "branch-b08.webm",
+  "branch": "B08",
+  "fps": 25,
+  "width": 1920,
+  "height": 1080,
+  "durationInFrames": 624,
+  "cues": [
+    {
+      "id": "B08.1",
+      "sceneId": "B08.1",
+      "startFrame": 1,
+      "endFrame": 128,
+      "text": "原型演示 · 本机模拟\n在已有群里加入助手。",
+      "position": "bottom"
+    },
+    {
+      "id": "B08.2",
+      "sceneId": "B08.2",
+      "startFrame": 128,
+      "endFrame": 244,
+      "text": "Alice 选择自己的助手，\n确认后才会加入群。",
+      "position": "bottom"
+    },
+    {
+      "id": "B08.3",
+      "sceneId": "B08.3",
+      "startFrame": 295,
+      "endFrame": 395,
+      "text": "小周直接点名助手，\n接着原群安排任务。",
+      "position": "bottom"
+    },
+    {
+      "id": "B08.4",
+      "sceneId": "B08.4",
+      "startFrame": 498,
+      "endFrame": 624,
+      "text": "仍在原来的群，\n历史与新回复都保留。",
+      "position": "bottom"
+    }
+  ],
+  "scenes": [
+    {
+      "id": "B08.1",
+      "from": 0,
+      "to": 128,
+      "title": "已有群与历史",
+      "actor": "Alice"
+    },
+    {
+      "id": "B08.2",
+      "from": 128,
+      "to": 295,
+      "title": "添加已有助手",
+      "actor": "Alice"
+    },
+    {
+      "id": "B08.3",
+      "from": 295,
+      "to": 498,
+      "title": "小周使用已加入的助手",
+      "actor": "小周"
+    },
+    {
+      "id": "B08.4",
+      "from": 498,
+      "to": 624,
+      "title": "原群历史和结果都保留",
+      "actor": "Alice"
+    }
+  ],
+  "events": [
+    {
+      "event": "B08.1.begin",
+      "sceneId": "B08.1",
+      "actor": "Alice",
+      "t": 0.020041942596435547,
+      "frame": 1,
+      "selector": null,
+      "box": null
+    },
+    {
+      "event": "history.alice.visible",
+      "sceneId": "B08.1",
+      "actor": "Alice",
+      "t": 0.05484199523925781,
+      "frame": 2,
+      "selector": "locator('.chat-msg').filter({ hasText: '周五下午一起复核材料。' })",
+      "box": {
+        "x": 750,
+        "y": 76,
+        "width": 720,
+        "height": 76
+      }
+    },
+    {
+      "event": "history.zhou.visible",
+      "sceneId": "B08.1",
+      "actor": "Alice",
+      "t": 0.08744192123413086,
+      "frame": 3,
+      "selector": "locator('.chat-msg').filter({ hasText: '我会先整理本周待办。' })",
+      "box": {
+        "x": 750,
+        "y": 172,
+        "width": 720,
+        "height": 75.1875
+      }
+    },
+    {
+      "event": "B08.2.begin",
+      "sceneId": "B08.2",
+      "actor": "Alice",
+      "t": 5.094341993331909,
+      "frame": 128,
+      "selector": null,
+      "box": null
+    },
+    {
+      "event": "guide.action.添加到群聊",
+      "sceneId": "B08.2",
+      "actor": "Alice",
+      "t": 5.384842157363892,
+      "frame": 135,
+      "selector": "getByRole('region', { name: '协作引导' }).getByRole('button', { name: '添加到群聊', exact: true })",
+      "box": {
+        "x": 31,
+        "y": 949,
+        "width": 124,
+        "height": 38
+      },
+      "endFrame": 136
+    },
+    {
+      "event": "member.search.focus",
+      "sceneId": "B08.2",
+      "actor": "Alice",
+      "t": 5.7018420696258545,
+      "frame": 143,
+      "selector": "getByLabel('搜索联系人或 Agent', { exact: true })",
+      "box": {
+        "x": 766,
+        "y": 141.390625,
+        "width": 379.75,
+        "height": 50
+      },
+      "endFrame": 144
+    },
+    {
+      "event": "member.search.begin",
+      "sceneId": "B08.2",
+      "actor": "Alice",
+      "t": 5.741241931915283,
+      "frame": 144,
+      "selector": "getByLabel('搜索联系人或 Agent', { exact: true })",
+      "box": {
+        "x": 766,
+        "y": 141.390625,
+        "width": 379.75,
+        "height": 50
+      },
+      "text": "协作小帮手"
+    },
+    {
+      "event": "member.search.complete",
+      "sceneId": "B08.2",
+      "actor": "Alice",
+      "t": 6.086241960525513,
+      "frame": 153,
+      "selector": "getByLabel('搜索联系人或 Agent', { exact: true })",
+      "box": {
+        "x": 766,
+        "y": 141.390625,
+        "width": 379.75,
+        "height": 50
+      },
+      "text": "协作小帮手"
+    },
+    {
+      "event": "member.select",
+      "sceneId": "B08.2",
+      "actor": "Alice",
+      "t": 6.368242025375366,
+      "frame": 160,
+      "selector": "getByRole('checkbox', { name: '协作小帮手 · Alice 的 Agent', exact: true })",
+      "box": {
+        "x": 1124.75,
+        "y": 228.890625,
+        "width": 18,
+        "height": 18
+      },
+      "endFrame": 161
+    },
+    {
+      "event": "member.confirm",
+      "sceneId": "B08.2",
+      "actor": "Alice",
+      "t": 9.68494200706482,
+      "frame": 243,
+      "selector": "getByRole('button', { name: '确定', exact: true })",
+      "box": {
+        "x": 1398,
+        "y": 369.78125,
+        "width": 72,
+        "height": 46.390625
+      },
+      "endFrame": 244
+    },
+    {
+      "event": "B08.3.begin",
+      "sceneId": "B08.3",
+      "actor": "小周",
+      "t": 11.775141954421997,
+      "frame": 295,
+      "selector": null,
+      "box": null
+    },
+    {
+      "event": "group.request.focus",
+      "sceneId": "B08.3",
+      "actor": "小周",
+      "t": 12.058742046356201,
+      "frame": 302,
+      "selector": "getByLabel('发消息', { exact: true })",
+      "box": {
+        "x": 786,
+        "y": 1014,
+        "width": 600,
+        "height": 40
+      },
+      "endFrame": 303
+    },
+    {
+      "event": "group.request.begin",
+      "sceneId": "B08.3",
+      "actor": "小周",
+      "t": 12.09814190864563,
+      "frame": 303,
+      "selector": "getByLabel('发消息', { exact: true })",
+      "box": {
+        "x": 786,
+        "y": 1014,
+        "width": 600,
+        "height": 40
+      },
+      "text": "@协作小帮手 今天预约会议室，周五复核材料。"
+    },
+    {
+      "event": "group.request.complete",
+      "sceneId": "B08.3",
+      "actor": "小周",
+      "t": 13.775641918182373,
+      "frame": 345,
+      "selector": "getByLabel('发消息', { exact: true })",
+      "box": {
+        "x": 786,
+        "y": 1014,
+        "width": 600,
+        "height": 40
+      },
+      "text": "@协作小帮手 今天预约会议室，周五复核材料。"
+    },
+    {
+      "event": "group.request.send",
+      "sceneId": "B08.3",
+      "actor": "小周",
+      "t": 13.786141872406006,
+      "frame": 345,
+      "selector": "getByLabel('发消息', { exact: true })",
+      "box": {
+        "x": 786,
+        "y": 1014,
+        "width": 600,
+        "height": 40
+      }
+    },
+    {
+      "event": "group.result.visible",
+      "sceneId": "B08.3",
+      "actor": "小周",
+      "t": 13.849041938781738,
+      "frame": 347,
+      "selector": "locator('.chat-msg').filter({ hasText: '1. 今天预约会议室' })",
+      "box": {
+        "x": 750,
+        "y": 363.1875,
+        "width": 720,
+        "height": 75.1875
+      }
+    },
+    {
+      "event": "B08.4.begin",
+      "sceneId": "B08.4",
+      "actor": "Alice",
+      "t": 19.8813419342041,
+      "frame": 498,
+      "selector": null,
+      "box": null
+    },
+    {
+      "event": "alice.same.reply",
+      "sceneId": "B08.4",
+      "actor": "Alice",
+      "t": 19.92394185066223,
+      "frame": 499,
+      "selector": "locator('[data-message-id=\"msg-4d88b706-9188-41e9-b973-02c1d7b7b4ef\"]')",
+      "box": {
+        "x": 750,
+        "y": 362.375,
+        "width": 720,
+        "height": 75.1875
+      }
+    }
+  ],
+  "preparation": [
+    {
+      "step": "setup",
+      "actor": "Alice",
+      "engine": "Pi",
+      "method": "real UI sample credentials"
+    },
+    {
+      "step": "createAgent",
+      "actor": "Alice",
+      "name": "协作小帮手",
+      "id": "first-agent-7b324225-b06d-445d-94c3-c3955b01658f",
+      "method": "task reply CTA"
+    },
+    {
+      "step": "setup",
+      "actor": "小周",
+      "engine": "Pi",
+      "method": "real UI sample credentials"
+    },
+    {
+      "step": "existingGroup",
+      "groupId": "group-4bf7745f-ef53-48c4-bef1-0966299cd345",
+      "members": [
+        "alice",
+        "zhou"
+      ],
+      "historyIds": [
+        "msg-97e6a1a8-0353-4df0-911c-d55712d1e46a",
+        "msg-a3156f2d-4418-4d5c-99ab-4b6f7a043100"
+      ],
+      "agentNotInGroup": "first-agent-7b324225-b06d-445d-94c3-c3955b01658f"
+    }
+  ],
+  "observedIds": {
+    "agentId": "first-agent-7b324225-b06d-445d-94c3-c3955b01658f",
+    "groupId": "group-4bf7745f-ef53-48c4-bef1-0966299cd345",
+    "historyIds": [
+      "msg-97e6a1a8-0353-4df0-911c-d55712d1e46a",
+      "msg-a3156f2d-4418-4d5c-99ab-4b6f7a043100"
+    ],
+    "requestId": "msg-c273870c-e3a4-40cf-843b-16c1fe3174a1",
+    "replyId": "msg-4d88b706-9188-41e9-b973-02c1d7b7b4ef"
+  },
+  "pageErrors": [],
+  "source": {
+    "prototype": "recorded-preview.html",
+    "prototypeSha256": "274855366268d16439c7174c507902703304fd6f753595642b10439b8014a861",
+    "branchConfigSha256": "64d8ca01c208a4f01f883cd305ee43923b1975cd6ccb81b977662103ae66de26",
+    "recordingScriptSha256": "cbf5bbcd222332d4d2e53ffa012b52e1db61128405f84cc273074814da4e8294",
+    "planSha256": "2f15c1d87ce0b957b2d3303b6629252f55e3a4a425c4553dd4af2f529a0e6756",
+    "mode": "real CDP capture",
+    "assetSha256": "0f6693ef14daaa06dd9814b487751cf8dfc97c0ab8a724a4b79ace0786975dcb"
+  }
+}

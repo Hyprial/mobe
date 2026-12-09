@@ -1,0 +1,399 @@
+{
+  "id": "BranchB07",
+  "asset": "branch-b07.webm",
+  "branch": "B07",
+  "fps": 25,
+  "width": 1920,
+  "height": 1080,
+  "durationInFrames": 517,
+  "cues": [
+    {
+      "id": "B07.1",
+      "sceneId": "B07.1",
+      "startFrame": 2,
+      "endFrame": 149,
+      "text": "原型演示 · 本机模拟\n先选助手，再建组织。",
+      "position": "bottom"
+    },
+    {
+      "id": "B07.2",
+      "sceneId": "B07.2",
+      "startFrame": 149,
+      "endFrame": 313,
+      "text": "先创建 Acme，\n再回到刚才的选择。",
+      "position": "bottom"
+    },
+    {
+      "id": "B07.3",
+      "sceneId": "B07.3",
+      "startFrame": 313,
+      "endFrame": 517,
+      "text": "群名和助手都还在，\n确认创建这一个群。",
+      "position": "bottom"
+    }
+  ],
+  "scenes": [
+    {
+      "id": "B07.1",
+      "from": 0,
+      "to": 149,
+      "title": "先填写群名和选择助手",
+      "actor": "Alice"
+    },
+    {
+      "id": "B07.2",
+      "from": 149,
+      "to": 313,
+      "title": "组织设置后保留群草稿",
+      "actor": "Alice"
+    },
+    {
+      "id": "B07.3",
+      "from": 313,
+      "to": 517,
+      "title": "确认创建原草稿群聊",
+      "actor": "Alice"
+    }
+  ],
+  "events": [
+    {
+      "event": "B07.1.begin",
+      "sceneId": "B07.1",
+      "actor": "Alice",
+      "t": 0.04242992401123047,
+      "frame": 2,
+      "selector": null,
+      "box": null
+    },
+    {
+      "event": "guide.page.创建群聊",
+      "sceneId": "B07.1",
+      "actor": "Alice",
+      "t": 0.33122992515563965,
+      "frame": 9,
+      "selector": "getByRole('region', { name: '协作引导' }).getByRole('button', { name: /^(查看提示：)?创建群聊$/ }).first()",
+      "box": {
+        "x": 248,
+        "y": 936,
+        "width": 32,
+        "height": 24
+      },
+      "endFrame": 10
+    },
+    {
+      "event": "guide.action.创建群聊",
+      "sceneId": "B07.1",
+      "actor": "Alice",
+      "t": 0.6978297233581543,
+      "frame": 18,
+      "selector": "getByRole('region', { name: '协作引导' }).getByRole('button', { name: '创建群聊', exact: true })",
+      "box": {
+        "x": 31,
+        "y": 949,
+        "width": 124,
+        "height": 38
+      },
+      "endFrame": 19
+    },
+    {
+      "event": "group.name.focus",
+      "sceneId": "B07.1",
+      "actor": "Alice",
+      "t": 1.0506298542022705,
+      "frame": 27,
+      "selector": "getByLabel('群聊名称', { exact: true })",
+      "box": {
+        "x": 821.375,
+        "y": 83,
+        "width": 648.625,
+        "height": 48.390625
+      },
+      "endFrame": 30
+    },
+    {
+      "event": "group.name.begin",
+      "sceneId": "B07.1",
+      "actor": "Alice",
+      "t": 1.2393298149108887,
+      "frame": 31,
+      "selector": "getByLabel('群聊名称', { exact: true })",
+      "box": {
+        "x": 821.375,
+        "y": 83,
+        "width": 648.625,
+        "height": 48.390625
+      },
+      "text": "周末协作"
+    },
+    {
+      "event": "group.name.complete",
+      "sceneId": "B07.1",
+      "actor": "Alice",
+      "t": 1.6755297183990479,
+      "frame": 42,
+      "selector": "getByLabel('群聊名称', { exact: true })",
+      "box": {
+        "x": 821.375,
+        "y": 83,
+        "width": 648.625,
+        "height": 48.390625
+      },
+      "text": "周末协作"
+    },
+    {
+      "event": "member.search.focus",
+      "sceneId": "B07.1",
+      "actor": "Alice",
+      "t": 2.1759297847747803,
+      "frame": 55,
+      "selector": "getByLabel('搜索联系人或 Agent', { exact: true })",
+      "box": {
+        "x": 766,
+        "y": 167.390625,
+        "width": 379.75,
+        "height": 50
+      },
+      "endFrame": 57
+    },
+    {
+      "event": "member.search.begin",
+      "sceneId": "B07.1",
+      "actor": "Alice",
+      "t": 2.246429920196533,
+      "frame": 57,
+      "selector": "getByLabel('搜索联系人或 Agent', { exact: true })",
+      "box": {
+        "x": 766,
+        "y": 167.390625,
+        "width": 379.75,
+        "height": 50
+      },
+      "text": "待办助手"
+    },
+    {
+      "event": "member.search.complete",
+      "sceneId": "B07.1",
+      "actor": "Alice",
+      "t": 2.5364298820495605,
+      "frame": 64,
+      "selector": "getByLabel('搜索联系人或 Agent', { exact: true })",
+      "box": {
+        "x": 766,
+        "y": 167.390625,
+        "width": 379.75,
+        "height": 50
+      },
+      "text": "待办助手"
+    },
+    {
+      "event": "member.select",
+      "sceneId": "B07.1",
+      "actor": "Alice",
+      "t": 2.8833298683166504,
+      "frame": 73,
+      "selector": "getByRole('checkbox', { name: '待办助手 · Alice 的 Agent', exact: true })",
+      "box": {
+        "x": 1124.75,
+        "y": 254.890625,
+        "width": 18,
+        "height": 18
+      },
+      "endFrame": 74
+    },
+    {
+      "event": "B07.2.begin",
+      "sceneId": "B07.2",
+      "actor": "Alice",
+      "t": 5.956729888916016,
+      "frame": 149,
+      "selector": null,
+      "box": null
+    },
+    {
+      "event": "organization.before.group",
+      "sceneId": "B07.2",
+      "actor": "Alice",
+      "t": 6.262629747390747,
+      "frame": 157,
+      "selector": "getByRole('button', { name: '先创建组织', exact: true })",
+      "box": {
+        "x": 1356,
+        "y": 339.390625,
+        "width": 114,
+        "height": 46.390625
+      },
+      "endFrame": 158
+    },
+    {
+      "event": "organization.name.focus",
+      "sceneId": "B07.2",
+      "actor": "Alice",
+      "t": 6.579529762268066,
+      "frame": 165,
+      "selector": "getByPlaceholder('例如 Acme')",
+      "box": {
+        "x": 752,
+        "y": 335.578125,
+        "width": 416,
+        "height": 44
+      },
+      "endFrame": 166
+    },
+    {
+      "event": "organization.name.begin",
+      "sceneId": "B07.2",
+      "actor": "Alice",
+      "t": 6.618529796600342,
+      "frame": 166,
+      "selector": "getByPlaceholder('例如 Acme')",
+      "box": {
+        "x": 752,
+        "y": 335.578125,
+        "width": 416,
+        "height": 44
+      },
+      "text": "Acme"
+    },
+    {
+      "event": "organization.name.complete",
+      "sceneId": "B07.2",
+      "actor": "Alice",
+      "t": 6.902129888534546,
+      "frame": 173,
+      "selector": "getByPlaceholder('例如 Acme')",
+      "box": {
+        "x": 752,
+        "y": 335.578125,
+        "width": 416,
+        "height": 44
+      },
+      "text": "Acme"
+    },
+    {
+      "event": "organization.create",
+      "sceneId": "B07.2",
+      "actor": "Alice",
+      "t": 7.187029838562012,
+      "frame": 180,
+      "selector": "getByRole('button', { name: '创建组织', exact: true })",
+      "box": {
+        "x": 752,
+        "y": 395.578125,
+        "width": 416,
+        "height": 44
+      },
+      "endFrame": 182
+    },
+    {
+      "event": "group.name.retained",
+      "sceneId": "B07.2",
+      "actor": "Alice",
+      "t": 7.3437299728393555,
+      "frame": 184,
+      "selector": "getByLabel('群聊名称', { exact: true })",
+      "box": {
+        "x": 821.375,
+        "y": 83,
+        "width": 648.625,
+        "height": 48.390625
+      }
+    },
+    {
+      "event": "member.selection.retained",
+      "sceneId": "B07.2",
+      "actor": "Alice",
+      "t": 7.4804298877716064,
+      "frame": 188,
+      "selector": "getByRole('checkbox', { name: '待办助手 · Alice 的 Agent', exact: true })",
+      "box": {
+        "x": 1124.75,
+        "y": 254.890625,
+        "width": 18,
+        "height": 18
+      }
+    },
+    {
+      "event": "B07.3.begin",
+      "sceneId": "B07.3",
+      "actor": "Alice",
+      "t": 12.503730058670044,
+      "frame": 313,
+      "selector": null,
+      "box": null
+    },
+    {
+      "event": "group.create",
+      "sceneId": "B07.3",
+      "actor": "Alice",
+      "t": 12.846629858016968,
+      "frame": 322,
+      "selector": "getByRole('region', { name: '选择群成员' }).getByRole('button', { name: '创建群聊', exact: true })",
+      "box": {
+        "x": 1370,
+        "y": 339.390625,
+        "width": 100,
+        "height": 46.390625
+      },
+      "endFrame": 323
+    },
+    {
+      "event": "group.panel.open",
+      "sceneId": "B07.3",
+      "actor": "Alice",
+      "t": 16.18162989616394,
+      "frame": 405,
+      "selector": "getByRole('button', { name: '打开对象面板', exact: true })",
+      "box": {
+        "x": 1049,
+        "y": 12,
+        "width": 122,
+        "height": 44
+      },
+      "endFrame": 407
+    },
+    {
+      "event": "group.members.open",
+      "sceneId": "B07.3",
+      "actor": "Alice",
+      "t": 16.62792992591858,
+      "frame": 416,
+      "selector": "getByRole('button', { name: '成员', exact: true })",
+      "box": {
+        "x": 1749.5,
+        "y": 302.796875,
+        "width": 56,
+        "height": 34
+      },
+      "endFrame": 417
+    }
+  ],
+  "preparation": [
+    {
+      "step": "setup",
+      "actor": "Alice",
+      "engine": "Pi",
+      "method": "real UI sample credentials"
+    },
+    {
+      "step": "createAgent",
+      "actor": "Alice",
+      "name": "待办助手",
+      "id": "first-agent-0703600d-c2ac-45fa-978c-1671a97b9fbf",
+      "method": "task reply CTA"
+    }
+  ],
+  "observedIds": {
+    "agentId": "first-agent-0703600d-c2ac-45fa-978c-1671a97b9fbf",
+    "groupId": "group-55b85c16-e835-4460-9df8-1a8b93c296fd"
+  },
+  "pageErrors": [],
+  "source": {
+    "prototype": "recorded-preview.html",
+    "prototypeSha256": "274855366268d16439c7174c507902703304fd6f753595642b10439b8014a861",
+    "branchConfigSha256": "64d8ca01c208a4f01f883cd305ee43923b1975cd6ccb81b977662103ae66de26",
+    "recordingScriptSha256": "cbf5bbcd222332d4d2e53ffa012b52e1db61128405f84cc273074814da4e8294",
+    "planSha256": "2f15c1d87ce0b957b2d3303b6629252f55e3a4a425c4553dd4af2f529a0e6756",
+    "mode": "real CDP capture",
+    "assetSha256": "8acad21ae334c8e79a1f91f2d0cf6c2cc8faa159403599c017183d5126d27fa6"
+  }
+}
