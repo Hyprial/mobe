@@ -109,6 +109,9 @@ const assert = require("node:assert/strict");
         .getByText(/先去还书/)
         .first()
         .waitFor();
+      const taskReply = page.locator(".chat-msg").filter({hasText: "先去还书"});
+      const createAssistant = taskReply.getByRole("button", {name: /创建.*助手|创建.*Agent/});
+      await createAssistant.waitFor();
       await box.fill("只有半小时，先做哪一件？");
       await box.press("Enter");
       await page
@@ -120,6 +123,40 @@ const assert = require("node:assert/strict");
         .getByText(/半小时先去还书/)
         .first()
         .waitFor();
+      await createAssistant.waitFor();
+      if (width === 1440) {
+        const guide = page.getByRole("region", {name: "协作引导"});
+        await guide.getByRole("button", {name: "加入或创建组织"}).click();
+        await page.getByPlaceholder("例如 Acme").fill("周末协作");
+        await click("创建组织");
+        await guide.getByRole("button", {name: "邀请同事"}).waitFor();
+        const firstCard = await guide.innerText();
+        await guide.getByRole("button", {name: "下一张"}).click();
+        assert.notEqual(await guide.innerText(), firstCard);
+        await guide.getByRole("button", {name: "关闭引导"}).click();
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await createAssistant.waitFor();
+        assert.equal(await guide.count(), 0);
+        await page.getByRole("button", { name: "新建", exact: true }).click();
+        await page.getByRole("button", { name: "创建 Agent", exact: true }).waitFor();
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await createAssistant.click();
+        const nameField = page.getByLabel("Agent 名称", {exact: true});
+        await nameField.fill("周末小帮手");
+        await click("创建并试聊");
+        const agentInput = page.getByLabel("发消息", {exact:true});
+        await agentInput.fill("今天订会议室，周五整理材料");
+        await agentInput.press("Enter");
+        await page.locator(".chat-msg").filter({hasText:/今天订会议室/}).filter({hasText:/周五整理材料/}).nth(1).waitFor();
+        page.once("dialog", dialog => dialog.accept());
+        await click("重置体验");
+        await page.getByRole("button", {name: "立即加入"}).waitFor();
+        const resetState = await page.evaluate(() => ({
+          history: window.firstRun.messages.length,
+          organization: window.HandoffDemo.snapshot().org
+        }));
+        assert.deepEqual(resetState, { history: 0, organization: null });
+      }
       console.log(width, "pass");
       await page.close();
     }

@@ -1,6 +1,14 @@
 <!doctype html>
 <html lang="zh-CN">
 <head><style>
+.first-guide{position:relative;flex:none;margin:10px 2px 0;padding:18px 16px 8px;border-radius:18px;background:var(--card,#fff);border:1px solid var(--line,#dedfd6);color:var(--fg2,#53594f)}
+.first-guide p{margin:0 24px 14px 0;font-size:14px;line-height:1.6;overflow-wrap:anywhere}
+.first-guide-close{position:absolute;right:4px;top:4px;width:32px;height:32px;border-radius:50%;font-size:21px;color:var(--muted)}
+.first-guide-action{display:block;box-sizing:border-box;width:100%;min-height:42px;border-radius:999px;background:var(--inv,#263024);color:var(--on-inv,#fff);font-size:14px;font-weight:550;padding:9px 12px}
+.first-guide-pages{display:flex;align-items:center;justify-content:center;gap:12px;font-size:11px;color:var(--muted)}
+.first-guide-pages button{width:44px;height:36px;font-size:22px;border-radius:12px}
+.first-guide button:focus-visible{outline:2px solid var(--fg,#252820);outline-offset:2px}
+
 #setup-layer {position:fixed;inset:0;z-index:1000;background:#f4f5ef;color:#252820;display:grid;place-items:center;overflow:auto;padding:24px;box-sizing:border-box;font:15px/1.55 system-ui,sans-serif}
 #setup-layer[hidden]{display:none}
 #setup-layer.chat-step{inset:72px 0 0 300px;background:#fff}
@@ -50,7 +58,8 @@ html.setup-open .app{visibility:hidden}
 </style>
 <script>
 (()=> {
-const key='mobe-first-conversation-v3:'+location.pathname;
+const privateViewer=new URLSearchParams(location.search).get('viewer')==='zhou'?'zhou':'alice';
+const key='mobe-first-conversation-v3:'+location.pathname+(privateViewer==='zhou'?':viewer=zhou':'');
 let state;try{state=JSON.parse(localStorage.getItem(key))}catch{}
 state=state||{step:'welcome',messages:[]};
 const legacy={guide:'tool',piGuide:'tool',waiting:'welcome',install:'welcome',installed:'welcome',device:'initializing',connect:'method',ready:'chat'};
@@ -83,11 +92,34 @@ window.firstRun={get messages(){return state.messages},starters,send(app,text,co
  if(state.step!=='chat')return null;
  const id=()=>crypto.randomUUID(),prior=state.messages.filter(m=>m.from==='me').at(-1)?.text||'';
  const msg={id:id(),from:'me',text,...context},answer={id:id(),from:'mobe',text:reply(text,prior)};
+ if(!state.agentHint){const kind=taskKind(text);if(kind)state.agentHint={messageId:answer.id,kind,status:'offered'};}
  state.messages.push(msg,answer);save();
  app.setState(st=>({threads:{...st.threads,mobe:st.threads.mobe.concat(msg)},typing:'mobe'}));
  setTimeout(()=>app.setState({threads:{...app.state.threads,mobe:[...state.messages]},typing:null}),650);
  return msg;
 }};
+const viewer=new URLSearchParams(location.search).get('viewer')==='zhou'?'zhou':'alice';
+const copy=value=>JSON.parse(JSON.stringify(value));
+const taskKind=text=>/行李|背包|出行/.test(text)?'packing':/待办|清单|安排|演示|原型|还书|买菜|洗衣|排.*顺序|(?:订|预订).*会议室|整理.*材料/.test(text)?'todo':null;
+state.agents=Array.isArray(state.agents)?state.agents:[];
+if(!state.agentHint){for(let i=1;i<state.messages.length;i++){if(state.messages[i].from==='mobe'&&state.messages[i-1].from==='me'){const kind=taskKind(state.messages[i-1].text);if(kind){state.agentHint={messageId:state.messages[i].id,kind,status:'offered'};save();break;}}}}
+const commit=changes=>{const next={...state,...changes};localStorage.setItem(key,JSON.stringify(next));state=next;};
+const bump=app=>app.setState({firstAgentRevision:(app.state.firstAgentRevision||0)+1});
+const specInput=(app,k,label)=>({kind:'inp',l:label,value:state.agentDraft?.[k]||'',fn:ev=>{try{commit({agentDraft:{...state.agentDraft,[k]:ev.target.value}});bump(app);}catch{app.flash('草稿未能保存，请保留当前页面。');}}});
+function agentResult(agent,text){const kind=taskKind(agent.role)||agent.taskKind;if(kind==='packing'){const days=text.match(/([0-9一二两三四五六七八九十]+)\s*[天晚]/)?.[0];return '行李清单：'+(days?'按'+days+'准备换洗衣物，':'换洗衣物和袜子，')+'再带牙刷和洗漱用品、充电线、钥匙和证件。'+(/海边/.test(text)?'去海边另带防晒用品和拖鞋。':'出门前按天气补充雨具。');}if(kind==='todo'){let tasks=text.split(/[，,、；;。\n]|和/).map(t=>t.trim().replace(/^(?:帮我|请)(?:把)?/,'')).filter(t=>t&&!/^(?:排个顺序|排一下顺序|排个先后|排顺序|整理成清单|给我.*清单|图书馆.*关门)/.test(t)&&/订|整理|还书|买菜|洗衣|提交|发送|确认|准备|完成|预约|打扫|复核|写|采购|开会/.test(t));if(/图书馆.*关门/.test(text)){tasks.sort((a,b)=>(/还书/.test(a)?0:1)-(/还书/.test(b)?0:1));tasks=tasks.map(t=>/还书/.test(t)?t+'（在图书馆关门前）':t);}return tasks.length?'待办清单：\n'+tasks.map((t,i)=>(i+1)+'. '+t).join('\n'):'请发来具体待办和时间，我会据此整理清单。';}return '按“'+agent.role+'”处理：先确定“'+text.slice(0,80)+'”的目标和截止时间，再拆成可执行步骤。可以继续补充具体条件。';}
+Object.assign(window.firstRun,{
+ getAgent:agentId=>state.agents.find(a=>a.id===agentId)||null,
+ withAgents(base){const ents={...base.ents},threads={...base.threads},order=[...(base.order||[])];for(const a of state.agents){ents[a.id]={id:a.id,name:a.name,role:a.role,kind:'agent',ownerId:a.ownerId,cell:a.cell,harness:a.engine.tool,model:'沿用 mobe',device:'当前设备',contextPolicy:a.contextPolicy};threads[a.id]=copy(a.messages);if(!order.includes(a.id))order.push(a.id);}return {...base,ents,threads,order};},
+ openAgentDraft(app,kind=null){if(!state.agentDraft){const use=kind||'general';try{commit({agentDraft:{kind:use,name:use==='packing'?'行李助手':use==='todo'?'待办助手':'新 Agent',role:use==='packing'?'按行程整理行李清单并提醒遗漏':use==='todo'?'整理待办并安排先后顺序':'根据任务要求给出具体结果',contextPolicy:'none'}});}catch{return app.flash('草稿未能保存。');}}app.setState({detail:'act:firstAgent',pop:null,panel:false});},
+ dismissAgentHint(app){try{commit({agentHint:{...state.agentHint,status:'dismissed'}});bump(app);}catch{app.flash('选择未能保存。');}},
+ agentSpec(app){if(!state.agentDraft)this.openAgentDraft(app);return {title:'创建 Agent',blocks:[{rows:[specInput(app,'name','Agent 名称'),specInput(app,'role','职责'),{kind:'info',l:'AI 引擎',v:'沿用 mobe · '+tool()},{kind:'info',l:'资料',v:'不带入与 mobe 的私聊'},{kind:'info',l:'运行方式',v:'本机规则模拟'}]}],note:'首次试聊示例可编辑后再发送。',actions:[{label:'创建并试聊',fn:()=>this.createTaskAgent(app)},{label:'取消',fn:()=>app.setState({detail:null})}]};},
+ createTaskAgent(app){const draft=state.agentDraft,name=String(draft?.name||'').trim(),role=String(draft?.role||'').trim();if(!name)return app.flash('请填写 Agent 名称。');if(!role)return app.flash('请填写职责。');const a={id:'first-agent-'+crypto.randomUUID(),name,role,kind:'agent',ownerId:viewer,cell:'oval-amber',engine:{tool:tool()},contextPolicy:'none',taskKind:taskKind(role)||draft.kind,messages:[]};a.messages=[{id:crypto.randomUUID(),from:a.id,text:'我是'+name+'。发来具体任务后，我会按职责整理结果。'}];try{commit({agents:state.agents.concat(a),agentDraft:null,agentHint:state.agentHint?{...state.agentHint,status:'created',agentId:a.id}:null});}catch{return app.flash('创建未保存，请重试。');}const projected=this.withAgents(app.state),example=a.taskKind==='packing'?'去海边两天，请给我行李清单。':a.taskKind==='todo'?'今天要还书、买菜和洗衣服，请排个顺序。':'';app.setState({...projected,conv:a.id,view:'chat',m:'main',detail:null,pop:null,panel:false,draft:example,mentionPopup:null});},
+ sendAgent(app,agentId,text){const a=this.getAgent(agentId);if(!a)return null;const q={id:crypto.randomUUID(),from:'me',text},answer={id:crypto.randomUUID(),from:agentId,text:agentResult(a,text)},updated={...a,messages:a.messages.concat(q,answer)};try{commit({agents:state.agents.map(item=>item.id===agentId?updated:item)});}catch{app.flash('消息未保存，请重试。');return null;}app.setState({threads:{...app.state.threads,[agentId]:copy(updated.messages)},draft:'',typing:null});return q;},
+ hintFor:messageId=>state.agentHint?.status==='offered'&&state.agentHint.messageId===messageId?state.agentHint:null,
+ enterChat(){go('chat');}
+});
+Object.defineProperties(window.firstRun,{agents:{get:()=>copy(state.agents)},agentDraft:{get:()=>state.agentDraft?copy(state.agentDraft):null},publicAgents:{get:()=>state.agents.map(a=>({id:a.id,name:a.name,kind:'agent',ownerId:a.ownerId,cell:a.cell,role:(a.ownerId==='zhou'?'小周':'Alice')+' 的 Agent'}))}});
+
 const providers = {
   Codex: ['deepseek','mobe'],
   'Claude Code': ['anthropic','deepseek','mobe'],
@@ -248,7 +280,7 @@ function draw(){
       case 'auth':
         heading('登录 mobe 账号');
         button('使用示例账号登录',()=>go('initializing'),'primary');
-        button('注册示例账号',()=>go('register'));button('重新开始',()=>{state={messages:state.messages};go('welcome')},'restart');break;
+        button('注册示例账号',()=>go('register'));button('重新开始',()=>{delete state.tool;delete state.mode;go('welcome')},'restart');break;
       case 'register':
         heading('创建 mobe 账号','使用示例账号体验注册和授权。');
         button('注册并授权',()=>go('initializing'),'primary');break;
@@ -269,7 +301,13 @@ function draw(){
 function mount(){
  if(!document.querySelector('.app'))return setTimeout(mount,40);
  layer=element('div');layer.id='setup-layer';document.body.append(layer);
- reset=element('button','重置体验');reset.id='first-reset';reset.onclick=()=>{if(confirm('清除本次体验的设置和对话，重新开始？')){localStorage.removeItem(key);location.reload()}};document.body.append(reset);draw();
+ reset=element('button','重置体验');reset.id='first-reset';reset.onclick=()=>{if(confirm('清除本次体验的设置、对话、组织和群聊，重新开始？')){
+   const teamKey='mobe-film7-native:v1:'+location.pathname;
+   const guideKey='mobe-first-conversation-guide-v1:'+location.pathname+':';
+   const setupKey='mobe-first-conversation-v3:'+location.pathname;
+   for(const item of [setupKey,setupKey+':viewer=zhou',teamKey,teamKey+':group-draft:alice',teamKey+':group-draft:zhou',guideKey+'alice',guideKey+'zhou'])localStorage.removeItem(item);
+   location.reload();
+ }};document.body.append(reset);draw();
 }
 window.addEventListener('DOMContentLoaded',mount);
 })();
@@ -1957,27 +1995,64 @@ class Component extends DCLogic {
     this._jKey='mobe-film7-native:v1:'+location.pathname;
     this._j=this.jRead();this._jDraftKey=this._jKey+':group-draft:'+this._jRole;try{Object.assign(this.state.prefs,JSON.parse(localStorage.getItem(this._jDraftKey)||'{}'));}catch{}
     const original=this.spec.bind(this);this._jOriginalSpec=original;this.spec=key=>this.jSpec(key)||original(key);
-    Object.assign(this.state,this.jProjection()); this.state.conv="mobe";this.state.m="main";this.state.order=[];this.state.threads.mobe=[...window.firstRun.messages];
+    Object.assign(this.state,this.jProjection()); this.state.conv="mobe";this.state.m="main";this.state.order=this.state.order.filter(id=>id==='handoff'||id===this.jPeer()||window.firstRun.getAgent(id));this.state.threads.mobe=[...window.firstRun.messages];Object.assign(this.state,window.firstRun.withAgents(this.state));
+    const invitation=new URLSearchParams(location.search).get('invite');
+    if(this._jRole==='zhou'&&invitation&&!this._j.orgMembers.includes('zhou')){
+      Object.assign(this.state,{pop:'orgDialog',orgMode:'join',orgName:invitation});
+    }
+  }
+  firstGuideKey() {return 'mobe-first-conversation-guide-v1:'+location.pathname+':'+this._jRole;}
+  firstGuideRead() {try {const d=JSON.parse(localStorage.getItem(this.firstGuideKey())||'{}');return {closed:d.closed===true,page:['org','invite','group'].includes(d.page)?d.page:'org'};}catch{return {closed:false,page:'org'};}}
+  firstGuideWrite(value) {try {localStorage.setItem(this.firstGuideKey(),JSON.stringify(value));this.setState({firstGuideVersion:(this.state.firstGuideVersion||0)+1});}catch {this.flash('引导设置未能保存，请重试。');}}
+  firstGuideVals(v) {
+    const d=this._j,role=this._jRole,stored=this.firstGuideRead(),joined=!!d.org&&d.orgMembers.includes(role),admin=this.jAdmin();
+    const openOrg=()=>this.setState({detail:null,pop:'orgDialog',orgMode:role==='alice'?'create':'join',orgName:''});
+    const missingAgent=(window.firstRun.agents||[]).some(agent=>!d.members.includes(agent.id));
+    const steps=[];
+    if(!joined)steps.push({id:'org',text:'加入或创建组织，和同事一起协作。',label:'加入或创建组织',action:openOrg});
+    if(joined&&admin&&!d.orgMembers.some(id=>id!==role))steps.push({id:'invite',text:joined?'邀请同事加入组织，一起协作。':'先加入组织，再邀请同事一起协作。',label:joined?'邀请同事':'加入或创建组织',action:joined?()=>this.jAction('invite'):openOrg});
+    if((!joined&&role==='alice')||joined&&admin&&(!d.group||!d.members.includes(role)||missingAgent))steps.push({id:'group',text:!joined?'先选群成员，再创建组织开始讨论。':d.group?'把专属 Agent 加到群聊，一起讨论。':'创建群聊，把专属 Agent 带进讨论。',label:d.group&&joined?'添加到群聊':'创建群聊',action:d.group&&joined?()=>this.jOpenMemberPicker():()=>this.setState({detail:'act:newGroup',pop:null})});
+    const index=Math.max(0,steps.findIndex(x=>x.id===stored.page)),step=steps[index];
+    v.firstGuideVisible=!stored.closed&&!!step;v.firstGuideText=step?.text||'';v.firstGuideLabel=step?.label||'';v.firstGuideAction=step?.action||(()=>{});v.firstGuidePosition=steps.length?(index+1)+' / '+steps.length:'';v.firstGuidePaging=steps.length>1;
+    const move=offset=>this.firstGuideWrite({closed:false,page:steps[(index+offset+steps.length)%steps.length].id});
+    v.firstGuidePrevious=()=>move(-1);v.firstGuideNext=()=>move(1);v.firstGuideClose=()=>this.firstGuideWrite({closed:true,page:step?.id||'org'});
   }
   jPref(k,value) {const prefs=Object.assign({},this.state.prefs,{[k]:value});try{localStorage.setItem(this._jDraftKey,JSON.stringify(Object.fromEntries(Object.entries(prefs).filter(([key])=>key.startsWith('ng:')))));}catch{this.flash('建群选择未能保存。请保留当前页面。');}this.setState({prefs});}
   jContinueOrg() {this.jPref('ng:pendingOrg',true);this.setState({detail:null,pop:'orgDialog',orgMode:this._jRole==='alice'?'create':'join',orgName:''});}
   jRead() {try {return JSON.parse(localStorage.getItem(this._jKey))||{v:1,org:null,group:null,orgMembers:[],members:[],messages:[],records:[],deliveries:[],invite:null,request:null};}catch{return {v:1,org:null,group:null,orgMembers:[],members:[],messages:[],records:[],deliveries:[],invite:null,request:null};}}
   jPeer(){const d=this._j,a=d.orgArrivals?.zhou;return d.org&&a?.orgId===d.org.id&&d.orgMembers.includes('zhou')&&d.orgMembers.includes(this._jRole)?(this._jRole==='alice'?'zhou':'alice'):null;}
+  jCleanAgent(a) {
+    if(!a||typeof a.id!=='string'||!a.id.startsWith('first-agent-')||!['alice','zhou'].includes(a.ownerId)||typeof a.name!=='string'||!a.name.trim())return null;
+    return {id:a.id,name:a.name,kind:'agent',ownerId:a.ownerId,cell:typeof a.cell==='string'?a.cell:'oval-amber',role:(a.ownerId==='zhou'?'小周':'Alice')+' 的 Agent'};
+  }
+  jPublicAgents(){return (window.firstRun.publicAgents||[]).map(a=>this.jCleanAgent(a)).filter(a=>a&&a.ownerId===this._jRole);}
+  jStoreAgents(d,ids){const own=this.jPublicAgents();d.agentMembers=Object.assign({},d.agentMembers);for(const id of ids){const a=own.find(x=>x.id===id);if(a)d.agentMembers[id]=a;}}
+  jMemberDefs(){
+    const d=this._j,defs=[['alice','Alice','联系人','组织创建者'],['zhou','小周','联系人',d.orgMembers.includes('zhou')?'组织成员':'尚未加入组织'],['research','Research','Alice 的 Agent','Alice 的 MacBook'],['mobe','mobe','Alice 的 Agent','Alice 的 MacBook'],['code','Code','小周的 Agent','需小周申请、Alice 批准']];
+    const agents=new Map(this.jPublicAgents().map(a=>[a.id,a]));for(const id of d.members){const a=this.jCleanAgent(d.agentMembers?.[id]);if(a)agents.set(id,a);}
+    for(const a of agents.values())defs.push([a.id,a.name,a.role,'群内按本次请求回复']);return defs;
+  }
+  jAgentAnswer(name,request){
+    const text=request.replace('@'+name,'').trim();
+    if(/行李|背包|海边|出行/.test(text))return '行李清单：换洗衣物、洗漱用品、充电线、钥匙和证件。'+(/海边/.test(text)?'去海边再带防晒用品和拖鞋。':'出发前按天气补充雨具。');
+    const tasks=text.split(/[，,、；;。\n]|和/).map(t=>t.trim().replace(/^(?:帮我|请)(?:把)?/,'' )).filter(t=>t&&/订|整理|还书|买菜|洗衣|提交|发送|确认|准备|完成|预约|打扫|复核|写|采购|开会/.test(t));
+    return tasks.length?'待办清单：\n'+tasks.map((t,i)=>(i+1)+'. '+t).join('\n'):'针对“'+text.slice(0,160)+'”，先明确交付内容和时间，再拆成可执行步骤。可以继续补充条件。';
+  }
+  jMentioned(text,name){let pos=text.indexOf('@'+name);while(pos>=0){const before=text[pos-1]||'',after=text[pos+name.length+1]||'';if((!before||/[\s，,。；;：:（(]/.test(before))&&(!after||/[\s，,。！？!?；;：:）)]/.test(after)))return true;pos=text.indexOf('@'+name,pos+1);}return false;}
   jProjection(preserve=false) {
     const d=this._j,role=this._jRole,member=d.members.includes(role),orgMember=d.orgMembers.includes(role),E=JSON.parse(JSON.stringify(ENT));
     E.alice=Object.assign({},E.me,{name:'Alice',role:'组织创建者'});E.zhou=Object.assign({},E.zhou,{name:'小周'});E.me=Object.assign({},E[role==='alice'?'alice':'zhou']);
     E.research=Object.assign({},E.research,{ownerId:'alice',role:'Alice 的 Agent · Alice 的 MacBook',device:'Alice 的 MacBook',agentId:'research-alice'});
     E.code=Object.assign({},E.code,{ownerId:'zhou',role:'小周的 Agent · 小周的 Mac mini',device:'小周的 Mac mini',agentId:'code-zhou'});
     if(E.design)E.design.members=[];
+    if(member)for(const id of d.members){const a=this.jCleanAgent(d.agentMembers?.[id]);if(a)E[id]=a;}
     E.handoff={name:d.group?.name||'设计评审群',kind:'group',cell:ENT.design.cell,members:member?d.members.map(k=>k===role?'me':k):[]};
     const th={};Object.keys(E).forEach(k=>th[k]=[]);
-    th.mobe=[{id:'j7-intro',from:'mobe',text:'原型演示 · 本机模拟。Q1 最小上下文、Q3 管理员批准均为演示提案。先加入或创建组织，再创建群聊。'}];
-    if(!orgMember&&role==='zhou'&&d.org)th.mobe.push({id:'j7-wait',from:'mobe',text:'Alice 邀请小周加入 '+d.org.name+'。请在组织入口确认加入；加入组织不会自动入群。'});
-    if(orgMember&&!member&&d.group)th.mobe.push({id:'j7-group-wait',from:'mobe',text:'已加入 '+d.org.name+'。等待 Alice 把小周添加到群聊。'});
+    th.mobe=[...window.firstRun.messages];
     if(member)th.handoff=d.messages.map(m=>({id:m.id,from:m.author===role?'me':m.author,text:m.text,quote:m.quoteId?{conv:'handoff',id:m.quoteId}:null,jAuthor:m.author,agentId:m.agentId}));
     const peer=this.jPeer();if(peer)th[peer]=(d.directMessages||[]).filter(m=>(m.author===role&&m.to===peer)||(m.author===peer&&m.to===role)).map(m=>({id:m.id,from:m.author===role?'me':m.author,text:m.text}));
-    const own=role==='alice'?'research':'code',order=(peer?[peer]:[]).concat(member?['handoff',own]:[own]),allowed=['mobe'].concat(order),conv=preserve&&allowed.includes(this.state.conv)?this.state.conv:member?'handoff':'mobe';
-    return {ents:E,threads:th,org:orgMember?d.org.name:null,posts:[],order,unread:{},times:{},conv,view:preserve?this.state.view:'chat',m:preserve?this.state.m:'main',typing:null,dec8Unread:{},dec8Read:{},dec8Received:{},dec8Published:{}};
+    const own=role==='alice'?'research':'code',order=(peer?[peer]:[]).concat(member?['handoff',own]:[own]),allowed=['mobe'].concat(order,window.firstRun.agents.map(a=>a.id)),conv=preserve&&allowed.includes(this.state.conv)?this.state.conv:member?'handoff':'mobe';
+    return window.firstRun.withAgents({ents:E,threads:th,org:orgMember?d.org.name:null,posts:[],order,unread:{},times:{},conv,view:preserve?this.state.view:'chat',m:preserve?this.state.m:'main',typing:null,dec8Unread:{},dec8Read:{},dec8Received:{},dec8Published:{}});
   }
   jMount() {
     this._jChanged=()=>{const next=this.jRead();if(JSON.stringify(next)!==JSON.stringify(this._j)){const newlyInGroup=!this._j.members.includes(this._jRole)&&next.members.includes(this._jRole);this._j=next;this.setState(this.jProjection(!newlyInGroup));}};
@@ -1990,8 +2065,9 @@ class Component extends DCLogic {
   }
   jAdmin() {return this._jRole==='alice'&&this._j.org?.owner==='alice';}
   jSpec(key) {
+    if(key==='act:firstAgent'||key==='act:newAgent')return window.firstRun.agentSpec(this);
     const d=this._j,s=this.state,role=this._jRole,info=(l,v)=>({kind:'info',l,v}),go=(l,v,fn)=>({kind:'go',l,v,fn}),input=(k,l,value)=>({kind:'inp',l,value:s.prefs[k]??value,fn:ev=>this.jPref(k,ev.target.value)}),open=detail=>this.setState({detail,pop:null,panel:false});
-    const names={mobe:'mobe · Alice 的 Agent',alice:'Alice',zhou:'小周',research:'Research · Alice 的 Agent',code:'Code · 小周的 Agent'};
+    const names=Object.fromEntries(this.jMemberDefs().map(([id,name])=>[id,name]));
     const props=k=>[info('所有者',['research','mobe'].includes(k)?'Alice':'小周'),info('运行设备',['research','mobe'].includes(k)?'Alice 的 MacBook':'小周的 Mac mini'),info('Agent 标识',k==='mobe'?'mobe-alice':k==='research'?'research-alice':'code-zhou')];
     if(key==='用户设置'){const original=this._jOriginalSpec(key);return Object.assign({},original,{actions:(original.actions||[]).concat([{label:'重置本机演示',fn:()=>open('j:reset')}])});}
     if(key==='j:org'||key==='act:editOrg')return {title:d.org?.name||'组织',note:'原型演示 · 本机模拟。组织成员与群成员分别确认。',blocks:[{head:'组织成员',rows:d.orgMembers.map(k=>info(names[k],k==='alice'?'创建者':'成员'))}],actions:this.jAdmin()?[{label:'邀请小周加入组织',fn:()=>this.jAction('invite')},...(d.group?[]:[{label:'新建群聊',fn:()=>open('act:newGroup')}])]:[{label:'返回对话',fn:()=>this.setState({detail:null})}]};
@@ -2003,7 +2079,7 @@ class Component extends DCLogic {
     if(key==='act:addMembers')return {title:'添加群成员',blocks:[],actions:[]};
     if(key==='act:editGroup'||key==='j:members')return {title:'群成员',note:'Q1 仅传所选回答和本次请求；Q3 由管理员批准 Agent 入群。两项均为演示提案。',blocks:[{head:'成员与 Agent',rows:d.members.map(k=>go(names[k],k==='alice'?'管理员':k==='zhou'?'成员':k==='research'?'Alice 的 MacBook':'小周的 Mac mini',()=>open('j:profile:'+k)))},{head:'添加记录',rows:d.records.map((r,i)=>info(String(i+1),r))}],actions:[...(role==='zhou'&&!d.members.includes('code')?[{label:'申请带入 Code',fn:()=>open('j:request')}]:[]),...(this.jAdmin()&&d.request?.status==='pending'?[{label:'批准 Code 入群',fn:()=>this.jAction('approve-code')}]:[])]};
     if(key==='j:request')return {title:'申请带入 Code',note:'Q3 管理员批准（演示提案）。不会自动开放入群前全部历史。',blocks:[{rows:props('code').concat([info('申请人','小周'),info('批准人','Alice'),info('状态',d.request?.status==='approved'?'已批准':d.request?'等待批准':'尚未申请')])}],actions:role==='zhou'&&d.members.includes('zhou')&&!d.members.includes('code')?[{label:'提交申请',fn:()=>this.jAction('request-code')}]:[]};
-    if(key?.startsWith('j:profile:')) {const k=key.split(':')[2];return {title:names[k],note:'本机规则模拟，未连接实际设备。',blocks:[{rows:['research','code','mobe'].includes(k)?props(k):[info('身份',k==='alice'?'管理员':'成员')]}],actions:[]};}
+    if(key?.startsWith('j:profile:')) {const k=key.split(':')[2];return {title:names[k],note:'本机规则模拟，未连接实际设备。',blocks:[{rows:this.jCleanAgent(d.agentMembers?.[k])?[info('所有者',d.agentMembers[k].ownerId==='alice'?'Alice':'小周'),info('运行方式','群内按本次请求回复，不带入私聊')]:['research','code','mobe'].includes(k)?props(k):[info('身份',k==='alice'?'管理员':'成员')]}],actions:[]};}
     if(key==='j:reset')return {title:'重置本机演示',blocks:[{rows:[info('清除范围','本次组织、群、申请和模拟消息。')]}],actions:[{label:'确认重置',danger:true,fn:()=>{localStorage.removeItem(this._jKey);localStorage.removeItem(this._jDraftKey);this._j=this.jRead();this.jSave(this._j,{detail:null,pop:null,settingsPage:null,chatQuotes:{},draft:'',prefs:{}});}}]};
     return null;
   }
@@ -2017,10 +2093,10 @@ class Component extends DCLogic {
     if(!d.group||d.group.id!==this._jAddGroupId)return this.flash('群聊已变更，请重新打开成员选择。');
     const selected=Object.keys(this.state.prefs).filter(k=>k.startsWith('am:')&&this.state.prefs[k]===true).map(k=>k.slice(3));
     if(!selected.length)return this.flash('请选择要添加的成员。');
-    if(selected.some(k=>!['research','mobe','zhou'].includes(k)))return this.flash('其他所有者的 Agent 需要申请批准。');
+    if(selected.some(k=>!['research','mobe','zhou'].concat(this.jPublicAgents().map(a=>a.id)).includes(k)))return this.flash('其他所有者的 Agent 需要申请批准。');
     if(selected.includes('zhou')&&!d.orgMembers.includes('zhou'))return this.flash('小周尚未加入组织。');
-    const fresh=selected.filter(k=>!d.members.includes(k));
-    fresh.forEach(k=>{d.members.push(k);d.records.push('Alice 把 '+(k==='zhou'?'小周':k==='research'?'Research · Alice 的 Agent':'mobe · Alice 的 Agent')+' 添加到 '+d.group.name);});
+    const fresh=selected.filter(k=>!d.members.includes(k)),names=Object.fromEntries(this.jMemberDefs().map(([id,name])=>[id,name]));this.jStoreAgents(d,fresh);
+    fresh.forEach(k=>{d.members.push(k);d.records.push('Alice 把 '+names[k]+' 添加到 '+d.group.name);});
     const prefs=Object.fromEntries(Object.entries(this.state.prefs).filter(([key])=>!key.startsWith('am:')));
     if(this.jSave(d,{detail:null,pop:null,panel:false,conv:'handoff',view:'chat',m:'main',prefs})){this._jAddGroupId=null;this.flash(fresh.length?'已添加 '+fresh.length+' 位成员。':'所选成员已在群内。');}
   }
@@ -2036,14 +2112,20 @@ class Component extends DCLogic {
   }
   jCreateOrg() {
     this._j=this.jRead();const d=structuredClone(this._j),role=this._jRole;
+    if(role==='alice'&&this.state.orgMode==='join'){
+      const entry=this.state.orgName.trim();let token=entry;
+      try {const url=new URL(entry);if(url.origin!==location.origin||url.pathname!==location.pathname)return this.flash('请使用当前原型发出的有效组织邀请。');token=url.searchParams.get('invite')||'';}catch{}
+      if(!d.org||!d.invite||token!==d.invite)return this.flash('邀请码无效，请使用有效的组织邀请。');
+      const url=new URL(this.jInviteURL());location.href=url.href;return;
+    }
     if(role==='zhou'){const entry=this.state.orgName.trim();let token=entry;try{token=new URL(entry).searchParams.get('invite')||'';}catch{}if(!d.org||!d.invite||token!==d.invite)return this.flash('请使用 Alice 发出的有效组织邀请。');if(!d.orgMembers.includes('zhou')){d.orgMembers.push('zhou');d.records.push('小周接受组织邀请，加入 '+d.org.name);}if(d.orgArrivals?.zhou?.orgId!==d.org.id)d.orgArrivals=Object.assign({},d.orgArrivals,{zhou:{id:'org-join-'+crypto.randomUUID(),orgId:d.org.id,memberId:'zhou'}});return this.jSave(d,{pop:null,detail:null});}
     if(d.org)return this.flash('组织已创建。');const name=this.state.orgName.trim();if(!name)return this.flash('请填写组织名称。');d.org={id:'org-'+crypto.randomUUID(),name,owner:'alice'};d.orgMembers=['alice'];this.jSave(d,{pop:null,detail:this.state.prefs['ng:pendingOrg']?'act:newGroup':null});
   }
   jCreateGroup() {
     if(!this.jAdmin())return this.flash('请先创建组织。');if(this._j.group){this.setState({detail:null,conv:'handoff',m:'main'});return;}
     const p=this.state.prefs,name=String(p['ng:name']??'设计评审群').trim(),selected=k=>p['ng:'+k]!==undefined?!!p['ng:'+k]:false;
-    if(!name)return this.flash('请填写群聊名称。');const mem=['research','mobe','zhou'].filter(selected);if(!mem.length)return this.flash('请选择至少一位联系人或 Agent。');if(mem.includes('zhou')&&!this._j.orgMembers.includes('zhou'))return this.flash('小周尚未加入组织。请先发送组织邀请。');
-    const d=structuredClone(this._j);d.group={id:'group-'+crypto.randomUUID(),name};d.members=['alice'].concat(mem);d.records.push('Alice 创建 '+name+'，添加：'+mem.map(k=>k==='research'?'Research · Alice 的 Agent':k==='mobe'?'mobe · Alice 的 Agent':'小周').join('、'));
+    if(!name)return this.flash('请填写群聊名称。');const mem=['research','mobe','zhou'].concat(this.jPublicAgents().map(a=>a.id)).filter(selected);if(!mem.length)return this.flash('请选择至少一位联系人或 Agent。');if(mem.includes('zhou')&&!this._j.orgMembers.includes('zhou'))return this.flash('小周尚未加入组织。请先发送组织邀请。');
+    const d=structuredClone(this._j),names=Object.fromEntries(this.jMemberDefs().map(([id,name])=>[id,name]));this.jStoreAgents(d,mem);d.group={id:'group-'+crypto.randomUUID(),name};d.members=['alice'].concat(mem);d.records.push('Alice 创建 '+name+'，添加：'+mem.map(k=>names[k]).join('、'));
     if(this.jSave(d,{detail:null,pop:null,panel:false})){localStorage.removeItem(this._jDraftKey);this.setState({prefs:Object.fromEntries(Object.entries(p).filter(([key])=>!key.startsWith('ng:')))});}
   }
   jSay(id,text,context) {
@@ -2057,15 +2139,16 @@ class Component extends DCLogic {
     const q={id:'msg-'+crypto.randomUUID(),author:role,text:t,quoteId:source?.id};d.messages.push(q);
     if(/@Research\b/i.test(t)){const only=/只允许内存|仅.*内存|不能.*持久|不要.*数据库/.test(t),vector=/向量|检索|RAG/i.test(t);d.messages.push({id:'msg-'+crypto.randomUUID(),author:'research',agentId:'research-alice',requestId:q.id,text:only?'方案：只使用进程内 Map 保存各 Agent 的 memory；共享 blackboard 也放内存。重启后会丢失，不引入数据库。':vector?'方案：各 Agent 保留独立记忆，共享 blackboard 保存引用索引，并增加向量检索。先验证召回率。':/memory|记忆|架构/i.test(t)?'方案：各 Agent 保留自己的 memory，通过共享 blackboard 交换结果。小团队先用 Postgres 一张表，记录来源、版本和更新时间。':'针对“'+t.replace(/@Research\s*/g,'')+'”：先明确目标和约束，再拆分验证步骤；共享 blackboard 记录交付结果。未指定存储条件，先比较持久化与内存方案。'});}
     if(/@Code\b/i.test(t)){const reply={id:'msg-'+crypto.randomUUID(),author:'code',agentId:'code-zhou',requestId:q.id,quoteId:source.id,text:/只使用进程内/.test(source.text)?'只需进程内 Map 和内存 blackboard，模拟估算 1 天。无需数据库迁移，但要验证重启丢失和并发更新。':/向量/.test(source.text)?'方案包含向量检索与召回验证，模拟估算 4 天。索引、检索测试比单表方案多 2 天。':/Postgres/.test(source.text)?'共享 blackboard 用 Postgres 一张表，模拟估算 2 天。包含表结构、来源版本字段与并发更新测试。':'原回答没有明确存储条件，暂不能给工期。请先确认方案约束。'};d.messages.push(reply);d.deliveries.push({id:crypto.randomUUID(),agentId:'code-zhou',ownerId:'zhou',deviceId:'zhou-mini',context:[{id:source.id,text:source.text}],request:{id:q.id,text:t},resultId:reply.id});}
+    for(const agentId of d.members){const a=this.jCleanAgent(d.agentMembers?.[agentId]);if(a&&this.jMentioned(t,a.name))d.messages.push({id:'msg-'+crypto.randomUUID(),author:a.id,agentId:a.id,requestId:q.id,text:this.jAgentAnswer(a.name,t)});}
     if(!this.jSave(d,{draft:'',chatQuotes:{},panel:false}))return null;setTimeout(()=>{const n=document.querySelector('[data-feed-scroll]');if(n)n.scrollTop=n.scrollHeight;},40);return q;
   }
   renderVals(){const v=this.jBaseRenderVals(),d=this._j,role=this._jRole,s=this.state;v.meName=role==='alice'?'Alice':'小周';v.meSub=role==='alice'?'组织创建者 · 本机模拟':'组织成员 · 本机模拟';
     v.newGroup=()=>this.setState({detail:'act:newGroup',pop:null});v.addMembers=()=>this.jOpenMemberPicker();v.editCell=()=>this.setState({detail:s.ents[s.conv].kind==='group'?'j:members':'j:profile:'+s.conv,panel:false});v.manageOrg=()=>this.setState({detail:'j:org',pop:null});v.openOrgPage=v.manageOrg;v.invite=()=>this.jAction('invite');
-    v.otherRows=(s.ents[s.conv]?.kind==='group'?d.members:[]).map(k=>({hasWho:false,l:k==='mobe'?'mobe · Alice 的 Agent':k==='research'?'Research · Alice 的 Agent':k==='code'?'Code · 小周的 Agent':k==='alice'?'Alice':'小周',v:k==='research'?'Alice 的 MacBook':k==='code'?'小周的 Mac mini':k==='alice'?'管理员':'成员'}));
+    v.otherRows=(s.ents[s.conv]?.kind==='group'?d.members:[]).map(k=>({hasWho:false,l:s.ents[k]?.name||k,v:k==='alice'?'管理员':s.ents[k]?.kind==='agent'?(s.ents[k].ownerId==='zhou'?'小周':'Alice')+' 的 Agent':'成员'}));
     v.jPickerVisible=s.detail==='act:newGroup'&&!d.group;
     if(v.jPickerVisible){
       const selected=k=>!!s.prefs['ng:'+k],query=String(s.prefs['ng:query']||'').trim().toLowerCase();
-      const all=[['zhou','小周','联系人',d.orgMembers.includes('zhou')?'组织成员':'尚未加入组织',!d.orgMembers.includes('zhou')],['research','Research','Alice 的 Agent','Alice 的 MacBook',role!=='alice'],['mobe','mobe','Alice 的 Agent','Alice 的 MacBook',role!=='alice'],['code','Code','小周的 Agent','需小周申请、Alice 批准',true]].map(([id,name,type,sub,disabled])=>({id,name,type,sub,disabled,checked:selected(id),label:id==='zhou'?name:name+' · '+type,who:who(id,36,s.ents),change:()=>{if(!disabled)this.jPref('ng:'+id,!selected(id));},remove:()=>this.jPref('ng:'+id,false),removeLabel:'移除 '+name}));
+      const all=this.jMemberDefs().filter(([id])=>id!=='alice').map(([id,name,type,sub])=>[id,name,type,sub,id==='zhou'?!d.orgMembers.includes('zhou'):id==='code'||role!=='alice']).map(([id,name,type,sub,disabled])=>({id,name,type,sub,disabled,checked:selected(id),label:id==='zhou'?name:name+' · '+type,who:who(id,36,s.ents),change:()=>{if(!disabled)this.jPref('ng:'+id,!selected(id));},remove:()=>this.jPref('ng:'+id,false),removeLabel:'移除 '+name}));
       v.jCandidates=all.filter(x=>(x.name+' '+x.type+' '+x.sub).toLowerCase().includes(query));v.jNoCandidates=!v.jCandidates.length;v.jSelected=all.filter(x=>x.checked);v.jCount='已选 '+v.jSelected.length+' 位';v.jEmpty=!v.jSelected.length;
       v.jName=s.prefs['ng:name']??'设计评审群';v.jNameChange=ev=>this.jPref('ng:name',ev.target.value);v.jQuery=s.prefs['ng:query']||'';v.jSearch=ev=>this.jPref('ng:query',ev.target.value);
       v.jPrimary=!d.org?(role==='alice'?'先创建组织':'先加入组织'):'创建群聊';v.jSubmit=()=>!d.org?this.jContinueOrg():this.jCreateGroup();v.jDisabled=!!d.org&&(!this.jAdmin()||!v.jSelected.length||v.jSelected.some(x=>x.disabled)||!String(v.jName).trim());v.jCancel=()=>{localStorage.removeItem(this._jDraftKey);this.setState({detail:null,prefs:Object.fromEntries(Object.entries(this.state.prefs).filter(([key])=>!key.startsWith('ng:')))});};v.showBlocks=false;
@@ -2073,12 +2156,18 @@ class Component extends DCLogic {
     v.jCreatePicker=v.jPickerVisible;v.jSelectedNote='创建者 Alice 自动加入。';v.jAddPicker=s.detail==='act:addMembers'&&!!d.group&&d.members.includes(role);
     if(v.jAddPicker){
       const selected=k=>!!s.prefs['am:'+k],query=String(s.prefs['am:query']||'').trim().toLowerCase(),admin=this.jAdmin();
-      const defs=[['alice','Alice','联系人','组织创建者'],['zhou','小周','联系人',d.orgMembers.includes('zhou')?'组织成员':'尚未加入组织'],['research','Research','Alice 的 Agent','Alice 的 MacBook'],['mobe','mobe','Alice 的 Agent','Alice 的 MacBook'],['code','Code','小周的 Agent','需小周申请、Alice 批准']];
+      const defs=this.jMemberDefs();
       const all=defs.map(([id,name,type,meta])=>{const existing=d.members.includes(id),disabled=existing||!admin||id==='code'||id==='alice'||(id==='zhou'&&!d.orgMembers.includes('zhou')),sub=existing?'已在群 · '+meta:!admin&&id!=='code'?'仅管理员可添加 · '+meta:meta;return {id,name,type,sub,disabled,checked:existing||selected(id),label:id==='alice'||id==='zhou'?name:name+' · '+type,who:who(id,36,s.ents),change:()=>{if(!disabled)this.setState({prefs:Object.assign({},this.state.prefs,{['am:'+id]:!selected(id)})});},remove:()=>this.setState({prefs:Object.assign({},this.state.prefs,{['am:'+id]:false})}),removeLabel:'移除 '+name};});
       v.jCandidates=all.filter(x=>(x.name+' '+x.type+' '+x.sub).toLowerCase().includes(query));v.jNoCandidates=!v.jCandidates.length;v.jSelected=all.filter(x=>selected(x.id)&&!x.disabled);v.jCount='已选 '+v.jSelected.length+' 位';v.jEmpty=!v.jSelected.length;v.jGroupName=d.group.name;v.jSelectedNote='确定后添加到当前群聊。';v.jQuery=s.prefs['am:query']||'';v.jSearch=ev=>this.setState({prefs:Object.assign({},this.state.prefs,{'am:query':ev.target.value})});v.jPrimary='确定';v.jSubmit=()=>this.jConfirmMembers();v.jDisabled=!admin||!v.jSelected.length;
       v.jCancel=()=>{this._jAddGroupId=null;this.setState({detail:null,panel:false,prefs:Object.fromEntries(Object.entries(this.state.prefs).filter(([key])=>!key.startsWith('am:')))});};v.jManage=()=>this.setState({detail:'j:members',panel:false});v.jPickerVisible=true;v.showBlocks=false;
     }
-    v.suggestions=this.state.conv==='mobe'?window.firstRun.starters.map(item=>({text:item.label,pick:()=>this.setState({draft:item.prompt})})):[];return v;
+    v.createAgent=()=>window.firstRun.openAgentDraft(this);
+    v.msgs=v.msgs.map(msg=>{const hint=this.state.conv==='mobe'&&window.firstRun.hintFor(msg.id);return {...msg,showFirstAgentHint:!!hint,firstAgentLabel:hint?.kind==='todo'?'创建待办助手':'创建行李助手',openFirstAgent:()=>window.firstRun.openAgentDraft(this,hint?.kind),dismissFirstAgent:()=>window.firstRun.dismissAgentHint(this)};});
+    v.suggestions=this.state.conv==='mobe'?window.firstRun.starters.map(item=>({text:item.label,pick:()=>this.setState({draft:item.prompt})})):[];this.firstGuideVals(v);
+    if(role==='zhou'&&s.pop==='orgDialog'&&s.orgMode==='join'&&d.invite&&s.orgName===d.invite&&d.org){
+      v.orgSubmitLabel='加入 '+d.org.name;v.orgModes=[];
+    }
+    return v;
   }
 
   createGroup(cands) {return this.jCreateGroup();}
@@ -2574,7 +2663,7 @@ class Component extends DCLogic {
   }
   reviseCancelJobs() { for (const job of Object.values(this._reviseJobs || {})) clearTimeout(job.timer); this._reviseJobs=Object.create(null); }
 
-  say(id, text, context) {if(id==='mobe')return window.firstRun.send(this,text,context);return this.jSay(id,text,context);}
+  say(id, text, context) {if(id==='mobe')return window.firstRun.send(this,text,context);if(window.firstRun.getAgent(id))return window.firstRun.sendAgent(this,id,text);return this.jSay(id,text,context);}
   unusedSay(id,text,context) {
     const kind = this.state.ents[id].kind;
     const sent = this.push(id, Object.assign(M('me', text), context || {})); this.setState({ typing: id });
@@ -4862,7 +4951,7 @@ button .sc-host[data-sc-name="Av"]{pointer-events:none}
     </sc-if>
   </div>
 
-  <div style="padding: 6px 12px 2px; font-size: 12px; color: var(--muted)">最近</div>
+  <div style="padding: 6px 12px 2px; font-size: 12px; color: var(--muted)">最近会话</div>
   <div style="display: flex; flex-direction: column; gap: 2px">
     <sc-for list="{{ convRows }}" as="c" hint-placeholder-count="5">
       <button type="button" class="hv" onClick="{{ c.pick }}" style="box-sizing: border-box; display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border-radius: 18px; text-align: left; {{ c.bg }}">
@@ -4878,6 +4967,20 @@ button .sc-host[data-sc-name="Av"]{pointer-events:none}
       </button>
     </sc-for>
   </div>
+
+
+  <sc-if value="{{ firstGuideVisible }}">
+    <section class="first-guide" aria-label="协作引导">
+      <button type="button" class="first-guide-close hv" aria-label="关闭引导" onClick="{{ firstGuideClose }}">×</button>
+      <p>{{ firstGuideText }}</p>
+      <button type="button" class="first-guide-action hv" onClick="{{ firstGuideAction }}">{{ firstGuideLabel }}</button>
+      <sc-if value="{{ firstGuidePaging }}"><div class="first-guide-pages">
+        <button type="button" class="hv" aria-label="上一张" onClick="{{ firstGuidePrevious }}">‹</button>
+        <span>{{ firstGuidePosition }}</span>
+        <button type="button" class="hv" aria-label="下一张" onClick="{{ firstGuideNext }}">›</button>
+      </div></sc-if>
+    </section>
+  </sc-if>
 
   <div style="margin-top: auto; padding-top: 12px; display: flex; align-items: center; gap: 10px">
     <button type="button" onClick="{{ openMe }}" aria-label="我的账号" style="position: relative; border-radius: 999px; box-shadow: 0 0 0 3px var(--side); display: inline-flex">
@@ -4940,6 +5043,7 @@ button .sc-host[data-sc-name="Av"]{pointer-events:none}
           </sc-if>
           <sc-if value="{{ msg.isMe }}"><button type="button" class="message-reply hv" onClick="{{ msg.reply }}" aria-label="{{ msg.replyLabel }}">回复</button></sc-if>
           <sc-if value="{{ msg.isOther }}"><button type="button" class="message-reply hv" onClick="{{ msg.reply }}" aria-label="{{ msg.replyLabel }}">回复</button></sc-if>
+          <sc-if value="{{ msg.showFirstAgentHint }}"><section aria-label="创建任务 Agent 提示" style="padding:12px 14px;border-radius:16px;background:var(--side);font-size:13px;margin:6px 0;max-width:480px"><p style="margin:0 0 8px">可以让一个专门的 Agent 继续整理这类任务。</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" onClick="{{ msg.openFirstAgent }}" style="padding:8px 14px;border-radius:999px;background:var(--inv);color:var(--on-inv)">{{ msg.firstAgentLabel }}</button><button type="button" onClick="{{ msg.dismissFirstAgent }}" style="padding:8px 12px;border-radius:999px">暂不创建</button></div></section></sc-if>
           </div>
         </sc-for>
         <sc-if value="{{ typing }}" hint-placeholder-val="{{ false }}">
@@ -5910,27 +6014,64 @@ class Component extends DCLogic {
     this._jKey='mobe-film7-native:v1:'+location.pathname;
     this._j=this.jRead();this._jDraftKey=this._jKey+':group-draft:'+this._jRole;try{Object.assign(this.state.prefs,JSON.parse(localStorage.getItem(this._jDraftKey)||'{}'));}catch{}
     const original=this.spec.bind(this);this._jOriginalSpec=original;this.spec=key=>this.jSpec(key)||original(key);
-    Object.assign(this.state,this.jProjection()); this.state.conv="mobe";this.state.m="main";this.state.order=[];this.state.threads.mobe=[...window.firstRun.messages];
+    Object.assign(this.state,this.jProjection()); this.state.conv="mobe";this.state.m="main";this.state.order=this.state.order.filter(id=>id==='handoff'||id===this.jPeer()||window.firstRun.getAgent(id));this.state.threads.mobe=[...window.firstRun.messages];Object.assign(this.state,window.firstRun.withAgents(this.state));
+    const invitation=new URLSearchParams(location.search).get('invite');
+    if(this._jRole==='zhou'&&invitation&&!this._j.orgMembers.includes('zhou')){
+      Object.assign(this.state,{pop:'orgDialog',orgMode:'join',orgName:invitation});
+    }
+  }
+  firstGuideKey() {return 'mobe-first-conversation-guide-v1:'+location.pathname+':'+this._jRole;}
+  firstGuideRead() {try {const d=JSON.parse(localStorage.getItem(this.firstGuideKey())||'{}');return {closed:d.closed===true,page:['org','invite','group'].includes(d.page)?d.page:'org'};}catch{return {closed:false,page:'org'};}}
+  firstGuideWrite(value) {try {localStorage.setItem(this.firstGuideKey(),JSON.stringify(value));this.setState({firstGuideVersion:(this.state.firstGuideVersion||0)+1});}catch {this.flash('引导设置未能保存，请重试。');}}
+  firstGuideVals(v) {
+    const d=this._j,role=this._jRole,stored=this.firstGuideRead(),joined=!!d.org&&d.orgMembers.includes(role),admin=this.jAdmin();
+    const openOrg=()=>this.setState({detail:null,pop:'orgDialog',orgMode:role==='alice'?'create':'join',orgName:''});
+    const missingAgent=(window.firstRun.agents||[]).some(agent=>!d.members.includes(agent.id));
+    const steps=[];
+    if(!joined)steps.push({id:'org',text:'加入或创建组织，和同事一起协作。',label:'加入或创建组织',action:openOrg});
+    if(joined&&admin&&!d.orgMembers.some(id=>id!==role))steps.push({id:'invite',text:joined?'邀请同事加入组织，一起协作。':'先加入组织，再邀请同事一起协作。',label:joined?'邀请同事':'加入或创建组织',action:joined?()=>this.jAction('invite'):openOrg});
+    if((!joined&&role==='alice')||joined&&admin&&(!d.group||!d.members.includes(role)||missingAgent))steps.push({id:'group',text:!joined?'先选群成员，再创建组织开始讨论。':d.group?'把专属 Agent 加到群聊，一起讨论。':'创建群聊，把专属 Agent 带进讨论。',label:d.group&&joined?'添加到群聊':'创建群聊',action:d.group&&joined?()=>this.jOpenMemberPicker():()=>this.setState({detail:'act:newGroup',pop:null})});
+    const index=Math.max(0,steps.findIndex(x=>x.id===stored.page)),step=steps[index];
+    v.firstGuideVisible=!stored.closed&&!!step;v.firstGuideText=step?.text||'';v.firstGuideLabel=step?.label||'';v.firstGuideAction=step?.action||(()=>{});v.firstGuidePosition=steps.length?(index+1)+' / '+steps.length:'';v.firstGuidePaging=steps.length>1;
+    const move=offset=>this.firstGuideWrite({closed:false,page:steps[(index+offset+steps.length)%steps.length].id});
+    v.firstGuidePrevious=()=>move(-1);v.firstGuideNext=()=>move(1);v.firstGuideClose=()=>this.firstGuideWrite({closed:true,page:step?.id||'org'});
   }
   jPref(k,value) {const prefs=Object.assign({},this.state.prefs,{[k]:value});try{localStorage.setItem(this._jDraftKey,JSON.stringify(Object.fromEntries(Object.entries(prefs).filter(([key])=>key.startsWith('ng:')))));}catch{this.flash('建群选择未能保存。请保留当前页面。');}this.setState({prefs});}
   jContinueOrg() {this.jPref('ng:pendingOrg',true);this.setState({detail:null,pop:'orgDialog',orgMode:this._jRole==='alice'?'create':'join',orgName:''});}
   jRead() {try {return JSON.parse(localStorage.getItem(this._jKey))||{v:1,org:null,group:null,orgMembers:[],members:[],messages:[],records:[],deliveries:[],invite:null,request:null};}catch{return {v:1,org:null,group:null,orgMembers:[],members:[],messages:[],records:[],deliveries:[],invite:null,request:null};}}
   jPeer(){const d=this._j,a=d.orgArrivals?.zhou;return d.org&&a?.orgId===d.org.id&&d.orgMembers.includes('zhou')&&d.orgMembers.includes(this._jRole)?(this._jRole==='alice'?'zhou':'alice'):null;}
+  jCleanAgent(a) {
+    if(!a||typeof a.id!=='string'||!a.id.startsWith('first-agent-')||!['alice','zhou'].includes(a.ownerId)||typeof a.name!=='string'||!a.name.trim())return null;
+    return {id:a.id,name:a.name,kind:'agent',ownerId:a.ownerId,cell:typeof a.cell==='string'?a.cell:'oval-amber',role:(a.ownerId==='zhou'?'小周':'Alice')+' 的 Agent'};
+  }
+  jPublicAgents(){return (window.firstRun.publicAgents||[]).map(a=>this.jCleanAgent(a)).filter(a=>a&&a.ownerId===this._jRole);}
+  jStoreAgents(d,ids){const own=this.jPublicAgents();d.agentMembers=Object.assign({},d.agentMembers);for(const id of ids){const a=own.find(x=>x.id===id);if(a)d.agentMembers[id]=a;}}
+  jMemberDefs(){
+    const d=this._j,defs=[['alice','Alice','联系人','组织创建者'],['zhou','小周','联系人',d.orgMembers.includes('zhou')?'组织成员':'尚未加入组织'],['research','Research','Alice 的 Agent','Alice 的 MacBook'],['mobe','mobe','Alice 的 Agent','Alice 的 MacBook'],['code','Code','小周的 Agent','需小周申请、Alice 批准']];
+    const agents=new Map(this.jPublicAgents().map(a=>[a.id,a]));for(const id of d.members){const a=this.jCleanAgent(d.agentMembers?.[id]);if(a)agents.set(id,a);}
+    for(const a of agents.values())defs.push([a.id,a.name,a.role,'群内按本次请求回复']);return defs;
+  }
+  jAgentAnswer(name,request){
+    const text=request.replace('@'+name,'').trim();
+    if(/行李|背包|海边|出行/.test(text))return '行李清单：换洗衣物、洗漱用品、充电线、钥匙和证件。'+(/海边/.test(text)?'去海边再带防晒用品和拖鞋。':'出发前按天气补充雨具。');
+    const tasks=text.split(/[，,、；;。\n]|和/).map(t=>t.trim().replace(/^(?:帮我|请)(?:把)?/,'' )).filter(t=>t&&/订|整理|还书|买菜|洗衣|提交|发送|确认|准备|完成|预约|打扫|复核|写|采购|开会/.test(t));
+    return tasks.length?'待办清单：\n'+tasks.map((t,i)=>(i+1)+'. '+t).join('\n'):'针对“'+text.slice(0,160)+'”，先明确交付内容和时间，再拆成可执行步骤。可以继续补充条件。';
+  }
+  jMentioned(text,name){let pos=text.indexOf('@'+name);while(pos>=0){const before=text[pos-1]||'',after=text[pos+name.length+1]||'';if((!before||/[\s，,。；;：:（(]/.test(before))&&(!after||/[\s，,。！？!?；;：:）)]/.test(after)))return true;pos=text.indexOf('@'+name,pos+1);}return false;}
   jProjection(preserve=false) {
     const d=this._j,role=this._jRole,member=d.members.includes(role),orgMember=d.orgMembers.includes(role),E=JSON.parse(JSON.stringify(ENT));
     E.alice=Object.assign({},E.me,{name:'Alice',role:'组织创建者'});E.zhou=Object.assign({},E.zhou,{name:'小周'});E.me=Object.assign({},E[role==='alice'?'alice':'zhou']);
     E.research=Object.assign({},E.research,{ownerId:'alice',role:'Alice 的 Agent · Alice 的 MacBook',device:'Alice 的 MacBook',agentId:'research-alice'});
     E.code=Object.assign({},E.code,{ownerId:'zhou',role:'小周的 Agent · 小周的 Mac mini',device:'小周的 Mac mini',agentId:'code-zhou'});
     if(E.design)E.design.members=[];
+    if(member)for(const id of d.members){const a=this.jCleanAgent(d.agentMembers?.[id]);if(a)E[id]=a;}
     E.handoff={name:d.group?.name||'设计评审群',kind:'group',cell:ENT.design.cell,members:member?d.members.map(k=>k===role?'me':k):[]};
     const th={};Object.keys(E).forEach(k=>th[k]=[]);
-    th.mobe=[{id:'j7-intro',from:'mobe',text:'原型演示 · 本机模拟。Q1 最小上下文、Q3 管理员批准均为演示提案。先加入或创建组织，再创建群聊。'}];
-    if(!orgMember&&role==='zhou'&&d.org)th.mobe.push({id:'j7-wait',from:'mobe',text:'Alice 邀请小周加入 '+d.org.name+'。请在组织入口确认加入；加入组织不会自动入群。'});
-    if(orgMember&&!member&&d.group)th.mobe.push({id:'j7-group-wait',from:'mobe',text:'已加入 '+d.org.name+'。等待 Alice 把小周添加到群聊。'});
+    th.mobe=[...window.firstRun.messages];
     if(member)th.handoff=d.messages.map(m=>({id:m.id,from:m.author===role?'me':m.author,text:m.text,quote:m.quoteId?{conv:'handoff',id:m.quoteId}:null,jAuthor:m.author,agentId:m.agentId}));
     const peer=this.jPeer();if(peer)th[peer]=(d.directMessages||[]).filter(m=>(m.author===role&&m.to===peer)||(m.author===peer&&m.to===role)).map(m=>({id:m.id,from:m.author===role?'me':m.author,text:m.text}));
-    const own=role==='alice'?'research':'code',order=(peer?[peer]:[]).concat(member?['handoff',own]:[own]),allowed=['mobe'].concat(order),conv=preserve&&allowed.includes(this.state.conv)?this.state.conv:member?'handoff':'mobe';
-    return {ents:E,threads:th,org:orgMember?d.org.name:null,posts:[],order,unread:{},times:{},conv,view:preserve?this.state.view:'chat',m:preserve?this.state.m:'main',typing:null,dec8Unread:{},dec8Read:{},dec8Received:{},dec8Published:{}};
+    const own=role==='alice'?'research':'code',order=(peer?[peer]:[]).concat(member?['handoff',own]:[own]),allowed=['mobe'].concat(order,window.firstRun.agents.map(a=>a.id)),conv=preserve&&allowed.includes(this.state.conv)?this.state.conv:member?'handoff':'mobe';
+    return window.firstRun.withAgents({ents:E,threads:th,org:orgMember?d.org.name:null,posts:[],order,unread:{},times:{},conv,view:preserve?this.state.view:'chat',m:preserve?this.state.m:'main',typing:null,dec8Unread:{},dec8Read:{},dec8Received:{},dec8Published:{}});
   }
   jMount() {
     this._jChanged=()=>{const next=this.jRead();if(JSON.stringify(next)!==JSON.stringify(this._j)){const newlyInGroup=!this._j.members.includes(this._jRole)&&next.members.includes(this._jRole);this._j=next;this.setState(this.jProjection(!newlyInGroup));}};
@@ -5943,8 +6084,9 @@ class Component extends DCLogic {
   }
   jAdmin() {return this._jRole==='alice'&&this._j.org?.owner==='alice';}
   jSpec(key) {
+    if(key==='act:firstAgent'||key==='act:newAgent')return window.firstRun.agentSpec(this);
     const d=this._j,s=this.state,role=this._jRole,info=(l,v)=>({kind:'info',l,v}),go=(l,v,fn)=>({kind:'go',l,v,fn}),input=(k,l,value)=>({kind:'inp',l,value:s.prefs[k]??value,fn:ev=>this.jPref(k,ev.target.value)}),open=detail=>this.setState({detail,pop:null,panel:false});
-    const names={mobe:'mobe · Alice 的 Agent',alice:'Alice',zhou:'小周',research:'Research · Alice 的 Agent',code:'Code · 小周的 Agent'};
+    const names=Object.fromEntries(this.jMemberDefs().map(([id,name])=>[id,name]));
     const props=k=>[info('所有者',['research','mobe'].includes(k)?'Alice':'小周'),info('运行设备',['research','mobe'].includes(k)?'Alice 的 MacBook':'小周的 Mac mini'),info('Agent 标识',k==='mobe'?'mobe-alice':k==='research'?'research-alice':'code-zhou')];
     if(key==='用户设置'){const original=this._jOriginalSpec(key);return Object.assign({},original,{actions:(original.actions||[]).concat([{label:'重置本机演示',fn:()=>open('j:reset')}])});}
     if(key==='j:org'||key==='act:editOrg')return {title:d.org?.name||'组织',note:'原型演示 · 本机模拟。组织成员与群成员分别确认。',blocks:[{head:'组织成员',rows:d.orgMembers.map(k=>info(names[k],k==='alice'?'创建者':'成员'))}],actions:this.jAdmin()?[{label:'邀请小周加入组织',fn:()=>this.jAction('invite')},...(d.group?[]:[{label:'新建群聊',fn:()=>open('act:newGroup')}])]:[{label:'返回对话',fn:()=>this.setState({detail:null})}]};
@@ -5956,7 +6098,7 @@ class Component extends DCLogic {
     if(key==='act:addMembers')return {title:'添加群成员',blocks:[],actions:[]};
     if(key==='act:editGroup'||key==='j:members')return {title:'群成员',note:'Q1 仅传所选回答和本次请求；Q3 由管理员批准 Agent 入群。两项均为演示提案。',blocks:[{head:'成员与 Agent',rows:d.members.map(k=>go(names[k],k==='alice'?'管理员':k==='zhou'?'成员':k==='research'?'Alice 的 MacBook':'小周的 Mac mini',()=>open('j:profile:'+k)))},{head:'添加记录',rows:d.records.map((r,i)=>info(String(i+1),r))}],actions:[...(role==='zhou'&&!d.members.includes('code')?[{label:'申请带入 Code',fn:()=>open('j:request')}]:[]),...(this.jAdmin()&&d.request?.status==='pending'?[{label:'批准 Code 入群',fn:()=>this.jAction('approve-code')}]:[])]};
     if(key==='j:request')return {title:'申请带入 Code',note:'Q3 管理员批准（演示提案）。不会自动开放入群前全部历史。',blocks:[{rows:props('code').concat([info('申请人','小周'),info('批准人','Alice'),info('状态',d.request?.status==='approved'?'已批准':d.request?'等待批准':'尚未申请')])}],actions:role==='zhou'&&d.members.includes('zhou')&&!d.members.includes('code')?[{label:'提交申请',fn:()=>this.jAction('request-code')}]:[]};
-    if(key?.startsWith('j:profile:')) {const k=key.split(':')[2];return {title:names[k],note:'本机规则模拟，未连接实际设备。',blocks:[{rows:['research','code','mobe'].includes(k)?props(k):[info('身份',k==='alice'?'管理员':'成员')]}],actions:[]};}
+    if(key?.startsWith('j:profile:')) {const k=key.split(':')[2];return {title:names[k],note:'本机规则模拟，未连接实际设备。',blocks:[{rows:this.jCleanAgent(d.agentMembers?.[k])?[info('所有者',d.agentMembers[k].ownerId==='alice'?'Alice':'小周'),info('运行方式','群内按本次请求回复，不带入私聊')]:['research','code','mobe'].includes(k)?props(k):[info('身份',k==='alice'?'管理员':'成员')]}],actions:[]};}
     if(key==='j:reset')return {title:'重置本机演示',blocks:[{rows:[info('清除范围','本次组织、群、申请和模拟消息。')]}],actions:[{label:'确认重置',danger:true,fn:()=>{localStorage.removeItem(this._jKey);localStorage.removeItem(this._jDraftKey);this._j=this.jRead();this.jSave(this._j,{detail:null,pop:null,settingsPage:null,chatQuotes:{},draft:'',prefs:{}});}}]};
     return null;
   }
@@ -5970,10 +6112,10 @@ class Component extends DCLogic {
     if(!d.group||d.group.id!==this._jAddGroupId)return this.flash('群聊已变更，请重新打开成员选择。');
     const selected=Object.keys(this.state.prefs).filter(k=>k.startsWith('am:')&&this.state.prefs[k]===true).map(k=>k.slice(3));
     if(!selected.length)return this.flash('请选择要添加的成员。');
-    if(selected.some(k=>!['research','mobe','zhou'].includes(k)))return this.flash('其他所有者的 Agent 需要申请批准。');
+    if(selected.some(k=>!['research','mobe','zhou'].concat(this.jPublicAgents().map(a=>a.id)).includes(k)))return this.flash('其他所有者的 Agent 需要申请批准。');
     if(selected.includes('zhou')&&!d.orgMembers.includes('zhou'))return this.flash('小周尚未加入组织。');
-    const fresh=selected.filter(k=>!d.members.includes(k));
-    fresh.forEach(k=>{d.members.push(k);d.records.push('Alice 把 '+(k==='zhou'?'小周':k==='research'?'Research · Alice 的 Agent':'mobe · Alice 的 Agent')+' 添加到 '+d.group.name);});
+    const fresh=selected.filter(k=>!d.members.includes(k)),names=Object.fromEntries(this.jMemberDefs().map(([id,name])=>[id,name]));this.jStoreAgents(d,fresh);
+    fresh.forEach(k=>{d.members.push(k);d.records.push('Alice 把 '+names[k]+' 添加到 '+d.group.name);});
     const prefs=Object.fromEntries(Object.entries(this.state.prefs).filter(([key])=>!key.startsWith('am:')));
     if(this.jSave(d,{detail:null,pop:null,panel:false,conv:'handoff',view:'chat',m:'main',prefs})){this._jAddGroupId=null;this.flash(fresh.length?'已添加 '+fresh.length+' 位成员。':'所选成员已在群内。');}
   }
@@ -5989,14 +6131,20 @@ class Component extends DCLogic {
   }
   jCreateOrg() {
     this._j=this.jRead();const d=structuredClone(this._j),role=this._jRole;
+    if(role==='alice'&&this.state.orgMode==='join'){
+      const entry=this.state.orgName.trim();let token=entry;
+      try {const url=new URL(entry);if(url.origin!==location.origin||url.pathname!==location.pathname)return this.flash('请使用当前原型发出的有效组织邀请。');token=url.searchParams.get('invite')||'';}catch{}
+      if(!d.org||!d.invite||token!==d.invite)return this.flash('邀请码无效，请使用有效的组织邀请。');
+      const url=new URL(this.jInviteURL());location.href=url.href;return;
+    }
     if(role==='zhou'){const entry=this.state.orgName.trim();let token=entry;try{token=new URL(entry).searchParams.get('invite')||'';}catch{}if(!d.org||!d.invite||token!==d.invite)return this.flash('请使用 Alice 发出的有效组织邀请。');if(!d.orgMembers.includes('zhou')){d.orgMembers.push('zhou');d.records.push('小周接受组织邀请，加入 '+d.org.name);}if(d.orgArrivals?.zhou?.orgId!==d.org.id)d.orgArrivals=Object.assign({},d.orgArrivals,{zhou:{id:'org-join-'+crypto.randomUUID(),orgId:d.org.id,memberId:'zhou'}});return this.jSave(d,{pop:null,detail:null});}
     if(d.org)return this.flash('组织已创建。');const name=this.state.orgName.trim();if(!name)return this.flash('请填写组织名称。');d.org={id:'org-'+crypto.randomUUID(),name,owner:'alice'};d.orgMembers=['alice'];this.jSave(d,{pop:null,detail:this.state.prefs['ng:pendingOrg']?'act:newGroup':null});
   }
   jCreateGroup() {
     if(!this.jAdmin())return this.flash('请先创建组织。');if(this._j.group){this.setState({detail:null,conv:'handoff',m:'main'});return;}
     const p=this.state.prefs,name=String(p['ng:name']??'设计评审群').trim(),selected=k=>p['ng:'+k]!==undefined?!!p['ng:'+k]:false;
-    if(!name)return this.flash('请填写群聊名称。');const mem=['research','mobe','zhou'].filter(selected);if(!mem.length)return this.flash('请选择至少一位联系人或 Agent。');if(mem.includes('zhou')&&!this._j.orgMembers.includes('zhou'))return this.flash('小周尚未加入组织。请先发送组织邀请。');
-    const d=structuredClone(this._j);d.group={id:'group-'+crypto.randomUUID(),name};d.members=['alice'].concat(mem);d.records.push('Alice 创建 '+name+'，添加：'+mem.map(k=>k==='research'?'Research · Alice 的 Agent':k==='mobe'?'mobe · Alice 的 Agent':'小周').join('、'));
+    if(!name)return this.flash('请填写群聊名称。');const mem=['research','mobe','zhou'].concat(this.jPublicAgents().map(a=>a.id)).filter(selected);if(!mem.length)return this.flash('请选择至少一位联系人或 Agent。');if(mem.includes('zhou')&&!this._j.orgMembers.includes('zhou'))return this.flash('小周尚未加入组织。请先发送组织邀请。');
+    const d=structuredClone(this._j),names=Object.fromEntries(this.jMemberDefs().map(([id,name])=>[id,name]));this.jStoreAgents(d,mem);d.group={id:'group-'+crypto.randomUUID(),name};d.members=['alice'].concat(mem);d.records.push('Alice 创建 '+name+'，添加：'+mem.map(k=>names[k]).join('、'));
     if(this.jSave(d,{detail:null,pop:null,panel:false})){localStorage.removeItem(this._jDraftKey);this.setState({prefs:Object.fromEntries(Object.entries(p).filter(([key])=>!key.startsWith('ng:')))});}
   }
   jSay(id,text,context) {
@@ -6010,15 +6158,16 @@ class Component extends DCLogic {
     const q={id:'msg-'+crypto.randomUUID(),author:role,text:t,quoteId:source?.id};d.messages.push(q);
     if(/@Research\b/i.test(t)){const only=/只允许内存|仅.*内存|不能.*持久|不要.*数据库/.test(t),vector=/向量|检索|RAG/i.test(t);d.messages.push({id:'msg-'+crypto.randomUUID(),author:'research',agentId:'research-alice',requestId:q.id,text:only?'方案：只使用进程内 Map 保存各 Agent 的 memory；共享 blackboard 也放内存。重启后会丢失，不引入数据库。':vector?'方案：各 Agent 保留独立记忆，共享 blackboard 保存引用索引，并增加向量检索。先验证召回率。':/memory|记忆|架构/i.test(t)?'方案：各 Agent 保留自己的 memory，通过共享 blackboard 交换结果。小团队先用 Postgres 一张表，记录来源、版本和更新时间。':'针对“'+t.replace(/@Research\s*/g,'')+'”：先明确目标和约束，再拆分验证步骤；共享 blackboard 记录交付结果。未指定存储条件，先比较持久化与内存方案。'});}
     if(/@Code\b/i.test(t)){const reply={id:'msg-'+crypto.randomUUID(),author:'code',agentId:'code-zhou',requestId:q.id,quoteId:source.id,text:/只使用进程内/.test(source.text)?'只需进程内 Map 和内存 blackboard，模拟估算 1 天。无需数据库迁移，但要验证重启丢失和并发更新。':/向量/.test(source.text)?'方案包含向量检索与召回验证，模拟估算 4 天。索引、检索测试比单表方案多 2 天。':/Postgres/.test(source.text)?'共享 blackboard 用 Postgres 一张表，模拟估算 2 天。包含表结构、来源版本字段与并发更新测试。':'原回答没有明确存储条件，暂不能给工期。请先确认方案约束。'};d.messages.push(reply);d.deliveries.push({id:crypto.randomUUID(),agentId:'code-zhou',ownerId:'zhou',deviceId:'zhou-mini',context:[{id:source.id,text:source.text}],request:{id:q.id,text:t},resultId:reply.id});}
+    for(const agentId of d.members){const a=this.jCleanAgent(d.agentMembers?.[agentId]);if(a&&this.jMentioned(t,a.name))d.messages.push({id:'msg-'+crypto.randomUUID(),author:a.id,agentId:a.id,requestId:q.id,text:this.jAgentAnswer(a.name,t)});}
     if(!this.jSave(d,{draft:'',chatQuotes:{},panel:false}))return null;setTimeout(()=>{const n=document.querySelector('[data-feed-scroll]');if(n)n.scrollTop=n.scrollHeight;},40);return q;
   }
   renderVals(){const v=this.jBaseRenderVals(),d=this._j,role=this._jRole,s=this.state;v.meName=role==='alice'?'Alice':'小周';v.meSub=role==='alice'?'组织创建者 · 本机模拟':'组织成员 · 本机模拟';
     v.newGroup=()=>this.setState({detail:'act:newGroup',pop:null});v.addMembers=()=>this.jOpenMemberPicker();v.editCell=()=>this.setState({detail:s.ents[s.conv].kind==='group'?'j:members':'j:profile:'+s.conv,panel:false});v.manageOrg=()=>this.setState({detail:'j:org',pop:null});v.openOrgPage=v.manageOrg;v.invite=()=>this.jAction('invite');
-    v.otherRows=(s.ents[s.conv]?.kind==='group'?d.members:[]).map(k=>({hasWho:false,l:k==='mobe'?'mobe · Alice 的 Agent':k==='research'?'Research · Alice 的 Agent':k==='code'?'Code · 小周的 Agent':k==='alice'?'Alice':'小周',v:k==='research'?'Alice 的 MacBook':k==='code'?'小周的 Mac mini':k==='alice'?'管理员':'成员'}));
+    v.otherRows=(s.ents[s.conv]?.kind==='group'?d.members:[]).map(k=>({hasWho:false,l:s.ents[k]?.name||k,v:k==='alice'?'管理员':s.ents[k]?.kind==='agent'?(s.ents[k].ownerId==='zhou'?'小周':'Alice')+' 的 Agent':'成员'}));
     v.jPickerVisible=s.detail==='act:newGroup'&&!d.group;
     if(v.jPickerVisible){
       const selected=k=>!!s.prefs['ng:'+k],query=String(s.prefs['ng:query']||'').trim().toLowerCase();
-      const all=[['zhou','小周','联系人',d.orgMembers.includes('zhou')?'组织成员':'尚未加入组织',!d.orgMembers.includes('zhou')],['research','Research','Alice 的 Agent','Alice 的 MacBook',role!=='alice'],['mobe','mobe','Alice 的 Agent','Alice 的 MacBook',role!=='alice'],['code','Code','小周的 Agent','需小周申请、Alice 批准',true]].map(([id,name,type,sub,disabled])=>({id,name,type,sub,disabled,checked:selected(id),label:id==='zhou'?name:name+' · '+type,who:who(id,36,s.ents),change:()=>{if(!disabled)this.jPref('ng:'+id,!selected(id));},remove:()=>this.jPref('ng:'+id,false),removeLabel:'移除 '+name}));
+      const all=this.jMemberDefs().filter(([id])=>id!=='alice').map(([id,name,type,sub])=>[id,name,type,sub,id==='zhou'?!d.orgMembers.includes('zhou'):id==='code'||role!=='alice']).map(([id,name,type,sub,disabled])=>({id,name,type,sub,disabled,checked:selected(id),label:id==='zhou'?name:name+' · '+type,who:who(id,36,s.ents),change:()=>{if(!disabled)this.jPref('ng:'+id,!selected(id));},remove:()=>this.jPref('ng:'+id,false),removeLabel:'移除 '+name}));
       v.jCandidates=all.filter(x=>(x.name+' '+x.type+' '+x.sub).toLowerCase().includes(query));v.jNoCandidates=!v.jCandidates.length;v.jSelected=all.filter(x=>x.checked);v.jCount='已选 '+v.jSelected.length+' 位';v.jEmpty=!v.jSelected.length;
       v.jName=s.prefs['ng:name']??'设计评审群';v.jNameChange=ev=>this.jPref('ng:name',ev.target.value);v.jQuery=s.prefs['ng:query']||'';v.jSearch=ev=>this.jPref('ng:query',ev.target.value);
       v.jPrimary=!d.org?(role==='alice'?'先创建组织':'先加入组织'):'创建群聊';v.jSubmit=()=>!d.org?this.jContinueOrg():this.jCreateGroup();v.jDisabled=!!d.org&&(!this.jAdmin()||!v.jSelected.length||v.jSelected.some(x=>x.disabled)||!String(v.jName).trim());v.jCancel=()=>{localStorage.removeItem(this._jDraftKey);this.setState({detail:null,prefs:Object.fromEntries(Object.entries(this.state.prefs).filter(([key])=>!key.startsWith('ng:')))});};v.showBlocks=false;
@@ -6026,12 +6175,18 @@ class Component extends DCLogic {
     v.jCreatePicker=v.jPickerVisible;v.jSelectedNote='创建者 Alice 自动加入。';v.jAddPicker=s.detail==='act:addMembers'&&!!d.group&&d.members.includes(role);
     if(v.jAddPicker){
       const selected=k=>!!s.prefs['am:'+k],query=String(s.prefs['am:query']||'').trim().toLowerCase(),admin=this.jAdmin();
-      const defs=[['alice','Alice','联系人','组织创建者'],['zhou','小周','联系人',d.orgMembers.includes('zhou')?'组织成员':'尚未加入组织'],['research','Research','Alice 的 Agent','Alice 的 MacBook'],['mobe','mobe','Alice 的 Agent','Alice 的 MacBook'],['code','Code','小周的 Agent','需小周申请、Alice 批准']];
+      const defs=this.jMemberDefs();
       const all=defs.map(([id,name,type,meta])=>{const existing=d.members.includes(id),disabled=existing||!admin||id==='code'||id==='alice'||(id==='zhou'&&!d.orgMembers.includes('zhou')),sub=existing?'已在群 · '+meta:!admin&&id!=='code'?'仅管理员可添加 · '+meta:meta;return {id,name,type,sub,disabled,checked:existing||selected(id),label:id==='alice'||id==='zhou'?name:name+' · '+type,who:who(id,36,s.ents),change:()=>{if(!disabled)this.setState({prefs:Object.assign({},this.state.prefs,{['am:'+id]:!selected(id)})});},remove:()=>this.setState({prefs:Object.assign({},this.state.prefs,{['am:'+id]:false})}),removeLabel:'移除 '+name};});
       v.jCandidates=all.filter(x=>(x.name+' '+x.type+' '+x.sub).toLowerCase().includes(query));v.jNoCandidates=!v.jCandidates.length;v.jSelected=all.filter(x=>selected(x.id)&&!x.disabled);v.jCount='已选 '+v.jSelected.length+' 位';v.jEmpty=!v.jSelected.length;v.jGroupName=d.group.name;v.jSelectedNote='确定后添加到当前群聊。';v.jQuery=s.prefs['am:query']||'';v.jSearch=ev=>this.setState({prefs:Object.assign({},this.state.prefs,{'am:query':ev.target.value})});v.jPrimary='确定';v.jSubmit=()=>this.jConfirmMembers();v.jDisabled=!admin||!v.jSelected.length;
       v.jCancel=()=>{this._jAddGroupId=null;this.setState({detail:null,panel:false,prefs:Object.fromEntries(Object.entries(this.state.prefs).filter(([key])=>!key.startsWith('am:')))});};v.jManage=()=>this.setState({detail:'j:members',panel:false});v.jPickerVisible=true;v.showBlocks=false;
     }
-    v.suggestions=this.state.conv==='mobe'?window.firstRun.starters.map(item=>({text:item.label,pick:()=>this.setState({draft:item.prompt})})):[];return v;
+    v.createAgent=()=>window.firstRun.openAgentDraft(this);
+    v.msgs=v.msgs.map(msg=>{const hint=this.state.conv==='mobe'&&window.firstRun.hintFor(msg.id);return {...msg,showFirstAgentHint:!!hint,firstAgentLabel:hint?.kind==='todo'?'创建待办助手':'创建行李助手',openFirstAgent:()=>window.firstRun.openAgentDraft(this,hint?.kind),dismissFirstAgent:()=>window.firstRun.dismissAgentHint(this)};});
+    v.suggestions=this.state.conv==='mobe'?window.firstRun.starters.map(item=>({text:item.label,pick:()=>this.setState({draft:item.prompt})})):[];this.firstGuideVals(v);
+    if(role==='zhou'&&s.pop==='orgDialog'&&s.orgMode==='join'&&d.invite&&s.orgName===d.invite&&d.org){
+      v.orgSubmitLabel='加入 '+d.org.name;v.orgModes=[];
+    }
+    return v;
   }
 
   createGroup(cands) {return this.jCreateGroup();}
@@ -6527,7 +6682,7 @@ class Component extends DCLogic {
   }
   reviseCancelJobs() { for (const job of Object.values(this._reviseJobs || {})) clearTimeout(job.timer); this._reviseJobs=Object.create(null); }
 
-  say(id, text, context) {if(id==='mobe')return window.firstRun.send(this,text,context);return this.jSay(id,text,context);}
+  say(id, text, context) {if(id==='mobe')return window.firstRun.send(this,text,context);if(window.firstRun.getAgent(id))return window.firstRun.sendAgent(this,id,text);return this.jSay(id,text,context);}
   unusedSay(id,text,context) {
     const kind = this.state.ents[id].kind;
     const sent = this.push(id, Object.assign(M('me', text), context || {})); this.setState({ typing: id });
