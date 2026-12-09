@@ -7,7 +7,8 @@ from threading import current_thread
 
 import pytest
 
-from mobe.core.domain.cells.user_agent import USER_AGENT_NAME, run_user_agent_ensure
+from mobe.core.domain.cells.user_agent import USER_AGENT_NAME
+from tests.support.user_cell.retained import install_retained_user_agent
 from tests.identity.agents.registry.entity.support import (
     _close_test_applications as _close_test_applications,
     application,
@@ -17,7 +18,7 @@ from tests.support.golden.app import ALPHA, OWNER_TARGET, OWNER_USER, golden_dae
 
 def _ensured(tmp_path: Path, *, plain: bool = True):  # type: ignore[no-untyped-def]
     app = application(tmp_path)
-    assert run_user_agent_ensure(app) == "created"
+    install_retained_user_agent(app)
     if plain:
         app.handle("agent.create", {"name": "plain"})
     return app, app.agents.get(USER_AGENT_NAME)
@@ -97,7 +98,7 @@ def test_target_inventory_does_not_claim_a_delivery_address(golden_daemon, monke
 
     daemon, _ = boot_like_services(golden_daemon(bound_owner=True), monkeypatch)
     app = daemon.app
-    assert run_user_agent_ensure(app) == "created"
+    install_retained_user_agent(app)
     for target in (OWNER_USER, OWNER_TARGET):
         assert app._local_delivery._local_receiver(target) is None
 

@@ -23,7 +23,8 @@ from __future__ import annotations
 from typing import Any
 
 from mobe.core.domain.cells.adapter_routing import build_adapter_routing_index
-from mobe.core.domain.cells.user_agent import USER_AGENT_NAME, ensure_user_agent
+from mobe.core.domain.cells.user_agent import USER_AGENT_NAME
+from tests.support.user_cell.retained import retained_user_agent
 from tests.daemon.management.removal.test_protocol import (
     _isolated_environment as _isolated_environment,
     app as app,
@@ -50,7 +51,7 @@ def _bind_agent(app: Any, name: str) -> Any:
 
 
 def _user_agent_binds(app: Any) -> Any:
-    ensure_user_agent(agents=app.agents)
+    retained_user_agent(app.agents)
     return install_cell(app, user_agent_cell(app, {"im": ADAPTER}))
 
 
