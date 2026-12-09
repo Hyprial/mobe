@@ -14,12 +14,16 @@
  *   text, so 「见mobe://x。」 links only `mobe://x`. Other schemes are plain text (P5 resolves the reference).
  * - `replyLabel` is the reply button's accessible name: 回复： and the first 30 characters (code points) of the
  *   whitespace-collapsed text.
+ * - (layer B, P1-plan §1.5, §1.7) A group message names its mentions by member name; `@Name` in the text for one of
+ *   those names is a mention token, longest name first, and only where `@` starts a word, so an address like
+ *   a@b stays text. References are found inside the text runs left between tokens.
  */
 import type { ConversationMessage } from '../../../../state/gui-view-model';
 
 export type TextSegment =
   | { readonly kind: 'text'; readonly text: string }
-  | { readonly kind: 'reference'; readonly ref: string };
+  | { readonly kind: 'reference'; readonly ref: string }
+  | { readonly kind: 'mention'; readonly name: string };
 
 export interface QuoteModel {
   readonly messageId: string;
@@ -124,6 +128,42 @@ export function splitReferences(text: string): readonly TextSegment[] {
   return segments;
 }
 
+function startsWord(text: string, index: number): boolean {
+  return index === 0 || !/[A-Za-z0-9_.@-]/.test(text[index - 1] ?? '');
+}
+
+/** Splits a message into text, `@Name` mention tokens for the names it mentions, and `mobe://` references. */
+export function messageSegments(text: string, mentionNames: readonly string[]): readonly TextSegment[] {
+  const names = [...new Set(mentionNames.filter(name => name.length > 0))].sort((a, b) => b.length - a.length);
+  if (names.length === 0) return splitReferences(text);
+  const segments: TextSegment[] = [];
+  const pushRun = (run: string) => {
+    for (const segment of splitReferences(run)) {
+      const previous = segments[segments.length - 1];
+      if (segment.kind === 'text' && previous?.kind === 'text') {
+        segments[segments.length - 1] = { kind: 'text', text: previous.text + segment.text };
+      } else {
+        segments.push(segment);
+      }
+    }
+  };
+  let last = 0;
+  let index = text.indexOf('@');
+  while (index !== -1) {
+    const name = startsWord(text, index) ? names.find(candidate => text.startsWith(candidate, index + 1)) : undefined;
+    if (name) {
+      pushRun(text.slice(last, index));
+      segments.push({ kind: 'mention', name });
+      last = index + 1 + name.length;
+      index = text.indexOf('@', last);
+    } else {
+      index = text.indexOf('@', index + 1);
+    }
+  }
+  pushRun(text.slice(last));
+  return segments;
+}
+
 function deliveryOf(message: ConversationMessage): DeliveryModel {
   switch (message.delivery) {
     case 'not-sent':
@@ -172,7 +212,7 @@ export function chatItems(messages: readonly ConversationMessage[], context: Cha
       authorName: name,
       showAuthor: context.kind === 'group' && !mine && lastAuthor !== key,
       text: message.text,
-      segments: splitReferences(message.text),
+      segments: messageSegments(message.text, message.mentions ?? []),
       mentions: message.mentions ?? [],
       quote: message.replyTo ? { ...message.replyTo } : null,
       delivery: deliveryOf(message),

@@ -15,6 +15,14 @@
  * - Direct-chat recovery stays the controller's: look up by the original key or drop the key; never resend. A
  *   group post with an unknown result keeps its notice until dismissed.
  * - Without the chat ports there is no controller; the view then shows the landing with a notice, never data.
+ * - (layer B, P1-plan §1.7, §1.8) A group the reader can post to has mentions and quotes; a direct chat has
+ *   neither until the contract records a direct reply. Members come from `GroupAdminController`, read once when
+ *   the list first opens; without the admin port there is no list. A member update prunes mentions to current
+ *   members. Editing the draft keeps only the mentions whose `@Name` is still in it. Candidate names, the inserted
+ *   `@Name` and the names a sent message shows all come from `resolveMemberName`, so they agree.
+ * - Quoting an agent's message pre-selects the agent (the send controller's rule) and puts `@Name ` in front of
+ *   the draft, so the draft shows every mention that will be sent.
+ * - The route's `focusMessageId` passes to the view unchanged; finding the message is the stream's.
  */
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { GuiCapabilities } from '../../../../app/capabilities';
@@ -24,19 +32,23 @@ import type { GuiRoute, ObjectPanelSubject } from '../../../../state/routes';
 import { avatarKey, useAvatar, type AvatarKey, type AvatarPorts } from '../../../avatar';
 import {
   CONNECTED_CHAT_RECOVERY_PENDING_NOTICE,
+  EMPTY_GROUP_ADMIN_SNAPSHOT,
   EMPTY_GROUP_CHAT_SNAPSHOT,
   EMPTY_GROUP_SEND_SNAPSHOT,
   GROUP_POST_UNKNOWN_NOTICE,
   historyNotice,
   mergeGroupDisplayedMessages,
+  useGroupAdmin,
   useGroupChat,
   useGroupSend,
   type ConnectedChatController,
   type ConnectedChatPort,
   type ConnectedChatSnapshot,
+  type GroupAdminPort,
   type GroupChatPort,
   type GroupSendPort,
 } from '../../../chat-channels';
+import { mentionCandidates, mentionsStillInDraft, type MentionCandidatesModel } from '../composer/mention-model';
 import {
   chatViewModel,
   type ChatActions,
@@ -53,7 +65,7 @@ type Reporter = NonNullable<ConnectedChatPort['reportUnavailable']>;
 
 export interface ChatControllerInput {
   readonly capabilities: GuiCapabilities;
-  readonly route: ChatRouteRef;
+  readonly route: ChatRouteRef & { readonly focusMessageId?: string };
   readonly navigate: (route: GuiRoute) => void;
   readonly openPanel?: (subject: ObjectPanelSubject) => void;
   readonly avatar?: AvatarPorts;
@@ -157,6 +169,21 @@ function useChatProjection({
     groupSend?.subscribe ?? noSubscription,
     groupSend?.getSnapshot ?? (() => EMPTY_GROUP_SEND_SNAPSHOT),
   );
+  const groupSendRef = useRef(groupSend);
+  groupSendRef.current = groupSend;
+  const onGroupMembersUpdated = useCallback<NonNullable<GroupAdminPort['onGroupMembersUpdated']>>((groupId, members) => {
+    groupChat.current?.setMembers(groupId, members);
+    groupSendRef.current?.pruneMentions(groupId, new Set(members.filter(member => member.memberId !== identity)
+      .map(member => member.memberId)));
+  }, [identity]);
+  const groupAdminPort = useMemo<GroupAdminPort | undefined>(() => (
+    capabilities.groupAdmin ? { api: capabilities.groupAdmin, reportUnavailable, onGroupMembersUpdated } : undefined
+  ), [capabilities.groupAdmin, reportUnavailable, onGroupMembersUpdated]);
+  const groupAdmin = useGroupAdmin(groupAdminPort);
+  const groupAdminState = useSyncExternalStore(
+    groupAdmin?.subscribe ?? noSubscription,
+    groupAdmin?.getSnapshot ?? (() => EMPTY_GROUP_ADMIN_SNAPSHOT),
+  );
 
   const ref = useMemo<ChatRouteRef>(() => ({ conversationId: route.conversationId, targetUri: route.targetUri }),
     [route.conversationId, route.targetUri]);
@@ -243,13 +270,33 @@ function useChatProjection({
 
   let history: ChatHistoryInput | undefined;
   let input: Omit<ChatModelInput, 'subject' | 'now'> = {};
+  const groupMessages = groupSelected
+    ? mergeGroupDisplayedMessages(groupEntry?.messages ?? [], groupSendState.sentMessages[groupSelected])
+    : [];
+  const selectedMentions = groupSelected
+    ? (groupSendState.mentions[groupSelected] ?? []).map(id => ({
+      id, label: groupController?.resolveMemberName(groupSelected, id) ?? id,
+    }))
+    : [];
   if (groupSelected) {
     const membership = membershipOf(groupEntry?.membershipStatus);
+    const members = groupAdminState.groups[groupSelected];
+    const candidates: MentionCandidatesModel | null = groupAdmin
+      ? {
+        status: members?.status ?? 'loading',
+        items: members?.detail
+          ? mentionCandidates(members.detail.members, members.detail.self ?? identity)
+            .map(candidate => ({ ...candidate, name: groupController?.resolveMemberName(groupSelected, candidate.id) ?? candidate.name }))
+          : [],
+        ...(members?.status === 'error' ? { error: members.message } : {}),
+      }
+      : null;
+    const replyTarget = groupSendState.replyTargets[groupSelected];
     history = {
       status: groupEntry?.historyStatus ?? 'loading',
       error: groupEntry?.historyError,
       stale: groupEntry?.stale,
-      messages: mergeGroupDisplayedMessages(groupEntry?.messages ?? [], groupSendState.sentMessages[groupSelected]),
+      messages: groupMessages,
       canLoadOlder: Boolean(groupEntry?.nextCursor),
       loadingOlder: groupEntry?.loadingMore === true,
       notice: groupEntry ? historyNotice(groupEntry) : undefined,
@@ -263,6 +310,9 @@ function useChatProjection({
         ? { status: groupOperation.status, error: groupOperation.status === 'unknown'
           ? GROUP_POST_UNKNOWN_NOTICE : groupOperation.error }
         : undefined,
+      mentions: selectedMentions,
+      mentionCandidates: candidates,
+      quote: replyTarget ? { ...replyTarget } : null,
     };
   } else if (directSelected) {
     history = !confirmed || !directEntry
@@ -297,13 +347,21 @@ function useChatProjection({
     recovery: state.recoveryPending
       ? { notice: activeEntry?.operation?.error ?? state.notice ?? CONNECTED_CHAT_RECOVERY_PENDING_NOTICE }
       : null,
+    focusMessageId: route.focusMessageId ?? null,
   });
+  const groupComposing = groupSelected !== null && groupSend !== null && model.composer.capability === 'ready';
 
   const panel = subject?.panel ?? null;
   const actions: ChatActions = {
     onDraftChange: (draft) => {
-      if (groupSelected) groupSend?.setDraft(groupSelected, draft);
-      else if (directSelected) controller?.setDraft(directSelected, draft);
+      if (groupSelected) {
+        groupSend?.setDraft(groupSelected, draft);
+        const kept = new Set(mentionsStillInDraft(draft, selectedMentions));
+        selectedMentions.filter(mention => !kept.has(mention.id))
+          .forEach(mention => groupSend?.removeMention(groupSelected, mention.id));
+      } else if (directSelected) {
+        controller?.setDraft(directSelected, draft);
+      }
     },
     onSend: groupSelected
       ? (groupSendable && model.composer.capability === 'ready' ? (text) => { void groupSend?.send(groupSelected, text); } : undefined)
@@ -325,6 +383,31 @@ function useChatProjection({
       : undefined,
     onLookupUnknown: state.recoveryPending && controller ? () => { void controller.recover(); } : undefined,
     onAbandonUnknown: state.recoveryPending && controller ? () => controller.abandon() : undefined,
+    onQuote: groupComposing && groupSelected
+      ? (messageId) => {
+        const message = groupMessages.find(row => row.id === messageId);
+        if (!message || !groupSend) return;
+        const before = groupSend.getSnapshot().mentions[groupSelected] ?? [];
+        groupSend.setReplyTarget(groupSelected, message);
+        const added = (groupSend.getSnapshot().mentions[groupSelected] ?? []).filter(id => !before.includes(id));
+        const draft = groupSend.getSnapshot().drafts[groupSelected] ?? '';
+        const prefix = added
+          .map(id => `@${groupController?.resolveMemberName(groupSelected, id) ?? id}`)
+          .filter(token => !draft.includes(token));
+        if (prefix.length > 0) groupSend.setDraft(groupSelected, `${prefix.join(' ')} ${draft}`);
+      }
+      : undefined,
+    onCancelQuote: groupComposing && groupSelected ? () => groupSend?.clearReplyTarget(groupSelected) : undefined,
+    onMentionsNeeded: groupComposing && groupSelected && groupAdmin
+      ? () => { void groupAdmin.ensureMembersLoaded(groupSelected); }
+      : undefined,
+    onMention: groupComposing && groupSelected
+      ? (memberId) => {
+        if (!(groupSend?.getSnapshot().mentions[groupSelected] ?? []).includes(memberId)) {
+          groupSend?.toggleMention(groupSelected, memberId);
+        }
+      }
+      : undefined,
     onDismissUnknown: groupSelected && groupOperation?.status === 'unknown'
       ? () => groupSend?.dismissUnknown(groupSelected)
       : undefined,

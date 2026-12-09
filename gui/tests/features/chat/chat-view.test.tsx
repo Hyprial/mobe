@@ -4,6 +4,10 @@
  * - `useChatController` on hand-written ports: the route opens a direct chat or a group, a direct send goes through
  *   the send port, an unsettled key offers lookup and abandon and never resends, a group post goes through the post
  *   port, older pages load, a failed first read offers a retry, and a `mobe://` reference navigates to the feed.
+ * - (layer B) A group's @ list reads the members once, offers people and agents but not the reader, works from the
+ *   keyboard, and sends the chosen ids; deleting `@Name` drops the mention. Quoting puts 回复 above the input,
+ *   pre-selects the quoted agent and sends `replyTo`; a direct chat has neither. A quote, or the route's
+ *   `focusMessageId`, finds its message across older pages or says it cannot.
  * - jsdom evidence only; it proves neither the Contract Mock world, a real daemon nor a browser.
  */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -61,9 +65,17 @@ interface WorldOptions {
   readonly withSend?: boolean;
 }
 
+const RESEARCH_ID = 'a.researchaaaaaaaaaaaaaaaaaa';
+const MEMBERS = [
+  { memberId: OWNER, kind: 'user' as const, displayName: 'Owner', manager: true, joinedAtMs: NOW, addedBy: OWNER },
+  { memberId: WORKER_ID, kind: 'agent' as const, displayName: 'Worker', manager: false, joinedAtMs: NOW, addedBy: OWNER },
+  { memberId: RESEARCH_ID, kind: 'agent' as const, displayName: 'Research', manager: false, joinedAtMs: NOW, addedBy: OWNER },
+  { memberId: 'user:zhou', kind: 'user' as const, displayName: '小周', manager: false, joinedAtMs: NOW, addedBy: OWNER },
+];
+
 function world(options: WorldOptions = {}) {
   const calls = { history: [] as string[], groupHistory: [] as (string | undefined)[], sent: [] as ChatSendParams[],
-    posts: [] as GroupPostIntent[] };
+    posts: [] as GroupPostIntent[], getGroup: [] as string[] };
   const keyStore = memory(options.storedKey ?? null);
   const read: MessageReadApi = {
     query: async () => [],
@@ -111,6 +123,15 @@ function world(options: WorldOptions = {}) {
           duplicate: false, notice: '已发送' };
       },
     },
+    groupAdmin: {
+      createGroup: async () => { throw new Error('not used'); },
+      getGroup: async (conversationId) => {
+        calls.getGroup.push(conversationId);
+        return { conversationId, title: '项目群', createdBy: OWNER, createdAtMs: NOW, members: MEMBERS, self: OWNER };
+      },
+      addMember: async () => { throw new Error('not used'); },
+      removeMember: async () => { throw new Error('not used'); },
+    },
     ...(options.withSend === false ? {} : { chatSend: send }),
     chatSession: { actor: OWNER, generation: 'one' },
   };
@@ -119,7 +140,7 @@ function world(options: WorldOptions = {}) {
 
 function Harness({ capabilities, route, navigate, openPanel }: {
   readonly capabilities: GuiCapabilities;
-  readonly route: { readonly conversationId?: string; readonly targetUri?: string };
+  readonly route: { readonly conversationId?: string; readonly targetUri?: string; readonly focusMessageId?: string };
   readonly navigate: (route: GuiRoute) => void;
   readonly openPanel?: (subject: ObjectPanelSubject) => void;
 }) {
@@ -127,7 +148,7 @@ function Harness({ capabilities, route, navigate, openPanel }: {
   return <ChatView {...chat} />;
 }
 
-function open(capabilities: GuiCapabilities, route: { conversationId?: string; targetUri?: string }) {
+function open(capabilities: GuiCapabilities, route: { conversationId?: string; targetUri?: string; focusMessageId?: string }) {
   const navigate = vi.fn();
   const openPanel = vi.fn();
   const view = render(<Harness capabilities={capabilities} route={route} navigate={navigate} openPanel={openPanel} />);
@@ -294,5 +315,124 @@ describe('useChatController', () => {
     });
     expect(within(page).getByText('还没有消息')).toBeInTheDocument();
     expect(target.navigate).not.toHaveBeenCalled();
+  });
+
+  it('mentions a member from the @ list and sends the chosen id', async () => {
+    const { capabilities, calls } = world();
+    open(capabilities, { conversationId: GROUP });
+    await screen.findByText('群里好');
+    const input = screen.getByRole('textbox', { name: '发消息' });
+    fireEvent.change(input, { target: { value: '@' } });
+    const list = await screen.findByRole('listbox', { name: '可提及的成员' });
+    expect(await within(list).findByRole('option', { name: '提及 小周，人' })).toBeInTheDocument();
+    expect(within(list).getAllByRole('option').map(option => option.getAttribute('aria-label')))
+      .toEqual(['提及 Worker，Agent', '提及 Research，Agent', '提及 小周，人']);
+    expect(screen.getByText('提及成员')).toBeInTheDocument();
+    fireEvent.change(input, { target: { value: '@re' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(input).toHaveValue('@Research ');
+    expect(screen.queryByRole('listbox', { name: '可提及的成员' })).toBeNull();
+    fireEvent.change(input, { target: { value: '@Research 对比一下' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(calls.posts).toEqual([
+      expect.objectContaining({ message: '@Research 对比一下', mentions: [RESEARCH_ID] }),
+    ]));
+    expect(calls.getGroup).toEqual([GROUP]);
+  });
+
+  it('moves through the @ list with the arrows, closes it with Esc and drops a deleted mention', async () => {
+    const { capabilities, calls } = world();
+    open(capabilities, { conversationId: GROUP });
+    await screen.findByText('群里好');
+    const input = screen.getByRole('textbox', { name: '发消息' });
+    fireEvent.change(input, { target: { value: '@' } });
+    await screen.findByRole('option', { name: '提及 Worker，Agent' });
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(screen.getByRole('option', { name: '提及 Research，Agent' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    expect(screen.getByRole('option', { name: '提及 小周，人' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(screen.queryByRole('listbox')).toBeNull();
+    fireEvent.change(input, { target: { value: '' } });
+    fireEvent.change(input, { target: { value: '@' } });
+    fireEvent.click(await screen.findByRole('option', { name: '提及 Worker，Agent' }));
+    expect(input).toHaveValue('@Worker ');
+    fireEvent.change(input, { target: { value: '算了' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    await waitFor(() => expect(calls.posts).toHaveLength(1));
+    expect(calls.posts[0]).not.toHaveProperty('mentions');
+  });
+
+  it('quotes a group message above the input, mentions its agent and sends replyTo', async () => {
+    const { capabilities, calls } = world();
+    open(capabilities, { conversationId: GROUP });
+    fireEvent.click(await screen.findByRole('button', { name: '回复：群里好' }));
+    const chip = screen.getByRole('group', { name: '回复 Worker' });
+    expect(within(chip).getByText('群里好')).toBeInTheDocument();
+    const input = screen.getByRole('textbox', { name: '发消息' });
+    expect(input).toHaveValue('@Worker ');
+    expect(input).toHaveFocus();
+    fireEvent.change(input, { target: { value: '@Worker 好的' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    await waitFor(() => expect(calls.posts).toEqual([
+      expect.objectContaining({ message: '@Worker 好的', replyTo: 'g-1', mentions: [WORKER_ID] }),
+    ]));
+    await waitFor(() => expect(screen.queryByRole('group', { name: '回复 Worker' })).toBeNull());
+  });
+
+  it('cancels a quote', async () => {
+    const { capabilities } = world();
+    open(capabilities, { conversationId: GROUP });
+    fireEvent.click(await screen.findByRole('button', { name: '回复：群里好' }));
+    fireEvent.click(screen.getByRole('button', { name: '取消引用' }));
+    expect(screen.queryByRole('group', { name: '回复 Worker' })).toBeNull();
+  });
+
+  it('has no quote and no @ list in a direct chat', async () => {
+    const { capabilities, calls } = world();
+    open(capabilities, { conversationId: DOCUMENT });
+    await screen.findByRole('button', { name: 'mobe://share/abc' });
+    expect(screen.queryByRole('button', { name: /^回复/ })).toBeNull();
+    fireEvent.change(screen.getByRole('textbox', { name: '发消息' }), { target: { value: '@' } });
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(calls.getGroup).toEqual([]);
+  });
+
+  it('finds a quoted message on an older page and highlights it', async () => {
+    const quoted = { ...entry('g-1', OWNER, GROUP, '答复', GROUP),
+      replyTo: { messageId: 'g-0', from: WORKER_ID, excerpt: '更早的' } };
+    const { capabilities, calls } = world({
+      groupHistory: async (_id, cursor) => cursor
+        ? { entries: [entry('g-0', WORKER_ID, GROUP, '更早的', GROUP)], nextCursor: null }
+        : { entries: [quoted], nextCursor: 'older-1' },
+    });
+    const { container } = open(capabilities, { conversationId: GROUP });
+    fireEvent.click(await screen.findByRole('button', { name: '查看原消息：Worker' }));
+    await waitFor(() => expect(container.querySelector('[data-message-id="g-0"]'))
+      .toHaveClass('chat-message--highlight'));
+    expect(calls.groupHistory).toContain('older-1');
+    expect(screen.queryByText('找不到这条消息')).toBeNull();
+  });
+
+  it('says in place when the quoted message cannot be found', async () => {
+    const quoted = { ...entry('g-1', OWNER, GROUP, '答复', GROUP),
+      replyTo: { messageId: 'gone', from: WORKER_ID, excerpt: '删了' } };
+    const { capabilities } = world({ groupHistory: async () => ({ entries: [quoted], nextCursor: null }) });
+    open(capabilities, { conversationId: GROUP });
+    fireEvent.click(await screen.findByRole('button', { name: '查看原消息：Worker' }));
+    expect(await screen.findByText('找不到这条消息')).toBeInTheDocument();
+  });
+
+  it('finds the message the route asks for', async () => {
+    const { capabilities } = world({
+      groupHistory: async (_id, cursor) => cursor
+        ? { entries: [entry('g-0', WORKER_ID, GROUP, '更早的', GROUP)], nextCursor: null }
+        : { entries: [entry('g-1', WORKER_ID, GROUP, '最新的', GROUP)], nextCursor: 'older-1' },
+    });
+    const view = open(capabilities, { conversationId: GROUP, focusMessageId: 'g-0' });
+    await waitFor(() => expect(view.container.querySelector('[data-message-id="g-0"]'))
+      .toHaveClass('chat-message--highlight'));
+    expect(view.navigate).not.toHaveBeenCalled();
   });
 });

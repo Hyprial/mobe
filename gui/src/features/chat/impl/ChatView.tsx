@@ -74,6 +74,7 @@ function Body({ model, actions }: { readonly model: ChatViewModel; readonly acti
     case 'ready':
       return (
         <MessageList
+          key={model.subject?.id ?? 'none'}
           items={model.items}
           canLoadOlder={model.history.canLoadOlder}
           loadingOlder={model.history.loadingOlder}
@@ -81,6 +82,7 @@ function Body({ model, actions }: { readonly model: ChatViewModel; readonly acti
           onLoadOlder={actions.onLoadOlder}
           onOpenReference={actions.onOpenReference}
           onQuote={actions.onQuote}
+          focusMessageId={model.focusMessageId}
         />
       );
   }
@@ -112,7 +114,8 @@ export function ChatView({ model, actions }: ChatViewProps) {
         <p className="chat-view__line" role="note">当前连接不能发消息，只能查看。</p>
       )}
       {model.subject && model.composer.capability === 'ready' && (
-        <Composer model={model.composer} onDraftChange={actions.onDraftChange} onSend={actions.onSend} />
+        <Composer model={model.composer} onDraftChange={actions.onDraftChange} onSend={actions.onSend}
+          onMentionsNeeded={actions.onMentionsNeeded} onMention={actions.onMention} onCancelQuote={actions.onCancelQuote} />
       )}
     </section>
   );

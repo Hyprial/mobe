@@ -7,6 +7,8 @@
  *   showing an empty bubble.
  * - The reply control is drawn only when `onQuote` is given (a group the reader can post to); a direct chat has no
  *   reply until the contract records one (P1-plan §1.8).
+ * - (layer B) A mention is a green `@Name` token. A quoted message is a button 查看原消息 that asks the stream to
+ *   find the original and highlight it; a highlighted row carries `chat-message--highlight`.
  */
 import { Avatar, defaultMobeLook } from '../../../../components/avatar';
 import { Button, Icon } from '../../../../components/primitives';
@@ -15,25 +17,32 @@ import type { MessageItemModel, TextSegment } from './message-view-model';
 const DELIVERY_COPY = { pending: '发送中…', failed: '发送失败', unknown: '结果未知' } as const;
 
 function renderText(segments: readonly TextSegment[], onOpenReference: (ref: string) => void) {
-  return segments.map((segment, index) => segment.kind === 'reference'
-    ? (
-      <Button key={index} variant="text" size="sm" className="chat-message__ref" onClick={() => onOpenReference(segment.ref)}>
-        {segment.ref}
-      </Button>
-    )
-    : <span key={index}>{segment.text}</span>);
+  return segments.map((segment, index) => {
+    if (segment.kind === 'reference') {
+      return (
+        <Button key={index} variant="text" size="sm" className="chat-message__ref" onClick={() => onOpenReference(segment.ref)}>
+          {segment.ref}
+        </Button>
+      );
+    }
+    if (segment.kind === 'mention') return <span key={index} className="chat-message__mention">@{segment.name}</span>;
+    return <span key={index}>{segment.text}</span>;
+  });
 }
 
 export interface MessageRowProps {
   readonly item: MessageItemModel;
   readonly onOpenReference: (ref: string) => void;
   readonly onQuote?: (messageId: string) => void;
+  readonly onLocate?: (messageId: string) => void;
+  readonly highlighted?: boolean;
 }
 
-export function MessageRow({ item, onOpenReference, onQuote }: MessageRowProps) {
+export function MessageRow({ item, onOpenReference, onQuote, onLocate, highlighted }: MessageRowProps) {
   const mine = item.author === 'me';
+  const className = `chat-message chat-message--${item.author}${highlighted ? ' chat-message--highlight' : ''}`;
   return (
-    <li className={`chat-message chat-message--${item.author}`} data-message-id={item.id} data-author={item.author}>
+    <li className={className} data-message-id={item.id} data-author={item.author}>
       {!mine && (
         <span className="chat-message__avatar">
           <Avatar subject={{ kind: 'agent', name: item.authorName, look: defaultMobeLook(item.authorId ?? item.authorName) }}
@@ -43,10 +52,12 @@ export function MessageRow({ item, onOpenReference, onQuote }: MessageRowProps) 
       <div className="chat-message__body">
         {item.showAuthor && <span className="chat-message__author">{item.authorName}</span>}
         {item.quote && (
-          <blockquote className="chat-message__quote" data-quote-id={item.quote.messageId}>
+          <Button variant="ghost" size="sm" className="chat-message__quote" data-quote-id={item.quote.messageId}
+            aria-label={`查看原消息：${item.quote.authorName}`} disabled={!onLocate}
+            onClick={() => { if (item.quote) onLocate?.(item.quote.messageId); }}>
             <span className="chat-message__quote-author">{item.quote.authorName}</span>
             <span className="chat-message__quote-text">{item.quote.excerpt}</span>
-          </blockquote>
+          </Button>
         )}
         <div className="chat-message__bubble">
           {item.bodyNotRecorded

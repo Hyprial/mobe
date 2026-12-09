@@ -33,7 +33,19 @@ export {
   type OutgoingModel,
 } from './impl/chat-view-model';
 export {
+  filterMentionCandidates,
+  insertMention,
+  mentionCandidates,
+  mentionOptionLabel,
+  mentionQuery,
+  mentionsStillInDraft,
+  type MentionCandidate,
+  type MentionCandidatesModel,
+  type MentionQuery,
+} from './impl/composer/mention-model';
+export {
   chatItems,
+  messageSegments,
   replyLabel,
   splitReferences,
   timeSeparatorLabel,

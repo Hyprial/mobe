@@ -12,13 +12,17 @@
  * - The operation of the open conversation becomes one line under the stream (`outgoing`): pending, failed with
  *   the wire copy, or unknown. A tab-local recovery key is a separate line whose only actions are the key lookup
  *   and dropping the key; neither ever resends.
- * - Recap, summarize, thinking, quote and mentions belong to later layers; their fields are present and empty so
- *   the view has one shape throughout.
+ * - Recap, summarize and thinking belong to later layers; their fields are present and empty so the view has one
+ *   shape throughout.
+ * - (layer B, P1-plan §1.7, §1.8, §1.8a) A group the reader can post to has mention candidates (null elsewhere, so
+ *   a direct chat has no list), the selected mentions and the quoted message. `focusMessageId` is the message the
+ *   stream should find and highlight; the stream pages back to find it and says so in place when it cannot.
  */
 import type { AvatarSubject } from '../../../components/avatar';
 import type { ConversationMessage } from '../../../state/gui-view-model';
 import type { OperationStatus } from '../../../state/operation-lifecycle';
 import type { ObjectPanelSubject } from '../../../state/routes';
+import type { MentionCandidatesModel } from './composer/mention-model';
 import { chatItems, type ChatItem, type QuoteModel } from './message/message-view-model';
 
 export type ChatStatus = 'landing' | 'loading' | 'ready' | 'empty' | 'error';
@@ -40,6 +44,7 @@ export interface ChatComposerModel {
   readonly sending: boolean;
   readonly quote: QuoteModel | null;
   readonly mentions: readonly { readonly id: string; readonly label: string }[];
+  readonly mentionCandidates: MentionCandidatesModel | null;
 }
 
 export type OutgoingModel =
@@ -59,6 +64,7 @@ export interface ChatViewModel {
   readonly membership: ChatMembership;
   readonly outgoing: OutgoingModel | null;
   readonly recovery: { readonly notice: string } | null;
+  readonly focusMessageId: string | null;
 }
 
 export interface ChatActions {
@@ -70,6 +76,9 @@ export interface ChatActions {
   readonly onAbandonUnknown?: () => void;
   readonly onDismissUnknown?: () => void;
   readonly onQuote?: (messageId: string) => void;
+  readonly onCancelQuote?: () => void;
+  readonly onMentionsNeeded?: () => void;
+  readonly onMention?: (memberId: string) => void;
   readonly onOpenPanel?: () => void;
   readonly onOpenReference: (ref: string) => void;
 }
@@ -100,6 +109,8 @@ export interface ChatModelInput {
   readonly notice?: string | null;
   readonly quote?: QuoteModel | null;
   readonly mentions?: readonly { readonly id: string; readonly label: string }[];
+  readonly mentionCandidates?: MentionCandidatesModel | null;
+  readonly focusMessageId?: string | null;
 }
 
 function placeholderOf(subject: ChatSubjectModel | null): string {
@@ -160,9 +171,11 @@ export function chatViewModel(input: ChatModelInput): ChatViewModel {
       sending: outgoing?.status === 'pending',
       quote: input.quote ?? null,
       mentions: input.mentions ?? [],
+      mentionCandidates: capability === 'ready' && subject?.kind === 'group' ? input.mentionCandidates ?? null : null,
     },
     membership,
     outgoing,
     recovery: input.recovery ?? null,
+    focusMessageId: subject ? input.focusMessageId ?? null : null,
   };
 }
