@@ -151,7 +151,6 @@ def test_concurrent_first_service_calls_construct_and_close_exactly_one_manager(
 
     monkeypatch.setattr(services_module, "ServiceManager", slow_manager)
     errors: list[BaseException] = []
-    before = {thread.ident for thread in threading.enumerate()}
     threads = [
         threading.Thread(
             target=lambda: _first_list(app, errors), name=f"first-service-list-{index}"
@@ -167,8 +166,10 @@ def test_concurrent_first_service_calls_construct_and_close_exactly_one_manager(
             assert not thread.is_alive()
         assert errors == []
         assert len(created) == 1
+        scheduler_thread = created[0]._scheduler._thread
+        assert scheduler_thread.is_alive()
         assert app._close_service_connect(1.0) is True
-        assert _new_scheduler_threads(before) == []
+        assert not scheduler_thread.is_alive()
     finally:
         for manager in created:
             manager.close(1.0)

@@ -398,13 +398,14 @@ class GrantConsumer:
 
     def _answer_for(self, org: str) -> _OrgAnswer:
         previous = self._answers.get(org)
+        now = self._now()
+        kept = previous.unexpired(now) if previous is not None else _OrgAnswer()
         try:
             fingerprint = _fingerprint(self._fs, org)
         except Exception:
-            return previous if previous is not None else _OrgAnswer()
-        if previous is not None and previous.fingerprint == fingerprint and not previous.expired(self._now()):
+            return kept
+        if previous is not None and previous.fingerprint == fingerprint and not previous.expired(now):
             return previous
-        kept = previous.unexpired(self._now()) if previous is not None else _OrgAnswer()
         stopped = self._limited.get(org)
         if stopped is not None and stopped[0] == fingerprint:
             return kept
@@ -416,7 +417,7 @@ class GrantConsumer:
             self._limited[org] = (fingerprint, error.reason)
             return kept
         except Exception:
-            return previous if previous is not None else _OrgAnswer()
+            return kept
         self._limited.pop(org, None)
         self._note_grantor_limits(org, limited)
         return answer

@@ -238,7 +238,7 @@
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试） |
 | KP-291 | dispatch tick 测试 `test_blocked_harness_reconcile_does_not_stall_dispatch_tick` 偶发超出 0.3 s 墙钟门（CI 实测 0.726 s） | 待查（读代码的推断，未实测；倾向改为断言顺序） |
 | KP-303 | `test_worker_workflow_notification_stays_from_the_worker_session` 依赖执行顺序：单文件运行失败 | 只登记，不修、不阻塞 |
-| KP-341 | `test_concurrent_first_service_calls_construct_and_close_exactly_one_manager` 稳定红「进程内仍有 `service-connect-scheduler` 存活线程」：同一 worker 先跑的启动失败用例漏了一个 scheduler 线程（`_build_service_manager` 在 try 之外调 `_grant_source()`） | 已修复（0.5.5.5 发版前；产品先取 grant source 再起 scheduler，测试只看本用例新建的线程） |
+| KP-341 | `test_concurrent_first_service_calls_construct_and_close_exactly_one_manager` 稳定红「进程内仍有 `service-connect-scheduler` 存活线程」：同一 worker 先跑的启动失败用例漏了一个 scheduler 线程（`_build_service_manager` 在 try 之外调 `_grant_source()`） | 已修复（0.5.5.5 发版前；产品先取 grant source 再起 scheduler，测试只看本用例自己的线程） |
 | KP-360 | Tailcat closecheck 子测试 `TestPublicServerCloseRelayRestart/restored-no-rogue` 偶发 `stopped relay still listening` | 不修，待观察（非 org 离开改动引入：两点测试二进制逐字节相同，复现率都是 1/10；原因未证明） |
 | KP-380 | Python 会话 host `--port 0` 可能分到 Fetch 规范的 bad port（6665–6669、6697、10080 等），浏览器拒连，GUI 打不开 | 待修（0.5.5.5 发版后开 PR；bad-port 表与 Contract Mock 同一来源） |
 
@@ -3113,7 +3113,7 @@
 - 决定：0.5.5.5 发版前修（协调者 2026-12-09 改判：这是真实的产品泄漏，修法很小，而且它让 dev gate 一直红）。先红后绿：
   - 产品：`_build_service_manager` 先取 grant source，再启动 `_ServiceScheduler`。启动之后可能失败的调用都在负责关停的 try 之内，所以构造失败不留线程。
   - 红测试（在 `8096ec97f7` 上先红）：启动失败用例与新增的 `test_failed_first_service_call_leaves_no_scheduler_thread` 都断言，本用例新建的 `service-connect-scheduler` 线程数为 0。
-  - 测试：并发首调用例改为只看本用例新建的线程（取前后线程集合之差），不再扫描整个进程。
+  - 测试：并发首调用例不再扫描整个进程，只看本用例 manager 自己的 scheduler 线程（`created[0]._scheduler._thread`）。这一写法由 #485 的 `673c2e9f4b` 先合入 dev，本修复合并 dev 时采用它。
   - 验证：只套用修复后的 `services.py`、保留原测试，最小复现（先跑漏线程用例、再跑 lifecycle）从 3/3 红变为 3/3 绿。68 个相关文件的逐用例线程探针显示，没有任何用例再漏线程。
 - 负责人：core-fixes 线（2026-12-09 登记并修复）。
 
