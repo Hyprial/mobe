@@ -54,7 +54,7 @@
 | SLOT 1 / #1 | GUI01a playwright-cache | #539 | **MERGED** `08a54011962ff1beeb45823ae2e45c47376b7b4b`（2026-12-09） |
 | SLOT 2 / #2 | GUI02 stable UID | #542 | Draft；评审 APPROVE @ `31b037497`；评审后 CI rerun 中 |
 | SLOT 3 / #3 | GUI05 wheel 冒烟 | #552 | Draft；已送评审 @ `eff0a353` |
-| 队列 #4 | GUI06a legacy 审计 | #554 | Draft；已送评审 @ `92443da4` |
+| 队列 #4 | GUI06a legacy 审计 | #554 | Draft；已送评审 @ `92443da4`；审计是删除第 0 步，不是终点 |
 | 队列 #5 | GUI06b legacy 删除 1–3 个 | 待开 | 审计获批后 |
 | 队列 #6 | GUI01b contract drift | 待开 | 需 Allen 确认归属 |
 | 队列 #7 | GUI04a ACC harness | 待开 | dev 可承载部分 |
