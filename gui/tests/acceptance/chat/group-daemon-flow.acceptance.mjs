@@ -33,6 +33,11 @@
  *   none. Test 2 used to run its keyboard part at 390px on that hidden chat page; it failed on the final
  *   shell at `openChatApp` (chat-layout resolved to hidden 44 times, 20 s) and passes on the base
  *   220fc2f689, so the keyboard part moved to the width where the page is shown.
+ * - Test 3 (GUI rework P1, 2026-12-09; P1-plan §2.7): P1 supplies the recent list and the chat page follows the
+ *   route, so the phone case now goes on from the home screen: the group is a recent row, opening it shows the
+ *   conversation with its history read, 返回 returns to the home screen, and 开始对话 from 通讯录 opens the
+ *   agent's conversation. This replaces the one-off phone route probe of the foundation slice, whose script
+ *   is not kept.
  */
 
 import assert from 'node:assert/strict';
@@ -549,7 +554,30 @@ async function openNarrowGroupFixture(root) {
     members: [rowA.agentId, rowB.agentId],
     idempotencyKey: nextKey('g11-create'),
   });
-  return { daemon, groupId: created.conversationId };
+  return { daemon, groupId: created.conversationId, title: 'G11 窄屏群', agentName: nameA };
+}
+
+async function phoneFrame(page) {
+  return page.evaluate(() => {
+    const frame = document.querySelector('.app-frame');
+    const main = document.querySelector('.app-main');
+    const box = main.getBoundingClientRect();
+    return {
+      home: frame.classList.contains('app-frame--home'),
+      shellPage: frame.getAttribute('data-shell-page'),
+      mainVisible: box.width > 0 && getComputedStyle(main).display !== 'none',
+    };
+  });
+}
+
+async function waitForPhoneScreen(page, home, label) {
+  await waitFor(async () => (await phoneFrame(page)).home === home, label, 10_000);
+}
+
+async function backToPhoneHome(page) {
+  await page.locator('.app-back-bar').getByRole('button', { name: '返回', exact: true }).click();
+  await waitForPhoneScreen(page, true, 'the phone home screen after 返回');
+  assert.equal(await page.locator('.chat-workspace__heading h2').count(), 0, '返回 closes the open conversation');
 }
 
 async function assertCreateDialogKeyboard(page) {
@@ -624,7 +652,7 @@ test('real-daemon create-group dialog keyboard accessibility: Enter, initial inp
   });
 });
 
-test('real-daemon phone home at 390px: the sidebar is the home screen and no conversation can be opened before the recent list', { timeout: 300_000 }, async () => {
+test('real-daemon phone home at 390px: the sidebar is the home screen, a recent row and 开始对话 open a conversation and 返回 goes home', { timeout: 300_000 }, async () => {
   if (!driverEnabled('daemon')) {
     recordNotRun('actual-cli group-daemon-narrow-home', 'filtered by MOBE_ACCEPTANCE_DRIVERS');
     return;
@@ -685,6 +713,27 @@ test('real-daemon phone home at 390px: the sidebar is the home screen and no con
       await page.keyboard.press('Escape');
       await menu.waitFor({ state: 'hidden' });
       assert.equal(await page.locator('.app-frame').getAttribute('data-shell-page'), 'chat');
+
+      const recents = page.getByRole('navigation', { name: '最近对话' });
+      const groupItem = recents.locator(`li[data-conversation-id="${fixture.groupId}"]`);
+      await groupItem.waitFor();
+      assert.ok((await groupItem.innerText()).includes(fixture.title), 'the recent list names the group');
+      const historyFrom = net.posts.length;
+      await groupItem.getByRole('button').click();
+      await waitForPhoneScreen(page, false, 'a conversation screen after opening a recent row');
+      const opened = await phoneFrame(page);
+      assert.deepEqual(opened, { home: false, shellPage: 'chat', mainVisible: true }, 'a recent row opens its conversation');
+      await page.locator('.chat-workspace__heading h2', { hasText: fixture.title }).waitFor();
+      await waitFor(async () => net.posts.slice(historyFrom).some((entry) => entry.method === 'conversations.history'
+        && entry.params?.conversationId === fixture.groupId), 'the group history read on open', 10_000);
+      await backToPhoneHome(page);
+
+      await openTargetChat(page, fixture.agentName);
+      await waitForPhoneScreen(page, false, 'a conversation screen after 开始对话');
+      assert.deepEqual(await phoneFrame(page), { home: false, shellPage: 'chat', mainVisible: true },
+        '开始对话 opens the conversation on a phone');
+      await page.locator('.chat-workspace__heading h2', { hasText: fixture.agentName }).waitFor();
+      await backToPhoneHome(page);
 
       assert.deepEqual(net.pageErrors, []);
       await browser.close();
