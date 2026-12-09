@@ -117,8 +117,8 @@ from feishu.identity import (
 #: production ~/.mobe config or secret files; a wrong injected id is a loud
 #: preflight refusal, not a silent run against a production App.
 CHANNELS_PATH = Path.home() / ".mobe" / "channels.json"
-SECRET_PATH = Path.home() / ".mobe" / "secrets" / "lark-allenwoods-mobe-e2e.json"
-LARK_CLI = Path("/opt/homebrew/bin/lark-cli")
+SECRET_PATH = Path.home() / ".mobe" / "secrets" / "lark-mobe-e2e.json"
+LARK_CLI = Path(os.environ.get("MOBE_E2E_LARK_CLI", "").strip() or "/opt/homebrew/bin/lark-cli")
 # Registered sender persona for the outbound CLI legs (Allen b).
 
 
