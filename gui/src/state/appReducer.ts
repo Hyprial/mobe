@@ -18,6 +18,9 @@
  * Decision record (GUI rework P1, 2026-12-09, coordinator approval): `open-agent-chat` (开始对话) names its target
  * as the route's `targetUri`, not as `conversationId`, which is reserved for a conversation (`c.` / `g.` id). The
  * chat page resolves the target and moves the route to the conversation's document id once one is known.
+ * `open-chat` (通讯录 and organisation members) does the same (coordinator ruling 2026-12-09: `conversationId`
+ * holds conversation ids only). `select-target` is dispatched only by the fixture chat page and
+ * `open-chat-draft` by nothing; both go with the old chat paths in P1's removal layer and are left as they are.
  * Decision record (WP1 product composition, 2026-11-09): `applyStateSeed`
  * overlays a composition-supplied presentation seed onto the reducer state;
  * only seed keys that are present replace reducer values, so the reducer keeps
@@ -223,7 +226,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       }
       return {
         ...state,
-        ...chatRoute(state, target.id),
+        ...targetChatRoute(state, target.id),
         chatIntentTargetId: null,
         activeTargetId: target.id,
         lastChatTargetId: target.id,

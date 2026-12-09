@@ -2,8 +2,9 @@
  * Decision record (GUI rework P1, 2026-12-09; P1-plan §2.7, F-interfaces §9):
  * - The route names the conversation; the controllers follow it. `chat.conversationId` is the document id of a
  *   direct conversation (`c.…`) or a group id (`g.…`). The legacy send id of a session is accepted too, and so is a
- *   target URI: 开始对话 names its target as `targetUri` (2026-12-09), but `open-chat`, `select-target` and
- *   `open-chat-draft` still write a target id into `conversationId`.
+ *   target URI: `open-agent-chat` and `open-chat` name their target as `targetUri` (2026-12-09), but the fixture
+ *   path's `select-target` and the unused `open-chat-draft` still write a target id into `conversationId` until
+ *   they are removed with the old chat paths.
  * - A route that names nothing the directory lists yet stays unresolved and is tried again when the directory
  *   changes; nothing is selected on a guess.
  * - The route a selection produces prefers the conversation's document id, then the target URI, so a target
