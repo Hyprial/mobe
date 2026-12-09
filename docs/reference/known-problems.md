@@ -238,6 +238,7 @@
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试） |
 | KP-291 | dispatch tick 测试 `test_blocked_harness_reconcile_does_not_stall_dispatch_tick` 偶发超出 0.3 s 墙钟门（CI 实测 0.726 s） | 待查（读代码的推断，未实测；倾向改为断言顺序） |
 | KP-303 | `test_worker_workflow_notification_stays_from_the_worker_session` 依赖执行顺序：单文件运行失败 | 只登记，不修、不阻塞 |
+| KP-340 | 流式运行时测试 `test_repeated_process_stop_finishes_an_incomplete_forced_cleanup` 在 CI `-n 4` 下偶发 `turn runtime did not drain`：`_reclaim_owned_runtime` 的 drain 预算只有测试设的 `stop_timeout_seconds=0.01` | 发版后修（只改测试：放宽两个超时，先注入 drain 延迟证明旧参数红、新参数绿） |
 | KP-360 | Tailcat closecheck 子测试 `TestPublicServerCloseRelayRestart/restored-no-rogue` 偶发 `stopped relay still listening` | 不修，待观察（非 org 离开改动引入：两点测试二进制逐字节相同，复现率都是 1/10；原因未证明） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
@@ -3089,6 +3090,22 @@
   2. 用例只替换了 `_cli_support._daemon_request`，没有安装 CLI services。生产中 `src/mobe/cli/runtime/entry.py` 在模块导入时调用 `install_services(runtime)`，所以只有同一 worker 进程里此前有测试导入过该模块，用例才转绿。
   3. 复现（intg/hc-terminal-backend `9984d2201e`，umask 0022，剔除 CLAUDE*/ANTHROPIC* 环境变量）：`-k` 单跑 1 failed；整文件 `-n 4` 为 1 failed, 28 passed；整文件 `-n 0` 也是 1 failed, 28 passed。随 S9-A 第 1 层的 19 项焦点集运行时为绿（539 passed, 1 xfailed）。
 - 负责人：hc-terminal-backend 线（只登记）。登记人：hc-next（2026-12-08，t1rd 裁定）。
+## KP-340 流式运行时测试偶发 `turn runtime did not drain`：回收阶段的 drain 预算只有 10 ms
+
+- 现象：`tests/daemon/harnesses/codex/app_server/ownership/test_ownership.py::test_repeated_process_stop_finishes_an_incomplete_forced_cleanup` 在 CI `-n 4` 下偶发失败，报 `test app-server turn runtime did not drain`。本地连跑 40 次未复现（hc-next 线分析，协调者 2026-12-09 转达）。
+- 原因（按 dev `2f7a230cb4` 读代码）：
+  - 用例把 `stop_timeout_seconds` 设为 0.01、`force_stop_join_seconds` 设为 0.1。第二次 `process.stop()` 由 `force_stop` 放行被阻塞的客户端，线程在 0.1 s 内退出。
+  - 之后 `stop()` 调 `_reclaim_owned_runtime`（`src/mobe/core/runtime/harness/streaming/process.py:463`）。它另起一个 `stop_timeout_seconds` 的期限（`streaming/failure.py:88`），在这 10 ms 里调 `TurnRuntime.drain`（`turn_delivery/turn/turn_runtime.py:927`）。drain 要依次关 relay、等 actor handle 排空、关 hosts，三步共用这 10 ms。
+  - CI 四个 worker 并行时，线程调度延迟就可能超过 10 ms，drain 答 False，`failure.py:96` 抛错。
+  - 产品默认的停止预算远大于 10 ms，所以这是测试参数过紧，不是产品缺陷。
+- 影响：只影响该用例的读数。产品路径不受影响。
+- 规避：CI 上重跑失败的作业。
+- 决定：0.5.5.5（12/11）发版后修，只改测试（协调者 2026-12-09）：
+  - `stop_timeout_seconds=1.0`，`force_stop_join_seconds=2.0`。
+  - 修复前先给 drain 注入 50 ms 延迟，证明旧参数红、新参数绿。
+  - 改参数时一并检查用例里 `BlockedClient.__aenter__` 的 `release.wait(2.0)`。按新参数，第一次 `stop()` 要等 1.0 s 的 join 加 2.0 s 的强制 join，超过这 2.0 s。这样客户端会先因 `assert` 失败自行退出，第二次 `stop()` 就不再验证「第二次强制清理才放行」。这个等待也要放宽，例如 10 s；或者用 `force_calls` 断言线程是由第二次强制清理放行的。
+- 负责人：core-fixes 线（2026-12-09 登记）。
+
 ## KP-360 Tailcat closecheck 子测试 `TestPublicServerCloseRelayRestart/restored-no-rogue` 偶发 `stopped relay still listening`
 
 - 现象：`sidecar/mobe-tailcat/internal/closecheck` 的 `TestPublicServerCloseRelayRestart` 偶发失败，失败都在子测试 `restored-no-rogue`：`server_test.go:223: stopped relay still listening`，子进程 `exit status 1`，随后打印 `server_test.go:141: server UDP socket rebinds: 0 at reader startup, 0 at test end`。没有 panic，也没有协程栈。失败的那一轮耗时约 26.2 s，通过的轮约 32 s。
