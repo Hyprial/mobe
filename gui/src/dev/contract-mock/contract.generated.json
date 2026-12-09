@@ -14896,6 +14896,10 @@
             "org": "group-mobe-dev"
           },
           {
+            "org": "group-mobe-design",
+            "parent": "group-mobe-dev"
+          },
+          {
             "org": "Not A Name"
           },
           {
@@ -14987,6 +14991,40 @@
               "spaceId": "space-mobe-dev"
             },
             "spaceId": "space-mobe-dev",
+            "tailnetInitialized": true
+          }
+        },
+        {
+          "description": "a sub-org created under a parent: its own directory and ACL spaces, and the parent's tailnet",
+          "kind": "success",
+          "name": "sub-org-created",
+          "params": {
+            "org": "group-mobe-design",
+            "parent": "group-mobe-dev"
+          },
+          "result": {
+            "aclExisted": false,
+            "aclSpace": {
+              "createdAt": "2026-11-03T09:05:00Z",
+              "name": "group-mobe-design-acl",
+              "owner": "user:alice",
+              "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4c"
+            },
+            "aclSpaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4c",
+            "devicePublished": true,
+            "existed": false,
+            "org": "group-mobe-design",
+            "parent": "group-mobe-dev",
+            "parentSpaceId": "space-mobe-dev",
+            "published": true,
+            "space": {
+              "createdAt": "2026-11-03T09:05:00Z",
+              "name": "group-mobe-design",
+              "owner": "user:alice",
+              "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
+            },
+            "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
+            "tailnetId": "space-mobe-dev",
             "tailnetInitialized": true
           }
         },
@@ -15833,6 +15871,7 @@
           {},
           {},
           {},
+          {},
           {}
         ],
         "properties": {},
@@ -15857,6 +15896,51 @@
                 "authorityDevice": true,
                 "current": false,
                 "devices": 3,
+                "kind": "work",
+                "org": "group-mobe-dev",
+                "role": "owner",
+                "spaceId": "space-mobe-dev",
+                "state": "active"
+              }
+            ]
+          }
+        },
+        {
+          "description": "two root organizations, a member row, and a sub-org that inherits its parent's tailnet",
+          "kind": "success",
+          "name": "multi-org-with-sub-org",
+          "params": {},
+          "result": {
+            "leftOrgs": [],
+            "notices": [],
+            "ok": true,
+            "orgs": [
+              {
+                "authorityDevice": false,
+                "current": false,
+                "devices": 2,
+                "kind": "work",
+                "org": "group-acme-lab",
+                "role": "member",
+                "spaceId": "space-acme-lab",
+                "state": "active"
+              },
+              {
+                "authorityDevice": true,
+                "current": false,
+                "devices": 2,
+                "kind": "work",
+                "org": "group-mobe-design",
+                "parent": "group-mobe-dev",
+                "role": "owner",
+                "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
+                "state": "active",
+                "tailnetId": "space-mobe-dev"
+              },
+              {
+                "authorityDevice": true,
+                "current": true,
+                "devices": 2,
                 "kind": "work",
                 "org": "group-mobe-dev",
                 "role": "owner",
@@ -15924,6 +16008,9 @@
         "examples": [
           {
             "org": "group-mobe-dev"
+          },
+          {
+            "org": "group-mobe-design"
           },
           {},
           {
@@ -16024,6 +16111,171 @@
                 "error": null,
                 "ok": true,
                 "peerCount": 1,
+                "peersReported": true
+              },
+              "policy": {
+                "mode": "auto",
+                "source": "default"
+              },
+              "restartRequired": true,
+              "slots": null
+            },
+            "sources": {
+              "directory": "orgfs",
+              "mappedPeers": "forwarding-sidecar",
+              "sidecar": "forwarding-sidecar"
+            },
+            "unavailableOrgs": []
+          }
+        },
+        {
+          "description": "the sub-org selected among two root organizations and the sub-org, with two mapped peers",
+          "kind": "success",
+          "name": "sub-org-network",
+          "params": {
+            "org": "group-mobe-design"
+          },
+          "result": {
+            "dataProblems": [],
+            "directory": {
+              "group-acme-lab": [
+                {
+                  "addressPresent": true,
+                  "clientPublic": "nodekey:2222222222222222222222222222222222222222222222222222222222222222",
+                  "clientPublicByServer": {},
+                  "deviceId": "node-1",
+                  "keyGeneration": 1,
+                  "owner": "alice",
+                  "presence": "unknown",
+                  "serverPublic": "nodekey:1111111111111111111111111111111111111111111111111111111111111111",
+                  "updatedAt": "2026-11-03T00:00:00+00:00"
+                },
+                {
+                  "addressPresent": true,
+                  "clientPublic": "nodekey:6666666666666666666666666666666666666666666666666666666666666666",
+                  "clientPublicByServer": {},
+                  "deviceId": "node-3",
+                  "keyGeneration": 1,
+                  "owner": "carol",
+                  "presence": "unknown",
+                  "serverPublic": "nodekey:5555555555555555555555555555555555555555555555555555555555555555",
+                  "updatedAt": "2026-11-03T00:00:00+00:00"
+                }
+              ],
+              "group-mobe-design": [
+                {
+                  "addressPresent": true,
+                  "clientPublic": "nodekey:2222222222222222222222222222222222222222222222222222222222222222",
+                  "clientPublicByServer": {},
+                  "deviceId": "node-1",
+                  "keyGeneration": 1,
+                  "owner": "alice",
+                  "presence": "unknown",
+                  "serverPublic": "nodekey:1111111111111111111111111111111111111111111111111111111111111111",
+                  "updatedAt": "2026-11-03T00:00:00+00:00"
+                },
+                {
+                  "addressPresent": true,
+                  "clientPublic": "nodekey:4444444444444444444444444444444444444444444444444444444444444444",
+                  "clientPublicByServer": {},
+                  "deviceId": "node-2",
+                  "keyGeneration": 1,
+                  "owner": "bob",
+                  "presence": "unknown",
+                  "serverPublic": "nodekey:3333333333333333333333333333333333333333333333333333333333333333",
+                  "updatedAt": "2026-11-03T00:00:00+00:00"
+                }
+              ],
+              "group-mobe-dev": [
+                {
+                  "addressPresent": true,
+                  "clientPublic": "nodekey:2222222222222222222222222222222222222222222222222222222222222222",
+                  "clientPublicByServer": {},
+                  "deviceId": "node-1",
+                  "keyGeneration": 1,
+                  "owner": "alice",
+                  "presence": "unknown",
+                  "serverPublic": "nodekey:1111111111111111111111111111111111111111111111111111111111111111",
+                  "updatedAt": "2026-11-03T00:00:00+00:00"
+                },
+                {
+                  "addressPresent": true,
+                  "clientPublic": "nodekey:4444444444444444444444444444444444444444444444444444444444444444",
+                  "clientPublicByServer": {},
+                  "deviceId": "node-2",
+                  "keyGeneration": 1,
+                  "owner": "bob",
+                  "presence": "unknown",
+                  "serverPublic": "nodekey:3333333333333333333333333333333333333333333333333333333333333333",
+                  "updatedAt": "2026-11-03T00:00:00+00:00"
+                }
+              ]
+            },
+            "directoryPending": {
+              "group-acme-lab": {
+                "contentPending": []
+              },
+              "group-mobe-design": {
+                "contentPending": []
+              },
+              "group-mobe-dev": {
+                "contentPending": []
+              }
+            },
+            "mappedPeers": [
+              {
+                "dialed": false,
+                "endpoint": "tcp/127.0.0.1:41002",
+                "peer": "node-2"
+              },
+              {
+                "dialed": false,
+                "endpoint": "tcp/127.0.0.1:41003",
+                "peer": "node-3"
+              }
+            ],
+            "orgs": [
+              "group-acme-lab",
+              "group-mobe-design",
+              "group-mobe-dev"
+            ],
+            "paneStatus": {
+              "directory": {
+                "available": true
+              },
+              "mappedPeers": {
+                "available": true
+              },
+              "sidecar": {
+                "available": true
+              }
+            },
+            "self": {
+              "addressPresent": true,
+              "deviceId": "node-1",
+              "deviceUid": null,
+              "owner": "alice",
+              "serverPublic": "nodekey:1111111111111111111111111111111111111111111111111111111111111111"
+            },
+            "sidecar": {
+              "connectionTelemetry": {
+                "reason": "capability-absent",
+                "state": "unavailable"
+              },
+              "derpMapSource": null,
+              "derpMapURL": null,
+              "dialed": [],
+              "endpoints": [
+                "tcp/127.0.0.1:41002",
+                "tcp/127.0.0.1:41003"
+              ],
+              "lastPoll": {
+                "atMs": 1762075800000,
+                "derpMapSource": null,
+                "derpMapURL": null,
+                "error": null,
+                "ok": true,
+                "peerCount": 2,
                 "peersReported": true
               },
               "policy": {
@@ -17205,6 +17457,9 @@
             "spaceId": "b363d762-a06e-496d-94d0-e4695b66e206"
           },
           {
+            "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
+          },
+          {
             "spaceId": "missing-space"
           }
         ],
@@ -17241,6 +17496,32 @@
                 "mode": "rw",
                 "space_id": "b363d762-a06e-496d-94d0-e4695b66e206",
                 "user": "user:example"
+              }
+            ]
+          }
+        },
+        {
+          "description": "producer: daemon/impl/orgfs/document/operations/spaces.py:FacadeSpaces.members; the owner and one invited member",
+          "kind": "success",
+          "name": "sub-org-members",
+          "params": {
+            "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
+          },
+          "result": {
+            "members": [
+              {
+                "added_at": "2026-11-03T09:05:00Z",
+                "added_by": "user:alice",
+                "mode": "rw",
+                "space_id": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
+                "user": "user:alice"
+              },
+              {
+                "added_at": "2026-11-03T09:06:00Z",
+                "added_by": "user:alice",
+                "mode": "rw",
+                "space_id": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
+                "user": "user:bob"
               }
             ]
           }
@@ -19518,6 +19799,9 @@
             "kind": "agent"
           },
           {
+            "kind": "agent"
+          },
+          {
             "kind": "user"
           },
           {
@@ -19599,6 +19883,79 @@
                 "status": "unknown",
                 "targetKind": "agent",
                 "targetUri": "agent:bob:node:a.bbbbbbbbbbbbbbbbbbbbbbbbbb"
+              }
+            ]
+          }
+        },
+        {
+          "description": "agents across two root organizations and a sub-org, each listing the organizations that publish it",
+          "kind": "success",
+          "name": "multi-org-directory",
+          "params": {
+            "kind": "agent"
+          },
+          "result": {
+            "orgDirectoryStatus": {
+              "group-acme-lab": "ok",
+              "group-mobe-design": "ok",
+              "group-mobe-dev": "ok"
+            },
+            "targets": [
+              {
+                "actor": "agent:alice:node:reviewer",
+                "agentId": "a.revieweraaaaaaaaaaaaaaaaaa",
+                "deliverable": true,
+                "displayName": "reviewer",
+                "hosted": false,
+                "hostedBy": null,
+                "orgs": [
+                  "group-mobe-design",
+                  "group-mobe-dev"
+                ],
+                "status": "online",
+                "targetKind": "agent",
+                "targetUri": "agent:alice:node:reviewer"
+              },
+              {
+                "actor": "agent:alice:node:worker",
+                "agentId": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                "deliverable": true,
+                "displayName": "worker",
+                "hosted": false,
+                "hostedBy": null,
+                "orgs": [
+                  "group-acme-lab",
+                  "group-mobe-design",
+                  "group-mobe-dev"
+                ],
+                "status": "online",
+                "targetKind": "agent",
+                "targetUri": "agent:alice:node:worker"
+              },
+              {
+                "actor": "agent:bob:node:a.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "agentId": "a.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "deliverable": true,
+                "displayName": "designer",
+                "orgs": [
+                  "group-mobe-design",
+                  "group-mobe-dev"
+                ],
+                "status": "unknown",
+                "targetKind": "agent",
+                "targetUri": "agent:bob:node:a.bbbbbbbbbbbbbbbbbbbbbbbbbb"
+              },
+              {
+                "actor": "agent:carol:node:a.cccccccccccccccccccccccccc",
+                "agentId": "a.cccccccccccccccccccccccccc",
+                "deliverable": true,
+                "displayName": "lab-assistant",
+                "orgs": [
+                  "group-acme-lab"
+                ],
+                "status": "unknown",
+                "targetKind": "agent",
+                "targetUri": "agent:carol:node:a.cccccccccccccccccccccccccc"
               }
             ]
           }
