@@ -50049,6 +50049,345 @@
         "x-mobe-retry": "safe"
       }
     },
+    "/daemon/request/org.address": {
+      "post": {
+        "operationId": "org.address",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "closed": {
+                  "description": "requests are disabled",
+                  "summary": "closed",
+                  "value": {
+                    "org": "group-mobe-dev"
+                  }
+                },
+                "public-address": {
+                  "description": "share the organization's mailbox address",
+                  "summary": "public-address",
+                  "value": {
+                    "org": "group-mobe-dev"
+                  }
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {
+                    "org": "group-mobe-dev"
+                  },
+                  {
+                    "org": "group-mobe-dev"
+                  }
+                ],
+                "properties": {
+                  "org": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "org"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2In0",
+                      "authorityServerPublic": "nodekey:1212121212121212121212121212121212121212121212121212121212121212",
+                      "issuer": "https://issuer.example.invalid",
+                      "mailboxId": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                      "org": "group-mobe-dev"
+                    }
+                  ],
+                  "properties": {
+                    "address": {
+                      "pattern": "^mobe-org:v1:[A-Za-z0-9_-]+$",
+                      "type": "string"
+                    },
+                    "authorityServerPublic": {
+                      "pattern": "^nodekey:[0-9a-f]{64}$",
+                      "type": "string"
+                    },
+                    "issuer": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "mailboxId": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "org": {
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "org",
+                    "issuer",
+                    "mailboxId",
+                    "authorityServerPublic",
+                    "address"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "org.address result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "unknown-space"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "anyOf": [
+                            {
+                              "required": [
+                                "spaceId"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "required": [
+                                "org",
+                                "space"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "required": [
+                                "org",
+                                "reason"
+                              ],
+                              "type": "object"
+                            }
+                          ],
+                          "properties": {
+                            "org": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            },
+                            "space": {
+                              "type": "string"
+                            },
+                            "spaceId": {
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "ORG_ACTION_NOT_AUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AUTHORITY_UNREACHABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "IDENTITY_CONFLICT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "IDENTITY_UNBOUND"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SERVICE_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "ORG_REQUESTS_CLOSED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.org: org.address",
+        "tags": [
+          "daemon.org"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-example-gaps": {
+          "empty": "an enabled mailbox has a public address"
+        },
+        "x-mobe-examples": [
+          {
+            "description": "share the organization's mailbox address",
+            "kind": "success",
+            "name": "public-address",
+            "params": {
+              "org": "group-mobe-dev"
+            },
+            "result": {
+              "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2In0",
+              "authorityServerPublic": "nodekey:1212121212121212121212121212121212121212121212121212121212121212",
+              "issuer": "https://issuer.example.invalid",
+              "mailboxId": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+              "org": "group-mobe-dev"
+            }
+          },
+          {
+            "description": "required input is missing",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "missing required fields"
+            },
+            "kind": "invalid-params",
+            "name": "missing-fields",
+            "params": {}
+          },
+          {
+            "description": "requests are disabled",
+            "error": {
+              "code": "ORG_REQUESTS_CLOSED",
+              "message": "membership requests are closed"
+            },
+            "kind": "domain-error",
+            "name": "closed",
+            "params": {
+              "org": "group-mobe-dev"
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": false,
+        "x-mobe-retry": "safe"
+      }
+    },
     "/daemon/request/org.create": {
       "post": {
         "operationId": "org.create",
@@ -55751,6 +56090,9 @@
                   ],
                   "examples": [
                     {
+                      "acceptRequests": {
+                        "group-mobe-dev": true
+                      },
                       "dataProblems": [],
                       "directory": {
                         "group-mobe-dev": [
@@ -55835,6 +56177,7 @@
                       "unavailableOrgs": []
                     },
                     {
+                      "acceptRequests": {},
                       "dataProblems": [],
                       "directory": {},
                       "directoryPending": {},
@@ -55884,6 +56227,12 @@
                     }
                   ],
                   "properties": {
+                    "acceptRequests": {
+                      "additionalProperties": {
+                        "type": "boolean"
+                      },
+                      "type": "object"
+                    },
                     "dataProblems": {
                       "items": {
                         "additionalProperties": false,
@@ -56780,6 +57129,9 @@
               "org": "group-mobe-dev"
             },
             "result": {
+              "acceptRequests": {
+                "group-mobe-dev": true
+              },
               "dataProblems": [],
               "directory": {
                 "group-mobe-dev": [
@@ -56871,6 +57223,7 @@
             "params": {},
             "reason": "a provisioned device may belong to no organization",
             "result": {
+              "acceptRequests": {},
               "dataProblems": [],
               "directory": {},
               "directoryPending": {},
@@ -58802,6 +59155,1243 @@
             "name": "orgfs-closing",
             "params": {
               "apply": false
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": true,
+        "x-mobe-retry": "never"
+      }
+    },
+    "/daemon/request/org.request": {
+      "post": {
+        "operationId": "org.request",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "closed": {
+                  "description": "the mailbox is closed",
+                  "summary": "closed",
+                  "value": {
+                    "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2In0"
+                  }
+                },
+                "joined": {
+                  "description": "the approved device completed the join",
+                  "summary": "joined",
+                  "value": {
+                    "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2In0"
+                  }
+                },
+                "pending": {
+                  "description": "use the same address to resume",
+                  "summary": "pending",
+                  "value": {
+                    "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2In0"
+                  }
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {
+                    "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2In0"
+                  },
+                  {
+                    "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2In0"
+                  },
+                  {
+                    "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2In0"
+                  }
+                ],
+                "properties": {
+                  "address": {
+                    "pattern": "^mobe-org:v1:[A-Za-z0-9_-]+$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "address"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "org": "group-mobe-dev",
+                      "spaceId": "space-mobe-dev",
+                      "steps": [
+                        {
+                          "detail": "tailnet redeemed; selected roster candidates mapped",
+                          "kind": "connect-inviter",
+                          "ok": true
+                        },
+                        {
+                          "detail": "joined the org directory and ACL spaces",
+                          "kind": "join-org",
+                          "ok": true
+                        },
+                        {
+                          "detail": "registered this device in the org directory",
+                          "kind": "register-device",
+                          "ok": true
+                        },
+                        {
+                          "detail": "mapped 2 member device(s)",
+                          "kind": "connect-members",
+                          "ok": true
+                        }
+                      ]
+                    }
+                  ],
+                  "properties": {
+                    "org": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "spaceId": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "steps": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "detail": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "enum": [
+                              "connect-inviter",
+                              "join-org",
+                              "register-device",
+                              "connect-members"
+                            ],
+                            "type": "string"
+                          },
+                          "ok": {
+                            "const": true
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "ok",
+                          "detail"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "org",
+                    "spaceId",
+                    "steps"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "org.request result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "invalid-argument"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "doc_id": {
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "MEMBER_CONFLICT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "MEMBERSHIP_NOT_INITIALIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "MEMBERSHIP_SIDECAR_TIMEOUT"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "attempts": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "cause": {
+                                    "enum": [
+                                      "proxy-rejected",
+                                      "connection-refused",
+                                      "dns-failed",
+                                      "tls-failed",
+                                      "deadline-exceeded",
+                                      "transport-failed",
+                                      "response-timeout"
+                                    ]
+                                  },
+                                  "node": {
+                                    "type": "string"
+                                  },
+                                  "source": {
+                                    "const": "diagnostic-probe"
+                                  }
+                                },
+                                "required": [
+                                  "node",
+                                  "cause"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "budgetSeconds": {
+                              "type": "number"
+                            },
+                            "bytesReceived": {
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "cause": {
+                              "enum": [
+                                "proxy-rejected",
+                                "connection-refused",
+                                "dns-failed",
+                                "tls-failed",
+                                "deadline-exceeded",
+                                "transport-failed",
+                                "response-timeout"
+                              ]
+                            },
+                            "leg": {
+                              "type": "string"
+                            },
+                            "operation": {
+                              "type": "string"
+                            },
+                            "proxy": {
+                              "enum": [
+                                "configured",
+                                "not-configured"
+                              ]
+                            },
+                            "stage": {
+                              "enum": [
+                                "control",
+                                "derp",
+                                "sidecar"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "operation",
+                            "leg",
+                            "budgetSeconds"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DEVICE_RECORD_MISSING"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AUTHORITY_PIN_MISMATCH"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AUTHORITY_UNREACHABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "FORWARDING_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "no-holder-online"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "elapsedMs": {
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "inviteId": {
+                              "type": "string"
+                            },
+                            "missingStep": {
+                              "type": "string"
+                            },
+                            "pages": {
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "reason": {
+                              "type": "string"
+                            },
+                            "requestBytes": {
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "responseBytes": {
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "spaceId": {
+                              "type": "string"
+                            },
+                            "status": {
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "not-a-member"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "inviteId": {
+                              "type": "string"
+                            },
+                            "missingStep": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            },
+                            "spaceId": {
+                              "type": "string"
+                            },
+                            "status": {
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "unknown-space"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "anyOf": [
+                            {
+                              "required": [
+                                "spaceId"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "required": [
+                                "org",
+                                "space"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "required": [
+                                "org",
+                                "reason"
+                              ],
+                              "type": "object"
+                            }
+                          ],
+                          "properties": {
+                            "org": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            },
+                            "space": {
+                              "type": "string"
+                            },
+                            "spaceId": {
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "unavailable"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "budgetSeconds": {
+                              "type": "number"
+                            },
+                            "leg": {
+                              "type": "string"
+                            },
+                            "message": {
+                              "type": "string"
+                            },
+                            "spaceId": {
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "ORG_ACTION_NOT_AUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "IDENTITY_CONFLICT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "ORG_REQUESTS_CLOSED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "ORG_REQUEST_AUTHORITY_CHANGED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "IDENTITY_UNBOUND"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SERVICE_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "RATE_LIMITED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "retryAfterMs": {
+                              "minimum": 1,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "retryAfterMs"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "REQUEST_PENDING"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "requestId": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "retryAfterMs": {
+                              "minimum": 1,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "requestId",
+                            "retryAfterMs"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "REQUEST_EXPIRED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "MEMBER_REVOKED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "MEMBER_UNKNOWN"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "ORG_ACTOR_TIMEOUT"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "timeoutSeconds": {
+                              "exclusiveMinimum": 0,
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "timeoutSeconds"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.org: org.request",
+        "tags": [
+          "daemon.org"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-example-gaps": {
+          "empty": "admission completes with the executed join steps"
+        },
+        "x-mobe-examples": [
+          {
+            "description": "the approved device completed the join",
+            "kind": "success",
+            "name": "joined",
+            "params": {
+              "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2In0"
+            },
+            "result": {
+              "org": "group-mobe-dev",
+              "spaceId": "space-mobe-dev",
+              "steps": [
+                {
+                  "detail": "tailnet redeemed; selected roster candidates mapped",
+                  "kind": "connect-inviter",
+                  "ok": true
+                },
+                {
+                  "detail": "joined the org directory and ACL spaces",
+                  "kind": "join-org",
+                  "ok": true
+                },
+                {
+                  "detail": "registered this device in the org directory",
+                  "kind": "register-device",
+                  "ok": true
+                },
+                {
+                  "detail": "mapped 2 member device(s)",
+                  "kind": "connect-members",
+                  "ok": true
+                }
+              ]
+            }
+          },
+          {
+            "description": "required input is missing",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "missing required fields"
+            },
+            "kind": "invalid-params",
+            "name": "missing-fields",
+            "params": {}
+          },
+          {
+            "description": "use the same address to resume",
+            "error": {
+              "code": "REQUEST_PENDING",
+              "data": {
+                "requestId": "request-example",
+                "retryAfterMs": 5000
+              },
+              "message": "awaiting authority reply"
+            },
+            "kind": "domain-error",
+            "name": "pending",
+            "params": {
+              "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2In0"
+            }
+          },
+          {
+            "description": "the mailbox is closed",
+            "error": {
+              "code": "ORG_REQUESTS_CLOSED",
+              "message": "membership requests are closed"
+            },
+            "kind": "domain-error",
+            "name": "closed",
+            "params": {
+              "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2In0"
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": true,
+        "x-mobe-retry": "never"
+      }
+    },
+    "/daemon/request/org.request_policy.set": {
+      "post": {
+        "operationId": "org.request_policy.set",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "denied": {
+                  "description": "the principal lacks invitation permission",
+                  "summary": "denied",
+                  "value": {
+                    "accept": true,
+                    "org": "group-mobe-dev"
+                  }
+                },
+                "enabled": {
+                  "description": "the authority accepts requests",
+                  "summary": "enabled",
+                  "value": {
+                    "accept": true,
+                    "org": "group-mobe-dev"
+                  }
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {
+                    "accept": true,
+                    "org": "group-mobe-dev"
+                  },
+                  {
+                    "accept": true,
+                    "org": "group-mobe-dev"
+                  }
+                ],
+                "properties": {
+                  "accept": {
+                    "type": "boolean"
+                  },
+                  "org": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "org",
+                  "accept"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "accept": true,
+                      "org": "group-mobe-dev"
+                    }
+                  ],
+                  "properties": {
+                    "accept": {
+                      "type": "boolean"
+                    },
+                    "org": {
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "org",
+                    "accept"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "org.request_policy.set result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "unknown-space"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "anyOf": [
+                            {
+                              "required": [
+                                "spaceId"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "required": [
+                                "org",
+                                "space"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "required": [
+                                "org",
+                                "reason"
+                              ],
+                              "type": "object"
+                            }
+                          ],
+                          "properties": {
+                            "org": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            },
+                            "space": {
+                              "type": "string"
+                            },
+                            "spaceId": {
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "ORG_ACTION_NOT_AUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AUTHORITY_UNREACHABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "IDENTITY_CONFLICT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "IDENTITY_UNBOUND"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SERVICE_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "RATE_LIMITED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "retryAfterMs": {
+                              "minimum": 1,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "retryAfterMs"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.org: org.request_policy.set",
+        "tags": [
+          "daemon.org"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-example-gaps": {
+          "empty": "setting the policy returns its state"
+        },
+        "x-mobe-examples": [
+          {
+            "description": "the authority accepts requests",
+            "kind": "success",
+            "name": "enabled",
+            "params": {
+              "accept": true,
+              "org": "group-mobe-dev"
+            },
+            "result": {
+              "accept": true,
+              "org": "group-mobe-dev"
+            }
+          },
+          {
+            "description": "required input is missing",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "missing required fields"
+            },
+            "kind": "invalid-params",
+            "name": "missing-fields",
+            "params": {}
+          },
+          {
+            "description": "the principal lacks invitation permission",
+            "error": {
+              "code": "ORG_ACTION_NOT_AUTHORIZED",
+              "message": "permission denied"
+            },
+            "kind": "domain-error",
+            "name": "denied",
+            "params": {
+              "accept": true,
+              "org": "group-mobe-dev"
             }
           }
         ],
@@ -127465,6 +129055,199 @@
         {
           "code": "INVALID_ARGUMENT",
           "dataSchema": null,
+          "description": "invalid organization or request policy"
+        },
+        {
+          "code": "unknown-space",
+          "dataSchema": {
+            "additionalProperties": false,
+            "anyOf": [
+              {
+                "required": [
+                  "spaceId"
+                ],
+                "type": "object"
+              },
+              {
+                "required": [
+                  "org",
+                  "space"
+                ],
+                "type": "object"
+              },
+              {
+                "required": [
+                  "org",
+                  "reason"
+                ],
+                "type": "object"
+              }
+            ],
+            "properties": {
+              "org": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "space": {
+                "type": "string"
+              },
+              "spaceId": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": "the organization has no local directory"
+        },
+        {
+          "code": "ORG_ACTION_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "the principal cannot perform this action"
+        },
+        {
+          "code": "AUTHORITY_UNREACHABLE",
+          "dataSchema": null,
+          "description": "the organization authority is unavailable"
+        },
+        {
+          "code": "IDENTITY_CONFLICT",
+          "dataSchema": null,
+          "description": "the deployment issuer or local identity changed"
+        },
+        {
+          "code": "IDENTITY_UNBOUND",
+          "dataSchema": null,
+          "description": "sign in to the deployment that issued the address"
+        },
+        {
+          "code": "SERVICE_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "the mailbox service is unavailable"
+        },
+        {
+          "code": "ORG_REQUESTS_CLOSED",
+          "dataSchema": null,
+          "description": "membership requests are closed"
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "safe",
+        "scope": "org-address-read"
+      },
+      "mode": "unary",
+      "mutates": false,
+      "name": "org.address",
+      "owner": "daemon.org",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "org": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "org"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "pattern": "^mobe-org:v1:[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "authorityServerPublic": {
+            "pattern": "^nodekey:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "issuer": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "mailboxId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "org": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "org",
+          "issuer",
+          "mailboxId",
+          "authorityServerPublic",
+          "address"
+        ],
+        "type": "object"
+      },
+      "retry": "safe",
+      "x-mobe-example-gaps": {
+        "empty": "an enabled mailbox has a public address"
+      },
+      "x-mobe-examples": [
+        {
+          "description": "share the organization's mailbox address",
+          "kind": "success",
+          "name": "public-address",
+          "params": {
+            "org": "group-mobe-dev"
+          },
+          "result": {
+            "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2In0",
+            "authorityServerPublic": "nodekey:1212121212121212121212121212121212121212121212121212121212121212",
+            "issuer": "https://issuer.example.invalid",
+            "mailboxId": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "org": "group-mobe-dev"
+          }
+        },
+        {
+          "description": "required input is missing",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "missing required fields"
+          },
+          "kind": "invalid-params",
+          "name": "missing-fields",
+          "params": {}
+        },
+        {
+          "description": "requests are disabled",
+          "error": {
+            "code": "ORG_REQUESTS_CLOSED",
+            "message": "membership requests are closed"
+          },
+          "kind": "domain-error",
+          "name": "closed",
+          "params": {
+            "org": "group-mobe-dev"
+          }
+        }
+      ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
           "description": "no data"
         },
         {
@@ -131015,6 +132798,12 @@
           }
         ],
         "properties": {
+          "acceptRequests": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "type": "object"
+          },
           "dataProblems": {
             "items": {
               "additionalProperties": false,
@@ -131610,6 +133399,9 @@
             "org": "group-mobe-dev"
           },
           "result": {
+            "acceptRequests": {
+              "group-mobe-dev": true
+            },
             "dataProblems": [],
             "directory": {
               "group-mobe-dev": [
@@ -131701,6 +133493,7 @@
           "params": {},
           "reason": "a provisioned device may belong to no organization",
           "result": {
+            "acceptRequests": {},
             "dataProblems": [],
             "directory": {},
             "directoryPending": {},
@@ -132924,6 +134717,725 @@
           "name": "orgfs-closing",
           "params": {
             "apply": false
+          }
+        }
+      ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": "no data"
+        },
+        {
+          "code": "invalid-argument",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "doc_id": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": "the link or a joined space's snapshot is invalid; the wire data is an empty object or names the rejected document id"
+        },
+        {
+          "code": "MEMBER_CONFLICT",
+          "dataSchema": null,
+          "description": "the claimed user already belongs to the organization"
+        },
+        {
+          "code": "MEMBERSHIP_NOT_INITIALIZED",
+          "dataSchema": null,
+          "description": "the membership sidecar or its store is not initialized"
+        },
+        {
+          "code": "MEMBERSHIP_SIDECAR_TIMEOUT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "attempts": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cause": {
+                      "enum": [
+                        "proxy-rejected",
+                        "connection-refused",
+                        "dns-failed",
+                        "tls-failed",
+                        "deadline-exceeded",
+                        "transport-failed",
+                        "response-timeout"
+                      ]
+                    },
+                    "node": {
+                      "type": "string"
+                    },
+                    "source": {
+                      "const": "diagnostic-probe"
+                    }
+                  },
+                  "required": [
+                    "node",
+                    "cause"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "budgetSeconds": {
+                "type": "number"
+              },
+              "bytesReceived": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "cause": {
+                "enum": [
+                  "proxy-rejected",
+                  "connection-refused",
+                  "dns-failed",
+                  "tls-failed",
+                  "deadline-exceeded",
+                  "transport-failed",
+                  "response-timeout"
+                ]
+              },
+              "leg": {
+                "type": "string"
+              },
+              "operation": {
+                "type": "string"
+              },
+              "proxy": {
+                "enum": [
+                  "configured",
+                  "not-configured"
+                ]
+              },
+              "stage": {
+                "enum": [
+                  "control",
+                  "derp",
+                  "sidecar"
+                ]
+              }
+            },
+            "required": [
+              "operation",
+              "leg",
+              "budgetSeconds"
+            ],
+            "type": "object"
+          },
+          "description": "invite redemption or membership lookup exceeded the request-path budget; the wire data names the leg and the closed transport diagnostic classification"
+        },
+        {
+          "code": "DEVICE_RECORD_MISSING",
+          "dataSchema": null,
+          "description": "no device record exists to redeem the invite or map candidates"
+        },
+        {
+          "code": "AUTHORITY_PIN_MISMATCH",
+          "dataSchema": null,
+          "description": "the invite names an authority this node has not pinned"
+        },
+        {
+          "code": "AUTHORITY_UNREACHABLE",
+          "dataSchema": null,
+          "description": "the membership authority is unavailable while joining"
+        },
+        {
+          "code": "FORWARDING_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "forwarding is not configured, so bootstrap peers cannot be mapped"
+        },
+        {
+          "code": "no-holder-online",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "elapsedMs": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "inviteId": {
+                "type": "string"
+              },
+              "missingStep": {
+                "type": "string"
+              },
+              "pages": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "requestBytes": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "responseBytes": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "spaceId": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": "no other device holding a space answered within the join budget"
+        },
+        {
+          "code": "not-a-member",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "inviteId": {
+                "type": "string"
+              },
+              "missingStep": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "spaceId": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": "the supplier is not an online member of the space"
+        },
+        {
+          "code": "unknown-space",
+          "dataSchema": {
+            "additionalProperties": false,
+            "anyOf": [
+              {
+                "required": [
+                  "spaceId"
+                ],
+                "type": "object"
+              },
+              {
+                "required": [
+                  "org",
+                  "space"
+                ],
+                "type": "object"
+              },
+              {
+                "required": [
+                  "org",
+                  "reason"
+                ],
+                "type": "object"
+              }
+            ],
+            "properties": {
+              "org": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "space": {
+                "type": "string"
+              },
+              "spaceId": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": "a space named by the invite does not exist on this node yet"
+        },
+        {
+          "code": "unavailable",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "budgetSeconds": {
+                "type": "number"
+              },
+              "leg": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "spaceId": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": "orgfs is closing while the join steps run"
+        },
+        {
+          "code": "ORG_ACTION_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "joining this sub-org requires confirmed parent membership"
+        },
+        {
+          "code": "IDENTITY_CONFLICT",
+          "dataSchema": null,
+          "description": "the local device identity is unreadable or does not match the signed-in identity"
+        },
+        {
+          "code": "ORG_REQUESTS_CLOSED",
+          "dataSchema": null,
+          "description": "membership requests are closed"
+        },
+        {
+          "code": "ORG_REQUEST_AUTHORITY_CHANGED",
+          "dataSchema": null,
+          "description": "obtain a new organization address"
+        },
+        {
+          "code": "IDENTITY_UNBOUND",
+          "dataSchema": null,
+          "description": "sign in to the deployment that issued the address"
+        },
+        {
+          "code": "SERVICE_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "the mailbox service is unavailable"
+        },
+        {
+          "code": "RATE_LIMITED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "retryAfterMs": {
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "retryAfterMs"
+            ],
+            "type": "object"
+          },
+          "description": "retry after the indicated delay"
+        },
+        {
+          "code": "REQUEST_PENDING",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "requestId": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "retryAfterMs": {
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "requestId",
+              "retryAfterMs"
+            ],
+            "type": "object"
+          },
+          "description": "repeat org.request with the same address after the indicated delay"
+        },
+        {
+          "code": "REQUEST_EXPIRED",
+          "dataSchema": null,
+          "description": "the membership request or approved invitation expired"
+        },
+        {
+          "code": "MEMBER_REVOKED",
+          "dataSchema": null,
+          "description": "the requesting device's membership was revoked"
+        },
+        {
+          "code": "MEMBER_UNKNOWN",
+          "dataSchema": null,
+          "description": "joining the child organization requires active parent membership"
+        },
+        {
+          "code": "ORG_ACTOR_TIMEOUT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "timeoutSeconds": {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              }
+            },
+            "required": [
+              "timeoutSeconds"
+            ],
+            "type": "object"
+          },
+          "description": "The organization actor did not finish within the wait budget. The operation outcome is unknown."
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "org-request-device"
+      },
+      "mode": "unary",
+      "mutates": true,
+      "name": "org.request",
+      "owner": "daemon.org",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "pattern": "^mobe-org:v1:[A-Za-z0-9_-]+$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "address"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "org": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "spaceId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "connect-inviter",
+                    "join-org",
+                    "register-device",
+                    "connect-members"
+                  ],
+                  "type": "string"
+                },
+                "ok": {
+                  "const": true
+                }
+              },
+              "required": [
+                "kind",
+                "ok",
+                "detail"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "org",
+          "spaceId",
+          "steps"
+        ],
+        "type": "object"
+      },
+      "retry": "never",
+      "x-mobe-example-gaps": {
+        "empty": "admission completes with the executed join steps"
+      },
+      "x-mobe-examples": [
+        {
+          "description": "the approved device completed the join",
+          "kind": "success",
+          "name": "joined",
+          "params": {
+            "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2In0"
+          },
+          "result": {
+            "org": "group-mobe-dev",
+            "spaceId": "space-mobe-dev",
+            "steps": [
+              {
+                "detail": "tailnet redeemed; selected roster candidates mapped",
+                "kind": "connect-inviter",
+                "ok": true
+              },
+              {
+                "detail": "joined the org directory and ACL spaces",
+                "kind": "join-org",
+                "ok": true
+              },
+              {
+                "detail": "registered this device in the org directory",
+                "kind": "register-device",
+                "ok": true
+              },
+              {
+                "detail": "mapped 2 member device(s)",
+                "kind": "connect-members",
+                "ok": true
+              }
+            ]
+          }
+        },
+        {
+          "description": "required input is missing",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "missing required fields"
+          },
+          "kind": "invalid-params",
+          "name": "missing-fields",
+          "params": {}
+        },
+        {
+          "description": "use the same address to resume",
+          "error": {
+            "code": "REQUEST_PENDING",
+            "data": {
+              "requestId": "request-example",
+              "retryAfterMs": 5000
+            },
+            "message": "awaiting authority reply"
+          },
+          "kind": "domain-error",
+          "name": "pending",
+          "params": {
+            "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2In0"
+          }
+        },
+        {
+          "description": "the mailbox is closed",
+          "error": {
+            "code": "ORG_REQUESTS_CLOSED",
+            "message": "membership requests are closed"
+          },
+          "kind": "domain-error",
+          "name": "closed",
+          "params": {
+            "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMWExYTFhMSIsIm9yZyI6Imdyb3VwLW1vYmUtZGV2In0"
+          }
+        }
+      ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": "invalid organization or request policy"
+        },
+        {
+          "code": "unknown-space",
+          "dataSchema": {
+            "additionalProperties": false,
+            "anyOf": [
+              {
+                "required": [
+                  "spaceId"
+                ],
+                "type": "object"
+              },
+              {
+                "required": [
+                  "org",
+                  "space"
+                ],
+                "type": "object"
+              },
+              {
+                "required": [
+                  "org",
+                  "reason"
+                ],
+                "type": "object"
+              }
+            ],
+            "properties": {
+              "org": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "space": {
+                "type": "string"
+              },
+              "spaceId": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": "the organization has no local directory"
+        },
+        {
+          "code": "ORG_ACTION_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "the principal cannot perform this action"
+        },
+        {
+          "code": "AUTHORITY_UNREACHABLE",
+          "dataSchema": null,
+          "description": "the organization authority is unavailable"
+        },
+        {
+          "code": "IDENTITY_CONFLICT",
+          "dataSchema": null,
+          "description": "the deployment issuer or local identity changed"
+        },
+        {
+          "code": "IDENTITY_UNBOUND",
+          "dataSchema": null,
+          "description": "sign in to the deployment that issued the address"
+        },
+        {
+          "code": "SERVICE_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "the mailbox service is unavailable"
+        },
+        {
+          "code": "RATE_LIMITED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "retryAfterMs": {
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "retryAfterMs"
+            ],
+            "type": "object"
+          },
+          "description": "retry after the indicated delay"
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "org-request-policy"
+      },
+      "mode": "unary",
+      "mutates": true,
+      "name": "org.request_policy.set",
+      "owner": "daemon.org",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "accept": {
+            "type": "boolean"
+          },
+          "org": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "org",
+          "accept"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "accept": {
+            "type": "boolean"
+          },
+          "org": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "org",
+          "accept"
+        ],
+        "type": "object"
+      },
+      "retry": "never",
+      "x-mobe-example-gaps": {
+        "empty": "setting the policy returns its state"
+      },
+      "x-mobe-examples": [
+        {
+          "description": "the authority accepts requests",
+          "kind": "success",
+          "name": "enabled",
+          "params": {
+            "accept": true,
+            "org": "group-mobe-dev"
+          },
+          "result": {
+            "accept": true,
+            "org": "group-mobe-dev"
+          }
+        },
+        {
+          "description": "required input is missing",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "missing required fields"
+          },
+          "kind": "invalid-params",
+          "name": "missing-fields",
+          "params": {}
+        },
+        {
+          "description": "the principal lacks invitation permission",
+          "error": {
+            "code": "ORG_ACTION_NOT_AUTHORIZED",
+            "message": "permission denied"
+          },
+          "kind": "domain-error",
+          "name": "denied",
+          "params": {
+            "accept": true,
+            "org": "group-mobe-dev"
           }
         }
       ]

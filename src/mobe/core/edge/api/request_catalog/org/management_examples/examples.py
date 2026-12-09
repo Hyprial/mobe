@@ -52,6 +52,7 @@ _TOP_RESULT = {
 
 _NETWORK_RESULT = {
     "orgs": [_ORG],
+    "acceptRequests": {_ORG: True},
     "unavailableOrgs": [],
     "dataProblems": [],
     "directory": {
@@ -410,6 +411,7 @@ _ORG_NETWORK = MethodExampleSet(
             result={
                 **_NETWORK_RESULT,
                 "orgs": [],
+                "acceptRequests": {},
                 "directory": {},
                 "directoryPending": {},
                 "mappedPeers": None,
