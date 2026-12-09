@@ -35,8 +35,7 @@ Decision record (implB3, 2026-11-02; revB2 REJECT @ dd52727e49)
   ``AGENT_RUNTIME_LAUNCH_NOT_ACQUIRED`` (runtime-launch custody lease),
   ``SHARED_CREDENTIAL_CONFLICT`` (launch shared-credential environment
   validation), ``PROVIDER_UNSAFE_PATH`` and ``UNSUPPORTED`` (legacy Claude
-  native-root preparation) and the per-launch ``WORKER_PROXY_SETTINGS_INVALID``
-  /``WORKER_PROXY_URL_INVALID``/``WORKER_PROXY_VENDORS_INVALID`` read.  Each
+  native-root preparation).  Each
   carries only the additive optional ``data.lastError``, except the two
   neutral harness failures of the A8 record above, which also carry
   ``data.harness``: the underlying
@@ -325,9 +324,6 @@ _START_LAUNCH_CODES = (
     "SHARED_CREDENTIAL_CONFLICT",
     ipc_errors.PROVIDER_UNSAFE_PATH,
     ipc_errors.UNSUPPORTED,
-    "WORKER_PROXY_SETTINGS_INVALID",
-    "WORKER_PROXY_URL_INVALID",
-    "WORKER_PROXY_VENDORS_INVALID",
 )
 
 _START_LAUNCH_PRODUCERS = {
@@ -339,9 +335,6 @@ _START_LAUNCH_PRODUCERS = {
     "SHARED_CREDENTIAL_CONFLICT": "the launch shared-credential check",
     ipc_errors.PROVIDER_UNSAFE_PATH: "the legacy Claude native-root preparation",
     ipc_errors.UNSUPPORTED: "native credential preparation on this platform",
-    "WORKER_PROXY_SETTINGS_INVALID": "the per-launch worker-proxy read",
-    "WORKER_PROXY_URL_INVALID": "the per-launch worker-proxy read",
-    "WORKER_PROXY_VENDORS_INVALID": "the per-launch worker-proxy read",
 }
 
 
