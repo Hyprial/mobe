@@ -37,7 +37,6 @@ from typing import Any
 
 from mobe.core.domain.cells.kinds.org.cell_actor.sub_org import (
     snapshot_sub_org_status,
-    verify_parent_chain_confirmed_member,
 )
 from mobe.core.domain.cells.kinds.org.cell_actor.sync import (
     OrgCellRoster,
@@ -327,21 +326,9 @@ class OrgCellActor:
 
         return self._dispatch(_op)
 
-    def org_invite(self, user: str) -> dict[str, Any]:
+    def org_invite(self) -> dict[str, Any]:
         def _op() -> dict[str, Any]:
-            pre_snap = self._refresh_snapshot()
-            if pre_snap.writable and pre_snap.space_id is not None:
-                from mobe.core.app.composition.cells import cell_runtime
-
-                verify_parent_chain_confirmed_member(
-                    self._app,
-                    runtime=cell_runtime(self._app),
-                    org=self._org,
-                    space_id=pre_snap.space_id,
-                    uid_ref=None,
-                    username=user.removeprefix("user:").strip(),
-                )
-            result = self._service_factory().invite(self._org, user)
+            result = self._service_factory().invite(self._org)
             self._refresh_snapshot()
             return result
 

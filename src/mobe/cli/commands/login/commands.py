@@ -161,9 +161,6 @@ def _organization_next_steps(services) -> list[str] | None:
         return None
     return [
         "mobe org create <name>",
-        # The second step is run by someone else, so the text names who runs it and
-        # marks which part is a placeholder the reader fills in.  A bare command
-        # string would read as "run this", and the reader is not the one who can.
         (
             "ask an organization owner to run: "
             "mobe org invite <org>"

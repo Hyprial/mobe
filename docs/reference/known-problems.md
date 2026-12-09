@@ -241,6 +241,7 @@
 | KP-341 | `test_concurrent_first_service_calls_construct_and_close_exactly_one_manager` 稳定红「进程内仍有 `service-connect-scheduler` 存活线程」：同一 worker 先跑的启动失败用例漏了一个 scheduler 线程（`_build_service_manager` 在 try 之外调 `_grant_source()`） | 已修复（0.5.5.5 发版前；产品先取 grant source 再起 scheduler，测试只看本用例自己的线程） |
 | KP-342 | `test_confirming_a_member_whose_exit_was_handled_is_answered_at_once` 偶发 `record.process` 仍为 `ProcessOwner`：用例只做 50 次无间隔 reconcile，负载下退出还没被观察到就停了 | 已修复（0.5.5.5 发版前，只改测试：带 5 s 期限和短暂 sleep 等到退出处理完成） |
 | KP-360 | Tailcat closecheck 子测试 `TestPublicServerCloseRelayRestart/restored-no-rogue` 偶发 `stopped relay still listening` | 不修，待观察（非 org 离开改动引入：两点测试二进制逐字节相同，复现率都是 1/10；原因未证明） |
+| KP-365 | 已加入组织的用户在第二台设备上兑换 v3 邀请时收到 `MEMBER_CONFLICT` | 发版后增加已有设备担保 |
 | KP-380 | Python 会话 host `--port 0` 可能分到 Fetch 规范的 bad port（6665–6669、6697、10080 等），浏览器拒连，GUI 打不开 | 待修（0.5.5.5 发版后开 PR；bad-port 表与 Contract Mock 同一来源） |
 | KP-309 | Codex 交互成员终端被杀、成员代数变化后，旧载体零间隔重复 `inbox-watch` register（实测 36 s 约 3.8 万行）；随后 stop 报 `HARNESS_IO_FAILED`、start 报 `TERMINAL_STILL_FINISHING`，成员无法重启 | 修复中：重复 register（a+b）开 fix/ PR；卡死（c）另查根因 |
 | KP-310 | codex-cli 0.171 一轮后在 native 根写 `session_index.jsonl` 与 `.lock`，不在允许清单，Codex 成员再次启动被拒 `AGENT_HOME_ACCESS_FAILED` | 已修复（#516，2026-12-09 合入 dev） |
@@ -3210,3 +3211,11 @@
 - 决定：修（协调者 2026-12-09）。路径解析先经 `agents.local_actor` 取本地名，名字形与 URI 形落到同一 home。修复 PR #515，2026-12-09 合入 dev（bfc0dd91b）。
 - 依据：读码 + 探针（URI 使 `resolve_workspace_path` 抛错，`prevalidate_home` 与 `local_actor` 可正常解析）+ 上述 E2E。
 - 负责人：hc 终端后端线（hc-terminal-backend）。
+
+
+## KP-365 已有成员的第二台设备不能用一次性链接加入
+
+- 现象与影响：v3 邀请在首次兑换时绑定 authority 握手认证的派生客户端公钥。新设备自报的用户名已在目标组织的目录、ACL 或角色表中时，准入返回 `MEMBER_CONFLICT`。根组织还检查 Tailcat 成员表。子组织允许父成员使用已绑定的原设备加入。
+- 规避：已有设备可继续使用。目前没有保留原成员资格并授权第二台设备的操作。离开或移除会改变成员资格，不能用来给现有成员增加设备。
+- 残留风险：传输只认证设备密钥，用户名由设备自报。一个尚未加入的 uid 可能被抢先登记；旧版同样缺少 uid 持有证明。
+- 决定与依据：0.5.5.5 的准入优先保护已有成员及其角色；发版后增加由已入组设备担保新设备的流程。负责人：org-cell 维护线（2026-12-09）。

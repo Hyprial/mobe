@@ -26,13 +26,14 @@ from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsErr
 from mobe.core.edge.services.forwarding import ForwardingSidecarError
 from mobe.core.runtime.ports import SpaceAdmissionSnapshot
 from mobe.daemon import ensure_device_key
-from mobe.identity import address_path, device_key_path
+from mobe.identity import HomeBinding, address_path, device_key_path, write_settings_identity
 from mobe.kernel import FORWARDING_COMMAND_ENV, FORWARDING_UP_ENV
 from mobe.core.edge.services.forwarding.policy import FORWARD_PROTOCOL_VERSION
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+from _daemon_runner import E2E_TEST_ISSUER, paired_user_id  # noqa: E402
 from tests.daemon.orgfs.mesh.replication.state_support import StatePeers  # noqa: E402
 
 
@@ -48,6 +49,9 @@ def _app(stack, root, binary, derp, peer):
     key = device_key_path(home)
     key.parent.mkdir(parents=True, mode=0o700)
     owner = peer.author.removeprefix("user:")
+    user_id = paired_user_id(owner)
+    write_settings_identity(owner, mode="oidc", issuer=E2E_TEST_ISSUER, user_id=user_id,
+                            home_account=HomeBinding(E2E_TEST_ISSUER, user_id, owner), environ={}, mobe_home=home)
     env = {"MOBE_TAILCAT_BINARY": str(binary)}
     ensure_device_key(home, owner=owner, device_id=peer.node_id, name=peer.node_id, environ=env)
     up = {
@@ -58,7 +62,7 @@ def _app(stack, root, binary, derp, peer):
     }
     app = DaemonApplication(
         state_dir=home / "state", socket_path=home / "daemon.sock", mobe_home=home,
-        node_id=peer.node_id, owner=owner, forwarding_environment=env | {
+        node_id=peer.node_id, forwarding_environment=env | {
             FORWARDING_COMMAND_ENV: json.dumps([str(binary), "forward"]),
             FORWARDING_UP_ENV: json.dumps(up),
         }, **daemon_dependencies(),
@@ -80,12 +84,6 @@ def _refused(expected, fn):
 def _exercise(owner_app, member_app, owner, member):
     directory_id = ipc_org_create(owner_app, {"org": "group-description"})["spaceId"]
     acl_id = owner.fs.space_meta(directory_id)["aclSpaceId"]
-    for space_id, mode in ((directory_id, "rw"), (acl_id, "ro")):
-        owner.fs.invite(space_id, member.author, mode)
-        owner.sync(space_id)
-        member.fs.join(space_id)
-        assert member.fs.read_space_members(space_id) == owner.fs.read_space_members(space_id)
-
     member_app._start_forwarding_supervisor()
     owner_request = owner_app._forwarding_supervisor.membership_request
     member_request = member_app._forwarding_supervisor.membership_request
@@ -95,9 +93,15 @@ def _exercise(owner_app, member_app, owner, member):
     }
     invite = owner_request("invite-create", {
         "operationId": "invite-member", "tailnetId": directory_id,
-        "owner": member.author.removeprefix("user:"), "expiresAtMs": int(time.time() * 1000) + 60_000,
+        "spaceId": directory_id, "expiresAtMs": int(time.time() * 1000) + 60_000,
     })["invite"]
     member_request("invite-redeem", {"operationId": "redeem-member", "invite": invite})
+
+    for space_id, mode in ((directory_id, "rw"), (acl_id, "ro")):
+        assert any(row.user == member.author and row.mode == mode for row in owner.fs.members(space_id))
+        owner.sync(space_id)
+        member.fs.join(space_id)
+        assert member.fs.read_space_members(space_id) == owner.fs.read_space_members(space_id)
 
     outcomes["noDescription"] = _refused({"unavailable"}, lambda: member_app.refresh_org_admission(directory_id, directory_id))
     assert member.fs.read_admission_snapshot(directory_id) is None

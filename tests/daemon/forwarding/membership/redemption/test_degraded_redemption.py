@@ -160,7 +160,7 @@ def test_retry_completes_redemption_once_authority_is_reachable(node):
     )
     node.sidecar.seed('space')
     created = node.sidecar.membership_request('invite-create', {
-        'operationId': 'create-1', 'tailnetId': 'space', 'owner': OWNER,
+        'operationId': 'create-1', 'tailnetId': 'space', 'spaceId': 'space',
         'expiresAtMs': node.sidecar.now_ms + 60000})
     invite = created['invite']
     seed_pending_redemption(node, 'space', invite)
@@ -182,7 +182,7 @@ def test_retry_holds_the_bounded_backoff_window(node):
     from mobe.core.edge.services.forwarding.membership.migration import migrate_for_app
     node.sidecar.seed('space')
     created = node.sidecar.membership_request('invite-create', {
-        'operationId': 'create-1', 'tailnetId': 'space', 'owner': OWNER,
+        'operationId': 'create-1', 'tailnetId': 'space', 'spaceId': 'space',
         'expiresAtMs': node.sidecar.now_ms + 60000})
     seed_pending_redemption(node, 'space', created['invite'])
     node.sidecar.failures['invite-redeem'] = 'AUTHORITY_UNREACHABLE'
@@ -212,7 +212,7 @@ def test_retry_failure_records_next_attempt_and_exact_reason(node):
     )
     node.sidecar.seed('space')
     created = node.sidecar.membership_request('invite-create', {
-        'operationId': 'create-1', 'tailnetId': 'space', 'owner': OWNER,
+        'operationId': 'create-1', 'tailnetId': 'space', 'spaceId': 'space',
         'expiresAtMs': node.sidecar.now_ms + 60000})
     seed_pending_redemption(node, 'space', created['invite'])
     node.sidecar.failures['invite-redeem'] = 'AUTHORITY_UNREACHABLE'
@@ -232,7 +232,7 @@ def test_unexpected_retry_error_still_arms_the_backoff(node, monkeypatch):
     from mobe.core.edge.services.forwarding.membership import migration
     node.sidecar.seed('space')
     created = node.sidecar.membership_request('invite-create', {
-        'operationId': 'create-1', 'tailnetId': 'space', 'owner': OWNER,
+        'operationId': 'create-1', 'tailnetId': 'space', 'spaceId': 'space',
         'expiresAtMs': node.sidecar.now_ms + 60000})
     seed_pending_redemption(node, 'space', created['invite'])
     node.sidecar.failures['invite-redeem'] = 'AUTHORITY_UNREACHABLE'
@@ -332,7 +332,7 @@ def test_unexpected_retry_failure_rearms_the_bounded_backoff(node):
     )
     node.sidecar.seed('space')
     created = node.sidecar.membership_request('invite-create', {
-        'operationId': 'create-1', 'tailnetId': 'space', 'owner': OWNER,
+        'operationId': 'create-1', 'tailnetId': 'space', 'spaceId': 'space',
         'expiresAtMs': node.sidecar.now_ms + 60000})
     seed_pending_redemption(node, 'space', created['invite'])
     node.sidecar.failures['invite-redeem'] = 'AUTHORITY_UNREACHABLE'
@@ -362,7 +362,7 @@ def test_retry_stops_once_the_invite_is_permanently_refused(node):
     )
     node.sidecar.seed('space')
     created = node.sidecar.membership_request('invite-create', {
-        'operationId': 'create-1', 'tailnetId': 'space', 'owner': OWNER,
+        'operationId': 'create-1', 'tailnetId': 'space', 'spaceId': 'space',
         'expiresAtMs': node.sidecar.now_ms + 60000})
     seed_pending_redemption(node, 'space', created['invite'])
     node.sidecar.failures['invite-redeem'] = 'AUTHORITY_UNREACHABLE'

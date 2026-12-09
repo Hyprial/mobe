@@ -179,7 +179,7 @@ def redeem_once(home: Path, invite: dict, rpc) -> None:
         pin_authority(home, tailnet_id, invite['authority'])
         atomic_json_write(path, {'state': 'pending', 'params': params,
             'redemption': {'operationId': 'redeem-' + invite['inviteId'], 'invite': invite},
-            'diagnostics': {'source': 'invite-v2'}})
+            'diagnostics': {'source': 'invite-v3'}})
         clear_degraded_redemption(home, tailnet_id=tailnet_id)
     initialize_once(home, params, rpc, initialized=initialized)
     clear_degraded_redemption(home, tailnet_id=tailnet_id)

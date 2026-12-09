@@ -1,9 +1,9 @@
 # Decision record (owner 2026-12-08, join landing page retired):
-# - The https landing page (``https://<host>/join#v2.<p>``) went with Casdoor.
+# - The https landing page (``https://<host>/join#v3.<p>``) went with Casdoor.
 #   ``invite_https_url`` is deleted and ``decode_invite`` refuses the https
 #   form as ``INVITE_MALFORMED``; there is no migration path for old links.
-# - The accepted forms are ``mobe://join#v2.<p>``, ``mobe-invite:v2:<p>`` and
-#   the bare ``v2.<p>``.
+# - The accepted forms are ``mobe://join#v3.<p>``, ``mobe-invite:v3:<p>`` and
+#   the bare ``v3.<p>``.
 """Invite links: the one artifact that crosses the human channel (§2.4).
 
 The link carries everything an invitee needs to reach the inviter — org,
@@ -46,12 +46,12 @@ __all__ = [
     "invite_deep_link",
 ]
 
-INVITE_SCHEME = "mobe-invite:v2:"
+INVITE_SCHEME = "mobe-invite:v3:"
 
-#: The deep-link form's fixed authority (§5.1): ``mobe://join#v2.<p>``.
+#: The deep-link form's fixed authority (§5.1): ``mobe://join#v3.<p>``.
 DEEP_LINK_BASE = "mobe://join"
 #: The fragment marker every URL form carries: ``#v1.<payload>``.
-FRAGMENT_PREFIX = "v2."
+FRAGMENT_PREFIX = "v3."
 
 INVITE_MALFORMED = "INVITE_MALFORMED"
 INVITE_EXPIRED = "INVITE_EXPIRED"
@@ -93,7 +93,7 @@ class InviteError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class InviteLink:
-    """An invitation to join one org, addressed to one invitee at a time.
+    """An invitation to join one org, redeemable once by its first holder.
 
     ``inviter_address`` and ``token`` are secrets: the link must travel a
     private channel, and nothing here logs or echoes them.
@@ -124,7 +124,7 @@ def encode_invite(link: InviteLink) -> str:
 
 
 def invite_deep_link(link: InviteLink) -> str:
-    """The deep-link form: ``mobe://join#v2.<payload>`` (§5.1)."""
+    """The deep-link form: ``mobe://join#v3.<payload>`` (§5.1)."""
 
     return f"{DEEP_LINK_BASE}#{FRAGMENT_PREFIX}{_payload(link)}"
 
@@ -150,8 +150,8 @@ def decode_invite(text: str) -> InviteLink:
     (``INVITE_EXPIRED``).
 
     Accepts every form of the same payload: the bare-token form
-    ``mobe-invite:v2:<p>``, the deep link ``mobe://join#v2.<p>``, and the
-    bare ``v2.<p>``.  The retired https landing-page form is refused.
+    ``mobe-invite:v3:<p>``, the deep link ``mobe://join#v3.<p>``, and the
+    bare ``v3.<p>``.  The retired https landing-page form is refused.
     Surrounding whitespace and one pair of matching quotes are stripped
     first — the link travels through chat clients and shell quoting.
     Anything else is ``INVITE_MALFORMED``.
@@ -202,9 +202,11 @@ def _extract_payload(text: object) -> str:
         and candidate[0] in ("'", '"')
     ):
         candidate = candidate[1:-1].strip()
+    if candidate.startswith(("mobe-invite:v2:", "v2.", f"{DEEP_LINK_BASE}#v2.")):
+        raise InviteError("INVITE_INVALID", "Ask the organization administrator for a new v3 invitation.")
     if (candidate.startswith("mobe-invite:") and not candidate.startswith(INVITE_SCHEME)
             or candidate.startswith("v1.") or "#v1." in candidate):
-        raise InviteError("INVITE_VERSION_UNSUPPORTED", "Old invitation rejected; ask the authority for a v2 invitation.")
+        raise InviteError("INVITE_VERSION_UNSUPPORTED", "Old invitation rejected; ask the authority for a v3 invitation.")
     if candidate.startswith(INVITE_SCHEME):
         return candidate[len(INVITE_SCHEME) :]
     if candidate.startswith(FRAGMENT_PREFIX):
@@ -264,7 +266,7 @@ def _link_from_record(value: object) -> InviteLink:
             f"invite payload must be a JSON object, got {type(value).__name__}",
         )
     if set(value) == _RECORD_KEYS - {'tailnet'}:
-        raise InviteError('INVITE_VERSION_UNSUPPORTED', 'Old invitation rejected; ask the authority for a v2 invitation.')
+        raise InviteError('INVITE_VERSION_UNSUPPORTED', 'Old invitation rejected; ask the authority for a v3 invitation.')
     unknown = sorted(set(value) - (_RECORD_KEYS | _OPTIONAL_RECORD_KEYS))
     if unknown:
         raise InviteError(INVITE_MALFORMED, f"invite payload has unknown keys: {unknown}")
@@ -435,6 +437,10 @@ class JoinTokenLedger:
         if not isinstance(loaded, list) or any(not isinstance(item, str) or not item for item in loaded):
             raise JoinIdentityError("INVITE_INVALID", "join token ledger is corrupt")
         return set(loaded)
+
+    def is_consumed(self, token_id: str) -> bool:
+        with self._lock:
+            return token_id in (self._consumed if self._path is None else self._read())
 
     def consume(self, token_id: str) -> None:
         if not isinstance(token_id, str) or not token_id:
