@@ -248,7 +248,7 @@ describe('ChatView workspace behaviors', () => {
     const caps = makeCapabilities({
       history: async (documentId) => {
         if (documentId === DOC_A) throw new Error('旧对象错误');
-        return { entries: [], nextCursor: null, recordAvailable: true };
+        return { entries: [], nextCursor: null, pageCompleteness: 'complete', recordAvailable: true };
       },
     });
     const view = render(<ConnectedHarness capabilities={caps} route={{ conversationId: DOC_A }} />);

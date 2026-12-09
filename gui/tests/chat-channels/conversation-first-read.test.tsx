@@ -3,9 +3,7 @@
  * - First-read history completeness (`pageCompleteness`, `recordAvailable`, `bodyOmitted`) across `message-read-api`,
  *   `ConnectedChatController`, `GroupChatController`, and the one `ChatView` driven by `useChatController` (direct,
  *   group, and read-only without a composer).
- * - Gaps tracked via `it.todo`: `chatViewModel` currently maps empty `messages` to `status: 'empty'` and omits
- *   `history.notice`, so empty `syncing`, empty `unknown`, and empty `recordAvailable: false` pages show `还没有消息`
- *   instead of their completeness/queue notice.
+ * - The shared empty-page matrix checks that the history notice is visible before the first row arrives.
  * - jsdom evidence with hand-written ports only; it proves neither a real daemon nor a browser.
  */
 import { act, render, screen, waitFor, within } from '@testing-library/react';
@@ -383,8 +381,25 @@ it('keeps a late direct re-read out of the selected group and polls the group in
   }
 });
 
+describe.each(['direct', 'group', 'read-only'] as const)('%s first read with no visible rows', mode => {
+  it.each([
+    ['syncing', { pageCompleteness: 'syncing' }, SYNCING],
+    ['unknown', { pageCompleteness: 'unknown' }, UNKNOWN],
+    ['record unavailable', { recordAvailable: false }, QUEUE_ONLY],
+  ] as const)('shows the %s notice without claiming empty history', async (_label, flags, notice) => {
+    const history = async (): Promise<HistoryPage> => ({ entries: [], nextCursor: null, ...flags });
+    const caps = mode === 'group'
+      ? capabilities({ groupChatRead: { history } })
+      : mode === 'read-only' ? { ...createWebGuiCapabilities(), messageRead: readApi(history) }
+        : capabilities({ messageRead: readApi(history) });
+    render(<Harness capabilities={caps} route={{ conversationId: mode === 'group' ? GROUP_ID : DOCUMENT }} />);
+    expect(await screen.findByText(notice)).toBeVisible();
+    expect(screen.queryByText(EMPTY_VIEW)).toBeNull();
+    if (mode === 'read-only') expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
+  });
+});
+
 describe('ChatView presents the first read of a 1:1 conversation', () => {
-  it.todo('shows the syncing notice and never an empty history while a visible conversation has no message yet');
 
   it('shows the confirmed row together with the syncing notice, then the re-read page in time order without the notice', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
@@ -430,8 +445,6 @@ describe('ChatView presents the first read of a 1:1 conversation', () => {
     expect(screen.queryByText(QUEUE_ONLY)).not.toBeInTheDocument();
   });
 
-  it.todo('does not call an unconfirmed empty page an empty history');
-
   it('does not report an older response without pageCompleteness as syncing', async () => {
     const caps = capabilities({
       messageRead: readApi(async () => ({ entries: [row('m1', 1000)], nextCursor: null })),
@@ -456,8 +469,6 @@ describe('ChatView presents the first read of a 1:1 conversation', () => {
     expect(screen.queryByText(EMPTY_VIEW)).not.toBeInTheDocument();
     expect(screen.getByText(QUEUE_ONLY)).toBeInTheDocument();
   });
-
-  it.todo('says only the local queue is being read when the record failed and the queue holds nothing');
 
   it('keeps the unrecorded-body line distinct from the syncing and queue notices', async () => {
     const caps = capabilities({
@@ -512,8 +523,6 @@ describe('ChatView presents the first read of a group conversation', () => {
     return capabilities({ groupChatRead: { history } });
   }
 
-  it.todo('shows the syncing notice and never an empty history while a visible group has no message yet');
-
   it('shows the confirmed row with the syncing notice, then the re-read page in time order once each', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     try {
@@ -551,8 +560,6 @@ describe('ChatView presents the first read of a group conversation', () => {
     expect(screen.queryByText(SYNCING)).not.toBeInTheDocument();
     expect(screen.queryByText(QUEUE_ONLY)).not.toBeInTheDocument();
   });
-
-  it.todo('does not call an unconfirmed empty group page an empty history');
 
   it('does not report an older group response without pageCompleteness as syncing', async () => {
     const caps = groupPage(async () => ({ entries: [groupRow('m1', 1000)], nextCursor: null }));
@@ -640,8 +647,6 @@ describe('Read-only ChatView presents the first read without a composer', () => 
     };
   }
 
-  it.todo('shows the syncing notice and never an empty conversation while a visible conversation has no message yet');
-
   it('polls only the selected conversation and discards a late response from the other conversation', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     try {
@@ -691,8 +696,6 @@ describe('Read-only ChatView presents the first read without a composer', () => 
     expect(screen.queryByText(QUEUE_ONLY)).not.toBeInTheDocument();
   });
 
-  it.todo('does not call an unconfirmed empty page an empty conversation');
-
   it('does not report an older response without pageCompleteness as syncing', async () => {
     const caps = readonlyCaps(async () => ({ entries: [row('m1', 1000)], nextCursor: null }));
     render(<Harness capabilities={caps} route={{ conversationId: DOCUMENT }} />);
@@ -712,8 +715,6 @@ describe('Read-only ChatView presents the first read without a composer', () => 
     expect(screen.queryByText(EMPTY_VIEW)).not.toBeInTheDocument();
     expect(screen.getByText(QUEUE_ONLY)).toBeInTheDocument();
   });
-
-  it.todo('says only the local queue is being read when the record failed and the queue holds nothing');
 
   it('keeps the unrecorded-body line distinct from the syncing and queue notices', async () => {
     const caps = readonlyCaps(async () => ({

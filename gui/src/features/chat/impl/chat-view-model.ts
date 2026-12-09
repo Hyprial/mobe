@@ -7,6 +7,7 @@
  *   is being opened), `error` when the first read fails or the named conversation cannot be found, `empty` for a conversation without
  *   messages (a new one included), `ready` otherwise. A later read that fails keeps the rows and adds
  *   `staleNotice` in place rather than replacing the stream with an error.
+ * - Empty pages with an incomplete read or an older cursor retain the history notice or pagination control.
  * - The composer is `ready` or `readonly`. A group the reader is not in, or a conversation without the send port,
  *   is read-only and draws no input; a refusal at send time is the controller's notice, not a closed composer.
  * - The operation of the open conversation becomes one line under the stream (`outgoing`): pending, failed with
@@ -155,7 +156,9 @@ function statusOf(input: ChatModelInput): { status: ChatStatus; error: string | 
       : { status: 'error', error: history.error ?? '对话暂时读不到。', staleNotice: null };
   }
   const staleNotice = history.stale ? history.error ?? '最新消息暂时读不到。' : null;
-  return { status: hasRows ? 'ready' : 'empty', error: null, staleNotice };
+  const incomplete = history.notice !== undefined || history.canLoadOlder
+    || history.status === 'unread' || history.status === 'unconfirmed';
+  return { status: hasRows || incomplete ? 'ready' : 'empty', error: null, staleNotice };
 }
 
 /** The chat view model from one conversation's controller state; pure. */
@@ -175,7 +178,8 @@ export function chatViewModel(input: ChatModelInput): ChatViewModel {
     history: {
       canLoadOlder: history?.canLoadOlder === true,
       loadingOlder: history?.loadingOlder === true,
-      notice: history?.notice ?? null,
+      notice: history?.notice ?? (history?.status === 'unread' || history?.status === 'unconfirmed'
+        ? '对话历史尚未确认。' : null),
     },
     composer: {
       placeholder: placeholderOf(subject),
