@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -87,8 +88,6 @@ def run_contract(*, _ports: FlowPorts) -> int:
     handles: list[Any] = []
     cleanup_message_ids: list[str] = []
     app_secret: str | None = None
-    outbound_executable: Path | None = None
-    outbound_environment: dict[str, str] | None = None
     try:
         if not _ports.LARK_CLI.is_file() or not os.access(_ports.LARK_CLI, os.X_OK):
             raise ContractBlocked(f"required executable is missing: {_ports.LARK_CLI}")
@@ -105,9 +104,12 @@ def run_contract(*, _ports: FlowPorts) -> int:
         # A16 nests an isolated daemon below this root.  Keep the base path
         # short enough for macOS's 104-byte AF_UNIX socket limit instead of
         # inheriting the long /private/var/folders/... system temp path.
-        with _FailurePreservingTempDir(
-            prefix="mobe-feishu-e2e-004-", dir=short_temp_root()
-        ) as temporary:
+        with (
+            _FailurePreservingTempDir(
+                prefix="mobe-feishu-e2e-004-", dir=short_temp_root()
+            ) as temporary,
+            ExitStack() as outbound_cleanup,
+        ):
             root = Path(temporary)
             (root / "home").mkdir()
             (root / "state").mkdir()
@@ -568,7 +570,9 @@ def run_contract(*, _ports: FlowPorts) -> int:
 
             current_assertion = "A16-outbound-file-route-roundtrip"
             outbound_executable, outbound_environment, mobe_version = (
-                _ports.prepare_outbound_daemon(root, chat_id=dm_chat_id)
+                _ports.prepare_outbound_daemon(
+                    root, chat_id=dm_chat_id, cleanup=outbound_cleanup
+                )
             )
             outbound_text = f"CONTRACT_LARK_OUTBOUND_FILE_{nonce}"
             outbound_attachment = root / "outbound-workspace" / attachment.name
@@ -669,8 +673,6 @@ def run_contract(*, _ports: FlowPorts) -> int:
                     "user-side downloaded attachment content differs from the sent file"
                 )
             _ports.stop_outbound_daemon(outbound_executable, outbound_environment)
-            outbound_executable = None
-            outbound_environment = None
             reporter.pass_(
                 current_assertion,
                 f"mobe_version={mobe_version.get('version')} "
@@ -832,14 +834,6 @@ def run_contract(*, _ports: FlowPorts) -> int:
         )
         return 1
     finally:
-        try:
-            _ports.stop_outbound_daemon(outbound_executable, outbound_environment)
-        except (ContractFailure, OSError) as error:
-            print(
-                "CLEANUP WARN E2E-004 outbound-daemon "
-                f"error_type={type(error).__name__}",
-                file=sys.stderr,
-            )
         try:
             _ports.stop_gateway(process)
         except ContractFailure:

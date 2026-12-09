@@ -22,6 +22,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Mapping
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -435,26 +436,19 @@ def lark_cli(*arguments: str, cwd: Path | None = None) -> dict[str, Any]:
 
 
 def outbound_daemon_environment(home: Path, state: Path) -> dict[str, str]:
-    """The second isolated daemon's environment, built the way _daemon_runner
-    builds IsolatedDaemon's: the isolation defines the identity.
-
-    #361 made the node's owner mandatory and U5 (#366) removed `init
-    --owner`; an isolated home has no settings.json, so without MOBE_OWNER
-    `mobe init` refuses to start ("user identity is not set" -- E2E-004 A16 on
-    controlled #4971, the first run to reach A16 after #399).  A host shell's
-    MOBE_OWNER must not leak onto a throwaway node either, so the value is
-    fixed here, not inherited (card 88fa866a).
-    """
+    """Use the disposable home's pinned test account, not caller identity overrides."""
     environment = dict(os.environ)
     environment.update(
         {
-            "MOBE_OWNER": "e2e",
             "MOBE_HOME": str(home),
             "HARNESS_STATE_DIR": str(state),
             "MOBE_NODE_ID": "e2e004-outbound-file",
+            "MOBE_NETWORK_ISOLATED": "1",
         }
     )
     for name in (
+        "MOBE_OWNER",
+        "MOBE_USER_ID",
         "HARNESS_SOCKET_PATH",
         "MOBE_PYTHON",
         "MOBE_ZENOH_CONNECT",
@@ -476,10 +470,10 @@ def stop_outbound_daemon(
 
 
 def prepare_outbound_daemon(
-    root: Path, *, chat_id: str
+    root: Path, *, chat_id: str, cleanup: ExitStack
 ) -> tuple[Path, dict[str, str], dict[str, Any]]:
     return _transports_outbound.prepare_outbound_daemon(
-        root, chat_id=chat_id, _ports=_transports_outbound_ports()
+        root, chat_id=chat_id, cleanup=cleanup, _ports=_transports_outbound_ports()
     )
 
 
