@@ -41,6 +41,7 @@ import {
 import {
   CONNECTED_READY,
   OWNER,
+  pairedUserId,
   delay,
   driverEnabled,
   exists,
@@ -49,6 +50,8 @@ import {
   waitFor,
   withRoot,
 } from '../support/home.mjs';
+
+const DAEMON_ENV = { MOBE_USER_ID: undefined };
 
 function attachRecorder(page, origin) {
   const posts = [];
@@ -132,7 +135,7 @@ async function sendAs(socketPath, from, to, message, conversationId) {
 }
 
 async function documentIdOf(socketPath, agentAddress, conversationId) {
-  const listed = await ipcCall(socketPath, 'conversations.list', { from: `user:${OWNER}` });
+  const listed = await ipcCall(socketPath, 'conversations.list', { from: `user:u.${pairedUserId(OWNER)}` });
   const head = (listed.conversations ?? []).find(
     (entry) => entry.legacyConversationId === conversationId && entry.peer === agentAddress,
   );
@@ -168,7 +171,7 @@ test('real-daemon 1:1 chat happy path, reply, sender label, polling rate, and me
     let browser = null;
     try {
       await prepareRoot(root);
-      daemon = await startRealDaemon(root);
+      daemon = await startRealDaemon(root, { env: DAEMON_ENV });
       const unique = `s5-agent-${process.pid}-${Date.now()}`;
       await createAgent(daemon.socketPath, unique);
       const agent = await agentUri(daemon.socketPath, unique);
@@ -219,7 +222,7 @@ test('real-daemon 1:1 chat happy path, reply, sender label, polling rate, and me
       const documentId = await documentIdOf(daemon.socketPath, agent, adoptedId);
       assert.ok(documentId, 'documentId must be listed for adopted conversationId');
       const historyPage = await ipcCall(daemon.socketPath, 'conversations.history', {
-        from: `user:${OWNER}`,
+        from: `user:u.${pairedUserId(OWNER)}`,
         conversationId: documentId,
         mode: 'tail',
       });
@@ -229,7 +232,7 @@ test('real-daemon 1:1 chat happy path, reply, sender label, polling rate, and me
       );
 
       const replyText = `s5-reply-${Date.now()}`;
-      const reply = await sendAs(daemon.socketPath, agent, `user:${OWNER}`, replyText);
+      const reply = await sendAs(daemon.socketPath, agent, `user:u.${pairedUserId(OWNER)}`, replyText);
       await page.locator('article[data-author="assistant"]', { hasText: replyText }).waitFor({ timeout: 15_000 });
       const resolvedAfterReply = await settledReceipts(net);
       const replyEntry = resolvedAfterReply
@@ -287,6 +290,7 @@ test('real-daemon 1:1 chat recovers dropped message.send response and handles le
     try {
       await prepareRoot(root);
       daemon = await startRealDaemon(root, {
+        env: DAEMON_ENV,
         throughProxy: true,
         dropMethod: 'message.send',
       });
@@ -342,10 +346,10 @@ test('real-daemon 1:1 chat recovers dropped message.send response and handles le
 
       const legacyId = `legacy-conv-s5-${stamp}`;
       const legacyText1 = `s5-legacy-1-${Date.now()}`;
-      const legacySend = await sendAs(daemon.upstreamPath, `user:${OWNER}`, uniqueUri, legacyText1, legacyId);
+      const legacySend = await sendAs(daemon.upstreamPath, `user:u.${pairedUserId(OWNER)}`, uniqueUri, legacyText1, legacyId);
       assert.equal(legacySend.conversationId, legacyId);
       await waitFor(async () => {
-        const listed = await ipcCall(daemon.upstreamPath, 'conversations.list', { from: `user:${OWNER}` });
+        const listed = await ipcCall(daemon.upstreamPath, 'conversations.list', { from: `user:u.${pairedUserId(OWNER)}` });
         return (listed.conversations ?? []).some(
           (entry) => entry.legacyConversationId === legacyId && entry.peer === uniqueUri,
         );
@@ -410,7 +414,7 @@ test('real-daemon 1:1 chat survives daemon SIGTERM stop and recovers cleanly aft
     let browser = null;
     try {
       await prepareRoot(root);
-      daemon = await startRealDaemon(root);
+      daemon = await startRealDaemon(root, { env: DAEMON_ENV });
       const unique = `s5-restart-${process.pid}-${Date.now()}`;
       await createAgent(daemon.socketPath, unique);
       gui = await startActualGui({ root, driver: 'daemon', ttlMs: 300_000 });
@@ -442,7 +446,7 @@ test('real-daemon 1:1 chat survives daemon SIGTERM stop and recovers cleanly aft
       );
 
       await rm(join(root, 'state', 'daemon.sock'), { force: true });
-      daemon = await startRealDaemon(root, { prepareHome: false, skipFirstRun: false });
+      daemon = await startRealDaemon(root, { env: DAEMON_ENV, prepareHome: false, skipFirstRun: false });
       const restartAt = Date.now();
       await delay(2_000);
 

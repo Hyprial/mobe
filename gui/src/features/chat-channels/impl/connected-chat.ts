@@ -276,19 +276,17 @@ function targetOf(row: ConnectedChatTargetRow): SessionTarget {
   };
 }
 
-function authorOf(from: string, identity?: string): ConversationMessage['author'] {
-  if (identity) return from === identity ? 'user' : 'assistant';
+function authorOf(from: string): ConversationMessage['author'] {
   return from.startsWith('user:') ? 'user' : 'assistant';
 }
 
 function messageOf(
   entry: HistoryPage['entries'][number],
   targetId: string,
-  identity?: string,
 ): ConversationMessage {
   const system = entry.messageClass === 'system';
   return {
-    id: entry.messageId, targetId, author: system ? 'system' : authorOf(entry.from, identity), text: entry.message,
+    id: entry.messageId, targetId, author: system ? 'system' : authorOf(entry.from), text: entry.message,
     createdAt: new Date(entry.createdAtMs).toISOString(),
     ...(entry.bodyOmitted === undefined ? {} : { bodyNotRecorded: true }),
   };
@@ -298,10 +296,9 @@ function mergeMessages(
   current: readonly ConversationMessage[],
   entries: HistoryPage['entries'],
   targetId: string,
-  identity?: string,
 ): ConversationMessage[] {
   const messages = new Map(current.map(message => [message.id, message]));
-  for (const item of entries) messages.set(item.messageId, messageOf(item, targetId, identity));
+  for (const item of entries) messages.set(item.messageId, messageOf(item, targetId));
   return [...messages.values()].sort((a, b) => (a.createdAt ?? '').localeCompare(b.createdAt ?? '') || a.id.localeCompare(b.id));
 }
 
@@ -789,7 +786,7 @@ export class ConnectedChatController {
       this.entry(targetId, {
         ...applyHistoryPage(EMPTY_HISTORY_PROGRESS, TAIL_HISTORY_QUERY, page),
         conversationId, historyStatus: 'ready',
-        messages: mergeMessages(sentRows(), page.entries, targetId, this.port.identity),
+        messages: mergeMessages(sentRows(), page.entries, targetId),
       });
     } catch (error) {
       if (epoch !== this.historyEpoch) return;
@@ -835,7 +832,7 @@ export class ConnectedChatController {
       if (current?.conversationId !== conversationId || current.historyStatus !== 'ready') return;
       this.entry(targetId, {
         ...applyHistoryPage(current, query, page),
-        messages: mergeMessages(current.messages, page.entries, targetId, this.port.identity),
+        messages: mergeMessages(current.messages, page.entries, targetId),
         historyError: undefined,
       });
     } catch (error) {
@@ -887,7 +884,7 @@ export class ConnectedChatController {
         this.entry(targetId, {
           ...applyHistoryPage(EMPTY_HISTORY_PROGRESS, TAIL_HISTORY_QUERY, page),
           documentId: lookup.documentId, historyStatus: 'ready', historyError: undefined,
-          messages: mergeMessages(this.snapshot.entries[targetId].messages, page.entries, targetId, this.port.identity),
+          messages: mergeMessages(this.snapshot.entries[targetId].messages, page.entries, targetId),
         });
         return;
       } catch (error) {
@@ -921,7 +918,7 @@ export class ConnectedChatController {
       this.entry(targetId, {
         ...applyHistoryPage(current, query, page, true),
         loadingMore: false,
-        messages: mergeMessages(current.messages, page.entries, targetId, this.port.identity),
+        messages: mergeMessages(current.messages, page.entries, targetId),
       });
     } catch (error) {
       if (epoch !== this.historyEpoch || this.snapshot.entries[targetId].historyStatus !== 'ready') return;
