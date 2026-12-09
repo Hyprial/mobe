@@ -42,7 +42,8 @@ jobs:
           for gate in check_structural_limits check_module_boundaries \
               check_network_reachability check_unbounded_waits \
               check_windows_portability check_node_net_apis \
-              check_node_platform_idioms check_import_ratchet; do
+              check_node_platform_idioms check_import_ratchet \
+              check_cell_permission_boundary; do
             uv run --no-project --python "${PYTHON_VERSION}" python "scripts/ci/${gate}.py"
           done
       - name: Install the locked environment
