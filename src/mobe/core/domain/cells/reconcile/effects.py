@@ -37,6 +37,12 @@ Decision notes (cell model slice I6-2, plan §H.1-H.3):
   the member (the document is authoritative for declared members), while
   a freshly started member with a different digest still fails, so a
   difference that a restart cannot remove never loops.
+- Coordinator ruling 1 (2026-12-09): a document member whose kind or model
+  disagrees with its committed model binding resolves to
+  ``REASON_BINDING_INTENT_MISMATCH``, the wire spelling of the existing
+  ``MODEL_CONFIGURATION_CONFLICT`` + ``cell-intent-mismatch`` refusal, so
+  the planner can refuse that edit instead of treating it as missing
+  local facts.
 """
 
 from __future__ import annotations
@@ -68,6 +74,7 @@ from .policy import (
 
 CUSTODY_DAEMON = "daemon"
 CUSTODY_EXTERNAL = "external"
+REASON_BINDING_INTENT_MISMATCH = "MODEL_CONFIGURATION_CONFLICT: bind/cell-intent-mismatch"
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -246,7 +253,7 @@ def resolve_member_desired_spec(
     if facts.model_binding is not None and (
         doc_member.kind != facts.harness or doc_member.model != facts.model
     ):
-        return None, "model-binding-cell-intent-mismatch"
+        return None, REASON_BINDING_INTENT_MISMATCH
     harness = doc_member.kind or facts.harness
     if not harness:
         return None, f"missing-local-facts:{doc_member.name}:harness"
@@ -370,6 +377,7 @@ __all__ = [
     "MemberEffectCompletion",
     "MemberEffectIntent",
     "MemberEffectPort",
+    "REASON_BINDING_INTENT_MISMATCH",
     "ReconcileFence",
     "ReconcileMemberKey",
     "compute_member_config_digest",

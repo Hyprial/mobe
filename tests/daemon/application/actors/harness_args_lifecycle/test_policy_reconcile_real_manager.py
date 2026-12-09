@@ -23,6 +23,7 @@ from typing import Any
 import pytest
 
 from mobe.core.domain.cells.reconcile import (
+    REASON_BINDING_INTENT_MISMATCH,
     CellReconcileState,
     MemberEffectAction,
     ReconcileMemberPhase,
@@ -286,7 +287,7 @@ def test_a_kind_mismatch_stops_nothing_and_a_revert_recovers(real_rig: Any) -> N
     params["cell.members"] = {agent.uri: {"kind": "codex"}}
     runtime.update(cell.cell_id, params=params, expect_revision=current.revision)
     wait_until(
-        lambda: "the document names codex" in (_member(app, cell.cell_id).last_error or ""),
+        lambda: _member(app, cell.cell_id).last_error == REASON_BINDING_INTENT_MISMATCH,
         timeout=30.0,
     )
 

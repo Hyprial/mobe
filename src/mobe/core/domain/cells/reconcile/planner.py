@@ -46,6 +46,14 @@ Decision notes (cell model slice I6-2, plan §H.2, CONTRACT-OC0-v4 §4.2 #3):
   harness exhausted its restart budget, so a held member that reconcile
   still records as running gets the ordinary ``fail-missing-facts`` stop of
   a process that is already down.
+- Coordinator ruling 1 (2026-12-09): a document edit that disagrees with a
+  live member's committed model binding is refused, not treated as missing
+  facts.  It plans ``refuse-edit``: the process, its intent and its desired
+  row stay, the member stops admitting work and the cell is DEGRADED with
+  the binding refusal as ``last_error``; reverting the edit plans ``noop``
+  and recovers.  A member that is not live (or whose stop custody failed)
+  keeps the ``fail-missing-facts`` path, and every other missing local fact
+  still stops the member as before.
 """
 
 from __future__ import annotations
@@ -61,6 +69,7 @@ from mobe.core.domain.cells.model import Cell
 from mobe.core.domain.cells.structure import parse_structure
 
 from .effects import (
+    REASON_BINDING_INTENT_MISMATCH,
     DesiredMemberSpec,
     LocalMemberFactsPort,
     MemberEffectAction,
@@ -105,6 +114,7 @@ class ReconcileStepKind(StrEnum):
     FENCE_DRAIN_AND_STOP = "fence-drain-and-stop"
     FAIL_MISSING_FACTS = "fail-missing-facts"
     POLICY_APPLY = "policy-apply"
+    REFUSE_EDIT = "refuse-edit"
 
 
 @dataclass(frozen=True, slots=True)
@@ -303,10 +313,21 @@ def plan_cell_reconcile(
             continue
         if spec is None:
             missing_facts_problem = True
+            current = current_members.get(doc_member.name)
+            refused = (
+                error_reason == REASON_BINDING_INTENT_MISMATCH
+                and current is not None
+                and not current.stop_failed
+                and _needs_stop(current)
+            )
             actions.append(
                 PlannedMemberAction(
                     key=key,
-                    kind=ReconcileStepKind.FAIL_MISSING_FACTS,
+                    kind=(
+                        ReconcileStepKind.REFUSE_EDIT
+                        if refused
+                        else ReconcileStepKind.FAIL_MISSING_FACTS
+                    ),
                     reason=error_reason,
                 )
             )

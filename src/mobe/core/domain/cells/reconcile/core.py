@@ -57,6 +57,14 @@ what runs was verified (a rolled-back apply, or an ENSURE that relaunched
 the verified ``previous``).  A member kept after a failed ENSURE without a
 verified spec stays degraded on later revisions; a recheck issues an
 ENSURE, so an operator launch is admitted only after its acknowledgement.
+
+Decision notes (coordinator ruling 1, 2026-12-09): ``refuse-edit`` keeps the
+member's process, desired spec and pending effects untouched; it only marks
+the slot ``edit_refused`` (the binding refusal, also shown as
+``last_error``), stops admission and degrades the cell.  Any later plan for
+that member other than another refusal clears the mark; a ``noop`` (the
+edit reverted) restores admission when nothing else holds it.  Completions
+that would re-admit the member keep it closed while the mark stands.
 """
 
 from __future__ import annotations
@@ -155,6 +163,7 @@ class _MemberSlot:
     policy_failed: bool = False
     ensure_failed: bool = False
     recheck_deferred: bool = False
+    edit_refused: str | None = None
 
     def to_runtime_record(self) -> MemberRuntimeRecord:
         return MemberRuntimeRecord(
@@ -285,6 +294,13 @@ class _CellReconcileCore:
             member_name = action.key.member
             if awaiting is not None and member_name not in awaiting:
                 continue
+            if action.kind is ReconcileStepKind.REFUSE_EDIT:
+                slot = self.members[member_name]
+                slot.edit_refused = action.reason or "edit-refused"
+                slot.last_error = slot.edit_refused
+                slot.admitting_work = False
+                continue
+            self._clear_refusal(self.members.get(member_name))
             if action.kind is ReconcileStepKind.NOOP:
                 slot = self.members[member_name]
                 slot.desired = action.desired
@@ -400,6 +416,22 @@ class _CellReconcileCore:
                 ):
                     self.members.pop(member_name, None)
         return self.snapshot()
+
+    @staticmethod
+    def _clear_refusal(slot: _MemberSlot | None) -> None:
+        if slot is None or slot.edit_refused is None:
+            return
+        if slot.last_error == slot.edit_refused:
+            slot.last_error = None
+        slot.edit_refused = None
+        slot.admitting_work = (
+            slot.phase is ReconcileMemberPhase.READY
+            and not slot.removing
+            and slot.pending_intent is None
+            and slot.pending_restart_spec is None
+            and not slot.policy_failed
+            and not slot.ensure_failed
+        )
 
     def _members_to_recheck(self, names: frozenset[str]) -> frozenset[str]:
         return frozenset(
@@ -630,9 +662,11 @@ class _CellReconcileCore:
             slot.running = True
             slot.stop_failed = False
             slot.missing_facts_error = None
-            slot.admitting_work = not self.retired_seen and not slot.removing
+            slot.admitting_work = (
+                not self.retired_seen and not slot.removing and slot.edit_refused is None
+            )
             slot.phase = ReconcileMemberPhase.READY
-            slot.last_error = None
+            slot.last_error = slot.edit_refused
             return self.snapshot()
 
         return self.snapshot()
@@ -701,13 +735,17 @@ class _CellReconcileCore:
                 or slot.missing_facts_error is not None
                 or slot.stop_failed
                 or slot.policy_failed
+                or slot.edit_refused is not None
             ),
             None,
         )
         if failed is not None:
             return (
                 CellReconcileState.DEGRADED,
-                failed.last_error or failed.missing_facts_error or "member-failed",
+                failed.last_error
+                or failed.missing_facts_error
+                or failed.edit_refused
+                or "member-failed",
             )
         active_desired = [
             slot for slot in self.members.values() if not slot.removing and slot.desired is not None
@@ -839,8 +877,10 @@ class _CellReconcileCore:
             slot.ensure_failed = False
             slot.running = True
             slot.phase = ReconcileMemberPhase.READY
-            slot.admitting_work = not self.retired_seen and not slot.removing
-            slot.last_error = None
+            slot.admitting_work = (
+                not self.retired_seen and not slot.removing and slot.edit_refused is None
+            )
+            slot.last_error = slot.edit_refused
             return self.snapshot()
         error = completion.error_detail or completion.error_code or "policy-apply-failed"
         if (

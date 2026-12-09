@@ -20,7 +20,7 @@ from typing import Any
 import pytest
 
 from mobe.core.app.application import DaemonApplication
-from mobe.core.domain.cells.reconcile import CellReconcileState
+from mobe.core.domain.cells.reconcile import REASON_BINDING_INTENT_MISMATCH, CellReconcileState
 from mobe.core.domain.cells.reconcile.policy import (
     policy_digest,
     protocol_version,
@@ -251,7 +251,7 @@ def test_a_document_kind_edit_never_launches_a_second_harness(rig: Any) -> None:
     current["cell.members"] = {agent.uri: {"kind": "codex"}}
     runtime.update(cell.cell_id, params=current, expect_revision=cell.revision)
     wait_until(
-        lambda: "the document names codex" in (_member(app, cell.cell_id).last_error or ""),
+        lambda: _member(app, cell.cell_id).last_error == REASON_BINDING_INTENT_MISMATCH,
         timeout=10.0,
     )
     assert all(spec.harness == "claude" for spec, _options, _process in launcher.launches)
@@ -261,6 +261,53 @@ def test_a_document_kind_edit_never_launches_a_second_harness(rig: Any) -> None:
     assert any(spec.name == "foo" for spec in app.desired_state.load().harnesses)
     member = _member(app, cell.cell_id)
     assert member.running is True and member.admitting_work is False
+
+
+def test_a_model_edit_against_the_binding_keeps_the_harness_and_a_revert_recovers(
+    rig: Any,
+) -> None:
+    app, launcher = rig
+    _start(app)
+    runtime, agent, cell = _cell(app, "foo")
+    wait_until(
+        lambda: (member := _member(app, cell.cell_id)) is not None and member.policy_digest,
+        timeout=10.0,
+    )
+    runtime, agent, cell = _cell(app, "foo")
+    entry = dict(cell.param("cell.members")[agent.uri])
+    params = {key: cell.param(key) for key in cell.params}
+    edited = runtime.update(
+        cell.cell_id,
+        params={**params, "cell.members": {agent.uri: {**entry, "model": "group/other"}}},
+        expect_revision=cell.revision,
+    )
+    wait_until(
+        lambda: app._cell_reconcile_coordinator.snapshot(cell.cell_id).state
+        is CellReconcileState.DEGRADED,
+        timeout=10.0,
+    )
+    member = _member(app, cell.cell_id)
+    assert member.last_error == REASON_BINDING_INTENT_MISMATCH
+    assert member.running is True and member.admitting_work is False
+    assert len(launcher.launches) == 1 and launcher.launches[0][2].running is True
+    rows = _rows(app, "foo")
+    assert len(rows) == 1 and rows[0].running
+    assert any(spec.name == "foo" for spec in app.desired_state.load().harnesses)
+
+    runtime.update(
+        cell.cell_id,
+        params={**params, "cell.members": {agent.uri: entry}},
+        expect_revision=edited.revision,
+    )
+    wait_until(
+        lambda: app._cell_reconcile_coordinator.snapshot(cell.cell_id).state
+        is CellReconcileState.ACTIVE
+        and _member(app, cell.cell_id).admitting_work,
+        timeout=10.0,
+    )
+    member = _member(app, cell.cell_id)
+    assert member.last_error is None and member.running is True
+    assert len(launcher.launches) == 1 and launcher.launches[0][2].running is True
 
 
 def _learn_session(app: Any, launcher: _Launcher) -> list[str]:
