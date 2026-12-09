@@ -1,10 +1,16 @@
 from __future__ import annotations
 
+import base64
+import hashlib
+import time
 from types import SimpleNamespace
 
 import pytest
 
+from mobe.core.app.application.onboarding.service import BootstrapOnboardingGateway
 from mobe.core.app.user_key.issuer import bridge
+from mobe.core.app.user_key.login_key import ensure_login_user_key
+from mobe.identity import IdentityTransactionLock, UserKey, machine_fingerprint
 from mobe.core.app.user_key.issuer.bridge import login_user_key_step, user_key_binding
 
 
@@ -132,3 +138,87 @@ def test_login_user_key_step_falls_back_to_local_key_when_profile_fails(monkeypa
     )
 
     assert step("/home", "/state", "owner", None) == {"state": "local", "code": ""}
+
+
+OWNER = "alice@test.invalid"
+SUBJECT = "test-sub"
+ISSUER = "https://issuer.test.invalid"
+
+
+class _BootstrapIdentity:
+    def __init__(self, issuer, device_uid, public_key):
+        self.issuer = issuer
+        self.device_uid = device_uid
+        self.public_key = public_key
+        self.seen = []
+
+    def with_access_token(self, home, *, issuer, client_id, transport, action, timeout, lock_held=False):
+        assert lock_held is True
+        raw = base64.b64decode(self.public_key)
+        key_id = "ed25519:" + hashlib.sha256(raw).hexdigest()[:32]
+        now = int(time.time())
+        claims = {
+            "iss": ISSUER, "aud": "mobe-user-key", "sub": SUBJECT, "name": OWNER,
+            "owner": "mobe", "keyId": key_id, "publicKey": self.public_key,
+            "keyAlg": "Ed25519", "deviceUid": self.device_uid,
+            "iat": now, "nbf": now, "exp": now + 30 * 86400, "jti": "jti",
+        }
+        revoked = {
+            "iss": ISSUER, "aud": "mobe-user-key", "sub": SUBJECT, "seq": 1,
+            "revokedKeyIds": [], "iat": now, "exp": now + 86400,
+        }
+
+        def post_json(url, document):
+            self.seen.append((url, document))
+            if url.endswith("/challenge"):
+                return 200, {
+                    "challengeId": "challenge-1", "challenge": "sign-me",
+                    "expiresAt": 1, "keyId": key_id,
+                }
+            if url.endswith("/bind"):
+                return 200, {
+                    "binding": self.issuer.token(claims),
+                    "expiresAt": claims["exp"], "keyId": key_id,
+                }
+            if url.endswith("/lookup"):
+                return 200, {
+                    "binding": self.issuer.token(claims),
+                    "revocations": self.issuer.token(revoked, typ="mobe-user-key-revocations+jwt"),
+                }
+            raise AssertionError(url)
+
+        return action(post_json, lambda url: {} )
+
+    def close(self):
+        return None
+
+
+def test_bootstrap_gateway_passes_the_identity_lock_to_the_binding_step(
+    tmp_path, issuer, home_and_device, monkeypatch
+):
+    home, device = home_and_device
+    state_dir = tmp_path / "state"
+    profile = SimpleNamespace(issuer=ISSUER, client_id="mobe")
+    identity = _BootstrapIdentity(issuer, device.device_uid, None)
+    ensure_login_user_key(home, state_dir, OWNER, device)
+    record = UserKey.Store(
+        state_dir=state_dir, owner=OWNER, subject=SUBJECT,
+        device_uid=device.device_uid, fingerprint=machine_fingerprint(),
+    ).load_for_signing()
+    identity.public_key = record.public_key
+
+    monkeypatch.setattr(bridge, "load_keys", lambda issuer_name, get_json: issuer.keys)
+    gateway = BootstrapOnboardingGateway(
+        runtime=SimpleNamespace(home=home, state_dir=state_dir),
+        profile_resolver=lambda _home: profile,
+        transport=object(),
+        identity_factory=lambda: identity,
+    )
+
+    lock = IdentityTransactionLock.acquire(home)
+    try:
+        result = gateway.ensure_login_key(OWNER, device)
+    finally:
+        lock.close()
+
+    assert result["state"] == "bound"

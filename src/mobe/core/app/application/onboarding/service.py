@@ -362,6 +362,7 @@ class BootstrapOnboardingGateway:
                 identity_factory=identity_factory,
                 profile_resolver=self._profile_resolver,
                 transport=transport,
+                lock_held=True,
             )
         else:
             self._user_key = ensure_login_user_key
