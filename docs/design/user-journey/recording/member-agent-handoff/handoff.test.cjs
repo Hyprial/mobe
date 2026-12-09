@@ -331,6 +331,29 @@ async function inGroupCases(browser, width) {
   await a.getByRole("button", { name: "邀请成员", exact: true }).click();
   const invite = await a.getByLabel("组织邀请链接").inputValue();
   await closeDetail(a);
+  const recent = () =>
+    a
+      .locator("aside.side")
+      .getByRole("button", { includeHidden: true })
+      .filter({ hasText: "小周" });
+  assert.equal(await recent().count(), 0, "仅发邀请不能新增小周");
+  await a.waitForTimeout(550);
+  assert.equal(await recent().count(), 0);
+  const groupDraft = "草稿：稍后继续确认评审安排。";
+  await a.locator('input[aria-label="发消息"]').fill(groupDraft);
+  const duplicate = await context.newPage();
+  duplicate.setDefaultTimeout(5000);
+  duplicate.on("pageerror", (e) => errors.push(e.message));
+  await duplicate.goto(invite, { waitUntil: "domcontentloaded" });
+  await side(duplicate);
+  await duplicate
+    .getByRole("button", { name: "加入 / 创建组织", exact: true })
+    .click();
+  await duplicate
+    .getByRole("dialog")
+    .getByRole("button", { name: "加入", exact: true })
+    .click();
+  await duplicate.getByRole("dialog").locator("input").fill(invite);
   await z.goto(invite, { waitUntil: "domcontentloaded" });
   await side(z);
   await z.getByRole("button", { name: "加入 / 创建组织", exact: true }).click();
@@ -346,6 +369,106 @@ async function inGroupCases(browser, width) {
   await a.waitForFunction(() =>
     HandoffDemo.snapshot().orgMembers.includes("zhou"),
   );
+  await a.waitForFunction(() =>
+    Array.from(document.querySelectorAll("aside.side button")).some((b) =>
+      b.innerText.includes("已加入 Acme"),
+    ),
+  );
+  assert.equal(await recent().count(), 1);
+  assert.equal(
+    (await recent().innerText()).replace(/\s+/g, " ").trim(),
+    "小周 已加入 Acme",
+  );
+  assert.equal(
+    await a.locator('input[aria-label="发消息"]').inputValue(),
+    groupDraft,
+    "接受事件保留当前群草稿",
+  );
+  assert.ok(
+    !(await snapshot(a)).members.includes("zhou"),
+    "接受组织不能自动入群",
+  );
+  const arrivalId = (await snapshot(a)).orgArrivals.zhou.id;
+  await duplicate
+    .getByRole("dialog")
+    .getByRole("button", { name: "加入组织", exact: true })
+    .click();
+  await a.waitForTimeout(120);
+  assert.equal((await snapshot(a)).orgArrivals.zhou.id, arrivalId);
+  assert.equal(await recent().count(), 1);
+  await duplicate.close();
+  if (process.env.HANDOFF_EVIDENCE_DIR) {
+    await side(a);
+    await a.screenshot({
+      path: path.join(
+        process.env.HANDOFF_EVIDENCE_DIR,
+        "arrival-" + width + ".png",
+      ),
+      timeout: 15000,
+    });
+    if (width === 390)
+      await a
+        .getByRole("button", { name: /设计评审群/ })
+        .first()
+        .click();
+  }
+  await side(a);
+  await recent().click();
+  assert.equal(
+    await a.locator('input[aria-label="发消息"]').inputValue(),
+    "",
+    "群草稿不得进入新私聊",
+  );
+  await send(a, "欢迎加入，先确认评审安排。");
+  await a.waitForTimeout(150);
+  assert.equal((await snapshot(a)).directMessages.length, 1);
+  assert.deepEqual((await snapshot(a)).messages, original.messages);
+  await z.waitForFunction(
+    () => HandoffDemo.snapshot().directMessages?.length === 1,
+  );
+  await side(z);
+  await z
+    .locator("aside.side")
+    .getByRole("button")
+    .filter({ hasText: "Alice" })
+    .click();
+  assert.equal(
+    await z
+      .locator(".chat-msg")
+      .getByText("欢迎加入，先确认评审安排。", { exact: true })
+      .count(),
+    1,
+  );
+  await send(z, "收到，我会在群里确认。");
+  await a.waitForFunction(
+    () => HandoffDemo.snapshot().directMessages?.length === 2,
+  );
+  assert.equal(
+    await a
+      .locator(".chat-msg")
+      .getByText("收到，我会在群里确认。", { exact: true })
+      .count(),
+    1,
+  );
+  await side(a);
+  await a
+    .getByRole("button", { name: /设计评审群/ })
+    .first()
+    .click();
+  assert.equal(
+    await a.locator('input[aria-label="发消息"]').inputValue(),
+    groupDraft,
+  );
+  await a.reload({ waitUntil: "domcontentloaded" });
+  await side(a);
+  assert.equal(await recent().count(), 1);
+  assert.equal((await snapshot(a)).orgArrivals.zhou.id, arrivalId);
+  assert.equal((await snapshot(a)).directMessages.length, 2);
+  if (width === 390)
+    await a
+      .getByRole("button", { name: /设计评审群/ })
+      .first()
+      .click();
   if (
     !(await a
       .getByRole("button", { name: "打开对象面板", exact: true })
