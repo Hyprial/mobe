@@ -214,7 +214,7 @@
 | KP-283 | OrgFS 成员契约测试 `_joined` 偶发 `no-holder-online`：首次 join 赶在 owner 的空间同步建立之前 | 已修复（只改测试：首次 join 前等 owner 的空间同步） |
 | KP-284 | cli-blackbox 的 live doctor 检查只认三态与退出码 0/1，产品 doctor 有第四态 `unknown` 与退出码 10 | 已修复（契约写入四态与 exit 10，runner 同步） |
 | KP-285 | `mobe doctor` 有 14 处非 ok 行构造时不带 `action`，违反 sealed schema“每个非 ok 行都带可执行 action” | 待修（产品逐项补 action，文案由各检查所在模块产出；排在 live5 runner PR 之后） |
-| KP-300 | Pi 成员在 daemon epoch 变更后不重新注入 kept 消息 | 待修（S9 之后的回归层，先红后绿；投递正确性，不排到发版后） |
+| KP-300 | Pi 成员在 daemon epoch 变更后不重新注入 kept 消息 | 已修复（re-wake 释放 kept 时丢弃后继 cursor，下一次捕获不带 cursor；P7 补回跨 epoch 一半） |
 | KP-301 | Codex 成员：被拒的 turn report 无限重试，unavailable ack 直接记为 STATUS_UNKNOWN，日志 stage 名过时 | 待修（S9 之后的回归层：重试设上限，按已发布错误码终止） |
 | KP-302 | 空闲 Codex 成员没有 doorbell，每 0.5 秒列一次待收消息（约每分钟 120 次） | 只登记，发版后排（需要成员侧 doorbell 设计） |
 | KP-303 | `test_worker_workflow_notification_stays_from_the_worker_session` 依赖执行顺序：单文件运行失败 | 只登记，不修、不阻塞 |
@@ -2705,6 +2705,7 @@
 - 决定：待修（t1rd 2026-12-08 裁定）。进 S9 之后的回归层，不排到发版后。先红后绿：上述探针作为失败用例，修复后转绿。`test_pi_carrier_contract.py` 的 P7 现在只钉同 epoch 这一半，文件头写明了这一点；修复时把跨 epoch 那一半补回 P7。
 - 依据：探针用例 `test_probe_kept_message_reinjected_after_epoch_change` 在成员模式下给出 `assert 1 == 2`。成员 re-wake 不重放 cursor，后继捕获也排除了 kept 批次（`pi_inbox_watch.ts` 的 `rewakeReason` 与 `pi_harness_attach.ts` 的 `applyChangeRows`）。
 - 负责人：hc-terminal-backend 线（S9 之后的回归层）。登记人：hc-next（2026-12-08，t1rd 裁定）。
+- 状态变化（2026-12-09，回归层）：已修复，代码在 intg/hc-terminal-backend。re-wake 清空 `kept` 时，若此前确有 kept 消息，同时丢弃后继 cursor（`pi_harness_attach.ts` 的 `applyChangeRows` 把 `chainHead` 置空），下一次 `message.pending.batch` 不带 cursor，daemon 返回全部未消费消息，kept 消息因而再注入一次，并由新的 settle hint 重新决定。daemon 侧语义不变：不带 cursor 的捕获取全部未消费消息，`afterCursor` 的后继从不重复前驱成员（`inbox/service/projection.py`）。修复前还有一个附带现象：re-wake 把 kept 消息放回待注入队列，而后继捕获又排除它，扩展因此每次轮询都开一个空 turn 再结束（`agent.member.turn.started` / `ended` 成对重复）；修复后不再出现。验证（Linux 本机，umask 0022）：P7 补回跨 epoch 一半 `test_kept_message_is_reinjected_once_after_a_daemon_epoch_change`（`tests/daemon/harnesses/pi/extension/test_pi_carrier_contract.py`，断言新 epoch 下恰好再注入一次、仍不 ack 不 reply、turn.started 共 2 次），修复前以 `TimeoutError: no injection` 失败，修复后通过；变异“只丢 cursor、不清 kept”被该用例杀死。焦点集 `tests/daemon/harnesses/pi`、`tests/daemon/harnesses/interactive` 与 `test_harness_capabilities.py`：672 passed, 2 skipped（两处均要求 Windows 文件系统）。真实 Pi TUI 与真实 daemon 重启下的端到端未实测（UNKNOWN）。
 
 ## KP-301 Codex 成员：被拒的 turn report 无限重试，unavailable ack 直接记为 STATUS_UNKNOWN，日志 stage 名过时
 

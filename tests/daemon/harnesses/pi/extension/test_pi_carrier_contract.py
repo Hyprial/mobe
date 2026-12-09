@@ -7,11 +7,14 @@ one reportId and retries them, asks ``message.settle_hint`` per injected id at
 the turn end and obeys it, and never replies on anyone's behalf (wp5c.md 2, 5,
 6.1).
 
-S9 decisions: the extension runs in member mode only.  A kept message is not
-re-injected after a daemon epoch change: the member re-wake never replays a
-cursor, and a successor capture excludes the kept batch, so P7 pins only the
-same-epoch half.  Shutdown flushes the turn reports and never unregisters.  A
-restarted extension is a new producer on the same relay and session.
+S9 decisions: the extension runs in member mode only.  Shutdown flushes the
+turn reports and never unregisters.  A restarted extension is a new producer
+on the same relay and session.
+
+KP-300: P7 pins both halves.  A kept message is not re-injected in the same
+daemon epoch, and is re-injected exactly once after an epoch change: the
+re-wake drops the successor cursor, because a successor capture never repeats
+a predecessor member, so the next capture starts without one.
 """
 from __future__ import annotations
 
@@ -288,6 +291,32 @@ def test_kept_message_is_not_reinjected(carrier: Carrier) -> None:
     assert len(carrier.command({"cmd": "noop"})["sent"]) == 1
     assert carrier.daemon.frames_for("message.ack") == []
     assert carrier.daemon.frames_for("message.reply") == []
+
+
+def test_kept_message_is_reinjected_once_after_a_daemon_epoch_change(
+    carrier: Carrier,
+) -> None:
+    carrier.daemon.hints = {"m-1": "keep"}
+    carrier.daemon.pending.append(request_message("m-1", "status?"))
+    carrier.command({"cmd": "start"})
+    _wait_sent(carrier)
+    _run_turn(carrier)
+    carrier.wait_for_frames("message.settle_hint", 1)
+    time.sleep(POLL_MS * 12 / 1000)
+    assert len(carrier.command({"cmd": "noop"})["sent"]) == 1
+
+    carrier.daemon.epoch = "epoch-2"
+    answer = _wait_sent(carrier, 2)
+    assert "m-1" in answer["sent"][1]["text"]
+    _run_turn(carrier)
+    carrier.wait_for_frames("message.settle_hint", 2)
+    time.sleep(POLL_MS * 12 / 1000)
+
+    assert len(carrier.command({"cmd": "noop"})["sent"]) == 2
+    assert carrier.daemon.frames_for("message.ack") == []
+    assert carrier.daemon.frames_for("message.reply") == []
+    assert [m["messageId"] for m in carrier.daemon.pending] == ["m-1"]
+    assert len(carrier.daemon.frames_for(TURN_STARTED)) == 2
 
 
 # --------------------------------------------------------------------------- #

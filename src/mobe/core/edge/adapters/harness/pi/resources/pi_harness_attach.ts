@@ -16,6 +16,10 @@
  *   owning daemon, signed with the handshake's daemon epoch.
  * - A live extension retains its outstanding batch during daemon recovery and
  *   never replays an earlier cursor.
+ * - KP-300: a re-wake that frees kept messages also drops the successor
+ *   cursor. A successor capture never repeats a predecessor member, so only a
+ *   capture without a cursor can hand a kept message back; it is injected once
+ *   more and its settle hint decides again.
  * - The inbox watch runs without long-poll waits: message.pending.wait is not
  *   on the worker channel, so the poll lane paces by the interval.
  *
@@ -555,7 +559,10 @@ export default function (pi: ExtensionAPI) {
 
   function applyChangeRows(change: InboxChange) {
     // A new daemon epoch allows exactly one more injection of what was kept.
-    if (change.rewakeReason !== null) kept.clear();
+    if (change.rewakeReason !== null) {
+      if (kept.size > 0) chainHead = null;
+      kept.clear();
+    }
     for (const messageId of change.completed) {
       completed.add(messageId);
       kept.delete(messageId);
