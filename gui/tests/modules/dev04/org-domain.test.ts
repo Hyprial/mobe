@@ -13,13 +13,13 @@ import {
 import type { OrgDomainSnapshot, OrgGateway } from '../../../src/features/org/impl/domain/types';
 import { validateOrgName } from '../../../src/features/org/impl/domain/validation';
 import { ORG_COPY, zh } from '../../../src/features/org/impl/domain/copy';
-import { createFixtureGateway } from '../../../src/dev/org/fixture-gateway';
-import { buildOrgDevPreview } from '../../../src/dev/org/scenarios';
+import { createFixtureGateway } from '../../support/org-fixture-gateway';
+import { buildOrgDevPreview } from '../../support/org-scenarios';
 import {
   ORG_PARTNER,
   ORG_TEAM,
   ownerSnapshot,
-} from '../../../src/dev/org/fixture-data';
+} from '../../support/org-fixture-data';
 
 it('associates known Agent memberships with their owning organization member', () => {
   const people = peopleFromMembers({

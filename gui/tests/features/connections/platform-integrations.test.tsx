@@ -1,4 +1,4 @@
-import { createMockPlatformIntegrationsApi } from '../../../src/dev/mock/platform-integrations';
+import { createMockPlatformIntegrationsApi } from '../../support/platform-integrations-double';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { PlatformIntegrationDetail } from '../../../src/features/connections/PlatformIntegrationDetail';
 import userEvent from '@testing-library/user-event';

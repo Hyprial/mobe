@@ -14,6 +14,7 @@ import test from 'node:test';
 import {
   captureChatLayout,
   launchBrowser,
+  openChatPage,
 } from '../support/browser.mjs';
 import {
   startActualGui,
@@ -56,7 +57,7 @@ async function runChatMockBrowser(handoffPath, launchUrl, origin) {
     await page.goto(launchUrl, { waitUntil: 'networkidle' });
     await page.locator(CONNECTED_READY).waitFor();
     await waitFor(async () => !(await exists(handoffPath)), 'consumed handoff removal', 10_000);
-    await page.getByRole('button', { name: /^聊天/ }).click();
+    await openChatPage(page);
     await captureChatLayout(page, 'contract-mock-success');
     const selectedAt = Date.now();
     await page.getByRole('button', { name: /worker/ }).click();

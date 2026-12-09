@@ -16,7 +16,7 @@ import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { launchBrowser } from '../support/browser.mjs';
+import { launchBrowser, openOrganisation, orgFilesNewButton } from '../support/browser.mjs';
 import {
   startActualGui,
   stopChild,
@@ -54,7 +54,7 @@ async function runOrgWriteUnknownBrowser(handoffPath, launchUrl, origin, proxy, 
     await page.goto(launchUrl, { waitUntil: 'networkidle' });
     await page.locator(CONNECTED_READY).waitFor();
     await waitFor(async () => !(await exists(handoffPath)), 'consumed handoff removal', 10_000);
-    await page.getByRole('button', { name: '组织' }).first().click();
+    await openOrganisation(page);
     await page.getByText('还没有可用的组织。').waitFor();
     await page.getByRole('button', { name: '新建组织' }).first().click();
     const orgDialog = page.getByRole('dialog', { name: '新建组织' });
@@ -67,7 +67,7 @@ async function runOrgWriteUnknownBrowser(handoffPath, launchUrl, origin, proxy, 
     await delay(1_000);
     await page.getByRole('tab', { name: '文件' }).click();
     await delay(1_500);
-    const newButton = page.getByRole('button', { name: '新建' }).first();
+    const newButton = orgFilesNewButton(page);
     await newButton.waitFor();
     await newButton.click();
     const newDialog = page.getByRole('dialog', { name: '新建' });
@@ -114,7 +114,7 @@ async function runOrgFolderPartialRestoreBrowser(handoffPath, launchUrl, origin,
     await page.goto(launchUrl, { waitUntil: 'networkidle' });
     await page.locator(CONNECTED_READY).waitFor();
     await waitFor(async () => !(await exists(handoffPath)), 'consumed handoff removal', 10_000);
-    await page.getByRole('button', { name: '组织' }).first().click();
+    await openOrganisation(page);
     await page.getByText('还没有可用的组织。').waitFor();
     await page.getByRole('button', { name: '新建组织' }).first().click();
     const orgDialog = page.getByRole('dialog', { name: '新建组织' });
@@ -130,7 +130,7 @@ async function runOrgFolderPartialRestoreBrowser(handoffPath, launchUrl, origin,
     const folder = `dir-${unique}`;
     const oldPath = `${folder}/old.txt`;
     const keepPath = `${folder}/keep.txt`;
-    await page.getByRole('button', { name: '新建' }).first().click();
+    await orgFilesNewButton(page).click();
     const folderDialog = page.getByRole('dialog', { name: '新建' });
     await folderDialog.waitFor();
     await folderDialog.getByRole('radio', { name: '文件夹' }).check();
@@ -140,7 +140,7 @@ async function runOrgFolderPartialRestoreBrowser(handoffPath, launchUrl, origin,
     await delay(400);
     for (const child of [oldPath, keepPath]) {
       await page.getByRole('button', { name: `文件夹 ${folder}/` }).click();
-      await page.getByRole('button', { name: '新建' }).first().click();
+      await orgFilesNewButton(page).click();
       const childDialog = page.getByRole('dialog', { name: '新建' });
       await childDialog.waitFor();
       await childDialog.getByLabel('路径').fill(child);
@@ -212,7 +212,7 @@ async function runOrgRefreshFailureBrowser(handoffPath, launchUrl, origin, proxy
     await page.goto(launchUrl, { waitUntil: 'networkidle' });
     await page.locator(CONNECTED_READY).waitFor();
     await waitFor(async () => !(await exists(handoffPath)), 'consumed handoff removal', 10_000);
-    await page.getByRole('button', { name: '组织' }).first().click();
+    await openOrganisation(page);
     await page.getByText('还没有可用的组织。').waitFor();
     await page.getByRole('button', { name: '新建组织' }).first().click();
     const orgDialog = page.getByRole('dialog', { name: '新建组织' });
@@ -226,7 +226,7 @@ async function runOrgRefreshFailureBrowser(handoffPath, launchUrl, origin, proxy
     await page.getByRole('tab', { name: '文件' }).click();
     await delay(1_500);
     const path = `refresh-${unique}.txt`;
-    await page.getByRole('button', { name: '新建' }).first().click();
+    await orgFilesNewButton(page).click();
     const newDialog = page.getByRole('dialog', { name: '新建' });
     await newDialog.waitFor();
     await newDialog.getByLabel('路径').fill(path);
@@ -235,7 +235,7 @@ async function runOrgRefreshFailureBrowser(handoffPath, launchUrl, origin, proxy
     await page.getByText('文件列表读取失败，无法判断是否为空；刷新后重试。').waitFor();
     const screenshot = join(tmpdir(), `org-refresh-failure-${process.pid}.png`);
     await page.screenshot({ path: screenshot, fullPage: true });
-    const newButton = page.getByRole('button', { name: '新建' }).first();
+    const newButton = orgFilesNewButton(page);
     assert.equal(await newButton.isDisabled(), true);
     assert.match((await newButton.getAttribute('title')) ?? '', /文件列表读取失败/);
     assert.equal(await page.getByRole('button', { name: path, exact: true }).count(), 0);

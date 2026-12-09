@@ -5,8 +5,12 @@ import type { LivePort } from '../../src/adapters/live';
 import { useLiveRuntime } from '../../src/pages/live/runtime';
 import { createInitialSession } from '../../src/dev/session/initial-session';
 import type { LinkedSession } from '../../src/dev/session/session-types';
-import { selectAgentSeed, selectMachineModel, selectOrgModel, selectTopologyModel } from '../../src/dev/session/session-selectors';
-import { selectChatSeed, selectChatTargets, selectConnections, selectFirstRunState } from '../../src/dev/session/session-selectors';
+import {
+  selectAgentSeed,
+  selectChatSeed,
+  selectChatTargets,
+  selectConnections,
+} from '../../src/dev/session/session-selectors';
 import { DEMO_BASELINE, AUTHENTICATED_TEST_CAPABILITIES } from '../support/demo-baseline';
 import type { StateSeed } from '../../src/state/types';
 
@@ -31,17 +35,12 @@ function backend(): LivePort {
     throw new Error(operation);
   }) };
 }
-it('keeps live chat reachable and leaves first-run incomplete without a conversation send', async () => {
-  render(<App capabilities={AUTHENTICATED_TEST_CAPABILITIES} firstRunMode="unavailable" liveClient={backend()} baseline={DEMO_BASELINE} />);
-  fireEvent.click(screen.getByRole('button', { name: '聊天' }));
+it('keeps live chat reachable with a baseline the composition also seeds', async () => {
+  render(<App capabilities={AUTHENTICATED_TEST_CAPABILITIES} liveClient={backend()} baseline={DEMO_BASELINE} />);
   expect(await screen.findByText('verified host reply')).toBeInTheDocument();
-  expect(screen.queryByText(/本地首次设置流程已完成/)).not.toBeInTheDocument();
 });
-it('does not expose simulated chat entries or completed setup from a development seed in live mode', async () => {
-  render(<App capabilities={AUTHENTICATED_TEST_CAPABILITIES} liveClient={backend()} baseline={DEMO_BASELINE} firstRunMode="complete" chatSeed={{ sendMode: 'reply', replyText: 'simulated reply', availableTargetId: 'agent-squire' }} />);
-  expect(screen.queryByRole('button', { name: /打开.*快捷对话/ })).not.toBeInTheDocument();
-  expect(screen.queryByText(/本地首次设置流程已完成/)).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '聊天' }));
+it('does not expose simulated chat entries from a development seed in live mode', async () => {
+  render(<App capabilities={AUTHENTICATED_TEST_CAPABILITIES} liveClient={backend()} baseline={DEMO_BASELINE} chatSeed={{ sendMode: 'reply', replyText: 'simulated reply', availableTargetId: 'agent-squire' }} />);
   expect(await screen.findByText('verified host reply')).toBeInTheDocument();
   expect(screen.queryByText('simulated reply')).not.toBeInTheDocument();
 });
@@ -50,13 +49,13 @@ it('keeps explicit development preview composition on fixtures', async () => {
   try {
     render(<LinkedPreviewComposition />);
     expect(fetcher).not.toHaveBeenCalled();
-    expect(screen.getByRole('heading', { name: '首次设置' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '聊天', level: 1 })).toBeInTheDocument();
   } finally { vi.unstubAllGlobals(); }
 });
 it('has no Agent 设置 entry rather than presenting fixture model rows in live mode', async () => {
   render(<App capabilities={AUTHENTICATED_TEST_CAPABILITIES} liveClient={backend()} />);
-  fireEvent.click(screen.getByRole('button', { name: '我的账号与 Agent 设置菜单' }));
-  await waitFor(() => expect(screen.getByRole('menuitem', { name: '用户设置' })).toBeInTheDocument());
+  fireEvent.click(screen.getByRole('button', { name: '我的账号' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: '用户设置' })).toBeInTheDocument());
   expect(screen.queryByRole('menuitem', { name: 'Agent 设置' })).toBeNull();
   expect(document.querySelector('.page-connections')).toBeNull();
   expect(screen.queryByRole('heading', { name: '凭据设置' })).toBeNull();
@@ -66,46 +65,38 @@ it('has no Agent 设置 entry rather than presenting fixture model rows in live 
 it.each(['linked-session', 'independent-seeds'])('isolates live runtime from upstream development %s', async (composition) => {
   const initial = createInitialSession();
   const session: LinkedSession = { ...initial,
-    firstRun: { ...initial.firstRun, status: 'completed', step: 3 },
     modelServices: [{ id: 'mock-model', label: 'injected fixture model', state: 'connected', isDefault: true, method: 'account' }],
     agents: [{ id: 'mock-agent', name: 'injected fixture Agent', role: 'test', modelServiceId: 'mock-model', state: 'idle' }],
     org: { id: 'mock-org', name: 'injected fixture org', inviteCode: 'mock-invite' },
     members: [{ id: 'mock-member', identity: 'owner', name: 'injected fixture member', role: 'owner', state: 'joined' }],
     machines: [{ id: 'mock-machine', label: 'injected fixture computer', os: 'test', joinedAt: '2026-10-29', isThisComputer: true, status: 'online' }],
   };
-  const onFirstRunAction = vi.fn();
   const agentGateway = { create: vi.fn(), update: vi.fn(), delete: vi.fn() };
   const stateSeed: StateSeed = composition === 'linked-session'
     ? {
-        firstRun: selectFirstRunState(session),
         targets: selectChatTargets(session),
         connections: selectConnections(session),
         threads: selectChatSeed(session)?.threads,
       }
     : {};
-  render(<App capabilities={AUTHENTICATED_TEST_CAPABILITIES} liveClient={backend()} baseline={DEMO_BASELINE} firstRunMode="complete"
+  render(<App capabilities={AUTHENTICATED_TEST_CAPABILITIES} liveClient={backend()} baseline={DEMO_BASELINE}
     stateSeed={stateSeed}
-    onFirstRunAction={onFirstRunAction}
-    agentSeed={selectAgentSeed(session)} agentGateway={agentGateway}
-    orgModel={selectOrgModel(session)} machineModel={selectMachineModel(session)} topologyModel={selectTopologyModel(session)} />);
-  expect(screen.queryByText(/本地首次设置流程已完成/)).not.toBeInTheDocument();
-  await waitFor(() => expect(screen.queryByRole('button', { name: 'Agent' })).toBeNull());
+    agentSeed={selectAgentSeed(session)} agentGateway={agentGateway} />);
+  await screen.findByText('verified host reply');
   expect(screen.queryByText('injected fixture Agent')).not.toBeInTheDocument();
   expect(document.querySelector('[data-page="contacts"]')).toBeNull();
   expect(screen.queryByRole('button', { name: /创建 Agent/ })).toBeNull();
-  expect(screen.queryByRole('button', { name: '组织' })).toBeNull();
+  expect(screen.queryByRole('button', { name: /^组织/ })).toBeNull();
   expect(screen.queryByText('injected fixture org')).not.toBeInTheDocument();
   expect(screen.queryByText('injected fixture computer')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '聊天' }));
   expect(await screen.findByText('verified host reply')).toBeInTheDocument();
-  expect(onFirstRunAction).not.toHaveBeenCalled();
   expect(agentGateway.create).not.toHaveBeenCalled();
 });
 
 it('has no Agent 设置 entry and no platform-integration module when the real host has no adapter port', async () => {
   render(<App capabilities={AUTHENTICATED_TEST_CAPABILITIES} liveClient={backend()} />);
-  fireEvent.click(screen.getByRole('button', { name: '我的账号与 Agent 设置菜单' }));
-  await waitFor(() => expect(screen.getByRole('menuitem', { name: '用户设置' })).toBeInTheDocument());
+  fireEvent.click(screen.getByRole('button', { name: '我的账号' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: '用户设置' })).toBeInTheDocument());
   expect(screen.queryByRole('menuitem', { name: 'Agent 设置' })).toBeNull();
   expect(document.querySelector('.page-connections')).toBeNull();
   expect(screen.queryByRole('heading', { name: '平台接入' })).toBeNull();

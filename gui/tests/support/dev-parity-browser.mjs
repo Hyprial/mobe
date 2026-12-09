@@ -3,9 +3,17 @@
  * Decisions recorded here (docs/design/gui-dev-product-parity-2026-11-09.md §4.3, §5 WP6,
  * plus the 2026-11-09 artifact-separation amendment):
  * - Mock input contract, unified with WP1: URL query `mobeScenario` (scenario id,
- *   default `default`, using WP1's `key=value;key=value` dimension format) and
- *   `mobeFirstRun` (`true`/`false` for capabilities.firstRunWizardEnabled) are
+ *   default `default`, using WP1's `key=value;key=value` dimension format) is
  *   consumed by both entries.
+ * - Retired input (GUI rework F-d1, 2026-12-08): the `mobeFirstRun` query
+ *   (`true`/`false` for the deleted capabilities.firstRunWizardEnabled) and the
+ *   first-run, organization, machine and topology dimensions (j1/j5/j6/j7,
+ *   organization data) left with their pages; `parityUrl` no longer writes it.
+ *   `PERSISTENT_DEV_SELECTORS` are classes of the development tool layer, none
+ *   of which may appear inside the product tree (`#root`). `.dev-preview-frame`,
+ *   `.dev-preview-toolbar` and `.dev-preview-footer` left that list with the
+ *   elements that carried them: a selector that matches nothing in the source
+ *   guards nothing.
  * - Production side of the gate uses WP5's wiring only: `npm run build:dist-parity`
  *   (WP2's `MOBE_GUI_PARITY=1` build convention) produces the PROD+DCE
  *   `dist-parity/` test artifact and `scripts/serve.mjs --mode dist-parity` serves
@@ -19,6 +27,11 @@
  *   disabled states and route markers are never normalized away.
  * - The wall clock is frozen to a fixed epoch in both entries so any time-derived
  *   text is identical mock input, not a real-time difference.
+ * - Shell (GUI rework F, 2026-12-09): the snapshot reads the F shell. The route is the frame's `data-shell-page`
+ *   and the geometry is the frame, the sidebar, the main area and the object panel. The previous shell's
+ *   `.app/.window/.shell/.rail/.nav/.content` are deleted. A geometry field that is `null` on both sides
+ *   compares equal and proves nothing, so `snapshotMismatches` refuses a snapshot whose frame or main area is
+ *   missing.
  * - A snapshot is taken only after `document.fonts.ready` and two animation frames
  *   (2026-11-15). The web font ships as unicode-range subsets that load on first use;
  *   a snapshot taken while a subset is still loading measures the fallback font, and
@@ -34,7 +47,6 @@ import assert from 'node:assert/strict';
 const guiDir = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 
 export const PARITY_SCENARIO_PARAM = 'mobeScenario';
-export const PARITY_FIRST_RUN_PARAM = 'mobeFirstRun';
 export const PARITY_DIST_DIRNAME = 'dist-parity';
 export const DEFAULT_FIXTURE_SCENARIO = 'default';
 
@@ -43,9 +55,6 @@ export const DEV_TOOLS_TOGGLE_SELECTOR = '[data-testid="dev-tools-fab"]';
 export const DEV_TOOLS_PANEL_SELECTOR = '[data-testid="dev-tools-panel"]';
 
 export const PERSISTENT_DEV_SELECTORS = [
-  '.dev-preview-frame',
-  '.dev-preview-toolbar',
-  '.dev-preview-footer',
   '.dev-data-source',
   '.dev-module-index',
 ];
@@ -58,12 +67,9 @@ const PROBE_SELECTORS = {
 
 export const PARITY_FROZEN_EPOCH_MS = Date.UTC(2026, 10, 9, 8, 0, 0);
 
-export function parityUrl(base, { scenario = DEFAULT_FIXTURE_SCENARIO, firstRun } = {}) {
+export function parityUrl(base, { scenario = DEFAULT_FIXTURE_SCENARIO } = {}) {
   const url = new URL(base);
   url.searchParams.set(PARITY_SCENARIO_PARAM, scenario);
-  if (firstRun !== undefined) {
-    url.searchParams.set(PARITY_FIRST_RUN_PARAM, firstRun ? 'true' : 'false');
-  }
   return url.toString();
 }
 
@@ -218,12 +224,12 @@ export async function captureParitySnapshot(page) {
       const rect = element.getBoundingClientRect();
       return [Math.round(rect.left), Math.round(rect.top), Math.round(rect.width), Math.round(rect.height)];
     };
-    const activeNav = document.querySelector('.nav-item[data-nav][aria-current="page"]');
-    const pageElement = root.querySelector('[data-page]');
+    const frame = root.querySelector('.app-frame');
     return {
       route: {
-        nav: activeNav ? activeNav.getAttribute('data-nav') : null,
-        page: pageElement ? pageElement.getAttribute('data-page') : null,
+        page: frame ? frame.getAttribute('data-shell-page') : null,
+        home: frame ? frame.classList.contains('app-frame--home') : null,
+        collapsed: frame ? frame.classList.contains('app-frame--collapsed') : null,
         hash: location.hash,
       },
       dom: root.outerHTML,
@@ -231,13 +237,11 @@ export async function captureParitySnapshot(page) {
         viewport: [window.innerWidth, window.innerHeight],
         scroll: [document.documentElement.scrollWidth, document.documentElement.scrollHeight],
         root: rectOf(root),
-        app: rectOf(root.querySelector('.app')),
-        window: rectOf(root.querySelector('.window')),
-        shell: rectOf(root.querySelector('.shell')),
-        rail: rectOf(root.querySelector('.rail')),
-        nav: rectOf(root.querySelector('.nav')),
-        content: rectOf(root.querySelector('.content')),
-        page: rectOf(pageElement),
+        frame: rectOf(frame),
+        sidebar: rectOf(root.querySelector('.app-sidebar')),
+        main: rectOf(root.querySelector('.app-main')),
+        panel: rectOf(root.querySelector('.app-panel')),
+        page: rectOf(root.querySelector('.app-main > [data-page], .app-main > .ui-shell-page')),
       },
     };
   }, { idAttrs: NORMALIZED_ID_ATTRS, tokenSource: GENERATED_ID_TOKEN.source });
@@ -263,8 +267,13 @@ export function snapshotMismatches(expected, actual, label) {
     problems.push(`${label}: #root is missing (dev missing=${Boolean(expected.missingRoot)}, production missing=${Boolean(actual.missingRoot)})`);
     return problems;
   }
+  for (const [side, snapshot] of [['dev', expected], ['production', actual]]) {
+    if (snapshot.route.page === null) problems.push(`${label}: ${side} entry shows no shell frame (.app-frame[data-shell-page])`);
+    if (snapshot.layout.frame === null) problems.push(`${label}: ${side} entry has no .app-frame to measure`);
+    if (snapshot.layout.main === null) problems.push(`${label}: ${side} entry has no .app-main to measure`);
+  }
   if (JSON.stringify(actual.route) !== JSON.stringify(expected.route)) {
-    problems.push(`${label}: route differs (nav/page/hash) — dev=${JSON.stringify(expected.route)} production=${JSON.stringify(actual.route)}`);
+    problems.push(`${label}: route differs (page/home/collapsed/hash) — dev=${JSON.stringify(expected.route)} production=${JSON.stringify(actual.route)}`);
   }
   for (const key of Object.keys(expected.layout)) {
     if (JSON.stringify(actual.layout[key]) !== JSON.stringify(expected.layout[key])) {

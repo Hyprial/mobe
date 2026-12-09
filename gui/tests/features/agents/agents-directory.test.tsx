@@ -15,6 +15,7 @@ import {
   type AgentsListRowFixture,
   type AgentsSecretGrantFixture,
 } from '../../fixtures/agents/agent-list';
+import { openFromPlus } from '../../support/shell-navigation';
 
 // Radix Select 在 jsdom 打开弹出层需要这些 API 存在（真实浏览器原生提供）。
 beforeAll(() => {
@@ -90,14 +91,14 @@ function renderDirectoryApp(api: AgentsApi) {
   render(
     <FixtureApp
       dataMode="fixture"
-      capabilities={{ firstRun: authenticatedTestActions(), agents: api }}
+      capabilities={{ account: authenticatedTestActions(), agents: api }}
     />,
   );
   return { user };
 }
 
 async function openAgents(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getAllByRole('button', { name: 'Agent' })[0]);
+  await openFromPlus(user, 'contacts');
 }
 
 describe('agents directory (read-side wiring)', () => {

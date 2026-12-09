@@ -1,4 +1,11 @@
+/**
+ * Retired input (GUI rework F-d1, 2026-12-08): the Agent 设置 jump callback
+ * (onNavigateConnections) left with the connections page, and the shared credential
+ * port type is imported from its surviving location in the agents feature until the
+ * credential views themselves are retired.
+ */
 import { createTestAgentsApi, explicitAgentFixtureSeed } from '../../unified-backend/agents-test-client';
+
 import { render, screen, waitFor, within } from '@testing-library/react';
 import { vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
@@ -21,7 +28,7 @@ import {
 import { createLocalAgentGateway } from '../../../src/features/agents';
 import { ContactsPage } from '../../../src/pages/ContactsPage';
 import { CredentialsTab } from '../../../src/features/agents/impl/detail/CredentialsTab';
-import type { SharedCredentialsApi } from '../../../src/features/connections/shared-credentials-api';
+import type { SharedCredentialsApi } from '../../../src/features/agents/impl/detail/credential-api-types';
 import { buildAgentScenario } from '../../../src/dev/j2-scenarios';
 import { DEMO_BASELINE } from '../../support/demo-baseline';
 
@@ -131,7 +138,6 @@ describe('Agent 详情的管理面板（默认无数据）', () => {
 
   });
 
-
   it('没有 Auth 清单读取端口时只显示 Key，不留空的 Auth 小节', () => {
     render(
       <CredentialsTab
@@ -139,7 +145,6 @@ describe('Agent 详情的管理面板（默认无数据）', () => {
         actor="agent:alice:node:worker"
         expectedAgent={null}
         providerStatus={{ view: { status: 'ready', rows: [] }, reload: () => {} }}
-        onNavigateConnections={() => {}}
       />,
     );
     expect(screen.getByRole('heading', { name: 'Key' })).toBeTruthy();
@@ -320,7 +325,6 @@ describe('凭据页签不混入能力台账', () => {
         actor="agent:alice:node:worker"
         expectedAgent={null}
         providerStatus={{ view: { status: 'ready', rows: [] }, reload: () => {} }}
-        onNavigateConnections={() => {}}
       />,
     );
     expect(container.querySelector('[aria-label="能力授权"]')).toBeNull();
@@ -400,7 +404,6 @@ describe('Agent 凭据页签的 Key 切换与原生登录', () => {
         }}
         agentsApi={api}
         credentialsApi={credentialsApi()}
-        onNavigateConnections={() => {}}
       />,
     );
 
@@ -473,7 +476,6 @@ describe('Agent 凭据页签的 Key 切换与原生登录', () => {
         nativeLoginFiles={async () => [
           { filename: '.credentials.json', contentBase64: 'YWJj' },
         ]}
-        onNavigateConnections={() => {}}
       />,
     );
 
@@ -501,6 +503,5 @@ describe('运行段的运行时事实', () => {
     expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['概览', '所属组织']);
     expect(screen.queryByRole('tab', { name: '运行' })).toBeNull();
   });
-
 
 });

@@ -5,7 +5,12 @@
  *   directory placeholder.
  * - A port whose method is refused stays operable; the refusal is reported by
  *   the notification mechanism (`${subject}暂不可用。`, warning, source
- *   `method · CODE`) when the user operates it, and nothing stays inline.
+ *   `method · CODE`) when the user operates it, and nothing stays inline. The
+ *   toast shows the text only; the source is read from the queued notice
+ *   (GUI rework F, 2026-12-09: the local notification centre that listed it is deleted).
+ *   `NotifyShell` always mounts the toasts and prints the sources of the queued
+ *   notices into `output[data-notice-sources]`, oldest first, so `expectNoticeSource`
+ *   reads the newest one from there.
  * - The deleted symbols must not reappear in src.
  * - Slice G1 (2026-11-18): history is `conversations.history` on the document a
  *   `conversations.list` head names, so the shared read port lists the `c1`
@@ -13,13 +18,12 @@
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useReducer, type ReactNode } from 'react';
 import { PageAvailabilityProvider } from '../../src/app/page-availability';
 import { GuiCapabilitiesProvider, createWebGuiCapabilities, type GuiCapabilities } from '../../src/app/capabilities';
 import { MethodRefusedError, type MethodAccess } from '../../src/client';
 import { NotificationsProvider } from '../../src/components/notifications';
-import { Rail } from '../../src/components/Rail';
 import { ToastHost } from '../../src/components/ToastHost';
 import { createFixtureState } from '../../src/dev/fixtures/fixture-state';
 import { ConnectedChatController, MessageSessionsSection, SingleAgentChatSend, createChatSendApi, type ChatSendStorage, type MessageReadApi } from '../../src/features/chat-channels';
@@ -29,7 +33,7 @@ import { ConnectedChatPage } from '../../src/pages/ConnectedChatPage';
 import { ChatPage } from '../../src/pages/ChatPage';
 import { ChatRefusalHint } from '../../src/features/org';
 import { OrgDomainProvider } from '../../src/features/org/impl/domain/context';
-import { buildOrgDevPreview } from '../../src/dev/org/scenarios';
+import { buildOrgDevPreview } from '../support/org-scenarios';
 import type { GuiPage } from '../../src/state/gui-view-model';
 import { appReducer } from '../../src/state/appReducer';
 import { DEMO_BASELINE } from '../support/demo-baseline';
@@ -43,12 +47,16 @@ function NotifyShell({ children }: { readonly children: ReactNode }) {
   return <NotificationsProvider dispatch={dispatch}>
     {children}
     <ToastHost notices={state.notices} dispatch={dispatch} />
-    <Rail page="chat" accountMenuOpen={false} dispatch={dispatch}
-      notifications={{ open: state.notificationCenterOpen, unread: state.centerUnread, items: state.centerNotices }} />
+    <output data-notice-sources={state.notices.map((notice) => notice.source ?? '').join('|')} />
   </NotificationsProvider>;
 }
 
-const refusing = (code = 'METHOD_NOT_FOUND'): MethodAccess => () => ({ available: false, code, reason: '目录没有声明该方法。' });
+function expectNoticeSource(source: string): void {
+  const recorded = document.querySelector('output[data-notice-sources]')!.getAttribute('data-notice-sources')!.split('|');
+  expect(recorded[recorded.length - 1]).toBe(source);
+}
+
+const refusing =(code = 'METHOD_NOT_FOUND'): MethodAccess => () => ({ available: false, code, reason: '目录没有声明该方法。' });
 
 function memoryStorage(): ChatSendStorage {
   const values = new Map<string, string>();
@@ -138,10 +146,7 @@ describe('refused message.send', () => {
     expect(document.querySelector('.chat-workspace__notice')).toBeNull();
     expect(document.querySelector('.chat-composer__status')!.textContent).not.toMatch(/失败|暂不可用/);
 
-    fireEvent.click(screen.getByRole('button', { name: /通知中心/ }));
-    const panel = screen.getByRole('dialog', { name: '通知中心' });
-    expect(within(panel).getByText('发送消息暂不可用。')).toBeInTheDocument();
-    expect(within(panel).getByText('来源 · message.send · METHOD_NOT_FOUND')).toBeInTheDocument();
+    expectNoticeSource('message.send · METHOD_NOT_FOUND');
   });
 
   it('reports through a notification in the single-agent send panel', async () => {
@@ -158,8 +163,7 @@ describe('refused message.send', () => {
     expect(screen.getByLabelText('给 worker 的消息')).toHaveValue('hello');
     expect(screen.getByRole('button', { name: '发送' })).toBeEnabled();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /通知中心/ }));
-    expect(within(screen.getByRole('dialog', { name: '通知中心' })).getByText('来源 · message.send · WRITE_METHOD_UNVERIFIED')).toBeInTheDocument();
+    expectNoticeSource('message.send · WRITE_METHOD_UNVERIFIED');
   });
 
   it('classifies a transport refusal before dispatch the same way', async () => {
@@ -244,8 +248,7 @@ describe('message sessions section', () => {
     expect(screen.getByText(/hello/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '加载更多' })).toBeEnabled();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /通知中心/ }));
-    expect(within(screen.getByRole('dialog', { name: '通知中心' })).getByText('来源 · conversations.history · METHOD_NOT_FOUND')).toBeInTheDocument();
+    expectNoticeSource('conversations.history · METHOD_NOT_FOUND');
   });
 
   it('is not mounted by the live chat page without a message read port', () => {

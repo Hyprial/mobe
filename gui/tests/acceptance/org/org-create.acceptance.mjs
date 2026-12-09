@@ -21,7 +21,7 @@ import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { launchBrowser } from '../support/browser.mjs';
+import { launchBrowser, openOrganisation, orgFilesNewButton } from '../support/browser.mjs';
 import {
   startActualGui,
   stopChild,
@@ -76,7 +76,7 @@ async function runOrgCreateBrowser(
     await page.goto(launchUrl, { waitUntil: 'networkidle' });
     await page.locator(CONNECTED_READY).waitFor();
     await waitFor(async () => !(await exists(handoffPath)), 'consumed handoff removal', 10_000);
-    await page.getByRole('button', { name: '组织' }).first().click();
+    await openOrganisation(page);
     await page.getByText('还没有可用的组织。').waitFor();
     await page.getByRole('button', { name: '新建组织' }).first().click();
     const dialog = page.getByRole('dialog', { name: '新建组织' });
@@ -116,7 +116,7 @@ async function runOrgCreateBrowser(
           body: await entry.body,
         }))),
       })}\n`);
-      const newButton = page.getByRole('button', { name: '新建' }).first();
+      const newButton = orgFilesNewButton(page);
       await newButton.waitFor();
       if (await newButton.isDisabled()) {
         fileWrite = {
@@ -172,7 +172,7 @@ async function runOrgCreateBrowser(
       const orgEntry = listed.orgs.find((org) => org.org === `group-${unique}`);
       assert.ok(orgEntry?.spaceId, 'daemon org.list must expose the org space id for folder checks');
       const folderSpaceId = orgEntry.spaceId;
-      await page.getByRole('button', { name: '新建' }).first().click();
+      await orgFilesNewButton(page).click();
       const folderDialog = page.getByRole('dialog', { name: '新建' });
       await folderDialog.waitFor();
       await folderDialog.getByRole('radio', { name: '文件夹' }).check();
@@ -182,7 +182,7 @@ async function runOrgCreateBrowser(
       await delay(400);
       for (const child of [oldPath, keepPath]) {
         await page.getByRole('button', { name: `文件夹 ${folder}/` }).click();
-        await page.getByRole('button', { name: '新建' }).first().click();
+        await orgFilesNewButton(page).click();
         const childDialog = page.getByRole('dialog', { name: '新建' });
         await childDialog.waitFor();
         await childDialog.getByLabel('路径').fill(child);
@@ -447,7 +447,7 @@ test('isolated daemon local organization creation preserves nullable publication
       await page.goto(gui.launchUrl, { waitUntil: 'domcontentloaded' });
       await page.locator(CONNECTED_READY).waitFor();
       await waitFor(async () => !(await exists(gui.handoffPath)), 'consumed handoff removal', 10_000);
-      await page.getByRole('button', { name: '组织', exact: true }).first().click();
+      await openOrganisation(page);
       await page.getByText('还没有可用的组织。').waitFor();
       await page.getByRole('button', { name: '新建组织', exact: true }).first().click();
       const name = `local-${process.pid}-${Date.now()}`;

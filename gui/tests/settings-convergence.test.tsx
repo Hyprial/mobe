@@ -1,16 +1,18 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { FixtureApp } from '../src/dev/FixtureApp';
+import { App } from '../src/App';
 import { AppShell } from '../src/app/AppShell';
-import { createEmptyState } from '../src/state/appReducer';
+import { appReducer, createEmptyState } from '../src/state/appReducer';
 import { GuiCapabilitiesProvider } from '../src/app/capabilities';
-import { stubFirstRunActions } from './support/first-run-actions';
+import { pageRoute } from '../src/state/routes';
+import { stubAccountActions } from './support/account-actions';
+import { signedInDeviceCapabilities } from './support/demo-baseline';
 
 describe('settings user/org convergence', () => {
   it('keeps only account access on the settings page', () => {
     const dispatch = vi.fn();
-    const state = { ...createEmptyState(), page: 'settings' as const };
-    const { container } = render(<GuiCapabilitiesProvider value={{ firstRun: stubFirstRunActions() }}>
+    const state = appReducer(createEmptyState(), { type: 'navigate', ...pageRoute('settings') });
+    const { container } = render(<GuiCapabilitiesProvider value={{ account: stubAccountActions() }}>
       <AppShell state={state} dispatch={dispatch} />
     </GuiCapabilitiesProvider>);
 
@@ -40,17 +42,15 @@ describe('settings user/org convergence', () => {
       expect(screen.queryByRole('heading', { name })).not.toBeInTheDocument();
     }
     expect(screen.queryByLabelText('DeepSeek API Key')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '打开首次设置' })).not.toBeInTheDocument();
   });
 
   it('exposes device as an external main tab', async () => {
     const user = userEvent.setup();
-    render(<FixtureApp dataMode="fixture" />);
+    render(<App capabilities={signedInDeviceCapabilities()} />);
 
-    const deviceNav = screen.getByRole('button', { name: '设备' });
-    await user.click(deviceNav);
+    await user.click(screen.getByRole('button', { name: '设备' }));
 
-    expect(deviceNav).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('button', { name: '设备' })).toHaveAttribute('aria-current', 'page');
     expect(document.querySelector('[data-page="device"]')).not.toBeNull();
     expect(screen.getByRole('heading', { level: 1, name: '设备' })).toBeInTheDocument();
   });

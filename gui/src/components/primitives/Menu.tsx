@@ -1,0 +1,108 @@
+/**
+ * Decision record (GUI rework F, 2026-12-08):
+ * - Menu is the content of the ＋ menu, the account menu and filter menus; the shell's popover frame positions
+ *   it and closes it. Items call back and never navigate by themselves.
+ * - ConfirmDialog wraps Dialog for the one-question confirmations (退出登录, 删除 Agent, 移除设备); the caller runs
+ *   the action and passes `busy` while it is in flight.
+ */
+import { Fragment, useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { Dialog } from './Dialog';
+import { Icon, type IconName } from './Icon';
+import { cx } from './types';
+
+export interface MenuItem {
+  readonly id: string;
+  readonly label: string;
+  readonly detail?: string;
+  readonly icon?: IconName;
+  readonly tone?: 'default' | 'danger';
+  readonly separatorBefore?: boolean;
+  readonly onSelect: () => void;
+}
+
+export interface MenuProps {
+  readonly label: string;
+  readonly items: readonly MenuItem[];
+  readonly header?: ReactNode;
+  readonly lead?: ReactNode;
+  readonly autoFocus?: boolean;
+  readonly className?: string;
+}
+
+export function Menu({ label, items, header, lead, autoFocus = false, className }: MenuProps) {
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (autoFocus) listRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
+  }, [autoFocus]);
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    const nodes = Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
+    if (nodes.length === 0) return;
+    event.preventDefault();
+    const current = nodes.indexOf(document.activeElement as HTMLButtonElement);
+    const step = event.key === 'ArrowDown' ? 1 : -1;
+    nodes[(current + step + nodes.length) % nodes.length]?.focus();
+  };
+  return (
+    <div className={cx('ui-menu', className)}>
+      {header ? <div className="ui-menu__header">{header}</div> : null}
+      <div ref={listRef} role="menu" aria-label={label} onKeyDown={onKeyDown}>
+        {lead ? <div className="ui-menu__lead">{lead}</div> : null}
+        {lead && items.length > 0 ? <div role="separator" className="ui-menu__separator" /> : null}
+        {items.map((item, index) => (
+          <Fragment key={item.id}>
+          {item.separatorBefore && index > 0 ? <div role="separator" className="ui-menu__separator" /> : null}
+          <button
+            type="button"
+            role="menuitem"
+            className={cx('ui-menu__item', item.tone === 'danger' && 'is-danger')}
+            onClick={item.onSelect}
+          >
+            {item.icon ? <Icon name={item.icon} size="sm" /> : null}
+            <span className="ui-menu__label">{item.label}</span>
+            {item.detail ? <span className="ui-menu__detail">{item.detail}</span> : null}
+          </button>
+          </Fragment>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export interface ConfirmDialogProps {
+  readonly open: boolean;
+  readonly title: string;
+  readonly body?: ReactNode;
+  readonly confirmLabel: string;
+  readonly cancelLabel?: string;
+  readonly tone?: 'default' | 'danger';
+  readonly busy?: boolean;
+  readonly onConfirm: () => void;
+  readonly onCancel: () => void;
+}
+
+export function ConfirmDialog({
+  open,
+  title,
+  body,
+  confirmLabel,
+  cancelLabel = '取消',
+  tone = 'default',
+  busy = false,
+  onConfirm,
+  onCancel,
+}: ConfirmDialogProps) {
+  return (
+    <Dialog
+      open={open}
+      title={title}
+      onClose={onCancel}
+      actions={[
+        { label: cancelLabel, onClick: onCancel, variant: 'secondary', disabled: busy },
+        { label: confirmLabel, onClick: onConfirm, variant: tone === 'danger' ? 'danger' : 'primary', loading: busy },
+      ]}
+    >
+      {body}
+    </Dialog>
+  );
+}

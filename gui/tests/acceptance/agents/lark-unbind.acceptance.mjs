@@ -18,7 +18,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { launchBrowser } from '../support/browser.mjs';
+import { launchBrowser, openContacts } from '../support/browser.mjs';
 import {
   startActualGui,
   stopChild,
@@ -82,7 +82,7 @@ async function runLarkUnbindBrowser(gui, daemon, evidenceDir, actors) {
     await mkdir(evidenceDir, { recursive: true });
     await page.goto(gui.launchUrl, { waitUntil: 'networkidle' });
     await page.locator(CONNECTED_READY).waitFor();
-    await page.getByRole('button', { name: /^Agent/ }).first().click();
+    await openContacts(page);
     await page.getByTestId('contact-list').locator('button').filter({ hasText: expectedName }).first().click();
     panel = page.locator('[data-testid="agent-detail-panel"]');
     await panel.waitFor();

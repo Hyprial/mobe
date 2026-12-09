@@ -5,7 +5,7 @@
  */
 import { ClientError, DomainError, accessRefusal, type MethodAccess } from '../../../../client';
 import type { GeneratedClient } from '../../../../client/generated';
-import type { DeviceActionResult, FirstRunActions } from '../../../onboarding';
+import type { AccountActions, DeviceActionResult } from '../../../account';
 
 type DeviceClient = Pick<GeneratedClient, 'onboarding'>;
 const unknown = (): DeviceActionResult => ({ status: 'unknown', message: '初始化结果未知，请刷新状态；不会自动重发。' });
@@ -32,7 +32,7 @@ async function initializeDevice(client: DeviceClient, access?: MethodAccess, beg
   }
 }
 
-export function createConnectedDeviceActions(client: DeviceClient, access?: MethodAccess, beginTransition?: () => void): Pick<FirstRunActions, 'initializeDevice'> {
+export function createConnectedDeviceActions(client: DeviceClient, access?: MethodAccess, beginTransition?: () => void): Pick<AccountActions, 'initializeDevice'> {
   let inFlight: Promise<DeviceActionResult> | null = null;
   return { initializeDevice: () => {
     if (!inFlight) inFlight = initializeDevice(client, access, beginTransition).then(result => {

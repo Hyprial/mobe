@@ -17,7 +17,6 @@ function port(): LivePort {
 }
 it('connects the official chat navigation to authoritative history and unknown-result lookup', async () => {
   const client = port(); render(<App capabilities={AUTHENTICATED_TEST_CAPABILITIES} liveClient={client} baseline={DEMO_BASELINE} />);
-  fireEvent.click(screen.getByRole('button', { name: /^聊天/ }));
   expect(await screen.findByText('durable reply')).toBeInTheDocument();
   const input = screen.getByRole('textbox', { name: '给 agent:test@b:node:Live Agent 的消息' });
   fireEvent.change(input, { target: { value: 'hello' } });
@@ -29,10 +28,10 @@ it('connects the official chat navigation to authoritative history and unknown-r
   await waitFor(() => expect(client.call).toHaveBeenCalledWith('sessions.send.lookup', expect.any(Object)));
 });
 it('has no Agent 设置 entry when the live host has no credential or platform port', async () => {
-  render(<App capabilities={AUTHENTICATED_TEST_CAPABILITIES} liveClient={port()} initialPage="connections" />);
-  fireEvent.click(screen.getByRole('button', { name: '我的账号与 Agent 设置菜单' }));
-  await waitFor(() => expect(screen.getByRole('menuitem', { name: '用户设置' })).toBeInTheDocument());
-  expect(screen.queryByRole('menuitem', { name: 'Agent 设置' })).toBeNull();
+  render(<App capabilities={AUTHENTICATED_TEST_CAPABILITIES} liveClient={port()} initialPage="settings" />);
+  fireEvent.click(screen.getByRole('button', { name: '我的账号' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: '用户设置' })).toBeInTheDocument());
+  expect(screen.queryByRole('button', { name: 'Agent 设置' })).toBeNull();
   expect(screen.queryByRole('heading', { name: '凭据设置' })).toBeNull();
   expect(screen.queryByRole('heading', { name: '平台接入' })).toBeNull();
   expect(document.querySelector('.page-connections')).toBeNull();
@@ -42,7 +41,7 @@ it('does not enable the legacy live bridge from production mode', () => {
   const request = vi.fn();
   vi.stubGlobal('fetch', request);
   try {
-    render(<App capabilities={AUTHENTICATED_TEST_CAPABILITIES} />); fireEvent.click(screen.getByRole('button', { name: /^聊天/ }));
+    render(<App capabilities={AUTHENTICATED_TEST_CAPABILITIES} />);
     expect(screen.queryByText('正在连接聊天服务…')).not.toBeInTheDocument();
     expect(screen.queryByText(/本机服务/)).not.toBeInTheDocument();
     expect(request).not.toHaveBeenCalled();
@@ -53,7 +52,7 @@ it('does not enable the legacy live bridge from a compiled flag', () => {
   const request = vi.fn();
   vi.stubGlobal('fetch', request);
   try {
-    render(<App capabilities={AUTHENTICATED_TEST_CAPABILITIES} />); fireEvent.click(screen.getByRole('button', { name: /^聊天/ }));
+    render(<App capabilities={AUTHENTICATED_TEST_CAPABILITIES} />);
     expect(screen.queryByText('正在连接聊天服务…')).not.toBeInTheDocument();
     expect(request).not.toHaveBeenCalled();
   } finally { vi.unstubAllGlobals(); vi.unstubAllEnvs(); }

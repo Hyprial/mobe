@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { AccountLoginSection, AccountStatusField } from '../../../src/features/account/impl/AccountLoginSection';
 import { useAccountSettings } from '../../../src/features/account/impl/useAccountSettings';
-import { stubFirstRunActions } from '../../support/first-run-actions';
+import { stubAccountActions } from '../../support/account-actions';
 
 it.each([false, true])('reconciles a partial logout without retaining stale identity (read fails: %s)', async readFails => {
   const signedOut = { account: { status: 'unauthenticated' }, device: { status: 'not-ready' } };
@@ -12,7 +12,7 @@ it.each([false, true])('reconciles a partial logout without retaining stale iden
   if (readFails) getAccountState.mockRejectedValueOnce(new Error('read unavailable'));
   const logoutAccount = vi.fn().mockResolvedValue({ status: 'failed', nextAction: 'inspect', removed: ['settings.owner'], message: '退出未完成，请重新打开 mobe。' });
   const authenticateAccount = vi.fn();
-  const actions = { ...stubFirstRunActions(), getAccountState, logoutAccount, authenticateAccount };
+  const actions = { ...stubAccountActions(), getAccountState, logoutAccount, authenticateAccount };
   const { result } = renderHook(() => useAccountSettings(actions));
   await waitFor(() => expect(result.current.snapshot.account.status).toBe('authenticated'));
   await act(() => result.current.logout());

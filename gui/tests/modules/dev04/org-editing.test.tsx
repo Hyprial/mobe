@@ -133,14 +133,14 @@ function renderLiveOrg(port: OrgRequestPort) {
   const user = userEvent.setup();
   render(
     <OrgDomainProvider source={source}>
-      <FixtureApp dataMode="fixture" firstRunMode="complete" />
+      <FixtureApp dataMode="fixture" />
     </OrgDomainProvider>,
   );
   return { user, source };
 }
 
 async function openTrash(user: User): Promise<HTMLElement> {
-  await user.click(screen.getByRole('button', { name: '组织' }));
+  await openRail(user, '组织');
   await screen.findByRole('heading', { name: 'mobe-dev' });
   await openOrgTab(user, '文件');
   const groups = screen.getByRole('tablist', { name: '文件分组' });
@@ -308,7 +308,7 @@ describe('文件：文件与文件夹', () => {
     const { user } = renderOrgScenario('owner');
     await openRail(user, '组织');
     await openOrgTab(user, '文件');
-    await user.click(screen.getByRole('button', { name: '新建' }));
+    await user.click(within(screen.getByRole('main')).getByRole('button', { name: '新建' }));
     const create = screen.getByRole('dialog', { name: '新建' });
     await user.click(within(create).getByRole('radio', { name: '文件夹' }));
     await user.type(within(create).getByRole('textbox', { name: /^路径/ }), 'review-folder');
@@ -342,7 +342,7 @@ describe('文件：文件与文件夹', () => {
     expect(await within(move).findByText('不能把文件夹移到它自己里面')).toBeInTheDocument();
     await user.click(within(move).getByRole('button', { name: '取消' }));
 
-    await user.click(screen.getByRole('button', { name: '新建' }));
+    await user.click(within(screen.getByRole('main')).getByRole('button', { name: '新建' }));
     expect(
       within(screen.getByRole('dialog', { name: '新建' })).getByRole<HTMLInputElement>('textbox', { name: /^路径/ })
         .value,

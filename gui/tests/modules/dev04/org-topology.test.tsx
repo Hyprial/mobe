@@ -1,7 +1,7 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { FixtureApp } from '../../../src/dev/FixtureApp';
-import { ORGS, ORG_TEAM, joinedOrgDetail, ownerSnapshot } from '../../../src/dev/org/fixture-data';
+import { ORGS, ORG_TEAM, joinedOrgDetail, ownerSnapshot } from '../../support/org-fixture-data';
 import { OrgDomainProvider } from '../../../src/features/org/impl/domain/context';
 import { createUnwiredGateway } from '../../../src/features/org/impl/domain/unwired';
 import { openOrgTab, openRail, renderOrgScenario, stubRadixPointerApis } from './org-render';
@@ -17,7 +17,7 @@ function renderUnconfirmedOrgDetails() {
   const user = userEvent.setup();
   render(
     <OrgDomainProvider source={{ initial, createGateway: () => createUnwiredGateway() }}>
-      <FixtureApp dataMode="fixture" firstRunMode="complete" />
+      <FixtureApp dataMode="fixture" />
     </OrgDomainProvider>,
   );
   return { user };

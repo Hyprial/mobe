@@ -48,7 +48,7 @@ async function renderSettings(authorityDevice?: boolean | null) {
   const user = userEvent.setup();
   render(
     <OrgDomainProvider source={source}>
-      <FixtureApp dataMode="fixture" firstRunMode="complete" />
+      <FixtureApp dataMode="fixture" />
     </OrgDomainProvider>,
   );
   await openRail(user, '组织');

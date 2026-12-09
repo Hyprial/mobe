@@ -28,7 +28,7 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { launchBrowser } from '../support/browser.mjs';
+import { launchBrowser, openChatPage, openContacts } from '../support/browser.mjs';
 import {
   startActualGui,
   stopChild,
@@ -107,7 +107,7 @@ async function openChatApp(page, handoffPath, launchUrl) {
   await page.goto(launchUrl, { waitUntil: 'networkidle' });
   await page.locator(CONNECTED_READY).waitFor();
   await waitFor(async () => !(await exists(handoffPath)), 'consumed handoff removal', 10_000);
-  await page.getByRole('button', { name: /^聊天/ }).click();
+  await openChatPage(page);
   await page.getByTestId('chat-layout').waitFor();
 }
 
@@ -128,7 +128,7 @@ async function agentRow(socketPath, name) {
 }
 
 async function openTargetChat(page, name) {
-  await page.getByRole('button', { name: /^Agent/ }).click();
+  await openContacts(page);
   const breadcrumb = page.getByRole('link', { name: 'Agent', exact: true });
   if (await breadcrumb.count()) await breadcrumb.first().click();
   await page.getByText(name, { exact: true }).first().click();
@@ -246,7 +246,7 @@ test('real-daemon group chat recovers dropped conversations.post answer without 
 
       await page.reload({ waitUntil: 'networkidle' });
       await page.locator(CONNECTED_READY).waitFor();
-      await page.getByRole('button', { name: /^聊天/ }).click();
+      await openChatPage(page);
       await page.getByTestId('chat-layout').waitFor();
       await groupRow(page, groupId).waitFor();
       await groupRow(page, groupId).click();

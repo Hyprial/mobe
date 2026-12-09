@@ -9,30 +9,26 @@
  */
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useReducer, type ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
+import { useReducer } from 'react';
 
 import { AppShell } from '../../../src/app/AppShell';
 import { GuiCapabilitiesProvider, type GuiCapabilities } from '../../../src/app/capabilities';
 import { MethodRefusedError, methodRefusal, type MethodAccess } from '../../../src/client';
-import { ToastHost } from '../../../src/components/ToastHost';
-import { NotificationsProvider } from '../../../src/components/notifications';
 import { createFixtureState } from '../../../src/dev/fixtures/fixture-state';
 import { contractExamples } from '../../../src/dev/contract-mock';
 import type { AgentDestroyPreviewResult } from '../../../src/client/generated/types';
 import { FixtureApp } from '../../../src/dev/FixtureApp';
 import { createLocalAgentGateway, type AgentsApi } from '../../../src/features/agents';
-import { AgentForm } from '../../../src/features/agents/impl/AgentForm';
 import { createAgentsApi } from '../../../src/features/agents/impl/api';
 import { createAgentAdapterBindingsFromClient } from '../../../src/features/agents/impl/api/agent-adapter-bindings';
-import { CredentialsTab } from '../../../src/features/agents/impl/detail/CredentialsTab';
 import { OverviewTab } from '../../../src/features/agents/impl/detail/OverviewTab';
-import type { SharedCredentialsApi } from '../../../src/features/connections/shared-credentials-api';
 import { appReducer } from '../../../src/state/appReducer';
 import { createGeneratedClient } from '../../../src/client/generated';
 import { authenticatedTestActions, DEMO_BASELINE } from '../../support/demo-baseline';
 import { AGENTS_LIST_ROWS_DATA } from '../../fixtures/agents/agent-list';
 import { agentsTestClient, createTestAgentsApi } from '../../unified-backend/agents-test-client';
+import { offeredInPlus, openFromPlus } from '../../support/shell-navigation';
 
 beforeAll(() => {
   window.Element.prototype.hasPointerCapture ??= () => false;
@@ -83,14 +79,14 @@ function renderDirectory(api: ReturnType<typeof directoryApi>['api'], extra: Par
   render(
     <FixtureApp
       dataMode="fixture"
-      capabilities={{ firstRun: authenticatedTestActions(), agents: api, ...extra }}
+      capabilities={{ account: authenticatedTestActions(), agents: api, ...extra }}
     />,
   );
   return { user };
 }
 
 async function openDetail(user: ReturnType<typeof userEvent.setup>, id = 'contact-researcher') {
-  await user.click(screen.getAllByRole('button', { name: 'Agent' })[0]);
+  await openFromPlus(user, 'contacts');
   await user.click(await screen.findByTestId(id));
   return await screen.findByTestId('agent-detail-panel');
 }
@@ -110,8 +106,8 @@ describe('Agent destination follows its source', () => {
       page: 'contacts' as const,
     }));
     return (
-      <GuiCapabilitiesProvider value={capabilities ?? { firstRun: authenticatedTestActions() }}>
-        <AppShell state={state} dispatch={dispatch} firstRunWizardEnabled={false}
+      <GuiCapabilitiesProvider value={capabilities ?? { account: authenticatedTestActions() }}>
+        <AppShell state={state} dispatch={dispatch}
           agentSeed={seed} agentGateway={gateway} />
       </GuiCapabilitiesProvider>
     );
@@ -121,22 +117,21 @@ describe('Agent destination follows its source', () => {
     return { agents: [], connections: [], organizations: [] };
   }
 
-  it('hides the Agent entry and routes to the start page when the composition has no agent source', async () => {
+  it('hides the Agent entry and leaves the contacts page when the composition has no agent source', async () => {
     render(<Shell />);
-    expect(screen.queryByRole('button', { name: 'Agent' })).toBeNull();
-    expect(document.querySelector('[data-nav="agents"]')).toBeNull();
-    expect(await screen.findByRole('heading', { level: 1, name: '开始' })).toBeInTheDocument();
+    expect(await offeredInPlus(userEvent.setup(), 'contacts')).toBe(false);
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1, name: '聊天' })).toBeInTheDocument());
     expect(screen.queryByRole('heading', { level: 1, name: 'Agent' })).toBeNull();
   });
 
   it.each([
-    ['a directory api', () => ({ capabilities: { firstRun: authenticatedTestActions(), agents: directoryApi().api } })],
+    ['a directory api', () => ({ capabilities: { account: authenticatedTestActions(), agents: directoryApi().api } })],
     ['an injected seed', () => ({ seed: seedOf() })],
     ['an injected gateway', () => ({ gateway: createLocalAgentGateway({ agents: [], connections: [], organizations: [] }) })],
   ] as const)('keeps the Agent entry and page with %s', async (_name, props) => {
     render(<Shell {...props()} />);
-    expect(screen.getByRole('button', { name: 'Agent' })).toHaveAttribute('aria-current', 'page');
-    expect(screen.queryByRole('heading', { level: 1, name: '开始' })).toBeNull();
+    expect(await offeredInPlus(userEvent.setup(), 'contacts')).toBe(true);
+    expect(screen.getByRole('heading', { level: 1, name: 'Agent' })).toBeInTheDocument();
     expect(pageText()).not.toMatch(BANNED);
   });
 });
@@ -292,154 +287,6 @@ describe('overview jumps only to tabs that exist', () => {
     const notices = screen.getByTestId('overview-notices');
     expect(within(notices).getByText('需要查看所属组织')).toBeInTheDocument();
     expect(within(notices).queryByRole('button', { name: /去所属组织/ })).toBeNull();
-  });
-});
-
-describe('credentials', () => {
-  function credentials(overrides: Partial<SharedCredentialsApi> = {}): SharedCredentialsApi {
-    return {
-      listKeys: async () => [{
-        keyId: 'one:ANTHROPIC_API_KEY', provider: 'anthropic', label: '一号 Key', state: 'active', createdAt: 1, lastUsedAt: null, grants: [],
-      }],
-      listSecretGrants: async () => [],
-      addKey: async () => ({ status: 'failed', message: 'unused' }),
-      replaceKey: async () => ({ status: 'failed', message: 'unused' }),
-      deleteKey: async () => ({ status: 'failed', message: 'unused' }),
-      revokeGrant: async () => ({ status: 'failed', message: 'unused' }),
-      ...overrides,
-    };
-  }
-
-  function Host({ children }: { readonly children: ReactNode }) {
-    const [state, dispatch] = useReducer(appReducer, undefined, () => createFixtureState(DEMO_BASELINE));
-    return (
-      <NotificationsProvider dispatch={dispatch}>
-        {children}
-        <ToastHost notices={state.notices} dispatch={dispatch} />
-      </NotificationsProvider>
-    );
-  }
-
-  const READY = { view: { status: 'ready' as const, rows: [] }, reload: () => {} };
-
-  it('a refused save notifies, keeps the editor open and enabled, and shows nothing inline', async () => {
-    const { api, calls } = directoryApi(refuse('agent.secret.grant'));
-    const user = userEvent.setup();
-    render(
-      <Host>
-        <CredentialsTab active actor="agent:alice:node:worker" preferredHarness="claude" expectedAgent={null}
-          providerStatus={READY} agentsApi={api} credentialsApi={credentials()} onNavigateConnections={() => {}} />
-      </Host>,
-    );
-    await user.click(await screen.findByRole('button', { name: '编辑凭据' }));
-    await user.click(await screen.findByRole('button', { name: '保存' }));
-
-    await waitFor(() => expect(toastTexts()).toEqual(['保存凭据暂不可用。']));
-    const dialog = screen.getByRole('dialog', { name: '编辑凭据' });
-    expect(within(dialog).getByRole('button', { name: '保存' })).toBeEnabled();
-    expect(within(dialog).queryByRole('alert')).toBeNull();
-    expect(calls.some((call) => call.method === 'agent.secret.grant')).toBe(false);
-    expect(pageText()).not.toMatch(BANNED);
-  });
-
-  it('renders no 编辑凭据 without a write port, and no picker button without a picker', async () => {
-    const user = userEvent.setup();
-    const first = render(
-      <CredentialsTab active actor="a" expectedAgent={null} providerStatus={READY} onNavigateConnections={() => {}} />,
-    );
-    expect(screen.queryByRole('button', { name: '编辑凭据' })).toBeNull();
-    first.unmount();
-    const { api } = directoryApi();
-    render(
-      <CredentialsTab active actor="a" preferredHarness="claude" expectedAgent={null} providerStatus={READY}
-        agentsApi={api} credentialsApi={credentials()} onNavigateConnections={() => {}} />,
-    );
-    await user.click(await screen.findByRole('button', { name: '编辑凭据' }));
-    await user.click(await screen.findByRole('combobox', { name: '凭据' }));
-    await user.click(await screen.findByRole('option', { name: 'Auth' }));
-    expect(screen.queryByRole('button', { name: /选择.*登录文件/ })).toBeNull();
-    expect(pageText()).not.toMatch(BANNED);
-  });
-
-  it('a refused Key list read offers no Key and shows no sentence', async () => {
-    const { api } = directoryApi();
-    const user = userEvent.setup();
-    render(
-      <CredentialsTab active actor="a" preferredHarness="claude" expectedAgent={null} providerStatus={READY}
-        agentsApi={api}
-        credentialsApi={credentials({ listKeys: async () => { throw new MethodRefusedError('agent.secret.provider-list', 'METHOD_NOT_AVAILABLE'); } })}
-        nativeLoginFiles={async () => []}
-        onNavigateConnections={() => {}} />,
-    );
-    await user.click(await screen.findByRole('button', { name: '编辑凭据' }));
-    await screen.findByRole('dialog', { name: '编辑凭据' });
-    expect(screen.queryByRole('combobox', { name: '凭据' })).toBeNull();
-    expect(screen.queryByRole('combobox', { name: 'Key' })).toBeNull();
-    expect(screen.getByLabelText('harness')).toBeInTheDocument();
-    expect(screen.getByText((text) => text.includes('~/.claude/.credentials.json'))).toBeVisible();
-    expect(pageText()).not.toMatch(BANNED);
-  });
-});
-
-describe('create form offers only the credentials it has ports for', () => {
-  const base = {
-    mode: 'create' as const,
-    initial: { displayName: '', role: '', modelServiceId: '', organizationId: null },
-    pending: false,
-    message: null,
-    onSubmit: () => {},
-    onCancel: () => {},
-  };
-  const keys: SharedCredentialsApi = {
-    listKeys: async () => [{ keyId: 'one:ANTHROPIC_API_KEY', provider: 'anthropic', label: '一号 Key', state: 'active', createdAt: 1, lastUsedAt: null, grants: [] }],
-    listSecretGrants: async () => [],
-    addKey: async () => ({ status: 'failed', message: 'unused' }),
-    replaceKey: async () => ({ status: 'failed', message: 'unused' }),
-    deleteKey: async () => ({ status: 'failed', message: 'unused' }),
-    revokeGrant: async () => ({ status: 'failed', message: 'unused' }),
-  };
-
-  it('renders no 凭据 field when neither a key list nor a file picker exists', () => {
-    render(<AgentForm {...base} />);
-    expect(screen.queryByLabelText('凭据')).toBeNull();
-    expect(screen.queryByLabelText('Key')).toBeNull();
-    expect(pageText()).not.toMatch(BANNED);
-  });
-
-  it('submits an empty credential plan when there is nothing to choose', async () => {
-    const onSubmit = vi.fn();
-    const user = userEvent.setup();
-    render(<AgentForm {...base} onSubmit={onSubmit} />);
-    await user.type(screen.getByLabelText('名称'), 'worker');
-    await user.click(screen.getByLabelText('harness'));
-    await user.click(await screen.findByRole('option', { name: 'claude' }));
-    await user.click(screen.getByRole('button', { name: '创建 Agent' }));
-    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ credential: { kind: 'none' } }));
-  });
-
-  it('offers Key only with a key list, Auth only with a picker', async () => {
-    const user = userEvent.setup();
-    const first = render(<AgentForm {...base} credentialsApi={keys} />);
-    await user.click(screen.getByLabelText('harness'));
-    await user.click(await screen.findByRole('option', { name: 'claude' }));
-    await user.click(await screen.findByLabelText('凭据'));
-    expect(await screen.findByRole('option', { name: 'Key' })).toBeInTheDocument();
-    expect(screen.queryByRole('option', { name: 'Auth' })).toBeNull();
-    first.unmount();
-    render(<AgentForm {...base} pickLoginFiles={async () => []} />);
-    await user.click(screen.getByLabelText('凭据'));
-    expect(await screen.findByRole('option', { name: 'Auth' })).toBeInTheDocument();
-    expect(screen.queryByRole('option', { name: 'Key' })).toBeNull();
-  });
-
-  it('a refused key list read removes the Key option without a sentence', async () => {
-    const user = userEvent.setup();
-    render(<AgentForm {...base} pickLoginFiles={async () => []}
-      credentialsApi={{ ...keys, listKeys: async () => { throw new MethodRefusedError('agent.secret.provider-list', 'METHOD_NOT_AVAILABLE'); } }} />);
-    await user.click(screen.getByLabelText('凭据'));
-    expect(await screen.findByRole('option', { name: 'Auth' })).toBeInTheDocument();
-    expect(screen.queryByRole('option', { name: /Key/ })).toBeNull();
-    expect(pageText()).not.toMatch(BANNED);
   });
 });
 

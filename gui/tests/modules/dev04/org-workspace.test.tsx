@@ -318,7 +318,7 @@ describe('组织页：没有加入组织与收到的邀请', () => {
 
   it('归档场景逐条领取模拟邀请：已加入、未加入（原因）、已跳过各用独立文案', async () => {
     const { user } = renderOrgScenario('invites');
-    await user.click(await screen.findByRole('button', { name: '稍后处理' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     await openRail(user, '组织');
     await openOrgTab(user, '邀请');
     const list = screen.getByRole('list', { name: '我收到的邀请' });

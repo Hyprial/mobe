@@ -1,7 +1,17 @@
+/*
+ * Decision record (GUI rework F, 2026-12-08): the product surface is the new shell's `.app-frame`
+ * (sidebar, main area, object panel and the popovers it hosts). The per-page sweep visits every
+ * destination the shell offers: the ＋ menu's items, the sidebar's 动态 and the account menu's 用户设置.
+ * A destination the shell does not offer is skipped, not forced (critic-486 m8, 2026-12-09): the ＋ items
+ * that lead to a placeholder page and the sidebar's 动态 are not offered until their slices build them.
+ * The development data-source notice is rendered by dev tooling outside that frame.
+ */
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+
 import { afterEach, vi } from 'vitest';
 import { FixtureApp } from '../src/dev/FixtureApp';
+import { openFromPlus, openPlus, PLUS, type PlusDestination } from './support/shell-navigation';
 import { DevDataSourceNotice } from '../src/dev';
 
 const PRODUCT_ONLY_COPY = /演示|样例|fixture|占位服务/i;
@@ -23,10 +33,14 @@ function renderApp(): void {
   );
 }
 
+function productSurface(): HTMLElement {
+  const surface = document.querySelector<HTMLElement>('.app-frame');
+  if (!surface) throw new Error('missing app frame');
+  return surface;
+}
+
 function expectProductSurfaceHasNoPreviewCopy() {
-  const productSurface = document.querySelector('.window');
-  expect(productSurface).not.toBeNull();
-  expect(productSurface?.textContent ?? '').not.toMatch(PRODUCT_ONLY_COPY);
+  expect(productSurface().textContent ?? '').not.toMatch(PRODUCT_ONLY_COPY);
 }
 
 describe('safe R1 product surface', () => {
@@ -44,21 +58,16 @@ describe('safe R1 product surface', () => {
   });
 
   it('does not present local test agents or messages as real product state', async () => {
-    const user = userEvent.setup();
     renderApp();
 
     expect(screen.queryByText('可用 Agent')).not.toBeInTheDocument();
     expect(screen.queryByTestId('recent-conversation')).not.toBeInTheDocument();
     expect(screen.queryByText('下午好，佳佳。有什么需要处理的？')).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: '聊天' }));
-
-    const productSurface = document.querySelector('.window');
-    expect(productSurface).not.toBeNull();
-    expect(productSurface).not.toHaveTextContent('可用 Agent');
-    expect(productSurface).not.toHaveTextContent('可用状态');
-    expect(productSurface).not.toHaveTextContent('下午好，佳佳。有什么需要处理的？');
-    expect(screen.getByText('尚未连接，可以先保存草稿。')).toBeInTheDocument();
+    expect(productSurface()).not.toHaveTextContent('可用 Agent');
+    expect(productSurface()).not.toHaveTextContent('可用状态');
+    expect(productSurface()).not.toHaveTextContent('下午好，佳佳。有什么需要处理的？');
+    expect(await screen.findByText('尚未连接，可以先保存草稿。')).toBeInTheDocument();
     expect(screen.getByRole('note')).toHaveTextContent('需要连接模型服务');
   });
 
@@ -72,35 +81,26 @@ describe('safe R1 product surface', () => {
 
     const notice = screen.getByRole('note', { name: '开发预览数据来源' });
     expect(notice).toHaveTextContent('本地测试数据');
-    expect(notice.closest('.window')).toBeNull();
+    expect(notice.closest('.app-frame')).toBeNull();
   });
 
-  it('moves settings out of the primary navigation and into the account menu', async () => {
+  it('moves settings out of the sidebar destinations and into the account menu', async () => {
     const user = userEvent.setup();
     renderApp();
 
-    const primaryNavigation = screen.getByRole('navigation', {
-      name: '主导航',
-    });
-    expect(
-      within(primaryNavigation).queryByRole('button', { name: '用户设置' }),
-    ).not.toBeInTheDocument();
+    const sidebar = screen.getByRole('navigation', { name: '侧栏' });
+    expect(within(sidebar).queryByRole('button', { name: '用户设置' })).not.toBeInTheDocument();
+    const menu = await openPlus(user);
+    expect(within(menu).queryByRole('menuitem', { name: /设置/ })).toBeNull();
+    await user.keyboard('{Escape}');
 
-    await user.click(
-      screen.getByRole('button', { name: '我的账号与 Agent 设置菜单' }),
-    );
+    await user.click(screen.getByRole('button', { name: '我的账号' }));
+    const accountMenu = screen.getByRole('menu', { name: '账号' });
+    expect(within(accountMenu).getAllByRole('menuitem').map((item) => item.textContent?.trim())).toEqual(['退出本机登录']);
+    expect(within(accountMenu).getByRole('button', { name: '用户设置' })).toHaveTextContent('设置');
 
-    const accountMenu = screen.getByRole('menu', { name: '账号菜单' });
-    const items = within(accountMenu).getAllByRole('menuitem');
-    expect(items.map((item) => item.textContent?.trim())).toEqual([
-      '用户设置',
-      '退出本机登录',
-    ]);
-
-    await user.click(within(accountMenu).getByRole('menuitem', { name: '用户设置' }));
-    expect(
-      screen.getByRole('heading', { level: 1, name: '用户设置' }),
-    ).toBeInTheDocument();
+    await user.click(within(accountMenu).getByRole('button', { name: '用户设置' }));
+    expect(screen.getByRole('heading', { level: 1, name: '用户设置' })).toBeInTheDocument();
   });
 
   it('keeps preview-only wording outside every product page', async () => {
@@ -109,34 +109,34 @@ describe('safe R1 product surface', () => {
 
     expectProductSurfaceHasNoPreviewCopy();
 
-    expect(screen.queryByRole('button', { name: '组织' })).toBeNull();
-    for (const page of ['聊天', 'Agent', '设备'] as const) {
-      await user.click(screen.getByRole('button', { name: page }));
+    const destinations = Object.keys(PLUS) as PlusDestination[];
+    for (const destination of destinations) {
+      const menu = await openPlus(user);
+      const offered = within(menu).queryByRole('menuitem', { name: PLUS[destination] }) !== null;
+      await user.keyboard('{Escape}');
+      if (!offered) continue;
+      await openFromPlus(user, destination);
       expectProductSurfaceHasNoPreviewCopy();
     }
 
-    await user.click(
-      screen.getByRole('button', { name: '我的账号与 Agent 设置菜单' }),
-    );
-    await user.click(screen.getByRole('menuitem', { name: '用户设置' }));
-    expectProductSurfaceHasNoPreviewCopy();
-
-    expect(
-      screen.queryByRole('button', { name: '打开首次设置' }),
-    ).not.toBeInTheDocument();
+    const feed = screen.queryByRole('button', { name: '动态' });
+    if (feed) {
+      await user.click(feed);
+      expectProductSurfaceHasNoPreviewCopy();
+    }
+    await user.click(screen.getByRole('button', { name: '我的账号' }));
+    await user.click(screen.getByRole('button', { name: '用户设置' }));
     expectProductSurfaceHasNoPreviewCopy();
   });
 
   it('keeps the chat page inside the full main workspace', async () => {
-    const user = userEvent.setup();
     renderApp();
 
-    await user.click(screen.getByRole('button', { name: '聊天' }));
-
-    const chat = document.querySelector('[data-page="chat"]');
+    const main = screen.getByRole('main');
+    const chat = within(main).queryByRole('heading', { level: 1, name: '聊天' });
     expect(chat).not.toBeNull();
-    expect(chat?.parentElement).toHaveClass('content-wide');
-    expect(chat?.closest('.main')).not.toBeNull();
-    expect(chat?.closest('.card')).toBeNull();
+    expect(main.querySelector('[data-page="chat"]')).not.toBeNull();
+    expect(main).toHaveClass('app-main');
+    expect(main.querySelector('.card [data-page="chat"]')).toBeNull();
   });
 });

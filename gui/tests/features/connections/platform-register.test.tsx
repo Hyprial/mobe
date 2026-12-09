@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { HttpTransport } from '../../../src/client';
 import { createGeneratedClient } from '../../../src/client/generated';
-import { createMockPlatformIntegrationsApi } from '../../../src/dev/mock/platform-integrations';
+import { createMockPlatformIntegrationsApi } from '../../support/platform-integrations-double';
 import { PlatformIntegrationsSection } from '../../../src/features/connections/PlatformIntegrationsSection';
 import { createPlatformIntegrationsApiFromClient } from '../../../src/features/connections/platform-integrations-api';
 

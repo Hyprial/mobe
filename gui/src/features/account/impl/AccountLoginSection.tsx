@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Button, Card, Dialog, ErrorState, Icon, LoadingState, Notice } from '../../../components/primitives';
-import { AccountProgressPanel, type AccountActionResult } from '../../onboarding';
 import type { AuthOpenResult } from '../../../platform/auth';
+import type { AccountActionResult } from './account-types';
+import { AccountProgressPanel } from './AccountProgressPanel';
 import { useAccountSettings } from './useAccountSettings';
 
 /** Read-only projection of the existing auth status capability. */

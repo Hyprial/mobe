@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
+import { openRail } from './org-render';
 import userEvent from '@testing-library/user-event';
 import {
   DomainError,
@@ -181,7 +182,7 @@ function renderLive(port: ReturnType<typeof fakePort>) {
   const user = userEvent.setup();
   render(
     <OrgDomainProvider source={source}>
-      <FixtureApp dataMode="fixture" firstRunMode="complete" />
+      <FixtureApp dataMode="fixture" />
     </OrgDomainProvider>,
   );
   return { user, source };
@@ -665,7 +666,7 @@ describe('org lifecycle page wiring', () => {
       return listCalls === 1 ? LIST_EMPTY : LIST_AFTER_CREATE;
     });
     const { user } = renderLive(port);
-    await user.click(screen.getByRole('button', { name: '组织' }));
+    await openRail(user, '组织');
     expect(await screen.findByText(ORG_COPY.noOrgsTitle)).toBeTruthy();
     await user.click(screen.getByRole('button', { name: ORG_COPY.createOrg }));
     const dialog = screen.getByRole('dialog', { name: ORG_COPY.createOrg });
@@ -693,7 +694,7 @@ describe('org lifecycle page wiring', () => {
       return LIST_EMPTY;
     });
     const { user } = renderLive(port);
-    await user.click(screen.getByRole('button', { name: '组织' }));
+    await openRail(user, '组织');
     expect(await screen.findByText(ORG_COPY.noOrgsTitle)).toBeTruthy();
     await user.click(screen.getByRole('button', { name: ORG_COPY.createOrg }));
     const dialog = screen.getByRole('dialog', { name: ORG_COPY.createOrg });
@@ -717,7 +718,7 @@ describe('org lifecycle page wiring', () => {
     });
     const href = window.location.href;
     const { user } = renderLive(port);
-    await user.click(screen.getByRole('button', { name: '组织' }));
+    await openRail(user, '组织');
     expect(await screen.findByRole('heading', { name: 'mobe-dev' })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: ORG_COPY.inviteMember }));
     await user.type(screen.getByLabelText(/成员账号/), 'user:bob@example');
@@ -751,7 +752,7 @@ describe('org lifecycle page wiring', () => {
       return LIST_OWNER;
     });
     const { user } = renderLive(port);
-    await user.click(screen.getByRole('button', { name: '组织' }));
+    await openRail(user, '组织');
     expect(await screen.findByRole('heading', { name: 'mobe-dev' })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: ORG_COPY.inviteMember }));
     await user.type(screen.getByLabelText(/成员账号/), 'user:nobody');
@@ -775,7 +776,7 @@ describe('org lifecycle page wiring', () => {
     });
     const href = window.location.href;
     const { user } = renderLive(port);
-    await user.click(screen.getByRole('button', { name: '组织' }));
+    await openRail(user, '组织');
     expect(await screen.findByRole('heading', { name: 'mobe-dev' })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: ORG_COPY.inviteMember }));
     await user.click(screen.getByRole('tab', { name: ORG_COPY.joinByLink }));
@@ -808,7 +809,7 @@ describe('org lifecycle page wiring', () => {
       return listCalls === 1 ? LIST_EMPTY : LIST_JOINED;
     });
     const { user } = renderLive(port);
-    await user.click(screen.getByRole('button', { name: '组织' }));
+    await openRail(user, '组织');
     expect(await screen.findByText(ORG_COPY.noOrgsTitle)).toBeTruthy();
     await user.click(screen.getByRole('button', { name: ORG_COPY.joinByLink }));
     const link = screen.getByLabelText(/^邀请链接/, { selector: 'input' });
@@ -836,7 +837,7 @@ describe('org lifecycle page wiring', () => {
       return listCalls === 1 ? LIST_EMPTY : LIST_JOINED;
     });
     const { user } = renderLive(port);
-    await user.click(screen.getByRole('button', { name: '组织' }));
+    await openRail(user, '组织');
     expect(await screen.findByText(ORG_COPY.noOrgsTitle)).toBeTruthy();
     await user.click(screen.getByRole('button', { name: ORG_COPY.joinByLink }));
     const link = screen.getByLabelText(/^邀请链接/, { selector: 'input' });
@@ -870,7 +871,7 @@ describe('org lifecycle page wiring', () => {
       return LIST_EMPTY;
     });
     const { user } = renderLive(port);
-    await user.click(screen.getByRole('button', { name: '组织' }));
+    await openRail(user, '组织');
     expect(await screen.findByText(ORG_COPY.noOrgsTitle)).toBeTruthy();
     await user.click(screen.getByRole('button', { name: ORG_COPY.joinByLink }));
     const link = screen.getByLabelText(/^邀请链接/, { selector: 'input' });
@@ -898,7 +899,7 @@ describe('org lifecycle page wiring', () => {
       return LIST_EMPTY;
     });
     const { user } = renderLive(port);
-    await user.click(screen.getByRole('button', { name: '组织' }));
+    await openRail(user, '组织');
     expect(await screen.findByText(ORG_COPY.noOrgsTitle)).toBeTruthy();
     await user.click(screen.getByRole('button', { name: ORG_COPY.joinByLink }));
     const link = screen.getByLabelText(/^邀请链接/, { selector: 'input' });

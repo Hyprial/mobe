@@ -1,310 +1,284 @@
-import { render, screen, waitFor } from '@testing-library/react';
+/*
+ * Decision record (GUI rework F, 2026-12-08): the shell is `app/shell/Shell.tsx`; pages, popovers and sidebar
+ * slots come from the route modules. They are mounted the way compositions do and asserted through roles
+ * and names. Tests of the old rail's groups and separators were deleted with it; `Sidebar` has its own
+ * file (`tests/app/sidebar.test.tsx`).
+ */
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { vi } from 'vitest';
 import { useReducer } from 'react';
 import { App } from '../src/App';
 import { AppShell } from '../src/app/AppShell';
-import { Rail } from '../src/components/Rail';
-import { createFixtureState } from '../src/dev/fixtures/fixture-state';
-import type { GuiPage } from '../src/state/gui-view-model';
-import { appReducer, createEmptyState } from '../src/state/appReducer';
+import { GuiCapabilitiesProvider, type GuiCapabilities } from '../src/app/capabilities';
 import { createLocalAgentGateway } from '../src/features/agents';
-import { DEMO_BASELINE, authenticatedTestActions, demoFixtureCapabilities, demoFixtureState } from './support/demo-baseline';
+import { createOrgLiveSource } from '../src/features/org';
+import { appReducer, createEmptyState } from '../src/state/appReducer';
+import { landingRoute, type GuiPage } from '../src/state/routes';
+import { AUTHENTICATED_TEST_CAPABILITIES, demoFixtureState, signedInDeviceCapabilities } from './support/demo-baseline';
 
 const AGENT_SOURCE = { agents: [], connections: [], organizations: [] };
+const GATEWAY = createLocalAgentGateway({ agents: [], connections: [], organizations: [] });
+const SIGNED_IN = AUTHENTICATED_TEST_CAPABILITIES;
+const stubClient = () => ({
+  org: {
+    list: async () => ({ orgs: [] }),
+    get: async () => { throw new Error('not used'); },
+    members: async () => ({ members: [] }),
+    invites: async () => ({ invites: [] }),
+    create: async () => { throw new Error('not used'); },
+    leave: async () => { throw new Error('not used'); },
+  },
+}) as unknown as Parameters<typeof createOrgLiveSource>[0];
 
-function renderApp(): void {
-  render(
-    <App
-      initialState={demoFixtureState()}
-      agentSeed={AGENT_SOURCE}
-      agentGateway={createLocalAgentGateway({ agents: [], connections: [], organizations: [] })}
-      capabilitiesFactory={(dispatch) => demoFixtureCapabilities(dispatch)}
-    />,
+function ShellHarness({ page = 'chat', hidden, agentSource = true, capabilities = SIGNED_IN }: {
+  readonly page?: GuiPage;
+  readonly hidden?: ReadonlySet<GuiPage>;
+  readonly agentSource?: boolean;
+  readonly capabilities?: GuiCapabilities;
+}) {
+  const [state, dispatch] = useReducer(appReducer, undefined, () => appReducer(createEmptyState(), { type: 'navigate', ...landingRoute(page) }));
+  return (
+    <GuiCapabilitiesProvider value={capabilities}>
+      <AppShell
+        state={state}
+        dispatch={dispatch}
+        hiddenPages={hidden}
+        agentSeed={agentSource ? AGENT_SOURCE : undefined}
+        agentGateway={agentSource ? GATEWAY : undefined}
+      />
+    </GuiCapabilitiesProvider>
   );
 }
 
-describe('fixture app shell', () => {
-  it('does not open a chat just because the composition added an Agent after empty init', async () => {
-    const user = userEvent.setup();
-    const initialState = { ...createEmptyState('complete'), chatSendMode: 'reply' as const, chatReplyText: '隔离回复' };
-    const target = { ...demoFixtureState().targets[0], id: 'agent:preview@example.invalid:local:new', displayName: '新 Agent', availability: 'available' as const };
-    const { rerender } = render(<App capabilities={{ firstRun: authenticatedTestActions(), firstRunWizardEnabled: false }} initialState={initialState} stateSeed={{ targets: [] }} />);
-    rerender(<App capabilities={{ firstRun: authenticatedTestActions(), firstRunWizardEnabled: false }} initialState={initialState} stateSeed={{ targets: [target] }} />);
-    await user.click(screen.getByRole('button', { name: '聊天' }));
-    expect(screen.queryByRole('button', { name: /新 Agent/ })).toBeNull();
-    expect(screen.queryByRole('textbox', { name: '给 新 Agent 的消息' })).toBeNull();
-  });
-  it('renders the start page without development boundary labels', () => {
-    renderApp();
+describe('app shell', () => {
+  it('opens on the chat page with the sidebar and no development label', () => {
+    render(<ShellHarness />);
 
-    expect(
-      screen.getByRole('heading', { level: 1, name: '开始' }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('navigation', { name: '侧栏' })).toBeInTheDocument();
+    expect(document.querySelector('[data-page="chat"]')).not.toBeNull();
+    expect(document.querySelector('main#main-content')).not.toBeNull();
     expect(document.body).not.toHaveTextContent(/演示|样例|fixture|占位服务/i);
-    expect(screen.queryByRole('button', { name: '任务' })).toBeNull();
   });
 
-  it('does not expose launcher or backend diagnostics in the product shell', () => {
-    renderApp();
+  it('shows no entry for a page no route module owns and leaks no backend diagnostics', () => {
+    render(<ShellHarness />);
 
+    expect(screen.queryByRole('button', { name: '任务' })).toBeNull();
     expect(screen.queryByTestId('stub-endpoint')).not.toBeInTheDocument();
     expect(document.body).not.toHaveTextContent(/127\.0\.0\.1|not-wired|HTTP 501/);
   });
 
-  it('matches the shared prototype navigation groups', () => {
-    renderApp();
-
-    expect(
-      screen.getByRole('navigation', { name: '主导航' }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole('group', { name: '工作' }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole('group', { name: '查找' }),
-    ).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '开始' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '聊天' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Agent' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '组织' })).toBeNull();
-    expect(screen.queryByRole('button', { name: '用户设置' })).not.toBeInTheDocument();
-  });
-
-  it('renders only the start-page status rows that have a source', () => {
-    renderApp();
-
-    expect(screen.queryByText('Agent 状态')).not.toBeInTheDocument();
-    expect(screen.queryByText('任务状态')).toBeNull();
-    expect(document.querySelector('[data-summary="tasks"]')).toBeNull();
-    expect(screen.queryByText('平台绑定')).not.toBeInTheDocument();
-    expect(screen.queryAllByText('未确认')).toHaveLength(0);
-    expect(screen.queryByText('进行中任务')).not.toBeInTheDocument();
-    expect(screen.queryByText('待你决定')).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole('heading', { name: '当前看板' }),
-    ).not.toBeInTheDocument();
-    expect(screen.queryByTestId('recent-conversation')).not.toBeInTheDocument();
-  });
-
-  it('renders no empty status card on a start page that has no source and no link', async () => {
-    render(<App capabilities={{ firstRun: authenticatedTestActions(), firstRunWizardEnabled: false }}
-      initialState={createEmptyState('complete')} />);
-    await waitFor(() => expect(document.querySelector('[data-start-block="status"]')).toBeNull());
-    expect(screen.getByRole('heading', { level: 1, name: '开始' })).toBeInTheDocument();
-    expect(document.querySelector('.start-status__list')).toBeNull();
-  });
-
-  it('renders no empty status card on a signed-out start page that has no source and no link', async () => {
-    const firstRun = { getAccountState: async () => ({ account: { status: 'unauthenticated' as const }, device: { status: 'not-ready' as const } }) };
-    render(<App capabilities={{ firstRun, firstRunWizardEnabled: false }} initialState={createEmptyState('complete')} />);
-    await screen.findByRole('heading', { level: 1, name: '开始' });
-    await waitFor(() => expect(document.querySelector('[data-start-block="status"]')).toBeNull());
-    expect(document.querySelector('.start-status__list')).toBeNull();
-  });
-
-  it('hides the 设备 destination while no device port exists, signed out or signed in', async () => {
-    const read = (status: 'unauthenticated' | 'authenticated') => ({ getAccountState: async () => ({
-      account: status === 'authenticated' ? { status, owner: 'test@example.invalid' } : { status },
-      device: { status: 'not-ready' as const },
-    }) });
-    for (const status of ['unauthenticated', 'authenticated'] as const) {
-      const { unmount } = render(<App capabilities={{ firstRun: read(status), firstRunWizardEnabled: false }}
-        initialPage="device" initialState={createEmptyState('complete')} />);
-      await screen.findByRole('heading', { level: 1, name: '开始' });
-      expect(screen.queryByRole('button', { name: '设备' })).toBeNull();
-      expect(screen.queryByRole('button', { name: '初始化当前设备' })).toBeNull();
-      unmount();
-    }
-  });
-
-  it('lands the first-run route on Start when the wizard lacks a step port', async () => {
-    const ports = { authenticateAccount: async () => ({ status: 'failed' as const, message: 'x' }), initializeDevice: async () => ({ status: 'failed' as const, message: 'x' }),
-      saveModelKey: async () => ({ status: 'failed' as const, message: 'x' }) };
-    for (const missing of [undefined, 'authenticateAccount', 'initializeDevice', 'saveModelKey'] as const) {
-      const firstRun = missing === undefined ? {} : Object.fromEntries(Object.entries(ports).filter(([name]) => name !== missing));
-      const { unmount } = render(<App initialPage="first-run" capabilities={{ firstRun }} />);
-      await screen.findByRole('heading', { level: 1, name: '开始' });
-      expect(screen.queryByRole('navigation', { name: '首次设置步骤' })).toBeNull();
-      unmount();
-    }
-  });
-
-  it('offers the first-run wizard when every step port exists', async () => {
-    const done = async () => ({ status: 'failed' as const, message: 'x' });
-    render(<App initialPage="first-run" capabilities={{ firstRun: {
-      authenticateAccount: done, initializeDevice: done, saveModelKey: done,
-    } }} />);
-    expect(await screen.findByRole('navigation', { name: '首次设置步骤' })).toBeInTheDocument();
-  });
-
-  it('navigates between primary pages and marks the current navigation item', async () => {
+  it('opens settings from the account menu and marks the current destination', async () => {
     const user = userEvent.setup();
-    renderApp();
+    render(<ShellHarness />);
 
-    const chatNav = screen.getByRole('button', { name: '聊天' });
-    await user.click(chatNav);
-
-    expect(chatNav).toHaveAttribute('aria-current', 'page');
-    expect(
-      screen.getByRole('heading', { level: 1, name: '聊天' }),
-    ).toBeInTheDocument();
-
-    const agentsNav = screen.getByRole('button', { name: 'Agent' });
-    await user.click(agentsNav);
-
-    expect(agentsNav).toHaveAttribute('aria-current', 'page');
-    expect(chatNav).not.toHaveAttribute('aria-current');
-    expect(
-      screen.getByRole('heading', { level: 1, name: 'Agent' }),
-    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '我的账号' }));
+    await user.click(screen.getByRole('button', { name: '用户设置' }));
+    expect(screen.getByRole('heading', { level: 1, name: '用户设置' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: '跟随系统' })).toBeChecked();
+    expect(document.querySelector('.app-frame')?.getAttribute('data-shell-page')).toBe('settings');
   });
 
-  it('has no task entry and renders the start page for a stale task route', () => {
-    renderApp();
-    expect(screen.queryByRole('button', { name: '任务' })).toBeNull();
-    expect(document.querySelector('[data-nav="tasks"]')).toBeNull();
-  });
-
-  it('renders the start page for the organization route when the composition has no org source', () => {
-    render(
-      <App
-        initialState={{ ...demoFixtureState(), page: 'org' }}
-        capabilitiesFactory={(dispatch) => demoFixtureCapabilities(dispatch)}
-      />,
-    );
-
-    expect(screen.getByRole('heading', { level: 1, name: '开始' })).toBeInTheDocument();
-    expect(document.querySelector('[data-page="org"]')).toBeNull();
-    expect(screen.queryByRole('button', { name: '组织' })).toBeNull();
-  });
-
-  it('opens the Agent create form from the start page', async () => {
+  it('lists only reachable destinations in the 新建 menu and opens the chosen page', async () => {
     const user = userEvent.setup();
-    renderApp();
+    render(<ShellHarness />);
 
-    await user.click(screen.getByRole('button', { name: '创建 Agent' }));
-
-    expect(
-      screen.getByRole('heading', { level: 2, name: '创建 Agent' }),
-    ).toBeInTheDocument();
-    expect(screen.getByLabelText('名称')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '新建' }));
+    const menu = screen.getByRole('menu', { name: '新建' });
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['通讯录Agent · 成员']);
+    await user.click(within(menu).getByRole('menuitem', { name: /通讯录/ }));
+    expect(document.querySelector('[data-page="contacts"]')).not.toBeNull();
   });
 
-  it('opens account settings and shows no empty device entry without collecting account tokens', async () => {
+  describe('a placeholder page offers no entry until its slice takes it over', () => {
+    const PLACEHOLDERS = ['新对话', '新建群聊', '创建 Agent'] as const;
+
+    it('so the 新建 menu lists only destinations that lead somewhere', async () => {
+      const user = userEvent.setup();
+      render(<ShellHarness />);
+
+      await user.click(screen.getByRole('button', { name: '新建' }));
+      const menu = screen.getByRole('menu', { name: '新建' });
+      const labels = within(menu).getAllByRole('menuitem').map((item) => item.textContent);
+      for (const label of PLACEHOLDERS) expect(labels.some((offered) => offered?.startsWith(label))).toBe(false);
+      expect(labels.some((offered) => offered?.startsWith('通讯录'))).toBe(true);
+    });
+
+    it('and offers no 新建 button at all when nothing reachable remains', () => {
+      render(<ShellHarness agentSource={false} />);
+
+      expect(screen.queryByRole('button', { name: '新建' })).toBeNull();
+    });
+
+    it('so the sidebar has no 动态 entry', () => {
+      render(<ShellHarness />);
+
+      expect(screen.queryByRole('button', { name: '动态' })).toBeNull();
+    });
+
+    it('and a route to one of them lands on the first page that is shown', () => {
+      const { container } = render(<ShellHarness page="feed" />);
+      expect(container.querySelector('[data-page="chat"]')).not.toBeNull();
+      expect(screen.queryByRole('heading', { level: 1, name: '动态' })).toBeNull();
+    });
+  });
+
+  it('offers contacts in the 新建 menu when a source can serve it', async () => {
     const user = userEvent.setup();
-    renderApp();
-    await user.click(screen.getByRole('button', { name: '我的账号与 Agent 设置菜单' }));
-    await user.click(screen.getByRole('menuitem', { name: '用户设置' }));
-    expect(screen.getByRole('region', { name: '账号登录' })).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { level: 2, name: '当前设备' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '设备' })).toBeNull();
-    expect(screen.queryByLabelText('访问令牌')).not.toBeInTheDocument();
-  });
-});
+    render(<ShellHarness />);
 
-
-function navOrder(): string[] {
-  return Array.from(document.querySelectorAll('nav[aria-label="主导航"] button[data-nav]'))
-    .map(item => item.getAttribute('data-nav') ?? '');
-}
-
-function RailHarness({ hidden, page = 'start' }: { readonly hidden?: ReadonlySet<GuiPage>; readonly page?: GuiPage }) {
-  const [state, dispatch] = useReducer(appReducer, undefined, () => createFixtureState(DEMO_BASELINE));
-  return (
-    <Rail
-      page={page}
-      accountMenuOpen={false}
-      dispatch={dispatch}
-      hiddenPages={hidden}
-      notifications={{ open: false, unread: 0, items: state.centerNotices }}
-    />
-  );
-}
-
-describe('navigation gating', () => {
-  it('renders the same three destination groups when nothing is hidden', () => {
-    const { container, unmount } = render(<RailHarness />);
-    const withoutProp = container.innerHTML;
-    expect(navOrder()).toEqual(['start', 'chat', 'agents', 'org', 'device']);
-    expect(document.querySelectorAll('.nav-separator')).toHaveLength(2);
-    unmount();
-    const empty = render(<RailHarness hidden={new Set()} />);
-    expect(empty.container.innerHTML).toBe(withoutProp);
+    await user.click(screen.getByRole('button', { name: '新建' }));
+    const menu = screen.getByRole('menu', { name: '新建' });
+    const labels = within(menu).getAllByRole('menuitem').map((item) => item.textContent);
+    expect(labels).toContain('通讯录Agent · 成员');
+    await user.click(within(menu).getByRole('menuitem', { name: /通讯录/ }));
+    expect(document.querySelector('[data-page="contacts"]')).not.toBeNull();
   });
 
-  it('removes a hidden page from the rail and keeps the focus order of the others', async () => {
+  it('with chat hidden too, shows the first available page for a route that is hidden', () => {
+    const { container } = render(<ShellHarness page="feed" hidden={new Set<GuiPage>(['feed', 'chat'])} />);
+
+    expect(container.querySelector('[data-page="contacts"]')).not.toBeNull();
+    expect(screen.queryByRole('button', { name: '动态' })).toBeNull();
+  });
+
+  it('with chat hidden too, lands on settings when neither contacts nor the organisation has a source', () => {
+    const { container } = render(<ShellHarness page="feed" hidden={new Set<GuiPage>(['feed', 'chat'])} agentSource={false} />);
+    expect(container.querySelector('[data-page="settings"]')).not.toBeNull();
+  });
+
+  it('falls back to the chat page, the default route, when the requested page is unavailable', () => {
+    const { container } = render(<ShellHarness page="feed" hidden={new Set<GuiPage>(['feed'])} />);
+    expect(container.querySelector('[data-page="chat"]')).not.toBeNull();
+    expect(screen.getByRole('heading', { level: 1, name: '聊天' })).toBeInTheDocument();
+  });
+
+  it('falls back to the chat page when the contacts page has no source', () => {
+    const { container } = render(<ShellHarness page="contacts" agentSource={false} />);
+    expect(container.querySelector('[data-page="chat"]')).not.toBeNull();
+    expect(screen.queryByRole('heading', { level: 1, name: 'Agent' })).toBeNull();
+  });
+
+  it('with chat hidden too, lands on the organisation page when it is the first page with a source', async () => {
+    const { container } = render(<ShellHarness page="feed" hidden={new Set<GuiPage>(['feed', 'chat'])} agentSource={false}
+      capabilities={{ ...SIGNED_IN, orgSource: createOrgLiveSource(stubClient(), () => ({ available: true })) }} />);
+    await waitFor(() => expect(container.querySelector('[data-page="org"]')).not.toBeNull());
+  });
+
+  it('shows the login-required page signed out, except on settings and device', async () => {
+    const signedOut = {
+      account: {
+        ...SIGNED_IN.account,
+        getAccountState: async () => ({ account: { status: 'unauthenticated' as const }, device: { status: 'ready' as const } }),
+      },
+    } as unknown as GuiCapabilities;
     const user = userEvent.setup();
-    render(<RailHarness hidden={new Set<GuiPage>(['contacts'])} />);
-    expect(screen.queryByRole('button', { name: 'Agent' })).toBeNull();
-    expect(navOrder()).toEqual(['start', 'chat', 'org', 'device']);
-    await user.tab();
-    const focused: string[] = [];
-    for (let step = 0; step < 4; step += 1) {
-      focused.push(document.activeElement?.getAttribute('data-nav') ?? '');
-      await user.tab();
-    }
-    expect(focused).toEqual(['start', 'chat', 'org', 'device']);
+    const first = render(<ShellHarness capabilities={signedOut} />);
+    expect(screen.getByRole('button', { name: '去登录' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '退出本机登录' })).toBeNull();
+    first.unmount();
+
+    const second = render(<ShellHarness page="settings" capabilities={signedOut} />);
+    expect(screen.queryByRole('button', { name: '去登录' })).toBeNull();
+    expect(screen.getByRole('heading', { level: 1, name: '用户设置' })).toBeInTheDocument();
+    second.unmount();
+    void user;
   });
 
-  it('does not render a group without a visible item or its separator', () => {
-    render(<RailHarness hidden={new Set<GuiPage>(['chat'])} />);
-    expect(screen.queryByRole('group', { name: '工作' })).toBeNull();
-    expect(screen.getByRole('group', { name: '查找' })).toBeInTheDocument();
-    expect(navOrder()).toEqual(['start', 'agents', 'org', 'device']);
-    expect(document.querySelectorAll('.nav-separator')).toHaveLength(1);
+  const deviceNotReady = (status: 'unauthenticated' | 'authenticated') => ({
+    account: {
+      getAccountState: async () => ({
+        account: status === 'authenticated' ? { status, owner: 'test@example.invalid' } : { status },
+        device: { status: 'not-ready' as const },
+      }),
+    },
   });
 
-  it('keeps a leading separator out of the rail when the first group is hidden', () => {
-    render(<RailHarness hidden={new Set<GuiPage>(['start'])} />);
-    expect(navOrder()).toEqual(['chat', 'agents', 'org', 'device']);
-    expect(document.querySelectorAll('.nav-separator')).toHaveLength(1);
-    expect(document.querySelector('nav .nav-group:first-child .nav-separator')).toBeNull();
+  it('hides the device destination while the account is signed out, even for a device that is not ready', async () => {
+    const view = render(<ShellHarness page="device" capabilities={deviceNotReady('unauthenticated') as GuiCapabilities} />);
+    await waitFor(() => expect(document.querySelector('[data-page="device"]')).toBeNull());
+    expect(screen.queryByRole('button', { name: /设备/ })).toBeNull();
+    view.unmount();
   });
 
-  function ShellWith({ page, hidden, agentSource = true }: {
-    readonly page: GuiPage;
-    readonly hidden?: ReadonlySet<GuiPage>;
-    readonly agentSource?: boolean;
-  }) {
-    const [state, dispatch] = useReducer(appReducer, undefined, () => ({
-      ...createFixtureState(DEMO_BASELINE),
-      page,
-    }));
-    return <AppShell state={state} dispatch={dispatch} firstRunWizardEnabled={false}
-      hiddenPages={hidden} agentSeed={agentSource ? AGENT_SOURCE : undefined} />;
-  }
-
-  it('renders the start page for a hidden route and marks start as current', () => {
-    render(<ShellWith page="contacts" hidden={new Set<GuiPage>(['contacts'])} />);
-    expect(screen.getByRole('heading', { level: 1, name: '开始' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Agent' })).toBeNull();
-    expect(screen.getByRole('button', { name: '开始' })).toHaveAttribute('aria-current', 'page');
-    expect(document.querySelector('[data-nav="agents"]')).toBeNull();
+  it('offers the device destination for a signed-in device that is not ready, and the page says so', async () => {
+    render(<ShellHarness page="device" capabilities={deviceNotReady('authenticated') as GuiCapabilities} />);
+    expect(await screen.findByRole('button', { name: '设备' })).toBeInTheDocument();
+    expect(document.querySelector('[data-page="device"]')).not.toBeNull();
+    expect(screen.getByRole('region', { name: '设备状态' })).toHaveTextContent('设备尚未初始化');
+    expect(screen.queryByRole('button', { name: '初始化当前设备' })).toBeNull();
   });
 
-  it('refuses the first-run route when the composition has no first-run ports', () => {
-    render(<AppShell state={{ ...createFixtureState(DEMO_BASELINE), page: 'first-run' }} dispatch={() => undefined} />);
-    expect(document.querySelector('[data-page="first-run"]')).toBeNull();
-    expect(document.querySelector('[data-step]')).toBeNull();
-    expect(screen.getByRole('heading', { level: 1, name: '开始' })).toBeInTheDocument();
+  it('opens the device page when a card is there and marks it current', async () => {
+    const user = userEvent.setup();
+    render(<App capabilities={signedInDeviceCapabilities()} />);
+
+    const device = screen.getByRole('button', { name: '设备' });
+    await user.click(device);
+    expect(device).toHaveAttribute('aria-current', 'page');
+    expect(document.querySelector('[data-page="device"]')).not.toBeNull();
+    expect(screen.getByRole('heading', { level: 1, name: '设备' })).toBeInTheDocument();
   });
 
-  it('never hides the start page', () => {
-    render(<ShellWith page="start" hidden={new Set<GuiPage>(['start'])} />);
-    expect(screen.getByRole('button', { name: '开始' })).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByRole('heading', { level: 1, name: '开始' })).toBeInTheDocument();
+  it.each(['avatar', 'agent-edit'] as const)('lands on the chat page when only the page name %s was remembered', (page) => {
+    const seen: string[] = [];
+    render(<App initialState={demoFixtureState()} agentSeed={AGENT_SOURCE} agentGateway={GATEWAY} capabilities={SIGNED_IN}
+      initialPage={page} onPageChange={(next) => { if (seen[seen.length - 1] !== next) seen.push(next); }} />);
+    expect(seen[0]).toBe('chat');
+    expect(document.querySelector('.app-frame')?.getAttribute('data-shell-page')).toBe('chat');
+    expect(document.querySelector('.app-frame')?.getAttribute('data-shell-page')).not.toBe(page);
   });
 
-  it('renders the start page for a route outside the page type', async () => {
-    render(<App capabilities={{ firstRun: authenticatedTestActions(), firstRunWizardEnabled: false }}
-      initialState={{ ...createEmptyState('complete'), page: 'tasks' as never }} />);
-    await waitFor(() => expect(document.querySelector('[data-page="start"]')).not.toBeNull());
-    expect(document.querySelector('[data-page="tasks"]')).toBeNull();
+  it('returns to a remembered page that needs no parameters', () => {
+    const seen: string[] = [];
+    render(<App initialState={demoFixtureState()} agentSeed={AGENT_SOURCE} agentGateway={GATEWAY} capabilities={SIGNED_IN}
+      initialPage="settings" onPageChange={(next) => { if (seen[seen.length - 1] !== next) seen.push(next); }} />);
+    expect(seen[0]).toBe('settings');
   });
 
-  it('keeps every page reachable when nothing is hidden', () => {
-    render(<ShellWith page="contacts" />);
-    expect(screen.getByRole('button', { name: 'Agent' })).toHaveAttribute('aria-current', 'page');
-    expect(screen.queryByRole('heading', { level: 1, name: '开始' })).toBeNull();
+  it('opens the contacts page when a source can serve it, and chat otherwise', async () => {
+    const user = userEvent.setup();
+    render(<App initialState={demoFixtureState()} agentSeed={AGENT_SOURCE} agentGateway={GATEWAY} capabilities={SIGNED_IN} />);
+
+    await user.click(screen.getByRole('button', { name: '新建' }));
+    await user.click(screen.getByRole('menuitem', { name: /通讯录/ }));
+    expect(screen.getByRole('heading', { level: 1, name: 'Agent' })).toBeInTheDocument();
+
+    const bare = render(<App initialState={{ ...demoFixtureState(), targets: [] }} capabilities={SIGNED_IN} />, { container: document.createElement('div') });
+    expect(within(bare.container).queryByRole('heading', { level: 1, name: 'Agent' })).toBeNull();
+    expect(within(bare.container).queryByRole('button', { name: '新建' })).toBeNull();
+    bare.unmount();
+  });
+
+  it('confirms logout in a dialog, cancelled and confirmed', async () => {
+    const user = userEvent.setup();
+    const logout = vi.fn(async () => ({ status: 'logged-out' as const, message: '已退出本机登录。' }));
+    let signedIn = true;
+    const capabilities: GuiCapabilities = {
+      account: {
+        getAccountState: async () => ({
+          account: signedIn ? { status: 'authenticated' as const, owner: 'test@example.invalid' } : { status: 'unauthenticated' as const },
+          device: { status: 'ready' as const },
+        }),
+        logoutAccount: async () => {
+          signedIn = false;
+          return logout();
+        },
+      },
+    };
+    render(<ShellHarness capabilities={capabilities} />);
+    await user.click(screen.getByRole('button', { name: '我的账号' }));
+    await user.click(screen.getByRole('menuitem', { name: '退出本机登录' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: '取消' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(logout).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: '我的账号' }));
+    await user.click(screen.getByRole('menuitem', { name: '退出本机登录' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '退出登录' }));
+    await waitFor(() => expect(logout).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByRole('button', { name: '去登录' })).toBeInTheDocument());
   });
 });

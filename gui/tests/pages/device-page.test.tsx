@@ -18,11 +18,11 @@ import {
   createConnectedDeviceActions,
 } from '../../src/features/settings';
 import {
+  type AccountActions,
   type AccountSnapshot,
   type DeviceActionResult,
-  type FirstRunActions,
-} from '../../src/features/onboarding';
-import { stubFirstRunActions } from '../support/first-run-actions';
+} from '../../src/features/account';
+import { stubAccountActions } from '../support/account-actions';
 
 function readClient() {
   return {
@@ -76,9 +76,9 @@ function readClient() {
 
 type ReadClient = ReturnType<typeof readClient>;
 
-function firstRunForDevice(overrides: Partial<FirstRunActions> = {}): FirstRunActions {
+function accountForDevice(overrides: Partial<AccountActions> = {}): AccountActions {
   return {
-    ...stubFirstRunActions(),
+    ...stubAccountActions(),
     getAccountState: vi.fn(async (): Promise<AccountSnapshot> => ({
       account: { status: 'authenticated' },
       device: { status: 'not-ready' },
@@ -90,14 +90,14 @@ function firstRunForDevice(overrides: Partial<FirstRunActions> = {}): FirstRunAc
 
 function deviceCapabilities(
   client: ReadClient,
-  firstRun: FirstRunActions,
+  account: AccountActions,
 ): GuiCapabilities {
   const reads = createSettingsReadApis(
     client as unknown as Parameters<typeof createSettingsReadApis>[0],
   );
   return {
     ...createWebGuiCapabilities(),
-    firstRun,
+    account,
     localManagement: reads.localManagement,
     upgradeStatus: reads.upgradeStatus,
     logs: reads.logs,
@@ -125,7 +125,7 @@ function expectNoReads(client: ReadClient) {
 
 it('shows only the initialize action after login and does not issue maintenance reads', async () => {
   const client = readClient();
-  renderDevicePage(deviceCapabilities(client, firstRunForDevice()));
+  renderDevicePage(deviceCapabilities(client, accountForDevice()));
   expect(await screen.findByRole('button', { name: '初始化当前设备' })).toBeEnabled();
   expect(screen.getAllByRole('button')).toHaveLength(1);
   expect(screen.queryByRole('heading', { name: '本机状态' })).not.toBeInTheDocument();
@@ -134,7 +134,7 @@ it('shows only the initialize action after login and does not issue maintenance 
 
 it('shows a read-only recovery state when serving does not expose device initialization', async () => {
   const client = readClient();
-  renderDevicePage(deviceCapabilities(client, firstRunForDevice({
+  renderDevicePage(deviceCapabilities(client, accountForDevice({
     initializeDevice: undefined,
     getAccountState: async () => ({
       account: { status: 'authenticated' },
@@ -145,9 +145,22 @@ it('shows a read-only recovery state when serving does not expose device initial
   expect(screen.queryByRole('button', { name: '初始化当前设备' })).not.toBeInTheDocument();
 });
 
+it('says the device is not initialised yet when serving exposes no device initialization and the status carries no message', async () => {
+  const client = readClient();
+  renderDevicePage(deviceCapabilities(client, accountForDevice({
+    initializeDevice: undefined,
+    getAccountState: async () => ({ account: { status: 'authenticated' }, device: { status: 'not-ready' } }),
+  })));
+  expect(await screen.findByRole('region', { name: '设备状态' })).toHaveTextContent('设备尚未初始化');
+  expect(screen.queryByRole('button', { name: '初始化当前设备' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '刷新设备状态' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: '本机状态' })).not.toBeInTheDocument();
+  expectNoReads(client);
+});
+
 it('shows the authoritative readouts only after initialized state and omits hosts', async () => {
   const client = readClient();
-  renderDevicePage(deviceCapabilities(client, firstRunForDevice({ getAccountState: async () => ready() })));
+  renderDevicePage(deviceCapabilities(client, accountForDevice({ getAccountState: async () => ready() })));
   expect(await screen.findByText('9.9.9-test')).toBeInTheDocument();
   expect(screen.getByText('已完成')).toBeInTheDocument();
   for (const name of ['本机状态', '服务更新状态', '运行诊断', '日志事件摘要']) {
@@ -165,7 +178,7 @@ it('shows the authoritative readouts only after initialized state and omits host
 it('keeps logged-out devices empty and issues no reads even if a device key already exists', async () => {
   const client = readClient();
   const getAccountState = vi.fn(async () => ({ ...empty(), device: { status: 'ready' as const } }));
-  renderDevicePage(deviceCapabilities(client, firstRunForDevice({ getAccountState })));
+  renderDevicePage(deviceCapabilities(client, accountForDevice({ getAccountState })));
   await userEvent.setup().click(await screen.findByRole('button', { name: '初始化当前设备' }));
   expect(await screen.findByText('请先登录')).toBeInTheDocument();
   expectNoReads(client);
@@ -175,7 +188,7 @@ it('reveals reads only after the initialization operation completes and is confi
   const client = readClient();
   let initialized = false;
   const initializeDevice = vi.fn(async (): Promise<DeviceActionResult> => { initialized = true; return { status: 'ready' }; });
-  renderDevicePage(deviceCapabilities(client, firstRunForDevice({
+  renderDevicePage(deviceCapabilities(client, accountForDevice({
     getAccountState: async () => initialized ? ready() : prepared(), initializeDevice,
   })));
   await userEvent.setup().click(await screen.findByRole('button', { name: '初始化当前设备' }));
@@ -187,7 +200,7 @@ it('reveals reads only after the initialization operation completes and is confi
 it.each(['failed', 'unavailable', 'unknown'] as const)('preserves a %s result when status still says not initialized', async status => {
   const client = readClient();
   const initializeDevice = vi.fn(async (): Promise<DeviceActionResult> => ({ status, message: 'TEST_INIT_RESULT' }));
-  renderDevicePage(deviceCapabilities(client, firstRunForDevice({ initializeDevice })));
+  renderDevicePage(deviceCapabilities(client, accountForDevice({ initializeDevice })));
   await userEvent.setup().click(await screen.findByRole('button', { name: '初始化当前设备' }));
   expect(await screen.findByText('TEST_INIT_RESULT')).toBeInTheDocument();
   expectNoReads(client);
@@ -205,7 +218,7 @@ it('disables initialization after a dispatched device outcome-unknown domain err
   const client = { onboarding: { status: vi.fn().mockResolvedValue({ authenticated: true, deviceReady: false,
     initialized: false, phase: 'bootstrap', operations: [] }), device: { ensure }, initialize } };
   const actions = createConnectedDeviceActions(client as unknown as Parameters<typeof createConnectedDeviceActions>[0]);
-  renderDevicePage(deviceCapabilities(readClient(), firstRunForDevice(actions)));
+  renderDevicePage(deviceCapabilities(readClient(), accountForDevice(actions)));
   await userEvent.setup().click(await screen.findByRole('button', { name: '初始化当前设备' }));
   await waitFor(() => expect(screen.getByRole('button', { name: '初始化当前设备' })).toBeDisabled());
   expect(ensure).not.toHaveBeenCalled();
@@ -216,10 +229,10 @@ it('aborts old readouts after logout and never displays a late response', async 
   const client = readClient();
   let finish!: (value: Awaited<ReturnType<typeof client.daemon.status>>) => void;
   client.daemon.status.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
-  const initial = deviceCapabilities(client, firstRunForDevice({ getAccountState: async () => ready() }));
+  const initial = deviceCapabilities(client, accountForDevice({ getAccountState: async () => ready() }));
   const view = renderDevicePage(initial);
   await waitFor(() => expect(client.daemon.status).toHaveBeenCalledTimes(1));
-  const after = deviceCapabilities(client, firstRunForDevice({ getAccountState: async () => empty() }));
+  const after = deviceCapabilities(client, accountForDevice({ getAccountState: async () => empty() }));
   view.rerender(<GuiCapabilitiesProvider value={after}><DevicePage /></GuiCapabilitiesProvider>);
   await waitFor(() => expect(screen.queryByRole('region')).not.toBeInTheDocument());
   await act(async () => finish({ phase: 'serving', running: true, version: 'STALE_VERSION' }));
@@ -235,7 +248,7 @@ const CARDS = [
 ] as const;
 
 function readyCapabilities(omit: readonly (typeof CARDS[number][0])[] = []): GuiCapabilities {
-  const full = deviceCapabilities(readClient(), firstRunForDevice({ getAccountState: async () => ready() }));
+  const full = deviceCapabilities(readClient(), accountForDevice({ getAccountState: async () => ready() }));
   const next: Record<string, unknown> = { ...full };
   for (const key of omit) delete next[key];
   return next as unknown as GuiCapabilities;
@@ -288,7 +301,7 @@ it('shows a missing daemon status route as the ordinary failed read', async () =
 
 it('titles a refused or failed initialization answer the same way', async () => {
   const initializeDevice = vi.fn(async (): Promise<DeviceActionResult> => ({ status: 'unavailable', message: 'BACKEND_ANSWER' }));
-  renderDevicePage(deviceCapabilities(readClient(), firstRunForDevice({ initializeDevice })));
+  renderDevicePage(deviceCapabilities(readClient(), accountForDevice({ initializeDevice })));
   await userEvent.setup().click(await screen.findByRole('button', { name: '初始化当前设备' }));
   expect(await screen.findByText('BACKEND_ANSWER')).toBeInTheDocument();
   expect(screen.getByText('初始化未完成')).toBeInTheDocument();
@@ -304,7 +317,7 @@ it('keeps initialization operable when onboarding.initialize is refused and noti
   const notify = vi.fn();
   const { renderHook } = await import('@testing-library/react');
   const { useAccountSettings } = await import('../../src/features/account');
-  const full = firstRunForDevice({ ...actions });
+  const full = accountForDevice({ ...actions });
   const { result } = renderHook(() => useAccountSettings(full, notify));
   await act(async () => {});
   await act(async () => { await result.current.run('device'); });
@@ -377,7 +390,7 @@ it('names the refresh control it was operated by when the initialization refresh
     .mockResolvedValueOnce({ account: { status: 'authenticated' }, device: { status: 'unknown', message: 'WAITING' } })
     .mockResolvedValue({ account: { status: 'unavailable', refusal }, device: { status: 'unknown', message: 'WAITING' } });
   renderWithNotifications(
-    <GuiCapabilitiesProvider value={deviceCapabilities(readClient(), firstRunForDevice({ getAccountState }))}>
+    <GuiCapabilitiesProvider value={deviceCapabilities(readClient(), accountForDevice({ getAccountState }))}>
       <DevicePage />
     </GuiCapabilitiesProvider>,
   );

@@ -2,11 +2,18 @@
  * Decision record (unavailable copy to notifications, PR 1f/F5, 2026-11-14):
  * the settings account section keeps its controls when a call is refused by the
  * served catalog. Operating the control raises one `${subject}暂不可用。` warning
- * toast whose notification-center source is `method · CODE`; the snapshot,
- * busy gate and logout state do not move, and the page writes no explanation.
+ * toast whose notice source is `method · CODE`; the snapshot, busy gate and
+ * logout state do not move, and the page writes no explanation.
  * A client without a logout action does not render the logout control.
+ * Decision record (GUI rework F, 2026-12-09): the local notification centre is deleted, so the bell
+ * that listed each refusal's `来源 · method · CODE` is gone with it. The source is asserted where it can
+ * still be read (the notice handed to the port, the reducer); through the shell a case asserts the toast
+ * text and that no surface shows the reason. The cases of a history that follows the signed-in session
+ * keep their toast half: toasts are dropped when a confirmed identity changes and kept otherwise.
+ * Through the shell `expectNoBellAndNoReason` asserts that no bell is drawn while no module supplies a
+ * notifications popover and that no surface shows a refusal's reason.
  */
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -15,10 +22,10 @@ import { type MethodAccess } from '../../../src/client';
 import type { GeneratedClient } from '../../../src/client/generated';
 import type { OnboardingStatusResult } from '../../../src/client/generated/types';
 import { createConnectedAccountPort, useAccountSettings } from '../../../src/features/account';
-import { type AccountSnapshot, type FirstRunActions } from '../../../src/features/onboarding';
+import { type AccountActions, type AccountSnapshot } from '../../../src/features/account';
 import { createEmptyState } from '../../../src/state/appReducer';
 import { expectUnavailableToast } from '../../support/notify-harness';
-import { stubFirstRunActions } from '../../support/first-run-actions';
+import { stubAccountActions } from '../../support/account-actions';
 
 type AccountClient = Pick<GeneratedClient, 'auth' | 'onboarding'>;
 
@@ -47,19 +54,19 @@ function refusing(...methods: string[]): MethodAccess {
     : { available: true };
 }
 
-function actionsOf(client: ReturnType<typeof fakeClient>, access: MethodAccess): FirstRunActions {
+function actionsOf(client: ReturnType<typeof fakeClient>, access: MethodAccess): AccountActions {
   const port = createConnectedAccountPort(client as unknown as AccountClient, access);
-  return { ...stubFirstRunActions(), ...port.actions };
+  return { ...stubAccountActions(), ...port.actions };
 }
 
-function Shell({ actions }: { readonly actions: FirstRunActions }) {
-  return <App capabilities={{ firstRun: actions, firstRunWizardEnabled: false }}
+function Shell({ actions }: { readonly actions: AccountActions }) {
+  return <App capabilities={{ account: actions }}
     initialState={createEmptyState('complete')} initialPage="settings" />;
 }
 
-async function sourceInCenter(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole('button', { name: /通知中心/ }));
-  return within(screen.getByRole('dialog', { name: '通知中心' }));
+function expectNoBellAndNoReason(): void {
+  expect(screen.queryByRole('button', { name: /^通知/ })).toBeNull();
+  expect(document.body.textContent ?? '').not.toMatch(/METHOD_NOT_FOUND|来源 ·/);
 }
 
 describe('refused account calls notify on use', () => {
@@ -78,9 +85,7 @@ describe('refused account calls notify on use', () => {
     expect(screen.getByRole('button', { name: '登录 mobe' })).toBeEnabled();
     expect(screen.getByText('未登录')).toBeInTheDocument();
     expect(document.querySelector('.settings-card')!.textContent).not.toMatch(/暂不可用|不可用/);
-    const center = await sourceInCenter(user);
-    expect(center.getByText('登录暂不可用。')).toBeInTheDocument();
-    expect(center.getByText('来源 · auth.login.begin · METHOD_NOT_FOUND')).toBeInTheDocument();
+    expectNoBellAndNoReason();
   });
 
   it('notifies for a refused status refresh and keeps the displayed account', async () => {
@@ -117,8 +122,7 @@ describe('refused account calls notify on use', () => {
     expect(screen.getByText('owner@example.invalid')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '退出本机登录' })).toBeEnabled();
     expect(screen.queryByText('账号退出')).not.toBeInTheDocument();
-    const center = await sourceInCenter(user);
-    expect(center.getByText('来源 · auth.logout · METHOD_NOT_FOUND')).toBeInTheDocument();
+    expectNoBellAndNoReason();
   });
 
   it('does not render the logout control for a client without a logout action', async () => {
@@ -163,8 +167,7 @@ describe('a refused login starts nothing', () => {
     await user.click(await screen.findByRole('button', { name: '登录 mobe' }));
     expectUnavailableToast('登录暂不可用。');
     expect(open).not.toHaveBeenCalled();
-    const center = await sourceInCenter(user);
-    expect(center.getByText('来源 · auth.operation.get · METHOD_NOT_FOUND')).toBeInTheDocument();
+    expectNoBellAndNoReason();
   });
 
   it('still opens the window inside the click call stack when login is allowed', async () => {
@@ -242,8 +245,8 @@ function scripted() {
   let failStatus = false;
   let owner = 'owner@example.invalid';
   const signedIn = (): AccountSnapshot => ({ account: { status: 'authenticated', owner }, device: { status: 'ready' } });
-  const actions: FirstRunActions = {
-    ...stubFirstRunActions(),
+  const actions: AccountActions = {
+    ...stubAccountActions(),
     getAccountState: async () => failStatus ? Promise.reject(new Error('boom')) : refuseStatus
       ? { account: { status: 'unavailable', refusal: { code: 'METHOD_NOT_FOUND', source: 'onboarding.status' } }, device: { status: 'unknown', message: 'x' } }
       : authenticated ? signedIn() : { account: { status: 'unauthenticated' }, device: { status: 'not-ready' } },
@@ -264,37 +267,7 @@ function scripted() {
 }
 
 
-describe('the notification center follows the signed-in session', () => {
-  it('drops entries of a signed-in session at logout and lists entries raised while signed out', async () => {
-    const { actions, refuse } = scripted();
-    const user = userEvent.setup();
-    render(<Shell actions={actions} />);
-    expect(await screen.findByText('owner@example.invalid')).toBeInTheDocument();
-    refuse(true);
-    await user.click(screen.getByRole('button', { name: '刷新账号状态' }));
-    expectUnavailableToast('刷新账号状态暂不可用。');
-    refuse(false);
-    let center = await sourceInCenter(user);
-    expect(center.getByText('来源 · onboarding.status · METHOD_NOT_FOUND')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /通知中心/ }));
-
-    await user.click(screen.getByRole('button', { name: '退出本机登录' }));
-    await user.click(await screen.findByRole('button', { name: '确认退出' }));
-    const login = await screen.findByRole('button', { name: '登录 mobe' });
-    center = await sourceInCenter(user);
-    expect(center.getByText('暂无通知')).toBeInTheDocument();
-    expect(center.queryByText(/onboarding\.status/)).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /通知中心/ }));
-
-    await user.click(login);
-    center = await sourceInCenter(user);
-    expect(center.getByText('登录暂不可用。')).toBeInTheDocument();
-    expect(center.getByText('来源 · auth.login.begin · METHOD_NOT_FOUND')).toBeInTheDocument();
-    expect(center.queryByText(/onboarding\.status/)).not.toBeInTheDocument();
-  });
-});
-
-describe('the notification center clears only on a confirmed identity change', () => {
+describe('toasts follow the signed-in session', () => {
   async function raised() {
     const harness = scripted();
     const user = userEvent.setup();
@@ -306,62 +279,53 @@ describe('the notification center clears only on a confirmed identity change', (
     harness.refuse(false);
     return { harness, user };
   }
-  const entryCount = async (user: ReturnType<typeof userEvent.setup>) => {
-    const center = await sourceInCenter(user);
-    const found = center.queryAllByText('来源 · onboarding.status · METHOD_NOT_FOUND').length;
-    await user.click(screen.getByRole('button', { name: /通知中心/ }));
-    return found;
-  };
 
-  it('keeps center and toasts when a dispatched status read fails', async () => {
+  it('keeps the toast when a dispatched status read fails', async () => {
     const { harness, user } = await raised();
     harness.fail(true);
     await user.click(screen.getByRole('button', { name: '刷新账号状态' }));
     expect(await screen.findByText('账号服务不可用，请检查本机服务后刷新状态。')).toBeInTheDocument();
-    expect(screen.getByText('刷新账号状态暂不可用。')).toBeInTheDocument();
-    expect(await entryCount(user)).toBe(1);
+    expectUnavailableToast('刷新账号状态暂不可用。');
   });
 
-  it('clears center and toasts when the status is confirmed unauthenticated', async () => {
+  it('drops the toast when the status is confirmed unauthenticated, as logout does', async () => {
     const { harness, user } = await raised();
     harness.signOut();
     await user.click(screen.getByRole('button', { name: '刷新账号状态' }));
     await screen.findByRole('button', { name: '登录 mobe' });
-    expect(screen.queryByText('刷新账号状态暂不可用。')).not.toBeInTheDocument();
-    expect(await entryCount(user)).toBe(0);
+    expect(document.querySelector('.toast-host')).toBeNull();
   });
 
-  it('clears center and toasts when another owner is confirmed without a signed-out state', async () => {
+  it('drops the toast when another owner is confirmed without a signed-out state', async () => {
     const { harness, user } = await raised();
     harness.relogin('other@example.invalid');
     await user.click(screen.getByRole('button', { name: '刷新账号状态' }));
     expect(await screen.findByText('other@example.invalid')).toBeInTheDocument();
-    expect(screen.queryByText('刷新账号状态暂不可用。')).not.toBeInTheDocument();
-    expect(await entryCount(user)).toBe(0);
+    expect(document.querySelector('.toast-host')).toBeNull();
   });
 
-  it('keeps entries when the same owner is confirmed again', async () => {
+  it('keeps the toast when the same owner is confirmed again', async () => {
     const { user } = await raised();
     await user.click(screen.getByRole('button', { name: '刷新账号状态' }));
     expect(await screen.findByText('owner@example.invalid')).toBeInTheDocument();
-    expect(await entryCount(user)).toBe(1);
+    expectUnavailableToast('刷新账号状态暂不可用。');
   });
 });
 
 describe('the device destination without any content', () => {
   it('is hidden and its route redirects when status is refused and no card port exists', async () => {
     const client = fakeClient(status());
-    render(<App capabilities={{ firstRun: actionsOf(client, refusing('onboarding.status')), firstRunWizardEnabled: false }}
+    render(<App capabilities={{ account: actionsOf(client, refusing('onboarding.status')) }}
       initialState={createEmptyState('complete')} initialPage="device" />);
-    await screen.findByRole('button', { name: /通知中心/ });
+    await screen.findByRole('button', { name: '我的账号' });
     await waitFor(() => expect(document.querySelector('[data-page="device"]')).toBeNull());
     expect(screen.queryByRole('button', { name: /^设备$/ })).not.toBeInTheDocument();
   });
 
   it('stays visible while the status read is served', async () => {
     const client = fakeClient(status());
-    const firstRun = { ...actionsOf(client, refusing()), initializeDevice: async () => ({ status: 'failed' as const, message: '未完成' }) };
-    render(<App capabilities={{ firstRun, firstRunWizardEnabled: false }}
+    const account = { ...actionsOf(client, refusing()), initializeDevice: async () => ({ status: 'failed' as const, message: '未完成' }) };
+    render(<App capabilities={{ account }}
       initialState={createEmptyState('complete')} initialPage="device" />);
     expect(await screen.findByRole('button', { name: '初始化当前设备' })).toBeInTheDocument();
     expect(document.querySelector('[data-page="device"]')).not.toBeNull();

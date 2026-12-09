@@ -16,6 +16,11 @@
  *   HEAD with `node_modules` symlinked to this checkout's `gui/node_modules`
  *   so edits never touch the checkout under test; cleanup covers `git worktree add`
  *   failures and `SIGTERM`/`SIGINT` signals idempotently before re-raising.
+ * - `CONNECTED_READY` is the connected shell's frame, `.app-frame`. Every bootstrap and first-run page is a
+ *   `<main>` without it. It names the shell's own class and not the main area's (GUI rework F, 2026-12-09): the
+ *   previous value `main.main#main-content` named a class that changed with the shell, and the main area is
+ *   hidden on a phone while the sidebar is the home screen, so waiting for it to be visible never ended at
+ *   390px. The frame is visible in every layout.
  */
 
 import assert from 'node:assert/strict';
@@ -42,7 +47,7 @@ export const GUI_ROOT = join(REPO_ROOT, 'gui');
 export const OWNER = 'browser-m1-owner';
 export const PYTHON = join(REPO_ROOT, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
 export const MOBE = join(REPO_ROOT, '.venv', process.platform === 'win32' ? 'Scripts/mobe.exe' : 'bin/mobe');
-export const CONNECTED_READY = 'main.main#main-content';
+export const CONNECTED_READY = '.app-frame';
 
 export function pairedUserId(owner) {
   return `ou_${createHash('sha256').update(`user:${owner}`).digest('hex').slice(0, 32)}`;

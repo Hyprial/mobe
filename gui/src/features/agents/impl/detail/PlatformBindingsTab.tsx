@@ -29,7 +29,6 @@ interface PlatformBindingsTabProps {
   readonly agentActor: string;
   readonly agentLabels?: readonly { readonly uri: string; readonly displayName: string }[];
   readonly api: AgentAdapterBindingsApi;
-  readonly onNavigateConnections?: () => void;
   readonly checkAccess?: (method: string) => MethodRefusal | null;
 }
 
@@ -74,7 +73,7 @@ function forwardingLabel(row: AgentAdapterBindingRow): string {
 }
 
 export function PlatformBindingsTab({
-  agentActor, agentLabels, api, onNavigateConnections, checkAccess,
+  agentActor, agentLabels, api, checkAccess,
 }: PlatformBindingsTabProps) {
   const source = useRef(0);
   const readVersion = useRef(0);
@@ -215,7 +214,6 @@ export function PlatformBindingsTab({
         {status === 'ready' && rows.length === 0 && (
           <div className="agent-detail-stack">
             <p className="agent-detail-card-hint">暂无平台接入。</p>
-            {onNavigateConnections && <Button variant="secondary" onClick={onNavigateConnections}>查看 Agent 设置</Button>}
           </div>
         )}
         {status === 'ready' && rows.length > 0 && (
