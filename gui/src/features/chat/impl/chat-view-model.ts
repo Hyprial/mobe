@@ -67,6 +67,7 @@ export interface ChatViewModel {
   readonly focusMessageId: string | null;
   readonly summarize: SummarizeModel | null;
   readonly shareTarget: RecapShareTarget;
+  readonly suggestions: readonly string[];
 }
 
 export interface ChatActions extends RecapActions {
@@ -118,6 +119,8 @@ export interface ChatModelInput {
   readonly summarize?: SummarizeModel | null;
   readonly shareTarget?: RecapShareTarget;
 }
+
+const DIRECT_STARTERS = ['帮我整理今天的待办', '解释一个技术概念', '给这段文字润色'] as const;
 
 function placeholderOf(subject: ChatSubjectModel | null): string {
   if (!subject) return '发消息';
@@ -185,5 +188,7 @@ export function chatViewModel(input: ChatModelInput): ChatViewModel {
     focusMessageId: subject ? input.focusMessageId ?? null : null,
     summarize: subject && !closed ? input.summarize ?? null : null,
     shareTarget: input.shareTarget ?? { org: null, name: '当前组织' },
+    suggestions: capability === 'ready' && subject?.kind === 'direct' && history?.status === 'new'
+      ? DIRECT_STARTERS : [],
   };
 }

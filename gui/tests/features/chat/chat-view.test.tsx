@@ -141,7 +141,7 @@ function world(options: WorldOptions = {}) {
   return { capabilities, calls, keyStore };
 }
 
-function Harness({ capabilities, route, navigate, openPanel, recap, toast, readPorts }: {
+function Harness({ capabilities, route, navigate, openPanel, recap, toast, readPorts, findConversation }: {
   readonly capabilities: GuiCapabilities;
   readonly route: { readonly conversationId?: string; readonly targetUri?: string; readonly focusMessageId?: string };
   readonly navigate: (route: GuiRoute) => void;
@@ -149,8 +149,9 @@ function Harness({ capabilities, route, navigate, openPanel, recap, toast, readP
   readonly recap?: Parameters<typeof useChatController>[0]['recap'];
   readonly toast?: Parameters<typeof useChatController>[0]['toast'];
   readonly readPorts?: Parameters<typeof useChatController>[0]['readPorts'];
+  readonly findConversation?: Parameters<typeof useChatController>[0]['findConversation'];
 }) {
-  const chat = useChatController({ capabilities, route, navigate, openPanel, recap, toast, readPorts,
+  const chat = useChatController({ capabilities, route, navigate, openPanel, recap, toast, readPorts, findConversation,
     shareTarget: { org: 'group-example', name: '示例组织' } });
   return <ChatView {...chat} />;
 }
@@ -161,6 +162,30 @@ function open(capabilities: GuiCapabilities, route: { conversationId?: string; t
   const view = render(<Harness capabilities={capabilities} route={route} navigate={navigate} openPanel={openPanel} />);
   return { ...view, navigate, openPanel };
 }
+
+describe('target entry into the connected chat', () => {
+  it('opens the id returned by find even when the route target differs from the peer', async () => {
+    const { capabilities, calls } = world();
+    const navigate = vi.fn();
+    const findConversation = vi.fn(async () => DOCUMENT);
+    render(<Harness capabilities={capabilities} route={{ targetUri: WORKER_ID }} navigate={navigate} findConversation={findConversation} />);
+    expect(await screen.findByRole('button', { name: 'mobe://share/abc' })).toBeInTheDocument();
+    expect(findConversation).toHaveBeenCalledExactlyOnceWith(WORKER_ID);
+    expect(calls.history).toContain(DOCUMENT);
+    expect(navigate).toHaveBeenCalledWith({ page: 'chat', conversationId: DOCUMENT });
+  });
+
+  it('does not open a locally matched older conversation when find returns null; a suggestion fills the draft only', async () => {
+    const { capabilities, calls } = world();
+    const findConversation = vi.fn(async () => null);
+    render(<Harness capabilities={capabilities} route={{ targetUri: WORKER }} navigate={vi.fn()} findConversation={findConversation} />);
+    expect(await screen.findByText('今天想和 Worker 做点什么？')).toBeInTheDocument();
+    expect(calls.history).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: '帮我整理今天的待办' }));
+    expect(screen.getByRole('textbox', { name: '发消息' })).toHaveValue('帮我整理今天的待办');
+    expect(calls.sent).toEqual([]);
+  });
+});
 
 describe('read markers in the connected chat', () => {
   it('waits for the history to be visible, then marks the last message only once', async () => {
@@ -471,7 +496,7 @@ describe('useChatController', () => {
       expect(root).toHaveAttribute('data-chat-status', 'empty');
       return root as HTMLElement;
     });
-    expect(within(page).getByText('还没有消息')).toBeInTheDocument();
+    expect(within(page).getByText('今天想和 Helper 做点什么？')).toBeInTheDocument();
     expect(target.navigate).not.toHaveBeenCalled();
   });
 

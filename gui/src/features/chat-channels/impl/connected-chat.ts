@@ -603,10 +603,10 @@ export class ConnectedChatController {
     }
   }
 
-  select(targetId: string): void {
+  select(targetId: string, mode?: 'new'): void {
     if (!this.snapshot.targets.some(target => target.id === targetId)) return;
     this.update({ activeTargetId: targetId });
-    const conversationId = this.conversations.get(targetId) ?? null;
+    const conversationId = mode === 'new' ? null : this.conversations.get(targetId) ?? null;
     if (conversationId) {
       void this.loadHistory(targetId, conversationId);
       return;

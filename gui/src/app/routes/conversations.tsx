@@ -1,11 +1,7 @@
 /**
  * Decision record (GUI rework F, 2026-12-08; owner slice P1):
- * - Pages chat, chat-new and group-new. F mounts the existing chat pages unchanged on `chat`, chosen from the
- *   composition exactly as the old shell did; chat-new and group-new are placeholders until P1 replaces them.
- * - A placeholder offers no entry (coordinator ruling, critic-486 m8, 2026-12-09): `chat-new` and `group-new`
- *   are `available: () => false` until P1 builds them, so the shell draws no ＋ item for a page that is only a
- *   title and a route to one lands on the first shown page. P1 removes the two lines with the placeholders.
- * - The live-mode line that used to sit above the old chat now belongs to the old live chat page.
+ * - Pages chat, chat-new and group-new share the connection's capabilities. The new-chat picker opens a target
+ *   route, not a local conversation; the group form is offered only when the daemon serves group creation.
  * - `available.chat` keeps the old rule for entry points only: chat is the default route and is never
  *   replaced by a fallback (P1-F8), so the page always renders and shows its own empty state without a port.
  *   A control that opens a chat (the Agent detail's 开始对话) asks `usePageAvailable('chat')` and is absent when
@@ -22,18 +18,21 @@
  * - (P1 layer C) Until the viewed-organisation selector is exported, recap publishing uses the same shell
  *   organisation choice as the feed page; without an explicit choice the daemon selects the destination.
  */
-import { PlaceholderPage } from '../../components/shell';
 import { MessageSessionsSection } from '../../features/chat-channels';
 import { accessRefusal } from '../../client';
 import { ChatPage } from '../../pages/ChatPage';
 import { ConnectedChatPage } from '../../pages/ConnectedChatPage';
 import { LiveChatPage } from '../../pages/live';
 import {
+  ChatNewView,
   ChatView,
   ConnectedRecents,
+  GroupNewView,
   MobeCard,
   createConversationPorts,
   useChatController,
+  useChatNewController,
+  useGroupNewController,
   type ConversationPorts,
 } from '../../features/chat';
 import { SearchView, useSearchController } from '../../features/chat-search';
@@ -65,6 +64,7 @@ function ConnectedChat({ ctx, route }: { readonly ctx: Ctx; readonly route: Chat
     avatar: ctx.ports?.avatar,
     recap: ctx.ports?.recap,
     readPorts: ctx.ports,
+    findConversation: ctx.ports?.find,
     shareTarget: { org, name: destination ? orgDisplayName(destination) : '当前组织' },
     toast: ctx.shell.toast,
   });
@@ -111,6 +111,18 @@ function LegacyChat({ ctx, route }: { readonly ctx: Ctx; readonly route: ChatRou
   return <ChatPage state={state} dispatch={dispatch} />;
 }
 
+function ChatNewRoute({ ctx }: { readonly ctx: Ctx }) {
+  const view = useChatNewController({ capabilities: ctx.capabilities, navigate: ctx.shell.navigate,
+    backToChat: ctx.shell.backToChat, avatar: ctx.ports?.avatar });
+  return <ChatNewView {...view} />;
+}
+
+function GroupNewRoute({ ctx }: { readonly ctx: Ctx }) {
+  const view = useGroupNewController({ capabilities: ctx.capabilities, navigate: ctx.shell.navigate,
+    backToChat: ctx.shell.backToChat, toast: ctx.shell.toast, avatar: ctx.ports?.avatar, people: ctx.ports?.people });
+  return <GroupNewView {...view} />;
+}
+
 function SearchRoute({ ctx }: { readonly ctx: Ctx }) {
   const view = useSearchController({ capabilities: ctx.capabilities, ports: ctx.ports,
     navigate: ctx.shell.navigate, closePopover: ctx.shell.closePopover });
@@ -144,14 +156,15 @@ export const conversationsModule = defineRouteModule<ConversationPorts>({
   createPorts: (input) => createConversationPorts(input),
   pages: {
     chat: (ctx) => <ChatRoutePage ctx={ctx} route={ctx.route} />,
-    'chat-new': () => <PlaceholderPage title="新对话" />,
-    'group-new': () => <PlaceholderPage title="新建群聊" />,
+    'chat-new': (ctx) => <ChatNewRoute ctx={ctx} />,
+    'group-new': (ctx) => <GroupNewRoute ctx={ctx} />,
   },
 
   available: {
     chat: useChatEntryAvailable,
-    'chat-new': () => false,
-    'group-new': () => false,
+    'chat-new': ({ capabilities, composition }) => composition.chat.connected
+      && Boolean(capabilities.chatTargets && capabilities.messageRead && capabilities.chatSend && capabilities.chatSession?.actor),
+    'group-new': ({ capabilities, canCall }) => Boolean(capabilities.groupAdmin) && canCall('conversations.create'),
   },
 
   popovers: {

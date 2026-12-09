@@ -13,7 +13,7 @@
  */
 import './chat.css';
 import { Avatar } from '../../../components/avatar';
-import { Button, EmptyState, ErrorState, LoadingState } from '../../../components/primitives';
+import { Button, Chip, EmptyState, ErrorState, LoadingState } from '../../../components/primitives';
 import { ShellBackButton } from '../../../components/shell';
 import type { ChatActions, ChatViewModel } from './chat-view-model';
 import { Composer } from './composer/Composer';
@@ -70,6 +70,16 @@ function Body({ model, actions }: { readonly model: ChatViewModel; readonly acti
       return <ErrorState title="消息读取失败" message={model.error ?? '对话暂时读不到。'}
         retryable={actions.onRetryRead !== undefined} onRetry={actions.onRetryRead} />;
     case 'empty':
+      if (model.suggestions.length && model.subject) {
+        return (
+          <div className="chat-starters">
+            <EmptyState title={`今天想和 ${model.subject.title} 做点什么？`} />
+            <div aria-label="建议" className="chat-starters__options">
+              {model.suggestions.map(text => <Chip key={text} label={text} onClick={() => actions.onDraftChange(text)} />)}
+            </div>
+          </div>
+        );
+      }
       return <EmptyState title="还没有消息" description={model.subject ? `给 ${model.subject.title} 发第一条消息。` : undefined} />;
     case 'ready':
       return (

@@ -246,6 +246,14 @@
   margin: 0;
 }
 
+.chat-starters__options {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--ui-space-2);
+  padding: 0 var(--ui-space-3);
+}
+
 .chat-stream__locate {
   margin: 0 auto;
   color: var(--ui-ink-3);

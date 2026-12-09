@@ -24,6 +24,11 @@ export {
 } from './impl/recents/recents-view-model';
 export { RecentsView, ConnectedRecents } from './impl/recents/RecentsView';
 export { MobeCard } from './impl/recents/MobeCard';
+export { ChatNewView } from './impl/new/ChatNewView';
+export { GroupNewView } from './impl/new/GroupNewView';
+export { useChatNewController, useGroupNewController } from './impl/new/use-new-controllers';
+export { chatNewViewModel, groupNewViewModel, validateGroupTitle, validateGroupCreate, type GroupCandidateSeed }
+  from './impl/new/new-view-model';
 export { useConversationDirectory, type ConversationDirectory, type ConversationDirectoryInput }
   from './impl/recents/use-conversation-directory';
 export {

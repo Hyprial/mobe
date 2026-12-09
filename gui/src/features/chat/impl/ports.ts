@@ -14,6 +14,7 @@ import type {
   ConversationsRecapTagsAddParams, ConversationsRecapTagsAddResult,
   ConversationsRecapsListParams, ConversationsRecapsListResult,
   ConversationsReadMarkResult, ConversationsUnreadListResult,
+  IdentityUsersListResult,
 } from '../../../client/generated/types';
 import { createAvatarPorts, type AvatarPortInput, type AvatarPorts } from '../../avatar';
 import { createFeedApiFromClient, type FeedApi } from '../../feed';
@@ -29,6 +30,7 @@ export interface RecapPorts {
 export type ConversationUnreadItem = ConversationsUnreadListResult['items'][number];
 export type ConversationUnreadPreview = NonNullable<ConversationUnreadItem['preview']>;
 export type ConversationReadMarkResult = ConversationsReadMarkResult;
+export type ConversationPerson = IdentityUsersListResult['users'][number];
 
 export interface ConversationPorts {
   readonly avatar: AvatarPorts;
@@ -36,6 +38,7 @@ export interface ConversationPorts {
   readonly unread?: (conversationIds?: readonly string[]) => Promise<readonly ConversationUnreadItem[]>;
   readonly markRead?: (conversationId: string, throughMessageId: string) => Promise<ConversationReadMarkResult>;
   readonly find?: (target: string) => Promise<string | null>;
+  readonly people?: () => Promise<readonly ConversationPerson[]>;
 }
 
 export function createConversationPorts(input: AvatarPortInput): ConversationPorts {
@@ -51,11 +54,16 @@ export function createConversationPorts(input: AvatarPortInput): ConversationPor
   const find = served('conversations.find') && conversations?.find
     ? async (target: string) => (await conversations.find({ target })).conversationId
     : undefined;
+  const users = client.identity?.users;
+  const people = served('identity.users.list') && users?.list
+    ? async () => (await users.list({})).users
+    : undefined;
   return {
     avatar: createAvatarPorts(input),
     ...(unread ? { unread } : {}),
     ...(markRead ? { markRead } : {}),
     ...(find ? { find } : {}),
+    ...(people ? { people } : {}),
     recap: {
       list: served('conversations.recaps.list') ? client.conversations?.recaps?.list : undefined,
       status: served('conversations.recap.status') ? client.conversations?.recap?.status : undefined,
