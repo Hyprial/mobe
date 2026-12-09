@@ -26,6 +26,15 @@ so an agent created through the registry gets the cell the binding needs.
 waits until that start has settled with no policy; ``_seed_template_rules``
 then writes the template rules into the cell member where the old helper
 composed the cell.
+
+The refused-first-ensure test keeps only its first half (coordinator ruling,
+2026-12-09).  The removed half needed a harness that ran before its cell first
+composed and so had no verified entry; with bindings required, the binding
+composes the cell, so that state cannot be reached.  Rules added after the
+start settle are a policy edit, covered by
+``test_a_member_kept_unacknowledged_stays_degraded_across_an_unrelated_edit_and_restart``.
+An earlier green run of
+the removed half only won a race against verification.
 """
 
 from __future__ import annotations
@@ -356,18 +365,14 @@ def _seed_template_rules(app: Any) -> Any:
     return _cell(app, "foo")[2]
 
 
-def test_a_refused_first_ensure_relaunches_what_ran_and_an_operator_start_reads_the_rules(
+def test_a_refused_first_ensure_relaunches_what_ran(
     real_rig: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app, launcher = real_rig
     original = base.policy_digest
-    refuse = {"on": True}
-
-    def digest(**kwargs: Any) -> str:
-        value = original(**kwargs)
-        return "0" * 64 if refuse["on"] and kwargs else value
-
-    monkeypatch.setattr(base, "policy_digest", digest)
+    monkeypatch.setattr(
+        base, "policy_digest", lambda **kwargs: "0" * 64 if kwargs else original(**kwargs)
+    )
     _start_without_cell_policy(app, launcher, monkeypatch)
     cell = _seed_template_rules(app)
     wait_until(
@@ -384,19 +389,6 @@ def test_a_refused_first_ensure_relaunches_what_ran_and_an_operator_start_reads_
     settled = len(launcher.launches)
     time.sleep(1.5)
     assert len(launcher.launches) == settled
-
-    refuse["on"] = False
-    _stop_and_start_accepted(app)
-    allow, deny = _template_rules()
-    wait_until(
-        lambda: _member(app, cell.cell_id).policy_digest == _digest(allow, deny)
-        and app._cell_reconcile_coordinator.snapshot(cell.cell_id).state
-        is CellReconcileState.ACTIVE,
-        timeout=30.0,
-    )
-    assert launcher.launches[-1][1] is not None
-    assert launcher.launches[-1][1]["disallowedTools"] == deny
-    _manager_healthy(app)
 
 
 def test_a_bound_model_change_failing_its_handshake_stops_and_reports_instead_of_rolling_back(
