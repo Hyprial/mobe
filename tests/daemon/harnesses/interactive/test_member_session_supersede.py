@@ -211,7 +211,8 @@ def test_a_relaunched_members_old_ref_is_superseded(
 
 def _write_pi_transcript(app: DaemonApplication, session_ref: str) -> None:
     root = Path(app.mobe_home) / "agents" / PI_NAME / "state" / "pi"
-    root.mkdir(parents=True, exist_ok=True)
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    root.chmod(0o700)
     session_id = pi_session_id(session_ref)
     (root / f"2026-12-08_{session_id}.jsonl").write_text(
         json.dumps({"type": "session", "id": session_id}) + "\n", encoding="utf-8"
