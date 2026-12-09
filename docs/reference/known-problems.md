@@ -222,6 +222,7 @@
 | KP-305 | Codex carrier 合约测试 `test_a_delayed_turn_start_cannot_reorder_the_failed_ended_reports` 在 CI 分片负载下 2 秒 `wait_for` 超时 | 只登记，随 hc-terminal-backend 乙组进 dev 并修（倾向：2 秒等待改用本文件的 `WATCHDOG`，断言含义不变）；遇到先重跑失败作业 |
 | KP-306 | headless carrier 测试 `test_settled_batch_result_does_not_revive_a_late_offer_claim` 在 CI 分片负载下 `IndexError`：30 毫秒 offer 超时内假 harness 还没被调用，`dispatched` 为空 | 只登记，随 hc-terminal-backend 乙组进 dev 并修（倾向：读 `dispatched[0]` 前有界等待假 harness 被调用，30 毫秒超时不变；未实测）；遇到先重跑失败作业 |
 | KP-307 | 成员载体与 daemon 版本不一致只有载体自己知道（`hello` 应答 `ready: false`、工具调用得到 `MCP_CHANNEL_STALE`）；成员视图与 `mobe doctor` 没有信号 | 发版后排期（方向：在成员视图 `agent.member` 状态里给出 channel 失配原因，不恢复 `interactiveSessions`）；规避：按迁移指南重启该成员 |
+| KP-308 | 成员终端 attach 与成员投递重试的进程拓扑检查（peer 是 daemon 受管进程或其后代）拒绝时返回授权类码 `CALLER_NOT_AUTHORIZED`，但它不是授权判定 | 发版后改为如实的错误码（契约同步）；本层只在 docstring 写明是拓扑保护 |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -2786,4 +2787,13 @@
 - 规避：按 `docs/guides/migration-interactive-sessions-retired.md` §3 重启该成员。
 - 决定：发版后排期（协调者 2026-12-09）。方向：在成员视图（`agent.member` 状态）给出 channel 失配原因；不恢复 `interactiveSessions`，该字段按 F 裁定保留恒为 `[]`。修复按先红后绿：让假载体以旧 `channelBuildVersion` 完成 hello，成员视图应给出失配原因。
 - 依据：读代码（上列三处，intg/hc-terminal-backend `b310f04ebd`）；S9 H 层把 `contract/wire/mcp-channel-stale.md` 改写为 member hello 的 ready 标志后发现。未在真实成员上复现：UNKNOWN。
+- 负责人：hc-terminal-backend 线（发版后）。登记：2026-12-09。
+
+## KP-308 成员终端 attach 与投递重试的进程拓扑检查以 `CALLER_NOT_AUTHORIZED` 拒绝
+
+- 现象：R29 删除本机 IPC 的调用方分类后，保留了两处按进程拓扑的检查：`src/mobe/core/app/terminals/members.py` 的 `_check_operator_peer`（peer 是 daemon 受管的成员终端进程时拒绝 attach，防止受管终端 attach 自身形成自环）和 `src/mobe/core/app/application/messaging/inbox_surface/recovery.py` 的 `_operator`（peer 是受管进程或其后代时不投影 `memberDeliveries`、拒绝投递重试）。两处拒绝都返回 `CALLER_NOT_AUTHORIZED`（「Terminal viewer requires a local operator.」「Delivery retry requires local operator IPC.」），这个码与文案都表示授权失败，但两处判定的其实是进程拓扑。
+- 影响：调用方看到授权失败，会以为是身份或权限问题；文案里的 local operator 与 R29 之后「本机 IPC 不区分 agent 与运维者」的决定不一致。功能本身不受影响。
+- 规避：无需规避；从受管成员终端内部执行 attach 或投递重试本来就不受支持，请在成员终端之外的 shell 里执行。
+- 决定：发版后改为如实的错误码与文案，并同步契约（协调者 2026-12-09）。R29 层不改契约，只在两处 docstring 写明它们是进程拓扑保护、不是授权。修改按先红后绿：用受管 peer 调 attach 与重试，断言新码。
+- 依据：协调者 2026-12-09 对 R29 回执的裁定（两处保留，条件是写明拓扑保护并核对错误码）。读代码确认两处都抛 `CALLER_NOT_AUTHORIZED`（intg/hc-terminal-backend `bf328be79b`）。
 - 负责人：hc-terminal-backend 线（发版后）。登记：2026-12-09。

@@ -20,7 +20,15 @@ def _local_actor(app, actor):
 
 
 def _operator(app, params, origin):
-    """Admit local operator IPC, not a relay, session or descendant of a managed process."""
+    """Admit local operator IPC, not a relay, session or descendant of a managed process.
+
+    The origin and actor/sessionRef/onBehalfOf gate matches the worker
+    envelope rules.  The managed peer and ancestry walk are a process
+    topology guard, not authorization: recovery recognises the processes the
+    daemon itself hosts.  R29 removed caller classification by identity
+    binding; this check stays (coordinator 2026-12-09).  The retry refusal
+    still carries CALLER_NOT_AUTHORIZED, see KP-308.
+    """
     if origin != "ipc" or any(key in params for key in ("actor", "sessionRef", "onBehalfOf")):
         return False
     pid = getattr(getattr(app, "_ipc_peer", None), "pid", None)
