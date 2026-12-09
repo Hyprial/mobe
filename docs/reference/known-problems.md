@@ -2409,6 +2409,7 @@
 - 用例 `tests/daemon/home/test_home_lease_renewal_diagnostics.py::test_stalled_file_renewal_reports_io_stage_at_original_fence` 使用 30 ms 的 keepalive。#341 gate `47690496083` 首轮第 4 分片在 `owner.claim()` 抛出 `TimeoutError: home lease expired before claim settled`，尚未执行续租 I/O 阶段的断言。同一提交重跑失败作业通过。
 - 同机对照使用精确提交、相同解释器、依赖与 native 引擎，整批持重测试互斥锁，设置 `umask 0022` 和 `-p no:randomly`。每轮两侧各启一个 pytest 进程并使用独立的 HOME、XDG 和临时目录，奇偶轮交换先后顺序。D6 `08cbb9d90c` 为 20/20 通过（失败率 0%），基线 `1955a9964c` 为 19/20 通过（失败率 5%），基线第 3 轮在同一处报同一异常。此前探索批次候选 1/4 失败、基线 0/5 失败，单独计数。
 - 影响与决定：该用例可以在验证续租之前导致 CI 分片失败。基线已有相同现象，具体触发延迟的原因待查。保留原 TTL、断言和租约实现。再次发生时保留初始 claim 的时序和失败日志，在原 SHA 重跑失败作业并与基线对照。
+- #495 的第 3 分片在初次 claim 再现同一超时（run 48221253885）。诊断测试现使用受控的租约时钟，等待续租 I/O 进入后触发原定到期回调，并校验续租与到期的调度间隔。
 - 跟踪负责人：Magpie 接入线（#341 发现并登记）。
 
 ## KP-223 跨设备模型服务授权依赖 Magpie 授权方在转发路径上严格鉴权，撤销与到期能否生效未证明

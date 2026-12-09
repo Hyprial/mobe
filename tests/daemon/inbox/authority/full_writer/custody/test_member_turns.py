@@ -176,10 +176,10 @@ def test_failed_batch_leaves_no_partial_completion_or_pending_work(tmp_path):
         with closing(sqlite3.connect(database)) as db:
             db.execute("""CREATE TRIGGER reject_second BEFORE INSERT ON member_turn_completions
                        WHEN NEW.report_id = 'r2' BEGIN SELECT RAISE(ABORT, 'forced rollback'); END""")
-        with pytest.raises(InboxAuthorityUnavailable):
-            complete(facade, ("r1", "r2"))
-        assert facade.pending_member_turns() == []
-        assert facade.member_completed_start_times("a", "m", "l", ("r1", "r2")) == {}
+            with pytest.raises(InboxAuthorityUnavailable, match="DELIVERY_COMMAND_FAILED"):
+                complete(facade, ("r1", "r2"))
+            assert facade.pending_member_turns() == []
+            assert facade.member_completed_start_times("a", "m", "l", ("r1", "r2")) == {}
 
 
 def test_reminder_write_failure_does_not_pin_the_event(tmp_path):

@@ -233,7 +233,8 @@ def _both_modes(tmp_path, monkeypatch, *, ordinary: bool):  # type: ignore[no-un
     An ORDINARY agent that holds the name (an older home) is reported.
     """
 
-    from mobe.core.domain.cells.user_agent import USER_AGENT_NAME, ensure_user_agent
+    from mobe.core.domain.cells.user_agent import USER_AGENT_NAME
+    from tests.support.user_cell.retained import retained_user_agent
     from mobe.core.domain.cells.kinds.agent import AgentRegistry
     from tests.identity.agents.registry.entity.support import NODE, OWNER, application
 
@@ -241,7 +242,7 @@ def _both_modes(tmp_path, monkeypatch, *, ordinary: bool):  # type: ignore[no-un
     if ordinary:
         registry.create(USER_AGENT_NAME)
     else:
-        assert ensure_user_agent(agents=registry) == "created"
+        retained_user_agent(registry)
     registry.close()
     app = application(tmp_path)
     (tmp_path / "channels.json").write_text(json.dumps({"version": 1, "gateways": [

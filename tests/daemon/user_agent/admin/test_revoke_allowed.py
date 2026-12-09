@@ -16,7 +16,8 @@ import pytest
 from mobe.core.app.application import DaemonRequestError
 from mobe.core.edge.adapters.provider.provider_key_management import api
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
-from mobe.core.domain.cells.user_agent import USER_AGENT_NAME, local_user_agent, run_user_agent_ensure
+from mobe.core.domain.cells.user_agent import USER_AGENT_NAME, local_user_agent
+from tests.support.user_cell.retained import install_retained_user_agent
 from mobe.core.domain.cells.user_agent.naming import user_agent_capabilities
 from mobe.identity import (
     AgentCapabilityGrantCompleted,
@@ -40,7 +41,7 @@ _SCOPE = '["agent:visitor:elsewhere:helper"]'
 
 def _ensured(tmp_path: Path):  # type: ignore[no-untyped-def]
     app = application(tmp_path)
-    assert run_user_agent_ensure(app) == "created"
+    install_retained_user_agent(app)
     agent = local_user_agent(app.agents.list(), OWNER)
     assert agent is not None
     return app, agent
