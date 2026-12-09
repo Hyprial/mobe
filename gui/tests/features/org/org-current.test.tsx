@@ -1,0 +1,229 @@
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import {
+  createResult,
+  harnessRoute,
+  harnessShell,
+  harnessViewedOrg,
+  joinResult,
+  notServed,
+  orgList,
+  orgPortDouble,
+  renderOrgShell,
+  sidebar,
+  type OrgRow,
+} from '../../support/org-shell-harness';
+
+const TREE: readonly OrgRow[] = [
+  { org: 'group-acme', role: 'owner', current: true },
+  { org: 'group-beta', role: null },
+  { org: 'group-acme-design', role: 'member', parent: 'group-acme' },
+];
+
+function listing(rows: readonly OrgRow[]) {
+  const state = { rows };
+  const port = orgPortDouble((method) => {
+    if (method === 'org.list') return orgList(state.rows);
+    if (method === 'targets') return { targets: [] };
+    return notServed(method);
+  });
+  return { port, state };
+}
+
+async function pill(): Promise<HTMLElement> {
+  return within(sidebar()).findByRole('button', { name: '当前组织，点击切换' });
+}
+
+async function openSwitcher(): Promise<HTMLElement> {
+  fireEvent.click(await pill());
+  return screen.findByRole('group', { name: '切换组织' });
+}
+
+function rowOf(switcher: HTMLElement, name: string): HTMLElement {
+  const row = within(switcher).getAllByRole('listitem').find((item) => item.dataset.org === name);
+  if (!row) throw new Error(`no switcher row for ${name}`);
+  return row;
+}
+
+describe('the organisation pill', () => {
+  it('names the viewed organisation and opens the switcher', async () => {
+    const { port } = listing(TREE);
+    await renderOrgShell(port);
+
+    const trigger = await pill();
+    expect(trigger).toHaveTextContent('acme');
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    const switcher = await openSwitcher();
+    expect(within(switcher).getByRole('heading', { name: '你所在的组织' })).toBeInTheDocument();
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('is a join or create button when the list is empty, and opens the organisation dialog', async () => {
+    const { port } = listing([]);
+    await renderOrgShell(port);
+
+    fireEvent.click(await within(sidebar()).findByRole('button', { name: '加入 / 创建组织' }));
+    expect(await screen.findByRole('dialog', { name: '加入或创建组织' })).toBeInTheDocument();
+    expect(within(sidebar()).queryByRole('button', { name: '当前组织，点击切换' })).toBeNull();
+  });
+
+  it('draws nothing without an organisation source', async () => {
+    const { port } = listing(TREE);
+    await renderOrgShell(port, { capabilities: { orgSource: undefined } });
+
+    expect(within(sidebar()).queryByRole('button', { name: '当前组织，点击切换' })).toBeNull();
+    expect(within(sidebar()).queryByRole('button', { name: '加入 / 创建组织' })).toBeNull();
+  });
+});
+
+describe('the organisation switcher', () => {
+  it('lists the tree with role subtitles, marks the viewed row and offers manage to owners only', async () => {
+    const { port } = listing(TREE);
+    await renderOrgShell(port);
+    const switcher = await openSwitcher();
+
+    const rows = within(switcher).getAllByRole('listitem');
+    expect(rows.map((row) => [row.dataset.org, row.dataset.depth])).toEqual([
+      ['group-acme', '0'], ['group-acme-design', '1'], ['group-beta', '0'],
+    ]);
+    expect(rowOf(switcher, 'group-acme')).toHaveTextContent('所有者 · OrgFS 空间');
+    expect(rowOf(switcher, 'group-acme-design')).toHaveTextContent('成员 · OrgFS 空间');
+    expect(rowOf(switcher, 'group-beta')).toHaveTextContent('角色未确认');
+    expect(within(rowOf(switcher, 'group-acme')).getByRole('button', { name: 'acme' })).toHaveAttribute('aria-current', 'true');
+    expect(within(rowOf(switcher, 'group-beta')).getByRole('button', { name: 'beta' })).not.toHaveAttribute('aria-current');
+    expect(within(rowOf(switcher, 'group-acme')).getByRole('button', { name: '管理 acme' })).toBeInTheDocument();
+    expect(within(rowOf(switcher, 'group-acme-design')).queryByRole('button', { name: /^管理/ })).toBeNull();
+    expect(within(rowOf(switcher, 'group-beta')).queryByRole('button', { name: /^管理/ })).toBeNull();
+  });
+
+  it('selecting a row writes the shell organisation and closes, with no daemon request', async () => {
+    const { port } = listing(TREE);
+    await renderOrgShell(port);
+    const switcher = await openSwitcher();
+    const before = port.calls.length;
+
+    fireEvent.click(within(rowOf(switcher, 'group-beta')).getByRole('button', { name: 'beta' }));
+
+    await waitFor(() => expect(screen.queryByRole('group', { name: '切换组织' })).toBeNull());
+    expect(harnessViewedOrg()).toBe('group-beta');
+    expect(await pill()).toHaveTextContent('beta');
+    expect(port.calls.slice(before)).toEqual([]);
+    expect(port.calls.some((call) => call.method === 'org.use')).toBe(false);
+    expect(harnessRoute()).toEqual({ page: 'feed' });
+  });
+
+  it('selecting the daemon current organisation writes null', async () => {
+    const { port } = listing(TREE);
+    await renderOrgShell(port);
+    act(() => harnessShell().setCurrentOrgId('group-beta'));
+    const switcher = await openSwitcher();
+
+    fireEvent.click(within(rowOf(switcher, 'group-acme')).getByRole('button', { name: 'acme' }));
+
+    await waitFor(() => expect(harnessViewedOrg()).toBeNull());
+    expect(await pill()).toHaveTextContent('acme');
+  });
+
+  it('manage opens the manage page of that organisation', async () => {
+    const { port } = listing(TREE);
+    await renderOrgShell(port);
+    const switcher = await openSwitcher();
+
+    fireEvent.click(within(rowOf(switcher, 'group-acme')).getByRole('button', { name: '管理 acme' }));
+
+    await waitFor(() => expect(harnessRoute()).toEqual({ page: 'org-manage', orgId: 'group-acme' }));
+    expect(screen.queryByRole('group', { name: '切换组织' })).toBeNull();
+  });
+
+  it('join or create opens the organisation dialog', async () => {
+    const { port } = listing(TREE);
+    await renderOrgShell(port);
+    const switcher = await openSwitcher();
+
+    fireEvent.click(within(switcher).getByRole('button', { name: '加入或创建组织' }));
+
+    expect(await screen.findByRole('dialog', { name: '加入或创建组织' })).toBeInTheDocument();
+  });
+});
+
+describe('the shell organisation follows the list', () => {
+  it('writes null when a refresh no longer lists the viewed organisation', async () => {
+    const { port, state } = listing(TREE);
+    await renderOrgShell(port);
+    act(() => harnessShell().setCurrentOrgId('group-beta'));
+    expect(await pill()).toHaveTextContent('beta');
+
+    state.rows = TREE.filter((row) => row.org !== 'group-beta');
+    fireEvent.click(screen.getByRole('button', { name: '探针刷新' }));
+
+    await waitFor(() => expect(harnessViewedOrg()).toBeNull());
+    expect(await pill()).toHaveTextContent('acme');
+  });
+
+  it('writes the created organisation and opens its page', async () => {
+    const { port, state } = listing(TREE);
+    port.handler = (method, params) => {
+      if (method === 'org.create') {
+        state.rows = [...TREE, { org: 'group-new', role: 'owner' }];
+        return createResult(String(params.org));
+      }
+      if (method === 'org.list') return orgList(state.rows);
+      if (method === 'targets') return { targets: [] };
+      return notServed(method);
+    };
+    await renderOrgShell(port);
+    act(() => harnessShell().openPopover('org-dialog'));
+    const dialog = await screen.findByRole('dialog', { name: '加入或创建组织' });
+
+    fireEvent.change(within(dialog).getByLabelText('组织名称'), { target: { value: 'new' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '创建组织' }));
+
+    await waitFor(() => expect(harnessViewedOrg()).toBe('group-new'));
+    expect(harnessRoute()).toEqual({ page: 'org', orgId: 'group-new' });
+  });
+
+  it('writes the joined organisation and opens its page', async () => {
+    const { port, state } = listing(TREE);
+    port.handler = (method) => {
+      if (method === 'org.join') {
+        state.rows = [...TREE, { org: 'group-partner' }];
+        return joinResult('group-partner');
+      }
+      if (method === 'org.list') return orgList(state.rows);
+      if (method === 'targets') return { targets: [] };
+      return notServed(method);
+    };
+    await renderOrgShell(port);
+    act(() => harnessShell().openPopover('org-dialog'));
+    const dialog = await screen.findByRole('dialog', { name: '加入或创建组织' });
+
+    fireEvent.click(within(dialog).getByRole('tab', { name: '加入' }));
+    fireEvent.change(within(dialog).getByLabelText('邀请码或邀请链接'), { target: { value: 'mobe-invite:v2:abc' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '加入组织' }));
+
+    await waitFor(() => expect(harnessViewedOrg()).toBe('group-partner'));
+    expect(harnessRoute()).toEqual({ page: 'org', orgId: 'group-partner' });
+  });
+});
+
+describe('the account menu organisation line', () => {
+  it('names the role and the viewed organisation', async () => {
+    const { port } = listing(TREE);
+    await renderOrgShell(port);
+    await pill();
+
+    fireEvent.click(within(sidebar()).getByRole('button', { name: '我的账号' }));
+    expect(await within(sidebar()).findByText('所有者 · acme')).toBeInTheDocument();
+    act(() => harnessShell().setCurrentOrgId('group-beta'));
+    expect(await within(sidebar()).findByText('角色未确认 · beta')).toBeInTheDocument();
+  });
+
+  it('says there is no organisation for an empty list', async () => {
+    const { port } = listing([]);
+    await renderOrgShell(port);
+    await within(sidebar()).findByRole('button', { name: '加入 / 创建组织' });
+
+    fireEvent.click(within(sidebar()).getByRole('button', { name: '我的账号' }));
+    expect(await within(sidebar()).findByText('还没有组织')).toBeInTheDocument();
+  });
+});

@@ -1,0 +1,102 @@
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import type { RouteModule } from '../../../src/app/routes';
+import { ObjectOrgPill } from '../../../src/components/shell';
+import type { ObjectPanelSubject } from '../../../src/state/routes';
+import {
+  agentTarget,
+  harnessRoute,
+  harnessShell,
+  notServed,
+  orgList,
+  orgPortDouble,
+  renderOrgShell,
+  sidebar,
+} from '../../support/org-shell-harness';
+
+const panelModule: RouteModule = {
+  id: 'agents',
+  pages: {},
+  panels: {
+    agent: ({ subject }) => <PanelProbe subject={subject} />,
+    group: ({ subject }) => <PanelProbe subject={subject} />,
+    person: ({ subject }) => <PanelProbe subject={subject} />,
+  },
+};
+
+function PanelProbe({ subject }: { readonly subject: ObjectPanelSubject }) {
+  return (
+    <section aria-label="对象面板探针">
+      <ObjectOrgPill subject={subject} />
+    </section>
+  );
+}
+
+function directory() {
+  return orgPortDouble((method) => {
+    if (method === 'org.list') {
+      return orgList([
+        { org: 'group-acme', role: 'owner', current: true },
+        { org: 'group-beta', role: 'member' },
+      ]);
+    }
+    if (method === 'targets') {
+      return {
+        targets: [
+          agentTarget('a.both', ['group-acme', 'group-beta']),
+          agentTarget('a.alone'),
+        ],
+      };
+    }
+    return notServed(method);
+  });
+}
+
+async function panelFor(subject: ObjectPanelSubject): Promise<HTMLElement> {
+  await renderOrgShell(directory(), { panel: subject, extraModules: [panelModule] });
+  await within(sidebar()).findByRole('button', { name: '当前组织，点击切换' });
+  return screen.getByRole('region', { name: '对象面板探针' });
+}
+
+describe('the organisation route module', () => {
+  it('hides the organisation page while the source is unwired', async () => {
+    await renderOrgShell(directory(), { capabilities: { orgSource: undefined } });
+
+    act(() => harnessShell().navigate({ page: 'org' }));
+
+    await waitFor(() => expect(harnessRoute()?.page).toBe('org'));
+    expect(document.querySelector('[data-shell-page]')?.getAttribute('data-shell-page')).not.toBe('org');
+  });
+});
+
+describe('the object organisation pill', () => {
+  it('names an agent’s organisation, the viewed one first, and opens it', async () => {
+    const panel = await panelFor({ kind: 'agent', agentId: 'a.both' });
+    act(() => harnessShell().setCurrentOrgId('group-beta'));
+
+    const pill = await within(panel).findByRole('button', { name: '组织 beta，另有 1 个' });
+    fireEvent.click(pill);
+
+    await waitFor(() => expect(harnessRoute()).toEqual({ page: 'org', orgId: 'group-beta' }));
+  });
+
+  it('offers join or create for an agent in no organisation', async () => {
+    const panel = await panelFor({ kind: 'agent', agentId: 'a.alone' });
+
+    fireEvent.click(await within(panel).findByRole('button', { name: '加入或创建组织' }));
+
+    expect(await screen.findByRole('dialog', { name: '加入或创建组织' })).toBeInTheDocument();
+  });
+
+  it('draws nothing for a group conversation', async () => {
+    const panel = await panelFor({ kind: 'group', conversationId: 'g1' });
+
+    expect(within(panel).queryByRole('button')).toBeNull();
+  });
+
+  it('draws nothing for a person who shares no read organisation', async () => {
+    const panel = await panelFor({ kind: 'person', userId: 'nobody' });
+
+    expect(within(panel).queryByRole('button')).toBeNull();
+  });
+});

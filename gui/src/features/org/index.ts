@@ -16,6 +16,11 @@ export {
   type OrgTreeRow,
 } from './impl/domain/selectors';
 export { UNWIRED_SNAPSHOT, createUnwiredGateway } from './impl/domain/unwired';
+export { ObjectOrgPillScreen } from './impl/entry/ObjectOrgPillView';
+export { OrgDialogScreen } from './impl/entry/OrgDialogView';
+export { OrgPillScreen } from './impl/entry/OrgPill';
+export { OrgSwitcherScreen } from './impl/entry/OrgSwitcherView';
+export { useAccountOrgLine, type OrgEntryShell } from './impl/entry/use-org-entry-controller';
 export {
   JOIN_FAILURES,
   MACHINE_STATUS_LABELS,
