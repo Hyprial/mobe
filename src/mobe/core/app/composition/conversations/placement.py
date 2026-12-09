@@ -134,23 +134,32 @@ class OwnerHomePlacement:
 
 
 class OwnerHomeGroupPlacement:
-    """The single-owner ``GroupPlacement``: *authority*'s owner-home spaces."""
+    """Place a group in its private home or its exact participant spaces."""
 
-    def __init__(self, homes: OwnerHomePlacement, authority: str) -> None:
+    def __init__(
+        self, homes: OwnerHomePlacement, authority: str, *, participants: tuple[str, ...] | None = None,
+    ) -> None:
         self._homes = homes
         self._authority = authority
+        self._participants = (authority,) if participants is None else tuple(sorted(set(participants)))
+        if authority not in self._participants:
+            raise ValueError("group authority must be a participant")
 
     def fs(self) -> Any:
         return self._homes.fs()
 
     def write_space(self) -> str | None:
-        return self._homes.write_space(self._authority)
+        if len(self._participants) == 1:
+            return self._homes.write_space(self._authority)
+        return next(iter(self.read_spaces(self.fs())), None)
 
     def read_fs(self) -> Any:
         return self._homes.read_fs()
 
     def read_spaces(self, fs: Any) -> tuple[str, ...]:
-        return self._homes.read_spaces(fs, self._authority)
+        if len(self._participants) == 1:
+            return self._homes.read_spaces(fs, self._authority)
+        return self._homes.participant_spaces(fs, self._participants)
 
 
 __all__ = ["OwnerHomeGroupPlacement", "OwnerHomePlacement"]

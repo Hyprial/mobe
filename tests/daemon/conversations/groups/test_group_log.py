@@ -304,3 +304,42 @@ def test_concurrent_appends_of_one_daemon_both_land() -> None:
     second.join(timeout=10)
     assert failures == []
     assert {"m-worker", "m-reviewer"} <= {entry.entry_id for entry in _log(fs).read(GROUP)}
+
+
+def test_group_documents_use_only_an_existing_exact_participant_space(tmp_path) -> None:
+    from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
+
+    bob = "user:bob"
+    root = tmp_path / "replica"
+    runtime = OrgFsRuntime(root, node_id="node-a", author=OWNER)
+    try:
+        fs = runtime.facade
+        homes = OwnerHomePlacement(None, fs=fs)
+        private = homes.write_space(OWNER)
+        placement = OwnerHomeGroupPlacement(homes, OWNER, participants=(bob, OWNER))
+        log = GroupLog(placement=placement, writer="node-a")
+        with pytest.raises(RecordUnavailable):
+            log.append(GROUP, [created()])
+        shared = fs.create_space("mobe-chat").space_id
+        fs.invite(shared, bob)
+        fs.update_space_meta(shared, {"kind": "mobe-chat", "owners": sorted((OWNER, bob))})
+        log.append(GROUP, [created()])
+        assert _segments(fs, shared)
+        assert not _log(fs).read(GROUP)
+        assert [row.user for row in fs.members(private)] == [OWNER]
+    finally:
+        runtime.close()
+
+    runtime = OrgFsRuntime(root, node_id="node-a", author=OWNER)
+    try:
+        fs = runtime.facade
+        homes = OwnerHomePlacement(None, fs=fs)
+        placement = OwnerHomeGroupPlacement(homes, OWNER, participants=(OWNER, bob, bob))
+        log = GroupLog(placement=placement, writer="node-a")
+        assert log.read(GROUP) == (created(),)
+        fs.invite(shared, "user:carol")
+        assert log.read(GROUP) == ()
+        with pytest.raises(RecordUnavailable):
+            log.append(GROUP, [message("m1", OWNER, at=3)])
+    finally:
+        runtime.close()
