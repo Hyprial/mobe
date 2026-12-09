@@ -260,7 +260,7 @@
 | KP-400 | Codex 载体有待处理投递时，未在测试的 2 秒窗口内开始回合 | 旧载体的误等待已随 #511 退役；成员路径保留延迟投影回归（#526） |
 | KP-420 | E2E-004 A8 在 gateway 重启后收到原生回复，history backfill 拒绝入站，未出现 `harness.request.accepted` | 已修复（#529；凭据运行 `48282228649` 的 A8 PASS） |
 | KP-421 | E2E-004 A12 错用 SDK 归一化正文摘要比对 Harness 文件正文，误拒符合契约的取件提示 | 已修复（#537；凭据运行 `48300671911` 的 A12/A13 PASS） |
-| KP-422 | E2E-004 A16 的 outbound daemon 缺少配对 UID，且失败证据复制整棵状态目录 | 已修复测试运行器；凭据环境 A16/A14/A15/A10 待复验 |
+| KP-422 | E2E-004 A16 的 outbound daemon 身份与 UID 收件地址不匹配，且失败证据曾复制整棵状态目录 | 证据保全已实测；UID 收件修复本地通过，凭据环境 A16/A14/A15/A10 待复验 |
 | KP-402 | `HarnessRuntimeActor.close_runtime` 在 `_close_lifecycle_in_actor` 超时（`terminalized=False`）时仍无条件关闭 `_persistence`，导致后续未提交回执被拒（`HARNESS_PERSISTENCE_OVERLOADED: Harness persistence admission is closed`）、回执卡在未完成且重试 `close_runtime` 持续返回 `False` | 已修复（结算仍待定时不关 `_persistence`，直接返回 `False` 供重试接续；actor 已拒收时照旧拆除） |
 | KP-403 | 无 saga journal 的孤儿未完成删除回执，在 daemon 重启时被 `_expire_previous_generation_lifecycle_state` 经 `rollback_harness_lifecycle` 回滚，已删除的 harness 行重新写回 `desired_state.harnesses` | 暂不修（2026-12-09，发版后与 U0c 设计对齐；设计意图 UNKNOWN） |
 
@@ -3436,7 +3436,9 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 规避：修复前不要借用主机 UID 补齐测试身份，不要手工归档整个测试目录；仅收集经扫描的 gateway 日志和证据。
 - 决定：为 outbound daemon 固定合成 owner/UID，初始化前登记停止回调，在移除临时目录前清理；失败时只保全允许的 gateway 证据文件，不跟随软链接，不改产品。
 - 依据：无凭据、真实 daemon 的 `agent cell show` 按原样报错，修复后 `show/apply` 绑定成功；注入 setup 失败仍保留原异常并移除 socket。证据保全测试确认所有允许的日志保留且状态和凭据不被复制。
-- 状态：本地回归通过；A16/A14/A15/A10 的真实环境验收待发布协调者在获批环境复跑。
+- 复验：#538 合入后的凭据运行 `48310629291` 通过 A1–A9 和 A11–A13，并成功保全证据。A16 越过 cell 绑定，在 `message send --file` 被拒：`TARGET_UNRESOLVED` / `a user recipient requires a stable uid`。A14/A15/A10 仍 BLOCKED。
+- 追记：运行器从 agent 地址提取 owner 名拼出 `user:e2e`。无凭据的真实 CLI 复现原拒绝；只换成 `user:u.<sub>` 仍因 `no trusted user binding` 被拒。运行器现用合成账号的持久 home 绑定（没有登录凭据，也不继承 owner/UID 覆盖）启动 daemon，以同一 UID 为收件人。不改产品准入规则。
+- 状态：A16/A14/A15/A10 的真实环境验收待发布协调者在获批环境复跑。
 - 负责人：0.5.5.5 发布协调线。
 
 ## KP-402 `HarnessRuntimeActor.close_runtime` 在 `terminalized=False` 时仍永久关闭 `_persistence`，导致未提交回执卡死且重试关闭失败
