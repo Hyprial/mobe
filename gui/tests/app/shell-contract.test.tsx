@@ -362,6 +362,39 @@ describe('the ⌘K listener', () => {
   });
 });
 
+describe('a popover named like a page', () => {
+  const BellHarness = ({ shown }: { readonly shown: boolean }) => {
+    const [state, dispatch] = useReducer(appReducer, createEmptyState());
+    const bellRegistry = createRouteRegistry([defineRouteModule({
+      id: 'feed',
+      pages: { chat: () => <h1>探针页</h1>, notifications: () => <h1>通知页</h1> },
+      available: { notifications: () => shown },
+      popovers: { notifications: () => <div>通知内容</div> },
+    })]);
+    return (
+      <GuiCapabilitiesProvider value={AUTHENTICATED_TEST_CAPABILITIES}>
+        <AppShell state={state} dispatch={dispatch} registry={bellRegistry} />
+      </GuiCapabilitiesProvider>
+    );
+  };
+  const bell = (container: HTMLElement) =>
+    within(container.querySelector('.app-sidebar') as HTMLElement).queryByRole('button', { name: /^通知/ });
+
+  it('is not offered while its module hides that page, so the shell draws no bell', async () => {
+    const view = render(<BellHarness shown={false} />);
+    await screen.findByRole('heading', { level: 1, name: '探针页' });
+    expect(bell(view.container)).toBeNull();
+    view.unmount();
+  });
+
+  it('is offered while the page is shown', async () => {
+    const view = render(<BellHarness shown />);
+    await screen.findByRole('heading', { level: 1, name: '探针页' });
+    expect(bell(view.container)).not.toBeNull();
+    view.unmount();
+  });
+});
+
 const served = (callable: readonly string[]) => (method: string) =>
   ({ available: callable.includes(method), ...(callable.includes(method) ? {} : { code: 'METHOD_NOT_AVAILABLE' }) });
 const CLIENT = { tag: 'the client the capabilities carry' } as never;
