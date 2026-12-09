@@ -197,6 +197,9 @@ Decision record (credential-method retirement, design 2026-12-08 §3.2 item 8)
   gets CALLER_NOT_AUTHORIZED and leaves no unbound agent behind (coordinator
   ruling, 2026-12-09).  Binding failures after admission keep the created
   agent and report ``modelConfiguration.state=failed`` as before.
+- jev picks its model per request and never carries a logical binding, so
+  ``require_model_selection`` exempts it as it exempts adapter harnesses
+  (coordinator ruling, 2026-12-09).
 """
 
 from __future__ import annotations
@@ -357,6 +360,8 @@ def require_model_selection(params: Mapping[str, Any], *, creating: bool, mode: 
     harness = params.get("harness")
     selection = params.get("modelConfiguration")
     if not creating or not (isinstance(harness, str) and harness) or is_adapter_provider(harness):
+        return
+    if harness == "jev":
         return
     if selection is None:
         raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "a new agent with a harness needs modelConfiguration")

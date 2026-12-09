@@ -29,7 +29,7 @@ PI_MODEL_CONNECTION_LINES = (
     ('core/edge/adapters/harness/pi/resources/pi_model_binding.mjs', '    if (model.provider !== selected.provider || model.id !== selected.id) refuse();'),
     ('core/edge/adapters/harness/pi/resources/pi_model_binding.mjs', 'export function boundModelRuntime(runtime, provider, modelId, definition) {'),
     ('core/edge/adapters/harness/pi/resources/pi_model_binding.mjs', '      if (model.provider !== provider || model.id !== modelId || model.baseUrl !== definition.baseUrl ||'),
-    ('core/app/application/actors/agent_start/__init__.py', '                       model=requested_model, model_provider=requested_provider))'),
+    ('core/app/application/actors/agent_start/__init__.py', '                       model=requested_model, model_provider=requested_provider), creating=agent is None)'),
     ('core/app/application/actors/agent_start/__init__.py', '        if binding is None and requested_provider is not None and harness != "jev":'),
     ('core/app/application/model_binding/admission.py', 'def connection_provider(configuration):'),
     ('core/app/application/model_binding/admission.py', '    from mobe.core.edge.adapters.harness.pi.bindings import connection_provider_id'),

@@ -88,6 +88,50 @@ def test_a_lifecycle_start_of_an_unregistered_name_is_refused_without_creating_i
     assert launcher.launches == []
 
 
+def test_an_unregistered_jev_starts_without_a_model_binding(rig: Any) -> None:
+    app, launcher = rig
+
+    started = app.handle("lifecycle.start", {
+        "provider": "jev", "name": "caller", "headless": True, "cwd": app.test_workspace,
+    }, _trusted_message_origin="ipc")
+
+    assert started["ok"] is True
+    assert [spec.harness for spec, _options, _process in launcher.launches] == ["jev"]
+    assert launcher.launches[0][0].model_binding is None
+
+
+@pytest.mark.parametrize("method", ["agent.create", "agent.start"])
+def test_a_jev_agent_is_created_and_started_without_a_model(rig: Any, method: str) -> None:
+    app, launcher = rig
+
+    params = {"name": "caller", "harness": "jev", "cwd": app.test_workspace}
+    created = app.handle(method, params, _trusted_message_origin="ipc")
+    started = (
+        app.handle("agent.start", params, _trusted_message_origin="ipc") if method == "agent.create" else created
+    )
+
+    assert created["ok"] is True and started["ok"] is True
+    assert app.agents.get("caller") is not None
+    assert len(launcher.launches) == 1 and launcher.launches[0][0].model_binding is None
+
+
+@pytest.mark.parametrize("method", ["lifecycle.start", "agent.start"])
+def test_a_jev_resume_is_still_refused(rig: Any, method: str) -> None:
+    app, launcher = rig
+    app.handle("agent.create", {"name": "caller", "harness": "jev", "cwd": app.test_workspace},
+               _trusted_message_origin="ipc")
+    params = (
+        {"provider": "jev", "name": "caller", "headless": True, "cwd": app.test_workspace, "sessionRef": "s"}
+        if method == "lifecycle.start"
+        else {"name": "caller", "harness": "jev", "cwd": app.test_workspace, "sessionRef": "s"}
+    )
+
+    error = _refused(app, method, params)
+
+    assert error.code == "INVALID_ARGUMENT"
+    assert launcher.launches == []
+
+
 def test_a_start_that_creates_the_agent_binds_and_launches_its_member(rig: Any) -> None:
     app, launcher = rig
     install_gateway(app)
