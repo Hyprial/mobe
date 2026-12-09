@@ -5,7 +5,7 @@ from mobe.error import codes
 MODEL_BINDING_FAILURES = {
     codes.MODEL_CONFIGURATION_INCOMPLETE: (
         "bind",
-        ("destroy-cleanup-pending", "operation-in-progress", "state-unreadable"),
+        ("destroy-cleanup-pending", "operation-in-progress", "state-unreadable", "binding-missing"),
     ),
     codes.MODEL_CONFIGURATION_CONFLICT: (
         "bind",

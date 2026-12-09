@@ -14,6 +14,14 @@ from .cell import refuse
 from .settings import operation_limit
 
 
+LAUNCHABLE_HARNESSES = ("pi", "claude", "codex")
+
+
+def launchable(harness, mode):
+    """Every harness and mode a launch can serve through the gateway; agy stays refused."""
+    return harness in LAUNCHABLE_HARNESSES and mode in ("headless", "interactive")
+
+
 def integer(value):
     if isinstance(value, float) and value.is_integer():
         value = int(value)
@@ -98,9 +106,7 @@ def report(coordinator, operation_id=None, result=None):
 
 def handle(app, method, params):
     try:
-        coordinator, _gateway = gateway_binding(
-            app, params, supports=lambda harness, mode: harness == "pi" and mode == "headless"
-        )
+        coordinator, _gateway = gateway_binding(app, params, supports=launchable)
         operation_id = params.get("operationId")
         if operation_id is not None:
             text(operation_id)

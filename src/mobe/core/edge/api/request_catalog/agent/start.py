@@ -356,12 +356,18 @@ def _start_launch_errors() -> tuple[MethodError, ...]:
 def _model_launch_errors() -> tuple[MethodError, ...]:
     from mobe.core.edge.adapters.harness.pi.bindings.errors import MODEL_START_FAILURES
 
+    next_steps = {"nextSteps": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1}}
     return tuple(MethodError(code, data_schema={
         "type": "object", "additionalProperties": False,
         "properties": {"lastError": {"type": "string"}, "phase": {"const": phase},
-                       "reason": {"type": "string", "enum": list(reasons)}},
+                       "reason": {"type": "string", "enum": list(reasons)},
+                       **(next_steps if code == ipc_errors.MODEL_CONFIGURATION_INCOMPLETE else {})},
         "dependentRequired": {"phase": ["reason"], "reason": ["phase"]},
-    }, description="The Pi connection/session precondition refused this start without credential fallback.")
+    }, description=(
+        "The member has no logical model binding, or its binding is not ready; nextSteps names the "
+        "commands that read and configure it. No credential fallback is attempted."
+        if code == ipc_errors.MODEL_CONFIGURATION_INCOMPLETE else
+        "The Pi connection/session precondition refused this start without credential fallback."))
         for code, (phase, reasons) in MODEL_START_FAILURES.items())
 
 

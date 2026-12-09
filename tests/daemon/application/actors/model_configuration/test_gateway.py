@@ -85,7 +85,10 @@ def test_saved_agy_logical_binding_refused_before_worker_start_or_restore(setup,
     app, agent, *_ = setup
     runtime, *_ = gateway
     spec = HarnessLaunchSpec("agy", agent.actor, True)
-    assert pin(app, spec) is spec
+    with pytest.raises(DaemonRequestError) as unbound:
+        pin(app, spec)
+    assert unbound.value.code == "MODEL_CONFIGURATION_INCOMPLETE"
+    assert unbound.value.data["reason"] == "binding-missing"
     runtime.authorize = lambda _: None
     receipt = runtime.configure_selection("saved", 0, 1, {"harness": "agy", "mode": "headless", "model": "group/work"})
     saved = replace(spec, model="group/work", session_ref="previous", model_binding={

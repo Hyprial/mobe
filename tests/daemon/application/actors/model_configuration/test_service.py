@@ -118,7 +118,7 @@ def test_foreign_agent_refused_before_secret_reads(configured, monkeypatch):
     assert error.value.code == "TARGET_NOT_AUTHORIZED"
 
 
-def test_unavailable_gateway_is_not_saved_and_unsupported_combo_is_explicit(configured):
+def test_unavailable_gateway_is_not_saved_and_agy_is_refused(configured):
     app = configured[0]
     request = params(configured)
     app.model_provider.models = None
@@ -131,10 +131,41 @@ def test_unavailable_gateway_is_not_saved_and_unsupported_combo_is_explicit(conf
     with pytest.raises(DaemonRequestError) as error:
         invoke(app, "configure", request)
     assert error.value.code == "TARGET_NOT_FOUND"
-    request["configuration"]["harness"] = "claude"
+    request["configuration"]["harness"] = "agy"
     with pytest.raises(DaemonRequestError) as error:
         invoke(app, "configure", request)
-    assert error.value.code == "MODEL_COMBINATION_UNSUPPORTED"
+    assert error.value.code == "INVALID_ARGUMENT"
+
+
+@pytest.mark.parametrize("mode", ["headless", "interactive"])
+@pytest.mark.parametrize("harness", ["pi", "claude", "codex"])
+def test_configure_accepts_every_harness_and_mode_a_launch_accepts(configured, harness, mode):
+    app, _, _, _, cell = configured
+
+    def update(cell_id, **kwargs):
+        nonlocal cell
+        cell = replace(cell, params=kwargs["params"], revision=cell.revision + 1)
+        return cell
+
+    app._cell_runtime = SimpleNamespace(
+        lookup=lambda _: cell, update=update, health=lambda: SimpleNamespace(source_stale=False),
+        identity=SimpleNamespace(authority=cell.authority),
+    )
+    request = params(configured)
+    request["configuration"].update(harness=harness, mode=mode)
+    result = invoke(app, "configure", request)
+    assert result["operation"]["phase"] == "finalized"
+    saved = result["binding"]["configuration"]
+    assert (saved["harness"], saved["mode"]) == (harness, mode)
+
+
+@pytest.mark.parametrize("mode", ["headless", "interactive"])
+def test_configure_still_refuses_agy(configured, mode):
+    request = params(configured)
+    request["configuration"].update(harness="agy", mode=mode)
+    with pytest.raises(DaemonRequestError) as error:
+        invoke(configured[0], "configure", request)
+    assert error.value.code == "INVALID_ARGUMENT"
 
 
 def test_status_observes_pending_without_reading_secrets_or_changing_state(configured, monkeypatch):

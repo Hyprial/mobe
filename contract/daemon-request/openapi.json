@@ -27412,6 +27412,14 @@
                             "lastError": {
                               "type": "string"
                             },
+                            "nextSteps": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "minItems": 1,
+                              "type": "array"
+                            },
                             "phase": {
                               "const": "bind"
                             },
@@ -27419,7 +27427,8 @@
                               "enum": [
                                 "destroy-cleanup-pending",
                                 "operation-in-progress",
-                                "state-unreadable"
+                                "state-unreadable",
+                                "binding-missing"
                               ],
                               "type": "string"
                             },
@@ -109943,6 +109952,14 @@
               "lastError": {
                 "type": "string"
               },
+              "nextSteps": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
               "phase": {
                 "const": "bind"
               },
@@ -109950,7 +109967,8 @@
                 "enum": [
                   "destroy-cleanup-pending",
                   "operation-in-progress",
-                  "state-unreadable"
+                  "state-unreadable",
+                  "binding-missing"
                 ],
                 "type": "string"
               },
@@ -109974,7 +109992,7 @@
             },
             "type": "object"
           },
-          "description": "The Pi connection/session precondition refused this start without credential fallback."
+          "description": "The member has no logical model binding, or its binding is not ready; nextSteps names the commands that read and configure it. No credential fallback is attempted."
         },
         {
           "code": "MODEL_CONFIGURATION_CONFLICT",
