@@ -219,6 +219,7 @@
 | KP-302 | 空闲 Codex 成员没有 doorbell，每 0.5 秒列一次待收消息（约每分钟 120 次） | 只登记，发版后排（需要成员侧 doorbell 设计） |
 | KP-303 | `test_worker_workflow_notification_stays_from_the_worker_session` 依赖执行顺序：单文件运行失败 | 只登记，不修、不阻塞 |
 | KP-304 | `test_the_import_smoke_leaves_no_bytecode_under_src` 在 CI 分片里偶发红：数整个 `src` 下 `.pyc`，同分片其他 xdist worker 并发写入（`assert 1876 == 1874`） | 只登记，发版后修（倾向：子进程前后对比文件集并排除外层 worker 写入）；遇到先重跑失败作业 |
+| KP-305 | Codex carrier 合约测试 `test_a_delayed_turn_start_cannot_reorder_the_failed_ended_reports` 在 CI 分片负载下 2 秒 `wait_for` 超时 | 只登记，随 hc-terminal-backend 乙组进 dev 并修（倾向：2 秒等待改用本文件的 `WATCHDOG`，断言含义不变）；遇到先重跑失败作业 |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -2741,3 +2742,15 @@
   2. CI 外层 pytest 不带 `PYTHONDONTWRITEBYTECODE`，本身会写字节码：失败时 before 已是 1874。分片以 `-n 4 --dist=loadfile --max-worker-restart=0` 运行，同分片其他 worker 首次 import 某模块时会在这个窗口内往 `src` 写 `.pyc`，计数因而多出。KP-293 的修复验证只在串行条件下检查过外层写入（见 KP-293「修复验证」）。
   3. 实测：#477 合并头 `017e89dc80`，run 48088483356 的 pytest (1) 作业 `1 failed, 8597 passed, 22 skipped, 3 xfailed, 1 xpassed`，唯一失败即本条。同一 PR 合并前的头 `c66e6e4a4b` 上分片 1 为绿；该分支只改 `src/mobe/core/runtime/harness/capabilities.py`，与本测试无关。t1rd 只重跑失败作业后，pytest (1)（job 147569657013）通过，gate 转绿（2026-12-08）。
 - 负责人：hc-terminal-backend 线（发版后修）。登记人：hc-next（2026-12-08，t1rd 裁定）。
+
+## KP-305 Codex carrier 合约测试 `test_a_delayed_turn_start_cannot_reorder_the_failed_ended_reports` 在 CI 分片负载下 2 秒 `wait_for` 超时
+
+- 现象：`tests/daemon/harnesses/codex/test_codex_carrier_contract.py::test_a_delayed_turn_start_cannot_reorder_the_failed_ended_reports` 在 CI pytest 分片里失败：`assert wait_for(lambda: len(server.prompts) >= 2, timeout=2.0)` 为假（#480 头上该文件第 565 行）。turn-1 失败、被扣住的 turn-start 事实放出之后，2 秒内没有等到第二次 prompt。单独运行 10 次全部通过。
+- 影响：只影响 CI 读数。gate 汇总 `pytest=failure`，合并被挡到重跑为止。这次失败只说明第二次 prompt 没在 2 秒内到达；没有证据表明 turn-2 丢失或 ended 报告顺序错乱。
+- 规避：只重跑失败的分片作业。
+- 决定：只登记，随 hc-terminal-backend 乙组进 dev 并修（2026-12-08）。倾向修法：这条测试断言的是两条 ended 报告的顺序（`ended[:2] == ["turn-1", "turn-2"]`），不是延迟。把它和同组 `test_a_turn_that_loses_its_delivery_still_reports_ended` 里放出被扣事实之后的 `timeout=2.0` 改用本文件的 `WATCHDOG`（12 秒），只等真实条件，断言含义不变。这与本文件 2026-11-02 决策记录（X7 末条断言改用 `wait_for` 加 WATCHDOG）是同一做法。intg/hc-terminal-backend 上的成员模式版本仍是 2 秒（第 584、587、589、613 行），修在该版本上。不改产品重试节奏。修复按先红后绿：给假 `Server.start_turn` 的第二次调用注入 2.5 秒延迟，旧测试应在第二次 prompt 的等待处红，新测试应绿；注入超过 WATCHDOG 的延迟时新测试仍应红。
+- 依据：
+  1. 实测：#480（intg/magpie-c）头 `a145f2c9d3`，gate run 48178633059 的 pytest (4) 作业（job 147875302182）`1 failed, 8642 passed, 17 skipped, 4 xfailed, 10 warnings in 815.99s (0:13:35)`，唯一失败即本条，`tests/daemon/harnesses/codex/test_codex_carrier_contract.py:565: AssertionError`。同一 run 的 pytest (3) 另有一条失败（`tests/daemon/home/test_home_lease_renewal_diagnostics.py::test_stalled_file_renewal_reports_io_stage_at_original_fence`，`TimeoutError: home lease expired before claim settled`），与本条无关，不在本条范围。
+  2. 测试结构：`hold_first_turn_started` 扣住第一个 `CarrierTurnStarted`，测试先以 WATCHDOG 等 turn-result 错误日志，再放出被扣的事实，之后才是 2 秒等待。turn-2 要经过 settlement 重试排期（夹具 `settlement_retry_seconds=0.01`，按 `capped_exponential` 增长，上限 5 秒）和 carrier 的待收消息轮询才会发出。分片以 `-n 4` 运行，调度饥饿时这段可以超过 2 秒。本条没有测量过这段在 CI 上的实际延迟。
+  3. 单独运行 10/10 通过（2026-12-08）。
+- 负责人：hc-terminal-backend 线（乙组随修）。登记：2026-12-08。
