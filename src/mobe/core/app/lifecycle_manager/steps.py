@@ -30,18 +30,12 @@ from mobe.core.edge.adapters.transport.network.route_ports  import (
     EnsureRouteCommand,
     RouteSpec,
 )
-from mobe.core.app.operations.session_ports  import (
-    RegisterSessionCommand,
-    SessionMutationCompleted,
-    UnregisterSessionCommand,
-)
 
 from .vocabulary import (
     LifecycleKind,
     LifecycleOperation,
     LifecycleSpec,
     LifecycleStepFailed,
-    SessionLifecycleSpec,
     _Step,
 )
 
@@ -99,12 +93,6 @@ def _create_steps(spec: LifecycleSpec, prefix: str = "") -> tuple[_Step, ...]:
         _Step(f"{prefix}agent.bind", "agent", spec, "bind", "release"),
         _Step(f"{prefix}harness.ensure", "harness", spec, "ensure", "remove"),
     ]
-    if spec.session is not None:
-        steps.append(
-            _Step(
-                f"{prefix}session.register", "session", spec, "register", "unregister"
-            )
-        )
     steps.append(
         _Step(
             f"{prefix}route.managed.ensure",
@@ -208,12 +196,8 @@ def _command(
                 correlation,
                 spec.actor,
                 spec.harness.harness,
-                runtime if spec.session is None else spec.session.runtime,
-                (
-                    spec.harness.session_ref
-                    if spec.session is None
-                    else spec.session.session_ref
-                ),
+                runtime,
+                spec.harness.session_ref,
             )
         return ReleaseAgentCommand(correlation, spec.actor)
     if step.domain == "harness":
@@ -230,21 +214,6 @@ def _command(
             expected_launch_attempt=spec.expected_launch_attempt,
             retire_observed_harness=spec.retire_observed_harness,
         )
-    if step.domain == "session":
-        session = spec.session
-        if session is None:
-            raise ValueError("session step requires session spec")
-        if operation == "register":
-            return RegisterSessionCommand(
-                correlation,
-                spec.actor,
-                session.cwd,
-                session.command,
-                session.source,
-                session.session_ref,
-                runtime=session.runtime,
-            )
-        return UnregisterSessionCommand(correlation, spec.actor, session.session_ref)
     if operation == "ensure":
         return EnsureRouteCommand(
             correlation,
@@ -267,7 +236,6 @@ def _command(
 def _completion_provenance(domain: str, event: CorrelatedEvent) -> MutationProvenance:
     expected: dict[str, type[object]] = {
         "agent": AgentMutationCompleted,
-        "session": SessionMutationCompleted,
         "harness": HarnessMutationCompleted,
     }
     if domain == "route":
@@ -299,16 +267,13 @@ def _completion_provenance(domain: str, event: CorrelatedEvent) -> MutationProve
 
 
 def _spec_payload(spec: LifecycleSpec) -> dict[str, object]:
-    session = None if spec.session is None else asdict(spec.session)
-    if session is not None:
-        session["command"] = list(spec.session.command)
     harness = spec.harness.to_payload()
     return {
         "agentName": spec.agent_name,
         "actor": spec.actor,
         "harness": harness,
         "route": asdict(spec.route),
-        "session": session,
+        "session": None,
         **({"expectedEntityToken": spec.expected_entity_token}
            if spec.expected_entity_token is not None else {}),
         **(
@@ -359,9 +324,17 @@ def _operation_from_json(payload: str) -> LifecycleOperation:
 
 
 def _spec_from_payload(raw: dict[str, object]) -> LifecycleSpec:
+    """Parse a journal spec; a non-null ``session`` spec is a retired legacy shape.
+
+    Journal rows keep the ``session`` key (always written as null) so older
+    readers still parse new rows. A row that still names an interactive
+    session spec is refused as legacy and failed closed, never rebound to the
+    harness session reference (S9 layer F, 2026-12-09).
+    """
     harness = raw["harness"]
     route = raw["route"]
-    session = raw["session"]
+    if raw["session"] is not None:
+        raise ValueError("unsupported session spec; interactive session rows have been retired")
     if not isinstance(harness, dict) or not isinstance(route, dict):
         raise ValueError("invalid lifecycle journal payload")
     if harness.get("executionRuntime") is not None:
@@ -395,17 +368,6 @@ def _spec_from_payload(raw: dict[str, object]) -> LifecycleSpec:
             str(route["liveliness_key"]),
             str(route["inbox_key"]),
             bool(route.get("advertise", True)),
-        ),
-        session=(
-            None
-            if session is None
-            else SessionLifecycleSpec(
-                cwd=str(session["cwd"]),
-                command=tuple(str(item) for item in session["command"]),
-                source=str(session["source"]),
-                session_ref=str(session["session_ref"]),
-                runtime=str(session.get("runtime", "claude_interactive")),
-            )
         ),
         interruption_reason=_optional_str(raw.get("interruptionReason")),
         expected_entity_token=raw.get("expectedEntityToken"),

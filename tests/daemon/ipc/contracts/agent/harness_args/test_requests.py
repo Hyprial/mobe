@@ -246,13 +246,12 @@ def test_clear_all_requires_confirmation_and_clears_historical_groups(
         ),
     ],
 )
-def test_bound_agent_cannot_call_write_methods(
+def test_write_methods_do_not_classify_a_worker_origin(
     app: DaemonApplication, method: str, params: dict[str, object],
 ) -> None:
     app.agents.create("foo")
-    with pytest.raises(DaemonRequestError) as refused:
-        app.handle(method, params, _trusted_message_origin="worker")
-    assert refused.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
+    result = app.handle(method, params, _trusted_message_origin="worker")
+    assert result["ok"] is True
 
 
 @pytest.mark.parametrize(

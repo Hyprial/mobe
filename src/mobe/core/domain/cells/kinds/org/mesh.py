@@ -29,7 +29,7 @@ from mobe.kernel import (
     ActorHandle,
     ActorSpec,
     AdmissionResult)
-from mobe.kernel import EffectCompleted, EffectRequest
+from mobe.kernel import EffectCompleted, EffectRequest, release_off_turn
 
 if TYPE_CHECKING:
     from mobe.kernel import EffectLane
@@ -626,6 +626,6 @@ class OrgContextMesh:
 
     def __del__(self) -> None:
         try:
-            self.close()
+            release_off_turn(self.close)
         except Exception:
             pass

@@ -11,8 +11,12 @@ not edited through this interface.
 
 ## Safety boundary
 
-- `agent.harness-args.set` and `agent.harness-args.clear` accept only the
-  verified host local operator. A bound agent cannot call either write method.
+- `agent.harness-args.set` and `agent.harness-args.clear` are local IPC
+  methods. Since R29 the daemon does not classify a local caller as agent or
+  operator: on the same OS user a process id cannot tell an agent's own shell
+  from the operator, and the harness tool permissions bound what an agent
+  does. A daemon worker cannot reach either method: its
+  `worker.channel.request` envelope admits only its fixed allowlist.
 - The four `agent.harness-args.*` methods are local daemon requests and are not
   exposed over HTTP in phase 1.
 - `set`, `clear`, and `--ignore-stored-args` do not stop, restart, attach, or

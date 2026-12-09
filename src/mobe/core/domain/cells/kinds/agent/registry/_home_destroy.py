@@ -33,8 +33,14 @@ class _RegistryHomeDestroyMixin:
         *,
         reason: str,
         destroy_attempt: str,
+        keep: str | None = None,
     ) -> int:
-        """Fence the exact incarnation's remembered and currently known refs."""
+        """Fence the exact incarnation's remembered and currently known refs.
+
+        ``keep`` is the one ref that stays valid: it is left out, and an
+        earlier retirement of it with this same ``reason`` is released in the
+        same transaction, so a ref retired by a destroy is never released.
+        """
 
         if not actor or not entity_token or not reason or not destroy_attempt:
             raise AgentError("retired session identity and reason must not be empty")
@@ -60,8 +66,18 @@ class _RegistryHomeDestroyMixin:
                     (name, entity_token),
                 )
             )
+            released = 0
+            if keep is not None:
+                refs.discard(keep)
+                released = self._db.execute(
+                    "DELETE FROM retired_session_refs "
+                    "WHERE actor = ? AND session_ref = ? AND reason = ?",
+                    (str(row["uri"]), keep, reason),
+                ).rowcount
+                if released:
+                    self._refresh_retired_session_refs_locked()
             if not refs:
-                return 0
+                return released
             self._db.execute(
                 "DELETE FROM retired_session_refs WHERE retired_at_ms < ?", (cutoff,)
             )
@@ -81,7 +97,7 @@ class _RegistryHomeDestroyMixin:
             changed = self._db.total_changes - before
             stamp_agent_id(self._db, "retired_session_refs", entity_token)
             self._refresh_retired_session_refs_locked()
-            return changed
+            return changed + released
 
     def rollback_retired_session_refs(self, destroy_attempt: str) -> int:
         if not destroy_attempt:

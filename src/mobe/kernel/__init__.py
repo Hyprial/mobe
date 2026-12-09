@@ -376,6 +376,7 @@ if TYPE_CHECKING:
         delivery_event_payload as delivery_event_payload,
         graph_closed_event_payload as graph_closed_event_payload,
         redact_turn_excerpt as redact_turn_excerpt,
+        release_off_turn as release_off_turn,
         safe_turn_identifier as safe_turn_identifier,
         safe_turn_tool_names as safe_turn_tool_names,
         turn_event_payload as turn_event_payload,

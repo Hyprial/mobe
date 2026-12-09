@@ -221,7 +221,7 @@ class RemoveRig:
         drains: list[dict[str, object]] = []
         domains = self.app._agent_session_domains
         originals = []
-        for name, owner in (("session", domains.session), ("agent", domains.agent)):
+        for name, owner in (("agent", domains.agent),):
             original = owner.drain
             originals.append((owner, original))
 

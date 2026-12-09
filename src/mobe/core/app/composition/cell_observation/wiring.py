@@ -2,6 +2,9 @@
 
 The lock serializes mount metadata only. No work is dispatched, no durable state
 is created, and no identity or lifecycle decision is made at this boundary.
+The SessionActor projection is deleted (S9 layer F, 2026-12-09): an
+interactive binding has no observation source here and reports external
+custody with an unknown lifecycle.
 """
 
 import threading
@@ -23,9 +26,9 @@ def _binding_key(binding):
 
 
 class CellObservationView:
-    def __init__(self, agents, sessions, host: str, *, capacity: int = 4096, policies=None) -> None:
+    def __init__(self, agents, host: str, *, capacity: int = 4096, policies=None) -> None:
         self._mounts = CellMounts(host, capacity)
-        self._agents, self._sessions = agents, sessions
+        self._agents = agents
         self._harnesses = None
         self._coordinator = None
         self._cell_actors = None
@@ -63,11 +66,6 @@ class CellObservationView:
         if binding is None:
             return None, "none"
         if binding.runtime == "interactive":
-            session = self._sessions.read_session(entity.uri)
-            if (session is not None and session.session_ref is not None
-                    and session.session_ref == binding.session_id):
-                return (self._sessions.lifecycle_observations,
-                        entity.uri, session.session_ref), "external"
             return None, "external"
         if binding.runtime == "headless" and self._harnesses is not None:
             key = f"{binding.harness}:{entity.actor}"

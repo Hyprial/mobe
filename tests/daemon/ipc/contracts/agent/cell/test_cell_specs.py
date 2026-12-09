@@ -50,7 +50,9 @@ def test_specs_declare_http_exposed_retry_modes_and_strict_schemas() -> None:
     assert AGENT_CELL_GET_SPEC.idempotency.mode == "safe"
     assert AGENT_CELL_GET_SPEC.params_schema["additionalProperties"] is False
     assert AGENT_CELL_GET_SPEC.result_schema["additionalProperties"] is False
-    assert ipc_errors.USER_AGENT_IMMUTABLE in {err.code for err in AGENT_CELL_GET_SPEC.errors}
+    assert ipc_errors.USER_AGENT_IMMUTABLE not in {err.code for err in AGENT_CELL_GET_SPEC.errors}
+    assert ipc_errors.CALLER_NOT_AUTHORIZED not in {err.code for err in AGENT_CELL_UPDATE_SPEC.errors}
+    assert ipc_errors.USER_AGENT_IMMUTABLE in {err.code for err in AGENT_CELL_UPDATE_SPEC.errors}
 
     assert AGENT_CELL_UPDATE_SPEC.http_exposed is True
     assert AGENT_CELL_UPDATE_SPEC.mutates is True
@@ -141,7 +143,7 @@ def test_isolated_registry_invokes_handlers_and_validates_cas_data() -> None:
     registry.verify()
     update_binding = registry.get(AGENT_CELL_UPDATE)
     assert update_binding is not None
-    assert update_binding.preauthorize is not None
+    assert update_binding.preauthorize is None
 
     app, _ = _make_app(cell=_make_cell(revision=7), snapshot=_make_snapshot(revision=7, effective_revision=7))
 
@@ -163,20 +165,6 @@ def test_isolated_registry_invokes_handlers_and_validates_cas_data() -> None:
     assert conflict.value.code == ipc_errors.INVALID_ARGUMENT
     assert conflict.value.data == {"expected": 6, "current": 7}
 
-    for target in ("worker", "mobe-user"):
-        with pytest.raises(DaemonRequestError) as unauthorized:
-            registry.invoke(
-                app,
-                AGENT_CELL_UPDATE,
-                {
-                    "name": target,
-                    "expectedRevision": 7,
-                    "members": [{"ref": AGENT_URI, "role": "harness"}],
-                },
-                trusted_message_origin="worker",
-            )
-        assert unauthorized.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
-
     with pytest.raises(DaemonRequestError) as user_update_refused:
         registry.invoke(
             app,
@@ -189,14 +177,6 @@ def test_isolated_registry_invokes_handlers_and_validates_cas_data() -> None:
             trusted_message_origin="ipc",
         )
     assert user_update_refused.value.code == ipc_errors.DAEMON_ERROR
-
-    with pytest.raises(DaemonRequestError) as direct_unauthorized:
-        cell_update(
-            app,
-            {"name": "worker", "expectedRevision": 7, "cellName": "x"},
-            trusted_message_origin="worker",
-        )
-    assert direct_unauthorized.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
 
     for bad_params in ({"org.issuer": "evil"}, {"": "bad"}):
         with pytest.raises(DaemonRequestError) as param_refused:
@@ -215,6 +195,29 @@ def test_isolated_registry_invokes_handlers_and_validates_cas_data() -> None:
     with pytest.raises(DaemonRequestError) as user_get_refused:
         registry.invoke(app, AGENT_CELL_GET, {"name": "mobe-user"})
     assert user_get_refused.value.code == ipc_errors.DAEMON_ERROR
+
+
+def test_update_does_not_classify_a_worker_origin() -> None:
+    from tests.daemon.application.cell_admin.test_service import (
+        AGENT_URI,
+        _make_app,
+        _make_cell,
+        _make_snapshot,
+    )
+    from mobe.kernel import DaemonRequestError
+
+    app, _ = _make_app(cell=_make_cell(revision=7), snapshot=_make_snapshot(revision=7, effective_revision=7))
+    registry = MethodRegistry.from_bindings(CELL_BINDINGS)
+    stale = {"name": "worker", "expectedRevision": 6, "members": [{"ref": AGENT_URI, "role": "harness"}]}
+    for invoke in (
+        lambda: registry.invoke(app, AGENT_CELL_UPDATE, stale, trusted_message_origin="worker"),
+        lambda: cell_update(app, stale, trusted_message_origin="worker"),
+    ):
+        with pytest.raises(DaemonRequestError) as reached:
+            invoke()
+        assert reached.value.code == ipc_errors.INVALID_ARGUMENT
+        assert reached.value.data == {"expected": 6, "current": 7}
+    assert app._cell_runtime.update_calls == []
 
 
 def test_cell_catalog_import_does_not_load_application_composition_mcp_or_uvicorn() -> None:

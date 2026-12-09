@@ -12,6 +12,18 @@ These tests pin the contract across the three places identity is expressed
 (pins, session registration, send addressing): any spelling combination must
 either deliver to the one registered identity or fail loudly.  A silent
 queue-forever under a key nobody drains is forbidden.
+
+Decision (S9-A, the legacy ``session.*`` IPC methods are deleted): the
+registration-side spelling tests (daemon normalizes a bare ``session.register``
+actor, bare and canonical registrations supersede on one key) went with
+``session.register``.  The send- and fence-side spelling tests put the actor
+online as a daemon-launched member (``bring_member_online``), keyed canonically.
+The member's ``agent.create`` composes the cell runtime, which on this uid-less
+test daemon logs ``cell.runtime_unavailable`` at warn (``session.register`` never
+composed cells), so the offline-queue test checks for warnings only among the
+entries the send itself writes.  Decision (S9 layer F, 2026-12-09): the
+restart case that migrated a bare persisted session actor went with the
+interactive_sessions table.
 """
 
 from __future__ import annotations
@@ -26,7 +38,6 @@ import pytest
 from typer.testing import CliRunner
 
 from mobe.core.app.application import DaemonApplication, DaemonRequestError
-from mobe.core.runtime.agent.desired_state import InteractiveSession
 from mobe.core.domain.messaging.inbox import (
     DeliveryLifecycle,
     InboxMessage,
@@ -145,31 +156,6 @@ def application(
     return app
 
 
-def register_interactive(
-    app: DaemonApplication, actor: str, session_ref: str = "session-1"
-) -> str:
-    """Register through the real daemon method; return the stored actor key."""
-
-    result = app.handle(
-        "session.register",
-        {
-            "actor": actor,
-            "sessionRef": session_ref,
-            "cwd": "/work",
-            "command": ["claude"],
-            "source": "claude-channel",
-            "channelConfirmed": True,
-        },
-    )
-    assert result["registered"] is True
-    (stored,) = [
-        session.actor
-        for session in app.desired_state.load().interactive_sessions
-        if session.session_ref == session_ref
-    ]
-    return stored
-
-
 def wire_inbox(app: DaemonApplication, tmp_path: Path, name: str) -> _WireTransport:
     transport = _WireTransport()
     app._inbox = InboxService(tmp_path / name, transport)
@@ -207,24 +193,13 @@ def log_entries(app: DaemonApplication) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text().splitlines() if line]
 
 
-def test_daemon_normalizes_bare_session_registration_to_canonical(
-    tmp_path: Path,
-) -> None:
-    """The daemon boundary closes the raw-MCP bypass around CLI normalization."""
-
-    app = application(tmp_path)
-    registered_as = register_interactive(app, ACTOR)
-    assert registered_as == official(app)
-    assert [agent.uri for agent in app.agents.list()] == [registered_as]
-
-
 def test_old_mcp_child_can_keep_using_bare_actor_after_canonical_registration(
     tmp_path: Path,
 ) -> None:
     """Old clients keep their wire spelling; daemon state and inbox keys do not."""
 
     app = application(tmp_path)
-    registered_as = register_interactive(app, ACTOR)
+    registered_as = bring_member_online(app, ACTOR, "session-1", cwd="/work")
     transport = wire_inbox(app, tmp_path, "inbox-old-mcp.sqlite3")
     transport.set_online(registered_as, True)
 
@@ -310,7 +285,8 @@ def test_bare_target_queues_under_the_registered_key_of_offline_session(
     known and the durable queue is the designed behavior."""
 
     app = application(tmp_path)
-    register_interactive(app, CANONICAL)
+    bring_member_online(app, ACTOR, "session-1", cwd="/work")
+    before_send = len(log_entries(app))
 
     delivery = send(app, ACTOR)
 
@@ -318,7 +294,7 @@ def test_bare_target_queues_under_the_registered_key_of_offline_session(
     assert delivery["queued"] is True
     assert "code" not in delivery
     assert not [
-        entry for entry in log_entries(app) if entry["level"] == "warn"
+        entry for entry in log_entries(app)[before_send:] if entry["level"] == "warn"
     ]
 
 
@@ -401,42 +377,6 @@ def test_known_offline_provider_uri_stays_quiet(tmp_path: Path) -> None:
     ]
 
 
-def test_bare_and_canonical_registration_supersede_on_one_canonical_key(
-    tmp_path: Path,
-) -> None:
-    """Registration spelling can no longer create two network identities."""
-
-    app = application(tmp_path)
-    register_interactive(app, ACTOR, session_ref="session-legacy")
-    register_interactive(app, CANONICAL, session_ref="session-canonical")
-
-    sessions = app.desired_state.load().interactive_sessions
-    assert [(item.actor, item.session_ref) for item in sessions] == [
-        (official(app), "session-canonical")
-    ]
-
-
-def test_restart_migrates_legacy_bare_session_before_route_restore(
-    tmp_path: Path,
-) -> None:
-    app = application(tmp_path)
-    app.desired_state.register_interactive(
-        InteractiveSession(
-            actor=ACTOR,
-            cwd="/work",
-            command=("claude",),
-            source="claude-channel",
-            session_ref="legacy-session",
-        )
-    )
-
-    app._normalize_persisted_interactive_sessions()
-
-    (session,) = app.desired_state.load().interactive_sessions
-    assert session.actor == CANONICAL
-    assert session.session_ref == "legacy-session"
-
-
 # --- CLI registration-side normalization -------------------------------
 #
 # ``mobe agent start claude --name <name>`` is where the incident's bare
@@ -469,93 +409,6 @@ class _Process:
         assert timeout is None
         self.returncode = 0
         return 0
-
-
-def _run_interactive_start(
-    monkeypatch: Any,
-    tmp_path: Path,
-    name: str,
-) -> tuple[Any, dict[str, Any]]:
-    from mobe.core.edge.api.mcp import channel as mcp_channel
-
-    observed: dict[str, Any] = {}
-
-    def daemon_request(
-        method: str, params: dict[str, Any] | None = None, *, timeout: float = 15.0
-    ) -> dict[str, Any]:
-        if method == "agent.runtime-launch.acquire" and params and "launch" in params:
-            return {
-                "projection": {"mode": "legacy", "environment": {}},
-            }
-        response: dict[str, Any] = {
-            "daemon": {"running": True, "nodeId": NODE, "owner": OWNER}
-        }
-        if "session_ref" in observed:
-            response["interactiveSessions"] = [
-                {
-                    "actor": observed.get("registered_actor", ""),
-                    "sessionRef": observed["session_ref"],
-                    "channelConfirmed": True,
-                }
-            ]
-        return response
-
-    def popen(argv: list[str], **kwargs: Any) -> _Process:
-        process = _Process(argv, observed)
-        # The daemon canonicalizes whatever --actor spelling the child sends
-        # and stores the four-segment URI — the launcher's registration poll
-        # matches against that canonical form.
-        observed["registered_actor"] = CANONICAL
-        return process
-
-    (tmp_path / "home").mkdir(mode=0o700)
-    monkeypatch.setenv("MOBE_HOME", str(tmp_path / "home"))
-    monkeypatch.setenv("HARNESS_STATE_DIR", str(tmp_path / "state"))
-    monkeypatch.setenv("HARNESS_CLAUDE_BIN", "/test/bin/claude")
-    monkeypatch.setattr(_cli_support, "_daemon_request", daemon_request)
-    monkeypatch.setattr(_cli_subprocess, "Popen", popen)
-    # Process-birth probing also uses subprocess on macOS.  It is orthogonal
-    # to this launch-identity contract and must not be captured as the Claude
-    # process by the Popen fake above.
-    monkeypatch.setattr(mcp_channel, "_read_process_identity", lambda _pid: None)
-
-    from mobe.cli.commands.common.services import get_services
-
-    result = get_services()._start_interactive_claude(
-        name=name, nickname=None, cwd=tmp_path, resume=None, runtime_args=(),
-        model_provider=None, model=None, json_output=True,
-    )
-    return result, observed
-
-
-def test_start_claude_normalizes_bare_name_to_canonical_actor(
-    monkeypatch: Any, tmp_path: Path
-) -> None:
-    result, observed = _run_interactive_start(monkeypatch, tmp_path, ACTOR)
-
-    assert result["actor"] == CANONICAL
-    server_args = observed["config"]["mcpServers"]["mobe"]["args"]
-    # The launch persists the bare name; the daemon mints the canonical URI
-    # per call (owner change must never strand a running channel: #352).
-    assert server_args[server_args.index("--actor") + 1] == ACTOR
-    assert "agent:" not in json.dumps(observed["config"])
-    # Claude's own display name stays the short actor, not the URI.
-    argv = observed["argv"]
-    assert argv[argv.index("--name") + 1] == ACTOR
-
-
-def test_start_claude_accepts_already_canonical_name(
-    monkeypatch: Any, tmp_path: Path
-) -> None:
-    result, observed = _run_interactive_start(monkeypatch, tmp_path, CANONICAL)
-
-    assert result["actor"] == CANONICAL
-    server_args = observed["config"]["mcpServers"]["mobe"]["args"]
-    # A four-segment --name is valid input but reduces to its short name on
-    # the persisted side: the config and argv never freeze a derived address.
-    assert server_args[server_args.index("--actor") + 1] == ACTOR
-    argv = observed["argv"]
-    assert argv[argv.index("--name") + 1] == ACTOR
 
 
 def test_start_claude_rejects_malformed_colon_name(

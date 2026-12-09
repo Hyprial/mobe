@@ -232,7 +232,7 @@ survive it in place:
   running and retries with bounded exponential backoff (poll interval doubling
   to a 5s cap), so a long daemon outage does not hot-loop the socket.
 - **Recovery refresh and immediate re-wake.** After any daemon-contact failure
-  the loop confirms the same persisted actor/session with `session.refresh`,
+  the loop confirms the same member with `agent.member.carrier.hello`,
   polls pending work immediately, and re-arms that existing backlog once. This
   bypasses the pre-recovery notification delay without creating or requiring a
   new inbound message; it never completes a delivery, which still requires a
@@ -286,20 +286,17 @@ session started. Consequences:
   `TypeError`/`ValueError` a shape mismatch raises), so even a response-shape
   change degrades safely instead of forcing a session restart.
 
-Each current Channel includes three additive, non-secret fields in
-`session.register`: `channelBuildVersion`, `channelProtocolVersion`, and
-`ownerFence`. New daemons persist them and expose a derived
-`channelGeneration` in `mobe daemon status --json`; old daemons ignore the extra request
-fields. Registrations created by an older child remain readable with all three
-fields absent and are classified `legacy_or_unknown`, so the desired-state
-schema stays at v1 and rollback remains possible. Build versions accept only a
-short package-version token; process arguments, paths, owner identities, and
-credentials are never copied into telemetry.
+Each Channel sends `channelBuildVersion` and `channelProtocolVersion` in every
+`agent.member.carrier.hello` (S9, 2026-12-09: the self-registration methods
+`session.register`, `session.refresh` and `session.heartbeat`, and with them
+the persisted registration record and its `ownerFence` field, are deleted).
+The daemon answers `ready: true` only when both match its own build and
+protocol; otherwise the Channel refuses its tool calls with
+`MCP_CHANNEL_STALE` (see `contract/wire/mcp-channel-stale.md`). Build versions
+accept only a short package-version token; process arguments, paths, owner
+identities, and credentials are never copied into telemetry.
 
-`mobe doctor` reports counts only. It warns when an interactive Claude
-registration is legacy/unknown or did not attest the stable owner PID/birth
-fence, and recommends a fresh `mobe agent start claude` launch or resume. This is
-deliberately **generation evidence, not a liveness probe**: interactive session
-records are durable and a daemon restart restores them even if the stdio child
-is gone. A live tool call or an explicit future heartbeat is still required to
-prove current process health.
+`mobe doctor` keeps its `mcp-channel-generation` check, but it reads
+`ps.interactiveSessions[]`, which is kept and always `[]` (owner ruling F,
+2026-12-09), so the check reports nothing. A member's health is the member
+terminal's state, not channel generation evidence.
