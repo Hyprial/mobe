@@ -5,7 +5,7 @@ The run builds the wheel with ``scripts/build/build-wheel.sh`` from a clean
 checkout, installs that exact file into a fresh GIL CPython 3.12 virtualenv,
 starts a disposable logged-in daemon, launches ``mobe gui``, and drives its
 private launch URL with Python Playwright and Chromium. The browser must see
-the Start page, a successful ``/daemon/request/*`` response, and no
+a landing page (start, chat or first-run), a successful ``/daemon/request/*`` response, and no
 ``not implemented: mobe backend not wired`` response. Closing the GUI must
 leave the daemon alive until this script explicitly stops it.
 
@@ -169,6 +169,11 @@ def stop_process(process: subprocess.Popen[str] | None, timeout: float = 10.0) -
         process.wait(timeout=5)
 
 
+def visible_landing_page(page: Any, timeout: float) -> str:
+    handle = page.wait_for_selector(LANDING_PAGE, state="visible", timeout=int(timeout * 1000))
+    return handle.get_attribute("data-page") if handle is not None else "unknown"
+
+
 def browser_check(launch_url: str, timeout: float) -> tuple[bool, str]:
     try:
         from playwright.sync_api import sync_playwright
@@ -192,8 +197,7 @@ def browser_check(launch_url: str, timeout: float) -> tuple[bool, str]:
             page.on("response", observe)
             page.goto(launch_url, wait_until="networkidle", timeout=int(timeout * 1000))
             page.locator("main#main-content").wait_for(timeout=int(timeout * 1000))
-            page.wait_for_selector(LANDING_PAGE, state="visible", timeout=int(timeout * 1000))
-            landing = page.locator(LANDING_PAGE).first.get_attribute("data-page") or "unknown"
+            landing = visible_landing_page(page, timeout)
             page.wait_for_timeout(1000)
             browser.close()
     except Exception as error:
