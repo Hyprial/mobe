@@ -283,10 +283,10 @@ def _create_org_spaces(fs: FakeFs, org: str = "group-acme") -> None:
     invite = _tailnet_invite(f"space-{org}")
     fs.membership_sidecar.seed(
         f"space-{org}", authority=invite["authority"],
-        members=[member(OWNER, "node-b", address=INVITER_ADDRESS)],
+        members=[member("inviter@example", "node-b", address=INVITER_ADDRESS)],
     )
     fs.membership_sidecar.tailnets[f"space-{org}"]["invites"][invite["inviteId"]] = {
-        "invite": invite, "deviceId": "",
+        "invite": invite, "deviceId": "", "spaceId": f"space-{org}",
     }
 
 
@@ -464,7 +464,7 @@ def test_invite_returns_a_link_that_decodes_and_registers_the_pending_invite(
     fs = FakeFs()
     service = _service(fs, home)
     service.create("group-acme")
-    result = service.invite("group-acme", f"user:{INVITEE_OWNER}")
+    result = service.invite("group-acme")
 
     link = decode_invite(result["invite"])
     assert link.org == "group-acme"
@@ -478,16 +478,8 @@ def test_invite_returns_a_link_that_decodes_and_registers_the_pending_invite(
         assert re.fullmatch(
             r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z", expires
         ), expires
-    assert result["member"] == {
-        "spaceId": "space-group-acme",
-        "user": f"user:{INVITEE_OWNER}",
-        "mode": "rw",
-    }
-    assert result["aclMember"] == {
-        "spaceId": "space-group-acme-acl",
-        "user": f"user:{INVITEE_OWNER}",
-        "mode": "ro",
-    }
+    assert not {"user", "member", "aclMember"}.intersection(result)
+    assert "owner" not in link.tailnet
     # The directory holds one pending-invite document keyed by the token
     # digest — never the raw bearer token.
     invites = [
@@ -501,26 +493,16 @@ def test_invite_returns_a_link_that_decodes_and_registers_the_pending_invite(
     assert f'"tokenDigest":"{token_id}"' in fs.docs[("space-group-acme", invites[0])]
 
 
-def test_invite_stores_a_bare_user_name_as_the_orgfs_user_uri(home: Path) -> None:
-    """The CLI passes ``--user bob``; OrgFS must record ``user:bob``.
-
-    Regression (E2E-025): the joining daemon's OrgFS author is
-    ``user:<owner>``, so a bare-name membership row matched nobody and the
-    join failed with ``not-a-member``.
-    """
-
+def test_invite_leaves_rosters_untouched_and_caps_the_ttl(home: Path) -> None:
     fs = FakeFs()
-    service = _service(fs, home)
+    service = _service(fs, home, invite_ttl_seconds=7200)
     service.create("group-acme")
-    result = service.invite("group-acme", INVITEE_OWNER)
-
-    assert ("space-group-acme", f"user:{INVITEE_OWNER}", "rw") in fs.invited
-    assert ("space-group-acme-acl", f"user:{INVITEE_OWNER}", "ro") in fs.invited
-    assert not any(
-        space == "space-group-acme" and user == INVITEE_OWNER
-        for space, user, _mode in fs.invited
-    )
-    assert result["member"]["user"] == f"user:{INVITEE_OWNER}"
+    existing = list(fs.invited)
+    result = service.invite("group-acme")
+    link = decode_invite(result["link"])
+    assert fs.invited == existing
+    assert datetime.fromisoformat(result["expiresAt"]) == TEST_NOW + timedelta(hours=1)
+    assert link.tailnet["expiresAtMs"] == int(datetime.fromisoformat(result["expiresAt"]).timestamp() * 1000)
 
 
 def test_invite_requires_the_own_address(home: Path) -> None:
@@ -528,7 +510,7 @@ def test_invite_requires_the_own_address(home: Path) -> None:
     _service(fs, home).create("group-acme")
     service = _service(fs, home, read_own_address=lambda: None)
     with pytest.raises(OrgNetworkError) as raised:
-        service.invite("group-acme", "user:bob@example")
+        service.invite("group-acme")
     assert raised.value.code == "DEVICE_ADDRESS_UNAVAILABLE"
 
 
@@ -537,14 +519,14 @@ def test_invite_link_is_the_deep_link_and_the_command_uses_it(home: Path) -> Non
     fs = FakeFs()
     service = _service(fs, home)
     service.create("group-acme")
-    result = service.invite("group-acme", f"user:{INVITEE_OWNER}")
+    result = service.invite("group-acme")
 
     link = result["link"]
-    assert link.startswith("mobe://join#v2.")
+    assert link.startswith("mobe://join#v3.")
     assert result["deepLink"] == link
-    assert result["invite"].startswith("mobe-invite:v2:")
+    assert result["invite"].startswith("mobe-invite:v3:")
     assert result["command"] == f"mobe org join '{link}'"
-    assert link.split("#v2.", 1)[1] == result["invite"].split(":v2:", 1)[1]
+    assert link.split("#v3.", 1)[1] == result["invite"].split(":v3:", 1)[1]
     for form in (link, result["invite"]):
         decoded = decode_invite(form)
         assert decoded.org == "group-acme"
@@ -563,20 +545,20 @@ def test_invite_link_ignores_a_retired_invite_base_url_in_the_profile(home: Path
     fs = FakeFs()
     service = _service(fs, home)
     service.create("group-acme")
-    result = service.invite("group-acme", f"user:{INVITEE_OWNER}")
+    result = service.invite("group-acme")
 
-    assert result["link"].startswith("mobe://join#v2.")
+    assert result["link"].startswith("mobe://join#v3.")
     assert decode_invite(result["link"]).org == "group-acme"
 
 
 def _tailnet_invite(space_id="space-group-acme", inviter_device="node-b", address=INVITER_ADDRESS):
-    row = member(OWNER, inviter_device, address=address)
+    row = member("inviter@example", inviter_device, address=address)
     return {
-        "version": 2, "tailnetId": space_id,
+        "version": 3, "tailnetId": space_id,
         "authority": {k: row[k] for k in (
             "owner", "deviceId", "masterPublic", "serverPublic", "address"
         )} | {"controlPort": 7448},
-        "inviteId": "fixture-invite", "token": "t" * 43, "owner": OWNER,
+        "inviteId": "fixture-invite", "token": "t" * 43,
         "expiresAtMs": int((TEST_NOW + timedelta(hours=1)).timestamp() * 1000),
     }
 
@@ -601,7 +583,7 @@ def _invite_link(
             org=org,
             space_id=space_id,
             acl_space_id=acl_space_id,
-            inviter=OWNER,
+            inviter="inviter@example",
             inviter_device=inviter_device,
             inviter_address=address,
             token="t" * 32,
@@ -629,6 +611,23 @@ def test_execute_rejects_expired_invites_before_running_steps(
 
     assert raised.value.code == "INVITE_EXPIRED"
     assert fs.calls == []
+
+
+def test_retry_after_redemption_timeout_uses_the_same_invitation(home: Path) -> None:
+    fs = FakeFs()
+    _create_org_spaces(fs)
+    link = _invite_link()
+    fs.membership_sidecar.failures["invite-redeem"] = "MEMBERSHIP_SIDECAR_TIMEOUT"
+    with pytest.raises(OrgNetworkError) as first:
+        _service(fs, home, Recorder()).join(link)
+    assert first.value.code == "MEMBERSHIP_SIDECAR_TIMEOUT"
+    del fs.membership_sidecar.failures["invite-redeem"]
+    assert _service(fs, home, Recorder()).join(link)["org"] == "group-acme"
+    calls = [params for op, params in fs.membership_sidecar.calls if op == "invite-redeem"]
+    assert len(calls) == 2 and calls[0] == calls[1]
+    with pytest.raises(OrgNetworkError) as completed:
+        _service(fs, home, Recorder()).join(link)
+    assert completed.value.code == "INVITE_CONSUMED"
 
 
 def test_execute_runs_the_steps_in_order_and_retries_the_join(

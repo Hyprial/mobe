@@ -78,16 +78,6 @@ def assemble_services(runtime: CliRuntime) -> CliServices:
     )
     from mobe.cli.commands.adapter.lark_auth import _lark_auth_timer_check
     from mobe.cli.commands.agent.create import _create_agent_for_start
-    from mobe.cli.commands.agent.runtime.claude import (
-        _start_interactive_claude,
-    )
-    from mobe.cli.commands.agent.runtime.interactive import (
-        _runtime_context_environment,
-    )
-    from mobe.cli.commands.agent.runtime.sessions import (
-        _start_interactive_codex,
-        _start_interactive_pi,
-    )
     from mobe.cli.commands.common.daemon_start import (
         _launch_daemon_process,
         _launch_daemon_process_locked,
@@ -148,11 +138,7 @@ def assemble_services(runtime: CliRuntime) -> CliServices:
         _routine_identity=_routine_identity,
         _run_worktree_git=_run_worktree_git,
         _running_daemon_before_upgrade=_running_daemon_before_upgrade,
-        _runtime_context_environment=_runtime_context_environment,
         _socket_path=_socket_path,
-        _start_interactive_claude=_start_interactive_claude,
-        _start_interactive_codex=_start_interactive_codex,
-        _start_interactive_pi=_start_interactive_pi,
         _state_dir=_state_dir,
         _stdin_isatty=_stdin_isatty,
         _stop_daemon_gracefully=_stop_daemon_gracefully,

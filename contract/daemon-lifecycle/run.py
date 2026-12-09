@@ -2,8 +2,10 @@
 # Decision (2026-12-07, KP-185): DaemonEventBridge requires a keyword-only
 # cell_delivery port. This runner wires a HeadlessCellDelivery that resolves no
 # worker to a cell, so no headless envelope is built and the lifecycle halves
-# exercised here (restore, run-state, display, refresh, gap-ack) are unchanged.
+# exercised here (restore, run-state, display, refresh) are unchanged.
 # It does not compose a cell world; cell admission is covered by its own tests.
+# Decision (2026-12-09, S9 layer B): the contact-gap acknowledgement vectors
+# left with the session actor; the RunLedger refresh vectors remain.
 """Public daemon lifecycle contract independent of harness implementations."""
 
 from __future__ import annotations
@@ -214,15 +216,11 @@ def main() -> int:
         exercise(root / "crash", crash_marker=True)
     exercise_status_projection()
     from run_state import exercise_run_state, exercise_run_state_display
-    from turn_refresh import (
-        exercise_contact_gap_acknowledgement,
-        exercise_turn_refresh,
-    )
+    from turn_refresh import exercise_turn_refresh
     count = exercise_run_state()
     display_count = exercise_run_state_display()
     refresh_count = exercise_turn_refresh()
-    gap_count = exercise_contact_gap_acknowledgement()
-    print(f"RESULT PASS daemon lifecycle: restore 2/2; status freshness/settlement; run-state {count}/{count}; display {display_count}/{display_count}; turn-refresh {refresh_count}/{refresh_count}; gap-ack {gap_count}/{gap_count}")
+    print(f"RESULT PASS daemon lifecycle: restore 2/2; status freshness/settlement; run-state {count}/{count}; display {display_count}/{display_count}; turn-refresh {refresh_count}/{refresh_count}")
     return 0
 
 

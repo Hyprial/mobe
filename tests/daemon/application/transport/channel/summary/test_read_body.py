@@ -6,6 +6,13 @@ fetch receipt, so it needs the same session fence as an explicit
 anything for a row it refuses.  T1b removed the link-gate admission: every
 row the consumer's keys hold is readable; the tests that pinned held,
 denied and fail-closed reads were deleted with it.
+
+Decisions:
+- S9 (layer 4): ``session.register`` was removed.  The superseded-fence
+  cases relaunch a member instead: ``register_member`` on the old ref, the
+  daemon's ``_supersede_earlier_member_refs`` hook, the member back on a new
+  ref, and the hook again, which retires the old ref.  The refusal codes and
+  the no-commit assertions are unchanged.
 """
 
 from __future__ import annotations
@@ -25,8 +32,6 @@ from ..support import (
     official_address,
     durable_application,
     pending_message,
-    register,
-    register_actor,
     register_member,
 )
 
@@ -140,8 +145,10 @@ def test_read_body_refuses_an_unknown_id(tmp_path: Path) -> None:
 
 def test_read_body_keeps_the_existing_fence_codes(tmp_path: Path) -> None:
     app = durable_application(tmp_path)
-    register_actor(app, "reader", "session-1")
-    register_actor(app, "reader", "session-2")
+    address = register_member(app, "reader", "session-1")
+    app._supersede_earlier_member_refs(address)
+    register_member(app, "reader", "session-2")
+    app._supersede_earlier_member_refs(address)
 
     with pytest.raises(DaemonRequestError) as error:
         app.handle(
@@ -270,8 +277,10 @@ def test_read_body_over_ipc_rejects_a_fabricated_fence(tmp_path: Path) -> None:
 def test_read_body_over_ipc_rejects_a_superseded_fence(tmp_path: Path) -> None:
     inbox = FakeInbox(pending_message())
     app = application(tmp_path, inbox)
-    register(app, "session-1")
-    register(app, "session-2")
+    address = register_member(app, "alice", "session-1")
+    app._supersede_earlier_member_refs(address)
+    register_member(app, "alice", "session-2")
+    app._supersede_earlier_member_refs(address)
     app._sender_auth_enforced = True
     publisher = _CountingPublisher()
     app._fetch_receipt_publisher = publisher  # type: ignore[assignment]

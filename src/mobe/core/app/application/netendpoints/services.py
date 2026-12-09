@@ -25,6 +25,11 @@
 #   builds nothing for it.
 # - The service manager owns its private scheduler; it must not shut down the
 #   application's shared maintenance scheduler during its earlier close.
+# - Scheduler leak fix (2026-12-09, KP-341): the grant source is resolved
+#   before the private scheduler thread starts. Everything that can fail after
+#   the thread starts sits inside the try that shuts it down, so a failed
+#   construction leaves no service-connect-scheduler thread behind, at startup
+#   or on a first service request.
 """Service-connect composition over existing daemon-owned authorities."""
 
 from __future__ import annotations
@@ -263,8 +268,8 @@ class _ServiceConnectOpsMixin:
     ) -> None:
         """Build and keep the manager; the caller holds the manager lock."""
 
-        scheduler = _ServiceScheduler()
         source = grant_source if grant_source is not None else self._grant_source()
+        scheduler = _ServiceScheduler()
         try:
             manager = ServiceManager(
                 orgfs=(runtime or self._require_orgfs_runtime()).facade,

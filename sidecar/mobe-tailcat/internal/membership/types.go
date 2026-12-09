@@ -73,6 +73,17 @@ type AdmissionFetchResult struct {
 
 type AdmissionDescriptionProvider func(context.Context, AdmissionFetchParams, Sender) (json.RawMessage, error)
 
+type MemberAdmitParams struct {
+	TailnetID string `json:"tailnetId"`
+	SpaceID   string `json:"spaceId"`
+	InviteID  string `json:"inviteId"`
+	Owner     string `json:"owner"`
+	DeviceID  string `json:"deviceId"`
+	Peer      string `json:"peer"`
+}
+
+type MemberAdmitProvider func(context.Context, MemberAdmitParams) error
+
 type Sender struct {
 	Owner        string `json:"owner"`
 	DeviceID     string `json:"deviceId"`
@@ -104,20 +115,23 @@ type Migration struct {
 	Completed    bool   `json:"completed"`
 }
 type Invite struct {
-	InviteID    string `json:"inviteId"`
-	Token       string `json:"token"`
-	Owner       string `json:"owner"`
-	ExpiresAtMs int64  `json:"expiresAtMs"`
-	State       string `json:"state"`
-	DeviceID    string `json:"deviceId"`
+	InviteID     string `json:"inviteId"`
+	Token        string `json:"token"`
+	SpaceID      string `json:"spaceId,omitempty"`
+	Owner        string `json:"owner,omitempty"`
+	ExpiresAtMs  int64  `json:"expiresAtMs"`
+	State        string `json:"state"`
+	DeviceID     string `json:"deviceId,omitempty"`
+	Peer         string `json:"peer,omitempty"`
+	MasterPublic string `json:"masterPublic,omitempty"`
+	ServerPublic string `json:"serverPublic,omitempty"`
 }
-type InviteV2 struct {
+type InviteV3 struct {
 	Version     int       `json:"version"`
 	TailnetID   string    `json:"tailnetId"`
 	Authority   Authority `json:"authority"`
 	InviteID    string    `json:"inviteId"`
 	Token       string    `json:"token"`
-	Owner       string    `json:"owner"`
 	ExpiresAtMs int64     `json:"expiresAtMs"`
 }
 type Tailnet struct {
@@ -185,12 +199,12 @@ type RevokeParams struct {
 type CreateParams struct {
 	OperationID string `json:"operationId"`
 	TailnetID   string `json:"tailnetId"`
-	Owner       string `json:"owner"`
+	SpaceID     string `json:"spaceId"`
 	ExpiresAtMs int64  `json:"expiresAtMs"`
 }
 type RedeemParams struct {
 	OperationID          string            `json:"operationId"`
-	Invite               InviteV2          `json:"invite"`
+	Invite               InviteV3          `json:"invite"`
 	ClientPublicByServer map[string]string `json:"clientPublicByServer,omitempty"`
 }
 type RepinParams struct {
@@ -273,6 +287,8 @@ type Manager struct {
 	expanded             map[string]AnnounceParams
 	quiescent            func() bool
 	admissionDescription AdmissionDescriptionProvider
+	memberAdmit          MemberAdmitProvider
+	claiming             map[string]chan struct{}
 	closed               bool
 	poisoned             bool
 	suspended            map[string]bool
@@ -290,6 +306,11 @@ func (m *Manager) SetAdmissionDescriptionProvider(provider AdmissionDescriptionP
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.admissionDescription = provider
+}
+func (m *Manager) SetMemberAdmitProvider(provider MemberAdmitProvider) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.memberAdmit = provider
 }
 
 func (m *Manager) Close() {

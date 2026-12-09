@@ -2,7 +2,7 @@
 
 import asyncio
 from contextlib import contextmanager
-from threading import Event, Lock
+from threading import Event
 from types import SimpleNamespace
 
 import pytest
@@ -14,51 +14,7 @@ from mobe.core.edge.api import invoke_member_report
 from mobe.core.runtime.harness import MemberCarrierBinding, MemberCarrierReports
 from tests.daemon.harnesses.interactive.member_channel.inbox_support import open_member_inbox
 
-from .support import ACTOR, THREAD_ID, FakeAppServer, RecordingDaemon, carrier_app_server
-
-
-class SubmissionPort:
-    def __init__(self, launch='launch-a'):
-        self.launch = launch
-        self.rows = {}
-        self.lock = Lock()
-        self.confirmations = []
-
-    def reserve(self, delivery_id, message_ids, cursor, *, expected_attempt=0):
-        assert delivery_id == message_ids[0] and cursor
-        with self.lock:
-            row = self.rows.get(delivery_id)
-            if row is None:
-                assert expected_attempt == 0
-                assert not any(set(message_ids).intersection(r['messageIds']) for r in self.rows.values())
-                row = self.rows[delivery_id] = dict(seq=len(self.rows) + 1, deliveryId=delivery_id,
-                    launchId=self.launch, messageIds=list(message_ids), batchCursor=cursor, attempt=0)
-            elif (row['state'] != 'retry_authorized' or row['attempt'] != expected_attempt
-                  or row['messageIds'] != list(message_ids) or row['batchCursor'] != cursor):
-                return {'reserved': False, 'attempt': None}
-            row.update(state='unknown', attempt=expected_attempt + 1, turnId=None)
-            return {'reserved': True, 'attempt': row['attempt']}
-
-    def confirm(self, delivery_id, attempt, turn_id):
-        with self.lock:
-            row = self.rows[delivery_id]
-            self.confirmations.append((delivery_id, attempt, turn_id))
-            if row['state'] != 'unknown' or row['attempt'] != attempt:
-                return False
-            row.update(state='confirmed', turnId=turn_id)
-            return True
-
-    def deliveries(self, *, after=0, limit=100):
-        with self.lock:
-            return [dict(r) for r in self.rows.values() if r.get('member', 'primary') == 'primary' and r['seq'] > after][:limit]
-
-    def worker_params(self, method, params):
-        if method == 'message.pending.batch':
-            assert not params or set(params) == {'cursor'}
-            with self.lock:
-                if not params and self.rows:
-                    return {'afterCursor': next(reversed(self.rows.values()))['batchCursor']}
-        return params
+from .support import ACTOR, THREAD_ID, FakeAppServer, RecordingDaemon, SubmissionPort, carrier_app_server
 
 
 @pytest.mark.parametrize('ticket', [{'reserved': False, 'attempt': 1}, {'reserved': True, 'attempt': 2}, None])

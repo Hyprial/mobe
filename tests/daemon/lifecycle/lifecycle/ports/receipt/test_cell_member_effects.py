@@ -96,7 +96,7 @@ def test_cell_member_effects_persist_fenced_and_legacy_operations_fail_closed(
             "VALUES('legacy-op-2', 'd2', '{\"kind\":\"legacy_unknown\"}', 'compensating', NULL, NULL, 1.0)"
         )
     router = CorrelationEventRouter()
-    ports = LifecyclePorts(agent=object(), session=object(), harness=object(), route=object())  # type: ignore[arg-type]
+    ports = LifecyclePorts(agent=object(), harness=object(), route=object())  # type: ignore[arg-type]
     manager = LifecycleProcessManager(state_db, ports, router)
     try:
         settled = manager.wait("legacy-op-2", TERMINAL_WAIT_SECONDS)
@@ -297,6 +297,56 @@ def test_read_start_failures_skips_legacy_malformed_rows_fail_closed(
     assert failures["agent:alice:mac:worker"][0].operation_id == "new-start-1"
 
 
+def _interactive_session_row(operation_id: str, session: object) -> str:
+    return json.dumps(
+        {
+            "operationId": operation_id,
+            "kind": "create",
+            "target": {
+                "agentName": "old-interactive",
+                "actor": "agent:alice:mac:old-interactive",
+                "harness": {
+                    "provider": "claude",
+                    "name": "old-interactive",
+                    "headless": False,
+                },
+                "route": {
+                    "route_id": "agent:alice:mac:old-interactive",
+                    "liveliness_key": "l",
+                    "inbox_key": "i",
+                },
+                "session": session,
+            },
+            "source": None,
+        }
+    )
+
+
+def test_in_flight_rows_with_a_retired_session_spec_fail_closed(tmp_path: Path) -> None:
+    """A journal row carrying an interactive session spec is refused, not rebound."""
+
+    state_db = StateDatabase(tmp_path / "state.sqlite3")
+    store = _LifecycleStore(state_db)
+    session_spec = {
+        "cwd": "/work",
+        "command": ["claude"],
+        "source": "cli",
+        "session_ref": "claude:old-ref",
+        "runtime": "claude_interactive",
+    }
+    with state_db.transaction() as db:
+        for operation_id, session in (("with-session", session_spec), ("without-session", None)):
+            db.execute(
+                "INSERT INTO lifecycle_operations("
+                "operation_id, request_digest, request_json, state, error, error_code, updated_at) "
+                "VALUES(?, 'd', ?, 'running', NULL, NULL, 1.0)",
+                (operation_id, _interactive_session_row(operation_id, session)),
+            )
+    assert store.fail_closed_legacy_operations() == ("with-session",)
+    assert store.result("with-session").error_code == "LEGACY_OPERATION_UNSUPPORTED"
+    assert store.state("without-session") is LifecycleState.RUNNING
+
+
 def test_complete_cell_member_effect_requires_non_empty_attempt_token_and_exact_match(
     tmp_path: Path,
 ) -> None:
@@ -399,7 +449,7 @@ def test_a_running_cell_member_effect_is_never_lifecycle_manager_work(tmp_path: 
     assert store.pending() == ()
 
     router = CorrelationEventRouter()
-    ports = LifecyclePorts(agent=object(), session=object(), harness=object(), route=object())  # type: ignore[arg-type]
+    ports = LifecyclePorts(agent=object(), harness=object(), route=object())  # type: ignore[arg-type]
     manager = LifecycleProcessManager(state_db, ports, router)
     try:
         manager.recover()

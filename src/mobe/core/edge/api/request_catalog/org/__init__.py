@@ -46,7 +46,7 @@ Decision record (org lifecycle batch 2, 2026-11-02)
   from a fixture: create returns the two spaces (``space``/``aclSpace`` with
   ``spaceId``/``name``/``owner``/``createdAt``), the idempotency flags
   ``existed``/``aclExisted`` and both publish flags;
-  invite returns the three link forms plus ``member``/``aclMember`` modes;
+  invite returns the join link, command, token form and expiry;
   join returns the executed bootstrap steps (``kind``/``ok``/``detail``).
 - Errors were audited along the handler call graph.  A missing org on
   ``org.invite`` is NOT ``unknown-space``: the ACL policy fails closed first
@@ -104,17 +104,10 @@ Decision record (org authority listing, 2026-11-06)
   presentation input for guarding destructive actions, never an authorization
   grant. A sidecar read failure degrades this one field and keeps the org row.
 
-Decision record (invite short link, step 5 L1, t1rd 2026-12-08, B1)
-- ``org.invite`` also answers ``short`` (an https URL or null) and
-  ``shortLinkReason`` (null or one of fourteen fixed codes), both required.
-  The handler asks the application's ``_invite_short_links`` (duck-typed:
-  its ``shorten(home, link)``, so the edge imports no app module) after
-  ``ipc_org_invite`` has returned, outside the org actor, and waits at most the
-  three-second display budget.  Without that service the answer is
-  ``SHORT_LINK_NOT_LOGGED_IN``.  The short link is a degradation, never an
-  error: any failure keeps the long invite and only sets the reason, and an
-  answer outside the declared shape becomes ``SHORT_LINK_FAILED`` so the
-  ``additionalProperties: false`` result can never fail validation.
+Decision record (retire hosted invite short link, 2026-12-09)
+- The hosted invite short-link service is offline; ``org.invite`` returns the
+  ``ipc_org_invite`` long-link fields only and no longer declares ``short`` or
+  ``shortLinkReason``.
 """
 
 from __future__ import annotations
@@ -283,9 +276,8 @@ _INVITE_PARAMS = {
     "type": "object",
     "properties": {
         "org": {"type": "string", "minLength": 1},
-        "user": {"type": "string", "minLength": 1},
     },
-    "required": ["org", "user"],
+    "required": ["org"],
     "additionalProperties": False,
 }
 
@@ -328,74 +320,30 @@ _ORG_CREATE_RESULT = {
     "additionalProperties": False,
 }
 
-_ORG_INVITE_MEMBER = {
-    "type": "object",
-    "properties": {
-        "spaceId": {"type": "string", "minLength": 1},
-        "user": {"type": "string", "minLength": 1},
-        "mode": {"type": "string", "enum": ["ro", "rw"]},
-    },
-    "required": ["spaceId", "user", "mode"],
-    "additionalProperties": False,
-}
-
 _ORG_INVITE_RESULT = {
     "type": "object",
     "properties": {
         "org": {"type": "string", "minLength": 1},
         "spaceId": {"type": "string", "minLength": 1},
         "aclSpaceId": {"type": "string", "minLength": 1},
-        "user": {"type": "string", "minLength": 1},
         "link": {"type": "string", "minLength": 1},
         "deepLink": {"type": "string", "minLength": 1},
         "command": {"type": "string", "minLength": 1},
         "invite": {"type": "string", "minLength": 1},
         "expiresAt": {"type": "string", "minLength": 1},
-        "member": _ORG_INVITE_MEMBER,
-        "aclMember": _ORG_INVITE_MEMBER,
-        "short": {"type": ["string", "null"], "minLength": 1},
-        "shortLinkReason": {
-            "type": ["string", "null"],
-            "enum": [
-                None,
-                "SHORT_LINK_NOT_LOGGED_IN",
-                "SHORT_LINK_RELOGIN_REQUIRED",
-                "SHORT_LINK_TIMEOUT",
-                "SHORT_LINK_TOO_LARGE",
-                "SHORT_LINK_TARGET_MISMATCH",
-                "SHORT_LINK_REDIRECT_REFUSED",
-                "SHORT_LINK_FAILED",
-                "SHORT_LINK_REFUSED",
-                "SHORT_LINK_UNREACHABLE",
-                "SHORT_LINK_INVALID_ANSWER",
-                "SHORT_LINK_IDENTITY_BUSY",
-                "SHORT_LINK_ISSUER_UNAVAILABLE",
-                "SHORT_LINK_ISSUER_MISMATCH",
-                "SHORT_LINK_IDENTITY_CHANGED",
-            ],
-        },
     },
     "required": [
         "org",
         "spaceId",
         "aclSpaceId",
-        "user",
         "link",
         "deepLink",
         "command",
         "invite",
         "expiresAt",
-        "member",
-        "aclMember",
-        "short",
-        "shortLinkReason",
     ],
     "additionalProperties": False,
 }
-
-_SHORT_LINK_REASONS = frozenset(
-    code for code in _ORG_INVITE_RESULT["properties"]["shortLinkReason"]["enum"] if code
-)
 
 _ORG_JOIN_STEP = {
     "type": "object",
@@ -712,7 +660,11 @@ _ORG_JOIN_ERRORS = (
     MethodError("INVITE_EXPIRED", description="the link or its tailnet invite expired"),
     MethodError(
         "INVITE_INVALID",
-        description="the invitation is invalid for the signed-in user",
+        description="the invitation is invalid or was issued with a recipient on v2",
+    ),
+    MethodError(
+        "MEMBER_CONFLICT",
+        description="the claimed user already belongs to the organization",
     ),
     MethodError(
         "INVITE_CONSUMED",
@@ -845,26 +797,7 @@ def org_invite(
 ) -> JsonObject:
     from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_invite
 
-    result = dict(ipc_org_invite(app, dict(params)))
-    return {**result, **_invite_short_link(app, result.get("link"))}
-
-
-def _invite_short_link(app: Any, link: Any) -> JsonObject:
-    shorten = getattr(getattr(app, "_invite_short_links", None), "shorten", None)
-    home = getattr(app, "mobe_home", None)
-    if not callable(shorten) or home is None or not isinstance(link, str):
-        return {"short": None, "shortLinkReason": "SHORT_LINK_NOT_LOGGED_IN"}
-    try:
-        answer = shorten(home, link)
-        short = answer["short"]
-        reason = answer["shortLinkReason"]
-    except Exception:
-        return {"short": None, "shortLinkReason": "SHORT_LINK_FAILED"}
-    if reason is None and isinstance(short, str) and short.startswith("https://"):
-        return {"short": short, "shortLinkReason": None}
-    if reason in _SHORT_LINK_REASONS:
-        return {"short": None, "shortLinkReason": reason}
-    return {"short": None, "shortLinkReason": "SHORT_LINK_FAILED"}
+    return ipc_org_invite(app, dict(params))
 
 
 def org_join(

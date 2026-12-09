@@ -64,14 +64,17 @@ class MemberProcess:
                 return row.evidence
         return TerminalEvidence.ABSENT
 
-    def _current(self):
+    def _launch_current(self):
+        """Whether desired state still names this launch, regardless of terminal evidence."""
         state = self.connector.desired.load()
         current_row = any(row.status == 'running' and not row.headless and
                           (row.harness, row.name, row.member, row.session_ref) ==
                           (self.spec.harness, self.spec.name, self.spec.member, self.session_ref)
                           for row in state.harnesses)
-        if (not self._closed and current_row and launch_resource_token(state, self.spec) == self.token
-                and self._observed() is TerminalEvidence.LIVE):
+        return not self._closed and current_row and launch_resource_token(state, self.spec) == self.token
+
+    def _current(self):
+        if self._launch_current() and self._observed() is TerminalEvidence.LIVE:
             return self.binding
         return None
 

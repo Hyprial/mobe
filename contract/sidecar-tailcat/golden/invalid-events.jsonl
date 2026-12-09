@@ -25,3 +25,6 @@
 {"v":7,"event":"mobile-exposed","requestId":"r","port":7449,"target":"tcp:127.0.0.1:8080","proxyProtocol":"v2"}
 {"v":7,"event":"mobile-exposed","requestId":"r","port":7449,"target":"unix:/run/mobe/app.sock","proxyProtocol":""}
 {"v":7,"event":"mobile-unexposed","port":7449}
+{"v":7,"event":"org-member-admit","data":{"tailnetId":"org-space","spaceId":"org-space","inviteId":"invite-1","owner":"bob","deviceId":"laptop","peer":"nodekey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}}
+{"v":7,"event":"org-member-admit","requestId":"admit-1","data":{"tailnetId":"org-space","spaceId":"org-space","inviteId":"invite-1","owner":"bob","deviceId":"laptop","peer":"not-a-key"}}
+{"v":7,"event":"membership-result","requestId":"inv","op":"invite-create","data":{"invite":{"version":2,"tailnetId":"org-space","authority":{"owner":"alice","deviceId":"a","masterPublic":"nodekey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","serverPublic":"nodekey:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210","address":"tcPlaceholder","controlPort":7448},"inviteId":"i","token":"t","owner":"bob","expiresAtMs":1793076000000}}}

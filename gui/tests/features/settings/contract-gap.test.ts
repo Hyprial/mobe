@@ -205,8 +205,9 @@ describe('daemon request HTTP projection gap', () => {
     ]) {
       expect(ids.has(method), method).toBe(false);
     }
-    expect(document['x-mobe-methods']).toHaveLength(221);
+    expect(document['x-mobe-methods']).toHaveLength(220);
     expect(declared.size).toBe(document['x-mobe-methods'].length);
+    expect(declared.has('session.turn.refresh')).toBe(false);
     expect(declared.has('org.personal.ensure')).toBe(false);
     expect(declared.has('agent.rename')).toBe(true);
     expect(declared.has('teleport.run')).toBe(true);

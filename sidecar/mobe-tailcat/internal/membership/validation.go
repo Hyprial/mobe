@@ -152,6 +152,94 @@ func validAuthority(a Authority) bool {
 func validSender(s Sender) bool {
 	return ID(s.Owner, 1024) && ID(s.DeviceID, 1024) && public(s.MasterPublic) && public(s.ServerPublic) && s.MasterPublic != s.ServerPublic && address(s.Address, s.ServerPublic, true)
 }
+func (p MemberAdmitParams) Valid() bool {
+	return ID(p.TailnetID, 1024) && ID(p.SpaceID, 1024) && ID(p.InviteID, 128) && ID(p.Owner, 1024) && ID(p.DeviceID, 1024) && public(p.Peer)
+}
+func ValidErrorCode(code string) bool {
+	if !ID(code, 128) {
+		return false
+	}
+	for i := 0; i < len(code); i++ {
+		c := code[i]
+		if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+func validInviteV3(inv InviteV3) bool {
+	return inv.Version == 3 && ID(inv.TailnetID, 1024) && validAuthority(inv.Authority) && ID(inv.InviteID, 128) && ID(inv.Token, 1024) && inv.ExpiresAtMs > 0 && inv.ExpiresAtMs <= MaxNumber
+}
+func validPeerBinding(keys map[string]string, serverPublic, peer string, s Sender) bool {
+	if peer == "" || !public(peer) || keys == nil || keys[serverPublic] != peer {
+		return false
+	}
+	for srv, derived := range keys {
+		if !public(srv) || !public(derived) || derived == s.MasterPublic || derived == s.ServerPublic {
+			return false
+		}
+	}
+	return true
+}
+func validateInvite(inviteID string, invite Invite, tn *Tailnet) bool {
+	if inviteID != invite.InviteID || !ID(inviteID, 128) || !ID(invite.Token, 1024) || invite.ExpiresAtMs < 0 || invite.ExpiresAtMs > MaxNumber {
+		return false
+	}
+	if invite.SpaceID == "" {
+		if !ID(invite.Owner, 1024) || invite.Peer != "" || invite.MasterPublic != "" || invite.ServerPublic != "" {
+			return false
+		}
+		if invite.State != "issued" && invite.State != "redeemed" && invite.State != "revoked" {
+			return false
+		}
+		if invite.State == "redeemed" {
+			return ID(invite.DeviceID, 1024)
+		}
+		return invite.DeviceID == "" || ID(invite.DeviceID, 1024)
+	}
+	if !ID(invite.SpaceID, 1024) {
+		return false
+	}
+	allEmpty := invite.Owner == "" && invite.DeviceID == "" && invite.Peer == "" && invite.MasterPublic == "" && invite.ServerPublic == ""
+	claimValid := ID(invite.Owner, 1024) && ID(invite.DeviceID, 1024) && public(invite.Peer) && public(invite.MasterPublic) && public(invite.ServerPublic) && invite.MasterPublic != invite.ServerPublic && invite.Peer != invite.MasterPublic && invite.Peer != invite.ServerPublic
+	switch invite.State {
+	case "issued":
+		return allEmpty
+	case "claimed":
+		return claimValid
+	case "redeemed":
+		if !claimValid {
+			return false
+		}
+		_, ok := tn.Members[invite.DeviceID]
+		return ok
+	case "revoked":
+		return allEmpty || claimValid
+	default:
+		return false
+	}
+}
+func validateLegacyInviteCreateResult(data []byte) error {
+	var out struct {
+		Invite struct {
+			Version     int       `json:"version"`
+			TailnetID   string    `json:"tailnetId"`
+			Authority   Authority `json:"authority"`
+			InviteID    string    `json:"inviteId"`
+			Token       string    `json:"token"`
+			Owner       string    `json:"owner"`
+			ExpiresAtMs int64     `json:"expiresAtMs"`
+		} `json:"invite"`
+	}
+	if err := decodeParams(data, &out); err != nil {
+		return err
+	}
+	inv := out.Invite
+	if inv.Version != 2 || !ID(inv.TailnetID, 1024) || !validAuthority(inv.Authority) || !ID(inv.InviteID, 128) || !ID(inv.Token, 1024) || !ID(inv.Owner, 1024) || inv.ExpiresAtMs < 0 || inv.ExpiresAtMs > MaxNumber {
+		return fail("BAD_REQUEST")
+	}
+	return nil
+}
 func sameIdentity(m Member, s Sender) bool {
 	return m.DeviceID == s.DeviceID && m.Owner == s.Owner && m.MasterPublic == s.MasterPublic && m.ServerPublic == s.ServerPublic
 }
@@ -200,7 +288,7 @@ func validateStore(s Store) error {
 			}
 		}
 		for inviteID, invite := range tn.Invites {
-			if inviteID != invite.InviteID || !ID(inviteID, 128) || !ID(invite.Owner, 1024) || invite.Token == "" || invite.ExpiresAtMs < 0 || invite.ExpiresAtMs > MaxNumber || (invite.State != "issued" && invite.State != "redeemed" && invite.State != "revoked") || (invite.State == "redeemed" && !ID(invite.DeviceID, 1024)) {
+			if !validateInvite(inviteID, invite, tn) {
 				return fail("MEMBERSHIP_STORE_INVALID")
 			}
 		}
@@ -215,7 +303,16 @@ func validateStore(s Store) error {
 		}
 	}
 	for id, receipt := range s.Operations {
-		if id != receipt.OperationID || !ID(id, 128) || s.Tailnets[receipt.TailnetID] == nil || !json.Valid(receipt.Request) || ValidateResult(receipt.Op, receipt.Result) != nil {
+		if id != receipt.OperationID || !ID(id, 128) || s.Tailnets[receipt.TailnetID] == nil || !json.Valid(receipt.Request) {
+			return fail("MEMBERSHIP_STORE_INVALID")
+		}
+		if receipt.Op == "invite-create" {
+			if ValidateResult(receipt.Op, receipt.Result) != nil && validateLegacyInviteCreateResult(receipt.Result) != nil {
+				return fail("MEMBERSHIP_STORE_INVALID")
+			}
+			continue
+		}
+		if ValidateResult(receipt.Op, receipt.Result) != nil {
 			return fail("MEMBERSHIP_STORE_INVALID")
 		}
 	}
@@ -277,9 +374,16 @@ func ValidateResult(op string, data []byte) error {
 	case "org-leave-notice":
 		value = &struct{}{}
 	case "invite-create":
-		value = &struct {
-			Invite InviteV2 `json:"invite"`
-		}{}
+		var out struct {
+			Invite InviteV3 `json:"invite"`
+		}
+		if err := decodeParams(data, &out); err != nil {
+			return err
+		}
+		if !validInviteV3(out.Invite) {
+			return fail("BAD_REQUEST")
+		}
+		return nil
 	case "authority-repin":
 		value = &struct {
 			TailnetID       string `json:"tailnetId"`
@@ -399,6 +503,12 @@ func Parse(data []byte, remote bool) (Request, error) {
 		return r, fail("BAD_REQUEST")
 	}
 	if notice, ok := p.(*LeaveNoticeParams); ok && !ID(notice.SpaceID, 1024) {
+		return r, fail("BAD_REQUEST")
+	}
+	if create, ok := p.(*CreateParams); ok && !ID(create.SpaceID, 1024) {
+		return r, fail("BAD_REQUEST")
+	}
+	if redeem, ok := p.(*RedeemParams); ok && (!ID(redeem.Invite.TailnetID, 1024) || !ID(redeem.Invite.InviteID, 128) || !ID(redeem.Invite.Token, 1024)) {
 		return r, fail("BAD_REQUEST")
 	}
 	var fields map[string]json.RawMessage

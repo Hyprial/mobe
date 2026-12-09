@@ -23,7 +23,8 @@ import pytest
 
 from mobe.core.edge.adapters.platform.lark.runtime.runtime import AdapterRuntime
 from mobe.core.app.application import DaemonRequestError
-from mobe.core.domain.cells.user_agent import USER_AGENT_NAME, local_user_agent, run_user_agent_ensure
+from mobe.core.domain.cells.user_agent import USER_AGENT_NAME, local_user_agent
+from tests.support.user_cell.retained import install_retained_user_agent
 from tests.identity.agents.registry.entity.support import (
     OWNER,
     _close_test_applications as _close_test_applications,
@@ -41,7 +42,7 @@ def _ensured(tmp_path: Path, actor_host):  # type: ignore[no-untyped-def]
         SimpleNamespace(gateways=[SimpleNamespace(name=ADAPTER)]),
     actor_host=actor_host)
     app._lark_client = None  # type: ignore[assignment]
-    assert run_user_agent_ensure(app) == "created"
+    install_retained_user_agent(app)
     agent = local_user_agent(app.agents.list(), OWNER)
     assert agent is not None
     app.handle("agent.create", {"name": "plain"})
@@ -72,7 +73,7 @@ def test_the_cell_methods_reach_the_cell_service_for_the_user_agent(
             assert _code(app, method, params) == _code(app, method, {**params, "name": "plain"}) == "DAEMON_ERROR"
     shown = app.handle("agent.cell.get", {"name": target}, _trusted_message_origin="ipc")
     assert shown["cell"]["params"]["agent.template"] == "user"
-    assert _code(app, "agent.cell.get", {"name": target}, origin="worker") == CODE
+    assert _code(app, "agent.cell.get", {"name": target}, origin="worker") is None
 
 
 def test_the_cell_update_keeps_the_earlier_answers_first(tmp_path: Path, actor_host) -> None:

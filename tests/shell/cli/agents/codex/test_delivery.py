@@ -1,18 +1,22 @@
-"""cli_codex_interactive: delivery scenarios."""
+"""cli_codex_interactive: delivery scenarios.
+
+Decisions (S9): the carrier runs in member mode only, so these tests build it
+with ``member_carrier``; worker requests carry no signed actor or sessionRef.
+"""
 
 from __future__ import annotations
 import threading
 import time
 from pathlib import Path
 import pytest
-from mobe.core.edge.adapters.harness import codex
+
+from tests.daemon.harnesses.codex.whole_terminal.support import MemberReports, member_carrier
 
 from .support import (
     batch_route,
     ACTOR,
     THREAD_ID,
     _batch_prompt,
-    _legacy_runtime_context as _legacy_runtime_context,
     _hint,
 )
 
@@ -23,7 +27,7 @@ def test_codex_interactive_carrier_reuses_streaming_busy_gate(
     class FakeServer:
         pid = 123
 
-        def start_turn(self, prompt: str) -> str:
+        def start_turn(self, prompt: str, **_: object) -> str:
             return "turn-1"
 
         def read_turn(self, turn_id: str) -> dict[str, object]:
@@ -57,8 +61,6 @@ def test_codex_interactive_carrier_reuses_streaming_busy_gate(
         hinted = _hint(method, params)
         if hinted is not None:
             return hinted
-        if method in {"session.refresh", "session.heartbeat"}:
-            return {"ok": True}
         if method == "message.pending.list":
             if params.get("fetched") is True:
                 fetched = True
@@ -69,12 +71,10 @@ def test_codex_interactive_carrier_reuses_streaming_busy_gate(
             return {"ok": True, "acknowledged": True}
         raise AssertionError(method)
 
-    carrier = codex.CodexInteractiveCarrier(
+    carrier = member_carrier(
         FakeServer(),
         actor=ACTOR,
         session_ref=THREAD_ID,
-        cwd=Path("/tmp/codex-pr1"),
-        command=["codex", "--remote"],
         daemon_request=batch_route(daemon_request),
         state_path=tmp_path / "carrier.sqlite3",
         poll_seconds=0.01,
@@ -87,7 +87,7 @@ def test_codex_interactive_carrier_reuses_streaming_busy_gate(
     assert replies == [
         (
             "message.ack",
-            {"actor": ACTOR, "sessionRef": THREAD_ID, "messageId": "m-1"},
+            {"messageId": "m-1"},
         )
     ]
 
@@ -101,7 +101,7 @@ def test_codex_interactive_carrier_preserves_fifo_for_two_pending_messages(
         def __init__(self) -> None:
             self.prompts: list[str] = []
 
-        def start_turn(self, prompt: str) -> str:
+        def start_turn(self, prompt: str, **_: object) -> str:
             self.prompts.append(prompt)
             return f"turn-{len(self.prompts)}"
 
@@ -144,8 +144,6 @@ def test_codex_interactive_carrier_preserves_fifo_for_two_pending_messages(
         hinted = _hint(method, params)
         if hinted is not None:
             return hinted
-        if method in {"session.refresh", "session.heartbeat"}:
-            return {"ok": True}
         if method == "message.pending.list":
             replied_ids = {str(item["messageId"]) for item in replies}
             return {
@@ -160,12 +158,10 @@ def test_codex_interactive_carrier_preserves_fifo_for_two_pending_messages(
             return {"ok": True, "acknowledged": True}
         raise AssertionError(method)
 
-    carrier = codex.CodexInteractiveCarrier(
+    carrier = member_carrier(
         server,
         actor=ACTOR,
         session_ref=THREAD_ID,
-        cwd=Path("/tmp/codex-pr1"),
-        command=["codex", "--remote"],
         daemon_request=batch_route(daemon_request),
         state_path=tmp_path / "carrier.sqlite3",
         poll_seconds=0.01,
@@ -185,7 +181,7 @@ def test_codex_interactive_carrier_acks_event_intent(tmp_path: Path) -> None:
     class FakeServer:
         pid = 123
 
-        def start_turn(self, prompt: str) -> str:
+        def start_turn(self, prompt: str, **_: object) -> str:
             return "turn-1"
 
         def read_turn(self, turn_id: str) -> dict[str, object]:
@@ -219,8 +215,6 @@ def test_codex_interactive_carrier_acks_event_intent(tmp_path: Path) -> None:
         hinted = _hint(method, params)
         if hinted is not None:
             return hinted
-        if method in {"session.refresh", "session.heartbeat"}:
-            return {"ok": True}
         if method == "message.pending.list":
             if params.get("fetched") is True:
                 fetched = True
@@ -231,12 +225,10 @@ def test_codex_interactive_carrier_acks_event_intent(tmp_path: Path) -> None:
             return {"ok": True, "acknowledged": True}
         raise AssertionError(method)
 
-    carrier = codex.CodexInteractiveCarrier(
+    carrier = member_carrier(
         FakeServer(),
         actor=ACTOR,
         session_ref=THREAD_ID,
-        cwd=Path("/tmp/codex-pr1"),
-        command=["codex", "--remote"],
         daemon_request=batch_route(daemon_request),
         state_path=tmp_path / "carrier.sqlite3",
         poll_seconds=0.01,
@@ -250,64 +242,50 @@ def test_codex_interactive_carrier_acks_event_intent(tmp_path: Path) -> None:
     assert completions == [
         (
             "message.ack",
-            {"actor": ACTOR, "sessionRef": THREAD_ID, "messageId": "m-event"},
+            {"messageId": "m-event"},
         )
     ]
 
 
-def test_codex_interactive_carrier_reregisters_after_stale_session(
+def test_codex_interactive_carrier_rebinds_after_stale_session(
     tmp_path: Path,
 ) -> None:
+    """A STALE_SESSION list answer makes the member carrier hello again, then list."""
+
     class FakeServer:
         pid = 123
 
-    calls: list[tuple[str, dict[str, object]]] = []
+    calls: list[str] = []
+    reports = MemberReports()
     first_poll = True
 
     def daemon_request(method: str, params: dict[str, object]) -> dict[str, object]:
         nonlocal first_poll
-        hinted = _hint(method, params)
-        if hinted is not None:
-            return hinted
-        calls.append((method, params))
-        if method in {"session.refresh", "session.heartbeat"}:
-            return {"ok": True}
+        calls.append(method)
         if method == "message.pending.list" and first_poll:
             first_poll = False
             raise RuntimeError("STALE_SESSION: daemon generation changed")
-        if method == "session.register":
-            return {"ok": True, "registered": True}
         if method == "message.pending.list":
             return {"messages": []}
         raise AssertionError(method)
 
-    carrier = codex.CodexInteractiveCarrier(
+    carrier = member_carrier(
         FakeServer(),
         actor=ACTOR,
         session_ref=THREAD_ID,
-        cwd=Path("/tmp/codex-pr1"),
-        command=["codex", "--remote"],
         daemon_request=batch_route(daemon_request),
         state_path=tmp_path / "carrier.sqlite3",
-        process_pid=123,
-        process_identity="proc-starttime:77",
+        reports=reports,
         poll_seconds=0.01,
     )
     carrier.start()
     deadline = time.monotonic() + 2.0
-    while time.monotonic() < deadline and not any(
-        method == "session.register" for method, _params in calls
-    ):
+    while time.monotonic() < deadline and calls.count("message.pending.list") < 2:
         time.sleep(0.01)
     carrier.stop()
-    assert [method for method, _params in calls[:3]] == [
-        "session.refresh",
-        "message.pending.list",
-        "session.register",
-    ]
-    registration = calls[2][1]
-    assert registration["processPid"] == 123
-    assert registration["processIdentity"] == "proc-starttime:77"
+    hellos = [n for n, m in enumerate(reports.methods()) if m == "agent.member.carrier.hello"]
+    assert len(hellos) >= 3
+    assert calls.count("message.pending.list") >= 2
 
 
 # M4 hard-gate aliases keep the shared carrier behaviors visible in the Jev
@@ -350,7 +328,7 @@ def test_m4_codex_interactive_barrier_peak_is_one_before_first_turn_releases(
     class FakeServer:
         pid = 123
 
-        def start_turn(self, prompt: str) -> str:
+        def start_turn(self, prompt: str, **_: object) -> str:
             nonlocal active, peak
             with lock:
                 active += 1
@@ -384,8 +362,6 @@ def test_m4_codex_interactive_barrier_peak_is_one_before_first_turn_releases(
         hinted = _hint(method, params)
         if hinted is not None:
             return hinted
-        if method in {"session.refresh", "session.heartbeat"}:
-            return {"ok": True}
         if method == "message.pending.list":
             replied = {item["messageId"] for item in replies}
             return {"messages": [item for item in messages if item["messageId"] not in replied]}
@@ -394,12 +370,10 @@ def test_m4_codex_interactive_barrier_peak_is_one_before_first_turn_releases(
             return {"ok": True, "acknowledged": True}
         raise AssertionError(method)
 
-    carrier = codex.CodexInteractiveCarrier(
+    carrier = member_carrier(
         FakeServer(),
         actor=ACTOR,
         session_ref=THREAD_ID,
-        cwd=tmp_path,
-        command=["codex"],
         daemon_request=batch_route(daemon_request),
         state_path=tmp_path / "carrier.sqlite3",
         poll_seconds=0.01,

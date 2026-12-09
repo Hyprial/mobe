@@ -4,6 +4,14 @@ The fake speaks the real transport (RFC 6455 over ``unix://``) so tests exercise
 the production connection, request and notification paths. It is a protocol
 fixture, never a model: it answers app-server RPC and sends notifications when a
 test asks it to.
+
+Decisions (S9): the Codex carrier runs in member mode only, so every carrier
+test builds it through ``member_carrier`` with two doubles.
+``MemberReports`` stands in for the member relay where its own semantics are
+not under test (the pattern of ``tests/daemon/channels/member_rig.py``): it
+records each private report and answers from a script or from defaults.
+``SubmissionPort`` stands in for the bound inbox submission ledger; ``seed``
+writes the ledger row a restarted carrier needs to keep a cached delivery.
 """
 from __future__ import annotations
 
@@ -17,10 +25,13 @@ from pathlib import Path
 import websockets
 from websockets.exceptions import ConnectionClosed
 
+from mobe.core.edge.adapters.harness.codex import carrier as adapter
 from mobe.core.edge.adapters.harness.codex.transport import open_app_server_connection
+from mobe.core.runtime.harness import MemberCarrierBinding
 
 THREAD_ID = "thread-whole-terminal"
 ACTOR = "agent:op:node-1:codex-whole-terminal"
+HELLO = "agent.member.carrier.hello"
 
 
 class FakeAppServer:
@@ -233,14 +244,6 @@ class RecordingDaemon:
     def request(self, method: str, params: dict[str, object]) -> dict[str, object]:
         with self._lock:
             self.calls.append((method, dict(params)))
-        if method == "session.refresh":
-            return {"ok": True, "sessionRef": params.get("sessionRef")}
-        if method == "session.heartbeat":
-            return {"ok": True}
-        if method == "session.turn.started":
-            return {"ok": True, "startedAtMs": 1}
-        if method == "session.turn.ended":
-            return {"ok": True, "turnCount": 1}
         if method == "message.pending.list":
             return {"ok": True, "messages": self.pending_rows()}
         if method == "message.pending.batch":
@@ -265,15 +268,6 @@ class RecordingDaemon:
                     "spillSha256": None,
                 },
             }
-        if method == "message.pending.wait":
-            hold_ms = params.get("holdMs")
-            deadline = time.monotonic() + min(
-                0.2, (float(hold_ms) / 1000.0) if isinstance(hold_ms, (int, float)) else 0.2
-            )
-            while time.monotonic() < deadline and not self.pending_rows():
-                time.sleep(0.01)
-            rows = self.pending_rows()
-            return {"ok": True, "messages": rows, "held": True, "changed": bool(rows)}
         if method == "message.settle_hint":
             return {"ok": True, "hint": "ack", "pending": False}
         if method == "message.ack":
@@ -325,3 +319,104 @@ def carrier_app_server(socket_path: Path, *, cwd: Path, external: bool = False):
     server._discovered_thread_id = THREAD_ID
     return server
 
+
+class MemberReports:
+    """Record a member carrier's private reports and answer them.
+
+    ``script[method]`` (full ``agent.member.*`` name) may be an exception to
+    raise, a callable taking the params, or a dict answer; otherwise the
+    handshake is ready at ``epoch`` and every turn report is applied.
+    """
+
+    def __init__(self, epoch: str = "epoch-1") -> None:
+        self.epoch = epoch
+        self.script: dict[str, object] = {}
+        self.calls: list[tuple[str, dict[str, object]]] = []
+        self._lock = threading.Lock()
+
+    def __call__(self, method: str, params: dict[str, object]) -> dict[str, object]:
+        with self._lock:
+            self.calls.append((method, dict(params)))
+        answer = self.script.get(method)
+        if isinstance(answer, BaseException):
+            raise answer
+        if callable(answer):
+            return answer(params)
+        if answer is not None:
+            return dict(answer)
+        if method == HELLO:
+            return {"ok": True, "ready": True, "daemonEpoch": self.epoch}
+        return {"ok": True, "applied": True}
+
+    def of(self, phase: str) -> list[dict[str, object]]:
+        """Params of every ``agent.member.turn.<phase>`` report, in order."""
+
+        with self._lock:
+            return [p for m, p in self.calls if m == f"agent.member.turn.{phase}"]
+
+    def methods(self) -> list[str]:
+        with self._lock:
+            return [m for m, _ in self.calls]
+
+
+class SubmissionPort:
+    def __init__(self, launch='launch-a'):
+        self.launch = launch
+        self.rows = {}
+        self.lock = threading.Lock()
+        self.confirmations = []
+
+    def seed(self, delivery_id, message_ids, cursor, *, state='confirmed', attempt=1, turn_id=None):
+        with self.lock:
+            self.rows[delivery_id] = dict(seq=len(self.rows) + 1, deliveryId=delivery_id, launchId=self.launch,
+                                          messageIds=list(message_ids), batchCursor=cursor, attempt=attempt,
+                                          state=state, turnId=turn_id)
+
+    def reserve(self, delivery_id, message_ids, cursor, *, expected_attempt=0):
+        assert delivery_id == message_ids[0] and cursor
+        with self.lock:
+            row = self.rows.get(delivery_id)
+            if row is None:
+                assert expected_attempt == 0
+                assert not any(set(message_ids).intersection(r['messageIds']) for r in self.rows.values())
+                row = self.rows[delivery_id] = dict(seq=len(self.rows) + 1, deliveryId=delivery_id,
+                    launchId=self.launch, messageIds=list(message_ids), batchCursor=cursor, attempt=0)
+            elif (row['state'] != 'retry_authorized' or row['attempt'] != expected_attempt
+                  or row['messageIds'] != list(message_ids) or row['batchCursor'] != cursor):
+                return {'reserved': False, 'attempt': None}
+            row.update(state='unknown', attempt=expected_attempt + 1, turnId=None)
+            return {'reserved': True, 'attempt': row['attempt']}
+
+    def confirm(self, delivery_id, attempt, turn_id):
+        with self.lock:
+            row = self.rows[delivery_id]
+            self.confirmations.append((delivery_id, attempt, turn_id))
+            if row['state'] != 'unknown' or row['attempt'] != attempt:
+                return False
+            row.update(state='confirmed', turnId=turn_id)
+            return True
+
+    def deliveries(self, *, after=0, limit=100):
+        with self.lock:
+            return [dict(r) for r in self.rows.values() if r.get('member', 'primary') == 'primary' and r['seq'] > after][:limit]
+
+    def worker_params(self, method, params):
+        if method == 'message.pending.batch':
+            assert not params or set(params) == {'cursor'}
+            with self.lock:
+                if not params and self.rows:
+                    return {'afterCursor': next(reversed(self.rows.values()))['batchCursor']}
+        return params
+
+
+def member_carrier(server, *, daemon_request, state_path, actor=ACTOR, session_ref=THREAD_ID,
+                   reports=None, port=None, **kwargs):
+    """A carrier bound to ``reports`` and ``port`` (fresh doubles when omitted)."""
+
+    port = SubmissionPort() if port is None else port
+    binding = MemberCarrierBinding(actor, 'primary', port.launch, session_ref, 4242, 'birth')
+    return adapter.CodexInteractiveCarrier(
+        server, actor=actor, session_ref=session_ref, daemon_request=daemon_request, state_path=state_path,
+        member_channel=adapter.MemberTurnChannel(binding, MemberReports() if reports is None else reports, server),
+        member_submissions=adapter.MemberSubmissions(port, binding), **kwargs,
+    )

@@ -172,6 +172,7 @@ type Engine struct {
 	controlPairs         map[net.Conn]struct{}
 	MembershipChanged    membership.Changed
 	AdmissionDescription membership.AdmissionDescriptionProvider
+	MemberAdmit          membership.MemberAdmitProvider
 	OrgLeaveNotice       func(spaceID string)
 
 	serviceDialStartedForTest func(string)

@@ -53,7 +53,7 @@ def test_false_running_requires_positive_exit_evidence(case):
 def test_quarantine_is_visible_without_crashed_read(tmp_path, read_method, actor_host):
     port = SimpleNamespace()
     coordinator = LifecycleCoordinator(
-        tmp_path / "lifecycle.sqlite3", LifecyclePorts(port, port, port, port),
+        tmp_path / "lifecycle.sqlite3", LifecyclePorts(port, port, port),
         CorrelationEventRouter(), observation_host_id="test-host",
         actor_host=actor_host,
     )

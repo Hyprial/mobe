@@ -245,7 +245,13 @@ export class InboxWatch {
       outcome instanceof Rejected &&
       outcome.code === "STALE_SESSION" &&
       this.refreshOwedState;
-    if (!refreshingStaleRead && this.terminal(outcome)) return null;
+    const staleRegister =
+      action instanceof Register &&
+      outcome instanceof Rejected &&
+      outcome.code === STALE_SESSION;
+    if (!(refreshingStaleRead || staleRegister) && this.terminal(outcome)) {
+      return null;
+    }
     if (action instanceof Register) {
       this.registerDone(outcome, nowMs);
     } else if (action instanceof Refresh) {

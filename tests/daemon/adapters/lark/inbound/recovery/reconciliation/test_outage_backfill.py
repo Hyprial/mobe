@@ -4,9 +4,12 @@ from concurrent.futures import ThreadPoolExecutor
 import threading
 import time
 
-from mobe.core.edge.adapters.platform.lark import LarkHistoryBatch
+import pytest
+
+from mobe.core.edge.adapters.platform.lark import HarnessDelivery, LarkHistoryBatch
 
 from mobe.core.edge.adapters.platform.lark import LarkAdapter, LarkStateStore
+from mobe.core.edge.adapters.platform.lark.outbound.sdk_base import LarkApiError
 from mobe.kernel import Logger
 
 from ..support import NOW_MS, actor as actor, inbound_message, make_adapter
@@ -61,6 +64,51 @@ def test_live_event_cannot_overtake_cold_start_backfill(tmp_path, actor, actor_h
         assert [r.message_id for r in harness.requests] == [
             "before", "first", "second", "third", "live"
         ]
+    finally:
+        adapter.close()
+
+
+@pytest.mark.parametrize("history_code", [None, 230027], ids=["readable", "scope-denied"])
+def test_group_reply_survives_restart_with_optional_history_scope(
+    tmp_path, actor, actor_host, monkeypatch, history_code,
+):
+    before = NOW_MS - 60_000
+    adapter, lark, harness, routes = make_adapter(
+        tmp_path, actor, utcnow=lambda: datetime.fromtimestamp(before / 1000, UTC),
+        actor_host=actor_host,
+    )
+    monkeypatch.setattr(lark, "bot_open_id", lambda: "ou_bot", raising=False)
+    initial = inbound_message("om_seed", chat_type="group", create_time=str(before))
+    seed = adapter.handle_inbound(replace(initial, mention_open_ids=("ou_bot",)))
+    assert seed.status == "forwarded"
+    assert seed.harness_message_id is not None
+    reply = adapter.handle_delivery(HarnessDelivery(
+        delivery_id="delivery_reply", message_id="reply", reply_to=seed.harness_message_id,
+        from_actor=actor, text="agent reply",
+    ))
+    assert reply.status == "accepted"
+    assert reply.native_message_id is not None
+
+    if history_code is not None:
+        lark.history_errors[initial.chat_id] = LarkApiError(
+            "list chat messages", history_code, "permission denied",
+        )
+    adapter = restart(adapter, lark, harness, routes, NOW_MS, actor_host=actor_host)
+    follow_up = inbound_message("om_follow_up", chat_type="group", create_time=str(NOW_MS))
+    try:
+        outcome = adapter.handle_inbound(replace(follow_up, reply_to=reply.native_message_id))
+
+        assert outcome.ack_error is None
+        assert outcome.status == "forwarded"
+        assert [request.message_id for request in harness.requests] == [
+            initial.message_id, follow_up.message_id,
+        ]
+        assert harness.requests[-1].to == actor
+        assert [call[0] for call in lark.list_calls] == [initial.chat_id]
+        assert adapter.dead_letters() == ()
+        if history_code is not None:
+            assert adapter._state.chat_reconciled_ms(initial.chat_id) is None
+            assert adapter._state.chat_observed_ms(initial.chat_id) == before
     finally:
         adapter.close()
 

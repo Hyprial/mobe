@@ -2,7 +2,13 @@
 
 The carrier package owns settlement and turn reporting only.  Model-facing
 text is the shared ``inbox-batch-v1`` renderer (``daemon.impl.inbox.batch``),
-so this module pins where that authority lives and the two turn IPC methods.
+so this module pins where that authority lives.
+
+Decision (S9): the ``session.turn.started``/``ended`` IPC methods and their
+``IPC_SESSION_TURN_*`` names were removed, and with them the check that the
+router counts them.  ``CarrierPort`` still declares ``turn_started`` and
+``turn_ended``, so the ``_Port`` double keeps them.  The settle-hint parity
+case reaches the IPC handler as a daemon-launched member.
 """
 
 from __future__ import annotations
@@ -11,8 +17,6 @@ import json
 from pathlib import Path
 
 from mobe.core.runtime.harness.carrier.contract import (
-    IPC_SESSION_TURN_ENDED,
-    IPC_SESSION_TURN_STARTED,
     CarrierPort,
     IpcCarrierPort,
     SettleOutcome,
@@ -28,7 +32,6 @@ from mobe.core.domain.messaging.inbox.batch import (
     render_scalar_summary,
 )
 from mobe.core.domain.messaging.inbox.contracts.settlement import settle_hint_for
-from mobe.core.edge.api.ipc.router import _IPC_STATS_METHODS
 from tests.daemon.application.transport.channel.support import (
     _close_application_domains as _close_application_domains,
 )
@@ -144,12 +147,12 @@ def test_settle_hint_for_matches_ipc_handler(tmp_path: Path) -> None:
     from tests.daemon.application.transport.channel.support import (
         durable_application,
         official_address,
-        register_actor,
+        register_member,
     )
 
     def run(root: Path) -> None:
         app = durable_application(root)
-        register_actor(app, "reader")
+        register_member(app, "reader")
         reader = official_address(app, "reader")
 
         def seed(message_id: str, intent: str, *, recipient: str = reader) -> None:
@@ -229,11 +232,6 @@ def test_carrier_port_has_no_reply_member() -> None:
     members = {name for name in dir(CarrierPort) if not name.startswith("_")}
     assert members == {"settle_hint", "ack", "turn_started", "turn_ended"}
     assert [name for name in dir(IpcCarrierPort) if "reply" in name.lower()] == []
-
-
-def test_turn_ipc_names_match_router() -> None:
-    assert IPC_SESSION_TURN_STARTED in _IPC_STATS_METHODS
-    assert IPC_SESSION_TURN_ENDED in _IPC_STATS_METHODS
 
 
 def test_harness_result_defaults_to_done_for_streaming_and_turn_carriers() -> None:

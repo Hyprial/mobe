@@ -67,14 +67,14 @@ def test_org_invite_join_uses_public_lifecycle_and_stdin_only(monkeypatch):
     runner = load_runner()
     space = "fixture-space"
     name = "group-e2e001-fixture"
-    invite = "mobe://join#v2.EPHEMERAL_TEST_TOKEN"
+    invite = "mobe://join#v3.EPHEMERAL_TEST_TOKEN"
     actor = f"agent:e2e:{runner.NODES[1]}:a.aaaaaaaaaaaaaaaaaaaaaaaaaa"
     monkeypatch.setattr(runner, "_ORG_NAMES", {space: name}, raising=False)
     calls = []
 
     def command(node, *args, **kwargs):
         calls.append((node, args))
-        if args == ("org", "invite", name, "--user", "e2e"):
+        if args == ("org", "invite", name):
             return {"ok": True, "link": invite}
         if args == ("ps",):
             return {"daemon": {"owner": "e2e"}}

@@ -1,7 +1,7 @@
-"""G0 goldens for the ``session.*``, ``routine.*`` and PAC/workflow methods.
+"""G0 goldens for the ``routine.*``, agent and PAC/workflow methods.
 
-These are the control-plane methods phase A touches outside ``message.*``:
-S3 registers agents as cells next to session registration.
+These are the control-plane methods phase A touches outside ``message.*``.
+The legacy ``session.*`` scenario left with those methods (S9).
 
 ``agents`` and ``workflows`` record the daemon without routine or workflow
 services. Agent creation succeeds, and workflow requests report
@@ -75,70 +75,6 @@ def _workflow(owner: str) -> str:
             "nodes": [{"id": "work", "owner": owner, "task": "work", "role": "review"}],
         }
     )
-
-
-def _register_legacy_sessions(daemon: GoldenDaemon, register: dict[str, object]) -> None:
-    """Register the legacy interactive sessions ``scenario_sessions`` drives.
-
-    The golden daemon brings its agents online as members.  The ``session.*``
-    methods this scenario records still act on persisted interactive
-    sessions, so it registers them itself with the payload the fixture used
-    before, until those methods and this golden are deleted.
-    """
-
-    for name, session_ref in SESSIONS.items():
-        daemon.app.handle("session.register", {"actor": name, "sessionRef": session_ref, **register})
-
-
-def scenario_sessions(daemon: GoldenDaemon) -> Golden:
-    golden = daemon.golden(GROUP, "sessions")
-    alpha = {"actor": "alpha", "sessionRef": SESSIONS["alpha"]}
-    register = {"cwd": str(daemon.root / "work"), "command": ["golden-carrier"],
-                "source": "claude-channel", "runtime": "claude_interactive"}
-    _register_legacy_sessions(daemon, register)
-    golden.call("session.heartbeat", alpha)
-    golden.call("session.refresh", alpha)
-    golden.call("session.turn.started", {**alpha, "reportId": "turn-1"})
-    golden.call("session.turn.ended", {**alpha, "reportIds": ["turn-1"]})
-    golden.call(
-        "session.turn.refresh",
-        {**alpha, "schemaVersion": 1, "producerEpoch": "producer-1", "seq": 1,
-         "openRuns": [{"reportId": "run-1", "phase": "executing", "elapsedMs": 10}],
-         "capabilities": {"wholeSessionTurns": True, "preparation": False,
-                          "permissionWait": False, "producerActivity": False}},
-    )
-    golden.call(
-        "session.turn.refresh",
-        {**alpha, "schemaVersion": 1, "producerEpoch": "producer-1", "seq": 2,
-         "daemonEpoch": daemon.app.epoch, "openRuns": [],
-         "capabilities": {"wholeSessionTurns": True, "preparation": False,
-                          "permissionWait": False, "producerActivity": False}},
-        label="current-epoch",
-    )
-    golden.call("session.turn.refresh", {**alpha, "schemaVersion": 2}, label="schema")
-    golden.call("session.turn.started", {**alpha}, label="missing-report-id")
-    golden.call("session.heartbeat", {"actor": "alpha", "sessionRef": "session-bogus"},
-                label="stale")
-    golden.call("session.register", {"actor": "alpha", "sessionRef": SESSIONS["alpha"],
-                                     **register}, label="same-session")
-    golden.call("session.register", {"actor": "alpha", "sessionRef": "session-alpha-2",
-                                     **register}, label="supersede")
-    golden.call("session.heartbeat", alpha, label="superseded")
-    golden.call("session.register_guarded", {"actor": "alpha", "sessionRef": SESSIONS["alpha"],
-                                             **register}, label="guarded-reclaim")
-    golden.call("session.register_guarded", {"actor": "delta", "sessionRef": "session-delta",
-                                             **register}, label="guarded-unknown-agent")
-    golden.call("session.unregister", {"actor": "beta", "sessionRef": SESSIONS["beta"]})
-    golden.call("session.heartbeat", {"actor": "beta", "sessionRef": SESSIONS["beta"]},
-                label="after-unregister")
-    golden.call("session.unregister", {"actor": "beta", "sessionRef": SESSIONS["beta"]},
-                label="repeat")
-    golden.call("session.register", {"actor": "gamma"}, label="missing-fields")
-    golden.call("session.register_guarded", {"actor": "beta", "sessionRef": "session-beta-2",
-                                             **register}, label="guarded-after-unregister")
-    golden.call("session.heartbeat", {"actor": "beta", "sessionRef": "session-beta-2"},
-                label="after-guarded-register")
-    return golden
 
 
 def _enable_routines(daemon: GoldenDaemon) -> None:
@@ -409,7 +345,6 @@ def scenario_agents(daemon: GoldenDaemon) -> Golden:
 
 
 SCENARIOS: dict[str, tuple[dict[str, bool], Callable[[GoldenDaemon], Golden]]] = {
-    "sessions": ({}, scenario_sessions),
     "routines": ({}, scenario_routines),
     "workflows": ({}, scenario_workflows),
     "workflows-live": ({"bound_owner": True}, scenario_workflows_live),

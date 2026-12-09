@@ -70,10 +70,8 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 # no directory, wildcard or whole-file allowance (owner approval ccaf6019).
 _ADAPTER_PROVIDER_LINES: tuple[tuple[str, str], ...] = (
     ('src/mobe/core/edge/adapters/platform/lark/runtime/runtime.py', '        names = tuple(sorted(spec.name for spec in specs if spec.provider == "lark"))'),
-    ('src/mobe/core/edge/adapters/platform/spec.py', 'def is_adapter_provider(value: object) -> bool:'),
-    ('src/mobe/core/edge/adapters/platform/spec.py', '    provider: str'),
-    ('src/mobe/core/edge/adapters/platform/spec.py', '        if not is_adapter_provider(self.provider):'),
-    ('src/mobe/core/edge/adapters/platform/spec.py', '            raise DesiredStateError("adapter has an unsupported provider")'),
+    ('src/mobe/core/edge/adapters/platform/spec.py', '    is_adapter_provider,'),
+    ('src/mobe/core/edge/adapters/platform/spec.py', '    "is_adapter_provider",'),
     ('src/mobe/core/edge/adapters/platform/storage.py', '    provider TEXT NOT NULL,'),
     ('src/mobe/core/edge/adapters/platform/storage.py', '        for row in db.execute("SELECT provider,name,status,legacy_launch_json FROM adapters ORDER BY rowid")'),
     ('src/mobe/core/edge/adapters/platform/storage.py', '        "INSERT INTO adapters(provider,name,status,legacy_launch_json) VALUES(?,?,?,?)",'),

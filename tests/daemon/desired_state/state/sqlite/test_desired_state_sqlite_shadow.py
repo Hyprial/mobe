@@ -1,4 +1,4 @@
-'Reconciliation between the desired-state SQLite rows and the document.\n\nStep U0a-1 established the invariant "after the same operation, SQLite\ncontent matches the committed document".  Under U0a-2 (Allen\'s ruling)\nSQLite is the only storage, so the independently-derived side of these\ncomparisons is the committed document itself: the expected rows are built\nHERE, field by field, from ``store.load().to_json()`` -- never through the\nshadow\'s row mapping.  The division of labor with\n``tests/daemon/desired_state/state/sqlite/test_desired_state_sqlite_roundtrip.py``: that file pins the\ndocument-level equivalence (read_document vs the committed serialization,\nplus mutation evidence); this file pins row-level reconciliation (a\nmutated INSERT path lands wrong rows here even when the document round-\ntrips).\n'
+'Reconciliation between the desired-state SQLite rows and the document.\n\nStep U0a-1 established the invariant "after the same operation, SQLite\ncontent matches the committed document".  Under U0a-2 (Allen\'s ruling)\nSQLite is the only storage, so the independently-derived side of these\ncomparisons is the committed document itself: the expected rows are built\nHERE, field by field, from ``store.load().to_json()`` -- never through the\nshadow\'s row mapping.  The division of labor with\n``tests/daemon/desired_state/state/sqlite/test_desired_state_sqlite_roundtrip.py``: that file pins the\ndocument-level equivalence (read_document vs the committed serialization,\nplus mutation evidence); this file pins row-level reconciliation (a\nmutated INSERT path lands wrong rows here even when the document round-\ntrips).\n\nS9 layer F3 (2026-12-09) deleted the interactive session and pending\nsession-effect tables: their expected rows, fixtures, and the process\ncolumn migration test are gone.  Dropping the tables from a pre-S9 home is\npinned in ``test_retired_interactive_tables.py``.\n'
 
 from __future__ import annotations
 
@@ -12,8 +12,6 @@ import pytest
 from mobe.core.runtime.agent.desired_state import (
     DesiredState,
     DesiredStateStore,
-    InteractiveSession,
-    PendingSessionAgentEffect,
 )
 
 from mobe.kernel import DesiredStateError, HarnessLaunchSpec
@@ -31,45 +29,6 @@ def _json_text(value: object) -> str:
     return json.dumps(value, **_JSON_TEXT)
 
 
-def test_legacy_interactive_rows_gain_process_columns_without_a_verdict(
-    tmp_path: Path,
-) -> None:
-    path = tmp_path / "desired-state.json"
-    store = DesiredStateStore(path)
-    store.save(
-        DesiredState(
-            interactive_sessions=(
-                InteractiveSession(
-                    actor="agent:owner:node:legacy",
-                    cwd=str(tmp_path),
-                    command=("codex", "--remote"),
-                    source="codex-app-server",
-                    session_ref="legacy-session",
-                ),
-            )
-        )
-    )
-    database = tmp_path / "lifecycle-operations.sqlite3"
-    with sqlite3.connect(database) as connection:
-        connection.execute("ALTER TABLE interactive_sessions DROP COLUMN process_pid")
-        connection.execute(
-            "ALTER TABLE interactive_sessions DROP COLUMN process_identity"
-        )
-
-    shadow = DesiredStateSqliteShadow(database)
-    shadow.migrate_interactive_process_identity()
-
-    with sqlite3.connect(database) as connection:
-        columns = {
-            str(row[1])
-            for row in connection.execute("PRAGMA table_info(interactive_sessions)")
-        }
-    session = store.load().interactive_sessions[0]
-    assert {"process_pid", "process_identity"}.issubset(columns)
-    assert session.process_pid is None
-    assert session.process_identity is None
-
-
 _TABLE_KEY: dict[str, tuple[str, ...]] = {
     "model_bindings": ("agent_id", "member_id"),
     "model_binding_operations": ("agent_id", "member_id", "operation_id"),
@@ -79,8 +38,6 @@ _TABLE_KEY: dict[str, tuple[str, ...]] = {
     "harnesses": ("harness", "name", "member"),
     "adapters": ("name",),
     "adapter_model_backup": ("id",),
-    "interactive_sessions": ("actor",),
-    "pending_session_agent_effects": ("effect_id",),
     "lifecycle_resources": ("domain", "resource_key"),
     "lifecycle_receipts": ("domain", "attempt_token"),
     "deprecated_shared_channels": ("channel",),
@@ -162,39 +119,6 @@ def _expected_tables(state: DesiredState) -> dict[str, list[dict[str, Any]]]:
                 "model_binding_json": _json_text(dict(item.model_binding)) if item.model_binding is not None else None,
             }
             for item in state.harnesses
-        ],
-        "interactive_sessions": [
-            {
-                "actor": item.actor,
-                "cwd": item.cwd,
-                "command_json": _json_text(list(item.command)),
-                "source": item.source,
-                "session_ref": item.session_ref,
-                "runtime": item.runtime,
-                "channel_confirmed": int(item.channel_confirmed),
-                "channel_build_version": item.channel_build_version,
-                "channel_protocol_version": item.channel_protocol_version,
-                "owner_fence": (
-                    None if item.owner_fence is None else int(item.owner_fence)
-                ),
-                "channel_lease_digest": item.channel_lease_digest,
-                "tmux_session": item.tmux_session,
-                "process_pid": item.process_pid,
-                "process_identity": item.process_identity,
-            }
-            for item in state.interactive_sessions
-        ],
-        "pending_session_agent_effects": [
-            {
-                "effect_id": item.effect_id,
-                "correlation_id": item.correlation_id,
-                "operation": item.operation,
-                "actor": item.actor,
-                "harness": item.harness,
-                "runtime": item.runtime,
-                "session_id": item.session_id,
-            }
-            for item in state.pending_session_agent_effects
         ],
         "lifecycle_resources": [
             {
@@ -328,37 +252,6 @@ def _populate(store: DesiredStateStore) -> str:
             model="gpt-5.2",
         )
     )
-    store.register_interactive(
-        InteractiveSession(
-            actor="actor-1",
-            cwd="/tmp/actor-1",
-            command=("pi", "--repl"),
-            source="codex-app-server",
-            session_ref="sess-abc",
-            runtime="pi_repl",
-            channel_confirmed=True,
-            channel_build_version="0.4.4",
-            channel_protocol_version=3,
-            owner_fence=True,
-            channel_lease_digest="a" * 64,
-            tmux_session="actor-1",
-            process_pid=4321,
-            process_identity="proc-starttime:99",
-        )
-    )
-    store.record_session_agent_effects(
-        (
-            PendingSessionAgentEffect(
-                effect_id="effect-1",
-                correlation_id="corr-e1",
-                operation="bind",
-                actor="actor-1",
-                harness="codex",
-                runtime="pi_worker",
-                session_id="worker-1",
-            ),
-        )
-    )
     provenance, _completed = store.apply_harness_lifecycle(
         LifecycleMutationRequest(
             correlation_id="corr-h1",
@@ -407,9 +300,7 @@ def test_sqlite_shadow_tracks_updates_and_deletes(tmp_path: Path) -> None:
     store = DesiredStateStore(path)
     _populate(store)
 
-    store.unregister_interactive("actor-1")
     store.remove_harness("codex", "worker-1")
-    assert store.complete_session_agent_effect("effect-1")
     receipt = store.harness_lifecycle_receipt("attempt-h1")
     assert receipt is not None
     assert store.retire_lifecycle_receipt(

@@ -108,7 +108,12 @@ mod mobile_entry {
         }
     }
 
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_os = "ios")]
+    fn android_log_info(message: &str) {
+        eprintln!("MobeMobileShell: {message}");
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn android_log_info(_message: &str) {}
 
     fn shell_state_label(state: &ShellState) -> (&'static str, usize) {

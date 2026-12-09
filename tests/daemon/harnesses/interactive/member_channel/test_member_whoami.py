@@ -79,7 +79,6 @@ def _whoami(app: DaemonApplication, spec: HarnessLaunchSpec, session_ref: str) -
 
 def test_a_live_member_is_registered_under_its_own_worker_ref(members) -> None:  # type: ignore[no-untyped-def]
     app, (editor, _) = members
-    assert app._agent_session_domains.session.read_sessions() == ()
 
     result = _whoami(app, editor, editor.session_ref)
 

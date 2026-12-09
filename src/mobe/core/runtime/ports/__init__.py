@@ -1,6 +1,12 @@
 """Public runtime ports."""
 
 from .interface import (
+    ADAPTER_PROVIDERS,
+    DEFAULT_ADAPTER_PROVIDER,
+    AdapterSpec,
+    is_adapter_platform,
+    is_adapter_provider,
+    split_legacy_launch_rows,
     MemberTerminalKey,
     ObservedTerminal,
     TerminalEvidence,
@@ -119,6 +125,12 @@ from .interface import (
 )
 
 __all__ = [
+    "ADAPTER_PROVIDERS",
+    "DEFAULT_ADAPTER_PROVIDER",
+    "AdapterSpec",
+    "is_adapter_platform",
+    "is_adapter_provider",
+    "split_legacy_launch_rows",
     "MemberTerminalKey",
     "ObservedTerminal",
     "TerminalEvidence",

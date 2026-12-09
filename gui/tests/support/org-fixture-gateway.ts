@@ -168,7 +168,7 @@ export function createFixtureGateway(
 
     async createInvite(orgId, account) {
       await wait(2);
-      if (account.includes('fail')) {
+      if (account?.includes('fail')) {
         return { kind: 'failed', message: '邀请服务没有响应，请稍后重试' };
       }
       seq += 1;

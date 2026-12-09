@@ -75,6 +75,7 @@ class FakeHcServer:
         version: str = "0.1.22",
         generation: int = 1,
         holders: Sequence[Mapping[str, Any]] | None = None,
+        server_pid: int = 42000,
         error_code: int = -32603,
         heartbeat_interval: float | None = None,
         initial_subscription_event: Mapping[str, Any] | None = None,
@@ -93,6 +94,7 @@ class FakeHcServer:
         self.terminal_run_events = tuple(terminal_run_events or ())
         self._core = {"id": "fake-core-id", "name": "fake-core"}
         self._holders = [dict(holder) for holder in holders or ()]
+        self.server_pid = server_pid
         self._listener = listen_local_ipc(self.endpoint)
         self._stop = threading.Event()
         self._lock = threading.RLock()
@@ -468,7 +470,7 @@ class FakeHcServer:
                 "core": dict(self._core),
                 "version": self.version,
                 "generation": self.generation,
-                "pid": 42000,
+                "pid": self.server_pid,
                 "uptime_ms": 1000,
                 "holder": None,
                 "holders": [dict(holder) for holder in self._holders],

@@ -6,6 +6,14 @@ forward 基线见同文档 [§3.3](../../docs/design/tailnet-cutover-architectur
 service-connect-v1 扩展以 [service-connect baseline-C contract](../service-connect/README.md)
 及其 `fixtures.json` 为准。
 
+## 一次性组织邀请
+
+`invite-create` 接受 `operationId`、`tailnetId`、目标目录 `spaceId` 和 `expiresAtMs`。返回的 v3 邀请最多有效一小时。子组织使用根组织的 `tailnetId` 和自己的 `spaceId`。签发时只在 authority 的 membership store 中登记邀请。
+
+兑换时，边车用认证连接上的派生公钥识别 `peer`，从签发记录读取 `spaceId`，再通过 stdio 发出 `org-member-admit`。事件携带 `requestId`、`tailnetId`、`spaceId`、`inviteId`、`owner`、`deviceId` 和 `peer`。daemon 校验目标组织后为目录写入 `rw`、为 ACL 写入 `ro`，用相同 `requestId` 回复 `org-member-admitted`。`code` 为空表示成功。等待回调期间，daemon 直接读取本地组织状态。
+
+成功后，同一设备的 authority 兑换重试可读取原收据，另一 `peer` 会收到 `INVITE_CONSUMED`。回调超时或写入结果未知时，边车保留该 `peer` 的绑定以便重启后继续。旧版邀请保留在存储中，升级操作见 [v3 迁移指南](../../docs/guides/migration-org-invite-v3.md)。
+
 ## HTTP proxy underlay (0.5.5.4)
 
 The daemon passes an immutable launch snapshot of `HTTP_PROXY`, `HTTPS_PROXY`,

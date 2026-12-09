@@ -1,7 +1,7 @@
 /**
  * 组织概览页（P3-plan §1.3、§1.6、§6.1）：真实外壳 + 产品 org 路由模块，数据经 createOrgLiveSource 与生成客户端。
  * 断言页签按数据出现、统计卡未知显示「—」、所有者才有写入口、子组织机器页签只给根组织入口、
- * 文件页签只读、邀请对话框（账号字段、短链优先、有效期）。
+ * 文件页签只读，以及旧账号邀请入口在契约过渡时隐藏。
  */
 import type { ReactNode } from 'react';
 import { act, fireEvent, renderHook, screen, waitFor, within } from '@testing-library/react';
@@ -55,21 +55,6 @@ function network(org: string) {
   };
 }
 
-const INVITE = {
-  org: 'group-acme',
-  spaceId: 'space-group-acme',
-  aclSpaceId: 'space-group-acme-acl',
-  user: 'bob',
-  link: 'join-long-link-value',
-  deepLink: 'join-deep-link-value',
-  command: 'mobe org join join-long-link-value',
-  invite: 'mobe-invite:v2:value',
-  expiresAt: '2026-12-09T10:30:00Z',
-  member: { spaceId: 'space-group-acme', user: 'bob', mode: 'ro' },
-  aclMember: { spaceId: 'space-group-acme-acl', user: 'bob', mode: 'ro' },
-  short: 'join-short-link-value',
-};
-
 function backend(overrides: Partial<Record<string, OrgHandler>> = {}) {
   return orgPortDouble((method, params) => {
     const override = overrides[method];
@@ -116,8 +101,6 @@ function backend(overrides: Partial<Record<string, OrgHandler>> = {}) {
       }
       case 'orgfs.trash':
         return { nodes: [] };
-      case 'org.invite':
-        return INVITE;
       default:
         return notServed(method);
     }
@@ -228,7 +211,7 @@ describe('organisation overview page', () => {
     expect(await within(page).findByRole('heading', { level: 1, name: 'acme' })).toBeTruthy();
     expect(within(page).getByText('OrgFS 空间 · /group-acme')).toBeTruthy();
     await within(page).findByText('bob');
-    expect(tabNames()).toEqual(['概览', '成员', '子组织', '机器', '文件', '邀请']);
+    expect(tabNames()).toEqual(['概览', '成员', '子组织', '机器', '文件']);
     expect(within(stat('成员')).getByText('2')).toBeTruthy();
     expect(within(stat('Agent')).getByText('2')).toBeTruthy();
     expect(within(stat('机器在线')).getByText('1')).toBeTruthy();
@@ -296,44 +279,15 @@ describe('organisation overview page', () => {
     expect(within(panel).queryAllByRole('button')).toHaveLength(0);
   });
 
-  it('generates an invitation for an account and shows the short link first with its expiry', async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  it('hides the retired account invite form while continuing to show the organisation', async () => {
     const port = backend();
-    await openOrg(port);
+    await openOrg(port, { page: 'org', tab: 'invites' });
     const page = shellPage();
     await within(page).findByText('bob');
-    fireEvent.click(within(page).getByRole('button', { name: '邀请成员' }));
-    expect(harnessRoute()).toEqual({ page: 'org', tab: 'invites' });
-    fireEvent.click(await within(shellPage()).findByRole('button', { name: '生成邀请链接' }));
-    const dialog = await screen.findByRole('dialog', { name: '邀请成员加入 acme' });
-    fireEvent.click(within(dialog).getByRole('button', { name: '生成邀请链接' }));
-    expect(within(dialog).getByText('请填写成员账号')).toBeTruthy();
+    expect(within(page).queryByRole('button', { name: '邀请成员' })).toBeNull();
+    expect(within(page).queryByRole('tab', { name: '邀请' })).toBeNull();
+    expect(within(page).queryByRole('button', { name: '生成邀请链接' })).toBeNull();
     expect(port.calls.some((call) => call.method === 'org.invite')).toBe(false);
-    fireEvent.change(within(dialog).getByRole('textbox', { name: '对方账号' }), { target: { value: ' bob ' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: '生成邀请链接' }));
-    const result = await screen.findByRole('dialog', { name: '邀请链接已生成' });
-    expect(port.calls).toContainEqual({ method: 'org.invite', params: { org: 'group-acme', user: 'bob' } });
-    const text = result.textContent ?? '';
-    expect(text.indexOf('join-short-link-value')).toBeGreaterThanOrEqual(0);
-    expect(text.indexOf('join-short-link-value')).toBeLessThan(text.indexOf('join-long-link-value'));
-    expect(text).toMatch(/1 小时内有效（\d{2}:\d{2} 前）/);
-    fireEvent.click(within(result).getByRole('button', { name: '复制链接' }));
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith('join-short-link-value'));
-    expect(window.location.href).not.toContain('join-');
-    expect(JSON.stringify({ ...window.localStorage })).not.toContain('join-');
-  });
-
-  it('keeps the account after a failed invitation and shows why', async () => {
-    const port = backend({ 'org.invite': (method) => { throw domainError('ORG_INVITE_DENIED', method); } });
-    await openOrg(port, { page: 'org', tab: 'invites' });
-    fireEvent.click(await within(shellPage()).findByRole('button', { name: '生成邀请链接' }));
-    const dialog = await screen.findByRole('dialog', { name: '邀请成员加入 acme' });
-    fireEvent.change(within(dialog).getByRole('textbox', { name: '对方账号' }), { target: { value: 'bob' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: '生成邀请链接' }));
-    expect(await within(dialog).findByRole('alert')).toBeTruthy();
-    expect((within(dialog).getByRole('textbox', { name: '对方账号' }) as HTMLInputElement).value).toBe('bob');
-    expect(screen.queryByRole('dialog', { name: '邀请链接已生成' })).toBeNull();
   });
 
   it('shows an empty state with join-or-create when there is no organisation', async () => {
