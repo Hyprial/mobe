@@ -190,9 +190,60 @@
   color: var(--ui-positive-ink);
 }
 
-.chat-message--highlight .chat-message__bubble {
+.chat-message--highlight .chat-message__bubble,
+.chat-message--highlight .chat-recap {
   background: var(--ui-highlight);
   transition: background 0.4s ease;
+}
+
+.chat-recap {
+  display: grid;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-3);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-recap);
+  color: var(--ui-ink-1);
+  overflow-wrap: anywhere;
+}
+
+.chat-recap--superseded {
+  background: var(--ui-surface-muted);
+  color: var(--ui-ink-3);
+}
+
+.chat-recap__head,
+.chat-recap__tags,
+.chat-recap__actions,
+.chat-recap__tag-form,
+.chat-summarize {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-2);
+}
+
+.chat-recap__head,
+.chat-recap__notice {
+  color: var(--ui-ink-3);
+  font-size: var(--ui-text-xs);
+}
+
+.chat-recap__summary {
+  line-height: var(--ui-leading-relaxed);
+  white-space: pre-wrap;
+}
+
+.chat-recap__tags .ui-chip {
+  background: var(--ui-positive-wash);
+  color: var(--ui-positive-ink);
+}
+
+.chat-recap__actions {
+  justify-content: flex-end;
+}
+
+.chat-recap__notice {
+  margin: 0;
 }
 
 .chat-stream__locate {

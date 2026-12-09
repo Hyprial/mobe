@@ -19,6 +19,7 @@
  *   a@b stays text. References are found inside the text runs left between tokens.
  */
 import type { ConversationMessage } from '../../../../state/gui-view-model';
+import type { RecapItemModel } from './recap-model';
 
 export type TextSegment =
   | { readonly kind: 'text'; readonly text: string }
@@ -47,6 +48,7 @@ export interface MessageItemModel {
   readonly delivery: DeliveryModel;
   readonly bodyNotRecorded: boolean;
   readonly replyLabel: string;
+  readonly recap?: RecapItemModel;
 }
 
 export interface TimeSeparatorModel {
@@ -67,6 +69,7 @@ export interface ChatItemsContext {
   readonly kind: 'direct' | 'group';
   readonly now: number;
   readonly peerName: string;
+  readonly recaps?: ReadonlyMap<string, RecapItemModel>;
 }
 
 const QUIET_MS = 5 * 60 * 1000;
@@ -187,6 +190,8 @@ function authorKey(message: ConversationMessage): string {
 /** The chat stream: time separators, event lines and message rows, in history order. */
 export function chatItems(messages: readonly ConversationMessage[], context: ChatItemsContext): readonly ChatItem[] {
   const items: ChatItem[] = [];
+  const byAnchor = new Map<string, RecapItemModel>();
+  for (const card of context.recaps?.values() ?? []) byAnchor.set(card.record.anchorMessageId, card);
   let lastAtMs: number | null = null;
   let lastAuthor: string | null = null;
   for (const message of messages) {
@@ -203,7 +208,10 @@ export function chatItems(messages: readonly ConversationMessage[], context: Cha
     }
     const mine = message.author === 'user';
     const key = authorKey(message);
+    const recap = byAnchor.get(message.id);
+    const quotedRecap = message.replyTo && byAnchor.get(message.replyTo.messageId);
     const name = mine ? '我' : context.kind === 'direct' ? context.peerName : message.authorName ?? message.authorId ?? context.peerName;
+    const text = recap?.record.summary ?? message.text;
     items.push({
       kind: 'message',
       id: message.id,
@@ -211,13 +219,15 @@ export function chatItems(messages: readonly ConversationMessage[], context: Cha
       authorId: mine ? null : message.authorId ?? null,
       authorName: name,
       showAuthor: context.kind === 'group' && !mine && lastAuthor !== key,
-      text: message.text,
-      segments: messageSegments(message.text, message.mentions ?? []),
+      text,
+      segments: recap ? splitReferences(text) : messageSegments(text, message.mentions ?? []),
       mentions: message.mentions ?? [],
-      quote: message.replyTo ? { ...message.replyTo } : null,
+      quote: message.replyTo ? { ...message.replyTo,
+        ...(quotedRecap ? { authorName: `${context.peerName} · Recap` } : {}) } : null,
       delivery: deliveryOf(message),
-      bodyNotRecorded: message.bodyNotRecorded === true,
-      replyLabel: replyLabel(message.text),
+      bodyNotRecorded: !recap && message.bodyNotRecorded === true,
+      replyLabel: replyLabel(text),
+      ...(recap ? { recap } : {}),
     });
     lastAuthor = key;
   }

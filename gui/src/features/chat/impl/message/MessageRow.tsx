@@ -13,6 +13,8 @@
 import { Avatar, defaultMobeLook } from '../../../../components/avatar';
 import { Button, Icon } from '../../../../components/primitives';
 import type { MessageItemModel, TextSegment } from './message-view-model';
+import { RecapCard } from './RecapCard';
+import type { RecapActions, RecapShareTarget } from './recap-model';
 
 const DELIVERY_COPY = { pending: '发送中…', failed: '发送失败', unknown: '结果未知' } as const;
 
@@ -36,9 +38,11 @@ export interface MessageRowProps {
   readonly onQuote?: (messageId: string) => void;
   readonly onLocate?: (messageId: string) => void;
   readonly highlighted?: boolean;
+  readonly recapActions: RecapActions;
+  readonly shareTarget: RecapShareTarget;
 }
 
-export function MessageRow({ item, onOpenReference, onQuote, onLocate, highlighted }: MessageRowProps) {
+export function MessageRow({ item, onOpenReference, onQuote, onLocate, highlighted, recapActions, shareTarget }: MessageRowProps) {
   const mine = item.author === 'me';
   const className = `chat-message chat-message--${item.author}${highlighted ? ' chat-message--highlight' : ''}`;
   return (
@@ -59,11 +63,17 @@ export function MessageRow({ item, onOpenReference, onQuote, onLocate, highlight
             <span className="chat-message__quote-text">{item.quote.excerpt}</span>
           </Button>
         )}
-        <div className="chat-message__bubble">
-          {item.bodyNotRecorded
-            ? <span className="chat-message__missing">这条消息没有保存正文。</span>
-            : renderText(item.segments, onOpenReference)}
-        </div>
+        {item.recap ? (
+          <RecapCard key={item.recap.record.recapId} item={item.recap} actions={recapActions} shareTarget={shareTarget}>
+            {renderText(item.segments, onOpenReference)}
+          </RecapCard>
+        ) : (
+          <div className="chat-message__bubble">
+            {item.bodyNotRecorded
+              ? <span className="chat-message__missing">这条消息没有保存正文。</span>
+              : renderText(item.segments, onOpenReference)}
+          </div>
+        )}
         {(item.delivery || onQuote) && (
           <div className="chat-message__meta">
             {item.delivery && (

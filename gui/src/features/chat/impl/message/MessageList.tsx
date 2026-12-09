@@ -14,6 +14,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '../../../../components/primitives';
 import { MessageRow } from './MessageRow';
 import type { ChatItem } from './message-view-model';
+import type { RecapActions, RecapShareTarget } from './recap-model';
 
 const NEAR_BOTTOM_PX = 48;
 const NEAR_TOP_PX = 24;
@@ -28,6 +29,8 @@ export interface MessageListProps {
   readonly onOpenReference: (ref: string) => void;
   readonly onQuote?: (messageId: string) => void;
   readonly focusMessageId?: string | null;
+  readonly recapActions: RecapActions;
+  readonly shareTarget: RecapShareTarget;
 }
 
 function rowOf(root: HTMLElement | null, messageId: string): HTMLElement | undefined {
@@ -38,6 +41,7 @@ function rowOf(root: HTMLElement | null, messageId: string): HTMLElement | undef
 
 export function MessageList({
   items, canLoadOlder, loadingOlder, historyNotice, onLoadOlder, onOpenReference, onQuote, focusMessageId,
+  recapActions, shareTarget,
 }: MessageListProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
@@ -119,7 +123,7 @@ export function MessageList({
           }
           return (
             <MessageRow key={item.id} item={item} onOpenReference={onOpenReference} onQuote={onQuote}
-              onLocate={locate} highlighted={highlight === item.id} />
+              onLocate={locate} highlighted={highlight === item.id} recapActions={recapActions} shareTarget={shareTarget} />
           );
         })}
       </ol>

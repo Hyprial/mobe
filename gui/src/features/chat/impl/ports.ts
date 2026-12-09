@@ -7,12 +7,41 @@
  * - Recap, publish, unread, title and find ports join as their layers land; a field is undefined when the session
  *   catalog does not serve the method.
  */
+import { accessRefusal } from '../../../client';
+import type {
+  ConversationsRecapRequestParams, ConversationsRecapRequestResult,
+  ConversationsRecapStatusParams, ConversationsRecapStatusResult,
+  ConversationsRecapTagsAddParams, ConversationsRecapTagsAddResult,
+  ConversationsRecapsListParams, ConversationsRecapsListResult,
+} from '../../../client/generated/types';
 import { createAvatarPorts, type AvatarPortInput, type AvatarPorts } from '../../avatar';
+import { createFeedApiFromClient, type FeedApi } from '../../feed';
+
+export interface RecapPorts {
+  readonly list?: (params: ConversationsRecapsListParams) => Promise<ConversationsRecapsListResult>;
+  readonly status?: (params: ConversationsRecapStatusParams) => Promise<ConversationsRecapStatusResult>;
+  readonly request?: (params: ConversationsRecapRequestParams) => Promise<ConversationsRecapRequestResult>;
+  readonly addTags?: (params: ConversationsRecapTagsAddParams) => Promise<ConversationsRecapTagsAddResult>;
+  readonly publish?: FeedApi['publish'];
+}
 
 export interface ConversationPorts {
   readonly avatar: AvatarPorts;
+  readonly recap: RecapPorts;
 }
 
 export function createConversationPorts(input: AvatarPortInput): ConversationPorts {
-  return { avatar: createAvatarPorts(input) };
+  const { client, methodAccess } = input;
+  const served = (method: string) => accessRefusal(methodAccess, method) === null;
+  return {
+    avatar: createAvatarPorts(input),
+    recap: {
+      list: served('conversations.recaps.list') ? client.conversations?.recaps?.list : undefined,
+      status: served('conversations.recap.status') ? client.conversations?.recap?.status : undefined,
+      request: served('conversations.recap.request') ? client.conversations?.recap?.request : undefined,
+      addTags: served('conversations.recap.tags.add') ? client.conversations?.recap?.tags?.add : undefined,
+      publish: served('feed.publish') && typeof client.feed?.publish === 'function'
+        ? createFeedApiFromClient(client, { access: methodAccess }).publish : undefined,
+    },
+  };
 }

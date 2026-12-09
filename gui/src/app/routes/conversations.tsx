@@ -19,6 +19,8 @@
  *   (avatars through the shared loader). Other compositions (fixture, live, contract runtime, read-only reader)
  *   keep the old pages until layer G deletes them. Until layers B, E and F land, the connected chat has no mention
  *   picker, group creation or member panel.
+ * - (P1 layer C) Until the viewed-organisation selector is exported, recap publishing uses the same shell
+ *   organisation choice as the feed page; without an explicit choice the daemon selects the destination.
  */
 import { PlaceholderPage } from '../../components/shell';
 import { MessageSessionsSection } from '../../features/chat-channels';
@@ -33,6 +35,7 @@ import {
   useChatController,
   type ConversationPorts,
 } from '../../features/chat';
+import { orgDisplayName, useOrgDomain } from '../../features/org';
 import type { ChatRoute } from '../../state/routes';
 import { usePageAvailable } from '../page-availability';
 import { defineRouteModule, type AvailabilityContext, type RouteContext } from './types';
@@ -48,12 +51,19 @@ function ChatRoutePage({ ctx, route }: { readonly ctx: Ctx; readonly route: Chat
 }
 
 function ConnectedChat({ ctx, route }: { readonly ctx: Ctx; readonly route: ChatRoute }) {
+  const { snapshot } = useOrgDomain();
+  const org = ctx.shell.currentOrgId;
+  const destination = snapshot.status === 'ready'
+    ? snapshot.orgs?.find(row => row.id === (org ?? snapshot.currentOrgId)) : undefined;
   const chat = useChatController({
     capabilities: ctx.capabilities,
     route,
     navigate: ctx.shell.navigate,
     openPanel: ctx.shell.openPanel,
     avatar: ctx.ports?.avatar,
+    recap: ctx.ports?.recap,
+    shareTarget: { org, name: destination ? orgDisplayName(destination) : '当前组织' },
+    toast: ctx.shell.toast,
   });
   return <ChatView {...chat} />;
 }

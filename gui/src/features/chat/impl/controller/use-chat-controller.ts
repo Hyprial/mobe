@@ -29,6 +29,7 @@ import type { GuiCapabilities } from '../../../../app/capabilities';
 import type { AvatarSubject } from '../../../../components/avatar';
 import { useNotifyUnavailable } from '../../../../components/notifications';
 import type { GuiRoute, ObjectPanelSubject } from '../../../../state/routes';
+import type { NoticeAction } from '../../../../state/types';
 import { avatarKey, useAvatar, type AvatarKey, type AvatarPorts } from '../../../avatar';
 import {
   CONNECTED_CHAT_RECOVERY_PENDING_NOTICE,
@@ -59,7 +60,10 @@ import {
   type ChatViewModel,
 } from '../chat-view-model';
 import { chatRouteKey, routeForTarget, selectionForRoute, type ChatRouteRef, type ChatSelection } from './route-bridge';
+import type { RecapShareTarget } from '../message/recap-model';
+import type { RecapPorts } from '../ports';
 import { useSharedConnectedChat } from './shared-connected-chat';
+import { useRecapController } from './use-recap-controller';
 
 type Reporter = NonNullable<ConnectedChatPort['reportUnavailable']>;
 
@@ -69,6 +73,9 @@ export interface ChatControllerInput {
   readonly navigate: (route: GuiRoute) => void;
   readonly openPanel?: (subject: ObjectPanelSubject) => void;
   readonly avatar?: AvatarPorts;
+  readonly recap?: RecapPorts;
+  readonly shareTarget?: RecapShareTarget;
+  readonly toast?: (message: string, action?: NoticeAction) => void;
 }
 
 interface ProjectionInput extends ChatControllerInput {
@@ -137,7 +144,7 @@ export function useChatController(input: ChatControllerInput): ChatController {
 }
 
 function useChatProjection({
-  capabilities, controller, route, navigate, openPanel, avatar, reportUnavailable,
+  capabilities, controller, route, navigate, openPanel, avatar, recap, shareTarget, toast, reportUnavailable,
 }: ProjectionInput): ChatController {
   const state = useSyncExternalStore(controller?.subscribe ?? noSubscription, controller?.getSnapshot ?? (() => NO_CHAT));
   const identity = capabilities.chatSession?.actor;
@@ -267,6 +274,9 @@ function useChatProjection({
   const directEntry = directSelected ? state.entries[directSelected] : undefined;
   const confirmed = typeof directEntry?.conversationId === 'string' && directEntry.conversationId.length > 0;
   const groupOperation = groupSelected ? groupSendState.operations[groupSelected] : undefined;
+  const recapId = groupEntry?.membershipStatus ? null : groupSelected ?? (confirmed ? subject?.id ?? null : null);
+  const recaps = useRecapController({ ports: recap, conversationId: recapId, identity, toast, report: reportUnavailable,
+    messages: groupEntry?.messages ?? directEntry?.messages, viewPost: (postId) => navigate({ page: 'feed', postId }) });
 
   let history: ChatHistoryInput | undefined;
   let input: Omit<ChatModelInput, 'subject' | 'now'> = {};
@@ -292,6 +302,8 @@ function useChatProjection({
       }
       : null;
     const replyTarget = groupSendState.replyTargets[groupSelected];
+    const repliesToRecap = replyTarget && [...recaps.cards.values()]
+      .some(card => card.record.anchorMessageId === replyTarget.messageId);
     history = {
       status: groupEntry?.historyStatus ?? 'loading',
       error: groupEntry?.historyError,
@@ -312,7 +324,7 @@ function useChatProjection({
         : undefined,
       mentions: selectedMentions,
       mentionCandidates: candidates,
-      quote: replyTarget ? { ...replyTarget } : null,
+      quote: replyTarget ? { ...replyTarget, ...(repliesToRecap ? { authorName: `${subject?.title} · Recap` } : {}) } : null,
     };
   } else if (directSelected) {
     history = !confirmed || !directEntry
@@ -348,11 +360,15 @@ function useChatProjection({
       ? { notice: activeEntry?.operation?.error ?? state.notice ?? CONNECTED_CHAT_RECOVERY_PENDING_NOTICE }
       : null,
     focusMessageId: route.focusMessageId ?? null,
+    recaps: recaps.cards,
+    summarize: recaps.summarize,
+    shareTarget,
   });
   const groupComposing = groupSelected !== null && groupSend !== null && model.composer.capability === 'ready';
 
   const panel = subject?.panel ?? null;
   const actions: ChatActions = {
+    ...recaps.actions,
     onDraftChange: (draft) => {
       if (groupSelected) {
         groupSend?.setDraft(groupSelected, draft);
@@ -388,7 +404,9 @@ function useChatProjection({
         const message = groupMessages.find(row => row.id === messageId);
         if (!message || !groupSend) return;
         const before = groupSend.getSnapshot().mentions[groupSelected] ?? [];
-        groupSend.setReplyTarget(groupSelected, message);
+        const row = model.items.find(item => item.kind === 'message' && item.id === messageId);
+        const summary = row?.kind === 'message' ? row.recap?.record.summary : undefined;
+        groupSend.setReplyTarget(groupSelected, summary === undefined ? message : { ...message, text: summary, bodyNotRecorded: false });
         const added = (groupSend.getSnapshot().mentions[groupSelected] ?? []).filter(id => !before.includes(id));
         const draft = groupSend.getSnapshot().drafts[groupSelected] ?? '';
         const prefix = added

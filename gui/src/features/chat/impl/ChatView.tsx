@@ -83,9 +83,29 @@ function Body({ model, actions }: { readonly model: ChatViewModel; readonly acti
           onOpenReference={actions.onOpenReference}
           onQuote={actions.onQuote}
           focusMessageId={model.focusMessageId}
+          recapActions={actions}
+          shareTarget={model.shareTarget}
         />
       );
   }
+}
+
+function Summarize({ model, actions }: ChatViewProps) {
+  const state = model.summarize;
+  if (!state || !actions.onSummarize) return null;
+  return (
+    <div className="chat-view__line chat-summarize">
+      {state.unknown ? <>
+        <span role="status">结果未知</span>
+        {actions.onConfirmSummarize && <Button size="sm" onClick={actions.onConfirmSummarize}>重新确认</Button>}
+      </> : <>
+        <Button size="sm" variant="ghost" loading={state.pending} disabled={!state.enabled} onClick={actions.onSummarize}>
+          {state.pending ? '正在总结…' : '总结新消息'}
+        </Button>
+        {!state.pending && state.notice && <span role="status">{state.notice}</span>}
+      </>}
+    </div>
+  );
 }
 
 export interface ChatViewProps {
@@ -109,6 +129,7 @@ export function ChatView({ model, actions }: ChatViewProps) {
         <Body model={model} actions={actions} />
       </div>
       <Outgoing model={model} actions={actions} />
+      <Summarize model={model} actions={actions} />
       {closed && <p className="chat-view__line" role="note">{MEMBERSHIP_COPY[closed]}</p>}
       {!closed && model.subject && model.composer.capability === 'readonly' && (
         <p className="chat-view__line" role="note">当前连接不能发消息，只能查看。</p>

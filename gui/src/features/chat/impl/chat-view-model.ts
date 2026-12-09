@@ -12,8 +12,7 @@
  * - The operation of the open conversation becomes one line under the stream (`outgoing`): pending, failed with
  *   the wire copy, or unknown. A tab-local recovery key is a separate line whose only actions are the key lookup
  *   and dropping the key; neither ever resends.
- * - Recap, summarize and thinking belong to later layers; their fields are present and empty so the view has one
- *   shape throughout.
+ * - Recaps overlay the history anchor, and summarize draws only when the session serves both status and request.
  * - (layer B, P1-plan §1.7, §1.8, §1.8a) A group the reader can post to has mention candidates (null elsewhere, so
  *   a direct chat has no list), the selected mentions and the quoted message. `focusMessageId` is the message the
  *   stream should find and highlight; the stream pages back to find it and says so in place when it cannot.
@@ -24,6 +23,7 @@ import type { OperationStatus } from '../../../state/operation-lifecycle';
 import type { ObjectPanelSubject } from '../../../state/routes';
 import type { MentionCandidatesModel } from './composer/mention-model';
 import { chatItems, type ChatItem, type QuoteModel } from './message/message-view-model';
+import type { RecapActions, RecapItemModel, RecapShareTarget, SummarizeModel } from './message/recap-model';
 
 export type ChatStatus = 'landing' | 'loading' | 'ready' | 'empty' | 'error';
 
@@ -65,9 +65,11 @@ export interface ChatViewModel {
   readonly outgoing: OutgoingModel | null;
   readonly recovery: { readonly notice: string } | null;
   readonly focusMessageId: string | null;
+  readonly summarize: SummarizeModel | null;
+  readonly shareTarget: RecapShareTarget;
 }
 
-export interface ChatActions {
+export interface ChatActions extends RecapActions {
   readonly onSend?: (draft: string) => void;
   readonly onDraftChange: (draft: string) => void;
   readonly onLoadOlder?: () => void;
@@ -111,6 +113,9 @@ export interface ChatModelInput {
   readonly mentions?: readonly { readonly id: string; readonly label: string }[];
   readonly mentionCandidates?: MentionCandidatesModel | null;
   readonly focusMessageId?: string | null;
+  readonly recaps?: ReadonlyMap<string, RecapItemModel>;
+  readonly summarize?: SummarizeModel | null;
+  readonly shareTarget?: RecapShareTarget;
 }
 
 function placeholderOf(subject: ChatSubjectModel | null): string {
@@ -157,7 +162,7 @@ export function chatViewModel(input: ChatModelInput): ChatViewModel {
     notice: input.notice ?? null,
     subject,
     items: subject && history
-      ? chatItems(history.messages, { kind: subject.kind, now: input.now, peerName: subject.title })
+      ? chatItems(history.messages, { kind: subject.kind, now: input.now, peerName: subject.title, recaps: input.recaps })
       : [],
     history: {
       canLoadOlder: history?.canLoadOlder === true,
@@ -177,5 +182,7 @@ export function chatViewModel(input: ChatModelInput): ChatViewModel {
     outgoing,
     recovery: input.recovery ?? null,
     focusMessageId: subject ? input.focusMessageId ?? null : null,
+    summarize: subject && !closed ? input.summarize ?? null : null,
+    shareTarget: input.shareTarget ?? { org: null, name: '当前组织' },
   };
 }

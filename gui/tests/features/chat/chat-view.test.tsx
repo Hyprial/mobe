@@ -12,6 +12,7 @@
  */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createWebGuiCapabilities, type GuiCapabilities } from '../../../src/app/capabilities';
+import { DomainError } from '../../../src/client';
 import {
   ChatView,
   chatViewModel,
@@ -28,6 +29,7 @@ import {
   type HistoryPage,
   type MessageReadApi,
 } from '../../../src/features/chat-channels';
+import type { FeedPublishOutcome } from '../../../src/features/feed';
 import type { GuiRoute, ObjectPanelSubject } from '../../../src/state/routes';
 
 const OWNER = 'user:owner';
@@ -138,13 +140,16 @@ function world(options: WorldOptions = {}) {
   return { capabilities, calls, keyStore };
 }
 
-function Harness({ capabilities, route, navigate, openPanel }: {
+function Harness({ capabilities, route, navigate, openPanel, recap, toast }: {
   readonly capabilities: GuiCapabilities;
   readonly route: { readonly conversationId?: string; readonly targetUri?: string; readonly focusMessageId?: string };
   readonly navigate: (route: GuiRoute) => void;
   readonly openPanel?: (subject: ObjectPanelSubject) => void;
+  readonly recap?: Parameters<typeof useChatController>[0]['recap'];
+  readonly toast?: Parameters<typeof useChatController>[0]['toast'];
 }) {
-  const chat = useChatController({ capabilities, route, navigate, openPanel });
+  const chat = useChatController({ capabilities, route, navigate, openPanel, recap, toast,
+    shareTarget: { org: 'group-example', name: '示例组织' } });
   return <ChatView {...chat} />;
 }
 
@@ -154,6 +159,124 @@ function open(capabilities: GuiCapabilities, route: { conversationId?: string; t
   const view = render(<Harness capabilities={capabilities} route={route} navigate={navigate} openPanel={openPanel} />);
   return { ...view, navigate, openPanel };
 }
+
+describe('Recap in the connected chat', () => {
+  const draft = { recapId: 'recap-demo', anchorMessageId: 'g-1', throughMessageId: 'g-1', conversationId: GROUP,
+    author: { id: WORKER_ID, displayName: 'Worker', kind: 'agent' as const }, summary: '会议要点', tags: ['会议'],
+    createdAtMs: NOW, state: 'draft' as const, publishedBy: null, publishedPostId: null, supersededBy: null, revision: 1 };
+
+  it('renders a recap in place of the anchor body, not beside a duplicate message', async () => {
+    const { capabilities } = world();
+    const list = vi.fn(async () => ({ recaps: [draft], nextCursor: null }));
+    render(<Harness capabilities={capabilities} route={{ conversationId: GROUP }} navigate={vi.fn()} recap={{ list }} />);
+    expect(await screen.findByText('会议要点')).toBeInTheDocument();
+    expect(screen.queryByText('群里好')).toBeNull();
+    expect(screen.queryByRole('button', { name: '分享到动态' })).toBeNull();
+    expect(list).toHaveBeenCalledWith({ conversationId: GROUP });
+  });
+
+  it('confirms the org before publishing and retries an unknown result only by the offered confirmation', async () => {
+    const { capabilities } = world();
+    const navigate = vi.fn();
+    const toast = vi.fn();
+    const confirm = vi.fn(async () => ({ status: 'refused' as const, code: 'RECAP_SUPERSEDED', notice: '这张小结已更新，请使用最新成果。' }));
+    const publish = vi.fn(async () => ({ status: 'unknown' as const, notice: '分享结果未知', confirm }));
+    render(<Harness capabilities={capabilities} route={{ conversationId: GROUP }} navigate={navigate} toast={toast}
+      recap={{ list: async () => ({ recaps: [draft], nextCursor: null }), publish }} />);
+    fireEvent.click(await screen.findByRole('button', { name: '分享到动态' }));
+    expect(screen.getByText('将分享到：示例组织')).toBeInTheDocument();
+    expect(publish).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '分享' }));
+    expect(await screen.findByText('结果未知')).toBeInTheDocument();
+    expect(publish).toHaveBeenCalledWith({ conversationId: GROUP, recapId: draft.recapId, org: 'group-example' });
+    expect(confirm).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '重新确认' }));
+    expect(await screen.findByText('已更新', { exact: true })).toBeInTheDocument();
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(publish).toHaveBeenCalledOnce();
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it('treats an already-published recap as success and opens the existing post', async () => {
+    const { capabilities } = world();
+    const navigate = vi.fn();
+    const toast = vi.fn();
+    const post = { postId: 'post-demo', org: 'group-example', spaceId: 'space-demo', summary: draft.summary,
+      tags: draft.tags, ref: 'mobe://share/example', createdAtMs: NOW, parent: null, likeCount: 0, replyCount: 0,
+      liked: false, saved: false, unread: false,
+      publisher: { displayName: '小周', id: 'user:zhou', kind: 'user' as const },
+      source: { canReply: false, openable: true, conversationId: GROUP, kind: 'group' as const,
+        recapId: draft.recapId, recapMessageId: draft.anchorMessageId, title: '项目群' } };
+    const publish = vi.fn(async (): Promise<FeedPublishOutcome> => ({ status: 'accepted', post,
+      alreadyPublished: true, replayed: true }));
+    render(<Harness capabilities={capabilities} route={{ conversationId: GROUP }} navigate={navigate} toast={toast}
+      recap={{ list: async () => ({ recaps: [draft], nextCursor: null }), publish,
+        addTags: async () => ({ recap: draft }) }} />);
+    expect(await screen.findByRole('button', { name: '＋ 标签' })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: '分享到动态' }));
+    fireEvent.click(screen.getByRole('button', { name: '分享' }));
+    fireEvent.click(await screen.findByRole('button', { name: '查看动态' }));
+    expect(screen.getByText('小周 已分享到动态')).toBeInTheDocument();
+    expect(navigate).toHaveBeenCalledWith({ page: 'feed', postId: 'post-demo' });
+    expect(toast).toHaveBeenCalledWith('已分享到动态', { label: '立即查看', onSelect: expect.any(Function) });
+    expect(screen.queryByRole('button', { name: '＋ 标签' })).toBeNull();
+  });
+
+  it('leaves an unjoined-space refusal in the confirmation dialog without a retry or success toast', async () => {
+    const { capabilities } = world();
+    const toast = vi.fn();
+    const publish = vi.fn(async () => ({ status: 'refused' as const, code: 'ORG_SPACE_NOT_JOINED',
+      notice: '这个组织的动态空间尚未就绪，暂时无法分享。' }));
+    render(<Harness capabilities={capabilities} route={{ conversationId: GROUP }} navigate={vi.fn()} toast={toast}
+      recap={{ list: async () => ({ recaps: [draft], nextCursor: null }), publish }} />);
+    fireEvent.click(await screen.findByRole('button', { name: '分享到动态' }));
+    fireEvent.click(screen.getByRole('button', { name: '分享' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('这个组织的动态空间尚未就绪，暂时无法分享。');
+    expect(within(dialog).getByRole('button', { name: '分享' })).toBeDisabled();
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it('replaces a conflicting revision without discarding the typed tag', async () => {
+    const { capabilities } = world();
+    const current = { ...draft, tags: ['会议', '团队'], revision: 2 };
+    const addTags = vi.fn(async () => ({ recap: { ...current, tags: ['会议', '团队', '待办'], revision: 3 } }));
+    addTags.mockRejectedValueOnce(new DomainError('RECAP_REVISION_CONFLICT', 'stale revision', { recap: current }, {
+      method: 'conversations.recap.tags.add', requestId: null, status: 200, dispatch: 'dispatched',
+      catalogDigest: null, attempts: 1, startedAt: NOW, durationMs: 1,
+    }));
+    render(<Harness capabilities={capabilities} route={{ conversationId: GROUP }} navigate={vi.fn()}
+      recap={{ list: async () => ({ recaps: [draft], nextCursor: null }), addTags }} />);
+    fireEvent.click(await screen.findByRole('button', { name: '＋ 标签' }));
+    const input = screen.getByRole('textbox', { name: '新标签' });
+    fireEvent.change(input, { target: { value: '待办' } });
+    fireEvent.click(screen.getByRole('button', { name: '添加' }));
+    expect(await screen.findByText('#团队')).toBeInTheDocument();
+    expect(input).toHaveValue('待办');
+    expect(addTags).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: '添加' }));
+    expect(await screen.findByText('#待办')).toBeInTheDocument();
+    expect(addTags).toHaveBeenNthCalledWith(1, { conversationId: GROUP, recapId: draft.recapId, tags: ['待办'], expectedRevision: 1 });
+    expect(addTags).toHaveBeenNthCalledWith(2, { conversationId: GROUP, recapId: draft.recapId, tags: ['待办'], expectedRevision: 2 });
+  });
+
+  it('keeps the same summarize key across an unknown request and does not resend by itself', async () => {
+    const { capabilities } = world();
+    const status = vi.fn(async () => ({ canSummarize: true, newMessageCount: 2, reason: null, running: null }));
+    const request = vi.fn(async ({ idempotencyKey }: { idempotencyKey: string }) => ({ operationId: idempotencyKey, state: 'accepted' as const, replayed: true }));
+    request.mockRejectedValueOnce(new Error('lost response'));
+    render(<Harness capabilities={capabilities} route={{ conversationId: GROUP }} navigate={vi.fn()} recap={{ status, request }} />);
+    const summarize = await screen.findByRole('button', { name: '总结新消息' });
+    await waitFor(() => expect(summarize).toBeEnabled());
+    fireEvent.click(summarize);
+    const retry = await screen.findByRole('button', { name: '重新确认' });
+    expect(request).toHaveBeenCalledOnce();
+    fireEvent.click(retry);
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+    expect(request.mock.calls[0]?.[0]).toEqual(request.mock.calls[1]?.[0]);
+    expect(request.mock.calls[0]?.[0].idempotencyKey).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  });
+});
 
 const NOOP: ChatActions = { onDraftChange: () => {}, onOpenReference: () => {} };
 const SUBJECT: ChatSubjectModel = { kind: 'direct', id: DOCUMENT, title: 'Worker',
