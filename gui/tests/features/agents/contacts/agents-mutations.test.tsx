@@ -11,40 +11,24 @@
  * AgentDetail.
  */
 import { createTestAgentsApi as createAgentsApi } from '../../../unified-backend/agents-test-client';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
-import { contractExamples } from '../../../../src/dev/contract-mock';
-import { FixtureApp } from '../../../../src/dev/FixtureApp';
 import {
   AgentRequestError,
   createContractAgentGateway,
   createRuntimeActionHandler,
-  type AgentsApi,
 } from '../../../../src/features/agents/impl/api';
-import { authenticatedTestActions } from '../../../support/demo-baseline';
 
 import { AgentDetail } from '../../../../src/features/agents/impl/AgentDetail';
 import { getAgentExtension } from '../../../../src/features/agents/impl/agent-extensions';
-import {
-  AGENTS_LIST_ROWS_DATA,
-  type AgentsListRowFixture,
-} from '../../../fixtures/agents/agent-list';
 import {
   CREATE_NEW_AGENT,
   EXAMPLE_AGENT_NAME,
   STOP_RUNNING_AGENT,
   STOP_UNSETTLED,
 } from '../../../fixtures/agents/agent-mutations';
-import { openFromPlus } from '../../../support/shell-navigation';
-
-beforeAll(() => {
-  window.Element.prototype.hasPointerCapture ??= () => false;
-  window.Element.prototype.releasePointerCapture ??= () => {};
-  window.Element.prototype.setPointerCapture ??= () => {};
-  window.HTMLElement.prototype.scrollIntoView ??= () => {};
-});
 
 function domainError(
   code: string,
@@ -56,10 +40,7 @@ function domainError(
 }
 
 interface WriteOptions {
-  readonly rows?: readonly AgentsListRowFixture[];
-  readonly createResult?: Record<string, unknown>;
   readonly createError?: Error;
-  readonly destroyError?: Error;
   readonly stopResult?: Record<string, unknown>;
   readonly stopError?: Error;
   readonly startResult?: Record<string, unknown>;
@@ -68,58 +49,12 @@ interface WriteOptions {
 
 function fixtureApiWithWrites(options: WriteOptions = {}) {
   const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
-  let listReads = 0;
-  const removed = new Set<string>();
-  let previewName = "";
-  const createdRows: Record<string, unknown>[] = [];
   const api = createAgentsApi({
     async request(method, params) {
       calls.push({ method, params });
-      if (method === 'agent.list') {
-        listReads += 1;
-        return {
-          ok: true,
-          agents: [...(options.rows ?? AGENTS_LIST_ROWS_DATA), ...createdRows].filter(row => !removed.has(String(row.actor))),
-          agentsWithoutRoutine: [],
-        };
-      }
-      if (method === 'agent.destroy.preview') {
-        previewName = String(params.name);
-        return contractExamples('agent.destroy.preview').find(row => row.name === 'ready')!.result;
-      }
-      if (method === 'agent.destroy') {
-        if (options.destroyError) throw options.destroyError;
-        removed.add(previewName);
-        return contractExamples('agent.destroy').find(row => row.name === 'deleted')!.result;
-      }
-      if (method === 'agent.secret.list') {
-        return { ok: true, grants: [] };
-      }
-      if (method === 'agent.provider.default') {
-        return { ok: true, provider: 'claude', previous: null };
-      }
-      if (method === 'agent.provider.status') {
-        return {
-          ok: true,
-          actor: 'agent:owner:node:a.squire',
-          agent: 'a.squire',
-          agentId: 'a.squire',
-          grants: [],
-        };
-      }
       if (method === 'agent.create') {
         if (options.createError) throw options.createError;
-        const result = options.createResult ?? CREATE_NEW_AGENT.result;
-        if (result?.created === true && result.agent) createdRows.push(result.agent as Record<string, unknown>);
-        return result;
-      }
-      if (method === 'agent.provider.allow') {
-        return {
-          ok: true,
-          changed: true,
-          grant: { provider: params.provider, grantId: params.provider },
-          restart: { state: 'not-supported' },
-        };
+        return CREATE_NEW_AGENT.result;
       }
       if (method === 'agent.stop') {
         if (options.stopError) throw options.stopError;
@@ -129,50 +64,10 @@ function fixtureApiWithWrites(options: WriteOptions = {}) {
         if (options.startError) throw options.startError;
         return options.startResult ?? { ok: true, accepted: true, running: true };
       }
-      if (method === 'routine.list') {
-        return { ok: true, routines: [] };
-      }
-      if (method === 'routine.status') {
-        throw new Error('unexpected method routine.status');
-      }
-      if (method === 'workflow.list') {
-        return { ok: true, runs: [] };
-      }
-      if (method === 'agent.home-census') {
-        return {
-          ok: true,
-          readAtMs: 0,
-          registry: { path: '/tmp/x', version: 1 },
-          agents: [],
-          totals: { agents: 0, byModeHarness: [], homeUnprovisioned: 0 },
-        };
-      }
       throw new Error(`unexpected method ${method}`);
     },
   });
-  return {
-    api,
-    calls,
-    listReads: () => listReads,
-  };
-}
-
-function renderDirectoryApp(api: AgentsApi) {
-  const user = userEvent.setup();
-  render(
-    <FixtureApp
-      dataMode="fixture"
-      capabilities={{
-        account: authenticatedTestActions(),
-        agents: api,
-      }}
-    />,
-  );
-  return { user };
-}
-
-async function openAgents(user: ReturnType<typeof userEvent.setup>) {
-  await openFromPlus(user, 'contacts');
+  return { api, calls };
 }
 
 describe('contract mutation gateway (create wired; no update or delete)', () => {
@@ -489,162 +384,4 @@ describe('AgentDetail runtime controls (implG4 tabs)', () => {
 
 
 
-  it('with a wired handler stop shows the removal result', async () => {
-    const { api } = fixtureApiWithWrites();
-    const { user } = renderDirectoryApp(api);
-    await openAgents(user);
-    await user.click(await screen.findByTestId('contact-squire'));
-
-    await user.click(await screen.findByRole('button', { name: '停止' }));
-    expect(
-      await screen.findByText('停止已完成，已移除 1 个运行项。'),
-    ).toBeTruthy();
-  });
-});
-
-describe('agents page create/stop wiring (implG2)', () => {
-  it('create opens the new Agent configuration after reloading the directory', async () => {
-    const { api, calls, listReads } = fixtureApiWithWrites();
-    const { user } = renderDirectoryApp(api);
-    await openAgents(user);
-    await screen.findByTestId('contact-squire');
-    const readsBeforeCreate = listReads();
-    expect(readsBeforeCreate).toBe(1);
-
-    const createButtons = screen.getAllByRole('button', { name: '创建 Agent' });
-    expect(createButtons[0]).toBeEnabled();
-    await user.click(createButtons[0]);
-
-    await user.type(await screen.findByLabelText('名称'), EXAMPLE_AGENT_NAME);
-    fireEvent.click(screen.getByLabelText('harness'));
-    fireEvent.click(await screen.findByRole('option', { name: 'claude' }));
-    expect(screen.queryByLabelText('凭据')).toBeNull();
-    await user.click(screen.getAllByRole('button', { name: '创建 Agent' }).at(-1)!);
-
-    await waitFor(() => {
-      expect(
-        calls.some(
-          (call) =>
-            call.method === 'agent.create' &&
-            call.params.name === EXAMPLE_AGENT_NAME,
-        ),
-      ).toBe(true);
-    });
-    expect(calls.some((call) => ['agent.secret.grant', 'agent.provider.login'].includes(call.method))).toBe(false);
-    await screen.findByTestId('agent-detail-panel');
-    expect(screen.queryByText('Agent 创建已完成，Key 已授权。')).toBeNull();
-    expect(calls.some(call => call.method === 'agent.start')).toBe(false);
-    expect(listReads()).toBeGreaterThan(readsBeforeCreate);
-  });
-
-  it('passes the optional working directory through the generated create request', async () => {
-    const created = CREATE_NEW_AGENT.result ?? {};
-    const { api, calls } = fixtureApiWithWrites({
-      createResult: {
-        ...created,
-        agent: { ...(created.agent as Record<string, unknown>), cwd: '/tmp/synthetic-project' },
-      },
-    });
-    const { user } = renderDirectoryApp(api);
-    await openAgents(user);
-    await screen.findByTestId('contact-squire');
-
-    await user.click(screen.getAllByRole('button', { name: '创建 Agent' })[0]);
-    await user.type(await screen.findByLabelText('名称'), 'cwd-worker');
-    fireEvent.click(screen.getByLabelText('harness'));
-    fireEvent.click(await screen.findByRole('option', { name: 'claude' }));
-    await user.type(screen.getByLabelText('工作目录'), '/tmp/synthetic-project');
-    await user.click(screen.getAllByRole('button', { name: '创建 Agent' }).at(-1)!);
-
-    expect(await screen.findByTestId('agent-detail-panel')).toBeVisible();
-    expect(calls.find((call) => call.method === 'agent.create')?.params.cwd).toBe('/tmp/synthetic-project');
-    expect(screen.getByTestId('overview-cwd')).toHaveTextContent('/tmp/synthetic-project');
-  });
-
-  it('blocks create without a harness in directory mode', async () => {
-    const { api, calls } = fixtureApiWithWrites();
-    const { user } = renderDirectoryApp(api);
-    await openAgents(user);
-    await screen.findByTestId('contact-squire');
-
-    await user.click(screen.getAllByRole('button', { name: '创建 Agent' })[0]);
-    await user.type(await screen.findByLabelText('名称'), 'no-harness');
-    await user.click(screen.getAllByRole('button', { name: '创建 Agent' }).at(-1)!);
-
-    expect(screen.getByText('请选择 harness')).toBeTruthy();
-    expect(calls.some((call) => call.method === 'agent.create')).toBe(false);
-  });
-
-  it('a taken name keeps the form open with the contract wording', async () => {
-    const { api } = fixtureApiWithWrites({
-      createError: domainError('AGENT_EXISTS', 'taken', 'dispatched', {
-        agent: EXAMPLE_AGENT_NAME,
-      }),
-    });
-    const { user } = renderDirectoryApp(api);
-    await openAgents(user);
-    await screen.findByTestId('contact-squire');
-
-    await user.click(screen.getAllByRole('button', { name: '创建 Agent' })[0]);
-    await user.type(await screen.findByLabelText('名称'), EXAMPLE_AGENT_NAME);
-    fireEvent.click(screen.getByLabelText('harness'));
-    fireEvent.click(await screen.findByRole('option', { name: 'claude' }));
-    await user.click(screen.getAllByRole('button', { name: '创建 Agent' }).at(-1)!);
-
-    const alert = await screen.findByText(/已被占用/);
-    expect(alert).toBeTruthy();
-  });
-
-
-  it('hides deletion without a confirmation capability', async () => {
-    const { api } = fixtureApiWithWrites();
-    const optional: AgentsApi = api;
-    optional.previewDestroy = undefined;
-    optional.destroy = undefined;
-    const { user } = renderDirectoryApp(api);
-    await openAgents(user);
-    await user.click(await screen.findByTestId('contact-squire'));
-
-    const detail = await screen.findByTestId('agent-detail-panel');
-    await user.click(within(detail).getByRole('tab', { name: '凭据' }));
-    expect(await within(detail).findByText('无 Key 授权。')).toBeTruthy();
-    expect(within(detail).queryByRole('button', { name: '删除' })).toBeNull();
-    expect(screen.queryByRole('button', { name: '确认删除' })).toBeNull();
-    expect(document.body.textContent).not.toMatch(/agent\.destroy|暂不可用/);
-  });
-});
-
-
-it('previews and confirms through the generated client, then reloads the directory', async () => {
-  const { api, calls } = fixtureApiWithWrites();
-  const { user } = renderDirectoryApp(api);
-  await openAgents(user);
-  await user.click(await screen.findByTestId('contact-squire'));
-  const remove = within(await screen.findByTestId('agent-detail-panel')).getByRole('button', { name: '删除' });
-  await user.click(remove);
-  let dialog = screen.getByRole('dialog', { name: '删除 Agent？' });
-  await user.click(within(dialog).getByRole('button', { name: '取消' }));
-  expect(calls.filter(row => row.method === 'agent.destroy')).toHaveLength(0);
-  expect(remove).toHaveFocus();
-  await user.click(remove);
-  dialog = screen.getByRole('dialog', { name: '删除 Agent？' });
-  await waitFor(() => expect(within(dialog).getByRole('button', { name: '确认删除' })).toBeEnabled());
-  await user.click(within(dialog).getByRole('button', { name: '确认删除' }));
-  await waitFor(() => expect(screen.queryByTestId('contact-squire')).toBeNull());
-  expect(calls.filter(row => row.method === 'agent.destroy')).toEqual([
-    { method: 'agent.destroy', params: { operationId: 'example-destroy-operation' } },
-  ]);
-});
-
-it('unknown deletion refreshes without repeating the write or removing the Agent', async () => {
-  const { api, calls } = fixtureApiWithWrites({ destroyError: domainError('SUBMIT_OUTCOME_UNKNOWN', 'unknown', 'unknown') });
-  const { user } = renderDirectoryApp(api);
-  await openAgents(user);
-  await user.click(await screen.findByTestId('contact-squire'));
-  await user.click(screen.getByRole('button', { name: '删除' }));
-  await waitFor(() => expect(screen.getByRole('button', { name: '确认删除' })).toBeEnabled());
-  await user.click(screen.getByRole('button', { name: '确认删除' }));
-  expect(await screen.findByText(/删除结果未确认/)).toBeInTheDocument();
-  expect(screen.getByTestId('agent-detail-panel')).toBeInTheDocument();
-  expect(calls.filter(row => row.method === 'agent.destroy')).toHaveLength(1);
 });

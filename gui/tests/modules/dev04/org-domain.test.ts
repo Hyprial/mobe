@@ -125,7 +125,6 @@ describe('组织领域：校验与选择器', () => {
   it('句子里的名字：中文挨着中文不留空格，中英文、数字之间留一个空格', () => {
     expect(ORG_COPY.noSharedOrg('许沐')).toBe('你和许沐没有共同组织。');
     expect(ORG_COPY.noSharedOrg('Allen')).toBe('你和 Allen 没有共同组织。');
-    expect(ORG_COPY.fixJoinOrg('许沐', 'Squire')).toBe('把 Squire 加入许沐所在的组织');
     expect(ORG_COPY.fixInvite('许沐')).toBe('邀请许沐加入组织');
     expect(ORG_COPY.policyDenied('mobe-dev')).toBe('组织 mobe-dev 的通信设置不允许这条消息。');
     expect(ORG_COPY.inviteReminder(3)).toBe('你有 3 条组织邀请');

@@ -15,8 +15,7 @@
  * whose catalog serves a device read (daemon.status here); signed out or with none, its route falls back.
  * Whether the sidebar's devices trigger is drawn is the shell's popover gate (P5) and is asserted there.
  */
-import { render, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { App } from '../../src/App';
 import { createBackendConnection } from '../../src/app/backend';
@@ -39,21 +38,30 @@ function resultFor(method: string, authenticated: boolean): unknown {
       ? { operations: [], nextActions: [], ok: true, phase: 'serving', authenticated: true, owner: 'test@example.invalid', deviceReady: true, initialized: true }
       : { operations: [], nextActions: [], ok: true, phase: 'serving', authenticated: false, deviceReady: false, initialized: false };
     case 'daemon.status': return { phase: 'serving', running: true, version: 'test' };
-    case 'agent.list': return { ok: true, agents: AGENTS_LIST_ROWS_DATA, agentsWithoutRoutine: [] };
+    case 'agent.list': return { ok: true, agents: AGENTS_LIST_ROWS_DATA.map((row) => ({ ...row, displayName: row.actor })), agentsWithoutRoutine: [] };
+    case 'identity.users.list': return { users: [] };
     default: throw new Error(`unexpected method ${method}`);
   }
 }
 
 const shellPage = () => document.querySelector('.app-frame')?.getAttribute('data-shell-page') ?? null;
 
-function mount(methods: readonly string[], initialPage: 'chat' | 'device' | 'contacts' | 'settings', authenticated = true) {
+function mount(
+  methods: readonly string[],
+  initialPage: 'chat' | 'device' | 'contacts' | 'settings',
+  authenticated = true,
+  agentList: () => unknown | Promise<unknown> = () => resultFor('agent.list', authenticated),
+) {
+  const calls: string[] = [];
   const connection = createBackendConnection({
     async invoke<TResult>(method: string): Promise<TResult> {
-      return resultFor(method, authenticated) as TResult;
+      calls.push(method);
+      return (method === 'agent.list' ? await agentList() : resultFor(method, authenticated)) as TResult;
     },
   }, { ...DESCRIPTOR, methods: methods.map(entry) });
   render(<App initialPage={initialPage} backend={{ status: 'connected', connection }}
     capabilities={createConnectedGuiCapabilities(connection)} />);
+  return calls;
 }
 
 
@@ -93,13 +101,48 @@ describe('a hidden destination falls back to a page that is shown', () => {
   });
 });
 
-describe('Agent detail without a chat destination', () => {
-  it('offers no 开始对话 when 聊天 is hidden', async () => {
-    mount(['onboarding.status', 'agent.list'], 'contacts');
+it('opens contacts with a local user directory and no Agent directory', async () => {
+  mount(['onboarding.status', 'identity.users.list'], 'contacts');
+  expect(await screen.findByText('还没有本地用户')).toBeInTheDocument();
+  expect(shellPage()).toBe('contacts');
+  expect(screen.queryByRole('heading', { name: 'Agent' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '新增本地用户' })).toBeNull();
+});
 
-    const user = userEvent.setup();
-    await user.click(await screen.findByTestId('contact-squire'));
-    expect(await screen.findByTestId('agent-detail-panel')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '开始对话' })).toBeNull();
+describe('contacts without chat targets', () => {
+  it('shows the Agent row and offers no 发消息 when the catalog has no targets', async () => {
+    const calls = mount(['onboarding.status', 'agent.list'], 'contacts');
+
+    expect(await screen.findByRole('button', { name: /^squire.*运行中$/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /发消息/ })).toBeNull();
+    expect(screen.queryByRole('heading', { name: /^成员/ })).toBeNull();
+    expect(calls).toContain('agent.list');
+    expect(calls).not.toContain('targets');
   });
+});
+
+it('offers creation when the connected Agent directory is empty', async () => {
+  mount(['onboarding.status', 'agent.list', 'agent.create'], 'contacts', true,
+    () => ({ ok: true, agents: [], agentsWithoutRoutine: [] }));
+  expect(await screen.findByText('还没有 Agent')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '创建 Agent' }));
+  await waitFor(() => expect(shellPage()).toBe('agent-create'));
+});
+
+it('reports loading and retries an Agent directory failure through the connected route', async () => {
+  let rejectRead!: (reason: Error) => void;
+  const firstRead = new Promise((_, reject) => { rejectRead = reject; });
+  let recovering = false;
+  const calls = mount(['onboarding.status', 'agent.list'], 'contacts', true,
+    () => recovering ? resultFor('agent.list', true) : firstRead);
+  await waitFor(() => expect(screen.getByText('正在读取 Agent')).toBeInTheDocument());
+  expect(screen.queryByText('还没有 Agent')).toBeNull();
+  rejectRead(new Error('test-only raw directory failure'));
+  expect(await screen.findByText('Agent 读取失败')).toBeInTheDocument();
+  expect(screen.queryByText(/test-only raw directory failure/)).toBeNull();
+  recovering = true;
+  const readsBeforeRetry = calls.filter((method) => method === 'agent.list').length;
+  fireEvent.click(screen.getByRole('button', { name: '重新读取' }));
+  expect(await screen.findByRole('button', { name: /^squire.*运行中$/ })).toBeInTheDocument();
+  expect(calls.filter((method) => method === 'agent.list')).toHaveLength(readsBeforeRetry + 1);
 });

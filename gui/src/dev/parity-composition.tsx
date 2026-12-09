@@ -23,8 +23,9 @@
 - Scenario id codec: `default` or `key=value;…` over the parity dimensions
   (j2/j3); j3 seeds are development-only and have no parity effect; j4/j10 stay
   session-tool dimensions.
-- The fixture composition supplies one capability: the fixture account
-  actions, so the retained pages preview as signed in.
+- The fixture composition supplies account actions so the retained pages
+  preview as signed in. The m04 archive reads Agents and offers creation
+  through the existing Contract Mock connection used by both entries.
 - Retired surfaces (GUI rework F-d1, 2026-12-08): the first-run dimension (j1)
   and the `mobeFirstRun` gate query, the organization/machine/topology
   dimensions (j5/j6/j7/orgData), the two account/initialisation presets, the
@@ -42,6 +43,9 @@ import { StrictMode, useMemo, useRef, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from '../App';
 import type { GuiCapabilities } from '../app/capabilities';
+import type { MethodAccess } from '../client';
+import { createAgentsApi } from '../features/agents';
+import { connectContractMock } from './contract-mock';
 import type { ChatSeed, StateSeed } from '../state/types';
 import { buildManagedAgent } from '../state/agent-selectors';
 import { createFixtureAccountActions, createFixtureState } from './fixtures/fixture-state';
@@ -97,6 +101,19 @@ export function scenarioFromId(id: string, guards: ScenarioGuards): ScenarioSnap
   return scenario;
 }
 
+type DirectoryCapabilities = Pick<GuiCapabilities, 'client' | 'methodAccess' | 'agents'>;
+const DIRECTORY_METHODS = new Set(['agent.list', 'agent.create', 'agent.cell.get']);
+
+async function connectArchiveDirectory(scenario: ScenarioSnapshot): Promise<DirectoryCapabilities | undefined> {
+  if (scenario.j2 !== 'm04') return undefined;
+  const { connection } = await connectContractMock({ scenario: 'success' });
+  const { client } = connection;
+  const methodAccess: MethodAccess = (method, params) => DIRECTORY_METHODS.has(method)
+    ? connection.methodAccess(method, params)
+    : { available: false };
+  return { client, methodAccess, agents: createAgentsApi(client, methodAccess) };
+}
+
 interface LinkedComposition {
   readonly session: LinkedSession;
   readonly dispatchSession: (action: SessionAction) => void;
@@ -106,18 +123,20 @@ function FixtureProductRoot({
   scenario,
   chatSeed,
   linked,
+  directory,
 }: {
   readonly scenario: ScenarioSnapshot;
   readonly chatSeed?: ChatSeed;
   readonly linked: LinkedComposition | null;
+  readonly directory?: DirectoryCapabilities;
 }) {
   const capabilities = useMemo<GuiCapabilities>(
-    () => Object.freeze({ account: createFixtureAccountActions() }),
-    [],
+    () => Object.freeze({ account: createFixtureAccountActions(), ...directory }),
+    [directory],
   );
   const agentScenario = useMemo(
-    () => (isJ2Scenario(scenario.j2) ? buildAgentScenario(scenario.j2) : undefined),
-    [scenario.j2],
+    () => (!directory && isJ2Scenario(scenario.j2) ? buildAgentScenario(scenario.j2) : undefined),
+    [directory, scenario.j2],
   );
   const sessionRef = useRef<LinkedSession | null>(null);
   sessionRef.current = linked?.session ?? null;
@@ -175,12 +194,13 @@ function FixtureProductRoot({
 export async function renderParityEntry(root: HTMLElement): Promise<void> {
   const params = new URLSearchParams(window.location.search);
   const scenario = scenarioFromId(params.get(SCENARIO_PARAM) ?? DEFAULT_SCENARIO_ID, SCENARIO_GUARDS);
+  const directory = await connectArchiveDirectory(scenario);
   function ParityRoot() {
     const chatSeed = useMemo(
       () => (isJ3Scenario(scenario.j3) ? buildChatSeed(scenario.j3) : undefined),
       [scenario.j3],
     );
-    return <FixtureProductRoot scenario={scenario} chatSeed={chatSeed} linked={null} />;
+    return <FixtureProductRoot scenario={scenario} chatSeed={chatSeed} linked={null} directory={directory} />;
   }
   createRoot(root).render(
     <StrictMode>
@@ -192,9 +212,9 @@ export async function renderParityEntry(root: HTMLElement): Promise<void> {
 export async function renderDevEntry(root: HTMLElement): Promise<void> {
   const store = getDevPreviewStore();
   const scenarioId = new URLSearchParams(window.location.search).get(SCENARIO_PARAM);
-  if (scenarioId !== null) {
-    store.setScenario(scenarioFromId(scenarioId, SCENARIO_GUARDS) as Partial<DevScenarioState>);
-  }
+  const archived = scenarioId === null ? null : scenarioFromId(scenarioId, SCENARIO_GUARDS);
+  if (archived !== null) store.setScenario(archived as Partial<DevScenarioState>);
+  const directory = archived === null ? undefined : await connectArchiveDirectory(archived);
   function DevRoot() {
     const storeScenario = useSyncExternalStore(store.subscribeScenario, store.getScenario);
     const storeSession = useSyncExternalStore(store.subscribeSession, store.getSession);
@@ -212,7 +232,7 @@ export async function renderDevEntry(root: HTMLElement): Promise<void> {
       () => (linked === null && isJ3Scenario(scenario.j3) ? buildChatSeed(scenario.j3) : undefined),
       [linked, scenario.j3],
     );
-    return <FixtureProductRoot scenario={scenario} chatSeed={chatSeed} linked={linked} />;
+    return <FixtureProductRoot scenario={scenario} chatSeed={chatSeed} linked={linked} directory={directory} />;
   }
   const { ensureDevToolsContainer, mountDevTools } = await import('./tools');
   mountDevTools(ensureDevToolsContainer(root), createFixtureDevToolsContext());

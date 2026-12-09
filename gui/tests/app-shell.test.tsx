@@ -24,6 +24,7 @@ import { AUTHENTICATED_TEST_CAPABILITIES, demoFixtureState, signedInDeviceCapabi
 const AGENT_SOURCE = { agents: [], connections: [], organizations: [] };
 const GATEWAY = createLocalAgentGateway({ agents: [], connections: [], organizations: [] });
 const SIGNED_IN = AUTHENTICATED_TEST_CAPABILITIES;
+const AGENT_DIRECTORY = { list: async () => [] };
 const CHAT_ENTRY: GuiCapabilities = { ...SIGNED_IN, chatTargets: async () => [] };
 const stubClient = () => ({
   org: {
@@ -44,13 +45,11 @@ function ShellHarness({ page = 'chat', hidden, agentSource = true, capabilities 
 }) {
   const [state, dispatch] = useReducer(appReducer, undefined, () => appReducer(createEmptyState(), { type: 'navigate', ...landingRoute(page) }));
   return (
-    <GuiCapabilitiesProvider value={capabilities}>
+    <GuiCapabilitiesProvider value={agentSource ? { ...capabilities, agents: AGENT_DIRECTORY } : capabilities}>
       <AppShell
         state={state}
         dispatch={dispatch}
         hiddenPages={hidden}
-        agentSeed={agentSource ? AGENT_SOURCE : undefined}
-        agentGateway={agentSource ? GATEWAY : undefined}
       />
     </GuiCapabilitiesProvider>
   );
@@ -230,14 +229,15 @@ describe('app shell', () => {
 
   it('opens the contacts page when a source can serve it, and chat otherwise', async () => {
     const user = userEvent.setup();
-    render(<App initialState={demoFixtureState()} agentSeed={AGENT_SOURCE} agentGateway={GATEWAY} capabilities={SIGNED_IN} />);
+    render(<App initialState={demoFixtureState()} capabilities={{ ...SIGNED_IN, agents: AGENT_DIRECTORY }} />);
 
     await user.click(screen.getByRole('button', { name: '新建' }));
     await user.click(screen.getByRole('menuitem', { name: /通讯录/ }));
-    expect(screen.getByRole('heading', { level: 1, name: 'Agent' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: '通讯录' })).toBeInTheDocument();
+    expect(await screen.findByText('还没有 Agent')).toBeInTheDocument();
 
     const bare = render(<App initialState={{ ...demoFixtureState(), targets: [] }} capabilities={SIGNED_IN} />, { container: document.createElement('div') });
-    expect(within(bare.container).queryByRole('heading', { level: 1, name: 'Agent' })).toBeNull();
+    expect(within(bare.container).queryByRole('heading', { level: 1, name: '通讯录' })).toBeNull();
     expect(within(bare.container).queryByRole('button', { name: '新建' })).toBeNull();
     bare.unmount();
   });

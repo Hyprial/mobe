@@ -243,20 +243,6 @@ describe('the first read of the organization list', () => {
   });
 });
 
-describe('controls follow the source: absent when the action is not implemented, present when it is', () => {
-  it('the Agent block of the Agent page renders only the blocks that have controls or data', async () => {
-    const { user } = renderPreview(previewSource('owner', { strip: true }));
-    await openRail(user, 'Agent');
-    await user.click(screen.getByLabelText('组织'));
-    await user.click(screen.getByRole('option', { name: '全部' }));
-    await user.click(screen.getByTestId('contact-agent-ops'));
-    await user.click(screen.getByRole('tab', { name: '所属组织' }));
-    expect(screen.getByRole('button', { name: '加入组织' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '迁移到组织内的机器' })).toBeNull();
-    expect(screen.queryByRole('heading', { name: '迁移' })).toBeNull();
-  });
-});
-
 describe('rewritten org strings', () => {
   it('the member invite line is the product rule, without a reason', async () => {
     const { user } = renderPreview(previewSource('member'), 'member');

@@ -46,14 +46,13 @@ const shellCss = readFileSync(resolve(import.meta.dirname, '../../src/app/shell/
 const phoneRules = (shellCss.match(/@media \(max-width: 820px\) \{[\s\S]*$/m) ?? [''])[0]!;
 const selectorsOf = (rule: string): string[] => (rule.split('{')[0] ?? '').split(',').map((s) => s.trim());
 const bodyOf = (rule: string): string => rule.split('{')[1] ?? '';
-const GATEWAY = { agents: [], connections: [], organizations: [] } as never;
-const SEED = { agents: [], connections: [], organizations: [] };
+const PHONE_CAPABILITIES = { ...AUTHENTICATED_TEST_CAPABILITIES, agents: { list: async () => [] } };
 
 function PhoneHarness({ page = 'chat' }: { readonly page?: 'chat' | 'contacts' | 'settings' }) {
   const [state, dispatch] = useReducer(appReducer, undefined, () => appReducer(createEmptyState(), { type: 'navigate', ...pageRoute(page) }));
   return (
-    <GuiCapabilitiesProvider value={AUTHENTICATED_TEST_CAPABILITIES}>
-      <AppShell state={state} dispatch={dispatch} agentSeed={SEED} agentGateway={GATEWAY} />
+    <GuiCapabilitiesProvider value={PHONE_CAPABILITIES}>
+      <AppShell state={state} dispatch={dispatch} />
     </GuiCapabilitiesProvider>
   );
 }
@@ -61,9 +60,9 @@ function PhoneHarness({ page = 'chat' }: { readonly page?: 'chat' | 'contacts' |
 function RouteHarness({ path }: { readonly path: readonly GuiRoute[] }) {
   const [state, dispatch] = useReducer(appReducer, undefined, () => path.reduce((s, route) => appReducer(s, { type: 'navigate', ...route }), createEmptyState()));
   return (
-    <GuiCapabilitiesProvider value={AUTHENTICATED_TEST_CAPABILITIES}>
+    <GuiCapabilitiesProvider value={PHONE_CAPABILITIES}>
       <div data-route={JSON.stringify(state.route)} />
-      <AppShell state={state} dispatch={dispatch} agentSeed={SEED} agentGateway={GATEWAY} />
+      <AppShell state={state} dispatch={dispatch} />
     </GuiCapabilitiesProvider>
   );
 }
@@ -114,13 +113,15 @@ describe('phone layout', () => {
     expect(desktop.container.querySelector('.app-frame')?.classList.contains('app-frame--home')).toBe(false);
   });
 
-  it('keeps every sidebar entry reachable on the home screen of a phone', () => {
+  it('keeps every sidebar entry reachable on the home screen of a phone', async () => {
     stubViewport(390);
     render(<PhoneHarness />);
     expect(screen.getByRole('navigation', { name: '侧栏' })).toBeInTheDocument();
-    expect(within(screen.getByRole('toolbar', { name: '工具' })).getByRole('button', { name: '新建' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /切换到(深色|浅色)/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '我的账号' })).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole('toolbar', { name: '工具' })).getByRole('button', { name: '新建' }));
+    fireEvent.click(within(screen.getByRole('menu', { name: '新建' })).getByRole('menuitem', { name: /^通讯录/ }));
+    expect(await screen.findByRole('heading', { level: 1, name: '通讯录' })).toBeInTheDocument();
   });
 
   it('offers no sidebar collapse on a phone, where the sidebar is the home screen', () => {

@@ -78,6 +78,18 @@ describe('the organisation route module', () => {
 });
 
 describe('the object organisation pill', () => {
+  it('draws nothing for an Agent when the organisation source is unwired', async () => {
+    const port = directory();
+    await renderOrgShell(port, {
+      panel: { kind: 'agent', agentId: 'a.both' },
+      extraModules: [panelModule],
+      capabilities: { orgSource: undefined },
+    });
+    const panel = screen.getByRole('region', { name: '对象面板探针' });
+    expect(within(panel).queryByRole('button')).toBeNull();
+    expect(port.calls).toEqual([]);
+  });
+
   it('names an agent’s organisation, the viewed one first, and opens it', async () => {
     const panel = await panelFor({ kind: 'agent', agentId: 'a.both' });
     act(() => harnessShell().setCurrentOrgId('group-beta'));

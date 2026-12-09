@@ -106,9 +106,14 @@ async function chooseFromNewMenu(page, entry) {
   await menu.waitFor({ state: 'hidden', timeout: 5_000 });
 }
 
-async function openAgentList(page) {
+function directoryAgent(page) {
+  return page.locator('[data-contacts-group="agents"]').getByRole('button', { name: /^worker(?:\s|$)/ });
+}
+
+async function openContacts(page) {
   await chooseFromNewMenu(page, '通讯录');
   await onPage(page, 'contacts');
+  await directoryAgent(page).waitFor({ timeout: 5_000 });
 }
 
 async function openChatPage(page) {
@@ -130,7 +135,7 @@ async function chatEntrySequence(page) {
   const unavailable = chat.getByText('当前连接不能读取对话。', { exact: true });
   if (!compact) await unavailable.waitFor({ timeout: 5_000 });
   assert.equal(await chat.getByRole('textbox', { name: '发消息', exact: true }).count(), 0);
-  await openAgentList(page);
+  await openContacts(page);
   await page.getByRole('button', { name: compact ? '返回' : '返回对话', exact: true }).first().click({ timeout: 5_000 });
   await onPage(page, 'chat');
   if (!compact) await unavailable.waitFor({ timeout: 5_000 });
@@ -139,9 +144,13 @@ async function chatEntrySequence(page) {
 
 async function agentCreateSequence(page) {
   await page.getByRole('button', { name: '创建 Agent', exact: true }).click({ timeout: 5_000 });
-  await page.getByRole('heading', { level: 2, name: '创建 Agent', exact: true }).waitFor({ timeout: 5_000 });
-  await page.getByRole('navigation', { name: '面包屑' }).getByRole('link', { name: 'Agent', exact: true }).click({ timeout: 5_000 });
-  await page.getByRole('heading', { level: 2, name: '创建 Agent', exact: true }).waitFor({ state: 'hidden', timeout: 5_000 });
+  await onPage(page, 'agent-create');
+  const editor = page.getByRole('region', { name: '创建 Agent', exact: true });
+  await editor.getByRole('heading', { level: 1, name: '创建 Agent', exact: true }).waitFor({ timeout: 5_000 });
+  await editor.getByRole('button', { name: /^返回(?:对话)?$/ }).click({ timeout: 5_000 });
+  await editor.waitFor({ state: 'hidden', timeout: 5_000 });
+  await onPage(page, 'chat');
+  await openContacts(page);
 }
 
 async function accountMenuSequence(page) {
@@ -160,7 +169,7 @@ async function openSettingsPage(page) {
 
 const PARITY_PAGES = [
   { name: '聊天', open: openChatPage, interact: chatEntrySequence },
-  { name: '通讯录', open: openAgentList, interact: agentCreateSequence },
+  { name: '通讯录', open: openContacts, interact: agentCreateSequence },
   { name: '用户设置', open: openSettingsPage, interact: accountMenuSequence },
 ];
 
@@ -332,7 +341,7 @@ test('archived tools open the same mock input separately and preserve the active
       [],
       'archived selections must not replace the active journey',
     );
-    await openAgentList(archived);
+    await openContacts(archived);
     const after = await captureParitySnapshot(archived);
     const productionUrl = new URL(servers.production.url);
     productionUrl.search = archiveUrl.search;
@@ -341,7 +350,7 @@ test('archived tools open the same mock input separately and preserve the active
       viewport: { width: 1440, height: 900 },
     });
     try {
-      await openAgentList(production.page);
+      await openContacts(production.page);
       assert.deepEqual(
         snapshotMismatches(after, await captureParitySnapshot(production.page), 'scenario j2=m04 Agent page'),
         [],
@@ -368,9 +377,8 @@ test('production parity entry honors the canonical mobeScenario parameter', asyn
       8_000,
       'mobeScenario must drive the parity composition on the dist-parity entry; gui/src/main.tsx (WP1) must read mobeScenario and gate the mock entry behind __MOBE_PARITY__',
     );
-    await openAgentList(production.page);
-    const seededAgents = await production.page.locator('[data-page="contacts"]').getByText('研究者', { exact: true }).count();
-    assert.equal(seededAgents, 1, 'mobeScenario=j2=m04 must select the seeded Agent list on the parity entry (WP1 scenario derivation)');
+    await openContacts(production.page);
+    assert.equal(await directoryAgent(production.page).count(), 1, 'mobeScenario=j2=m04 must select the Contract Mock Agent directory on the parity entry');
     const bootstrapVisible = await production.page.locator('.bootstrap-page').isVisible().catch(() => false);
     assert.equal(bootstrapVisible, false, 'the parity entry must not render the bootstrap failure page');
   } finally {

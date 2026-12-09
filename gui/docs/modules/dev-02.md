@@ -40,7 +40,7 @@
 
 ### 尚未完成
 
-- 旧的 `AgentList` / `AgentDetail` / `AgentForm` 仍由 `pages/ContactsPage.tsx` 使用，`app/routes/org.tsx` 也仍读 `composition.agentGateway`。等 P3 切换通讯录路由并删除旧页后，再另开 PR 删除这些旧视图和 `Shell.tsx` 中的 `agentGateway` 行。
+- P3 通讯录已切换到 `ContactsScreen`。旧的 `AgentList`、`AgentDetail`、`AgentForm` 及 `Shell.tsx` 中的 `agentGateway` 接线由后续 PR 清理。
 - 创建时传显示名（C5 `displayName`）尚未落地，目前把输入的名字作为 `name` 传入。
 
 ### 验证
