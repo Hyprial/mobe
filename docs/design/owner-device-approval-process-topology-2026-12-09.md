@@ -15,7 +15,7 @@ daemon 有两类本机请求只接受运维者本人发起，不接受受管 age
 
 ## 2. 决议
 
-`_is_local_operator` 按下列顺序判定，任何一步命中都拒绝（`CALLER_NOT_AUTHORIZED`）：
+`_is_local_operator` 按下列顺序检查。任一步命中即返回 `False`。设备审批和投递重试据此返回 `CALLER_NOT_AUTHORIZED`。读取 inbox 时，请求仍可成功，响应中省略 `memberDeliveries`。
 
 1. origin 不是 `ipc`，或请求带 `actor`、`sessionRef`、`onBehalfOf`。
 2. 读不到 IPC peer 的 pid，或 pid ≤ 1。
@@ -42,7 +42,7 @@ dev 上设备审批（user-cell 线 `ad530e4ab`）原来的判定由两部分组
 
 1. **R29 删除了按 identity binding 区分 agent 与运维者的本机拒绝。** 本机 IPC 的原则改为不区分 agent 与运维者，只保留按进程拓扑的保护。
 2. **S9 F 层删除了 `interactive_sessions` 表。** `_interactive_identity_binding_peer` 没有可匹配的行，已恒为 `False`。旧判定剩下的只有 connector 检查和 daemon 祖先检查。
-3. **hc 成员本来就不在那张表里。** 成员终端由私有 core 的 holder 创建，不是 daemon 的子进程。实测（powerstation，hc 0.1.22，隔离 home）中成员程序的父链是 holder → `systemd --user`，不经过 daemon。daemon 能知道的成员进程只有 connector 收养的那些。
+3. **hc 成员本来就不在那张表里。** 成员终端由私有 core 的 holder 创建，不是 daemon 的子进程。实测（Linux，hc 0.1.22，隔离 home）中成员程序的父链是 holder → `systemd --user`，不经过 daemon。daemon 能知道的成员进程只有 connector 收养的那些。
 
 identity binding 无法扩展到下面三种情形，因为 daemon 没有任何把这些进程绑定到身份的记录：
 
@@ -61,7 +61,7 @@ identity binding 无法扩展到下面三种情形，因为 daemon 没有任何�
 **不防的**（按 R29 接受的残余风险）：
 
 - 在私有 core 之外运行的 agent，与运维者不可区分，会被放行。例如运维者在自己的 hc 里起的 agent，或普通 shell 里的 agent。
-- 同 uid 的恶意进程可以主动脱离父链，例如两次 fork 加 `setsid` 后被 `systemd --user` 或 init 收养，从而逃过祖先检查。同 uid 进程也能直接读写 home 下的文件。所以这条规则是对受管进程的拓扑保护，不是授权边界；拒绝码 `CALLER_NOT_AUTHORIZED` 名不副实，按 KP-308 在发版后改为如实的码与文案。
+- 父链只反映检查当时的托管关系。拓扑判定无法证明同 uid 调用方的身份，也无法隔离该 uid 对 home 的文件访问。KP-308 跟踪拒绝码 `CALLER_NOT_AUTHORIZED` 与这项保护实际语义的差异。
 
 **fail closed 的代价**：私有 core 已停止但 socket 残留时，设备审批与投递重试都会被拒，直到 daemon 重新起私有 core 或 socket 被清理（KP-308「影响」）。这是有意的取舍：宁可让运维者重试，也不在读不到托管关系时放行。
 
