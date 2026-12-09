@@ -353,14 +353,14 @@ def test_the_retired_https_form_is_refused(base: str) -> None:
     [
         "https://invite.example.org/join",  # no fragment at all
         "https://invite.example.org/join#payload-without-marker",
-        "https://invite.example.org/#v3.abc",  # path does not end with /join
+        "https://invite.example.org/#v3.abc",
         "https://invite.example.org/joinx#v3.abc",
-        "https://invite.example.org#v3.abc",  # no path
-        "http://invite.example.org/join#v3.abc",  # not https
-        "mobe://other#v3.abc",  # wrong deep-link authority
+        "https://invite.example.org#v3.abc",
+        "http://invite.example.org/join#v3.abc",
+        "mobe://other#v3.abc",
         "mobe://join",  # no fragment
-        "mobe://join#v4.abc",  # wrong fragment version
-        "v4.abc",  # bare payload of another version
+        "mobe://join#v4.abc",
+        "v4.abc",
     ],
 )
 def test_malformed_url_forms_are_refused(text: str) -> None:

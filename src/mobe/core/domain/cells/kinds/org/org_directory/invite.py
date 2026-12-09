@@ -48,7 +48,6 @@ __all__ = [
 
 INVITE_SCHEME = "mobe-invite:v3:"
 
-#: The deep-link form's fixed authority (§5.1): ``mobe://join#v3.<p>``.
 DEEP_LINK_BASE = "mobe://join"
 #: The fragment marker every URL form carries: ``#v1.<payload>``.
 FRAGMENT_PREFIX = "v3."
