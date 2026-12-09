@@ -6,6 +6,9 @@
  *   becomes visible again. `refresh` lets the page ask for a read after it cleared unread posts.
  * - The entry value: the related-unread count when above zero, `true` when unread posts exist, otherwise `false`.
  *   `ORG_SPACE_NOT_JOINED`, a refused method and any failure show nothing and report nothing (the page says why).
+ * - One read is out at a time per (port, org). A refresh asked for while one is out is not dropped: one more read
+ *   follows when it answers, so a page that just cleared unread posts, or a subscriber that arrived after everyone
+ *   had left (whose older read is discarded by the generation), sees the daemon's current value at once.
  */
 import { useCallback, useSyncExternalStore } from 'react';
 import type { FeedApi } from '../daemon-api/feed-api';
@@ -17,6 +20,7 @@ interface StatusStore {
   listeners: Set<() => void>;
   timer: ReturnType<typeof setInterval> | null;
   inFlight: boolean;
+  again: boolean;
   generation: number;
 }
 
@@ -32,7 +36,7 @@ function storeFor(port: FeedApi, org: string | null): StatusStore {
   const key = org ?? NO_ORG;
   let store = byOrg.get(key);
   if (!store) {
-    store = { value: false, listeners: new Set(), timer: null, inFlight: false, generation: 0 };
+    store = { value: false, listeners: new Set(), timer: null, inFlight: false, again: false, generation: 0 };
     byOrg.set(key, store);
   }
   return store;
@@ -51,18 +55,24 @@ function hidden(): boolean {
 /** Reads `feed.status` once for this port and org and updates every subscriber. */
 export async function refreshFeedStatus(port: FeedApi, org: string | null): Promise<void> {
   const store = storeFor(port, org);
-  if (store.inFlight) return;
+  if (store.inFlight) {
+    store.again = true;
+    return;
+  }
   store.inFlight = true;
-  const generation = store.generation;
   try {
-    const outcome = await port.status(org);
-    if (generation !== store.generation) return;
-    if (outcome.status !== 'ok') {
-      publish(store, false);
-      return;
-    }
-    const { relatedUnread, hasUnreadPosts } = outcome.value;
-    publish(store, relatedUnread > 0 ? relatedUnread : hasUnreadPosts);
+    do {
+      store.again = false;
+      const generation = store.generation;
+      const outcome = await port.status(org);
+      if (generation !== store.generation) continue;
+      if (outcome.status !== 'ok') {
+        publish(store, false);
+        continue;
+      }
+      const { relatedUnread, hasUnreadPosts } = outcome.value;
+      publish(store, relatedUnread > 0 ? relatedUnread : hasUnreadPosts);
+    } while (store.again);
   } finally {
     store.inFlight = false;
   }
