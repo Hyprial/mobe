@@ -23,6 +23,9 @@
  *   tablist 「组织页签」, so `openOrganisation` selects a tab by its `data-tab-id` there and waits for the panel's
  *   `data-org-section`. The 文件 tab is a read-only list (owner #23), so its 新建 button and
  *   `orgFilesNewButton` are gone.
+ * - Contacts (GUI rework P3 follow-up, 2026-12-09): the old contacts page and its Agent detail with 「开始对话」 are
+ *   gone. `openTargetChat` opens contacts through the ＋ menu and presses the row's own 「给 <名> 发消息」 in the
+ *   Agent group, the only product control that opens a 1:1 chat from contacts; there is no fallback to the old path.
  */
 
 import assert from 'node:assert/strict';
@@ -75,11 +78,9 @@ export const recentConversation = (page, id) => page.getByRole('navigation', { n
 
 export async function openTargetChat(page, name) {
   await openContacts(page);
-  const main = page.getByRole('main');
-  const breadcrumb = main.getByRole('link', { name: 'Agent', exact: true });
-  if (await breadcrumb.count()) await breadcrumb.first().click();
-  await main.getByText(name, { exact: true }).first().click();
-  await main.getByRole('button', { name: '开始对话', exact: true }).click();
+  await page.locator('[data-contacts-group="agents"]')
+    .getByRole('button', { name: `给 ${name} 发消息`, exact: true })
+    .click();
   await chatPage(page).getByRole('heading', { name, exact: true }).waitFor();
 }
 

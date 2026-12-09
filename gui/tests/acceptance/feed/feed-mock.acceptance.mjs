@@ -11,6 +11,9 @@
  *   sidebar is the home screen, so a flow that needs it goes back first; the way back is looked up in
  *   `.app-main`, because a page without its own frame (the device page) gets the shell's 「返回」 bar outside
  *   `.ui-shell-page`.
+ * - A notification that names this machine opens a device section (平台接入), a sub-page whose visible way back is
+ *   「返回设备页」 while a hidden 「返回」 stays in `.app-main`. Going home on the phone therefore presses the visible
+ *   back control one level at a time, at most three levels, until the sidebar shows.
  * - 我赞过的 becomes empty by unliking its only post (B09): the `liked` example holds the liked release post and
  *   the `unlike` example answers the write.
  * - Share copies with clipboard permission granted and reads the clipboard back. The refused leg revokes the
@@ -52,6 +55,7 @@ const pageRoot = (page) => page.locator('.app-main > .ui-shell-page');
 const feedPage = (page) => page.locator('[data-page="feed"]');
 const card = (page, postId) => feedPage(page).locator(`[data-post-id="${postId}"]`);
 const sidebar = (page) => page.locator('.app-sidebar');
+const BACK = /^(返回对话|返回|返回设备页)$/;
 
 async function snap(page, name) {
   const directory = process.env.MOBE_FEED_EVIDENCE_DIR;
@@ -62,8 +66,13 @@ async function snap(page, name) {
 }
 
 async function toSidebar(page) {
-  if (await sidebar(page).isVisible()) return;
-  await page.locator('.app-main').getByRole('button', { name: /^(返回对话|返回)$/ }).first().click();
+  for (let level = 0; level < 3 && !(await sidebar(page).isVisible()); level += 1) {
+    const back = page.locator('.app-main').getByRole('button', { name: BACK }).filter({ visible: true }).first();
+    const label = await back.getAttribute('aria-label');
+    await back.click();
+    const same = page.locator('.app-main').getByRole('button', { name: label, exact: true }).filter({ visible: true });
+    await waitFor(async () => (await sidebar(page).isVisible()) || (await same.count()) === 0, `left the page behind ${label}`, 10_000);
+  }
   await sidebar(page).waitFor();
 }
 

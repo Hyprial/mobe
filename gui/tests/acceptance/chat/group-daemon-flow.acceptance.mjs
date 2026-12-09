@@ -537,7 +537,7 @@ test('real-daemon create-group page is operable by keyboard', { timeout: 300_000
   });
 });
 
-test('real-daemon phone home at 390px: the sidebar is the home screen, a recent row and 开始对话 open a conversation and 返回 goes home', { timeout: 300_000 }, async () => {
+test('real-daemon phone home at 390px: the sidebar is the home screen, a recent row and 发消息 in contacts open a conversation and 返回 goes home', { timeout: 300_000 }, async () => {
   if (!driverEnabled('daemon')) {
     recordNotRun('actual-cli group-daemon-narrow-home', 'filtered by MOBE_ACCEPTANCE_DRIVERS');
     return;
@@ -613,9 +613,9 @@ test('real-daemon phone home at 390px: the sidebar is the home screen, a recent 
       await backToPhoneHome(page);
 
       await openTargetChat(page, fixture.agentName);
-      await waitForPhoneScreen(page, false, 'a conversation screen after 开始对话');
+      await waitForPhoneScreen(page, false, 'a conversation screen after 发消息');
       assert.deepEqual(await phoneFrame(page), { home: false, shellPage: 'chat', mainVisible: true },
-        '开始对话 opens the conversation on a phone');
+        '发消息 in contacts opens the conversation on a phone');
       await chatPage(page).getByRole('heading', { name: fixture.agentName, exact: true }).waitFor();
       await backToPhoneHome(page);
 
