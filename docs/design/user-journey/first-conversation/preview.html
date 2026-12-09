@@ -18,6 +18,13 @@ html.setup-open .app{visibility:hidden}
 #setup-layer small{font-weight:600}#setup-layer h1:focus{outline:0}
 #setup-layer button.choice{text-align:left;padding:13px 16px;font-weight:550}
 #setup-layer button.choice::after{content:'';float:right;width:6px;height:6px;margin:7px 4px 0 0;border:solid #737a6c;border-width:1.5px 1.5px 0 0;transform:rotate(45deg)}
+#setup-layer button.restart{position:fixed;left:max(16px,env(safe-area-inset-left));bottom:max(10px,env(safe-area-inset-bottom));width:auto;margin:0;padding:6px 4px;color:#596255;background:transparent;font-size:12px}
+#setup-layer .pi-guide{position:fixed;inset:0;margin:auto;box-sizing:border-box;width:min(390px,calc(100% - 32px));max-height:calc(100dvh - 32px);overflow:auto;padding:24px;border:1px solid #dedfd6;border-radius:20px;background:white;color:#252820;box-shadow:0 12px 36px #26302426}
+#setup-layer .pi-guide::backdrop{background:#25302455}
+#setup-layer .pi-guide header{display:flex;align-items:center;justify-content:space-between}
+#setup-layer .pi-guide h2{margin:0;font-size:21px}
+#setup-layer .pi-guide .close{width:36px;height:36px;margin:0;padding:0;background:transparent;font-size:22px}
+#setup-layer .pi-guide li a{display:inline;margin:0;text-decoration:underline}
 #setup-layer .link{background:transparent;color:#58674d}
 #setup-layer select{box-sizing:border-box;width:100%;padding:11px;margin:6px 0 12px;border:1px solid #cdd2c7;border-radius:10px;background:white;color:#252820}
 #setup-layer a{display:block;color:#365933;margin:12px 0}
@@ -46,7 +53,7 @@ html.setup-open .app{visibility:hidden}
 const key='mobe-first-conversation-v3:'+location.pathname;
 let state;try{state=JSON.parse(localStorage.getItem(key))}catch{}
 state=state||{step:'welcome',messages:[]};
-const legacy={waiting:'welcome',install:'welcome',installed:'welcome',device:'initializing',connect:'method',ready:'chat'};
+const legacy={guide:'tool',piGuide:'tool',waiting:'welcome',install:'welcome',installed:'welcome',device:'initializing',connect:'method',ready:'chat'};
 state.step=legacy[state.step]||state.step;
 if(state.step!=='chat')document.documentElement.classList.add('setup-open');
 const save=()=>localStorage.setItem(key,JSON.stringify(state));
@@ -143,7 +150,7 @@ function setupNavigation(step){
     item.setAttribute('aria-label',text+'，'+(done?'已完成':i===stage?'当前步骤':'待完成'));list.append(item);
   });
   panel.append(list);
-  const back={register:'auth',initializing:'auth',deviceError:'auth',tool:'auth',guide:'tool',piGuide:'guide',checking:'tool'};
+  const back={register:'auth',initializing:'auth',deviceError:'auth',tool:'auth',checking:'tool'};
   if(back[step]){
     const title=step==='tool'?'返回账号登录':'返回上一步';
     const b=button(title,()=>go(back[step]),'setup-back');
@@ -203,7 +210,18 @@ function adapterForm() {
     event.preventDefault();
     if(!submit.disabled)go('checking');
   };
-  button('我还没有这些引擎',()=>go('guide'),'link');
+  const help=button('我还没有这些引擎',()=>{
+    const guide=element('dialog');guide.className='pi-guide';guide.setAttribute('aria-labelledby','pi-guide-title');
+    guide.innerHTML='<header><h2 id="pi-guide-title">准备 Pi</h2><button type="button" class="close" aria-label="关闭">×</button></header><ol><li>从 <a href="https://pi.dev/" target="_blank" rel="noopener noreferrer">Pi 官网</a>进入<a href="https://docs.pi.dev/latest/quickstart" target="_blank" rel="noopener noreferrer">安装指南</a>，在这台电脑上安装 Pi。</li><li>启动 Pi，输入 <code>/login</code>，按提示连接模型服务。</li><li>在 Pi 中发送一条消息。收到回复后，回到 mobe，点击「使用 Pi」。</li></ol><button type="button" class="primary">使用 Pi</button>';
+    guide.querySelector('.close').onclick=()=>guide.close();
+    guide.querySelector('.primary').onclick=()=>{
+      if(vendor.value!=='Pi'){vendor.value='Pi';replaceCredential()}
+      guide.close('use');
+    };
+    guide.onclose=()=>{guide.remove();(guide.returnValue==='use'?mode:help).focus()};
+    panel.append(guide);guide.showModal();
+  },'link');
+  help.setAttribute('aria-haspopup','dialog');
 }
 function progress(next) {
   const bar=element('progress');bar.setAttribute('aria-label','正在处理');panel.append(bar);
@@ -230,7 +248,7 @@ function draw(){
       case 'auth':
         heading('登录 mobe 账号');
         button('使用示例账号登录',()=>go('initializing'),'primary');
-        button('注册示例账号',()=>go('register'));button('重新开始',()=>{state={messages:state.messages};go('welcome')},'link');break;
+        button('注册示例账号',()=>go('register'));button('重新开始',()=>{state={messages:state.messages};go('welcome')},'restart');break;
       case 'register':
         heading('创建 mobe 账号','使用示例账号体验注册和授权。');
         button('注册并授权',()=>go('initializing'),'primary');break;
@@ -240,18 +258,6 @@ function draw(){
       case 'deviceError':
         heading('设备准备未完成','网络已断开。恢复连接后，可以重新检查设备。');button('重试',()=>go('initializing'),'primary');break;
       case 'tool': adapterForm();break;
-      case 'guide':
-        heading('从 Pi 开始使用 mobe','Pi 可以连接多种模型服务。准备好 Pi 后，回到这里继续。');
-        button('从 Pi 开始',()=>go('piGuide',{tool:'Pi'}),'primary');break;
-      case 'piGuide': {
-        heading('准备 Pi','按下面的顺序完成准备，mobe 会保留当前进度。');
-        const list=element('ol');
-        for(const line of ['打开 Pi 官方指南，在这台电脑上安装 Pi。','启动 Pi，输入 /login，选择已有订阅或 API 密钥对应的服务。','在 Pi 中发送一条消息。收到回复后，回到这里。'])list.append(element('li',line));
-        panel.append(list);
-        const site=element('a','Pi 官网 · pi.dev ↗');site.href='https://pi.dev/';site.target='_blank';site.rel='noopener noreferrer';panel.append(site);
-        const a=element('a','Pi 官方安装与入门指南 ↗');a.href='https://docs.pi.dev/latest/quickstart';a.target='_blank';a.rel='noopener noreferrer';panel.append(a);
-        button('已准备好，连接 Pi',()=>go('tool',{tool:'Pi'}),'primary');break;
-      }
       case 'checking':
         heading('正在连接 '+name,'正在检查引擎和授权。');
         progress(()=>{go('chat');const status=element('div','已连接 '+name);status.id='first-toast';status.setAttribute('role','status');document.body.append(status);setTimeout(()=>status.remove(),2400)});break;

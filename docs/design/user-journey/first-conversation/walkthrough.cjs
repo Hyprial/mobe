@@ -12,6 +12,7 @@ const assert = require("node:assert/strict");
   try {
     for (const width of [390, 1440]) {
       const page = await browser.newPage({ viewport: { width, height: 850 } });
+      await page.route(/^https?:/, route => route.abort());
       page.setDefaultTimeout(4500);
       page.on("pageerror", (e) => console.error(e.message));
       await page.goto(
@@ -24,6 +25,10 @@ const assert = require("node:assert/strict");
         page.getByRole("button", { name, exact: true }).click();
       await page.getByRole("heading", { name: "你好，我是 mobe" }).waitFor();
       await click("立即加入");
+      const restart = page.getByRole("button", {name:"重新开始"});
+      const restartSize = await restart.evaluate(el => getComputedStyle(el).fontSize);
+      const bounds = await restart.boundingBox();
+      assert.ok(bounds.x < 32 && 850 - bounds.y - bounds.height < 32);
       if (width === 390) {
         await click("重新开始");
         await page.getByRole("heading", { name: "你好，我是 mobe" }).waitFor();
@@ -42,19 +47,17 @@ const assert = require("node:assert/strict");
         .getByRole("heading", { name: "为 mobe 配置 AI 引擎" })
         .waitFor();
       assert.equal(await page.locator(".setup-steps li.done").count(), 2);
+      assert.equal(restartSize, await page.getByRole("button", {name:"使用示例密钥"}).evaluate(el => getComputedStyle(el).fontSize));
+      await page.getByLabel("API 密钥", { exact: true }).fill("demo-before-guide");
+      await click("我还没有这些引擎");
+      const guide = page.getByRole("dialog", { name: "准备 Pi", exact: true });
+      assert.equal(await guide.locator("ol > li").count(), 3);
+      assert.equal(await guide.locator("li a").count(), 2);
+      await page.keyboard.press("Escape");
+      assert.equal(await page.getByLabel("API 密钥", { exact: true }).inputValue(), "demo-before-guide");
+      await click("我还没有这些引擎");
       if (width === 390) {
-        await click("我还没有这些引擎");
-        await click("从 Pi 开始");
-        await page.reload({ waitUntil: "domcontentloaded" });
-        assert.equal(
-          await page
-            .getByRole("link", { name: /Pi 官网/ })
-            .getAttribute("href"),
-          "https://pi.dev/",
-        );
-        await click("返回上一步");
-        await click("从 Pi 开始");
-        await click("已准备好，连接 Pi");
+        await click("使用 Pi");
         assert.equal(
           await page
             .getByRole("combobox", { name: "AI 引擎", exact: true })
@@ -66,6 +69,7 @@ const assert = require("node:assert/strict");
           .getByLabel("API 密钥", { exact: true })
           .fill("demo-walkthrough");
       } else {
+        await click("关闭");
         await page.getByLabel("授权方式").selectOption("login");
         const chooser = page.waitForEvent("filechooser");
         await click("选择登录文件");
@@ -127,6 +131,7 @@ const assert = require("node:assert/strict");
     ]) {
       for (const keyMode of [true, false]) {
         const page = await browser.newPage({ reducedMotion: "reduce" });
+        await page.route(/^https?:/, route => route.abort());
         const click = (text) =>
           page.getByRole("button", { name: text, exact: true }).click();
         await page.goto(
