@@ -24,6 +24,10 @@ The scanner rules and the module set are the enumeration of record; the
 evidence notes docs/notes/gui-agents-implBc-2026-11-02.md (round 4) and
 docs/notes/gui-agents-implB3-2026-11-02.md carry the human-readable tables
 derived from them.
+
+Provider retirement (2026-12-09): ``_desired_harness`` binds ``alpha`` before
+it writes the desired row, so the survival checks still reach the terminal
+lifecycle result instead of the missing-binding refusal.
 """
 
 from __future__ import annotations
@@ -679,9 +683,13 @@ def _application(root: Path, *, user_id: str | None = None):
 
 
 def _desired_harness(app) -> None:
+    from mobe.core.app.composition.cells import cell_runtime
     from mobe.kernel import HarnessLaunchSpec
+    from tests.support.model_binding import bind_model
 
+    assert cell_runtime(app) is not None
     app.agents.create("alpha")
+    bind_model(app, "alpha", harness="claude")
     app.desired_state.upsert_harness(
         HarnessLaunchSpec("claude", "alpha", headless=True, cwd=str(app.state_dir))
     )

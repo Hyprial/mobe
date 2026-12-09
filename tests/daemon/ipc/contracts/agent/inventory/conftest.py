@@ -4,6 +4,8 @@ Decision record (S4 merge, 2026-12-03)
 - ``pinned_binary`` moved here from ``test_start_inventory.py``: the unified
   member start tests joined this directory and use the same fixture, and a
   fixture defined twice would let the two files fake a different PATH.
+- Provider retirement (2026-12-09): ``app`` names a user so the cell runtime
+  composes and a member can be bound before it starts.
 """
 
 from __future__ import annotations
@@ -13,6 +15,9 @@ import pytest
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
+from mobe.core.app.composition.cells import close_cell_runtime
+from tests.support.runtime.environment import UNIT_USER_ID
+
 from .enumeration import _application
 
 
@@ -21,10 +26,11 @@ def app():
     import tempfile
 
     with tempfile.TemporaryDirectory(prefix="mobe-stop-inventory-") as directory:
-        application = _application(Path(directory))
+        application = _application(Path(directory), user_id=UNIT_USER_ID)
         try:
             yield application
         finally:
+            close_cell_runtime(application)
             application._close()
             application._close_home_lease()
 
