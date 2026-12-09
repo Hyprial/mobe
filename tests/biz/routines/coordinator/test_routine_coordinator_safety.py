@@ -192,40 +192,6 @@ def test_unreadable_routine_retires_only_marker_owned_coordinator() -> None:
     }
 
 
-def test_routine_coordinator_uses_shared_matrix_resolver(monkeypatch) -> None:
-    app = object.__new__(DaemonApplication)
-    app.owner = "test"
-    app.node_id = "isolated"
-    app.desired_state = SimpleNamespace(
-        load=lambda: SimpleNamespace(harnesses=(), adapters=())
-    )
-    choice = SimpleNamespace(
-        harness="codex",
-        provider=None,
-        model="gpt-5.6-luna",
-    )
-    calls: list[tuple[str, bool]] = []
-
-    def resolve(tier):
-        calls.append(tier)
-        return choice
-
-    monkeypatch.setattr("mobe.core.domain.messaging.dispatch.matrix.resolve", resolve)
-    app.handle = lambda method, params: {
-        "actor": "agent:test:isolated:coordinator",
-        "operation": params["operationId"],
-    }
-    result = app._ensure_routine_coordinator(
-        {
-            "name": "selfdrive",
-            "produces": "agent:test:isolated:coordinator",
-        },
-        recovering=False,
-    )
-    assert calls == ["fast"]
-    assert result["actor"] == "agent:test:isolated:coordinator"
-
-
 def test_missing_coordinator_is_not_reported_retired() -> None:
     app = object.__new__(DaemonApplication)
     app.owner = "test"

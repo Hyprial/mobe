@@ -3122,3 +3122,25 @@
 - 钉住测试：`tests/daemon/application/actors/harness_args_lifecycle/test_policy_reconcile_real_manager.py::test_a_bound_model_change_failing_its_handshake_stops_and_reports_instead_of_rolling_back`。
 - 决定：接受，不修（协调者裁定，2026-12-09）。随 provider 退役 PR 进 dev。
 - 负责人：agent-provider-retirement 线。
+
+## KP-391 档位（tier）到逻辑模型的映射待定：未写逻辑模型的 routine 起不来协调者
+
+- 现象：routine 不写 `launch` 时，schema 默认 `{tier: fast}`，再按 `TIERS` 厂商表展开成 harness、厂商与厂商模型。
+  provider 退役后，协调者只在绑定逻辑模型后启动，daemon 也不再调用 `resolve("fast")`。因此以下三种 routine 的
+  协调者启动以 `ROUTINE_COORDINATOR_UNAVAILABLE` 拒绝，不建 agent，不拉起进程：
+  - 带 `tier`；
+  - 带厂商（`launch.provider`）；
+  - 缺 `launch.model`。
+  写了 `launch: {harness, model: <逻辑模型 id>}` 的 routine 照常启动：daemon 在进程内建 agent，经 configure 服务
+  （不经 `agent.model.configure` 方法及其调用方准入）绑定后再启动。该模型未能绑定时同样拒绝，agent 留下、未绑定，
+  下一轮 reconcile 在同一个 agent 上重试。
+- 影响：用户可见的回归。未写 `launch` 或使用档位的 routine 不再自动起协调者。
+- 原因：档位到逻辑模型的映射尚未确定，`TIERS` 仍是厂商表。
+- 规避：在 routine 里写 `launch: {harness: <harness>, model: <逻辑模型 id>}`。
+- 本线未改：`TIERS` 表、`agent tiers` 探测、PAC 的 launch tier。
+- 钉住测试：`tests/daemon/application/actors/create_on_start/test_routine_coordinator_binding.py`。
+- 决定：这是本线 intg→dev 的合入前置条件（协调者裁定，2026-12-09）。合入 dev 前必须解决，二选一：
+  - 映射落地；
+  - routine 默认改为逻辑模型。
+  `TIERS` 厂商表随后退役，或改为逻辑模型。
+- 负责人：agent-provider-retirement 线。

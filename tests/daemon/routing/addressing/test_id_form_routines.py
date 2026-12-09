@@ -31,6 +31,7 @@ from tests.daemon.routing.addressing.test_id_form_presence import (
 )
 from tests.daemon.cells.observability.mount.test_mount import composed as composed
 from tests.support.pac import TIER_LAUNCHES, load_authored_routine, load_authored_workflow
+from tests.support.model_binding import TEST_MODEL
 
 COORDINATOR = "routine-selfdrive"
 NAME_URI = f"agent:{OWNER}:{NODE}:{COORDINATOR}"
@@ -61,6 +62,7 @@ def _routine(produces: str) -> dict[str, object]:
         "name": "selfdrive",
         "produces": produces,
         "actorOwnership": "routine",
+        "launch": {"harness": "codex", "model": TEST_MODEL},
     }
 
 
@@ -75,13 +77,11 @@ def _owned_spec(app) -> HarnessLaunchSpec:
 
 @pytest.mark.parametrize("spelling", ["name", "id"])
 def test_coordinator_launches_by_name_and_answers_the_official_address(
-    coordinator, spelling, monkeypatch
+    coordinator, spelling
 ) -> None:
     app, id_uri = coordinator
-    monkeypatch.setattr(
-        "mobe.core.domain.messaging.dispatch.matrix.resolve",
-        lambda _tier: SimpleNamespace(harness="codex", provider=None, model="m"),
-    )
+    bound: list[tuple[str, ...]] = []
+    app._bind_routine_coordinator = lambda *args: bound.append(args[:3])
     calls: list[tuple[str, dict[str, object]]] = []
 
     def handle(method, params):
@@ -98,21 +98,20 @@ def test_coordinator_launches_by_name_and_answers_the_official_address(
     assert [(method, params["name"]) for method, params in calls] == [
         ("lifecycle.start", COORDINATOR)
     ]
+    assert bound == [(COORDINATOR, "codex", TEST_MODEL)]
     assert result["actor"] == id_uri
 
 
 @pytest.mark.parametrize("spelling", ["name", "id"])
 def test_coordinator_launch_answering_another_agent_is_refused(
-    coordinator, spelling, monkeypatch
+    coordinator, spelling
 ) -> None:
     from mobe.core.app.application import DaemonRequestError
 
     app, id_uri = coordinator
     other = app.agents.create("other").uri
-    monkeypatch.setattr(
-        "mobe.core.domain.messaging.dispatch.matrix.resolve",
-        lambda _tier: SimpleNamespace(harness="codex", provider=None, model="m"),
-    )
+    bound: list[tuple[str, ...]] = []
+    app._bind_routine_coordinator = lambda *args: bound.append(args[:3])
     calls: list[str] = []
     app.handle = lambda method, params: calls.append(method) or {"actor": other}
 
@@ -124,6 +123,7 @@ def test_coordinator_launch_answering_another_agent_is_refused(
 
     assert failure.value.code == "ROUTINE_COORDINATOR_IDENTITY_MISMATCH"
     assert calls == ["lifecycle.start", "down"]
+    assert bound == [(COORDINATOR, "codex", TEST_MODEL)]
 
 
 @pytest.mark.parametrize("spelling", ["name", "id"])

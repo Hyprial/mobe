@@ -404,17 +404,14 @@ class _RoutinesMixin:
                                          f"actor {produced} is not owned by routine {name}")
             return {"actor": official, "restored": recovering, "changed": False}
         launch = routine.get("launch")
-        if not isinstance(launch, dict):
-            from mobe.core.domain.messaging.dispatch.matrix import resolve
-            try:
-                choice = resolve("fast")
-            except (RuntimeError, ValueError) as error:
-                raise DaemonRequestError("ROUTINE_COORDINATOR_UNAVAILABLE", str(error)) from error
-            launch = {"harness": choice.harness, "model": choice.model, "provider": choice.provider}
+        if (not isinstance(launch, dict) or "tier" in launch or launch.get("provider") is not None
+                or not isinstance(launch.get("model"), str) or not isinstance(launch.get("harness"), str)):
+            raise DaemonRequestError("ROUTINE_COORDINATOR_UNAVAILABLE",
+                                     f"routine {name} must name its coordinator's logical model in launch.model")
+        self._bind_routine_coordinator(actor_name, launch["harness"], launch["model"], marker)
         launched = self.handle("lifecycle.start", {
             "provider": launch["harness"], "name": actor_name, "headless": True,
-            "nickname": marker, "model": launch.get("model"),
-            **({"modelProvider": launch["provider"]} if launch.get("provider") is not None else {}),
+            "nickname": marker,
             **({"cwd": launch["cwd"]} if launch.get("cwd") is not None else {}),
             **({"args": launch["args"]} if launch.get("args") else {}),
             "operationId": f"{marker}:start",
@@ -428,6 +425,37 @@ class _RoutinesMixin:
             raise DaemonRequestError("ROUTINE_COORDINATOR_IDENTITY_MISMATCH",
                                      f"coordinator did not resolve as {produced}")
         return {**launched, "restored": False}
+
+    def _bind_routine_coordinator(self, actor_name: str, harness: str, model: str, marker: str) -> None:
+        """Create the coordinator agent if absent and bind it to ``model`` in-process.
+
+        The daemon is the caller here, so it uses the configure service rather
+        than the ``agent.model.configure`` method, whose caller admission exists
+        only for transport callers.  A selection the service does not finalize
+        leaves the agent unbound and is retried by the next reconcile pass.
+        """
+        from mobe.core.app.application.model_binding.configure.service import handle as operate
+
+        configuration = {"harness": harness, "mode": "headless", "model": model}
+        try:
+            if self.agents.get(actor_name) is None:
+                self.handle("agent.create", {"name": actor_name})
+            status = operate(self, "status", {"name": actor_name})
+            binding = status["binding"]
+            if binding is not None and all(binding["configuration"].get(key) == value
+                                           for key, value in configuration.items()):
+                return
+            result = operate(self, "configure", {
+                "name": actor_name, "operationId": f"{marker}:model:{uuid4().hex}",
+                "expectedBindingRevision": 0 if binding is None else binding["bindingRevision"],
+                "expectedCellRevision": status["cell"]["revision"], "configuration": configuration,
+            })
+        except DaemonRequestError as error:
+            raise DaemonRequestError("ROUTINE_COORDINATOR_UNAVAILABLE",
+                                     f"coordinator {actor_name} was not bound: {error.code}") from error
+        if result["operation"]["phase"] != "finalized":
+            raise DaemonRequestError("ROUTINE_COORDINATOR_UNAVAILABLE",
+                                     f"coordinator {actor_name} was not bound: {result['operation']['phase']}")
 
     def _retire_routine_coordinator(self, routine: dict[str, object]) -> dict[str, object] | None:
         produced = routine.get("produces")

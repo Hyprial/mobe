@@ -171,6 +171,12 @@ Contract-Impact。事实以 `intg/magpie-c` `a0f7941c04`（`dev` `6b502332fa` �
 
 C2（`workerProxy`、teleport 凭据迁移、doctor 旧检查）不依赖本方案，可以先行。
 
+合入 dev 的前置条件（协调者裁定，2026-12-09）：KP-391 必须先解决。routine 协调者只按 `launch.model` 的逻辑模型建 agent、绑定后启动，daemon 不再调用 `resolve("fast")`。所以 routine 默认的 `launch: {tier: fast}` 在档位到逻辑模型的映射落地前会被拒绝，这是用户可见的回归。合入前二选一：
+- 映射落地；
+- routine 默认改为逻辑模型。
+
+协调者在合入时检查。协调者经 configure 服务在进程内绑定，不经 `agent.model.configure` 方法：方法准入只为传输层调用方而设，不接受进程内来源。
+
 ## 5. owner 决定的问题（2026-12-08 全部已定）
 
 1. **退役范围**：除设计第 6、7 条点名的 5 个方法外，`agent.provider.auth.list/allow/revoke/status`、`agent.secret.provider-write/list`、`mobe agent provider grant-key` 与 `mobe agent secret provider-write` 是否按第 8、13 条一并退役。建议：一并退役。**已定（owner 2026-12-08）：一并退役。**

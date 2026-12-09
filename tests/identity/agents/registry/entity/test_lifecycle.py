@@ -29,6 +29,7 @@ from .support import (
     start_headless,
 )
 from tests.support.pac import TIER_LAUNCHES, load_authored_routine
+from tests.support.model_binding import TEST_MODEL
 
 
 
@@ -508,7 +509,7 @@ def test_routine_wake_up_merges_the_agents_stored_harness_args(
             "name": "resident-routine",
             "produces": URI,
             "registrationId": "reg-1",
-            "launch": {"harness": "pi"},
+            "launch": {"harness": "pi", "model": TEST_MODEL},
         },
         recovering=False,
     )
