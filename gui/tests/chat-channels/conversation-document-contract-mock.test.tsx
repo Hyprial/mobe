@@ -6,7 +6,8 @@
  * - Verifies reading the default conversation document, switching to a second document in recents, sending through
  *   the echoed idempotency key, preserving `bodyOmitted` reasons, and adopting the daemon-assigned default
  *   conversation id on a first send without `conversationId`.
- * - jsdom evidence only; it proves neither a real daemon nor a browser.
+ * - (layer H) The same examples also drive a fake daemon transport behind the generated client. Both entries
+ *   must produce the same DOM structure and accessible chat controls.
  */
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -17,6 +18,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll } from 'vitest';
 import { connectBrowserBackend } from '../../src/app/backend';
 import { createConnectedGuiCapabilities, type GuiCapabilities } from '../../src/app/capabilities';
+import { createGeneratedClient } from '../../src/client/generated';
 import { connectContractMock } from '../../src/dev/contract-mock';
 import { ChatView, ConnectedRecents, useChatController } from '../../src/features/chat';
 import { ConnectedChatController, createMessageReadApiFromClient } from '../../src/features/chat-channels';
@@ -89,6 +91,46 @@ it('the preview shows the worker conversation from conversations.history and swi
   expect(await within(screen.getByRole('list', { name: '消息' })).findByText('browser hello')).toBeVisible();
   expect(composer).toHaveValue('');
   expect(screen.queryByText(/发送结果未知/)).not.toBeInTheDocument();
+});
+
+it('renders the same chat DOM and controls through the preview and daemon client entries', async () => {
+  const { connection } = await connectContractMock({ scenario: 'success' });
+  const table = withDigest(projectContract(contractFile('openapi.json'), contractFile('http-envelope.schema.json')));
+  const daemon = createContractMock(table, { scenario: 'success' });
+  const daemonClient = createGeneratedClient({
+    async invoke<T>(method: string, params: unknown): Promise<T> {
+      const { payload } = daemon.handle(method, params);
+      if (payload.ok !== true) throw new Error(`Unexpected refusal for ${method}`);
+      return payload.result as T;
+    },
+  });
+
+  async function structure(capabilities: GuiCapabilities) {
+    const view = render(<PreviewHarness capabilities={capabilities} />);
+    try {
+      const defaultRow = await waitFor(() => {
+        const button = view.container.querySelector<HTMLButtonElement>(`[data-conversation-id="${DEFAULT_DOCUMENT}"] button`);
+        expect(button).not.toBeNull();
+        return button!;
+      });
+      await userEvent.click(defaultRow);
+      const stream = await screen.findByRole('list', { name: '消息' });
+      expect(await within(stream).findByText('hello')).toBeVisible();
+      await userEvent.type(screen.getByRole('textbox', { name: '发消息' }), 'parity draft');
+      expect(screen.getByRole('button', { name: '发送' })).toBeEnabled();
+      const chat = view.container.querySelector('[data-page="chat"]')!;
+      return [...chat.querySelectorAll('*')].map(node => [
+        node.tagName, node.getAttribute('class'), node.getAttribute('role'), node.getAttribute('aria-label'),
+        node.getAttribute('type'), node.hasAttribute('disabled'),
+      ]);
+    } finally {
+      view.unmount();
+    }
+  }
+
+  const preview = await structure(createConnectedGuiCapabilities(connection));
+  const product = await structure(createConnectedGuiCapabilities({ ...connection, client: daemonClient }));
+  expect(product).toEqual(preview);
 });
 
 it('reads the body-omitted example and keeps its reason', async () => {
