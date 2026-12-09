@@ -104,12 +104,13 @@ type Migration struct {
 	Completed    bool   `json:"completed"`
 }
 type Invite struct {
-	InviteID    string `json:"inviteId"`
-	Token       string `json:"token"`
-	Owner       string `json:"owner"`
-	ExpiresAtMs int64  `json:"expiresAtMs"`
-	State       string `json:"state"`
-	DeviceID    string `json:"deviceId"`
+	InviteID          string `json:"inviteId"`
+	Token             string `json:"token"`
+	Owner             string `json:"owner"`
+	ExpiresAtMs       int64  `json:"expiresAtMs"`
+	State             string `json:"state"`
+	DeviceID          string `json:"deviceId"`
+	BoundClientPublic string `json:"boundClientPublic,omitempty"`
 }
 type InviteV2 struct {
 	Version     int       `json:"version"`
@@ -183,10 +184,11 @@ type RevokeParams struct {
 	Reason           string   `json:"reason"`
 }
 type CreateParams struct {
-	OperationID string `json:"operationId"`
-	TailnetID   string `json:"tailnetId"`
-	Owner       string `json:"owner"`
-	ExpiresAtMs int64  `json:"expiresAtMs"`
+	OperationID       string `json:"operationId"`
+	TailnetID         string `json:"tailnetId"`
+	Owner             string `json:"owner"`
+	ExpiresAtMs       int64  `json:"expiresAtMs"`
+	BoundClientPublic string `json:"boundClientPublic,omitempty"`
 }
 type RedeemParams struct {
 	OperationID          string            `json:"operationId"`
