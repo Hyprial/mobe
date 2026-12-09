@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 import lark_oapi as lark
+from mobe.core.app.actor_custody import ActorHostCustody
+from mobe.core.app.composition.platform_workers.lark import LARK_WORKER_ALARMS
 from mobe.core.edge.adapters.platform.lark import (
     ActorTarget,
     HarnessDelivery,
@@ -103,12 +105,18 @@ def gateway_child(
     state = LarkStateStore(Path(arguments.state))
     harness = ChildHarness(evidence, arguments.nonce)
     sdk_gateway = LarkSdkGateway.from_credentials(app_id, app_secret)
+    # Mirror the worker entry: the adapter takes an injected actor host and the
+    # daemon-backed alarm factory.  Standalone custody keeps this child
+    # self-contained; alarms are only built when a logger is supplied.
+    hosts = ActorHostCustody(None, owner="lark-e2e-gateway")
     adapter = LarkAdapter(
         state=state,
         lark=sdk_gateway,
         harness=harness,
         routes=_ports.ChildRoutes(chat_id, arguments.dm_chat),
         channel_actor_id=f"adapter:e2e:lark:{_ports.APP_NAME}",
+        actor_host=hosts.host,
+        alarms=LARK_WORKER_ALARMS,
     )
     captured: dict[str, LarkInboundMessage] = {}
     captured_lock = threading.Lock()

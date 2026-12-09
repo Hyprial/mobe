@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from mobe.core.app.actor_custody import ActorHostCustody
+from mobe.core.app.composition.platform_workers.lark import LARK_WORKER_ALARMS
 from mobe.core.edge.adapters.platform.lark import (
     ActorTarget,
     HarnessDelivery,
@@ -21,6 +23,10 @@ from mobe.core.edge.adapters.platform.lark import (
 )
 from mobe.kernel.impl.log import Logger
 from feishu.evidence import ContractFailure, native_id_label, text_digest
+
+
+# One process-wide actor host for the probes, matching the worker's custody.
+_PROBE_HOSTS = ActorHostCustody(None, owner="lark-e2e-probes")
 
 
 @dataclass(frozen=True)
@@ -240,6 +246,8 @@ def assert_provider_failure(
         harness=harness,
         routes=_ports.ChildRoutes(chat_id),
         channel_actor_id=f"adapter:e2e:lark:{_ports.APP_NAME}",
+        actor_host=_PROBE_HOSTS.host,
+        alarms=LARK_WORKER_ALARMS,
     )
     outcome = adapter.handle_delivery(
         HarnessDelivery(
@@ -342,6 +350,8 @@ def _probe_adapter(
         routes=_ports.ChildRoutes(chat_id),
         channel_actor_id=f"adapter:e2e:lark:{_ports.APP_NAME}",
         logger=Logger.adapter(state_path.parent, name=_ports.APP_NAME),
+        actor_host=_PROBE_HOSTS.host,
+        alarms=LARK_WORKER_ALARMS,
     )
     return adapter, harness, lark_port
 
@@ -509,6 +519,8 @@ def assert_live_unsupported_alarm(
         routes=_ports.ChildRoutes(chat_id),
         channel_actor_id=f"adapter:e2e:lark:{_ports.APP_NAME}",
         logger=Logger.adapter(root / "live-unsupported-logs", name=_ports.APP_NAME),
+        actor_host=_PROBE_HOSTS.host,
+        alarms=LARK_WORKER_ALARMS,
     )
     outcome = adapter.handle_sdk_event(
         sdk_event(
