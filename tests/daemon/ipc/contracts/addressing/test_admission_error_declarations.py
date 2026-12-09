@@ -227,10 +227,22 @@ def test_starting_a_destroyed_name_passes_the_name_check(
     monkeypatch.setattr(
         agent_start.shutil, "which", lambda name: f"/usr/local/bin/{name}"
     )
+    from mobe.core.app.composition.cells import cell_runtime
+    from tests.support.model_binding import TEST_MODEL, install_gateway
+
+    assert cell_runtime(flipped) is not None
     flipped.handle("agent.create", {"name": "temp"})
     assert flipped.agents.destroy("temp")
+    install_gateway(flipped)
+    model = {"harness": "claude", "mode": "headless", "model": TEST_MODEL}
 
-    error = _refused(flipped, "agent.start", {"name": "temp", "harness": "claude"})
+    with pytest.raises(DaemonRequestError) as caught:
+        flipped.handle(
+            "agent.start",
+            {"name": "temp", "harness": "claude", "modelConfiguration": model},
+            _trusted_message_origin="ipc",
+        )
+    error = caught.value
 
     assert error.code == ipc_errors.LIFECYCLE_MANAGER_UNAVAILABLE
 

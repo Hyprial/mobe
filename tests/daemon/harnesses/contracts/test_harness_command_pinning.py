@@ -145,9 +145,12 @@ def test_launcher_default_factory_resolves_the_pinned_command(
 def test_cli_start_resolves_binary_through_daemon(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, available: bool
 ) -> None:
+    from mobe.core.app.composition.cells import cell_runtime, close_cell_runtime
     from tests.daemon.ipc.contracts.agent.inventory.enumeration import _application, _wire_af_unix
+    from tests.support.model_binding import bind_model
+    from tests.support.runtime.environment import UNIT_USER_ID
 
-    daemon_app = _application(tmp_path)
+    daemon_app = _application(tmp_path, user_id=UNIT_USER_ID)
     calls = []
     launches = []
 
@@ -167,6 +170,9 @@ def test_cli_start_resolves_binary_through_daemon(
         lambda method, params: launches.append(params) or {},
     )
     try:
+        assert cell_runtime(daemon_app) is not None
+        daemon_app.agents.create("w")
+        bind_model(daemon_app, "w", harness="codex")
         result = CliRunner().invoke(
             _cli_root_app, ["agent", "start", "codex", "--name", "w", "--headless", "--json"]
         )
@@ -182,7 +188,6 @@ def test_cli_start_resolves_binary_through_daemon(
             assert result.exit_code == 1, result.output
             assert "HARNESS_BINARY_MISSING" in result.output
             assert "not found on PATH" in result.output
-            assert daemon_app.agents.get("w") is None
             assert daemon_app.desired_state.load().harnesses == ()
             assert launches == []
         else:
@@ -190,6 +195,7 @@ def test_cli_start_resolves_binary_through_daemon(
             assert len(launches) == 1
             assert launches[0]["command"] == [binary]
     finally:
+        close_cell_runtime(daemon_app)
         daemon_app._close()
         daemon_app._close_home_lease()
 
