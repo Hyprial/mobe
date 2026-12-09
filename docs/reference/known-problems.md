@@ -227,7 +227,7 @@
 | KP-289 | `mobe doctor` 有 3 条既有 action 的 `command` 把日志路径写死为 `~/.mobe/state/logs/daemon.jsonl`，非默认 home 下指向另一个文件 | 已修复（3 条命令统一改为 `mobe log`，只用它自带的过滤，不用管道；要找的错误码或事件名写进 description；只改 action，判定不变） |
 | KP-292 | `mobe doctor` 里判定依赖 daemon 数据的行（maintenance-tick、pac-gc、lark-inbound、model_catalog、zenoh、org.network）在 CLI 里判定并生成 action，daemon 只给原始数据 | 待修（结构债，只登记不实施：判定与 action 改由 daemon 在响应里给出，CLI 只渲染；离线行留在 CLI；设计另行排期） |
 | KP-294 | route-session 检查读 `<home>/state/logs/daemon.jsonl`，而日志在 `_state_dir()/logs`；state 与 home 并列时该行静默不出现 | 已修复（改用 `_state_dir()`，`home` 参数去掉，healed 行的 action 同一提交改成 `mobe log` 形式；先红 3 例后绿） |
-| KP-293 | `test_windows_import_smoke.py` 的子解释器带 `-I`，把 `src/mobe` 下的模块全部 import 一遍，往源码树写 1,924 个 `.pyc` | 已修复（子解释器加 `-B`；测试钉住一次 import 前后 `src` 下 `.pyc` 数相等） |
+| KP-293 | `test_windows_import_smoke.py` 的子解释器带 `-I`，把 `src/mobe` 下的模块全部 import 一遍，往源码树写 1,924 个 `.pyc` | 已修复（子解释器加 `-B`；测试钉住一次 import 前后 `src` 下 `.pyc` 数相等）；2026-12-09 测试改为在 `src` 的私有副本里检查，不再数共享的 `src` |
 | KP-295 | route-session 检查被一行它没料到的日志弄崩：非对象行抛 `AttributeError`，无时区的 `ts` 抛 `TypeError`，`mobe doctor` 整体失败 | 已修复（按 `mobe log` 的 `_is_log_entry` 同一判定跳过，`ts` 用读取器的 `_entry_timestamp`；先红 8 例后绿） |
 | KP-296 | `test_route_session.py` 自己不装 CLI 组合根，单跑这个文件时 9 例全部失败（`CLI services are not installed`） | 已修复（只改测试：文件顶层加别的文件用的同一行 `import mobe.cli.runtime.entry`；基线单跑 9 failed → 20 passed） |
 | KP-297 | 进程 umask 为 002 时，自己造 supervisor unit 文件的测试失败：第一批 `tests/shell` 下 4 个文件 12 例（stop 不经 supervisor、start 自己 spawn），第二批 `tests/daemon/application/composition/service/` 下 4 个文件 14 例（unit 判为不归属）；umask 022 下全过，CI 绿 | 已修复（只改测试；机理是进程 umask：夹具用不带 `mode` 的 `mkdir` 与 `write_text` 造 unit 目录与文件，umask 002 下得 0775/0664，产品判为不安全。夹具改按产品写法 `mkdir(mode=0o700)` + `chmod(0o644)`，不改进程 umask；umask 002 下第一批焦点 5 个文件 14 failed → 40 passed，第二批焦点 6 个文件 15 failed → 1 failed / 112 passed，剩下的 1 例与 umask 无关） |
@@ -2918,6 +2918,16 @@
 - 另一个来源，不是缺陷：外层 pytest 进程自己的 import 也会写字节码。环境里不带 `PYTHONDONTWRITEBYTECODE` 时（CI runner 就是这样），任何测试文件、甚至只做 `--collect-only`，都会在 `src` 下写出 1,165 个 `.pyc`；带上这个变量或给外层解释器加 `-B` 就是 0 个（`/var/tmp/t26d-kp289/evidence/kp293-outer-process.log`）。这是 Python 的默认行为，与 KP-293 的 `-I` 子进程是两回事，数字也不同（1,924 对 1,165）。
 - 修复验证：新增 `test_the_import_smoke_leaves_no_bytecode_under_src`，数一次 import 前后 `src` 下的 `.pyc`。只把这条测试注入未改动的文件：1 failed，`assert 1924 == 0`；加上 `-B` 后 1 passed，`src` 下 0 个。整个文件在修复后 3 passed（两条原有测试不受 `-B` 影响），外层环境带与不带 `PYTHONDONTWRITEBYTECODE` 各跑一次：带变量时 `src` 下 before 0 / after 0；不带时 after 1,165，全部来自外层 pytest 进程（见上一条），新测试在这两种环境下都通过，因为它数的是子进程那一次 import 前后的差。证据 `/var/tmp/t26d-kp289/evidence/` 下的 `red-final-pyc.log`、`kp293-green.summary`、`kp293-file-set.summary`、`kp293-file-unset.summary`。
 - 负责人：测试基础设施线（`tests/tooling/architecture/platform`）。登记人：t26d（2026-12-08，t1rd 裁定）；修复 t26d（2026-12-08）。
+- 2026-12-09 追加（测试竞态，协调者派修）：
+  - 现象：dev e690419e91，gate 运行 48238762296 的 pytest (4) 红在 `test_the_import_smoke_leaves_no_bytecode_under_src`，`assert 1855 == 1854`。这一分片用 `-n 4 --dist=loadfile` 跑，环境里没有 `PYTHONDONTWRITEBYTECODE`。
+  - 原因：测试数的是整个共享 `src` 的 `.pyc` 前后差。上文「另一个来源」一条记的外层写入在 CI 上一直存在：外层 pytest 与其他 xdist worker 的 import 同时往同一棵 `src` 写 `.pyc`，子进程跑的那几秒里多出 1 个，测试就红了。子进程本身带 `-I -B`，没有写；这是测试的竞态，不是 KP-293 回退。
+  - 修复（只改测试）：把 `src` 复制到 `tmp_path`（不带 `__pycache__` 与 `.pyc`），用与真实冒烟相同的 `_import_failures` 命令对这份副本 import 一遍，要求副本里没有 `.pyc`。副本只有子进程会写，别的进程写共享 `src` 不再影响结果；子进程命令仍是同一条，去掉 `-B` 测试照样红。
+  - 验证（2026-12-09，基线 dev ad04d3df48；`umask 0022`；同时开一个模拟外层 worker 的写入进程：不带 `-B` 与 `PYTHONDONTWRITEBYTECODE`，逐个 import `src/mobe` 下 1,949 个模块，往共享 `src` 写 `.pyc`）：
+    - 改前（dev 的测试文件），有写入进程，`-n 4` 重复 20 次：20 failed，全是 `assert <after> == <before>` 计数不等。
+    - 改前，无写入进程，重复 20 次：20 passed。红来自并发写入。
+    - 改后，有写入进程，`-n 4` 重复 200 次：200 passed（247.47 s，写入进程跑满 4 轮）。
+    - 负对照：只把 `_import_failures` 里的 `-B` 去掉：1 failed，副本里 1,949 个 `.pyc`；恢复后文件与修复版逐字节相同。
+    - 每次运行后共享 `src` 下的 `.pyc` 清零。证据 `/var/tmp/kp293-race-evidence/`（`negctl.log`，`runs/` 下的 `old-writer-r2`、`old-nowriter`、`new-writer-200`，CI 作业日志 `job-148080337380.log`，`SHA256SUMS`）。
 
 ## KP-295 route-session 检查被一行它没料到的日志弄崩：非对象行抛 `AttributeError`，无时区的 `ts` 抛 `TypeError`
 
