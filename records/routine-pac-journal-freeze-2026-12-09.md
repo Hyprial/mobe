@@ -58,6 +58,8 @@
 - 任何与 pac-journal 源共享该池的 scheduled routine 都可能被饿死（本次是 owner 新增的域名巡检）。
 - 不是全死锁：个别廉价 effect 在 worker 释放间隙仍能执行；但重度拥塞可持续数小时。
 - 重启 daemon 只清掉当前在途快照，积压会随下一轮 pac-journal 源重新形成。2026-12-09 08:42Z 重启后，09:12Z 队列仍为 34 个 pending、队头未动、本 routine 的 effect 仍未执行。
+- 09:20Z 重启后组成：34 = 13 pac-journal + 14 pac.status + 1 pac.start（本 routine）+ 5 scheduled + 1 taskwarrior；队头 21830（在前进）、队尾 21870、本 routine 的 effect 前面还有 23 个。组成与重启前几乎一致，说明积压是按同一机制重建的，不是重启残留。
+- 重启进程本身没有反复失败：08:42:48 起来后一直存活，09:03:00 单次 `daemon.ready`；没有 `daemon.start.failed` / `backoff`。启动较慢（actor-runtime 阶段 ~17m40s），并有一次 `harness.recovery.failed`（declared=43，降级启动后由 reconcile 重试），属启动恢复慢，不是重启循环。
 - 建议方向（未在本 PR 实现，交研发评估）：
   1. 在 SQL 层只取“已激活且未关闭”的图，再逐张 `snapshot()`；
   2. `snapshot()` 对已关闭图在读取结构/请求前短路；
