@@ -45,7 +45,7 @@ refusal from ``_ipc_lifecycle_start``) go through ``_with_harness``.
 ``lifecycle.start`` itself attaches nothing: it is shared with other
 callers and declares neither code.
 
-2026-12-09 provider retirement (coordinator rule): a request that is wrong
+2026-12-09 credential-method retirement (coordinator rule): a request that is wrong
 on its own terms is refused before the model-binding admission. The Pi
 approval checks, the adapter and unknown-harness refusals and the explicit
 cwd validation therefore run before ``pin``; state refusals (running

@@ -1,10 +1,10 @@
 """External platform adapters.
 
-Decision (provider retirement, 2026-12-09): the package is the public face for
-the adapter-provider test that the request catalog needs; the name loads
-lazily so importing one platform subpackage does not import the spec. The
-lazy table follows the core-face ``_EXPORTS`` form so the boundary gate can
-resolve the provider.
+Decision (credential-method retirement, 2026-12-09): the package is the
+public face for the adapter-platform test that the request catalog needs; the
+name loads lazily so importing one platform subpackage does not import the
+spec. The lazy table follows the core-face ``_EXPORTS`` form so the boundary
+gate can resolve the export.
 """
 
 from typing import TYPE_CHECKING

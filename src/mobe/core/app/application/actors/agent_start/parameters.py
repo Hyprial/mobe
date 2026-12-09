@@ -1,4 +1,4 @@
-# Decision record (provider retirement, 2026-12-09, coordinator rule):
+# Decision record (credential-method retirement, 2026-12-09, coordinator rule):
 # - A pure parameter error (INVALID_ARGUMENT) is answered before the model
 #   binding check. lifecycle.start pinned the binding first, so an unbound
 #   agent hid its parameter errors behind MODEL_CONFIGURATION_INCOMPLETE.

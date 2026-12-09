@@ -1,6 +1,6 @@
 """Closed request, result and classification shapes for model configuration.
 
-Decision record (provider retirement, 2026-12-09; coordinator ruling)
+Decision record (credential-method retirement, 2026-12-09; coordinator ruling)
 - The binding coordinator and store refuse a binding-format mismatch with
   phase ``bind`` on configure, status and cancel, while request validation
   uses phase ``validate``; undeclared, the bind refusals became DAEMON_ERROR.

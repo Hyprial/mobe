@@ -1,6 +1,6 @@
 """Actor engine public exports.
 
-Decision (provider retirement, 2026-12-09): the session-file lookups that
+Decision (credential-method retirement, 2026-12-09): the session-file lookups that
 the app resume pre-check needs are exported here, so the app reaches them
 through the engine face instead of the transfer implementation module.
 """

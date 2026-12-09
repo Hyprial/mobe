@@ -180,7 +180,7 @@ Decision record (implBc round 2, 2026-11-02; revBc REJECT @ a598bd911a)
   the create params with their real shapes; the open ``additionalProperties``
   allowance stays only for genuinely unknown legacy extension keys.
 
-Decision record (provider retirement, design 2026-12-08 §3.2 item 8)
+Decision record (credential-method retirement, design 2026-12-08 §3.2 item 8)
 - A request that creates an agent with a harness names its logical model:
   ``require_model_selection`` refuses a missing ``modelConfiguration`` or one
   naming another harness with INVALID_ARGUMENT before the agent exists.

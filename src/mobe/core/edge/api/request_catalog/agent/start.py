@@ -57,7 +57,7 @@ Decision record (implB3, 2026-11-02; revB2 REJECT @ dd52727e49)
   record there): every start — fresh and existing — routes through the
   registered ``agent.create`` authority before the lifecycle attempt.
 
-Decision record (provider retirement, 2026-12-09; coordinator request)
+Decision record (credential-method retirement, 2026-12-09; coordinator request)
 - Model admission and launch preparation raise groups the Pi table
   ``MODEL_START_FAILURES`` does not hold: MODEL_RESUME_MISMATCH and
   MODEL_CONFIGURATION_CONFLICT with admission/model-mismatch and
