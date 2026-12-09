@@ -136,7 +136,6 @@ export const ORG_COPY = {
   policyDenied: (org: string) => zh`组织 ${org} 的通信设置不允许这条消息。`,
   observationNote: '观察期：本条已照常送达；进入强制期后，同类消息会被拒绝。原因：',
   refusalRetry: '修复后点下方“重试”重新发送；不会自动重发。',
-  fixJoinOrg: (peer: string, agent = 'Agent') => zh`把 ${agent} 加入 ${peer} 所在的组织`,
   fixInvite: (peer: string) => zh`邀请 ${peer} 加入组织`,
   fixPolicy: (org: string) => zh`查看 ${org} 的通信权限`,
   inviteReminder: (count: number) => `你有 ${count} 条组织邀请`,

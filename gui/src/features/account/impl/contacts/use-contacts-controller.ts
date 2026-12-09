@@ -3,24 +3,22 @@
  * - The controller reads three sources on its own: the Agent directory (`useAgentDirectory`, through the API the
  *   route hands over), the organisation domain the shell provides, and display names through the route's users
  *   port. The feature never imports `app/`; the route passes the shell, the APIs and which pages exist.
- * - Chat targets for local Agents come from `targets {kind:'agent'}` (deliverable, canonical `agent:` URIs only);
- *   organisation Agents carry their own. Targets are read only while the chat page exists.
+ * - Agent chat targets come from `targets {kind:'agent'}` (deliverable, canonical `agent:` URIs only).
+ *   Targets are read only while the chat page exists. Clicking a remote Agent checks the target again.
  * - The members group follows the organisation the shell is viewing (`useViewedOrgDetail`, shared with the
  *   organisation pages), so contacts and the pill never disagree.
  * - Contacts makes no Agent write: 创建 Agent only navigates to the create page when that page exists.
  * - Avatars come from the shared loader through the route's ports; nothing here calls `avatar.*`.
- * - Sequencing (2026-12-09): the contacts route keeps the old page until the P2 Agent pages and panel are in the
- *   integration branch, because Agent management still lives there. Until then this screen is exported and tested
- *   on its own; the route switch, with the old page and its tests, comes in a later layer or a small follow-up PR.
+ * - The local user directory supplies presentation names and its own read state. A write triggers a fresh read.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useAgentDirectory, directoryRowToView, mergeOrganizationAgents, type AgentsApi } from '../../../agents';
 import { useAvatars, type AvatarKey, type AvatarPorts, type ResolvedAvatar } from '../../../avatar';
 import { isCanonicalAgentUri } from '../../../chat-channels';
 import { useJoinOrCreate, useOrgDomain, useViewedOrgDetail, type OrgEntryShell } from '../../../org';
 import type { GuiRoute, ObjectPanelSubject } from '../../../../state/routes';
-import type { ContactUsersPort } from './contact-users';
-import { contactsModel, type ContactsModel } from './contacts-view-model';
+import { memberDisplayNames, type AddLocalUser, type ContactUsersPort, type LocalUser } from './contact-users';
+import { contactsModel, type ContactRow, type ContactsModel } from './contacts-view-model';
 
 export interface ContactsShell extends OrgEntryShell {
   readonly navigate: (route: GuiRoute) => void;
@@ -49,59 +47,79 @@ export interface ContactsController {
   readonly model: ContactsModel;
   readonly avatars: ReadonlyMap<AvatarKey, ResolvedAvatar>;
   readonly onOpen: (subject: ObjectPanelSubject) => void;
-  readonly onMessage?: (targetUri: string) => void;
+  readonly onMessage?: (row: ContactRow, targetUri: string) => void;
   readonly onCreateAgent?: () => void;
   readonly onJoinOrCreate?: () => void;
   readonly onRetryAgents: () => void;
+  readonly orgDirectoryPartial: boolean;
   readonly onRetryMembers: () => void;
+  readonly localUsers: LocalUsersRead;
+  readonly onReloadUsers: () => void;
+  readonly addLocalUser?: AddLocalUser;
 }
 
-function useLocalAgentTargets(read: ChatTargetsRead | undefined): ReadonlyMap<string, string> {
-  const [targets, setTargets] = useState<ReadonlyMap<string, string>>(new Map());
-  useEffect(() => {
-    if (!read) {
-      setTargets(new Map());
-      return;
-    }
+const NO_AGENT_TARGETS: ReadonlyMap<string, string> = new Map();
+type OnTargetsRead = (targets: ReadonlyMap<string, string>) => void;
+
+function useAgentTargets(read: ChatTargetsRead | undefined) {
+  const [targets, setTargets] = useState(NO_AGENT_TARGETS);
+  const refresh = useRef<((onRead?: OnTargetsRead) => void) | null>(null);
+
+  useLayoutEffect(() => {
+    setTargets(NO_AGENT_TARGETS);
+    if (!read) return;
     let active = true;
-    read('agent')
-      .then((rows) => {
-        if (!active) return;
-        const next = new Map<string, string>();
-        for (const row of rows) {
+    let revision = 0;
+    const load = async (onRead?: OnTargetsRead) => {
+      const current = ++revision;
+      const targets = new Map<string, string>();
+      try {
+        for (const row of await read('agent')) {
           if (!row.deliverable || !isCanonicalAgentUri(row.targetUri)) continue;
-          next.set(row.agentId ?? row.targetUri.split(':').at(-1)!, row.targetUri);
+          targets.set(row.agentId ?? row.targetUri.split(':').at(-1)!, row.targetUri);
         }
-        setTargets(next);
-      })
-      .catch(() => {
-        if (active) setTargets(new Map());
-      });
+      } catch {
+        targets.clear();
+      }
+      if (!active || current !== revision) return;
+      setTargets(targets);
+      onRead?.(targets);
+    };
+    refresh.current = (onRead) => { void load(onRead); };
+    void load();
     return () => {
       active = false;
+      refresh.current = null;
     };
   }, [read]);
-  return targets;
+
+  return { targets, refresh: (onRead: OnTargetsRead) => refresh.current?.(onRead) };
 }
 
-function useDisplayNames(port: ContactUsersPort | undefined): ReadonlyMap<string, string> | null {
-  const [names, setNames] = useState<ReadonlyMap<string, string> | null>(null);
+export type LocalUsersRead =
+  | { readonly status: 'unavailable' | 'loading' | 'error' }
+  | { readonly status: 'ready'; readonly rows: readonly LocalUser[] };
+
+function useLocalUsers(port: ContactUsersPort | undefined) {
+  const [revision, setRevision] = useState(0);
+  const [read, setRead] = useState<{
+    port: ContactUsersPort;
+    revision: number;
+    result: LocalUsersRead;
+  }>();
   useEffect(() => {
-    setNames(null);
     if (!port) return;
     let active = true;
-    port.displayNames()
-      .then((value) => {
-        if (active) setNames(value);
-      })
-      .catch(() => {
-        if (active) setNames(null);
-      });
-    return () => {
-      active = false;
-    };
-  }, [port]);
-  return names;
+    port.list().then((rows) => {
+      if (active) setRead({ port, revision, result: { status: 'ready', rows } });
+    }).catch(() => {
+      if (active) setRead({ port, revision, result: { status: 'error' } });
+    });
+    return () => { active = false; };
+  }, [port, revision]);
+  const result: LocalUsersRead = !port ? { status: 'unavailable' }
+    : read?.port === port && read.revision === revision ? read.result : { status: 'loading' };
+  return { result, reload: () => setRevision((value) => value + 1) };
 }
 
 export function useContactsController(
@@ -112,8 +130,9 @@ export function useContactsController(
   const directory = useAgentDirectory(sources.agents?.list ? sources.agents : undefined);
   const { snapshot } = useOrgDomain();
   const viewed = useViewedOrgDetail(shell, undefined);
-  const localTargets = useLocalAgentTargets(access.chat ? sources.chatTargets : undefined);
-  const names = useDisplayNames(sources.users);
+  const agentTargets = useAgentTargets(access.chat ? sources.chatTargets : undefined);
+  const localUsers = useLocalUsers(sources.users);
+  const names = localUsers.result.status === 'ready' ? memberDisplayNames(localUsers.result.rows) : null;
   const joinOrCreate = useJoinOrCreate(shell);
 
   const orgAgents = snapshot.orgAgentDirectory;
@@ -121,18 +140,25 @@ export function useContactsController(
     const local = directory.rows.map(directoryRowToView);
     return orgAgents === undefined ? local : mergeOrganizationAgents(local, orgAgents);
   }, [directory.rows, orgAgents]);
-  const targets = useMemo(() => {
-    const merged = new Map(localTargets);
-    for (const records of Object.values(orgAgents ?? {})) {
-      for (const record of records ?? []) {
-        if (record.chatTargetId && !merged.has(record.id)) merged.set(record.id, record.chatTargetId);
-      }
+
+  function message(row: ContactRow, targetUri: string) {
+    const openChat = () => shell.navigate({ page: 'chat', targetUri });
+    if (row.kind !== 'agent' || !views.some((view) => view.remote && (view.agentId ?? view.id) === row.id)) {
+      openChat();
+      return;
     }
-    return merged;
-  }, [localTargets, orgAgents]);
+    agentTargets.refresh((targets) => {
+      if (targets.get(row.id) === targetUri) openChat();
+    });
+  }
 
   const model = contactsModel({
-    agents: { status: directory.status, error: directory.error ?? null, views, targets },
+    agents: {
+      status: directory.error === undefined ? directory.status : 'error',
+      error: directory.error === undefined ? null : '请重新读取本机 Agent。',
+      views,
+      targets: agentTargets.targets,
+    },
     org: {
       status: snapshot.status,
       readError: snapshot.readError,
@@ -152,10 +178,14 @@ export function useContactsController(
     model,
     avatars,
     onOpen: (subject) => shell.openPanel(subject),
-    ...(access.chat ? { onMessage: (targetUri: string) => shell.navigate({ page: 'chat', targetUri }) } : {}),
+    ...(access.chat ? { onMessage: message } : {}),
     ...(access.agentCreate ? { onCreateAgent: () => shell.navigate({ page: 'agent-create' }) } : {}),
     ...(joinOrCreate ? { onJoinOrCreate: joinOrCreate } : {}),
     onRetryAgents: directory.reload,
+    orgDirectoryPartial: Object.values(snapshot.orgAgentDirectoryStatus ?? {}).some((status) => status !== 'ok'),
     onRetryMembers: viewed.retry,
+    localUsers: localUsers.result,
+    onReloadUsers: localUsers.reload,
+    addLocalUser: sources.users?.add,
   };
 }

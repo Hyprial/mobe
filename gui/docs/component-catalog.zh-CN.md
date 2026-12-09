@@ -537,7 +537,7 @@ toast 层级 `--ui-z-toast`（1100）高于对话框，对话框内触发的 toa
 | --- | --- | --- |
 | 开始 | [`pages/StartPage.tsx`](../src/pages/StartPage.tsx) | 保持现有共享页面；未知状态不显示虚构计数 |
 | 聊天 | [`features/agent-chat/impl/AgentChatSection.tsx`](../src/features/agent-chat/impl/AgentChatSection.tsx) | `ChatPage`/`LiveChatPage` 分别适配模拟会话与真实控制器；展示层一致，草稿、结果未知、失败重试分开。正式组合只在目录可调用 `targets` 与至少一个消息读取方法时下发聊天端口，否则没有聊天导航项、路由回到开始页；`message.send`、历史读取被拒时控件保持可用，只发通知，不留页面文字；启动期读取被拒不写成“暂无”，目录被拒的对象不声称有无会话（`unread`） |
-| Agent | [`pages/ContactsPage.tsx`](../src/pages/ContactsPage.tsx) | 列表、搜索、管理共用；正式能力不可用时禁用创建，数量未知 |
+| 通讯录 | [`features/account/impl/contacts/ContactsView.tsx`](../src/features/account/impl/contacts/ContactsView.tsx) | 合并本机与组织 Agent，分组展示组织成员和本地用户，按会话能力提供创建、登记和聊天入口 |
 | 组织 | [`features/org/impl/workspace/OrgWorkspace.tsx`](../src/features/org/impl/workspace/OrgWorkspace.tsx) | 通过数据源适配，统一八个子页签；不再切换旧组织页面 |
 | Agent 设置 | [`pages/ConnectionsPage.tsx`](../src/pages/ConnectionsPage.tsx) | 凭据与平台接入两个模块；没有对应能力端口的模块不渲染；两个端口都没有时本页、账号菜单的「Agent 设置」项和开始页的「查看 Agent 设置」都不渲染 |
 | 设置 | [`pages/SettingsPage.tsx`](../src/pages/SettingsPage.tsx) | 账号、模型、本机能力由能力提供者决定，不能以渲染表单代替接线验收 |

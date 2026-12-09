@@ -1,25 +1,49 @@
-/**
- * Decision record (GUI rework P3 layer D, 2026-12-09; P3-plan §2.1, §3 通讯录成员名, C-methods §0.5):
- * - Member display names come from `identity.users.list`, keyed by the row's `owner`. `user:<owner>` is not the
- *   `userKey`, so a row only names a member whose `owner` matches.
- * - The port is absent when the client has no such method or the served catalogue refuses it. A read that fails
- *   later is the same to the page: members keep their owner segment, nothing is reported, since a name is not
- *   the member list and the list has its own failure state.
- * - Guests have no organisation seat (P3-plan O10); only rows with an owner are read.
- */
-import { accessRefusal, type MethodAccess } from '../../../../client';
+import { accessRefusal, ClientError, type MethodAccess } from '../../../../client';
 import type { GeneratedClient } from '../../../../client/generated';
+import type { IdentityUsersAddParams, IdentityUsersListResult } from '../../../../client/generated/types';
+
+export type LocalUser = IdentityUsersListResult['users'][number];
+
+export type AddLocalUserResult =
+  | { readonly kind: 'ok' }
+  | { readonly kind: 'failed' | 'unknown'; readonly text: string };
+
+export type AddLocalUser = (params: IdentityUsersAddParams) => Promise<AddLocalUserResult>;
 
 export interface ContactUsersPort {
-  /** Owner segment (no `user:` prefix) → display name. */
-  readonly displayNames: () => Promise<ReadonlyMap<string, string>>;
+  readonly list: () => Promise<readonly LocalUser[]>;
+  readonly add?: AddLocalUser;
 }
 
-function nameOf(row: { displayName: string | null; nickname: string | null; realName: string | null }): string | null {
+export const UNKNOWN_LOCAL_USER_ADD = {
+  kind: 'unknown',
+  text: '结果未知。请重读本地用户，确认记录是否已经登记。',
+} as const;
+
+const ADD_ERRORS: Readonly<Record<string, string>> = {
+  USER_EXISTS: '这个用户已登记。',
+  USER_OWNER_REQUIRED: '请填写用户账号。',
+  USER_OWNER_FORBIDDEN: '访客不能填写用户账号。',
+  INVALID_ARGUMENT: '请核对用户类型和账号格式。',
+  IDENTITY_SOURCE_UNAVAILABLE: '无法访问本地用户目录。',
+  IDENTITY_OVERRIDE_FORBIDDEN: '当前会话无权登记本地用户。',
+};
+
+export function localUserName(row: LocalUser): string | null {
   for (const value of [row.displayName, row.nickname, row.realName]) {
-    if (value !== null && value.trim() !== '') return value.trim();
+    const name = value?.trim();
+    if (name) return name;
   }
   return null;
+}
+
+export function memberDisplayNames(rows: readonly LocalUser[]): ReadonlyMap<string, string> {
+  const names = new Map<string, string>();
+  for (const row of rows) {
+    const name = localUserName(row);
+    if (row.kind === 'member' && row.owner && name !== null) names.set(row.owner, name);
+  }
+  return names;
 }
 
 export function createContactUsersPort(
@@ -30,15 +54,23 @@ export function createContactUsersPort(
   if (!port || typeof port.list !== 'function' || accessRefusal(methodAccess, 'identity.users.list') !== null) {
     return undefined;
   }
-  return {
-    displayNames: async () => {
-      const { users: rows } = await port.list({});
-      const names = new Map<string, string>();
-      for (const row of rows) {
-        const name = nameOf(row);
-        if (row.owner !== null && row.owner !== '' && name !== null) names.set(row.owner, name);
-      }
-      return names;
-    },
+  const list = async () => {
+    const { users } = await port.list({});
+    if (!Array.isArray(users)) throw new TypeError('Invalid local user directory');
+    return users;
   };
+  if (typeof port.add !== 'function' || accessRefusal(methodAccess, 'identity.users.add') !== null) return { list };
+
+  const add: AddLocalUser = async (params) => {
+    try {
+      const result = await port.add(params);
+      const user = result?.user;
+      if (typeof user?.userKey !== 'string' || !user.userKey || user.kind !== params.kind) return UNKNOWN_LOCAL_USER_ADD;
+      return { kind: 'ok' };
+    } catch (error) {
+      if (!(error instanceof ClientError) || error.dispatch === 'unknown') return UNKNOWN_LOCAL_USER_ADD;
+      return { kind: 'failed', text: ADD_ERRORS[error.code] ?? '新增本地用户失败。' };
+    }
+  };
+  return { list, add };
 }

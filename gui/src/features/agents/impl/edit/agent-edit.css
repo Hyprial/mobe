@@ -3,6 +3,16 @@
  * - Layout of the Agent edit page only; spacing, type, colour and radius come from --ui-* tokens.
  * - On narrow screens the tab strip scrolls sideways and the footer sticks to the bottom (P2-plan §1.1).
  */
+.agent-edit {
+  display: grid;
+  min-height: 100%;
+}
+
+.agent-edit__heading {
+  margin: 0;
+  font: inherit;
+}
+
 .agent-edit .ui-shell-page__body {
   display: flex;
   flex-direction: column;

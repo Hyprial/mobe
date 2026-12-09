@@ -1,9 +1,6 @@
 /**
  * Decision record (GUI rework F, 2026-12-08; owner slice P3):
- * - Pages contacts, org and org-manage. F mounted the existing contacts and organisation pages unchanged;
- *   org-manage is a placeholder until P3 builds it.
- * - `available.contacts` needs an Agent source (directory api, or outside a live runtime an injected seed or
- *   gateway).
+ * - Contacts is reachable when at least one directory can supply it. Both entries use ContactsScreen.
  * - `available.org` is the organisation page's one rule and lives here (critic-486 m7, 2026-12-09): the shell
  *   adds none of its own, so a later slice can loosen or tighten it in this file alone. It reads the
  *   organisation domain that the shell still provides (P3-F3): an availability function may use hooks and runs
@@ -38,13 +35,29 @@ import {
   useOrgDomain,
 } from '../../features/org';
 import { createAvatarPorts, type AvatarPorts } from '../../features/avatar';
-import { ContactsPage } from '../../pages/ContactsPage';
+import { ContactsScreen, createContactUsersPort, type ContactUsersPort } from '../../features/account';
 import type { GuiRoute } from '../../state/routes';
 import { usePageAvailable } from '../page-availability';
 import { defineRouteModule, type RouteContext } from './types';
 
 interface OrgPorts {
   readonly avatar: AvatarPorts;
+  readonly users?: ContactUsersPort;
+}
+
+function ContactsRoute({ ctx }: { readonly ctx: RouteContext<OrgPorts> }) {
+  const chat = usePageAvailable('chat');
+  const agentCreate = usePageAvailable('agent-create');
+  return (
+    <ContactsScreen
+      shell={ctx.shell}
+      access={{ chat, agentCreate }}
+      agents={ctx.capabilities.agents}
+      chatTargets={ctx.capabilities.chatTargets}
+      users={ctx.ports?.users}
+      avatarPorts={ctx.ports?.avatar}
+    />
+  );
 }
 
 function OrgOverviewRoute({ ctx, route }: {
@@ -74,27 +87,19 @@ function OrgSwitcherRoute({ shell }: { readonly shell: RouteContext<OrgPorts>['s
 
 export const orgModule = defineRouteModule<OrgPorts>({
   id: 'org',
-  createPorts: (input) => ({ avatar: createAvatarPorts(input) }),
+  createPorts: (input) => ({
+    avatar: createAvatarPorts(input),
+    users: createContactUsersPort(input.client, input.methodAccess),
+  }),
   pages: {
-    contacts: ({ state, dispatch, composition }) => {
-      const live = Boolean(composition.chat.live);
-      return (
-        <ContactsPage
-          state={state}
-          dispatch={dispatch}
-          seed={live ? undefined : composition.agentSeed}
-          gateway={live ? undefined : composition.agentGateway}
-        />
-      );
-    },
+    contacts: (ctx) => <ContactsRoute ctx={ctx} />,
     org: (ctx) => <OrgOverviewRoute ctx={ctx} route={ctx.route} />,
     'org-manage': (ctx) => (
       <OrgManageScreen shell={ctx.shell} route={{ orgId: ctx.route.orgId, tab: ctx.route.tab }} avatarPorts={ctx.ports?.avatar} />
     ),
   },
   available: {
-    contacts: ({ capabilities, composition }) => capabilities.agents?.list !== undefined
-      || (!composition.chat.live && (composition.agentSeed !== undefined || composition.agentGateway !== undefined)),
+    contacts: ({ capabilities, ports }) => capabilities.agents?.list !== undefined || ports?.users !== undefined,
     org: useOrgAvailable,
     'org-manage': useOrgAvailable,
   },

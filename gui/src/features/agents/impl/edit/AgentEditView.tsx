@@ -1,7 +1,7 @@
 /**
  * Decision record (GUI rework P2, 2026-12-09; P2-plan §1.1–§1.6, §2.1, F §9.1–§9.8):
- * - One pure view for 「创建 Agent」 and 「编辑 <名>」, shared by preview and production. Its root is `ShellPage`
- *   without `onBack`: the shell draws the one back control and it returns to chat, the draft staying in the store.
+ * - One view for 「创建 Agent」 and 「编辑 <名>」, shared by preview and production. `ShellPage` supplies the back
+ *   control and returns to chat, the draft staying in the store. The edit heading receives focus when the page is ready.
  *   The view sets no `data-page` and never reads `data-shell-page`.
  * - Loading, failure (with 重试), a deleted agent and an unreachable page each replace the tabs; a deleted agent has
  *   no extra button because the shell's back control already leads to chat.
@@ -10,6 +10,7 @@
  *   「删除 Agent」 while editing. A control whose action is missing is not rendered. No button is named 新建, 返回,
  *   返回对话, 设备, 动态 or 我的账号, which the shell already uses.
  */
+import { useId, useLayoutEffect, useRef } from 'react';
 import { ShellPage } from '../../../../components/shell';
 import { Button, EmptyState, ErrorState, LoadingState, Tabs } from '../../../../components/primitives';
 import { EDIT_TABS, type AgentEditActions, type AgentEditViewModel } from './agent-edit-view-model';
@@ -104,9 +105,18 @@ function Body({ model, actions }: AgentEditViewProps) {
 }
 
 export function AgentEditView({ model, actions }: AgentEditViewProps) {
+  const headingId = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const editReady = model.mode === 'edit' && model.status === 'ready';
+  useLayoutEffect(() => {
+    if (editReady) heading.current?.focus();
+  }, [editReady]);
+
   return (
-    <ShellPage title={model.title} className="agent-edit">
-      <Body model={model} actions={actions} />
-    </ShellPage>
+    <section className="agent-edit" aria-labelledby={headingId}>
+      <ShellPage title={<h1 id={headingId} ref={heading} tabIndex={-1} className="agent-edit__heading">{model.title}</h1>}>
+        <Body model={model} actions={actions} />
+      </ShellPage>
+    </section>
   );
 }

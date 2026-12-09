@@ -97,7 +97,7 @@ function agentsGroup(input: ContactsAgentsInput): ContactsGroup {
     case 'loading':
       return { status: input.views.length > 0 ? 'ready' : 'loading', error: null, rows: agentRows(input) };
     case 'error':
-      return { status: 'error', error: input.error ?? CONTACTS_UNKNOWN, rows: [] };
+      return { status: 'error', error: input.error ?? CONTACTS_UNKNOWN, rows: agentRows(input) };
     case 'ready':
       return { status: 'ready', error: null, rows: agentRows(input) };
   }

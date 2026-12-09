@@ -192,6 +192,57 @@ function lastPanel(): ObjectPanelSubject | null | undefined {
 }
 
 describe('contacts', () => {
+  it('registers a local user through the generated client and reads the directory back without changing membership', async () => {
+    const user = { owner: 'amie@example.invalid', userKey: 'local-amie', displayName: 'Amie', nickname: null, realName: null,
+      kind: 'member', createdAtMs: 1, updatedAtMs: 1 };
+    let rows: typeof user[] = [];
+    const port = backend({
+      'identity.users.list': () => ({ users: rows }),
+      'identity.users.add': () => {
+        rows = [user];
+        return { user };
+      },
+    });
+    const page = await openContacts(port);
+    fireEvent.click(within(page).getByRole('button', { name: '新增本地用户' }));
+    const dialog = screen.getByRole('dialog', { name: '新增本地用户' });
+    fireEvent.change(within(dialog).getByLabelText(/^用户账号/), { target: { value: ' amie@example.invalid ' } });
+    fireEvent.change(within(dialog).getByLabelText('显示名称'), { target: { value: ' Amie ' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '新增' }));
+    expect(await within(page).findByText('Amie')).toBeInTheDocument();
+    expect(port.calls.filter((call) => call.method === 'identity.users.add')).toEqual([
+      { method: 'identity.users.add', params: { kind: 'member', owner: 'amie@example.invalid', displayName: 'Amie' } },
+    ]);
+    expect(port.calls.filter((call) => call.method === 'identity.users.list').length).toBeGreaterThanOrEqual(2);
+    expect(within(group(page, 'members')).queryByText('Amie')).toBeNull();
+  });
+
+  it('reads the local directory after an unknown guest result without resending the write', async () => {
+    const port = backend({ 'identity.users.add': () => { throw new Error('test response lost'); } });
+    const page = await openContacts(port);
+    fireEvent.click(within(page).getByRole('button', { name: '新增本地用户' }));
+    const dialog = screen.getByRole('dialog', { name: '新增本地用户' });
+    fireEvent.change(within(dialog).getByLabelText('用户类型'), { target: { value: 'guest' } });
+    fireEvent.change(within(dialog).getByLabelText(/^显示名称/), { target: { value: ' Local guest ' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '新增' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('结果未知');
+    expect(within(dialog).queryByRole('button', { name: /^新增$/ })).toBeNull();
+    expect(within(dialog).queryByText('test response lost')).toBeNull();
+    const readCount = port.calls.filter((call) => call.method === 'identity.users.list').length;
+    fireEvent.click(within(dialog).getByRole('button', { name: '重读本地用户' }));
+    await waitFor(() => expect(port.calls.filter((call) => call.method === 'identity.users.list')).toHaveLength(readCount + 1));
+    expect(port.calls.filter((call) => call.method === 'identity.users.add')).toEqual([
+      { method: 'identity.users.add', params: { kind: 'guest', displayName: 'Local guest' } },
+    ]);
+  });
+
+  it('does not offer the local user write when the catalogue refuses it', async () => {
+    const port = backend();
+    const page = await openContacts(port, { refuse: ['identity.users.add'] });
+    expect(within(page).queryByRole('button', { name: '新增本地用户' })).toBeNull();
+    expect(port.calls.some((call) => call.method === 'identity.users.add')).toBe(false);
+  });
+
   it('lists Agents and the viewed organisation’s members, names members by owner and offers no message to oneself', async () => {
     const page = await openContacts(backend());
     const agents = group(page, 'agents');
@@ -212,6 +263,28 @@ describe('contacts', () => {
     fireEvent.click(await within(group(page, 'agents')).findByRole('button', { name: '给 Writer 发消息' }));
     expect(shellRecord.routes).toEqual([{ page: 'chat', targetUri: `agent:me:node-a:${WRITER}` }]);
     expect(shellRecord.panels).toEqual([]);
+  });
+
+  it.each([true, false])('rechecks the remote Agent target before navigating (deliverable: %s)', async (deliverable) => {
+    let current = true;
+    const remote = { ...agentTarget(RESEARCH, ['group-acme']), displayName: 'Research' };
+    const port = backend({ targets: () => ({
+      targets: [agentTarget(WRITER), ...(current ? [remote] : [])],
+      orgDirectoryStatus: { 'group-acme': 'ok' },
+    }) });
+    const page = await openContacts(port);
+    const agents = group(page, 'agents');
+    const button = await within(agents).findByRole('button', { name: '给 Research 发消息' });
+    current = deliverable;
+    const reads = port.calls.filter((call) => call.method === 'targets').length;
+    fireEvent.click(button);
+    await waitFor(() => expect(port.calls.filter((call) => call.method === 'targets').length).toBeGreaterThan(reads));
+    if (deliverable) {
+      await waitFor(() => expect(shellRecord.routes).toEqual([{ page: 'chat', targetUri: remote.targetUri }]));
+    } else {
+      await waitFor(() => expect(within(agents).queryByRole('button', { name: '给 Research 发消息' })).toBeNull());
+      expect(shellRecord.routes).toEqual([]);
+    }
   });
 
   it('messages a member by the member’s chat target', async () => {
@@ -282,9 +355,52 @@ describe('contacts', () => {
     const page = await openContacts(backend(), { agents });
     const agentGroup = group(page, 'agents');
     expect(await within(agentGroup).findByText('Agent 读取失败')).toBeTruthy();
+    expect(await within(agentGroup).findByRole('button', { name: /^Research/ })).toBeInTheDocument();
+    expect(within(agentGroup).queryByText('agent.list 读取失败')).toBeNull();
     expect(await within(group(page, 'members')).findByRole('button', { name: /^Bob Chen/ })).toBeTruthy();
     fireEvent.click(within(agentGroup).getByRole('button', { name: '重新读取' }));
     expect(await within(agentGroup).findByRole('button', { name: /^Writer/ })).toBeTruthy();
+  });
+
+  it('lists a local Agent once when several organisations also list it', async () => {
+    const port = backend({
+      'org.list': () => orgList([{ org: 'group-acme', current: true }, { org: 'group-beta' }]),
+      targets: () => ({
+        targets: [agentTarget(WRITER, ['group-acme', 'group-beta']), {
+          ...agentTarget(RESEARCH, ['group-acme', 'group-beta']), displayName: 'Research',
+        }],
+        orgDirectoryStatus: { 'group-acme': 'ok', 'group-beta': 'ok' },
+      }),
+    });
+    const agents = group(await openContacts(port), 'agents');
+    await within(agents).findByRole('button', { name: /^Research/ });
+    const rows = within(agents).getAllByRole('listitem');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent('Writer');
+    expect(rows[0]).toHaveTextContent('运行中');
+    expect(rows[1]).toHaveTextContent('Research');
+  });
+
+  it('labels the directory as partial and keeps known organization Agents', async () => {
+    const port = backend({ targets: () => ({
+      targets: [{ ...agentTarget(RESEARCH, ['group-acme']), displayName: 'Research' }],
+      orgDirectoryStatus: { 'group-acme': 'partial' },
+    }) });
+    const page = await openContacts(port);
+    const agents = group(page, 'agents');
+    expect(await within(agents).findByText('部分组织的 Agent 列表尚未确认。')).toBeInTheDocument();
+    expect(within(agents).getByRole('button', { name: /^Research/ })).toBeInTheDocument();
+  });
+
+  it('keeps the local directory when the organisation Agent inventory is unavailable', async () => {
+    const port = backend({ targets: () => {
+      throw domainError('SERVICE_UNAVAILABLE', 'targets', 'dispatched');
+    } });
+    const agents = group(await openContacts(port), 'agents');
+    expect(await within(agents).findByText('部分组织的 Agent 列表尚未确认。')).toBeInTheDocument();
+    expect(within(agents).getAllByRole('listitem')).toHaveLength(1);
+    expect(within(agents).getByRole('button', { name: /^Writer/ })).toBeInTheDocument();
+    expect(within(agents).queryByRole('button', { name: /发消息/ })).toBeNull();
   });
 
   it('reports a failed list re-read over an empty organisation list', async () => {

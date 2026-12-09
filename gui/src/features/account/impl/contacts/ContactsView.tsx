@@ -8,12 +8,14 @@
  * - Each group draws its own loading, failure (with 重新读取) and empty state. With no organisation the member group
  *   says what it will show and offers 加入 / 创建组织 when the organisation dialog has a mode.
  */
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Avatar } from '../../../../components/avatar';
-import { Button, EmptyState, ErrorState, ListRow, LoadingState } from '../../../../components/primitives';
+import { Button, EmptyState, ErrorState, ListRow, LoadingState, Notice } from '../../../../components/primitives';
 import { ShellPage } from '../../../../components/shell';
 import type { AvatarKey, ResolvedAvatar } from '../../../avatar';
 import type { ContactRow, ContactsGroup } from './contacts-view-model';
+import { localUserName, type AddLocalUser } from './contact-users';
+import { LocalUserDialog } from './LocalUserDialog';
 import {
   useContactsController,
   type ContactsAccess,
@@ -29,7 +31,7 @@ function Rows({ rows, avatars, onOpen, onMessage }: {
   readonly rows: readonly ContactRow[];
   readonly avatars: ReadonlyMap<AvatarKey, ResolvedAvatar>;
   readonly onOpen: ContactsController['onOpen'];
-  readonly onMessage?: (targetUri: string) => void;
+  readonly onMessage?: ContactsController['onMessage'];
 }) {
   return (
     <ul className="contacts__list">
@@ -45,7 +47,7 @@ function Rows({ rows, avatars, onOpen, onMessage }: {
               onClick={() => onOpen(row.panel)}
             />
             {target !== null && onMessage ? (
-              <Button variant="secondary" size="sm" aria-label={`给 ${row.name} 发消息`} onClick={() => onMessage(target)}>
+              <Button variant="secondary" size="sm" aria-label={`给 ${row.name} 发消息`} onClick={() => onMessage(row, target)}>
                 发消息
               </Button>
             ) : null}
@@ -68,26 +70,61 @@ function GroupBody({ group, loading, failed, empty, onRetry, children }: {
     case 'loading':
       return <LoadingState title={loading} />;
     case 'error':
-      return <ErrorState title={failed} message={group.error ?? ''} retryable retryLabel="重新读取" onRetry={onRetry} />;
+      return <>
+        <ErrorState title={failed} message={group.error ?? ''} retryable retryLabel="重新读取" onRetry={onRetry} />
+        {group.rows.length > 0 ? children : null}
+      </>;
     default:
       return group.rows.length === 0 ? <EmptyState title={empty} /> : <>{children}</>;
   }
 }
 
+function LocalUsers({ state, onReload }: {
+  readonly state: ContactsController['localUsers'];
+  readonly onReload: () => void;
+}) {
+  if (state.status === 'unavailable') return null;
+  return (
+    <section className="contacts__group" aria-labelledby="contacts-local-users" data-contacts-group="local-users">
+      <h2 id="contacts-local-users" className="contacts__heading">本地用户</h2>
+      {state.status === 'loading' && <LoadingState title="正在读取本地用户" />}
+      {state.status === 'error' && <ErrorState title="本地用户读取失败" message="请重新读取本地用户目录。" retryable retryLabel="重新读取" onRetry={onReload} />}
+      {state.status === 'ready' && (state.rows.length === 0 ? <EmptyState title="还没有本地用户" /> : (
+        <ul className="contacts__list">
+          {state.rows.map((user) => {
+            const name = localUserName(user);
+            return (
+              <li key={user.userKey}>
+                <ListRow title={name ?? user.owner ?? '访客'} subtitle={name ? user.owner : undefined} />
+              </li>
+            );
+          })}
+        </ul>
+      ))}
+    </section>
+  );
+}
+
 export function ContactsView({ controller }: { readonly controller: ContactsController }) {
-  const { model, avatars } = controller;
+  const { model, avatars, addLocalUser } = controller;
+  const [openedFor, setOpenedFor] = useState<AddLocalUser | null>(null);
   const { agents, members } = model;
   return (
     <ShellPage
       title="通讯录"
       className="contacts"
-      actions={controller.onCreateAgent ? <Button onClick={controller.onCreateAgent}>创建 Agent</Button> : undefined}
+      actions={controller.onCreateAgent || addLocalUser ? <>
+        {controller.onCreateAgent && <Button onClick={controller.onCreateAgent}>创建 Agent</Button>}
+        {addLocalUser && <Button variant="secondary" onClick={() => setOpenedFor(() => addLocalUser)}>新增本地用户</Button>}
+      </> : undefined}
     >
       <div className="contacts__body" data-page="contacts">
         {agents.status !== 'unavailable' ? (
           <section className="contacts__group" aria-labelledby="contacts-agents" data-contacts-group="agents">
             <h2 id="contacts-agents" className="contacts__heading">Agent</h2>
-            <GroupBody group={agents} loading="正在读取 Agent" failed="Agent 读取失败" empty="还没有 Agent" onRetry={controller.onRetryAgents}>
+            {controller.orgDirectoryPartial && <Notice tone="warning">部分组织的 Agent 列表尚未确认。</Notice>}
+            <GroupBody group={agents} loading="正在读取 Agent" failed="Agent 读取失败"
+              empty={controller.orgDirectoryPartial ? '没有已确认的 Agent' : '还没有 Agent'} onRetry={controller.onRetryAgents}>
               <Rows rows={agents.rows} avatars={avatars} onOpen={controller.onOpen} onMessage={controller.onMessage} />
             </GroupBody>
           </section>
@@ -110,7 +147,11 @@ export function ContactsView({ controller }: { readonly controller: ContactsCont
             )}
           </section>
         ) : null}
+        <LocalUsers state={controller.localUsers} onReload={controller.onReloadUsers} />
       </div>
+      {openedFor && addLocalUser === openedFor && (
+        <LocalUserDialog add={openedFor} onClose={() => setOpenedFor(null)} onRefresh={controller.onReloadUsers} />
+      )}
     </ShellPage>
   );
 }
