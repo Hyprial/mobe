@@ -47,10 +47,18 @@
  *   校验 `org`/`spaceId`/`aclSpaceId`/`link`/`deepLink`/`command`/`invite`/`expiresAt`。
  * - `expiresAt` 严格校验 RFC3339 时间戳与真实日历日期，非法值抛 `OrgResultShapeError`；
  *   本地显示在同日给 `HH:MM`，跨到次日给 `次日 HH:MM`，其他日期给 `MM-DD HH:MM`。
+ *
+ * 决策（组织地址、申请加入与接受申请开关，2026-12-09）
+ * - 新增 `org.address({ org })`、`org.request({ address })`、`org.request_policy.set({ org, accept })`。
+ * - `org.address` 校验 `org`/`issuer`/`mailboxId`/`authorityServerPublic`（`nodekey:<64hex>`）/
+ *   `address`（`mobe-org:v1:...`），不写入日志或存储。
+ * - `org.request` 复用 `checkJoin` 校验四步加入结果；`org.request_policy.set` 校验
+ *   `org` 与布尔 `accept`。校验失败均抛 `OrgResultShapeError`（`dispatch=unknown`）。
  */
 import type { OrgRequestClient } from './backend';
 import type {
   HostsResult,
+  OrgAddressResult,
   OrgCreateResult,
   OrgDeleteResult,
   OrgFetchResult,
@@ -62,6 +70,8 @@ import type {
   OrgPublishResult,
   OrgRemoveResult,
   OrgRepairResult,
+  OrgRequestPolicySetResult,
+  OrgRequestResult,
   TopSnapshotResult,
 } from '../../../../client/generated/types';
 import { ORG_COPY } from '../domain/copy';
@@ -69,8 +79,10 @@ import { orgNameFromId } from '../domain/selectors';
 import type {
   InviteResult,
   JoinStep,
+  OrgAddressView,
   OrgContextSyncResult,
   OrgDeletePreview,
+  OrgRequestPolicyView,
   LeavePreview,
   OrgSummary,
   RemovalPreview,
@@ -159,7 +171,10 @@ export interface OrgRequestApi {
   fetchContext(options?: OrgFetchOptions): Promise<OrgContextSyncResult>;
   createOrg(org: string): Promise<OrgCreateOutcome>;
   invite(org: string): Promise<InviteResult>;
+  address(org: string): Promise<OrgAddressView>;
   join(link: string): Promise<OrgJoinOutcome>;
+  requestJoin(address: string): Promise<OrgJoinOutcome>;
+  setRequestPolicy(org: string, accept: boolean): Promise<OrgRequestPolicyView>;
   network(org: string): Promise<OrgNetworkResult>;
   hosts(): Promise<HostsResult>;
   topSnapshot(): Promise<TopSnapshotResult>;
@@ -422,7 +437,49 @@ function checkInvite(result: OrgInviteResult): InviteResult {
   };
 }
 
-function checkJoin(result: OrgJoinResult): OrgJoinOutcome {
+const ORG_ADDRESS_PATTERN = /^mobe-org:v1:[A-Za-z0-9_-]+$/;
+const NODEKEY_PATTERN = /^nodekey:[0-9a-f]{64}$/;
+
+function checkAddress(result: OrgAddressResult, expectedOrg: string): OrgAddressView {
+  if (!isRecord(result)) throw bad('address');
+  for (const field of ['org', 'issuer', 'mailboxId'] as const) {
+    if (typeof result[field] !== 'string' || result[field].length === 0) throw bad(field);
+  }
+  if (result.org !== expectedOrg) throw bad('org');
+  if (
+    typeof result.authorityServerPublic !== 'string' ||
+    !NODEKEY_PATTERN.test(result.authorityServerPublic)
+  ) {
+    throw bad('authorityServerPublic');
+  }
+  if (typeof result.address !== 'string' || !ORG_ADDRESS_PATTERN.test(result.address)) {
+    throw bad('address');
+  }
+  return {
+    org: result.org,
+    issuer: result.issuer,
+    mailboxId: result.mailboxId,
+    authorityServerPublic: result.authorityServerPublic,
+    address: result.address,
+  };
+}
+
+function checkRequestPolicy(
+  result: OrgRequestPolicySetResult,
+  expectedOrg: string,
+): OrgRequestPolicyView {
+  if (
+    !isRecord(result) ||
+    typeof result.org !== 'string' ||
+    result.org !== expectedOrg ||
+    typeof result.accept !== 'boolean'
+  ) {
+    throw bad('requestPolicy');
+  }
+  return { org: result.org, accept: result.accept };
+}
+
+function checkJoin(result: OrgJoinResult | OrgRequestResult): OrgJoinOutcome {
   if (
     !isRecord(result) ||
     typeof result.org !== 'string' ||
@@ -665,8 +722,17 @@ export function createOrgRequestApi(client: OrgRequestClient): OrgRequestApi {
     async invite(org) {
       return checkInvite(await client.org.invite({ org }));
     },
+    async address(org) {
+      return checkAddress(await client.org.address({ org }), org);
+    },
     async join(link) {
       return checkJoin(await client.org.join({ link }));
+    },
+    async requestJoin(address) {
+      return checkJoin(await client.org.request({ address }));
+    },
+    async setRequestPolicy(org, accept) {
+      return checkRequestPolicy(await client.org.requestPolicy.set({ org, accept }), org);
     },
     async network(org) {
       return checkNetwork(await client.org.network({ org }));

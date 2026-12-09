@@ -72,6 +72,14 @@
  * - 不增加“在本机”的设备规则：拓扑页签在 live 数据源不提供（method-access.ts 的
  *   LIVE_UNPROVIDED_TABS），且发送 link（link.*）正由另一条线从产品中移除；
  *   为隐藏且将被删除的功能建设设备规则不值得，所以 mine 只按用户判定。
+ *
+ * 决策（组织地址、申请加入与接受申请开关，2026-12-09）
+ * - `org.network` 的 `acceptRequests[org]` 映射到 `OrgDetail.acceptRequests`；
+ *   键缺失或读取失败时严格保持 `null`（状态未知），不默认成开或关。
+ * - `getOrgAddress` / `requestJoin` / `setRequestPolicy` 分别调用 `org.address` /
+ *   `org.request` / `org.request_policy.set`；`DomainError.data` 中的 `requestId` 与
+ *   `retryAfterMs` 透传到失败结果供 `REQUEST_PENDING` 与 `RATE_LIMITED` 展示。
+ * - `setRequestPolicy` 成功后以返回的 `accept` 为准更新对应组织的 `details[orgId].acceptRequests`。
  */
 import {
   ClientError,
@@ -119,6 +127,12 @@ import {
   type OrgJoinOutcome,
 } from '../api/org-request-api';
 import type { OrgBackendClient } from '../api/backend';
+import {
+  commitAcceptRequests,
+  createOrgRequestActions,
+  errorMetadata,
+  readAcceptRequests,
+} from '../request/request-actions';
 
 function roleOf(value: string | null): OrgRole | null {
   return value === 'owner' || value === 'member' ? value : null;
@@ -179,6 +193,7 @@ function failed(error: unknown): OrgFailure {
     message: reasonFor(error),
     ...(code === undefined ? {} : { code }),
     ...(unknown ? { unknown: true as const } : {}),
+    ...errorMetadata(error),
   };
 }
 
@@ -311,6 +326,7 @@ function detailFor(
   filesStatus: 'ready' | 'error',
   trashStatus: 'ready' | 'error',
   healthy: boolean,
+  acceptRequests: boolean | null,
 ): OrgDetail {
   const hostStatus = new Map(hosts.map((host) => [host.nodeId, host.status]));
   const rows = network?.directory?.[org] ?? [];
@@ -359,6 +375,7 @@ function detailFor(
     agents: placedAgents,
     machines,
     network: networkViewFor(org, network),
+    acceptRequests,
     spaces: orgSpace === null ? [] : [orgSpace],
     files:
       spaceId === null || filesStatus === 'error'
@@ -394,6 +411,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
       // Per-org generation for switch-triggered detail reads; a late response
       // from an older selection must not overwrite a newer one.
       const detailLoadGeneration = new Map<string, number>();
+      const confirmedPolicyByOrg = new Map<string, boolean>();
 
       interface DetailRead {
         readonly detail: OrgDetail;
@@ -482,6 +500,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             nodesR.status === 'fulfilled' ? 'ready' : 'error',
             trashR.status === 'fulfilled' ? 'ready' : 'error',
             healthy,
+            readAcceptRequests(org, network),
           ),
           versions,
           trash: trashEntries,
@@ -560,13 +579,27 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           if (accepted !== null && target !== null) {
             commitAux(spaceByOrg.get(target) ?? null, accepted);
           }
+          const committedDetail =
+            accepted !== null && target !== null
+              ? {
+                  ...accepted.detail,
+                  acceptRequests: commitAcceptRequests(
+                    target,
+                    accepted.detail.acceptRequests ?? null,
+                    confirmedPolicyByOrg,
+                  ),
+                }
+              : null;
           store.update((state) => {
             const details = { ...state.details };
             const listed = new Set(orgs.map((org) => org.id));
+            for (const key of [...confirmedPolicyByOrg.keys()]) {
+              if (!listed.has(key)) confirmedPolicyByOrg.delete(key);
+            }
             for (const key of Object.keys(details)) {
               if (!listed.has(key)) delete details[key];
             }
-            if (accepted !== null && target !== null) details[target] = accepted.detail;
+            if (committedDetail !== null && target !== null) details[target] = committedDetail;
             return {
               ...state,
               status: 'ready',
@@ -632,8 +665,21 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         }
       }
 
+      const requestActions = createOrgRequestActions({
+        api,
+        store,
+        detailLoadGeneration,
+        confirmedPolicyByOrg,
+        failed,
+        unknownOutcome,
+        unknownFailure,
+        refresh,
+        listedOrg,
+      });
+
       return {
         refresh,
+        ...requestActions,
         async setCurrentOrg(orgId) {
           const current = store.get();
           if (!current.orgs?.some((org) => org.id === orgId)) {
@@ -651,9 +697,17 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
               return { kind: 'ok', value: undefined };
             }
             commitAux(spaceByOrg.get(orgId) ?? null, read);
+            const committedDetail = {
+              ...read.detail,
+              acceptRequests: commitAcceptRequests(
+                orgId,
+                read.detail.acceptRequests ?? null,
+                confirmedPolicyByOrg,
+              ),
+            };
             store.update((state) => ({
               ...state,
-              details: { ...state.details, [orgId]: read.detail },
+              details: { ...state.details, [orgId]: committedDetail },
             }));
             return { kind: 'ok', value: undefined };
           } catch (error) {

@@ -5,6 +5,7 @@ import type { OrgConfig, OrgContextSyncResult, OrgResult } from '../domain/types
 import { ConfigEditorDialog, TemplateWizardDialog } from '../dialogs/ConfigDialogs';
 import { RoutesTable, StructureView } from './ConfigViews';
 import { AdoptDialog, DeleteOrgDialog, LeaveOrgDialog, RenameDialog } from '../dialogs/SettingsDialogs';
+import { RequestPolicyControl } from '../request/OrgRequestPanels';
 import type { WorkspaceApi } from '../workspace/api';
 import {
   OrgReadStateBlock,
@@ -237,6 +238,7 @@ export function SettingsSection({ api }: { readonly api: WorkspaceApi }) {
                 改名
               </Button>
             ) : null}
+            <RequestPolicyControl api={api} />
           </>
         ) : null}
 

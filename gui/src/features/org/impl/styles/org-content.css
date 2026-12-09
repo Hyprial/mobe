@@ -680,3 +680,101 @@
   padding: 0;
   border: 0;
 }
+
+.org-address-block {
+  display: grid;
+  gap: var(--ui-space-2);
+  margin-top: var(--ui-space-4);
+  padding-top: var(--ui-space-4);
+  border-top: 1px solid var(--ui-border);
+  min-width: 0;
+}
+
+.org-address-block p {
+  margin: 0;
+}
+
+.org-policy-card {
+  display: grid;
+  gap: var(--ui-space-3);
+  max-width: 640px;
+  margin-top: var(--ui-space-4);
+  padding: var(--ui-space-4);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-ground-2);
+  min-width: 0;
+}
+
+.org-policy-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-3);
+  min-width: 0;
+}
+
+.org-policy-card__copy {
+  display: grid;
+  gap: var(--ui-space-1);
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.org-policy-card__copy p,
+.org-policy-detail {
+  margin: 0;
+}
+
+.org-policy-card__control {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-3);
+  flex: none;
+}
+
+.org-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  min-width: var(--ui-space-12);
+  min-height: var(--ui-space-6);
+  padding: var(--ui-space-1);
+  border: 0;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-neutral-fill);
+  cursor: pointer;
+  transition: background var(--ui-motion-fast) var(--ui-ease-standard);
+}
+
+.org-switch[aria-checked='true'] {
+  background: var(--ui-accent);
+}
+
+.org-switch:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.org-switch__thumb {
+  display: block;
+  width: var(--ui-space-4);
+  height: var(--ui-space-4);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-surface);
+  transform: translateX(0);
+  transition: transform var(--ui-motion-fast) var(--ui-ease-standard);
+}
+
+.org-switch[aria-checked='true'] .org-switch__thumb {
+  background: var(--ui-on-accent);
+  transform: translateX(var(--ui-space-6));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .org-switch,
+  .org-switch__thumb {
+    transition: none;
+  }
+}

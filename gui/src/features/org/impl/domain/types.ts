@@ -318,6 +318,8 @@ export interface OrgDetail {
   readonly agents: readonly OrgAgentRecord[] | null;
   readonly machines: readonly OrgMachineRecord[] | null;
   readonly network?: OrgNetworkView | null;
+  /** 来自 org.network 的 acceptRequests[org]；键缺失或未读到时为 null（状态未知）。 */
+  readonly acceptRequests?: boolean | null;
   readonly spaces: readonly OrgSpace[] | null;
   readonly files: Readonly<Record<string, readonly OrgFileEntry[]>>;
   readonly trash: Readonly<Record<string, readonly TrashEntry[]>>;
@@ -401,6 +403,10 @@ export type OrgResult<T = undefined> =
       readonly unknown?: boolean;
       /** 版本冲突时由后端给出对方版本，界面让用户选择后重新保存。 */
       readonly conflict?: FileSaveConflict;
+      /** REQUEST_PENDING 返回的申请标识。 */
+      readonly requestId?: string;
+      /** REQUEST_PENDING / RATE_LIMITED 返回的等待毫秒数。 */
+      readonly retryAfterMs?: number;
     }
   | { readonly kind: 'skipped'; readonly message: string }
   | { readonly kind: 'submitted'; readonly message?: string }
@@ -411,6 +417,19 @@ export interface InviteResult {
   readonly joinCommand: string;
   /** 失效时间，本地时间 HH:MM（跨日为“次日 HH:MM”或“MM-DD HH:MM”）。 */
   readonly expiresAt: string;
+}
+
+export interface OrgAddressView {
+  readonly org: string;
+  readonly issuer: string;
+  readonly mailboxId: string;
+  readonly authorityServerPublic: string;
+  readonly address: string;
+}
+
+export interface OrgRequestPolicyView {
+  readonly org: string;
+  readonly accept: boolean;
 }
 
 export type JoinStep = 'connect' | 'join' | 'register' | 'peers';
@@ -456,10 +475,16 @@ export interface OrgGateway {
   /** 返回本次实际执行的修复；空数组表示没有执行任何修复。 */
   repairOrg(orgId: string): Promise<OrgResult<readonly OrgRepairApplied[]>>;
   createInvite(orgId: string): Promise<OrgResult<InviteResult>>;
+  getOrgAddress?(orgId: string): Promise<OrgResult<OrgAddressView>>;
   joinByLink(
     link: string,
     onStep: (step: JoinStep) => void,
   ): Promise<OrgResult<OrgSummary>>;
+  requestJoin?(
+    address: string,
+    onStep: (step: JoinStep) => void,
+  ): Promise<OrgResult<OrgSummary>>;
+  setRequestPolicy?(orgId: string, accept: boolean): Promise<OrgResult<OrgRequestPolicyView>>;
   refresh(orgId: string | null): Promise<OrgResult>;
   /**
    * 只读取指定组织的明细并合并缓存；不改变当前组织或列表。
