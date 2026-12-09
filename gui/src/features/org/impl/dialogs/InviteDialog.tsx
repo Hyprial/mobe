@@ -9,6 +9,7 @@
  *   expiry reads 1 小时内有效（hh:mm 前）. A failed or unknown result keeps the account so the user can retry; an
  *   unknown result says the request may have gone out and does not retry by itself.
  * - Used by the overview invites tab and, in layer C, by the manage roster; one dialog, no copies.
+ * - The write goes through the gateway labelled 生成邀请链接, so an unavailable result is one toast naming it.
  */
 import { useEffect, useId, useRef, useState } from 'react';
 import { Dialog, Field, Notice } from '../../../../components/primitives';
@@ -66,7 +67,7 @@ export function InviteDialog({ orgId, orgName, onClose }: InviteDialogProps) {
     setBusy(true);
     setOutcome(null);
     try {
-      const reply = await domain.gateway.createInvite(orgId, account.trim());
+      const reply = await domain.labelled('生成邀请链接').createInvite(orgId, account.trim());
       if (!alive.current) return;
       if (reply.kind === 'ok') setResult(reply.value);
       else if (reply.kind === 'failed') {

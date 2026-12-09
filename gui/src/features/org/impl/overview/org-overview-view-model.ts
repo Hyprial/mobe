@@ -7,6 +7,8 @@
  * - Sub-organisations are the joined ones only (`org.list` rows whose parent is this organisation, owner #18). The
  *   lead is known only when it is me; otherwise it is 负责人未确认.
  * - The files tab is a list (owner #23): one row per space and per top-level folder, with its document count.
+ *   A file read the catalog refuses removes the tab; a dispatched read that failed keeps the tab with its failure
+ *   text and 刷新, because an empty list there would claim the space is empty.
  * - Invitations: an owner gets the generate entry when the method is offered; anyone else reads that only owners
  *   can invite (§1.6). The pending/accepted lists wait for the daemon (owner #20) and are not drawn.
  * - A person's chat target is their `user:<owner>` id; an agent's is its directory target when the source gives it.
@@ -89,6 +91,7 @@ export interface OrgOverviewModel {
   readonly subOrgs: readonly SubOrgRow[];
   readonly machines: MachinesModel | null;
   readonly spaces: readonly SpaceRow[] | null;
+  readonly filesFailed: boolean;
   readonly invite: InviteModel | null;
 }
 
@@ -108,6 +111,7 @@ export interface OrgOverviewInput {
   readonly requestedTab: OrgTab | undefined;
   readonly detailError: string | null;
   readonly inviteOffered: boolean;
+  readonly filesRefused?: boolean;
 }
 
 function ancestry(orgs: readonly OrgSummary[], org: OrgSummary): readonly OrgSummary[] {
@@ -202,6 +206,7 @@ function emptyModel(status: OrgOverviewStatus, error: string | null, org: Overvi
     subOrgs: [],
     machines: null,
     spaces: null,
+    filesFailed: false,
     invite: null,
   };
 }
@@ -250,13 +255,15 @@ export function orgOverviewModel(input: OrgOverviewInput): OrgOverviewModel {
       : card('machines', online, '机器在线'),
     card('sub-orgs', children.length, '子组织'),
   ];
-  const spaces = spaceRows(detail);
+  const filesRefused = input.filesRefused === true;
+  const spaces = filesRefused ? null : spaceRows(detail);
+  const filesFailed = !filesRefused && detail.spaces !== null && detail.filesStatus === 'error';
   const invite: InviteModel | null = org.owner ? (input.inviteOffered ? 'owner' : null) : 'owner-only';
   const tabs: OrgTab[] = ['overview'];
   if (detail.people !== null) tabs.push('members');
   tabs.push('sub-orgs');
   if (machines !== null) tabs.push('machines');
-  if (spaces !== null) tabs.push('files');
+  if (spaces !== null || filesFailed) tabs.push('files');
   if (invite !== null) tabs.push('invites');
   const tab = input.requestedTab !== undefined && tabs.includes(input.requestedTab) ? input.requestedTab : 'overview';
   return {
@@ -275,6 +282,7 @@ export function orgOverviewModel(input: OrgOverviewInput): OrgOverviewModel {
     }),
     machines,
     spaces,
+    filesFailed,
     invite,
   };
 }

@@ -8,6 +8,10 @@
  * Decision record (GUI rework F, 2026-12-09): the local notification centre that listed each refusal's
  * `method · CODE` is deleted. The shell cases now assert that the code is on no surface at all: the toast
  * carries the text only and no bell exists until P5 supplies notifications.
+ * Decision record (GUI rework P3, 2026-12-09; P3-plan §6.3, owner #19-#23): the new organisation page has no
+ * settings, file editing, migration, template, rename, repair or leave controls, so their opener and toast
+ * cases left with the old page. Create and join run from the join-or-create dialog; a refused invite has no
+ * control at all. Remove member returns with the manage page.
  */
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -27,9 +31,8 @@ import type { OrgGateway, OrgResult } from '../../../src/features/org/impl/domai
 import { OrgReminderCards, OrgWorkspace } from '../../../src/features/org';
 import { authenticatedTestActions } from '../../support/demo-baseline';
 import { expectUnavailableToast } from '../../support/notify-harness';
-import { ORG_COPY } from '../../../src/features/org/impl/domain/copy';
 import { orgBackendFor } from '../../support/org-backend';
-import { openOrgTab, openRail, orgLive, stubRadixPointerApis } from './org-render';
+import { openOrgTab, openRail, stubRadixPointerApis } from './org-render';
 
 beforeAll(stubRadixPointerApis);
 
@@ -85,79 +88,37 @@ function renderPreview(source: OrgDomainSource, scenario: Exclude<OrgDevScenario
 
 const unavailable = async (): Promise<OrgResult<never>> => ({ kind: 'unavailable' });
 
+async function openJoinOrCreate(user: ReturnType<typeof userEvent.setup>) {
+  await openRail(user, '组织');
+  await user.click(await screen.findByRole('button', { name: '当前组织，点击切换' }));
+  await user.click(await screen.findByRole('button', { name: '加入或创建组织' }));
+  return screen.findByRole('dialog', { name: '加入或创建组织' });
+}
+
 describe('an unavailable result is one notification and nothing else', () => {
-  it('createOrg: toast with the control label, control enabled, dialog stays, banner and dialog empty', async () => {
+  it('createOrg: one toast, the dialog stays with its draft and no success', async () => {
     const { user } = renderPreview(previewSource('owner', { override: { createOrg: unavailable } }));
-    await openRail(user, '组织');
-    await user.click(screen.getByRole('button', { name: /^组织切换器：mobe-dev/ }));
-    await user.click(screen.getByRole('menuitem', { name: '新建组织' }));
-    const dialog = screen.getByRole('dialog', { name: '新建组织' });
-    await user.type(within(dialog).getByLabelText(/^组织名称/), 'design-team');
-    await user.click(within(dialog).getByRole('button', { name: '创建' }));
+    const dialog = await openJoinOrCreate(user);
+    await user.type(within(dialog).getByRole('textbox', { name: '组织名称' }), 'design-team');
+    await user.click(within(dialog).getByRole('button', { name: '创建组织' }));
 
-    await waitFor(() => expectUnavailableToast('创建暂不可用。'));
-    expect(within(dialog).getByRole('button', { name: '创建' })).toBeEnabled();
+    await waitFor(() => expectUnavailableToast('创建组织暂不可用。'));
+    expect(within(dialog).getByRole('button', { name: '创建组织' })).toBeEnabled();
+    expect(within(dialog).getByRole('textbox', { name: '组织名称' })).toHaveValue('design-team');
     expect(within(dialog).queryByRole('alert')).toBeNull();
-    expect(orgLive()).toBeEmptyDOMElement();
-    expect(screen.queryByRole('dialog', { name: '组织已创建' })).toBeNull();
+    expect(screen.queryByText(/已创建组织/)).toBeNull();
   });
 
-  it('a refused refresh keeps the data, raises one toast with the catalog source and no inline line', async () => {
-    const refusal = { code: 'METHOD_NOT_AVAILABLE', source: 'org.list' };
-    const { user } = renderPreview(
-      previewSource('owner', { override: { refresh: async () => ({ kind: 'unavailable', refusal }) } }),
-    );
-    await openRail(user, '组织');
-    const heading = screen.getByRole('heading', { level: 1, name: 'mobe-dev' });
-    await user.click(within(document.querySelector('[data-org-section="overview"]') as HTMLElement)
-      .getByRole('button', { name: /刷新/ }));
+  it('a join refused at dispatch gives the typed link back', async () => {
+    const { user } = renderPreview(previewSource('owner', { override: { joinByLink: unavailable } }));
+    const dialog = await openJoinOrCreate(user);
+    await user.click(within(dialog).getByRole('tab', { name: '加入' }));
+    await user.type(within(dialog).getByRole('textbox', { name: '邀请码或邀请链接' }), 'mobe://join#v2.example-only');
+    await user.click(within(dialog).getByRole('button', { name: '加入组织' }));
 
-    await waitFor(() => expectUnavailableToast('刷新暂不可用。'));
-    expect(heading).toBeInTheDocument();
-    expect(orgLive()).toBeEmptyDOMElement();
-    expect(document.body).not.toHaveTextContent(/读取失败|读取组织列表未完成|METHOD_NOT_AVAILABLE|org\.list/);
-    expect(screen.queryByRole('button', { name: /^通知/ })).toBeNull();
-  });
-
-  it('a failed result still lands in the page banner and raises no toast', async () => {
-    const { user } = renderPreview(
-      previewSource('owner', { override: { refresh: async () => ({ kind: 'failed', message: '读取组织列表未完成：网络请求失败。' }) } }),
-    );
-    await openRail(user, '组织');
-    await user.click(within(document.querySelector('[data-org-section="overview"]') as HTMLElement)
-      .getByRole('button', { name: /刷新/ }));
-
-    expect(await within(orgLive()).findByText('读取组织列表未完成：网络请求失败。')).toBeInTheDocument();
-    expect(document.querySelectorAll('.toast-host .toast')).toHaveLength(0);
-  });
-
-  it('a flow refused by the catalog is decided before its dialog opens: 新建 in 文件', async () => {
-    const { user } = renderPreview(previewSource('owner', {
-      refusal: (method) => method === 'createEntry' ? { code: 'WRITE_METHOD_UNVERIFIED', source: 'orgfs.write' } : null,
-    }));
-    await openRail(user, '组织');
-    await openOrgTab(user, '文件');
-    await user.click(within(screen.getByRole('main')).getByRole('button', { name: '新建' }));
-
-    await waitFor(() => expectUnavailableToast('新建暂不可用。'));
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(within(screen.getByRole('main')).getByRole('button', { name: '新建' })).toBeEnabled();
-    expect(orgLive()).toBeEmptyDOMElement();
-  });
-
-  it('a refused 设为当前组织 (defined but refused) notifies and leaves the current organization alone', async () => {
-    const { user } = renderPreview(previewSource('owner', { override: { setCurrentOrg: unavailable } }));
-    await openRail(user, '组织');
-    await user.click(screen.getByLabelText('查看组织'));
-    await user.click(screen.getByRole('option', { name: 'acme-lab' }));
-    const tags = screen.getByRole('group', { name: '组织状态' });
-    const button = within(tags).getByRole('button', { name: '设为当前组织' });
-    await user.click(button);
-
-    await waitFor(() => expectUnavailableToast('设为当前组织暂不可用。'));
-    expect(within(screen.getByRole('group', { name: '组织状态' })).getByRole('button', { name: '设为当前组织' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: /^组织切换器：mobe-dev/ })).toBeInTheDocument();
-    expect(orgLive()).toBeEmptyDOMElement();
+    await waitFor(() => expectUnavailableToast('加入组织暂不可用。'));
+    expect(within(dialog).getByRole('textbox', { name: '邀请码或邀请链接' })).toHaveValue('mobe://join#v2.example-only');
+    expect(screen.queryByText(/已加入组织/)).toBeNull();
   });
 });
 
@@ -201,49 +162,19 @@ function formalApp(extraMethods: readonly string[] = [], listError?: () => Error
 }
 
 describe('formal composition over the live org source', () => {
-  it('a refused write opens no dialog, raises exactly one toast, keeps the control enabled and the page non-empty', async () => {
-    const { capabilities, calls } = formalApp();
-    const user = userEvent.setup();
-    render(<App capabilities={capabilities} initialPage="org" />);
-
-    expect(await screen.findByRole('heading', { level: 1, name: 'mobe-dev' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /^组织切换器/ }));
-    const create = screen.getByRole('menuitem', { name: '新建组织' });
-    await user.click(create);
-
-    await waitFor(() => expectUnavailableToast('新建组织暂不可用。'));
-    expect(screen.queryByRole('dialog', { name: '新建组织' })).toBeNull();
-    expect(orgLive()).toBeEmptyDOMElement();
-    expect(screen.queryByTestId('org-write-unavailable')).toBeNull();
-    expect(document.body).not.toHaveTextContent(/WRITE_METHOD_UNVERIFIED|org\.create/);
-    expect(calls).not.toContain('org.create');
-    expect(screen.getByRole('tablist', { name: '组织子页签' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /^组织切换器/ }));
-    expect(screen.getByRole('menuitem', { name: '新建组织' })).toBeEnabled();
-    expect(screen.queryByRole('button', { name: /^通知/ })).toBeNull();
-  });
-
-  it('renders none of the controls the live source never implements', async () => {
+  it('renders none of the controls the live source never implements on any tab', async () => {
     const { capabilities } = formalApp(['org.network']);
     const user = userEvent.setup();
     render(<App capabilities={capabilities} initialPage="org" />);
     await screen.findByRole('heading', { level: 1, name: 'mobe-dev' });
-
-    for (const name of ['设为当前组织', '采信', '校验', '发布候选', '从模板导入', '改名']) {
-      expect(screen.queryByRole('button', { name })).toBeNull();
+    const tabs = within(screen.getByRole('tablist', { name: '组织页签' })).getAllByRole('tab');
+    for (const tab of tabs) {
+      await user.click(tab);
+      const page = document.querySelector('.org-overview') as HTMLElement;
+      for (const name of ['设为当前组织', '采信', '校验', '发布候选', '从模板导入', '改名', '离开组织', '修复', '同步组织配置', '新建']) {
+        expect(within(page).queryByRole('button', { name })).toBeNull();
+      }
     }
-    await openOrgTab(user, '成员');
-    expect(screen.queryByRole('tab', { name: '待审批' })).toBeNull();
-    await openOrgTab(user, '设置');
-    expect(screen.queryByRole('button', { name: '改名' })).toBeNull();
-    await user.click(screen.getByRole('tab', { name: '版本' }));
-    for (const name of ['采信', '从模板导入', '发布候选', '校验']) {
-      expect(screen.queryByRole('button', { name })).toBeNull();
-    }
-    await openOrgTab(user, '邀请');
-    expect(screen.queryByRole('button', { name: '加入' })).toBeNull();
-    await user.click(screen.getByRole('button', { name: /^组织切换器/ }));
-    expect(screen.getByRole('menuitemradio', { name: /mobe-dev/ })).toBeInTheDocument();
   });
 
   it('the live gateway defines none of the 14 unsupported actions and gates every defined write on the catalog', () => {
@@ -303,82 +234,19 @@ describe('the first read of the organization list', () => {
     expect(document.querySelectorAll('.toast-host .toast')).toHaveLength(0);
   });
 
-  it('dispatched and failed: the page says so and offers 刷新', async () => {
+  it('dispatched and failed: the page says so and offers 重新读取', async () => {
     const { capabilities } = formalApp([], () => new HttpError(
       'INTERNAL', 'server error', 500, diagnostics('org.list', 'dispatched'),
     ));
     render(<App capabilities={capabilities} initialPage="org" />);
 
-    expect(await screen.findByText(/组织列表读取失败/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /刷新/ })).toBeInTheDocument();
+    expect(await screen.findByText('组织读取失败')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '重新读取' })).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent('正在读取组织列表');
   });
 });
 
 describe('controls follow the source: absent when the action is not implemented, present when it is', () => {
-  async function renderOwner(strip: boolean) {
-    const { user } = renderPreview(previewSource('owner', { strip }));
-    await openRail(user, '组织');
-    return user;
-  }
-
-  it('设为当前组织 and 改名 and the config actions', async () => {
-    const withActions = await renderOwner(false);
-    await withActions.click(screen.getByLabelText('查看组织'));
-    await withActions.click(screen.getByRole('option', { name: 'acme-lab' }));
-    expect(within(screen.getByRole('group', { name: '组织状态' })).getByRole('button', { name: '设为当前组织' })).toBeInTheDocument();
-    await withActions.click(screen.getByLabelText('查看组织'));
-    await withActions.click(screen.getByRole('option', { name: 'mobe-dev' }));
-    await openOrgTab(withActions, '设置');
-    expect(screen.getByRole('button', { name: '改名' })).toBeInTheDocument();
-    await withActions.click(screen.getByRole('tab', { name: '版本' }));
-    expect(screen.getByRole('button', { name: '从模板导入' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '采信' })).toBeInTheDocument();
-  });
-
-  it('the same screens without the optional actions render none of them', async () => {
-    const user = await renderOwner(true);
-    await user.click(screen.getByLabelText('查看组织'));
-    await user.click(screen.getByRole('option', { name: 'acme-lab' }));
-    expect(within(screen.getByRole('group', { name: '组织状态' })).queryByRole('button', { name: '设为当前组织' })).toBeNull();
-    await user.click(screen.getByLabelText('查看组织'));
-    await user.click(screen.getByRole('option', { name: 'mobe-dev' }));
-    await openOrgTab(user, '设置');
-    expect(screen.queryByRole('button', { name: '改名' })).toBeNull();
-    await user.click(screen.getByRole('tab', { name: '版本' }));
-    for (const name of ['从模板导入', '采信', '发布候选', '校验', '编辑']) {
-      expect(screen.queryByRole('button', { name })).toBeNull();
-    }
-  });
-
-  it('inbound migration decisions are absent without decideMigration and present with it', async () => {
-    for (const strip of [false, true]) {
-      const { user, view } = renderPreview(previewSource('migration', { strip }), 'migration');
-      await openRail(user, '组织');
-      await openOrgTab(user, '成员');
-      await user.click(screen.getByRole('tab', { name: '设备' }));
-      await user.click(screen.getByRole('button', { name: /^查看这台电脑/ }));
-      const rows = document.querySelectorAll('[data-org-inbound]');
-      expect(rows.length).toBeGreaterThan(0);
-      await user.click(within(rows[0] as HTMLElement).getByRole('button', { name: /打开迁移单/ }));
-      const dialog = screen.getByRole('dialog', { name: /迁移单/ });
-      if (strip) {
-        expect(within(dialog).queryByRole('button', { name: '同意' })).toBeNull();
-        expect(within(dialog).queryByRole('button', { name: '拒绝' })).toBeNull();
-      } else {
-        expect(within(dialog).getByRole('button', { name: '同意' })).toBeInTheDocument();
-      }
-      view.unmount();
-    }
-  });
-
-  it('received-invite entry is absent without claimInvite', async () => {
-    const { user } = renderPreview(previewSource('invites', { strip: true }), 'invites');
-    await openRail(user, '组织');
-    await openOrgTab(user, '邀请');
-    expect(screen.queryByRole('tab', { name: /^我收到的邀请/ })).toBeNull();
-  });
-
   it('the Agent block of the Agent page renders only the blocks that have controls or data', async () => {
     const { user } = renderPreview(previewSource('owner', { strip: true }));
     await openRail(user, 'Agent');
@@ -455,259 +323,36 @@ describe('rewritten org strings', () => {
   it('the member invite line is the product rule, without a reason', async () => {
     const { user } = renderPreview(previewSource('member'), 'member');
     await openRail(user, '组织');
-    await openOrgTab(user, '邀请');
-    expect(screen.getByText('只有工作组织的所有者可以发出邀请。')).toBeInTheDocument();
+    await user.click(await screen.findByRole('tab', { name: '邀请' }));
+    expect(screen.getByText('只有所有者可以邀请成员')).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent('暂不支持');
   });
 });
 
-
-const nthCallUnavailable = (n: number, run: (...args: never[]) => Promise<OrgResult<unknown>>) => {
-  let calls = 0;
-  return async (...args: never[]): Promise<OrgResult<unknown>> => {
-    calls += 1;
-    return calls >= n ? { kind: 'unavailable' } : run(...args);
-  };
-};
-
-describe('the toast subject is the label of the button that was pressed', () => {
-  it('改名: 确认改名', async () => {
-    const { user } = renderPreview(previewSource('owner', { override: { renameOrg: unavailable } }));
+describe('a refusal is decided before anything opens', () => {
+  it('createInvite unavailable at dispatch: one toast named after the control, the form stays', async () => {
+    const { user } = renderPreview(previewSource('owner', { override: { createInvite: unavailable } }));
     await openRail(user, '组织');
-    await openOrgTab(user, '设置');
-    await user.click(screen.getByRole('button', { name: '改名' }));
-    const dialog = screen.getByRole('dialog', { name: '改名 mobe-dev' });
-    const field = within(dialog).getByLabelText(/新名称/);
-    await user.clear(field);
-    await user.type(field, 'mobe-core');
-    await user.click(within(dialog).getByRole('button', { name: '确认改名' }));
-    await waitFor(() => expectUnavailableToast('确认改名暂不可用。'));
-    expect(within(dialog).getByRole('button', { name: '确认改名' })).toBeEnabled();
+    await user.click(await screen.findByRole('button', { name: '邀请成员' }));
+    await user.click(screen.getByRole('button', { name: '生成邀请链接' }));
+    const dialog = await screen.findByRole('dialog', { name: /^邀请成员加入/ });
+    await user.type(within(dialog).getByRole('textbox', { name: '对方账号' }), 'user:new');
+    await user.click(within(dialog).getByRole('button', { name: '生成邀请链接' }));
+
+    await waitFor(() => expectUnavailableToast('生成邀请链接暂不可用。'));
+    expect(within(dialog).getByRole('textbox', { name: '对方账号' })).toHaveValue('user:new');
+    expect(screen.queryByRole('dialog', { name: '邀请链接已生成' })).toBeNull();
   });
 
-  it('采信: 确认采信', async () => {
-    const { user } = renderPreview(previewSource('owner', { override: { adoptCandidate: unavailable } }));
-    await openRail(user, '组织');
-    await openOrgTab(user, '设置');
-    await user.click(screen.getByRole('tab', { name: '版本' }));
-    await user.click(screen.getByRole('button', { name: '采信' }));
-    const dialog = screen.getByRole('dialog', { name: /^采信版本/ });
-    await user.click(within(dialog).getByRole('button', { name: '确认采信' }));
-    await waitFor(() => expectUnavailableToast('确认采信暂不可用。'));
-  });
-
-  it('从模板导入: 下一步：预览', async () => {
-    const { user } = renderPreview(
-      previewSource('template', { override: { previewImport: unavailable } }),
-      'template',
-    );
-    await openRail(user, '组织');
-    await openOrgTab(user, '设置');
-    await user.click(screen.getByRole('tab', { name: '版本' }));
-    await user.click(screen.getByRole('button', { name: '从模板导入' }));
-    const dialog = screen.getByRole('dialog', { name: '从模板导入' });
-    await user.click(within(dialog).getAllByRole('radio')[0] as HTMLElement);
-    await user.click(within(dialog).getByRole('button', { name: '下一步：预览' }));
-    await waitFor(() => expectUnavailableToast('下一步：预览暂不可用。'));
-    expect(screen.getByRole('dialog', { name: '从模板导入' })).toBeInTheDocument();
-  });
-
-  it.each([
-    ['同意', '确认同意'],
-    ['拒绝', '确认拒绝'],
-  ])('迁入请求 %s: %s', async (opener, confirm) => {
-    const { user } = renderPreview(
-      previewSource('migration', { override: { decideMigration: unavailable } }),
-      'migration',
-    );
-    await openRail(user, '组织');
-    await openOrgTab(user, '成员');
-    await user.click(screen.getByRole('tab', { name: '设备' }));
-    await user.click(screen.getByRole('button', { name: /^查看这台电脑/ }));
-    const rows = document.querySelectorAll('[data-org-inbound]');
-    await user.click(within(rows[0] as HTMLElement).getByRole('button', { name: /打开迁移单/ }));
-    await user.click(within(screen.getByRole('dialog', { name: /迁移单/ })).getByRole('button', { name: opener }));
-    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: confirm }));
-    await waitFor(() => expectUnavailableToast(`${confirm}暂不可用。`));
-  });
-
-  it('移除成员: 再次确认移除', async () => {
+  it('createInvite refused by the catalog: no invite control, no tab, no dialog and no toast', async () => {
     const { user } = renderPreview(previewSource('owner', {
-      wrap: (base) => ({ removeMember: nthCallUnavailable(2, base.removeMember as never) }),
+      refusal: (method) => method === 'createInvite' ? { code: 'METHOD_NOT_FOUND', source: 'catalog.createInvite' } : null,
     }));
     await openRail(user, '组织');
-    await openOrgTab(user, '成员');
-    await user.click(screen.getByRole('button', { name: '查看成员陈墨' }));
-    await user.click(screen.getByRole('button', { name: '移除成员' }));
-    const dialog = screen.getByRole('dialog', { name: '移除成员陈墨？' });
-    await user.click(await within(dialog).findByRole('button', { name: '确认移除' }));
-    await user.click(await within(dialog).findByRole('button', { name: '再次确认移除' }));
-    await waitFor(() => expectUnavailableToast('再次确认移除暂不可用。'));
-  });
-
-  it('离开组织: 再次确认离开', async () => {
-    const { user } = renderPreview(previewSource('member', {
-      wrap: () => ({
-        leaveOrg: nthCallUnavailable(2, async () => ({ kind: 'failed', code: 'stale', message: '预览已变化' })),
-      }),
-    }), 'member');
-    await openRail(user, '组织');
-    await openOrgTab(user, '设置');
-    await user.click(screen.getByRole('tab', { name: '危险操作' }));
-    await user.click(screen.getByRole('button', { name: '离开组织' }));
-    const dialog = screen.getByRole('dialog', { name: /^离开/ });
-    await user.type(within(dialog).getByRole('textbox'), 'acme-lab');
-    await user.click(await within(dialog).findByRole('button', { name: '确认离开' }));
-    await user.type(within(dialog).getByRole('textbox'), 'acme-lab');
-    await user.click(await within(dialog).findByRole('button', { name: '再次确认离开' }));
-    await waitFor(() => expectUnavailableToast('再次确认离开暂不可用。'));
-  });
-});
-
-describe('a refused read or retry leaves no false state behind', () => {
-  it('a join refused at dispatch gives the typed link back', async () => {
-    const { user } = renderPreview(previewSource('owner', { override: { joinByLink: unavailable } }));
-    await openRail(user, '组织');
-    await user.click(screen.getByRole('button', { name: '邀请成员' }));
-    await user.click(screen.getByRole('tab', { name: ORG_COPY.joinByLink }));
-    const link = screen.getByLabelText(/^邀请链接/, { selector: 'input' });
-    await user.type(link, 'mobe://join#v2.example-only');
-    await user.click(screen.getByRole('button', { name: '加入' }));
-
-    await waitFor(() => expectUnavailableToast('加入暂不可用。'));
-    expect(screen.getByLabelText(/^邀请链接/, { selector: 'input' })).toHaveValue('mobe://join#v2.example-only');
-  });
-
-  it('新建 offers only the kinds whose method is admitted', async () => {
-    const refused = (method: string) => ({ code: 'WRITE_METHOD_UNVERIFIED', source: method });
-    const fileRefused = renderPreview(previewSource('owner', {
-      refusal: (method) => method === 'createFile' ? refused('orgfs.write') : null,
-    }));
-    await openRail(fileRefused.user, '组织');
-    await openOrgTab(fileRefused.user, '文件');
-    await fileRefused.user.click(within(screen.getByRole('main')).getByRole('button', { name: '新建' }));
-    const folderOnly = screen.getByRole('dialog', { name: '新建' });
-    expect(within(folderOnly).queryByRole('radio', { name: '文件' })).toBeNull();
-    expect(within(folderOnly).queryByRole('radio', { name: '文件夹' })).toBeNull();
-    expect(within(folderOnly).queryByRole('group', { name: '类型' })).toBeNull();
-    await fileRefused.user.type(within(folderOnly).getByRole('textbox', { name: /^路径/ }), 'notes');
-    await fileRefused.user.click(within(folderOnly).getByRole('button', { name: '新建' }));
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: '新建' })).toBeNull());
-    expect(document.querySelectorAll('.toast-host .toast')).toHaveLength(0);
-    fileRefused.view.unmount();
-
-    const folderRefused = renderPreview(previewSource('owner', {
-      refusal: (method) => method === 'createFolder' ? refused('orgfs.mkdir') : null,
-    }));
-    await openRail(folderRefused.user, '组织');
-    await openOrgTab(folderRefused.user, '文件');
-    await folderRefused.user.click(within(screen.getByRole('main')).getByRole('button', { name: '新建' }));
-    const fileOnly = screen.getByRole('dialog', { name: '新建' });
-    expect(within(fileOnly).queryByRole('radio', { name: '文件夹' })).toBeNull();
-    expect(within(fileOnly).queryByRole('radio', { name: '文件' })).toBeNull();
-    expect(within(fileOnly).queryByRole('group', { name: '类型' })).toBeNull();
-    await folderRefused.user.type(within(fileOnly).getByRole('textbox', { name: /^路径/ }), 'notes.md');
-    await folderRefused.user.click(within(fileOnly).getByRole('button', { name: '新建' }));
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: '新建' })).toBeNull());
-    expect(document.querySelectorAll('.toast-host .toast')).toHaveLength(0);
-  });
-
-  it('新建 keeps both kinds when both are admitted', async () => {
-    const { user } = renderPreview(previewSource('owner'));
-    await openRail(user, '组织');
-    await openOrgTab(user, '文件');
-    await user.click(within(screen.getByRole('main')).getByRole('button', { name: '新建' }));
-    const dialog = screen.getByRole('dialog', { name: '新建' });
-    expect(within(dialog).getByRole('radio', { name: '文件' })).toBeChecked();
-    expect(within(dialog).getByRole('radio', { name: '文件夹' })).not.toBeChecked();
-  });
-
-  it('立即重试 refused by the catalog sets nothing busy and toasts once', async () => {
-    const { user } = renderPreview(previewSource('owner', {
-      refusal: (method) => method === 'retryMachine' ? { code: 'METHOD_NOT_FOUND', source: 'org.publish' } : null,
-    }));
-    await openRail(user, '组织');
-    await openOrgTab(user, '成员');
-    await user.click(screen.getByRole('tab', { name: '设备' }));
-    const retry = screen.getAllByRole('button', { name: '立即重试' })[0] as HTMLElement;
-    await user.click(retry);
-
-    await waitFor(() => expectUnavailableToast('立即重试暂不可用。'));
-    expect(retry).toBeEnabled();
-    expect(retry).not.toHaveAttribute('aria-busy', 'true');
-  });
-});
-
-type User = ReturnType<typeof userEvent.setup>;
-
-interface OpenerCase {
-  readonly name: string;
-  readonly scenario: Exclude<OrgDevScenario, 'off'>;
-  readonly methods: readonly string[];
-  readonly subject: string;
-  readonly open: (user: User) => Promise<void>;
-}
-
-const inFiles = (file: string) => async (user: User) => {
-  await openRail(user, '组织');
-  await openOrgTab(user, '文件');
-  await user.click(screen.getByRole('button', { name: file }));
-};
-
-const inSettings = (segment: string) => async (user: User) => {
-  await openRail(user, '组织');
-  await openOrgTab(user, '设置');
-  await user.click(screen.getByRole('tab', { name: segment }));
-};
-
-const OPENERS: readonly OpenerCase[] = [
-  { name: 'leaveOrg', scenario: 'member', methods: ['previewLeave'], subject: '离开组织',
-    open: async (user) => { await inSettings('危险操作')(user); await user.click(screen.getByRole('button', { name: '离开组织' })); } },
-  { name: 'removeMember', scenario: 'owner', methods: ['previewRemoveMember'], subject: '移除成员',
-    open: async (user) => {
-      await openRail(user, '组织');
-      await openOrgTab(user, '成员');
-      await user.click(screen.getByRole('button', { name: '查看成员陈墨' }));
-      await user.click(screen.getByRole('button', { name: '移除成员' }));
-    } },
-  { name: 'createInvite', scenario: 'owner', methods: ['createInvite'], subject: '生成邀请',
-    open: async (user) => {
-      await openRail(user, '组织');
-      await user.click(screen.getByRole('button', { name: '邀请成员' }));
-      await user.type(screen.getByLabelText(/成员账号/), 'new@example.invalid');
-      await user.click(screen.getByRole('button', { name: '生成邀请' }));
-    } },
-  { name: 'joinByLink', scenario: 'owner', methods: ['joinByLink'], subject: '加入',
-    open: async (user) => {
-      await openRail(user, '组织');
-      await user.click(screen.getByRole('button', { name: '邀请成员' }));
-      await user.click(screen.getByRole('tab', { name: ORG_COPY.joinByLink }));
-      await user.type(screen.getByLabelText(/^邀请链接/, { selector: 'input' }), 'mobe://join#v2.x');
-      await user.click(screen.getByRole('button', { name: '加入' }));
-    } },
-  { name: 'repair', scenario: 'partial', methods: ['previewRepair'], subject: '修复',
-    open: async (user) => { await openRail(user, '组织'); await user.click(screen.getByRole('button', { name: '修复' })); } },
-  { name: 'syncContext', scenario: 'owner', methods: ['syncContext'], subject: '同步组织配置',
-    open: async (user) => { await inSettings('版本')(user); await user.click(screen.getByRole('button', { name: '同步组织配置' })); } },
-  { name: 'createEntry', scenario: 'owner', methods: ['createEntry'], subject: '新建',
-    open: async (user) => { await openRail(user, '组织'); await openOrgTab(user, '文件'); await user.click(within(screen.getByRole('main')).getByRole('button', { name: '新建' })); } },
-  { name: 'saveFile', scenario: 'owner', methods: ['saveFile'], subject: '编辑',
-    open: async (user) => { await inFiles('onboarding.md')(user); await user.click(screen.getByRole('button', { name: '编辑' })); } },
-  { name: 'moveEntry', scenario: 'owner', methods: ['moveEntry'], subject: '移动',
-    open: async (user) => { await inFiles('onboarding.md')(user); await user.click(screen.getByRole('button', { name: '移动' })); } },
-  { name: 'deleteEntry', scenario: 'owner', methods: ['deleteEntry'], subject: '删除',
-    open: async (user) => { await inFiles('onboarding.md')(user); await user.click(screen.getByRole('button', { name: '删除' })); } },
-];
-
-describe('every opener decides a refusal before it opens anything', () => {
-  it.each(OPENERS)('$name: one toast named after the control, no dialog', async (item) => {
-    const refused = new Set<string>(item.methods);
-    const { user } = renderPreview(previewSource(item.scenario, {
-      refusal: (method) => refused.has(method) ? { code: 'METHOD_NOT_FOUND', source: `catalog.${method}` } : null,
-    }), item.scenario);
-    await item.open(user);
-
-    await waitFor(() => expectUnavailableToast(`${item.subject}暂不可用。`));
+    await screen.findByRole('tablist', { name: '组织页签' });
+    expect(screen.queryByRole('button', { name: '邀请成员' })).toBeNull();
+    expect(screen.queryByRole('tab', { name: '邀请' })).toBeNull();
     expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.querySelectorAll('.toast-host .toast')).toHaveLength(0);
   });
 });

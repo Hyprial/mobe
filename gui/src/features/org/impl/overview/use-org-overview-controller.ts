@@ -92,6 +92,7 @@ export function useOrgOverview(
     requestedTab: route.tab,
     detailError: detailError !== null && detailError.id === viewedId ? detailError.message : null,
     inviteOffered: domain.refusal('createInvite') === null,
+    filesRefused: domain.tabRefusal('files') !== null,
   });
   const keys = [
     ...(model.people ?? []).map((person) => personAvatarKey(person.owner)),

@@ -56,7 +56,7 @@ function TabBody({ controller }: { readonly controller: OrgOverviewController })
     case 'machines':
       return model.machines ? <MachinesTab machines={model.machines} onOpenOrg={controller.onOpenOrg} /> : null;
     case 'files':
-      return model.spaces ? <FilesTab spaces={model.spaces} /> : null;
+      return <FilesTab spaces={model.spaces} failed={model.filesFailed} onRefresh={controller.onRetry} />;
     case 'invites':
       return model.invite ? <InvitesTab invite={model.invite} onGenerate={controller.onGenerateInvite} /> : null;
     default:

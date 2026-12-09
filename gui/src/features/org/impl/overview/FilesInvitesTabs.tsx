@@ -4,10 +4,25 @@
  * - Invitations offer only 生成邀请链接 to an owner. The pending and accepted lists wait for a daemon method and
  *   are not drawn; a member reads that only owners can invite.
  */
-import { Button, ListRow } from '../../../../components/primitives';
+import { Button, ErrorState, ListRow } from '../../../../components/primitives';
 import type { InviteModel, SpaceRow } from './org-overview-view-model';
 
-export function FilesTab({ spaces }: { readonly spaces: readonly SpaceRow[] }) {
+export function FilesTab({ spaces, failed, onRefresh }: {
+  readonly spaces: readonly SpaceRow[] | null;
+  readonly failed: boolean;
+  readonly onRefresh: () => void;
+}) {
+  if (failed || spaces === null) {
+    return (
+      <ErrorState
+        title="文件列表读取失败"
+        message="文件列表读取失败，无法判断是否为空；刷新后重试。"
+        retryable
+        retryLabel="刷新"
+        onRetry={onRefresh}
+      />
+    );
+  }
   if (spaces.length === 0) return <p className="org-overview__empty">还没有 OrgFS 空间。</p>;
   return (
     <ul className="org-overview__list">

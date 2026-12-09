@@ -6,6 +6,7 @@
  *   effect lives in `useAccountOrgLine` because the shell calls that slot on every render, on every width.
  * - Actions go through the domain's reporting gateway, so a refused method notifies once, by the gateway. A mode
  *   whose method the catalogue refuses is not offered; with neither mode the join-or-create entries are absent.
+ *   The gateway is labelled with the pressed control (创建组织, 加入组织), so an unavailable toast names it.
  * - A join link is a credential: it lives only in this dialog's state, is trimmed and handed to `org.join` as is,
  *   is kept as the draft after a failure so the user can correct it, and is never written to a URL, storage or a
  *   log. An `inFlight` ref blocks a second submit before React re-renders the busy button.
@@ -234,9 +235,9 @@ export function useOrgDialog(shell: OrgEntryShell): OrgDialogController {
     if (invalid) return;
     const value = draft.trim();
     if (mode === 'create') {
-      void run('已创建组织', () => domain.gateway.createOrg(value), false);
+      void run('已创建组织', () => domain.labelled('创建组织').createOrg(value), false);
     } else {
-      void run('已加入组织', (onStep) => domain.gateway.joinByLink(value, onStep), true);
+      void run('已加入组织', (onStep) => domain.labelled('加入组织').joinByLink(value, onStep), true);
     }
   };
 

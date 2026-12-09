@@ -75,6 +75,20 @@ describe('the organisation dialog: create', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '加入或创建组织' })).toBeNull());
   });
 
+  it('keeps the draft and shows the refusal reason without a success state', async () => {
+    const double = port(() => {
+      throw domainError('ORG_ACTION_NOT_AUTHORIZED', 'org.create', 'dispatched');
+    });
+    const dialog = await openDialog(double);
+
+    createIn(dialog, 'design');
+
+    expect(await within(dialog).findByText(/当前身份没有该组织的操作权限/)).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('组织名称')).toHaveValue('design');
+    expect(screen.queryByText(/已创建组织 design/)).toBeNull();
+    expect(writes(double, 'org.create')).toHaveLength(1);
+  });
+
   it('keeps the draft and shows the failure when the device record was not published', async () => {
     const double = port((_method, params) => createResult(String(params.org), { published: false }));
     const dialog = await openDialog(double);

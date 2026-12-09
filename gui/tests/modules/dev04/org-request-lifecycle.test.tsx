@@ -1,15 +1,16 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
-import { openRail } from './org-render';
-import userEvent from '@testing-library/user-event';
+/*
+ * Decision record (GUI rework P3, 2026-12-09; P3-plan §6.3): the page wiring
+ * cases drove the old workspace forms. Create and join from the new dialog are
+ * covered in tests/features/org/org-dialog.test.tsx, invite in
+ * org-overview.test.tsx; the adapter and live-source cases stay here.
+ */
 import {
   DomainError,
   TransportError,
   type DispatchState,
   type RequestDiagnostics,
 } from '../../../src/client';
-import { FixtureApp } from '../../../src/dev/FixtureApp';
 import { ORG_COPY } from '../../../src/features/org/impl/domain/copy';
-import { OrgDomainProvider } from '../../../src/features/org/impl/domain/context';
 import type {
   InviteResult,
   OrgDomainSnapshot,
@@ -146,21 +147,6 @@ const LIST_JOINED = {
   leftOrgs: [],
 };
 
-const LIST_OWNER = {
-  orgs: [
-    {
-      org: 'group-mobe-dev',
-      spaceId: 'space-team',
-      role: 'owner',
-      devices: 3,
-      state: 'active',
-    },
-  ],
-  leftOrgs: [],
-};
-
-const LIST_EMPTY = { orgs: [], leftOrgs: [] };
-
 const DETAIL_METHODS = [
   'targets',
   'org.network',
@@ -175,21 +161,6 @@ const DETAIL_METHODS = [
 function localClock(iso: string): string {
   const when = new Date(iso);
   return `${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}`;
-}
-
-function renderLive(port: ReturnType<typeof fakePort>) {
-  const source = createOrgLiveSourceForPort(port);
-  const user = userEvent.setup();
-  render(
-    <OrgDomainProvider source={source}>
-      <FixtureApp dataMode="fixture" />
-    </OrgDomainProvider>,
-  );
-  return { user, source };
-}
-
-function callsFor(port: ReturnType<typeof fakePort>, method: string) {
-  return port.calls.filter((call) => call.method === method);
 }
 
 describe('org lifecycle request adapter', () => {
@@ -660,264 +631,5 @@ describe('org lifecycle live source', () => {
     await expect(gateway.setCurrentOrg?.('missing')).resolves.toMatchObject({ kind: 'failed' });
     expect(store.get().currentOrgId).toBe('org-two');
     expect(port.calls).toEqual([]);
-  });
-});
-
-describe('org lifecycle page wiring', () => {
-  it('creates from the shared dialog and shows the refreshed owner row', async () => {
-    let listCalls = 0;
-    const port = fakePort((method) => {
-      if (method === 'org.create') return CREATE_RESULT;
-      listCalls += 1;
-      return listCalls === 1 ? LIST_EMPTY : LIST_AFTER_CREATE;
-    });
-    const { user } = renderLive(port);
-    await openRail(user, '组织');
-    expect(await screen.findByText(ORG_COPY.noOrgsTitle)).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: ORG_COPY.createOrg }));
-    const dialog = screen.getByRole('dialog', { name: ORG_COPY.createOrg });
-    await user.type(within(dialog).getByLabelText(/组织名称/), 'design');
-    await user.click(within(dialog).getByRole('button', { name: '创建' }));
-
-    expect(await screen.findByRole('dialog', { name: '组织已创建' })).toBeTruthy();
-    expect(callsFor(port, 'org.create')).toEqual([
-      { method: 'org.create', params: { org: 'group-design' } },
-    ]);
-    expect(callsFor(port, 'org.list')).toHaveLength(2);
-    expect(window.localStorage.length).toBe(0);
-  });
-
-  it('keeps the dialog and shows the refusal without a success state', async () => {
-    const port = fakePort((method) => {
-      if (method === 'org.create') {
-        throw new DomainError(
-          'ORG_ACTION_NOT_AUTHORIZED',
-          'not allowed',
-          null,
-          diagnostics('dispatched', 'org.create'),
-        );
-      }
-      return LIST_EMPTY;
-    });
-    const { user } = renderLive(port);
-    await openRail(user, '组织');
-    expect(await screen.findByText(ORG_COPY.noOrgsTitle)).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: ORG_COPY.createOrg }));
-    const dialog = screen.getByRole('dialog', { name: ORG_COPY.createOrg });
-    const name = within(dialog).getByLabelText(/组织名称/);
-    await user.type(name, 'design');
-    await user.click(within(dialog).getByRole('button', { name: '创建' }));
-
-    expect(
-      await within(dialog).findByText(/组织创建未完成：当前身份没有该组织的操作权限。/),
-    ).toBeTruthy();
-    expect(name).toHaveValue('design');
-    expect(screen.queryByRole('dialog', { name: '组织已创建' })).toBeNull();
-    expect(callsFor(port, 'org.create')).toHaveLength(1);
-    expect(callsFor(port, 'org.list')).toHaveLength(1);
-  });
-
-  it('sends an invite from the shared section and shows the link only in the dialog', async () => {
-    const port = fakePort((method) => {
-      if (method === 'org.invite') return INVITE_RESULT;
-      return LIST_OWNER;
-    });
-    const href = window.location.href;
-    const { user } = renderLive(port);
-    await openRail(user, '组织');
-    expect(await screen.findByRole('heading', { name: 'mobe-dev' })).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: ORG_COPY.inviteMember }));
-    await user.type(screen.getByLabelText(/成员账号/), 'user:bob@example');
-    await user.click(screen.getByRole('button', { name: ORG_COPY.generateInvite }));
-
-    const result = await screen.findByRole('dialog', { name: '邀请链接已生成' });
-    expect(within(result).getByText(INVITE_RESULT.link)).toBeTruthy();
-    expect(within(result).getByText(INVITE_RESULT.command)).toBeTruthy();
-    expect(within(result).queryByText('短链接')).toBeNull();
-    expect(callsFor(port, 'org.invite')).toEqual([
-      {
-        method: 'org.invite',
-        params: { org: 'group-mobe-dev', user: 'user:bob@example' },
-      },
-    ]);
-    expect(window.localStorage.length).toBe(0);
-    expect(window.sessionStorage.length).toBe(0);
-    expect(window.location.href).toBe(href);
-  });
-
-  it('shows an invite refusal without opening a result dialog', async () => {
-    const port = fakePort((method) => {
-      if (method === 'org.invite') {
-        throw new DomainError(
-          'AUTHORITY_REQUIRED',
-          'only the tailnet authority may mint an invite',
-          null,
-          diagnostics('dispatched', 'org.invite'),
-        );
-      }
-      return LIST_OWNER;
-    });
-    const { user } = renderLive(port);
-    await openRail(user, '组织');
-    expect(await screen.findByRole('heading', { name: 'mobe-dev' })).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: ORG_COPY.inviteMember }));
-    await user.type(screen.getByLabelText(/成员账号/), 'user:nobody');
-    await user.click(screen.getByRole('button', { name: ORG_COPY.generateInvite }));
-
-    expect(
-      await screen.findByText('邀请链接未生成：只有组织的管理设备能生成邀请。'),
-    ).toBeTruthy();
-    expect(screen.queryByRole('dialog', { name: '邀请链接已生成' })).toBeNull();
-    expect(callsFor(port, 'org.invite')).toHaveLength(1);
-  });
-
-  it('joins from the shared form with the real steps and refreshed member row', async () => {
-    let listCalls = 0;
-    const port = fakePort((method) => {
-      if (method === 'org.join') return JOIN_RESULT;
-      listCalls += 1;
-      return listCalls === 1
-        ? LIST_OWNER
-        : { orgs: [...LIST_OWNER.orgs, ...LIST_JOINED.orgs], leftOrgs: [] };
-    });
-    const href = window.location.href;
-    const { user } = renderLive(port);
-    await openRail(user, '组织');
-    expect(await screen.findByRole('heading', { name: 'mobe-dev' })).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: ORG_COPY.inviteMember }));
-    await user.click(screen.getByRole('tab', { name: ORG_COPY.joinByLink }));
-    const link = screen.getByLabelText(/^邀请链接/, { selector: 'input' });
-    await user.type(link, 'mobe://join#v2.example-only');
-    await user.click(screen.getByRole('button', { name: ORG_COPY.join }));
-
-    expect(await screen.findByText(ORG_COPY.joined('partner-net'))).toBeTruthy();
-    for (const label of ORG_COPY.joinSteps) {
-      expect(screen.getByText(label)).toBeTruthy();
-    }
-    expect(screen.getByText(ORG_COPY.askSetCurrent('partner-net'))).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: ORG_COPY.setCurrent })).toBeEnabled();
-    expect(callsFor(port, 'org.join')).toEqual([
-      {
-        method: 'org.join',
-        params: { link: 'mobe://join#v2.example-only' },
-      },
-    ]);
-    expect(callsFor(port, 'org.list')).toHaveLength(2);
-    expect(window.localStorage.length).toBe(0);
-    expect(window.location.href).toBe(href);
-  });
-
-  it('keeps the first join result and steps after the empty list becomes an org', async () => {
-    let listCalls = 0;
-    const port = fakePort((method) => {
-      if (method === 'org.join') return JOIN_RESULT;
-      listCalls += 1;
-      return listCalls === 1 ? LIST_EMPTY : LIST_JOINED;
-    });
-    const { user } = renderLive(port);
-    await openRail(user, '组织');
-    expect(await screen.findByText(ORG_COPY.noOrgsTitle)).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: ORG_COPY.joinByLink }));
-    const link = screen.getByLabelText(/^邀请链接/, { selector: 'input' });
-    await user.type(link, 'mobe://join#v2.first-join');
-    await user.click(screen.getByRole('button', { name: ORG_COPY.join }));
-
-    expect(await screen.findByText(ORG_COPY.joined('partner-net'))).toBeTruthy();
-    expect(screen.getByLabelText('加入进度')).toBeTruthy();
-    for (const label of ORG_COPY.joinSteps) {
-      expect(screen.getByText(label)).toBeTruthy();
-    }
-    expect(callsFor(port, 'org.join')).toHaveLength(1);
-    expect(callsFor(port, 'org.list')).toHaveLength(2);
-  });
-
-  it('disables the join form and sends one request while the response is pending', async () => {
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    let listCalls = 0;
-    const port = fakePort((method) => {
-      if (method === 'org.join') return gate.then(() => JOIN_RESULT);
-      listCalls += 1;
-      return listCalls === 1 ? LIST_EMPTY : LIST_JOINED;
-    });
-    const { user } = renderLive(port);
-    await openRail(user, '组织');
-    expect(await screen.findByText(ORG_COPY.noOrgsTitle)).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: ORG_COPY.joinByLink }));
-    const link = screen.getByLabelText(/^邀请链接/, { selector: 'input' });
-    await user.type(link, 'mobe://join#v2.pending');
-    await user.click(screen.getByRole('button', { name: ORG_COPY.join }));
-
-    const pending = await screen.findByRole('button', { name: ORG_COPY.processing });
-    expect(pending).toBeDisabled();
-    expect(link).toBeDisabled();
-    const form = link.closest('form');
-    expect(form).not.toBeNull();
-    if (form) {
-      fireEvent.submit(form);
-      fireEvent.submit(form);
-    }
-    expect(callsFor(port, 'org.join')).toHaveLength(1);
-
-    release();
-    expect(await screen.findByText(ORG_COPY.joined('partner-net'))).toBeTruthy();
-    expect(callsFor(port, 'org.join')).toHaveLength(1);
-  });
-
-  it('shows a malformed join result as unknown without a failed step or retry', async () => {
-    const port = fakePort((method) => {
-      if (method === 'org.join') {
-        return {
-          ...JOIN_RESULT,
-          steps: [{ kind: 'not-a-step', ok: true, detail: 'x' }],
-        };
-      }
-      return LIST_EMPTY;
-    });
-    const { user } = renderLive(port);
-    await openRail(user, '组织');
-    expect(await screen.findByText(ORG_COPY.noOrgsTitle)).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: ORG_COPY.joinByLink }));
-    const link = screen.getByLabelText(/^邀请链接/, { selector: 'input' });
-    await user.type(link, 'mobe://join#v2.malformed');
-    await user.click(screen.getByRole('button', { name: ORG_COPY.join }));
-
-    expect(await screen.findByText(ORG_COPY.joinUnknown)).toBeTruthy();
-    expect(screen.queryByLabelText('加入进度')).toBeNull();
-    expect(screen.queryByRole('button', { name: '重试' })).toBeNull();
-    expect(screen.queryByText(/^已加入/)).toBeNull();
-    expect(callsFor(port, 'org.join')).toHaveLength(1);
-    expect(callsFor(port, 'org.list')).toHaveLength(1);
-  });
-
-  it('shows the join refusal and next step without a joined state', async () => {
-    const port = fakePort((method) => {
-      if (method === 'org.join') {
-        throw new DomainError(
-          'INVITE_EXPIRED',
-          'expired',
-          null,
-          diagnostics('dispatched', 'org.join'),
-        );
-      }
-      return LIST_EMPTY;
-    });
-    const { user } = renderLive(port);
-    await openRail(user, '组织');
-    expect(await screen.findByText(ORG_COPY.noOrgsTitle)).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: ORG_COPY.joinByLink }));
-    const link = screen.getByLabelText(/^邀请链接/, { selector: 'input' });
-    await user.type(link, 'mobe://join#v2.expired');
-    await user.click(screen.getByRole('button', { name: ORG_COPY.join }));
-
-    const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('加入未完成：邀请已过期（1 小时）');
-    expect(alert).toHaveTextContent('请邀请人重新生成邀请链接');
-    expect(link).toHaveValue('');
-    expect(screen.queryByText(/^已加入/)).toBeNull();
-    expect(callsFor(port, 'org.join')).toHaveLength(1);
-    expect(callsFor(port, 'org.list')).toHaveLength(1);
   });
 });

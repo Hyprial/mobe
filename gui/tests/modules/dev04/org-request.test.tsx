@@ -299,19 +299,6 @@ describe('org live source', () => {
     expect(port.calls.filter((call) => call.method === 'orgfs.members')).toEqual([
       { method: 'orgfs.members', params: { spaceId: 'space-team' } },
     ]);
-
-    const user = userEvent.setup();
-    render(
-      <OrgDomainProvider source={{ ...source, initial: store.get(), autoload: false }}>
-        <FixtureApp dataMode="fixture" />
-      </OrgDomainProvider>,
-    );
-    await openRail(user, '组织');
-    await user.click(screen.getByRole('tab', { name: '成员' }));
-    await user.click(screen.getByRole('button', { name: /查看成员.*bob/ }));
-    const association = screen.getByText('在本组织的 Agent').parentElement;
-    expect(association).toHaveTextContent(ORG_COPY.unknown);
-    expect(association).not.toHaveTextContent('没有 Agent');
   });
 
   it('keeps people unknown when orgfs.members fails', async () => {
@@ -820,10 +807,10 @@ describe('org page first read failure', () => {
     );
 
     await openRail(user, '组织');
-    expect(await screen.findByText(ORG_COPY.readFailedTitle)).toBeTruthy();
+    expect(await screen.findByText('组织读取失败')).toBeTruthy();
     expect(screen.getByText('组织网络请求失败。')).toBeTruthy();
 
-    await user.click(screen.getByRole('button', { name: ORG_COPY.refresh }));
+    await user.click(screen.getByRole('button', { name: '重新读取' }));
     expect(
       await screen.findByRole('heading', { name: 'mobe-dev' }),
     ).toBeTruthy();
@@ -835,7 +822,7 @@ describe('org page first read failure', () => {
     expect(port.calls.some((call) => call.method === 'org.fetch')).toBe(false);
   });
 
-  it('clears the refresh failure notice after a later successful refresh', async () => {
+  it('keeps the failure on a failed retry and clears it after a later successful read', async () => {
     let attempt = 0;
     const port = fakePort(() => {
       attempt += 1;
@@ -853,15 +840,15 @@ describe('org page first read failure', () => {
     );
 
     await openRail(user, '组织');
-    expect(await screen.findByText(ORG_COPY.readFailedTitle)).toBeTruthy();
+    expect(await screen.findByText('组织读取失败')).toBeTruthy();
 
-    const refreshNotice = ORG_COPY.refreshFailed('组织网络请求失败。');
-    await user.click(screen.getByRole('button', { name: ORG_COPY.refresh }));
-    expect(await screen.findByText(refreshNotice)).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: '重新读取' }));
+    expect(await screen.findByText('组织读取失败')).toBeTruthy();
+    expect(screen.getByText('组织网络请求失败。')).toBeTruthy();
 
-    await user.click(screen.getByRole('button', { name: ORG_COPY.refresh }));
+    await user.click(screen.getByRole('button', { name: '重新读取' }));
     expect(await screen.findByRole('heading', { name: 'mobe-dev' })).toBeTruthy();
-    expect(screen.queryByText(refreshNotice)).toBeNull();
+    expect(screen.queryByText('组织读取失败')).toBeNull();
   });
 });
 
