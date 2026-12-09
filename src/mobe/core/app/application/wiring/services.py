@@ -468,9 +468,7 @@ class _WiringServicesMixin:
                         migrate_address=self._migrate_stored_routine_address,
                         workflow_service=self._workflow_service,
                         graph_authority=self._pac_graph_authority,
-                        ensure_coordinator=lambda routine: self._ensure_routine_coordinator(
-                            routine, recovering=False
-                        ),
+                        ensure_coordinator=self._ensure_added_routine_coordinator,
                         retire_coordinator=self._retire_routine_coordinator,
                         close_graph=lambda graph_id, actor: (
                             self._pac_graph_authority.close_graph(graph_id, actor=actor)
@@ -493,7 +491,7 @@ class _WiringServicesMixin:
                 self._routine_coordinator = routine_runtime.coordinator
                 self._routine_exists_probe = routine_runtime.routine_exists
                 adopted_routines = self._routine_service.recover()
-                self._reconcile_routine_coordinators()
+                self._cell_reconcile_barrier.when_open(self._reconcile_routine_coordinators)
             except Exception as error:  # noqa: BLE001 - routine is optional
                 routine = self._routine_service
                 self._routine_service = None

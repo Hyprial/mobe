@@ -275,14 +275,6 @@ _STARTUP_EVENT_EXCLUSIONS: dict[str, str] = {
         "startup continues without auth-failure alerts, and the first real "
         "auth failure still surfaces in worker logs"
     ),
-    "routine.coordinator.read_failed": (
-        "routine 存储整体读取失败(坏行已由逐行投影隔离,不会到达此处);"
-        "daemon 继续启动,但【所有】routine coordinator 均未对账,直到下一次成功读取"
-    ),
-    "routine.coordinator.reconcile_failed": (
-        "one routine coordinator could not be reconciled; the row is isolated "
-        "and startup continues to reconcile healthy routines"
-    ),
     "zenoh.discovery.failed": (
         "peer discovery is additive by design; failure falls back to the "
         "configured endpoints and startup continues"

@@ -1,9 +1,14 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 from types import SimpleNamespace
 
+import pytest
+
+from mobe.kernel import ipc_errors
 from mobe.core.app.application import DaemonApplication, DaemonRequestError
+from mobe.core.app.composition.cells.member_rows.rows import CellReconcileStartBarrier
 from mobe.core.domain.pac.routine.execution.service import RoutineFacade, RoutineService
 from mobe.core.domain.pac.routine.storage.store import RoutineRow, RoutineSnapshot
 from mobe.core.domain.pac.routine.templates import render_template
@@ -245,3 +250,73 @@ def test_missing_coordinator_is_not_reported_retired() -> None:
         "retired": False,
         "changed": False,
     }
+
+
+def test_startup_reconciles_routine_coordinators_only_after_restore_opens(
+    tmp_path, monkeypatch
+) -> None:
+    """Restore selects its rows first; the coordinator reconcile runs when the gate opens."""
+
+    from tests.support.runtime.cell_delivery.composition_probe import _probe
+
+    app, _captured, _links = _probe(monkeypatch, tmp_path)
+    service = SimpleNamespace(
+        recover=lambda: 0,
+        list=lambda: {"routines": []},
+        close=lambda: None,
+        migrated_u3={"effects": (), "inFlight": ()},
+    )
+    app._routine_runtime_factory = lambda deps: SimpleNamespace(
+        service=service, coordinator=None, routine_exists=lambda name: False
+    )
+    reconciled: list[bool] = []
+    app._reconcile_routine_coordinators = lambda: reconciled.append(
+        app._cell_reconcile_barrier.is_open
+    )
+    try:
+        app._start_runtime()
+        assert app._routine_service is service
+        assert reconciled == []
+        app._cell_reconcile_barrier.open()
+        assert reconciled == [True]
+    finally:
+        app._close()
+        app.agents.close()
+
+
+@pytest.mark.parametrize("gate", ["restore-running", "barrier-closed"])
+def test_routine_coordinator_launch_is_refused_while_the_daemon_restores(gate) -> None:
+    app = object.__new__(DaemonApplication)
+    app.owner = "test"
+    app.node_id = "isolated"
+    app.desired_state = SimpleNamespace(
+        load=lambda: SimpleNamespace(harnesses=(), adapters=())
+    )
+    app._restore_done = threading.Event()
+    app._restore_done.set()
+    app._cell_reconcile_barrier = CellReconcileStartBarrier()
+    if gate == "restore-running":
+        app._restore_done.clear()
+    else:
+        app._cell_reconcile_barrier.close()
+    launches: list[dict[str, object]] = []
+
+    def launch(method, params):
+        launches.append(params)
+        return {"actor": "agent:test:isolated:coordinator"}
+
+    app._ipc_lifecycle_start = launch
+    routine = {
+        "name": "selfdrive",
+        "produces": "agent:test:isolated:coordinator",
+        "launch": {"harness": "codex", "model": "gpt-5.6-luna"},
+    }
+    with pytest.raises(ipc_errors.DaemonRestoringError):
+        app._ensure_routine_coordinator(routine, recovering=False)
+    assert launches == []
+
+    app._restore_done.set()
+    app._cell_reconcile_barrier.open()
+    result = app._ensure_routine_coordinator(routine, recovering=False)
+    assert len(launches) == 1
+    assert result["actor"] == "agent:test:isolated:coordinator"
