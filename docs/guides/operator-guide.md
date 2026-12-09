@@ -248,7 +248,7 @@ schema v2 记录：`version`、`org`、`issuer` 和公开的 OIDC `clientId`。�
 `controlPlane` 和 `join` 字段已退役，不再配置 Tailscale
 或 Headscale；reachability 由 Tailcat sidecar 处理。没有 profile 文件时使用内建
 默认 profile；不要把生产 issuer、client id 或 key 从文档复制到新部署。邀请落地页已退役，
-v2 记录里遗留的 `inviteBaseUrl` 读取时忽略、不再写出；邀请链接固定为 `mobe://join#v2.<…>`。
+v2 记录里遗留的 `inviteBaseUrl` 读取时忽略、不再写出；邀请链接固定为 `mobe://join#v3.<…>`。
 
 | 东西 | 落点 | 说明 |
 | --- | --- | --- |

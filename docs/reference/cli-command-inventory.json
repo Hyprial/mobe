@@ -9787,7 +9787,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.org.member.commands",
-      "help": "Invite one user and print the invite link (§5.1).\n\nThe link is a secret; ``--json`` passes the daemon fields through.",
+      "help": "Create a recipient-free org invite link and print it (§5.1).\n\nThe link is a secret; ``--json`` passes the daemon fields through.",
       "params": [
         {
           "opts": [
@@ -9800,24 +9800,6 @@
           "hidden": false,
           "type": "str",
           "help": "Organization name.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--user"
-          ],
-          "secondaryOpts": [],
-          "required": true,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Username to invite (directory rw, ACL ro).",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -9865,7 +9847,7 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "The invite link — https URL, mobe:// deep link, bare token or 'v1.<payload>' — or '-' to read it from stdin (keeps the secret out of the shell history).",
+          "help": "The invite link — mobe:// deep link, bare token or 'v3.<payload>' — or '-' to read it from stdin (keeps the secret out of the shell history).",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -10768,7 +10750,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.org.member.commands",
-      "help": "Invite one user and print the invite link (§5.1).\n\nThe link is a secret; ``--json`` passes the daemon fields through.",
+      "help": "Create a recipient-free org invite link and print it (§5.1).\n\nThe link is a secret; ``--json`` passes the daemon fields through.",
       "params": [
         {
           "opts": [
@@ -10781,24 +10763,6 @@
           "hidden": false,
           "type": "str",
           "help": "Organization name.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--user"
-          ],
-          "secondaryOpts": [],
-          "required": true,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Username to invite (directory rw, ACL ro).",
           "nargs": 1,
           "metavar": null,
           "default": null,
