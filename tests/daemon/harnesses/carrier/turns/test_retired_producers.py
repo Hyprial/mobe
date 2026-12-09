@@ -6,10 +6,18 @@ Decisions:
   actor command ``_register`` sent are deleted, so the cases that needed an
   applied ``session.turn.refresh`` were deleted with them.  The ledger case
   below needs no session and is unchanged.
+- S9 layer B (2026-12-09): the published ``session.turn.refresh`` and its tests are
+  deleted; the capability flags this ledger case passes are spelled here.
 """
 
 from mobe.core.domain.cells.observability.projection import RunLedger
-from tests.daemon.harnesses.carrier.turns.test_turn_refresh import CAPABILITIES
+
+CAPABILITIES = {
+    "wholeSessionTurns": True,
+    "preparation": True,
+    "permissionWait": False,
+    "producerActivity": False,
+}
 
 
 def test_retired_epoch_does_not_clear_receipt_eviction_gap():

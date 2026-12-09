@@ -33,7 +33,6 @@ __all__ = [
     "CarrierPort",
     "INJECTION_FORMAT",
     "INJECTION_KINDS",
-    "IPC_SESSION_TURN_REFRESH",
     "Injection",
     "IpcCarrierPort",
     "SettleOutcome",
@@ -41,7 +40,6 @@ __all__ = [
     "settle_injected",
 ]
 
-IPC_SESSION_TURN_REFRESH = "session.turn.refresh"
 IPC_MESSAGE_ACK = "message.ack"
 TURN_END_STATUSES = frozenset({"completed", "failed"})
 INJECTION_KINDS = frozenset({"message", "notice"})

@@ -185,7 +185,6 @@ MIGRATED_METHODS = frozenset(
         'routine.plan',
         'routine.list',
         'routine.status',
-        'session.turn.refresh',
         'targets',
         'teleport.run',
         'top.inspect',

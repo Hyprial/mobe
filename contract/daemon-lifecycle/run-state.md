@@ -63,29 +63,16 @@ old positive exit/operation evidence. All business reservation/dispatch/settleme
 and recovery behavior remains unchanged.
 
 Interactive facts are fenced by entity/binding/session, bounded at 1024 IDs;
-eviction loses completeness. A heartbeat gap detected by the session owner
-remains unknown even when the heartbeat later becomes fresh; only the accepted
-current-run refresh acknowledges that recovered contact gap (the owner requires
-the owning session, the current generation and a heartbeat still inside the
-lease TTL). Rebinding and
-restart discard old turn facts. E1 provides the authoritative current-run
-refresh (`session.turn.refresh`, see `interactive-turn-refresh.md`): it replaces
-the open set after a disconnect, a lost end pulse or a daemon restart, clears an
-evicted-receipt gap, publishes no `turn.*` event and reads no inbox row. Coverage
-is negotiated by that refresh rather than inferred from a carrier name: without
-`capabilities.wholeSessionTurns=true` the row stays `carrier-deliveries`
-(partial/unknown), never whole-session idle or in-turn.
-
-An interactive producer declares its own turn coverage on the existing
-`session.refresh` call (`turnCoverage`: `whole-session` or
-`carrier-deliveries`). The declaration is authenticated and session-fenced,
-is daemon-local (dropped on re-register, unregister, and daemon restart), and
-is never inferred from a process, a terminal, or timing. A producer that never
-declares keeps the pre-existing rule: only the sources listed in
-`daemon/impl/application/actors/sessions/coverage.py` claim whole-session
-coverage, and every other source is carrier-only. A carrier-only session cannot
-support a whole-session idle or busy claim; it reports `unknown` with reason
-`partial-turn-coverage` and health `partial`.
+eviction loses completeness. Rebinding and restart discard old turn facts. E1
+provides the authoritative current-run refresh (`agent.member.turn.refresh` on
+the private member relay, see `interactive-turn-refresh.md`): it replaces the
+open set after a disconnect, a lost end pulse or a daemon restart, clears an
+evicted-receipt gap, publishes no `turn.*` event and changes no inbox row.
+Coverage is negotiated by that refresh rather than inferred from a carrier
+name: without `capabilities.wholeSessionTurns=true` the row stays
+`carrier-deliveries` (partial/unknown), never whole-session idle or in-turn. A
+carrier-only member cannot support a whole-session idle or busy claim; it
+reports `unknown` with reason `partial-turn-coverage` and health `partial`.
 
 Codex whole-terminal coverage (E2): the interactive launcher owns one app-server
 per terminal and the TUI joins it as a client, so the foreground interactive

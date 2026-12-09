@@ -41,6 +41,10 @@ S9 删除了此前由 harness 自己向 daemon 登记的旧交互会话子系统
   （如 `channelBuildVersion`、`channelStale`、`harnessHandover`、`observationGap`、
   `turnCount`）不再出现；这些方法从未在
   `contract/daemon-request/openapi.json` 中。
+- **`session.turn.refresh`（B）**：这一已发布在 `contract/daemon-request/openapi.json` 的方法
+  删除，契约已重生。载体改用成员私有入口 `agent.member.turn.refresh`：参数多 `member`，不再有
+  `channelLeaseToken`，只有该 launch 绑定的载体能调。GUI 生成客户端与契约 mock 只投影经 HTTP
+  暴露的方法，该方法从未经 HTTP 暴露，两者没有变化。
 - **载体只剩成员模式（A）**：Claude Channel 必须带 `--member` 与 `--member-relay`；Pi 扩展缺
   `MOBE_PI_MEMBER_CONFIG` 时在加载时拒绝；交互 Codex 载体只由 daemon 的成员终端创建。载体经
   成员私有上报入口（`agent.member.carrier.hello`、`agent.member.turn.*`）向 daemon 报告。
@@ -57,7 +61,7 @@ S9 删除了此前由 harness 自己向 daemon 登记的旧交互会话子系统
 
 | 调用或输出 | 结果 |
 |---|---|
-| 上面 7 个 `session.*` 方法、`agent.runtime-launch.{acquire,custody,release}` | `METHOD_NOT_FOUND`（unknown daemon method） |
+| 上面 7 个 `session.*` 方法、`session.turn.refresh`、`agent.runtime-launch.{acquire,custody,release}` | `METHOD_NOT_FOUND`（unknown daemon method） |
 | 升级前启动、仍在运行的旧 Claude Channel 连上新 daemon | 心跳与登记都得到 `METHOD_NOT_FOUND`；它不再代表该 agent。成员经 `mobe agent start <harness> --name <名>` 重新起（E2E-010 钉住） |
 | 成员重新启动后，旧 launch 留下的会话引用 | `SESSION_SUPERSEDED`，旧载体就此停止重试；从未签发过的引用仍为 `STALE_SESSION`，未重新启动的停止成员的引用仍为 `STALE_SESSION` |
 | `mobe ps --json` 的 `interactiveSessions` | 键、位置、类型不变，恒为 `[]` |
@@ -83,6 +87,6 @@ S9 删除了此前由 harness 自己向 daemon 登记的旧交互会话子系统
 | 以前 | 现在 |
 |---|---|
 | harness 启动后自己 `session.register` / `heartbeat` | daemon 以成员终端启动交互 agent：`mobe agent start <harness> --name <名>`；继续某次会话用 `--resume <sessionRef>` |
-| 载体 `session.turn.*` 上报 turn 边界 | 成员私有上报入口 `agent.member.turn.*`（见 `contract/daemon-lifecycle/interactive-turn-refresh.md`） |
+| 载体 `session.turn.*` 上报 turn 边界与当前 turn（`session.turn.refresh`） | 成员私有上报入口 `agent.member.turn.*`（见 `contract/daemon-lifecycle/interactive-turn-refresh.md`） |
 | 从 `ps` 的 `interactiveSessions` 看交互 agent | `mobe agent list` |
 | 交互启动由 CLI 注入 agent 库的全部 secret | 交互成员经授权读取 agent 库；交互启动不接受 grant 与注入 key（`INTERACTIVE_KEY_CONNECTION_UNSUPPORTED`） |

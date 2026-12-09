@@ -12,7 +12,6 @@ from mobe.kernel import (
 )
 
 from ...registry import BoundMethod, MethodRegistry
-from ...session import SESSION_TURN_REFRESH_SPEC
 
 
 _TEXT = {"type": "string", "minLength": 1, "maxLength": 128}
@@ -25,7 +24,52 @@ _IDENTITY = {
     "sessionRef": _TEXT,
     "producerEpoch": _TEXT,
 }
-_REFRESH = SESSION_TURN_REFRESH_SPEC.params_schema["properties"]
+_CAPABILITIES = {
+    "type": "object",
+    "properties": {
+        "wholeSessionTurns": _BOOL,
+        "preparation": _BOOL,
+        "permissionWait": _BOOL,
+        "producerActivity": _BOOL,
+    },
+    "required": ["wholeSessionTurns", "preparation", "permissionWait", "producerActivity"],
+    "additionalProperties": False,
+}
+_OPEN_RUN = {
+    "type": "object",
+    "properties": {
+        "reportId": _TEXT,
+        "phase": {"type": "string", "enum": ["prepared", "executing"]},
+        "elapsedMs": {"type": "integer", "minimum": 0, "maximum": 604800000},
+    },
+    "required": ["reportId", "phase"],
+    "additionalProperties": False,
+}
+_REFRESH = {
+    "daemonEpoch": _TEXT,
+    "schemaVersion": {"type": "integer", "enum": [1]},
+    "seq": _INT,
+    "openRuns": {"type": "array", "maxItems": 64, "items": _OPEN_RUN},
+    "capabilities": _CAPABILITIES,
+}
+_REFRESH_RESULT = {
+    "type": "object",
+    "properties": {
+        "ok": {"const": True},
+        "schemaVersion": {"type": "integer", "enum": [1]},
+        "refreshedAtMs": _INT,
+        "applied": _BOOL,
+        "resyncCleared": _BOOL,
+        "observationGapCleared": _BOOL,
+        "rejectionReason": {
+            "enum": [None, "retired_producer", "producer_history_exhausted",
+                     "stale_sequence", "mount_unavailable", "stale_daemon_epoch"],
+        },
+    },
+    "required": ["ok", "schemaVersion", "refreshedAtMs", "applied",
+                 "resyncCleared", "observationGapCleared", "rejectionReason"],
+    "additionalProperties": False,
+}
 
 
 def _object(fields, optional=()):
@@ -117,11 +161,8 @@ _BINDINGS = (
     _binding(
         "turn.refresh",
         MemberCarrierReports.turn_refresh,
-        {
-            k: _REFRESH[k]
-            for k in ("daemonEpoch", "schemaVersion", "seq", "openRuns", "capabilities")
-        },
-        SESSION_TURN_REFRESH_SPEC.result_schema,
+        _REFRESH,
+        _REFRESH_RESULT,
     ),
 )
 REPORT_REGISTRY = MethodRegistry.from_bindings(_BINDINGS)

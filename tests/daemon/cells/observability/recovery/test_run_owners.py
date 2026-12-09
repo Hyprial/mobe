@@ -9,6 +9,8 @@ Decisions:
 - S9 layer F (2026-12-09): the interactive_sessions table, its session actor
   command and the carrier turn ledgers are deleted, so the fenced
   session-facts case was deleted with them.
+- S9 layer B (2026-12-09): ``session.turn.refresh`` is retired; a member's open run
+  comes from ``agent.member.turn.refresh``.  No case here called it.
 """
 import time
 

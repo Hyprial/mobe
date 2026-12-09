@@ -79,15 +79,12 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
   remain separate from permission waits, including on a stopped agent.
   No remote run-state or Lark notifications are added. `scope=carrier-deliveries`
   means the producer did not negotiate whole-session coverage: the row is
-  unknown/partial, not idle. Claude Channel and Pi attach negotiate coverage on
-  registration and re-publish their current open run when they recover the
-  daemon generation, so a disconnect, a lost end pulse or a daemon restart is
-  replaced by the real current state without extra inbox traffic, and an
-  accepted refresh also acknowledges a contact gap the session owner recorded
-  (a heartbeat alone cannot). A failed refresh is retried by the ordinary poll
-  cadence; a daemon that does not know the method is cached for that generation
-  instead of being retried. A refresh is observation only: no turn event, no
-  fetch/ack/reply, no lease renewal.
+  unknown/partial, not idle. Claude Channel, Pi attach and the interactive
+  Codex carrier negotiate coverage on the member relay and refresh their current
+  open run (`agent.member.turn.refresh`) when they find a new daemon epoch, so a
+  disconnect, a lost end pulse or a daemon restart is replaced by the real
+  current state without extra inbox traffic. A refresh is observation only: no
+  turn event, no fetch/ack/reply.
   Codex whole-TUI and permission evidence require separate E2/E3 acceptance;
   CLI goldens are not native acceptance. See
   `contract/daemon-lifecycle/run-state.md` and

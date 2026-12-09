@@ -732,7 +732,7 @@ All notable changes to mobe are documented here.
   以 StoreError（invalid document id）明确报错，而不是把文档当作不存在。
 
 ### Removed
-- 旧交互会话子系统（S9，owner 2026-12-09 逐项批准）。交互 agent 只由 daemon 以成员终端启动。删除 `session.register`、`session.register_guarded`、`session.unregister`、`session.heartbeat`、`session.refresh`、`session.turn.started`、`session.turn.ended` 与 `agent.runtime-launch.{acquire,custody,release}`，调用返回 `METHOD_NOT_FOUND`，不留垫片。Claude Channel、Pi 扩展与交互 Codex 载体只剩成员模式。CLI 的三个交互前台启动器与 `materialize_agent_secret_environment` 删除（现行授权读取路径的核对缺口见 KP-239）。`interactive_sessions` 与 `pending_session_agent_effects` 两张表、SessionActor 与升级桥 `_import_legacy_session_agents` 删除，KP-238 随之关闭。无迁移代码，见[迁移说明](docs/guides/migration-interactive-sessions-retired.md)。
+- 旧交互会话子系统（S9，owner 2026-12-09 逐项批准）。交互 agent 只由 daemon 以成员终端启动。删除 `session.register`、`session.register_guarded`、`session.unregister`、`session.heartbeat`、`session.refresh`、`session.turn.started`、`session.turn.ended`、已发布的 `session.turn.refresh`（载体改用成员私有的 `agent.member.turn.refresh`，`contract/daemon-request/openapi.json` 已重生）与 `agent.runtime-launch.{acquire,custody,release}`，调用返回 `METHOD_NOT_FOUND`，不留垫片。Claude Channel、Pi 扩展与交互 Codex 载体只剩成员模式。CLI 的三个交互前台启动器与 `materialize_agent_secret_environment` 删除（现行授权读取路径的核对缺口见 KP-239）。`interactive_sessions` 与 `pending_session_agent_effects` 两张表、SessionActor 与升级桥 `_import_legacy_session_agents` 删除，KP-238 随之关闭。无迁移代码，见[迁移说明](docs/guides/migration-interactive-sessions-retired.md)。
 - 移除 Kernel 的五个 PAC dispatch Python 导出及旧 `operation_key` pickle 定义路径。外部 Python 使用方见 [迁移指南](docs/guides/migration-kernel-pac-dispatch-vocabulary.md)。
 - ⚠️ **破坏性变更**：整条删除 `agent host-invite`（owner 裁定 2026-11-21：不再使用；
   teleport 只允许同一用户的 host 之间迁移）。删除 CLI 命令 `mobe agent host-invite`、

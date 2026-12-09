@@ -50,6 +50,8 @@ The SessionActor package daemon/impl/session_actor/ was retired with the interac
 session domain (S9 layer F, 2026-12-09).
 daemon/impl/desired_state/sessions.py was retired with the interactive_sessions table
 (S9 layer F3, 2026-12-09); its registration helpers moved to registrations.py.
+request_catalog/session.py and actors/sessions/turns.py were retired with the published
+session.turn.refresh (S9 layer B, 2026-12-09); members refresh through agent.member.turn.refresh.
 """
 HISTORICAL_ROWS = frozenset(
     {
@@ -298,6 +300,8 @@ HISTORICAL_ROWS = frozenset(
         "daemon/impl/session_actor/process_observation.py",
         "daemon/impl/session_actor/worker.py",
         "daemon/impl/desired_state/sessions.py",
+        "daemon/impl/request_catalog/session.py",
+        "daemon/impl/application/actors/sessions/turns.py",
     }
 )
 

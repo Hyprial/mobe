@@ -159,7 +159,6 @@ from mobe.core.app.application.actors.agents_admin.readiness import _AgentReadin
 from mobe.core.app.application.actors.agents_registry import _AgentsRegistryMixin
 from mobe.core.app.application.actors.sessions.routes import _SessionRoutesMixin
 from mobe.core.app.application.actors.sessions.registry import _SessionRegistryMixin
-from mobe.core.app.application.actors.sessions.turns import _SessionTurnsMixin
 from mobe.core.app.application.actors.resume_support import _ResumeSupportMixin
 from mobe.core.app.application.actors.lifecycle_ops import _LifecycleOpsMixin
 from mobe.core.app.application.actors.routines import _RoutinesMixin
@@ -239,7 +238,6 @@ class DaemonApplication(
     _AgentsRegistryMixin,
     _SessionRoutesMixin,
     _SessionRegistryMixin,
-    _SessionTurnsMixin,
     _ResumeSupportMixin,
     _LifecycleOpsMixin,
     _RoutinesMixin,
