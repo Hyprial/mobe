@@ -12,7 +12,8 @@
  *   polling after attach, matches IPC `conversations.history` `messageId`,
  *   displays agent reply in the same conversation, reuses `adoptedId` on second
  *   send, labels own row `'你'` and reply row with agent name, never calls
- *   `message.history`, and keeps steady-state polling bounded.
+ *   `message.history`, and keeps history polling bounded without polling the Agent
+ *   directory while the conversation is open.
  * - Test 2 uses `startIpcDropProxy` (`dropMethod: 'message.send'`) to drop one
  *   real `message.send` IPC response, verifies unknown-result recovery without
  *   auto-resend or auto-lookup while switching to `other`, verifies manual
@@ -238,7 +239,7 @@ test('real-daemon 1:1 chat happy path, reply, sender label, polling rate, and me
       const historyPolls = windowPosts.filter((entry) => entry.method === 'conversations.history').length;
       const agentPolls = windowPosts.filter((entry) => entry.method === 'agent.list').length;
       assert.ok(historyPolls >= 1 && historyPolls <= 8, `expected bounded conversations.history polls, got ${historyPolls}`);
-      assert.ok(agentPolls >= 1 && agentPolls <= 8, `expected bounded agent.list polls, got ${agentPolls}`);
+      assert.equal(agentPolls, 0, 'open chat does not poll the Agent directory');
 
       assert.deepEqual(net.pageErrors, []);
       await browser.close();
