@@ -259,6 +259,7 @@
 | KP-420 | E2E-004 A8 在 gateway 重启后收到原生回复，history backfill 拒绝入站，未出现 `harness.request.accepted` | 已修复本地复现的权限分类缺陷，待凭据环境重验 |
 | KP-402 | `HarnessRuntimeActor.close_runtime` 在 `_close_lifecycle_in_actor` 超时（`terminalized=False`）时仍无条件关闭 `_persistence`，导致后续未提交回执被拒（`HARNESS_PERSISTENCE_OVERLOADED: Harness persistence admission is closed`）、回执卡在未完成且重试 `close_runtime` 持续返回 `False` | 已修复（结算仍待定时不关 `_persistence`，直接返回 `False` 供重试接续；actor 已拒收时照旧拆除） |
 | KP-403 | 无 saga journal 的孤儿未完成删除回执，在 daemon 重启时被 `_expire_previous_generation_lifecycle_state` 经 `rollback_harness_lifecycle` 回滚，已删除的 harness 行重新写回 `desired_state.harnesses` | 暂不修（2026-12-09，发版后与 U0c 设计对齐；设计意图 UNKNOWN） |
+| KP-423 | Windows 上原生壳依赖 Tauri `app.path().home_dir()` 解析用户目录，内部调用 Win32 `SHGetKnownFolderPath(FOLDERID_Profile)` 并忽略 `USERPROFILE`/`HOME`，导致未显式设置 `MOBE_HOME` 时（含 `--app-home` 冒烟）落入真实用户目录 `<真实 profile>\.mobe` | 暂不修 / 待定（2026-12-09，Windows 冒烟已改用显式隔离 `MOBE_HOME` 并在 `smoke_windows_bundle.py` 对 `--app-home` 返回 `BLOCKED preflight`） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -3412,3 +3413,12 @@
 - 决定：本次不修，发版后与 U0c 设计对齐（2026-12-09）。
 - 依据：`src/mobe/core/app/application/wiring/transport.py:294`、`src/mobe/core/app/application/startup.py:571-611`、`src/mobe/core/runtime/agent/desired_state/store.py:615-673,751-796` 代码路径及基线 `c68372e8ec` 探针实证。
 - 负责人：发版线（release-0555）。
+
+## KP-423 Windows 原生壳 `home_dir()` 忽略 `USERPROFILE`/`HOME`，`--app-home` 会写进真实用户目录
+
+- 现象：在 Windows 上启动原生壳 `mobe-desktop.exe` 且未设置 `MOBE_HOME` 时，`clients/native/src-tauri/src/main.rs:95` 通过 `app.path().home_dir()` 解析默认 app home（`<user_home>/.mobe`）。Tauri 2（`tauri-2.12.3/src/path/desktop.rs:151-154`）在 Windows 上委托 `dirs::home_dir()` 调用 Win32 `SHGetKnownFolderPath(FOLDERID_Profile)`，完全忽略进程环境中的 `USERPROFILE` 与 `HOME`，始终返回真实操作系统用户目录（如 `C:\Users\runneradmin`）。因此隔离测试或冒烟脚本仅重定向 `USERPROFILE`/`HOME` 并启用 `--app-home` 时，`mobe-desktop.exe` 仍会把 home 创建在真实用户目录 `<真实 profile>\.mobe` 下并在此启动 daemon，而隔离目录下期望的 `<root>\u\.mobe\state\gui\daemon\launch.url` 永远不会出现。
+- 影响：所有依赖 `USERPROFILE`/`HOME` 重定向的 Windows 原生壳隔离测试与 `--app-home` 冒烟均无法隔离，会直接触碰真实 Windows 用户目录的 `.mobe`（违背测试隔离红线）；日常真实用户双击启动使用系统真实 `FOLDERID_Profile` 下 `.mobe` 本身不受此影响，但原生壳与 macOS/Linux 上“尊重 `HOME` 重定向”的行为不一致。
+- 规避：Windows 自动化测试、CI 冒烟与隔离运行必须显式设置隔离的 `MOBE_HOME`（以及需要时的 `HARNESS_STATE_DIR`），不传 `--app-home`。`scripts/build/package-windows-shell.ps1` 的 `Stage-SmokeKill` 已移除 `--app-home`，`packaging/clients/smoke_windows_bundle.py` 在 `win32` 上收到 `--app-home` 时直接返回 `BLOCKED preflight` 防止污染真实用户目录。
+- 决定：暂不修 / 待定（2026-12-09；不改产品代码，由原生壳线后续评估是否在 Windows 优先读取 `USERPROFILE` 或保留 `FOLDERID_Profile` 并另建隔离入口）。
+- 依据：`tauri-2.12.3/src/path/desktop.rs:151-154` 源码（Windows `home_dir()` 固定解析 `{FOLDERID_Profile}`）、`clients/native/src-tauri/src/main.rs:94-108` 调用路径，以及 GitHub Actions 联合试跑 run `48323493922` 的 `desktop-windows` `smoke_kill` 失败证据（artifact `16299306481` `smoke-kill.json`：`appHome: true`、`launch.url never appeared (app exit None)`、`fallbackKilled: [9528]`）。
+- 负责人：原生壳线。
