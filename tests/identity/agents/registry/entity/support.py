@@ -162,7 +162,8 @@ class _InlineLifecycleManager:
         elif operation.kind is LifecycleKind.DEACTIVATE:
             assert self._app._harnesses is not None
             self._app._harnesses.remove(spec.harness, spec.name)
-            self._app.desired_state.remove_harness(spec.harness, spec.name)
+            if not operation.target.keep_intent:
+                self._app.desired_state.remove_harness(spec.harness, spec.name)
             self._app._release_agent_binding(operation.target.actor)
             effects = ("harness.remove", "agent.release")
         else:
