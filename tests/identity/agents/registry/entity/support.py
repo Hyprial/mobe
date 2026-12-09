@@ -1,6 +1,11 @@
 """The Agent entity: identity, uniqueness, liveness, handover and destroy.
 
 Design: docs/notes/design-agent-entity.md (decisions A1, A2, A5, A6, A7, A9).
+
+Provider retirement (2026-12-09): a harness member starts only with a logical
+model binding, so ``start_headless`` first binds the member through the real
+``agent.model.configure`` path (``bind_member``) and the teardown closes the
+composed cell runtime.  The tests keep checking what they checked before.
 """
 
 from __future__ import annotations
@@ -193,8 +198,11 @@ _TEST_APPLICATIONS: list[DaemonApplication] = []
 @pytest.fixture(autouse=True)
 def _close_test_applications(actor_host):  # type: ignore[no-untyped-def]
     yield
+    from mobe.core.app.composition.cells import close_cell_runtime
+
     while _TEST_APPLICATIONS:
         app = _TEST_APPLICATIONS.pop()
+        close_cell_runtime(app)
         app._close()
         app._close_home_lease()
 
@@ -267,14 +275,49 @@ def official_uri(app: DaemonApplication, name: str = "foo") -> str:
     return app.agents.require(name).uri
 
 
+def bind_member(
+    app: DaemonApplication, name: str, harness: str, *, mode: str = "headless"
+) -> None:
+    """Give ``name`` a logical model binding for ``harness``; create the agent if absent."""
+
+    from mobe.core.app.composition.cells import cell_runtime
+    from tests.support.model_binding import _invoke, bind_model
+
+    assert cell_runtime(app) is not None
+    if not app.agents.exists(name):
+        app.agents.create(name)
+    binding = _invoke(app, "agent.model.status", {"name": name})["binding"]
+    current = None if binding is None else binding["configuration"]
+    if current is None or (current["harness"], current["mode"]) != (harness, mode):
+        bind_model(app, name, harness=harness, mode=mode)
+
+
+def admit_resume(app: DaemonApplication, monkeypatch: pytest.MonkeyPatch, name: str = "foo") -> None:
+    """Bind ``name`` for pi and let its resume past the transcript check, as the switch tests need."""
+
+    bind_member(app, name, "pi")
+    monkeypatch.setattr(app, "_require_resumable_session", lambda *_args: None)
+
+
+def with_model(app: DaemonApplication, params: dict[str, Any]) -> dict[str, Any]:
+    """Return ``agent.create`` ``params`` with the logical model its ``harness`` needs."""
+
+    from mobe.core.app.composition.cells import cell_runtime
+    from tests.support.model_binding import TEST_MODEL, install_gateway
+
+    assert cell_runtime(app) is not None
+    install_gateway(app)
+    mode = "headless" if params.get("runtime", "headless") == "headless" else "interactive"
+    model = {"harness": params["harness"], "mode": mode, "model": TEST_MODEL}
+    return {**params, "modelConfiguration": model}
+
+
 def start_headless(app: DaemonApplication, harness: str, name: str) -> dict[str, Any]:
+    bind_member(app, name, harness)
     return app.handle(
         "lifecycle.start",
         {"provider": harness, "name": name, "headless": True, "cwd": "/work"},
     )
-
-
-
 
 
 

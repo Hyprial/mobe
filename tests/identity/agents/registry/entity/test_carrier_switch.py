@@ -24,6 +24,7 @@ from .support import (
     OWNER,
     URI,
     _close_test_applications as _close_test_applications,
+    admit_resume,
     application,
     official_uri,
     register_interactive,
@@ -139,7 +140,7 @@ def test_replace_interactive_switches_the_same_actor_to_headless(
         ownership, "_owner_process_status", lambda *_a, **_k: _Status(state["value"])
     )
     monkeypatch.setattr(destroys, "terminate_fenced_process", record_terminate)
-    monkeypatch.setattr(app, "_require_resumable_session", lambda *_args: None)
+    admit_resume(app, monkeypatch)
     app._harnesses.wait_ready = lambda *_args, **_kwargs: True  # type: ignore[attr-defined]
     app._harnesses.session_refs = lambda: {("pi", "foo"): "resume-sid"}  # type: ignore[attr-defined]
     started = app.handle(
@@ -257,7 +258,7 @@ def test_switch_failure_leaves_no_headless_binding(
         return True
 
     monkeypatch.setattr(destroys, "terminate_fenced_process", record_terminate)
-    monkeypatch.setattr(app, "_require_resumable_session", lambda *_args: None)
+    admit_resume(app, monkeypatch)
 
     def fail(*_args, **_kwargs):
         app.desired_state.upsert_harness(
@@ -300,7 +301,7 @@ def test_switch_refusal_preserves_existing_headless_state(
     app.desired_state.upsert_harness(
         HarnessLaunchSpec("pi", "foo", True, session_ref="old-headless")
     )
-    monkeypatch.setattr(app, "_require_resumable_session", lambda *_args: None)
+    admit_resume(app, monkeypatch)
     with pytest.raises(DaemonRequestError) as raised:
         app.handle(
             "lifecycle.start",
@@ -357,7 +358,7 @@ def test_verify_failure_compensates_the_headless_intent(
         return True
 
     monkeypatch.setattr(destroys, "terminate_fenced_process", record_terminate)
-    monkeypatch.setattr(app, "_require_resumable_session", lambda *_args: None)
+    admit_resume(app, monkeypatch)
     monkeypatch.setattr(app, "_verify_started_resume", lambda *_a, **_k: (_ for _ in ()).throw(DaemonRequestError("STRICT_RESUME_FAILED", "not resumed")))
     removed: list[tuple[str, str]] = []
     real_remove = app.desired_state.remove_harness
@@ -418,7 +419,7 @@ def test_compensation_failure_does_not_mask_strict_resume_failed(
         return True
 
     monkeypatch.setattr(destroys, "terminate_fenced_process", record_terminate)
-    monkeypatch.setattr(app, "_require_resumable_session", lambda *_args: None)
+    admit_resume(app, monkeypatch)
     monkeypatch.setattr(
         app,
         "_verify_started_resume",
@@ -493,7 +494,7 @@ def test_switch_poll_unknown_is_not_treated_as_exit(
 
     monkeypatch.setattr(ownership, "_owner_process_status", status)
     monkeypatch.setattr(destroys, "terminate_fenced_process", record_terminate)
-    monkeypatch.setattr(app, "_require_resumable_session", lambda *_args: None)
+    admit_resume(app, monkeypatch)
     with pytest.raises(DaemonRequestError) as raised:
         app.handle(
             "lifecycle.start",
@@ -517,7 +518,7 @@ def test_switch_without_a_process_fence_is_refused(
 ) -> None:
     app = application(tmp_path)
     register_interactive(app, URI, session_ref="interactive-sid")
-    monkeypatch.setattr(app, "_require_resumable_session", lambda *_args: None)
+    admit_resume(app, monkeypatch)
     with pytest.raises(DaemonRequestError) as raised:
         app.handle(
             "lifecycle.start",
@@ -561,7 +562,7 @@ def test_switch_timeout_refuses_and_keeps_the_interactive_state(
 
     monkeypatch.setattr(ownership, "_owner_process_status", lambda *_a, **_k: _Status())
     monkeypatch.setattr(destroys, "terminate_fenced_process", lambda *_a, **_k: True)
-    monkeypatch.setattr(app, "_require_resumable_session", lambda *_args: None)
+    admit_resume(app, monkeypatch)
     with pytest.raises(DaemonRequestError) as raised:
         app.handle(
             "lifecycle.start",

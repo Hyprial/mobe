@@ -25,11 +25,13 @@ from .support import (
     _close_test_applications as _close_test_applications,
     address,
     application,
+    bind_member,
     official_uri,
     enable_routine_coordinator,
     enable_routines,
     message_for,
     register_interactive,
+    with_model,
     start_headless,
 )
 
@@ -201,7 +203,7 @@ def test_default_start_workspace_is_destroyed_and_rebuilt_with_git_skeleton(
     app = application(tmp_path)
     created = app.handle(
         "agent.create",
-        {"name": "foo", "harness": "codex", "runtime": "headless"},
+        with_model(app, {"name": "foo", "harness": "codex", "runtime": "headless"}),
     )
     workspace = Path(created["agent"]["cwd"])
     root = workspace.parent
@@ -250,7 +252,7 @@ def test_default_start_workspace_is_destroyed_and_rebuilt_with_git_skeleton(
 
     rebuilt = app.handle(
         "agent.create",
-        {"name": "foo", "harness": "codex", "runtime": "headless"},
+        with_model(app, {"name": "foo", "harness": "codex", "runtime": "headless"}),
     )
     rebuilt_workspace = Path(rebuilt["agent"]["cwd"])
     assert rebuilt_workspace == workspace
@@ -265,7 +267,7 @@ def test_destroy_preview_counts_only_visible_entries_in_unreadable_subtrees(
     app = application(tmp_path)
     created = app.handle(
         "agent.create",
-        {"name": "foo", "harness": "codex", "runtime": "headless"},
+        with_model(app, {"name": "foo", "harness": "codex", "runtime": "headless"}),
     )
     workspace = Path(created["agent"]["cwd"])
     baseline = app.handle("agent.destroy.preview", {"name": "foo"})["workspace"]
@@ -454,6 +456,7 @@ def test_initial_unknown_carrier_state_is_refused(
 
     old_status = ownership._owner_process_status
     ownership._owner_process_status = lambda *_a, **_k: _Status()  # type: ignore[assignment]
+    bind_member(app, "foo", "pi")
     monkeypatch.setattr(app, "_require_resumable_session", lambda *_args: None)
     try:
         with pytest.raises(DaemonRequestError) as raised:

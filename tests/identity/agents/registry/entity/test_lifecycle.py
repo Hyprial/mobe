@@ -23,6 +23,7 @@ from .support import (
     address,
     legacy_home_template,
     application,
+    bind_member,
     enable_routine_coordinator,
     enable_routines,
     start_headless,
@@ -82,6 +83,7 @@ def test_foreign_owner_legacy_hosted_agent_cannot_start(
 def test_local_owner_transfer_received_agent_still_starts(tmp_path: Path) -> None:
     app = application(tmp_path)
     app.agents.create_transfer_hosted("local", pinned_owner=app.owner)
+    bind_member(app, "local", "pi")
 
     result = app.handle(
         "lifecycle.start",
@@ -454,6 +456,7 @@ def _stored_harness_args(app, name: str, args: list[str]) -> None:  # type: igno
         harness_args=normalize_harness_args({"pi": args}),
         preferred_harness="pi",
     )
+    bind_member(app, name, "pi")
 
 
 def _desired_args(app, name: str) -> tuple[str, ...]:  # type: ignore[no-untyped-def]
@@ -535,6 +538,7 @@ def test_explicit_codex_short_option_still_wins(tmp_path: Path) -> None:
         harness_args={"codex": ("-a", "on-request")},
         preferred_harness="codex",
     )
+    bind_member(app, "foo", "codex")
 
     app.handle(
         "lifecycle.start",
@@ -646,6 +650,7 @@ def test_resume_preflight_returns_current_stored_args(tmp_path: Path, monkeypatc
     app.agents.create("foo", preferred_harness="claude")
     with closing(sqlite3.connect(tmp_path / "agents.sqlite3")) as database, database:
         database.execute("UPDATE agents SET harness_args = ? WHERE actor = 'foo'", (json.dumps({"claude": ["--permission-mode", "auto"]}),))
+    bind_member(app, "foo", "claude")
     monkeypatch.setattr(app, "_require_resumable_session", lambda *_args: None)
     result = app.handle("lifecycle.resume.preflight", {
         "provider": "claude", "name": "foo", "headless": True, "sessionRef": "isolated-session",
