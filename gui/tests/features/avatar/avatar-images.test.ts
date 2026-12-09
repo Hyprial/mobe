@@ -4,6 +4,9 @@
  * commit, continue from `received` on an offset mismatch, resend an unknown begin with the same idempotency key,
  * and refuse anything but JPG / PNG up to 5 MB before any request. The last block replays the contract examples
  * through the in-process Contract Mock.
+ * 2026-12-09: read bytes must also be a recognisable JPG / PNG up to 5 MB. The contract mock's sensitive-data gate
+ * makes every contentBase64 example decode to the sentinel `example-not-a-credential`, so the example image read
+ * is refused and no blob URL is made.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -26,6 +29,20 @@ function bytesOf(length: number): Uint8Array {
   return Uint8Array.from({ length }, (_, index) => (index * 7) % 251);
 }
 
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const JPEG_SIGNATURE = [0xff, 0xd8, 0xff];
+const SENTINEL_BYTES = new Uint8Array(Buffer.from('example-not-a-credential', 'utf8'));
+
+function signed(signature: readonly number[], length: number): Uint8Array {
+  const bytes = bytesOf(length);
+  bytes.set(signature);
+  return bytes;
+}
+
+function wholeReader(bytes: Uint8Array, digest: string, contentType: 'image/png' | 'image/jpeg' = 'image/png') {
+  return async () => ({ contentType, dataBase64: base64(bytes), offset: 0, sha256: digest, totalBytes: bytes.length });
+}
+
 function base64(bytes: Uint8Array): string {
   return Buffer.from(bytes).toString('base64');
 }
@@ -38,7 +55,7 @@ afterEach(() => { vi.restoreAllMocks(); });
 
 describe('readImageBytes', () => {
   it('reads every slice from the returned offset and checks the whole digest', async () => {
-    const image = bytesOf(150_000);
+    const image = signed(PNG_SIGNATURE, 150_000);
     const digest = await sha256Hex(image);
     const asked: number[] = [];
     const result = await readImageBytes(async ({ offset = 0, length = 65536 }) => {
@@ -58,6 +75,28 @@ describe('readImageBytes', () => {
   it('refuses a read that stops advancing', async () => {
     const read = async () => ({ contentType: 'image/png' as const, dataBase64: '', offset: 0, sha256: '0'.repeat(64), totalBytes: 10 });
     await expect(readImageBytes(read, 'im.x')).rejects.toThrow('stopped at offset 0');
+  });
+
+  it('refuses bytes that are not a JPG or PNG even when the digest matches', async () => {
+    const read = wholeReader(SENTINEL_BYTES, await sha256Hex(SENTINEL_BYTES));
+    await expect(readImageBytes(read, 'im.x')).rejects.toThrow('not a JPG or PNG');
+  });
+
+  it('refuses an image over 5 MB after the first slice', async () => {
+    const asked: number[] = [];
+    const head = signed(PNG_SIGNATURE, 65536);
+    const read = async ({ offset = 0 }) => {
+      asked.push(offset);
+      return { contentType: 'image/png' as const, dataBase64: base64(head), offset, sha256: '0'.repeat(64), totalBytes: 5 * 1024 * 1024 + 1 };
+    };
+    await expect(readImageBytes(read, 'im.x')).rejects.toThrow('not a JPG or PNG');
+    expect(asked).toEqual([0]);
+  });
+
+  it('accepts JPG bytes and labels them by what they are', async () => {
+    const image = signed(JPEG_SIGNATURE, 300);
+    const result = await readImageBytes(wholeReader(image, await sha256Hex(image), 'image/png'), 'im.x');
+    expect(result).toEqual({ bytes: image, contentType: 'image/jpeg' });
   });
 });
 
@@ -155,7 +194,7 @@ describe('uploadImage', () => {
 
 describe('avatar ports against the Contract Mock', () => {
   it('lists, reads and uploads with the contract examples', async () => {
-    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => 'blob:contract/1');
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockImplementation(() => 'blob:contract/1');
     const { connection } = await connectContractMock({ scenario: 'success' });
     const ports = createAvatarPorts({ client: connection.client, methodAccess: connection.methodAccess });
     expect(Object.keys(ports).sort()).toEqual(['list', 'readImage', 'set', 'upload']);
@@ -171,7 +210,8 @@ describe('avatar ports against the Contract Mock', () => {
       ['agent:a.revieweraaaaaaaaaaaaaaaaaa', 'default', null, 0],
     ]);
 
-    await expect(ports.readImage!('im.alicepictureaaaaaaaaaaaaaa')).resolves.toBe('blob:contract/1');
+    await expect(ports.readImage!('im.alicepictureaaaaaaaaaaaaaa')).rejects.toThrow('not a JPG or PNG');
+    expect(createObjectURL).not.toHaveBeenCalled();
 
     const picture = new Uint8Array(Buffer.from('ZXhhbXBsZS1ub3QtYS1jcmVkZW50aWFs', 'base64'));
     await expect(ports.upload!(pngFile(picture))).resolves.toEqual({ imageId: 'im.alicepictureaaaaaaaaaaaaaa' });
