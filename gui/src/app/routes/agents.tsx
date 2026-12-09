@@ -31,6 +31,10 @@
  * - The user subject's owner is the signed-in account's owner (as the device module keys the user avatar); the draft
  *   store, toast and navigation go through a ref to the current shell. Back follows `avatarPageBack`; a group with a
  *   conversation goes back to the chat with `backToChat()`.
+ * Decision record (GUI rework P2 layer 10, 2026-12-09; P2-plan §2.1, v2.11):
+ * - `agent-create` opens: it is available when connected and the catalog serves `agent.create`, so the shell's ＋ menu
+ *   lists 创建 Agent. The later steps (`agent.cell.get` / `agent.cell.update`, start, avatar) follow their own ports
+ *   inside the page; a failed second step lands on the edit page per decision #9.
  */
 import { useMemo, useRef, useState } from 'react';
 import {
@@ -260,7 +264,7 @@ export const agentsModule = defineRouteModule<AgentsModulePorts>({
       : null),
   },
   available: {
-    'agent-create': () => false,
+    'agent-create': (ctx) => ctx.ports !== undefined && ctx.canCall('agent.create'),
     'agent-edit': (ctx) => ctx.ports !== undefined && ctx.canCall('agent.cell.get'),
     avatar: (ctx) => ctx.ports !== undefined && ctx.canCall('avatar.list') && ctx.canCall('avatar.set'),
   },

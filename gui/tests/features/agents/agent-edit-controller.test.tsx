@@ -301,15 +301,22 @@ describe('edit controller edge cases on fake ports', () => {
 describe('agents route module ports and availability', () => {
   const base = { capabilities: {} as never, authenticated: true, composition: {} as never };
 
-  it('offers agent-edit only when connected and agent.cell.get is callable; agent-create stays closed', async () => {
+  it('offers agent-edit only when connected and agent.cell.get is callable', async () => {
     const ports = await mockPorts({ scenario: 'success' });
     const edit = agentsModule.available?.['agent-edit'];
-    const create = agentsModule.available?.['agent-create'];
     const all = { agents: ports, avatar: {} };
     expect(edit?.({ ...base, ports: all, canCall: () => true })).toBe(true);
     expect(edit?.({ ...base, ports: all, canCall: (method) => method !== 'agent.cell.get' })).toBe(false);
     expect(edit?.({ ...base, ports: undefined, canCall: () => true })).toBe(false);
-    expect(create?.({ ...base, ports: all, canCall: () => true })).toBe(false);
+  });
+
+  it('offers agent-create only when connected and agent.create is callable', async () => {
+    const ports = await mockPorts({ scenario: 'success' });
+    const create = agentsModule.available?.['agent-create'];
+    const all = { agents: ports, avatar: {} };
+    expect(create?.({ ...base, ports: all, canCall: (method) => method === 'agent.create' })).toBe(true);
+    expect(create?.({ ...base, ports: all, canCall: (method) => method !== 'agent.create' })).toBe(false);
+    expect(create?.({ ...base, ports: undefined, canCall: () => true })).toBe(false);
   });
 
   it('leaves out a port the catalog refuses', async () => {
