@@ -136,9 +136,9 @@ export interface AgentCreateInput {
   readonly name: string;
   readonly org?: string | null;
   readonly cwd?: string | null;
-  readonly provider: string | null;
-  readonly model: string | null;
-  readonly preferredHarness: string | null;
+  readonly provider?: string | null;
+  readonly model?: string | null;
+  readonly preferredHarness?: string | null;
 }
 
 export interface AgentCreateOutcome {

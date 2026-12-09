@@ -1,0 +1,84 @@
+/**
+ * Decision record (GUI rework P2 layer 4, 2026-12-09; P2-plan §2.1, §2.2, §3.1, F-interfaces §8.3, §8.7-3):
+ * - `createAgentPorts` builds the agents module's ports from the connection the capabilities use, out of the existing
+ *   `createAgentsApi`, `createAgentAdapterBindingsFromClient` and `createAdapterRoutesApi`. Each port exists only when
+ *   the session may call its method (`accessRefusal` is null) and the client has the handler; otherwise it is absent and
+ *   the control it backs is not rendered.
+ * - The plan places this at `impl/ports.ts`; `impl/` already holds seven files until P3 removes ContactsPage and the
+ *   old views go, so it lives in `impl/ports/` (recorded in the P2 report).
+ * - A created agent is named by its `agentId` when the daemon returns one and by its actor otherwise; both resolve.
+ * - An adapter member stores the adapter's name token (`cell.members[ref].adapter`, the name `adapter.routes.list`
+ *   takes), so an adapter's id on the page is its `adapter.list` name.
+ * - The same client and method access give the same ports object, so effects keyed on the ports run once per
+ *   connection; the draft store is the client's (`draftStoreFor`).
+ */
+import { accessRefusal, type MethodAccess } from '../../../../client';
+import type { GeneratedClient } from '../../../../client/generated';
+import { createAgentsApi } from '../api';
+import { createAgentAdapterBindingsFromClient } from '../api/agent-adapter-bindings';
+import { draftStoreFor, type AgentDraftStore } from '../edit/draft-store';
+import type { AgentEditPorts } from '../edit/use-agent-edit-controller';
+import { createAdapterRoutesApi } from '../routes/api';
+
+export interface AgentPortInput {
+  readonly client: GeneratedClient;
+  readonly methodAccess: MethodAccess;
+}
+
+export interface AgentPorts {
+  readonly edit: AgentEditPorts;
+  readonly drafts: AgentDraftStore;
+}
+
+const portsByClient = new WeakMap<object, Map<MethodAccess, AgentPorts>>();
+
+function buildEditPorts(client: GeneratedClient, access: MethodAccess): AgentEditPorts {
+  const api = createAgentsApi(client, access);
+  const can = (method: string) => accessRefusal(access, method) === null;
+  const ports: { -readonly [K in keyof AgentEditPorts]: AgentEditPorts[K] } = {};
+  const { cellGet, cellUpdate, create, rename, start, list } = api;
+  if (cellGet && can('agent.cell.get')) ports.cellGet = (name) => cellGet(name);
+  if (cellUpdate && can('agent.cell.update')) ports.cellUpdate = (params) => cellUpdate(params);
+  if (create && can('agent.create')) {
+    ports.create = async ({ name, cwd }) => {
+      const outcome = await create({ name, cwd });
+      return { agentId: outcome.entity.agentId || outcome.actor, actor: outcome.actor };
+    };
+  }
+  if (rename && can('agent.rename')) {
+    ports.rename = async (name, displayName) => {
+      await rename(name, displayName);
+    };
+  }
+  if (start && can('agent.start')) ports.start = (name) => start(name);
+  if (list && can('agent.list')) ports.list = () => list();
+  if (typeof client.adapter?.list === 'function' && can('adapter.list')) {
+    const bindings = createAgentAdapterBindingsFromClient(client, access);
+    ports.adapters = async () => (await bindings.list()).map((row) => ({
+      adapterId: row.name,
+      name: row.name,
+      agent: row.boundAgent,
+      online: row.online,
+    }));
+  }
+  if (typeof client.adapter?.routes?.list === 'function' && can('adapter.routes.list')) {
+    const routes = createAdapterRoutesApi(client, access);
+    ports.routes = async (adapterId) => (await routes.list(adapterId)).routes.map((route) => route.name);
+  }
+  return ports;
+}
+
+/** The agents module's ports for one connection; the same client and access always give the same object. */
+export function createAgentPorts(input: AgentPortInput): AgentPorts {
+  let byAccess = portsByClient.get(input.client);
+  if (!byAccess) {
+    byAccess = new Map();
+    portsByClient.set(input.client, byAccess);
+  }
+  let ports = byAccess.get(input.methodAccess);
+  if (!ports) {
+    ports = { edit: buildEditPorts(input.client, input.methodAccess), drafts: draftStoreFor(input.client) };
+    byAccess.set(input.methodAccess, ports);
+  }
+  return ports;
+}

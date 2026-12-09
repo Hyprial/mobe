@@ -6,6 +6,8 @@
  *   styles from inside the implementation tree.
  * - impl/api/mock-style fixtures stay outside this entry; development
  *   compositions import them directly until phase C moves mocks into dev/.
+ * - GUI rework P2 layer 4 (2026-12-09): the edit page's view, controller and the module's ports are public here;
+ *   the composition in app/routes/agents.tsx is their only consumer.
  */
 
 import './impl/agents.css';
@@ -46,6 +48,17 @@ export {
   startFailureMessage,
   toAgentRequestError,
 } from './impl/api/agent-writes';
+export { AgentEditView, type AgentEditViewProps } from './impl/edit/AgentEditView';
+export type { AgentEditActions, AgentEditMode, AgentEditViewModel } from './impl/edit/agent-edit-view-model';
+export {
+  useAgentEditController,
+  type AgentEditAvatar,
+  type AgentEditController,
+  type AgentEditControllerInput,
+  type AgentEditPorts,
+  type AgentEditShell,
+} from './impl/edit/use-agent-edit-controller';
+export { createAgentPorts, type AgentPortInput, type AgentPorts } from './impl/ports/agent-ports';
 export {
   getAgentExtension,
   type AgentExtensionSeed,

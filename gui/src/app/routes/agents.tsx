@@ -1,22 +1,146 @@
 /**
  * Decision record (GUI rework F, 2026-12-08; owner slice P2):
- * - Pages agent-create, agent-edit and avatar are placeholders (page name only) until P2 builds them.
- * - A placeholder offers no entry (coordinator ruling, critic-486 m8, 2026-12-09): `agent-create` is
- *   `available: () => false` until P2 builds it, so the shell's ＋ menu lists no 创建 Agent item. The Agent
- *   page's own 创建 Agent button is the form's entry meanwhile. P2 removes the line with the placeholder.
- * - P2 owns this file from here: the agent object panel, its ports and availability go here.
+ * - P2 owns this file: the agent pages, the agent object panel, their ports and availability go here.
+ * - A placeholder offers no entry (coordinator ruling, critic-486 m8, 2026-12-09): `agent-create` stays
+ *   `available: () => false` until P2 layer 10 opens it, so the shell's ＋ menu lists no 创建 Agent item meanwhile.
+ * Decision record (GUI rework P2 layer 4, 2026-12-09; P2-plan §2.1, §1.1, §1.5, F §9.1, §9.9):
+ * - Ports are `{agents, avatar}`: `createAgentPorts` and the shared avatar loader's ports, from the same connection.
+ * - `agent-edit` is available when connected and the catalog serves `agent.cell.get`. The create page is wired to the
+ *   same view and controller but stays unavailable until layer 10.
+ * - The pages pass no `onBack`: the shell's back control returns to the chat and the draft stays in the store.
+ * - The controller's shell calls go through a ref to the current `ctx.shell`, so a toast action selected after the page
+ *   re-rendered uses the shell of that moment (F §9.9).
+ * - 更换头像 opens the avatar page only while that page is available; the edit page shows the loader's current avatar
+ *   for `agent:<agentId>`. The create page shows the avatar draft `agent:new` (no look until one is chosen: a seeded
+ *   look would change once the daemon assigns the id) and saves it with `expectedRevision: 0` after `agent.create`;
+ *   the draft is cleared either way and a failure is reported through the controller's decision #9 path.
+ * - 网关账号 opens the device page's provider-key section only while the device page is available; 去通讯录查看 after an
+ *   unknown create outcome only while the contacts page is.
  */
+import { useMemo, useRef } from 'react';
+import {
+  AgentEditView,
+  createAgentPorts,
+  useAgentEditController,
+  type AgentEditControllerInput,
+  type AgentEditShell,
+  type AgentPorts,
+} from '../../features/agents';
+import { useAccountSettings } from '../../features/account';
+import {
+  avatarFailureMessage,
+  avatarKey,
+  createAvatarPorts,
+  useAvatar,
+  type AvatarPorts,
+} from '../../features/avatar';
 import { PlaceholderPage } from '../../components/shell';
-import { defineRouteModule } from './types';
+import type { GuiRoute } from '../../state/routes';
+import { usePageAvailable } from '../page-availability';
+import { defineRouteModule, type RouteContext, type ShellApi } from './types';
 
-export const agentsModule = defineRouteModule<undefined>({
+interface AgentsModulePorts {
+  readonly agents: AgentPorts;
+  readonly avatar: AvatarPorts;
+}
+
+type Ctx = RouteContext<AgentsModulePorts>;
+type AgentEditRoute = Extract<GuiRoute, { page: 'agent-edit' }>;
+
+const NEW_AGENT_AVATAR = 'agent:new';
+
+function useShellRef(shell: ShellApi) {
+  const ref = useRef(shell);
+  ref.current = shell;
+  const facade = useMemo<AgentEditShell>(() => ({
+    navigate: (route) => ref.current.navigate(route),
+    toast: (message, action) => ref.current.toast(message, action),
+    notify: (input) => ref.current.notify(input),
+  }), []);
+  return { ref, facade };
+}
+
+function useOwnerName(ctx: Ctx): string {
+  const session = useAccountSettings(ctx.capabilities.account);
+  const account = session.snapshot.account;
+  return account.status === 'authenticated' ? account.username ?? account.owner ?? '' : '';
+}
+
+function useSharedInput(ctx: Ctx, ref: { readonly current: ShellApi }) {
+  const deviceShown = usePageAvailable('device');
+  return {
+    ports: ctx.ports?.agents.edit,
+    drafts: ctx.ports?.agents.drafts,
+    ownerName: useOwnerName(ctx),
+    ...(deviceShown ? { onOpenDevice: () => ref.current.navigate({ page: 'device', section: 'provider-keys' }) } : {}),
+  } satisfies Partial<AgentEditControllerInput>;
+}
+
+function AgentEditPage({ ctx, route }: { readonly ctx: Ctx; readonly route: AgentEditRoute }) {
+  const { ref, facade } = useShellRef(ctx.shell);
+  const shared = useSharedInput(ctx, ref);
+  const avatarShown = usePageAvailable('avatar');
+  const avatar = useAvatar(ctx.ports?.avatar, avatarKey({ kind: 'agent', agentId: route.agentId }));
+  const agentId = route.agentId;
+  const { model, actions } = useAgentEditController({
+    ...shared,
+    mode: { kind: 'edit', agentId, ...(route.tab ? { tab: route.tab } : {}) },
+    shell: facade,
+    avatar: { look: avatar.look, image: avatar.image },
+    ...(avatarShown ? {
+      onChangeAvatar: () => ref.current.navigate({ page: 'avatar', subject: { kind: 'agent', agentId } }),
+    } : {}),
+  });
+  return <AgentEditView model={model} actions={actions} />;
+}
+
+function AgentCreatePage({ ctx }: { readonly ctx: Ctx }) {
+  const { ref, facade } = useShellRef(ctx.shell);
+  const shared = useSharedInput(ctx, ref);
+  const avatarShown = usePageAvailable('avatar');
+  const contactsShown = usePageAvailable('contacts');
+  const draft = ctx.shell.avatarDraft.get(NEW_AGENT_AVATAR);
+  const set = ctx.ports?.avatar.set;
+  const saveCreatedAvatar = async (agentId: string): Promise<string | null> => {
+    const chosen = ref.current.avatarDraft.get(NEW_AGENT_AVATAR);
+    ref.current.avatarDraft.clear(NEW_AGENT_AVATAR);
+    if (!chosen || (chosen.look === null && chosen.imageId === null)) return null;
+    if (!set) return '头像没有保存。';
+    try {
+      await set(avatarKey({ kind: 'agent', agentId }), {
+        ...(chosen.look ? { look: chosen.look } : {}),
+        ...(chosen.imageId !== null ? { imageId: chosen.imageId } : {}),
+        expectedRevision: 0,
+      });
+      return null;
+    } catch (error) {
+      return `头像没有保存：${avatarFailureMessage(error).text}`;
+    }
+  };
+  const { model, actions } = useAgentEditController({
+    ...shared,
+    mode: { kind: 'create' },
+    shell: facade,
+    avatar: { look: draft?.look ?? null, image: null, ...(draft?.imageId ? { imageChange: 'uploaded' as const } : {}) },
+    saveCreatedAvatar,
+    ...(avatarShown ? {
+      onChangeAvatar: () => ref.current.navigate({ page: 'avatar', subject: { kind: 'agent', agentId: null } }),
+    } : {}),
+    ...(contactsShown ? { onOpenContacts: () => ref.current.navigate({ page: 'contacts' }) } : {}),
+  });
+  return <AgentEditView model={model} actions={actions} />;
+}
+
+export const agentsModule = defineRouteModule<AgentsModulePorts>({
   id: 'agents',
+  createPorts: (input) => ({ agents: createAgentPorts(input), avatar: createAvatarPorts(input) }),
   pages: {
-    'agent-create': () => <PlaceholderPage title="创建 Agent" />,
-    'agent-edit': () => <PlaceholderPage title="编辑 Agent" />,
+    'agent-create': (ctx) => <AgentCreatePage ctx={ctx} />,
+    'agent-edit': (ctx) => <AgentEditPage key={ctx.route.agentId} ctx={ctx} route={ctx.route} />,
     avatar: () => <PlaceholderPage title="更换头像" />,
   },
   available: {
     'agent-create': () => false,
+    'agent-edit': (ctx) => ctx.ports !== undefined && ctx.canCall('agent.cell.get'),
   },
 });
