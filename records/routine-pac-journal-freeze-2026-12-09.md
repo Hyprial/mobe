@@ -1,14 +1,14 @@
-# Routine 首轮未执行：pac-journal 全量快照占满 routine effect 池（2026-12-09）
+# Routine 首轮延迟 1h45m：pac-journal 全量快照占满 routine effect 池（2026-12-09）
 
 - 状态：WIP 现状说明，**本记录不含修复代码**。只描述线上证据、机制与版本差异，供研发评估。
-- 触发：新增的 `infra-domain-health-30m` routine 在 07:59:43Z admitted 后从未执行，后续槽位被跳过。
-- 结论：不是 routine 配置或脚本问题。daemon 的 routine effect 池（4 个固定 worker）被 pac-journal 源的全量 PAC 快照持续占满，FIFO 使 scheduled effect 长期得不到执行。属产品侧扩展性问题。
+- 触发：新增的 `infra-domain-health-30m` routine 在 07:59:43Z admitted 后 1h45m 未执行（09:45Z 才进入 in-flight，09:49Z 完成），期间后续槽位被跳过。
+- 结论：不是 routine 配置或脚本问题。daemon 的 routine effect 池（4 个固定 worker）被 pac-journal 源的全量 PAC 快照持续占满，FIFO 使 scheduled effect 长期得不到执行；首轮虽最终完成，但延迟 1h45m。属产品侧扩展性问题。
 
 ## 1. 线上证据（2026-12-09，UTC）
 
 ### 1.1 routine 状态
 
-- `infra-domain-health-30m`：07:59:43Z admitted，`outcomes: (none)`；08:29 槽位 `skipped cycle-busy`，08:59 槽位 `skipped daemon-downtime`（重启窗口）。
+- `infra-domain-health-30m`：07:59:43Z admitted，09:45Z 才进入 in-flight，09:49:17Z work 节点完成（rc=0，7 项全 200/302）；此前 08:29 槽位 `skipped cycle-busy`，08:59 槽位 `skipped daemon-downtime`（重启窗口）。routine 侧 `outcomes` 仍在等拥塞的 `pac.status` effect。
 - 手工执行同一检查脚本 rc=0，三个域名 200/302 —— 脚本与目标正常。
 
 ### 1.2 effect 队列（只读）
@@ -39,6 +39,24 @@
 4. `query_pac_journal` 随后对 `active is None` 或 `closed is not None` 的快照直接 `continue`——这些快照不产生任何任务，是纯成本。
 5. routine effect 池固定 4 个 worker，工作队列 maxsize=4，按 `routine_effects.rowid` FIFO；排在前面的 pac-journal 全量扫描会把 scheduled effect 挡在后面，且每个 routine 有自己的 `_active_routines` 门控，队列位置不是严格预测。
 
+## 2.1 P1/P2 两条（2026-12-09 追加，供研发评估；本 PR 不含修复代码）
+
+### P1 — routine effect 池被 pac-journal 全量快照占满
+
+- 状况：4 个固定 routine-effect worker 全部停在 pac-journal 源的全量快照扫描；FIFO 使 scheduled routine 的 effect 长期得不到执行。本次 `infra-domain-health-30m` 首轮 admitted 后 1h45m 未执行，期间槽位被 `cycle-busy` / `daemon-downtime` 跳过。
+- 证据：SIGUSR1 两次 dump（08:30Z、08:36Z）四个 worker 都在 `FilePacJournal.snapshots()` → `subscription.snapshot()` → `_requests_and_counts` / `_structure`；同一线程 6 分钟后仍在同一次扫描内。PAC 库 8085 张图，8043 张已关闭；单图 `snapshot()` 抽样 ~44ms，全量估算 ~355s/次；已关闭图在 `_structure` / `_requests_and_counts` 之后才判断 `closed_at`，照付全价。
+- 机制：`FilePacJournal.snapshots()` 遍历 `store.graph_ids()`（`SELECT graph_id FROM graphs ORDER BY graph_id`，不过滤 `closed_at`）；`query_pac_journal` 随后才对 `active is None` / `closed is not None` 的快照 `continue`——这些快照不产生任务，是纯成本。
+- 影响：任何与 pac-journal 源共享该池的 scheduled routine 都可能被饿死；重启只清掉在途快照，积压会按同一机制重建（09:12Z 仍 34 个 pending；09:20Z 队头前进但总数不降）。
+
+### P2 — orgfs open-mesh 等 writer，writer 在 commit 事务内从 rowid 0 重扫 journal
+
+- 状况：`orgfs.lifecycle.wait-timeout` 全部是 `open-mesh`，每次 ~120.0–120.2s，零成功；同一 space 的唯一 writer 线程在 commit 事务内全量重扫 meta journal，等待方没有超时，形成功能性卡死。
+- 证据（继承自独立取证报告，sha256 前缀 `a2f2fb769469d098`）：两次 SIGUSR1 dump 间隔 18m11s，`orgfs-space-*-writer-0` 的 14 帧栈完全一致地停在 `membership.py:642 _journal_client_ids`；`space_authority.py:688 _ask`、`_ask@723 commit_many` 同；anti-entropy 线程已结束（0 帧），报告据此判断持锁者是 writer 自己。报告实测 journal 53,480,869,888 B（49.79 GiB），14 秒窗口 size / mtime 不变；全天 22+ 次 open-mesh 超时全失败；266 条 `orgfs.sync.failed` 全 `supplier-not-member`、125 条 `sync.held` 全 `not-a-member`（独立问题）。
+- 证据（infra-ops 实测）：09:30Z 53,470,355,456 B → 09:46Z 53,491,396,608 B（+21,041,152 B），mtime 09:46:57Z。15 分钟尺度不是零增长；与报告的 14 秒零增长窗口不矛盾，但不能据此证明 writer 已离开 642 行。09:35–09:50 共 9 次 `orgfs.lifecycle.wait-timeout`；`orgfs.anti_entropy` maintenance 每 ~6 分钟 stall（60–65s）；09:03 以来每分钟 5–28 次 `daemon.reconcile_overrun`；daemon 进程常驻 ~418% CPU。
+- 机制：`open-mesh → _ensure_mesh_sync → _create_mesh_sync → OrgFsMesh.__init__ → recovery._initialize_projection_frontiers → queries._writer_seq_watermarks → space_authority.read(793) → _ask(688) → waiter.done.wait()`（无超时）；writer：`journal.commit_many_with_outbox(607) → commit_many(475) → _commit_many_inner(568) → snapshots._meta_frontier_for_commit(261) → membership._project_frontier(662) → _owner_client_ids(595) → _journal_client_ids(642)`，`membership.py:634-643` 在 `in_transaction` 时从 rowid 0 全量重扫。
+- 影响：open-mesh 是 harness / agent 生命周期的前置路径之一；本次 9 个离线 harness 的显式启动也失败（harness-start 生命周期 60s 超时），与 open-mesh 120s 超时同窗口。`orgfs.sync.failed` 的 supplier-not-member 是独立问题，即使 open-mesh 修好，同步也不会立刻恢复。
+- 两条的共同形状：journal 增长到 ~49.8 GiB 后，串行路径上的 O(journal) 全量扫描成为临界区；P1 在 PAC routine 池，P2 在 orgfs 写事务。两者修的地方不同，可独立验证。
+
 ## 3. 版本差异（当前安装版本 vs 最新 dev）
 
 - 当前安装：`hyprial 0.5.5.4+g58a6ab9`，对应 commit `58a6ab99630ea2de0dde07ff50ff77fa246b0ddc`（2026-11-19）。上述四个文件与该 commit 的内容逐字节一致。
@@ -60,6 +78,8 @@
 - 重启 daemon 只清掉当前在途快照，积压会随下一轮 pac-journal 源重新形成。2026-12-09 08:42Z 重启后，09:12Z 队列仍为 34 个 pending、队头未动、本 routine 的 effect 仍未执行。
 - 09:20Z 重启后组成：34 = 13 pac-journal + 14 pac.status + 1 pac.start（本 routine）+ 5 scheduled + 1 taskwarrior；队头 21830（在前进）、队尾 21870、本 routine 的 effect 前面还有 23 个。组成与重启前几乎一致，说明积压是按同一机制重建的，不是重启残留。
 - 重启进程本身没有反复失败：08:42:48 起来后一直存活，09:03:00 单次 `daemon.ready`；没有 `daemon.start.failed` / `backoff`。启动较慢（actor-runtime 阶段 ~17m40s），并有一次 `harness.recovery.failed`（declared=43，降级启动后由 reconcile 重试），属启动恢复慢，不是重启循环。
+- 09:45Z 本 routine 的首轮终于进入 in-flight；09:49:17Z work 节点完成，脚本 rc=0，7 项全 200/302。routine 侧的 `pac.status` effect 21895 仍排在拥塞的 effect 池后面，`outcomes` 暂时仍为空；工作本身已完成。
+- 09:39Z owner 要求显式启动 9 个离线 harness。09:41–09:45 第一批失败：两次 harness-start 生命周期超时（66s / 80s），另一个因 cwd 缺失立即失败；其余 6 个未继续盲试。harness-start 与 open-mesh 120s 超时同窗口，属 P2 的影响面。
 - 建议方向（未在本 PR 实现，交研发评估）：
   1. 在 SQL 层只取“已激活且未关闭”的图，再逐张 `snapshot()`；
   2. `snapshot()` 对已关闭图在读取结构/请求前短路；
@@ -70,3 +90,6 @@
 - 线程栈：`~/.hyprial/state/shutdown-stall.log`（SIGUSR1 追加块）。
 - 队列读数：`~/.hyprial/state/routines.sqlite3` 只读查询（`routine_effects`、`routine_cycles`、`routine_schedule_events`）。
 - 成本测量：独立进程对 25 张图计时；PAC 库 8085 图 / 8043 closed。
+- orgfs 取证：独立报告（sha256 前缀 `a2f2fb769469d098`）；P2 的两次 dump、writer 栈、open-mesh 超时计数继承自该报告，正文已用“继承”标注。
+- daemon 读数：`~/.hyprial/state/logs/daemon.jsonl` 只读过滤（`orgfs.lifecycle.wait-timeout`、`daemon.maintenance.stalled`、`daemon.reconcile_overrun`、`daemon.cpu.owner_over_budget`）。
+- routine 首轮结果：2026-12-09T09:49:17Z 全绿（7 项 200/302，rc=0）；上一行也是 OK，未发恢复通知。
