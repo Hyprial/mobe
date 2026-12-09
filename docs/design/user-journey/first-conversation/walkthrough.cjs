@@ -22,23 +22,32 @@ const assert = require("node:assert/strict");
       );
       const click = (name) =>
         page.getByRole("button", { name, exact: true }).click();
-      for (const s of [
-        "安装桌面应用",
-        "打开 mobe",
-        "登录或注册",
-        ...(width === 390
-          ? ["注册示例账号", "注册并授权"]
-          : ["使用示例账号登录"]),
-        "初始化当前设备",
-        ...(width === 390
-          ? ["我还没有这些工具", "模拟已准备好，返回接入"]
-          : []),
-        "连接已有的 Codex",
-        "检查并连接",
-        "开始和 mobe 聊天",
-        "试用一段例子",
-      ])
-        await click(s);
+      await page.getByRole("heading", { name: "你好，我是 mobe" }).waitFor();
+      await click("登录或注册");
+      if (width === 390) {
+        await click("先回到 mobe");
+        await click("返回授权页");
+        await click("注册示例账号");
+        await click("注册并授权");
+      } else {
+        await click("使用示例账号登录");
+      }
+      await page.getByRole("heading", { name: "正在准备当前设备" }).waitFor();
+      if (width === 390) {
+        await click("我还没有这些工具");
+        await click("从 Pi 开始");
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await click("已准备好，连接 Pi");
+        await click("使用 API 密钥");
+        await page.getByRole("combobox").selectOption("deepseek");
+        await click("使用示例密钥并连接");
+      } else {
+        await click("Codex");
+        await click("使用已有登录");
+        await click("选择示例登录文件");
+        await click("连接 Codex");
+      }
+      await click("试用一段例子");
       const box = page.locator("textarea:visible,input:visible").last();
       assert.match(await box.inputValue(), /周五/);
       await box.press("Enter");
@@ -59,6 +68,41 @@ const assert = require("node:assert/strict");
         .waitFor();
       console.log(width, "pass");
       await page.close();
+    }
+    for (const [name, provider] of [
+      ["Codex", "mobe"],
+      ["Claude Code", "anthropic"],
+      ["Pi", "openai"],
+      ["Antigravity", "google"],
+    ]) {
+      for (const keyMode of [true, false]) {
+        const page = await browser.newPage({ reducedMotion: "reduce" });
+        const click = (text) =>
+          page.getByRole("button", { name: text, exact: true }).click();
+        await page.goto(
+          require("url").pathToFileURL(
+            require("path").join(__dirname, "preview.html"),
+          ).href,
+          { waitUntil: "domcontentloaded" },
+        );
+        await page.locator("img.first-wave").waitFor();
+        assert.equal(await page.getByRole("button").count(), 1);
+        await click("登录或注册");
+        await click("使用示例账号登录");
+        await click(name);
+        if (keyMode) {
+          await click("使用 API 密钥");
+          await page.getByRole("combobox").selectOption(provider);
+          await click("使用示例密钥并连接");
+        } else {
+          await click("使用已有登录");
+          await click("选择示例登录文件");
+          await click("连接 " + name);
+        }
+        await page.getByText("已连接 " + name, { exact: true }).waitFor();
+        await page.getByRole("button", { name: "试用一段例子" }).waitFor();
+        await page.close();
+      }
     }
   } finally {
     await browser.close();
