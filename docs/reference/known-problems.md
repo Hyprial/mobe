@@ -239,6 +239,7 @@
 | KP-291 | dispatch tick 测试 `test_blocked_harness_reconcile_does_not_stall_dispatch_tick` 偶发超出 0.3 s 墙钟门（CI 实测 0.726 s） | 待查（读代码的推断，未实测；倾向改为断言顺序） |
 | KP-303 | `test_worker_workflow_notification_stays_from_the_worker_session` 依赖执行顺序：单文件运行失败 | 只登记，不修、不阻塞 |
 | KP-340 | 流式运行时测试 `test_repeated_process_stop_finishes_an_incomplete_forced_cleanup` 在 CI `-n 4` 下偶发 `turn runtime did not drain`：`_reclaim_owned_runtime` 的 drain 预算只有测试设的 `stop_timeout_seconds=0.01` | 发版后修（只改测试：放宽两个超时，先注入 drain 延迟证明旧参数红、新参数绿） |
+| KP-341 | `test_concurrent_first_service_calls_construct_and_close_exactly_one_manager` 偶发「进程内仍有 `service-connect-scheduler` 存活线程」：同一 worker 先跑的启动失败用例漏了一个 scheduler 线程（`_build_service_manager` 在 try 之外调 `_grant_source()`） | 发版后修（先红后绿：产品把 `_grant_source()` 移进 try；测试只看本用例新建的线程）；发版前重跑 |
 | KP-360 | Tailcat closecheck 子测试 `TestPublicServerCloseRelayRestart/restored-no-rogue` 偶发 `stopped relay still listening` | 不修，待观察（非 org 离开改动引入：两点测试二进制逐字节相同，复现率都是 1/10；原因未证明） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
@@ -3104,6 +3105,29 @@
   - `stop_timeout_seconds=1.0`，`force_stop_join_seconds=2.0`。
   - 修复前先给 drain 注入 50 ms 延迟，证明旧参数红、新参数绿。
   - 改参数时一并检查用例里 `BlockedClient.__aenter__` 的 `release.wait(2.0)`。按新参数，第一次 `stop()` 要等 1.0 s 的 join 加 2.0 s 的强制 join，超过这 2.0 s。这样客户端会先因 `assert` 失败自行退出，第二次 `stop()` 就不再验证「第二次强制清理才放行」。这个等待也要放宽，例如 10 s；或者用 `force_calls` 断言线程是由第二次强制清理放行的。
+- 负责人：core-fixes 线（2026-12-09 登记）。
+
+## KP-341 service-connect 并发首调用例偶发「仍有 `service-connect-scheduler` 存活线程」：前序启动失败用例漏线程
+
+- 现象：dev `8096ec97f7` 的 push gate（run 48210567334，作业 pytest (2)，gw1）中，`tests/integration/service_connect/test_service_connect_lifecycle.py::test_concurrent_first_service_calls_construct_and_close_exactly_one_manager` 第 170 行失败。`_close_service_connect(1.0)` 已返回 True，但进程内仍有名为 `service-connect-scheduler` 的存活线程（该断言按线程名扫描整个进程）。同一用例在 `538eed529c` 的 gate 中通过。
+- 原因（按 `8096ec97f7` 读代码并本地复现）：
+  - 本用例自己的 scheduler 已收干净：`ServiceManager.close`（`src/mobe/core/edge/services/service_connect/manager.py:341`）只有在 scheduler 线程已退出时才返回 True。
+  - 存活的线程来自同一 worker 先跑的 `tests/daemon/startup/test_startup_event_reconciliation.py::test_service_connect_construction_failure_is_a_named_startup_phase`。该用例让 `_require_orgfs_runtime` 抛错，检查启动失败事件。
+  - `src/mobe/core/app/application/netendpoints/services.py` 的 `_build_service_manager` 在第 266 行先启动 `_ServiceScheduler`（线程立即开始），第 267 行在 try 之外调 `self._grant_source()`。`_grant_source` 内部调 `_require_orgfs_runtime()`（第 374 行）；它一抛错，第 282 行 `scheduler.shutdown(5.0)` 就不会执行，空闲的 daemon 线程一直留在进程里。
+  - 这个顺序由 `40b2f14448`（2026-12-08）引入：此前 `_grant_source()` 作为 `ServiceManager(...)` 的参数，位于 try 之内。`538eed529c` 已含该提交；那次通过，是因为 `--dist=loadfile` 没有把两个文件按这个顺序分到同一 worker。#328 不涉及该区域。
+  - CI 证据：shard-2 的 JUnit 中，漏线程的用例排在第 8155 条，失败用例排在第 9293–9298 条。JUnit 不记录 worker，所以「同在 gw1」由本地复现支持，没有从 CI 记录直接读出。
+- 本地复现（`8096ec97f7`，单进程，`-p no:randomly`，umask 0022，各 3 次）：
+  - 只跑 lifecycle 文件：3/3 通过。
+  - 先跑漏线程的用例、再跑 lifecycle 文件：3/3 失败，失败点同 CI。
+  - 顺序反过来：3/3 通过。
+  - 用逐用例线程探针跑 68 个相关文件：唯一漏出 `service-connect-scheduler` 的用例就是上述启动失败用例。同轮中 `tests/integration/service_connect/test_grant_only_startup.py` 的两个用例也因数到这个线程而失败（CI 上它在另一个 shard）。
+- 影响：
+  - 测试：凡是按名字数进程内 `service-connect-scheduler` 线程的用例，只要同一 worker 先跑过上述启动失败用例，就会失败。结果取决于 xdist 的文件分配。
+  - 产品（推断，未实测）：运行中的 daemon 每次 `service.*` IPC 首调时，只要 `_grant_source()` 抛错，就漏一个空闲线程；启动阶段抛错时，daemon 启动失败、进程退出，不累积。
+- 规避：发版前在 CI 上重跑失败的作业。
+- 决定：0.5.5.5（12/11）发版后修（协调者 2026-12-09），先红后绿：
+  - 产品：`_build_service_manager` 把 `_grant_source()` 移进 try，或先取 source 再启动 scheduler。先写红测试：让 `_grant_source` 抛错，断言没有残留的 `service-connect-scheduler` 线程。
+  - 测试：并发首调用例改为只看本用例新建的线程（与 `test_present_access_record_activates_service_connect_at_startup` 一样取前后线程集合之差），不再扫描整个进程。
 - 负责人：core-fixes 线（2026-12-09 登记）。
 
 ## KP-360 Tailcat closecheck 子测试 `TestPublicServerCloseRelayRestart/restored-no-rogue` 偶发 `stopped relay still listening`
