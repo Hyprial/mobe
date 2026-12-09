@@ -23,7 +23,7 @@ import re
 import shlex
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[4]
 GUIDE = ROOT / "docs" / "guides" / "migration-provider-magpie.md"
 SURFACE = ROOT / "contract" / "cli" / "surface.json"
 KNOWN = ROOT / "docs" / "reference" / "known-problems.md"

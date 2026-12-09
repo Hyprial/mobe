@@ -9,7 +9,7 @@ from pathlib import Path
 from mobe.core.app.application.netendpoints.gateway_pass import _WARN, STATE_EVENT
 from mobe.core.app.composition import build_grant_gateways
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[4]
 GUIDE = ROOT / "docs" / "guides" / "service-grants-recipient.md"
 CONTRACT = ROOT / "contract" / "service-grants" / "README.md"
 ADAPTER = ROOT / "src" / "mobe" / "core" / "edge" / "adapters" / "provider" / "magpie" / "grants.py"
