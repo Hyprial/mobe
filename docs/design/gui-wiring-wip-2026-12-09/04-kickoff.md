@@ -20,9 +20,9 @@
 2. 从 `dev` 新 head 切 `<type>/<slug>`。
 3. 推送后开 **Draft PR**（WIP 的权威标记是 Draft，不是标题）。
 4. 正文按模板：`Submitted-by`、动机、改动、验证、未测、`Skill-Impact`、必要时 `Contract-Impact`。
-5. 交 `cc-mobe-gui-review`（`agent:jjk:d.8f0b853fbf1a0ad5f6d28d46e096534d:a.ssktujxifzhgpa2hs233oqlgga`）按完整 head 独立评审。
-6. CI 跟 SHA；红了继续修。
-7. 评审通过 + 同 head CI 绿后 `gh pr ready`。
+5. Draft 推送后**立即**交 `cc-mobe-gui-review`（`agent:jjk:...:a.ssktujxifzhgpa2hs233oqlgga`）按完整 head 独立评审；**评审先于 CI**，不要等 CI 再送审。
+6. 评审通过后才跑/要求 CI；CI 跟 SHA，红了继续修并重审。
+7. 最终 head 评审通过 + 同 head CI 绿后 `gh pr ready`。
 8. PR 留言“可以合并”，写范围、评审 SHA、CI、缺口、未测、合并 base。
 9. owner/yaosh 手动合并；agent 不自合；合并后回填 merge SHA、Kanban、WIP doc。
 
