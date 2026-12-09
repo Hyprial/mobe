@@ -16,9 +16,16 @@ Decisions:
   The process trees are real and detached from pytest, so the daemon-ancestry
   refusal cannot make an operator case pass or fail by accident; only the
   core's status reply comes from the fake hc server.
+  The router reads the private-core rule through a port that the daemon
+  application binds; the router does not import the application layer for it,
+  and an unbound port fails closed (coordinator 2026-12-09, #511 architecture
+  review).  The rule and its threat model are in
+  ``docs/design/owner-device-approval-process-topology-2026-12-09.md``.
 """
 
+import ast
 import os
+from pathlib import Path
 import signal
 import subprocess
 import time
@@ -197,3 +204,22 @@ def test_unreadable_private_core_status_fails_closed(topology):
     assert _gates(app, outside, None) == REFUSED
     socket.unlink()
     assert _gates(app, outside, None) == ADMITTED
+
+
+def test_unbound_topology_port_fails_closed(topology):
+    app, private, _operator, outside, _core = topology
+    app._private_core_hosts_peer = None
+    assert _gates(app, outside, _connector(private["program"])) == REFUSED
+
+
+def test_the_application_binds_the_topology_port_the_router_reads():
+    from mobe.core.app.application import DaemonApplication
+    from mobe.core.app.terminals import private_core_hosts_peer
+    from mobe.core.edge.api.ipc import router
+
+    assert DaemonApplication._private_core_hosts_peer is private_core_hosts_peer
+    tree = ast.parse(Path(router.__file__).read_text(encoding="utf-8"))
+    imported = {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
+    imported |= {alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names}
+    assert sorted(name for name in imported if name and (
+        name == "mobe.core.app.interface" or name.startswith("mobe.core.app.terminals"))) == []

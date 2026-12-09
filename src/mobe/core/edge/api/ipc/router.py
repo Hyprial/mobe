@@ -229,7 +229,10 @@ class _IpcDispatchMixin:
         caller classification by identity binding, so this check reads only
         process topology (coordinator 2026-12-09).  Delivery retry and owner
         device approval share it; their refusals carry CALLER_NOT_AUTHORIZED,
-        see KP-308.
+        see KP-308.  The private-core rule is the ``_private_core_hosts_peer``
+        port the daemon application binds; an unbound port refuses.  The
+        rule and its threat model are in
+        ``docs/design/owner-device-approval-process-topology-2026-12-09.md``.
         """
         if origin != "ipc" or any(key in params for key in ("actor", "sessionRef", "onBehalfOf")):
             return False
@@ -242,9 +245,8 @@ class _IpcDispatchMixin:
                 return False
         except DaemonRequestError:
             return False
-        from mobe.core.app.interface import private_core_hosts_peer
-
-        if private_core_hosts_peer(self, pid):
+        private_core_hosts_peer = getattr(self, "_private_core_hosts_peer", None)
+        if private_core_hosts_peer is None or private_core_hosts_peer(pid):
             return False
         visited = set()
         for _ in range(64):

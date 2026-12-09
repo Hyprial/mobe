@@ -8,6 +8,7 @@ import pytest
 
 from mobe.core.app.application.wiring.services import _WiringServicesMixin
 from mobe.core.app.onboarding.lifecycle.user_cell import ensure_login_cell
+from mobe.core.app.terminals import private_core_hosts_peer
 from mobe.core.domain.cells.kinds.user.interface import DeviceEvent
 from mobe.core.domain.cells.kinds.user.user_key import crypto
 from mobe.core.domain.cells.ports import CellIdentity
@@ -21,6 +22,8 @@ PHONE = "d." + "1" * 32
 
 
 class Application(_IpcDispatchMixin, _WiringServicesMixin):
+    _private_core_hosts_peer = private_core_hosts_peer
+
     def __init__(self, home, fs):
         self.mobe_home = home
         self.state_dir = home / "state"
