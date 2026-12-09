@@ -27,7 +27,7 @@ owner 要求把 mobe 接线改成 GitHub 原生 stacked PR：先定每层任务�
 - 容量 4096 只在自动化测试覆盖；Worker 精确 version 待 infra-ops 从 deploy task #368 补。
 - A 层 #549 已 APPROVE（head `1e5f18ee`），同 head CI 全绿，已转 Ready 并留言；**已由 owner 合入 dev**（`e6339c6`）。
 - B 层 #534 已 clean rebase 到 dev，base `dev`，head `aa136650`（tree 与已 APPROVE 的 `ef69897` 相同）；contract 零改动，architecture-review 在新 head 已 aligned；撤销 key 的 R1/R2 已修；等 pytest CI + 评审确认新 head 后转 Ready。
-- C 层 #551（base B，head `9244f4d9`，tree 与 `ff4e6b2` 相同）：identity-service `with_access_token` + bridge + daemon login composition；C1-C4 已修（结构门禁、显式锁声明、fallback 日志、bearer 同源）；229 个相关测试通过；已发复审；全量 pytest 仍被无关的 `test_interactive_turn_drain` 阻塞，未转 Ready。
+- C 层 #551（base B，head `25a61e10`）：identity-service `with_access_token` + bridge + daemon login composition；C1-C4 已修，C2' 补上 bootstrap 持锁接线；新增“先持锁再经 BootstrapOnboardingGateway binding”回归；230 个相关测试通过；已发复审；全量 pytest 仍被无关的 `test_interactive_turn_drain` 阻塞，未转 Ready。
 - GitHub native stack：#555（A→B→C，base `dev`），由官方 `gh-stack link` 创建；A 已 Ready 并留言“可以合并”。
 
 ## 12 月 8 日部署决定
