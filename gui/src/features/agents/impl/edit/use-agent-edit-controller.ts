@@ -26,8 +26,8 @@
  *   outcome is never retried or guessed by name: it says 「创建结果未知」 and offers the contacts page when it exists.
  * - Start after create runs only when the draft has a harness member and the start port exists (decision #10); the toast
  *   says 正在启动 only after the start call succeeded. The work directory is editable only while creating (decision #12).
- * - Harness members and models need the model binding ports (§3.4), which do not exist yet, so the add-harness, kind and
- *   model actions are absent.
+ * - Harness model drafts are separate from cell structure. Publish the member structure first, then let configure
+ *   validate and write each changed intent. Keep the model ID and the daemon's durable operation ID for readback.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MobeLook } from '../../../../components/avatar';
@@ -53,7 +53,21 @@ import {
   type AgentStartOutcome,
 } from '../api/agent-writes';
 import {
+  modelBindingFailureOf,
+  modelBindingStatusText,
+  modelControlsAvailable,
+  selectionOf,
+  usableModelCellRevision,
+  type AgentModelConfiguration,
+  type AgentModelConfigureRequest,
+  type AgentModelHarness,
+  type AgentModelMode,
+  type AgentModelStatus,
+  type HarnessModelPorts,
+} from '../api/model-binding';
+import {
   ADAPTER_ROLE,
+  HARNESS_ROLE,
   addConnection,
   addMember,
   cellUpdateParams,
@@ -74,7 +88,15 @@ import {
   type CellDocument,
   type CellDraft,
 } from './cell-draft';
-import { draftKey, type AgentDraftStore } from './draft-store';
+import { draftKey, type AgentDraftStore, type AgentEditDraft } from './draft-store';
+import {
+  MODEL_CELL_UNAVAILABLE,
+  MODEL_ID_REQUIRED,
+  MODEL_READBACK_REQUIRED,
+  modelReceiptConfirmed,
+  publishModelEdits,
+  type ModelEdits,
+} from './model/publication';
 import {
   buildAgentEditViewModel,
   type AdapterInfo,
@@ -118,6 +140,7 @@ export interface AgentEditAvatar {
 export interface AgentEditControllerInput {
   readonly mode: AgentEditMode;
   readonly ports: AgentEditPorts | undefined;
+  readonly modelPorts?: HarnessModelPorts;
   readonly drafts: AgentDraftStore | undefined;
   readonly shell: AgentEditShell;
   readonly ownerName: string;
@@ -145,6 +168,9 @@ interface EditState {
   readonly displayName: string;
   readonly baseDisplayName: string | null;
   readonly pendingRename: string | null;
+  readonly modelEdits: ModelEdits;
+  readonly pendingModel: AgentModelConfigureRequest | null;
+  readonly modelStatus: Readonly<Partial<Record<string, AgentModelStatus>>>;
   readonly actor: string | null;
   readonly cwd: string;
   readonly startAfterCreate: boolean;
@@ -189,6 +215,9 @@ function initialState(mode: AgentEditMode, drafts: AgentDraftStore | undefined, 
     displayName: stored?.displayName ?? '',
     baseDisplayName: null,
     pendingRename: null,
+    modelEdits: stored?.modelEdits ?? {},
+    pendingModel: null,
+    modelStatus: {},
     actor: null,
     cwd: stored?.cwd ?? '',
     startAfterCreate: stored?.startAfterCreate ?? true,
@@ -202,6 +231,46 @@ function initialState(mode: AgentEditMode, drafts: AgentDraftStore | undefined, 
     responsibilityError: null,
     readOnlyStructure: false,
   };
+}
+
+function retainedDraft(state: EditState): AgentEditDraft {
+  return {
+    base: state.base, draft: state.draft, displayName: state.displayName,
+    ...(state.pendingRename === null ? {} : { pendingRename: state.pendingRename }),
+    ...(state.pendingModel === null ? {} : { pendingModel: state.pendingModel }),
+    ...(Object.keys(state.modelEdits).length === 0 ? {} : { modelEdits: state.modelEdits }),
+    ...(state.overlaps.length > 0 ? { overlaps: state.overlaps } : {}),
+    cwd: state.cwd, startAfterCreate: state.startAfterCreate, tab: state.tab,
+  };
+}
+
+function isModelHarness(value: unknown): value is AgentModelHarness {
+  return value === 'claude' || value === 'codex' || value === 'pi' || value === 'jev';
+}
+
+function modelSelection(state: EditState, ref: string): AgentModelConfiguration | null {
+  const edit = state.modelEdits[ref];
+  if (edit) return edit;
+  const observed = state.modelStatus[ref]?.binding?.configuration;
+  if (observed) return selectionOf(observed);
+  const member = state.draft.members.find((row) => row.ref === ref && row.role === HARNESS_ROLE);
+  if (!member || !isModelHarness(member.data?.kind)) return null;
+  return { harness: member.data.kind, mode: 'headless', model: typeof member.data.model === 'string' ? member.data.model : '' };
+}
+
+function modelSaveBlock(state: EditState, ref: string): string | null {
+  const status = state.modelStatus[ref];
+  return status && !usableModelCellRevision(status.cell.revision) ? MODEL_CELL_UNAVAILABLE : null;
+}
+
+function pendingModelSaveBlock(state: EditState): string | null {
+  return Object.keys(state.modelEdits).some((ref) => modelSaveBlock(state, ref) !== null) ? MODEL_CELL_UNAVAILABLE : null;
+}
+
+function withoutModelEdit(edits: ModelEdits, ref: string): ModelEdits {
+  const next = { ...edits };
+  delete next[ref];
+  return next;
 }
 
 function tooLong(draft: CellDraft): boolean {
@@ -294,6 +363,9 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       baseDisplayName,
       pendingRename: row === null ? stored?.pendingRename ?? null : null,
       ...(stored?.pendingRename && row === null ? { review: true, publish: RENAME_UNKNOWN } : {}),
+      modelEdits: stored?.modelEdits ?? {},
+      pendingModel: stored?.pendingModel ?? null,
+      ...(stored?.pendingModel ? { review: true, publish: { state: 'unknown', message: MODEL_READBACK_REQUIRED } } : {}),
       actor: row?.actor ?? null,
       cwd: row?.cwd ?? '',
       runState: runStateOf(row),
@@ -334,19 +406,24 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     }
   }, [ports, state.draft, patch]);
 
+  const readModel = input.modelPorts?.readMember;
+  const memberInEditor = state.editor?.kind === 'member' ? state.editor.ref : null;
+  const savedHarnessInEditor = state.base?.members.some(({ ref, role }) => ref === memberInEditor && role === HARNESS_ROLE);
+  const cellRevision = state.base?.revision;
   useEffect(() => {
-    if (!drafts || state.status !== 'ready') return;
-    drafts.set(key, {
-      base: state.base,
-      draft: state.draft,
-      displayName: state.displayName,
-      ...(state.pendingRename === null ? {} : { pendingRename: state.pendingRename }),
-      ...(state.overlaps.length > 0 ? { overlaps: state.overlaps } : {}),
-      cwd: state.cwd,
-      startAfterCreate: state.startAfterCreate,
-      tab: state.tab,
+    if (!readModel || !agentId || !memberInEditor || !savedHarnessInEditor) return;
+    let live = true;
+    readModel({ name: agentId, member: memberInEditor }).then((status) => {
+      if (live) patch((s) => ({ modelStatus: { ...s.modelStatus, [memberInEditor]: status } }));
+    }).catch((error: unknown) => {
+      if (live) inputRef.current.shell.notify({ tone: 'warning', text: modelBindingStatusText(modelBindingFailureOf(error)) });
     });
-  }, [drafts, key, state.status, state.base, state.draft, state.overlaps, state.displayName, state.pendingRename, state.cwd, state.startAfterCreate, state.tab]);
+    return () => { live = false; };
+  }, [agentId, cellRevision, memberInEditor, patch, readModel, savedHarnessInEditor]);
+
+  useEffect(() => {
+    if (drafts && state.status === 'ready') drafts.set(key, retainedDraft(state));
+  }, [drafts, key, state]);
 
   const rejectTooLong = useCallback((): boolean => {
     if (!tooLong(stateRef.current.draft)) return false;
@@ -372,11 +449,24 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     shell.notify({ tone: 'error', text: cellUpdateFailureMessage(failure).text });
   }, [patch]);
 
+  const modelInputsValid = useCallback((s: EditState) => {
+    if (pendingModelSaveBlock(s)) return false;
+    if (Object.keys(s.modelEdits).length > 0 && !modelControlsAvailable(inputRef.current.modelPorts)) {
+      inputRef.current.shell.notify({ tone: 'warning', text: '本次会话无法提交模型设置。' });
+      return false;
+    }
+    const blank = Object.entries(s.modelEdits).find(([, selection]) => selection && !selection.model.trim());
+    if (!blank) return true;
+    patch({ review: false, tab: 'members', editor: { kind: 'member', ref: blank[0] } });
+    inputRef.current.shell.notify({ tone: 'warning', text: MODEL_ID_REQUIRED });
+    return false;
+  }, [patch]);
+
   const publish = useCallback(async () => {
-    const { ports: write, shell } = inputRef.current;
+    const { ports: write, modelPorts, shell, drafts: store } = inputRef.current;
     const s = stateRef.current;
     if (!active.current || agentId === null || s.base === null || !write?.cellUpdate || publishing.current || s.publish.state !== 'idle') return;
-    if (rejectTooLong()) return;
+    if (rejectTooLong() || !modelInputsValid(s)) return;
     const renameTo = write.rename ? pendingName(s) : null;
     if (renameTo === '') {
       patch({ review: false, tab: 'basics' });
@@ -385,7 +475,8 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     }
     const cellChanged = !draftUnchanged(s.base, s.draft);
     if (cellChanged && s.readOnlyStructure) return;
-    if (!cellChanged && renameTo === null) {
+    const modelsChanged = Object.keys(s.modelEdits).length > 0;
+    if (!cellChanged && !modelsChanged && renameTo === null) {
       patch({ review: false });
       return;
     }
@@ -405,6 +496,31 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
         }
       }
       if (seq !== loadSeq.current) return;
+      if (modelsChanged) {
+        const track = (cell: CellDocument, modelEdits: ModelEdits, request?: AgentModelConfigureRequest) => {
+          const progress = { base: cell, draft: draftFromCell(cell), overlaps: [], modelEdits, pendingModel: request ?? null };
+          store?.set(key, retainedDraft({ ...s, ...progress }));
+          patch(progress);
+        };
+        if (cellChanged) track(base, s.modelEdits);
+        const outcome = await publishModelEdits(agentId, base, s.modelEdits, modelPorts, write.cellGet, () => seq === loadSeq.current, track);
+        if (seq !== loadSeq.current) return;
+        base = outcome.cell;
+        track(base, outcome.edits, outcome.pending);
+        if (outcome.problem) {
+          const { member, text, conflict, status } = outcome.problem;
+          const unsettled = Boolean(outcome.pending);
+          patch((latest) => ({
+            publish: unsettled ? { state: 'unknown', message: text } : conflict ? { state: 'conflict', message: text } : IDLE,
+            review: unsettled || Boolean(conflict),
+            tab: 'members',
+            editor: unsettled || conflict ? null : { kind: 'member', ref: member },
+            ...(status ? { modelStatus: { ...latest.modelStatus, [member]: status } } : {}),
+          }));
+          shell.notify({ tone: unsettled || conflict || status ? 'warning' : 'error', text });
+          return;
+        }
+      }
       if (renameTo !== null && write.rename) {
         try {
           await write.rename(agentId, renameTo);
@@ -418,21 +534,21 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
             review: uncertain, publish: uncertain ? RENAME_UNKNOWN : IDLE, tab: 'basics',
           });
           shell.notify({
-            tone: uncertain || cellChanged ? 'warning' : 'error',
-            text: cellChanged ? `cell 已发布到 r${base.revision}。${text}` : text,
+            tone: uncertain || cellChanged || modelsChanged ? 'warning' : 'error',
+            text: cellChanged || modelsChanged ? `cell 已发布到 r${base.revision}。${text}` : text,
           });
           return;
         }
       }
       if (seq !== loadSeq.current) return;
       inputRef.current.drafts?.clear(key);
-      patch({ review: false, publish: IDLE, editor: null, responsibilityError: null });
-      shell.toast(cellChanged ? `已发布 · cell 版本 r${base.revision}` : '已发布');
+      patch({ review: false, publish: IDLE, editor: null, responsibilityError: null, modelStatus: {} });
+      shell.toast(cellChanged || modelsChanged ? `已发布 · cell 版本 r${base.revision}` : '已发布');
       await load();
     } finally {
       publishing.current = false;
     }
-  }, [agentId, key, load, patch, publishFailed, rejectTooLong]);
+  }, [agentId, key, load, modelInputsValid, patch, publishFailed, rejectTooLong]);
 
   const refresh = useCallback(async () => {
     const read = inputRef.current.ports;
@@ -443,6 +559,34 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     refreshing.current = seq;
     const { shell } = inputRef.current;
     try {
+      if (s.pendingModel !== null) {
+        const { name, member, operationId } = s.pendingModel;
+        const readMember = inputRef.current.modelPorts?.readMember;
+        if (!readMember) return;
+        const status = await readMember({ name, member, operationId });
+        if (seq !== loadSeq.current) return;
+        const confirmed = modelReceiptConfirmed(status, s.pendingModel);
+        const terminal = status.member === member && status.operation?.operationId === operationId && !status.cleanupPending
+          && (status.operation.phase === 'cancelled' || (status.operation.phase === 'finalized'
+            && status.operation.resultBindingRevision !== null
+            && (status.cell.intentMatches === false || status.binding === null
+              || status.binding.bindingRevision > status.operation.resultBindingRevision)));
+        if (!confirmed && !terminal) return;
+        const got = await read.cellGet(agentId);
+        if (seq !== loadSeq.current || got.cell.revision !== status.cell.revision) return;
+        const modelEdits = confirmed ? withoutModelEdit(s.modelEdits, member) : s.modelEdits;
+        const { draft, overlaps } = rebaseDraft(s.base, s.draft, got.cell);
+        const remaining = Object.keys(modelEdits).length > 0 || pendingName(s) !== null || !draftUnchanged(got.cell, draft);
+        const next = {
+          base: got.cell, snapshot: got.snapshot, draft, overlaps, modelEdits, pendingModel: null,
+          modelStatus: { ...s.modelStatus, [member]: status }, review: remaining, publish: IDLE,
+        };
+        inputRef.current.drafts?.set(key, retainedDraft({ ...s, ...next }));
+        patch(next);
+        if (!confirmed) shell.notify({ tone: 'warning', text: '该次模型设置已结束，当前绑定与草稿不同。请重新确认。' });
+        else if (!remaining) shell.toast(`已发布 · cell 版本 r${got.cell.revision}`);
+        return;
+      }
       if (s.pendingRename !== null) {
         const rows = await read.list?.().catch(() => null);
         if (seq !== loadSeq.current) return;
@@ -462,8 +606,10 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       pendingExpected.current = null;
       if (s.publish.state === 'unknown' && expected !== null && got.cell.revision === expected + 1 && draftUnchanged(got.cell, s.draft)) {
         const renamePending = pendingName(s) !== null;
-        patch({ base: got.cell, snapshot: got.snapshot, draft: draftFromCell(got.cell), overlaps: [], review: renamePending, publish: IDLE });
-        if (renamePending) shell.notify({ tone: 'warning', text: `cell 已发布到 r${got.cell.revision}。名字尚未保存，请重新确认。` });
+        const modelsPending = Object.keys(s.modelEdits).length > 0;
+        patch({ base: got.cell, snapshot: got.snapshot, draft: draftFromCell(got.cell), overlaps: [], review: renamePending || modelsPending, publish: IDLE });
+        if (modelsPending) shell.notify({ tone: 'warning', text: `cell 已发布到 r${got.cell.revision}。模型设置尚未保存，请重新确认。` });
+        else if (renamePending) shell.notify({ tone: 'warning', text: `cell 已发布到 r${got.cell.revision}。名字尚未保存，请重新确认。` });
         else shell.toast(`已发布 · cell 版本 r${got.cell.revision}`);
         return;
       }
@@ -475,7 +621,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     } finally {
       if (refreshing.current === seq) refreshing.current = null;
     }
-  }, [agentId, patch]);
+  }, [agentId, key, patch]);
   refreshRef.current = () => { void refresh(); };
 
   const create = useCallback(async () => {
@@ -483,84 +629,107 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     const write = current.ports;
     const s = stateRef.current;
     const name = s.displayName.trim();
-    if (!creating || name === '' || !write?.create || s.creating) return;
-    if (rejectTooLong()) return;
+    if (!creating || name === '' || !write?.create || publishing.current) return;
+    if (rejectTooLong() || !modelInputsValid(s)) return;
+    const seq = loadSeq.current;
+    const live = () => seq === loadSeq.current;
+    publishing.current = true;
     patch({ creating: true });
-    let created: CreatedAgent;
     try {
-      created = await write.create({ name, cwd: s.cwd.trim() || null });
-    } catch (error) {
-      patch({ creating: false });
-      const failure = methodFailureMessage(CREATE_DECLARED_ERROR_TEXT, toAgentRequestError(error));
-      if (failure.dispatch === 'unknown') {
+      let created: CreatedAgent;
+      try {
+        created = await write.create({ name, cwd: s.cwd.trim() || null });
+      } catch (error) {
+        if (!live()) return;
+        patch({ creating: false });
+        const failure = methodFailureMessage(CREATE_DECLARED_ERROR_TEXT, toAgentRequestError(error));
         const open = inputRef.current.onOpenContacts;
         current.shell.notify({
           tone: 'error',
-          text: '创建结果未知',
-          ...(open ? { action: { label: '去通讯录查看', onSelect: () => inputRef.current.onOpenContacts?.() } } : {}),
+          text: failure.dispatch === 'unknown' ? '创建结果未知' : failure.text,
+          ...(failure.dispatch === 'unknown' && open ? { action: { label: '去通讯录查看', onSelect: open } } : {}),
         });
-      } else {
-        current.shell.notify({ tone: 'error', text: failure.text });
+        return;
       }
-      return;
-    }
-    const failures: string[] = [];
-    let cellFailed = false;
-    let base: CellDocument | null = null;
-    let draft = s.draft;
-    if (!draftUnchanged(null, s.draft)) {
-      if (!write.cellGet || !write.cellUpdate) {
-        cellFailed = true;
-        failures.push(CELL_NOT_WRITTEN);
-      } else {
-        try {
-          const got = await write.cellGet(created.agentId);
-          base = got.cell;
-          draft = rebaseDraft(EMPTY_CELL, s.draft, got.cell).draft;
-          await write.cellUpdate(cellUpdateParams(created.agentId, got.cell, draft));
-        } catch (error) {
-          cellFailed = true;
-          failures.push(cellUpdateFailureMessage(toAgentRequestError(error)).text);
+      current.drafts?.clear('create');
+      const createdKey = draftKey(created.agentId);
+      const failures: string[] = [];
+      let base: CellDocument | null = null;
+      let draft = s.draft;
+      const stash = (modelEdits: ModelEdits, pendingModel?: AgentModelConfigureRequest) => {
+        current.drafts?.set(createdKey, retainedDraft({
+          ...s, base, draft, displayName: name, cwd: '', startAfterCreate: false, modelEdits, pendingModel: pendingModel ?? null,
+        }));
+      };
+      const structureChanged = !draftUnchanged(null, draft);
+      if (structureChanged) stash(s.modelEdits);
+      if (!live()) return;
+      if (structureChanged) {
+        if (!write.cellGet || !write.cellUpdate) {
+          failures.push(CELL_NOT_WRITTEN);
+        } else {
+          try {
+            const got = await write.cellGet(created.agentId);
+            if (!live()) return;
+            base = got.cell;
+            draft = rebaseDraft(EMPTY_CELL, draft, base).draft;
+            const params = cellUpdateParams(created.agentId, base, draft);
+            const { revision } = await write.cellUpdate(params);
+            base = { cellId: base.cellId, revision, members: params.members, params: params.params };
+            draft = draftFromCell(base);
+          } catch (error) {
+            failures.push(cellUpdateFailureMessage(toAgentRequestError(error)).text);
+          }
+          stash(s.modelEdits);
         }
       }
-    }
-    const avatarFailure = current.saveCreatedAvatar ? await current.saveCreatedAvatar(created.agentId) : null;
-    if (avatarFailure !== null) failures.push(avatarFailure);
-    current.drafts?.clear('create');
-    if (cellFailed) {
-      current.drafts?.set(draftKey(created.agentId), {
-        base,
-        draft,
-        displayName: name,
-        cwd: '',
-        startAfterCreate: false,
-        tab: s.tab,
-      });
-    }
-    let started = false;
-    if (failures.length === 0 && s.startAfterCreate && harnessRefs(draft).length > 0 && write.start) {
-      try {
-        started = (await write.start(created.agentId)).accepted;
-        if (!started) current.shell.notify({ tone: 'warning', text: '启动未受理。' });
-      } catch (error) {
-        const failure = startFailureMessage(toAgentRequestError(error));
-        current.shell.notify({ tone: failure.dispatch === 'unknown' ? 'warning' : 'error', text: failure.text });
+      if (!live()) return;
+      if (failures.length === 0 && base && Object.keys(s.modelEdits).length > 0) {
+        const track = (cell: CellDocument, modelEdits: ModelEdits, request?: AgentModelConfigureRequest) => {
+          base = cell;
+          draft = draftFromCell(cell);
+          stash(modelEdits, request);
+        };
+        const outcome = await publishModelEdits(created.agentId, base, s.modelEdits, current.modelPorts, write.cellGet, live, track);
+        if (!live()) return;
+        track(outcome.cell, outcome.edits, outcome.pending);
+        if (outcome.problem) failures.push(outcome.problem.text);
       }
+      if (failures.length === 0) current.drafts?.clear(createdKey);
+      const avatarFailure = current.saveCreatedAvatar ? await current.saveCreatedAvatar(created.agentId) : null;
+      if (!live()) return;
+      if (avatarFailure !== null) failures.push(avatarFailure);
+      let started = false;
+      if (failures.length === 0 && s.startAfterCreate && harnessRefs(draft).length > 0 && write.start) {
+        try {
+          const result = await write.start(created.agentId);
+          if (!live()) return;
+          started = result.accepted;
+          if (!started) current.shell.notify({ tone: 'warning', text: '启动未受理。' });
+        } catch (error) {
+          if (!live()) return;
+          const failure = startFailureMessage(toAgentRequestError(error));
+          current.shell.notify({ tone: failure.dispatch === 'unknown' ? 'warning' : 'error', text: failure.text });
+        }
+      }
+      setState(initialState({ kind: 'create' }, undefined, true));
+      const shell = inputRef.current.shell;
+      shell.navigate({ page: 'agent-edit', agentId: created.agentId });
+      if (failures.length > 0) shell.notify({ tone: 'warning', text: `已创建 ${name}，但${failures.join('')}` });
+      else shell.toast(started ? `已创建 ${name}，正在启动` : `已创建 ${name}`);
+    } finally {
+      publishing.current = false;
     }
-    setState(initialState({ kind: 'create' }, undefined, true));
-    const shell = inputRef.current.shell;
-    shell.navigate({ page: 'agent-edit', agentId: created.agentId });
-    if (failures.length > 0) shell.notify({ tone: 'warning', text: `已创建 ${name}，但${failures.join('')}` });
-    else shell.toast(started ? `已创建 ${name}，正在启动` : `已创建 ${name}`);
-  }, [creating, patch, rejectTooLong]);
+  }, [creating, modelInputsValid, patch, rejectTooLong]);
 
   const discard = useCallback(() => {
     const s = stateRef.current;
-    if (s.base === null) return;
+    if (s.base === null || s.pendingModel !== null || publishing.current) return;
     inputRef.current.drafts?.clear(key);
     patch({
       draft: draftFromCell(s.base),
       overlaps: [],
+      modelEdits: {},
       displayName: s.baseDisplayName ?? '',
       review: false,
       editor: null,
@@ -598,6 +767,17 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
   }, [patch]);
 
   const structureWritable = creating ? Boolean(ports?.cellGet && ports.cellUpdate) : Boolean(ports?.cellUpdate);
+  const modelsWritable = structureWritable && Boolean(ports?.cellGet) && !state.readOnlyStructure && modelControlsAvailable(input.modelPorts);
+  const updateModel = (ref: string, revise: (selection: AgentModelConfiguration | null) => AgentModelConfiguration | null) => {
+    if (publishing.current) return;
+    patch((s) => {
+      if (s.publish.state !== 'idle' || !harnessRefs(s.draft).includes(ref)) return {};
+      const next = revise(modelSelection(s, ref));
+      return next ? { modelEdits: { ...s.modelEdits, [ref]: next } } : {};
+    });
+  };
+  const observedBinding = memberInEditor === null ? null : state.modelStatus[memberInEditor]?.binding ?? null;
+  const canEditSelectedModel = memberInEditor !== null && (!savedHarnessInEditor || state.modelStatus[memberInEditor] !== undefined);
   const actor = state.actor;
   const adapters = state.adapters === null || actor === null || agentId === null
     ? state.adapters
@@ -631,7 +811,13 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     review: state.review,
     publish: state.publish,
     creating: state.creating,
-    models: null,
+    modelEdits: state.modelEdits,
+    modelSaveBlocked: pendingModelSaveBlock(state),
+    ...(memberInEditor !== null ? { modelEditor: {
+      selection: modelSelection(state, memberInEditor),
+      active: observedBinding ? selectionOf(observedBinding.configuration) : null,
+      saveBlocked: modelsWritable ? modelSaveBlock(state, memberInEditor) : null,
+    } } : {}),
   };
 
   const canRename = creating || Boolean(ports?.rename && ports.cellUpdate && state.baseDisplayName !== null && !state.readOnlyStructure);
@@ -642,6 +828,33 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       onResponsibility: (value: string) => setState((s) => ({ ...s, draft: setResponsibility(s.draft, value), responsibilityError: null })),
     } : {}),
     ...(input.onChangeAvatar ? { onChangeAvatar: input.onChangeAvatar } : {}),
+    ...(modelsWritable ? {
+      onAddHarness: () => {
+        if (publishing.current) return;
+        patch((s) => {
+          if (s.publish.state !== 'idle') return {};
+          const ref = uniqueRef(s.draft, 'harness');
+          return {
+            draft: addMember(s.draft, { ref, role: HARNESS_ROLE, data: null }),
+            editor: { kind: 'member', ref },
+            modelEdits: { ...s.modelEdits, [ref]: { harness: 'claude', mode: 'headless', model: '' } },
+          };
+        });
+      },
+      ...(canEditSelectedModel ? {
+        onSetHarnessKind: (ref: string, harness: string) => {
+          if (!isModelHarness(harness)) return;
+          updateModel(ref, (selection) => {
+            const model = selection?.model ?? '';
+            return harness === 'jev' ? { harness, model, mode: 'headless' } : { harness, model, mode: selection?.mode ?? 'headless' };
+          });
+        },
+        onSetModelMode: (ref: string, mode: AgentModelMode) => updateModel(ref, (selection) => (
+          selection && selection.harness !== 'jev' ? { ...selection, mode } : selection
+        )),
+        onSetModel: (ref: string, model: string) => updateModel(ref, (selection) => selection ? { ...selection, model } : null),
+      } : {}),
+    } : {}),
     ...(structureWritable && !state.readOnlyStructure ? {
       ...(ports?.adapters ? { onAddAdapter: addAdapter } : {}),
       onOpenMember: (ref) => patch({ editor: { kind: 'member', ref } }),
@@ -649,7 +862,9 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       ...(ports?.routes ? {
         onSetRoute: (ref: string, route: string | null) => updateDraft((draft) => setAdapterRoute(draft, ref, route)),
       } : {}),
-      onRemoveMember: (ref) => setState((s) => ({ ...s, draft: removeMember(s.draft, ref), editor: null })),
+      onRemoveMember: (ref) => patch((s) => ({
+        draft: removeMember(s.draft, ref), modelEdits: withoutModelEdit(s.modelEdits, ref), editor: null,
+      })),
       onSetEntry: (ref) => updateDraft((draft) => setEntry(draft, ref)),
       onAddConnection: addEdge,
       onOpenConnection: (index) => patch({ editor: { kind: 'connection', index } }),

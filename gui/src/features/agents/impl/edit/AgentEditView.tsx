@@ -90,7 +90,7 @@ function Body({ model, actions }: AgentEditViewProps) {
   }
   if (model.status === 'gone') return <EmptyState title="这个 Agent 已不存在" />;
   if (model.status === 'unavailable') return <EmptyState title="暂时无法编辑这个 Agent" description={model.error ?? undefined} />;
-  if (model.review !== null) return <ReviewSheet review={model.review} publish={model.publish} actions={actions} />;
+  if (model.review !== null) return <ReviewSheet review={model.review} publish={model.publish} modelSaveBlocked={model.modelSaveBlocked} actions={actions} />;
   return (
     <>
       <Tabs label="Agent 设置" value={model.tab} items={EDIT_TABS} onChange={actions.onTab} className="agent-edit__tabs" />

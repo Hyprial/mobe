@@ -12,6 +12,7 @@ import type { AgentEditActions, AgentEditPublish, AgentEditReview } from '../age
 export interface ReviewSheetProps {
   readonly review: NonNullable<AgentEditReview>;
   readonly publish: AgentEditPublish;
+  readonly modelSaveBlocked: string | null;
   readonly actions: Pick<AgentEditActions, 'onPublish' | 'onBackToEdit' | 'onRefresh'>;
 }
 
@@ -30,7 +31,7 @@ function PublishState({ publish, onRefresh }: { readonly publish: AgentEditPubli
   return null;
 }
 
-export function ReviewSheet({ review, publish, actions }: ReviewSheetProps) {
+export function ReviewSheet({ review, publish, modelSaveBlocked, actions }: ReviewSheetProps) {
   if (review.kind === 'no-change') {
     return (
       <div className="agent-edit__review">
@@ -76,9 +77,10 @@ export function ReviewSheet({ review, publish, actions }: ReviewSheetProps) {
         </p>
       ) : null}
       <PublishState publish={publish} onRefresh={actions.onRefresh} />
+      {modelSaveBlocked && !blocked ? <Notice tone="warning" role="status">{modelSaveBlocked}</Notice> : null}
       <div className="agent-edit__footer">
         {actions.onPublish && !blocked ? (
-          <Button variant="primary" loading={busy} onClick={actions.onPublish}>发布</Button>
+          <Button variant="primary" loading={busy} disabled={modelSaveBlocked !== null} onClick={actions.onPublish}>发布</Button>
         ) : null}
         {publish.state !== 'unknown' ? (
           <Button variant="secondary" disabled={busy} onClick={actions.onBackToEdit}>返回修改</Button>

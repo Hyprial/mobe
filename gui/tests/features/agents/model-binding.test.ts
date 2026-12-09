@@ -1,7 +1,6 @@
 // @vitest-environment node
 // GUI rework P2 layer 6 (2026-12-09): model binding port and state mapping (P2-plan §3.4, v2.12).
-// Ports stay empty until the binding contract reaches intg; these cases pin the pure state mapping
-// and that no model control can render from the module's ports.
+// Covers the model port and its state mapping, including both published binding shapes.
 import { describe, expect, it } from 'vitest';
 
 import { connectContractMock } from '../../../src/dev/contract-mock/index';
@@ -12,6 +11,7 @@ import {
   modelBindingFailureOf,
   modelBindingStateOf,
   modelBindingStatusText,
+  modelConfigureRequest,
   modelControlsAvailable,
   modelListStateOf,
   newModelOperationId,
@@ -172,18 +172,79 @@ describe('newModelOperationId', () => {
 });
 
 describe('model binding ports', () => {
-  it('stay empty so no model control renders', async () => {
+  it('stays empty without handlers so no model control renders', () => {
     expect(createModelBindingPorts()).toEqual({});
     expect(modelControlsAvailable(createModelBindingPorts())).toBe(false);
-    const bootstrap = await connectContractMock({ scenario: 'success' });
-    expect(createAgentPorts(bootstrap.connection).model).toEqual({});
   });
 
-  it('need both the catalog and configure ports for the controls', () => {
-    const listModels = async () => [];
-    const configureMember = async () => ({}) as AgentModelStatus;
-    expect(modelControlsAvailable({ listModels })).toBe(false);
+  it('writes and reads the published logical model binding examples', async () => {
+    const bootstrap = await connectContractMock({ scenario: 'success', cases: {
+      'agent.model.configure': 'logical-selection', 'agent.model.status': 'logical-bound',
+    } });
+    const { readMember, configureMember } = createAgentPorts(bootstrap.connection).model;
+    expect(readMember).toBeDefined();
+    expect(configureMember).toBeDefined();
+    const target = { name: 'worker', member: 'member-example', operationId: 'configure-example' };
+    const selection = { harness: 'pi', mode: 'headless', model: 'group/work' } as const;
+    const result = await configureMember!({ ...target, expectedBindingRevision: 0, expectedCellRevision: 1, configuration: selection });
+    expect(result).toMatchObject({
+      member: target.member, binding: { bindingRevision: 1, configuration: { ...selection, schemaVersion: 2 } },
+      operation: { operationId: target.operationId, phase: 'finalized' }, cell: { revision: 2, intentMatches: true },
+    });
+    const stored = await readMember!(target);
+    expect(stored.binding).toEqual(result.binding);
+    expect(stored.operation).toEqual(result.operation);
+  });
+
+  it('reads an older Pi connection binding from the published bound example', async () => {
+    const bootstrap = await connectContractMock({ scenario: 'success', cases: { 'agent.model.status': 'bound' } });
+    const { readMember } = createAgentPorts(bootstrap.connection).model;
+    expect(readMember).toBeDefined();
+    const stored = await readMember!({ name: 'worker', member: 'member-example', operationId: 'configure-example' });
+    expect(stored.binding?.configuration).toMatchObject({ authKind: 'connection', harness: 'pi', mode: 'headless', model: 'hy4-flash' });
+    expect(modelBindingStateOf(stored)).toMatchObject({ kind: 'configured', configuration: { harness: 'pi', mode: 'headless', model: 'hy4-flash' } });
+  });
+
+  it('needs status and configure capabilities with no model catalog', () => {
+    const readMember = async () => status();
+    const configureMember = async () => status();
+    expect(modelControlsAvailable({ readMember })).toBe(false);
     expect(modelControlsAvailable({ configureMember })).toBe(false);
-    expect(modelControlsAvailable({ listModels, configureMember })).toBe(true);
+    expect(modelControlsAvailable({ readMember, configureMember })).toBe(true);
+  });
+});
+
+describe('modelConfigureRequest', () => {
+  const pi = { harness: 'pi', mode: 'interactive', model: '  gateway/model  ' } as const;
+
+  it('uses both observed revisions and preserves the ID text apart from surrounding whitespace', () => {
+    expect(modelConfigureRequest('a.1', 'worker', 'op', status(), pi)).toEqual({
+      name: 'a.1', member: 'worker', operationId: 'op', expectedBindingRevision: 3, expectedCellRevision: 7,
+      configuration: { harness: 'pi', mode: 'interactive', model: 'gateway/model' },
+    });
+  });
+
+  it('uses revision zero for an unbound member and refuses missing revisions or blank IDs', () => {
+    expect(modelConfigureRequest('a.1', 'worker', 'op', status({ binding: null }), pi)?.expectedBindingRevision).toBe(0);
+    expect(modelConfigureRequest('a.1', 'worker', 'op', status({ cell: { revision: null, intentMatches: null } }), pi)).toBeNull();
+    expect(modelConfigureRequest('a.1', 'worker', 'op', status(), { ...pi, model: '  ' })).toBeNull();
+  });
+});
+
+describe('model configuration validation refusals', () => {
+  it.each([
+    ['TARGET_NOT_FOUND', 'model-not-found', '目录里没有这个模型 ID。'],
+    ['SERVICE_UNAVAILABLE', 'gateway-unavailable', '暂时无法读取模型目录，请稍后重试。'],
+    ['MODEL_CONFIGURATION_INVALID', 'invalid-selection', '模型 ID 无效。Jev 请使用实例限定 ID，例如 typesafe/jev-latest。'],
+    ['SERVICE_UNAVAILABLE', 'gateway-refused', '网关拒绝了模型设置。（网关状态 403）'],
+    ['INVALID_ARGUMENT', '', '请填写 harness、运行方式和模型 ID。'],
+  ])('distinguishes %s / %s', (code, reason, text) => {
+    const error = new AgentRequestError(code, 'raw gateway message', 'dispatched', { phase: 'validate', reason, gatewayStatus: 403 });
+    expect(modelBindingStatusText(modelBindingFailureOf(error))).toBe(text);
+  });
+
+  it('requires readback when the daemon cannot observe the cell outcome', () => {
+    const error = new AgentRequestError('MODEL_CONFIGURATION_INCOMPLETE', 'unknown', 'dispatched', { phase: 'bind', reason: 'cell-outcome-unknown' });
+    expect(modelBindingFailureOf(error)).toMatchObject({ kind: 'failed', sameOperation: true });
   });
 });

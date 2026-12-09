@@ -7,7 +7,9 @@
  * - One store per daemon client: a new client (another account or home) never sees the previous client's drafts.
  */
 import type { AgentEditTab } from '../../../../state/routes';
+import type { AgentModelConfigureRequest } from '../api/model-binding';
 import type { CellDocument, CellDraft } from './cell-draft';
+import type { ModelEdits } from './model/publication';
 
 export type DraftKey = 'create' | `agent:${string}`;
 
@@ -16,6 +18,8 @@ export interface AgentEditDraft {
   readonly draft: CellDraft;
   readonly displayName: string;
   readonly pendingRename?: string;
+  readonly modelEdits?: ModelEdits;
+  readonly pendingModel?: AgentModelConfigureRequest;
   readonly overlaps?: readonly string[];
   readonly cwd: string;
   readonly startAfterCreate: boolean;

@@ -40,6 +40,7 @@ export interface DiffExtra {
   readonly look?: readonly [MobeLook, MobeLook];
   readonly image?: 'uploaded' | 'removed';
   readonly cwd?: readonly [string, string];
+  readonly models?: readonly DiffLine[];
 }
 
 export interface DiffNames {
@@ -145,7 +146,7 @@ export function diffGroups(
   const before = base ? draftFromCell(base) : { members: [], entry: null, connections: null, responsibility: null };
   const bySection: Readonly<Record<AgentEditTab, DiffLine[]>> = {
     basics: basicsLines(before, draft, extra),
-    members: memberLines(before, draft, names),
+    members: [...memberLines(before, draft, names), ...(extra.models ?? [])],
     flow: flowLines(before, draft),
     run: extra.cwd && extra.cwd[0] !== extra.cwd[1]
       ? [{ label: '工作目录', value: `${text(extra.cwd[0])} → ${text(extra.cwd[1])}` }]

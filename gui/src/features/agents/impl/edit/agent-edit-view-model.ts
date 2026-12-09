@@ -32,7 +32,9 @@ import {
   type ConnectionDraft,
   type ConnectionTrigger,
 } from './cell-draft';
+import type { AgentModelConfiguration, AgentModelMode } from '../api/model-binding';
 import { connectionSummary, diffGroups, type DiffExtra, type DiffGroup } from './cell-diff';
+import type { ModelEdits } from './model/publication';
 
 export type AgentEditMode = { readonly kind: 'create' } | { readonly kind: 'edit'; readonly agentId: string; readonly tab?: AgentEditTab };
 export type CellSnapshot = NonNullable<AgentCellGetResult['snapshot']>;
@@ -94,11 +96,6 @@ export interface ConnectionRow {
   readonly label: string;
 }
 
-export interface ModelOption {
-  readonly id: string;
-  readonly label: string;
-}
-
 export interface AdapterCandidate {
   readonly adapterId: string;
   readonly name: string;
@@ -116,7 +113,9 @@ export type AgentEditEditor =
       readonly ref: string;
       readonly harness: string | null;
       readonly model: string | null;
-      readonly models: readonly ModelOption[] | null;
+      readonly mode: AgentModelMode;
+      readonly modelSaveBlocked: string | null;
+      readonly activeModel: AgentModelConfiguration | null;
       readonly allow: number;
       readonly deny: number;
       readonly runtime: HarnessRuntime;
@@ -193,6 +192,7 @@ export interface AgentEditViewModel {
   readonly publish: AgentEditPublish;
   readonly creating: boolean;
   readonly dirty: boolean;
+  readonly modelSaveBlocked: string | null;
 }
 
 export interface AgentEditActions {
@@ -205,6 +205,7 @@ export interface AgentEditActions {
   readonly onOpenMember?: (ref: string) => void;
   readonly onSetHarnessKind?: (ref: string, kind: string) => void;
   readonly onSetModel?: (ref: string, model: string) => void;
+  readonly onSetModelMode?: (ref: string, mode: AgentModelMode) => void;
   readonly onSetAdapter?: (ref: string, adapterId: string) => void;
   readonly onSetRoute?: (ref: string, route: string | null) => void;
   readonly onRemoveMember?: (ref: string) => void;
@@ -258,7 +259,13 @@ export interface AgentEditSource {
   readonly review: boolean;
   readonly publish: AgentEditPublish;
   readonly creating?: boolean;
-  readonly models?: readonly ModelOption[] | null;
+  readonly modelEdits?: ModelEdits;
+  readonly modelEditor?: {
+    readonly selection: AgentModelConfiguration | null;
+    readonly active: AgentModelConfiguration | null;
+    readonly saveBlocked: string | null;
+  };
+  readonly modelSaveBlocked?: string | null;
 }
 
 function stringField(data: Readonly<Record<string, unknown>> | null, key: string): string | null {
@@ -375,9 +382,11 @@ function editorOf(source: AgentEditSource, harness: readonly HarnessMemberRow[])
   return {
     kind: 'harness',
     ref: member.ref,
-    harness: stringField(member.data, 'kind'),
-    model: stringField(member.data, 'model'),
-    models: source.models ?? null,
+    harness: source.modelEditor?.selection?.harness ?? stringField(member.data, 'kind'),
+    model: source.modelEditor?.selection?.model ?? stringField(member.data, 'model'),
+    mode: source.modelEditor?.selection?.mode ?? 'headless',
+    activeModel: source.modelEditor?.active ?? null,
+    modelSaveBlocked: source.modelEditor?.saveBlocked ?? null,
     allow: ruleCount(member.data, 'allow'),
     deny: ruleCount(member.data, 'deny'),
     runtime: row?.runtime ?? 'uncreated',
@@ -404,6 +413,10 @@ function diffExtra(source: AgentEditSource): DiffExtra {
     look: baseLook !== null && source.look !== null ? [baseLook, source.look] : undefined,
     image: source.imageChange,
     cwd: create ? ['', source.cwd.trim()] : undefined,
+    models: Object.entries(source.modelEdits ?? {}).flatMap(([ref, selection]) => selection ? [{
+      label: `成员 ${ref} 的模型`,
+      value: `${harnessKindLabel(selection.harness)} · ${selection.mode} · ${selection.model.trim() || '未填写'}`,
+    }] : []),
   };
 }
 
@@ -485,6 +498,7 @@ export function buildAgentEditViewModel(source: AgentEditSource): AgentEditViewM
     review,
     publish: source.publish,
     creating: source.creating ?? false,
+    modelSaveBlocked: source.modelSaveBlocked ?? null,
     dirty: review === null ? !draftIsEmpty(source) : review.kind === 'diff',
   };
 }

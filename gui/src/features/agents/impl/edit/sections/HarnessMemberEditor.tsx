@@ -1,12 +1,11 @@
 /**
  * Decision record (GUI rework P2, 2026-12-09; P2-plan §1.2, §3.4, §4.1-2):
  * - One harness member in a dialog: harness, model, and a read-only runtime block (state and allow / deny counts).
- * - The harness picker appears only when the controller backs it; the model is a picker only when the model binding
- *   port gives options, otherwise the current value is shown read-only. The prototype's 「服务商默认」 is gone.
+ * - The binding ports enable the model ID input and the fixed harness and mode selections.
  * - Permission rules are shown, never edited. The owner's user agent cannot remove or change its harness members.
  */
 import { useId } from 'react';
-import { Dialog, Select, type DialogAction } from '../../../../../components/primitives';
+import { Dialog, Field, Notice, Select, type DialogAction } from '../../../../../components/primitives';
 import {
   HARNESS_KINDS,
   RUNTIME_LABEL,
@@ -15,12 +14,15 @@ import {
   type AgentEditEditor,
 } from '../agent-edit-view-model';
 
+const HEADLESS_MODE = { value: 'headless', label: 'headless' };
+const MODEL_MODES = [HEADLESS_MODE, { value: 'interactive', label: 'interactive' }];
+
 type HarnessEditor = Extract<AgentEditEditor, { kind: 'harness' }>;
 
 export interface HarnessMemberEditorProps {
   readonly editor: HarnessEditor;
   readonly readOnlyStructure: boolean;
-  readonly actions: Pick<AgentEditActions, 'onSetHarnessKind' | 'onSetModel' | 'onRemoveMember' | 'onCloseEditor'>;
+  readonly actions: Pick<AgentEditActions, 'onSetHarnessKind' | 'onSetModel' | 'onSetModelMode' | 'onRemoveMember' | 'onCloseEditor'>;
 }
 
 function ruleText(allow: number, deny: number): string {
@@ -32,6 +34,8 @@ export function HarnessMemberEditor({ editor, readOnlyStructure, actions }: Harn
   const id = useId();
   const setKind = readOnlyStructure ? undefined : actions.onSetHarnessKind;
   const setModel = readOnlyStructure ? undefined : actions.onSetModel;
+  const setMode = readOnlyStructure ? undefined : actions.onSetModelMode;
+  const harness = HARNESS_KINDS.find((item) => item.id === editor.harness)?.id ?? '';
   const remove = readOnlyStructure ? undefined : actions.onRemoveMember;
   const dialogActions: DialogAction[] = [
     ...(remove ? [{ label: '移除成员', variant: 'danger' as const, onClick: () => remove(editor.ref) }] : []),
@@ -50,24 +54,51 @@ export function HarnessMemberEditor({ editor, readOnlyStructure, actions }: Harn
         {setKind ? (
           <Select
             id={`${id}-kind`}
-            value={editor.harness ?? ''}
-            options={[{ value: '', label: harnessKindLabel(null) }, ...HARNESS_KINDS.map((item) => ({ value: item.id, label: item.label }))]}
+            value={harness}
+            options={[
+              ...(harness === '' ? [{ value: '', label: '选择 harness', disabled: true }] : []),
+              ...HARNESS_KINDS.map((item) => ({ value: item.id, label: item.label })),
+            ]}
             onValueChange={(value) => setKind(editor.ref, value)}
           />
         ) : (
           <output id={`${id}-kind`} className="agent-edit__value">{harnessKindLabel(editor.harness)}</output>
         )}
-        <label className="agent-edit__label" htmlFor={`${id}-model`}>模型</label>
-        {setModel && editor.models !== null ? (
-          <Select
-            id={`${id}-model`}
-            value={editor.model ?? ''}
-            options={editor.models.map((model) => ({ value: model.id, label: model.label }))}
-            onValueChange={(value) => setModel(editor.ref, value)}
-          />
+        {setMode ? (
+          <>
+            <label className="agent-edit__label" htmlFor={`${id}-mode`}>运行方式</label>
+            <Select
+              id={`${id}-mode`}
+              value={editor.mode}
+              options={harness === 'jev' ? [HEADLESS_MODE] : MODEL_MODES}
+              disabled={harness === ''}
+              onValueChange={(value) => {
+                if (value === 'headless' || value === 'interactive') setMode(editor.ref, value);
+              }}
+            />
+          </>
+        ) : null}
+        {setModel ? (
+          <Field label="模型 ID" htmlFor={`${id}-model`} required>
+            <input
+              id={`${id}-model`}
+              type="text"
+              value={editor.model ?? ''}
+              autoComplete="off"
+              disabled={harness === ''}
+              onChange={(event) => setModel(editor.ref, event.target.value)}
+            />
+          </Field>
         ) : (
-          <output id={`${id}-model`} className="agent-edit__value">{editor.model ?? '未选模型'}</output>
+          <>
+            <label className="agent-edit__label" htmlFor={`${id}-model`}>模型</label>
+            <output id={`${id}-model`} className="agent-edit__value">{editor.model ?? '未选模型'}</output>
+          </>
         )}
+        {editor.activeModel && setModel ? (
+          <p className="agent-edit__note">{`当前绑定 · ${harnessKindLabel(editor.activeModel.harness)} · ${editor.activeModel.mode} · ${editor.activeModel.model}`}</p>
+        ) : null}
+        {editor.modelSaveBlocked ? <Notice tone="warning" role="status">{editor.modelSaveBlocked}</Notice> : null}
         <dl className="agent-edit__facts">
           <div>
             <dt>状态</dt>

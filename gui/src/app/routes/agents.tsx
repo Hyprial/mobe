@@ -96,6 +96,7 @@ function useSharedInput(ctx: Ctx, ref: { readonly current: ShellApi }) {
   const deviceShown = usePageAvailable('device');
   return {
     ports: ctx.ports?.agents.edit,
+    modelPorts: ctx.ports?.agents.model,
     drafts: ctx.ports?.agents.drafts,
     ownerName: useOwnerName(ctx),
     ...(deviceShown ? { onOpenDevice: () => ref.current.navigate({ page: 'device', section: 'provider-keys' }) } : {}),

@@ -6,7 +6,7 @@
  */
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { ShellLayoutContext } from '../../../../src/components/shell';
 import { AgentEditView } from '../../../../src/features/agents/impl/edit/AgentEditView';
@@ -99,6 +99,10 @@ function pageButtonNames(): string[] {
 }
 
 describe('AgentEditView', () => {
+  beforeAll(() => {
+    window.HTMLElement.prototype.scrollIntoView ??= () => {};
+  });
+
   it('shows the entry chooser with no selection when several harnesses have no valid entry', () => {
     const base = cell();
     inShell(<AgentEditView model={model({ tab: 'members', draft: { ...draftFromCell(base), entry: 'missing' } })} actions={actions()} />);
@@ -187,6 +191,41 @@ describe('AgentEditView', () => {
     fireEvent.click(screen.getByRole('button', { name: '发布' }));
     expect(onPublish).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('button', { name: '返回修改' })).toBeInTheDocument();
+  });
+
+  it('uses a text model ID field and shows the current binding while editing Jev', () => {
+    const onSetModel = vi.fn();
+    const onSetModelMode = vi.fn();
+    inShell(<AgentEditView model={model({
+      tab: 'members',
+      editor: { kind: 'member', ref: 'lead' },
+      modelEditor: {
+        selection: { harness: 'jev', mode: 'headless', model: '' },
+        active: { harness: 'pi', mode: 'interactive', model: 'group/previous' },
+        saveBlocked: null,
+      },
+    })} actions={actions({ onSetHarnessKind: vi.fn(), onSetModel, onSetModelMode })} />);
+    const dialog = within(screen.getByRole('dialog', { name: 'harness 成员 lead' }));
+    fireEvent.change(dialog.getByRole('textbox', { name: '模型 ID' }), { target: { value: '  typesafe/jev-latest  ' } });
+    expect(onSetModel).toHaveBeenCalledWith('lead', '  typesafe/jev-latest  ');
+    expect(dialog.getByText('当前绑定 · Pi · interactive · group/previous')).toBeInTheDocument();
+    fireEvent.keyDown(dialog.getByRole('combobox', { name: '运行方式' }), { key: 'Enter' });
+    expect(screen.getByRole('option', { name: 'headless' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'interactive' })).toBeNull();
+  });
+
+  it('disables the publish button and explains an unavailable Cell', () => {
+    const onPublish = vi.fn();
+    inShell(<AgentEditView model={model({
+      review: true,
+      modelEdits: { lead: { harness: 'pi', mode: 'headless', model: 'group/work' } },
+      modelSaveBlocked: 'Cell 尚未就绪',
+    })} actions={actions({ onPublish })} />);
+    expect(screen.getByRole('status')).toHaveTextContent('Cell 尚未就绪');
+    const button = screen.getByRole('button', { name: '发布' });
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(onPublish).not.toHaveBeenCalled();
   });
 
   it('says there is nothing to publish without a button named 返回', () => {

@@ -19,6 +19,7 @@ export const AGENTS_CLIENT_METHODS = [
   'agent.destroy', 'agent.destroy.preview',
   'agent.list', 'agent.create', 'agent.start', 'agent.stop', 'agent.rename',
   'agent.cell.get', 'agent.cell.update', 'agent.library.list',
+  'agent.model.status', 'agent.model.configure',
   'agent.secret.list', 'agent.provider.default',
   'agent.secret.grant', 'agent.secret.revoke',
   'agent.provider.login', 'agent.provider.logout', 'agent.home-census',

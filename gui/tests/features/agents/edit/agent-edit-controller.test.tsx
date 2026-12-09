@@ -11,6 +11,7 @@ import type { AgentCellGetResult } from '../../../../src/client/generated/types'
 import { agentsModule } from '../../../../src/app/routes/agents';
 import { connectContractMock } from '../../../../src/dev/contract-mock/index';
 import { AgentRequestError } from '../../../../src/features/agents/impl/api/agent-writes';
+import type { AgentModelConfigureRequest, AgentModelStatus } from '../../../../src/features/agents/impl/api/model-binding';
 import { draftFromCell, setResponsibility, type CellDocument } from '../../../../src/features/agents/impl/edit/cell-draft';
 import { createAgentDraftStore, type AgentDraftStore } from '../../../../src/features/agents/impl/edit/draft-store';
 import {
@@ -130,6 +131,226 @@ describe('edit controller against the Contract Mock', () => {
     await waitFor(() => expect(shell.navigate).toHaveBeenCalledWith({ page: 'agent-edit', agentId: 'worker' }));
     expect(shell.toast).toHaveBeenCalledWith('已创建 Ops');
     expect(ports.drafts.get('agent:worker')).toBeUndefined();
+  });
+});
+
+describe('manual model edits', () => {
+  const unbound = {
+    agentId: 'a.lead', member: 'lead', binding: null, operation: null,
+    cell: { revision: 4, intentMatches: null }, cleanupPending: false,
+  } as const;
+
+  function receipt(request: AgentModelConfigureRequest, revision: number): AgentModelStatus {
+    const bindingRevision = request.expectedBindingRevision + 1;
+    return {
+      ...unbound,
+      member: request.member,
+      binding: { bindingRef: 'binding', bindingRevision, configuration: { ...request.configuration, schemaVersion: 2, intentDigest: 'digest' } },
+      cell: { revision, intentMatches: true },
+      operation: {
+        operationId: request.operationId, phase: 'finalized', expectedBindingRevision: request.expectedBindingRevision,
+        expectedCellRevision: request.expectedCellRevision, resultBindingRevision: bindingRevision,
+      },
+    };
+  }
+
+  it('sends the trimmed selection only at publish and keeps refused input over the committed cell', async () => {
+    const cellUpdate = vi.fn();
+    const readMember = vi.fn(async () => unbound);
+    const configureMember = vi.fn(async () => {
+      throw new AgentRequestError('TARGET_NOT_FOUND', 'raw error', 'dispatched', { reason: 'model-not-found' });
+    });
+    const { result, shell } = harness({ ports: { cellGet: async () => got(cellAt(4)), cellUpdate }, modelPorts: { readMember, configureMember } });
+    await waitFor(() => expect(result.current.model.status).toBe('ready'));
+    act(() => result.current.actions.onOpenMember?.('lead'));
+    await waitFor(() => expect(result.current.actions.onSetModel).toBeDefined());
+    act(() => result.current.actions.onSetModel?.('lead', '  group/missing  '));
+    expect(configureMember).not.toHaveBeenCalled();
+    act(() => result.current.actions.onReview?.());
+    expect(result.current.model.review?.kind).toBe('diff');
+    await act(async () => { result.current.actions.onPublish?.(); });
+    expect(configureMember).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      name: 'a.lead', member: 'lead', expectedBindingRevision: 0, expectedCellRevision: 4,
+      configuration: { harness: 'claude', mode: 'headless', model: 'group/missing' },
+    }));
+    expect(cellUpdate).not.toHaveBeenCalled();
+    expect(shell.toast).not.toHaveBeenCalled();
+    expect(shell.notify).toHaveBeenCalledWith({ tone: 'error', text: '目录里没有这个模型 ID。' });
+    expect(result.current.model.editor).toMatchObject({ kind: 'harness', model: '  group/missing  ' });
+  });
+
+  it.each([null, 0, -1, 1.5])('disables model publish when status reports cell revision %s', async (revision) => {
+    const cellUpdate = vi.fn();
+    const configureMember = vi.fn();
+    const readMember = vi.fn(async () => ({ ...unbound, cell: { ...unbound.cell, revision } }));
+    const { result, shell } = harness({ ports: { cellGet: async () => got(cellAt(4)), cellUpdate }, modelPorts: { readMember, configureMember } });
+    await waitFor(() => expect(result.current.model.status).toBe('ready'));
+    await act(async () => { result.current.actions.onOpenMember?.('lead'); });
+    expect(readMember).toHaveBeenCalledWith({ name: 'a.lead', member: 'lead' });
+    expect(result.current.model.editor).toMatchObject({ kind: 'harness', modelSaveBlocked: 'Cell 尚未就绪' });
+    act(() => result.current.actions.onSetModel?.('lead', 'group/work'));
+    act(() => result.current.actions.onReview?.());
+    expect(result.current.model.modelSaveBlocked).toBe('Cell 尚未就绪');
+    await act(async () => { result.current.actions.onPublish?.(); });
+    expect(configureMember).not.toHaveBeenCalled();
+    expect(cellUpdate).not.toHaveBeenCalled();
+    expect(shell.toast).not.toHaveBeenCalled();
+  });
+
+  it('stops if the Cell becomes unavailable between editor read and publish', async () => {
+    const readMember = vi.fn<() => Promise<AgentModelStatus>>()
+      .mockResolvedValueOnce(unbound)
+      .mockResolvedValue({ ...unbound, cell: { revision: null, intentMatches: null } });
+    const configureMember = vi.fn();
+    const { result, shell } = harness({ ports: { cellGet: async () => got(cellAt(4)), cellUpdate: vi.fn() }, modelPorts: { readMember, configureMember } });
+    await waitFor(() => expect(result.current.model.status).toBe('ready'));
+    await act(async () => { result.current.actions.onOpenMember?.('lead'); });
+    act(() => result.current.actions.onSetModel?.('lead', 'group/work'));
+    act(() => result.current.actions.onReview?.());
+    await act(async () => { result.current.actions.onPublish?.(); });
+    expect(configureMember).not.toHaveBeenCalled();
+    expect(result.current.model.editor).toMatchObject({ modelSaveBlocked: 'Cell 尚未就绪', model: 'group/work' });
+    expect(shell.notify).toHaveBeenCalledWith({ tone: 'warning', text: 'Cell 尚未就绪' });
+  });
+
+  it('does not configure if the editor closes while the publish status read is in flight', async () => {
+    let finishRead!: (status: AgentModelStatus) => void;
+    const readMember = vi.fn<() => Promise<AgentModelStatus>>()
+      .mockResolvedValueOnce(unbound)
+      .mockImplementationOnce(() => new Promise((resolve) => { finishRead = resolve; }));
+    const configureMember = vi.fn();
+    const { result, unmount, drafts } = harness({ ports: { cellGet: async () => got(cellAt(4)), cellUpdate: vi.fn() }, modelPorts: { readMember, configureMember } });
+    await waitFor(() => expect(result.current.model.status).toBe('ready'));
+    await act(async () => { result.current.actions.onOpenMember?.('lead'); });
+    act(() => result.current.actions.onSetModel?.('lead', 'group/work'));
+    act(() => result.current.actions.onReview?.());
+    act(() => result.current.actions.onPublish?.());
+    expect(readMember).toHaveBeenCalledTimes(2);
+    unmount();
+    await act(async () => { finishRead(unbound); });
+    expect(configureMember).not.toHaveBeenCalled();
+    expect(drafts.get('agent:a.lead')?.modelEdits?.lead?.model).toBe('group/work');
+    expect(drafts.get('agent:a.lead')?.pendingModel).toBeUndefined();
+  });
+
+  it('carries a refused model from create to edit without starting the Agent', async () => {
+    const create = vi.fn(async () => ({ agentId: 'a.lead', actor: 'lead' }));
+    const cellUpdate = vi.fn(async (): Promise<Awaited<ReturnType<NonNullable<AgentEditPorts['cellUpdate']>>>> => ({
+      ok: true, revision: 4, appliedRevision: 3, cellId: 'c.1', state: 'active',
+    }));
+    const start = vi.fn();
+    const readMember = vi.fn(async () => ({ ...unbound, member: 'harness' }));
+    const configureMember = vi.fn(async (_request: AgentModelConfigureRequest) => {
+      throw new AgentRequestError('TARGET_NOT_FOUND', 'raw error', 'dispatched', { reason: 'model-not-found' });
+    });
+    const { result, shell, drafts } = harness({
+      mode: { kind: 'create' },
+      ports: { create, cellGet: async () => got({ ...cellAt(3), members: [], params: {} }), cellUpdate, start },
+      modelPorts: { readMember, configureMember },
+    });
+    act(() => result.current.actions.onName?.('Ops'));
+    act(() => result.current.actions.onAddHarness?.());
+    await act(async () => { result.current.actions.onCreate?.(); });
+    expect(create).not.toHaveBeenCalled();
+    act(() => result.current.actions.onSetHarnessKind?.('harness', 'jev'));
+    act(() => result.current.actions.onSetModelMode?.('harness', 'interactive'));
+    act(() => result.current.actions.onSetModel?.('harness', '  typesafe/jev-latest  '));
+    await act(async () => {
+      result.current.actions.onCreate?.();
+      result.current.actions.onCreate?.();
+    });
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(cellUpdate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ members: [{ ref: 'harness', role: 'harness' }] }));
+    expect(cellUpdate.mock.calls).toHaveLength(1);
+    expect(configureMember).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      expectedCellRevision: 4, configuration: { harness: 'jev', mode: 'headless', model: 'typesafe/jev-latest' },
+    }));
+    expect(start).not.toHaveBeenCalled();
+    expect(shell.toast).not.toHaveBeenCalled();
+    expect(shell.navigate).toHaveBeenCalledWith({ page: 'agent-edit', agentId: 'a.lead' });
+    expect(drafts.get('agent:a.lead')).toMatchObject({
+      base: { revision: 4 }, modelEdits: { harness: { harness: 'jev', mode: 'headless', model: '  typesafe/jev-latest  ' } },
+    });
+  });
+
+  it('advances the cell CAS across confirmed writes and retains only the refused member draft', async () => {
+    let cell: CellDocument = { ...cellAt(4), members: [{ ref: 'lead', role: 'harness' }, { ref: 'reviewer', role: 'harness' }] };
+    const readMember = vi.fn(async ({ member }: { member: string }) => ({ ...unbound, member, cell: { ...unbound.cell, revision: cell.revision } }));
+    const configureMember = vi.fn(async (request: AgentModelConfigureRequest) => {
+      if (request.member === 'reviewer') throw new AgentRequestError('TARGET_NOT_FOUND', 'raw error', 'dispatched', { reason: 'model-not-found' });
+      cell = { ...cell, revision: cell.revision + 1, params: { 'cell.members': { lead: { kind: 'claude', model: request.configuration.model } } } };
+      return receipt(request, cell.revision);
+    });
+    const cellUpdate = vi.fn();
+    const { result, shell, drafts } = harness({ ports: { cellGet: async () => got(cell), cellUpdate }, modelPorts: { readMember, configureMember } });
+    await waitFor(() => expect(result.current.model.status).toBe('ready'));
+    await act(async () => { result.current.actions.onOpenMember?.('lead'); });
+    act(() => result.current.actions.onSetModel?.('lead', 'group/work'));
+    await act(async () => { result.current.actions.onOpenMember?.('reviewer'); });
+    act(() => result.current.actions.onSetHarnessKind?.('reviewer', 'pi'));
+    act(() => result.current.actions.onSetModel?.('reviewer', 'group/missing'));
+    act(() => result.current.actions.onReview?.());
+    await act(async () => { result.current.actions.onPublish?.(); });
+    expect(configureMember.mock.calls.map(([request]) => [request.member, request.expectedCellRevision])).toEqual([['lead', 4], ['reviewer', 5]]);
+    expect(cellUpdate).not.toHaveBeenCalled();
+    expect(shell.toast).not.toHaveBeenCalled();
+    expect(result.current.model.revision).toBe(5);
+    expect(drafts.get('agent:a.lead')?.modelEdits).toEqual({ reviewer: { harness: 'pi', mode: 'headless', model: 'group/missing' } });
+    expect(drafts.get('agent:a.lead')?.pendingModel).toBeUndefined();
+  });
+
+  it('reopens an unsettled model publish and confirms the original operation after readback', async () => {
+    let cell = cellAt(4);
+    let committed: AgentModelStatus | null = null;
+    const readMember = vi.fn(async ({ operationId }: { operationId?: string }) => operationId && committed ? committed : unbound);
+    const configureMember = vi.fn(async (request: AgentModelConfigureRequest) => {
+      cell = cellAt(5, { 'cell.members': { lead: { kind: 'claude', model: request.configuration.model } } });
+      committed = receipt(request, 5);
+      throw new AgentRequestError('TRANSPORT_FAILED', 'lost', 'unknown');
+    });
+    const input = { ports: { cellGet: async () => got(cell), cellUpdate: vi.fn() }, modelPorts: { readMember, configureMember } };
+    const initial = harness(input);
+    await waitFor(() => expect(initial.result.current.model.status).toBe('ready'));
+    await act(async () => { initial.result.current.actions.onOpenMember?.('lead'); });
+    act(() => initial.result.current.actions.onSetModel?.('lead', 'group/work'));
+    act(() => initial.result.current.actions.onReview?.());
+    await act(async () => { initial.result.current.actions.onPublish?.(); });
+    const [sent] = configureMember.mock.calls[0]!;
+    expect(initial.drafts.get('agent:a.lead')?.pendingModel?.operationId).toBe(sent.operationId);
+    initial.unmount();
+    const resumed = harness({ ...input, drafts: initial.drafts });
+    await waitFor(() => expect(resumed.result.current.model.publish.state).toBe('unknown'));
+    await act(async () => { resumed.result.current.actions.onRefresh(); });
+    expect(readMember).toHaveBeenLastCalledWith({ name: 'a.lead', member: 'lead', operationId: sent.operationId });
+    expect(configureMember).toHaveBeenCalledTimes(1);
+    expect(resumed.result.current.model.review).toBeNull();
+    expect(resumed.shell.toast).toHaveBeenCalledExactlyOnceWith('已发布 · cell 版本 r5');
+    expect(initial.drafts.get('agent:a.lead')?.pendingModel).toBeUndefined();
+  });
+
+  it('blocks a second write after unknown settlement and refreshes by operation ID', async () => {
+    const readMember = vi.fn(async () => unbound);
+    const configureMember = vi.fn(async (_request: AgentModelConfigureRequest) => {
+      throw new AgentRequestError('TRANSPORT_FAILED', 'lost', 'unknown');
+    });
+    const { result, shell } = harness({ ports: { cellGet: async () => got(cellAt(4)), cellUpdate: vi.fn() }, modelPorts: { readMember, configureMember } });
+    await waitFor(() => expect(result.current.model.status).toBe('ready'));
+    act(() => result.current.actions.onOpenMember?.('lead'));
+    await waitFor(() => expect(result.current.actions.onSetModel).toBeDefined());
+    act(() => result.current.actions.onSetModel?.('lead', 'group/work'));
+    act(() => result.current.actions.onReview?.());
+    await act(async () => {
+      result.current.actions.onPublish?.();
+      result.current.actions.onPublish?.();
+    });
+    expect(configureMember).toHaveBeenCalledTimes(1);
+    expect(result.current.model.publish.state).toBe('unknown');
+    const [sent] = configureMember.mock.calls[0]!;
+    await act(async () => { result.current.actions.onRefresh(); });
+    expect(readMember).toHaveBeenLastCalledWith({ name: 'a.lead', member: 'lead', operationId: sent.operationId });
+    expect(configureMember).toHaveBeenCalledTimes(1);
+    expect(result.current.model.publish.state).toBe('unknown');
+    expect(shell.toast).not.toHaveBeenCalled();
   });
 });
 
