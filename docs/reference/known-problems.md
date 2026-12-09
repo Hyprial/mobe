@@ -187,7 +187,7 @@
 | KP-210 | 双节点会话读取测试中，第二节点显式加入并推进一个扫描周期后，会话列表偶发为空 | 已修复（只改测试） |
 | KP-211 | POSIX 上只改 `HOME` 跑 pytest，服务单元保护检查仍会枚举宿主账号的服务目录 | 已用夹具 home 隔离，本机与托管 Windows 红绿通过，待晋级 |
 | KP-212 | `org.join` 不验证加入者的 OIDC 身份：加入证明的两端已实现，尚未接线；权威端比较的是自报的 owner | 已分期（Org Cell C 片接线，依赖 UID 邀请栈）；接线前只把邀请发给可信设备 |
-| KP-214 | 运行时守卫在 actor turn 内观测到 9 处阻塞等待（12 行），尚未做环分析 | 已入 only-out 基线（4 行经 owner override 补录），环分析排在 KP-213 修复之后 |
+| KP-214 | 运行时守卫在 actor turn 内观测到 9 处阻塞等待（12 行），尚未做环分析 | `EffectLane.close` 位点已修复（已从基线删除）；其余位点已入 only-out 基线（4 行经 owner override 补录），环分析排在 KP-213 修复之后 |
 | KP-215 | 本机离开停在 `orgfs-pending` 后，重新打开的离开对话框预览被判过期，GUI 无法续完离开 | 暂不修（读代码推出，未复现），排期待定 |
 | KP-216 | org join 重试用例偶发在重试之前就抛出 `not-a-member: supplier went offline` | 已修（(b) 产品修复；(a) 用例不再依赖真实时钟） |
 | KP-217 | actor turn 静态扫描解不出 `self.<attr>.method(...)` 这类经实例属性持有的端口调用，只经这类边可达的阻塞等待会漏报 | 已知限制，修法见正文；KP-213 门的运行时守卫部分兜底 |
@@ -2303,6 +2303,10 @@
 - 依据：kp213 审计 §2.5；守卫汇总报告（`actor_turn_waits.py aggregate`/`runtime`）；2026-12-07 裁定 `effects.py:340` 并入本条。
 - 决定：环分析排在 KP-213 修复之后。KP-213 修复会改变 org turn 内的等待（A1、A2、A5），先修再分析，避免分析对象随修复变化。分析后逐行决定修复或保留，并更新基线行与本条目。
 - 实测：上面的命中次数取自上述全量守卫运行。环分析未做（UNKNOWN）。
+- 进度（2026-12-09，`EffectLane.close` 位点已修复）：
+  - 新现象：gate `48252878346`（dev `799543a8d3`，`harness-runtime`，1 hit，1.16 ms）与 #489 gate `48194000449` 两次出现 `EffectLane.close`（`Thread.join`）；#518 的 `pytest(3)` 两次红（`orgfs-space-*-state`，`hits=3`）。
+  - 两类根因：(1) `dispatch-offers`：`src/mobe/core/domain/messaging/dispatch/runtime/offers.py` 的 `_receive` → `_EffectLanes.acknowledge` 在 worker lane 排空时直接调 `lane.close(0.05)`，在回合线程内 join；(2) `harness-runtime` / `orgfs-space-*-state` 等随机 actor：回合线程分配内存触发 GC，终结器（`__del__` / `weakref.finalize`）在回合线程上调用完整 `close()`/`close_effects()`，进而进入 `EffectLane.close` 等阻塞等待。
+  - 修法：(1) `EffectLane` 新增只发信号的 `stop()`（置 `_closed` 并唤醒，不 join），`close()` 保持原语义；`_EffectLanes.acknowledge` 改调 `lane.stop()` 并将退役 lane 移入 `_retired`，由回合外的 `_EffectLanes.close()` 统一 join；(2) 新增进程级终结器释放器 `src/mobe/core/engine/off_turn_release`（`release_off_turn`）：主线程就地同步执行以保留 `_fd_hygiene` 与 Windows 临时目录清理语义（native 与 reference 两种引擎的 actor 回合均不在主线程运行），非主线程经 `queue.SimpleQueue` 交由惰性启动的 daemon 线程顺序释放、异常记日志后继续处理、`os.register_at_fork` 重置子进程状态；将 `DaemonApplication` 的 3 处 `weakref.finalize` 以及 `FacadeEffects`、`BlobAuthority`、`OrgFsRuntime`、`OrgContextMesh`、`LarkAdapter` 的 `__del__` 统一经 `release_off_turn` 释放；(3) 从 `scripts/ci/actor-turn-waits-baseline.json` 删除 `dispatch-offers` / `EffectLane.close` 基线行。KP-214 其余位点状态不变。
 - 负责人：org-cell 线（t2dp 协调）。
 
 ## KP-215 本机离开停在 `orgfs-pending` 后，重新打开的离开对话框预览被判过期，GUI 无法续完离开
