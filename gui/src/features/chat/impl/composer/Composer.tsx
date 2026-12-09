@@ -1,0 +1,170 @@
+/**
+ * Decision record (GUI rework P1, 2026-12-09; P1-plan §1.1, §1.3, §1.4, §1.7, §1.8, layers A–B):
+ * - The floating input: a text area named 发消息 with the subject's placeholder, and a send button that appears
+ *   once there is text. Enter sends, Shift+Enter breaks the line, and nothing is sent while an input method is
+ *   composing.
+ * - The draft is the controller's; the composer only reports changes. A send in flight disables sending, so one
+ *   intent is one request. (layer G) While the model is `blocked` the send button carries `disabled`, and
+ *   Enter does not send either.
+ * - Attachments and voice are not drawn (P1-plan §1.4).
+ * - (layer B) With mention candidates (a group the reader can post to) an `@` where a word starts opens the
+ *   提及成员 list; while it is open ↑↓ move, Enter chooses instead of sending and Esc closes it until the next `@`.
+ *   Each opening asks for the members once (the controller reads them only the first time). Choosing reports the
+ *   new draft and the member.
+ * - (layer B) A quoted message shows above the input as 回复 <名> with its excerpt and 取消引用; quoting moves focus
+ *   to the input.
+ */
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { IconButton } from '../../../../components/primitives';
+import type { ChatComposerModel } from '../chat-view-model';
+import { MentionPopover } from './MentionPopover';
+import { filterMentionCandidates, insertMention, mentionQuery, type MentionCandidate } from './mention-model';
+
+export interface ComposerProps {
+  readonly model: ChatComposerModel;
+  readonly onDraftChange: (draft: string) => void;
+  readonly onSend?: (draft: string) => void;
+  readonly onMentionsNeeded?: () => void;
+  readonly onMention?: (memberId: string) => void;
+  readonly onCancelQuote?: () => void;
+}
+
+export function Composer({ model, onDraftChange, onSend, onMentionsNeeded, onMention, onCancelQuote }: ComposerProps) {
+  const composing = useRef(false);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const pendingCaret = useRef<number | null>(null);
+  const listId = useId();
+  const [caret, setCaret] = useState(model.draft.length);
+  const [dismissed, setDismissed] = useState<number | null>(null);
+  const [active, setActive] = useState(0);
+  const canSend = onSend !== undefined && !model.blocked && model.draft.trim().length > 0;
+
+  const candidates = model.mentionCandidates;
+  const query = candidates && onMention ? mentionQuery(model.draft, caret) : null;
+  const open = query !== null && query.start !== dismissed;
+  const items = open && candidates ? filterMentionCandidates(candidates.items, query.query) : [];
+  const activeIndex = items.length === 0 ? -1 : Math.min(active, items.length - 1);
+  const optionId = (index: number) => `${listId}-option-${index}`;
+
+  const needMembers = useRef(onMentionsNeeded);
+  needMembers.current = onMentionsNeeded;
+  useEffect(() => {
+    if (open) needMembers.current?.();
+  }, [open]);
+
+  useEffect(() => {
+    setActive(0);
+  }, [query?.start, query?.query]);
+
+  useEffect(() => {
+    if (dismissed !== null && query?.start !== dismissed) setDismissed(null);
+  }, [dismissed, query?.start]);
+
+  useEffect(() => {
+    if (model.quote) input.current?.focus();
+  }, [model.quote?.messageId]);
+
+  useLayoutEffect(() => {
+    const at = pendingCaret.current;
+    if (at === null || !input.current) return;
+    pendingCaret.current = null;
+    input.current.setSelectionRange(at, at);
+  });
+
+  function send(): void {
+    if (canSend && !composing.current) onSend(model.draft);
+  }
+
+  function choose(candidate: MentionCandidate): void {
+    if (!query) return;
+    const next = insertMention(model.draft, query, candidate.name);
+    pendingCaret.current = next.caret;
+    setCaret(next.caret);
+    onDraftChange(next.draft);
+    onMention?.(candidate.id);
+  }
+
+  function track(node: HTMLTextAreaElement): void {
+    setCaret(node.selectionStart ?? node.value.length);
+  }
+
+  return (
+    <form className="chat-composer-float" aria-label="发送消息" onSubmit={(event) => {
+      event.preventDefault();
+      send();
+    }}>
+      {model.quote && (
+        <div className="chat-quote-chip" role="group" aria-label={`回复 ${model.quote.authorName}`}>
+          <div className="chat-quote-chip__text">
+            <span className="chat-quote-chip__author">回复 {model.quote.authorName}</span>
+            <span className="chat-quote-chip__excerpt">{model.quote.excerpt}</span>
+          </div>
+          {onCancelQuote && <IconButton icon="x" label="取消引用" className="chat-quote-chip__cancel" onClick={onCancelQuote} />}
+        </div>
+      )}
+      {open && candidates && (
+        <MentionPopover
+          id={listId}
+          model={candidates}
+          items={items}
+          active={activeIndex}
+          optionId={optionId}
+          onChoose={choose}
+          onHover={setActive}
+          onRetry={onMentionsNeeded}
+        />
+      )}
+      <div className="chat-composer-float__row">
+        <textarea
+          ref={input}
+          className="chat-composer-float__input"
+          aria-label="发消息"
+          aria-autocomplete={candidates && onMention ? 'list' : undefined}
+          aria-controls={open ? listId : undefined}
+          aria-activedescendant={open && activeIndex >= 0 ? optionId(activeIndex) : undefined}
+          placeholder={model.placeholder}
+          rows={1}
+          value={model.draft}
+          onChange={(event) => {
+            track(event.currentTarget);
+            onDraftChange(event.currentTarget.value);
+          }}
+          onSelect={(event) => track(event.currentTarget)}
+          onCompositionStart={() => { composing.current = true; }}
+          onCompositionEnd={() => { composing.current = false; }}
+          onKeyDown={(event) => {
+            const imeBusy = composing.current || event.nativeEvent.isComposing || event.keyCode === 229;
+            if (open && !imeBusy) {
+              if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                if (items.length === 0) return;
+                event.preventDefault();
+                const step = event.key === 'ArrowDown' ? 1 : -1;
+                setActive((activeIndex + step + items.length) % items.length);
+                return;
+              }
+              if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                setDismissed(query.start);
+                return;
+              }
+              if (event.key === 'Enter' && !event.shiftKey && activeIndex >= 0) {
+                event.preventDefault();
+                const chosen = items[activeIndex];
+                if (chosen) choose(chosen);
+                return;
+              }
+            }
+            if (event.key !== 'Enter' || event.shiftKey || imeBusy) return;
+            event.preventDefault();
+            send();
+          }}
+        />
+        {model.draft.trim().length > 0 && onSend && (
+          <IconButton icon="paper-plane-tilt" label={model.sending ? '发送中' : '发送'} className="chat-composer-float__send"
+            disabled={model.blocked} onClick={send} />
+        )}
+      </div>
+    </form>
+  );
+}

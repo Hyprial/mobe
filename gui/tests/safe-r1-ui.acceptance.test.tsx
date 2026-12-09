@@ -67,8 +67,9 @@ describe('safe R1 product surface', () => {
     expect(productSurface()).not.toHaveTextContent('可用 Agent');
     expect(productSurface()).not.toHaveTextContent('可用状态');
     expect(productSurface()).not.toHaveTextContent('下午好，佳佳。有什么需要处理的？');
-    expect(await screen.findByText('尚未连接，可以先保存草稿。')).toBeInTheDocument();
-    expect(screen.getByRole('note')).toHaveTextContent('需要连接模型服务');
+    expect(await screen.findByText('当前连接不能读取对话。')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: '发消息' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: '消息' })).not.toBeInTheDocument();
   });
 
   it('keeps the development data-source notice outside the product frame', () => {

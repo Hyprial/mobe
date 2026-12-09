@@ -3,9 +3,8 @@
  * - Shared Playwright browser launcher (`launchBrowser`), HTTP `probe`,
  *   chat layout capture (`captureChatLayout`), ordinary App navigation checks
  *   (`runBrowser`), and developer-tools / API-docs checks (`runDevToolsBrowser`).
- * - `runBrowser` verifies that the daemon empty directory renders `群聊` with
- *   zero `[data-target-id]` items, Contract Mock `success` renders the worker
- *   chat history, and the launch grant is single-use (`409 LAUNCH_GRANT_USED`).
+ * - `runBrowser` verifies the empty recent conversation list, the Contract Mock worker chat history, and
+ *   single use of the launch grant (`409 LAUNCH_GRANT_USED`).
  * - `runDevToolsBrowser` observes the full browser context (covering both the
  *   main tab and the second `/docs` tab) to assert no `Authorization` header
  *   and no bearer leakage.
@@ -69,17 +68,31 @@ export async function openChatPage(page) {
   await SHELL_PAGE(page, 'chat').waitFor();
 }
 
+export const chatPage = page => page.locator('section[data-page="chat"]');
+
+export const recentConversation = (page, id) => page.getByRole('navigation', { name: '最近对话' })
+  .locator(`[data-conversation-id="${id}"]`).getByRole('button');
+
+export async function openTargetChat(page, name) {
+  await openContacts(page);
+  const main = page.getByRole('main');
+  const breadcrumb = main.getByRole('link', { name: 'Agent', exact: true });
+  if (await breadcrumb.count()) await breadcrumb.first().click();
+  await main.getByText(name, { exact: true }).first().click();
+  await main.getByRole('button', { name: '开始对话', exact: true }).click();
+  await chatPage(page).getByRole('heading', { name, exact: true }).waitFor();
+}
+
 export async function probe(origin, path) {
   const response = await fetch(`${origin}${path}`, { redirect: 'manual' });
   return { status: response.status, body: await response.text() };
 }
 
 export async function captureChatLayout(page, name) {
-  const layout = page.getByTestId('chat-layout');
+  const layout = chatPage(page);
   await layout.waitFor();
-  await page.getByRole('heading', { name: '聊天对象' }).waitFor();
   await delay(300);
-  const chatText = await page.locator('[data-page="chat"]').innerText();
+  const chatText = await layout.innerText();
   assert.equal(chatText.includes('READ_FAILED'), false);
   assert.equal(chatText.includes('历史会话目录读取失败'), false);
   const focus = await page.evaluate(() => {
@@ -156,23 +169,13 @@ export async function runBrowser(handoffPath, launchUrl, origin, secrets = [], d
     }
     let chatState;
     if (driver === 'contract-mock' && scenario === 'success') {
-      await page.getByRole('button', { name: /worker/ }).click();
-      await page.getByText('hello', { exact: true }).waitFor();
+      await recentConversation(page, 'c.defaultconversationaaaaaaa').click();
+      await chatPage(page).getByText('hello', { exact: true }).waitFor();
       chatState = 'selectable-history';
-    } else if (driver === 'daemon') {
-      const targets = page.locator('aside[aria-label="聊天对象"]');
-      await targets.getByRole('group', { name: '群聊' }).waitFor();
-      assert.equal(
-        await targets.locator('[data-target-id]').count(),
-        0,
-        'the empty scenario must have zero selectable targets',
-      );
-      chatState = 'empty-directory';
     } else {
-      const emptyState = page.getByRole('status').filter({ hasText: '暂无聊天对象' });
-      await emptyState.first().waitFor();
-      assert.equal(await emptyState.count(), 1,
-        'the empty scenario must render exactly one explicit empty-directory state');
+      const sidebar = page.getByRole('navigation', { name: '侧栏', exact: true });
+      await sidebar.getByText('还没有对话', { exact: true }).waitFor();
+      assert.equal(await sidebar.locator('[data-conversation-id]').count(), 0);
       chatState = 'empty-directory';
     }
     await delay(500);

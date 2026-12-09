@@ -5,7 +5,6 @@ export {
   type ConnectedChatSnapshot,
   useConnectedChat,
 } from './impl/connected-chat';
-export { ConnectedChatSendPicker } from './impl/ConnectedChatSendPicker';
 export {
   type ConversationHead,
   type ConversationKind,
@@ -51,19 +50,11 @@ export {
   type GroupMembersMutationResult,
   type GroupRemoveMemberState,
 } from './impl/group/group-admin';
-export { GroupCreateDialog, type GroupCreateDialogProps } from './impl/group/GroupCreateDialog';
-export { GroupMembersPanel, type GroupMembersPanelProps } from './impl/group/GroupMembersPanel';
-export { GroupMentionPicker, type GroupMentionPickerProps } from './impl/group/GroupMentionPicker';
-export { MessageSessionsSection } from './impl/MessageSessionsSection';
-export { historyNotice } from './impl/history-progress';
+export { historyNotice, pollHistory } from './impl/history-progress';
 export {
   type SendDirectoryTarget,
   sendSessionsFromMessages,
 } from './impl/send-session-selection';
-export {
-  SingleAgentChatSend,
-  type SingleAgentChatSendTarget,
-} from './impl/SingleAgentChatSend';
 export {
   CHAT_SEND_ACCEPTED_NOTICE,
   CHAT_SEND_NO_RECOVERY_NOTICE,
