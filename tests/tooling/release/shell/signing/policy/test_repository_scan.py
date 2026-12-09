@@ -59,9 +59,10 @@ SECURITY = re.compile(r"(?<![\w.-])security\b[\"',\s]+(?:-[a-z]\b[\"',\s]+)*(" +
 CODESIGN_SHELL = re.compile(r"codesign\b[^\n]*?(?:--sign|\s-s)(?:=|\s+)(\"[^\"]*\"|'[^']*'|\S+)")
 CODESIGN_ARGV = re.compile(r"[\"']codesign[\"'][^\n]*[\"'](?:--sign|-s)[\"']\s*,\s*+(?![\"']-[\"'])")
 HASH_COMMENTS = {".sh", ".bash", ".py", ".yml", ".yaml", ".toml", ".ps1", ""}
-MAC_LABELS = {"release-macos-arm64", "macos-host"}
+MAC_LABELS = {"release-macos-arm64", "macos-host", "macos-signing"}
 
 EXEMPT = {
+    ".github/workflows/package-clients.yml": "owner 2026-12-09 S4a: desktop-macos-signed job unlocks/locks /Users/mobe-release-ci/signing.keychain-db and restores user search list; per-job boundaries enforced by test_signing_only_by_switch.py",
     "packaging/clients/sign_bundle.py": "the Developer ID signing tool: the one place that signs, notarizes, staples and assesses",
     "packaging/clients/signing/modes.py": "sign_bundle's --check-only / --verify-only (test signature, notary history, final checks)",
     "packaging/clients/signing/notary.py": "sign_bundle's notarization (submit, history poll for the id, wait, log)",

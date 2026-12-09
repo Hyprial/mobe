@@ -5,9 +5,11 @@ Decision record (owner 2026-12-09; docs/design/five-platform-packaging-workflow-
 - Keeps YAML in .github/workflows/package-clients.yml concise and lets the
   admit, per-platform manifest normalization, and combined SHA-256 verification
   logic be exercised directly in local dry runs without touching CI runners.
-- Enforces fail-closed candidate constraints: formal signing is rejected until
-  S4, Windows (S3) is tracked as a deferred platform, and every packaged file
-  is re-hashed and checked against sourceCommit before release.
+- Supports signing=candidate (all platforms ad-hoc / unsigned / local keystore)
+  and signing=formal (macOS Developer ID signed + notarized via S4a; remaining
+  platforms stay candidate until their S4 credentials arrive). Every packaged
+  file is re-hashed and checked against sourceCommit before release, and no
+  keychain or certificate file may enter an artifact directory.
 """
 
 from __future__ import annotations
@@ -27,8 +29,12 @@ from typing import Any
 KNOWN_PLATFORMS = ("macos", "windows", "linux", "android", "ios")
 ENABLED_PLATFORMS = frozenset({"macos", "linux", "android", "ios"})
 TRACKS = frozenset({"internal", "nightly", "stable"})
+SIGNING_MODES = frozenset({"candidate", "formal"})
 SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
 VERSION_RE = re.compile(r"^[0-9]+(?:\.[0-9]+)+$")
+FORBIDDEN_KEY_MATERIAL_SUFFIXES = frozenset(
+    {".p12", ".pfx", ".cer", ".der", ".p8", ".key", ".mobileprovision", ".provisionprofile", ".keychain", ".keychain-db"}
+)
 
 
 def _sha256_file(path: Path) -> str:
@@ -51,6 +57,16 @@ def _append_file(env_name: str, text: str) -> None:
             fh.write(text)
 
 
+def _assert_no_key_material(directory: Path) -> None:
+    leaked = sorted(
+        p.relative_to(directory).as_posix()
+        for p in directory.rglob("*")
+        if p.is_file() and p.suffix.lower() in FORBIDDEN_KEY_MATERIAL_SUFFIXES
+    )
+    if leaked:
+        sys.exit(f"refusing to package key or keychain files in {directory}: {leaked}")
+
+
 def cmd_admit(_args: argparse.Namespace) -> int:
     """Validate workflow inputs, source commit ancestry, and platform plan."""
 
@@ -70,9 +86,7 @@ def cmd_admit(_args: argparse.Namespace) -> int:
 
     if track not in TRACKS:
         sys.exit(f"unsupported track: {track!r}")
-    if signing == "formal":
-        sys.exit("signing=formal is reserved for S4 and is not enabled yet")
-    if signing != "candidate":
+    if signing not in SIGNING_MODES:
         sys.exit(f"unsupported signing mode: {signing!r}")
     if not SHA40_RE.fullmatch(source_sha):
         sys.exit(f"invalid 40-hex source commit SHA: {source_sha!r}")
@@ -104,6 +118,8 @@ def cmd_admit(_args: argparse.Namespace) -> int:
     version = base_version if track == "stable" else f"{base_version}+g{short_sha}"
 
     selected_set = set(selected)
+    run_macos_signed = signing == "formal" and "macos" in selected_set
+    run_macos_candidate = signing == "candidate" and "macos" in selected_set
     outputs = {
         "source_sha": source_sha,
         "short_sha": short_sha,
@@ -112,8 +128,9 @@ def cmd_admit(_args: argparse.Namespace) -> int:
         "track": track,
         "signing": signing,
         "platforms": ",".join(selected),
-        "run_wheels": "true" if ({"macos", "linux"} & selected_set) else "false",
+        "run_wheels": "true" if (run_macos_candidate or "linux" in selected_set) else "false",
         "run_macos": "true" if "macos" in selected_set else "false",
+        "run_macos_signed": "true" if run_macos_signed else "false",
         "run_windows": "true" if "windows" in selected_set else "false",
         "run_linux": "true" if "linux" in selected_set else "false",
         "run_android": "true" if "android" in selected_set else "false",
@@ -121,15 +138,20 @@ def cmd_admit(_args: argparse.Namespace) -> int:
     }
     _append_file("GITHUB_OUTPUT", "".join(f"{k}={v}\n" for k, v in outputs.items()))
 
+    signing_note = (
+        "formal for macOS (Developer ID + notarized); candidate for Linux/Android/iOS"
+        if signing == "formal"
+        else "candidate only (ad-hoc / unsigned / local keystore)"
+    )
     summary = "\n".join(
         [
             "### Client Packaging Plan",
             f"- Event: `{event_name}` (`{ref_name}`)",
             f"- Source commit: `{source_sha}` (`{short_sha}`)",
             f"- Track / version: `{track}` / `{version}`",
-            f"- Signing mode: `{signing}` (candidate only; formal signing reserved for S4)",
+            f"- Signing mode: `{signing}` ({signing_note})",
             f"- Requested platforms: `{','.join(selected)}`",
-            f"- Active in S2: `{','.join(active)}` (Windows = S3)",
+            f"- Active platforms: `{','.join(active)}` (Windows = S3)",
             "",
         ]
     )
@@ -165,10 +187,34 @@ def cmd_emit_wheel(args: argparse.Namespace) -> int:
     return 0
 
 
+def _parse_signed_build_info(build_info_path: Path) -> tuple[str, list[dict[str, str]]]:
+    text = build_info_path.read_text(encoding="utf-8")
+    team_matches = re.findall(r"^\s*team id:\s*([A-Z0-9]{10})\s*$", text, re.M)
+    if not team_matches:
+        sys.exit(f"missing 'team id:' line in {build_info_path}")
+    team_id = team_matches[0]
+    if any(t != team_id for t in team_matches):
+        sys.exit(f"inconsistent team id entries in {build_info_path}: {team_matches}")
+    submissions: list[dict[str, str]] = []
+    for match in re.finditer(r"^\s*(app|dmg):\s*([0-9a-f-]+)\s+(\S+)\s*$", text, re.M):
+        submissions.append({"label": match.group(1), "id": match.group(2), "status": match.group(3)})
+    return team_id, submissions
+
+
 def cmd_emit_macos(args: argparse.Namespace) -> int:
-    """Emit normalized manifest.json for a candidate macOS arm64 DMG output."""
+    """Emit normalized manifest.json for a candidate or Developer ID signed macOS arm64 DMG."""
 
     out_dir = Path(args.out_dir)
+    _assert_no_key_material(out_dir)
+    mode = (args.mode or os.environ.get("SIGNING_MODE") or "candidate").strip()
+    if mode not in SIGNING_MODES:
+        sys.exit(f"unsupported macOS emit signing mode: {mode!r}")
+
+    if (out_dir / "NOT-BUILT.txt").exists():
+        sys.exit(f"refusing to manifest failed build containing NOT-BUILT.txt in {out_dir}")
+    if (out_dir / "NOT-SIGNED.txt").exists():
+        sys.exit(f"refusing to manifest failed signed build containing NOT-SIGNED.txt in {out_dir}")
+
     dmgs = sorted(out_dir.glob("*.dmg"))
     if len(dmgs) != 1:
         sys.exit(f"expected exactly one .dmg in {out_dir}, found {[p.name for p in dmgs]}")
@@ -181,19 +227,84 @@ def cmd_emit_macos(args: argparse.Namespace) -> int:
         p.name for p in out_dir.glob("*.json")
         if p.name not in {"manifest.json", "runtime-manifest.json"}
     )
-    manifest = {
+
+    extra_fields: dict[str, Any] = {}
+    if mode == "formal":
+        if not dmg.name.endswith("-signed.dmg"):
+            sys.exit(f"formal macOS signing requires a *-signed.dmg artifact, found {dmg.name}")
+        build_info_path = out_dir / "BUILD-INFO.txt"
+        sign_bundle_path = out_dir / "sign-bundle.json"
+        if not build_info_path.is_file():
+            sys.exit(f"missing {build_info_path} for formal signed macOS output")
+        if not sign_bundle_path.is_file():
+            sys.exit(f"missing {sign_bundle_path} for formal signed macOS output")
+
+        info_team, info_submissions = _parse_signed_build_info(build_info_path)
+        sign_evidence = json.loads(sign_bundle_path.read_text(encoding="utf-8"))
+        if sign_evidence.get("verdict") != "PASS":
+            sys.exit(f"sign-bundle.json verdict is not PASS: {sign_evidence.get('verdict')!r}")
+
+        verify_signed_path = out_dir / "verify-signed.json"
+        if verify_signed_path.is_file():
+            verify_evidence = json.loads(verify_signed_path.read_text(encoding="utf-8"))
+            if verify_evidence.get("verdict") != "PASS":
+                sys.exit(f"verify-signed.json verdict is not PASS: {verify_evidence.get('verdict')!r}")
+
+        raw_notary = sign_evidence.get("notary") or []
+        submissions = [
+            {"label": str(item["label"]), "id": str(item["id"]), "status": str(item["status"])}
+            for item in raw_notary
+            if isinstance(item, dict) and item.get("label") and item.get("id") and item.get("status")
+        ]
+        if not submissions:
+            submissions = info_submissions
+        labels_accepted = {item["label"] for item in submissions if item["status"] == "Accepted"}
+        if not {"app", "dmg"} <= labels_accepted:
+            sys.exit(f"expected Accepted notary submissions for app and dmg, got {submissions}")
+        if info_submissions and {s["id"] for s in info_submissions} != {s["id"] for s in submissions}:
+            sys.exit("notary submission ids in BUILD-INFO.txt disagree with sign-bundle.json")
+
+        evidence_team = sign_evidence.get("team") or sign_evidence.get("teamId") or info_team
+        if evidence_team != info_team:
+            sys.exit(f"team id mismatch between BUILD-INFO.txt ({info_team}) and sign-bundle.json ({evidence_team})")
+        expected_team = (os.environ.get("EXPECTED_TEAM_ID") or "").strip()
+        if expected_team and info_team != expected_team:
+            sys.exit(f"signed team id {info_team!r} does not match expected {expected_team!r}")
+
+        signing_record: dict[str, Any] = {
+            "mode": "formal",
+            "method": "developer-id",
+            "teamId": info_team,
+            "notarized": True,
+            "stapled": True,
+            "notaryProfile": os.environ.get("NOTARY_PROFILE") or "mobe-notary",
+            "notarySubmissions": submissions,
+            "notarySubmissionIds": [item["id"] for item in submissions],
+            "distributable": "yes",
+        }
+        runner_scope = "macos-signing"
+        extra_fields["buildInfo"] = {
+            "filename": build_info_path.name,
+            "bytes": build_info_path.stat().st_size,
+            "sha256": _sha256_file(build_info_path),
+        }
+    else:
+        signing_record = {
+            "mode": "candidate",
+            "method": "ad-hoc",
+            "distributable": False,
+        }
+        runner_scope = "github-hosted-macos-15"
+
+    manifest: dict[str, Any] = {
         "platform": "macos",
         "arch": "arm64",
         "format": "dmg",
         "sourceCommit": os.environ["SOURCE_SHA"],
         "track": os.environ["MOBE_RELEASE_TRACK"],
         "version": os.environ["EXPECTED_VERSION"],
-        "runnerScope": "github-hosted-macos-15",
-        "signing": {
-            "mode": "candidate",
-            "method": "ad-hoc",
-            "distributable": False,
-        },
+        "runnerScope": runner_scope,
+        "signing": signing_record,
         "artifacts": [
             {
                 "filename": dmg.name,
@@ -208,6 +319,7 @@ def cmd_emit_macos(args: argparse.Namespace) -> int:
             "sha256": _sha256_file(runtime_manifest),
         },
         "evidenceFiles": evidence_files,
+        **extra_fields,
     }
     _write_json(out_dir / "manifest.json", manifest)
     return 0
@@ -401,6 +513,9 @@ def cmd_combine(args: argparse.Namespace) -> int:
 
     for platform_key, artifact_dir_name in expected_platforms:
         src_dir = artifacts_root / artifact_dir_name
+        if not src_dir.is_dir():
+            sys.exit(f"missing artifact directory for {platform_key}: {src_dir}")
+        _assert_no_key_material(src_dir)
         manifest_path = src_dir / "manifest.json"
         if not manifest_path.is_file():
             sys.exit(f"missing manifest for {platform_key}: {manifest_path}")
@@ -463,6 +578,19 @@ def cmd_combine(args: argparse.Namespace) -> int:
                 sys.exit(f"wheel file checksum mismatch: {wfile}")
             wheels_records.append(wm)
 
+    by_platform_signing = {k: v["signing"] for k, v in platform_records.items()}
+    formal_platforms = [k for k, s in by_platform_signing.items() if s.get("mode") == "formal"]
+    candidate_platforms = [k for k, s in by_platform_signing.items() if s.get("mode") != "formal"]
+    if formal_platforms and candidate_platforms:
+        notice = (
+            f"Mixed signing build — formally signed: {', '.join(formal_platforms)}; "
+            f"not formally signed (for testing only): {', '.join(candidate_platforms)}."
+        )
+    elif formal_platforms:
+        notice = f"Formally signed and notarized build ({', '.join(formal_platforms)})."
+    else:
+        notice = "Candidate build — not formally signed; for testing only (未正式签名，仅供测试)."
+
     combined = {
         "schemaVersion": 1,
         "sourceCommit": source_sha,
@@ -471,8 +599,11 @@ def cmd_combine(args: argparse.Namespace) -> int:
         "version": version,
         "signing": {
             "mode": signing,
-            "distributable": False,
-            "notice": "Candidate build — not formally signed; for testing only (未正式签名，仅供测试).",
+            "byPlatform": by_platform_signing,
+            "formalPlatforms": formal_platforms,
+            "candidatePlatforms": candidate_platforms,
+            "distributable": "yes" if (formal_platforms and not candidate_platforms) else False,
+            "notice": notice,
         },
         "requestedPlatforms": [p for p in os.environ.get("REQUESTED_PLATFORMS", "").split(",") if p],
         "builtPlatforms": list(platform_records.keys()),
@@ -499,17 +630,94 @@ def cmd_combine(args: argparse.Namespace) -> int:
         "### Combined Client Packaging Manifest",
         f"- Source commit: `{source_sha}` (`{short_sha}`)",
         f"- Track / version: `{track}` / `{version}`",
-        f"- Signing: `{signing}` — **未正式签名，仅供测试**",
+        f"- Signing: `{signing}` — {notice}",
         "",
-        "| Platform | File | Bytes | SHA-256 |",
-        "| --- | --- | ---: | --- |",
+        "| Platform | Signing | File | Bytes | SHA-256 |",
+        "| --- | --- | --- | ---: | --- |",
     ]
     for item in release_files:
+        s = item.get("signing") or {}
+        s_label = (
+            f"{s.get('mode', 'candidate')} ({s.get('method', 'unknown')}, team {s['teamId']})"
+            if s.get("teamId")
+            else f"{s.get('mode', 'candidate')} ({s.get('method', 'unknown')})"
+        )
         summary_lines.append(
-            f"| {item['platform']} ({item['arch']}) | `{item['filename']}` | {item['bytes']} | `{item['sha256']}` |"
+            f"| {item['platform']} ({item['arch']}) | {s_label} | `{item['filename']}` | {item['bytes']} | `{item['sha256']}` |"
         )
     summary_lines.append("")
     _append_file("GITHUB_STEP_SUMMARY", "\n".join(summary_lines))
+    return 0
+
+
+def cmd_render_release_notes(args: argparse.Namespace) -> int:
+    """Render per-platform GitHub Release notes from clients-manifest.json and SHA256SUMS."""
+
+    bundle_dir = Path(args.bundle_dir)
+    out_path = Path(args.output)
+    manifest = json.loads((bundle_dir / "clients-manifest.json").read_text(encoding="utf-8"))
+    sums_text = (bundle_dir / "SHA256SUMS").read_text(encoding="utf-8").strip()
+    signing = manifest.get("signing") or {}
+    formal_platforms = signing.get("formalPlatforms") or []
+    candidate_platforms = signing.get("candidatePlatforms") or []
+
+    if formal_platforms and candidate_platforms:
+        banner = (
+            "> **部分平台已正式签名（macOS 已 Developer ID 签名并公证），其余平台未正式签名，仅供测试。** / "
+            "**Mixed signing: macOS is Developer ID signed & notarized; all other platforms are unsigned/candidate builds for testing only.**"
+        )
+    elif formal_platforms:
+        banner = (
+            "> **macOS 安装包已完成 Developer ID 签名、公证与 staple（distributable: yes）。** / "
+            "**macOS package is Developer ID signed, notarized, and stapled.**"
+        )
+    else:
+        banner = (
+            "> **未正式签名，仅供测试** / "
+            "**Not formally signed — candidate build for testing only.**"
+        )
+
+    lines = [
+        banner,
+        "",
+        f"- Source commit: `{manifest['sourceCommit']}`",
+        f"- Track: `{manifest['track']}`",
+        f"- Version: `{manifest['version']}`",
+        f"- Requested signing mode: `{signing.get('mode', 'candidate')}`",
+        "- Deferred platforms: Windows x86-64 NSIS (S3)",
+        "",
+        "### Per-Platform Signing Status",
+        "",
+        "| Platform | Signing Status | Distributable | Artifacts |",
+        "| --- | --- | --- | --- |",
+    ]
+    for platform_key, info in (manifest.get("platforms") or {}).items():
+        s = info.get("signing") or {}
+        files_text = ", ".join(f"`{a['filename']}`" for a in info.get("artifacts") or [])
+        if s.get("mode") == "formal":
+            ids = ", ".join(s.get("notarySubmissionIds") or [])
+            status_text = (
+                f"Developer ID 已签名并公证 (Team ID `{s.get('teamId', 'unknown')}`, "
+                f"notary `{ids or 'recorded'}`)"
+            )
+            dist_text = str(s.get("distributable", "yes"))
+        else:
+            status_text = f"未正式签名，仅供测试 (`{s.get('method', 'candidate')}`)"
+            dist_text = "no"
+        lines.append(f"| {platform_key} ({info.get('arch', '')}) | {status_text} | {dist_text} | {files_text} |")
+
+    lines.extend(
+        [
+            "",
+            "### Checksums (`SHA256SUMS`)",
+            "",
+            "```",
+            sums_text,
+            "```",
+            "",
+        ]
+    )
+    out_path.write_text("\n".join(lines), encoding="utf-8")
     return 0
 
 
@@ -529,6 +737,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     macos_p = sub.add_parser("emit-macos")
     macos_p.add_argument("out_dir")
+    macos_p.add_argument("--mode", choices=("candidate", "formal"), default=None)
     macos_p.set_defaults(func=cmd_emit_macos)
 
     linux_p = sub.add_parser("emit-linux")
@@ -548,6 +757,11 @@ def build_parser() -> argparse.ArgumentParser:
     combine_p.add_argument("artifacts_root")
     combine_p.add_argument("bundle_dir")
     combine_p.set_defaults(func=cmd_combine)
+
+    notes_p = sub.add_parser("render-release-notes")
+    notes_p.add_argument("bundle_dir")
+    notes_p.add_argument("output")
+    notes_p.set_defaults(func=cmd_render_release_notes)
 
     return parser
 

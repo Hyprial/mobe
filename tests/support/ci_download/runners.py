@@ -27,7 +27,9 @@ runner check in ``github_gate_policy`` reads it from here, so the audit and
 the check cannot disagree about which labels are hosted. The Windows labels
 are ``windows-latest`` and ``windows-2025`` (both Windows Server 2025 x64)
 and ``windows-11-arm`` (Windows 11 Enterprise ARM64); none of the hosted
-labels is a container image or a runner registered by this repository.
+``macos-signing`` (2026-12-09, S4a) is the dedicated macOS Developer ID signing
+host runner; it is a host label (never in ``GITHUB_HOSTED_VM_LABELS``), so any
+``pull_request`` workflow naming it is rejected fail-closed.
 """
 
 import re
@@ -41,7 +43,7 @@ CONTAINER_RUNNER_LABELS = frozenset({"ubuntu-latest", "publish-github", "release
 # release-macos-arm64 is the darwin/arm64 host (run 56118). Neither has a
 # per-job default image, so both are host labels, not container labels.
 HOST_RUNNER_LABELS = frozenset(
-    {"macos-host", "ci-light", "release-linux-arm64", "release-macos-arm64", "lark-e2e"}
+    {"macos-host", "ci-light", "release-linux-arm64", "release-macos-arm64", "lark-e2e", "macos-signing"}
 )
 GITHUB_HOSTED_VM_LABELS = frozenset(
     {

@@ -1,4 +1,4 @@
-# Five-platform client packaging workflow (S2: macOS / Linux / Android / iOS + manifest + prerelease).
+# Five-platform client packaging workflow (S4a: macOS formal signing + Linux/Android/iOS candidates).
 #
 # Decision record (file header; no inline comments below per repository rule):
 # - Owner ruling 2026-12-09 (design: docs/design/five-platform-packaging-workflow-2026-12-09.md):
@@ -6,30 +6,20 @@
 #     Android arm64, and iOS arm64. No additional architectures are added.
 #   * Candidate packages are published automatically to GitHub Releases marked prerelease with a clear
 #     "not formally signed / for testing only" notice.
-#   * Formal signing credentials are not configured yet (KP-100 isolation kept): this workflow never
-#     references any signing credentials, never passes formal signing switches, and fails closed if
-#     inputs.signing == 'formal' is requested (reserved for S4).
+#   * S4a (macOS formal signing, communicator runner constraints 2026-12-09):
+#     - signing=formal switches macOS to desktop-macos-signed (Developer ID + notarization + stapling)
+#       running on the dedicated [macos-signing] runner (without self-hosted) under the approval-gated
+#       environment release-signing. Other platforms remain candidate builds until their credentials arrive.
+#     - Unlocks /Users/mobe-release-ci/signing.keychain-db via stdin using MACOS_SIGNING_KEYCHAIN_PASSWORD
+#       (scoped strictly to the unlock step's env), adds it to the user search list, verifies Team ID
+#       X477ZWLC8H, and always locks + restores the original user keychain search list on job exit.
 # - Triggers:
-#   * workflow_dispatch (inputs: sha, track, platforms, signing) restricted to refs/heads/dev, matching
-#     wheel-release.yml's dev-only dispatch discipline and gate_scope_policy.py's release grant rule.
-# - Jobs in S2:
-#   * admit: validates ref, commit ancestry in dev, platforms subset, and signing == 'candidate'.
-#   * wheels: reuses wheel-release.yml's native wheel build and smoke check (without modifying
-#     wheel-release.yml's workflow_dispatch-only gate). Builds darwin/arm64 and linux/amd64
-#     (manylinux2014); S3 adds windows/amd64.
-#   * desktop-macos: macos-15 running scripts/build/package-macos-shell.sh (ad-hoc candidate only).
-#   * desktop-linux: ubuntu-24.04 running scripts/build/package-linux-shell.sh with --wheel from
-#     wheels (AppImage + deb, bundled x86_64-unknown-linux-gnu PBS runtime, xvfb launch smokes).
-#   * desktop-windows: S3 placeholder disabled via if: false.
-#   * mobile-android: ubuntu-24.04 running scripts/build/package-android-apk.sh arm64 (local ephemeral
-#     keystore kept out of uploaded artifacts).
-#   * mobile-ios: macos-15 running scripts/build/package-ios-app.sh for simulator and device (ad-hoc).
-#   * manifest: aggregates per-platform manifests via scripts/build/client_packaging_manifest.py,
-#     verifies every artifact SHA-256 and sourceCommit, and emits clients-manifest.json + SHA256SUMS.
-#   * release: workflow_dispatch on refs/heads/dev only; requests contents: write solely for this job
-#     and creates or updates prerelease tag clients-<track>-<shortsha> via gh CLI.
+#   * workflow_dispatch only (inputs: sha, track, platforms, signing), restricted to refs/heads/dev,
+#     matching wheel-release.yml's dev-only dispatch discipline and gate_scope_policy.py.
+#     No pull_request or pull_request_target trigger may exist in this workflow.
 # - Security: all external actions pinned to full 40-char commit SHAs; top-level permissions are
-#   contents: read; no pull_request_target; no signing credentials.
+#   contents: read; only release requests contents: write; checkout uses persist-credentials: false;
+#   no caching or credential uploads in desktop-macos-signed.
 
 name: package-clients
 run-name: package-clients ${{ inputs.track }} ${{ inputs.sha || github.sha }} platforms=${{ inputs.platforms }} signing=${{ inputs.signing }}
@@ -55,7 +45,7 @@ on:
         default: all
       signing:
         type: choice
-        description: Signing mode (candidate = ad-hoc / local keystore; formal = reserved for S4)
+        description: Signing mode (candidate = ad-hoc / unsigned / local keystore; formal = Developer ID for macOS, candidate for others)
         options: [candidate, formal]
         required: true
         default: candidate
@@ -86,6 +76,7 @@ jobs:
       platforms: ${{ steps.plan.outputs.platforms }}
       run_wheels: ${{ steps.plan.outputs.run_wheels }}
       run_macos: ${{ steps.plan.outputs.run_macos }}
+      run_macos_signed: ${{ steps.plan.outputs.run_macos_signed }}
       run_windows: ${{ steps.plan.outputs.run_windows }}
       run_linux: ${{ steps.plan.outputs.run_linux }}
       run_android: ${{ steps.plan.outputs.run_android }}
@@ -214,7 +205,7 @@ jobs:
 
   desktop-macos:
     needs: [admit, wheels]
-    if: needs.admit.outputs.run_macos == 'true'
+    if: needs.admit.outputs.run_macos == 'true' && needs.admit.outputs.signing == 'candidate'
     runs-on: macos-15
     timeout-minutes: 90
     env:
@@ -266,7 +257,7 @@ jobs:
             --source-sha "$SOURCE_SHA" \
             --out "$RUNNER_TEMP/macos-out"
       - name: Emit normalized macOS manifest
-        run: uv run --no-project --python 3.12 python scripts/build/client_packaging_manifest.py emit-macos "$RUNNER_TEMP/macos-out"
+        run: uv run --no-project --python 3.12 python scripts/build/client_packaging_manifest.py emit-macos --mode candidate "$RUNNER_TEMP/macos-out"
       - name: Upload macOS candidate package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -284,6 +275,138 @@ jobs:
           path: ${{ runner.temp }}/macos-out/
           if-no-files-found: ignore
           retention-days: 7
+
+  desktop-macos-signed:
+    needs: admit
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev' && needs.admit.outputs.run_macos_signed == 'true' && needs.admit.outputs.signing == 'formal'
+    runs-on: [macos-signing]
+    environment: release-signing
+    timeout-minutes: 180
+    env:
+      SOURCE_SHA: ${{ needs.admit.outputs.source_sha }}
+      MOBE_RELEASE_TRACK: ${{ needs.admit.outputs.track }}
+      SIGNING_MODE: formal
+      EXPECTED_VERSION: ${{ needs.admit.outputs.version }}
+      EXPECTED_TEAM_ID: X477ZWLC8H
+      NOTARY_PROFILE: mobe-notary
+      SIGNING_KEYCHAIN: /Users/mobe-release-ci/signing.keychain-db
+      UV_PYTHON: "3.12"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.admit.outputs.source_sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: sidecar/mobe-tailcat/go.mod
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Select pinned Rust and Python toolchains
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup default "$RUSTUP_TOOLCHAIN"
+          uv python install 3.12
+          rustc -vV
+          cargo --version
+          go version
+          node --version
+          npm --version
+      - name: Record original user keychain search list
+        run: |
+          set -euo pipefail
+          test -f "$SIGNING_KEYCHAIN"
+          security list-keychains -d user | sed -E 's/^[[:space:]]*"(.*)"[[:space:]]*$/\1/' > "$RUNNER_TEMP/original-keychains.txt"
+          test -s "$RUNNER_TEMP/original-keychains.txt"
+      - name: Unlock signing keychain and add to user search list
+        env:
+          MACOS_SIGNING_KEYCHAIN_PASSWORD: ${{ secrets.MACOS_SIGNING_KEYCHAIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "${MACOS_SIGNING_KEYCHAIN_PASSWORD}"
+          escaped_pw="${MACOS_SIGNING_KEYCHAIN_PASSWORD//\\/\\\\}"
+          escaped_pw="${escaped_pw//\"/\\\"}"
+          escaped_kc="${SIGNING_KEYCHAIN//\\/\\\\}"
+          escaped_kc="${escaped_kc//\"/\\\"}"
+          if ! printf 'unlock-keychain -p "%s" "%s"\n' "${escaped_pw}" "${escaped_kc}" | security -i >/dev/null 2>&1; then
+            echo "failed to unlock signing keychain" >&2
+            exit 1
+          fi
+          existing=()
+          while IFS= read -r kc; do
+            if [[ -n "$kc" && "$kc" != "$SIGNING_KEYCHAIN" ]]; then
+              existing+=("$kc")
+            fi
+          done < "$RUNNER_TEMP/original-keychains.txt"
+          if [[ "${#existing[@]}" -gt 0 ]]; then
+            security list-keychains -d user -s "$SIGNING_KEYCHAIN" "${existing[@]}"
+          else
+            security list-keychains -d user -s "$SIGNING_KEYCHAIN"
+          fi
+      - name: Package, Developer ID sign and notarize macOS arm64 desktop shell
+        env:
+          MOBE_BUILD_SOURCE_REMOTE: ${{ github.server_url }}/${{ github.repository }}.git
+          CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_DEBUG: "true"
+        run: |
+          set -euo pipefail
+          bash scripts/build/package-macos-shell.sh \
+            --developer-id \
+            --discover-identity \
+            --notary-profile "$NOTARY_PROFILE" \
+            --source-sha "$SOURCE_SHA" \
+            --out "$RUNNER_TEMP/macos-out"
+      - name: Verify signed artifact Team ID matches X477ZWLC8H
+        run: |
+          set -euo pipefail
+          dmgs=("$RUNNER_TEMP"/macos-out/*_aarch64-signed.dmg)
+          test "${#dmgs[@]}" = 1
+          info="$(codesign -dvv "${dmgs[0]}" 2>&1)"
+          team="$(printf '%s\n' "$info" | sed -n 's/^TeamIdentifier=//p' | tail -n 1)"
+          echo "verified signed dmg TeamIdentifier=${team:-missing}"
+          test "$team" = "$EXPECTED_TEAM_ID"
+      - name: Emit normalized signed macOS manifest
+        run: uv run --no-project --python 3.12 python scripts/build/client_packaging_manifest.py emit-macos --mode formal "$RUNNER_TEMP/macos-out"
+      - name: Upload signed macOS package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: client-macos-arm64
+          path: ${{ runner.temp }}/macos-out/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - name: Upload signed macOS failure evidence
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        timeout-minutes: 5
+        with:
+          name: client-macos-arm64-failure-evidence
+          path: ${{ runner.temp }}/macos-out/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Lock signing keychain and restore user search list
+        if: always()
+        run: |
+          set -euo pipefail
+          security lock-keychain "$SIGNING_KEYCHAIN" || true
+          if [[ -s "$RUNNER_TEMP/original-keychains.txt" ]]; then
+            orig=()
+            while IFS= read -r kc; do
+              if [[ -n "$kc" ]]; then
+                orig+=("$kc")
+              fi
+            done < "$RUNNER_TEMP/original-keychains.txt"
+            if [[ "${#orig[@]}" -gt 0 ]]; then
+              security list-keychains -d user -s "${orig[@]}"
+            fi
+          fi
 
   desktop-windows:
     needs: [admit, wheels]
@@ -348,9 +471,8 @@ jobs:
       - name: Package Linux x86-64 desktop shell (AppImage + deb)
         run: |
           set -euo pipefail
-          if [[ "$SIGNING_MODE" != "candidate" ]]; then
-            echo "formal Linux signing is reserved for S4" >&2
-            exit 1
+          if [[ "$SIGNING_MODE" == "formal" ]]; then
+            echo "note: Linux stays candidate (unsigned); formal signing in S4a applies to macOS only"
           fi
           wheels=("$RUNNER_TEMP"/wheel-in/*manylinux_2_17_x86_64*.whl)
           test "${#wheels[@]}" = 1
@@ -418,9 +540,8 @@ jobs:
       - name: Package Android arm64 APK (candidate local keystore)
         run: |
           set -euo pipefail
-          if [[ "$SIGNING_MODE" != "candidate" ]]; then
-            echo "formal Android signing is reserved for S4" >&2
-            exit 1
+          if [[ "$SIGNING_MODE" == "formal" ]]; then
+            echo "note: Android stays candidate (local ephemeral keystore); formal Android signing is pending credentials"
           fi
           sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
           ndk_root="${ANDROID_NDK_ROOT:-${ANDROID_NDK_LATEST_HOME:-}}"
@@ -509,9 +630,8 @@ jobs:
       - name: Package iOS arm64 simulator and device app bundles (candidate ad-hoc)
         run: |
           set -euo pipefail
-          if [[ "$SIGNING_MODE" != "candidate" ]]; then
-            echo "formal iOS signing and ipa packaging are reserved for S4" >&2
-            exit 1
+          if [[ "$SIGNING_MODE" == "formal" ]]; then
+            echo "note: iOS stays candidate (ad-hoc .app.zip); formal iOS signing and ipa packaging are pending"
           fi
           export MOBE_SKIP_GUI_BUILD=1
           export MOBE_IOS_OUT="$RUNNER_TEMP/ios-simulator-out"
@@ -545,7 +665,7 @@ jobs:
           retention-days: 14
 
   manifest:
-    needs: [admit, wheels, desktop-macos, desktop-windows, desktop-linux, mobile-android, mobile-ios]
+    needs: [admit, wheels, desktop-macos, desktop-macos-signed, desktop-windows, desktop-linux, mobile-android, mobile-ios]
     if: >-
       always() &&
       needs.admit.result == 'success' &&
@@ -603,6 +723,14 @@ jobs:
       EXPECTED_VERSION: ${{ needs.admit.outputs.version }}
       SIGNING_MODE: ${{ needs.admit.outputs.signing }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.admit.outputs.source_sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: mobe-clients-${{ needs.admit.outputs.track }}-${{ needs.admit.outputs.short_sha }}-${{ github.run_attempt }}
@@ -612,31 +740,17 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP/release-bundle"
           sha256sum -c SHA256SUMS
-      - name: Publish candidate prerelease to GitHub Releases
+      - name: Publish prerelease to GitHub Releases
         run: |
           set -euo pipefail
-          if [[ "$SIGNING_MODE" != "candidate" ]]; then
-            echo "formal release publication is reserved for S4" >&2
-            exit 1
-          fi
           tag="clients-${MOBE_RELEASE_TRACK}-${SHORT_SHA}"
-          title="Mobe Clients ${MOBE_RELEASE_TRACK} (${SHORT_SHA}) [Candidate - 未正式签名]"
+          if [[ "$SIGNING_MODE" == "formal" ]]; then
+            title="Mobe Clients ${MOBE_RELEASE_TRACK} (${SHORT_SHA}) [macOS Signed]"
+          else
+            title="Mobe Clients ${MOBE_RELEASE_TRACK} (${SHORT_SHA}) [Candidate - 未正式签名]"
+          fi
           notes="$RUNNER_TEMP/release-notes.md"
-          cat > "$notes" <<EOF
-          > **未正式签名，仅供测试** / **Not formally signed — candidate build for testing only.**
-
-          - Source commit: \`${SOURCE_SHA}\`
-          - Track: \`${MOBE_RELEASE_TRACK}\`
-          - Version: \`${EXPECTED_VERSION}\`
-          - Signing mode: \`${SIGNING_MODE}\` (macOS / iOS ad-hoc; Linux unsigned; Android local ephemeral test keystore; formal signing is scheduled for S4)
-          - Deferred platforms: Windows x86-64 NSIS (S3)
-
-          ### Checksums (\`SHA256SUMS\`)
-
-          \`\`\`
-          $(cat "$RUNNER_TEMP/release-bundle/SHA256SUMS")
-          \`\`\`
-          EOF
+          uv run --no-project --python 3.12 python scripts/build/client_packaging_manifest.py render-release-notes "$RUNNER_TEMP/release-bundle" "$notes"
           shopt -s nullglob
           assets=("$RUNNER_TEMP/release-bundle"/*)
           test "${#assets[@]}" -gt 0
