@@ -1,0 +1,218 @@
+/**
+ * GUI rework P2 (2026-12-09; P2-plan §1.1–§1.6, §2.3): the edit page view model.
+ * Runtime words follow the snapshot phase, the entry picker needs two harness members, adapter candidates are the
+ * free adapters plus the member's own, connection targets follow the role rule, the review page is empty or a diff
+ * from r<n> to r<n+1>, and create-only fields are absent while editing.
+ */
+import { describe, expect, it } from 'vitest';
+
+import {
+  buildAgentEditViewModel,
+  runtimeOf,
+  type AgentEditSource,
+  type CellSnapshot,
+} from '../../../../src/features/agents/impl/edit/agent-edit-view-model';
+import {
+  draftFromCell,
+  emptyDraft,
+  removeMember,
+  setResponsibility,
+  type CellDocument,
+} from '../../../../src/features/agents/impl/edit/cell-draft';
+
+function cell(): CellDocument {
+  return {
+    cellId: 'c.1',
+    revision: 4,
+    members: [
+      { ref: 'lead', role: 'harness' },
+      { ref: 'helper', role: 'harness' },
+      { ref: 'lark', role: 'adapter' },
+    ],
+    params: {
+      'cell.members': {
+        lead: { kind: 'claude', model: 'opus', allow: ['Bash(ls)', 'Read'], deny: ['Write'] },
+        helper: { kind: 'codex', model: 'gpt' },
+        lark: { adapter: 'lark-research' },
+      },
+      'cell.entry': 'lead',
+      'cell.connections': [
+        { from: 'lead', on: 'user', to: 'lark', route: 'chat-a' },
+        { from: 'lead', on: ['done'], to: 'helper' },
+      ],
+      responsibility: '整理周报',
+    },
+  };
+}
+
+function snapshot(members: readonly { name: string; phase: string; lastError?: string | null }[]): CellSnapshot {
+  return { members: members.map((member) => ({ role: 'harness', running: false, lastError: null, ...member })) } as unknown as CellSnapshot;
+}
+
+function source(overrides: Partial<AgentEditSource> = {}): AgentEditSource {
+  const base = cell();
+  return {
+    mode: { kind: 'edit', agentId: 'research' },
+    status: 'ready',
+    tab: 'basics',
+    base,
+    snapshot: null,
+    draft: draftFromCell(base),
+    agentId: 'research',
+    displayName: 'Research',
+    baseDisplayName: 'Research',
+    look: { shape: 'bean', hue: 'blue' },
+    baseLook: { shape: 'bean', hue: 'blue' },
+    image: null,
+    ownerName: 'Alice',
+    responsibilitySupported: true,
+    readOnlyStructure: false,
+    adapters: [
+      { adapterId: 'lark-research', name: 'Research 机器人', agent: 'research', online: true },
+      { adapterId: 'lark-ops', name: 'Ops 机器人', agent: 'ops', online: false },
+      { adapterId: 'lark-free', name: '空闲机器人', agent: null, online: true },
+    ],
+    routes: { 'lark-research': ['chat-a', 'chat-b'] },
+    cwd: '~/work/research',
+    startAfterCreate: true,
+    runState: '运行中 · 本机',
+    editor: null,
+    review: false,
+    publish: { state: 'idle' },
+    ...overrides,
+  };
+}
+
+describe('agent edit view model', () => {
+  it.each([
+    ['missing', 'uncreated'],
+    ['starting', 'starting'],
+    ['ready', 'ready'],
+    ['in-turn', 'ready'],
+    ['stopping', 'stopped'],
+    ['stopped', 'stopped'],
+    ['failed', 'failed'],
+    [undefined, 'uncreated'],
+  ] as const)('phase %s reads as %s', (phase, runtime) => {
+    expect(runtimeOf(phase)).toBe(runtime);
+  });
+
+  it('lists harness and adapter members with runtime, entry and adapter names', () => {
+    const model = buildAgentEditViewModel(source({
+      snapshot: snapshot([{ name: 'lead', phase: 'in-turn' }, { name: 'helper', phase: 'failed', lastError: 'exit 1' }]),
+    }));
+    expect(model.title).toBe('编辑 Research');
+    expect(model.revision).toBe(4);
+    expect(model.members.harness).toEqual([
+      { ref: 'lead', kind: 'claude', kindLabel: 'Claude Code', model: 'opus', isEntry: true, runtime: 'ready', lastError: null },
+      { ref: 'helper', kind: 'codex', kindLabel: 'Codex', model: 'gpt', isEntry: false, runtime: 'failed', lastError: 'exit 1' },
+    ]);
+    expect(model.members.adapters).toEqual([
+      { ref: 'lark', adapterId: 'lark-research', adapterName: 'Research 机器人', route: 'chat-a', online: true },
+    ]);
+    expect(model.members.entry).toEqual({ value: 'lead', options: ['lead', 'helper'] });
+    expect(model.flow.connections.map((row) => row.label)).toEqual([
+      'lead → lark · 推送给你 · chat-a',
+      'lead → helper · 完成后交给',
+    ]);
+    expect(model.basics.responsibility).toBe('整理周报');
+    expect(model.run).toEqual({ cwd: '~/work/research', cwdEditable: false, startAfterCreate: null, runState: '运行中 · 本机' });
+  });
+
+  it('drops the entry picker with one harness member and names the reply path in the empty flow hint', () => {
+    const base = cell();
+    const draft = removeMember(draftFromCell(base), 'helper');
+    expect(buildAgentEditViewModel(source({ draft })).members.entry).toBeNull();
+    const bare = removeMember(draft, 'lark');
+    expect(buildAgentEditViewModel(source({ draft })).flow.emptyHint).toBe('推送走接入的默认路由');
+    expect(buildAgentEditViewModel(source({ draft: bare })).flow.emptyHint).toBe('只在 mobe 里回复');
+  });
+
+  it('hides the responsibility field when the key is not supported', () => {
+    expect(buildAgentEditViewModel(source({ responsibilitySupported: false })).basics.responsibility).toBeNull();
+  });
+
+  it('opens a harness editor with rule counts and the model options it was given', () => {
+    const model = buildAgentEditViewModel(source({
+      editor: { kind: 'member', ref: 'lead' },
+      models: [{ id: 'opus', label: 'Opus' }],
+    }));
+    expect(model.editor).toMatchObject({ kind: 'harness', ref: 'lead', harness: 'claude', model: 'opus', allow: 2, deny: 1, models: [{ id: 'opus', label: 'Opus' }] });
+    expect(buildAgentEditViewModel(source({ editor: { kind: 'member', ref: 'helper' } })).editor).toMatchObject({ allow: 0, deny: 0, models: null });
+  });
+
+  it('offers free adapters plus the member’s own and names who holds the rest', () => {
+    const model = buildAgentEditViewModel(source({ editor: { kind: 'member', ref: 'lark' } }));
+    expect(model.editor).toEqual({
+      kind: 'adapter',
+      ref: 'lark',
+      adapterId: 'lark-research',
+      route: 'chat-a',
+      candidates: [
+        { adapterId: 'lark-research', name: 'Research 机器人' },
+        { adapterId: 'lark-free', name: '空闲机器人' },
+      ],
+      occupied: [{ adapterId: 'lark-ops', name: 'Ops 机器人', holder: '已绑定给 ops' }],
+      routes: ['chat-a', 'chat-b'],
+    });
+  });
+
+  it('marks an adapter held by another member of this draft', () => {
+    const base = cell();
+    const draft = draftFromCell(base);
+    const withSecond = {
+      ...draft,
+      members: [...draft.members, { ref: 'lark-2', role: 'adapter', data: { adapter: 'lark-free' } }],
+    };
+    const model = buildAgentEditViewModel(source({ draft: withSecond, editor: { kind: 'member', ref: 'lark' } }));
+    expect(model.editor).toMatchObject({
+      candidates: [{ adapterId: 'lark-research', name: 'Research 机器人' }],
+      occupied: [
+        { adapterId: 'lark-ops', name: 'Ops 机器人', holder: '已绑定给 ops' },
+        { adapterId: 'lark-free', name: '空闲机器人', holder: '本 Agent 的另一个成员' },
+      ],
+    });
+  });
+
+  it('limits connection targets by trigger', () => {
+    const user = buildAgentEditViewModel(source({ editor: { kind: 'connection', index: 0 } }));
+    expect(user.editor).toMatchObject({ kind: 'connection', on: 'user', from: 'lead', to: 'lark', fromOptions: ['lead', 'helper'], toOptions: ['lark'], routes: ['chat-a', 'chat-b'] });
+    const done = buildAgentEditViewModel(source({ editor: { kind: 'connection', index: 1 } }));
+    expect(done.editor).toMatchObject({ on: 'done', toOptions: ['helper'], routes: null });
+    expect(buildAgentEditViewModel(source({ editor: { kind: 'connection', index: 9 } })).editor).toBeNull();
+  });
+
+  it('reviews an unchanged draft as no change and a changed one as r<n> → r<n+1>', () => {
+    const same = buildAgentEditViewModel(source({ review: true }));
+    expect(same.review).toEqual({ kind: 'no-change', revision: 4 });
+    expect(same.dirty).toBe(false);
+    const changed = buildAgentEditViewModel(source({ review: true, draft: setResponsibility(draftFromCell(cell()), '写日报') }));
+    expect(changed.review).toMatchObject({ kind: 'diff', from: 4, to: 5 });
+    expect(changed.review?.kind === 'diff' ? changed.review.groups[0]?.lines : []).toEqual([{ label: '职责', value: '整理周报 → 写日报' }]);
+    expect(changed.dirty).toBe(true);
+    expect(buildAgentEditViewModel(source({ displayName: 'Research 2' })).dirty).toBe(true);
+  });
+
+  it('builds the create page with editable working directory and start switch only with a harness member', () => {
+    const create = (overrides: Partial<AgentEditSource> = {}) => buildAgentEditViewModel(source({
+      mode: { kind: 'create' },
+      base: null,
+      agentId: null,
+      draft: emptyDraft(),
+      displayName: '',
+      baseDisplayName: null,
+      baseLook: null,
+      cwd: '',
+      ...overrides,
+    }));
+    const empty = create();
+    expect(empty.title).toBe('创建 Agent');
+    expect(empty.revision).toBeNull();
+    expect(empty.dirty).toBe(false);
+    expect(empty.run).toEqual({ cwd: '', cwdEditable: true, startAfterCreate: null, runState: null });
+    const named = create({ displayName: 'Ops', draft: draftFromCell(cell()), review: true });
+    expect(named.run.startAfterCreate).toBe(true);
+    expect(named.review).toMatchObject({ kind: 'diff', from: null, to: null });
+    expect(named.dirty).toBe(true);
+  });
+});

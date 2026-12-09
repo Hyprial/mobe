@@ -14,8 +14,8 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { renderFormalAgents, toastTexts } from '../../support/formal-agents-app';
-import { offeredInPlus, openFromPlus } from '../../support/shell-navigation';
+import { renderFormalAgents, toastTexts } from '../../../support/formal-agents-app';
+import { offeredInPlus, openFromPlus } from '../../../support/shell-navigation';
 
 beforeAll(() => {
   window.Element.prototype.hasPointerCapture ??= () => false;
