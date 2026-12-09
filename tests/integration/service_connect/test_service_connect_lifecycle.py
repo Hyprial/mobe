@@ -166,11 +166,10 @@ def test_concurrent_first_service_calls_construct_and_close_exactly_one_manager(
             assert not thread.is_alive()
         assert errors == []
         assert len(created) == 1
+        scheduler_thread = created[0]._scheduler._thread
+        assert scheduler_thread.is_alive()
         assert app._close_service_connect(1.0) is True
-        assert not any(
-            thread.name == "service-connect-scheduler" and thread.is_alive()
-            for thread in threading.enumerate()
-        )
+        assert not scheduler_thread.is_alive()
     finally:
         for manager in created:
             manager.close(1.0)
