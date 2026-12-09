@@ -65,10 +65,15 @@ export function createContactUsersPort(
     try {
       const result = await port.add(params);
       const user = result?.user;
-      if (typeof user?.userKey !== 'string' || !user.userKey || user.kind !== params.kind) return UNKNOWN_LOCAL_USER_ADD;
+      const expectedOwner = params.kind === 'member' ? params.owner?.trim() : null;
+      if (typeof user?.userKey !== 'string' || !user.userKey || user.kind !== params.kind || user.owner !== expectedOwner) {
+        return UNKNOWN_LOCAL_USER_ADD;
+      }
       return { kind: 'ok' };
     } catch (error) {
-      if (!(error instanceof ClientError) || error.dispatch === 'unknown') return UNKNOWN_LOCAL_USER_ADD;
+      if (!(error instanceof ClientError) || error.dispatch === 'unknown' || error.code === 'DAEMON_ERROR') {
+        return UNKNOWN_LOCAL_USER_ADD;
+      }
       return { kind: 'failed', text: ADD_ERRORS[error.code] ?? '新增本地用户失败。' };
     }
   };
