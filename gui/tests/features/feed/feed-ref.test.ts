@@ -33,4 +33,20 @@ describe('feed share references', () => {
       { ref: other, index: text.indexOf(other) },
     ]);
   });
+
+  it.each([
+    ['a longer path', `${REF}/extra`],
+    ['a query', `${REF}?x=1`],
+    ['a fragment', `${REF}#frag`],
+    ['an underscore suffix', `${REF}_v2`],
+    ['a hyphen suffix', `${REF}-v2`],
+    ['a query parameter value', `https://evil.example/?u=${REF}`],
+  ])('finds nothing in %s', (_name, text) => {
+    expect(findFeedRefs(text)).toEqual([]);
+  });
+
+  it('still ends a reference at sentence punctuation', () => {
+    const text = `见 ${REF}. 以及 ${REF}，再 ${REF}。`;
+    expect(findFeedRefs(text).map((found) => found.ref)).toEqual([REF, REF, REF]);
+  });
 });
