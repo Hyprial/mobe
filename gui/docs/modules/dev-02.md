@@ -38,9 +38,10 @@
 - 图片限 JPG / PNG、5 MB 以内，上传时显示进度，可以取消。
 - 预览（Contract Mock）：`avatar.list` 未声明 selectors，因此对任意主体都返回 `three-subjects` 例子（worker 修订 1）。`avatar.set` 按 `subject`、`look`、`imageId` 选例子：worker 只有琥珀色偏斜水滴（`set-look`）能保存成功，其他外观返回 `MOCK_EXAMPLE_MISSING`。
 
+通讯录由 P3 的 `ContactsScreen` 提供，创建和编辑通过共享 Agent 路由读取已连接会话的能力与端口。
+
 ### 尚未完成
 
-- P3 通讯录已切换到 `ContactsScreen`。旧的 `AgentList`、`AgentDetail`、`AgentForm` 及 `Shell.tsx` 中的 `agentGateway` 接线由后续 PR 清理。
 - 创建时传显示名（C5 `displayName`）尚未落地，目前把输入的名字作为 `name` 传入。
 
 ### 验证
@@ -91,7 +92,7 @@
 - 没有来源的操作不渲染（无网关无创建，网关无 update/delete 则无编辑/删除，无 agentDelete 则无删除）；有来源但被目录拒绝的操作保持可用，用户操作时发出通知（`创建 Agent暂不可用。` 等），页面内不再有解释「暂不可用」的文案。停止已接线（agent.stop，retry=never）。
 - 凭据缺失（确认无授权记录）时空态显示「还没有模型凭据…」并附「去连接页登录」文字链接跳「连接」页；grant 为 ok / revoked / recipient-pending / unseal-failed 时不显示绑定引导（wired 路径的已授权是 inventory 语义，不证明凭据可用，G1-1）。
 - 运行状态、provider grant、能力 grant、实际 harness/model 由目录读取或私有扩展 seed 注入（`features/agents/impl/agent-extensions.ts`），无数据源时全部显示「状态未确认」；Squire 预配置徽标按 fixture id `agent-squire` 识别。
-- **接口提案（待集成人）**：扩展 seed 目前只能由测试直渲染 `ContactsPage` 注入；需要集成人把 `agentExtensions` 沿 `App → AppShell` 传入（与 `agentSeed` 同型），开发预览才能演示在线 / 已授权等注入态。
+- 当时只有直渲染旧通讯录的测试可注入 `agentExtensions`，曾提议经 `App → AppShell` 为开发预览传入扩展 seed。
 - **接口提案（待集成人，场景种子）**：开发预览默认体验应为「Squire 预配置好、归属个人组织」。现状差距：连续会话 J1 完成后 Squire 已带模型与渠道（`session-reducer.ts` squire 步），但 `SessionAgent` 无组织字段、且 J5 之前 `session.org` 为 null → 详情显示「未加入组织」；基线 fixture 的 Squire 渠道显示「状态未确认」。请求：在 `dev/session`（或基线 fixture，由集成人裁定落点）注入「个人组织」（如 `org-personal` / 「个人组织」），并让 Squire 自 J1/J2 起归属之；组织页在 J5 团队组织出现前的显示口径由 dev-04 协调。本 PR 不改 `dev/**`（track 规则）。
 
 ### 登录服务商流程（研发补齐）
@@ -137,7 +138,7 @@ Agent 可用状态只由模型凭据连接推导（GUI 无“模型服务”概�
 - 开发预览与测试网关都在内存中工作：业务请求 0，`localStorage` 与 `sessionStorage` 写入 0。
 - 正式构建不含 J2 场景选择器、Mock 文案与开发样式；组织页与 Agent 页在首次设置完成前都不可达。
 - 未接真实后端，未做 J4 / J6 及以上旅程；readiness / move / restore / secret 等高级运维不在本轮。
-- 组件只消费 `components/primitives` 公共 API；标准按钮与卡片外壳已迁 Button/Card 基件（#2080 shadcn 适配层，保留旧 className 布局钩子；`contacts-card`/`connection-card` 用 `padding="lg"` 维持 24px）。表单单选下拉已迁 Select 基件（Radix，2026-10-29 dev-02 批次；来源与本地修改见 `gui/docs/shadcn.md`）：创建表单的首选 harness、编辑表单的所属组织与登录服务商对话框的 provider 选择；创建时不选择组织。保留原生元素的例外：filter-chip / contact-card（非标准按钮形态）、AgentDetail 外壳 `section`（共享选择器以 `[data-selected="true"]` 定位，primitives Card 会覆写该属性）与删除确认框两个 ref 焦点按钮。
+- 组件只消费 `components/primitives` 公共 API；标准按钮与卡片外壳已迁 Button/Card 基件（#2080 shadcn 适配层，保留旧 className 布局钩子；`contacts-card`/`connection-card` 用 `padding="lg"` 维持 24px）。表单单选下拉已迁 Select 基件（Radix，2026-10-29 dev-02 批次；来源与本地修改见 `gui/docs/shadcn.md`）：创建表单的首选 harness、编辑表单的所属组织与登录服务商对话框的 provider 选择；创建时不选择组织。保留原生元素的例外：filter-chip / contact-card（非标准按钮形态）、旧详情外壳 `section`（共享选择器以 `[data-selected="true"]` 定位，primitives Card 会覆写该属性）与删除确认框两个 ref 焦点按钮。
 
 ### 验证
 

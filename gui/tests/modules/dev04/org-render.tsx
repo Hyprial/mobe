@@ -43,7 +43,6 @@ export function renderOrgScenario(
       <FixtureApp
         dataMode="fixture"
         agentSeed={preview.agentSeed}
-        agentGateway={preview.agentGateway}
         chatSeed={preview.chatSeed}
       />
     </OrgDomainProvider>

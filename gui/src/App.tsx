@@ -43,7 +43,6 @@ import { createConnectedGuiCapabilities, GuiCapabilitiesProvider, type GuiCapabi
 import { appReducer, applyStateSeed, createEmptyState, createStateFromBaseline, type StateBaseline } from './state/appReducer';
 import type { AppAction, AppState, ChatSeed, StateSeed } from './state/types';
 import type { AgentSeed } from './state/agent-selectors';
-import type { AgentMutationGateway } from './features/agents';
 import { landingRoute, type GuiPage } from './state/routes';
 
 export interface AppProps {
@@ -66,7 +65,6 @@ export interface AppProps {
   readonly chatSeed?: ChatSeed;
   /** Deterministic Agent data and gateway supplied by a composition entry. */
   readonly agentSeed?: AgentSeed;
-  readonly agentGateway?: AgentMutationGateway;
   /** Composition-owned presentation state overlaid onto the reducer state. */
   readonly stateSeed?: StateSeed;
 }
@@ -80,7 +78,6 @@ export function App({
   baseline,
   chatSeed,
   agentSeed,
-  agentGateway,
   stateSeed,
 }: AppProps = {}) {
   const connected = backend?.status === 'connected';
@@ -120,7 +117,6 @@ export function App({
       state={effectiveState}
       dispatch={dispatch}
       agentSeed={agentSeed}
-      agentGateway={agentGateway}
     />
     </GuiCapabilitiesProvider>
     </BackendProvider>

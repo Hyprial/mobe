@@ -20,7 +20,7 @@
   composition chats only through capabilities it is given.
  */
 import { GuiCapabilitiesProvider, type GuiCapabilities } from '../app/capabilities';
-import { useMemo, useReducer, useRef } from 'react';
+import { useMemo, useReducer } from 'react';
 import { AppShell } from '../app/AppShell';
 import { BackendProvider } from '../app/backend';
 import { App } from '../App';
@@ -28,9 +28,7 @@ import { appReducer, createEmptyState } from '../state/appReducer';
 import { createFixtureAccountActions, createFixtureState, fixtureAppReducer } from './fixtures/fixture-state';
 import type { ChatSeed } from '../state/types';
 import type { AgentSeed } from '../state/agent-selectors';
-import type { AgentMutationGateway } from '../features/agents';
-import type { LinkedSession, SessionAction } from './session/session-types';
-import { createSessionAgentGateway } from './session/linked-gateways';
+import type { LinkedSession } from './session/session-types';
 import {
   selectAgentSeed,
   selectChatSeed,
@@ -46,11 +44,8 @@ export interface FixtureAppProps {
   readonly chatSeed?: ChatSeed;
   /** Test/development Agent data. */
   readonly agentSeed?: AgentSeed;
-  /** Test/development write gateway. */
-  readonly agentGateway?: AgentMutationGateway;
   /** Continuous development session. */
   readonly session?: LinkedSession;
-  readonly onSessionAction?: (action: SessionAction) => void;
 }
 
 export function FixtureApp(props: FixtureAppProps = {}) {
@@ -67,9 +62,7 @@ function SessionFixtureComposition({
   fixture,
   chatSeed,
   agentSeed,
-  agentGateway,
   session,
-  onSessionAction,
 }: FixtureAppProps & { readonly fixture: boolean }) {
   const fixtureCapabilities = useMemo<GuiCapabilities>(
     () => Object.freeze({ account: createFixtureAccountActions() }),
@@ -80,14 +73,6 @@ function SessionFixtureComposition({
     undefined,
     () => (fixture ? createFixtureState(undefined, chatSeed) : createEmptyState()),
   );
-
-  const sessionRef = useRef(session);
-  sessionRef.current = session;
-  const sessionGateway = useRef(
-    session && onSessionAction
-      ? createSessionAgentGateway(() => sessionRef.current as LinkedSession, onSessionAction)
-      : undefined,
-  ).current;
 
   const linkedChat = session ? selectChatSeed(session) : chatSeed;
   const effectiveState = session
@@ -106,7 +91,6 @@ function SessionFixtureComposition({
       state={effectiveState}
       dispatch={dispatch}
       agentSeed={session ? selectAgentSeed(session) : agentSeed}
-      agentGateway={sessionGateway ?? agentGateway}
     />
     </GuiCapabilitiesProvider>
     </BackendProvider>

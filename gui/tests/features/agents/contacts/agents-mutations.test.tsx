@@ -2,17 +2,10 @@
  * implG2 (2026-11-02)：创建/停止走生成 client 的行为测试。
  * 数据全部来自 MethodSpec examples 派生的 fixtures；写操作 retry=never，
  * 断言不自动重试、unknown 显示结果未知。
- * implG4 (2026-11-02)：四页签详情落地，管理面板并入页签；运行控制迁移为
- * 详情头部的启动/停止。
  * 2026-11-14：契约网关不定义 update/delete，没有对应控件；被目录拒绝的调用
  * 以 refused 结果或 outcome.refusal 返回，由页面发出通知。
- * Retired input (GUI rework F-d1, 2026-12-08): the Agent 设置 jump callback
- * (onNavigateConnections) left with the connections page; the prop is gone from
- * AgentDetail.
  */
 import { createTestAgentsApi as createAgentsApi } from '../../../unified-backend/agents-test-client';
-import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -21,8 +14,6 @@ import {
   createRuntimeActionHandler,
 } from '../../../../src/features/agents/impl/api';
 
-import { AgentDetail } from '../../../../src/features/agents/impl/AgentDetail';
-import { getAgentExtension } from '../../../../src/features/agents/impl/agent-extensions';
 import {
   CREATE_NEW_AGENT,
   EXAMPLE_AGENT_NAME,
@@ -342,46 +333,4 @@ describe('runtime action handler (start dispatch honesty, stop honesty)', () => 
     }
     expect(reloads).toBe(0);
   });
-});
-
-describe('AgentDetail runtime controls (implG4 tabs)', () => {
-  function detailAgentView() {
-    return {
-      id: 'worker',
-      displayName: 'worker',
-      role: '',
-      avatarTone: 'green' as const,
-      modelServiceId: null,
-      channelServiceId: null,
-      organizationId: null,
-      modelLabel: '未指定模型',
-      capabilities: [],
-      organizationLabel: '组织状态未确认',
-      ownerLabel: '我',
-      host: '本机',
-      availability: 'unknown' as const,
-      model: { kind: 'unknown' as const, label: '状态未确认', sourceLabel: '状态未确认' },
-      channel: { kind: 'unknown' as const, label: '状态未确认', sourceLabel: '状态未确认' },
-    };
-  }
-
-  it('hides the page-level stop action when no runtime handler is wired', () => {
-    renderDetail();
-    expect(screen.queryByRole('button', { name: '停止' })).toBeNull();
-  });
-
-  function renderDetail() {
-    const user = userEvent.setup();
-    render(
-      <AgentDetail
-        agent={detailAgentView()}
-        extension={getAgentExtension(undefined, 'worker')}
-        organizations={[]}
-      />,
-    );
-    return { user };
-  }
-
-
-
 });

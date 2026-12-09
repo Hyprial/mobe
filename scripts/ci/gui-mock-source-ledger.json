@@ -82,7 +82,7 @@
     },
     {
       "path": "gui/src/dev/j2-scenarios.ts",
-      "maxLines": 56
+      "maxLines": 20
     },
     {
       "path": "gui/src/dev/module-registry.ts",
@@ -103,10 +103,6 @@
     {
       "path": "gui/src/dev/session/initial-session.ts",
       "maxLines": 55
-    },
-    {
-      "path": "gui/src/dev/session/linked-gateways.ts",
-      "maxLines": 46
     },
     {
       "path": "gui/src/dev/session/session-reducer.ts",
