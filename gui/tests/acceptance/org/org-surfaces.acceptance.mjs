@@ -80,32 +80,21 @@ async function runOrgSurfacesBrowser(handoffPath, launchUrl, origin, orgName, sp
     const receivedText = null;
 
     await invites.locator('[data-org-tab="send"]').click();
-    const accountInput = invites.locator('#org-invite-account');
-    await accountInput.fill('');
+    assert.equal(await invites.locator('#org-invite-account').count(), 0);
     const inviteBefore = methodRequests.filter((entry) => entry.method === 'org.invite').length;
-    await invites.getByRole('button', { name: '生成邀请' }).click();
-    await invites.getByText('请填写成员账号').waitFor();
-    const emptySubmitRequests =
-      methodRequests.filter((entry) => entry.method === 'org.invite').length - inviteBefore;
-
-    await accountInput.fill(inviteAccount);
-    await invites.getByRole('button', { name: '生成邀请' }).click();
-    const resultDialog = page.getByRole('dialog', { name: '邀请链接已生成' });
-    const dialogAppeared = await resultDialog
+    await invites.getByRole('button', { name: '生成邀请链接' }).click();
+    const resultBlock = invites.locator('[data-org-invite-result]');
+    const resultAppeared = await resultBlock
       .waitFor({ timeout: 30_000 })
       .then(() => true)
       .catch(() => false);
     let inviteOutcome;
-    if (dialogAppeared) {
+    if (resultAppeared) {
       inviteOutcome = {
-        kind: 'dialog',
-        title: '邀请链接已生成',
-        linkCodeCount: await resultDialog.locator('code.org-code').count(),
-        closeButtonCount: await resultDialog.getByRole('button', { name: '关闭', exact: true }).count(),
-        submitButtonCount: await resultDialog.getByRole('button', { name: /复制邀请链接/ }).count(),
+        kind: 'inline',
+        linkCodeCount: await resultBlock.locator('code.org-code').count(),
+        copyButtonCount: await resultBlock.getByRole('button', { name: '复制', exact: true }).count(),
       };
-      await resultDialog.getByRole('button', { name: '关闭', exact: true }).click();
-      await waitFor(async () => (await page.getByRole('dialog', { name: '邀请链接已生成' }).count()) === 0, 'invite dialog close', 10_000);
     } else {
       const alert = invites.locator('[role="alert"]').first();
       const alertCount = await alert.count();
@@ -376,7 +365,6 @@ async function runOrgSurfacesBrowser(handoffPath, launchUrl, origin, orgName, sp
       overviewText,
       inviteSegmentLabels,
       receivedText,
-      emptySubmitRequests,
       inviteRequests,
       inviteOutcome,
       inviteResponse: inviteResponse === null ? null : {
@@ -455,7 +443,6 @@ test('actual CLI real-daemon org surfaces: invite, join, machines and settings a
         overviewText: result.overviewText,
         inviteSegmentLabels: result.inviteSegmentLabels,
         receivedText: result.receivedText,
-        emptySubmitRequests: result.emptySubmitRequests,
         inviteRequests: result.inviteRequests,
         inviteOutcome: result.inviteOutcome,
         inviteResponse: result.inviteResponse,
@@ -475,9 +462,8 @@ test('actual CLI real-daemon org surfaces: invite, join, machines and settings a
         storage: result.storage,
         methods: result.methodRequests.map((entry) => ({ method: entry.method, params: entry.params })),
       })}\n`);
-      assert.equal(result.emptySubmitRequests, 0, 'empty invite must fail locally without a request');
-      assert.equal(result.inviteRequests, 1, 'a filled invite must dispatch org.invite exactly once');
-      assert.equal(result.inviteOutcome.kind, 'alert', 'the isolated invite must show a typed failure alert, not a link dialog');
+      assert.equal(result.inviteRequests, 1, 'clicking generate must dispatch org.invite exactly once');
+      assert.equal(result.inviteOutcome.kind, 'alert', 'the isolated invite must show a typed failure alert, not an inline link');
       assert.ok((result.inviteOutcome.text ?? '').includes('组织网络尚未就绪'), 'the invite alert must carry the typed isolated reason');
       assert.equal(result.memberRemoval.invitedMemberVisible, true,
         'the orgfs.invite-seeded account must appear in the real orgfs.members-backed people list');

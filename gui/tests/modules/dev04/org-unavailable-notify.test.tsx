@@ -31,7 +31,7 @@ import { openOrgTab, openRail, orgLive, stubRadixPointerApis } from './org-rende
 beforeAll(stubRadixPointerApis);
 
 const NEVER_IMPLEMENTED = [
-  'claimInvite', 'renameOrg', 'listTemplates', 'previewImport',
+  'renameOrg', 'listTemplates', 'previewImport',
   'validateConfig', 'publishCandidate', 'adoptCandidate', 'decideMigration',
   'checkMigration', 'planMigration',
   'submitMigration', 'startMigration', 'cancelMigration', 'rollbackMigration',
@@ -376,13 +376,6 @@ describe('controls follow the source: absent when the action is not implemented,
     }
   });
 
-  it('received-invite entry is absent without claimInvite', async () => {
-    const { user } = renderPreview(previewSource('invites', { strip: true }), 'invites');
-    await openRail(user, '组织');
-    await openOrgTab(user, '邀请');
-    expect(screen.queryByRole('tab', { name: /^我收到的邀请/ })).toBeNull();
-  });
-
   it('the Agent block of the Agent page renders only the blocks that have controls or data', async () => {
     const { user } = renderPreview(previewSource('owner', { strip: true }));
     await openRail(user, 'Agent');
@@ -441,13 +434,13 @@ describe('links to other destinations render only when the target is available',
 
   it('start-page reminder cards need the 组织 destination', () => {
     render(
-      <OrgDomainProvider source={previewSource('invites')}>
+      <OrgDomainProvider source={previewSource('migration')}>
         <PageAvailabilityProvider hiddenPages={new Set(['org'])}>
           <OrgReminderProbe />
         </PageAvailabilityProvider>
       </OrgDomainProvider>,
     );
-    expect(screen.queryByRole('button', { name: '查看邀请' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '查看迁入请求' })).toBeNull();
   });
 });
 
@@ -674,12 +667,11 @@ const OPENERS: readonly OpenerCase[] = [
       await user.click(screen.getByRole('button', { name: '查看成员陈墨' }));
       await user.click(screen.getByRole('button', { name: '移除成员' }));
     } },
-  { name: 'createInvite', scenario: 'owner', methods: ['createInvite'], subject: '生成邀请',
+  { name: 'createInvite', scenario: 'owner', methods: ['createInvite'], subject: '生成邀请链接',
     open: async (user) => {
       await openRail(user, '组织');
       await user.click(screen.getByRole('button', { name: '邀请成员' }));
-      await user.type(screen.getByLabelText(/成员账号/), 'new@example.invalid');
-      await user.click(screen.getByRole('button', { name: '生成邀请' }));
+      await user.click(screen.getByRole('button', { name: '生成邀请链接' }));
     } },
   { name: 'joinByLink', scenario: 'owner', methods: ['joinByLink'], subject: '加入',
     open: async (user) => {

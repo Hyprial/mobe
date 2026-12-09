@@ -16,7 +16,6 @@ import {
   orgDetail,
   orgDisplayName,
   orgPermissions,
-  pendingInvites,
   sortOrgs,
 } from '../domain/selectors';
 import type { OrgSummary, OrgTab } from '../domain/types';
@@ -114,7 +113,6 @@ export function OrgWorkspace({
     setIntent({
       segment: orgIntent.segment,
       panel: orgIntent.panel,
-      prefillAccount: orgIntent.prefillAccount,
     });
     setIntentSeq((value) => value + 1);
     clearOrgIntent();
@@ -197,10 +195,6 @@ export function OrgWorkspace({
   const tabItems: readonly TabItem<OrgTab>[] = visibleTabs.map((id) => ({
     id,
     label: ORG_TAB_LABELS[id],
-    badge:
-      id === 'invites' && gateway.claimInvite !== undefined
-        ? (pendingInvites(snapshot)?.length ?? undefined)
-        : undefined,
   }));
   const sortedOrgs = snapshot.orgs ? sortOrgs(snapshot.orgs) : [];
   const hasWorkOrg = sortedOrgs.length > 0;
@@ -267,12 +261,10 @@ export function OrgWorkspace({
         </div>
         <OrgSwitcher
           snapshot={snapshot}
-          showPendingInvites={gateway.claimInvite !== undefined}
           switching={switching}
           onSwitch={setCurrentOrg ? (orgId) => void setCurrent(orgId) : undefined}
           onCreate={api.openCreateOrg}
           onJoin={() => goTo('invites', { segment: 'join' })}
-          onPendingInvites={() => goTo('invites', { segment: 'received' })}
         />
       </header>
 

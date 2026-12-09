@@ -1,35 +1,46 @@
-import { useRef, useState } from 'react';
+/**
+ * Decision record (dev-invite-link, 2026-12-09):
+ * - org.invite({ org }) no longer accepts a recipient account; SendInvite drops
+ *   the member-account field and account validation, invokes createInvite(orgId)
+ *   directly, and displays the one-time link inline with expiry and copy actions.
+ * - The link is a one-time credential: never written to logs, toasts, storage,
+ *   or URL; cleared immediately when switching organizations or unmounting, and
+ *   late in-flight responses from a previous org/mount are discarded.
+ * - Failure (role="alert", tone="danger") and unknown outcome (role="status",
+ *   tone="warning") are rendered separately without faking success or retrying.
+ * - Received invites / claimInvite have no P1 daemon contract method and are
+ *   removed; InvitesSection keeps only send (owner) and join-by-link segments.
+ */
+import { useEffect, useRef, useState } from 'react';
 import { Button, Field, Icon, Notice, Stepper, type StepDefinition } from '../../../../components/primitives';
 import { JOIN_FAILURES, ORG_COPY, zh } from '../domain/copy';
-import { pendingInvites } from '../domain/selectors';
-import type { InviteResult, JoinStep, OrgSummary, ReceivedInvite } from '../domain/types';
-import { validateAccount, validateInviteLink } from '../domain/validation';
-import { ClaimInviteDialog } from '../dialogs/ClaimInviteDialog';
-import { InviteResultDialog } from '../dialogs/InviteResultDialog';
+import type { InviteResult, JoinStep, OrgSummary } from '../domain/types';
+import { validateInviteLink } from '../domain/validation';
 import { resultMessage, type WorkspaceApi } from '../workspace/api';
-import {
-  MetaParts,
-  OrgReadStateBlock,
-  SectionHeader,
-  TabList,
-  TabPanel,
-  focusSoon,
-  useBusy,
-  type TabItem,
-} from '../workspace/controls';
+import { SectionHeader, TabList, TabPanel, type TabItem } from '../workspace/controls';
 
-type Segment = 'send' | 'received' | 'join';
+type Segment = 'send' | 'join';
 
 const JOIN_STEPS: readonly JoinStep[] = ['connect', 'join', 'register', 'peers'];
 
-/** 邀请（5.4）：发出邀请｜我收到的邀请｜用邀请链接加入。三类状态各用一套文案（11.1）。 */
+async function writeClipboard(text: string): Promise<boolean> {
+  const clipboard = typeof navigator === 'undefined' ? undefined : navigator.clipboard;
+  if (!text || !clipboard?.writeText) {
+    return false;
+  }
+  try {
+    await clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 邀请：发出邀请｜用邀请链接加入。 */
 export function InvitesSection({ api }: { readonly api: WorkspaceApi }) {
   const segments: TabItem<Segment>[] = [];
   if (api.perms.invite) {
     segments.push({ id: 'send', label: '发出邀请' });
-  }
-  if (api.gateway.claimInvite) {
-    segments.push({ id: 'received', label: '我收到的邀请', badge: pendingInvites(api.snapshot)?.length || undefined });
   }
   segments.push({ id: 'join', label: ORG_COPY.joinByLink });
   const requested = api.intent?.segment;
@@ -55,208 +66,180 @@ export function InvitesSection({ api }: { readonly api: WorkspaceApi }) {
       />
       <TabPanel idPrefix="org-invites" value={segment}>
         {segment === 'send' ? <SendInvite api={api} /> : null}
-        {segment === 'received' ? <ReceivedInvites api={api} /> : null}
         {segment === 'join' ? <JoinByLink api={api} /> : null}
       </TabPanel>
     </div>
   );
 }
 
+type InviteState =
+  | { readonly kind: 'idle' }
+  | { readonly kind: 'ok'; readonly result: InviteResult }
+  | { readonly kind: 'failed'; readonly message: string }
+  | { readonly kind: 'unknown'; readonly message: string };
+
+type CopyStatus =
+  | { readonly kind: 'idle' }
+  | { readonly kind: 'ok'; readonly message: string }
+  | { readonly kind: 'failed'; readonly message: string };
+
 function SendInvite({ api }: { readonly api: WorkspaceApi }) {
-  const [account, setAccount] = useState(api.intent?.prefillAccount ?? '');
-  const [error, setError] = useState<string | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
-  const [result, setResult] = useState<InviteResult | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const { busy, run } = useBusy();
+  const [state, setState] = useState<InviteState>({ kind: 'idle' });
+  const [copyStatus, setCopyStatus] = useState<CopyStatus>({ kind: 'idle' });
+  const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
+  const requestGen = useRef(0);
   const org = api.org;
 
+  useEffect(() => {
+    requestGen.current += 1;
+    inFlight.current = false;
+    setBusy(false);
+    setState({ kind: 'idle' });
+    setCopyStatus({ kind: 'idle' });
+    return () => {
+      requestGen.current += 1;
+    };
+  }, [org?.id]);
+
   async function submit(): Promise<void> {
-    if (!org) return;
-    const invalid = validateAccount(account);
-    setError(invalid);
-    setFailure(null);
-    if (invalid) {
-      inputRef.current?.focus();
-      return;
-    }
+    if (!org || inFlight.current) return;
     if (!api.guard(ORG_COPY.generateInvite, 'createInvite')) return;
-    const outcome = await run(() => api.gateway.createInvite(org.id, account.trim()));
-    if (!outcome || outcome.kind === 'unavailable') return;
-    if (outcome.kind === 'ok') {
-      setResult(outcome.value);
-      return;
+    requestGen.current += 1;
+    const gen = requestGen.current;
+    inFlight.current = true;
+    setBusy(true);
+    setState({ kind: 'idle' });
+    setCopyStatus({ kind: 'idle' });
+    try {
+      const outcome = await api.gateway.createInvite(org.id);
+      if (gen !== requestGen.current) return;
+      if (outcome.kind === 'unavailable') return;
+      if (outcome.kind === 'ok') {
+        setState({ kind: 'ok', result: outcome.value });
+        return;
+      }
+      if (outcome.kind === 'failed' && outcome.unknown) {
+        setState({ kind: 'unknown', message: outcome.message });
+        return;
+      }
+      setState({
+        kind: 'failed',
+        message:
+          outcome.kind === 'failed'
+            ? ORG_COPY.inviteFailed(outcome.message)
+            : (resultMessage(outcome) ?? ORG_COPY.unknown),
+      });
+    } catch {
+      if (gen !== requestGen.current) return;
+      setState({ kind: 'unknown', message: ORG_COPY.inviteUnknown });
+    } finally {
+      if (gen === requestGen.current) {
+        inFlight.current = false;
+        setBusy(false);
+      }
     }
-    focusSoon(inputRef);
-    setFailure(
-      outcome.kind === 'failed' ? ORG_COPY.inviteFailed(outcome.message) : resultMessage(outcome),
+  }
+
+  async function copy(kind: 'link' | 'command'): Promise<void> {
+    if (state.kind !== 'ok') return;
+    const gen = requestGen.current;
+    const text = kind === 'link' ? state.result.link : state.result.joinCommand;
+    const ok = await writeClipboard(text);
+    if (gen !== requestGen.current) return;
+    setCopyStatus(
+      ok
+        ? { kind: 'ok', message: `${ORG_COPY.copied}${kind === 'link' ? '邀请链接' : '加入命令'}` }
+        : { kind: 'failed', message: ORG_COPY.copyFailed },
     );
   }
 
   return (
-    <form
-      className="org-form"
-      noValidate
-      data-dev-ui="DEV-UI-ORG-005"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void submit();
-      }}
-    >
-      <Field
-        label="成员账号"
-        htmlFor="org-invite-account"
-        hint={org ? zh`邀请加入 ${org.name}；对方加入后才会出现在成员列表中。` : undefined}
-        error={error ?? undefined}
-        required
-      >
-        <input
-          id="org-invite-account"
-          ref={inputRef}
-          className="org-input"
-          autoComplete="off"
-          value={account}
-          disabled={busy}
-          onChange={(event) => setAccount(event.target.value)}
-        />
-      </Field>
+    <div className="org-form" data-dev-ui="DEV-UI-ORG-005">
+      {org ? (
+        <p className="org-muted">
+          {zh`为 ${org.name} 生成一次性邀请链接；对方通过链接加入后才会出现在成员列表中。`}
+        </p>
+      ) : null}
       <div className="org-actions">
-        <Button type="submit" variant="primary" loading={busy} leadingIcon={<Icon name="paper-plane-tilt" size="sm" />}>
+        <Button
+          type="button"
+          variant={state.kind === 'ok' ? 'secondary' : 'primary'}
+          loading={busy}
+          disabled={!org || busy}
+          leadingIcon={<Icon name="paper-plane-tilt" size="sm" />}
+          onClick={() => void submit()}
+        >
           {busy ? ORG_COPY.generatingInvite : ORG_COPY.generateInvite}
         </Button>
       </div>
-      {failure ? (
-        <Notice tone="danger" role="alert">
-          {failure}
+      {state.kind === 'ok' ? (
+        <div className="org-guide" data-inline-feedback="secret" data-org-invite-result="">
+          <p className="org-muted">{ORG_COPY.inviteSecretHint}</p>
+          <dl className="org-facts">
+            <div>
+              <dt>邀请链接</dt>
+              <dd>
+                <code className="org-code" data-org-invite-link="">
+                  {state.result.link}
+                </code>
+              </dd>
+            </div>
+            {state.result.joinCommand ? (
+              <div>
+                <dt>加入命令</dt>
+                <dd>
+                  <code className="org-code">{state.result.joinCommand}</code>
+                </dd>
+              </div>
+            ) : null}
+            <div>
+              <dt>有效期</dt>
+              <dd>
+                {state.result.expiresAt
+                  ? `${ORG_COPY.inviteOneTimeNote}（${state.result.expiresAt} 前）`
+                  : ORG_COPY.inviteOneTimeNote}
+              </dd>
+            </div>
+          </dl>
+          <div className="org-actions">
+            <Button type="button" variant="primary" onClick={() => void copy('link')}>
+              {ORG_COPY.copyLink}
+            </Button>
+            {state.result.joinCommand ? (
+              <Button type="button" variant="secondary" onClick={() => void copy('command')}>
+                {ORG_COPY.copyCommand}
+              </Button>
+            ) : null}
+          </div>
+          {copyStatus.kind === 'ok' ? (
+            <p className="org-copy-result" role="status" aria-live="polite" data-inline-feedback="secret">
+              {copyStatus.message}
+            </p>
+          ) : null}
+          {copyStatus.kind === 'failed' ? (
+            <Notice tone="danger" role="alert" data-inline-feedback="state">
+              {copyStatus.message}
+            </Notice>
+          ) : null}
+        </div>
+      ) : null}
+      {state.kind === 'failed' ? (
+        <Notice tone="danger" role="alert" data-inline-feedback="state">
+          {state.message}
         </Notice>
       ) : null}
-      {result ? (
-        <InviteResultDialog
-          result={result}
-          onClose={() => {
-            // 关闭后链接不再显示，也不保存；需要时重新生成。
-            setResult(null);
-          }}
-        />
+      {state.kind === 'unknown' ? (
+        <Notice tone="warning" role="status" data-inline-feedback="state">
+          {state.message}
+        </Notice>
       ) : null}
-    </form>
-  );
-}
-
-type ClaimState =
-  | { readonly kind: 'pending' }
-  | { readonly kind: 'joined'; readonly text: string }
-  | { readonly kind: 'failed'; readonly text: string; readonly retry: boolean }
-  | { readonly kind: 'skipped'; readonly text: string };
-
-function ReceivedInvites({ api }: { readonly api: WorkspaceApi }) {
-  const invites = api.snapshot.receivedInvites;
-  const [confirming, setConfirming] = useState<ReceivedInvite | null>(null);
-  const [states, setStates] = useState<Readonly<Record<string, ClaimState>>>({});
-  // 后端处理后的邀请会从列表消失；已处理的行保留结果，直到刷新。
-  const [handled, setHandled] = useState<readonly ReceivedInvite[]>([]);
-  const [order] = useState<readonly string[]>(() => (invites ?? []).map((invite) => invite.id));
-
-  const claimInvite = api.gateway.claimInvite;
-
-  async function claim(invite: ReceivedInvite): Promise<void> {
-    if (!claimInvite || !api.guard(ORG_COPY.join, 'claimInvite')) return;
-    setHandled((prev) => (prev.some((item) => item.id === invite.id) ? prev : [...prev, invite]));
-    setStates((prev) => ({ ...prev, [invite.id]: { kind: 'pending' } }));
-    const result = await claimInvite(invite.id);
-    if (result.kind === 'unavailable') {
-      setHandled((prev) => prev.filter((item) => item.id !== invite.id));
-      setStates((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => id !== invite.id)));
-      return;
-    }
-    let next: ClaimState;
-    if (result.kind === 'ok') {
-      next = { kind: 'joined', text: ORG_COPY.joined(result.value.name) };
-      api.askSetCurrent(result.value);
-    } else if (result.kind === 'skipped') {
-      next = { kind: 'skipped', text: ORG_COPY.skipped(result.message) };
-    } else {
-      // 过期、版本过旧等原因重试无效，只给下一步说明；未知原因可以重试。
-      const known = result.kind === 'failed' && result.code ? JOIN_FAILURES[result.code] : undefined;
-      next = {
-        kind: 'failed',
-        text: ORG_COPY.claimFailed(invite.orgName, resultMessage(result) ?? ORG_COPY.unknown),
-        retry: known?.retry ?? true,
-      };
-    }
-    setStates((prev) => ({ ...prev, [invite.id]: next }));
-  }
-
-  if (invites === null) {
-    return (
-      <OrgReadStateBlock
-        snapshot={api.snapshot}
-        onRefresh={() => void api.refresh()}
-        detail="在网页上接受的邀请会列在这里。"
-      />
-    );
-  }
-  // 保持首次看到的顺序；刷新后新出现的邀请排在后面。
-  const known = [...invites, ...handled];
-  const rows = [
-    ...order.flatMap((id) => known.find((item) => item.id === id) ?? []),
-    ...invites.filter((invite) => !order.includes(invite.id)),
-  ];
-  if (rows.length === 0) {
-    return <p className="org-empty-inline">{ORG_COPY.noReceivedInvites}</p>;
-  }
-
-  return (
-    <>
-      <p className="org-muted">曾主动离开的组织需用邀请链接重新加入。</p>
-      <ul className="org-rows" aria-label="我收到的邀请">
-        {rows.map((invite) => {
-          const state: ClaimState | undefined =
-            states[invite.id] ??
-            (invite.skipReason ? { kind: 'skipped', text: ORG_COPY.skipped(invite.skipReason) } : undefined);
-          return (
-            <li key={invite.id} className="org-row" data-org-invite={invite.id}>
-              <div className="org-row__main org-row__main--static">
-                <span className="org-row__title">{invite.orgName}</span>
-                <span className="org-row__meta">
-                  <MetaParts parts={[`邀请人 ${invite.inviterLabel}`, `网页上已接受 ${invite.acceptedAt}`]} />
-                </span>
-                {state ? (
-                  <span
-                    className={`org-row__result org-row__result--${state.kind}`}
-                    role={state.kind === 'failed' ? 'alert' : 'status'}
-                  >
-                    {state.kind === 'pending' ? ORG_COPY.claiming(invite.orgName) : state.text}
-                  </span>
-                ) : null}
-              </div>
-              {claimInvite && (!state || (state.kind === 'failed' && state.retry)) ? (
-                <Button size="sm" variant="secondary" onClick={() => setConfirming(invite)}>
-                  {state?.kind === 'failed' ? '重试' : ORG_COPY.join}
-                </Button>
-              ) : null}
-            </li>
-          );
-        })}
-      </ul>
-      {confirming ? (
-        <ClaimInviteDialog
-          invite={confirming}
-          onClose={() => setConfirming(null)}
-          onConfirm={() => {
-            const invite = confirming;
-            setConfirming(null);
-            void claim(invite);
-          }}
-        />
-      ) : null}
-    </>
+    </div>
   );
 }
 
 type JoinState =
   | { readonly kind: 'idle' }
-  // 请求已提交、还没有任何服务端完成步骤；不能把按钮锁提前伪装成某一步完成。
   | { readonly kind: 'pending' }
   | { readonly kind: 'running'; readonly step: JoinStep }
   | { readonly kind: 'joined'; readonly org: OrgSummary }
@@ -267,7 +250,6 @@ type JoinState =
       readonly next: string;
       readonly retry: boolean;
     }
-  // 请求可能已生效（超时、中断或返回结果无法校验）；不展示失败步骤、不给重试。
   | { readonly kind: 'unknown'; readonly message: string };
 
 function JoinByLink({ api }: { readonly api: WorkspaceApi }) {
@@ -275,7 +257,6 @@ function JoinByLink({ api }: { readonly api: WorkspaceApi }) {
   const [error, setError] = useState<string | null>(null);
   const [state, setState] = useState<JoinState>({ kind: 'idle' });
   const inputRef = useRef<HTMLInputElement>(null);
-  /** 同步防重入：state 更新前的连续点击/回车也只能发出一次 org.join。 */
   const inFlight = useRef(false);
   const busy = state.kind === 'pending' || state.kind === 'running';
 
@@ -290,7 +271,6 @@ function JoinByLink({ api }: { readonly api: WorkspaceApi }) {
     if (!api.guard(ORG_COPY.join, 'joinByLink')) return;
     inFlight.current = true;
     const value = link.trim();
-    // 邀请链接是凭据：提交后立即清空，不写入存储、URL 或日志。
     setLink('');
     setState({ kind: 'pending' });
     let lastStep: JoinStep = 'connect';
@@ -310,7 +290,6 @@ function JoinByLink({ api }: { readonly api: WorkspaceApi }) {
         return;
       }
       if (result.kind === 'failed' && result.unknown) {
-        // 请求可能已经执行：不把默认的连接步骤标成失败，也不引导重试。
         setState({ kind: 'unknown', message: result.message });
         return;
       }
@@ -324,7 +303,6 @@ function JoinByLink({ api }: { readonly api: WorkspaceApi }) {
         retry: known?.retry ?? true,
       });
     } catch {
-      // 数据源本应把所有失败转成结果；若仍抛错，写请求已发出，按未知处理。
       setState({ kind: 'unknown', message: ORG_COPY.joinUnknown });
     } finally {
       inFlight.current = false;
@@ -385,7 +363,6 @@ function JoinByLink({ api }: { readonly api: WorkspaceApi }) {
       {state.kind === 'running' || state.kind === 'joined' || state.kind === 'failed' ? (
         <Stepper
           steps={steps}
-          // 完成或失败后没有“当前步骤”；失败步骤本身带失败标记。
           currentId={state.kind === 'running' ? JOIN_STEPS[Math.max(stepIndex, 0)] : 'none'}
           ariaLabel="加入进度"
           className="org-stepper"
