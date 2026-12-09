@@ -362,35 +362,60 @@ describe('the ⌘K listener', () => {
   });
 });
 
-describe('a popover named like a page', () => {
-  const BellHarness = ({ shown }: { readonly shown: boolean }) => {
+describe('a popover gated by a page', () => {
+  const GateHarness = ({ module }: { readonly module: RouteModule }) => {
     const [state, dispatch] = useReducer(appReducer, createEmptyState());
-    const bellRegistry = createRouteRegistry([defineRouteModule({
-      id: 'feed',
-      pages: { chat: () => <h1>探针页</h1>, notifications: () => <h1>通知页</h1> },
-      available: { notifications: () => shown },
-      popovers: { notifications: () => <div>通知内容</div> },
-    })]);
+    const [registry] = useState(() => createRouteRegistry([module]));
     return (
       <GuiCapabilitiesProvider value={AUTHENTICATED_TEST_CAPABILITIES}>
-        <AppShell state={state} dispatch={dispatch} registry={bellRegistry} />
+        <AppShell state={state} dispatch={dispatch} registry={registry} />
       </GuiCapabilitiesProvider>
     );
   };
-  const bell = (container: HTMLElement) =>
-    within(container.querySelector('.app-sidebar') as HTMLElement).queryByRole('button', { name: /^通知/ });
+  const sidebarButton = (container: HTMLElement, name: RegExp) =>
+    within(container.querySelector('.app-sidebar') as HTMLElement).queryByRole('button', { name });
+  const bellModule = (shown: boolean) => defineRouteModule({
+    id: 'feed',
+    pages: { chat: () => <h1>探针页</h1>, notifications: () => <h1>通知页</h1> },
+    available: { notifications: () => shown },
+    popovers: { notifications: () => <div>通知内容</div> },
+  });
+  const devicesModule = (shown: boolean) => defineRouteModule({
+    id: 'device',
+    pages: { chat: () => <h1>探针页</h1>, device: () => <h1>设备页</h1> },
+    available: { device: () => shown },
+    popovers: { devices: { render: () => <div>设备弹层</div>, gatedBy: 'device' } },
+  });
 
-  it('is not offered while its module hides that page, so the shell draws no bell', async () => {
-    const view = render(<BellHarness shown={false} />);
+  it('defaults to the page of the same name: no bell while the module hides the notifications page', async () => {
+    const view = render(<GateHarness module={bellModule(false)} />);
     await screen.findByRole('heading', { level: 1, name: '探针页' });
-    expect(bell(view.container)).toBeNull();
+    expect(sidebarButton(view.container, /^通知/)).toBeNull();
     view.unmount();
   });
 
-  it('is offered while the page is shown', async () => {
-    const view = render(<BellHarness shown />);
+  it('defaults to the page of the same name: the bell is drawn while that page is shown', async () => {
+    const view = render(<GateHarness module={bellModule(true)} />);
     await screen.findByRole('heading', { level: 1, name: '探针页' });
-    expect(bell(view.container)).not.toBeNull();
+    expect(sidebarButton(view.container, /^通知/)).not.toBeNull();
+    view.unmount();
+  });
+
+  it('follows an explicit gatedBy page: no devices popover while the device page is hidden', async () => {
+    const view = render(<GateHarness module={devicesModule(false)} />);
+    await screen.findByRole('heading', { level: 1, name: '探针页' });
+    expect(sidebarButton(view.container, /^设备/)).toBeNull();
+    view.unmount();
+  });
+
+  it('follows an explicit gatedBy page: the devices popover opens while the device page is shown', async () => {
+    const user = userEvent.setup();
+    const view = render(<GateHarness module={devicesModule(true)} />);
+    await screen.findByRole('heading', { level: 1, name: '探针页' });
+    const trigger = sidebarButton(view.container, /^设备/);
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    await user.click(trigger as HTMLElement);
+    expect(await screen.findByText('设备弹层')).toBeInTheDocument();
     view.unmount();
   });
 });
