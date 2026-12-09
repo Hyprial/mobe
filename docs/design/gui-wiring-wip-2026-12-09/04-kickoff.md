@@ -50,8 +50,8 @@
 
 | 槽位/顺序 | 卡 | PR | 当前状态 |
 |---|---|---|---|
-| SLOT 1 / #1 | GUI01a playwright-cache | #539 | Draft；已送 `cc-mobe-gui-review` @ `551c5bc` |
-| SLOT 2 / #2 | GUI02 stable UID | #542 | Draft；rerun 排队 |
+| SLOT 1 / #1 | GUI01a playwright-cache | #539 | **Ready**；APPROVE + CI 全绿 @ `f3f95d45a`；已留言“可以合并”，等 owner 合并 |
+| SLOT 2 / #2 | GUI02 stable UID | #542 | Draft；已送评审 @ `31b037497`；按流程评审后再跑 CI |
 | SLOT 3 / #3 | GUI05 wheel 冒烟 | 待开 | 从 dev 切 Draft |
 | 队列 #4 | GUI06a legacy 审计 | 待开 | SLOT 空出后开始 |
 | 队列 #5 | GUI06b legacy 删除 1–3 个 | 待开 | 审计获批后 |
@@ -134,8 +134,8 @@
 
 | PR | 状态 | 按流程缺什么 |
 |---|---|---|
-| #539 | **Draft（WIP）**；checks 全绿 | 已送 `cc-mobe-gui-review` @ `551c5bc`；等评审；“可以合并”留言；owner 合并；回填 |
-| #542 | **Draft（WIP）**；rerun 已排队 | rerun 绿；送评审；ready；合并留言；owner 合并 |
+| #539 | **Ready**；APPROVE + checks 全绿 @ `f3f95d45a` | 已留言“可以合并”；等 owner 合并；合并后回填 merge SHA/Kanban/WIP doc |
+| #542 | **Draft（WIP）**；已送评审 @ `31b037497` | 评审 APPROVE 后再跑 CI；CI 绿后 ready、合并留言、owner 合并 |
 | #536 | 本 WIP doc，Draft；static 过，pytest 部分 pending | 本文更新；owner review |
 
 ## 8. 完成定义
