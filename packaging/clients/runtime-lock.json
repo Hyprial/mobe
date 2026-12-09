@@ -16,6 +16,13 @@
       "size": 34709145,
       "wheelPlatform": "manylinux_2_17_x86_64",
       "pythonPlatform": "x86_64-manylinux_2_17"
+    },
+    "x86_64-pc-windows-msvc": {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.12.16%2B20261110-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+      "sha256": "355ee61b8207b91574491b1c6dc9b0ebb4408fc56bfafe498f3ef439314b52dc",
+      "size": 22365213,
+      "wheelPlatform": "win_amd64",
+      "pythonPlatform": "x86_64-pc-windows-msvc"
     }
   }
 }

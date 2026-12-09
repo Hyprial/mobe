@@ -28,7 +28,17 @@
 //!   signal mask and default SIGPIPE, as std does.
 //! - Elsewhere (Linux), std creates pipes with `pipe2(O_CLOEXEC)` and opens
 //!   files with `O_CLOEXEC`, so std's `Command` is used unchanged; its `Child`
-//!   is dropped without waiting and the pid is reaped by `try_wait`.
+//!   is dropped without waiting and the pid is reaped by `try_wait`. When
+//!   launching the bundled Python runtime (`!command.prefix().is_empty()`),
+//!   `PYTHONHOME`, `PYTHONPATH`, `PYTHONSTARTUP`, `PYTHONUSERBASE`, and
+//!   `LD_LIBRARY_PATH` are cleared on the child: Tauri AppImage's `AppRun`
+//!   exports `PYTHONHOME=$APPDIR/usr`, `PYTHONPATH`, and `LD_LIBRARY_PATH=$APPDIR/usr/lib:...`
+//!   before exec'ing `mobe-desktop`, and child Python processes spawned by
+//!   `mobe gui` (`mobe.gui.host` with `-P` and `mobe daemon run` without `-I`)
+//!   otherwise inherit `PYTHONHOME=$APPDIR/usr` and crash with
+//!   `ModuleNotFoundError: No module named 'encodings'` (run 48323493922).
+//!   `mobe-desktop` itself keeps `AppRun`'s loader variables for WebKitGTK,
+//!   and `MOBE_SHELL_LAUNCHER` overrides (empty prefix) remain untouched.
 //! - The child's environment is the shell's (`std::env::vars_os`, read under
 //!   std's environment lock) with the command's `EnvChange`s applied
 //!   (`home::apply_environment`); on macOS it is passed as an explicit envp.
@@ -253,6 +263,17 @@ pub fn spawn_child(
         .stdout(Stdio::piped())
         .stderr(stderr)
         .process_group(0);
+    if !command.prefix().is_empty() {
+        for name in [
+            "PYTHONHOME",
+            "PYTHONPATH",
+            "PYTHONSTARTUP",
+            "PYTHONUSERBASE",
+            "LD_LIBRARY_PATH",
+        ] {
+            process.env_remove(name);
+        }
+    }
     for change in command.environment() {
         match change {
             crate::home::EnvChange::Set(name, value) => process.env(name, value),

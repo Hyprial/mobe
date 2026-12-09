@@ -175,12 +175,90 @@ def test_verify_only_refuses_a_directory_that_is_not_a_signed_output(bench: Benc
     assert bench.evidence_json()["verdict"] == "REFUSED"
 
 
+def test_verify_only_works_without_identity_or_keychain_after_lock(bench: Bench) -> None:
+    _signed(bench)
+    bench.knob(FAKE_IDENTITIES="[]")
+    target = bench.tmp / "extracted"
+    code = sign_bundle.main([
+        "--verify-only",
+        "--out",
+        str(bench.out),
+        "--evidence",
+        str(bench.evidence),
+        "--root-parent",
+        str(bench.tmp),
+        "--extract-to",
+        str(target),
+        "--mark-unfinished",
+    ])
+    assert code == 0, bench.evidence_json()
+    assert "security" not in bench.names()
+    assert (target / "app" / "mobe.app").is_dir()
+    assert (target / "UNFINISHED.txt").is_file()
+    evidence = bench.evidence_json()
+    assert evidence["verdict"] == "PASS" and evidence["mode"] == "verify"
+    assert [step["step"] for step in evidence["steps"]] == [
+        "verify-signatures",
+        "stapler-validate",
+        "gatekeeper",
+        "checksums",
+        "runtime-launch",
+        "final-copy",
+    ]
+
+
+def test_sign_with_skip_prenotarize_launch_skips_runtime_launch_while_verify_still_runs_it(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def forbid_launch(*_args: object, **_kwargs: object) -> tuple[int, str, dict[str, object]]:
+        raise AssertionError("runtime_check must not run when --skip-prenotarize-launch is set")
+
+    monkeypatch.setattr(sign_bundle, "runtime_check", forbid_launch)
+    assert sign_bundle.main(bench.argv("--skip-prenotarize-launch")) == 0, bench.evidence_json()
+    sign_ev = bench.evidence_json()
+    assert sign_ev["verdict"] == "PASS"
+    assert sign_ev["prenotarizeLaunchSkipped"] is True
+    assert "runtime-launch" not in [step["step"] for step in sign_ev["steps"]]
+
+    called: list[Path] = []
+
+    def record_launch(runtime: Path, root_parent: Path) -> tuple[int, str, dict[str, object]]:
+        called.append(runtime)
+        return (0, "PASS runtime", {})
+
+    monkeypatch.setattr(sign_bundle, "runtime_check", record_launch)
+    bench.evidence.unlink()
+    bench.knob(FAKE_IDENTITIES="[]")
+    target = bench.tmp / "extracted-after-skip"
+    assert (
+        sign_bundle.main([
+            "--verify-only",
+            "--out",
+            str(bench.out),
+            "--evidence",
+            str(bench.evidence),
+            "--root-parent",
+            str(bench.tmp),
+            "--extract-to",
+            str(target),
+            "--mark-unfinished",
+        ])
+        == 0
+    ), bench.evidence_json()
+    assert len(called) == 1
+    assert "runtime-launch" in [step["step"] for step in bench.evidence_json()["steps"]]
+
+
 @pytest.mark.parametrize("argv", [
     ["--verify-only", "--identity", SHA1, "--evidence", "e.json"],
     ["--verify-only", "--identity", SHA1, "--out", "o", "--app", "a.app", "--evidence", "e.json"],
     ["--identity", SHA1, "--notary-profile", PROFILE, "--out", "o", "--evidence", "e.json"],
     ["--identity", SHA1, "--app", "a.app", "--out", "o", "--evidence", "e.json"],
     ["--check-only", "--verify-only", "--identity", SHA1, "--notary-profile", PROFILE, "--evidence", "e.json"],
+    ["--check-only", "--notary-profile", PROFILE, "--evidence", "e.json"],
+    ["--app", "a.app", "--notary-profile", PROFILE, "--out", "o", "--evidence", "e.json"],
+    ["--check-only", "--identity", SHA1, "--notary-profile", PROFILE, "--evidence", "e.json", "--skip-prenotarize-launch"],
+    ["--verify-only", "--out", "o", "--evidence", "e.json", "--skip-prenotarize-launch"],
 ])
 def test_each_mode_refuses_the_arguments_of_another(argv: list[str]) -> None:
     with pytest.raises(SystemExit) as raised:
