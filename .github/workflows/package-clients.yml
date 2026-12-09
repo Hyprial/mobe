@@ -1,0 +1,578 @@
+# Five-platform client packaging workflow (S1: skeleton + macOS / Android / iOS + manifest + prerelease).
+#
+# Decision record (file header; no inline comments below per repository rule):
+# - Owner ruling 2026-12-09 (design: docs/design/five-platform-packaging-workflow-2026-12-09.md):
+#   * Five target platforms: macOS arm64, Windows x86-64 (NSIS, S3), Linux x86-64 (AppImage + deb, S2),
+#     Android arm64, and iOS arm64. No additional architectures are added.
+#   * Candidate packages are published automatically to GitHub Releases marked prerelease with a clear
+#     "not formally signed / for testing only" notice.
+#   * Formal signing credentials are not configured yet (KP-100 isolation kept): this workflow never
+#     references any signing credentials, never passes formal signing switches, and fails closed if
+#     inputs.signing == 'formal' is requested (reserved for S4).
+# - Triggers:
+#   * workflow_dispatch (inputs: sha, track, platforms, signing) restricted to refs/heads/dev, matching
+#     wheel-release.yml's dev-only dispatch discipline.
+#   * push to probe/package-clients-* branches for pre-merge rehearsal only; release never runs on push.
+# - Jobs in S1:
+#   * admit: validates ref, commit ancestry in dev, platforms subset, and signing == 'candidate'.
+#   * wheels: reuses wheel-release.yml's native wheel build and smoke check (without modifying
+#     wheel-release.yml's workflow_dispatch-only gate). S1 builds darwin/arm64; S2 adds linux/amd64;
+#     S3 adds windows/amd64.
+#   * desktop-macos: macos-15 running scripts/build/package-macos-shell.sh (ad-hoc candidate only).
+#   * desktop-windows / desktop-linux: S3 / S2 placeholders disabled via if: false.
+#   * mobile-android: ubuntu-24.04 running scripts/build/package-android-apk.sh arm64 (local ephemeral
+#     keystore kept out of uploaded artifacts).
+#   * mobile-ios: macos-15 running scripts/build/package-ios-app.sh for simulator and device (ad-hoc).
+#   * manifest: aggregates per-platform manifests via scripts/build/client_packaging_manifest.py,
+#     verifies every artifact SHA-256 and sourceCommit, and emits clients-manifest.json + SHA256SUMS.
+#   * release: workflow_dispatch on refs/heads/dev only; requests contents: write solely for this job
+#     and creates or updates prerelease tag clients-<track>-<shortsha> via gh CLI.
+# - Security: all external actions pinned to full 40-char commit SHAs; top-level permissions are
+#   contents: read; no pull_request_target; no signing credentials.
+
+name: package-clients
+run-name: package-clients ${{ github.event_name == 'workflow_dispatch' && format('{0} {1} platforms={2} signing={3}', inputs.track, inputs.sha || github.sha, inputs.platforms, inputs.signing) || format('probe {0} {1}', github.ref_name, github.sha) }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        type: string
+        description: Full 40-hex commit SHA in dev history (defaults to dev HEAD when empty)
+        required: false
+        default: ""
+      track:
+        type: choice
+        description: Distribution track
+        options: [internal, nightly, stable]
+        required: true
+        default: internal
+      platforms:
+        type: string
+        description: Comma-separated platforms or 'all' (macos,windows,linux,android,ios)
+        required: true
+        default: all
+      signing:
+        type: choice
+        description: Signing mode (candidate = ad-hoc / local keystore; formal = reserved for S4)
+        options: [candidate, formal]
+        required: true
+        default: candidate
+  push:
+    branches:
+      - 'probe/package-clients-*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-clients-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: false
+
+env:
+  UV_VERSION: "0.11.7"
+  RUSTUP_TOOLCHAIN: "1.93.1"
+
+jobs:
+  admit:
+    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev') || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/probe/package-clients-'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      source_sha: ${{ steps.plan.outputs.source_sha }}
+      short_sha: ${{ steps.plan.outputs.short_sha }}
+      version: ${{ steps.plan.outputs.version }}
+      base_version: ${{ steps.plan.outputs.base_version }}
+      track: ${{ steps.plan.outputs.track }}
+      signing: ${{ steps.plan.outputs.signing }}
+      platforms: ${{ steps.plan.outputs.platforms }}
+      run_wheels: ${{ steps.plan.outputs.run_wheels }}
+      run_macos: ${{ steps.plan.outputs.run_macos }}
+      run_windows: ${{ steps.plan.outputs.run_windows }}
+      run_linux: ${{ steps.plan.outputs.run_linux }}
+      run_android: ${{ steps.plan.outputs.run_android }}
+      run_ios: ${{ steps.plan.outputs.run_ios }}
+    steps:
+      - name: Require dev dispatch or probe branch push
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            test "$REF_NAME" = "refs/heads/dev"
+          elif [[ "$EVENT_NAME" == "push" ]]; then
+            [[ "$REF_NAME" == refs/heads/probe/package-clients-* ]]
+          else
+            echo "unsupported event: $EVENT_NAME" >&2
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - id: plan
+        name: Resolve source commit, version and platform plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_SHA: ${{ inputs.sha }}
+          INPUT_TRACK: ${{ inputs.track }}
+          INPUT_PLATFORMS: ${{ inputs.platforms }}
+          INPUT_SIGNING: ${{ inputs.signing }}
+        run: uv run --no-project --python 3.12 python scripts/build/client_packaging_manifest.py admit
+
+  wheels:
+    needs: admit
+    if: needs.admit.outputs.run_wheels == 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: darwin/arm64
+            slug: darwin-arm64
+    defaults:
+      run:
+        shell: bash
+    env:
+      SOURCE_SHA: ${{ needs.admit.outputs.source_sha }}
+      MOBE_RELEASE_TRACK: ${{ needs.admit.outputs.track }}
+      MOBE_TAILCAT_TARGET: ${{ matrix.target }}
+      UV_PYTHON: "3.12"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.admit.outputs.source_sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: sidecar/mobe-tailcat/go.mod
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Verify native host and select toolchains
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(go env GOHOSTOS)/$(go env GOHOSTARCH)" = "$MOBE_TAILCAT_TARGET"
+          go version
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup default "$RUSTUP_TOOLCHAIN"
+          rustc -vV
+          uv python install 3.12
+      - name: Build native wheel
+        env:
+          MOBE_BUILD_SOURCE_REMOTE: ${{ github.server_url }}/${{ github.repository }}.git
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            export CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_DEBUG=true
+          fi
+          bash scripts/build/build-wheel.sh "$RUNNER_TEMP/wheels"
+      - name: Install, smoke-check and manifest the wheel
+        env:
+          EXPECTED_VERSION: ${{ needs.admit.outputs.version }}
+          TARGET_SLUG: ${{ matrix.slug }}
+        run: |
+          set -euo pipefail
+          uv venv --python 3.12 "$RUNNER_TEMP/wheel-smoke"
+          bin="$RUNNER_TEMP/wheel-smoke/bin"
+          venv_python="$bin/python"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            bin="$RUNNER_TEMP/wheel-smoke/Scripts"
+            venv_python="$bin/python.exe"
+          fi
+          wheels=("$RUNNER_TEMP"/wheels/*.whl)
+          test "${#wheels[@]}" = 1
+          uv pip install --python "$venv_python" "${wheels[0]}"
+          "$venv_python" -I -c 'import os; from importlib.metadata import version; from mobe._core import actors; assert actors.ENGINE_ABI_VERSION == 1; assert version("mobe") == os.environ["EXPECTED_VERSION"]'
+          MOBE_HOME="$RUNNER_TEMP/smoke-home" "$bin/mobe" version --json
+          uv run --no-project --python 3.12 python scripts/build/client_packaging_manifest.py emit-wheel "${wheels[0]}" "$RUNNER_TEMP/wheels"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: client-wheel-${{ matrix.slug }}
+          path: ${{ runner.temp }}/wheels/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  desktop-macos:
+    needs: [admit, wheels]
+    if: needs.admit.outputs.run_macos == 'true'
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      SOURCE_SHA: ${{ needs.admit.outputs.source_sha }}
+      MOBE_RELEASE_TRACK: ${{ needs.admit.outputs.track }}
+      SIGNING_MODE: ${{ needs.admit.outputs.signing }}
+      EXPECTED_VERSION: ${{ needs.admit.outputs.version }}
+      UV_PYTHON: "3.12"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.admit.outputs.source_sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: sidecar/mobe-tailcat/go.mod
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Select pinned Rust and Python toolchains
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup default "$RUSTUP_TOOLCHAIN"
+          uv python install 3.12
+          rustc -vV
+          cargo --version
+          go version
+          node --version
+          npm --version
+      - name: Package macOS arm64 desktop shell (candidate ad-hoc)
+        env:
+          MOBE_BUILD_SOURCE_REMOTE: ${{ github.server_url }}/${{ github.repository }}.git
+          CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_DEBUG: "true"
+        run: |
+          set -euo pipefail
+          if [[ "$SIGNING_MODE" != "candidate" ]]; then
+            echo "formal macOS signing is reserved for S4" >&2
+            exit 1
+          fi
+          bash scripts/build/package-macos-shell.sh \
+            --source-sha "$SOURCE_SHA" \
+            --out "$RUNNER_TEMP/macos-out"
+      - name: Emit normalized macOS manifest
+        run: uv run --no-project --python 3.12 python scripts/build/client_packaging_manifest.py emit-macos "$RUNNER_TEMP/macos-out"
+      - name: Upload macOS candidate package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: client-macos-arm64
+          path: ${{ runner.temp }}/macos-out/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - name: Upload macOS failure evidence
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        timeout-minutes: 5
+        with:
+          name: client-macos-arm64-failure-evidence
+          path: ${{ runner.temp }}/macos-out/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  desktop-windows:
+    needs: [admit, wheels]
+    if: false
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - name: S3 placeholder (Windows x86-64 NSIS)
+        run: Write-Output "Windows x86-64 NSIS packaging is scheduled for S3 (scripts/build/package-windows-shell.ps1)"
+
+  desktop-linux:
+    needs: [admit, wheels]
+    if: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: S2 placeholder (Linux x86-64 AppImage + deb)
+        run: echo "Linux x86-64 AppImage + deb packaging is scheduled for S2 (scripts/build/package-linux-shell.sh)"
+
+  mobile-android:
+    needs: admit
+    if: needs.admit.outputs.run_android == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      SOURCE_SHA: ${{ needs.admit.outputs.source_sha }}
+      MOBE_RELEASE_TRACK: ${{ needs.admit.outputs.track }}
+      SIGNING_MODE: ${{ needs.admit.outputs.signing }}
+      EXPECTED_VERSION: ${{ needs.admit.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.admit.outputs.source_sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: sidecar/mobe-tailcat/go.mod
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Install Rust Android arm64 target and GUI dependencies
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup default "$RUSTUP_TOOLCHAIN"
+          rustup target add --toolchain "$RUSTUP_TOOLCHAIN" aarch64-linux-android
+          rustc -vV
+          go version
+          npm --prefix gui ci
+      - name: Package Android arm64 APK (candidate local keystore)
+        run: |
+          set -euo pipefail
+          if [[ "$SIGNING_MODE" != "candidate" ]]; then
+            echo "formal Android signing is reserved for S4" >&2
+            exit 1
+          fi
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          ndk_root="${ANDROID_NDK_ROOT:-${ANDROID_NDK_LATEST_HOME:-}}"
+          if [[ -z "$ndk_root" || ! -d "$ndk_root" ]]; then
+            ndk_root="$(find "$sdk_root/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          fi
+          jdk_home="${JAVA_HOME_17_X64:-${JAVA_HOME:-}}"
+          test -d "$sdk_root"
+          test -d "$ndk_root"
+          test -d "$jdk_home"
+          if [[ ! -f "$sdk_root/platforms/android-34/android.jar" ]]; then
+            set +o pipefail
+            yes | "$sdk_root/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk_root" "platforms;android-34" "build-tools;34.0.0" >/dev/null
+            sdk_rc="${PIPESTATUS[1]}"
+            set -o pipefail
+            test "$sdk_rc" -eq 0
+          fi
+          export ANDROID_SDK_ROOT="$sdk_root"
+          export ANDROID_NDK_ROOT="$ndk_root"
+          export JAVA_HOME="$jdk_home"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/mobe-android-cargo-target"
+          export GOMODCACHE="$RUNNER_TEMP/mobe-android-gomod"
+          export GOCACHE="$RUNNER_TEMP/mobe-android-gocache"
+          export MOBE_ANDROID_OUT="$RUNNER_TEMP/mobe-android-out"
+          unset MOBE_ANDROID_KEYSTORE
+          bash scripts/build/package-android-apk.sh arm64
+      - name: Stage Android publishable candidate outputs and manifest
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/mobe-android-out"
+          pub="$RUNNER_TEMP/android-publish"
+          rm -rf "$pub"
+          mkdir -p "$pub"
+          cp "$out/mobe-mobile-arm64-v8a.apk" "$pub/"
+          cp "$out/apksigner-verify.txt" "$pub/"
+          cp "$out/dex-classes.txt" "$pub/"
+          uv run --no-project --python 3.12 python scripts/build/client_packaging_manifest.py emit-android "$out/manifest.json" "$pub"
+      - name: Upload Android candidate package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: client-android-arm64
+          path: ${{ runner.temp }}/android-publish/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  mobile-ios:
+    needs: admit
+    if: needs.admit.outputs.run_ios == 'true'
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      SOURCE_SHA: ${{ needs.admit.outputs.source_sha }}
+      MOBE_RELEASE_TRACK: ${{ needs.admit.outputs.track }}
+      SIGNING_MODE: ${{ needs.admit.outputs.signing }}
+      EXPECTED_VERSION: ${{ needs.admit.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.admit.outputs.source_sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: sidecar/mobe-tailcat/go.mod
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Install Rust iOS targets and build GUI
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup default "$RUSTUP_TOOLCHAIN"
+          rustup target add --toolchain "$RUSTUP_TOOLCHAIN" aarch64-apple-ios aarch64-apple-ios-sim
+          rustc -vV
+          go version
+          npm --prefix gui ci
+          npm --prefix gui run build
+          npm --prefix gui run verify:production-copy
+      - name: Package iOS arm64 simulator and device app bundles (candidate ad-hoc)
+        run: |
+          set -euo pipefail
+          if [[ "$SIGNING_MODE" != "candidate" ]]; then
+            echo "formal iOS signing and ipa packaging are reserved for S4" >&2
+            exit 1
+          fi
+          export MOBE_SKIP_GUI_BUILD=1
+          export MOBE_IOS_OUT="$RUNNER_TEMP/ios-simulator-out"
+          bash scripts/build/package-ios-app.sh simulator
+          export MOBE_IOS_OUT="$RUNNER_TEMP/ios-device-out"
+          bash scripts/build/package-ios-app.sh device
+      - name: Archive iOS app bundles and emit normalized manifest
+        run: |
+          set -euo pipefail
+          pub="$RUNNER_TEMP/ios-publish"
+          rm -rf "$pub"
+          mkdir -p "$pub"
+          sim_out="$RUNNER_TEMP/ios-simulator-out"
+          dev_out="$RUNNER_TEMP/ios-device-out"
+          ditto -c -k --sequesterRsrc --keepParent "$sim_out/Mobe.app" "$pub/mobe-ios-arm64-simulator-adhoc.app.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$dev_out/Mobe.app" "$pub/mobe-ios-arm64-device-adhoc.app.zip"
+          cp "$sim_out/manifest.json" "$pub/manifest-simulator.json"
+          cp "$dev_out/manifest.json" "$pub/manifest-device.json"
+          cp "$sim_out/codesign-verify.txt" "$pub/codesign-verify-simulator.txt"
+          cp "$dev_out/codesign-verify.txt" "$pub/codesign-verify-device.txt"
+          cp "$sim_out/otool-libraries.txt" "$pub/otool-libraries-simulator.txt"
+          cp "$dev_out/otool-libraries.txt" "$pub/otool-libraries-device.txt"
+          uv run --no-project --python 3.12 python scripts/build/client_packaging_manifest.py emit-ios "$pub"
+      - name: Upload iOS candidate packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: client-ios-arm64
+          path: ${{ runner.temp }}/ios-publish/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  manifest:
+    needs: [admit, wheels, desktop-macos, desktop-windows, desktop-linux, mobile-android, mobile-ios]
+    if: >-
+      always() &&
+      needs.admit.result == 'success' &&
+      !contains(needs.*.result, 'failure') &&
+      !contains(needs.*.result, 'cancelled')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SOURCE_SHA: ${{ needs.admit.outputs.source_sha }}
+      SHORT_SHA: ${{ needs.admit.outputs.short_sha }}
+      MOBE_RELEASE_TRACK: ${{ needs.admit.outputs.track }}
+      EXPECTED_VERSION: ${{ needs.admit.outputs.version }}
+      SIGNING_MODE: ${{ needs.admit.outputs.signing }}
+      REQUESTED_PLATFORMS: ${{ needs.admit.outputs.platforms }}
+      RUN_WHEELS: ${{ needs.admit.outputs.run_wheels }}
+      RUN_MACOS: ${{ needs.admit.outputs.run_macos }}
+      RUN_ANDROID: ${{ needs.admit.outputs.run_android }}
+      RUN_IOS: ${{ needs.admit.outputs.run_ios }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.admit.outputs.source_sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: client-*
+          path: ${{ runner.temp }}/artifacts
+      - name: Verify per-platform manifests and assemble combined manifest
+        run: uv run --no-project --python 3.12 python scripts/build/client_packaging_manifest.py combine "$RUNNER_TEMP/artifacts" "$RUNNER_TEMP/release-bundle"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: mobe-clients-${{ needs.admit.outputs.track }}-${{ needs.admit.outputs.short_sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-bundle/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  release:
+    needs: [admit, manifest]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: ${{ needs.admit.outputs.source_sha }}
+      SHORT_SHA: ${{ needs.admit.outputs.short_sha }}
+      MOBE_RELEASE_TRACK: ${{ needs.admit.outputs.track }}
+      EXPECTED_VERSION: ${{ needs.admit.outputs.version }}
+      SIGNING_MODE: ${{ needs.admit.outputs.signing }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: mobe-clients-${{ needs.admit.outputs.track }}-${{ needs.admit.outputs.short_sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-bundle
+      - name: Verify release bundle checksums
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/release-bundle"
+          sha256sum -c SHA256SUMS
+      - name: Publish candidate prerelease to GitHub Releases
+        run: |
+          set -euo pipefail
+          if [[ "$SIGNING_MODE" != "candidate" ]]; then
+            echo "formal release publication is reserved for S4" >&2
+            exit 1
+          fi
+          tag="clients-${MOBE_RELEASE_TRACK}-${SHORT_SHA}"
+          title="Mobe Clients ${MOBE_RELEASE_TRACK} (${SHORT_SHA}) [Candidate - 未正式签名]"
+          notes="$RUNNER_TEMP/release-notes.md"
+          cat > "$notes" <<EOF
+          > **未正式签名，仅供测试** / **Not formally signed — candidate build for testing only.**
+
+          - Source commit: \`${SOURCE_SHA}\`
+          - Track: \`${MOBE_RELEASE_TRACK}\`
+          - Version: \`${EXPECTED_VERSION}\`
+          - Signing mode: \`${SIGNING_MODE}\` (macOS / iOS ad-hoc; Android local ephemeral test keystore; formal signing is scheduled for S4)
+          - Deferred platforms in S1: Linux x86-64 AppImage + deb (S2), Windows x86-64 NSIS (S3)
+
+          ### Checksums (\`SHA256SUMS\`)
+
+          \`\`\`
+          $(cat "$RUNNER_TEMP/release-bundle/SHA256SUMS")
+          \`\`\`
+          EOF
+          shopt -s nullglob
+          assets=("$RUNNER_TEMP/release-bundle"/*)
+          test "${#assets[@]}" -gt 0
+          if gh release view "$tag" >/dev/null 2>&1; then
+            is_pre="$(gh release view "$tag" --json isPrerelease --jq '.isPrerelease')"
+            if [[ "$is_pre" != "true" ]]; then
+              echo "refusing to overwrite non-prerelease tag: $tag" >&2
+              exit 1
+            fi
+            gh release edit "$tag" --prerelease --title "$title" --notes-file "$notes"
+            gh release upload "$tag" --clobber "${assets[@]}"
+          else
+            gh release create "$tag" \
+              --target "$SOURCE_SHA" \
+              --prerelease \
+              --title "$title" \
+              --notes-file "$notes" \
+              "${assets[@]}"
+          fi

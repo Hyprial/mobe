@@ -1,69 +1,76 @@
-# 五端打包 workflow（WIP）
+# 五端打包 workflow
 
-日期：2026-12-09。状态：WIP，方案草稿，未实施。
-范围：macOS、Windows、Linux 三个桌面端与 Android、iOS 两个移动端的安装包，由一个 GitHub Actions workflow 按同一源提交构建。
-起点：owner 2026-12-09「准备建立完整的5端打包workflow」。
+日期：2026-12-09。状态：设计定稿（owner 2026-12-09 已裁定），S1 实施中。
+范围：macOS arm64、Windows x86-64、Linux x86-64、Android arm64、iOS arm64 五端安装包，由一个 GitHub Actions workflow 按同一源提交构建。
+起点：owner 2026-12-09「准备建立完整的5端打包workflow」，同日裁定五端范围、包格式、候选包发布方式与签名阶段划分。
 
 ## 1. 目标
 
 - 一次触发、同一个 40 位源提交，产出五端安装包与一份汇总清单（每个产物的平台、文件名、SHA-256、签名状态、源提交）。
 - 每端的打包逻辑仍在 `scripts/build/` 的单一脚本里，workflow 只负责准备工具链、调用脚本、校验与上传；本机手工打包与 CI 打包走同一脚本。
-- 先产出「可安装的候选包」（ad hoc / 调试签名，`distributable: no`），正式签名与上架作为后续阶段，各自需要 owner 批准凭据接入。
+- 候选阶段产出「可安装的候选包」（ad hoc / 一次性本地测试 keystore，`distributable: no`）并自动发到 GitHub Release（标 `prerelease`，明确说明「未正式签名，仅供测试」）；正式签名与上架作为后续 S4 阶段，凭据到位并经 owner 批准后接入。
 
-## 2. 现状（dev @ `538eed529c`）
+## 2. 现状（dev @ `538eed529c`，S1 基线 rebase 至最新 `origin/dev`）
 
 | 端 | 壳 | 打包脚本 | 产物 | 签名 | CI |
 | --- | --- | --- | --- | --- | --- |
-| macOS arm64 | `clients/native/src-tauri`（Tauri 桌面壳，内置 PBS Python 运行时，`mobe gui` 子进程） | `scripts/build/package-macos-shell.sh` | `mobe.app` + `.dmg` | 默认 ad hoc；`--developer-id` 走 `packaging/clients/sign_bundle.py` 签名、公证、staple | 无（owner 2026-11-20：只手工打包） |
-| Windows x86-64 | 同一桌面壳，`launcher/src/platform/windows.rs` 已有 | 无 | 无 | 无 | 无 |
-| Linux x86-64 | 同一桌面壳 | 无（`runtime-lock.json` 已有 `x86_64-unknown-linux-gnu` 运行时，只供 staging 测试） | 无 | 无 | 无 |
-| Android arm64 | 同一 Tauri 2.12.3 源，`tauri.android.conf.json`，移动端不跑 daemon，经 Tailcat 连 PC | `scripts/build/package-android-apk.sh` | 签名 APK + `manifest.json` | `MOBE_ANDROID_KEYSTORE` 指定时用它（不存在即失败）；未指定时在输出目录生成本地 PKCS12 keystore 签名 | 无 |
-| iOS arm64 | 同上，`tauri.ios.conf.json` | `scripts/build/package-ios-app.sh`（simulator / device） | `Mobe.app` + `manifest.json`，无 `.ipa` | 只 ad hoc（KP-100 签名隔离，拒绝其它身份） | 无 |
+| macOS arm64 | `clients/native/src-tauri`（Tauri 桌面壳，内置 PBS Python 运行时，`mobe gui` 子进程） | `scripts/build/package-macos-shell.sh` | `mobe.app` + `.dmg` | 默认 ad hoc；`--developer-id` 走 `packaging/clients/sign_bundle.py` 签名、公证、staple | S1 接入 `package-clients.yml`（候选 ad hoc） |
+| Windows x86-64 | 同一桌面壳，`launcher/src/platform/windows.rs` 已有 | 计划 `scripts/build/package-windows-shell.ps1`（S3） | NSIS 安装包（S3） | S3 候选未正式签名；S4 正式签名 | S1 占位（`if: false`），S3 启用 |
+| Linux x86-64 | 同一桌面壳 | 计划 `scripts/build/package-linux-shell.sh`（S2；`runtime-lock.json` 已有 `x86_64-unknown-linux-gnu` 运行时，只供 staging 测试） | AppImage + deb（S2） | S2 候选；无平台代码签名要求 | S1 占位（`if: false`），S2 启用 |
+| Android arm64 | 同一 Tauri 2.12.3 源，`tauri.android.conf.json`，移动端不跑 daemon，经 Tailcat 连 PC | `scripts/build/package-android-apk.sh` | 签名 APK + `manifest.json` | `MOBE_ANDROID_KEYSTORE` 指定时用它（不存在即失败）；未指定时在输出目录生成本地 PKCS12 keystore 签名 | S1 接入 `package-clients.yml`（候选本地 keystore） |
+| iOS arm64 | 同上，`tauri.ios.conf.json` | `scripts/build/package-ios-app.sh`（simulator / device） | `Mobe.app`（zip 归档）+ `manifest.json`，无 `.ipa` | 只 ad hoc（KP-100 签名隔离，拒绝其它身份） | S1 接入 `package-clients.yml`（候选 ad hoc） |
 
-另外，`wheel-release.yml` 已在五个原生 runner（macos-15、macos-15-intel、windows-2025、Linux amd64/arm64）构建 mobe wheel，桌面包可以直接消费同一次 wheel 产物。
+另外，`wheel-release.yml` 已在五个原生 runner（macos-15、macos-15-intel、windows-2025、Linux amd64/arm64）构建 mobe wheel，桌面包可以复用同一构建链路与源提交绑定规则。
 
 移动端的已有证据：#430（`intg/core-mobile`）合入了移动核、桥、Tauri 移动壳与打包脚本；五段旅程 live E2E 在 2026-12-07 于隔离双 PC 环境 5/5 PASS（未在最终 rebase 后的 head 上重跑）；iOS 模拟器与 Android 模拟器的 G0 探针 PASS；真机、蜂窝切换、G1–G3 产品闭环均为 UNKNOWN / BLOCKED。
 
-## 3. 与既有裁定的关系（需 owner 确认）
+## 3. 与既有裁定的关系（owner 2026-12-09 已确认）
 
 | 既有裁定 | 本方案的影响 |
 | --- | --- |
-| 2026-11-20「打包不在 CI 做」（`package-macos-shell.sh` 文件头、`packaging/clients/README.md`） | 本方案把打包放进 CI，按 owner 2026-12-09 指示取代；脚本仍可手工运行。 |
-| 2026-11-15「没有 Windows 目标」（`packaging/clients/README.md`） | 2026-11-21 已解除「Windows 不排期」；本方案加入 Windows 桌面包。 |
-| KP-100 签名隔离：仓库脚本不碰开发者证书 | 候选阶段保持：macOS / iOS 只 ad hoc，Android 用脚本在输出目录生成的本地 keystore。正式签名另开阶段，凭据只在受保护 environment 中注入。 |
+| 2026-11-20「打包不在 CI 做」（`package-macos-shell.sh` 文件头、`packaging/clients/README.md`） | 已由 owner 2026-12-09 裁定取代：五端候选打包接入 `.github/workflows/package-clients.yml`；手工脚本仍可本机运行。合入 dev 前需同步更新旧的 CI 策略白名单测试（见第 4 节）。 |
+| 2026-11-15「没有 Windows 目标」（`packaging/clients/README.md`） | 2026-11-21 已解除「Windows 不排期」，owner 2026-12-09 已确认纳入 Windows x86-64（NSIS）桌面包（S3 启用）。 |
+| KP-100 签名隔离：仓库脚本不碰开发者证书 | 候选阶段严格保持：macOS / iOS 只 ad hoc，Android 用脚本在输出目录生成的本地一次性 keystore（且私钥不上传），workflow 不引用任何 secret。正式签名留待 S4，凭据只在受保护 environment 中注入。 |
 
-## 4. workflow 结构草案
+## 4. workflow 结构
 
-文件：`.github/workflows/package-clients.yml`（名称待定）。
+文件：`.github/workflows/package-clients.yml`。
 
-- 触发：`workflow_dispatch`（输入 `sha`、`track`、`platforms`），只允许从 dev 派发，同 `wheel-release.yml` 的 `Require dev dispatch` 做法；不挂在 PR 上，不进 gate。
+- 触发：
+  - `workflow_dispatch`（输入 `sha`、`track`、`platforms`、`signing`；`platforms` 默认 `all`，`signing` 默认 `candidate`），只允许从 `refs/heads/dev` 派发，沿用 `wheel-release.yml` 的 dev 派发校验；不挂在 PR 上，不进 gate。
+  - `push` 到 `probe/package-clients-*` 分支：仅用于合并前在临时试跑分支验证构建与清单汇总，**不触发 `release` 作业**；合并前按协调者意见决定删除或保留该试跑触发（PR 正文写明理由）。
+- 签名开关预留（`inputs.signing`）：
+  - `candidate`（默认，S1–S3 唯一启用模式）：macOS / iOS 仅 ad hoc，Android 仅输出目录临时本地 keystore，不引用任何 secret。
+  - `formal`（预留给 S4）：在 `admit`、各端构建作业与 `release` 作业中保留明确分支入口；S1–S3 传入 `formal` 时 fail-closed 立即失败并说明正式签名未启用，不在任何作业引用 secret。
 - 作业：
-  1. `wheels`：复用 `wheel-release.yml` 的构建（抽成 reusable workflow，或下载同一 run 的 wheel artifact），桌面三端共用。
-  2. `desktop-macos`：`macos-15`，`package-macos-shell.sh`（ad hoc）→ `smoke_bundle.py`。
-  3. `desktop-windows`：`windows-2025`，新脚本 `package-windows-shell.ps1`（Tauri `nsis` 或 `msi`，内置 Windows PBS 运行时）。
-  4. `desktop-linux`：`ubuntu-24.04`，新脚本 `package-linux-shell.sh`（Tauri `appimage` / `deb`，内置 Linux PBS 运行时）。
-  5. `mobile-android`：`ubuntu-24.04` + 固定版本 SDK/NDK/JDK，`package-android-apk.sh arm64`，不传 keystore（脚本在输出目录生成本地 keystore）。
-  6. `mobile-ios`：`macos-15`，`package-ios-app.sh`，先 simulator 与 device 两种 `.app`（ad hoc），`.ipa` 待正式签名阶段。
-  7. `manifest`：汇总五端 `manifest.json`，生成一份带 SHA-256 的总清单并作为 artifact 上传。
-- action 钉 commit SHA，`permissions: contents: read`，候选阶段不引用 secret。
+  1. `admit`：`ubuntu-24.04`，校验允许的 ref（`dev` 的 `workflow_dispatch` 或 `probe/package-clients-*` 的 `push`）、源提交 40 位 SHA（`workflow_dispatch` 须为当前 `dev` 祖先）、`platforms` 子集与 `signing == candidate`，解析版本号与各端开关。
+  2. `wheels`：复用 `wheel-release.yml` 的原生构建与安装冒烟方式（不改 `wheel-release.yml`，避免触碰其 `workflow_dispatch`-only 权限门禁）。S1 构建 `darwin/arm64`（`macos-15`）；S2 加入 `linux/amd64`（`ubuntu-24.04` + `manylinux2014`），S3 加入 `windows/amd64`（`windows-2025`）。
+  3. `desktop-macos`：`macos-15`，调用 `scripts/build/package-macos-shell.sh --source-sha "$SOURCE_SHA" --out "$RUNNER_TEMP/macos-out"`（ad hoc，含 `verify_staged`、`verify_bundle`、`smoke_sigterm`、`smoke_kill9` 与 `collect`），补发标准化 `manifest.json` 并上传候选产物。
+  4. `desktop-windows`：`windows-2025`，S1 占位作业（`if: false`），属 S3（`scripts/build/package-windows-shell.ps1`，NSIS 安装包 + 内置 Windows PBS 运行时 + 托管 runner 启动冒烟）。
+  5. `desktop-linux`：`ubuntu-24.04`，S1 占位作业（`if: false`），属 S2（`scripts/build/package-linux-shell.sh`，AppImage + deb + 内置 Linux PBS 运行时 + 托管 runner 启动冒烟）。
+  6. `mobile-android`：`ubuntu-24.04` + runner 预装 SDK/NDK/JDK（缺 `android-34` / `build-tools;34.0.0` 时经 `sdkmanager` 补齐），调用 `scripts/build/package-android-apk.sh arm64`，不传 `MOBE_ANDROID_KEYSTORE`（本地临时 keystore 仅留工作目录，绝不上传 `.p12`），输出 APK、标准化 `manifest.json`、验签/DEX 日志与 `SHA256SUMS`。
+  7. `mobile-ios`：`macos-15`，调用 `scripts/build/package-ios-app.sh simulator` 与 `device`（仅 ad hoc），用 `ditto` 分别打包为 `.app.zip` 单文件，输出标准化 `manifest.json`、`codesign`/`otool` 日志与 `SHA256SUMS`（`.ipa` 留待 S4 正式签名）。
+  8. `manifest`：`ubuntu-24.04`，下载本次 run 所有已启用端的产物与 `manifest.json`，逐文件重算并核对 SHA-256 与 `sourceCommit`，生成总清单 `clients-manifest.json` 与根级 `SHA256SUMS`，归集发布包 artifact。
+  9. `release`：`ubuntu-24.04`，**仅 `workflow_dispatch && github.ref == 'refs/heads/dev'` 时运行**，单独申请 `permissions: { contents: write }`（其余作业与顶层均 `contents: read`）。校验 `SHA256SUMS` 后用 `gh release create --prerelease`（重复触发同 tag 时验证为 prerelease 后更新）创建 tag `clients-<track>-<shortsha>`，上传各端产物、`clients-manifest.json` 与 `SHA256SUMS`，并在说明中显式标注「未正式签名，仅供测试」。
+- 安全与门禁：所有外部 action 钉 40 位 commit SHA；顶层 `permissions: { contents: read }`；不引用任何 secret；不用 `pull_request_target`。合入 `dev` 前须经协调者/owner 审批同步更新三处既有策略门禁白名单：`tests/support/ci_download/gate_scope_policy.py`（`package-clients.yml` `release` 作业的 `contents: write` 授权）、`tests/tooling/ci/tailcat_wheel/test_wheel_builds_record_public_remote.py`（`DECLARED` 登记）、`tests/tooling/release/shell/signing/test_signing_only_by_switch.py`（解除 2026-11-20「无 CI 打包」旧禁令，保留「CI 永不传 `--developer-id` / 不碰证书」的 KP-100 硬门）。
 
 ## 5. 分步施工
 
 | 步 | 内容 | 依赖 |
 | --- | --- | --- |
-| S0 | 本文定稿；owner 确认第 3 节与第 6 节 | — |
-| S1 | workflow 骨架 + macOS、Android、iOS 三个已有脚本接入 CI（候选签名），汇总清单 | S0 |
-| S2 | Linux 桌面包：运行时锁补 Linux 目标的正式用途、`package-linux-shell.sh`、启动冒烟 | S1 |
-| S3 | Windows 桌面包：Windows PBS 运行时锁、`package-windows-shell.ps1`、启动冒烟（托管 runner 证据，非真机） | S1 |
-| S4 | 正式签名：macOS Developer ID + 公证、Windows 代码签名、Android 发布 keystore、iOS 发布证书与 `.ipa`；凭据进受保护 environment | owner 批准凭据 |
-| S5 | 发布：挂到 GitHub Release / R2，与 wheel 发布同一 track | S4 |
+| S0 | 本文定稿；owner 确认第 3 节与第 6 节（已完成，2026-12-09） | — |
+| S1 | workflow 骨架 + macOS、Android、iOS 三个已有脚本接入 CI（候选签名）、Windows/Linux 占位（`if: false`）、汇总清单、候选包自动发 GitHub Release（prerelease） | S0 |
+| S2 | Linux 桌面包（AppImage + deb）：运行时锁补 Linux 目标的正式用途、`package-linux-shell.sh`、启动冒烟、启用 `desktop-linux` | S1 |
+| S3 | Windows 桌面包（NSIS）：Windows PBS 运行时锁、`package-windows-shell.ps1`、启动冒烟（托管 runner 证据，非真机）、启用 `desktop-windows` | S1 |
+| S4 | 正式签名：打开 `inputs.signing=formal` 分支，接入 macOS Developer ID + 公证（本地 macOS runner）、Windows 代码签名、Android 发布 keystore、iOS 发布证书与 `.ipa`；凭据进受保护 environment | owner 批准并到位凭据 |
+| S5 | 候选包自动发 GitHub Release（prerelease，已随 S1 落地）；正式签名版发布接 R2 / 正式 Release，与 wheel 发布同一 track | S1（候选 prerelease）/ S4（正式版） |
 
-## 6. 待 owner 决定
+## 6. owner 2026-12-09 已决定
 
-1. 「5 端」是否就是 macOS arm64、Windows x86-64、Linux x86-64、Android arm64、iOS arm64；是否还要 macOS x86-64、Linux arm64、Android x86_64（模拟器）。
-2. Linux 包格式：AppImage、deb，或两者。Windows 包格式：NSIS 还是 MSI。
-3. 候选包是否发到 GitHub Release（标 prerelease），还是只留 workflow artifact。
-4. 正式签名凭据（Apple Developer ID / App Store、Windows 证书、Android 发布 keystore）由谁提供、何时接入。
+1. **五端范围**：macOS arm64、Windows x86-64、Linux x86-64、Android arm64、iOS arm64，不加其它架构（不含 macOS x86-64、Linux arm64、Android x86_64 模拟器产物）。
+2. **桌面包格式**：Linux 出 AppImage + deb（Tauri 同一次 bundle）；Windows 出 NSIS（Tauri 默认、免管理员按用户安装）。
+3. **候选包发布**：候选包自动发到 GitHub Release，标 `prerelease`，tag 形如 `clients-<track>-<shortsha>`，说明中写明「未正式签名，仅供测试」。
+4. **正式签名与凭据**：当前凭据未齐备（Apple 证书已有，待本地 macOS runner 协调；Android 与 Windows 证书尚无）。本阶段（S1–S3）一律只做候选签名且不引用任何 secret；在 workflow 与设计稿中保留 `signing` 输入（默认 `candidate`，预留 `formal` 给 S4）。
 
 ## 7. 验收口径
 

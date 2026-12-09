@@ -5,9 +5,13 @@ This directory turns the native shell in `clients/native/` into a macOS arm64
 user's machine. Plan: `docs/design/gui-single-launch-plans-2026-11-15/shell-6.md`
 §D.4 (6c), §E.2, §E.3, §F; hand-over: `macos-handoff.md` stage 3.
 
-Only macOS arm64 is packaged. Linux x86-64 appears in the runtime lock only for
-the staging script's own tests and a later Linux package. There is no Windows
-target (owner decision 2026-11-15).
+Currently macOS arm64 is packaged locally and in CI (candidate ad-hoc mode via
+`.github/workflows/package-clients.yml`, owner decision 2026-12-09; design:
+`docs/design/five-platform-packaging-workflow-2026-12-09.md`). Linux x86-64
+(AppImage + deb, S2) and Windows x86-64 (NSIS, S3; the 2026-11-15 "no Windows
+target" ruling was lifted on 2026-11-21) are scheduled in that workflow;
+`runtime-lock.json` currently carries `x86_64-unknown-linux-gnu` for the staging
+script's own tests and the upcoming S2 Linux package.
 
 | File | Role |
 | --- | --- |
@@ -23,16 +27,20 @@ target (owner decision 2026-11-15).
 | `tauri.bundle.json` | the only place the runtime enters the bundle: `bundle.resources` `runtime/` → `Contents/Resources/runtime/`, passed with `--config` at package time |
 
 Each script carries its decisions in its file header. Tests:
-`tests/tooling/release/shell/`. The single packaging script is `scripts/build/package-macos-shell.sh`;
-it runs only by hand: no workflow packages, signs or notarizes (owner decision
-2026-11-20, "Package by hand").
+`tests/tooling/release/shell/`. The single macOS packaging script is
+`scripts/build/package-macos-shell.sh`: it runs locally by hand and, for
+candidate ad-hoc builds only (never `--developer-id` or notarization, KP-100),
+from `.github/workflows/package-clients.yml` (owner decision 2026-12-09,
+superseding the 2026-11-20 ban on CI packaging; Developer ID signing and
+notarization still stay out of CI until S4).
 
 ## Build locally on a Mac
 
-One script does the packaging (owner decision 2026-11-17):
-`scripts/build/package-macos-shell.sh`. Run it on your Mac directly; since
-2026-11-20 there is no packaging workflow at all ("Package by hand" has the
-release procedure).
+One script does the macOS packaging (owner decision 2026-11-17):
+`scripts/build/package-macos-shell.sh`. You can still run it on your Mac
+directly ("Package by hand" below has the manual release and Developer ID
+procedure); candidate builds also run in `.github/workflows/package-clients.yml`
+without signing secrets.
 
 ```sh
 bash scripts/build/package-macos-shell.sh
@@ -480,11 +488,13 @@ bash scripts/build/setup-macos-signing-identity.sh check --profile <PROFILE>
 
 ## Package by hand
 
-Owner decision 2026-11-20: packaging is not done in CI. No workflow builds,
-signs or notarizes the macOS package (the former `shell-macos-candidate.yml`
-and `shell-macos-signed.yml` are deleted); an operator runs
-`scripts/build/package-macos-shell.sh` on the packaging Mac. The commands
-below are the whole procedure; `--help` lists every option.
+Owner decision 2026-12-09 brings candidate (ad-hoc) packaging back into CI via
+`.github/workflows/package-clients.yml` (replacing the 2026-11-20 ban on CI
+packaging; the former `shell-macos-candidate.yml` and `shell-macos-signed.yml`
+stay deleted). Developer ID signing and notarization remain manual on the
+packaging Mac until S4 (KP-100); an operator runs
+`scripts/build/package-macos-shell.sh` with the commands below (`--help` lists
+every option).
 
 Prerequisites (both forms):
 
