@@ -59,7 +59,6 @@ class Daemon:
             socket_path=root / "state/daemon.sock",
             node_id=ALICE_NODE.device_id,
             mobe_home=harness.homes[ALICE_NODE.owner],
-            owner=ALICE_NODE.owner,
             forwarding_environment=environment,
             **daemon_dependencies(),
         )

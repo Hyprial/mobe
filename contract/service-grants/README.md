@@ -44,7 +44,13 @@ directory/service-grants/<owner>/<grantId>.json
 
 `<owner>` is the grantor's bare owner name, the same value as the owner segment
 of `directory/devices/<owner>/...`; never a `user:<owner>` principal. The file
-name is the document's `grantId` plus `.json`.
+name is the document's `grantId` plus `.json`. That path and a registered device
+row do not authenticate the grantor. For creation and renewal, the daemon
+checks its serving issuer and subject against the active OIDC account and the
+pinned home account. A missing or inconsistent binding refuses the operation
+with `SERVICE_NOT_AUTHORIZED` before credential access or a grant write. This
+check does not establish the Org seat or a remote writer's identity. It is not
+a prerequisite for listing grants or explicitly revoking an existing grant.
 
 Every object is closed: a document with a missing or an extra key, at any
 level, is invalid and skipped alone (other documents are still read). The
@@ -167,7 +173,9 @@ Meaning:
   wrote is a conflict: it is neither changed nor deleted, and the daemon
   stops managing it. Providers are not withdrawn when the daemon stops.
 - **Unexpose**: `network.unexpose` revokes this device's effective grants for
-  the port after the port is removed. The result is
+  the port after the port is removed. Each automatic revocation and cleanup write
+  requires the original grantor binding. If it changes, prior revocations stand
+  and the remaining effective grants are reported as unrevoked. The result is
   `{port, removed: true, unrevoked}`; `unrevoked` lists each grant the
   revocation could not revoke as `{org, grantId, code}`, with `grantId` null
   when an org's grants could not be listed and `org` `*` when the whole step
