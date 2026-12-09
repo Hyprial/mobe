@@ -32,8 +32,8 @@ steps:
   - id: J01
     stage: 进入
     actor: Alice、小周
-    action: Alice 创建 Acme，创建“设计评审群”，把本机已能回答请求的 Research 加入群。小周接受组织邀请。Alice 再把小周加入群。
-    observable: 小周先出现在 Acme 成员中。入群成功后，小周能从自己的账号打开同一个群。
+    action: Alice 创建 Acme，创建“设计评审群”，把本机已能回答请求的 Research 加入群。小周接受组织邀请。Alice 在群内点击“添加成员”，搜索并勾选小周，再点击“确定”。
+    observable: 小周先出现在 Acme 成员中。勾选后，“已选”区显示小周，群成员表仍不变。点击“确定”后，小周能打开同一个群。
     acceptance:
       - 保存组织、群及两个账号的标识。接受组织邀请与加入设计评审群有各自的成功结果。
       - 用群成员表核对 Research 的标识与 Alice 设备上试用的 Agent 相同。Code 此时不在群里。
@@ -116,10 +116,10 @@ film:
   timeline: recording/member-agent-handoff/timeline.json
   recording: recording/member-agent-handoff/public/member-agent-handoff.webm
   export:
-    seconds: 98.0
-    frames: 2450
+    seconds: 101.08
+    frames: 2527
     audio_streams: 0
-    sha256: a108fe219829c4d680d65dee0fe359147a9790803fe838c15693fd7c7308584f
+    sha256: c9f2e8bfdb529213d591aaac65fcbca502fed7f28a36c46ed6572d0f806f5e72
   chapters:
     - title: 第一次拿到同事 Agent 的交付
       shots: [J01, J02]

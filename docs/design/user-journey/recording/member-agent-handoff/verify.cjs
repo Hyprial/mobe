@@ -7,8 +7,9 @@ const hash = (p) =>
 const t = JSON.parse(fs.readFileSync("timeline.json"));
 assert.equal(
   hash("recorded-preview.html"),
-  "a7706734ec2ab8176c912947053ac550a7f359bfeec6ecd7611221250e27abbd",
+  "3052192b7dbc1ca9d980f6b5b115818bf9b3be11fce8d2f728de5f05b992a531",
 );
+assert.equal(t.source.prototypeSha256, hash("recorded-preview.html"));
 assert.equal(t.fps, 25);
 assert.equal(t.width, 1920);
 assert.equal(t.height, 1080);
@@ -93,3 +94,25 @@ for (const [id, name] of [
     assert(c.startFrame <= f && f < c.endFrame, "quote must cover " + name);
   }
 }
+
+for (const [event, actor] of [
+  ["group.member.search.complete", "Alice"],
+  ["group.member.select", "Alice"],
+  ["group.member.add", "Alice"],
+  ["group.member.visible", "Alice"],
+  ["code.management.open", "小周"],
+  ["code.management.review", "Alice"],
+  ["research.request.send", "小周"],
+]) {
+  assert.equal(t.events.find((e) => e.event === event)?.actor, actor, event);
+}
+assert.equal(
+  t.events.find((e) => e.event === "group.member.search.complete").text,
+  "小周",
+);
+assert.ok(!t.observedIds.membersBefore.includes("zhou"));
+assert.ok(t.observedIds.membersAfter.includes("zhou"));
+assert.ok(
+  t.events.find((e) => e.event === "group.member.select").frame <
+    t.events.find((e) => e.event === "group.member.add").frame,
+);

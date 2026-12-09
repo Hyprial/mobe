@@ -4,6 +4,11 @@ const fs = require("node:fs"),
   crypto = require("node:crypto"),
   { spawnSync } = require("node:child_process");
 const root = __dirname;
+const outputIndex = process.argv.indexOf("--timeline-output");
+const timelineOutput =
+  outputIndex >= 0
+    ? path.resolve(process.argv[outputIndex + 1])
+    : path.join(root, "timeline.json");
 assert(process.argv[2], "Specify the archived capture directory.");
 const work = path.resolve(process.argv[2]);
 const hash = (p) =>
@@ -16,7 +21,10 @@ const at = (name) => {
   return e;
 };
 assert.equal(t.source.mode, "real CDP capture");
-assert.equal(hash(path.join(root, "recorded-preview.html")), t.source.prototypeSha256);
+assert.equal(
+  hash(path.join(root, "recorded-preview.html")),
+  t.source.prototypeSha256,
+);
 t.cues = t.cues.filter(
   (c) => !["result", "research-result", "estimate"].includes(c.id),
 );
@@ -60,10 +68,7 @@ for (let i = 0; i < t.cues.length; i++)
     t.cues[i].endFrame,
     t.cues[i + 1]?.startFrame || t.durationInFrames,
   );
-t.durationInFrames = Math.min(
-  capturedDurationInFrames,
-  at("code.estimate.visible").frame + 365,
-);
+t.durationInFrames = capturedDurationInFrames;
 t.events = t.events.filter(
   (e) => !e.event.startsWith("group.name.") && e.frame < t.durationInFrames,
 );
@@ -74,8 +79,7 @@ t.source.edit = {
   startFrame: 0,
   endFrame: t.durationInFrames,
   sourceFrames: capturedDurationInFrames,
-  reason:
-    "Keep 14.6 seconds after the visible estimate; preserve every real operation.",
+  reason: "Preserve the complete capture and its planned result-reading hold.",
 };
 const src = path.join(root, "public/member-agent-handoff.webm"),
   trim = path.join(root, "public/trim.webm");
@@ -155,8 +159,5 @@ t.scenes = [
     title: "引用 Research 原回答，由 Code 估算",
   },
 ];
-fs.writeFileSync(
-  path.join(root, "timeline.json"),
-  JSON.stringify(t, null, 2) + "\n",
-);
+fs.writeFileSync(timelineOutput, JSON.stringify(t, null, 2) + "\n");
 console.log("Final timeline " + t.durationInFrames + " frames");

@@ -1,5 +1,5 @@
 "use strict";
-// Film 6 captures real prototype controls. Only the cursor is presentation code.
+// Film 7 captures real prototype controls. Only the cursor is presentation code.
 // Formal capture requires an explicitly reviewed prototype SHA; rehearsal never writes final media.
 const fs = require("node:fs"),
   path = require("node:path"),
@@ -132,6 +132,7 @@ const mark = async (event, page, loc, extra = {}) => {
     t: epoch - origin,
     frame: frameAt(epoch - origin),
     box,
+    locator: loc ? loc.toString() : null,
     ...extra,
   };
   events.push(item);
@@ -315,10 +316,34 @@ async function runStory(a, base) {
     4,
   );
   await panel(a);
+  await waitUntil(28);
+  await type(
+    a,
+    a.getByLabel("搜索联系人或 Agent"),
+    "小周",
+    "group.member.search",
+  );
   await waitUntil(30);
-  await click(a, btn(a, "添加小周到群"), "group.member.add");
-  await waitUntil(33);
-  await close(a);
+  await click(
+    a,
+    a.getByRole("checkbox", { name: "小周", exact: true }),
+    "group.member.select",
+  );
+  assert.ok(!(await snap(a)).members.includes("zhou"));
+  assert.equal(await a.getByText("已选 1 位", { exact: true }).count(), 1);
+  ids.membersBefore = (await snap(a)).members;
+  await photo(a, "member-selected");
+  await waitUntil(32);
+  await click(a, btn(a, "确定"), "group.member.add");
+  assert.ok((await snap(a)).members.includes("zhou"));
+  ids.membersAfter = (await snap(a)).members;
+  await mark(
+    "group.member.visible",
+    a,
+    a.locator('input[aria-label="发消息"]'),
+    { groupId: ids.groupId, members: ids.membersAfter },
+  );
+  await waitUntil(36);
   await capture(z, "小周");
   actor = "小周";
   await z.waitForFunction(() =>
@@ -330,7 +355,7 @@ async function runStory(a, base) {
     "小周直接向\nResearch 提问。",
     4,
   );
-  await waitUntil(37);
+  await waitUntil(40);
   const input = z.locator('input[aria-label="发消息"]');
   await type(
     z,
@@ -357,8 +382,9 @@ async function runStory(a, base) {
     1,
   );
   await photo(z, "research-answer");
-  await waitUntil(52);
+  await waitUntil(55);
   await panel(z);
+  await click(z, btn(z, "群成员与 Agent 申请"), "code.management.open");
   await click(z, btn(z, "申请带入 Code"), "code.request.open");
   cue(
     "code-owner",
@@ -366,9 +392,9 @@ async function runStory(a, base) {
     "Code 属于小周，\n入群需要 Alice 批准。",
     4,
   );
-  await waitUntil(58);
+  await waitUntil(61);
   await click(z, btn(z, "提交申请"), "code.request.submit");
-  await waitUntil(62);
+  await waitUntil(65);
   await capture(a, "Alice");
   actor = "Alice";
   cue(
@@ -378,9 +404,10 @@ async function runStory(a, base) {
     4,
   );
   await panel(a);
-  await waitUntil(67);
-  await click(a, btn(a, "批准 Code 入群"), "code.request.approve");
+  await click(a, btn(a, "群成员与 Agent 申请"), "code.management.review");
   await waitUntil(70);
+  await click(a, btn(a, "批准 Code 入群"), "code.request.approve");
+  await waitUntil(73);
   await close(a);
   await capture(z, "小周");
   actor = "小周";
@@ -391,7 +418,7 @@ async function runStory(a, base) {
     '.chat-msg[data-message-id="' + ids.researchId + '"]',
   );
   await source.scrollIntoViewIfNeeded();
-  await waitUntil(73);
+  await waitUntil(76);
   await click(
     z,
     source.getByRole("button", { name: /^回复：/ }),
@@ -404,9 +431,9 @@ async function runStory(a, base) {
     4,
   );
   await photo(z, "quote-selected");
-  await waitUntil(78);
+  await waitUntil(81);
   await type(z, input, "@Code 基于这个方案估算实现成本", "code.request.input");
-  await waitUntil(83);
+  await waitUntil(86);
   await click(z, btn(z, "发送"), "code.request.send");
   d = await snap(z);
   ids.codeId = d.messages.find((m) => m.author === "code").id;
@@ -623,7 +650,7 @@ if (encodeExisting) {
         for (const line of cues[i].text.split("\n"))
           assert(
             [...line].length <= 20,
-            "Caption line exceeds 11 characters: " + line,
+            "Caption line exceeds 20 characters: " + line,
           );
       }
       const evidence = {
