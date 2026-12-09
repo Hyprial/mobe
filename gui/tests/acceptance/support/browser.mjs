@@ -17,15 +17,13 @@
  *   scripts reach a destination through the new shell (GUI rework F, 2026-12-09). The main navigation tabs are
  *   gone: the Agent list (contacts) and the organisation page are entries of the ＋ menu, and the chat page is
  *   where the shell opens and where its way back leads. `openOrganisation` lands on the organisation page's
- *   邀请 tab, the only ＋ entry there until P3 builds the organisation pill; a script that needs another tab
- *   passes its id and the helper selects it on the page's own tab list. Every helper waits until the shell
- *   frame carries the destination, so a script does not continue on the page it came from.
- * - Two buttons are named 新建 on the organisation page's 文件 tab: the shell's ＋ in the sidebar toolbar and
- *   the page's own one, which opens the file dialog. `getByRole('button', { name: '新建' }).first()` now
- *   finds the shell's ＋ first and opens the ＋ menu instead of the dialog (measured on the daemon driver:
- *   `dialog 新建` never appeared, 20 s timeout, in `org-create` and three `org-unknown` cases). The helpers
- *   therefore say where the button is: `openFromPlus` looks for ＋ inside the sidebar, and
- *   `orgFilesNewButton` is the one in the files section.
+ *   邀请 tab through the ＋ menu; a script that needs another tab passes its id. Every helper waits until the
+ *   shell frame carries the destination, so a script does not continue on the page it came from.
+ * - The sidebar ＋ is looked up inside the sidebar, because a page may carry its own button with the same name.
+ * - Organisation page (GUI rework P3, 2026-12-09): the page's tabs are the shared Tabs primitive inside the
+ *   tablist 「组织页签」, so `openOrganisation` selects a tab by its `data-tab-id` there and waits for the panel's
+ *   `data-org-section`. The 文件 tab is a read-only list (owner #23), so its 新建 button and
+ *   `orgFilesNewButton` are gone.
  */
 
 import assert from 'node:assert/strict';
@@ -46,10 +44,6 @@ export function launchBrowser() {
 
 const SHELL_PAGE = (page, name) => page.locator(`.app-frame[data-shell-page="${name}"]`);
 
-export function orgFilesNewButton(page) {
-  return page.locator('[data-org-section="files"]').getByRole('button', { name: '新建', exact: true });
-}
-
 export async function openFromPlus(page, entry, landing) {
   await page.locator('.app-frame').waitFor();
   await page.locator('.app-sidebar').getByRole('button', { name: '新建', exact: true }).click();
@@ -67,7 +61,7 @@ export async function openContacts(page) {
 export async function openOrganisation(page, tab) {
   await openFromPlus(page, '邀请成员', 'org');
   if (tab === undefined || tab === 'invites') return;
-  await page.locator(`[data-org-tab="${tab}"]`).click();
+  await page.getByRole('tablist', { name: '组织页签' }).locator(`[data-tab-id="${tab}"]`).click();
   await page.locator(`[data-org-section="${tab}"]`).waitFor();
 }
 
