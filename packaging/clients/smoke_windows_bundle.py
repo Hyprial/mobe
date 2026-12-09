@@ -8,7 +8,14 @@ Decision record (S3 Windows packaging, 2026-12-09):
   home daemon verification, graceful daemon stop, and manifest integrity check.
 - Launches the installed NSIS binary (<install-dir>\\mobe-desktop.exe) with
   WEBVIEW2_USER_DATA_FOLDER isolated under <root>\\wv2 so WebView2 never writes
-  to the host runner's real user profile.
+  to the host runner's real user profile, after hardening <root> and its
+  isolated subdirectories via the bundled runtime's
+  `mobe.kernel.secure_private_directory` (KP-123: elevated `runneradmin`
+  processes otherwise leave `tempfile.mkdtemp` + `mkdir()` without a
+  current-user ACE, causing `GUI_HOME_UNSAFE`; hardening `<root>\\u` with an
+  inheritable current-user DACL also lets `mobe-desktop.exe`'s `--app-home`
+  `DirBuilder` creation of `<root>\\u\\.mobe` pass unchanged product checks
+  while keeping `<root>\\h` and `<root>\\s` empty).
 - Filters direct child processes to the bundled Python CLI (`mobe.cli`) so
   WebView2 helper processes (`msedgewebview2.exe`) do not cause false positives
   on the single-CLI invariant.
@@ -211,6 +218,11 @@ def _drive(
     root = Path(tempfile.mkdtemp(prefix="sm-", dir=root_parent))
     held.root, held.interpreter = root, interpreter
     env, state, expected_home = _build_app_env(root, app_home=app_home)
+    verify.harden_windows_directories(
+        interpreter,
+        env,
+        [root, *(root / name for name in (*verify.WINDOWS_ISOLATED_SUBDIRS, "wv2"))],
+    )
     stop_env = {**env, "MOBE_HOME": str(expected_home)} if app_home else env
     steps.append(Step("preflight", "PASS", f"isolated root under {root_parent}, binary {binary.name}"))
 
@@ -319,6 +331,9 @@ def _cleanup(held: _Held, evidence: dict[str, Any], keep: bool) -> str | None:
     if held.root is None:
         return None
     root, interpreter = held.root, held.interpreter
+    log = root / "app.log"
+    if "appLogTail" not in evidence and log.is_file():
+        evidence["appLogTail"] = log.read_text(encoding="utf-8", errors="replace")[-2000:]
     for shell in held.shells:
         if shell.poll() is None:
             try:

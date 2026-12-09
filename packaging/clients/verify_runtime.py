@@ -80,6 +80,14 @@
 #   APPDATA / LOCALAPPDATA / TEMP / TMP are redirected under the isolated root;
 #   process liveness uses Win32 OpenProcess/GetExitCodeProcess, process/carrier
 #   discovery uses CIM (`Win32_Process`), and termination uses `taskkill /F`.
+#   Because GitHub `windows-2025` runners execute as elevated `runneradmin`
+#   (KP-123), plain `tempfile.mkdtemp` + `mkdir()` leaves a protected DACL owned
+#   by `BUILTIN\Administrators` with no current-user ACE, which `mobe gui`
+#   rightly refuses with `GUI_HOME_UNSAFE`; `harden_windows_directories`
+#   invokes the bundled runtime's own `mobe.kernel.secure_private_directory`
+#   (`create=True, mode=0o700`) to establish the product's protected,
+#   inheritable current-user DACL on the isolated root and subdirectories
+#   without weakening any product security check.
 #   POSIX behaviour and manifest/SHA-256 verification remain completely unchanged.
 """Verify a staged mobe runtime by running its interpreter in isolation.
 
@@ -113,6 +121,12 @@ PASS, FAIL, BLOCKED = 0, 1, 2
 MANIFEST_NAME = "runtime-manifest.json"
 INTERPRETER = "bin/python3.12"
 WINDOWS_INTERPRETER = "python.exe"
+WINDOWS_ISOLATED_SUBDIRS = ("u", "h", "s", "t", "xc", "xs", "xd", "xk", "xr", "ad", "lad")
+WINDOWS_HARDEN_SNIPPET = (
+    "import sys; from pathlib import Path; "
+    "from mobe.kernel import secure_private_directory; "
+    "[secure_private_directory(Path(p), create=True, mode=0o700) for p in sys.argv[1:]]"
+)
 PREFIX = ("-I", "-m", "mobe.cli")
 GUI_ARGS = ("gui", "--no-open", "--json", "--port", "0", "--stdin-stop")
 APP_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
@@ -249,6 +263,31 @@ def isolated_environment(root: Path) -> dict[str, str]:
         "NO_PROXY": LOOPBACK, "no_proxy": LOOPBACK,
     })
     return env
+
+
+def harden_windows_directories(
+    interpreter: str,
+    env: dict[str, str],
+    directories: list[Path],
+    *,
+    timeout: float = 60.0,
+) -> None:
+    """Create or harden isolated Windows directories via the bundled runtime's kernel primitive."""
+
+    if sys.platform != "win32" or not directories:
+        return
+    result = subprocess.run(
+        [interpreter, "-I", "-c", WINDOWS_HARDEN_SNIPPET, *(str(path) for path in directories)],
+        cwd=env.get("HOME"),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip()[-1000:]
+        raise OSError(f"secure_private_directory failed (exit {result.returncode}): {detail}")
 
 
 def validate_record(record: Any) -> list[str]:
@@ -587,6 +626,12 @@ def run(runtime: Path, *, root_parent: Path, startup_timeout: float, stop_timeou
             if not fits:
                 return finish()
         env = isolated_environment(root)
+        if sys.platform == "win32":
+            harden_windows_directories(
+                interpreter,
+                env,
+                [root, *(root / name for name in WINDOWS_ISOLATED_SUBDIRS)],
+            )
         outside = root / "u"
         try:
             version = subprocess.run([interpreter, *PREFIX, "version", "--json"], cwd=outside, env=env, capture_output=True, text=True, timeout=version_timeout, check=False)

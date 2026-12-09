@@ -6,9 +6,22 @@ Decision record (S2 Linux packaging, 2026-12-09):
   script and its tests untouched. Reuses verify_runtime.py's isolated
   environment, /proc carrier discovery, home daemon verification, graceful
   daemon stop, and manifest integrity checks.
-- Launches the extracted AppImage binary (<appdir>/usr/bin/mobe-desktop) with
-  APPDIR=<appdir> and software-rendered WebKitGTK variables under the caller's
-  Xvfb + D-Bus session (DISPLAY, XAUTHORITY, DBUS_SESSION_BUS_ADDRESS).
+- Launches the extracted AppImage through `<appdir>/AppRun` with
+  `cwd=<appdir>/usr` (run 48313297500 root cause: `tauri-bundler`'s
+  `linuxdeploy-plugin-gtk.sh` binary-patches `/usr` -> `././` inside
+  `libwebkit2gtk-4.1.so`, so WebKitGTK resolves
+  `././/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitNetworkProcess` relative to
+  `$APPDIR/usr`; launching `usr/bin/mobe-desktop` directly with `cwd=<root>/u`
+  bypassed `AppRun`'s `chdir("$APPDIR/usr")` and `apprun-hooks` and crashed
+  WebKitGTK with SIGTRAP / exit -5). Both `AppRun` and `AppRun.wrapped` use
+  `exec`, preserving `shell.pid` as `mobe-desktop`'s PID.
+- Sets headless CI WebKitGTK environment variables (`GDK_BACKEND=x11`,
+  `WEBKIT_DISABLE_DMABUF_RENDERER=1`, `WEBKIT_DISABLE_COMPOSITING_MODE=1`,
+  `LIBGL_ALWAYS_SOFTWARE=1`, `NO_AT_BRIDGE=1`, and
+  `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1` for Ubuntu 24.04 headless
+  runners where unprivileged `bwrap` userns is restricted by AppArmor) strictly
+  in this smoke harness, never in product code, under the caller's Xvfb + D-Bus
+  session (`DISPLAY`, `XAUTHORITY`, `DBUS_SESSION_BUS_ADDRESS`).
 - Filters direct child processes to the bundled Python CLI (`mobe.cli`) so
   WebKitGTK helper processes (WebKitWebProcess / WebKitNetworkProcess) do not
   cause false positives on the single-CLI invariant.
@@ -107,11 +120,14 @@ def _resolve_runtime_dir(appdir: Path) -> Path:
     raise FileNotFoundError(f"cannot locate unique {verify.MANIFEST_NAME} under {appdir}")
 
 
-def _resolve_binary(appdir: Path) -> Path:
+def _resolve_entrypoint(appdir: Path) -> Path:
     binary = appdir / "usr" / "bin" / "mobe-desktop"
-    if binary.is_file():
-        return binary
-    raise FileNotFoundError(f"missing Linux desktop binary: {binary}")
+    if not binary.is_file():
+        raise FileNotFoundError(f"missing Linux desktop binary: {binary}")
+    apprun = appdir / "AppRun"
+    if not apprun.is_file() or not os.access(apprun, os.X_OK):
+        raise FileNotFoundError(f"missing executable AppImage entrypoint: {apprun}")
+    return apprun
 
 
 def _build_app_env(root: Path, appdir: Path, *, app_home: bool) -> tuple[dict[str, str], Path, Path]:
@@ -129,23 +145,20 @@ def _build_app_env(root: Path, appdir: Path, *, app_home: bool) -> tuple[dict[st
         if value:
             env[key] = value
     env["APPDIR"] = str(appdir)
-    app_lib = appdir / "usr" / "lib"
-    if app_lib.is_dir():
-        existing_ld = os.environ.get("LD_LIBRARY_PATH", "")
-        env["LD_LIBRARY_PATH"] = f"{app_lib}:{existing_ld}" if existing_ld else str(app_lib)
     env["GDK_BACKEND"] = "x11"
     env["WEBKIT_DISABLE_DMABUF_RENDERER"] = "1"
     env["WEBKIT_DISABLE_COMPOSITING_MODE"] = "1"
+    env["WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS"] = "1"
     env["LIBGL_ALWAYS_SOFTWARE"] = "1"
     env["NO_AT_BRIDGE"] = "1"
     return env, state, expected_home
 
 
-def _start_app(binary: Path, env: dict[str, str], root: Path, log: Path) -> subprocess.Popen[bytes]:
+def _start_app(entrypoint: Path, appdir: Path, env: dict[str, str], log: Path) -> subprocess.Popen[bytes]:
     with log.open("ab") as sink:
         return subprocess.Popen(
-            [str(binary)],
-            cwd=str(root / "u"),
+            [str(entrypoint)],
+            cwd=str(appdir / "usr"),
             env=env,
             stdin=subprocess.DEVNULL,
             stdout=sink,
@@ -225,7 +238,7 @@ def _drive(
         steps.append(Step("preflight", "BLOCKED", f"mobe-desktop already running: {others}"))
         return
 
-    binary = _resolve_binary(appdir)
+    entrypoint = _resolve_entrypoint(appdir)
     runtime_dir = _resolve_runtime_dir(appdir)
     interpreter = str(runtime_dir / verify.INTERPRETER)
 
@@ -240,7 +253,7 @@ def _drive(
         return
 
     log = root / "app.log"
-    shell = _start_app(binary, env, root, log)
+    shell = _start_app(entrypoint, appdir, env, log)
     held.shells.append(shell)
     evidence["appPid"] = shell.pid
     launch = state / "gui" / "daemon" / "launch.url"
@@ -270,8 +283,8 @@ def _drive(
     if second_start:
         with log.open("ab") as sink:
             second = subprocess.run(
-                [str(binary)],
-                cwd=str(root / "u"),
+                [str(entrypoint)],
+                cwd=str(appdir / "usr"),
                 env=env,
                 stdin=subprocess.DEVNULL,
                 stdout=sink,
@@ -298,7 +311,7 @@ def _drive(
         steps.append(Step("kill9", "PASS" if gone is not None else "FAIL", f"CLI {cli_pid} gone {gone:.2f} s after SIGKILL" if gone is not None else "CLI still running 5 s after SIGKILL"))
         problem, _ = _one_daemon(verify.home_daemons(root, state, interpreter), daemon_pid)
         steps.append(Step("daemon-survives", "FAIL" if problem else "PASS", problem or f"daemon {daemon_pid} survived SIGKILL"))
-        restarted = _start_app(binary, env, root, log)
+        restarted = _start_app(entrypoint, appdir, env, log)
         held.shells.append(restarted)
         evidence["restartedAppPid"] = restarted.pid
         appeared, consumed, problem = _await_launch(restarted, launch, startup_timeout)
@@ -342,6 +355,9 @@ def _cleanup(held: _Held, evidence: dict[str, Any], keep: bool) -> str | None:
     if held.root is None:
         return None
     root, interpreter = held.root, held.interpreter
+    log = root / "app.log"
+    if "appLogTail" not in evidence and log.is_file():
+        evidence["appLogTail"] = log.read_text(encoding="utf-8", errors="replace")[-2000:]
     for shell in held.shells:
         if shell.poll() is None:
             try:
