@@ -22,6 +22,7 @@ import {
   createContractMock,
   projectContract,
   schemaErrors,
+  selectCase,
   sha256Hex,
   tableDigest,
   withDigest,
@@ -363,6 +364,23 @@ describe('selection', () => {
   it('prefers the first case whose declared params agree', () => {
     const reply = mock().handle('demo.get', { id: 'two' });
     expect((reply.payload.result as any).id).toBe('two');
+  });
+
+  it('prefers the agreeing case that matches the most supplied keys, ties in declared order', () => {
+    const document = syntheticOpenapi();
+    document.paths['/daemon/request/demo.get'].post['x-mobe-examples'].unshift({
+      name: 'any',
+      kind: 'success',
+      description: 'an entry without declared params',
+      params: {},
+      result: { ok: true, id: 'any', entries: [] },
+    });
+    const entry = mock({ scenario: 'success' }, document).table.methods['demo.get'];
+    const chosen = (params: Record<string, unknown>) => selectCase(entry, 'success', undefined, params)?.name;
+    expect(chosen({ id: 'two' })).toBe('second');
+    expect(chosen({ id: 'one', note: 'fixed' })).toBe('first');
+    expect(chosen({ id: 'three' })).toBe('any');
+    expect(chosen({})).toBe('any');
   });
 
   it('keeps the fixed example when only a non-selector disagrees', () => {
