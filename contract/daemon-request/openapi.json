@@ -7520,22 +7520,6 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
-                          "const": "USER_AGENT_IMMUTABLE"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
                           "const": "AGENT_ERROR"
                         },
                         "message": {
@@ -7865,22 +7849,6 @@
                             "current"
                           ],
                           "type": "object"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "CALLER_NOT_AUTHORIZED"
                         },
                         "message": {
                           "type": "string"
@@ -92689,11 +92657,6 @@
           "description": "No agent with that name is registered on this machine."
         },
         {
-          "code": "USER_AGENT_IMMUTABLE",
-          "dataSchema": null,
-          "description": "The named agent is the owner's user agent and the caller is not the host local operator, who alone reads its cell."
-        },
-        {
           "code": "AGENT_ERROR",
           "dataSchema": null,
           "description": "The local agent registry could not be read; no data payload."
@@ -93189,11 +93152,6 @@
             "type": "object"
           },
           "description": "Parameters or cell structure are invalid, immutable fields were supplied, the update changes the owner's user agent cell outside its adapter members, their adapter and user connections, or expectedRevision conflicts with current revision (data carries expected/current)."
-        },
-        {
-          "code": "CALLER_NOT_AUTHORIZED",
-          "dataSchema": null,
-          "description": "Only the host local operator may update an agent cell."
         },
         {
           "code": "AGENT_NOT_FOUND",

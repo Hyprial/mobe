@@ -23,8 +23,8 @@ def _operator(app, params, origin):
     """Admit local operator IPC, not a relay, session or descendant of a managed process."""
     if origin != "ipc" or any(key in params for key in ("actor", "sessionRef", "onBehalfOf")):
         return False
-    operator, pid = app._identity_binding_operator(params, trusted_message_origin=origin)
-    if not operator or pid is None or pid <= 1:
+    pid = getattr(getattr(app, "_ipc_peer", None), "pid", None)
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 1:
         return False
     connector = getattr(app, "_member_terminal_connector", None)
     try:

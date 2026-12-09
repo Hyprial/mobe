@@ -7,7 +7,7 @@ S9 删除了此前由 harness 自己向 daemon 登记的旧交互会话子系统
 
 本文随 S9 各层更新：目前写入的是已并入的 A（旧 `session.*` 方法）、B（`session.turn.refresh`）、
 C 与 E（冻结的启动方法与交互转无界面的就地切换）、D（CLI 前台启动器与 `agent.runtime-launch.*`）、
-F（会话表）、G（Claude 交互的工具策略）与 H（错误码、基线与契约文字）。
+F（会话表）、G（Claude 交互的工具策略）、H（错误码、基线与契约文字）与 R29（本机 IPC 调用方分类）。
 
 ## 1. 升级前必须做的事
 
@@ -71,6 +71,15 @@ F（会话表）、G（Claude 交互的工具策略）与 H（错误码、基线
   `legacy-method-baseline.json`、`registry-union.json` 与各棘轮基线已在 A–F 各层随删随减，
   H 核对后无需再改。`contract/identity/agent-addressing.md`、`contract/wire/mcp-channel-stale.md`
   与 `docs/reference/proto.md` 第 4 节改写为成员协议。
+- **本机 IPC 调用方分类（R29）**：daemon 不再按 peer 进程或交互会话把本机 IPC 调用方分成 agent 与
+  运维者。同一 OS 用户下进程号区分不了 agent 自己的 shell 与运维者，agent 的行为由 harness
+  工具权限约束。依赖这一分类的本地拒绝删除：读 user agent cell、`agent.cell.update`、adapter
+  注册/路由/授权/onboard/身份、`agent.harness-args.set|clear`、成员终端 attach 与删除预览。
+  `agent.cell.get` 声明的 `USER_AGENT_IMMUTABLE` 与 `agent.cell.update` 声明的
+  `CALLER_NOT_AUTHORIZED` 已无产出点，从这两个方法的契约中删除（错误码本身仍在注册表）。
+  daemon worker 仍只能经 `worker.channel.request` 信封调用其固定的 15 个方法；带 `actor` 或
+  `sessionRef` 的请求、`local-bootstrap` 与 `local-gui` 面的限制不变。模型密钥相关的三处同类拒绝
+  随模型网关改造另行删除（见 KP-130）。
 
 ## 3. 新的调用与输出会怎样
 
@@ -81,7 +90,8 @@ F（会话表）、G（Claude 交互的工具策略）与 H（错误码、基线
 | `agent.start` 遇模型网关拒绝准入 | `SERVICE_UNAVAILABLE`（`reason: gateway-unavailable`）或 `TARGET_NOT_FOUND`（`reason: model-not-found`），`phase: admission`；此前 `agent.start` 报 `DAEMON_ERROR`，只有已删的 `lifecycle.start` 返回这两个码 |
 | 升级前启动、仍在运行的旧 Claude Channel 连上新 daemon | 心跳与登记都得到 `METHOD_NOT_FOUND`；它不再代表该 agent。成员经 `mobe agent start <harness> --name <名>` 重新起（E2E-010 钉住） |
 | 版本与 daemon 不一致的载体（如升级后仍在运行的 Claude 成员） | `agent.member.carrier.hello` 应答 `ready: false`；turn 上报得到 `STALE_SESSION`，Claude Channel 的工具调用得到 `MCP_CHANNEL_STALE`。重启该成员即恢复 |
-| `mobe doctor` 的 `mcp-channel-generation` 检查 | 仍在，但读取恒为 `[]` 的 `interactiveSessions`，不再报告任何内容 |
+| `mobe doctor` 的 `mcp-channel-generation` 检查 | 仍在，但读取恒为 `[]` 的 `interactiveSessions`，不再报告任何内容（成员视图里的失配原因见 KP-307，发版后排期） |
+| 本机 shell 里的进程（包括 agent 自己的 shell）调用 `agent.cell.get` / `agent.cell.update`、adapter 管理或 `agent.harness-args.set|clear`（R29） | 按运维者处理，不再以 `CALLER_NOT_AUTHORIZED` 或 `USER_AGENT_IMMUTABLE` 拒绝；daemon worker 经信封调用仍为 `METHOD_NOT_FOUND` |
 | 成员重新启动后，旧 launch 留下的会话引用 | `SESSION_SUPERSEDED`，旧载体就此停止重试；从未签发过的引用仍为 `STALE_SESSION`，未重新启动的停止成员的引用仍为 `STALE_SESSION` |
 | `mobe ps --json` 的 `interactiveSessions` | 键、位置、类型不变，恒为 `[]` |
 | `ps` 的 `daemon.ipcStats.sessionActor`、`sessionPersistenceIo` | 键不变，恒为零值；desired-state IO 的其余通道计入 `ipcStats.runtime` |
@@ -89,7 +99,8 @@ F（会话表）、G（Claude 交互的工具策略）与 H（错误码、基线
 | desired-state 文档的 `interactiveSessions` | 读取时仍须为数组，元素忽略；写入为空数组 |
 | Claude 交互成员的 `PERMISSION_SET` 能力（G） | 由「不支持」改为「降级：经启动参数」。cell 策略写进 TUI 启动设置的 `permissions.allow/deny`：没有确认握手；`allow` 表示 TUI 不再询问，不是上限；策略变化要重启 TUI。Pi、Codex 交互仍不支持；无界面 Claude 仍经 Agent SDK 原生支持 |
 
-已发布的错误码删除一个：`INTERACTIVE_CARRIER_STOP_FAILED`（H），没有新增。
+已发布的错误码删除一个：`INTERACTIVE_CARRIER_STOP_FAILED`（H），没有新增。R29 只从
+`agent.cell.get` 与 `agent.cell.update` 的声明中去掉已无产出点的两个码。
 
 ## 4. 已存数据
 

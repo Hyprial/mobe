@@ -117,7 +117,7 @@
 | KP-127 | `agent.cell.get` 的受众包含 `bound-agent`，可读其他 agent 的 cell 文档 | 延后（I6-4 critic P2-5，待 owner 确认受众；cm 线） |
 | KP-128 | Lark 入站在 daemon 不可用超过 120 秒重试预算后记为 `forward-retry-exhausted` 死信，需要手工恢复 | 延后（I6-4 critic；cm 线） |
 | KP-129 | cell 运行时组合失败期间，本机每个 agent 发给 `user:<owner>` 的消息都以 `USER_DELIVERY_UNAVAILABLE` 被拒绝、不入队；`cache-identity-mismatch` 等原因下一直持续到人工修复 | 接受（I3 契约 §3.2 第 6 行：读不到 cell 不选聊天；按 cell authority 迁移说明手工修复 cache 恢复） |
-| KP-130 | 「本机运维者」不是硬边界：agent 自己的 shell 运行 CLI 时也算未验证的运维者，可读写 user agent cell，改变 owner 副本推往哪些聊天 | 接受（I7a critic P2-4；与 I7a 之前普通 agent cell 的 `agent.cell.update` 同等强度；cm 线） |
+| KP-130 | 「本机运维者」不是硬边界：agent 自己的 shell 运行 CLI 时也算未验证的运维者，可读写 user agent cell，改变 owner 副本推往哪些聊天 | 接受（I7a critic P2-4；与 I7a 之前普通 agent cell 的 `agent.cell.update` 同等强度；cm 线）；R29 拆两边删除本机 IPC 调用方分类：hc-terminal-backend 线删 10 个文件，3 个 provider-key 文件随 magpie 退役 PR 删；两边都进 dev 后由后合入的一方关闭 |
 | KP-131 | 成员 reconcile 重启时新旧配置都起不来，agent 停到下次启动或 `mobe agent start` | 接受（I6-5 critic V3 P1-1 裁定；cm 线） |
 | KP-134 | Windows 上 Pi agent 起不来：npm 全局布局下找不到 Pi SDK 包根；绕过探测后 SDK worker 在 Node `Crypto.getRandomValues` 生成 session ID 时退出 | 第 1 点已修复（包根探测，#3139；GitHub 托管 Windows runner 验证；真机未测）；第 2 点待 owner 裁定（worker 退出，runner 上实测缺 `SYSTEMROOT` 时 Node 22/24 无法启动，代码未改）；负责人 Windows 可移植性线 |
 | KP-135 | Windows 源码开发构建：PowerShell 中 `MOBE_BUILD_NATIVE=1 uv sync` 直接执行 `.sh` 报 WinError 193；editable 安装跳过 `_stage_tailcat()`，没有 `mobe-tailcat.exe` | 第 1 点已修复（native 构建不再执行 `.sh`，#3139；GitHub 托管 Windows runner 验证；真机未测）；第 2 点 editable 缺 sidecar 待 owner 裁定；负责人 Windows 可移植性线 |
@@ -221,6 +221,7 @@
 | KP-304 | `test_the_import_smoke_leaves_no_bytecode_under_src` 在 CI 分片里偶发红：数整个 `src` 下 `.pyc`，同分片其他 xdist worker 并发写入（`assert 1876 == 1874`） | 只登记，发版后修（倾向：子进程前后对比文件集并排除外层 worker 写入）；遇到先重跑失败作业 |
 | KP-305 | Codex carrier 合约测试 `test_a_delayed_turn_start_cannot_reorder_the_failed_ended_reports` 在 CI 分片负载下 2 秒 `wait_for` 超时 | 只登记，随 hc-terminal-backend 乙组进 dev 并修（倾向：2 秒等待改用本文件的 `WATCHDOG`，断言含义不变）；遇到先重跑失败作业 |
 | KP-306 | headless carrier 测试 `test_settled_batch_result_does_not_revive_a_late_offer_claim` 在 CI 分片负载下 `IndexError`：30 毫秒 offer 超时内假 harness 还没被调用，`dispatched` 为空 | 只登记，随 hc-terminal-backend 乙组进 dev 并修（倾向：读 `dispatched[0]` 前有界等待假 harness 被调用，30 毫秒超时不变；未实测）；遇到先重跑失败作业 |
+| KP-307 | 成员载体与 daemon 版本不一致只有载体自己知道（`hello` 应答 `ready: false`、工具调用得到 `MCP_CHANNEL_STALE`）；成员视图与 `mobe doctor` 没有信号 | 发版后排期（方向：在成员视图 `agent.member` 状态里给出 channel 失配原因，不恢复 `interactiveSessions`）；规避：按迁移指南重启该成员 |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -1533,8 +1534,12 @@
 - 影响：这样的进程可以读 user agent cell，并改写其 adapter 成员与 `user` 连接，从而改变 owner 副本推往哪些聊天（只能是本机已配置的 adapter）。与 I7a 之前对任何普通 agent cell 执行 `agent.cell.update` 的强度相同；同一进程本来也能直接读磁盘上的 `channels.json`。
 - 规避：无；不要把「只有本机运维者」读成硬边界。
 - 决定：接受（继承的限制，I7a 只扩大了它的作用面）。
+- 状态变化（2026-12-09，R29）：负责人决定删除本机 IPC 上全部 agent/operator 调用方分类与依赖它的本地拒绝（`docs/design/hc-terminal-backend-2026-11-27.md` 的 R29 决定）。同一 OS 用户下，peer pid 区分不了 agent 自己的 shell 与运维者，AI 的行为由 harness 工具权限约束。daemon worker 仍只能经 `worker.channel.request` 信封调用其 15 个方法的允许清单，`local-bootstrap` / `local-gui` 面隔离不变。本条不再描述一个缺陷，而是这一决定的现行表述；按协调者裁定拆两边执行：
+  1. hc-terminal-backend 线的 R29 层删除 10 个文件里的分类与拒绝：`agent.cell.get` 对 user agent cell 的读者拒绝与 `agent.cell.update` 的运维者检查（两者在契约里声明的 `USER_AGENT_IMMUTABLE` / `CALLER_NOT_AUTHORIZED` 一并删除，openapi 与 GUI 生成客户端已重生成），adapter 注册/路由/授权/onboard/身份、`agent.harness-args.set|clear`、成员终端 attach、删除预览、`userKey` 的交互 peer 判定与投递重试里的辅助调用。
+  2. `provider_key_management/{ipc,legacy}.py` 与 `agents_admin/provider_credential.py` 三个文件里的本地非运维者拒绝随 magpie 退役 PR 随删随清；`router.py` 的 `_identity_binding_operator` 与 `_interactive_identity_binding_peer` 在 R29 层保留，只剩这三处调用。
+  3. 两边都合入 dev 之后，由后合入的一方删除这两个函数并关闭本条。
 - 依据：I7a critic（cm-coord3，P2-4）。
-- 负责人：cell model（cm）线。
+- 负责人：cell model（cm）线；R29 拆分由 hc-terminal-backend 线与 magpie 退役线分担。
 
 ## KP-131 成员 reconcile 重启时新旧配置都起不来，agent 停到下次启动或 `mobe agent start`
 
@@ -2773,3 +2778,12 @@
   2. 读代码（`src/mobe/core/domain/messaging/dispatch/runtime/offers.py` 的 `offer_sync` 与 `_submit`）：测试把 `_dispatch_agent_timeout_ms` 设为 30。`_submit` 把 offer 交给 dispatch actor 后最多等 30 毫秒的接收应答，等不到就返回 `None`，`offer_sync` 随即以 `DispatchAgentTimeout` 结束，`_dispatch_harness_deliveries()` 返回 0。按源码注释，被接收的命令之后仍会执行。所以在正常调度下，假 harness 在这 30 毫秒内已被调用并阻塞在 `release.wait(2)`，`dispatched` 有一项；分片以 `-n 4` 运行，若 actor 或 harness 调用线程 30 毫秒内没被调度到，返回 0 时 `dispatched` 仍为空，测试在第 598 行读空表。测试只断言返回值为 0，没有等待 harness 真被调用。
   3. 这一推断没有在本机复现，也没有测过 CI 上的调度延迟：UNKNOWN。intg/hc-terminal-backend `96738ced00` 上该测试与 `offers.py` 与 #489 头一致（`git diff` 为空），失败行同为第 598 行。
 - 负责人：hc-terminal-backend 线（乙组随修）。登记：2026-12-09。
+
+## KP-307 成员载体与 daemon 版本不一致只有载体自己知道：成员视图与 `mobe doctor` 没有信号
+
+- 现象：升级后仍在运行的成员载体（例如 Claude 成员）与 daemon 的构建版本或 channel 协议版本不一致时，`agent.member.carrier.hello` 应答 `ready: false`（`src/mobe/core/runtime/harness/terminal/carrier.py` 的 `hello` 比较 `channelBuildVersion` 与 `channelProtocolVersion`），Claude Channel 的工具调用随后得到 `MCP_CHANNEL_STALE`（`src/mobe/core/edge/api/mcp/channel/adapter.py` 第 245 行）。这些只在载体一侧可见：成员视图（`src/mobe/core/app/composition/cell_observation/member_runtime.py`）投影终端事实（如 `statusKind`），不投影载体的 `ready`；`mobe doctor` 的 `mcp-channel-generation` 检查读 `interactiveSessions`（`src/mobe/cli/commands/doctor/commands.py` 第 579 行），该字段按 S9 裁定恒为 `[]`，检查因而不出行。
+- 影响：用户看到工具调用失败，但成员列表与 doctor 都看不出原因是载体版本过旧。
+- 规避：按 `docs/guides/migration-interactive-sessions-retired.md` §3 重启该成员。
+- 决定：发版后排期（协调者 2026-12-09）。方向：在成员视图（`agent.member` 状态）给出 channel 失配原因；不恢复 `interactiveSessions`，该字段按 F 裁定保留恒为 `[]`。修复按先红后绿：让假载体以旧 `channelBuildVersion` 完成 hello，成员视图应给出失配原因。
+- 依据：读代码（上列三处，intg/hc-terminal-backend `b310f04ebd`）；S9 H 层把 `contract/wire/mcp-channel-stale.md` 改写为 member hello 的 ready 标志后发现。未在真实成员上复现：UNKNOWN。
+- 负责人：hc-terminal-backend 线（发版后）。登记：2026-12-09。

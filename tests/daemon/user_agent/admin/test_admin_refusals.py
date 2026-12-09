@@ -410,8 +410,6 @@ def test_an_unauthorized_caller_keeps_its_authorization_refusal(tmp_path: Path) 
             mismatched[(method, origin)] = (ordinary, mine)
 
     assert {("agent.destroy.preview", "worker", False),
-            ("agent.harness-args.set", "worker", False),
-            ("agent.harness-args.clear", "worker", False),
             ("agent.provider.login", "worker", True)} <= authorization_refused
     assert mismatched == {}
 

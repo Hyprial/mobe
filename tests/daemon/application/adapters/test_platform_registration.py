@@ -54,7 +54,6 @@ def test_duplicate_registration_never_overwrites_credentials(registration_app):
 
 
 @pytest.mark.parametrize("patch,origin,code", [
-    ({}, "worker", "CALLER_NOT_AUTHORIZED"),
     ({"actor": "forged"}, None, "INVALID_ARGUMENT"),
     ({"force": True}, None, "INVALID_ARGUMENT"),
     ({"provider": "whatsapp"}, None, "INVALID_ARGUMENT"),
@@ -64,6 +63,12 @@ def test_registration_admits_before_touching_files(registration_app, monkeypatch
     with pytest.raises(DaemonRequestError) as error:
         registration_app.handle("adapter.register", {**request(), **patch}, _trusted_message_origin=origin)
     assert error.value.code == code
+
+
+def test_registration_does_not_classify_a_worker_origin(registration_app):
+    result = registration_app.handle("adapter.register", request(), _trusted_message_origin="worker")
+    assert result["configured"] is True
+    assert registration_app.handle("adapter.list", {})["adapters"][0]["name"] == "demo"
 
 
 def test_invalid_name_is_rejected_without_creating_files(registration_app):

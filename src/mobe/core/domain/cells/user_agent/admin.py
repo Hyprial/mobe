@@ -39,8 +39,9 @@
 # - ``agent.cell.get`` and ``agent.cell.update`` are the literal
 #   ``CELL_DOCUMENT_EXEMPT`` and are never refused here: they are the owner's
 #   one write path for the user agent cell's adapter members.  The cell
-#   service applies the allow-list on update and keeps the reader to the
-#   local operator; a test pins the set to these two names.
+#   service applies the allow-list on update; a test pins the set to these
+#   two names.  R29 deleted the reader's local operator check, so reading the
+#   cell is not refused by caller kind.
 """Refuse agent administration on the user agent; mark its status rows."""
 
 from __future__ import annotations
@@ -68,7 +69,7 @@ _TARGET_PARAMS = ("name", "actor", "agent")
 _NOT_REFUSED = frozenset({"agent.create"})
 _ALWAYS_REFUSED = frozenset({"agent.destroy.preview"})
 CELL_DOCUMENT_EXEMPT = frozenset({"agent.cell.get", "agent.cell.update"})
-"""The user agent cell's read and write path; the cell service guards both."""
+"""The user agent cell's read and write path; the cell service guards the update."""
 NEVER_REFUSED = frozenset({
     "agent.provider.revoke",
     "agent.revoke",

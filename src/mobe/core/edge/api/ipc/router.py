@@ -210,7 +210,9 @@ class _IpcDispatchMixin:
         """Match an IPC peer to a persisted interactive session's process.
 
         The interactive_sessions table is deleted (S9 layer F), so no peer
-        matches; the R29 removal deletes this check and its callers.
+        matches.  R29 removed every caller except the two key management
+        modules that the magpie retirement change deletes; this check goes
+        with them.
         """
 
         del peer_pid
@@ -230,6 +232,8 @@ class _IpcDispatchMixin:
         S9 layer F deleted that table.
         Everything else, including an agent's own shell running the CLI and a
         peer whose process cannot be read, counts as an unverified operator.
+        R29 removed every caller except the agents_admin credential module
+        that the magpie retirement change deletes; this check goes with it.
         """
 
         peer = self._ipc_peer

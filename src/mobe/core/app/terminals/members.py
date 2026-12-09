@@ -161,9 +161,7 @@ def _resolve_attach(app, params):
 
 def _check_operator_peer(app, peer_pid):
     connector = getattr(app, "_member_terminal_connector", None)
-    if app._interactive_identity_binding_peer(peer_pid) or (
-        connector is not None and peer_pid is not None and connector.owns_peer(peer_pid)
-    ):
+    if connector is not None and peer_pid is not None and connector.owns_peer(peer_pid):
         raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "Terminal viewer requires a local operator.")
 
 
