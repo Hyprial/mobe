@@ -1,0 +1,88 @@
+# 迁移：旧交互会话子系统退役（S9，2026-12-09）
+
+交互 agent（Claude Code、Codex、Pi 的交互终端）自 S5–S8 起由 daemon 以成员终端启动与监督。
+S9 删除了此前由 harness 自己向 daemon 登记的旧交互会话子系统。负责人 2026-12-09 逐项批准，
+设计见 [hc 终端后端实施计划 S9](../design/hc-terminal-backend-plan-2026-11-27.md)。
+没有迁移代码（owner 原则：迁移只写成给 agent 的文档）；按下面的说明处理。
+
+本文随 S9 各层更新：目前写入的是已并入的 A（旧 `session.*` 方法）、D（CLI 前台启动器与
+`agent.runtime-launch.*`）、F（会话表）与 G（Claude 交互的工具策略）。B、C、E、H 并入时在本文补记。
+
+## 1. 升级前必须做的事
+
+**升级前先让会话 agent 空闲/停止，否则未完成 effect 丢失。**
+
+新版本的 daemon 打开 store 时删除 `interactive_sessions` 与 `pending_session_agent_effects`
+两张表，表里尚未完成的会话 agent effect 一并丢弃，不导入、不重放（第 3 节）。在旧版本上：
+
+1. 让每个交互会话 agent 结束当前 turn，进入空闲；
+2. 能停止的就停止：由 `mobe agent start` 起的 agent 用旧版本的 `mobe agent stop <名>`
+   （或 `mobe agent stop --all`）；自行登记的 harness 会话（Claude Channel、Pi 扩展）退出该 harness；
+3. 再停止旧 daemon 并升级。
+
+### 从更早版本升级：中间版本 0.5.5.5
+
+旧版本中把「agent 注册表之前登记的交互会话」补建为 Agent 记录的升级桥
+（`_import_legacy_session_agents`）随会话表一起删除。从 agent 注册表之前的版本升级，
+须先升到中间版本 **0.5.5.5**，再升本版：
+
+- 0.4.6 起的所有正式发布版本都带 agent 注册表与该升级桥；agent 注册表之前的只有 0.4.6
+  之前的内部构建。
+- 0.5.5.5 是首个使用 `mobe` 包名与命令的版本，按其[升级说明](../../CHANGELOG.md#0555---2026-12-05)
+  建新 home（`~/.mobe` 或 `MOBE_HOME`）、`mobe init`、`mobe login`，在 0.5.5.5 上启动一次
+  daemon 后再升本版。旧 home 里的交互会话不随之进入新 home，需要的 agent 在新 home 上重新创建。
+- 已在 0.5.5.5 或之后版本上运行过的 home 直接升本版，只需做上面的 1–3 步。
+
+## 2. 删除了什么
+
+- **旧会话方法（A）**：`session.register`、`session.register_guarded`、`session.unregister`、
+  `session.heartbeat`、`session.refresh`、`session.turn.started`、`session.turn.ended`
+  连同其处理、租约、心跳与出生栅栏删除，不留垫片或别名。只由这些处理产生的键
+  （如 `channelBuildVersion`、`channelStale`、`harnessHandover`、`observationGap`、
+  `turnCount`）不再出现；这些方法从未在
+  `contract/daemon-request/openapi.json` 中。
+- **载体只剩成员模式（A）**：Claude Channel 必须带 `--member` 与 `--member-relay`；Pi 扩展缺
+  `MOBE_PI_MEMBER_CONFIG` 时在加载时拒绝；交互 Codex 载体只由 daemon 的成员终端创建。载体经
+  成员私有上报入口（`agent.member.carrier.hello`、`agent.member.turn.*`）向 daemon 报告。
+- **CLI 前台启动器（D）**：`mobe agent start claude|codex|pi` 早已发送 `agent.start`，由 daemon
+  启动成员终端；CLI 内的三个前台启动器及其会话引用发布、前台等待与环境投影删除。
+- **`agent.runtime-launch.{acquire,custody,release}`（D）**：删除。它们是
+  `materialize_agent_secret_environment` 的唯一调用者，该函数一并删除；交互成员经授权读取
+  agent 库，现行读取路径不核对写入事件与指纹，见 `KP-239`。
+- **会话表（F）**：`interactive_sessions`、`pending_session_agent_effects`、
+  `InteractiveSession`、`desired_state/sessions.py`、SessionActor 包与升级桥
+  `_import_legacy_session_agents`。
+
+## 3. 新的调用与输出会怎样
+
+| 调用或输出 | 结果 |
+|---|---|
+| 上面 7 个 `session.*` 方法、`agent.runtime-launch.{acquire,custody,release}` | `METHOD_NOT_FOUND`（unknown daemon method） |
+| 升级前启动、仍在运行的旧 Claude Channel 连上新 daemon | 心跳与登记都得到 `METHOD_NOT_FOUND`；它不再代表该 agent。成员经 `mobe agent start <harness> --name <名>` 重新起（E2E-010 钉住） |
+| 成员重新启动后，旧 launch 留下的会话引用 | `SESSION_SUPERSEDED`，旧载体就此停止重试；从未签发过的引用仍为 `STALE_SESSION`，未重新启动的停止成员的引用仍为 `STALE_SESSION` |
+| `mobe ps --json` 的 `interactiveSessions` | 键、位置、类型不变，恒为 `[]` |
+| `ps` 的 `daemon.ipcStats.sessionActor`、`sessionPersistenceIo` | 键不变，恒为零值；desired-state IO 的其余通道计入 `ipcStats.runtime` |
+| daemon 恢复摘要的 `missing_interactive` | 字段名不变，恒为空 |
+| desired-state 文档的 `interactiveSessions` | 读取时仍须为数组，元素忽略；写入为空数组 |
+| Claude 交互成员的 `PERMISSION_SET` 能力（G） | 由「不支持」改为「降级：经启动参数」。cell 策略写进 TUI 启动设置的 `permissions.allow/deny`：没有确认握手；`allow` 表示 TUI 不再询问，不是上限；策略变化要重启 TUI。Pi、Codex 交互仍不支持；无界面 Claude 仍经 Agent SDK 原生支持 |
+
+已发布的错误码没有增删。
+
+## 4. 已存数据
+
+- 打开 store 时两张旧表被删除（`drop_retired_session_tables`），其中的会话行与未完成的
+  会话 agent effect 不迁移、不导出；Agent 注册表、inbox 与成员启动记录不受影响。
+- `KP-238`（升级后残留会话行使 `mobe agent config rebind` 返回
+  `AGENT_CONFIG_REBIND_NOT_QUIESCENT`）随表删除关闭；E2E-010 在不做旧版 `session.unregister`
+  规避的前提下通过。
+- 生命周期日志中带非空 session 规格的旧操作行以 `LEGACY_OPERATION_UNSUPPORTED` 失败关闭；
+  不带的照常执行。
+
+## 5. 替代
+
+| 以前 | 现在 |
+|---|---|
+| harness 启动后自己 `session.register` / `heartbeat` | daemon 以成员终端启动交互 agent：`mobe agent start <harness> --name <名>`；继续某次会话用 `--resume <sessionRef>` |
+| 载体 `session.turn.*` 上报 turn 边界 | 成员私有上报入口 `agent.member.turn.*`（见 `contract/daemon-lifecycle/interactive-turn-refresh.md`） |
+| 从 `ps` 的 `interactiveSessions` 看交互 agent | `mobe agent list` |
+| 交互启动由 CLI 注入 agent 库的全部 secret | 交互成员经授权读取 agent 库；交互启动不接受 grant 与注入 key（`INTERACTIVE_KEY_CONNECTION_UNSUPPORTED`） |

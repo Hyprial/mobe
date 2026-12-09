@@ -23,11 +23,14 @@ docs/design/cell-thread-conversation-model-2026-11-03.md（11-03 的原始设计
 | `mobe-agent` | 受管 agent 的会话内协作技能名称；与面向使用者的公开 `mobe` 技能分属不同交付面，分别演进 | 公开 `mobe` 技能负责安装与运维；本术语不承诺默认装配、固定文件布局或额外工具权限 | GLOSSARY.md |
 | model connection | 模型连接：本机 Secret 内稳定引用、endpoint、协议、认证字段与配置修订；模型 ID 由调用方明确提供 | 不是模型目录或 Harness；不替代 grant | docs/design/model-connections-contract-stage-2026-11-24.md |
 | model binding | 模型绑定：现有本机 desired-state 中按 Agent incarnation/member 保存的显式模型、harness、mode 与绑定修订；S1 的逻辑配置保留精确网关模型 ID，原配置入口的旧格式另有认证引用 | 不是 Key 存储或共享 Cell 真相；启动行只保存快照引用 | contract/daemon-request/model-binding-storage.md |
-| carrier | 在交互 harness 内观察 turn 并向 daemon 上报的组件。成员私有协议用 `producerEpoch` 标识这次 carrier 启动，用 `daemonEpoch` 标识已通过握手确认的 daemon 代次 | 同一成员 launch 可跨 daemon 换代，`sessionRef` 标识可恢复的模型会话 | contract/daemon-lifecycle/interactive-turn-refresh.md |
+| carrier | 在交互 harness 内观察 turn 并向 daemon 上报的组件（Claude Channel、Pi 扩展、交互 Codex 载体）。只经 member relay 上报；成员私有协议用 `producerEpoch` 标识这次 carrier 启动，用 `daemonEpoch` 标识已通过握手确认的 daemon 代次 | 同一成员 launch 可跨 daemon 换代，`sessionRef` 标识可恢复的模型会话；~~交互会话自登记~~（`session.register`/`heartbeat`/`turn.*`，S9 删除，见 docs/guides/migration-interactive-sessions-retired.md） | contract/daemon-lifecycle/interactive-turn-refresh.md |
 | member relay | daemon 为成员的一次终端 launch 建立的私有本机上报入口，按主管核实的绑定派发握手与 turn 报告 | 普通 worker 使用 `worker.channel.request` 信封，本机操作者通过 System API 调用 `agent.tui.attach` | contract/daemon-lifecycle/interactive-turn-refresh.md |
 | member delivery attempt | 成员交互原生输入的一次投递尝试，由 inbox 按本机 actor、member、原始 deliveryId 和 attempt 记账；`unknown` 表示无法证明原生输入是否已发生 | 不是消息发送状态或模型回复；操作者单次授权重试可能重复输入，不承诺 exactly-once | contract/daemon-request/README.md#member-delivery-recovery |
+| 成员终端 | hc 中承载一个交互成员的终端，由 daemon 创建与监督；一个终端只承载一个成员，Codex 另占一个无人 attach 的终端运行 app-server | 不是 `interactiveSessions` 里的旧交互会话（S9 删除）；daemon 有序停止时终端继续运行，下一个 daemon 接管 | src/mobe/core/app/terminals/、docs/design/hc-terminal-backend-2026-11-27.md |
+| 私有 core | mobe 自己的 hc core：独立的 `HC_SESSION`、socket 与状态目录，只从固定副本启动，由 daemon 的主管启动、接管，最后一个成员终端移除后停止 | 与用户日常使用的 hc core 互不可见；不复用用户安装的 hc | src/mobe/core/app/terminals/supervisor/ |
+| 固定副本 | mobe 按仓库锁文件（每个平台的 url、sha256、size）下载、校验后放在 `<home>/state/` 下按版本分目录的 hc 可执行文件（macOS 为整个签名 `.app`） | 不是用户自己安装的 hc；不随 wheel 发布，第一次交互使用时下载 | src/mobe/core/app/terminals/acquisition/、src/mobe/core/app/terminals/hc-lock.json |
 | 成员终端状态 | 交互成员通过 OSC 7501 自报的状态。`statusSinceMs` 记录本次状态开始的 Unix 毫秒；`blocked` 可带 `permission`、`question` 或 `auth` 原因 | 未上报时状态未知。turn 边界由 carrier 报告 | contract/daemon-lifecycle/run-state.md |
-| connector | 把一个 harness 会话接到 daemon 的进程管理+注入层 | ~~proxy~~（语义偏同协议转发，已弃用） | design.md §2 命名词表 |
+| connector | daemon 内把一个 harness 接到 daemon 的进程管理+注入层：准备启动参数与环境、启动、接管与观察。交互成员的 connector 在私有 core 中创建成员终端，daemon 重启后接管仍在运行的终端 | ~~proxy~~（语义偏同协议转发，已弃用）；交互启动不再经 CLI 前台启动器（S9 删除） | design.md §2 命名词表、src/mobe/core/app/terminals/connector/ |
 | adapter | 外部平台（Lark 等）接入，映射平台身份到统一寻址/投递模型 | ~~gateway~~、~~room~~（已退役） | src/mobe/core/edge/adapters/platform/ |
 | user settings | 用户设置：当前账号的信息及登录、退出操作 | 不包含本地人员目录、平台身份映射管理或 Agent 凭据；设备和组织使用各自主导航入口 | gui/src/pages/SettingsPage.tsx、gui/src/features/account/impl/AccountLoginSection.tsx |
 | local account logout | 退出本机登录：`auth.logout` 清除当前 mobe 实例的账号登录凭据和身份记录 | 登录后未初始化也可退出；不退出 OIDC issuer 授权网站的浏览器会话，保留设备与 Agent 凭据；serving daemon 返回 bootstrap。再次登录重新发起授权，网站会话有效时可能不再要求密码 | src/mobe/core/domain/cells/kinds/user/onboarding/logout.py |
@@ -117,7 +120,7 @@ cell 是实体如何组织，PAC 是任务如何运行（见「产品与架构�
 | 交互记录 | 通信的正文（message/request/reply），写入所属 conversation 的文档 | 与投递队列分层：送达以队列为准，内容以记录为准；现状：记录 interaction 与 system 两个类别的消息，类别是记录条目上的 `messageClass` 字段，`conversations.list` 的条目带 `messageClass`（`threadId` 已于 T2b 从公开读取移除），写在 conversation 的记录目录（`cells/conversation/<c.id>/`）下；发件人为 `system:mobe:<node>`、没有对端 actor 的通知不记录；发给 `user:` 的消息已记录（#2954） | src/mobe/core/domain/messaging/conversations/record/ |
 | 系统运行信息 | workflow 节点通知、看门狗、TTL 到期、actor_lost、PAC 内部派单 | 现状：都不唤醒人；裁定（Allen 2026-11-17）：其中 actor 之间的流量（PAC 派单、worker 回复、hook 交换）属于通信，进 conversation 记录，类别是记录上的 `messageClass` 字段供展示过滤（已实现：记录后按授权释放正文，保留期固定为代码默认值）；没有对端 actor 的通知（`system:mobe:<node>` 发出）只走本地投递队列，不进 orgfs；没有对端 actor 的通知（看门狗、TTL 到期等）暂不改 | src/mobe/kernel/impl/contracts/envelope.py::MessageClass、src/mobe/core/domain/messaging/delivery/system_residue.py |
 | route | adapter 上的一条命名外发路线（`adapter route` / `adapter.routes.*` 配置；`route:<adapter>:<route>` 地址命名空间已于 I4b 退役，本机 operator 用 `adapter.routes.send` 按路由名发送） | 主动向指定群/单聊发送时使用；候选来自平台入站观测，默认路由是未指定路线时的外发目标；cell adapter 成员是入站绑定，入站回复走 reply bridge；勿与 `route_registration`（交互会话投递路由）混淆 | src/mobe/core/edge/adapters/transport/network/route_delivery.py |
-| session | agent 进程的运行会话（回合、心跳、绑定） | **不是**聊天；GUI 的 `sessions.*` 操作（`sessions.list`、`sessions.send` 等）里的 session 是另一个意思，指聊天会话，规范名是 conversation（此前写的“改称 thread”随 thread 退役作废） | src/mobe/core/runtime/harness/session_actor/、src/mobe/gui/adapter/ |
+| session | agent 进程的运行会话（回合、心跳、绑定） | **不是**聊天；GUI 的 `sessions.*` 操作（`sessions.list`、`sessions.send` 等）里的 session 是另一个意思，指聊天会话，规范名是 conversation（此前写的“改称 thread”随 thread 退役作废） | src/mobe/core/runtime/harness/actor/、src/mobe/gui/adapter/ |
 
 ## 消息面（inbox/transport）
 

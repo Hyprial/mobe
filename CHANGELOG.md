@@ -655,6 +655,9 @@ All notable changes to mobe are documented here.
 条目随下次发版归档。
 
 ### Changed
+- `ps` 的 `interactiveSessions` 保留键、位置与类型，恒为 `[]`；`daemon.ipcStats.sessionActor` 与 `sessionPersistenceIo` 恒为零值，desired-state IO 的其余通道计入 `ipcStats.runtime`；恢复摘要的 `missing_interactive` 恒为空。
+- 成员重新启动后，旧 launch 的会话引用返回 `SESSION_SUPERSEDED`，旧载体不再重试；从未签发的引用仍为 `STALE_SESSION`。没有新增或删除错误码。
+- Claude 交互成员的 `PERMISSION_SET` 由不支持改为经启动参数的降级支持：没有确认握手，`allow` 表示 TUI 不再询问而非上限，策略变化要重启 TUI。
 - daemon: 受管无界面 claude worker 不再被内置规则禁止执行 `mobe agent stop`（`WORKER_CLI_DENY_TOOLS` 去掉该项；
   `agent destroy`、`daemon`、`init`、`org`、`daemon upgrade` 等其余禁令不变）。依据 Allen 2026-11-04 18:08 的裁定
   （经 hq-manager 转述、hr-steward 转达；Allen 18:06 亦说明 2026-10-17 裁定的 "infra controlled window" 指的是
@@ -698,6 +701,9 @@ All notable changes to mobe are documented here.
   或 `.docid` 里。id 编码与线上协议不变。
 
 ### Upgrade notes
+- **升级前先让会话 agent 空闲/停止，否则未完成 effect 丢失。** 新 daemon 打开 store 时删除两张旧会话表并丢弃未完成的会话 agent effect。步骤见[迁移说明](docs/guides/migration-interactive-sessions-retired.md#1-升级前必须做的事)。
+- 从 agent 注册表之前的版本升级，须先升到中间版本 0.5.5.5，再升本版。已在 0.5.5.5 或之后版本上运行过的 home 可直接升级。
+- 升级前启动、仍在运行的旧 Claude Channel 会得到 `METHOD_NOT_FOUND`。成员经 `mobe agent start <harness> --name <名>` 重新起。
 - ⚠️ **产品改名为 mobe；这是一次破坏性升级，没有迁移**（Allen 2026-12-03，
   [设计记录](docs/design/product-rename-mobe-2026-12-03.md)）。命令、Python 包、仓库、配置目录、
   服务单元、环境变量、Zenoh key、签名域与全部持久化标识都换了名字。
@@ -726,6 +732,7 @@ All notable changes to mobe are documented here.
   以 StoreError（invalid document id）明确报错，而不是把文档当作不存在。
 
 ### Removed
+- 旧交互会话子系统（S9，owner 2026-12-09 逐项批准）。交互 agent 只由 daemon 以成员终端启动。删除 `session.register`、`session.register_guarded`、`session.unregister`、`session.heartbeat`、`session.refresh`、`session.turn.started`、`session.turn.ended` 与 `agent.runtime-launch.{acquire,custody,release}`，调用返回 `METHOD_NOT_FOUND`，不留垫片。Claude Channel、Pi 扩展与交互 Codex 载体只剩成员模式。CLI 的三个交互前台启动器与 `materialize_agent_secret_environment` 删除（现行授权读取路径的核对缺口见 KP-239）。`interactive_sessions` 与 `pending_session_agent_effects` 两张表、SessionActor 与升级桥 `_import_legacy_session_agents` 删除，KP-238 随之关闭。无迁移代码，见[迁移说明](docs/guides/migration-interactive-sessions-retired.md)。
 - 移除 Kernel 的五个 PAC dispatch Python 导出及旧 `operation_key` pickle 定义路径。外部 Python 使用方见 [迁移指南](docs/guides/migration-kernel-pac-dispatch-vocabulary.md)。
 - ⚠️ **破坏性变更**：整条删除 `agent host-invite`（owner 裁定 2026-11-21：不再使用；
   teleport 只允许同一用户的 host 之间迁移）。删除 CLI 命令 `mobe agent host-invite`、
