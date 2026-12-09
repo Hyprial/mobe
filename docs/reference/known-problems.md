@@ -239,6 +239,7 @@
 | KP-291 | dispatch tick 测试 `test_blocked_harness_reconcile_does_not_stall_dispatch_tick` 偶发超出 0.3 s 墙钟门（CI 实测 0.726 s） | 待查（读代码的推断，未实测；倾向改为断言顺序） |
 | KP-303 | `test_worker_workflow_notification_stays_from_the_worker_session` 依赖执行顺序：单文件运行失败 | 只登记，不修、不阻塞 |
 | KP-360 | Tailcat closecheck 子测试 `TestPublicServerCloseRelayRestart/restored-no-rogue` 偶发 `stopped relay still listening` | 不修，待观察（非 org 离开改动引入：两点测试二进制逐字节相同，复现率都是 1/10；原因未证明） |
+| KP-380 | Python 会话 host `--port 0` 可能分到 Fetch 规范的 bad port（6665–6669、6697、10080 等），浏览器拒连，GUI 打不开 | 待修（0.5.5.5 发版后开 PR；bad-port 表与 Contract Mock 同一来源） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -3104,3 +3105,15 @@
 - 规避：单次失败时重跑该测试，并与基线的复现率对照，不直接判为回归。
 - 决定：不修，待观察（2026-12-08）。再出现时保留完整的 `-v` 输出与失败轮次。
 - 负责人：org-cell 线。
+
+## KP-380 Python 会话 host `--port 0` 可能分到 Fetch 规范的 bad port，浏览器拒连，GUI 打不开
+
+- 现象：`mobe gui --port 0`（原生壳固定这样启动：`clients/native/launcher/src/child.rs` 的 `CLI_ARGS`）由 Python 会话 host 绑定端口 0。`src/mobe/gui/host/__main__.py` 的 `_listen` 直接接受内核分到的端口，不检查它是否在 Fetch 规范的 bad-port 表里。分到这类端口（≥1024 的共 19 个：1719、1720、1723、2049、3659、4045、4190、5060、5061、6000、6566、6665–6669、6679、6697、10080）时，host 正常启动并在启动记录里报这个端口，但浏览器与 Node fetch 按规范拒绝连接，GUI 打不开。
+- 何时命中：只在临时端口范围包含上述端口的主机上。Linux 默认 32768–60999、macOS 默认 49152–65535，都不包含，不会命中。范围配成 1024–65535 时，若端口均匀分配，每次绑定命中约 19/64512 ≈ 0.03%。Contract Mock 同类问题（intg/gui-rework #492）报告的实测值约为每端口 0.13%，报告主机的端口范围未记录，与上面的均匀估算不一致，原因未查。
+- 依据：读代码（`_listen` 只做 bind + listen）。Contract Mock 已有同机制的实证：#492 用真实 socket 显式绑 6666，Node fetch 以 `bad port` 拒绝。Python host 的自然复现：UNKNOWN（本机范围 32768–60999 不含 bad port）。浏览器与原生壳 webview 对 host 端口的拒连：UNKNOWN（按规范推断，未实测）。
+- 同一写法的测试侧位置：`gui/tests/support/python-host.ts` 也以端口 0 启动 Python host。
+- 影响：命中时 GUI 与原生壳窗口打不开；daemon 不受影响。
+- 规避：重启 GUI（换一个端口）；或显式传一个非 bad port 的 `--port`。
+- 修法（决定）：host 绑定端口 0 后，若分到的端口在 bad-port 表里，保持该监听不关（避免内核再次分到同一端口）并重新绑定 0，有次数上限，超限报错；返回前关闭所有保留的监听；显式非 0 端口照用。与 #492 的 `bindAvoidingRefusedPorts`（`gui/contract-mock/serve.ts`，上限 8 次）同一做法。先红后绿：注入固定返回 bad port 的绑定。bad-port 表与 Contract Mock 的 `FETCH_REFUSED_PORTS` 保持同一来源，动手前与 GUI 重构线对齐。
+- 决定：待修。现在登记；修复在 0.5.5.5 发版（2026-12-11）后开 PR（协调者 2026-12-09 裁定）。
+- 负责人：GUI 会话 host 边界线（boundary-gui-host）。
