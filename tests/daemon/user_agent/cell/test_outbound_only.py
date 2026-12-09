@@ -125,3 +125,10 @@ def test_an_unreadable_user_agent_cell_names_nobody_in_the_preview(app, monkeypa
     monkeypatch.setattr(runtime, "lookup", unreadable)
 
     assert preview(app)["boundAgent"] is None
+
+
+def test_retired_owner_push_has_no_placeholder_ack_writer() -> None:
+    from mobe.core.domain.cells.user_agent import local_target
+
+    assert not hasattr(local_target, "note_user_pushed")
+    assert not hasattr(local_target, "hold_unpushed_placeholder")
