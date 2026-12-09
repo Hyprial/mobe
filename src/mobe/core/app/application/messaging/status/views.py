@@ -359,7 +359,6 @@ class _StatusViewsMixin:
                 ),
                 "forwarding": self._forwarding_status_json(),
                 "tailnet": self._tailnet_status_json(),
-                "workerProxy": self._worker_proxy_status_json(),
                 "workflowWorkerCleanup": {
                     "attention": self._workflow_cleanup_attention_snapshot()
                 },

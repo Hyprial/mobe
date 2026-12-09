@@ -2235,22 +2235,6 @@
         "count": 10
       }
     },
-    "tests/daemon/workers/test_worker_proxy.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 2
-      }
-    },
-    "tests/daemon/workers/test_worker_proxy_codex_seam.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 2
-      }
-    },
     "tests/fixtures/agent_home_p20/tool-profile/gitconfig": {
       "hyprial": {
         "categories": [
