@@ -12,6 +12,7 @@
   right: var(--ui-space-4);
   bottom: var(--ui-space-4);
   z-index: var(--ui-z-toast);
+  pointer-events: none;
   display: flex;
   flex-direction: column;
   gap: var(--ui-space-2);
@@ -65,6 +66,11 @@
   min-width: 0;
   overflow-wrap: anywhere;
   flex: 1;
+}
+
+.toast-action,
+.toast-close {
+  pointer-events: auto;
 }
 
 .toast-action {
