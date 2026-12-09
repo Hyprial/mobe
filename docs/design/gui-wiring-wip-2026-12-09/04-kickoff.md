@@ -69,7 +69,7 @@
 项目：`gui-wiring`。查看命令：
 
 ```bash
-source /Users/yaosh/.hyprial/apps/kanban/env.sh
+source <本机 Kanban 安装目录>/env.sh   # 路径由本机安装提供
 export TASKRC="$KANBAN_STAGE_RC" TASKDATA="$KANBAN_DATA_DIR"
 "$KANBAN_TASK_BIN" rc.context= rc.hooks=off project:gui-wiring export
 ```
