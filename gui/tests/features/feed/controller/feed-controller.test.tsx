@@ -39,6 +39,18 @@ describe('the feed list', () => {
     expect(view.calls.some((call) => call.method === 'feed.list')).toBe(false);
   });
 
+  it('never draws the previous list’s cards under a newly chosen list', async () => {
+    const view = await renderFeed();
+    await view.settled();
+    expect(view.current().model.cards.map((card) => card.postId)).toEqual([DESIGN_NEXT, RELEASE, DESIGN]);
+    view.renders.length = 0;
+    view.rerender({ route: { filter: { kind: 'liked' } } });
+    await view.settled();
+    const liked = view.renders.filter((model) => model.header.list === 'liked').map((model) => model.cards.map((card) => card.postId));
+    expect(liked.length).toBeGreaterThan(0);
+    for (const ids of liked) expect([[], [RELEASE]]).toContainEqual(ids);
+  });
+
   it('offers no control and shows nothing loaded without a feed port', async () => {
     const view = await renderFeed({}, { feed: undefined });
     expect(view.current().model.status).toBe('unavailable');

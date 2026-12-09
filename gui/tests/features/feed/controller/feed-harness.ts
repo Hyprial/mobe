@@ -4,11 +4,13 @@
  *   Contract Mock; answers come from the contract's examples only. Where the contract has no example for an
  *   answer (an unknown write, a group a user left), a test wraps one adapter method and states which.
  * - The shell's effects are recorded, not performed: navigation, toasts and unavailable notices.
+ * - Every model the hook renders is kept in `renders`, so a test can check a frame that a later effect replaced.
  */
 import { renderHook, waitFor } from '@testing-library/react';
 import { expect, vi } from 'vitest';
 import { createGroupPostApiFromClient } from '../../../../src/features/chat-channels';
 import { createFeedApiFromClient, type FeedApi } from '../../../../src/features/feed/impl/daemon-api/feed-api';
+import type { FeedViewModel } from '../../../../src/features/feed/impl/model/feed-view-model';
 import { useFeedController, type FeedControllerInput } from '../../../../src/features/feed/impl/use-feed-controller';
 import type { Selection } from '../../../../contract-mock/index.ts';
 import { connectFeedMock } from '../../../support/feed-contract-mock';
@@ -56,9 +58,14 @@ export async function renderFeed(setup: FeedSetup = {}, props: HarnessProps = {}
     ...effects,
     ...props,
   };
-  const hook = renderHook((input: FeedControllerInput) => useFeedController(input), { initialProps: initial });
+  const renders: FeedViewModel[] = [];
+  const hook = renderHook((input: FeedControllerInput) => {
+    const output = useFeedController(input);
+    renders.push(output.model);
+    return output;
+  }, { initialProps: initial });
   const rerender = (change: HarnessProps) => hook.rerender({ ...initial, ...change });
   const settled = () => waitFor(() => expect(hook.result.current.model.status).not.toBe('loading'));
-  return { hook, rerender, calls, effects, feed, settled, current: () => hook.result.current };
+  return { hook, rerender, calls, effects, feed, settled, renders, current: () => hook.result.current };
 }
 

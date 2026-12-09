@@ -1,7 +1,9 @@
 /**
  * Decision record (GUI rework P5, 2026-12-09; P5-plan §1.3–§1.8, §2, §3, D02, D13, B05, B08, B09, H07/H09, #37, #40):
  * - The route is the only filter state. The list is read again when the port, the filter or the viewed
- *   organisation changes; 「与我有关」 reads `feed.related.list`, every other list `feed.list`.
+ *   organisation changes; 「与我有关」 reads `feed.related.list`, every other list `feed.list`. The loaded list is
+ *   kept with the filter and organisation it was read for, and a different one renders as loading: the frame
+ *   after a new filter is chosen used to draw the previous list's cards under the new header.
  * - `ORG_SPACE_NOT_JOINED` makes the page unavailable with its own sentence and no retry; a refused method is
  *   reported once through the unavailable notice; any other failure is an error with 「重试」.
  * - Like and save show the daemon's answer, never a guess: the button is pending until the answer arrives. A refused
@@ -97,7 +99,10 @@ export function useFeedController(input: FeedControllerInput): { readonly model:
   const list: FeedList = feedListOf(route.filter);
   const key = filterKey(route.filter);
 
-  const [state, setState] = useState<ListState>(LOADING);
+  const listKey = `${key}|${viewedOrg ?? ''}`;
+  const [loaded, setState] = useState<ListState>(LOADING);
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const state = loadedKey === listKey ? loaded : LOADING;
   const [reload, setReload] = useState(0);
   const [pending, setPending] = useState<ReadonlyMap<string, { like: boolean; save: boolean }>>(new Map());
   const [shareDialog, setShareDialog] = useState<{ postId: string; link: string } | null>(null);
@@ -133,6 +138,7 @@ export function useFeedController(input: FeedControllerInput): { readonly model:
     if (!feed) return undefined;
     let live = true;
     setState(LOADING);
+    setLoadedKey(listKey);
     const params = feedListParams(route.filter, viewedOrg);
     if (params === null) {
       void feed.related({ limit: 20, ...(viewedOrg === null ? {} : { org: viewedOrg }) }).then((outcome) => {
@@ -156,7 +162,7 @@ export function useFeedController(input: FeedControllerInput): { readonly model:
       });
     }
     return () => { live = false; };
-  }, [feed, key, viewedOrg, reload, failedRead]);
+  }, [feed, key, viewedOrg, listKey, reload, failedRead]);
 
   const loadMore = useCallback(() => {
     const current = stateRef.current;
