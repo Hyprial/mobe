@@ -102,4 +102,16 @@ describe('diagnostics section', () => {
     expect(await screen.findByText('运行诊断查询失败')).toBeInTheDocument();
     expect(diagnostic).toHaveBeenCalledTimes(2);
   });
+
+  it('drops a block whose port goes away with the new connection', async () => {
+    const view = render(<Diagnostics apis={{
+      diagnostic: vi.fn(async () => ({ observedAtMs: null, actorCount: 2, strandedCount: 1 })),
+      logs: vi.fn(async () => page()),
+    }} />);
+    expect(await screen.findByText('2')).toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: '日志记录' })).toBeInTheDocument();
+    view.rerender(<Diagnostics apis={{}} />);
+    await waitFor(() => expect(screen.queryByRole('region', { name: '运行快照' })).toBeNull());
+    expect(screen.queryByRole('region', { name: '日志记录' })).toBeNull();
+  });
 });

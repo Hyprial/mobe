@@ -4,6 +4,8 @@
  *   older, and only the latest answer lands. Paging keeps the cursor stack; going back pops it.
  * - The per-block runner is memoised: the read callbacks and the mount effect depend on it, so a fresh object per
  *   render would re-read on every render without end.
+ * - A block whose port is gone after the ports change is cleared, not left showing the old answer
+ *   (critic-509 n2, 2026-12-09).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ClientError } from '../../../../client';
@@ -46,7 +48,10 @@ export function useDiagnosticsController(
   const logsRun = useLatest();
 
   const readSnapshot = useCallback(async () => {
-    if (!apis.diagnostic) return;
+    if (!apis.diagnostic) {
+      setSnapshot(null);
+      return;
+    }
     const run = snapshotRun.begin();
     setSnapshot({ kind: 'loading' });
     try {
@@ -58,7 +63,10 @@ export function useDiagnosticsController(
   }, [apis, snapshotRun]);
 
   const readLogs = useCallback(async (cursors: readonly (string | undefined)[] = [undefined]) => {
-    if (!apis.logs) return;
+    if (!apis.logs) {
+      setLogs(null);
+      return;
+    }
     const run = logsRun.begin();
     setLogs({ kind: 'loading' });
     try {

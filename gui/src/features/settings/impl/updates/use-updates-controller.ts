@@ -3,6 +3,8 @@
  * - Each block reads on mount and on its own 刷新, keeping the latest-answer rule of useUpgradeStatus.
  * - autoupdate.status not-ready codes (HTTP_NOT_READY, DAEMON_NOT_READY, DAEMON_RESTORING) are not-ready, an unknown
  *   dispatch is unknown, anything else failed; the step and history reads distinguish only unknown and failed.
+ * - A block whose port is gone after the ports change is cleared, not left showing the old answer
+ *   (critic-509 n2, 2026-12-09).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ClientError } from '../../../../client';
@@ -22,7 +24,10 @@ function useBlock<T>(read: ((signal?: AbortSignal) => Promise<T>) | undefined, n
   const generation = useRef(0);
   const pending = useRef<AbortController | null>(null);
   const refresh = useCallback(async () => {
-    if (!read) return;
+    if (!read) {
+      setState(null);
+      return;
+    }
     const current = ++generation.current;
     pending.current?.abort();
     const controller = new AbortController();

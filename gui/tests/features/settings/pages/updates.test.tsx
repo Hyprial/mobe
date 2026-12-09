@@ -72,6 +72,14 @@ describe('updates section', () => {
     expect(screen.queryByRole('region', { name: '版本记录' })).toBeNull();
   });
 
+  it('drops a block whose port goes away with the new connection', async () => {
+    const view = render(<Updates apis={{ autoupdate: vi.fn(async () => status()) }} />);
+    expect(await screen.findByText('04:05')).toBeInTheDocument();
+    view.rerender(<Updates apis={{}} />);
+    await waitFor(() => expect(screen.queryByRole('region', { name: '自动更新' })).toBeNull());
+    expect(screen.queryByText('04:05')).toBeNull();
+  });
+
   it('says the status is not ready yet and reads again on 刷新', async () => {
     const autoupdate = vi.fn()
       .mockRejectedValueOnce(new DomainError('DAEMON_NOT_READY', 'x', null, diagnostics('autoupdate.status', 'not-dispatched')))
