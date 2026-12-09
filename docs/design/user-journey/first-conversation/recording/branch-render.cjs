@@ -1,5 +1,5 @@
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),{spawnSync}=require('node:child_process');
-process.chdir(__dirname);const args=process.argv.slice(2),branch=args[args.indexOf('--branch')+1],cfg=require('./branches.json')[branch];assert(cfg,'Choose --branch B08, B02 or B07.');
+process.chdir(__dirname);const args=process.argv.slice(2),branch=args[args.indexOf('--branch')+1],cfg=require('./branches.json')[branch];assert(cfg,'Choose --branch B08 or B07.');
 assert(fs.existsSync(cfg.timeline)&&fs.existsSync('public/'+cfg.asset),'Record this branch first.');fs.mkdirSync('out',{recursive:true});
 const cli=path.join(path.dirname(require.resolve('@remotion/cli/package.json')),'remotion-cli.js');
 const log=fs.openSync('out/'+branch.toLowerCase()+'-render.log','w');

@@ -9,7 +9,7 @@ const sharedPlan = require('./plan.json');
 const argv = process.argv.slice(2);
 const arg = name => argv.includes(name) ? argv[argv.indexOf(name) + 1] : null;
 const branch=arg('--branch');
-assert(['B08','B02','B07'].includes(branch),'Choose --branch B08, B02 or B07.');
+assert(['B08','B07'].includes(branch),'Choose --branch B08 or B07.');
 const plan={...sharedPlan,...require('./branches.json')[branch]};
 const preparation=[];
 const formal = argv.includes('--record');
@@ -149,18 +149,6 @@ async function story(a,base) {
     await visible(a,a.locator(`[data-message-id="${ids.replyId}"]`),'alice.same.reply');await pause(5);await endCaption();
     const final=await a.evaluate(()=>window.HandoffDemo.snapshot());assert.equal(final.group.id,ids.groupId);
     assert(ids.historyIds.every(id=>final.messages.some(m=>m.id===id)));fs.writeFileSync(path.join(work,'final-state.json'),JSON.stringify(final,null,2));
-  } else if(branch==='B02') {
-    await a.goto(base);await btn(a,'立即加入').click();await btn(a,'使用示例账号登录').click();
-    await a.getByRole('heading',{name:'为 mobe 配置 AI 引擎'}).waitFor();preparation.push({step:'sampleLoginToEngineForm',method:'real UI'});
-    await capture(a,'Alice');await startScene('B02.1','选择 Codex 账号登录','原型演示 · 本机模拟\n选择 Codex 账号登录。');await pause(2);
-    await a.getByLabel('AI 引擎',{exact:true}).selectOption('Codex');await mark('engine.Codex.select',a,a.getByLabel('AI 引擎',{exact:true}));await pause(1.5);
-    await a.getByLabel('授权方式',{exact:true}).selectOption('login');await mark('authorization.login.select',a,a.getByLabel('授权方式',{exact:true}));await pause(3);await endCaption();
-    await startScene('B02.2','使用示例 auth.json','使用示例 auth.json，\n不读取真实登录文件。');
-    await click(a,btn(a,'使用示例文件'),'auth.sample.select');await visible(a,a.getByText('已选示例：auth.json',{exact:true}),'auth.sample.visible');await pause(5);await endCaption();
-    await startScene('B02.3','进入聊天','连接反馈后进入聊天，\n本次不连接真实模型。');
-    await click(a,btn(a,'连接'),'engine.connect');await visible(a,a.getByRole('heading',{name:'正在连接 Codex'}),'engine.connecting');
-    await visible(a,a.getByText('已连接 Codex',{exact:true}),'engine.connected');await a.getByLabel('发消息',{exact:true}).waitFor();await pause(5);await endCaption();
-    assert.equal(await a.locator('.chat-msg').count(),0);ids.engine='Codex';ids.authorization='login';ids.sampleFile='auth.json';
   } else {
     await setup(a,base);await prepareAgent(a,'待办助手');assert.equal((await a.evaluate(()=>window.HandoffDemo.snapshot())).org,null);
     await capture(a,'Alice');await startScene('B07.1','先填写群名和选择助手','原型演示 · 本机模拟\n先选助手，再建组织。');

@@ -24,6 +24,5 @@ function Film(t:Timeline) {
   </AbsoluteFill>;
 }
 const Root=()=> <><Composition id="BranchB08" component={Film} width={1920} height={1080} fps={25} durationInFrames={1} defaultProps={{fps:25,width:1920,height:1080,durationInFrames:1,cues:[],asset:'branch-b08.webm'}} calculateMetadata={({props})=>({durationInFrames:props.durationInFrames,props})}/>
-<Composition id="BranchB02" component={Film} width={1920} height={1080} fps={25} durationInFrames={1} defaultProps={{fps:25,width:1920,height:1080,durationInFrames:1,cues:[],asset:'branch-b02.webm'}} calculateMetadata={({props})=>({durationInFrames:props.durationInFrames,props})}/>
 <Composition id="BranchB07" component={Film} width={1920} height={1080} fps={25} durationInFrames={1} defaultProps={{fps:25,width:1920,height:1080,durationInFrames:1,cues:[],asset:'branch-b07.webm'}} calculateMetadata={({props})=>({durationInFrames:props.durationInFrames,props})}/></>;
 registerRoot(Root);

@@ -6,7 +6,7 @@ sources:
   - ./walkthrough.cjs
   - ./guide-cards.md
 purpose: 供交互走查和后续拍摄使用。
-status: 已录制首次使用主片和三支分支短片。
+status: 已录制首次使用主片和两支分支短片。
 calibration:
   prototype_sha256: 274855366268d16439c7174c507902703304fd6f753595642b10439b8014a861
   walkthrough_sha256: d6d499b76e1bf297944cc706cc545a95196c99a5c65d2f18a6800a528a01b54a
@@ -34,13 +34,13 @@ roles:
   zhou: 受邀成员，加入组织后再由 Alice 添加到群。
   assistant: Alice 在任务回复下创建的待办助手。
 capture:
-  state: 主片覆盖 F01–F14。已录制 B08、B02、B07。
+  state: 主片覆盖 F01–F14。已录制 B08、B07。
   branch_plan:
     script: ./recording/BRANCHES.md
     compositions: ./recording/branches.json
-    filming_order: [B08, B02, B07]
+    filming_order: [B08, B07]
     reserve: [B06]
-    verify_only: [B01, B03, B04, B05, B09, B10]
+    verify_only: [B01, B02, B03, B04, B05, B09, B10]
   project: ./recording/
   script: ./recording/SCRIPT.md
   timing_file: ./recording/timeline.json
@@ -324,7 +324,7 @@ branches:
       Claude Code: [.credentials.json]
       Pi: [auth.json, models-store.json]
       Antigravity: [antigravity-oauth-token]
-    shot: 独立短片。选择 Codex 和账号登录，用示例 auth.json 连接并进入聊天。其余引擎与授权组合列入验收。
+    shot: 仅验收引擎切换、示例登录文件及密钥授权组合。
   - id: B03
     title: 关闭 Pi 指引保留当前输入
     from: F03
