@@ -68,4 +68,3 @@ export async function renderFeed(setup: FeedSetup = {}, props: HarnessProps = {}
   const settled = () => waitFor(() => expect(hook.result.current.model.status).not.toBe('loading'));
   return { hook, rerender, calls, effects, feed, settled, renders, current: () => hook.result.current };
 }
-
