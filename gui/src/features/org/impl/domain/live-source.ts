@@ -72,6 +72,14 @@
  * - 不增加“在本机”的设备规则：拓扑页签在 live 数据源不提供（method-access.ts 的
  *   LIVE_UNPROVIDED_TABS），且发送 link（link.*）正由另一条线从产品中移除；
  *   为隐藏且将被删除的功能建设设备规则不值得，所以 mine 只按用户判定。
+ *
+ * 决策（组织地址、申请加入与接受申请开关，2026-12-09）
+ * - `org.network` 的 `acceptRequests[org]` 映射到 `OrgDetail.acceptRequests`；
+ *   键缺失或读取失败时严格保持 `null`（状态未知），不默认成开或关。
+ * - `getOrgAddress` / `requestJoin` / `setRequestPolicy` 分别调用 `org.address` /
+ *   `org.request` / `org.request_policy.set`；`DomainError.data` 中的 `requestId` 与
+ *   `retryAfterMs` 透传到失败结果供 `REQUEST_PENDING` 与 `RATE_LIMITED` 展示。
+ * - `setRequestPolicy` 成功后以返回的 `accept` 为准更新对应组织的 `details[orgId].acceptRequests`。
  */
 import {
   ClientError,
@@ -85,7 +93,7 @@ import {
 import type { OrgStore, OrgDomainSource } from '../domain/context';
 import { UNWIRED_SNAPSHOT } from '../domain/unwired';
 import { orgMethodRefusal, orgTabProvided, orgTabRefusal } from '../api/method-access';
-import { ORG_COPY, ORG_DELETE_REASONS, ORG_FAILURE_REASONS } from '../domain/copy';
+import { ORG_COPY, ORG_DELETE_REASONS, ORG_FAILURE_REASONS, ORG_POLICY_REASONS } from '../domain/copy';
 import { orgNameFromId, peopleFromMembers, sameUser } from '../domain/selectors';
 import { orgIdFromName } from '../domain/validation';
 import type {
@@ -169,6 +177,32 @@ function errorCode(error: unknown): string | undefined {
 
 type OrgFailure = Extract<OrgResult<never>, { readonly kind: 'failed' | 'unavailable' }>;
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function positiveMs(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? Math.ceil(value)
+    : undefined;
+}
+
+function errorMetadata(error: unknown): {
+  readonly requestId?: string;
+  readonly retryAfterMs?: number;
+} {
+  if (!(error instanceof DomainError) || !isRecord(error.data)) return {};
+  const requestId =
+    typeof error.data.requestId === 'string' && error.data.requestId.length > 0
+      ? error.data.requestId
+      : undefined;
+  const retryAfterMs = positiveMs(error.data.retryAfterMs);
+  return {
+    ...(requestId === undefined ? {} : { requestId }),
+    ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+  };
+}
+
 function failed(error: unknown): OrgFailure {
   const refusal = methodRefusal(error);
   if (refusal !== null) return { kind: 'unavailable', refusal };
@@ -179,7 +213,20 @@ function failed(error: unknown): OrgFailure {
     message: reasonFor(error),
     ...(code === undefined ? {} : { code }),
     ...(unknown ? { unknown: true as const } : {}),
+    ...errorMetadata(error),
   };
+}
+
+function policyFailure(error: unknown): OrgFailure {
+  if (error instanceof DomainError && ORG_POLICY_REASONS[error.code] !== undefined) {
+    return {
+      kind: 'failed',
+      code: error.code,
+      message: ORG_POLICY_REASONS[error.code],
+      ...errorMetadata(error),
+    };
+  }
+  return failed(error);
 }
 
 function withMessage(failure: OrgFailure, message: string): OrgResult<never> {
@@ -354,11 +401,19 @@ function detailFor(
     selfOwner,
     agents,
   });
+  const acceptRequestsMap = network?.acceptRequests;
+  const acceptRequests: boolean | null =
+    isRecord(acceptRequestsMap) &&
+    Object.prototype.hasOwnProperty.call(acceptRequestsMap, org) &&
+    typeof acceptRequestsMap[org] === 'boolean'
+      ? acceptRequestsMap[org]
+      : null;
   return {
     people,
     agents: placedAgents,
     machines,
     network: networkViewFor(org, network),
+    acceptRequests,
     spaces: orgSpace === null ? [] : [orgSpace],
     files:
       spaceId === null || filesStatus === 'error'
@@ -745,6 +800,14 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             return failed(error);
           }
         },
+        async getOrgAddress(orgId) {
+          try {
+            return { kind: 'ok', value: await api.address(orgId) };
+          } catch (error) {
+            if (unknownOutcome(error)) return unknownFailure(error, ORG_COPY.orgAddressUnknown);
+            return failed(error);
+          }
+        },
         async joinByLink(link, onStep) {
           let outcome: OrgJoinOutcome;
           try {
@@ -756,6 +819,38 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           for (const step of outcome.steps) onStep(step);
           await refresh(null);
           return { kind: 'ok', value: listedOrg(outcome.org) };
+        },
+        async requestJoin(address, onStep) {
+          let outcome: OrgJoinOutcome;
+          try {
+            outcome = await api.requestJoin(address);
+          } catch (error) {
+            if (unknownOutcome(error)) return unknownFailure(error, ORG_COPY.requestUnknown);
+            return failed(error);
+          }
+          for (const step of outcome.steps) onStep(step);
+          await refresh(null);
+          return { kind: 'ok', value: listedOrg(outcome.org) };
+        },
+        async setRequestPolicy(orgId, accept) {
+          try {
+            const value = await api.setRequestPolicy(orgId, accept);
+            store.update((state) => {
+              const current = state.details[orgId];
+              if (!current) return state;
+              return {
+                ...state,
+                details: {
+                  ...state.details,
+                  [orgId]: { ...current, acceptRequests: value.accept },
+                },
+              };
+            });
+            return { kind: 'ok', value };
+          } catch (error) {
+            if (unknownOutcome(error)) return unknownFailure(error, ORG_COPY.requestPolicyUnknown);
+            return policyFailure(error);
+          }
         },
         async previewLeave(orgId) {
           try {

@@ -91,6 +91,28 @@ export const ORG_COPY = {
   generateInvite: '生成邀请链接',
   generatingInvite: '正在生成邀请链接…',
   inviteFailed: (reason: string) => `邀请链接未生成：${reason}`,
+  orgAddressTitle: '组织地址',
+  showOrgAddress: '显示组织地址',
+  loadingOrgAddress: '正在获取组织地址…',
+  orgAddressHint: '对方用这个地址申请加入；是否自动通过取决于「接受申请」开关。',
+  orgAddressFailed: (reason: string) => `无法获取组织地址：${reason}`,
+  orgAddressUnknown: '结果未知：组织地址读取未完成，请稍后再试。',
+  requestJoin: '申请加入',
+  orgAddressLabel: '组织地址',
+  orgAddressInputHint: '粘贴组织地址（以 mobe-org:v1: 开头）。',
+  requestPendingTitle: '申请已提交，组织暂时不在线',
+  resumeRequest: '再次查询',
+  requestFailed: (reason: string) => `申请未完成：${reason}`,
+  requestUnknown: '结果未知：加入申请可能已生效，未自动重试；请先刷新组织列表确认。',
+  acceptRequests: '接受申请',
+  acceptRequestsHint: '开启后，拥有组织地址的人可以申请加入本组织。',
+  acceptRequestsEnabled: '已开启',
+  acceptRequestsDisabled: '已关闭',
+  acceptRequestsUnknown: '状态未知',
+  enableAcceptRequests: '开启接受申请',
+  disableAcceptRequests: '关闭接受申请',
+  requestPolicyFailed: (reason: string) => `接受申请设置未完成：${reason}`,
+  requestPolicyUnknown: '结果未知：设置请求可能已生效，未自动重试；请刷新后核对当前状态。',
   createNotPublished: '组织已创建，但本机设备记录未发布，请刷新后重试。',
   createUnknown: '结果未知：创建请求可能已生效，未自动重试；请刷新组织列表确认。',
   inviteUnknown: '结果未知：请求可能已发出，未自动重试；请刷新组织列表后再决定是否重新生成。',
@@ -186,6 +208,119 @@ export const ORG_FAILURE_REASONS: Readonly<Record<string, string>> = {
   ORG_CELL_UNBOUND: '该旧组织未绑定组织单元，请先完成迁移后再操作。',
   ORG_ALREADY_DELETED: '该组织已在本机删除，无法继续操作。',
   ORG_ACTOR_TIMEOUT: '组织操作处理超时，结果未知；请刷新后核对状态，勿自动重试。',
+  IDENTITY_CONFLICT: '当前部署的账号来源或本机身份不一致，请核对登录状态。',
+  IDENTITY_UNBOUND: '当前账号未绑定到该部署，请先登录对应部署账号。',
+  SERVICE_UNAVAILABLE: '申请服务暂时离线，请稍后再试。',
+  ORG_REQUESTS_CLOSED: '该组织已关闭加入申请，请先在组织设置中开启「接受申请」。',
+  RATE_LIMITED: '操作过于频繁，请稍后再试。',
+};
+
+/** 组织申请开关设置专用的失败文案；未列出的码沿用 ORG_FAILURE_REASONS。 */
+export const ORG_POLICY_REASONS: Readonly<Record<string, string>> = {
+  ORG_ACTION_NOT_AUTHORIZED: '当前身份没有修改「接受申请」开关的权限，请在管理设备上使用有权限的账号操作。',
+  RATE_LIMITED: '切换过于频繁，请稍后再试。',
+};
+
+/** 通过组织地址申请加入（org.request）的契约错误码映射。 */
+export const ORG_REQUEST_FAILURES: Readonly<
+  Record<string, { readonly reason: string; readonly next: string }>
+> = {
+  INVALID_ARGUMENT: {
+    reason: '组织地址无效或格式错误',
+    next: '请确认粘贴的是完整的组织地址（以 mobe-org:v1: 开头）',
+  },
+  'invalid-argument': {
+    reason: '组织地址无效或格式错误',
+    next: '请确认粘贴的是完整的组织地址（以 mobe-org:v1: 开头）',
+  },
+  MEMBER_CONFLICT: {
+    reason: '当前账号已是该组织成员',
+    next: '无需重复申请；如列表未显示，请刷新组织列表',
+  },
+  MEMBERSHIP_NOT_INITIALIZED: {
+    reason: '本机组织网络尚未就绪',
+    next: '请检查本机组织网络状态后再试',
+  },
+  MEMBERSHIP_SIDECAR_TIMEOUT: {
+    reason: '组织网络响应超时',
+    next: '请检查网络连接后稍后再试',
+  },
+  DEVICE_RECORD_MISSING: {
+    reason: '本机还没有设备密钥',
+    next: '请先完成账号登录与设备初始化',
+  },
+  AUTHORITY_PIN_MISMATCH: {
+    reason: '组织权威身份与本机记录不一致',
+    next: '请联系组织所有者核对组织地址',
+  },
+  AUTHORITY_UNREACHABLE: {
+    reason: '无法连接到组织权威设备',
+    next: '请等组织管理设备在线后再试',
+  },
+  FORWARDING_UNAVAILABLE: {
+    reason: '本机组织网络转发尚未就绪',
+    next: '请检查本机组织网络连接后再试',
+  },
+  'no-holder-online': {
+    reason: '组织空间当前没有在线节点',
+    next: '请等组织成员在线后再试',
+  },
+  'not-a-member': {
+    reason: '尚未完成组织成员同步',
+    next: '请联系组织所有者确认成员状态后再试',
+  },
+  'unknown-space': {
+    reason: '找不到对应的组织空间',
+    next: '请向组织所有者确认组织地址是否正确',
+  },
+  unavailable: {
+    reason: '组织服务暂时离线',
+    next: '请稍后再试',
+  },
+  ORG_ACTION_NOT_AUTHORIZED: {
+    reason: '当前身份没有权限申请加入该组织',
+    next: '请联系组织所有者确认账号权限',
+  },
+  IDENTITY_CONFLICT: {
+    reason: '账号来源或本机身份与该组织地址不匹配',
+    next: '请核对当前登录账号所属的部署与身份',
+  },
+  ORG_REQUESTS_CLOSED: {
+    reason: '该组织已关闭加入申请',
+    next: '请联系组织所有者开启「接受申请」或改用一次性邀请链接',
+  },
+  ORG_REQUEST_AUTHORITY_CHANGED: {
+    reason: '该组织的权威设备已变更，旧地址已失效',
+    next: '请向组织所有者获取最新的组织地址',
+  },
+  IDENTITY_UNBOUND: {
+    reason: '当前账号未绑定到该组织地址所属的部署',
+    next: '请先登录对应部署账号后再申请',
+  },
+  SERVICE_UNAVAILABLE: {
+    reason: '申请邮箱服务暂时离线',
+    next: '请稍后再试',
+  },
+  RATE_LIMITED: {
+    reason: '申请过于频繁',
+    next: '请在等待时间结束后再试',
+  },
+  REQUEST_EXPIRED: {
+    reason: '加入申请或审批结果已过期',
+    next: '请重新使用组织地址提交申请',
+  },
+  MEMBER_REVOKED: {
+    reason: '当前设备的成员资格已被撤销',
+    next: '如需重新加入，请联系组织所有者',
+  },
+  MEMBER_UNKNOWN: {
+    reason: '加入该子组织需要先成为上级组织的成员',
+    next: '请先加入上级组织后再申请',
+  },
+  ORG_ACTOR_TIMEOUT: {
+    reason: '组织操作处理超时，结果未知',
+    next: '请刷新组织列表核对状态，勿自动重试',
+  },
 };
 
 export const ORG_TAB_LABELS: Readonly<Record<OrgTab, string>> = {

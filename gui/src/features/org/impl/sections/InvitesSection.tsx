@@ -9,7 +9,13 @@
  * - Failure (role="alert", tone="danger") and unknown outcome (role="status",
  *   tone="warning") are rendered separately without faking success or retrying.
  * - Received invites / claimInvite have no P1 daemon contract method and are
- *   removed; InvitesSection keeps only send (owner) and join-by-link segments.
+ *   removed; InvitesSection keeps send (owner), join-by-link, and mailbox
+ *   request-join segments.
+ *
+ * Decision record (dev-org-request, 2026-12-09):
+ * - SendInvite embeds OrgAddressPanel when gateway.getOrgAddress is provided.
+ * - InvitesSection exposes the parallel 'request' segment («申请加入») when
+ *   gateway.requestJoin is provided.
  */
 import { useEffect, useRef, useState } from 'react';
 import { Button, Field, Icon, Notice, Stepper, type StepDefinition } from '../../../../components/primitives';
@@ -18,8 +24,9 @@ import type { InviteResult, JoinStep, OrgSummary } from '../domain/types';
 import { validateInviteLink } from '../domain/validation';
 import { resultMessage, type WorkspaceApi } from '../workspace/api';
 import { SectionHeader, TabList, TabPanel, type TabItem } from '../workspace/controls';
+import { OrgAddressPanel, RequestJoin } from './OrgRequestPanels';
 
-type Segment = 'send' | 'join';
+type Segment = 'send' | 'join' | 'request';
 
 const JOIN_STEPS: readonly JoinStep[] = ['connect', 'join', 'register', 'peers'];
 
@@ -36,13 +43,16 @@ async function writeClipboard(text: string): Promise<boolean> {
   }
 }
 
-/** 邀请：发出邀请｜用邀请链接加入。 */
+/** 邀请：发出邀请｜用邀请链接加入｜申请加入。 */
 export function InvitesSection({ api }: { readonly api: WorkspaceApi }) {
   const segments: TabItem<Segment>[] = [];
   if (api.perms.invite) {
     segments.push({ id: 'send', label: '发出邀请' });
   }
   segments.push({ id: 'join', label: ORG_COPY.joinByLink });
+  if (api.gateway.requestJoin) {
+    segments.push({ id: 'request', label: ORG_COPY.requestJoin });
+  }
   const requested = api.intent?.segment;
   const initial = segments.some((item) => item.id === requested)
     ? (requested as Segment)
@@ -67,6 +77,7 @@ export function InvitesSection({ api }: { readonly api: WorkspaceApi }) {
       <TabPanel idPrefix="org-invites" value={segment}>
         {segment === 'send' ? <SendInvite api={api} /> : null}
         {segment === 'join' ? <JoinByLink api={api} /> : null}
+        {segment === 'request' ? <RequestJoin api={api} /> : null}
       </TabPanel>
     </div>
   );
@@ -234,6 +245,7 @@ function SendInvite({ api }: { readonly api: WorkspaceApi }) {
           {state.message}
         </Notice>
       ) : null}
+      <OrgAddressPanel api={api} />
     </div>
   );
 }

@@ -86,6 +86,11 @@ export function OverviewSection({ api }: { readonly api: WorkspaceApi }) {
             <Button onClick={() => api.goTo('invites', { segment: 'join' })}>
               {ORG_COPY.joinByLink}
             </Button>
+            {api.gateway.requestJoin ? (
+              <Button onClick={() => api.goTo('invites', { segment: 'request' })}>
+                {ORG_COPY.requestJoin}
+              </Button>
+            ) : null}
           </div>
         </div>
       </div>
