@@ -15,6 +15,8 @@
  *   (avatars through the shared loader). Other compositions (fixture, live, contract runtime, read-only reader)
  *   keep the old pages until layer G deletes them. Until layers B, E and F land, the connected chat has no mention
  *   picker, group creation or member panel.
+ * - (P1 layer F, 2026-12-09; P1-plan §1.13–§1.16) This module owns the group and person object panels; the agent
+ *   panel stays with the agents slice. The group panel offers 更换头像 only where the avatar page is available.
  * - (P1 layer C) Until the viewed-organisation selector is exported, recap publishing uses the same shell
  *   organisation choice as the feed page; without an explicit choice the daemon selects the destination.
  */
@@ -28,11 +30,15 @@ import {
   ChatView,
   ConnectedRecents,
   GroupNewView,
+  GroupPanel,
   MobeCard,
+  PersonPanel,
   createConversationPorts,
   useChatController,
   useChatNewController,
   useGroupNewController,
+  useGroupPanel,
+  usePersonPanel,
   type ConversationPorts,
 } from '../../features/chat';
 import { SearchView, useSearchController } from '../../features/chat-search';
@@ -145,6 +151,18 @@ function Recents({ ctx }: { readonly ctx: Ctx }) {
   );
 }
 
+function GroupPanelRoute({ ctx, conversationId }: { readonly ctx: Ctx; readonly conversationId: string }) {
+  const avatarShown = usePageAvailable('avatar');
+  const view = useGroupPanel({ conversationId, capabilities: ctx.capabilities, ports: ctx.ports, canCall: ctx.canCall,
+    canChangeAvatar: avatarShown, navigate: ctx.shell.navigate, openPanel: ctx.shell.openPanel, toast: ctx.shell.toast });
+  return <GroupPanel {...view} />;
+}
+
+function PersonPanelRoute({ ctx, userId }: { readonly ctx: Ctx; readonly userId: string }) {
+  const view = usePersonPanel({ userId, capabilities: ctx.capabilities, ports: ctx.ports, openPanel: ctx.shell.openPanel });
+  return <PersonPanel {...view} />;
+}
+
 function useChatEntryAvailable({ capabilities, composition }: AvailabilityContext<ConversationPorts>): boolean {
   return composition.chat.connected
     ? capabilities.chatTargets !== undefined || capabilities.messageRead !== undefined
@@ -169,6 +187,13 @@ export const conversationsModule = defineRouteModule<ConversationPorts>({
 
   popovers: {
     search: { render: (ctx) => <SearchRoute ctx={ctx} />, gatedBy: 'chat' },
+  },
+
+  panels: {
+    group: (ctx) => ctx.subject.kind === 'group'
+      ? <GroupPanelRoute key={ctx.subject.conversationId} ctx={ctx} conversationId={ctx.subject.conversationId} /> : null,
+    person: (ctx) => ctx.subject.kind === 'person'
+      ? <PersonPanelRoute key={ctx.subject.userId} ctx={ctx} userId={ctx.subject.userId} /> : null,
   },
 
   sidebar: {

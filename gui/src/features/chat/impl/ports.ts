@@ -14,7 +14,7 @@ import type {
   ConversationsRecapTagsAddParams, ConversationsRecapTagsAddResult,
   ConversationsRecapsListParams, ConversationsRecapsListResult,
   ConversationsReadMarkResult, ConversationsUnreadListResult,
-  IdentityUsersListResult,
+  ConversationsTitleSetParams, ConversationsTitleSetResult, IdentityUsersListResult,
 } from '../../../client/generated/types';
 import { createAvatarPorts, type AvatarPortInput, type AvatarPorts } from '../../avatar';
 import { createFeedApiFromClient, type FeedApi } from '../../feed';
@@ -39,6 +39,7 @@ export interface ConversationPorts {
   readonly markRead?: (conversationId: string, throughMessageId: string) => Promise<ConversationReadMarkResult>;
   readonly find?: (target: string) => Promise<string | null>;
   readonly people?: () => Promise<readonly ConversationPerson[]>;
+  readonly setTitle?: (params: ConversationsTitleSetParams) => Promise<ConversationsTitleSetResult>;
 }
 
 export function createConversationPorts(input: AvatarPortInput): ConversationPorts {
@@ -64,6 +65,7 @@ export function createConversationPorts(input: AvatarPortInput): ConversationPor
     ...(markRead ? { markRead } : {}),
     ...(find ? { find } : {}),
     ...(people ? { people } : {}),
+    setTitle: served('conversations.title.set') ? conversations?.title?.set : undefined,
     recap: {
       list: served('conversations.recaps.list') ? client.conversations?.recaps?.list : undefined,
       status: served('conversations.recap.status') ? client.conversations?.recap?.status : undefined,

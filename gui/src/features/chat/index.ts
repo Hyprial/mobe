@@ -77,3 +77,8 @@ export {
   type ConversationUnreadItem,
   type ConversationUnreadPreview,
 } from './impl/ports';
+export { GroupPanel } from './impl/panel/GroupPanel';
+export { PersonPanel } from './impl/panel/PersonPanel';
+export { useGroupPanel, type GroupPanelInput } from './impl/panel/use-group-panel';
+export { usePersonPanel, type PersonPanelInput } from './impl/panel/use-person-panel';
+export type { GroupPanelActions, GroupPanelModel, PanelMember, PersonPanelModel } from './impl/panel/group-panel-model';

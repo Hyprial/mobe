@@ -33,19 +33,16 @@ import type { NoticeAction } from '../../../../state/types';
 import { avatarKey, useAvatar, type AvatarKey, type AvatarPorts } from '../../../avatar';
 import {
   CONNECTED_CHAT_RECOVERY_PENDING_NOTICE,
-  EMPTY_GROUP_ADMIN_SNAPSHOT,
   EMPTY_GROUP_CHAT_SNAPSHOT,
   EMPTY_GROUP_SEND_SNAPSHOT,
   GROUP_POST_UNKNOWN_NOTICE,
   historyNotice,
   mergeGroupDisplayedMessages,
-  useGroupAdmin,
   useGroupChat,
   useGroupSend,
   type ConnectedChatController,
   type ConnectedChatPort,
   type ConnectedChatSnapshot,
-  type GroupAdminPort,
   type GroupChatPort,
   type GroupSendPort,
 } from '../../../chat-channels';
@@ -63,6 +60,7 @@ import { chatRouteKey, routeForTarget, selectionForRoute, type ChatRouteRef, typ
 import type { RecapShareTarget } from '../message/recap-model';
 import type { ConversationPorts, RecapPorts } from '../ports';
 import { useSharedConnectedChat } from './shared-connected-chat';
+import { useSharedGroupAdmin } from './shared-group-admin';
 import { useRecapController } from './use-recap-controller';
 import { useReadMarker } from './use-read-marker';
 import { useTargetConversation } from './use-target-conversation';
@@ -181,21 +179,7 @@ function useChatProjection({
     groupSend?.subscribe ?? noSubscription,
     groupSend?.getSnapshot ?? (() => EMPTY_GROUP_SEND_SNAPSHOT),
   );
-  const groupSendRef = useRef(groupSend);
-  groupSendRef.current = groupSend;
-  const onGroupMembersUpdated = useCallback<NonNullable<GroupAdminPort['onGroupMembersUpdated']>>((groupId, members) => {
-    groupChat.current?.setMembers(groupId, members);
-    groupSendRef.current?.pruneMentions(groupId, new Set(members.filter(member => member.memberId !== identity)
-      .map(member => member.memberId)));
-  }, [identity]);
-  const groupAdminPort = useMemo<GroupAdminPort | undefined>(() => (
-    capabilities.groupAdmin ? { api: capabilities.groupAdmin, reportUnavailable, onGroupMembersUpdated } : undefined
-  ), [capabilities.groupAdmin, reportUnavailable, onGroupMembersUpdated]);
-  const groupAdmin = useGroupAdmin(groupAdminPort);
-  const groupAdminState = useSyncExternalStore(
-    groupAdmin?.subscribe ?? noSubscription,
-    groupAdmin?.getSnapshot ?? (() => EMPTY_GROUP_ADMIN_SNAPSHOT),
-  );
+  const { controller: groupAdmin, snapshot: groupAdminState } = useSharedGroupAdmin(capabilities.groupAdmin, reportUnavailable);
 
   const target = route.conversationId ? undefined : route.targetUri;
   const { resolution, retry: retryFind } = useTargetConversation(findConversation, target, reportUnavailable);
@@ -290,6 +274,13 @@ function useChatProjection({
   const subject: ChatSubjectModel | null = seed ? { ...seed.subject, avatar: avatarOf(seed, resolvedAvatar) } : null;
 
   const groupEntry = groupSelected ? groupState.entries[groupSelected] : undefined;
+  const groupMembers = groupSelected ? groupAdminState.groups[groupSelected]?.detail?.members : undefined;
+  useEffect(() => {
+    if (!groupSelected || !groupMembers) return;
+    groupController?.setMembers(groupSelected, groupMembers);
+    groupSend?.pruneMentions(groupSelected, new Set(groupMembers.filter(member => member.memberId !== identity)
+      .map(member => member.memberId)));
+  }, [groupController, groupMembers, groupSelected, groupSend, identity]);
   useEffect(() => {
     if (!groupSend || !groupSelected || groupEntry?.historyStatus !== 'ready') return;
     groupSend.reconcileMessages(groupSelected, groupEntry.messages);

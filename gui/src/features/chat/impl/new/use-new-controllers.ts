@@ -24,14 +24,12 @@ import { agentTargetDisplayName } from '../../../agent-chat';
 import { useAgentDirectory } from '../../../agents';
 import { useAvatars, type AvatarPorts } from '../../../avatar';
 import {
-  EMPTY_GROUP_ADMIN_SNAPSHOT,
   buildGroupMemberCandidates,
   isCanonicalAgentUri,
-  useGroupAdmin,
   type ConnectedChatPort,
-  type GroupAdminPort,
 } from '../../../chat-channels';
 import { useSharedConnectedChat } from '../controller/shared-connected-chat';
+import { useSharedGroupAdmin } from '../controller/shared-group-admin';
 import type { ConversationPorts } from '../ports';
 import { personName, useConversationPeople } from './use-conversation-people';
 import {
@@ -205,25 +203,51 @@ export function useGroupNewController({
   reporterRef.current = notifyUnavailable;
   const reportUnavailable = useCallback<Reporter>((subject, detail) => reporterRef.current(subject, detail), []);
 
+  const { refreshDirectory, retry, candidateSeeds, candidateStatus, candidateError } = useGroupCandidates(capabilities, reportUnavailable, people);
+  const { controller: groupAdmin, snapshot: groupAdminState } = useSharedGroupAdmin(capabilities.groupAdmin, reportUnavailable);
+  const [name, setName] = useState(() => groupAdminState.create.status === 'unknown' ? groupAdminState.create.title : '');
+  const [selectedIds, setSelectedIds] = useState<readonly string[]>(() =>
+    groupAdminState.create.status === 'unknown' ? groupAdminState.create.members : []);
+
+  const avatarKeys = useMemo(() => candidateSeeds.map(candidateAvatarKey), [candidateSeeds]);
+  const avatars = useAvatars(avatar, avatarKeys);
+  const model = groupNewViewModel({ available: groupAdmin !== null, candidateStatus, candidateError,
+    candidates: candidateSeeds, name, selectedIds, createState: groupAdminState.create, avatars });
+
+  const finish = (detail: Awaited<ReturnType<NonNullable<typeof groupAdmin>['createGroup']>>) => {
+    if (detail) {
+      refreshDirectory?.();
+      navigate({ page: 'chat', conversationId: detail.conversationId });
+    } else if (groupAdmin?.getSnapshot().create.status === 'rejected') {
+      toast('创建群聊暂不可用。');
+    }
+  };
+  const actions: GroupNewActions = {
+    onName: setName,
+    onToggle: (id, checked) => setSelectedIds(current => checked ? [...new Set([...current, id])] : current.filter(row => row !== id)),
+    onCreate: groupAdmin ? () => {
+      const validation = validateGroupCreate(name, selectedIds);
+      if (!validation.ok) {
+        toast(validation.error.toast);
+        return;
+      }
+      void groupAdmin.createGroup(validation.title, validation.members).then(finish);
+    } : undefined,
+    onRetryCreate: groupAdmin && groupAdminState.create.status === 'unknown'
+      ? () => { void groupAdmin.retryCreateGroup().then(finish); } : undefined,
+    onRetryCandidates: retry,
+    onBack: backToChat,
+  };
+  return { model, actions };
+}
+
+export function useGroupCandidates(capabilities: GuiCapabilities, reportUnavailable: Reporter,
+  people: ConversationPorts['people'], enabled = true) {
   const feed = useDeliverableTargets(capabilities, reportUnavailable);
-  const agentDirectory = useAgentDirectory(capabilities.agents);
-  const roster = useConversationPeople(people);
+  const agentDirectory = useAgentDirectory(enabled ? capabilities.agents : undefined);
+  const roster = useConversationPeople(enabled ? people : undefined);
   const self = capabilities.chatSession?.actor;
-
-  const groupAdminPort = useMemo<GroupAdminPort | undefined>(
-    () => (capabilities.groupAdmin ? { api: capabilities.groupAdmin, reportUnavailable } : undefined),
-    [capabilities.groupAdmin, reportUnavailable],
-  );
-  const groupAdmin = useGroupAdmin(groupAdminPort);
-  const groupAdminState = useSyncExternalStore(
-    groupAdmin?.subscribe ?? noSubscription,
-    groupAdmin?.getSnapshot ?? (() => EMPTY_GROUP_ADMIN_SNAPSHOT),
-  );
-
-  const [name, setName] = useState('');
-  const [selectedIds, setSelectedIds] = useState<readonly string[]>([]);
-
-  const hasAgentsList = capabilities.agents?.list !== undefined;
+  const hasAgentsList = enabled && capabilities.agents?.list !== undefined;
   const candidateSeeds = useMemo<readonly GroupCandidateSeed[]>(() => {
     const targets = feed.source?.targets ?? [];
     const seeds: GroupCandidateSeed[] = [];
@@ -268,87 +292,10 @@ export function useGroupNewController({
     ?? (hasAgentsList && agentDirectory.status === 'error' ? (agentDirectory.error ?? null) : null)
     ?? (roster.status === 'error' ? '暂时读不到成员目录。' : null);
 
-  const avatarKeys = useMemo(() => candidateSeeds.map(candidateAvatarKey), [candidateSeeds]);
-  const avatars = useAvatars(avatar, avatarKeys);
-
-  const model = useMemo(
-    () => groupNewViewModel({
-      available: groupAdmin !== null,
-      candidateStatus,
-      candidateError,
-      candidates: candidateSeeds,
-      name,
-      selectedIds,
-      createState: groupAdminState.create,
-      avatars,
-    }),
-    [groupAdmin, candidateStatus, candidateError, candidateSeeds, name, selectedIds, groupAdminState.create, avatars],
-  );
-
-  const handleName = useCallback((next: string) => {
-    setName(next);
-    if (groupAdmin?.getSnapshot().create.status === 'rejected') groupAdmin.dismissCreateState();
-  }, [groupAdmin]);
-
-  const handleToggle = useCallback((candidateId: string, checked: boolean) => {
-    setSelectedIds((current) => (
-      checked
-        ? (current.includes(candidateId) ? current : [...current, candidateId])
-        : current.filter((id) => id !== candidateId)
-    ));
-    if (groupAdmin?.getSnapshot().create.status === 'rejected') groupAdmin.dismissCreateState();
-  }, [groupAdmin]);
-
-  const finishCreate = useCallback((conversationId: string) => {
-    feed.refreshDirectory?.();
-    navigate({ page: 'chat', conversationId });
-  }, [feed.refreshDirectory, navigate]);
-
-  const handleCreate = useCallback(() => {
-    if (!groupAdmin) return;
-    const validation = validateGroupCreate(name, selectedIds);
-    if (!validation.ok) {
-      toast(validation.error.toast);
-      return;
-    }
-    void groupAdmin.createGroup(validation.title, validation.members).then((detail) => {
-      if (detail) {
-        finishCreate(detail.conversationId);
-        return;
-      }
-      if (groupAdmin.getSnapshot().create.status === 'rejected') {
-        toast('创建群聊暂不可用。');
-      }
-    });
-  }, [groupAdmin, name, selectedIds, toast, finishCreate]);
-
-  const handleRetryCreate = useCallback(() => {
-    if (!groupAdmin) return;
-    void groupAdmin.retryCreateGroup().then((detail) => {
-      if (detail) {
-        finishCreate(detail.conversationId);
-        return;
-      }
-      if (groupAdmin.getSnapshot().create.status === 'rejected') {
-        toast('创建群聊暂不可用。');
-      }
-    });
-  }, [groupAdmin, finishCreate, toast]);
-
-  const handleRetryCandidates = useCallback(() => {
-    feed.retry?.();
-    if (capabilities.agents) agentDirectory.reload();
-    if (people) roster.retry();
-  }, [feed.retry, capabilities.agents, agentDirectory.reload, people, roster.retry]);
-
-  const actions: GroupNewActions = {
-    onName: handleName,
-    onToggle: handleToggle,
-    onCreate: groupAdmin ? handleCreate : undefined,
-    onRetryCreate: groupAdmin && groupAdminState.create.status === 'unknown' ? handleRetryCreate : undefined,
-    onRetryCandidates: feed.retry || capabilities.agents || people ? handleRetryCandidates : undefined,
-    onBack: backToChat,
-  };
-
-  return { model, actions };
+  return { candidateSeeds, candidateStatus, candidateError, refreshDirectory: feed.refreshDirectory,
+    retry: feed.retry || hasAgentsList || people ? () => {
+      feed.retry?.();
+      if (hasAgentsList) agentDirectory.reload();
+      if (people) roster.retry();
+    } : undefined };
 }
