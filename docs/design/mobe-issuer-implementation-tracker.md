@@ -27,7 +27,7 @@ owner 要求把 mobe 接线改成 GitHub 原生 stacked PR：先定每层任务�
 - 容量 4096 只在自动化测试覆盖；Worker 精确 version 待 infra-ops 从 deploy task #368 补。
 - A 层 #549 已 APPROVE（head `1e5f18ee`），同 head CI 全绿，已转 Ready 并留言“可以合并”，等 owner 合。
 - B 层 #534 已 rebase 到 A 分支、去掉 contract diff，base A，head `ef69897d`；撤销 key 的 R1/R2 已修（retired + 删除旧 binding），`cc-betterauth-review` 已 APPROVE；等同一 head CI 后转 Ready。
-- C 层 #551（base B，head `abcb4db6`）：identity-service `with_access_token` + bridge + daemon login composition；新增 4 个测试，288 个相关测试通过；已发 `cc-betterauth-review` 单独评审；全量 pytest 仍被无关的 `test_interactive_turn_drain`（private terminal host unavailable）阻塞，未转 Ready。
+- C 层 #551（base B，head `ff4e6b23`）：identity-service `with_access_token` + bridge + daemon login composition；C1-C4 已修（结构门禁、显式锁声明、fallback 日志、bearer 同源）；229 个相关测试通过；已发复审；全量 pytest 仍被无关的 `test_interactive_turn_drain` 阻塞，未转 Ready。
 - GitHub native stack：#555（A→B→C，base `dev`），由官方 `gh-stack link` 创建；A 已 Ready 并留言“可以合并”。
 
 ## 12 月 8 日部署决定
