@@ -730,7 +730,9 @@ class CodexInteractiveCarrier(_CarrierSettlementMixin):
             return self._member is None and not any(
                 state.stage != STATUS_UNKNOWN
                 for state in self._carrier_runtime.snapshots()
-            ) and self._pump.idle
+            ) and self._pump.idle and (
+                self._store is None or not self._store.has_staged_fetch(self.actor, self.session_ref)
+            )
 
         def _list_may_hold(self, response: Mapping[str, object]) -> bool:
             if not self._inbox_hold_allowed():

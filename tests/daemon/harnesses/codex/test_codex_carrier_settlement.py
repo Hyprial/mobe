@@ -896,7 +896,11 @@ def test_status_unknown_tombstone_loads_for_a_new_session(tmp_path: Path) -> Non
         message="prompt-old",
     )
     store.record_fetched(ACTOR, "old-session", delivery, "reply")
+    assert store.has_staged_fetch(ACTOR, "old-session")
+    assert not store.has_staged_fetch(ACTOR, "new-session")
+    assert not store.has_staged_fetch("another-actor", "old-session")
     store.record_status_unknown(ACTOR, "m-old", 8)
+    assert not store.has_staged_fetch(ACTOR, "old-session")
     loaded = store.load(ACTOR, "new-session")
     store.close()
 

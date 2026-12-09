@@ -246,6 +246,7 @@
 | KP-309 | Codex 交互成员终端被杀、成员代数变化后，旧载体零间隔重复 `inbox-watch` register（实测 36 s 约 3.8 万行）；随后 stop 报 `HARNESS_IO_FAILED`、start 报 `TERMINAL_STILL_FINISHING`，成员无法重启 | 修复中：重复 register（a+b）开 fix/ PR；卡死（c）另查根因 |
 | KP-310 | codex-cli 0.171 一轮后在 native 根写 `session_index.jsonl` 与 `.lock`，不在允许清单，Codex 成员再次启动被拒 `AGENT_HOME_ACCESS_FAILED` | 已修复（#516，2026-12-09 合入 dev） |
 | KP-311 | 成员 turn 回执按 id 形 agent URI 解析 hooks 配置路径时抛 `InvalidAgentNameError`，回执永不确认，`hooks.member_turn_retry` 持续刷屏（实测 6 分 23 秒 63,197 行） | 已修复（#515，2026-12-09 合入 dev） |
+| KP-400 | Codex 载体有待处理投递时，未在测试的 2 秒窗口内开始回合 | 已确定性复现产品错误：持久 FETCHED 投递尚未投影到 actor 时，载体误入 2 秒 inbox hold |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -3221,3 +3222,12 @@
 - 决定：修（协调者 2026-12-09）。路径解析先经 `agents.local_actor` 取本地名，名字形与 URI 形落到同一 home。修复 PR #515，2026-12-09 合入 dev（bfc0dd91b）。
 - 依据：读码 + 探针（URI 使 `resolve_workspace_path` 抛错，`prevalidate_home` 与 `local_actor` 可正常解析）+ 上述 E2E。
 - 负责人：hc 终端后端线（hc-terminal-backend）。
+
+## KP-400 Codex 载体在途投递测试未在 2 秒内开始回合
+
+- 现象与依据：dev `979f7a44bc` 的 [gate 48264205421，pytest (1)](https://github.com/Hyprial/mobe/actions/runs/48264205421/job/148165363188) 中，`tests/daemon/harnesses/codex/test_codex_carrier_inbox_watch.py::test_inflight_delivery_never_holds_before_settlement` 第 360 行 `server.started.wait(2.0)` 返回 `False`。该提交早于 #518。日志未记录这两秒内的请求序列。
+- 影响：该测试在开始检查 settlement 之前就失败；仅凭 CI 断言不能判定产品是否发出了 `message.pending.wait`。
+- 规避：无已验证的用户侧规避；不以加长超时代替诊断。
+- 确定性对照：原用例在未改产品上单跑通过。仅把 actor 处理已接收 `CarrierFetched` 的时刻延后至第三次 list 或第一次 wait：未改产品在第二次 list 后发出 `message.pending.wait(holdMs=2000)`，此时才放行 actor；同一行 `server.started.wait(2.0)` 失败。在此交错下，载体已将 prompt 写成 `FETCHED`，去重逻辑因此把消息当作已知；决定是否等待时却只看 actor 快照和 pump 是否空闲。该机制足以产生 CI 的症状，但 CI 当时的线程交错没有记录。
+- 修复（2026-12-09）：选择 inbox hold 时也检查当前 actor、当前 session 可交给 actor 的持久 `FETCHED` 记录；不改变原测试超时、投递去重或结算规则。同一调度探针在第三次 list 放行 actor，原断言通过。另用假时钟覆盖“已持久化、actor 尚无快照”的窗口，直接断言未发出 wait，放行后只启动一个回合。
+- 负责人：hc 终端后端线。
