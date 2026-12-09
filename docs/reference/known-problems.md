@@ -220,6 +220,7 @@
 | KP-303 | `test_worker_workflow_notification_stays_from_the_worker_session` 依赖执行顺序：单文件运行失败 | 只登记，不修、不阻塞 |
 | KP-304 | `test_the_import_smoke_leaves_no_bytecode_under_src` 在 CI 分片里偶发红：数整个 `src` 下 `.pyc`，同分片其他 xdist worker 并发写入（`assert 1876 == 1874`） | 只登记，发版后修（倾向：子进程前后对比文件集并排除外层 worker 写入）；遇到先重跑失败作业 |
 | KP-305 | Codex carrier 合约测试 `test_a_delayed_turn_start_cannot_reorder_the_failed_ended_reports` 在 CI 分片负载下 2 秒 `wait_for` 超时 | 只登记，随 hc-terminal-backend 乙组进 dev 并修（倾向：2 秒等待改用本文件的 `WATCHDOG`，断言含义不变）；遇到先重跑失败作业 |
+| KP-306 | headless carrier 测试 `test_settled_batch_result_does_not_revive_a_late_offer_claim` 在 CI 分片负载下 `IndexError`：30 毫秒 offer 超时内假 harness 还没被调用，`dispatched` 为空 | 只登记，随 hc-terminal-backend 乙组进 dev 并修（倾向：读 `dispatched[0]` 前有界等待假 harness 被调用，30 毫秒超时不变；未实测）；遇到先重跑失败作业 |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -2754,3 +2755,15 @@
   2. 测试结构：`hold_first_turn_started` 扣住第一个 `CarrierTurnStarted`，测试先以 WATCHDOG 等 turn-result 错误日志，再放出被扣的事实，之后才是 2 秒等待。turn-2 要经过 settlement 重试排期（夹具 `settlement_retry_seconds=0.01`，按 `capped_exponential` 增长，上限 5 秒）和 carrier 的待收消息轮询才会发出。分片以 `-n 4` 运行，调度饥饿时这段可以超过 2 秒。本条没有测量过这段在 CI 上的实际延迟。
   3. 单独运行 10/10 通过（2026-12-08）。
 - 负责人：hc-terminal-backend 线（乙组随修）。登记：2026-12-08。
+
+## KP-306 headless carrier 测试 `test_settled_batch_result_does_not_revive_a_late_offer_claim` 在 CI 分片负载下 `IndexError`：30 毫秒超时内假 harness 还没被调用
+
+- 现象：`tests/daemon/harnesses/carrier/headless/test_headless_carrier.py::test_settled_batch_result_does_not_revive_a_late_offer_claim` 在 CI pytest 分片里失败。`bridge._dispatch_harness_deliveries() == 0` 通过，紧接着 `assert harnesses.dispatched[0].message_ids == ("r1", "r2")` 报 `IndexError: list index out of range`：`dispatched` 还是空表。
+- 影响：只影响 CI 读数。gate 汇总 `pytest=failure`，合并被挡到重跑为止。没有证据表明产品丢失或重复投递。
+- 规避：只重跑失败的分片作业。
+- 决定：只登记，随 hc-terminal-backend 乙组进 dev 并修（协调者 2026-12-09）。倾向修法（读代码推断，未实测）：测试的假 `Harnesses.dispatch` 在追加 `dispatched` 后置一个 `threading.Event`，测试在读 `dispatched[0]` 前先有界等待这个事件（例如 5 秒；本文件没有 `WATCHDOG` 常量，需要新增）。30 毫秒的 `_dispatch_agent_timeout_ms` 保持不变，因为“offer 超时之后才完成”正是这条测试的被测前提。同文件第 548 行与第 710 行的两条同构测试有相同写法，一并修。不改产品代码。修复按先红后绿：让 dispatch actor 处理第一个 `DispatchOffer` 前先睡 100 毫秒，旧测试应在第 598 行报 `IndexError`，新测试应绿。
+- 依据：
+  1. 实测：#489（`fix/ci-scripts-sigpipe` → dev）头 `9688bc1a7f`，run 48194000449 第 3 次尝试的 pytest (2) 作业（job 147950348815）`1 failed, 9264 passed, 12 skipped, 1 xfailed, 11 warnings in 644.21s (0:10:44)`，唯一失败即本条，`tests/daemon/harnesses/carrier/headless/test_headless_carrier.py:598: IndexError`。该 PR 只改 CI 脚本，与本测试无关。
+  2. 读代码（`src/mobe/core/domain/messaging/dispatch/runtime/offers.py` 的 `offer_sync` 与 `_submit`）：测试把 `_dispatch_agent_timeout_ms` 设为 30。`_submit` 把 offer 交给 dispatch actor 后最多等 30 毫秒的接收应答，等不到就返回 `None`，`offer_sync` 随即以 `DispatchAgentTimeout` 结束，`_dispatch_harness_deliveries()` 返回 0。按源码注释，被接收的命令之后仍会执行。所以在正常调度下，假 harness 在这 30 毫秒内已被调用并阻塞在 `release.wait(2)`，`dispatched` 有一项；分片以 `-n 4` 运行，若 actor 或 harness 调用线程 30 毫秒内没被调度到，返回 0 时 `dispatched` 仍为空，测试在第 598 行读空表。测试只断言返回值为 0，没有等待 harness 真被调用。
+  3. 这一推断没有在本机复现，也没有测过 CI 上的调度延迟：UNKNOWN。intg/hc-terminal-backend `96738ced00` 上该测试与 `offers.py` 与 #489 头一致（`git diff` 为空），失败行同为第 598 行。
+- 负责人：hc-terminal-backend 线（乙组随修）。登记：2026-12-09。
