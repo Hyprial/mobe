@@ -204,6 +204,7 @@ def test_default_start_workspace_is_destroyed_and_rebuilt_with_git_skeleton(
     created = app.handle(
         "agent.create",
         with_model(app, {"name": "foo", "harness": "codex", "runtime": "headless"}),
+        _trusted_message_origin="ipc",
     )
     workspace = Path(created["agent"]["cwd"])
     root = workspace.parent
@@ -253,6 +254,7 @@ def test_default_start_workspace_is_destroyed_and_rebuilt_with_git_skeleton(
     rebuilt = app.handle(
         "agent.create",
         with_model(app, {"name": "foo", "harness": "codex", "runtime": "headless"}),
+        _trusted_message_origin="ipc",
     )
     rebuilt_workspace = Path(rebuilt["agent"]["cwd"])
     assert rebuilt_workspace == workspace
@@ -268,6 +270,7 @@ def test_destroy_preview_counts_only_visible_entries_in_unreadable_subtrees(
     created = app.handle(
         "agent.create",
         with_model(app, {"name": "foo", "harness": "codex", "runtime": "headless"}),
+        _trusted_message_origin="ipc",
     )
     workspace = Path(created["agent"]["cwd"])
     baseline = app.handle("agent.destroy.preview", {"name": "foo"})["workspace"]

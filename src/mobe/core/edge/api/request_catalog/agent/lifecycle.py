@@ -192,6 +192,11 @@ Decision record (credential-method retirement, design 2026-12-08 §3.2 item 8)
 - ``member`` passes through to ``agent.model.configure``; the start's inner
   create carries the caller's message origin so configure authorizes the
   same caller.
+- A creating request with ``modelConfiguration`` runs configure's caller
+  admission before the agent exists, so a caller configure would refuse
+  gets CALLER_NOT_AUTHORIZED and leaves no unbound agent behind (coordinator
+  ruling, 2026-12-09).  Binding failures after admission keep the created
+  agent and report ``modelConfiguration.state=failed`` as before.
 """
 
 from __future__ import annotations
@@ -803,10 +808,15 @@ def agent_create(
 
     reusing = params.get("existing") == "reuse" and app.agents.get(params["name"]) is not None
     require_model_selection(params, creating=not reusing)
+    selection = params.get("modelConfiguration")
+    if selection is not None and not reusing:
+        from mobe.core.edge.api.request_catalog.model import admit
+
+        admit(app, {"name": params["name"], "configuration": dict(selection)},
+              trusted_message_origin=trusted_message_origin)
     result = call_with_legacy_agent_errors(
         lambda: app._handle_agent_create_with_default(dict(params))
     )
-    selection = params.get("modelConfiguration")
     if selection is None:
         return result
     return _configure_created_agent(

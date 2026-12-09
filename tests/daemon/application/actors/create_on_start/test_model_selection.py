@@ -57,6 +57,21 @@ def test_a_model_for_another_harness_is_refused_before_the_agent_exists(rig: Any
     assert launcher.launches == []
 
 
+@pytest.mark.parametrize("method", ["agent.create", "agent.start"])
+def test_a_caller_the_model_configure_admission_refuses_creates_no_agent(rig: Any, method: str) -> None:
+    app, launcher = rig
+    install_gateway(app)
+
+    error = _refused(app, method, {
+        "name": "foo", "harness": "claude", "cwd": app.test_workspace,
+        "modelConfiguration": _selection(),
+    })
+
+    assert error.code == "CALLER_NOT_AUTHORIZED"
+    assert app.agents.get("foo") is None
+    assert launcher.launches == []
+
+
 def test_a_start_that_creates_the_agent_binds_and_launches_its_member(rig: Any) -> None:
     app, launcher = rig
     install_gateway(app)
