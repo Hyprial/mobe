@@ -168,6 +168,7 @@ def test_issuer_state_created_before_store_keeps_every_directory_private(
     identity = state_dir / "identity"
     identity.mkdir(mode=0o755, parents=True)
     identity.chmod(0o755)
+    state_dir.chmod(0o755)
     state = IssuerState(state_dir=state_dir, owner=OWNER, subject=SUBJECT, issuer=ISSUER)
     assert state.binding_token("ed25519:" + "a" * 32) is None
     for level in (
