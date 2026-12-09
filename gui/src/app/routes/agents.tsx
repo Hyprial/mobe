@@ -24,6 +24,12 @@
  *   the feed filtered to the open conversation only on a chat route with a conversation while the feed is available.
  * - After a deletion from the panel, an open edit page of that agent goes back to chat. The edit page offers
  *   「删除 Agent」 with the same dialog when both destroy ports exist; deleting there goes to chat and toasts.
+ * Decision record (GUI rework P2 layer 7, 2026-12-09; P2-plan §1.9, §2.1, v2.10):
+ * - The avatar page replaces the placeholder. It is available when connected and the catalog serves `agent.list`;
+ *   its saving controls follow the avatar ports. It is keyed by subject so another subject starts fresh.
+ * - The user subject's owner is the signed-in account's owner (as the device module keys the user avatar); the draft
+ *   store, toast and navigation go through a ref to the current shell. Back follows `avatarPageBack`; a group with a
+ *   conversation goes back to the chat with `backToChat()`.
  */
 import { useMemo, useRef, useState } from 'react';
 import {
@@ -40,14 +46,16 @@ import {
 } from '../../features/agents';
 import { useAccountSettings } from '../../features/account';
 import {
+  AvatarPageView,
   avatarFailureMessage,
   avatarKey,
+  avatarPageBack,
   createAvatarPorts,
   useAvatar,
+  useAvatarPageController,
   type AvatarPorts,
 } from '../../features/avatar';
-import { PlaceholderPage } from '../../components/shell';
-import type { GuiRoute } from '../../state/routes';
+import type { AvatarPageSubject, GuiRoute } from '../../state/routes';
 import { usePageAvailable } from '../page-availability';
 import { defineRouteModule, type RouteContext, type ShellApi } from './types';
 
@@ -205,13 +213,45 @@ function AgentCreatePage({ ctx }: { readonly ctx: Ctx }) {
   return <AgentEditView model={model} actions={actions} />;
 }
 
+function avatarPageKey(subject: AvatarPageSubject): string {
+  if (subject.kind === 'agent') return `agent:${subject.agentId ?? 'new'}`;
+  if (subject.kind === 'group') return `group:${subject.conversationId ?? 'new'}`;
+  return 'user';
+}
+
+function AvatarPage({ ctx, subject }: { readonly ctx: Ctx; readonly subject: AvatarPageSubject }) {
+  const ref = useRef(ctx.shell);
+  ref.current = ctx.shell;
+  const session = useAccountSettings(ctx.capabilities.account);
+  const account = session.snapshot.account;
+  const owner = account.status === 'authenticated' ? account.owner ?? account.username ?? null : null;
+  const drafts = useMemo(() => ({
+    get: (key: string) => ref.current.avatarDraft.get(key),
+    set: (key: string, draft: Parameters<ShellApi['avatarDraft']['set']>[1]) => ref.current.avatarDraft.set(key, draft),
+    clear: (key: string) => ref.current.avatarDraft.clear(key),
+  }), []);
+  const { model, actions } = useAvatarPageController({
+    subject,
+    owner,
+    ports: ctx.ports?.avatar,
+    drafts,
+    toast: (text) => ref.current.toast(text),
+    onBack: () => {
+      const back = avatarPageBack(subject);
+      if (back.route) ref.current.navigate(back.route);
+      else ref.current.backToChat();
+    },
+  });
+  return <AvatarPageView model={model} actions={actions} />;
+}
+
 export const agentsModule = defineRouteModule<AgentsModulePorts>({
   id: 'agents',
   createPorts: (input) => ({ agents: createAgentPorts(input), avatar: createAvatarPorts(input) }),
   pages: {
     'agent-create': (ctx) => <AgentCreatePage ctx={ctx} />,
     'agent-edit': (ctx) => <AgentEditPage key={ctx.route.agentId} ctx={ctx} route={ctx.route} />,
-    avatar: () => <PlaceholderPage title="更换头像" />,
+    avatar: (ctx) => <AvatarPage key={avatarPageKey(ctx.route.subject)} ctx={ctx} subject={ctx.route.subject} />,
   },
   panels: {
     agent: (ctx) => (ctx.subject.kind === 'agent'
@@ -221,5 +261,6 @@ export const agentsModule = defineRouteModule<AgentsModulePorts>({
   available: {
     'agent-create': () => false,
     'agent-edit': (ctx) => ctx.ports !== undefined && ctx.canCall('agent.cell.get'),
+    avatar: (ctx) => ctx.ports !== undefined && ctx.canCall('agent.list'),
   },
 });
