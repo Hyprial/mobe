@@ -15,7 +15,7 @@ import { createFeedApiFromClient, type FeedApi } from '../../../../src/features/
 import type { FeedViewModel } from '../../../../src/features/feed/impl/model/feed-view-model';
 import { useFeedController, type FeedControllerInput } from '../../../../src/features/feed/impl/use-feed-controller';
 import type { Selection } from '../../../../contract-mock/index.ts';
-import { connectFeedMock } from '../../../support/feed-contract-mock';
+import { connectFeedMock } from '../../../support/feed/feed-contract-mock';
 
 export const RELEASE = 'p.releasesharedaaaaaaaaaaaaa';
 export const DESIGN = 'p.bobdesignaaaaaaaaaaaaaaaaa';

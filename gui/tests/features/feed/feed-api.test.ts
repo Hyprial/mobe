@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createFeedApiFromClient } from '../../../src/features/feed/impl/daemon-api/feed-api';
-import { connectFeedMock } from '../../support/feed-contract-mock';
+import { connectFeedMock } from '../../support/feed/feed-contract-mock';
 
 async function feedApi(selection = {}, without: readonly string[] = []) {
   const { connection, calls } = await connectFeedMock({ scenario: 'success', ...selection }, without);

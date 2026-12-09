@@ -11,7 +11,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { connectBrowserBackend } from '../../src/app/backend';
+import { connectBrowserBackend } from '../../../src/app/backend';
 import {
   MOCK_ORIGIN,
   createContractMock,
@@ -19,9 +19,9 @@ import {
   projectContract,
   withDigest,
   type Selection,
-} from '../../contract-mock/index.ts';
+} from '../../../contract-mock/index.ts';
 
-const CONTRACT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../contract/daemon-request');
+const CONTRACT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../contract/daemon-request');
 const contractFile = (name: string) => JSON.parse(readFileSync(resolve(CONTRACT, name), 'utf8'));
 
 export interface MockCall {

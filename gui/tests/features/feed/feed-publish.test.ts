@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { DomainError, TransportError } from '../../../src/client';
 import type { GeneratedClient } from '../../../src/client/generated';
 import { FEED_PUBLISH_COPY, createFeedApiFromClient } from '../../../src/features/feed/impl/daemon-api/feed-api';
-import { connectFeedMock } from '../../support/feed-contract-mock';
+import { connectFeedMock } from '../../support/feed/feed-contract-mock';
 
 const INTENT = { conversationId: 'g.5nwm5tv7i6fkxiryphjufinzvu', recapId: 'r.releasesharedaaaaaaaaaaaaa' };
 const diagnostics = (dispatch: 'dispatched' | 'unknown') => ({ dispatch }) as never;

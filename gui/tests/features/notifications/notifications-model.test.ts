@@ -7,7 +7,7 @@ import {
 } from '../../../src/features/notifications/impl/notifications-api';
 import { NOTIFICATIONS_POLL_MS, notificationsStoreFor } from '../../../src/features/notifications/impl/notifications-store';
 import { noticeRoute, toNotificationItem } from '../../../src/features/notifications/impl/notifications-view-model';
-import { connectFeedMock } from '../../support/feed-contract-mock';
+import { connectFeedMock } from '../../support/feed/feed-contract-mock';
 
 const THREE = (contractExamples('notifications.list').find((example) => example.name === 'three-kinds')?.result as { items: NoticeItem[] }).items;
 

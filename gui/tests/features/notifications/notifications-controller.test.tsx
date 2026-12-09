@@ -14,7 +14,7 @@ import {
   useNotificationsController,
   type NotificationsControllerInput,
 } from '../../../src/features/notifications/impl/use-notifications-controller';
-import { connectFeedMock } from '../../support/feed-contract-mock';
+import { connectFeedMock } from '../../support/feed/feed-contract-mock';
 
 const CASES = { 'notifications.list': 'three-kinds', 'notifications.seen': 'see-all' };
 
