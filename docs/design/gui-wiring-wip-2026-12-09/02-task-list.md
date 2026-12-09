@@ -1,5 +1,7 @@
 # 任务清单：接线、契约跟随、测试与验收
 
+> 2026-12-09 owner 决定后，执行口径以 [04-kickoff.md](04-kickoff.md) 为准。WIR-1/2/5/6/7 归 GUI 重构线；WIR-4、ACC、TST-1/2/4/5、wheel、declared-only 归本线。
+
 ## 1. 范围边界
 
 我们做：**把新 GUI 的页面端口接到 generated client + 真 daemon，并完成验收**。
@@ -23,7 +25,7 @@
 | INT-4 | 把 `dev@cebd9156a` 同步进 intg | intg 基于 `8096ec97f`，落后 150 个提交 | 同步提交；`gui/` 10 个、`contract/` 28 个差异文件处理完；`session.turn.refresh` 按 dev 删除；OpenAPI/client/contract.generated 重生成 | INT-1..3 |
 | INT-5 | 重跑基线并记录 | — | typecheck、module boundaries、build、host conformance、GUI unit、acceptance 结果写回 PR | INT-4 |
 
-同步注意：dev 自 `8096ec97f` 以来只有 10 个 GUI 文件变化，但其中 `gui/src/dev/legacy-org-source.ts`、`gui/src/dev/org/fixture-gateway.ts`、`gui/tests/app/mobile-boundary.test.tsx` 在 rework 里已删除，会出现 modify/delete 冲突；契约的 28 个文件里 org/orgfs 相关改动最多，生成物必须重跑生成器，不手改。
+同步注意：dev 自 `8096ec97f` 以来只有 10 个 GUI 文件变化，但其中 3 个在 rework 里已删除，会出现 modify/delete 冲突；Allen 实测同步共 9 处冲突。契约的 28 个文件里 org/orgfs 相关改动最多，生成物必须重跑生成器，不手改。
 
 ## 3. P0/P1：接线缺口
 

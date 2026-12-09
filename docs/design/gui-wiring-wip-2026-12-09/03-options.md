@@ -8,7 +8,7 @@
 
 1. linyilun 给 P1、P2 开 PR；P3 #532 直接评审。
 2. 三个 PR 合入 `intg/gui-rework`。
-3. 把 `dev@cebd9156a` 同步进 intg，重生成契约和客户端。
+3. 把 `dev@9234509d2` 同步进 intg，重生成契约和客户端。
 4. 我们从 intg 切 `feat/gui-wiring-w1`，按对话 → Agent → 组织三个 PR 叠上去。
 
 **优点**

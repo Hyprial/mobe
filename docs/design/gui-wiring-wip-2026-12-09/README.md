@@ -1,10 +1,11 @@
 # GUI 接线 WIP（2026-12-09）
 
-本目录供 owner 核对 GUI 重构与前后端接线的现状、任务和推进方式。三篇文档分别回答：
+本目录供 owner 核对 GUI 重构与前后端接线的现状、任务和推进方式。四篇文档分别回答：
 
 1. [现在是什么情况](01-current-state.md)：前端、后端方法面、接线、测试。
 2. [我们的任务是什么](02-task-list.md)：按 W1–W4、契约跟随、测试与验收拆出的清单。
 3. [怎么提前开始](03-options.md)：三个可选推进方式和取舍。
+4. [开工文档](04-kickoff.md)：owner 决定后的范围、PR 拆分、Kanban 卡和验收。
 
 ## 一句话结论
 
@@ -17,10 +18,10 @@
 
 | 对象 | 版本 |
 |---|---|
-| `dev` | `cebd9156a` |
+| `dev` | `9234509d2` |
 | `intg/gui-rework` | `181c99b6b`（#509 合并后） |
 | P1 对话 | `83a698a39b`，无 PR |
-| P2 Agent | `5eda1ed569`，无 PR |
+| P2 Agent | `8a8899e2e`，无 PR |
 | P3 组织/通讯录 | `fa7ab56b6d`，#532 OPEN、MERGEABLE/CLEAN |
 | 设计计划 | #272 `rework-plan.md`，OPEN，base `dev` |
 
