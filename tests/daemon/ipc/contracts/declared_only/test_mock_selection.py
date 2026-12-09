@@ -15,6 +15,12 @@ Decision notes (GUI rework C, review of PR 482, 2026-12-08):
 - ``BY_NAME_ONLY`` lists the examples that params cannot reach, each with the
   reason; the GUI reaches them by case name or preset.  An entry that params
   can reach after all fails, so the list only shrinks.
+- Decision update (2026-12-08): among the agreeing examples the mock prefers
+  the one that matches the most keys the request supplies; ties keep the
+  declared order.  So a GUI filter that sends one key (``{tag}`` or
+  ``{conversationId}`` to ``feed.list``) gets the example naming that key,
+  not the first example that omits it.  ``_select`` states the same rule, and
+  its choice was compared with the JavaScript ``selectCase`` on every case.
 """
 
 from __future__ import annotations
@@ -58,12 +64,16 @@ def _agrees(example: dict[str, Any], params: dict[str, Any], selectors: list[str
     )
 
 
+def _matched(example: dict[str, Any], params: dict[str, Any]) -> int:
+    return sum(1 for key, value in example["params"].items() if key in params and _same(params[key], value))
+
+
 def _select(entry: dict[str, Any], scenario: str, params: dict[str, Any]) -> str | None:
     candidates = [case for case in entry["examples"] if SCENARIO_OF_KIND.get(case["kind"]) == scenario]
     for selectors in (None, entry["selectors"]):
-        for case in candidates:
-            if _agrees(case, params, selectors):
-                return case["name"]
+        agreeing = [case for case in candidates if _agrees(case, params, selectors)]
+        if agreeing:
+            return max(agreeing, key=lambda case: _matched(case, params))["name"]
     return None
 
 
@@ -86,6 +96,27 @@ def test_each_example_is_chosen_by_its_own_params(method: str, case: str, scenar
         assert chosen != case, f"{method} {case} is reachable by params; drop it from BY_NAME_ONLY"
     else:
         assert chosen == case, f"{method}: params of {case} choose {chosen}"
+
+
+def _params_of(method: str, case: str) -> dict[str, Any]:
+    return next(example["params"] for example in _table()[method]["examples"] if example["name"] == case)
+
+
+@pytest.mark.parametrize(
+    ("request_key", "case"),
+    [("tag", "by-tag"), ("conversationId", "by-conversation"), ("list", "liked")],
+)
+def test_one_supplied_key_chooses_the_example_that_names_it(request_key: str, case: str) -> None:
+    request = {request_key: _params_of("feed.list", case)[request_key]}
+    assert _select(_table()["feed.list"], "success", request) == case
+
+
+def test_a_batch_read_with_any_subject_list_gets_the_fixed_examples() -> None:
+    entry = _table()["avatar.list"]
+    assert "subjects" not in entry["selectors"]
+    for subjects in (["user:someone-else"], ["g.bbbbbbbbbbbbbbbbbbbbbbbbbb", "user:alice"]):
+        assert _select(entry, "success", {"subjects": subjects}) == "three-subjects"
+        assert _select(entry, "empty", {"subjects": subjects}) == "never-set"
 
 
 def test_by_name_only_names_declared_examples() -> None:
