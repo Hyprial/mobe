@@ -1,5 +1,5 @@
 /*
- * Decision record (GUI rework P5, 2026-12-09; P5-plan §2, F-interfaces §8.3, §9.10):
+ * Decision record (GUI rework P5, 2026-12-09; P5-plan §2, F-interfaces §8.3, §9.16):
  * - The feed module owns exactly the feed and notifications pages, the notifications popover and the two sidebar
  *   values; it registers no panel and no organisation pill.
  * - A page is available only while its ports exist and its list method is served, each page on its own method.

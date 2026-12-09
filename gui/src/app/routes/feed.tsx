@@ -1,10 +1,10 @@
 /**
- * Decision record (GUI rework P5, 2026-12-09; P5-plan §1.10, §2, F-interfaces §8.3, §9.6, §9.10):
+ * Decision record (GUI rework P5, 2026-12-09; P5-plan §1.10, §2, F-interfaces §8.3, §9.6, §9.16):
  * - This module owns the feed and notifications pages, the `notifications` popover and the two sidebar values.
  *   Its ports are the feed and notifications adapters and the shared avatar loader, built once per connection from
  *   the same client the capabilities use, so the Contract Mock preview and the formal entry share one path.
  * - A page is offered only while its ports exist and its list method is served; otherwise there is no entry and a
- *   route to it lands on the first shown page. The bell follows the notifications page (F §9.10): no served list,
+ *   route to it lands on the first shown page. The bell follows the notifications page (F §9.16): no served list,
  *   no bell. The sidebar values read nothing while their list is not served.
  * - A continuation goes through the composed `capabilities.groupPost`; the feed never imports chat-channels.
  * - The viewed organisation is read in `viewedOrg` alone. Until P3's `resolveViewedOrgId` reaches intg it is
