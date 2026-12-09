@@ -1,28 +1,27 @@
 /**
- * Decision record (group chat send & reply page tests, slice GC5-2, 2026-11-21):
- * - Verifies `ConnectedChatPage` + `GroupSendController`:
- *   1. All four send states (`in-flight`, `accepted`, `definitive-failure`,
- *      `unknown`) with draft preservation, revision-to-resend after refusal,
- *      no retry button on `unknown`, and dismiss-unknown button.
- *   2. Immediate display of accepted message with「已发送」and deduplicated
- *      replacement when the next history refresh returns the same `messageId`.
- *   3. Reply button on ordinary messages only (never on membership events),
- *      「正在回复 <名字>：<摘要>」context row above the composer, cancel reply,
+ * Decision record (P1 layer G, 2026-12-09):
+ * - Covers `useChatController` + `ChatView` + `GroupSendController`:
+ *   1. All four send states (`in-flight`, `accepted`, `definitive-failure`, `unknown`) with draft preservation,
+ *      revision-to-resend after refusal, no retry button on `unknown`, and dismiss-unknown button.
+ *   2. Immediate display of accepted optimistic row and id-based deduplication on the next polled history refresh.
+ *   3. Quote button on ordinary messages only (never on membership events), quote chip above composer, cancel quote,
  *      and `replyTo` sent in `conversations.post`.
- *   4. One click = one request (rapid repeat clicks blocked while in-flight),
- *      plus controller unit checks for zero extra calls on non-send actions.
+ *   4. One click = one request (repeat clicks/Enter blocked while in-flight), plus controller unit checks for zero
+ *      extra calls on non-send actions.
  *   5. A group send in `unknown` never blocks 1:1 `message.send`.
+ *   6. Refusal-before-dispatch notifications and hiding the composer on `CONVERSATION_NOT_MEMBER`.
+ * - The send button carries `disabled` while a post is in flight and while its unknown result is not dismissed.
+ * - jsdom evidence with hand-written ports only; it proves neither a real daemon nor a browser.
  */
-
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { useReducer, type ReactNode } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { GuiCapabilitiesProvider, createWebGuiCapabilities, type GuiCapabilities } from '../../src/app/capabilities';
+import { useReducer, useState, type ReactNode } from 'react';
+import { createWebGuiCapabilities, type GuiCapabilities } from '../../src/app/capabilities';
 import { HttpError, MethodRefusedError, type MethodAccess } from '../../src/client';
 import { createGeneratedClient } from '../../src/client/generated';
 import { NotificationsProvider } from '../../src/components/notifications';
 import { ToastHost } from '../../src/components/ToastHost';
 import { createFixtureState } from '../../src/dev/fixtures/fixture-state';
+import { ChatView, ConnectedRecents, useChatController } from '../../src/features/chat';
 import {
   GROUP_POST_UNKNOWN_NOTICE,
   GroupSendController,
@@ -34,8 +33,8 @@ import {
   type HistoryPage,
   type MessageReadApi,
 } from '../../src/features/chat-channels';
-import { ConnectedChatPage } from '../../src/pages/ConnectedChatPage';
 import { appReducer } from '../../src/state/appReducer';
+import type { GuiRoute } from '../../src/state/routes';
 import { DEMO_BASELINE } from '../support/demo-baseline';
 import { expectUnavailableToast } from '../support/notify-harness';
 
@@ -82,7 +81,7 @@ const baseEntries: HistoryPage['entries'] = [
 function memoryStorage(): ChatSendStorage {
   const values = new Map<string, string>();
   return {
-    getItem: name => values.get(name) ?? null,
+    getItem: (name) => values.get(name) ?? null,
     setItem(name, value) { values.set(name, value); },
     removeItem(name) { values.delete(name); },
   };
@@ -90,10 +89,45 @@ function memoryStorage(): ChatSendStorage {
 
 function NotifyShell({ children }: { readonly children: ReactNode }) {
   const [state, dispatch] = useReducer(appReducer, undefined, () => createFixtureState(DEMO_BASELINE));
-  return <NotificationsProvider dispatch={dispatch}>
-    {children}
-    <ToastHost notices={state.notices} dispatch={dispatch} />
-  </NotificationsProvider>;
+  return (
+    <NotificationsProvider dispatch={dispatch}>
+      {children}
+      <ToastHost notices={state.notices} dispatch={dispatch} />
+    </NotificationsProvider>
+  );
+}
+
+function ChatShell({
+  capabilities,
+  initialConversationId = GROUP_ID,
+  withRecents = false,
+}: {
+  readonly capabilities: GuiCapabilities;
+  readonly initialConversationId?: string | null;
+  readonly withRecents?: boolean;
+}) {
+  const [conversationId, setConversationId] = useState<string | null>(initialConversationId);
+  const navigate = (route: GuiRoute) => {
+    if (route.page === 'chat') setConversationId(route.conversationId ?? null);
+  };
+  const chat = useChatController({
+    capabilities,
+    route: conversationId ? { conversationId } : {},
+    navigate,
+  });
+  return (
+    <>
+      {withRecents && (
+        <ConnectedRecents
+          capabilities={capabilities}
+          ports={{ avatar: {} }}
+          selectedId={conversationId}
+          onOpen={(id) => setConversationId(id)}
+        />
+      )}
+      <ChatView {...chat} />
+    </>
+  );
 }
 
 function makeCapabilities(options: {
@@ -211,12 +245,13 @@ describe('GroupSendController request budget', () => {
   });
 });
 
-describe('ConnectedChatPage group send and reply', () => {
+describe('ChatView group send and reply', () => {
   afterEach(() => {
     vi.useRealTimers();
   });
 
   it('handles in-flight (one click one request), accepted optimistic row, and id-based replacement on refresh', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     let resolvePost!: (value: unknown) => void;
     let historyPhase = 0;
     const historySpy = vi.fn(async (_id: string, _cursor?: string, mode?: string) => {
@@ -245,25 +280,24 @@ describe('ConnectedChatPage group send and reply', () => {
 
     const { capabilities, postCalls } = makeCapabilities({
       groupHistory: historySpy,
-      postInvoke: () => new Promise(resolve => { resolvePost = resolve; }),
+      postInvoke: () => new Promise((resolve) => { resolvePost = resolve; }),
     });
 
-    render(<GuiCapabilitiesProvider value={capabilities}><ConnectedChatPage /></GuiCapabilitiesProvider>);
-    fireEvent.click(await screen.findByRole('button', { name: /release/ }));
-    const log = await screen.findByRole('log', { name: '群聊 release 的消息' });
-    await within(log).findByText('ready to tag release');
+    render(<ChatShell capabilities={capabilities} />);
+    const list = await screen.findByRole('list', { name: '消息' });
+    await within(list).findByText('ready to tag release');
 
-    const input = screen.getByLabelText('给 release 的消息');
+    const input = screen.getByRole('textbox', { name: '发消息' });
+    expect(input).toHaveAttribute('placeholder', '给 release 发消息，@ 提及成员');
     fireEvent.change(input, { target: { value: 'ship v1.0' } });
 
     const sendButton = screen.getByRole('button', { name: '发送' });
     fireEvent.click(sendButton);
-    fireEvent.click(sendButton);
+    fireEvent.click(screen.getByRole('button', { name: '发送中' }));
     fireEvent.keyDown(input, { key: 'Enter' });
 
     expect(postCalls).toHaveLength(1);
-    expect(screen.getByText('发送中，请等待结果。')).toHaveAttribute('role', 'status');
-    expect(screen.getByRole('button', { name: '发送' })).toBeDisabled();
+    expect(screen.getByText('发送中…')).toHaveAttribute('role', 'status');
     expect(historySpy).toHaveBeenCalledTimes(1);
 
     await act(async () => {
@@ -277,51 +311,53 @@ describe('ConnectedChatPage group send and reply', () => {
       });
     });
 
-    expect(await within(log).findByText('ship v1.0')).toBeVisible();
-    expect(within(log).getByText('已发送')).toBeVisible();
+    expect(await within(list).findByText('ship v1.0')).toBeVisible();
     expect(input).toHaveValue('');
     expect(historySpy).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole('button', { name: '刷新消息' }));
+    await act(async () => {
+      vi.advanceTimersByTime(2000);
+    });
     await waitFor(() => expect(historySpy).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(within(log).getAllByText('ship v1.0')).toHaveLength(1));
-    expect(within(log).queryByText('已发送')).not.toBeInTheDocument();
+    await waitFor(() => expect(within(list).getAllByText('ship v1.0')).toHaveLength(1));
   });
 
   it('supports replying only to ordinary messages and sends replyTo in conversations.post', async () => {
     const { capabilities, postCalls } = makeCapabilities();
-    render(<GuiCapabilitiesProvider value={capabilities}><ConnectedChatPage /></GuiCapabilitiesProvider>);
+    render(<ChatShell capabilities={capabilities} />);
 
-    fireEvent.click(await screen.findByRole('button', { name: /release/ }));
-    const log = await screen.findByRole('log', { name: '群聊 release 的消息' });
-    await within(log).findByText('ready to tag release');
+    const list = await screen.findByRole('list', { name: '消息' });
+    await within(list).findByText('ready to tag release');
 
-    const sysArticle = within(log).getByText('你创建了群聊「release」').closest('article')!;
-    expect(within(sysArticle).queryByRole('button', { name: '回复' })).not.toBeInTheDocument();
+    const sysRow = list.querySelector<HTMLLIElement>('[data-message-id="m-sys-1"]')!;
+    expect(within(sysRow).queryByRole('button', { name: /^回复/ })).not.toBeInTheDocument();
 
-    const workerArticle = within(log).getByText('ready to tag release').closest('article')!;
-    const replyButton = within(workerArticle).getByRole('button', { name: '回复' });
+    const workerRow = list.querySelector<HTMLLIElement>('[data-message-id="m-worker-1"]')!;
+    const replyButton = within(workerRow).getByRole('button', { name: '回复：ready to tag release' });
     fireEvent.click(replyButton);
     expect(postCalls).toHaveLength(0);
 
-    expect(screen.getByText('正在回复 worker：ready to tag release')).toBeVisible();
+    const quoteChip = screen.getByRole('group', { name: '回复 worker' });
+    expect(within(quoteChip).getByText('ready to tag release')).toBeVisible();
 
-    fireEvent.click(screen.getByRole('button', { name: '取消回复' }));
-    expect(screen.queryByText(/正在回复/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '取消引用' }));
+    expect(screen.queryByRole('group', { name: '回复 worker' })).not.toBeInTheDocument();
 
     fireEvent.click(replyButton);
-    expect(screen.getByText('正在回复 worker：ready to tag release')).toBeVisible();
+    expect(screen.getByRole('group', { name: '回复 worker' })).toBeVisible();
 
-    fireEvent.change(screen.getByLabelText('给 release 的消息'), { target: { value: 'go ahead' } });
+    fireEvent.change(screen.getByRole('textbox', { name: '发消息' }), { target: { value: '@worker go ahead' } });
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
 
     await waitFor(() => expect(postCalls).toHaveLength(1));
     expect(postCalls[0].replyTo).toBe('m-worker-1');
-    expect(screen.queryByText(/正在回复/)).not.toBeInTheDocument();
-    expect(within(log).getByText('回复 worker：ready to tag release')).toBeVisible();
+    expect(screen.queryByRole('group', { name: '回复 worker' })).not.toBeInTheDocument();
+    const sentRow = list.querySelector<HTMLLIElement>('[data-message-id="m-sent-1"]')!;
+    const quoteRef = within(sentRow).getByRole('button', { name: '查看原消息：worker' });
+    expect(within(quoteRef).getByText('ready to tag release')).toBeVisible();
   });
 
-  it('preserves draft on refusal, allows revising to resend, and hides composer when not-member', async () => {
+  it('preserves draft on refusal and allows revising to resend', async () => {
     let fail = true;
     const { capabilities, postCalls } = makeCapabilities({
       postInvoke: async (params) => {
@@ -348,9 +384,8 @@ describe('ConnectedChatPage group send and reply', () => {
       },
     });
 
-    render(<GuiCapabilitiesProvider value={capabilities}><ConnectedChatPage /></GuiCapabilitiesProvider>);
-    fireEvent.click(await screen.findByRole('button', { name: /release/ }));
-    const input = await screen.findByLabelText('给 release 的消息');
+    render(<ChatShell capabilities={capabilities} />);
+    const input = await screen.findByRole('textbox', { name: '发消息' });
     fireEvent.change(input, { target: { value: 'initial draft' } });
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
 
@@ -369,52 +404,51 @@ describe('ConnectedChatPage group send and reply', () => {
       postInvoke: async () => { throw new Error('socket closed'); },
     });
 
-    render(<GuiCapabilitiesProvider value={capabilities}><ConnectedChatPage /></GuiCapabilitiesProvider>);
-    fireEvent.click(await screen.findByRole('button', { name: /release/ }));
-    const groupInput = await screen.findByLabelText('给 release 的消息');
+    render(<ChatShell capabilities={capabilities} withRecents />);
+    const groupInput = await screen.findByRole('textbox', { name: '发消息' });
     fireEvent.change(groupInput, { target: { value: 'ambiguous group msg' } });
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
 
     expect(await screen.findByText(GROUP_POST_UNKNOWN_NOTICE)).toBeVisible();
     expect(groupInput).toHaveValue('ambiguous group msg');
     expect(screen.queryByRole('button', { name: '重试' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '发送' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
     expect(postCalls).toHaveLength(1);
 
-    const agentRegion = screen.getByRole('group', { name: '其他可联系' });
-    fireEvent.click(within(agentRegion).getByRole('button', { name: /worker/ }));
-    const directInput = await screen.findByLabelText('给 worker 的消息');
+    const nav = screen.getByRole('navigation', { name: '最近对话' });
+    fireEvent.click(within(nav).getByRole('button', { name: /worker/ }));
+    const directInput = await screen.findByRole('textbox', { name: '发消息' });
+    await waitFor(() => expect(directInput).toHaveAttribute('placeholder', '给 worker 发消息'));
     fireEvent.change(directInput, { target: { value: 'direct ping' } });
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
 
     await waitFor(() => expect(directCalls).toHaveLength(1));
     expect(await screen.findByText('direct ping')).toBeVisible();
 
-    const groupRegion = screen.getByRole('group', { name: '群聊' });
-    fireEvent.click(within(groupRegion).getByRole('button', { name: /release/ }));
+    fireEvent.click(within(nav).getByRole('button', { name: /release/ }));
     expect(await screen.findByText(GROUP_POST_UNKNOWN_NOTICE)).toBeVisible();
-    expect(screen.getByLabelText('给 release 的消息')).toHaveValue('ambiguous group msg');
+    expect(screen.getByRole('textbox', { name: '发消息' })).toHaveValue('ambiguous group msg');
 
     fireEvent.click(screen.getByRole('button', { name: '关闭提示' }));
     expect(screen.queryByText(GROUP_POST_UNKNOWN_NOTICE)).not.toBeInTheDocument();
-    expect(screen.getByLabelText('给 release 的消息')).toHaveValue('ambiguous group msg');
-    expect(screen.getByRole('button', { name: '发送' })).toBeEnabled();
+    expect(screen.getByRole('textbox', { name: '发消息' })).toHaveValue('ambiguous group msg');
     expect(postCalls).toHaveLength(1);
   });
 
   it('hides composer on CONVERSATION_NOT_MEMBER history and notifies when conversations.post is refused', async () => {
     const refused = makeCapabilities({
-      access: (method) => method === 'conversations.post'
+      access: (method) => (method === 'conversations.post'
         ? { available: false, code: 'METHOD_NOT_FOUND' }
-        : { available: true },
+        : { available: true }),
     });
 
-    const view = render(<NotifyShell>
-      <GuiCapabilitiesProvider value={refused.capabilities}><ConnectedChatPage /></GuiCapabilitiesProvider>
-    </NotifyShell>);
+    const view = render(
+      <NotifyShell>
+        <ChatShell capabilities={refused.capabilities} />
+      </NotifyShell>,
+    );
 
-    fireEvent.click(await screen.findByRole('button', { name: /release/ }));
-    const input = await screen.findByLabelText('给 release 的消息');
+    const input = await screen.findByRole('textbox', { name: '发消息' });
     fireEvent.change(input, { target: { value: 'try refused post' } });
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
 
@@ -437,24 +471,45 @@ describe('ConnectedChatPage group send and reply', () => {
         });
       },
     });
-    render(<GuiCapabilitiesProvider value={notMember.capabilities}><ConnectedChatPage /></GuiCapabilitiesProvider>);
-    fireEvent.click(await screen.findByRole('button', { name: /release/ }));
+    render(<ChatShell capabilities={notMember.capabilities} />);
     expect(await screen.findByText('你已不在这个群里。')).toBeVisible();
-    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(screen.getByText('你不在这个群聊里，只能查看。')).toBeVisible();
+    expect(screen.queryByRole('textbox', { name: '发消息' })).not.toBeInTheDocument();
   });
 
   it('throws MethodRefusedError check safely when post port itself rejects before dispatch', async () => {
     const { capabilities } = makeCapabilities({
       postInvoke: async () => { throw new MethodRefusedError('conversations.post', 'METHOD_NOT_CALLABLE'); },
     });
-    render(<NotifyShell>
-      <GuiCapabilitiesProvider value={capabilities}><ConnectedChatPage /></GuiCapabilitiesProvider>
-    </NotifyShell>);
-    fireEvent.click(await screen.findByRole('button', { name: /release/ }));
-    const input = await screen.findByLabelText('给 release 的消息');
+    render(
+      <NotifyShell>
+        <ChatShell capabilities={capabilities} />
+      </NotifyShell>,
+    );
+    const input = await screen.findByRole('textbox', { name: '发消息' });
     fireEvent.change(input, { target: { value: 'hello' } });
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
     await waitFor(() => expectUnavailableToast('发送消息暂不可用。'));
     expect(input).toHaveValue('hello');
+  });
+
+  it('disables the send button while a group post is in flight and after an unknown result until it is dismissed', async () => {
+    let failPost!: (reason: unknown) => void;
+    const { capabilities, postCalls } = makeCapabilities({
+      postInvoke: () => new Promise((_resolve, reject) => { failPost = reject; }),
+    });
+    render(<ChatShell capabilities={capabilities} />);
+    const input = await screen.findByRole('textbox', { name: '发消息' });
+    fireEvent.change(input, { target: { value: 'ambiguous group msg' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+
+    expect(screen.getByRole('button', { name: '发送中' })).toBeDisabled();
+    await act(async () => { failPost(new Error('socket closed')); });
+    expect(await screen.findByText(GROUP_POST_UNKNOWN_NOTICE)).toBeVisible();
+    expect(screen.getByRole('button', { name: '发送' })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: '关闭提示' }));
+    expect(screen.getByRole('button', { name: '发送' })).toBeEnabled();
+    expect(postCalls).toHaveLength(1);
   });
 });

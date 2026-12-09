@@ -3,8 +3,8 @@
  * root. The fixture state, contract mocks, legacy scenario seeds and the
  * linked development session that used to be composed inside the formal `App`
  * are concentrated here; `DevPreviewApp` and tests that need fixture data
- * render this component. Non-fixture branches (live runtime, plain
- * unavailable) delegate to the formal `App`, so preview and product share one
+ * render this component. The non-fixture branch (plain unavailable)
+ * delegates to the formal `App`, so preview and product share one
  * shell and one set of pages and no presentation is duplicated. Composition
  * props are fixed per mount: entries remount through React keys when the
  * scenario changes, and the branch decision itself uses no hooks.
@@ -14,16 +14,16 @@
   with their pages. A fixture composition supplies only the fixture account
   actions (so the retained pages preview as signed in) unless the caller
   injects capabilities; business actions stay session actions.
+- Old chat paths (GUI rework P1 layer G, 2026-12-09): the live runtime
+  (`liveClient`), the chat contract runtime (`agentChatScenario`) and the
+  timer-driven chat simulation are deleted with the old chat pages; a fixture
+  composition chats only through capabilities it is given.
  */
-import type { AgentChatScenario } from './mock/agent-chat';
-import { useChatContractRuntime } from './mock/use-contract-runtime';
 import { GuiCapabilitiesProvider, type GuiCapabilities } from '../app/capabilities';
 import { useMemo, useReducer, useRef } from 'react';
 import { AppShell } from '../app/AppShell';
 import { BackendProvider } from '../app/backend';
-import type { LivePort } from '../adapters/live';
 import { App } from '../App';
-import { useChatSimulation } from '../features/chat';
 import { appReducer, createEmptyState } from '../state/appReducer';
 import { createFixtureAccountActions, createFixtureState, fixtureAppReducer } from './fixtures/fixture-state';
 import type { ChatSeed } from '../state/types';
@@ -40,9 +40,7 @@ import {
 
 export interface FixtureAppProps {
   readonly capabilities?: GuiCapabilities;
-  readonly liveClient?: LivePort;
-  readonly agentChatScenario?: AgentChatScenario;
-  /** Explicit fixture composition suppresses the live backend. */
+  /** Explicit fixture composition: development builds render the fixtures instead of the given capabilities. */
   readonly dataMode?: 'fixture';
   /** Test/development chat data. */
   readonly chatSeed?: ChatSeed;
@@ -56,21 +54,16 @@ export interface FixtureAppProps {
 }
 
 export function FixtureApp(props: FixtureAppProps = {}) {
-  const { capabilities, liveClient, dataMode, session } = props;
-  // A live runtime or an explicitly non-fixture composition keeps the formal
-  // behaviour: no session, no seeds, no fallback data. The development
-  // session and write gateways are never evidence about the trusted host.
+  const { capabilities, dataMode, session } = props;
   const fixture = import.meta.env.DEV && dataMode === 'fixture';
-  const liveComposition = dataMode === undefined && liveClient !== undefined;
-  if (liveComposition || (!fixture && session === undefined)) {
-    return <App capabilities={capabilities} liveClient={liveClient} />;
+  if (!fixture && session === undefined) {
+    return <App capabilities={capabilities} />;
   }
   return <SessionFixtureComposition {...props} fixture={fixture} />;
 }
 
 function SessionFixtureComposition({
   capabilities,
-  agentChatScenario,
   fixture,
   chatSeed,
   agentSeed,
@@ -78,7 +71,6 @@ function SessionFixtureComposition({
   session,
   onSessionAction,
 }: FixtureAppProps & { readonly fixture: boolean }) {
-  const chatContract = useChatContractRuntime(fixture ? agentChatScenario : undefined);
   const fixtureCapabilities = useMemo<GuiCapabilities>(
     () => Object.freeze({ account: createFixtureAccountActions() }),
     [],
@@ -88,8 +80,6 @@ function SessionFixtureComposition({
     undefined,
     () => (fixture ? createFixtureState(undefined, chatSeed) : createEmptyState()),
   );
-
-  useChatSimulation(state, dispatch, fixture && !chatContract);
 
   const sessionRef = useRef(session);
   sessionRef.current = session;
@@ -113,7 +103,6 @@ function SessionFixtureComposition({
     <BackendProvider value={{ status: 'unavailable' }}>
     <GuiCapabilitiesProvider value={capabilities ?? fixtureCapabilities}>
     <AppShell
-      chatContract={chatContract}
       state={effectiveState}
       dispatch={dispatch}
       agentSeed={session ? selectAgentSeed(session) : agentSeed}

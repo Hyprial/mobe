@@ -7,6 +7,9 @@
 // 旧界面退场（GUI rework F-d1，2026-12-08）：开始页推荐卡（X1）随开始页删除，
 // 其取值守卫一并删除。本地通知中心的条目（`.notif-item`）随通知中心删除
 // （GUI 重构 F，2026-12-09），其取值守卫一并删除；toast 的守卫保留。
+// 旧聊天页退场（GUI rework P1 layer G，2026-12-09）：P2 的聊天容器守卫改指新聊天视图
+// `src/features/chat/impl/chat.css`：容器 `.chat-view` 不设圆角，消息气泡用圆角 token；
+// 气泡取值按 P1 设计为 `--ui-radius-lg`（旧 `.chat-workspace__message` 为 md）。
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -14,7 +17,7 @@ const read = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8'
 
 const primitivesCss = read('src/styles/primitives.css');
 const buttonSource = read('src/components/ui/button.tsx');
-const chatCss = read('src/features/agent-chat/impl/chat.css');
+const chatCss = read('src/features/chat/impl/chat.css');
 const notificationCss = read('src/components/notification.css');
 const agentsCss = read('src/features/agents/impl/agents.css');
 const platformsCss = read('src/features/connections/impl/views/platforms.css');
@@ -68,9 +71,9 @@ describe('PR-A P1 button', () => {
 });
 
 describe('PR-A P2 chat containers', () => {
-  it('keeps the workspace flush and rounds messages with radius tokens', () => {
-    expect(block(chatCss, '.chat-workspace')).toContain('border-radius: 0;');
-    expect(block(chatCss, '.chat-workspace__message')).toContain('border-radius: var(--ui-radius-md);');
+  it('keeps the chat view flush and rounds message bubbles with a radius token', () => {
+    expect(block(chatCss, '.chat-view')).not.toContain('border-radius');
+    expect(block(chatCss, '.chat-message__bubble')).toContain('border-radius: var(--ui-radius-lg);');
   });
 });
 

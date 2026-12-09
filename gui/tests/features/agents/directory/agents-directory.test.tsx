@@ -91,7 +91,7 @@ function renderDirectoryApp(api: AgentsApi) {
   render(
     <FixtureApp
       dataMode="fixture"
-      capabilities={{ account: authenticatedTestActions(), agents: api }}
+      capabilities={{ account: authenticatedTestActions(), agents: api, chatTargets: async () => [] }}
     />,
   );
   return { user };
@@ -140,7 +140,7 @@ describe('agents directory (read-side wiring)', () => {
       within(screen.getByTestId('contact-researcher')).queryByText('离线'),
     ).not.toBeInTheDocument();
 
-    expect(calls.map((call) => call.method)).toEqual(['agent.list', 'agent.list']);
+    expect(calls.map((call) => call.method)).toEqual(['agent.list']);
     expect(window.localStorage.length).toBe(0);
     expect(window.sessionStorage.length).toBe(0);
   });
@@ -166,7 +166,6 @@ describe('agents directory (read-side wiring)', () => {
       listErrors: [
         'HTTP 503: reference capability unavailable or refused',
         'HTTP 503: reference capability unavailable or refused',
-        'HTTP 503: reference capability unavailable or refused',
       ],
     });
     const { user } = renderDirectoryApp(api);
@@ -185,7 +184,7 @@ describe('agents directory (read-side wiring)', () => {
     await user.click(screen.getByRole('button', { name: '重试' }));
     expect(await screen.findByTestId('contact-squire')).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Agent 列表读取失败' })).toBeNull();
-    expect(calls.filter((call) => call.method === 'agent.list')).toHaveLength(4);
+    expect(calls.filter((call) => call.method === 'agent.list')).toHaveLength(3);
   });
 
   it('keeps the create entry available with an empty list', async () => {
@@ -219,7 +218,6 @@ describe('agents directory (read-side wiring)', () => {
     expect(harnessModel.textContent).toContain('pi');
     expect(within(detail).getByTestId('overview-model').textContent).toContain('claude-sonnet');
     expect(calls.map((call) => call.method)).toEqual([
-      'agent.list',
       'agent.list',
       'agent.secret.list',
     ]);
@@ -325,7 +323,6 @@ describe('agents directory (read-side wiring)', () => {
     await screen.findByTestId('agent-detail-panel');
 
     expect(calls.map((call) => call.method)).toEqual([
-      'agent.list',
       'agent.list',
       'agent.secret.list',
     ]);

@@ -149,7 +149,7 @@ function renderDirectoryApp(api: AgentsApi) {
   render(
     <FixtureApp
       dataMode="fixture"
-      capabilities={{ account: authenticatedTestActions(), agents: api }}
+      capabilities={{ account: authenticatedTestActions(), agents: api, chatTargets: async () => [] }}
     />,
   );
   return { user };
@@ -388,7 +388,6 @@ describe('agent detail four-tab shell (implG4)', () => {
     );
 
     expect(calls.map((call) => call.method)).toEqual([
-      'agent.list',
       'agent.list',
       'agent.secret.list',
     ]);
@@ -680,9 +679,7 @@ describe('header stop wiring (migrated from the manage panel)', () => {
       await within(detail).findByText('停止已完成，已移除 1 个运行项。'),
     ).toBeInTheDocument();
     expect(calls.filter((call) => call.method === 'agent.stop')).toHaveLength(1);
-    expect(calls.filter((call) => call.method === 'agent.list').length).toBe(
-      3,
-    );
+    expect(calls.filter((call) => call.method === 'agent.list')).toHaveLength(2);
   });
 
   it('renders no stop button when no runtime handler is wired', () => {

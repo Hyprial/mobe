@@ -113,11 +113,16 @@ export function createConnectedGuiCapabilities(connection: BackendConnection): G
       },
     } : {}),
   });
+  const chatSession = connection.descriptor.principalActor ? Object.freeze({
+    actor: connection.descriptor.principalActor,
+    generation: connection.descriptor.generation,
+  }) : undefined;
   const chatSend = createChatSendApi({
     send: params => client.message.send({ ...params, to: [...params.to] }),
     keyLookup: params => client.message.send.keyLookup(params),
   }, {
     access: methodAccess,
+    session: chatSession,
     storage: {
       getItem: name => globalThis.sessionStorage.getItem(name),
       setItem: (name, value) => globalThis.sessionStorage.setItem(name, value),
@@ -141,10 +146,7 @@ export function createConnectedGuiCapabilities(connection: BackendConnection): G
     ...(targetsReadable
       ? { chatTargets: async (kind: 'agent') => (await client.targets({ kind })).targets } : {}),
     ...(connection.beginTransition ? { beginTransition: () => connection.beginTransition?.('reconnect') } : {}),
-    ...(connection.descriptor.principalActor ? { chatSession: Object.freeze({
-      actor: connection.descriptor.principalActor,
-      generation: connection.descriptor.generation,
-    }) } : {}),
+    ...(chatSession ? { chatSession } : {}),
     ...(accessRefusal(methodAccess, 'org.list') === null
       ? { orgSource: createOrgLiveSource(client, methodAccess), orgSourceKind: 'host' as const }
       : {}),

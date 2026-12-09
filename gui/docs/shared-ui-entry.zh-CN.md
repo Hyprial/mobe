@@ -6,7 +6,7 @@
 
 | 页面 | 唯一展示入口 | 数据与操作来源 |
 |---|---|---|
-| 聊天 | `features/agent-chat/impl/AgentChatSection.tsx`、`impl/AgentTargetField.tsx`、`impl/AgentHistoryField.tsx`、`impl/ChatComposer.tsx`（公共入口 `features/agent-chat/index.ts`） | `ChatPage` 适配内存会话；`LiveChatPage` 适配真实聊天控制器；`ConnectedChatPage` 组合 1:1（`ConnectedChatController`）与群聊只读（`GroupChatController`，在 `conversations.get` 可用时经 `conversations.list(kinds: ["direct","group"])` 与 `conversations.history` 读取） |
+| 对话 | `app/routes/conversations.tsx` 组合 `features/chat/impl/ChatView.tsx`（公共入口 `features/chat/index.ts`） | `useChatController` 按会话 capabilities 接入直聊与群聊控制器。预览和正式入口分别由 Contract Mock 和真实 daemon 提供请求能力，历史和最近对话使用同一控制器。 |
 | 平台接入 | `features/connections/PlatformIntegrationsSection.tsx`、`PlatformIntegrationDetail.tsx` | capability 注入正式 adapter 或 `dev/mock/platform-integrations.ts`；没有端口时整个模块不渲染，端口上没有的方法不渲染对应控件；平台身份明细只读展示记录（2026-11-19 起 IM 账号只是用户的可选信息，无 mobe 账号列，无“查询绑定”“配置绑定”面板） |
 | Agent | `pages/ContactsPage.tsx`、`features/agents/` | 同一列表和管理组件；未接通时数量未知、创建禁用，不展示模拟 Agent |
 | 组织 | `features/org/impl/overview/OrgOverviewView.tsx`、`features/org/impl/manage/OrgManageView.tsx`、`features/org/impl/dialogs/InviteDialog.tsx` | `OrgDomainProvider` 注入数据。组织所有者经 `org.invite {org}` 生成一次性链接，收到链接的一方经 `org.join` 兑换。 |
@@ -32,7 +32,7 @@ mock 组合集中在 `src/dev/parity-composition.tsx`；`src/main.tsx` 只按编
 
 ## 本次交互调整，交产品同步
 
-- 聊天统一使用现有共享聊天工作区。未连接时可以编辑草稿，但不能发送；失败时保留消息与草稿，重试原消息。
+- 对话读取不可用时显示提示。只有读取能力时可以查看历史。在可发送的对话中，失败保留草稿供修改后重发，结果未知时按会话支持的方式确认或放弃。
 - 飞书统一为选择 Agent → 授权 → 切换渠道 → 查看结果。授权成功、绑定成功、在线是不同状态。
 - 组织统一为工作区和页签；旧预览中直接铺开的成员、机器、拓扑改从页签访问。邀请码提交后清空敏感输入，失败可重新输入；不显示虚构加入成功。
 - 正式 Agent 页面保留与预览相同的列表框架，未知时禁用创建；后端不可用不再替换成一段不同页面的提示。

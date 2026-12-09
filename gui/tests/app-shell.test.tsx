@@ -24,6 +24,7 @@ import { AUTHENTICATED_TEST_CAPABILITIES, demoFixtureState, signedInDeviceCapabi
 const AGENT_SOURCE = { agents: [], connections: [], organizations: [] };
 const GATEWAY = createLocalAgentGateway({ agents: [], connections: [], organizations: [] });
 const SIGNED_IN = AUTHENTICATED_TEST_CAPABILITIES;
+const CHAT_ENTRY: GuiCapabilities = { ...SIGNED_IN, chatTargets: async () => [] };
 const stubClient = () => ({
   org: {
     list: async () => ({ orgs: [] }),
@@ -123,7 +124,7 @@ describe('app shell', () => {
     });
 
     it('and a route to one of them lands on the first page that is shown', () => {
-      const { container } = render(<ShellHarness page="feed" />);
+      const { container } = render(<ShellHarness page="feed" capabilities={CHAT_ENTRY} />);
       expect(container.querySelector('[data-page="chat"]')).not.toBeNull();
       expect(screen.queryByRole('heading', { level: 1, name: '动态' })).toBeNull();
     });
@@ -154,13 +155,13 @@ describe('app shell', () => {
   });
 
   it('falls back to the chat page, the default route, when the requested page is unavailable', () => {
-    const { container } = render(<ShellHarness page="feed" hidden={new Set<GuiPage>(['feed'])} />);
+    const { container } = render(<ShellHarness page="feed" hidden={new Set<GuiPage>(['feed'])} capabilities={CHAT_ENTRY} />);
     expect(container.querySelector('[data-page="chat"]')).not.toBeNull();
     expect(screen.getByRole('heading', { level: 1, name: '聊天' })).toBeInTheDocument();
   });
 
   it('falls back to the chat page when the contacts page has no source', () => {
-    const { container } = render(<ShellHarness page="contacts" agentSource={false} />);
+    const { container } = render(<ShellHarness page="contacts" agentSource={false} capabilities={CHAT_ENTRY} />);
     expect(container.querySelector('[data-page="chat"]')).not.toBeNull();
     expect(screen.queryByRole('heading', { level: 1, name: 'Agent' })).toBeNull();
   });

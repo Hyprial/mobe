@@ -15,6 +15,14 @@
  * chat route, with its new target, so the remembered route and the page agree after the conversation is replaced
  * (M5). A change of session identity keeps the account-bound data and resets the shell state: open popover,
  * object panel, last chat route and the organisation being viewed (m4).
+ * Decision record (GUI rework P1, 2026-12-09, coordinator approval): `open-agent-chat` (开始对话) names its target
+ * as the route's `targetUri`, not as `conversationId`, which is reserved for a conversation (`c.` / `g.` id). The
+ * chat page resolves the target and moves the route to the conversation's document id once one is known.
+ * `open-chat` (通讯录 and organisation members) does the same (coordinator ruling 2026-12-09: `conversationId`
+ * holds conversation ids only).
+ * Decision record (GUI rework P1 layer G, 2026-12-09): `select-target` (dispatched only by the deleted fixture chat
+ * page) and `open-chat-draft` (dispatched by nothing) are removed with the old chat paths. The remaining fixture
+ * chat actions that no product code dispatches any more are listed in the P1 report and are not removed here.
  * Decision record (WP1 product composition, 2026-11-09): `applyStateSeed`
  * overlays a composition-supplied presentation seed onto the reducer state;
  * only seed keys that are present replace reducer values, so the reducer keeps
@@ -159,8 +167,8 @@ function withRoute(state: AppState, route: GuiRoute, shell: Partial<ShellState> 
   };
 }
 
-function chatRoute(state: AppState, conversationId: string | undefined): Pick<AppState, 'page' | 'route' | 'shell'> {
-  return withRoute(state, { page: 'chat', conversationId }, { lastChat: { page: 'chat', conversationId } });
+function targetChatRoute(state: AppState, targetUri: string): Pick<AppState, 'page' | 'route' | 'shell'> {
+  return withRoute(state, { page: 'chat', targetUri }, { lastChat: { page: 'chat', targetUri } });
 }
 
 function contactsRoute(state: AppState, tab: 'detail' | 'create'): Pick<AppState, 'page' | 'route' | 'shell'> {
@@ -189,24 +197,6 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     case 'shell-current-org':
       return { ...state, shell: { ...(state.shell ?? INITIAL_SHELL_STATE), currentOrgId: action.orgId } };
 
-    case 'select-target': {
-      const target = state.targets.find(
-        (candidate) => candidate.id === action.targetId,
-      );
-      if (!target) {
-        return state;
-      }
-      return {
-        ...state,
-        ...chatRoute(state, target.id),
-        chatIntentTargetId: null,
-        activeTargetId: target.id,
-        lastChatTargetId: target.id,
-        accountMenuOpen: false,
-        notice: null,
-      };
-    }
-
     case 'open-chat': {
       const target = state.targets.find(
         (candidate) => candidate.id === action.targetId,
@@ -216,7 +206,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       }
       return {
         ...state,
-        ...chatRoute(state, target.id),
+        ...targetChatRoute(state, target.id),
         chatIntentTargetId: null,
         activeTargetId: target.id,
         lastChatTargetId: target.id,
@@ -228,7 +218,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     case 'open-agent-chat':
       return {
         ...state,
-        ...chatRoute(state, action.targetId),
+        ...targetChatRoute(state, action.targetId),
         chatIntentTargetId: action.targetId,
         openedChatTargetIds: [...new Set([...(state.openedChatTargetIds ?? []), action.targetId])],
         activeTargetId: action.targetId,
@@ -298,18 +288,6 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         agentPanel: { kind: 'list' },
         selectedAgentId: null,
       };
-
-    case 'open-chat-draft': {
-      const target = state.targets.find((candidate) => candidate.id === action.targetId);
-      const existing = state.drafts[action.targetId];
-      // No inferred Squire ID, auto-send, or silent replacement of another draft.
-      if (!target || !action.draft.trim() || (existing?.trim() && existing !== action.draft)) return state;
-      return {
-        ...state, ...chatRoute(state, target.id), activeTargetId: target.id, accountMenuOpen: false, notice: null,
-        drafts: { ...state.drafts, [target.id]: action.draft },
-        targetChat: { ...state.targetChat, [target.id]: { ...getTargetChat(state, target.id), focusIntent: { kind: 'composer' } } },
-      };
-    }
 
     case 'set-draft': {
       const targetId = action.targetId ?? state.activeTargetId;

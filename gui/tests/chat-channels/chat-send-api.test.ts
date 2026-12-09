@@ -92,6 +92,24 @@ it('saves one 32-byte url-safe key before dispatch and clears it on durable acce
   expect(events[1]).toBe(`write:${CHAT_SEND_OPERATION_KEY_NAME}:${outcome.operationKey}`);
 });
 
+it.each([
+  { actor: 'user:next', generation: '1' },
+  { actor: 'user:owner', generation: '2' },
+])('keeps a reloaded tab key within its original session when the next session is %o', async (nextSession) => {
+  const { storage } = memoryStorage();
+  const { calls, port } = portFixture({ send: async () => ({}) });
+  const session = { actor: 'user:owner', generation: '1' };
+  const api = createChatSendApi(port, { storage, session, randomBytes: () => bytes32(7) });
+  const outcome = await api.send({ to: [TARGET], message: 'hello', conversationId: CONVERSATION });
+  expect(outcome.status).toBe('unknown');
+  const reloaded = createChatSendApi(port, { storage, session });
+  expect((await reloaded.recover()).status).toBe('unknown');
+  const switched = createChatSendApi(port, { storage, session: nextSession });
+  expect((await switched.recover()).status).toBe('idle');
+  expect(api.pendingOperationKey()).toBeNull();
+  expect(calls.map(call => call.method)).toEqual(['message.send', 'message.send.key_lookup']);
+});
+
 it('refuses to dispatch when the key cannot be persisted or read back verbatim', async () => {
   const throwing: ChatSendStorage = {
     getItem: () => null,

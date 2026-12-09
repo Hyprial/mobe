@@ -18,9 +18,10 @@
  * menu. A page is reached when the frame carries its `data-shell-page` (the pages keep `data-page` for their own roots). At or below
  * 820px the shell is two screens: every page but the chat home is full screen and
  * is left with 「返回」, the only way back to the ＋ and account entries. A
- * conversation is opened from the home list, which no slice supplies yet, so at
- * those widths the draft round trip is not reachable and the run says so instead
- * of passing without it. A ＋ entry's accessible name is its title plus its
+ * conversation is opened from the home list. P1 removes the archived fixture's
+ * simulated conversation. This matrix checks the gated chat entry and return from
+ * contacts. Connected chat parity is covered with the Contract Mock examples.
+ * A ＋ entry's accessible name is its title plus its
  * description, as in 「通讯录Agent · 成员」, so an entry is chosen by a pattern on
  * its title. `goHome` returns to the home screen first: below the phone
  * breakpoint the ＋ and account entries live there only.
@@ -123,14 +124,17 @@ async function openAccountMenu(page) {
   return menu;
 }
 
-async function chatDraftSequence(page) {
-  if (page.viewportSize().width <= PHONE_WIDTH) return 'not reachable at this width: a conversation is opened from the home list';
-  const composer = page.getByRole('textbox', { name: /Squire 的消息/ });
-  await composer.fill('等价门草稿 <b>加粗</b>');
+async function chatEntrySequence(page) {
+  const compact = page.viewportSize().width <= PHONE_WIDTH;
+  const chat = page.locator('[data-page="chat"]');
+  const unavailable = chat.getByText('当前连接不能读取对话。', { exact: true });
+  if (!compact) await unavailable.waitFor({ timeout: 5_000 });
+  assert.equal(await chat.getByRole('textbox', { name: '发消息', exact: true }).count(), 0);
   await openAgentList(page);
-  await page.getByRole('button', { name: '返回对话', exact: true }).first().click({ timeout: 5_000 });
+  await page.getByRole('button', { name: compact ? '返回' : '返回对话', exact: true }).first().click({ timeout: 5_000 });
   await onPage(page, 'chat');
-  return composer.inputValue();
+  if (!compact) await unavailable.waitFor({ timeout: 5_000 });
+  assert.equal(await chat.getByRole('textbox', { name: '发消息', exact: true }).count(), 0);
 }
 
 async function agentCreateSequence(page) {
@@ -155,7 +159,7 @@ async function openSettingsPage(page) {
 }
 
 const PARITY_PAGES = [
-  { name: '聊天', open: openChatPage, interact: chatDraftSequence },
+  { name: '聊天', open: openChatPage, interact: chatEntrySequence },
   { name: '通讯录', open: openAgentList, interact: agentCreateSequence },
   { name: '用户设置', open: openSettingsPage, interact: accountMenuSequence },
 ];

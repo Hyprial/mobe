@@ -1,0 +1,91 @@
+/**
+ * Decision record (GUI rework P1 layer F, 2026-12-09; P1-plan §1.13–§1.15):
+ * - One frame, three views. No 资料库 tab is drawn while only 成员 exists, and 「所在空间」 is not drawn because a
+ *   group does not belong to an organisation (owner decision #2). No 「移出成员」 entry (owner decision #4).
+ * - Title refusals render under the input with the typed text kept; an unknown result replaces 保存 with
+ *   重新确认 and locks the input so the retried key carries the same title.
+ */
+import './panels.css';
+import { useId } from 'react';
+import { Avatar } from '../../../../components/avatar';
+import { Button, EmptyState, ErrorState, Field, ListRow, LoadingState, Switch } from '../../../../components/primitives';
+import { ObjectOrgPill, ObjectPanelFrame } from '../../../../components/shell';
+import { GROUP_TITLE_MAX_LENGTH } from '../new/new-view-model';
+import type { GroupPanelActions, GroupPanelModel } from './group-panel-model';
+
+interface Props { readonly model: GroupPanelModel; readonly actions: GroupPanelActions }
+
+function AddMembers({ model, actions }: Props) {
+  const { add } = model;
+  if (add.status === 'loading') return <LoadingState title="正在读取成员" />;
+  if (add.status === 'error') return <ErrorState title="成员读取失败" message={add.error ?? '暂时读不到可加入的成员。'}
+    retryable={Boolean(actions.onRetryCandidates)} onRetry={actions.onRetryCandidates} />;
+  if (add.candidates.length === 0) return <EmptyState title="所有成员都已在群里" />;
+  return <>
+    <ul className="chat-panel__members" aria-label="待添加成员">
+      {add.candidates.map(row => <li key={row.id}>
+        <ListRow title={row.label} subtitle={row.typeLabel} leading={<Avatar size={32} subject={row.avatar} decorative />}
+          trailing={<Switch label={row.label} hideLabel checked={add.selected.includes(row.id)}
+            disabled={add.busy || add.failed?.id === row.id} onChange={checked => actions.onToggle(row.id, checked)} />} />
+        {add.failed?.id === row.id && <div className="chat-panel__controls" role="status">
+          <span>{add.failed.notice}</span>
+          {actions.onRetryMember && <Button variant="ghost" size="sm" onClick={actions.onRetryMember}>重试</Button>}
+          {actions.onDismissMember && <Button variant="ghost" size="sm" onClick={actions.onDismissMember}>放弃</Button>}
+        </div>}
+      </li>)}
+    </ul>
+    <Button disabled={add.selected.length === 0 || add.busy || add.failed !== null} loading={add.busy}
+      onClick={actions.onAddSelected}>添加</Button>
+  </>;
+}
+
+function GroupName({ model, actions }: Props) {
+  const titleId = useId();
+  const { titleWrite } = model;
+  if (model.view !== 'edit') return <ListRow title="群聊名称" subtitle={model.title} />;
+  return <form className="chat-panel__form" onSubmit={event => { event.preventDefault(); actions.onSaveTitle?.(); }}>
+    {actions.onAvatar && <Button variant="secondary" onClick={actions.onAvatar}>更换头像</Button>}
+    <Field label="群聊名称" htmlFor={titleId} error={titleWrite.error ?? undefined}>
+      <input id={titleId} className="ui-input" value={model.titleDraft} maxLength={GROUP_TITLE_MAX_LENGTH}
+        disabled={titleWrite.busy || titleWrite.unknown} onChange={event => actions.onTitleDraft(event.target.value)} />
+    </Field>
+    {titleWrite.unknown ? <div className="chat-panel__controls" role="status">
+      <span>结果未知</span>
+      <Button onClick={actions.onConfirmTitle}>重新确认</Button>
+    </div> : <Button type="submit" loading={titleWrite.busy} disabled={titleWrite.busy || !actions.onSaveTitle}>保存</Button>}
+  </form>;
+}
+
+export function GroupPanel({ model, actions }: Props) {
+  return (
+    <ObjectPanelFrame title={model.title} onClose={actions.onClose}
+      actions={model.view === 'members'
+        ? actions.onEdit && <Button variant="ghost" size="sm" onClick={actions.onEdit}>编辑</Button>
+        : <Button variant="ghost" size="sm" onClick={actions.onBack}>返回</Button>}
+      header={<div className="chat-panel__identity">
+        <Avatar subject={model.avatar} size={48} decorative />
+        <div>
+          <h2>{model.title}</h2>
+          {model.status === 'ready' && <span>{model.members.length} 位成员</span>}
+          <ObjectOrgPill subject={{ kind: 'group', conversationId: model.id }} />
+        </div>
+      </div>}>
+      <div className="chat-panel__content">
+        {model.status === 'loading' ? <LoadingState title="正在读取成员" />
+          : model.status === 'error' ? <ErrorState title="成员读取失败" message={model.error ?? '暂时读不到群成员。'}
+            retryable={Boolean(actions.onRetryRead)} onRetry={actions.onRetryRead} />
+          : model.view === 'add' ? <AddMembers model={model} actions={actions} /> : <>
+            <GroupName model={model} actions={actions} />
+            <h3>成员</h3>
+            <ul className="chat-panel__members" aria-label="群聊成员">
+              {model.members.map(row => <li key={row.id}>
+                <ListRow title={row.label} subtitle={row.typeLabel} leading={<Avatar subject={row.avatar} size={32} decorative />}
+                  onClick={model.view === 'members' && row.subject ? () => { if (row.subject) actions.onOpenMember(row.subject); } : undefined} />
+              </li>)}
+            </ul>
+            {actions.onAdd && <Button variant="secondary" onClick={actions.onAdd}>＋ 添加成员</Button>}
+          </>}
+      </div>
+    </ObjectPanelFrame>
+  );
+}

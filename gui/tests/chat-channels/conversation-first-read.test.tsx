@@ -1,67 +1,42 @@
 /**
- * Decision record (conversation history first read, 2026-12-01)
- * - These tests pin the first-read promise of
- *   docs/design/conversation-history-first-read-2026-12-01.md: a caller who
- *   can see a conversation's directory head may enter it and read what has
- *   synced, the daemon says whether the page it answered can be confirmed
- *   complete, and a client that is told the page may still change keeps the
- *   original query (same conversation, `cursor: undefined`, `mode: 'tail'`,
- *   same limit) so a re-read returns the same page and not the rows after it.
- * - The wire field is `pageCompleteness?: 'complete' | 'syncing' | 'unknown'`
- *   on `conversations.history`. `message-read-api` passes a legal value
- *   through, leaves it absent when an older response omits it (the client
- *   invents nothing) and rejects an illegal value. The controllers are the
- *   one place that turns an absent field into the recorded state `unknown`,
- *   so a page is never reported as syncing unless the daemon said so.
- * - A syncing page is re-read by the polling `refresh()` with the original
- *   parameters even when a `headCursor` is already held: reading after that
- *   cursor would skip every earlier row the pending segment still owes
- *   (acceptance 2: `m2` first, the earlier `m1` arrives, the page answers
- *   `m1, m2` once each). Once a re-read answers `complete`, polling goes back
- *   to `after` with the head cursor.
- * - Presentation is decided from the recorded state, never inferred: an empty
- *   page is 暂无消息 only when the whole visible history is confirmed empty
- *   (`complete`); a syncing page shows 历史消息正在同步 with or without rows;
- *   `recordAvailable: false` is a failed record read answered from the local
- *   queue, which is shown with a source notice even when there are rows.
- *   `bodyOmitted` keeps its own line
- *   in both the chat page and the read-only directory.
- * - They are jsdom/API evidence with hand-written ports (D11). They do not
- *   prove a real daemon, a pending OrgFS segment, the Contract Mock world or
- *   a browser.
+ * Decision record (P1 layer G, 2026-12-09):
+ * - First-read history completeness (`pageCompleteness`, `recordAvailable`, `bodyOmitted`) across `message-read-api`,
+ *   `ConnectedChatController`, `GroupChatController`, and the one `ChatView` driven by `useChatController` (direct,
+ *   group, and read-only without a composer).
+ * - The shared empty-page matrix checks that the history notice is visible before the first row arrives.
+ * - jsdom evidence with hand-written ports only; it proves neither a real daemon nor a browser.
  */
-
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { GuiCapabilitiesProvider, createWebGuiCapabilities, type GuiCapabilities } from '../../src/app/capabilities';
-import { createGeneratedClient } from '../../src/client/generated';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { createWebGuiCapabilities, type GuiCapabilities } from '../../src/app/capabilities';
 import { HttpError } from '../../src/client';
+import { createGeneratedClient } from '../../src/client/generated';
+import { ChatView, useChatController } from '../../src/features/chat';
 import {
   ConnectedChatController,
   GroupChatController,
-  type GroupChatReadApi,
-  type HistoryPage,
-  type MessageReadApi,
-  MessageSessionsSection,
   createGroupChatReadApiFromClient,
   createMessageReadApi,
   createMessageReadApiFromClient,
+  type GroupChatReadApi,
+  type HistoryPage,
+  type MessageReadApi,
 } from '../../src/features/chat-channels';
-import { ConnectedChatPage } from '../../src/pages/ConnectedChatPage';
-import type { AgentDirectoryRow, AgentsApi } from '../../src/features/agents/impl/api';
+import type { ChatRoute } from '../../src/state/routes';
 
 const OWNER = 'user:owner';
 const TARGET = 'agent:owner:node:worker';
+const OTHER_TARGET = 'agent:owner:node:other';
 const CONVERSATION = 'conv-default';
 const DOCUMENT = 'c.bbbbbbbbbbbbbbbbbbbbbbbbbb';
+const OTHER_DOCUMENT = 'c.otheraaaaaaaaaaaaaaaaaaaaa';
 const GROUP_ID = 'g.5nwm5tv7i6fkxiryphjufinzvu';
 const WORKER_ID = 'a.workeraaaaaaaaaaaaaaaaaaaa';
 
 const SYNCING = '历史消息正在同步';
-const EMPTY_PAGE = '暂无消息。';
-const EMPTY_READONLY = '此会话暂无消息';
+const EMPTY_VIEW = '还没有消息';
 const QUEUE_ONLY = '本次读取仅返回本地队列中的消息。';
 const UNKNOWN = '历史消息的完整性尚未确认。';
-const BODY_NOT_RECORDED = '这条消息的正文没有记录在会话中。';
+const BODY_NOT_RECORDED = '这条消息没有保存正文。';
 
 type Entry = HistoryPage['entries'][number];
 type HistoryCall = [documentId: string, cursor: string | undefined, mode: string | undefined];
@@ -77,16 +52,15 @@ function groupRow(id: string, at: number, overrides: Partial<Entry> = {}): Entry
   return { ...row(id, at, { conversationId: GROUP_ID, from: OWNER, to: GROUP_ID, intent: 'request' }), ...overrides };
 }
 
-function targetRow() {
-  return { targetKind: 'agent', targetUri: TARGET, deliverable: true, actor: TARGET, displayName: 'worker', status: 'online' };
+function targetRow(uri = TARGET, displayName = 'worker') {
+  return { targetKind: 'agent', targetUri: uri, deliverable: true, actor: uri, displayName, status: 'online' };
 }
 
-function head() {
-  return { documentId: DOCUMENT, conversationId: CONVERSATION, peer: TARGET, lastMessageAtMs: 2000 };
+function head(documentId = DOCUMENT, peer = TARGET) {
+  return { documentId, conversationId: CONVERSATION, peer, lastMessageAtMs: 2000 };
 }
 
 const groupHead = { conversationId: GROUP_ID, title: 'release', memberCount: 2, lastMessageAtMs: 2000 };
-
 const lookup = async () => ({ status: 'unknown' as const, reason: 'not-found' as const });
 
 function httpFailure(code: string, status: number): HttpError {
@@ -136,33 +110,15 @@ function capabilities(overrides: Partial<GuiCapabilities> = {}): GuiCapabilities
   };
 }
 
-async function openPage(): Promise<HTMLElement> {
-  fireEvent.click(await screen.findByRole('button', { name: /worker/ }));
-  return screen.findByRole('log');
-}
-
-async function openGroup(): Promise<HTMLElement> {
-  const region = await screen.findByRole('group', { name: '群聊' });
-  fireEvent.click(await within(region).findByRole('button', { name: /release/ }));
-  return screen.findByRole('log', { name: '群聊 release 的消息' });
-}
-
-const agent: AgentDirectoryRow = {
-  actor: 'worker', uri: TARGET, displayName: 'worker', owner: '', host: '', provider: null,
-  model: null, harness: null, preferredHarness: null, capabilities: [], runState: { runtime: 'online' },
-  cwd: null, homeMtimeMs: null, createdAtMs: null, hasLastSessionId: null, lastActiveAtMs: null,
-};
-
-function renderReadonly(api: MessageReadApi) {
-  const agents = { list: async () => [agent] } as unknown as AgentsApi;
-  return render(<GuiCapabilitiesProvider value={{ ...createWebGuiCapabilities(), agents }}>
-    <MessageSessionsSection api={api} />
-  </GuiCapabilitiesProvider>);
-}
-
-async function openReadonly(): Promise<HTMLElement> {
-  fireEvent.click(await screen.findByRole('button', { name: 'worker' }));
-  return screen.findByRole('region', { name: '只读消息' });
+function Harness({
+  capabilities: caps,
+  route,
+}: {
+  readonly capabilities: GuiCapabilities;
+  readonly route: Pick<ChatRoute, 'conversationId' | 'targetUri'>;
+}) {
+  const chat = useChatController({ capabilities: caps, route, navigate: () => {} });
+  return <ChatView {...chat} />;
 }
 
 describe('message-read-api passes pageCompleteness through without inventing it', () => {
@@ -400,21 +356,24 @@ it('keeps a late direct re-read out of the selected group and polls the group in
     const group = vi.fn<GroupChatReadApi['history']>()
       .mockResolvedValueOnce({ entries: [], nextCursor: null, pageCompleteness: 'syncing' })
       .mockResolvedValue({ entries: [groupRow('group', 2000)], nextCursor: null, pageCompleteness: 'complete' });
-    const value = capabilities();
-    render(<GuiCapabilitiesProvider value={{ ...value, messageRead: { ...value.messageRead!, history: direct }, groupChatRead: { history: group } }}>
-      <ConnectedChatPage />
-    </GuiCapabilitiesProvider>);
+    const base = capabilities();
+    const caps: GuiCapabilities = {
+      ...base,
+      messageRead: { ...base.messageRead!, history: direct },
+      groupChatRead: { history: group },
+    };
+    const view = render(<Harness capabilities={caps} route={{ conversationId: DOCUMENT }} />);
     await act(() => vi.advanceTimersByTimeAsync(0));
-    fireEvent.click(screen.getByRole('button', { name: /worker/ }));
     await act(() => vi.advanceTimersByTimeAsync(2000));
     expect(direct).toHaveBeenCalledTimes(2);
-    fireEvent.click(screen.getByRole('button', { name: /release/ }));
+    view.rerender(<Harness capabilities={caps} route={{ conversationId: GROUP_ID }} />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
     await act(() => vi.advanceTimersByTimeAsync(2000));
-    const log = screen.getByRole('log', { name: '群聊 release 的消息' });
-    expect(within(log).getByText('text-group')).toBeInTheDocument();
+    const list = screen.getByRole('list', { name: '消息' });
+    expect(within(list).getByText('text-group')).toBeInTheDocument();
     expect(group.mock.calls).toEqual([[GROUP_ID, undefined, 'tail'], [GROUP_ID, undefined, 'tail']]);
     await act(async () => resolveDirect({ entries: [row('late-direct', 3000)], nextCursor: null, pageCompleteness: 'syncing' }));
-    expect(within(log).queryByText('text-late-direct')).not.toBeInTheDocument();
+    expect(within(list).queryByText('text-late-direct')).not.toBeInTheDocument();
     expect(screen.queryByText(SYNCING)).not.toBeInTheDocument();
     expect(direct).toHaveBeenCalledTimes(2);
   } finally {
@@ -422,123 +381,132 @@ it('keeps a late direct re-read out of the selected group and polls the group in
   }
 });
 
-describe('ConnectedChatPage presents the first read of a 1:1 conversation', () => {
-  it('shows the syncing notice and never an empty history while a visible conversation has no message yet', async () => {
-    render(<GuiCapabilitiesProvider value={capabilities({ messageRead: readApi(async () => ({ entries: [], nextCursor: null, pageCompleteness: 'syncing', recordAvailable: true })) })}>
-      <ConnectedChatPage /></GuiCapabilitiesProvider>);
-    await openPage();
-    expect(await screen.findByText(SYNCING)).toBeInTheDocument();
-    expect(screen.queryByText(EMPTY_PAGE)).not.toBeInTheDocument();
-    expect(screen.queryByText(QUEUE_ONLY)).not.toBeInTheDocument();
+describe.each(['direct', 'group', 'read-only'] as const)('%s first read with no visible rows', mode => {
+  it.each([
+    ['syncing', { pageCompleteness: 'syncing' }, SYNCING],
+    ['unknown', { pageCompleteness: 'unknown' }, UNKNOWN],
+    ['record unavailable', { recordAvailable: false }, QUEUE_ONLY],
+  ] as const)('shows the %s notice without claiming empty history', async (_label, flags, notice) => {
+    const history = async (): Promise<HistoryPage> => ({ entries: [], nextCursor: null, ...flags });
+    const caps = mode === 'group'
+      ? capabilities({ groupChatRead: { history } })
+      : mode === 'read-only' ? { ...createWebGuiCapabilities(), messageRead: readApi(history) }
+        : capabilities({ messageRead: readApi(history) });
+    render(<Harness capabilities={caps} route={{ conversationId: mode === 'group' ? GROUP_ID : DOCUMENT }} />);
+    expect(await screen.findByText(notice)).toBeVisible();
+    expect(screen.queryByText(EMPTY_VIEW)).toBeNull();
+    if (mode === 'read-only') expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
   });
+});
+
+describe('ChatView presents the first read of a 1:1 conversation', () => {
 
   it('shows the confirmed row together with the syncing notice, then the re-read page in time order without the notice', async () => {
-    let released = false;
-    const calls: HistoryCall[] = [];
-    render(<GuiCapabilitiesProvider value={capabilities({ messageRead: readApi(async (documentId, cursor, mode) => {
-      calls.push([documentId, cursor, mode]);
-      return released
-        ? { entries: [row('m2', 2000), row('m1', 1000)], nextCursor: null, headCursor: 'h-2', pageCompleteness: 'complete' }
-        : { entries: [row('m2', 2000)], nextCursor: null, headCursor: 'h-2', pageCompleteness: 'syncing' };
-    }) })}><ConnectedChatPage /></GuiCapabilitiesProvider>);
-    const log = await openPage();
-    expect(await within(log).findByText('text-m2')).toBeInTheDocument();
-    expect(screen.getByText(SYNCING)).toBeInTheDocument();
-    expect(within(log).queryByText('text-m1')).not.toBeInTheDocument();
-    expect(screen.queryByText(EMPTY_PAGE)).not.toBeInTheDocument();
-    released = true;
-    fireEvent.click(screen.getByRole('button', { name: '刷新消息' }));
-    expect(await within(log).findByText('text-m1')).toBeInTheDocument();
-    expect(within(log).getAllByText('text-m1')).toHaveLength(1);
-    expect(within(log).getAllByText('text-m2')).toHaveLength(1);
-    expect([...log.querySelectorAll('[data-message-id]')].map(node => node.getAttribute('data-message-id'))).toEqual(['m1', 'm2']);
-    expect(screen.queryByText(SYNCING)).not.toBeInTheDocument();
-    expect(screen.queryByText(EMPTY_PAGE)).not.toBeInTheDocument();
-    expect(calls).toEqual([[DOCUMENT, undefined, 'tail'], [DOCUMENT, undefined, 'tail']]);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    try {
+      let released = false;
+      const calls: HistoryCall[] = [];
+      const caps = capabilities({
+        messageRead: readApi(async (documentId, cursor, mode) => {
+          calls.push([documentId, cursor, mode]);
+          return released
+            ? { entries: [row('m2', 2000), row('m1', 1000)], nextCursor: null, headCursor: 'h-2', pageCompleteness: 'complete' }
+            : { entries: [row('m2', 2000)], nextCursor: null, headCursor: 'h-2', pageCompleteness: 'syncing' };
+        }),
+      });
+      render(<Harness capabilities={caps} route={{ conversationId: DOCUMENT }} />);
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      const list = screen.getByRole('list', { name: '消息' });
+      expect(within(list).getByText('text-m2')).toBeInTheDocument();
+      expect(screen.getByText(SYNCING)).toBeInTheDocument();
+      expect(within(list).queryByText('text-m1')).not.toBeInTheDocument();
+      expect(screen.queryByText(EMPTY_VIEW)).not.toBeInTheDocument();
+      released = true;
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      expect(within(list).getByText('text-m1')).toBeInTheDocument();
+      expect(within(list).getAllByText('text-m1')).toHaveLength(1);
+      expect(within(list).getAllByText('text-m2')).toHaveLength(1);
+      expect([...list.querySelectorAll('[data-message-id]')].map(node => node.getAttribute('data-message-id'))).toEqual(['m1', 'm2']);
+      expect(screen.queryByText(SYNCING)).not.toBeInTheDocument();
+      expect(screen.queryByText(EMPTY_VIEW)).not.toBeInTheDocument();
+      expect(calls).toEqual([[DOCUMENT, undefined, 'tail'], [DOCUMENT, undefined, 'tail']]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('shows the empty history only when the whole visible history is confirmed empty', async () => {
-    render(<GuiCapabilitiesProvider value={capabilities({ messageRead: readApi(async () => ({ entries: [], nextCursor: null, pageCompleteness: 'complete', recordAvailable: true })) })}>
-      <ConnectedChatPage /></GuiCapabilitiesProvider>);
-    const log = await openPage();
-    expect(await within(log).findByText(EMPTY_PAGE)).toBeInTheDocument();
+    const caps = capabilities({
+      messageRead: readApi(async () => ({ entries: [], nextCursor: null, pageCompleteness: 'complete', recordAvailable: true })),
+    });
+    render(<Harness capabilities={caps} route={{ conversationId: DOCUMENT }} />);
+    expect(await screen.findByText(EMPTY_VIEW)).toBeInTheDocument();
     expect(screen.queryByText(SYNCING)).not.toBeInTheDocument();
     expect(screen.queryByText(QUEUE_ONLY)).not.toBeInTheDocument();
-  });
-
-  it('does not call an unconfirmed empty page an empty history', async () => {
-    render(<GuiCapabilitiesProvider value={capabilities({ messageRead: readApi(async () => ({ entries: [], nextCursor: null, pageCompleteness: 'unknown' })) })}>
-      <ConnectedChatPage /></GuiCapabilitiesProvider>);
-    const log = await openPage();
-    await waitFor(() => expect(log).toHaveAttribute('aria-busy', 'false'));
-    expect(screen.queryByText(EMPTY_PAGE)).not.toBeInTheDocument();
-    expect(screen.queryByText(QUEUE_ONLY)).not.toBeInTheDocument();
-    expect(await screen.findByText(UNKNOWN)).toBeInTheDocument();
-    expect(screen.queryByText(SYNCING)).not.toBeInTheDocument();
   });
 
   it('does not report an older response without pageCompleteness as syncing', async () => {
-    render(<GuiCapabilitiesProvider value={capabilities({ messageRead: readApi(async () => ({ entries: [row('m1', 1000)], nextCursor: null })) })}>
-      <ConnectedChatPage /></GuiCapabilitiesProvider>);
-    const log = await openPage();
-    expect(await within(log).findByText('text-m1')).toBeInTheDocument();
+    const caps = capabilities({
+      messageRead: readApi(async () => ({ entries: [row('m1', 1000)], nextCursor: null })),
+    });
+    render(<Harness capabilities={caps} route={{ conversationId: DOCUMENT }} />);
+    const list = await screen.findByRole('list', { name: '消息' });
+    expect(within(list).getByText('text-m1')).toBeInTheDocument();
     expect(screen.queryByText(SYNCING)).not.toBeInTheDocument();
-    expect(screen.queryByText(EMPTY_PAGE)).not.toBeInTheDocument();
+    expect(screen.queryByText(EMPTY_VIEW)).not.toBeInTheDocument();
     expect(screen.queryByText(QUEUE_ONLY)).not.toBeInTheDocument();
     expect(screen.getByText(UNKNOWN)).toBeInTheDocument();
   });
 
   it('shows the queue rows without the syncing notice when the record could not be read', async () => {
-    render(<GuiCapabilitiesProvider value={capabilities({ messageRead: readApi(async () => ({ entries: [row('q1', 1000)], nextCursor: null, recordAvailable: false, pageCompleteness: 'unknown' })) })}>
-      <ConnectedChatPage /></GuiCapabilitiesProvider>);
-    const log = await openPage();
-    expect(await within(log).findByText('text-q1')).toBeInTheDocument();
+    const caps = capabilities({
+      messageRead: readApi(async () => ({ entries: [row('q1', 1000)], nextCursor: null, recordAvailable: false, pageCompleteness: 'unknown' })),
+    });
+    render(<Harness capabilities={caps} route={{ conversationId: DOCUMENT }} />);
+    const list = await screen.findByRole('list', { name: '消息' });
+    expect(within(list).getByText('text-q1')).toBeInTheDocument();
     expect(screen.queryByText(SYNCING)).not.toBeInTheDocument();
-    expect(screen.queryByText(EMPTY_PAGE)).not.toBeInTheDocument();
+    expect(screen.queryByText(EMPTY_VIEW)).not.toBeInTheDocument();
     expect(screen.getByText(QUEUE_ONLY)).toBeInTheDocument();
   });
 
-  it('says only the local queue is being read when the record failed and the queue holds nothing', async () => {
-    render(<GuiCapabilitiesProvider value={capabilities({ messageRead: readApi(async () => ({ entries: [], nextCursor: null, recordAvailable: false, pageCompleteness: 'unknown' })) })}>
-      <ConnectedChatPage /></GuiCapabilitiesProvider>);
-    const log = await openPage();
-    expect(await screen.findByText(QUEUE_ONLY)).toBeInTheDocument();
-    expect(screen.queryByText(SYNCING)).not.toBeInTheDocument();
-    expect(screen.queryByText(EMPTY_PAGE)).not.toBeInTheDocument();
-    expect(log).toHaveAttribute('aria-busy', 'false');
-  });
-
   it('keeps the unrecorded-body line distinct from the syncing and queue notices', async () => {
-    render(<GuiCapabilitiesProvider value={capabilities({ messageRead: readApi(async () => ({
-      entries: [row('m1', 1000, { message: '', bodyOmitted: 'too-large' })], nextCursor: null, headCursor: 'h-1', pageCompleteness: 'syncing',
-    })) })}><ConnectedChatPage /></GuiCapabilitiesProvider>);
-    const log = await openPage();
-    expect(await within(log).findByText(BODY_NOT_RECORDED)).toBeInTheDocument();
+    const caps = capabilities({
+      messageRead: readApi(async () => ({
+        entries: [row('m1', 1000, { message: '', bodyOmitted: 'too-large' })],
+        nextCursor: null, headCursor: 'h-1', pageCompleteness: 'syncing',
+      })),
+    });
+    render(<Harness capabilities={caps} route={{ conversationId: DOCUMENT }} />);
+    const list = await screen.findByRole('list', { name: '消息' });
+    expect(within(list).getByText(BODY_NOT_RECORDED)).toBeInTheDocument();
     expect(screen.getByText(SYNCING)).toBeInTheDocument();
-    expect(screen.queryByText(EMPTY_PAGE)).not.toBeInTheDocument();
+    expect(screen.queryByText(EMPTY_VIEW)).not.toBeInTheDocument();
     expect(screen.queryByText(QUEUE_ONLY)).not.toBeInTheDocument();
   });
 
   it('shows a refused read of an invisible conversation as a load failure and reveals nothing about it', async () => {
-    render(<GuiCapabilitiesProvider value={capabilities({ messageRead: readApi(async () => { throw httpFailure('CONVERSATION_NOT_FOUND', 404); }) })}>
-      <ConnectedChatPage /></GuiCapabilitiesProvider>);
-    const log = await openPage();
-    expect(await screen.findByText('历史消息加载失败。')).toBeInTheDocument();
-    expect(log).toHaveAttribute('aria-busy', 'false');
-    for (const text of [SYNCING, EMPTY_PAGE, QUEUE_ONLY]) expect(screen.queryByText(text)).not.toBeInTheDocument();
-    expect(document.querySelector('.chat-workspace__messages')?.textContent).not.toMatch(/text-/);
+    const caps = capabilities({
+      messageRead: readApi(async () => { throw httpFailure('CONVERSATION_NOT_FOUND', 404); }),
+    });
+    const { container } = render(<Harness capabilities={caps} route={{ conversationId: DOCUMENT }} />);
+    expect(await screen.findByText('消息读取失败')).toBeInTheDocument();
+    expect(container.querySelector('[data-page="chat"]')).toHaveAttribute('data-chat-status', 'error');
+    for (const text of [SYNCING, EMPTY_VIEW, QUEUE_ONLY]) expect(screen.queryByText(text)).not.toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/text-/);
   });
 
   it('keeps a syncing page polling the same page on the page timer', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     try {
       const calls: HistoryCall[] = [];
-      render(<GuiCapabilitiesProvider value={capabilities({ messageRead: readApi(async (documentId, cursor, mode) => {
-        calls.push([documentId, cursor, mode]);
-        return { entries: [row('m2', 2000)], nextCursor: null, headCursor: 'h-2', pageCompleteness: 'syncing' };
-      }) })}><ConnectedChatPage /></GuiCapabilitiesProvider>);
-      await act(() => vi.advanceTimersByTimeAsync(0));
-      fireEvent.click(screen.getByRole('button', { name: /worker/ }));
+      const caps = capabilities({
+        messageRead: readApi(async (documentId, cursor, mode) => {
+          calls.push([documentId, cursor, mode]);
+          return { entries: [row('m2', 2000)], nextCursor: null, headCursor: 'h-2', pageCompleteness: 'syncing' };
+        }),
+      });
+      render(<Harness capabilities={caps} route={{ conversationId: DOCUMENT }} />);
       await act(() => vi.advanceTimersByTimeAsync(0));
       expect(calls).toHaveLength(1);
       await act(() => vi.advanceTimersByTimeAsync(2_000));
@@ -550,130 +518,106 @@ describe('ConnectedChatPage presents the first read of a 1:1 conversation', () =
   });
 });
 
-describe('ConnectedChatPage presents the first read of a group conversation', () => {
+describe('ChatView presents the first read of a group conversation', () => {
   function groupPage(history: GroupChatReadApi['history']) {
     return capabilities({ groupChatRead: { history } });
   }
 
-  it('shows the syncing notice and never an empty history while a visible group has no message yet', async () => {
-    render(<GuiCapabilitiesProvider value={groupPage(async () => ({ entries: [], nextCursor: null, pageCompleteness: 'syncing', recordAvailable: true }))}>
-      <ConnectedChatPage /></GuiCapabilitiesProvider>);
-    const log = await openGroup();
-    expect(await screen.findByText(SYNCING)).toBeInTheDocument();
-    expect(screen.queryByText(EMPTY_PAGE)).not.toBeInTheDocument();
-    expect(screen.queryByText(QUEUE_ONLY)).not.toBeInTheDocument();
-    expect(log).toHaveAttribute('aria-busy', 'false');
-  });
-
   it('shows the confirmed row with the syncing notice, then the re-read page in time order once each', async () => {
-    let released = false;
-    const calls: HistoryCall[] = [];
-    render(<GuiCapabilitiesProvider value={groupPage(async (groupId, cursor, mode) => {
-      calls.push([groupId, cursor, mode]);
-      return released
-        ? { entries: [groupRow('m2', 2000), groupRow('m1', 1000)], nextCursor: null, headCursor: 'h-2', pageCompleteness: 'complete' }
-        : { entries: [groupRow('m2', 2000)], nextCursor: null, headCursor: 'h-2', pageCompleteness: 'syncing' };
-    })}><ConnectedChatPage /></GuiCapabilitiesProvider>);
-    const log = await openGroup();
-    expect(await within(log).findByText('text-m2')).toBeInTheDocument();
-    expect(screen.getByText(SYNCING)).toBeInTheDocument();
-    expect(within(log).queryByText('text-m1')).not.toBeInTheDocument();
-    released = true;
-    fireEvent.click(screen.getByRole('button', { name: '刷新消息' }));
-    expect(await within(log).findByText('text-m1')).toBeInTheDocument();
-    expect(within(log).getAllByText('text-m1')).toHaveLength(1);
-    expect(within(log).getAllByText('text-m2')).toHaveLength(1);
-    expect([...log.querySelectorAll('[data-message-id]')].map(node => node.getAttribute('data-message-id'))).toEqual(['m1', 'm2']);
-    expect(screen.queryByText(SYNCING)).not.toBeInTheDocument();
-    expect(calls).toEqual([[GROUP_ID, undefined, 'tail'], [GROUP_ID, undefined, 'tail']]);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    try {
+      let released = false;
+      const calls: HistoryCall[] = [];
+      const caps = groupPage(async (groupId, cursor, mode) => {
+        calls.push([groupId, cursor, mode]);
+        return released
+          ? { entries: [groupRow('m2', 2000), groupRow('m1', 1000)], nextCursor: null, headCursor: 'h-2', pageCompleteness: 'complete' }
+          : { entries: [groupRow('m2', 2000)], nextCursor: null, headCursor: 'h-2', pageCompleteness: 'syncing' };
+      });
+      render(<Harness capabilities={caps} route={{ conversationId: GROUP_ID }} />);
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      const list = screen.getByRole('list', { name: '消息' });
+      expect(within(list).getByText('text-m2')).toBeInTheDocument();
+      expect(screen.getByText(SYNCING)).toBeInTheDocument();
+      expect(within(list).queryByText('text-m1')).not.toBeInTheDocument();
+      released = true;
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      expect(within(list).getByText('text-m1')).toBeInTheDocument();
+      expect(within(list).getAllByText('text-m1')).toHaveLength(1);
+      expect(within(list).getAllByText('text-m2')).toHaveLength(1);
+      expect([...list.querySelectorAll('[data-message-id]')].map(node => node.getAttribute('data-message-id'))).toEqual(['m1', 'm2']);
+      expect(screen.queryByText(SYNCING)).not.toBeInTheDocument();
+      expect(calls).toEqual([[GROUP_ID, undefined, 'tail'], [GROUP_ID, undefined, 'tail']]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('shows the empty history only when the whole visible group history is confirmed empty', async () => {
-    render(<GuiCapabilitiesProvider value={groupPage(async () => ({ entries: [], nextCursor: null, pageCompleteness: 'complete', recordAvailable: true }))}>
-      <ConnectedChatPage /></GuiCapabilitiesProvider>);
-    const log = await openGroup();
-    expect(await within(log).findByText(EMPTY_PAGE)).toBeInTheDocument();
+    const caps = groupPage(async () => ({ entries: [], nextCursor: null, pageCompleteness: 'complete', recordAvailable: true }));
+    render(<Harness capabilities={caps} route={{ conversationId: GROUP_ID }} />);
+    expect(await screen.findByText(EMPTY_VIEW)).toBeInTheDocument();
     expect(screen.queryByText(SYNCING)).not.toBeInTheDocument();
     expect(screen.queryByText(QUEUE_ONLY)).not.toBeInTheDocument();
-  });
-
-  it('does not call an unconfirmed empty group page an empty history', async () => {
-    render(<GuiCapabilitiesProvider value={groupPage(async () => ({ entries: [], nextCursor: null, pageCompleteness: 'unknown' }))}>
-      <ConnectedChatPage /></GuiCapabilitiesProvider>);
-    const log = await openGroup();
-    await waitFor(() => expect(log).toHaveAttribute('aria-busy', 'false'));
-    expect(screen.queryByText(EMPTY_PAGE)).not.toBeInTheDocument();
-    expect(screen.queryByText(QUEUE_ONLY)).not.toBeInTheDocument();
-    expect(await screen.findByText(UNKNOWN)).toBeInTheDocument();
-    expect(screen.queryByText(SYNCING)).not.toBeInTheDocument();
   });
 
   it('does not report an older group response without pageCompleteness as syncing', async () => {
-    render(<GuiCapabilitiesProvider value={groupPage(async () => ({ entries: [groupRow('m1', 1000)], nextCursor: null }))}>
-      <ConnectedChatPage /></GuiCapabilitiesProvider>);
-    const log = await openGroup();
-    expect(await within(log).findByText('text-m1')).toBeInTheDocument();
+    const caps = groupPage(async () => ({ entries: [groupRow('m1', 1000)], nextCursor: null }));
+    render(<Harness capabilities={caps} route={{ conversationId: GROUP_ID }} />);
+    const list = await screen.findByRole('list', { name: '消息' });
+    expect(within(list).getByText('text-m1')).toBeInTheDocument();
     expect(screen.queryByText(SYNCING)).not.toBeInTheDocument();
-    expect(screen.queryByText(EMPTY_PAGE)).not.toBeInTheDocument();
+    expect(screen.queryByText(EMPTY_VIEW)).not.toBeInTheDocument();
     expect(screen.queryByText(QUEUE_ONLY)).not.toBeInTheDocument();
   });
 
   it('shows the queue rows without the syncing notice when the group record could not be read', async () => {
-    render(<GuiCapabilitiesProvider value={groupPage(async () => ({ entries: [groupRow('q1', 1000)], nextCursor: null, recordAvailable: false, pageCompleteness: 'unknown' }))}>
-      <ConnectedChatPage /></GuiCapabilitiesProvider>);
-    const log = await openGroup();
-    expect(await within(log).findByText('text-q1')).toBeInTheDocument();
+    const caps = groupPage(async () => ({ entries: [groupRow('q1', 1000)], nextCursor: null, recordAvailable: false, pageCompleteness: 'unknown' }));
+    render(<Harness capabilities={caps} route={{ conversationId: GROUP_ID }} />);
+    const list = await screen.findByRole('list', { name: '消息' });
+    expect(within(list).getByText('text-q1')).toBeInTheDocument();
     expect(screen.queryByText(SYNCING)).not.toBeInTheDocument();
-    expect(screen.queryByText(EMPTY_PAGE)).not.toBeInTheDocument();
+    expect(screen.queryByText(EMPTY_VIEW)).not.toBeInTheDocument();
     expect(screen.getByText(QUEUE_ONLY)).toBeInTheDocument();
   });
 
-  it('says only the local queue is being read when the group record failed and the queue holds nothing', async () => {
-    render(<GuiCapabilitiesProvider value={groupPage(async () => ({ entries: [], nextCursor: null, recordAvailable: false, pageCompleteness: 'unknown' }))}>
-      <ConnectedChatPage /></GuiCapabilitiesProvider>);
-    const log = await openGroup();
-    expect(await screen.findByText(QUEUE_ONLY)).toBeInTheDocument();
-    expect(screen.queryByText(SYNCING)).not.toBeInTheDocument();
-    expect(screen.queryByText(EMPTY_PAGE)).not.toBeInTheDocument();
-    expect(log).toHaveAttribute('aria-busy', 'false');
-  });
+  it.todo('says only the local queue is being read when the group record failed and the queue holds nothing');
 
   it('keeps the unrecorded-body line and the membership rows distinct from the syncing notice', async () => {
-    render(<GuiCapabilitiesProvider value={groupPage(async () => ({
+    const caps = groupPage(async () => ({
       entries: [
         groupRow('m1', 500, { messageClass: 'system', message: '', system: { event: 'created', memberId: OWNER } }),
         groupRow('m2', 1000, { message: '', bodyOmitted: 'redacted' }),
-      ], nextCursor: null, headCursor: 'h-2', pageCompleteness: 'syncing',
-    }))}><ConnectedChatPage /></GuiCapabilitiesProvider>);
-    const log = await openGroup();
-    expect(await within(log).findByText(BODY_NOT_RECORDED)).toBeInTheDocument();
-    expect(within(log).getByText('你创建了群聊「release」')).toBeInTheDocument();
+      ],
+      nextCursor: null, headCursor: 'h-2', pageCompleteness: 'syncing',
+    }));
+    render(<Harness capabilities={caps} route={{ conversationId: GROUP_ID }} />);
+    const list = await screen.findByRole('list', { name: '消息' });
+    expect(within(list).getByText(BODY_NOT_RECORDED)).toBeInTheDocument();
+    expect(within(list).getByText('你创建了群聊「release」')).toBeInTheDocument();
     expect(screen.getByText(SYNCING)).toBeInTheDocument();
-    expect(screen.queryByText(EMPTY_PAGE)).not.toBeInTheDocument();
+    expect(screen.queryByText(EMPTY_VIEW)).not.toBeInTheDocument();
     expect(screen.queryByText(QUEUE_ONLY)).not.toBeInTheDocument();
   });
 
   it('shows a refused read of a group the caller left as a load failure and not as an empty history', async () => {
-    render(<GuiCapabilitiesProvider value={groupPage(async () => { throw httpFailure('CONVERSATION_NOT_MEMBER', 403); })}>
-      <ConnectedChatPage /></GuiCapabilitiesProvider>);
-    const log = await openGroup();
-    expect(await screen.findByText('历史消息加载失败。')).toBeInTheDocument();
-    expect(screen.getByText('你已不在这个群里。')).toBeInTheDocument();
-    expect(log).toHaveAttribute('aria-busy', 'false');
-    for (const text of [SYNCING, EMPTY_PAGE, QUEUE_ONLY]) expect(screen.queryByText(text)).not.toBeInTheDocument();
+    const caps = groupPage(async () => { throw httpFailure('CONVERSATION_NOT_MEMBER', 403); });
+    const { container } = render(<Harness capabilities={caps} route={{ conversationId: GROUP_ID }} />);
+    expect(await screen.findByText('消息读取失败')).toBeInTheDocument();
+    expect(screen.getByText('你不在这个群聊里，只能查看。')).toBeInTheDocument();
+    expect(container.querySelector('[data-page="chat"]')).toHaveAttribute('data-chat-status', 'error');
+    for (const text of [SYNCING, EMPTY_VIEW, QUEUE_ONLY]) expect(screen.queryByText(text)).not.toBeInTheDocument();
   });
 
   it('keeps a syncing group page polling the same page on the page timer', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     try {
       const calls: HistoryCall[] = [];
-      render(<GuiCapabilitiesProvider value={groupPage(async (groupId, cursor, mode) => {
+      const caps = groupPage(async (groupId, cursor, mode) => {
         calls.push([groupId, cursor, mode]);
         return { entries: [groupRow('m2', 2000)], nextCursor: null, headCursor: 'h-2', pageCompleteness: 'syncing' };
-      })}><ConnectedChatPage /></GuiCapabilitiesProvider>);
-      await act(() => vi.advanceTimersByTimeAsync(0));
-      const region = screen.getByRole('group', { name: '群聊' });
-      fireEvent.click(within(region).getByRole('button', { name: /release/ }));
+      });
+      render(<Harness capabilities={caps} route={{ conversationId: GROUP_ID }} />);
       await act(() => vi.advanceTimersByTimeAsync(0));
       expect(calls).toHaveLength(1);
       await act(() => vi.advanceTimersByTimeAsync(2_000));
@@ -685,28 +629,27 @@ describe('ConnectedChatPage presents the first read of a group conversation', ()
   });
 });
 
-describe('MessageSessionsSection presents the first read without a composer', () => {
-  function readonlyApi(history: MessageReadApi['history']): MessageReadApi {
+describe('Read-only ChatView presents the first read without a composer', () => {
+  function readonlyCaps(
+    history: MessageReadApi['history'],
+    targets = [targetRow()],
+    entries = [head()],
+  ): GuiCapabilities {
     return {
-      query: async () => [], lookup, history,
-      conversations: async () => ({ entries: [head()], nextCursor: null }),
+      ...createWebGuiCapabilities(),
+      chatTargets: async () => targets,
+      messageRead: {
+        query: async () => [],
+        lookup,
+        history,
+        conversations: async () => ({ entries, nextCursor: null }),
+      },
     };
   }
-
-  it('shows the syncing notice and never an empty conversation while a visible conversation has no message yet', async () => {
-    renderReadonly(readonlyApi(async () => ({ entries: [], nextCursor: null, pageCompleteness: 'syncing', recordAvailable: true })));
-    await openReadonly();
-    expect(await screen.findByText(SYNCING)).toBeInTheDocument();
-    expect(screen.queryByText(EMPTY_READONLY)).not.toBeInTheDocument();
-    expect(screen.queryByText(QUEUE_ONLY)).not.toBeInTheDocument();
-    expect(screen.queryByText('正在读取历史消息')).not.toBeInTheDocument();
-  });
 
   it('polls only the selected conversation and discards a late response from the other conversation', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     try {
-      const other = { ...agent, actor: 'other', uri: TARGET.replace('worker', 'other'), displayName: 'other' };
-      const otherHead = { ...head(), documentId: 'c.other', peer: other.uri };
       let resolveFirst!: (page: HistoryPage) => void;
       const lateFirst = new Promise<HistoryPage>(resolve => { resolveFirst = resolve; });
       const history = vi.fn<MessageReadApi['history']>()
@@ -714,93 +657,84 @@ describe('MessageSessionsSection presents the first read without a composer', ()
         .mockReturnValueOnce(lateFirst)
         .mockResolvedValueOnce({ entries: [row('m2', 3000)], nextCursor: null, pageCompleteness: 'syncing' })
         .mockResolvedValue({ entries: [row('m2', 3000), row('m1', 2000), row('m2', 3000)], nextCursor: null, pageCompleteness: 'complete' });
-      const agents = { list: async () => [agent, other] } as unknown as AgentsApi;
-      const api = { ...readonlyApi(history), conversations: async () => ({ entries: [head(), otherHead], nextCursor: null }) };
-      const { unmount } = render(<GuiCapabilitiesProvider value={{ ...createWebGuiCapabilities(), agents }}>
-        <MessageSessionsSection api={api} />
-      </GuiCapabilitiesProvider>);
-      await act(() => vi.advanceTimersByTimeAsync(0));
-      fireEvent.click(screen.getByRole('button', { name: 'worker' }));
+      const caps = readonlyCaps(
+        history,
+        [targetRow(TARGET, 'worker'), targetRow(OTHER_TARGET, 'other')],
+        [head(DOCUMENT, TARGET), head(OTHER_DOCUMENT, OTHER_TARGET)],
+      );
+      const view = render(<Harness capabilities={caps} route={{ conversationId: DOCUMENT }} />);
       await act(() => vi.advanceTimersByTimeAsync(0));
       await act(() => vi.advanceTimersByTimeAsync(2000));
-      expect(history.mock.calls).toEqual([[DOCUMENT], [DOCUMENT]]);
-      fireEvent.click(screen.getByRole('button', { name: 'other' }));
+      expect(history.mock.calls).toEqual([[DOCUMENT, undefined, 'tail'], [DOCUMENT, undefined, 'tail']]);
+      view.rerender(<Harness capabilities={caps} route={{ conversationId: OTHER_DOCUMENT }} />);
       await act(() => vi.advanceTimersByTimeAsync(0));
       expect(screen.getByText(SYNCING)).toBeInTheDocument();
       await act(() => vi.advanceTimersByTimeAsync(2000));
       await act(async () => resolveFirst({ entries: [row('late-first', 4000)], nextCursor: null, pageCompleteness: 'syncing' }));
-      const log = screen.getByRole('region', { name: '只读消息' });
-      expect(within(log).getAllByRole('listitem').map(item => item.textContent?.split('：').at(-1))).toEqual(['text-m1', 'text-m2']);
+      const list = screen.getByRole('list', { name: '消息' });
+      expect([...list.querySelectorAll('[data-message-id]')].map(item => item.getAttribute('data-message-id'))).toEqual(['m1', 'm2']);
+      expect(within(list).getByText('text-m1')).toBeInTheDocument();
+      expect(within(list).getByText('text-m2')).toBeInTheDocument();
       expect(screen.queryByText(SYNCING)).not.toBeInTheDocument();
-      expect(history.mock.calls).toEqual([[DOCUMENT], [DOCUMENT], [otherHead.documentId], [otherHead.documentId]]);
-      await act(() => vi.advanceTimersByTimeAsync(2000));
-      unmount();
-      expect(history).toHaveBeenCalledTimes(4);
+      expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
+      expect(history.mock.calls).toEqual([
+        [DOCUMENT, undefined, 'tail'], [DOCUMENT, undefined, 'tail'],
+        [OTHER_DOCUMENT, undefined, 'tail'], [OTHER_DOCUMENT, undefined, 'tail'],
+      ]);
+      view.unmount();
     } finally {
       vi.useRealTimers();
     }
   });
 
   it('shows the empty conversation only when the whole visible history is confirmed empty', async () => {
-    renderReadonly(readonlyApi(async () => ({ entries: [], nextCursor: null, pageCompleteness: 'complete', recordAvailable: true })));
-    await openReadonly();
-    expect(await screen.findByText(EMPTY_READONLY)).toBeInTheDocument();
+    const caps = readonlyCaps(async () => ({ entries: [], nextCursor: null, pageCompleteness: 'complete', recordAvailable: true }));
+    render(<Harness capabilities={caps} route={{ conversationId: DOCUMENT }} />);
+    expect(await screen.findByText(EMPTY_VIEW)).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
     expect(screen.queryByText(SYNCING)).not.toBeInTheDocument();
     expect(screen.queryByText(QUEUE_ONLY)).not.toBeInTheDocument();
-  });
-
-  it('does not call an unconfirmed empty page an empty conversation', async () => {
-    renderReadonly(readonlyApi(async () => ({ entries: [], nextCursor: null, pageCompleteness: 'unknown' })));
-    await openReadonly();
-    await waitFor(() => expect(screen.queryByText('正在读取历史消息')).not.toBeInTheDocument());
-    expect(screen.queryByText(EMPTY_READONLY)).not.toBeInTheDocument();
-    expect(screen.queryByText(QUEUE_ONLY)).not.toBeInTheDocument();
-    expect(await screen.findByText(UNKNOWN)).toBeInTheDocument();
-    expect(screen.queryByText(SYNCING)).not.toBeInTheDocument();
   });
 
   it('does not report an older response without pageCompleteness as syncing', async () => {
-    renderReadonly(readonlyApi(async () => ({ entries: [row('m1', 1000)], nextCursor: null })));
-    await openReadonly();
-    expect(await screen.findByText(/text-m1/)).toBeInTheDocument();
+    const caps = readonlyCaps(async () => ({ entries: [row('m1', 1000)], nextCursor: null }));
+    render(<Harness capabilities={caps} route={{ conversationId: DOCUMENT }} />);
+    expect(await screen.findByText('text-m1')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
     expect(screen.queryByText(SYNCING)).not.toBeInTheDocument();
-    expect(screen.queryByText(EMPTY_READONLY)).not.toBeInTheDocument();
+    expect(screen.queryByText(EMPTY_VIEW)).not.toBeInTheDocument();
     expect(screen.queryByText(QUEUE_ONLY)).not.toBeInTheDocument();
   });
 
   it('shows the queue rows without the syncing notice when the record could not be read', async () => {
-    renderReadonly(readonlyApi(async () => ({ entries: [row('q1', 1000)], nextCursor: null, recordAvailable: false, pageCompleteness: 'unknown' })));
-    await openReadonly();
-    expect(await screen.findByText(/text-q1/)).toBeInTheDocument();
+    const caps = readonlyCaps(async () => ({ entries: [row('q1', 1000)], nextCursor: null, recordAvailable: false, pageCompleteness: 'unknown' }));
+    render(<Harness capabilities={caps} route={{ conversationId: DOCUMENT }} />);
+    expect(await screen.findByText('text-q1')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
     expect(screen.queryByText(SYNCING)).not.toBeInTheDocument();
-    expect(screen.queryByText(EMPTY_READONLY)).not.toBeInTheDocument();
+    expect(screen.queryByText(EMPTY_VIEW)).not.toBeInTheDocument();
     expect(screen.getByText(QUEUE_ONLY)).toBeInTheDocument();
   });
 
-  it('says only the local queue is being read when the record failed and the queue holds nothing', async () => {
-    renderReadonly(readonlyApi(async () => ({ entries: [], nextCursor: null, recordAvailable: false, pageCompleteness: 'unknown' })));
-    await openReadonly();
-    expect(await screen.findByText(QUEUE_ONLY)).toBeInTheDocument();
-    expect(screen.queryByText(SYNCING)).not.toBeInTheDocument();
-    expect(screen.queryByText(EMPTY_READONLY)).not.toBeInTheDocument();
-  });
-
   it('keeps the unrecorded-body line distinct from the syncing and queue notices', async () => {
-    renderReadonly(readonlyApi(async () => ({
-      entries: [row('m1', 1000, { message: '', bodyOmitted: 'too-large' })], nextCursor: null, pageCompleteness: 'syncing',
-    })));
-    await openReadonly();
+    const caps = readonlyCaps(async () => ({
+      entries: [row('m1', 1000, { message: '', bodyOmitted: 'too-large' })],
+      nextCursor: null, pageCompleteness: 'syncing',
+    }));
+    render(<Harness capabilities={caps} route={{ conversationId: DOCUMENT }} />);
     expect(await screen.findByText(BODY_NOT_RECORDED)).toBeInTheDocument();
     expect(screen.getByText(SYNCING)).toBeInTheDocument();
-    expect(screen.queryByText(EMPTY_READONLY)).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
+    expect(screen.queryByText(EMPTY_VIEW)).not.toBeInTheDocument();
     expect(screen.queryByText(QUEUE_ONLY)).not.toBeInTheDocument();
   });
 
   it('shows a refused read of an invisible conversation as a read failure and reveals nothing about it', async () => {
-    renderReadonly(readonlyApi(async () => { throw httpFailure('CONVERSATION_NOT_FOUND', 404); }));
-    await openReadonly();
-    expect(await screen.findByText('消息暂时无法读取。请稍后再试。')).toBeInTheDocument();
-    for (const text of [SYNCING, EMPTY_READONLY, QUEUE_ONLY]) expect(screen.queryByText(text)).not.toBeInTheDocument();
-    expect(document.querySelector('.chat-thread')?.textContent).not.toMatch(/text-/);
+    const caps = readonlyCaps(async () => { throw httpFailure('CONVERSATION_NOT_FOUND', 404); });
+    const { container } = render(<Harness capabilities={caps} route={{ conversationId: DOCUMENT }} />);
+    expect(await screen.findByText('消息读取失败')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
+    for (const text of [SYNCING, EMPTY_VIEW, QUEUE_ONLY]) expect(screen.queryByText(text)).not.toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/text-/);
   });
 });

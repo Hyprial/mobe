@@ -120,7 +120,7 @@ describe('Agent destination follows its source', () => {
   it('hides the Agent entry and leaves the contacts page when the composition has no agent source', async () => {
     render(<Shell />);
     expect(await offeredInPlus(userEvent.setup(), 'contacts')).toBe(false);
-    await waitFor(() => expect(screen.getByRole('heading', { level: 1, name: '聊天' })).toBeInTheDocument());
+    expect(await screen.findByRole('heading', { level: 1, name: '用户设置' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { level: 1, name: 'Agent' })).toBeNull();
   });
 

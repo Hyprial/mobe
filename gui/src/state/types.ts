@@ -72,7 +72,7 @@ export type ChatSendMode = 'reply' | 'fail' | 'unavailable';
  * preview). The product entry passes nothing and keeps its formal state.
  */
 export interface ChatSeed {
-  /** Local fixture ChatPage requires at least one target; contract empty uses its controller. */
+  /** Targets a seeded composition starts with; the chat view itself reads only the capabilities. */
   readonly targets?: readonly [SessionAgent, ...SessionAgent[]];
   readonly activeTargetId?: string;
   readonly availableTargetId?: string;
@@ -155,12 +155,10 @@ export type AppAction =
   | { readonly type: 'shell-panel'; readonly subject: ObjectPanelSubject | null }
   | { readonly type: 'shell-sidebar-collapsed'; readonly collapsed: boolean }
   | { readonly type: 'shell-current-org'; readonly orgId: string | null }
-  | { readonly type: 'select-target'; readonly targetId: string }
   | { readonly type: 'open-chat'; readonly targetId: string }
   | { readonly type: 'open-agent-chat'; readonly targetId: string }
   | { readonly type: 'agent-deleted'; readonly targetId: string }
   | { readonly type: 'clear-chat-intent' }
-  | { readonly type: 'open-chat-draft'; readonly targetId: string; readonly draft: string }
   | { readonly type: 'open-agent'; readonly agentId: string }
   | { readonly type: 'open-agent-detail'; readonly agentId: string }
   | { readonly type: 'open-agent-create' }
