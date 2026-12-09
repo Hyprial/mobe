@@ -265,8 +265,8 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         """True when a queued target names THIS node but nothing claims it.
 
         This node is the authority for ``agent:<its owner>:<its node>:…``
-        URIs: if no streaming harness, interactive session (either
-        spelling), managed worker, or online actor carries the URI, the
+        URIs: if no streaming harness, managed worker, or online actor
+        carries the URI, the
         durable queue can never drain it — the silent-loss shape of the
         bare-name/canonical-pin mismatch.  Foreign-namespace URIs and bare
         node-actor names keep their quiet durable-queue semantics.

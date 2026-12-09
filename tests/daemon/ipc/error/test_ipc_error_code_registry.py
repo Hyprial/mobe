@@ -27,6 +27,11 @@ CLAUDE_CREDENTIAL_MISSING and PI_P2_LAUNCH_UNTRUSTED were never in this registry
 
 负责人 2026-12-05 批准：ORG_ACTOR_TIMEOUT joins the frozen set because the
 caller can receive it after the organization actor admits a command.
+
+Decision (S9 layer H, owner 2026-12-09): INTERACTIVE_CARRIER_STOP_FAILED is
+retired.  Its only producer was the in-place interactive-to-headless switch
+(``replaceInteractive``) deleted with ``lifecycle.start`` in S9 layer C+E; the
+owner approved deleting codes that nothing produces any more.
 """
 
 from __future__ import annotations
@@ -145,7 +150,6 @@ FROZEN_CODES = frozenset(
         "IDENTITY_OVERRIDE_FORBIDDEN",
         "IDENTITY_SOURCE_UNAVAILABLE",
         "IDENTITY_UNBOUND",
-        "INTERACTIVE_CARRIER_STOP_FAILED",
         "INVALID_AGENT_NAME",
         "INVALID_ARGUMENT",
         "INVALID_CHANNEL_LEASE",
@@ -442,3 +446,15 @@ def test_every_ipc_errors_attribute_used_in_src_exists() -> None:
             ):
                 missing.append(f"{path.relative_to(SRC)}:{node.lineno}: ipc_errors.{node.attr}")
     assert missing == []
+
+
+def test_the_interactive_carrier_stop_code_is_gone_from_the_registry() -> None:
+    from mobe.error import codes
+    from mobe.kernel.impl.contracts.daemon import ipc_errors as kernel_ipc_errors
+
+    name = "INTERACTIVE_CARRIER_STOP_FAILED"
+    assert not hasattr(codes, name)
+    assert not hasattr(ipc_errors, name)
+    assert not hasattr(kernel_ipc_errors, name)
+    assert name not in ipc_errors.ALL_CODES
+    assert name not in FROZEN_CODES

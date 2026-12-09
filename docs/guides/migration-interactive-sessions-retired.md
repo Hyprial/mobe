@@ -7,7 +7,7 @@ S9 删除了此前由 harness 自己向 daemon 登记的旧交互会话子系统
 
 本文随 S9 各层更新：目前写入的是已并入的 A（旧 `session.*` 方法）、B（`session.turn.refresh`）、
 C 与 E（冻结的启动方法与交互转无界面的就地切换）、D（CLI 前台启动器与 `agent.runtime-launch.*`）、
-F（会话表）与 G（Claude 交互的工具策略）。H 并入时在本文补记。
+F（会话表）、G（Claude 交互的工具策略）与 H（错误码、基线与契约文字）。
 
 ## 1. 升级前必须做的事
 
@@ -39,7 +39,7 @@ F（会话表）与 G（Claude 交互的工具策略）。H 并入时在本文�
 - **旧会话方法（A）**：`session.register`、`session.register_guarded`、`session.unregister`、
   `session.heartbeat`、`session.refresh`、`session.turn.started`、`session.turn.ended`
   连同其处理、租约、心跳与出生栅栏删除，不留垫片或别名。只由这些处理产生的键
-  （如 `channelBuildVersion`、`channelStale`、`harnessHandover`、`observationGap`、
+  （如 `channelStale`、`harnessHandover`、`observationGap`、
   `turnCount`）不再出现；这些方法从未在
   `contract/daemon-request/openapi.json` 中。
 - **`session.turn.refresh`（B）**：这一已发布在 `contract/daemon-request/openapi.json` 的方法
@@ -60,11 +60,17 @@ F（会话表）与 G（Claude 交互的工具策略）。H 并入时在本文�
   启动漏斗，供 `agent.start`、routine 协调与成员交接共用，不经 wire 暴露。
 - **交互转无界面的就地切换（E）**：`replaceInteractive` 只经 `lifecycle.start` 到达 daemon，随之删除
   切换分支、交互承载的 PID/出生栅栏与失败补偿；`agent.binding.replaced` 事件不再产生，
-  `INTERACTIVE_CARRIER_STOP_FAILED` 仍登记但不再由现行产品产出。CLI 的 `--replace-interactive`
+  它独有的 `INTERACTIVE_CARRIER_STOP_FAILED` 在 H 中删除。CLI 的 `--replace-interactive`
   早已以 `INVALID_ARGUMENT` 拒绝，不变。
 - **会话表（F）**：`interactive_sessions`、`pending_session_agent_effects`、
   `InteractiveSession`、`desired_state/sessions.py`、SessionActor 包与升级桥
   `_import_legacy_session_agents`。
+- **错误码、基线与契约文字（H）**：`INTERACTIVE_CARRIER_STOP_FAILED` 从错误码注册表删除
+  （负责人 2026-12-09 批准删除已无产出点的错误码）；它从未出现在
+  `contract/daemon-request/openapi.json` 或 GUI 生成客户端中。旧方法名单
+  `legacy-method-baseline.json`、`registry-union.json` 与各棘轮基线已在 A–F 各层随删随减，
+  H 核对后无需再改。`contract/identity/agent-addressing.md`、`contract/wire/mcp-channel-stale.md`
+  与 `docs/reference/proto.md` 第 4 节改写为成员协议。
 
 ## 3. 新的调用与输出会怎样
 
@@ -74,6 +80,8 @@ F（会话表）与 G（Claude 交互的工具策略）。H 并入时在本文�
 | `mobe agent start … --replace-interactive` | `INVALID_ARGUMENT`（CLI 早已拒绝，不变） |
 | `agent.start` 遇模型网关拒绝准入 | `SERVICE_UNAVAILABLE`（`reason: gateway-unavailable`）或 `TARGET_NOT_FOUND`（`reason: model-not-found`），`phase: admission`；此前 `agent.start` 报 `DAEMON_ERROR`，只有已删的 `lifecycle.start` 返回这两个码 |
 | 升级前启动、仍在运行的旧 Claude Channel 连上新 daemon | 心跳与登记都得到 `METHOD_NOT_FOUND`；它不再代表该 agent。成员经 `mobe agent start <harness> --name <名>` 重新起（E2E-010 钉住） |
+| 版本与 daemon 不一致的载体（如升级后仍在运行的 Claude 成员） | `agent.member.carrier.hello` 应答 `ready: false`；turn 上报得到 `STALE_SESSION`，Claude Channel 的工具调用得到 `MCP_CHANNEL_STALE`。重启该成员即恢复 |
+| `mobe doctor` 的 `mcp-channel-generation` 检查 | 仍在，但读取恒为 `[]` 的 `interactiveSessions`，不再报告任何内容 |
 | 成员重新启动后，旧 launch 留下的会话引用 | `SESSION_SUPERSEDED`，旧载体就此停止重试；从未签发过的引用仍为 `STALE_SESSION`，未重新启动的停止成员的引用仍为 `STALE_SESSION` |
 | `mobe ps --json` 的 `interactiveSessions` | 键、位置、类型不变，恒为 `[]` |
 | `ps` 的 `daemon.ipcStats.sessionActor`、`sessionPersistenceIo` | 键不变，恒为零值；desired-state IO 的其余通道计入 `ipcStats.runtime` |
@@ -81,7 +89,7 @@ F（会话表）与 G（Claude 交互的工具策略）。H 并入时在本文�
 | desired-state 文档的 `interactiveSessions` | 读取时仍须为数组，元素忽略；写入为空数组 |
 | Claude 交互成员的 `PERMISSION_SET` 能力（G） | 由「不支持」改为「降级：经启动参数」。cell 策略写进 TUI 启动设置的 `permissions.allow/deny`：没有确认握手；`allow` 表示 TUI 不再询问，不是上限；策略变化要重启 TUI。Pi、Codex 交互仍不支持；无界面 Claude 仍经 Agent SDK 原生支持 |
 
-已发布的错误码没有增删。
+已发布的错误码删除一个：`INTERACTIVE_CARRIER_STOP_FAILED`（H），没有新增。
 
 ## 4. 已存数据
 

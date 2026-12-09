@@ -26,7 +26,6 @@ class RegisterSessionCommand:
     channel_protocol_version: int | None = None
     owner_fence: bool | None = None
     channel_lease_token: str | None = None
-    tmux_session: str | None = None
     process_pid: int | None = None
     process_identity: str | None = None
     manage_agent: bool = True
