@@ -10,6 +10,10 @@ cell document when the worker-channel factory reads them.  The hook is
 bounded and never fails the start.  Once the launch settles it nudges member
 reconcile for the agent's cell (``nudge_member_reconcile``), so a member that
 failed on missing local facts adopts the harness this start just ran.
+
+Provider retirement (2026-12-09): ``lifecycle.start`` answers its pure
+parameter errors before it pins the model binding; the decision record is
+in ``agent_start/parameters.py``.
 """
 
 from __future__ import annotations
@@ -658,9 +662,16 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         spec = HarnessLaunchSpec.from_json(
             {**params, "provider": harness, "name": name}, "provider"
         )
+        from mobe.core.app.application.actors.agent_start.parameters import (
+            refuse_start_parameter_errors,
+        )
         from mobe.core.app.application.model_binding.admission import pin
 
-        spec = pin(self, spec)
+        preflight_ref = (
+            _required_string(params.get("sessionRef"), "sessionRef") if resume_preflight else None
+        )
+        if not resume_preflight:
+            refuse_start_parameter_errors(spec, params, owner=self.owner)
         if spec.effort is not None:
             from mobe.core.runtime.harness.model_provider import (
                 ModelProviderError,
@@ -677,6 +688,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 raise DaemonRequestError(
                     ipc_errors.INVALID_ARGUMENT, str(error)
                 ) from error
+        spec = pin(self, spec)
         # The agent record is durable launch intent: an explicit request is
         # merged with (and wins over) the harnessArgs stored by an earlier
         # ``agent create``/registration, so a resident pi agent that was once
@@ -694,7 +706,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             raise DaemonRequestError(ipc_errors.AGENT_INCARNATION_MISMATCH, "Agent changed before fenced start")
         spec = replace(spec, args=effective_args)
         if resume_preflight:
-            resume_ref = _required_string(params.get("sessionRef"), "sessionRef")
+            resume_ref = preflight_ref
             self._require_resumable_session(spec, resume_ref)
             existing_agent = registered_agent
             if existing_agent is None:
@@ -726,18 +738,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             )
             if prior is not None and prior.session_ref is not None:
                 spec = replace(spec, session_ref=prior.session_ref)
-        if spec.pinned_owner is not None and spec.pinned_owner != self.owner:
-            raise DaemonRequestError(
-                ipc_errors.INVALID_ARGUMENT,
-                "start cannot create a foreign-owner entity; use transfer receive",
-            )
         resume_ref = spec.session_ref if "sessionRef" in params else None
-        if params.get("replaceInteractive") is True and resume_ref is None:
-            raise DaemonRequestError(
-                ipc_errors.INVALID_ARGUMENT,
-                "replaceInteractive requires sessionRef; a switch must preserve "
-                "the conversation",
-            )
         if resume_ref is not None:
             self._require_resumable_session(spec, resume_ref)
         home_receipt = self._prepare_managed_agent_home(registered_agent)
