@@ -409,11 +409,16 @@ def test_four_sides_cover_a_pure_member_call_load(app: DaemonApplication) -> Non
 def test_background_state_work_is_not_folded_into_ipc_path(
     app: DaemonApplication,
 ) -> None:
+    """S9 layer F3 (2026-12-09) deleted the session effect command used here.
+
+    ``SetMailboxRole`` with the current value is the background write now.
+    """
+    enabled = app.desired_state.load().as_mailbox
     before = _stats(app)
-    app._state_persistence.settled_desired.record_session_agent_effects(())
+    app._state_persistence.settled_desired.set_mailbox_role(enabled)
     after = _stats(app)
 
-    row = after["statePersistence"]["RecordSessionAgentEffects/background"]
+    row = after["statePersistence"]["SetMailboxRole/background"]
     assert row["calls"] == 1
     state_delta = row["threadCpuMs"]
     assert after["instrumentedCpuMs"] - before["instrumentedCpuMs"] == pytest.approx(

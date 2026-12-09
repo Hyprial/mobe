@@ -16,7 +16,6 @@ from .events import (  # noqa: F401
 )
 from .domains import (  # noqa: F401
     AgentSessionDomains,
-    _import_legacy_session_agents,
 )
 from .ports import (  # noqa: F401
     LarkDesiredStatePort,

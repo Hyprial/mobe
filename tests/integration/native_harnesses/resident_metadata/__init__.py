@@ -48,6 +48,8 @@ actors/sessions/route_retry.py and actors/sessions/coverage.py were retired with
 interactive-session routes and producer coverage (S9 layer F, 2026-12-09).
 The SessionActor package daemon/impl/session_actor/ was retired with the interactive
 session domain (S9 layer F, 2026-12-09).
+daemon/impl/desired_state/sessions.py was retired with the interactive_sessions table
+(S9 layer F3, 2026-12-09); its registration helpers moved to registrations.py.
 """
 HISTORICAL_ROWS = frozenset(
     {
@@ -295,6 +297,7 @@ HISTORICAL_ROWS = frozenset(
         "daemon/impl/session_actor/lifecycle.py",
         "daemon/impl/session_actor/process_observation.py",
         "daemon/impl/session_actor/worker.py",
+        "daemon/impl/desired_state/sessions.py",
     }
 )
 

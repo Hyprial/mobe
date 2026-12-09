@@ -214,6 +214,10 @@ def test_headless_member_refuses_duplicate_then_hands_over_after_stop(
 def test_only_one_connector_runs_for_an_agent_across_harness_changes(
     app, pinned_binary, lifecycle_host, tmp_path,
 ):
+    """S9 layer F3 (2026-12-09) deleted ``DesiredState.interactive_sessions``.
+
+    The check that no interactive row was written went with the field.
+    """
     from mobe.kernel import DaemonRequestError
     from tests.daemon.harnesses.actors.authority.support import _Launcher
 
@@ -233,7 +237,6 @@ def test_only_one_connector_runs_for_an_agent_across_harness_changes(
         assert incumbent.running and all(not process.running for process in launcher.processes[:-1])
         desired = app.desired_state.load()
         assert [(spec.harness, spec.headless) for spec in desired.harnesses] == [(harness, True)]
-        assert desired.interactive_sessions == ()
         row, = app._harnesses.status()
         assert row['running'] and row['runtime'] == harness
         assert app.agents.local_actors() == (original.uri,)

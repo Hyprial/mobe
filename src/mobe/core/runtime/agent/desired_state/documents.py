@@ -1,4 +1,11 @@
-"""Desired-state documents: interactive sessions, pending effects, zenoh endpoints and the DesiredState document with its JSON codecs."""
+"""Desired-state documents: zenoh endpoints and the DesiredState document with its JSON codecs.
+
+S9 layer F3 (2026-12-09) deleted the interactive session and pending
+session-agent effect records. The document keeps ``interactiveSessions``
+(field deletion is deferred, and older daemons require the array): it must
+still be an array on read, its items are ignored, and it is written empty.
+A ``pendingSessionAgentEffects`` key is ignored like any unknown key.
+"""
 
 from __future__ import annotations
 from mobe.kernel import LifecycleMutationRequest
@@ -7,10 +14,8 @@ from dataclasses import replace
 import uuid
 
 import logging
-import re
 from dataclasses import dataclass
 from typing import Any, Self
-from mobe.kernel import safe_channel_build_version
 from mobe.core.app.lifecycle.lifecycle_receipts  import (
     StoredLifecycleReceipt,
     StoredLifecycleResource,
@@ -37,180 +42,7 @@ ROLLBACK_GUARD_PROVIDER = "__mobe_desired_state_schema_v1__"
 _HARNESSES = DECLARED_HARNESSES
 
 
-_SHA256_HEX = re.compile(r"[0-9a-f]{64}\Z")
-
-
 _LOGGER = logging.getLogger("mobe.core.runtime.agent.desired_state")
-
-
-@dataclass(frozen=True, slots=True)
-class InteractiveSession:
-    actor: str
-    cwd: str
-    command: tuple[str, ...]
-    source: str
-    session_ref: str | None = None
-    runtime: str | None = None
-    channel_confirmed: bool = False
-    channel_build_version: str | None = None
-    channel_protocol_version: int | None = None
-    owner_fence: bool | None = None
-    channel_lease_digest: str | None = None
-    tmux_session: str | None = None
-    process_pid: int | None = None
-    process_identity: str | None = None
-
-    @classmethod
-    def from_json(cls, value: object, label: str) -> Self:
-        record = _record(value, label)
-        raw_command = record.get("command")
-        if (
-            not isinstance(raw_command, list)
-            or not raw_command
-            or any(not isinstance(item, str) or not item for item in raw_command)
-        ):
-            raise DesiredStateError(
-                f"{label}.command must be a non-empty array of strings"
-            )
-        channel_confirmed = record.get("channelConfirmed", False)
-        if not isinstance(channel_confirmed, bool):
-            raise DesiredStateError(f"{label}.channelConfirmed must be a boolean")
-        return cls(
-            actor=_string(record.get("actor"), f"{label}.actor"),
-            cwd=_string(record.get("cwd"), f"{label}.cwd"),
-            command=tuple(raw_command),
-            source=_string(record.get("source"), f"{label}.source"),
-            session_ref=_optional_string(
-                record.get("sessionRef"), f"{label}.sessionRef"
-            ),
-            runtime=_optional_string(record.get("runtime"), f"{label}.runtime"),
-            channel_confirmed=channel_confirmed,
-            channel_build_version=_optional_channel_build_version(
-                record.get("channelBuildVersion"), f"{label}.channelBuildVersion"
-            ),
-            channel_protocol_version=_optional_positive_integer(
-                record.get("channelProtocolVersion"),
-                f"{label}.channelProtocolVersion",
-            ),
-            owner_fence=_optional_boolean(
-                record.get("ownerFence"), f"{label}.ownerFence"
-            ),
-            channel_lease_digest=_optional_sha256_digest(
-                record.get("channelLeaseDigest"),
-                f"{label}.channelLeaseDigest",
-            ),
-            tmux_session=_optional_string(
-                record.get("tmuxSession"), f"{label}.tmuxSession"
-            ),
-            process_pid=_optional_positive_integer(
-                record.get("processPid"), f"{label}.processPid"
-            ),
-            process_identity=_optional_string(
-                record.get("processIdentity"), f"{label}.processIdentity"
-            ),
-        )
-
-    def to_json(self) -> dict[str, object]:
-        return {
-            "actor": self.actor,
-            "cwd": self.cwd,
-            "command": list(self.command),
-            "source": self.source,
-            **({"sessionRef": self.session_ref} if self.session_ref else {}),
-            **({"runtime": self.runtime} if self.runtime else {}),
-            **({"channelConfirmed": True} if self.channel_confirmed else {}),
-            **(
-                {"channelBuildVersion": self.channel_build_version}
-                if self.channel_build_version is not None
-                else {}
-            ),
-            **(
-                {"channelProtocolVersion": self.channel_protocol_version}
-                if self.channel_protocol_version is not None
-                else {}
-            ),
-            **(
-                {"ownerFence": self.owner_fence}
-                if self.owner_fence is not None
-                else {}
-            ),
-            **(
-                {"channelLeaseDigest": self.channel_lease_digest}
-                if self.channel_lease_digest is not None
-                else {}
-            ),
-            **(
-                {"tmuxSession": self.tmux_session}
-                if self.tmux_session is not None
-                else {}
-            ),
-            **(
-                {"processPid": self.process_pid}
-                if self.process_pid is not None
-                else {}
-            ),
-            **(
-                {"processIdentity": self.process_identity}
-                if self.process_identity is not None
-                else {}
-            ),
-        }
-
-
-@dataclass(frozen=True, slots=True)
-class PendingSessionAgentEffect:
-    """Durable custody for a Session -> Agent bind/release consequence.
-
-    A session mutation and its Agent-domain consequence cross two independent
-    bounded mailboxes.  Keeping the effect beside desired state means a full
-    mailbox, a quarantined Agent actor, or a daemon restart cannot turn an
-    already-persisted session mutation into an untracked best-effort call.
-    """
-
-    effect_id: str
-    correlation_id: str
-    operation: str
-    actor: str
-    harness: str | None = None
-    runtime: str | None = None
-    session_id: str | None = None
-
-    @classmethod
-    def from_json(cls, value: object, label: str) -> Self:
-        record = _record(value, label)
-        operation = _string(record.get("operation"), f"{label}.operation")
-        if operation not in {"bind", "release"}:
-            raise DesiredStateError(f"{label}.operation must be bind or release")
-        harness = _optional_string(record.get("harness"), f"{label}.harness")
-        runtime = _optional_string(record.get("runtime"), f"{label}.runtime")
-        if operation == "bind" and (harness is None or runtime is None):
-            raise DesiredStateError(f"{label} bind effect requires harness and runtime")
-        if operation == "release" and (harness is not None or runtime is not None):
-            raise DesiredStateError(
-                f"{label} release effect must not carry harness or runtime"
-            )
-        return cls(
-            effect_id=_string(record.get("effectId"), f"{label}.effectId"),
-            correlation_id=_string(
-                record.get("correlationId"), f"{label}.correlationId"
-            ),
-            operation=operation,
-            actor=_string(record.get("actor"), f"{label}.actor"),
-            harness=harness,
-            runtime=runtime,
-            session_id=_optional_string(record.get("sessionId"), f"{label}.sessionId"),
-        )
-
-    def to_json(self) -> dict[str, object]:
-        return {
-            "effectId": self.effect_id,
-            "correlationId": self.correlation_id,
-            "operation": self.operation,
-            "actor": self.actor,
-            **({"harness": self.harness} if self.harness is not None else {}),
-            **({"runtime": self.runtime} if self.runtime is not None else {}),
-            **({"sessionId": self.session_id} if self.session_id is not None else {}),
-        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -254,8 +86,6 @@ class DesiredState:
     as_mailbox: bool = False
     harnesses: tuple[HarnessLaunchSpec, ...] = ()
     adapters: tuple[AdapterSpec, ...] = ()
-    interactive_sessions: tuple[InteractiveSession, ...] = ()
-    pending_session_agent_effects: tuple[PendingSessionAgentEffect, ...] = ()
     lifecycle_resources: tuple[StoredLifecycleResource, ...] = ()
     lifecycle_receipts: tuple[StoredLifecycleReceipt, ...] = ()
     deprecated_shared_channels: tuple[str, ...] = ()
@@ -368,31 +198,6 @@ class DesiredState:
             raise DesiredStateError(
                 "desired state contains duplicate managed harnesses"
             )
-        parsed_sessions = tuple(
-            InteractiveSession.from_json(item, f"interactiveSessions[{index}]")
-            for index, item in enumerate(sessions)
-        )
-        actors = [item.actor for item in parsed_sessions]
-        if len(set(actors)) != len(actors):
-            raise DesiredStateError(
-                "desired state contains duplicate interactive actors"
-            )
-        raw_effects = record.get("pendingSessionAgentEffects", [])
-        if not isinstance(raw_effects, list):
-            raise DesiredStateError(
-                "desired state pendingSessionAgentEffects must be an array"
-            )
-        pending_effects = tuple(
-            PendingSessionAgentEffect.from_json(
-                item, f"pendingSessionAgentEffects[{index}]"
-            )
-            for index, item in enumerate(raw_effects)
-        )
-        effect_ids = [item.effect_id for item in pending_effects]
-        if len(set(effect_ids)) != len(effect_ids):
-            raise DesiredStateError(
-                "desired state contains duplicate pending session effect ids"
-            )
         raw_resources = record.get("lifecycleResources", [])
         raw_receipts = record.get("lifecycleReceipts", [])
         if not isinstance(raw_resources, list) or not isinstance(raw_receipts, list):
@@ -453,8 +258,6 @@ class DesiredState:
             as_mailbox=as_mailbox,
             harnesses=parsed_harnesses,
             adapters=parsed_adapters,
-            interactive_sessions=parsed_sessions,
-            pending_session_agent_effects=pending_effects,
             lifecycle_resources=lifecycle_resources,
             lifecycle_receipts=lifecycle_receipts,
             deprecated_shared_channels=tuple(sorted(deprecated_channels)),
@@ -475,18 +278,7 @@ class DesiredState:
             "asMailbox": self.as_mailbox,
             "providers": [item.to_json() for item in self.harnesses],
             "adapters": [item.to_json() for item in self.adapters],
-            "interactiveSessions": [
-                item.to_json() for item in self.interactive_sessions
-            ],
-            **(
-                {
-                    "pendingSessionAgentEffects": [
-                        item.to_json() for item in self.pending_session_agent_effects
-                    ]
-                }
-                if self.pending_session_agent_effects
-                else {}
-            ),
+            "interactiveSessions": [],
             **(
                 {
                     "lifecycleResources": [
@@ -530,44 +322,6 @@ def _string(value: object, label: str) -> str:
     return value
 
 
-def _optional_string(value: object, label: str) -> str | None:
-    if value is None:
-        return None
-    return _string(value, label)
-
-
-def _optional_channel_build_version(value: object, label: str) -> str | None:
-    if value is None:
-        return None
-    if not safe_channel_build_version(value):
-        raise DesiredStateError(f"{label} must be a safe package-version token")
-    return value
-
-
-def _optional_positive_integer(value: object, label: str) -> int | None:
-    if value is None:
-        return None
-    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-        raise DesiredStateError(f"{label} must be a positive integer")
-    return value
-
-
-def _optional_boolean(value: object, label: str) -> bool | None:
-    if value is None:
-        return None
-    if not isinstance(value, bool):
-        raise DesiredStateError(f"{label} must be a boolean")
-    return value
-
-
-def _optional_sha256_digest(value: object, label: str) -> str | None:
-    if value is None:
-        return None
-    if not isinstance(value, str) or _SHA256_HEX.fullmatch(value) is None:
-        raise DesiredStateError(f"{label} must be a lowercase SHA-256 digest")
-    return value
-
-
 def _endpoint_list(value: object, label: str) -> tuple[str, ...]:
     if not isinstance(value, list) or any(
         not isinstance(item, str) or not item for item in value
@@ -576,21 +330,6 @@ def _endpoint_list(value: object, label: str) -> tuple[str, ...]:
     if len(set(value)) != len(value):
         raise DesiredStateError(f"{label} contains duplicate endpoints")
     return tuple(value)
-
-
-def _merge_session_effects(
-    current: tuple[PendingSessionAgentEffect, ...],
-    added: tuple[PendingSessionAgentEffect, ...],
-) -> tuple[PendingSessionAgentEffect, ...]:
-    effects = {effect.effect_id: effect for effect in current}
-    for effect in added:
-        existing = effects.get(effect.effect_id)
-        if existing is not None and existing != effect:
-            raise DesiredStateError(
-                f"pending session effect {effect.effect_id!r} changed payload"
-            )
-        effects[effect.effect_id] = effect
-    return tuple(effects[key] for key in sorted(effects))
 
 
 def _resource_map(

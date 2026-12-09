@@ -1,4 +1,8 @@
-"""agent_entity: registry scenarios."""
+"""agent_entity: registry scenarios.
+
+S9 layer F3 (2026-12-09) removed the startup import of pre-Agent
+interactive sessions with no migration, so its import case is gone.
+"""
 
 from __future__ import annotations
 import base64
@@ -18,10 +22,6 @@ from mobe.core.domain.cells.kinds.agent import (
 )
 from mobe.core.domain.cells.kinds.agent.registry import _base as registry_base
 from mobe.core.app.application import DaemonRequestError
-from mobe.core.runtime.agent.desired_state import (
-    DesiredStateStore,
-    InteractiveSession,
-)
 
 from .support import (
     NODE,
@@ -677,33 +677,6 @@ def test_retired_session_attempt_columns_upgrade_existing_table(
         assert registry.is_session_ref_retired(URI, "legacy-ref") is True
     finally:
         registry.close()
-
-
-def test_startup_imports_pre_agent_registry_interactive_session(
-    tmp_path: Path,
-) -> None:
-    store = DesiredStateStore(tmp_path / "desired-state.json")
-    store.register_interactive(
-        InteractiveSession(
-            actor=URI,
-            cwd="/legacy/work",
-            command=("claude",),
-            source="claude-channel",
-            session_ref="legacy-session-1",
-            runtime="claude_interactive",
-            channel_confirmed=True,
-        )
-    )
-
-    app = application(tmp_path)
-
-    imported = app.agents.require("foo")
-    assert imported.uri == f"agent:{OWNER}:{NODE}:{imported.agent_id}"
-    assert imported.cwd == "/legacy/work"
-    assert imported.preferred_harness == "claude"
-    assert app._agent_session_domains.imported_legacy == (
-        f"interactiveSession:{URI}",
-    )
 
 
 def test_agent_create_rpc_reuses_an_existing_agent_for_start(tmp_path: Path) -> None:

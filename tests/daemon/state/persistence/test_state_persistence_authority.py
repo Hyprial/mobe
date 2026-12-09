@@ -1,8 +1,12 @@
 """Shared desired/journal writer authority and late completion custody.
 
 S9 layer F (2026-12-09) deleted the SessionActor, so the case that drove it
-through the shared authority is removed. The desired-state session lifecycle
-cases stay until that writer is deleted.
+through the shared authority is removed. Layer F3 then deleted the
+desired-state session writer: the session normalization and session
+lifecycle cases are gone, the command cost cases use ``SetMailboxRole``
+instead of the retired session effect command (no remaining state command
+carries an IPC cost origin), and the shared receipt case uses the harness
+domain, the only one production retires through it.
 """
 
 from __future__ import annotations
@@ -14,20 +18,15 @@ from pathlib import Path
 import pytest
 
 from mobe.core.engine import ActorState, AdmissionResult
-from mobe.core.runtime.agent.desired_state import (
-    DesiredState, DesiredStateStore, InteractiveSession,
-)
+from mobe.core.runtime.agent.desired_state import DesiredStateStore
 from mobe.kernel import DesiredStateError, HarnessLaunchSpec
 from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, HarnessLaunchProjection
 from mobe.core.app.state_db import StateDatabase
 from mobe.kernel import LifecycleMutationRequest
-from mobe.core.app.operations.session_ports import RegisterSessionCommand
 from mobe.core.app.state_persistence import (
     DesiredQuery,
     JournalQuery,
-    RecordSessionAgentEffects,
     SetMailboxRole,
-    StateCostOrigin,
     StatePersistenceAuthority,
     StatePersistenceTimeout,
     StatePersistenceVersionConflict,
@@ -217,9 +216,7 @@ def test_state_cost_totals_survive_generation_restart(
     first_generation = authority._cell.snapshot().generation
     try:
         assert authority._cell.tell(
-            RecordSessionAgentEffects(
-                "cost-crash", (), StateCostOrigin.IPC
-            ),
+            SetMailboxRole("cost-crash", True),
         ) is AdmissionResult.ACCEPTED
         deadline = time.monotonic() + 2.0
         while True:
@@ -232,11 +229,9 @@ def test_state_cost_totals_survive_generation_restart(
             assert time.monotonic() < deadline
             time.sleep(0.01)
 
-        authority.settled_desired.record_session_agent_effects(
-            (), _cost_origin=StateCostOrigin.IPC
-        )
+        authority.desired.set_mailbox_role(False)
         row = authority.command_costs.snapshot()[
-            "RecordSessionAgentEffects/ipc"
+            "SetMailboxRole/background"
         ]
         assert row["calls"] == 2
         assert row["errors"] == 0
@@ -250,19 +245,17 @@ def test_state_cost_records_command_error(
 ) -> None:
     authority = _authority(tmp_path, actor_host)
 
-    def fail(_effects):  # type: ignore[no-untyped-def]
+    def fail(_enabled):  # type: ignore[no-untyped-def]
         raise RuntimeError("injected persistence failure")
 
     monkeypatch.setattr(
-        authority._desired_store, "record_session_agent_effects", fail
+        authority._desired_store, "set_mailbox_role", fail
     )
     try:
         with pytest.raises(RuntimeError, match="injected persistence failure"):
-            authority.settled_desired.record_session_agent_effects(
-                (), _cost_origin=StateCostOrigin.IPC
-            )
+            authority.desired.set_mailbox_role(True)
         row = authority.command_costs.snapshot()[
-            "RecordSessionAgentEffects/ipc"
+            "SetMailboxRole/background"
         ]
         assert row["calls"] == 1
         assert row["errors"] == 1
@@ -308,87 +301,38 @@ def test_desired_compare_and_save_fences_stale_projection(tmp_path: Path, actor_
         assert authority.close()
 
 
-def test_session_normalization_fences_carrier_and_prefers_canonical_row(
-    tmp_path: Path,
-    actor_host,
-) -> None:
-    authority = _authority(tmp_path, actor_host)
-    bare = InteractiveSession("agent:foo", "/tmp", ("codex",), "channel", "lease-1")
-    canonical = InteractiveSession(
-        "agent:owner:node:foo", "/new", ("codex",), "channel", "lease-2"
-    )
-    try:
-        authority.desired.compare_and_save(
-            DesiredState(interactive_sessions=(bare, canonical)),
-            expected_version=authority.projection().version,
-        )
-        authority.desired.normalize_interactive_sessions(
-            rewrites=((bare.actor, bare.session_ref, canonical.actor),)
-        )
-        assert authority.desired.load().interactive_sessions == (canonical,)
-        authority.desired.normalize_interactive_sessions(
-            rewrites=((canonical.actor, "stale-lease", "agent:elsewhere"),)
-        )
-        assert authority.desired.load().interactive_sessions == (canonical,)
-    finally:
-        assert authority.close()
-
-
-def test_session_mutation_and_receipt_retirement_use_typed_state_commands(
-    tmp_path: Path,
-    actor_host,
-) -> None:
-    authority = _authority(tmp_path, actor_host)
-    payload = RegisterSessionCommand(
-        "session-register", "agent:owner:node:foo", "/tmp", ("codex",),
-        "codex-carrier", "session-1", manage_agent=False,
-    )
-    request = LifecycleMutationRequest(
-        "session-register", "attempt-1", "operation-1", None, payload,
-    )
-    try:
-        provenance, _superseded = authority.desired.apply_session_lifecycle(request)
-        assert authority.desired.load().interactive_sessions[0].session_ref == "session-1"
-        assert authority.desired.retire_lifecycle_receipt(
-            "session", request.attempt_token, provenance.resource_token
-        )
-        assert authority.desired.confirm_lifecycle_receipt_retired(
-            "session", request.attempt_token, provenance.resource_token
-        )
-        assert not authority.desired.load().lifecycle_receipts
-    finally:
-        assert authority.close()
-
-
 def test_shared_domain_receipt_and_journal_retire_in_one_writer_transaction(
     tmp_path: Path,
     actor_host,
 ) -> None:
     authority = _authority(tmp_path, actor_host)
-    payload = RegisterSessionCommand(
-        "shared-register", "agent:owner:node:foo", "/tmp", ("codex",),
-        "codex-carrier", "session-1", manage_agent=False,
-    )
     request = LifecycleMutationRequest(
-        "shared-register", "shared-attempt", "operation-1", None, payload,
+        "shared-start", "shared-attempt", "operation-1", None,
+        EnsureHarnessCommand(
+            "shared-start", HarnessLaunchProjection("codex", "worker", True)
+        ),
     )
     try:
-        provenance, _ = authority.desired.apply_session_lifecycle(request)
+        provenance, _ = authority.desired.apply_harness_lifecycle(request)
+        assert authority.desired.confirm_harness_lifecycle(
+            request.attempt_token, provenance.resource_token,
+            HarnessLaunchSpec("codex", "worker", True),
+        )
         authority.journal.prepare_effect(
-            "operation-1", 0, "session.register", "forward",
+            "operation-1", 0, "harness.start", "forward",
             request.correlation_id, request.attempt_token,
         )
         authority.journal.complete_effect(
-            "operation-1", "session.register", "forward",
+            "operation-1", "harness.start", "forward",
             request.correlation_id, provenance=provenance,
         )
         assert not authority.journal.retire_shared_receipt(
-            "session", "operation-1", "session.register", "forward",
+            "harness", "operation-1", "harness.start", "forward",
             request.attempt_token, "wrong-token",
         )
         assert authority.desired.load().lifecycle_receipts
         assert authority.journal.retire_shared_receipt(
-            "session", "operation-1", "session.register", "forward",
+            "harness", "operation-1", "harness.start", "forward",
             request.attempt_token, provenance.resource_token,
         )
         assert not authority.desired.load().lifecycle_receipts

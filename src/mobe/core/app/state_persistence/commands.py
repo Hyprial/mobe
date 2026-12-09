@@ -10,8 +10,7 @@ from dataclasses import dataclass, fields, is_dataclass
 from enum import StrEnum
 from typing import Literal, get_args
 from mobe.core.runtime.agent.desired_state  import (
-    DesiredState, InteractiveSession,
-    PendingSessionAgentEffect,
+    DesiredState,
     ServiceGrantOrigin,
     ServiceRegistry,
 )
@@ -81,23 +80,10 @@ class ReadJournalQuery:
 
 
 @dataclass(frozen=True, slots=True)
-class NormalizeInteractiveSessions:
-    correlation_id: str
-    rewrites: tuple[tuple[str, str | None, str], ...]
-
-
-@dataclass(frozen=True, slots=True)
 class CompareAndSaveDesired:
     correlation_id: str
     expected_version: int
     desired: DesiredState
-
-
-@dataclass(frozen=True, slots=True)
-class ApplySessionLifecycle:
-    correlation_id: str
-    request: LifecycleMutationRequest
-    cost_origin: StateCostOrigin = StateCostOrigin.BACKGROUND
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,45 +118,6 @@ class ConfirmDomainReceipt:
     domain: str
     attempt_token: str
     resource_token: str
-
-
-@dataclass(frozen=True, slots=True)
-class ClaimInteractiveSession:
-    correlation_id: str
-    session: InteractiveSession
-    effects: tuple[PendingSessionAgentEffect, ...] = ()
-    cost_origin: StateCostOrigin = StateCostOrigin.BACKGROUND
-
-
-@dataclass(frozen=True, slots=True)
-class ClaimInteractiveWithAgentEffects:
-    correlation_id: str
-    session: InteractiveSession
-    bind_effect: PendingSessionAgentEffect
-    cost_origin: StateCostOrigin = StateCostOrigin.BACKGROUND
-
-
-@dataclass(frozen=True, slots=True)
-class UnregisterInteractiveSession:
-    correlation_id: str
-    actor: str
-    session_ref: str | None = None
-    effects: tuple[PendingSessionAgentEffect, ...] = ()
-    cost_origin: StateCostOrigin = StateCostOrigin.BACKGROUND
-
-
-@dataclass(frozen=True, slots=True)
-class RecordSessionAgentEffects:
-    correlation_id: str
-    effects: tuple[PendingSessionAgentEffect, ...]
-    cost_origin: StateCostOrigin = StateCostOrigin.BACKGROUND
-
-
-@dataclass(frozen=True, slots=True)
-class CompleteSessionAgentEffect:
-    correlation_id: str
-    effect_id: str
-    cost_origin: StateCostOrigin = StateCostOrigin.BACKGROUND
 
 
 @dataclass(frozen=True, slots=True)
@@ -405,18 +352,11 @@ StateCommand = (
     ModelBindingCommand
     | ReadDesiredQuery
     | ReadJournalQuery
-    | NormalizeInteractiveSessions
     | CompareAndSaveDesired
-    | ApplySessionLifecycle
     | ApplyHarnessLifecycle
     | RecordHarnessRestoreSettlement
     | RetireDomainReceipt
     | ConfirmDomainReceipt
-    | ClaimInteractiveSession
-    | ClaimInteractiveWithAgentEffects
-    | UnregisterInteractiveSession
-    | RecordSessionAgentEffects
-    | CompleteSessionAgentEffect
     | ConfirmHarnessLifecycle
     | ConfirmMemberHandover
     | CompleteHarnessLifecycle

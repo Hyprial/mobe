@@ -1,0 +1,149 @@
+"""DesiredStateStore registration cluster: adapters, harness session refs, mailbox role and Zenoh endpoints.
+
+S9 layer F3 (2026-12-09) deleted ``sessions.py`` with the interactive session
+claims and pending session-agent effects; the registrations that lived beside
+them moved here unchanged.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import replace
+
+from mobe.kernel import DesiredStateError, HarnessLaunchSpec
+from mobe.core.edge.adapters.platform.interface import AdapterSpec, DEFAULT_ADAPTER_PROVIDER
+from mobe.core.runtime.agent.desired_state.documents import DesiredState, ZenohEndpoints
+
+
+class _DesiredStateRegistrationsMixin:
+    """DesiredStateStore cluster; the composing class owns the state."""
+
+    def set_adapter(self, name: str, active: bool) -> DesiredState:
+        with self._lock:
+            state = self.load()
+            adapters = {item.name: item for item in state.adapters}
+            if active:
+                adapters.setdefault(name, AdapterSpec(DEFAULT_ADAPTER_PROVIDER, name))
+            else:
+                adapters.pop(name, None)
+            updated = replace(state, adapters=tuple(adapters.values()))
+            self.save(updated)
+            return updated
+
+    def remove_adapter_registration(
+        self,
+        name: str,
+        *,
+        expected_spec: AdapterSpec | None,
+    ) -> DesiredState:
+        """Remove one adapter's desired rows behind an exact compare fence."""
+
+        with self._lock:
+            state = self.load()
+            current_spec = next((item for item in state.adapters if item.name == name), None)
+            if current_spec != expected_spec:
+                raise DesiredStateError(
+                    f"adapter {name!r} registry changed during removal"
+                )
+            adapters = tuple(item for item in state.adapters if item.name != name)
+            if adapters == state.adapters:
+                return state
+            updated = replace(state, adapters=adapters)
+            self.save(updated)
+            return updated
+
+    def restore_adapter_registration(
+        self,
+        name: str,
+        *,
+        spec: AdapterSpec | None,
+    ) -> DesiredState:
+        """Rollback one removal without overwriting a concurrent replacement."""
+
+        with self._lock:
+            state = self.load()
+            current_spec = next((item for item in state.adapters if item.name == name), None)
+            if current_spec == spec:
+                return state
+            if current_spec is not None:
+                raise DesiredStateError(
+                    f"adapter {name!r} registry replacement blocks rollback"
+                )
+            adapters = list(state.adapters)
+            if spec is not None:
+                if spec.name != name:
+                    raise DesiredStateError("adapter registration name mismatch")
+                adapters.append(spec)
+            updated = replace(
+                state,
+                adapters=tuple(sorted(adapters, key=lambda item: item.name)),
+            )
+            self.save(updated)
+            return updated
+
+    def sync_harness_session_refs(
+        self, refs: Mapping[tuple[str, str, str], str]
+    ) -> DesiredState:
+        """Persist runtime-learned session refs, touching nothing else.
+
+        Managed harnesses learn their native session/thread id only once the
+        connector is up (a Codex thread id after ``thread/start``, a pi
+        session id minted at launch, a Claude session id after connect).
+        Writing the ref back is what lets a daemon restart resume the
+        conversation instead of cold-starting every worker.
+
+        This is deliberately NOT ``upsert_harness``: it rewrites only the
+        ``sessionRef`` key of harnesses still present in desired state, so a
+        concurrent operator edit (args/cwd via ``lifecycle.start``, which
+        replaces the whole spec and thereby clears the ref) can never be
+        clobbered by a stale runtime observation.  Harnesses absent from
+        desired state are ignored -- a removed worker keeps no residue.
+        """
+
+        with self._lock:
+            state = self.load()
+            changed = False
+            harnesses: list[HarnessLaunchSpec] = []
+            for spec in state.harnesses:
+                ref = refs.get((spec.harness, spec.name, spec.member or spec.name))
+                if spec.status != "stopped" and ref is not None and ref != spec.session_ref:
+                    spec = replace(spec, session_ref=ref)
+                    changed = True
+                harnesses.append(spec)
+            if not changed:
+                return state
+            updated = replace(state, harnesses=tuple(harnesses))
+            self.save(updated)
+            return updated
+
+    def set_mailbox_role(self, enabled: bool) -> DesiredState:
+        with self._lock:
+            state = self.load()
+            updated = replace(state, as_mailbox=enabled)
+            self.save(updated)
+            return updated
+
+    def update_zenoh_endpoints(
+        self,
+        *,
+        listen: tuple[str, ...] | None = None,
+        connect: tuple[str, ...] | None = None,
+    ) -> DesiredState:
+        """Persist explicit Zenoh endpoints; None leaves that side unchanged.
+
+        Pass an empty tuple to clear one side, for example after tearing down
+        a two-machine mesh or to fall back to per-launch environment
+        overrides only.
+        """
+
+        with self._lock:
+            state = self.load()
+            updated = replace(
+                state,
+                zenoh=ZenohEndpoints(
+                    listen=state.zenoh.listen if listen is None else listen,
+                    connect=state.zenoh.connect if connect is None else connect,
+                ),
+            )
+            self.save(updated)
+            return updated

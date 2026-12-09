@@ -162,7 +162,7 @@
     "mobe.kernel.impl.contracts.daemon.daemon_launch",
     "mobe.kernel.impl.contracts.ports"
   ],
-  "primedModuleCount": 456,
+  "primedModuleCount": 457,
   "primedModules": [
     "mobe",
     "mobe.biz",
@@ -453,6 +453,7 @@
     "mobe.core.edge",
     "mobe.core.edge.adapters",
     "mobe.core.edge.adapters.platform",
+    "mobe.core.edge.adapters.platform.interface",
     "mobe.core.edge.adapters.platform.rollback",
     "mobe.core.edge.adapters.platform.spec",
     "mobe.core.edge.adapters.platform.storage",
@@ -502,8 +503,8 @@
     "mobe.core.runtime.agent.desired_state.bindings.store",
     "mobe.core.runtime.agent.desired_state.bindings.transactions",
     "mobe.core.runtime.agent.desired_state.documents",
+    "mobe.core.runtime.agent.desired_state.registrations",
     "mobe.core.runtime.agent.desired_state.services",
-    "mobe.core.runtime.agent.desired_state.sessions",
     "mobe.core.runtime.agent.desired_state.settlements",
     "mobe.core.runtime.agent.desired_state.settlements.store",
     "mobe.core.runtime.agent.desired_state.sqlite",

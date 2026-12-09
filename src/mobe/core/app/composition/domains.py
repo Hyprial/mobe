@@ -2,6 +2,8 @@
 
 The SessionActor and its correlated event stream are deleted (S9 layer F,
 2026-12-09); the class keeps its name so composition and tests stay stable.
+Layer F3 also deleted the import of Agent records from pre-Agent interactive
+sessions: the interactive_sessions table is gone and S9 adds no migration.
 """
 
 from __future__ import annotations
@@ -45,43 +47,6 @@ from .views import (
 )
 
 
-def _import_legacy_session_agents(
-    registry: AgentRegistry, desired_state: DesiredStateStore
-) -> tuple[str, ...]:
-    """Materialize local Agent records missing from pre-Agent session state.
-
-    Before the Agent entity existed, ``session.register`` persisted only an
-    interactive session.  Big-bang SessionActor recovery correctly requires
-    every session to name a real local Agent, so a direct upgrade must bridge
-    that one historical shape before either actor starts.  Foreign canonical
-    URIs remain foreign and fail closed; existing records are never rewritten.
-    """
-
-    imported: list[str] = []
-    source_harness = {
-        "claude-channel": "claude",
-        "pi-extension": "pi",
-        "codex-app-server": "codex",
-    }
-    for session in desired_state.load().interactive_sessions:
-        actor = registry.local_actor(session.actor)
-        if actor is None or registry.exists(actor):
-            continue
-        runtime = (session.runtime or "").split("_", 1)[0]
-        preferred = (
-            runtime
-            if runtime in {"claude", "pi", "codex"}
-            else source_harness.get(session.source)
-        )
-        registry.create(
-            actor,
-            cwd=session.cwd,
-            preferred_harness=preferred,
-        )
-        imported.append(f"interactiveSession:{session.actor}")
-    return tuple(imported)
-
-
 def _is_agent_mutation(event: object) -> bool:
     if isinstance(event, LifecycleMutationCompleted):
         return isinstance(event.payload, AgentMutationCompleted)
@@ -117,8 +82,7 @@ class AgentSessionDomains:
             machine=node_id,
             mobe_home=mobe_home,
         )
-        imported_sessions = _import_legacy_session_agents(registry, desired_state)
-        self.imported_legacy = (*registry.imported_legacy, *imported_sessions)
+        self.imported_legacy = tuple(registry.imported_legacy)
         self._registry = registry
         self._domains_closed = False
         self._close_lock = threading.Lock()

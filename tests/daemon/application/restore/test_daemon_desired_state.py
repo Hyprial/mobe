@@ -13,7 +13,6 @@ from mobe.core.app import  (
     DesiredStateError,
     DesiredStateStore,
     HarnessLaunchSpec,
-    InteractiveSession,
 )
 
 
@@ -144,101 +143,39 @@ def test_unknown_or_malformed_desired_state_fails_loudly(tmp_path: Path) -> None
         DesiredStateStore(legacy_path).load()
 
 
-def test_mailbox_role_and_interactive_registry_round_trip(tmp_path: Path) -> None:
+def test_mailbox_role_round_trips_and_the_retired_session_key_stays_empty(
+    tmp_path: Path,
+) -> None:
+    """S9 layer F3 deleted ``InteractiveSession`` and its registry.
+
+    The interactive registry round-trip and channel telemetry shape tests
+    went with the type. The ``interactiveSessions`` document key stays: it
+    must still be an array on read, its items are ignored, and it is written
+    empty.
+    """
     store = DesiredStateStore(tmp_path / "desired-state.json")
     store.set_mailbox_role(True)
-    expected = InteractiveSession(
-        actor="agent:allen:mac:coordinator",
-        cwd="/workspace/hq",
-        command=("codex", "--profile", "coordinator"),
-        source="self:codex-tui",
-    )
-
-    store.register_interactive(expected)
-    store.register_interactive(expected)
 
     reloaded = store.load()
     assert reloaded.as_mailbox is True
-    assert reloaded.interactive_sessions == (expected,)
     assert reloaded.harnesses == ()
+    document = reloaded.to_json()
+    assert document["interactiveSessions"] == []
 
-
-def test_interactive_channel_telemetry_round_trips_without_schema_bump(
-    tmp_path: Path,
-) -> None:
-    store = DesiredStateStore(tmp_path / "desired-state.json")
-    current = InteractiveSession(
-        actor="agent:owner:node:coordinator",
-        cwd="/workspace/hq",
-        command=("claude",),
-        source="claude-channel",
-        session_ref="session-current",
-        runtime="claude_interactive",
-        channel_confirmed=True,
-        channel_build_version="0.4.1.dev0",
-        channel_protocol_version=1,
-        owner_fence=True,
-    )
-
-    store.register_interactive(current)
-
-    assert store.load().interactive_sessions == (current,)
-    document = store.load().to_json()
-    assert document["schemaVersion"] == 3
-    assert document["interactiveSessions"][0] == {
-        "actor": current.actor,
-        "cwd": current.cwd,
-        "command": ["claude"],
-        "source": "claude-channel",
-        "sessionRef": "session-current",
-        "runtime": "claude_interactive",
-        "channelConfirmed": True,
-        "channelBuildVersion": "0.4.1.dev0",
-        "channelProtocolVersion": 1,
-        "ownerFence": True,
-    }
-
-
-def test_legacy_interactive_channel_without_telemetry_remains_readable() -> None:
-    legacy = InteractiveSession.from_json(
+    legacy = dict(document)
+    legacy["interactiveSessions"] = [
         {
-            "actor": "legacy-coordinator",
+            "actor": "agent:owner:node:coordinator",
             "cwd": "/workspace/hq",
             "command": ["claude"],
             "source": "claude-channel",
-            "runtime": "claude_interactive",
-            "channelConfirmed": True,
-        },
-        "interactiveSessions[0]",
-    )
-
-    assert legacy.channel_build_version is None
-    assert legacy.channel_protocol_version is None
-    assert legacy.owner_fence is None
-
-
-@pytest.mark.parametrize(
-    "field,value,match",
-    [
-        ("channelBuildVersion", "secret value with spaces", "safe package-version"),
-        ("channelProtocolVersion", True, "positive integer"),
-        ("ownerFence", "yes", "boolean"),
-        ("channelLeaseDigest", "not-a-digest", "SHA-256 digest"),
-    ],
-)
-def test_interactive_channel_telemetry_rejects_unsafe_shapes(
-    field: str, value: object, match: str
-) -> None:
-    record: dict[str, object] = {
-        "actor": "coordinator",
-        "cwd": "/workspace/hq",
-        "command": ["claude"],
-        "source": "claude-channel",
-        field: value,
-    }
-
-    with pytest.raises(DesiredStateError, match=match):
-        InteractiveSession.from_json(record, "interactiveSessions[0]")
+            "channelBuildVersion": "secret value with spaces",
+        }
+    ]
+    assert DesiredState.from_json(legacy).to_json() == document
+    legacy["interactiveSessions"] = {}
+    with pytest.raises(DesiredStateError, match="interactiveSessions arrays"):
+        DesiredState.from_json(legacy)
 
 
 def test_member_launches_persist_and_stopped_members_are_excluded_from_restore(

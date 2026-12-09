@@ -883,24 +883,4 @@ class AgentActor(_AgentReadQueriesMixin):
                 runtime="headless" if getattr(spec, "headless", True) else RUNTIME_INTERACTIVE,
                 session_id=getattr(spec, "session_ref", None),
             )
-        sessions = getattr(state, "interactive_sessions", ())
-        for session in sessions:
-            agent = self._registry.get(str(getattr(session, "actor", "")))
-            if agent is None:
-                continue
-            runtime = str(getattr(session, "runtime", "") or "")
-            source = str(getattr(session, "source", "") or "")
-            harness = (
-                runtime.split("_", 1)[0]
-                if runtime
-                else source.split("-", 1)[0]
-                if source
-                else "claude"
-            )
-            self._liveness.bind(
-                agent.uri,
-                harness=harness,
-                runtime=RUNTIME_INTERACTIVE,
-                session_id=getattr(session, "session_ref", None),
-            )
 AgentRegistryActor = AgentActor
