@@ -47,7 +47,8 @@ def member_start_gate(app, member):
         return gate
 
 
-def start_member(app, agent, launch, create, spec, *, retained, exclude_stored_pi_approval):
+def start_member(app, agent, launch, create, spec, *, retained, exclude_stored_pi_approval,
+                 trusted_message_origin=None):
     key = MemberLaunchKey(spec.member or spec.name, spec.harness)
     before = app.desired_state.load()
     try:
@@ -59,7 +60,8 @@ def start_member(app, agent, launch, create, spec, *, retained, exclude_stored_p
                     if agent is not None and row.name == agent.actor and (row.member or row.name) == key.member
                     and row.harness != key.harness)
     result = _start_claimed_member(app, agent, launch, create, spec, sources=sources,
-                                   retained=retained, exclude_stored_pi_approval=exclude_stored_pi_approval)
+                                   retained=retained, exclude_stored_pi_approval=exclude_stored_pi_approval,
+                                   trusted_message_origin=trusted_message_origin)
     if sources and result['running']:
         _retire_superseded_harnesses(app, sources, agent)
     return result
@@ -84,7 +86,8 @@ def _retire_superseded_harnesses(app, sources, agent):
         app._run_lifecycle_operation(LifecycleOperation.deactivate(f"member-handover:{uuid4().hex}", target))
 
 
-def _start_claimed_member(app, agent, launch, create, spec, *, sources, retained, exclude_stored_pi_approval):
+def _start_claimed_member(app, agent, launch, create, spec, *, sources, retained, exclude_stored_pi_approval,
+                          trusted_message_origin=None):
     from mobe.core.edge.api import invoke_registered_request
     from . import _with_harness
 
@@ -97,7 +100,8 @@ def _start_claimed_member(app, agent, launch, create, spec, *, sources, retained
         create["includeResumeSnapshot"] = True
     try:
         if spec.session_ref is None:
-            created = invoke_registered_request(app, "agent.create", create)
+            created = invoke_registered_request(app, "agent.create", create,
+                                                trusted_message_origin=trusted_message_origin)
         else:
             created = app._handle_agent(
                 "agent.create", create, resume_token=agent.entity_token

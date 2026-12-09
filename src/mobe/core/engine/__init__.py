@@ -1,4 +1,9 @@
-"""Actor engine public exports."""
+"""Actor engine public exports.
+
+Decision (provider retirement, 2026-12-09): the session-file lookups that
+the app resume pre-check needs are exported here, so the app reaches them
+through the engine face instead of the transfer implementation module.
+"""
 
 from typing import TYPE_CHECKING
 
@@ -19,6 +24,11 @@ if TYPE_CHECKING:
     from mobe.core.engine.policies import PROCESS_LIFECYCLE as PROCESS_LIFECYCLE
     from mobe.core.engine.policies import STATE_AUTHORITY as STATE_AUTHORITY
     from mobe.core.engine.policies import SupervisionPolicy as SupervisionPolicy
+    from mobe.core.engine.transfer.archive.session_files import SessionFileError as SessionFileError
+    from mobe.core.engine.transfer.archive.session_files import SessionFileNotFound as SessionFileNotFound
+    from mobe.core.engine.transfer.archive.session_files import locate_session_file as locate_session_file
+    from mobe.core.engine.transfer.archive.session_files import pi_session_file as pi_session_file
+    from mobe.core.engine.transfer.archive.session_files import pi_session_file_in_dir as pi_session_file_in_dir
 
 _EXPORTS = {
     'ActorAdmissionError': ('mobe.core.engine.contracts', 'ActorAdmissionError'),
@@ -37,6 +47,11 @@ _EXPORTS = {
     'PROCESS_LIFECYCLE': ('mobe.core.engine.policies', 'PROCESS_LIFECYCLE'),
     'STATE_AUTHORITY': ('mobe.core.engine.policies', 'STATE_AUTHORITY'),
     'SupervisionPolicy': ('mobe.core.engine.policies', 'SupervisionPolicy'),
+    'SessionFileError': ('mobe.core.engine.transfer.archive.session_files', 'SessionFileError'),
+    'SessionFileNotFound': ('mobe.core.engine.transfer.archive.session_files', 'SessionFileNotFound'),
+    'locate_session_file': ('mobe.core.engine.transfer.archive.session_files', 'locate_session_file'),
+    'pi_session_file': ('mobe.core.engine.transfer.archive.session_files', 'pi_session_file'),
+    'pi_session_file_in_dir': ('mobe.core.engine.transfer.archive.session_files', 'pi_session_file_in_dir'),
 }
 
 __all__ = [
@@ -56,6 +71,11 @@ __all__ = [
     "DrainReport",
     "ExpectedActorError",
     "SupervisionPolicy",
+    "SessionFileError",
+    "SessionFileNotFound",
+    "locate_session_file",
+    "pi_session_file",
+    "pi_session_file_in_dir",
 ]
 
 

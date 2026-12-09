@@ -5,6 +5,9 @@ and a seed that cannot happen (no cell runtime here) is logged while the
 start proceeds with the document as it is.  The launch (lifecycle or a
 restore of the desired-state spec) reads the member's rules from the
 document, seeded or owner-edited.
+
+A fresh start creates its agent, so it names the logical model the new
+harness member is bound to (design 2026-12-08 §3.2 item 8).
 """
 
 from __future__ import annotations
@@ -29,11 +32,20 @@ from tests.identity.agents.registry.entity.support import (
     _close_test_applications as _close_test_applications,
     application,
 )
+from tests.support.model_binding import TEST_MODEL, create_bound, install_gateway
 
 
 @pytest.fixture
 def app(tmp_path: Path) -> Iterator[DaemonApplication]:
     yield application(tmp_path)
+
+
+def _start_fresh(app: DaemonApplication) -> Any:
+    install_gateway(app)
+    return app.handle("agent.start", {
+        "name": "foo", "harness": "claude",
+        "modelConfiguration": {"harness": "claude", "mode": "headless", "model": TEST_MODEL},
+    }, _trusted_message_origin="ipc")
 
 
 def test_lifecycle_start_seeds_before_the_launch(
@@ -56,7 +68,7 @@ def test_lifecycle_start_seeds_before_the_launch(
         return original_start(spec)
 
     monkeypatch.setattr(app._harnesses, "start", start)
-    started = app.handle("agent.start", {"name": "foo", "harness": "claude"})
+    started = _start_fresh(app)
 
     assert started["ok"] is True
     assert order[0] == ("seed", ("foo", "claude", True))
@@ -75,7 +87,7 @@ def test_a_fresh_claude_start_and_its_restore_read_the_seeded_document(
         app._harnesses, "start", lambda spec: launched.append(spec) or original_start(spec)
     )
 
-    assert app.handle("agent.start", {"name": "foo", "harness": "claude"})["ok"] is True
+    assert _start_fresh(app)["ok"] is True
 
     allow, deny = load_worker_channel_template("managed-worker").member_rules()
     expected = {"allowedTools": list(allow), "disallowedTools": list(deny)}
@@ -92,14 +104,13 @@ def test_lifecycle_start_and_restore_apply_a_document_deny(
     import shutil
 
     monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
-    assert app.handle("agent.create", {"name": "foo"})["ok"] is True
-    agent = app.agents.get("foo")
+    agent = create_bound(app, "foo", harness="claude")
     runtime = cell_runtime(app)
     assert runtime is not None and agent is not None
     cell = runtime.lookup(agent.cell_id)
     assert cell is not None
     members = cell.param("cell.members") or {}
-    members[agent.uri] = {**members.get(agent.uri, {}), "deny": ["Bash(mobe agent stop:*)"]}
+    members[agent.uri] = {**members.get(agent.uri, {}), "allow": [], "deny": ["Bash(mobe agent stop:*)"]}
     current = {key: cell.param(key) for key in cell.params}
     runtime.update(
         cell.cell_id, params={**current, "cell.members": members}, expect_revision=cell.revision
@@ -131,6 +142,7 @@ def test_a_failed_seed_never_blocks_the_start(
         original_log(level, component, event, **fields)
 
     monkeypatch.setattr(app, "_log", log)
+    create_bound(app, "foo", harness="claude")
     monkeypatch.setattr(cells_wiring, "cell_runtime", lambda _app: None)
     launched: list[str] = []
     original_start = app._harnesses.start

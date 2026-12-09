@@ -144,7 +144,7 @@ def require_resumable_session(
     for pi this file check is the gate that holds.
     """
 
-    from mobe.core.engine.transfer.archive.session_files import (
+    from mobe.core.engine import (
         SessionFileError,
         SessionFileNotFound,
         locate_session_file,

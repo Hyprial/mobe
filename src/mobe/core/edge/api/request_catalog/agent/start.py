@@ -76,6 +76,7 @@ from mobe.kernel import (
 
 from .lifecycle import (
     AGENT_START,
+    MODEL_SELECTION,
     _CREATE_ERRORS,
     _HANDOVER,
     _STOP_ERRORS,
@@ -95,6 +96,7 @@ _START_PARAMS = {
         },
         "mode": {"type": "string", "enum": ["headless", "interactive"], "default": "headless"},
         "member": _STRING,
+        "modelConfiguration": MODEL_SELECTION,
         "sessionRef": _STRING,
         "args": {"type": "array", "items": {"type": "string"}},
         "effort": _STRING,
@@ -459,9 +461,14 @@ def agent_start(
     *,
     trusted_message_origin: str | None = None,
 ) -> Any:
+    from . import lifecycle
     from .entity import call_with_legacy_agent_errors
 
-    return call_with_legacy_agent_errors(lambda: app._ipc_agent_start(dict(params)))
+    lifecycle.require_model_selection(
+        params, creating=params.get("sessionRef") is None and app.agents.get(params["name"]) is None,
+        mode=params.get("mode", "headless"),
+    )
+    return call_with_legacy_agent_errors(lambda: app._ipc_agent_start(dict(params), trusted_message_origin=trusted_message_origin))
 
 
 def _start_param_error(error: Any, params: Mapping[str, Any]) -> str:

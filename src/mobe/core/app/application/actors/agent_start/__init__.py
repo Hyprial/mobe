@@ -105,7 +105,7 @@ class _AgentStartMixin:
 
         return start_viewer(self, params, terminal_ref, tty_fd, peer_pid)
 
-    def _ipc_agent_start(self, params) -> Any:
+    def _ipc_agent_start(self, params, *, trusted_message_origin=None) -> Any:
         confirm_deadline = time.monotonic() + LIFECYCLE_WAIT_MARGIN_SECONDS
         plain_name = _required_string(params.get("name"), "name")
         agent = self.agents.get(plain_name)
@@ -113,10 +113,12 @@ class _AgentStartMixin:
         requested_member = _optional_string_param(params.get("member"), "member")
         with member_start_gate(self, requested_member or name):
             return self._start_agent_member(
-                params, name, requested_member, confirm_deadline=confirm_deadline
+                params, name, requested_member, confirm_deadline=confirm_deadline,
+                trusted_message_origin=trusted_message_origin,
             )
 
-    def _start_agent_member(self, params, name, requested_member, *, confirm_deadline=None):
+    def _start_agent_member(self, params, name, requested_member, *, confirm_deadline=None,
+                            trusted_message_origin=None):
         agent = self.agents.get(name)
         requested_harness = _optional_string_param(params.get("harness"), "harness")
         requested_provider = _optional_string_param(params.get("provider"), "provider")
@@ -252,6 +254,8 @@ class _AgentStartMixin:
             "cwd": str(cwd),
             "member": requested_member or name,
         }
+        if agent is None and params.get("modelConfiguration") is not None:
+            create_params["modelConfiguration"] = dict(params["modelConfiguration"])
         if binding is None and requested_provider is not None and harness != "jev":
             create_params["provider"] = requested_provider
         if binding is None and requested_model is not None and harness != "jev":
@@ -298,7 +302,8 @@ class _AgentStartMixin:
             launch["sessionRef"] = session_ref
         return start_member(self, agent, launch, create_params,
                             replace(selected, cwd=str(cwd), args=tuple(args), session_ref=session_ref),
-                            retained=retained, exclude_stored_pi_approval=exclude_stored_pi_approval)
+                            retained=retained, exclude_stored_pi_approval=exclude_stored_pi_approval,
+                            trusted_message_origin=trusted_message_origin)
 
 
 __all__ = ["_AgentStartMixin"]

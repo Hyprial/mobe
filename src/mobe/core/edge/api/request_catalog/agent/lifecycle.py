@@ -179,6 +179,19 @@ Decision record (implBc round 2, 2026-11-02; revBc REJECT @ a598bd911a)
   provider-name string).  ``capabilities`` and ``harnessArgs`` are declared in
   the create params with their real shapes; the open ``additionalProperties``
   allowance stays only for genuinely unknown legacy extension keys.
+
+Decision record (provider retirement, design 2026-12-08 §3.2 item 8)
+- A request that creates an agent with a harness names its logical model:
+  ``require_model_selection`` refuses a missing ``modelConfiguration`` or one
+  naming another harness with INVALID_ARGUMENT before the agent exists.
+  ``agent.create`` (unless it reuses an existing agent) and ``agent.start``
+  creating its agent call this one function; start also matches the mode.
+  A resume never creates, so a missing agent still answers AGENT_NOT_FOUND;
+  an adapter harness keeps its USE_ADAPTER_COMMAND guidance (coordinator
+  ruling, 2026-12-09).
+- ``member`` passes through to ``agent.model.configure``; the start's inner
+  create carries the caller's message origin so configure authorizes the
+  same caller.
 """
 
 from __future__ import annotations
@@ -215,6 +228,26 @@ _COMPAT_VALUE = {
         "requiredness and validation order; this declaration must not pre-empt it."
     ),
     "type": ["string", "number", "boolean", "null", "array", "object"],
+}
+
+MODEL_SELECTION = {
+    "type": "object",
+    "properties": {
+        "model": _MODEL_ID,
+        "harness": {"enum": ["pi", "claude", "codex"]},
+        "mode": {"enum": ["headless", "interactive"]},
+        "operationId": _STRING,
+    },
+    "required": ["model", "harness", "mode"],
+    "additionalProperties": False,
+    "description": (
+        "Logical model selection for the harness member. A request that "
+        "creates the agent with a harness must carry it, naming the same "
+        "harness; otherwise it is refused with INVALID_ARGUMENT before the "
+        "agent exists. Creation keeps the agent identity when the "
+        "configuration cannot be completed, and the member does not start "
+        "until its binding is complete."
+    ),
 }
 
 _CREATE_PARAMS = {
@@ -298,28 +331,34 @@ _CREATE_PARAMS = {
                 "handler normalizes the value domain."
             ),
         },
-        "modelConfiguration": {
-            "type": "object",
-            "properties": {
-                "model": _MODEL_ID,
-                "harness": {"enum": ["pi", "claude", "codex"]},
-                "mode": {"enum": ["headless", "interactive"]},
-                "operationId": _STRING,
-            },
-            "required": ["model", "harness", "mode"],
-            "additionalProperties": False,
+        "member": {
+            **_STRING,
             "description": (
-                "Optional logical model selection. Creation keeps the agent "
-                "identity when this configuration cannot be completed. The "
-                "current S2 runtime admits pi/headless; other declared "
-                "combinations return a failed partial result until their "
-                "runtime support is delivered."
+                "Harness member the modelConfiguration binds; omitted or the "
+                "agent name binds the default member."
             ),
         },
+        "modelConfiguration": MODEL_SELECTION,
     },
     "required": ["name"],
     "additionalProperties": _COMPAT_VALUE,
 }
+
+
+def require_model_selection(params: Mapping[str, Any], *, creating: bool, mode: str | None = None) -> None:
+    """Refuse a harness member that a creating request would leave without a logical model."""
+    from mobe.core.edge.adapters.platform import is_adapter_provider
+
+    harness = params.get("harness")
+    selection = params.get("modelConfiguration")
+    if not creating or not (isinstance(harness, str) and harness) or is_adapter_provider(harness):
+        return
+    if selection is None:
+        raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "a new agent with a harness needs modelConfiguration")
+    if selection.get("harness") != harness:
+        raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "modelConfiguration.harness must equal harness")
+    if mode is not None and selection.get("mode") != mode:
+        raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "modelConfiguration.mode must equal mode")
 
 _HANDOVER = {
     "type": "object",
@@ -762,6 +801,8 @@ def agent_create(
 ) -> Any:
     from .entity import call_with_legacy_agent_errors
 
+    reusing = params.get("existing") == "reuse" and app.agents.get(params["name"]) is not None
+    require_model_selection(params, creating=not reusing)
     result = call_with_legacy_agent_errors(
         lambda: app._handle_agent_create_with_default(dict(params))
     )
@@ -821,7 +862,9 @@ def _configure_created_agent(
     }
     try:
         agent = app.agents.require(params["name"])
-        state = app.desired_state.model_binding_store.status(agent.agent_id, agent.uri)
+        member = params.get("member")
+        target = {"name": params["name"], **({} if member in (None, params["name"]) else {"member": member})}
+        state = app.desired_state.model_binding_store.status(agent.agent_id, target.get("member", agent.uri))
         existing = next(
             (row for row in state.operations if row.operation_id == operation_id),
             None,
@@ -847,7 +890,7 @@ def _configure_created_agent(
             app,
             "agent.model.configure",
             {
-                "name": params["name"],
+                **target,
                 "operationId": operation_id,
                 "expectedBindingRevision": expected_binding,
                 "expectedCellRevision": expected_cell,

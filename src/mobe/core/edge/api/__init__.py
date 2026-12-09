@@ -53,8 +53,8 @@ def invoke_member_report(reports, method, params, *, require_handshake=False):
     return REPORT_REGISTRY.invoke(reports, method, params, trusted_message_origin="member-relay")
 
 
-def invoke_registered_request(app, method, params):
+def invoke_registered_request(app, method, params, *, trusted_message_origin=None):
     """Invoke a registered daemon request with the catalog's validation."""
     from .request_catalog import METHOD_REGISTRY
 
-    return METHOD_REGISTRY.invoke(app, method, params)
+    return METHOD_REGISTRY.invoke(app, method, params, trusted_message_origin=trusted_message_origin)
