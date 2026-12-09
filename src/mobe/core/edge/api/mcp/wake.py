@@ -9,7 +9,6 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Literal, Protocol, runtime_checkable
 
-from mobe.core.runtime.agent.desired_state import DesiredState, InteractiveSession
 from mobe.kernel import Logger
 
 
@@ -60,9 +59,16 @@ class WakeOutcome:
     detail: str | None = None
 
 
-@runtime_checkable
-class InteractiveSessionStore(Protocol):
-    def load(self) -> DesiredState: ...
+@dataclass(frozen=True, slots=True)
+class WakeTarget:
+    """Where one actor's formal wake lands: its harness cwd and command.
+
+    The caller owns the actor-to-target mapping; the coordinator reads it at
+    dispatch time, so an actor without a target is reported OFFLINE.
+    """
+
+    cwd: str
+    command: tuple[str, ...]
 
 
 @runtime_checkable
@@ -122,7 +128,7 @@ class WakeCoordinator:
 
     def __init__(
         self,
-        sessions: InteractiveSessionStore,
+        targets: Mapping[str, WakeTarget],
         driver: WakeDriver,
         *,
         logger: Logger | None = None,
@@ -133,7 +139,7 @@ class WakeCoordinator:
     ) -> None:
         if read_retry_delay <= 0:
             raise ValueError("read_retry_delay must be positive")
-        self._sessions = sessions
+        self._targets = targets
         self._driver = driver
         self._logger = logger
         self._clock = clock
@@ -466,9 +472,6 @@ class WakeCoordinator:
 
     async def dispatch_due(self) -> list[WakeOutcome]:
         now = self._clock()
-        sessions = {
-            item.actor: item for item in self._sessions.load().interactive_sessions
-        }
         outcomes: list[WakeOutcome] = []
         # Visit each actor once. A busy actor therefore consumes one scheduling
         # slot, regardless of how many deliveries it has accumulated.
@@ -497,8 +500,8 @@ class WakeCoordinator:
             )
             item = queue[due_index]
             del queue[due_index]
-            session = sessions.get(item.actor)
-            if session is None:
+            target = self._targets.get(item.actor)
+            if target is None:
                 attempt = WakeAttempt(
                     WakeStatus.OFFLINE, "actor has no interactive session registration"
                 )
@@ -506,7 +509,7 @@ class WakeCoordinator:
                 attempt = await self._driver.wake(
                     _formal_command(
                         item,
-                        session,
+                        target,
                         unread_batch_size=unread_batch_size,
                     )
                 )
@@ -676,7 +679,7 @@ def _signalled_batch_unconsumed(
 
 def _formal_command(
     item: _QueuedWake,
-    session: InteractiveSession,
+    target: WakeTarget,
     *,
     unread_batch_size: int,
 ) -> WakeCommand:
@@ -686,8 +689,8 @@ def _formal_command(
             kind="formal",
             actor=item.actor,
             delivery_id=item.batch.cursor,
-            cwd=session.cwd,
-            command=session.command,
+            cwd=target.cwd,
+            command=target.command,
             prompt=item.batch.text,
             origin=item.origin,
         )
@@ -709,8 +712,8 @@ def _formal_command(
         kind="formal",
         actor=item.actor,
         delivery_id=item.delivery_id,
-        cwd=session.cwd,
-        command=session.command,
+        cwd=target.cwd,
+        command=target.command,
         prompt=prompt,
         origin=item.origin,
     )

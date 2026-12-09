@@ -20,6 +20,12 @@ Before ``StateDatabase`` retried a transient lock, the daemon answered
 reservation now has its own bounded completion contract: the caller receives
 ``SUBMIT_OUTCOME_UNKNOWN`` with the stable operation ID while the accepted
 reservation keeps its original custody and completes after the lock clears.
+
+Decision (S9 layer C/E, 2026-12-09): ``lifecycle.start`` is deleted, so the
+start goes through ``agent.start``; the sleeping worker double is the ``pi``
+binary on the daemon's PATH (``IsolatedHarness.pin_harness``).  The cwd is a
+``workspace`` beside the daemon home: ``agent.start`` refuses a cwd that
+contains the agent's config root.
 """
 
 from __future__ import annotations
@@ -61,6 +67,7 @@ def harness() -> Iterator[IsolatedHarness]:
     root = Path(tempfile.mkdtemp(dir=mobe_test_tmp_root(), prefix="mobe-dblock-"))
     value = IsolatedHarness(root)
     value.write_owner(OWNER)
+    value.pin_harness("pi", [sys.executable, "-c", "import time; time.sleep(10)"])
     value.start_daemon()
     try:
         yield value
@@ -73,7 +80,7 @@ def harness() -> Iterator[IsolatedHarness]:
         shutil.rmtree(root, ignore_errors=True)
 
 
-def test_lifecycle_start_survives_a_writer_past_the_busy_timeout(
+def test_agent_start_survives_a_writer_past_the_busy_timeout(
     harness: IsolatedHarness,
 ) -> None:
     harness.ipc("agent.create", {"name": "sender"})
@@ -94,18 +101,14 @@ def test_lifecycle_start_survives_a_writer_past_the_busy_timeout(
         observed: dict[str, object] = {}
         finished = threading.Event()
 
+        workspace = harness.root / "workspace"
+        workspace.mkdir(mode=0o700)
+
         def start() -> None:
             try:
                 observed["value"] = harness.ipc(
-                    "lifecycle.start",
-                    {
-                        "provider": "pi",
-                        "name": WORKER,
-                        "headless": True,
-                        "command": [sys.executable, "-c", "import time; time.sleep(10)"],
-                        "cwd": str(harness.root),
-                        "args": [],
-                    },
+                    "agent.start",
+                    {"name": WORKER, "harness": "pi", "cwd": str(workspace)},
                 )
             except BaseException as error:  # noqa: BLE001 - surfaced below
                 observed["error"] = error

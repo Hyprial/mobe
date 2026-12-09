@@ -125,7 +125,10 @@ def test_execute_steps_match_actual_bootstrap_producer(tmp_path, monkeypatch):
 
     monkeypatch.setattr(join, "_join_attempt", attempt)
     service = object.__new__(OrgNetworkService)
+    from mobe.core.domain.cells.kinds.org.network.service import JoinTokenLedger
+
     service._home = tmp_path
+    service._join_tokens = JoinTokenLedger(tmp_path / "join-consumed.json")
     service._log = lambda *args, **kwargs: None
     service._redeem_tailnet = lambda parsed: None
     service._announce_tailnet = lambda space: None

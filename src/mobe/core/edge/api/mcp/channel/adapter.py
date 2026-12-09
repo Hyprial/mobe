@@ -1,4 +1,11 @@
-"""ClaudeChannelAdapter: per-session daemon adapter for the channel edge."""
+"""ClaudeChannelAdapter: per-session daemon adapter for the channel edge.
+
+Member turn reports go to the launch-owned member relay, everything else to
+the daemon. ``_call`` picks the transport with a table lookup, as dev does:
+the method-registration gate reads any comparison on ``method`` under
+``src/mobe/core`` as daemon router dispatch, and these client-side relay
+names are not daemon registry methods.
+"""
 from __future__ import annotations
 
 import json
@@ -47,9 +54,6 @@ from mobe.core.edge.api.mcp.api  import (
 )
 from mobe.core.edge.api.mcp.channel.member import MemberReportClient
 from mobe.core.edge.api.mcp.channel.ownership import _DAEMON_CONTACT_ERRORS
-from mobe.core.edge.api.mcp.channel.ownership import (
-    _read_process_identity as process_birth_identity,
-)
 from mobe.core.edge.api.mcp.proxy  import StatelessDaemonProxy
 from mobe.core.edge.api.mcp.wake  import WakeCoordinator
 
@@ -59,11 +63,10 @@ from mobe.core.edge.api.mcp.channel.notifier import (
 
 _logger = logging.getLogger(__name__)
 
-_MEMBER_TURN_REPORTS = {
-    "session.turn.started": "agent.member.turn.started",
-    "session.turn.ended": "agent.member.turn.ended",
-    "session.turn.refresh": "agent.member.turn.refresh",
-}
+_TURN_STARTED = "agent.member.turn.started"
+_TURN_ENDED = "agent.member.turn.ended"
+_TURN_REFRESH = "agent.member.turn.refresh"
+_MEMBER_TURN_REPORTS = {name: name for name in (_TURN_STARTED, _TURN_ENDED, _TURN_REFRESH)}
 
 #: Deterministic refusals of the current-run refresh: retrying cannot help in
 #: this daemon generation, so the obligation is dropped instead of looping.
@@ -155,9 +158,7 @@ class ClaudeChannelAdapter:
         session_ref: str,
         cwd: str,
         command: tuple[str, ...],
-        owner_fence: bool = False,
-        lease_token: str | None = None,
-        member_reports: MemberReportClient | None = None,
+        member_reports: MemberReportClient,
         turn_signal_dir: Path | None = None,
         poll_interval_ms: int = 500,
         heartbeat_interval_ms: int = int(CHANNEL_HEARTBEAT_INTERVAL_SECONDS * 1000),
@@ -166,15 +167,15 @@ class ClaudeChannelAdapter:
             raise ValueError(
                 "channel adapter requires actor, session_ref, cwd and command"
             )
+        if member_reports is None:
+            raise ValueError("channel adapter requires a member report client")
         self.proxy = proxy
         self.coordinator = coordinator
         self.actor = actor
         self.session_ref = session_ref
         self.cwd = cwd
         self.command = command
-        self.owner_fence = owner_fence
         self.member_reports = member_reports
-        self._lease_token = None if member_reports else lease_token or secrets.token_urlsafe(32)
         self._message_deliveries: dict[str, str] = {}
         #: cursor -> ordered member ids of the snapshot that cursor froze.
         self._batch_members: dict[str, tuple[str, ...]] = {}
@@ -235,7 +236,7 @@ class ClaudeChannelAdapter:
         return self._producer_epoch
 
     async def _request(self, action: Request) -> dict[str, Any]:
-        if self.member_reports is not None and isinstance(action, (Register, Refresh, Heartbeat)):
+        if isinstance(action, (Register, Refresh, Heartbeat)):
             answer = await self.member_reports.report(self, "agent.member.carrier.hello", {
                 "channelBuildVersion": __version__, "channelProtocolVersion": CHANNEL_PROTOCOL_VERSION,
                 "capabilities": self._turn_capabilities(),
@@ -246,16 +247,7 @@ class ClaudeChannelAdapter:
                 self._turn_refresh_owed |= answer["refreshRequired"] or isinstance(action, Refresh)
                 await self.service_turn_refresh()
             return answer
-        if isinstance(action, Register):
-            return await self._register()
-        if isinstance(action, Refresh):
-            answer = await self._call("session.refresh", {"channelLeaseToken": self._lease_token}, mutation=False)
-            self._confirm_turn_refresh_epoch(answer)
-            await self.refresh_turns()
-            return answer
-        if isinstance(action, Heartbeat):
-            answer = await self._call("session.heartbeat", {"channelLeaseToken": self._lease_token}, mutation=False)
-        elif isinstance(action, ListInbox):
+        if isinstance(action, ListInbox):
             self._tracked_before_list = self.coordinator.pending_deliveries(self.actor)
             answer = await self._call("message.pending.list", {}, mutation=False)
         else:
@@ -269,47 +261,13 @@ class ClaudeChannelAdapter:
         await self.service_turn_refresh()
         return answer
 
-    async def _register(self) -> dict[str, Any]:
-        harness_pid = os.getppid()
-        harness_identity = process_birth_identity(harness_pid)
-        answer = await self._call(
-            "session.register",
-            {
-                "cwd": self.cwd,
-                "command": list(self.command),
-                "source": "claude-channel",
-                "runtime": RuntimeKind.CLAUDE_INTERACTIVE,
-                "channelConfirmed": True,
-                "channelBuildVersion": __version__,
-                "channelProtocolVersion": CHANNEL_PROTOCOL_VERSION,
-                "turnReporting": True,
-                "ownerFence": self.owner_fence,
-                "channelLeaseToken": self._lease_token,
-                **(
-                    {
-                        "processPid": harness_pid,
-                        "processIdentity": harness_identity,
-                    }
-                    if harness_pid > 1 and harness_identity is not None
-                    else {}
-                ),
-            },
-            mutation=True,
-        )
-        stale = answer.get("channelStale")
-        self._channel_stale = stale if isinstance(stale, dict) else None
-        self._turn_refresh_unsupported = False
-        self._confirm_turn_refresh_epoch(answer)
-        await self.refresh_turns()
-        return answer
-
     def stale_error(self) -> dict[str, Any] | None:
         """The stale-channel refusal this process must expose to its harness."""
 
         return self._channel_stale
 
     async def _call(self, method: str, params: dict[str, Any], *, mutation: bool) -> dict[str, Any]:
-        member_method = _MEMBER_TURN_REPORTS.get(method) if self.member_reports is not None else None
+        member_method = _MEMBER_TURN_REPORTS.get(method)
         if member_method is not None:
             return await self.member_reports.report(
                 self, member_method,
@@ -452,11 +410,6 @@ class ClaudeChannelAdapter:
                 # the owed re-wake rides on this same call.
                 self.watch.list_now()
 
-    async def stop(self) -> dict[str, Any]:
-        if self.member_reports is not None:
-            return {"ok": True}
-        return await self._call("session.unregister", {}, mutation=True)
-
     async def delivery_edge(self, delivery_id: str) -> bool:
         enqueued = self.coordinator.enqueue(self.actor, delivery_id)
         await self.coordinator.dispatch_due()
@@ -536,10 +489,10 @@ class ClaudeChannelAdapter:
         return result
 
     async def report_turns(self, report_ids: tuple[str, ...]) -> dict[str, Any]:
-        """Forward Stop pulses through the current interactive-session fence."""
+        """Forward Stop pulses through the member relay."""
 
         return await self._call(
-            "session.turn.ended", {"reportIds": list(report_ids)}, mutation=True
+            _TURN_ENDED, {"reportIds": list(report_ids)}, mutation=True
         )
 
     def _confirm_turn_refresh_epoch(self, answer: dict[str, Any]) -> None:
@@ -552,16 +505,15 @@ class ClaudeChannelAdapter:
             self._turn_refresh_owed = True
 
     async def refresh_turns(self) -> bool:
-        """Publish this carrier's current run set through the session fence.
+        """Publish this carrier's current run set through the member relay.
 
-        Observation only: it never fails registration, polling or delivery.
+        Observation only: it never fails the handshake, polling or delivery.
         A transient failure leaves a bounded retry obligation that the existing
         cadence services (``service_turn_refresh``), so a lost refresh is
         recovered rather than forgotten. A deterministic refusal (an older
-        daemon without the method, a schema or lease mismatch) is cached for
-        this daemon generation instead of being retried in a loop; the next
-        successful registration or confirmed session refresh to a new epoch
-        clears it.
+        daemon without the method, a schema mismatch) is cached for this
+        daemon generation instead of being retried in a loop; the next
+        handshake that confirms a new epoch clears it.
         """
 
         if self._turn_refresh_unsupported or self._turn_refresh_in_flight:
@@ -578,7 +530,7 @@ class ClaudeChannelAdapter:
         epoch = self._turn_refresh_epoch
         try:
             answer = await self._call(
-                "session.turn.refresh", self._run_state_params(), mutation=False
+                _TURN_REFRESH, self._run_state_params(), mutation=False
             )
         except DaemonRequestRejected as error:
             if epoch != self._turn_refresh_epoch:
@@ -648,7 +600,6 @@ class ClaudeChannelAdapter:
             "seq": self._producer_seq,
             "openRuns": runs,
             "capabilities": self._turn_capabilities(),
-            **({"channelLeaseToken": self._lease_token} if self.member_reports is None else {}),
         }
 
     @staticmethod
@@ -671,7 +622,7 @@ class ClaudeChannelAdapter:
                 # A started turn that never saw Stop (StopFailure): close it
                 # failed -- nothing it injected is settled -- and open this one.
                 await self._call(
-                    "session.turn.ended",
+                    _TURN_ENDED,
                     {"reportIds": [self.open_turn], "status": "failed"},
                     mutation=True,
                 )
@@ -693,7 +644,7 @@ class ClaudeChannelAdapter:
                 return False
             await self._ensure_started(self._call)
             await self._call(
-                "session.turn.ended", {"reportIds": [self.open_turn]}, mutation=True
+                _TURN_ENDED, {"reportIds": [self.open_turn]}, mutation=True
             )
             self.owed_settle |= self.turn_injected
             self.turn_injected = set()
@@ -742,7 +693,7 @@ class ClaudeChannelAdapter:
 
     async def _ensure_started(self, call: Any) -> None:
         if self.open_turn is not None and not self._turn_started:
-            await call("session.turn.started", {"reportId": self.open_turn}, mutation=True)
+            await call(_TURN_STARTED, {"reportId": self.open_turn}, mutation=True)
             self._turn_started = True
             self._save_open_turn()
 

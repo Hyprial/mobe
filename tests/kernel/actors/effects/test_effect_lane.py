@@ -438,3 +438,56 @@ def test_constructor_start_failure_closes_lane_and_reaps_started_workers(
         workers=workers,
     )
     assert lane.close(1.0) is True
+
+
+def test_stop_signals_without_joining_and_workers_exit_boundedly(monkeypatch):
+    entered = threading.Event()
+    release = threading.Event()
+    settled = threading.Event()
+    lane: EffectLane | None = None
+
+    def execute(value):
+        entered.set()
+        assert release.wait(2.0)
+        return value
+
+    def complete(event):
+        assert lane is not None
+        lane.acknowledge(event.operation_id, event.generation)
+        settled.set()
+        return AdmissionResult.ACCEPTED
+
+    lane = EffectLane(
+        name="stop-signal",
+        execute=execute,
+        complete=complete,
+        workers=2,
+    )
+    threads = lane._threads
+    assert lane.submit(EffectRequest("op-1", 1, "work")) is AdmissionResult.ACCEPTED
+    assert entered.wait(2.0)
+
+    joined: list[threading.Thread] = []
+    real_join = threading.Thread.join
+
+    def fail_join(thread, timeout=None):
+        joined.append(thread)
+        return real_join(thread, timeout)
+
+    monkeypatch.setattr(threading.Thread, "join", fail_join)
+    lane.stop()
+    monkeypatch.undo()
+
+    assert joined == []
+    assert lane.snapshot().closed is True
+    assert lane.stopped() is False
+    assert lane.submit(EffectRequest("op-2", 1, "late")) is AdmissionResult.CLOSED
+
+    release.set()
+    assert settled.wait(2.0)
+    deadline = time.monotonic() + 2.0
+    while any(thread.is_alive() for thread in threads) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert [thread.name for thread in threads if thread.is_alive()] == []
+    assert lane.stopped() is True
+

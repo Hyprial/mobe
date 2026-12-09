@@ -220,204 +220,6 @@
     },
     {
       "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "subject": "mobe.daemon:CLAUDE_RUNTIME_ENVIRONMENT",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "subject": "mobe.daemon:ClaudeRuntimeError",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "subject": "mobe.daemon:SessionFileError",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "subject": "mobe.daemon:claude_provider_environment",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "subject": "mobe.daemon:claude_session_file",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "subject": "mobe.daemon:claude_session_file_in_session_root",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "subject": "mobe.daemon:cleanup_launch_resources",
-      "count": 2
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "subject": "mobe.daemon:read_process_identity",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "subject": "mobe.daemon:validate_claude_auth_environment",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "subject": "mobe.daemon:validate_legacy_claude_auth",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "subject": "mobe.identity:apply_runtime_environment_profile",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/interactive.py",
-      "subject": "mobe.daemon:resolve_node_owner",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/interactive.py",
-      "subject": "mobe.identity:AgentRuntimeError",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/interactive.py",
-      "subject": "mobe.identity:SharedCredentialBinding",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/interactive.py",
-      "subject": "mobe.identity:preflight_codex_credential",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/sessions.py",
-      "subject": "mobe.daemon:CodexAppServerRpcError",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/sessions.py",
-      "subject": "mobe.daemon:CodexInteractiveAppServer",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/sessions.py",
-      "subject": "mobe.daemon:CodexInteractiveCarrier",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/sessions.py",
-      "subject": "mobe.daemon:CodexInteractiveResumeError",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/sessions.py",
-      "subject": "mobe.daemon:CodexInteractiveResumePending",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/sessions.py",
-      "subject": "mobe.daemon:PI_HARNESS_ATTACH_EXTENSION",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/sessions.py",
-      "subject": "mobe.daemon:SessionFileError",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/sessions.py",
-      "subject": "mobe.daemon:build_codex_launch_inputs",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/sessions.py",
-      "subject": "mobe.daemon:find_pi_package_root",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/sessions.py",
-      "subject": "mobe.daemon:pi_model_args",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/sessions.py",
-      "subject": "mobe.daemon:pi_provider_environment",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/sessions.py",
-      "subject": "mobe.daemon:pi_sdk_launch_from_public_projection",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/sessions.py",
-      "subject": "mobe.daemon:pi_session_id",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/sessions.py",
-      "subject": "mobe.daemon:read_process_identity",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/sessions.py",
-      "subject": "mobe.daemon:resolve_approved_pi_project",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/sessions.py",
-      "subject": "mobe.daemon:resolve_legacy_pi_resume_session",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/sessions.py",
-      "subject": "mobe.identity:SharedCredentialBinding",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/agent/runtime/sessions.py",
-      "subject": "mobe.identity:apply_runtime_environment_profile",
-      "count": 2
-    },
-    {
-      "kind": "backend-import",
       "path": "src/mobe/cli/commands/agent/runtime/start.py",
       "subject": "mobe.daemon:ModelProviderError",
       "count": 1
@@ -1258,18 +1060,6 @@
     },
     {
       "kind": "dynamic-method",
-      "path": "src/mobe/cli/commands/agent/runtime/sessions.py",
-      "subject": "_start_interactive_codex",
-      "count": 1
-    },
-    {
-      "kind": "dynamic-method",
-      "path": "src/mobe/cli/commands/agent/runtime/sessions.py",
-      "subject": "_start_interactive_codex.<lambda>",
-      "count": 1
-    },
-    {
-      "kind": "dynamic-method",
       "path": "src/mobe/cli/commands/agent/runtime/start.py",
       "subject": "_request_start",
       "count": 1
@@ -1338,66 +1128,6 @@
       "kind": "dynamic-method",
       "path": "src/mobe/gui/adapter/operations/client.py",
       "subject": "daemon_request_once",
-      "count": 1
-    },
-    {
-      "kind": "file-mutation",
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "subject": "mkdir",
-      "count": 1
-    },
-    {
-      "kind": "file-mutation",
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "subject": "unlink",
-      "count": 2
-    },
-    {
-      "kind": "file-mutation",
-      "path": "src/mobe/cli/commands/agent/runtime/interactive.py",
-      "subject": "mkdir",
-      "count": 1
-    },
-    {
-      "kind": "file-mutation",
-      "path": "src/mobe/cli/commands/agent/runtime/interactive.py",
-      "subject": "mkstemp",
-      "count": 1
-    },
-    {
-      "kind": "file-mutation",
-      "path": "src/mobe/cli/commands/agent/runtime/interactive.py",
-      "subject": "open",
-      "count": 1
-    },
-    {
-      "kind": "file-mutation",
-      "path": "src/mobe/cli/commands/agent/runtime/interactive.py",
-      "subject": "replace",
-      "count": 1
-    },
-    {
-      "kind": "file-mutation",
-      "path": "src/mobe/cli/commands/agent/runtime/interactive.py",
-      "subject": "unlink",
-      "count": 1
-    },
-    {
-      "kind": "file-mutation",
-      "path": "src/mobe/cli/commands/agent/runtime/sessions.py",
-      "subject": "mkdtemp",
-      "count": 1
-    },
-    {
-      "kind": "file-mutation",
-      "path": "src/mobe/cli/commands/agent/runtime/sessions.py",
-      "subject": "rmtree",
-      "count": 1
-    },
-    {
-      "kind": "file-mutation",
-      "path": "src/mobe/cli/commands/agent/runtime/sessions.py",
-      "subject": "unlink",
       "count": 1
     },
     {
@@ -1546,36 +1276,6 @@
     },
     {
       "kind": "process-invocation",
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "subject": "subprocess",
-      "count": 1
-    },
-    {
-      "kind": "process-invocation",
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "subject": "subprocess.Popen",
-      "count": 1
-    },
-    {
-      "kind": "process-invocation",
-      "path": "src/mobe/cli/commands/agent/runtime/interactive.py",
-      "subject": "subprocess",
-      "count": 1
-    },
-    {
-      "kind": "process-invocation",
-      "path": "src/mobe/cli/commands/agent/runtime/sessions.py",
-      "subject": "subprocess",
-      "count": 1
-    },
-    {
-      "kind": "process-invocation",
-      "path": "src/mobe/cli/commands/agent/runtime/sessions.py",
-      "subject": "subprocess.Popen",
-      "count": 2
-    },
-    {
-      "kind": "process-invocation",
       "path": "src/mobe/cli/commands/common/daemon_start.py",
       "subject": "subprocess",
       "count": 1
@@ -1656,30 +1356,6 @@
       "kind": "request-fanout",
       "path": "src/mobe/cli/commands/agent/restore.py",
       "subject": "agent_restore.<lambda>",
-      "count": 3
-    },
-    {
-      "kind": "request-fanout",
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "subject": "_start_interactive_claude",
-      "count": 2
-    },
-    {
-      "kind": "request-fanout",
-      "path": "src/mobe/cli/commands/agent/runtime/interactive.py",
-      "subject": "_runtime_launch_custody",
-      "count": 2
-    },
-    {
-      "kind": "request-fanout",
-      "path": "src/mobe/cli/commands/agent/runtime/sessions.py",
-      "subject": "_start_interactive_codex",
-      "count": 4
-    },
-    {
-      "kind": "request-fanout",
-      "path": "src/mobe/cli/commands/agent/runtime/sessions.py",
-      "subject": "_start_interactive_pi",
       "count": 3
     },
     {
@@ -1767,30 +1443,6 @@
       "count": 1
     },
     {
-      "kind": "request-in-loop",
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "subject": "_start_interactive_claude",
-      "count": 1
-    },
-    {
-      "kind": "request-in-loop",
-      "path": "src/mobe/cli/commands/agent/runtime/sessions.py",
-      "subject": "_start_interactive_codex",
-      "count": 1
-    },
-    {
-      "kind": "request-in-loop",
-      "path": "src/mobe/cli/commands/agent/runtime/sessions.py",
-      "subject": "_start_interactive_codex.<lambda>",
-      "count": 1
-    },
-    {
-      "kind": "request-in-loop",
-      "path": "src/mobe/cli/commands/agent/runtime/sessions.py",
-      "subject": "_start_interactive_pi",
-      "count": 1
-    },
-    {
       "kind": "undeclared-method",
       "path": "src/mobe/cli/commands/agent/admin.py",
       "subject": "agent_unblock.<lambda>:agent.unblock",
@@ -1864,57 +1516,9 @@
     },
     {
       "kind": "undeclared-method",
-      "path": "src/mobe/cli/commands/agent/runtime/claude.py",
-      "subject": "_start_interactive_claude:ps",
-      "count": 2
-    },
-    {
-      "kind": "undeclared-method",
       "path": "src/mobe/cli/commands/agent/runtime/down.py",
       "subject": "agent_stop.operation:down",
       "count": 1
-    },
-    {
-      "kind": "undeclared-method",
-      "path": "src/mobe/cli/commands/agent/runtime/interactive.py",
-      "subject": "_runtime_launch_custody:agent.runtime-launch.acquire",
-      "count": 1
-    },
-    {
-      "kind": "undeclared-method",
-      "path": "src/mobe/cli/commands/agent/runtime/interactive.py",
-      "subject": "_runtime_launch_custody:agent.runtime-launch.release",
-      "count": 1
-    },
-    {
-      "kind": "undeclared-method",
-      "path": "src/mobe/cli/commands/agent/runtime/sessions.py",
-      "subject": "_start_interactive_codex:agent.start.preflight",
-      "count": 1
-    },
-    {
-      "kind": "undeclared-method",
-      "path": "src/mobe/cli/commands/agent/runtime/sessions.py",
-      "subject": "_start_interactive_codex:ps",
-      "count": 1
-    },
-    {
-      "kind": "undeclared-method",
-      "path": "src/mobe/cli/commands/agent/runtime/sessions.py",
-      "subject": "_start_interactive_codex:session.unregister",
-      "count": 1
-    },
-    {
-      "kind": "undeclared-method",
-      "path": "src/mobe/cli/commands/agent/runtime/sessions.py",
-      "subject": "_start_interactive_pi:agent.start.preflight",
-      "count": 1
-    },
-    {
-      "kind": "undeclared-method",
-      "path": "src/mobe/cli/commands/agent/runtime/sessions.py",
-      "subject": "_start_interactive_pi:ps",
-      "count": 2
     },
     {
       "kind": "undeclared-method",

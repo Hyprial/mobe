@@ -529,8 +529,6 @@ def build_golden_daemon(
                 "hold_policy": HoldPolicy(),
                 "logger": app._logger,
                 "alarm_human_delivery": alarms,
-                "interactive_recipient": lambda recipient: recipient
-                in app._registered_interactive_actors(),
                 "notice_recipient_resolver": lambda name: app._resolve_agent_alias(
                     normalize_agent_recipient(name)
                 ),

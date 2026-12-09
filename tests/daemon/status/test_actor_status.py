@@ -1,4 +1,15 @@
-"""Unified actor-status enumeration and daemon projection contracts."""
+"""Unified actor-status enumeration and daemon projection contracts.
+
+Decisions:
+- S9-A: the interactive actor of the mixed snapshot is a daemon-launched
+  member (``bring_member_online``), not a legacy registered session.  A
+  member writes no ``interactive_sessions`` row, so its sources are
+  ``presence`` and ``registry``.
+- S9 layer F (2026-12-09): the interactive_sessions table is deleted and
+  ``build_actor_status_snapshot`` lost its ``interactive_sessions`` source.
+  The test that pinned that union branch is removed, and the id-minted
+  registry case no longer carries a session row.
+"""
 
 from __future__ import annotations
 from tests.support.runtime._owned_applications import owned_applications as owned_applications
@@ -14,6 +25,7 @@ from mobe.core.domain.messaging.inbox import InboxService, MemoryDeliveryTranspo
 from mobe.core.app.status import build_actor_status_snapshot
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
+from tests.support.members import bring_member_online
 
 
 OWNER = "op"
@@ -61,35 +73,10 @@ def _application(tmp_path: Path) -> DaemonApplication:
     return app
 
 
-def test_interactive_session_is_an_independent_enumeration_source() -> None:
-    """Mutation guard: deleting the interactive-session union branch is red."""
-
-    rows = build_actor_status_snapshot(
-        owner=OWNER,
-        node_id=NODE,
-        connectors=(),
-        interactive_sessions=(
-            {
-                "actor": INTERACTIVE,
-                "runtime": "claude_interactive",
-                "source": "mcp",
-            },
-        ),
-        registered_actors=(),
-        presence_actors=(),
-        status_for_actor=lambda _actor, _online: "offline",
-    )
-
-    assert [row["actor"] for row in rows] == [INTERACTIVE]
-    assert rows[0]["sources"] == ["interactive_session"]
-    assert rows[0]["processState"] == "not_applicable"
-    assert rows[0]["state"] == "offline"
-
-
 def test_top_and_targets_project_the_same_mixed_actor_snapshot(
     tmp_path: Path,
 ) -> None:
-    """Managed, MCP, dormant registry, and remote presence actors converge.
+    """Managed, interactive member, dormant registry, and remote presence actors converge.
 
     The equality covers both membership and the shared liveness verdict.  The
     source labels make union/dedup observable instead of accepting four names
@@ -110,17 +97,7 @@ def test_top_and_targets_project_the_same_mixed_actor_snapshot(
     )
     for name in ("managed", "dormant"):
         app.agents.create(name)
-    app.handle(
-        "session.register",
-        {
-            "actor": "interactive",
-            "cwd": "/work",
-            "command": ["codex"],
-            "source": "codex-app-server",
-            "sessionRef": "session-1",
-            "runtime": "codex_interactive",
-        },
-    )
+    bring_member_online(app, "interactive", "session-1", harness="codex", live=True)
 
     managed, interactive, dormant = (
         app.agents.require(name).uri for name in ("managed", "interactive", "dormant")
@@ -143,11 +120,7 @@ def test_top_and_targets_project_the_same_mixed_actor_snapshot(
         actor: row["status"] for actor, row in target_rows.items()
     }
     assert top_rows[managed]["sources"] == ["connector", "registry"]
-    assert top_rows[interactive]["sources"] == [
-        "interactive_session",
-        "presence",
-        "registry",
-    ]
+    assert top_rows[interactive]["sources"] == ["presence", "registry"]
     assert top_rows[dormant]["sources"] == ["registry"]
     assert top_rows[REMOTE]["sources"] == ["presence"]
     assert top_rows[interactive]["processState"] == "not_applicable"
@@ -206,7 +179,7 @@ def test_top_and_targets_both_depend_on_the_actor_status_snapshot_seam(
     ]
 
 
-def test_id_minted_registry_actor_absorbs_its_connector_and_session() -> None:
+def test_id_minted_registry_actor_absorbs_its_connector() -> None:
     """UUID addressing: a record stored under its ``a.`` id is one row."""
 
     agent_id = "a." + "b" * 26
@@ -215,7 +188,6 @@ def test_id_minted_registry_actor_absorbs_its_connector_and_session() -> None:
         owner=OWNER,
         node_id=NODE,
         connectors=({"name": "managed", "running": True, "pid": 7},),
-        interactive_sessions=({"actor": "managed", "runtime": "pi"},),
         registered_actors=(official,),
         registered_names={"managed": official},
         presence_actors=(official,),
@@ -224,6 +196,4 @@ def test_id_minted_registry_actor_absorbs_its_connector_and_session() -> None:
 
     assert [row["actor"] for row in rows] == [official]
     assert rows[0]["name"] == "managed"
-    assert rows[0]["sources"] == [
-        "connector", "interactive_session", "presence", "registry",
-    ]
+    assert rows[0]["sources"] == ["connector", "presence", "registry"]

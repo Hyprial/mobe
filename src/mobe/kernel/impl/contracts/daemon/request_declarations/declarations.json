@@ -13417,11 +13417,6 @@
      "description": "No agent with that name is registered on this machine."
     },
     {
-     "code": "USER_AGENT_IMMUTABLE",
-     "dataSchema": null,
-     "description": "The named agent is the owner's user agent and the caller is not the host local operator, who alone reads its cell."
-    },
-    {
      "code": "AGENT_ERROR",
      "dataSchema": null,
      "description": "The local agent registry could not be read; no data payload."
@@ -13855,11 +13850,6 @@
       "type": "object"
      },
      "description": "Parameters or cell structure are invalid, immutable fields were supplied, the update changes the owner's user agent cell outside its adapter members, their adapter and user connections, or expectedRevision conflicts with current revision (data carries expected/current)."
-    },
-    {
-     "code": "CALLER_NOT_AUTHORIZED",
-     "dataSchema": null,
-     "description": "Only the host local operator may update an agent cell."
     },
     {
      "code": "AGENT_NOT_FOUND",
@@ -28059,6 +28049,88 @@
       "type": "object"
      },
      "description": "The Pi connection/session precondition refused this start without credential fallback."
+    },
+    {
+     "code": "SERVICE_UNAVAILABLE",
+     "dataSchema": {
+      "additionalProperties": false,
+      "dependentRequired": {
+       "phase": [
+        "reason"
+       ],
+       "reason": [
+        "phase"
+       ]
+      },
+      "properties": {
+       "phase": {
+        "const": "admission"
+       },
+       "reason": {
+        "const": "gateway-unavailable"
+       },
+       "restoreError": {
+        "additionalProperties": false,
+        "properties": {
+         "code": {
+          "const": "RESUME_AGENT_RESTORE_FAILED"
+         },
+         "message": {
+          "minLength": 1,
+          "type": "string"
+         }
+        },
+        "required": [
+         "code",
+         "message"
+        ],
+        "type": "object"
+       }
+      },
+      "type": "object"
+     },
+     "description": "The model gateway refused admission of this gateway-bound launch; nothing started."
+    },
+    {
+     "code": "TARGET_NOT_FOUND",
+     "dataSchema": {
+      "additionalProperties": false,
+      "dependentRequired": {
+       "phase": [
+        "reason"
+       ],
+       "reason": [
+        "phase"
+       ]
+      },
+      "properties": {
+       "phase": {
+        "const": "admission"
+       },
+       "reason": {
+        "const": "model-not-found"
+       },
+       "restoreError": {
+        "additionalProperties": false,
+        "properties": {
+         "code": {
+          "const": "RESUME_AGENT_RESTORE_FAILED"
+         },
+         "message": {
+          "minLength": 1,
+          "type": "string"
+         }
+        },
+        "required": [
+         "code",
+         "message"
+        ],
+        "type": "object"
+       }
+      },
+      "type": "object"
+     },
+     "description": "The model gateway refused admission of this gateway-bound launch; nothing started."
     },
     {
      "code": "USER_AGENT_IMMUTABLE",
@@ -64308,197 +64380,6 @@
     "type": "object"
    },
    "retry": "never"
-  },
-  {
-   "audience": [
-    "local-operator",
-    "bound-agent"
-   ],
-   "confirmation": "none",
-   "errors": [
-    {
-     "code": "INVALID_ARGUMENT",
-     "dataSchema": null,
-     "description": "payload, session or ledger fence rejected the report"
-    },
-    {
-     "code": "STALE_SESSION",
-     "dataSchema": null,
-     "description": "no current interactive session owns this actor"
-    },
-    {
-     "code": "SESSION_SUPERSEDED",
-     "dataSchema": null,
-     "description": "a newer session owns the actor, or it was retired"
-    },
-    {
-     "code": "INVALID_CHANNEL_LEASE",
-     "dataSchema": null,
-     "description": "the lease does not match the registered session"
-    },
-    {
-     "code": "CHANNEL_LIVENESS_UNAVAILABLE",
-     "dataSchema": null,
-     "description": "a lease-backed session has no operational lease"
-    }
-   ],
-   "httpBinding": null,
-   "httpExposed": false,
-   "mode": "unary",
-   "mutates": false,
-   "name": "session.turn.refresh",
-   "owner": "daemon.sessions",
-   "paramsSchema": {
-    "additionalProperties": false,
-    "properties": {
-     "actor": {
-      "minLength": 1,
-      "type": "string"
-     },
-     "capabilities": {
-      "additionalProperties": false,
-      "properties": {
-       "permissionWait": {
-        "type": "boolean"
-       },
-       "preparation": {
-        "type": "boolean"
-       },
-       "producerActivity": {
-        "type": "boolean"
-       },
-       "wholeSessionTurns": {
-        "type": "boolean"
-       }
-      },
-      "required": [
-       "wholeSessionTurns",
-       "preparation",
-       "permissionWait",
-       "producerActivity"
-      ],
-      "type": "object"
-     },
-     "channelLeaseToken": {
-      "maxLength": 256,
-      "minLength": 32,
-      "type": "string"
-     },
-     "daemonEpoch": {
-      "maxLength": 128,
-      "minLength": 1,
-      "type": "string"
-     },
-     "openRuns": {
-      "items": {
-       "additionalProperties": false,
-       "properties": {
-        "elapsedMs": {
-         "maximum": 604800000,
-         "minimum": 0,
-         "type": "integer"
-        },
-        "phase": {
-         "enum": [
-          "prepared",
-          "executing"
-         ],
-         "type": "string"
-        },
-        "reportId": {
-         "maxLength": 128,
-         "minLength": 1,
-         "type": "string"
-        }
-       },
-       "required": [
-        "reportId",
-        "phase"
-       ],
-       "type": "object"
-      },
-      "maxItems": 64,
-      "type": "array"
-     },
-     "producerEpoch": {
-      "maxLength": 128,
-      "minLength": 1,
-      "type": "string"
-     },
-     "schemaVersion": {
-      "enum": [
-       1
-      ],
-      "type": "integer"
-     },
-     "seq": {
-      "minimum": 0,
-      "type": "integer"
-     },
-     "sessionRef": {
-      "minLength": 1,
-      "type": "string"
-     }
-    },
-    "required": [
-     "actor",
-     "sessionRef",
-     "schemaVersion",
-     "producerEpoch",
-     "seq",
-     "openRuns",
-     "capabilities"
-    ],
-    "type": "object"
-   },
-   "resultSchema": {
-    "additionalProperties": false,
-    "properties": {
-     "applied": {
-      "type": "boolean"
-     },
-     "observationGapCleared": {
-      "type": "boolean"
-     },
-     "ok": {
-      "const": true
-     },
-     "refreshedAtMs": {
-      "minimum": 0,
-      "type": "integer"
-     },
-     "rejectionReason": {
-      "enum": [
-       null,
-       "retired_producer",
-       "producer_history_exhausted",
-       "stale_sequence",
-       "mount_unavailable",
-       "stale_daemon_epoch"
-      ]
-     },
-     "resyncCleared": {
-      "type": "boolean"
-     },
-     "schemaVersion": {
-      "enum": [
-       1
-      ],
-      "type": "integer"
-     }
-    },
-    "required": [
-     "ok",
-     "schemaVersion",
-     "refreshedAtMs",
-     "applied",
-     "resyncCleared",
-     "observationGapCleared",
-     "rejectionReason"
-    ],
-    "type": "object"
-   },
-   "retry": "safe"
   },
   {
    "audience": [

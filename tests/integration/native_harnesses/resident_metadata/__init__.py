@@ -44,6 +44,14 @@ adapter.route-config.* twin (F1a, 2026-11-23).
 inbox_surface/send_targets/route.py was retired with the route: send front door (I4b, 2026-11-24).
 The Casdoor group sync, account invite pickup, and superseded membership catalog modules were
 retired in #166. Explicit OrgFS invite and join retain their live declarations.
+actors/sessions/route_retry.py and actors/sessions/coverage.py were retired with the
+interactive-session routes and producer coverage (S9 layer F, 2026-12-09).
+The SessionActor package daemon/impl/session_actor/ was retired with the interactive
+session domain (S9 layer F, 2026-12-09).
+daemon/impl/desired_state/sessions.py was retired with the interactive_sessions table
+(S9 layer F3, 2026-12-09); its registration helpers moved to registrations.py.
+request_catalog/session.py and actors/sessions/turns.py were retired with the published
+session.turn.refresh (S9 layer B, 2026-12-09); members refresh through agent.member.turn.refresh.
 The seven daemon/impl/adapters/contracts modules and common/transport/types.py were retired
 when the platform adapter contracts and transport value types moved to
 core/runtime/ports/platform (boundary slices S1 and A, 2026-12-08); the moved rows keep their
@@ -290,6 +298,18 @@ HISTORICAL_ROWS = frozenset(
         "daemon/impl/request_catalog/org/membership/examples.py",
         "daemon/impl/request_catalog/org/membership/invites.py",
         "daemon/impl/request_catalog/org/membership/join.py",
+        "daemon/impl/application/actors/sessions/route_retry.py",
+        "daemon/impl/application/actors/sessions/coverage.py",
+        "daemon/impl/session_actor/__init__.py",
+        "daemon/impl/session_actor/actor.py",
+        "daemon/impl/session_actor/generation.py",
+        "daemon/impl/session_actor/internals.py",
+        "daemon/impl/session_actor/lifecycle.py",
+        "daemon/impl/session_actor/process_observation.py",
+        "daemon/impl/session_actor/worker.py",
+        "daemon/impl/desired_state/sessions.py",
+        "daemon/impl/request_catalog/session.py",
+        "daemon/impl/application/actors/sessions/turns.py",
         'daemon/impl/adapters/contracts/__init__.py',
         'daemon/impl/adapters/contracts/content.py',
         'daemon/impl/adapters/contracts/driver.py',

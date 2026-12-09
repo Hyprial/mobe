@@ -63,7 +63,6 @@ def test_mcp_uses_member_handshake_and_refreshes_across_daemon_replacement(tmp_p
             assert (await adapter._request(Refresh()))["ready"]
             assert await adapter.apply_turn_end()
             assert relay.reports.ledger.snapshot(binding).open_count == 0
-            await adapter.stop()
 
     anyio.run(run)
     legacy.call.assert_not_called()

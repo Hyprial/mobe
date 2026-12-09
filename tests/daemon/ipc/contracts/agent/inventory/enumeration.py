@@ -24,6 +24,12 @@ The scanner rules and the module set are the enumeration of record; the
 evidence notes docs/notes/gui-agents-implBc-2026-11-02.md (round 4) and
 docs/notes/gui-agents-implB3-2026-11-02.md carry the human-readable tables
 derived from them.
+
+Decision record (S9 layer C/E, 2026-12-09)
+- ``SERVICE_UNAVAILABLE`` and ``TARGET_NOT_FOUND`` are the model gateway's
+  admission refusals from ``model_binding/logical.prepare_launch``.  Only the
+  deleted ``lifecycle.start`` used to return them; ``agent.start`` now
+  declares them, so they join the start-only launch family.
 """
 
 from __future__ import annotations
@@ -411,6 +417,8 @@ _INVENTORY: tuple[_CodeFact, ...] = (
     _CodeFact("MODEL_RESUME_MISMATCH", "Pi typed connection/session admission", "launch"),
     _CodeFact("MODEL_COMBINATION_UNSUPPORTED", "Pi typed connection/session admission", "launch"),
     _CodeFact("MODEL_AUTH_UNAVAILABLE", "Pi typed connection/session admission", "launch"),
+    _CodeFact("SERVICE_UNAVAILABLE", "model_binding/logical prepare_launch gateway admission (gateway-unavailable)", "launch"),
+    _CodeFact("TARGET_NOT_FOUND", "model_binding/logical prepare_launch gateway admission (model-not-found)", "launch"),
 )
 
 #: Candidates the enumeration proves cannot reach the agent.stop /
@@ -601,6 +609,8 @@ _START_ONLY_CODES = frozenset(
         "MODEL_RESUME_MISMATCH",
         "MODEL_COMBINATION_UNSUPPORTED",
         "MODEL_AUTH_UNAVAILABLE",
+        "SERVICE_UNAVAILABLE",
+        "TARGET_NOT_FOUND",
     }
 )
 

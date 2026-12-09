@@ -119,7 +119,7 @@ def test_legacy_service_snapshot_does_not_grow() -> None:
 
     from mobe.cli.commands.common.services import CliServices
 
-    assert len(fields(CliServices)) == 40
+    assert len(fields(CliServices)) == 36
     assert "_stored_user_proxy_route" not in {field.name for field in fields(CliServices)}
     assert "_sample_process_table" not in {field.name for field in fields(CliServices)}
 

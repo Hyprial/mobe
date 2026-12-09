@@ -6,6 +6,13 @@ server, dispatch, startup/shutdown, restore, lifecycle ops, routines, agents
 admin, orgfs bridge, delivery, maintenance, ...) live in the ``application``
 subpackages and ``mobe.core.edge.api.ipc``; every method has exactly one
 owner module and reads application state only through ``self``.
+
+The local-operator topology guard in ``mobe.core.edge.api.ipc.router`` reads
+whether this home's private hc core hosts a peer through the
+``_private_core_hosts_peer`` port, bound here to
+``terminals.private_core_hosts_peer``; the router does not import the
+application layer for it and refuses when the port is unbound (coordinator
+2026-12-09, #511 architecture review).
 """
 from __future__ import annotations
 import os
@@ -20,6 +27,7 @@ from uuid import uuid4
 
 from mobe.core.runtime.ports.interface import Registration, UserDeliveryPort
 from mobe.core.app.composition.actors import ActorHostRegistry, create_generation_scheduler
+from mobe.core.app.terminals import private_core_hosts_peer
 from mobe.core.app.correlation.bounded_cadence  import BoundedCadence
 from mobe.core.edge.services.service_connect  import CatalogEntry
 from mobe.core.app.state_persistence  import StatePersistenceAuthority
@@ -30,7 +38,6 @@ from mobe.core.edge.adapters.transport.network.routing.session_route_coordinator
 )
 from mobe.core.edge.adapters.platform.lark.outbound.gateway import GatewayIoAuthority
 from mobe.core.app.autoupdate.actor import AutoUpdateAuthority as InProcessAutoUpdateScheduler
-from mobe.identity import Agent
 from mobe.identity import (
     BlockingFailureAuthority,
     RestorePolicyAuthority,
@@ -41,6 +48,7 @@ from mobe.core.edge.adapters.platform.lark.runtime.runtime import (
 )
 from mobe.kernel import DaemonRequestError as DaemonRequestError
 from mobe.kernel import ReadinessReport
+from mobe.kernel import release_off_turn
 from mobe.kernel import resolve_node_id
 from mobe.core.domain.messaging.inbox import (
     DeliveryCustodyCoordinator,
@@ -139,7 +147,6 @@ from mobe.kernel  import CallCostCounters
 from mobe.core.app.configuration.home_guard  import keepalive_duration_from_environment
 from mobe.core.app.configuration.home_lease_actor  import HomeLeaseAuthority as ActiveDaemonHeartbeat
 from mobe.core.app.runtime  import DaemonEventBridge, ReconcileSummary
-from mobe.core.app.operations.top  import InteractiveTurnStats
 from mobe.core.app.application.startup import _StartupMixin
 from mobe.core.app.application.shutdown import _ShutdownMixin
 from mobe.core.app.application.onboarding import _OnboardingAssemblyMixin
@@ -160,7 +167,6 @@ from mobe.core.app.application.actors.agents_admin.readiness import _AgentReadin
 from mobe.core.app.application.actors.agents_registry import _AgentsRegistryMixin
 from mobe.core.app.application.actors.sessions.routes import _SessionRoutesMixin
 from mobe.core.app.application.actors.sessions.registry import _SessionRegistryMixin
-from mobe.core.app.application.actors.sessions.turns import _SessionTurnsMixin
 from mobe.core.app.application.actors.resume_support import _ResumeSupportMixin
 from mobe.core.app.application.actors.lifecycle_ops import _LifecycleOpsMixin
 from mobe.core.app.application.actors.routines import _RoutinesMixin
@@ -240,7 +246,6 @@ class DaemonApplication(
     _AgentsRegistryMixin,
     _SessionRoutesMixin,
     _SessionRegistryMixin,
-    _SessionTurnsMixin,
     _ResumeSupportMixin,
     _LifecycleOpsMixin,
     _RoutinesMixin,
@@ -260,6 +265,8 @@ class DaemonApplication(
     _IpcServerMixin,
 ):
     """Own the real runtime graph and expose it through newline-delimited IPC."""
+
+    _private_core_hosts_peer = private_core_hosts_peer
 
     def model_catalog_report(self):
         from .model_binding.diagnostics import model_catalog_report
@@ -486,8 +493,6 @@ class DaemonApplication(
         self._remote_workflow = None
         self._degraded_workflow_handles: list[Any] = []
         self._presence: _LocalPresence | None = None
-        self._interactive_route_actor_versions: dict[str, int] = {}
-        self._interactive_route_versions: dict[tuple[str, str | None], int] = {}
         self._directory: LivelinessDirectory | None = None
         self._inbox: DeliveryCustodyFacade | None = None
         self._local_delivery = None
@@ -522,20 +527,9 @@ class DaemonApplication(
         self._route_gateway_cache = _RouteGatewayCache()
         self._outbound_gateway_owners: set[GatewayIoAuthority] = set()
         self._interactive_route_lock = threading.RLock()
-        self._interactive_route_actor_versions: dict[str, int] = {}
-        self._interactive_route_versions: dict[tuple[str, str | None], int] = {}
         self._interactive_route_effect_gates: dict[
             str, _InteractiveRouteEffectGate
         ] = {}
-        self._resume_agent_restore_guards: dict[
-            str, tuple[Agent | None, Agent]
-        ] = {}
-        self._interactive_route_resource_tokens: dict[tuple[str, str], str] = {}
-        self._interactive_turn_stats_lock = threading.Lock()
-        self._interactive_turn_stats: dict[str, InteractiveTurnStats] = {}
-        #: Per ``(actor, sessionRef)`` started/ended report receipts (WP5-A §4.2).
-        self._carrier_turn_ledgers: dict[tuple[str, str], object] = {}
-        self._carrier_run_ledgers: dict[str, object] = {}
         self._clock: Callable[[], float] = time.monotonic
         self._maintenance_scheduler = create_generation_scheduler()
         self._status_refresh = self._construct_or_rollback(CoalescedRefreshAuthority)
@@ -592,15 +586,9 @@ class DaemonApplication(
             desired_state=self.desired_state,
             owner=self.owner,
             node_id=self.node_id,
-            daemon_epoch=self.epoch,
             mobe_home=self.mobe_home,
             worker_running=actor_worker_running,
-            interactive_process_alive=self._interactive_process_alive,
             clock=actor_clock,
-            persistence_late_result=self._state_persistence.result,
-            session_desired_state=getattr(
-                self._state_persistence, "settled_desired", self.desired_state
-            ),
             agent_runtime_notice_reporter=self._report_agent_runtime_notices,
         ))
         self.agents = self._agent_session_domains.agents
@@ -692,10 +680,10 @@ class DaemonApplication(
             )
         )
         self._restore_policy_finalizer = weakref.finalize(
-            self, self._restore_policy.close
+            self, release_off_turn, self._restore_policy.close
         )
         self._blocking_failures_finalizer = weakref.finalize(
-            self, self._blocking_failures.close
+            self, release_off_turn, self._blocking_failures.close
         )
         # Preserve the authority constructed above; the legacy standalone store
         # must not overwrite the object whose close finalizer is registered.
@@ -703,7 +691,7 @@ class DaemonApplication(
         self._restore_activity_unknown: set[str] = set()
         self._agent_activity_queue: queue.SimpleQueue[str] = queue.SimpleQueue()
         self._agent_domains_finalizer = weakref.finalize(
-            self, self._agent_session_domains.close
+            self, release_off_turn, self._agent_session_domains.close
         )
         self._server: _IpcListener | None = None
         self._mobile_admission_server: Any | None = None
@@ -738,16 +726,7 @@ class DaemonApplication(
         self._provider_auth: Any = None
         self._restore_thread: threading.Thread | None = None
         self._restore_error: BaseException | None = None
-        # One startup-only diagnostic per interactive session whose binding
-        # could not be restored beside an already-live connector.  Desired
-        # state remains the authority and is never edited here: the operator
-        # needs both conflicting records intact to decide which one to stop.
-        self._agent_recovery_failures: dict[str, JsonObject] = {}
         self._member_terminal_bindings = {}
-        # A persisted session is removed only when its PID plus birth identity
-        # proves that exact carrier process is gone.  Keep the startup decision
-        # visible in ps after the row itself has been retired.
-        self._agent_recovery_cleanups: dict[str, JsonObject] = {}
         self._lock_stream: Any | None = None
         self._logger = self._construct_or_rollback(lambda: Logger.daemon(
             self.state_dir, name=self.node_id, asynchronous=True, capacity=4096,

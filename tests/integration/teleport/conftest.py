@@ -17,7 +17,15 @@ Decision record:
 - The real ``claude`` CLI writes the session transcript; the double does not.
   The test therefore writes the transcript the vendor binary would own at
   ``<home>/state/sessions/claude/<encoded cwd>/<session>.jsonl`` and starts
-  the worker with that ``sessionRef``, so the agent is resumable.
+  the worker with that ``sessionRef``, so the agent is resumable.  The start
+  is ``agent.start`` (S9 layer C/E, 2026-12-09: ``lifecycle.start`` is
+  deleted); its result carries no ``sessionRef``, so the desired-state row
+  proves the resumed session.  ``agent.start`` hands the member to cell
+  reconcile, which relaunches it to apply the member policy and, because the
+  SDK double never acknowledges a policy, relaunches it again with the last
+  verified one (KP-131).  ``seed_worker`` therefore waits for the daemon's
+  own policy outcome event for that member before the worker counts as
+  seeded; the "source untouched" witnesses (pid, home bytes) are read after it.
 - ``PATH`` starts with a stub directory holding ``ssh``, ``rsync`` and
   ``scp`` that only append their argv to ``stub-calls.log`` and exit 97 (none
   of these binaries exists on the test machine, so a PATH lookup is the only
@@ -218,6 +226,30 @@ def wait_running(daemon: IsolatedDaemon, name: str,
     return False
 
 
+_POLICY_OUTCOME_EVENTS = frozenset({"cell.member_policy_applied", "cell.member_policy_apply_failed"})
+
+
+def wait_policy_settled(daemon: IsolatedDaemon, name: str,
+                        timeout: float = WORKER_START_SECONDS) -> bool:
+    """Whether the daemon logged a policy outcome for ``name``'s own member."""
+
+    member = agent_rows(daemon)[name]
+    log = daemon.root / "state" / "logs" / "daemon.jsonl"
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if log.exists():
+            with log.open(encoding="utf-8") as handle:
+                for line in handle:
+                    try:
+                        entry = json.loads(line)
+                    except ValueError:
+                        continue
+                    if entry.get("event") in _POLICY_OUTCOME_EVENTS and entry.get("member") == member:
+                        return True
+        time.sleep(0.25)
+    return False
+
+
 def agent_rows(daemon: IsolatedDaemon) -> dict[str, str]:
     """The daemon's own identity rows, read from its private test database."""
 
@@ -304,14 +336,15 @@ def seed_worker(daemon: IsolatedDaemon, name: str, *, payload_bytes: int) -> Wor
         encoding="utf-8",
     )
     os.chmod(transcript, 0o600)
-    started = ok(daemon, "lifecycle.start", {
-        "provider": "claude",
+    started = ok(daemon, "agent.start", {
         "name": name,
-        "headless": True,
+        "harness": "claude",
         "cwd": str(workspace),
         "sessionRef": session_ref,
     })
-    assert started.get("sessionRef") == session_ref, started
+    assert started.get("accepted") is True, started
+    assert (desired_harness(daemon, name) or {}).get("session_ref") == session_ref
+    assert wait_policy_settled(daemon, name), f"{name} never settled its member policy"
     assert wait_running(daemon, name), f"{name} never reported running on the source"
     return Worker(name, home, session_ref, transcript)
 

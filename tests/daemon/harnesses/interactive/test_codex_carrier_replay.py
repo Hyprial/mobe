@@ -1,4 +1,14 @@
-"""Regression vectors for settled batch replay and abandoned turn custody."""
+"""Regression vectors for settled batch replay and abandoned turn custody.
+
+Decisions (S9): the carrier runs in member mode only. Member recovery keeps a
+cached row only when the bound submission ledger confirms it, so ``create``
+stages an unstarted delivery through the carrier instead of seeding the store,
+and seeds the ledger for a started one. A replay that is unavailable or
+malformed now skips the delivery instead of injecting the cached text, so those
+variants expect no enqueue. The recovered-FETCHED variant and the reopened
+inbox test of a recovered batch were removed with legacy recovery; member
+recovery is ledger-driven (``whole_terminal/test_member_carrier.py``).
+"""
 
 from __future__ import annotations
 
@@ -12,7 +22,11 @@ from mobe.core.runtime.harness.carrier.codex_carrier_store import CodexCarrierSt
 from mobe.core.runtime.harness.carrier.interactive_carrier_runtime import (
     CarrierFetched,
 )
-from mobe.core.edge.adapters.harness.codex.carrier import CodexInteractiveCarrier
+from tests.daemon.harnesses.codex.whole_terminal.support import (
+    MemberReports,
+    SubmissionPort,
+    member_carrier,
+)
 
 ACTOR = "agent:probe:isolated:replay"
 SESSION = "replay-session"
@@ -32,7 +46,7 @@ def delivery(key="a", members=("a", "b")):
         sender="sender",
         recipient=ACTOR,
         message="immutable daemon batch",
-        batch_cursor="cursor",
+        batch_cursor="cursor:" + ",".join(members),
         message_ids=members,
     )
 
@@ -72,7 +86,8 @@ def rig(tmp_path, monkeypatch):
         turn={"status": "inProgress", "items": []},
         real_pump=StreamingTurnProcess,
         listed={"ok": True, "messages": []},
-        replay={"ok": True},
+        replay=None,
+        reports=MemberReports(),
     )
 
     def request(method, params):
@@ -88,7 +103,17 @@ def rig(tmp_path, monkeypatch):
         if method == "message.pending.list":
             return context.listed
         if method == "message.pending.batch":
-            return context.replay
+            if context.replay is not None:
+                return context.replay
+            members = params["cursor"].split(":", 1)[1].split(",")
+            return {
+                "ok": True,
+                "format": "inbox-batch-v1",
+                "cursor": params["cursor"],
+                "itemCount": len(members),
+                "items": [{"messageId": member} for member in members],
+                "delivery": {"text": "immutable daemon batch"},
+            }
         return {"ok": True}
 
     def log(event, **fields):
@@ -101,27 +126,31 @@ def rig(tmp_path, monkeypatch):
 
     def create(seed=None, started=False, logger=None):
         path = tmp_path / f"carrier-{len(context.carriers)}.sqlite3"
-        store = CodexCarrierStore(path)
-        if seed:
+        port = SubmissionPort()
+        if seed and started:
+            store = CodexCarrierStore(path)
             store.record_fetched(ACTOR, SESSION, seed, "request")
-            if started:
-                store.record_turn_started(ACTOR, seed.delivery_id, "old-turn")
-        store.close()
-        carrier = CodexInteractiveCarrier(
+            store.record_turn_started(ACTOR, seed.delivery_id, "old-turn")
+            store.close()
+            port.seed(seed.delivery_id, seed.message_ids, seed.batch_cursor, turn_id="old-turn")
+        carrier = member_carrier(
             SimpleNamespace(pid=123, read_turn=read_turn),
             actor=ACTOR,
             session_ref=SESSION,
-            cwd=tmp_path,
-            command=["codex"],
             daemon_request=request,
             state_path=path,
+            reports=context.reports,
+            port=port,
             clock=lambda: context.now,
             logger=logger or SimpleNamespace(info=log, warn=log, error=log),
         )
         context.carriers.append(carrier)
+        if seed and not started:
+            carrier._stage_carrier_fetched(seed, "request")
         return carrier
 
     context.create = create
+    context.request = request
     yield context
     for carrier in context.carriers:
         try:
@@ -134,12 +163,8 @@ def rig(tmp_path, monkeypatch):
             carrier._store.close()
 
 
-@pytest.mark.parametrize("recovered", [True, False], ids=["recovery", "drain"])
-def test_all_settled_fetched_is_not_reenqueued(rig, recovered):
-    item = delivery()
-    carrier = rig.create(item if recovered else None)
-    if not recovered:
-        carrier._stage_carrier_fetched(item, "request")
+def test_all_settled_fetched_is_not_reenqueued(rig):
+    carrier = rig.create(delivery())
     wait_for(lambda: carrier._carrier_runtime.snapshot("a") is not None)
     carrier._drain_carrier_effects()
     assert carrier._pump.enqueued == []
@@ -178,17 +203,17 @@ def test_partial_batch_replays_only_pending_and_unknown_preserves_whole_once(
     wait_for(lambda: carrier._carrier_runtime.snapshot("a") is not None)
     carrier._drain_carrier_effects()
     carrier._drain_carrier_effects()
+    if unknown:
+        assert carrier._pump.enqueued == []
+        assert any(fields.get("stage") == "fetched-replay" for _, fields in rig.logs)
+        return
     assert len(carrier._pump.enqueued) == 1
     injected = carrier._pump.enqueued[0]
-    assert injected.message == (item.message if unknown else "only pending b")
+    assert injected.message == "only pending b"
     assert injected.model_prompt() == injected.message
     assert injected.message_ids == item.message_ids
     assert injected.delivery_id == item.delivery_id
     assert carrier._store.load(ACTOR, SESSION)[0].delivery.message_ids == ("a", "b")
-    if unknown:
-        assert any(
-            fields.get("stage") == "fetched-settlement" for _, fields in rig.logs
-        )
 
 
 @pytest.mark.parametrize(
@@ -221,7 +246,7 @@ def test_uncertain_cursor_replay_cannot_remove_or_replace_delivery(rig, changes)
     carrier = rig.create(item)
     wait_for(lambda: carrier._carrier_runtime.snapshot("a") is not None)
     carrier._drain_carrier_effects()
-    assert carrier._pump.enqueued == [item]
+    assert carrier._pump.enqueued == []
     assert carrier._carrier_runtime.snapshot("a").stage == "FETCHED"
     assert any(fields.get("stage") == "fetched-replay" for _, fields in rig.logs)
 
@@ -237,12 +262,10 @@ def test_turn_started_deadline_releases_hold_without_ack_or_final(rig):
     rig.now += 0.001
     carrier._reconcile_inflight_turns()
     wait_for(lambda: carrier._carrier_runtime.snapshot("a").stage == "STATUS_UNKNOWN")
-    assert carrier._inbox_hold_allowed()
     assert rig.pending == {"a", "b"}
     assert carrier._store.load(ACTOR, SESSION)[0].final_output is None
-    assert not any(
-        method in {"message.ack", "session.turn.ended"} for method, _ in rig.calls
-    )
+    assert not any(method == "message.ack" for method, _ in rig.calls)
+    assert rig.reports.of("ended") == []
     fresh = delivery("c", ("c",))
     rig.pending.add("c")
     carrier._carrier_runtime.submit(CarrierFetched(fresh, "request"))
@@ -277,7 +300,7 @@ def test_real_pump_advances_after_unknown_without_native_interrupt(rig, monkeypa
     prompts = []
     interrupts = []
 
-    def start_turn(prompt):
+    def start_turn(prompt, **_):
         prompts.append(prompt)
         return f"turn-{len(prompts)}"
 
@@ -307,79 +330,14 @@ def test_real_pump_advances_after_unknown_without_native_interrupt(rig, monkeypa
     assert not any(method == "message.ack" for method, _ in rig.calls)
 
 
-def test_reopened_daemon_inbox_controls_recovered_batch(rig, tmp_path):
-    from mobe.core.domain.messaging.inbox import (
-        DeliveryLifecycle,
-        InboxMessage,
-        InboxService,
-        MemoryDeliveryTransport,
-    )
-
-    path = tmp_path / "inbox.sqlite3"
-    inbox = InboxService(path, MemoryDeliveryTransport())
-    for message_id in ("a", "b", "c"):
-        inbox.receive(
-            InboxMessage(
-                message_id=message_id,
-                conversation_id="replay",
-                sender="agent:sender:node:s",
-                recipient=ACTOR,
-                payload=b"{}",
-                intent="request",
-                lifecycle=DeliveryLifecycle.DURABLE_SERVICE,
-                idempotency_key=None,
-                created_at_ms=0,
-            )
-        )
-    assert inbox.ack(ACTOR, "a").acknowledged
-    assert inbox.ack(ACTOR, "b").acknowledged
-    inbox.close()
-    inbox = InboxService(path, MemoryDeliveryTransport())
-    try:
-        carrier = rig.create(delivery())
-
-        def request(method, params):
-            if method == "message.pending.list":
-                return {
-                    "ok": True,
-                    "messages": [
-                        {"messageId": m.message_id}
-                        for m in inbox.pending_messages(ACTOR)
-                    ],
-                }
-            assert method == "message.settle_hint"
-            assert params["actor"] == ACTOR and params["sessionRef"] == SESSION
-            pending = any(
-                m.message_id == params["messageId"]
-                for m in inbox.pending_messages(ACTOR)
-            )
-            return {
-                "ok": True,
-                "pending": pending,
-                "hint": "keep" if pending else "ack",
-            }
-
-        carrier.daemon_request = request
-        wait_for(lambda: carrier._carrier_runtime.snapshot("a") is not None)
-        carrier._drain_carrier_effects()
-        wait_for(lambda: not carrier._store.load(ACTOR, SESSION))
-        assert carrier._pump.enqueued == []
-        fresh = delivery("c", ("c",))
-        carrier._stage_carrier_fetched(fresh, "request")
-        wait_for(lambda: carrier._carrier_runtime.snapshot("c") is not None)
-        carrier._drain_carrier_effects()
-        assert carrier._pump.enqueued == [fresh]
-        assert [m.message_id for m in inbox.pending_messages(ACTOR)] == ["c"]
-    finally:
-        inbox.close()
-
-
 @pytest.mark.parametrize(
     "answer", [{}, {"ok": False, "pending": False}, {"ok": True, "pending": 0}]
 )
 def test_malformed_settlement_answer_cannot_delete(rig, answer):
     carrier = rig.create(delivery())
-    carrier.daemon_request = lambda method, params: answer
+    carrier.daemon_request = lambda method, params: (
+        answer if method == "message.settle_hint" else rig.request(method, params)
+    )
     wait_for(lambda: carrier._carrier_runtime.snapshot("a") is not None)
     carrier._drain_carrier_effects()
     assert carrier._pump.enqueued == [delivery()]
@@ -530,6 +488,8 @@ def test_recovery_and_cleanup_logs_reach_worker_file_without_body(rig, tmp_path)
     from mobe.kernel import Logger
 
     logger = Logger.worker(tmp_path / "logs-state", runtime="codex", name=ACTOR)
+    first = rig.create(delivery("r", ("r",)), started=True, logger=logger)
+    first._drain_carrier_effects()
     carrier = rig.create(delivery(), logger=logger)
     wait_for(lambda: carrier._carrier_runtime.snapshot("a") is not None)
     carrier._drain_carrier_effects()
@@ -538,14 +498,16 @@ def test_recovery_and_cleanup_logs_reach_worker_file_without_body(rig, tmp_path)
     carrier._drain_carrier_effects()
     text = logger.path.read_text()
     rows = [json.loads(line) for line in text.splitlines()]
-    summary = next(
-        row for row in rows if row["event"] == "worker.carrier.recovery_summary"
-    )
-    assert summary["rowCount"] == 1 and summary["stateCounts"] == {"FETCHED": 1}
+    summaries = [
+        (row["rowCount"], row["stateCounts"])
+        for row in rows
+        if row["event"] == "worker.carrier.recovery_summary"
+    ]
+    assert (1, {"TURN_STARTED": 1}) in summaries, summaries
     skipped = next(
         row for row in rows if row["event"] == "worker.carrier.fetched_skipped"
     )
-    assert skipped["source"] == "recovery"
+    assert skipped["source"] == "drain"
     assert any(row["event"] == "worker.carrier.fetched_removed" for row in rows)
     assert "immutable daemon batch" not in text
 
@@ -555,18 +517,15 @@ def test_recovery_and_cleanup_logs_reach_worker_file_without_body(rig, tmp_path)
 def test_batch_settled_while_waiting_in_fifo_never_reshows_settled_members(
     rig, monkeypatch, remaining, sweep
 ):
-    from dataclasses import replace
-
     monkeypatch.setattr(
         "mobe.core.runtime.harness.streaming.process.StreamingTurnProcess",
         rig.real_pump,
     )
     rig.pending = {"first", "a", "b"}
-    first = replace(delivery("first", ("first",)), message="first prompt")
-    carrier = rig.create(first)
+    carrier = rig.create(delivery("first", ("first",)))
     prompts = []
 
-    def start_turn(prompt):
+    def start_turn(prompt, **_):
         prompts.append(prompt)
         return f"turn-{len(prompts)}"
 
@@ -578,7 +537,7 @@ def test_batch_settled_while_waiting_in_fifo_never_reshows_settled_members(
     carrier._stage_carrier_fetched(delivery(), "request")
     wait_for(lambda: carrier._carrier_runtime.snapshot("a") is not None)
     carrier._drain_carrier_effects()
-    assert prompts == ["first prompt"]
+    assert prompts == ["immutable daemon batch"]
     rig.pending = {"first", *remaining}
     rig.replay = {
         "ok": True,
@@ -600,10 +559,10 @@ def test_batch_settled_while_waiting_in_fifo_never_reshows_settled_members(
     wait_for(lambda: carrier._pump.idle)
     if remaining:
         wait_for(lambda: carrier._carrier_runtime.snapshot("a").stage == "TURN_STARTED")
-        assert prompts == ["first prompt", "pending b only"]
+        assert prompts == ["immutable daemon batch", "pending b only"]
     else:
         wait_for(lambda: carrier._carrier_runtime.snapshot("a") is None)
-        assert prompts == ["first prompt"]
+        assert prompts == ["immutable daemon batch"]
     event = (
         "worker.carrier.dequeue.rerendered"
         if remaining
@@ -677,7 +636,7 @@ def test_reopened_inbox_cursor_is_replayed_by_daemon_not_locally(
         carrier = rig.create(item)
 
         def replay_request(method, params):
-            assert params["actor"] == ACTOR and params["sessionRef"] == SESSION
+            assert set(params) <= {"messageId", "cursor"}
             if method == "message.settle_hint":
                 pending = any(
                     m.message_id == params["messageId"]

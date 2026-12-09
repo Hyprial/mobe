@@ -83,22 +83,17 @@ _IPC_STATS_METHODS = frozenset(
         "agent.readiness",
         "agent.rename",
         "agent.resolve",
-        "agent.resume.restore",
         "agent.restore-policy",
         "agent.restore-threshold",
         "agent.provider.login",
         "agent.provider.logout",
         "agent.provider.default",
         "agent.revoke",
-        "agent.runtime-launch.acquire",
-        "agent.runtime-launch.custody",
-        "agent.runtime-launch.release",
         "agent.secret.grant",
         "agent.secret.list",
         # Spelled split exactly like its dispatch site (term lint).
         "agent.secret." + "provider-write",
         "agent.secret.revoke",
-        "agent.start.preflight",
         "agent.unblock",
         "autoupdate.status",
         "autoupdate.trigger",
@@ -109,8 +104,6 @@ _IPC_STATS_METHODS = frozenset(
         "identity.whoami",
         "identity.users.list",
         "identity.users.add",
-        "lifecycle.start",
-        "lifecycle.resume.preflight",
         "management.adapter.remove",
         "message.ack",
         "message.history",
@@ -183,13 +176,6 @@ _IPC_STATS_METHODS = frozenset(
         "routine.resume",
         "routine.set",
         "routine.status",
-        "session.heartbeat",
-        "session.refresh",
-        "session.register",
-        "session.register_guarded",
-        "session.turn.ended",
-        "session.turn.started",
-        "session.unregister",
         "service.connect",
         "service.disconnect",
         "service.grant",
@@ -221,40 +207,37 @@ class _IpcDispatchMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
 
     def _interactive_identity_binding_peer(self, peer_pid: object) -> bool:
-        """Match an IPC peer to an interactive PID and its birth identity."""
+        """Match an IPC peer to a persisted interactive session's process.
 
-        if isinstance(peer_pid, bool) or not isinstance(peer_pid, int):
-            return False
-        from mobe.core.edge.api.mcp.channel import ownership
+        The interactive_sessions table is deleted (S9 layer F), so no peer
+        matches.  R29 removed every caller except the two key management
+        modules that the magpie retirement change deletes; this check goes
+        with them.
+        """
 
-        observed = ownership._read_process_identity(peer_pid)
-        if observed is None:
-            return False
-        observed_parts = ownership._identity_components(observed)
-
-        def same_birth(recorded: str) -> bool:
-            # Component-wise, as owner liveness compares: two readers may
-            # record different scheme sets for one birth; a reused PID differs
-            # in every scheme they share.
-            recorded_parts = ownership._identity_components(recorded)
-            return any(
-                recorded_parts[scheme] == observed_parts[scheme]
-                for scheme in recorded_parts.keys() & observed_parts.keys()
-            )
-
-        return any(
-            session.process_pid == peer_pid
-            and session.process_identity is not None
-            and same_birth(session.process_identity)
-            for session in self.desired_state.load().interactive_sessions
-        )
+        del peer_pid
+        return False
 
     def _is_local_operator(self, params, origin):
-        """Admit local operator IPC, not a relay, session or descendant of a managed process."""
+        """Admit local operator IPC, not a relay, session or descendant of a managed process.
+
+        The origin and actor/sessionRef/onBehalfOf gate matches the worker
+        envelope rules.  The managed peer and ancestry walk are a process
+        topology guard: a peer descended from a member terminal this daemon
+        hosts, from any process in this home's private hc core (adopted or
+        not), or from the daemon itself, is not an operator.  R29 removed
+        caller classification by identity binding, so this check reads only
+        process topology (coordinator 2026-12-09).  Delivery retry and owner
+        device approval share it; their refusals carry CALLER_NOT_AUTHORIZED,
+        see KP-308.  The private-core rule is the ``_private_core_hosts_peer``
+        port the daemon application binds; an unbound port refuses.  The
+        rule and its threat model are in
+        ``docs/design/owner-device-approval-process-topology-2026-12-09.md``.
+        """
         if origin != "ipc" or any(key in params for key in ("actor", "sessionRef", "onBehalfOf")):
             return False
-        operator, pid = self._identity_binding_operator(params, trusted_message_origin=origin)
-        if not operator or pid is None or pid <= 1:
+        pid = getattr(getattr(self, "_ipc_peer", None), "pid", None)
+        if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 1:
             return False
         connector = getattr(self, "_member_terminal_connector", None)
         try:
@@ -262,10 +245,12 @@ class _IpcDispatchMixin:
                 return False
         except DaemonRequestError:
             return False
-        sessions = {row.process_pid for row in self.desired_state.load().interactive_sessions}
+        private_core_hosts_peer = getattr(self, "_private_core_hosts_peer", None)
+        if private_core_hosts_peer is None or private_core_hosts_peer(pid):
+            return False
         visited = set()
         for _ in range(64):
-            if pid in visited or pid == os.getpid() or (pid in sessions and self._interactive_identity_binding_peer(pid)):
+            if pid in visited or pid == os.getpid():
                 return False
             visited.add(pid)
             pid = process_parent_pid(pid)
@@ -283,12 +268,14 @@ class _IpcDispatchMixin:
     ) -> tuple[bool, int | None]:
         """Apply R2i's zero-cost agent refusals before the future ancestry walk.
 
-        Only three callers are recognized as agents: daemon workers, requests
-        that carry an actor or sessionRef, and an IPC peer whose pid and birth
-        match an interactive session that registered its process (today only
-        codex app-server does; claude, pi and kimi sessions cannot be matched).
+        Two callers are recognized as agents: daemon workers and requests
+        that carry an actor or sessionRef.  The third, an IPC peer whose pid
+        and birth matched a persisted interactive session, no longer matches:
+        S9 layer F deleted that table.
         Everything else, including an agent's own shell running the CLI and a
         peer whose process cannot be read, counts as an unverified operator.
+        R29 removed every caller except the agents_admin credential module
+        that the magpie retirement change deletes; this check goes with it.
         """
 
         peer = self._ipc_peer
@@ -432,22 +419,6 @@ class _IpcDispatchMixin:
             return self._ipc_autoupdate_trigger()
         if method == "ps":
             return self._ipc_ps(params)
-        if method in {"session.register", "session.register_guarded"}:
-            return self._ipc_session_register(
-                params,
-                guarded=method == "session.register_guarded",
-                verify_process_claim=_trusted_message_origin == "ipc",
-            )
-        if method == "session.turn.started":
-            return self._ipc_session_turn_started(params)
-        if method == "session.turn.ended":
-            return self._ipc_session_turn_ended(params)
-        if method == "session.refresh":
-            return self._ipc_session_refresh(params)
-        if method == "session.heartbeat":
-            return self._ipc_session_heartbeat(params)
-        if method == "session.unregister":
-            return self._ipc_session_unregister(params)
         if method == "message.pending.list":
             return self._ipc_message_pending_list(method, params, _trusted_message_origin=_trusted_message_origin)
         if method == "message.pending.wait":
@@ -502,11 +473,6 @@ class _IpcDispatchMixin:
             return self._ipc_message_settle_hint(method, params, _trusted_message_origin=_trusted_message_origin)
         if method == "outbox.prune":
             return self._ipc_outbox_prune(params)
-        if method in {
-            "lifecycle.start",
-            "lifecycle.resume.preflight",
-        }:
-            return self._ipc_lifecycle_start(method, params)
         if method == "down":
             return self._ipc_down(params)
         if method.startswith("agent.") and method not in METHOD_REGISTRY:

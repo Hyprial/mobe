@@ -1,22 +1,17 @@
+# S9 layer F (2026-12-09) deleted the SessionActor; the tests that drove it
+# through register/bind are removed with it. The Agent-only cases stay.
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import replace
 from tests.support.runtime.waiting_support import await_recorded
 from pathlib import Path
 from mobe.core.domain.cells.kinds.agent import AgentActor, AgentRegistry
 from mobe.core.domain.cells.kinds.agent.actor.ports import AgentMutationCompleted, SetRestoreDispositionCommand, ClearRestoreDispositionCommand, BlockAgentCommand, UnblockAgentCommand
-from mobe.kernel.impl.contracts.ports import PortAdmission
-from mobe.core.runtime.agent.desired_state import DesiredStateStore
-from mobe.kernel import LifecycleMutationCompleted
-from mobe.kernel import LifecycleMutationRequest
-from mobe.core.runtime.harness.session_actor import SessionActor
 
 from ..support import (
     NODE,
     OWNER,
     _SESSION_EVENT_BUDGET,
-    _register,
 )
 from tests.support.actor_hosts import new_actor_host
 
@@ -233,34 +228,3 @@ def test_restore_disposition_migration_backfills_episode_token(
         migrated.close()
 
 
-def test_lifecycle_ipc_shaped_id_remains_background(tmp_path: Path) -> None:
-    events: list[object] = []
-    actor = SessionActor(
-        DesiredStateStore(tmp_path / "desired.json"),
-        daemon_epoch="epoch-1",
-        event_sink=events.append,
-    )
-    request = LifecycleMutationRequest(
-        "session:heartbeat:not-an-ipc-command",
-        "lifecycle-attempt",
-        "lifecycle-operation",
-        None,
-        replace(_register("payload-id", "session-1"), manage_agent=False),
-    )
-    try:
-        assert actor.submit(request) is PortAdmission.ACCEPTED
-        await_recorded(
-            lambda: any(
-                isinstance(event, LifecycleMutationCompleted)
-                and event.correlation_id == request.correlation_id
-                for event in events
-            ),
-            budget=_SESSION_EVENT_BUDGET,
-            proves="the lifecycle completion is recorded",
-            monotonic_because="events is append-only",
-        )
-        persistence_costs = actor.persistence_io_costs.snapshot()
-        assert persistence_costs["apply_session_lifecycle/background"]["calls"] == 1
-        assert "apply_session_lifecycle/ipc" not in persistence_costs
-    finally:
-        assert actor.drain(1.0).complete

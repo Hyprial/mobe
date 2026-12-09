@@ -32,7 +32,7 @@ unknown principals is unchanged.
 | An `a.` id with no live agent | Refused: `TARGET_UNRESOLVED`, data `{target}`. |
 | A name nothing on this node claims | Refused: `TARGET_UNRESOLVED`, data `{target}` (open HQ question Q2; before the flip this queued with a `TARGET_UNRESOLVED` delivery code). |
 | A daemon service actor (`dispatch-coordinator`, `_turn-hooks`, `pac-expansion`) with no registry record | Delivered by name. `squire` is not a service actor: it is an ordinary agent and gets the agent rows above (Allen 2026-11-06). |
-| A name claimed by an unregistered streaming harness, interactive session, managed worker or online actor | Delivered by name. |
+| A name claimed by an unregistered streaming harness, managed worker or online actor | Delivered by name. |
 
 A name no live agent holds (a destroyed agent's name, or a display name an
 agent renamed away from) is an ordinary name: unclaimed, so
@@ -78,7 +78,7 @@ A message reaching this node's receive for a self-node `agent:` recipient
 (an owner checked as above) that nothing claims is not committed. Claimed
 here means: a live agent's stored (id) URI under the agent's own owner, a
 daemon service actor, or a name that an unregistered streaming harness,
-interactive session, managed worker or online actor carries. No registered
+managed worker or online actor carries. No registered
 agent claims a name-form URI, its own actor name included: a network arrival
 or a message already in flight to a destroyed agent's name fails terminally
 instead of reaching a new agent that took the name. An unclaimed message:
@@ -97,40 +97,38 @@ not accepted with code `TARGET_UNRESOLVED`, not as queued.
 
 ## Sessions
 
-A first `session.register` for a local name with no agent record creates the
-record before the registration is serialized, so it is keyed, fenced and
-stored at the agent's official (`a.` id) address like every later
-registration of that agent. Concurrent first registrations for one name end
-with one session at the id address and none at the name URI.
+Since S9 (2026-12-09) a session exists only as the session ref of a
+daemon-started member: `agent.start` creates or reuses the agent record
+before the member launches, so every member session is keyed, fenced and
+stored at the agent's official (`a.` id) address from the start. The
+self-registration methods are retired; see
+`docs/guides/migration-interactive-sessions-retired.md`.
+
+A carrier request that presents `sessionRef` is fenced by it. A retired ref
+is refused with `SESSION_SUPERSEDED`; the ref the member serves now passes;
+any other ref is refused with `STALE_SESSION`. Each launch serves one ref:
+a fresh launch mints it, a resume reuses an older one, and every other ref
+in the agent's history is retired (`member-relaunched`), so an earlier
+launch's carrier goes quiet instead of retrying.
 
 A session ref retired by a destroy is refused by its incarnation, never
 through a name: a call presenting it is refused with `SESSION_SUPERSEDED`
 unless the presenting live agent's own session history holds the ref. So a
-destroyed agent's carrier is refused by name (no agent record is created),
-at the dead id, and after a same-name agent was created; a harness session
-that moved to another name while the old agent was alive keeps working
-after the old agent is destroyed. A destroyed agent's session cannot be
-resumed onto an agent that never registered that ref.
+destroyed agent's carrier is refused at the dead id and after a same-name
+agent was created, and a destroyed agent's session cannot be resumed onto an
+agent whose history never held that ref.
 
-`session.register`, `session.refresh`, `session.heartbeat` and every
-session-fenced call whose actor is a local `a.` id with no live agent (a
-destroyed incarnation, or an id nothing ever had) are refused with
-`SESSION_SUPERSEDED`, data `{target}`. This is the code a destroyed agent's
-retired session already gets, so a carrier goes quiet and never
-re-registers; no session is ever kept at a dead id. `TARGET_UNRESOLVED`
-stays the send-boundary code for the same id: carriers treat it as
-transient and would keep retrying.
+Every session-fenced call whose actor is a local `a.` id with no live agent
+(a destroyed incarnation, or an id nothing ever had) is refused with
+`SESSION_SUPERSEDED` and no data (the actor is named in the message). This
+is the code a destroyed agent's retired session already gets, so a carrier
+goes quiet; no session is ever kept at a dead id. `TARGET_UNRESOLVED` stays
+the send-boundary code for the same id: carriers treat it as transient and
+would keep retrying.
 
-`session.register` and `session.register_guarded` whose actor is the
-owner's user agent (the name `mobe-user`, its name-form address on any
-machine, this machine's `a.` id address, or its bare `a.` id) are refused with
-`USER_AGENT_IMMUTABLE` before any session or agent row is written. Until
-the ensure has created the user agent's record, only the name and its
-name-form address get that code: the id-form address and the bare `a.` id
-name no live agent yet and get `SESSION_SUPERSEDED` from the stale-address
-rule above (data `{target}`); either way nothing is written. A
-process claim that does not match the caller is still refused with
-`CALLER_NOT_AUTHORIZED` first.
+No session binds to the owner's user agent (`mobe-user`). Its former
+`USER_AGENT_IMMUTABLE` refusal at session registration left with the
+registration methods.
 
 ## Read side (integrator decision D9)
 
