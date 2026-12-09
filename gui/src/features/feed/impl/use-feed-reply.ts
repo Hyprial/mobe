@@ -10,6 +10,8 @@
  *   the daemon's, and a toast names the conversation. Unknown: the draft stays with the unknown notice; nothing is
  *   resent automatically, and pressing 「续写」 again is a new attempt with a new key, as in group chat.
  * - A refused method is reported once through the unavailable notice and changes nothing else.
+ * - A failed replies read can be retried in place; a refused one cannot, since asking again changes nothing and the
+ *   unavailable notice already said why.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FeedApi } from './daemon-api/feed-api';
@@ -49,6 +51,7 @@ interface ComposerState {
 
 interface ThreadState {
   readonly status: 'loading' | 'ready' | 'error';
+  readonly refused: boolean;
   readonly replies: readonly FeedReply[];
   readonly composer: ComposerState;
 }
@@ -66,6 +69,7 @@ export interface FeedReplyController {
   readonly repliesFor: (post: FeedPost, items: FeedRepliesViewModel['items']) => FeedRepliesViewModel | null;
   readonly allReplies: readonly FeedReply[];
   readonly toggle: (postId: string) => void;
+  readonly retry: (postId: string) => void;
   readonly open: (postId: string, replyTo: ReplyTarget | null) => void;
   readonly replyTo: (postId: string, target: ReplyTarget | null) => void;
   readonly setDraft: (postId: string, text: string) => void;
@@ -113,7 +117,7 @@ export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSen
     if (!mounted.current) return;
     if (outcome.status === 'method-refused') {
       notifyUnavailable('评论', { source: outcome.source, code: outcome.code });
-      update(postId, (thread) => ({ ...thread, status: 'error' }));
+      update(postId, (thread) => ({ ...thread, status: 'error', refused: true }));
       return;
     }
     update(postId, (thread) => (outcome.status === 'ok'
@@ -128,7 +132,7 @@ export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSen
       const thread = current.get(postId);
       next.set(postId, thread
         ? { ...thread, composer: { ...thread.composer, replyTo } }
-        : { status: 'loading', replies: [], composer: { ...EMPTY_COMPOSER, replyTo } });
+        : { status: 'loading', refused: false, replies: [], composer: { ...EMPTY_COMPOSER, replyTo } });
       return next;
     });
     if (!existing) void load(postId);
@@ -141,6 +145,13 @@ export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSen
     }
     open(postId, null);
   }, [open, update]);
+
+  const retry = useCallback((postId: string) => {
+    const thread = threadsRef.current.get(postId);
+    if (!thread || thread.status !== 'error' || thread.refused) return;
+    update(postId, (current) => ({ ...current, status: 'loading' }));
+    void load(postId);
+  }, [load, update]);
 
   const replyTo = useCallback((postId: string, target: ReplyTarget | null) => {
     update(postId, (thread) => ({ ...thread, composer: { ...thread.composer, replyTo: target } }));
@@ -185,10 +196,11 @@ export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSen
       items,
       composer: composerFor(target, thread.composer, port),
       errorText: thread.status === 'error' ? FEED_COPY.repliesFailed : null,
+      retryable: thread.status === 'error' && !thread.refused,
     };
   }, [port, threads]);
 
   const allReplies = [...threads.values()].flatMap((thread) => thread.replies);
 
-  return { threads, repliesFor, allReplies, toggle, open, replyTo, setDraft, submit };
+  return { threads, repliesFor, allReplies, toggle, retry, open, replyTo, setDraft, submit };
 }

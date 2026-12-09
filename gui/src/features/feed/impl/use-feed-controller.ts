@@ -506,6 +506,7 @@ export function useFeedController(input: FeedControllerInput): { readonly model:
     onCopyShareLink: clipboard ? copyShareLink : undefined,
     onCloseShare: () => setShareDialog(null),
     onToggleReplies: reply.toggle,
+    onRetryReplies: reply.retry,
     onReplyTo: reply.replyTo,
     onDraftChange: input.reply ? reply.setDraft : undefined,
     onSubmitReply: input.reply ? (postId) => {

@@ -4,6 +4,7 @@
  * - Stops click propagation at the section boundary so interactions inside replies never trigger card navigation.
  * - Composer follows the three model states: `null` renders nothing, `not-member` shows `FEED_COPY.replyNotMember`,
  *   and `open` shows the optional directed-reply preview, controlled draft textarea, submit button and inline notice.
+ * - A failed replies read offers 「重试」 only when the model says the read may be retried and a retry action exists.
  */
 import { Avatar } from '../../../../components/avatar';
 import { Button, ErrorState, Icon, IconButton, LoadingState } from '../../../../components/primitives';
@@ -29,6 +30,8 @@ export function FeedReplies({ postId, replies, actions }: FeedRepliesProps) {
         <ErrorState
           className="feed-replies__state"
           message={replies.errorText ?? FEED_COPY.repliesFailed}
+          retryable={replies.retryable && actions.onRetryReplies !== undefined}
+          onRetry={() => actions.onRetryReplies?.(postId)}
         />
       ) : null}
       {replies.status === 'ready' && replies.items.length > 0 ? (

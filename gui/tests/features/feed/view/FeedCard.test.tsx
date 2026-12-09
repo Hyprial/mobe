@@ -102,6 +102,7 @@ function makeReplies(overrides: Partial<FeedRepliesViewModel> = {}): FeedReplies
       notice: null,
     },
     errorText: null,
+    retryable: false,
     ...overrides,
   };
 }
@@ -309,6 +310,29 @@ describe('FeedCard', () => {
       />,
     );
     expect(screen.getByRole('button', { name: '续写' })).toBeDisabled();
+  });
+
+  it('offers a retry on a failed replies read only when the read may be retried', async () => {
+    const user = userEvent.setup();
+    const onOpenSource = vi.fn();
+    const onRetryReplies = vi.fn();
+    const failed = (retryable: boolean) => makeReplies({
+      status: 'error', items: [], composer: null, errorText: FEED_COPY.repliesFailed, retryable,
+    });
+
+    const { rerender } = render(
+      <FeedCard card={makeCard({ replies: failed(true) })} copied={false} actions={{ onOpenSource, onRetryReplies }} />,
+    );
+    await user.click(screen.getByRole('button', { name: '重试' }));
+    expect(onRetryReplies).toHaveBeenCalledWith('p.card1');
+    expect(onOpenSource).not.toHaveBeenCalled();
+
+    rerender(<FeedCard card={makeCard({ replies: failed(false) })} copied={false} actions={{ onOpenSource, onRetryReplies }} />);
+    expect(screen.getByRole('alert')).toHaveTextContent(FEED_COPY.repliesFailed);
+    expect(screen.queryByRole('button', { name: '重试' })).toBeNull();
+
+    rerender(<FeedCard card={makeCard({ replies: failed(true) })} copied={false} actions={{ onOpenSource }} />);
+    expect(screen.queryByRole('button', { name: '重试' })).toBeNull();
   });
 });
 

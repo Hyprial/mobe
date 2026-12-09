@@ -57,6 +57,7 @@ export interface FeedRepliesViewModel {
   readonly items: readonly FeedReplyItemViewModel[];
   readonly composer: FeedComposerViewModel | null;
   readonly errorText: string | null;
+  readonly retryable: boolean;
 }
 
 export interface FeedCardViewModel {
@@ -117,6 +118,7 @@ export interface FeedActions {
   readonly onCopyShareLink?: () => void;
   readonly onCloseShare?: () => void;
   readonly onToggleReplies?: (postId: string) => void;
+  readonly onRetryReplies?: (postId: string) => void;
   readonly onReplyTo?: (postId: string, target: { readonly messageId: string; readonly author: string } | null) => void;
   readonly onDraftChange?: (postId: string, text: string) => void;
   readonly onSubmitReply?: (postId: string) => void;

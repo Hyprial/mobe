@@ -261,6 +261,43 @@ describe('replies', () => {
     act(() => view.current().actions.onToggleReplies?.(RELEASE));
     expect(view.current().model.cards.find((card) => card.postId === RELEASE)?.replies?.composer).toEqual({ mode: 'not-member' });
   });
+
+  it('reads the replies again on retry after a failed read (no example fails once and then answers, so feed.replies is wrapped: its first read gives DAEMON_UNAVAILABLE)', async () => {
+    let failed = false;
+    const view = await renderFeed({
+      withReply: true,
+      wrap: (api): FeedApi => ({
+        ...api,
+        replies: async (params) => {
+          if (failed) return api.replies(params);
+          failed = true;
+          return { status: 'error', code: 'DAEMON_UNAVAILABLE' };
+        },
+      }),
+    });
+    await view.settled();
+    const replies = () => view.current().model.cards.find((card) => card.postId === RELEASE)?.replies;
+    act(() => view.current().actions.onToggleReplies?.(RELEASE));
+    await waitFor(() => expect(replies()?.status).toBe('error'));
+    expect(replies()).toMatchObject({ errorText: FEED_COPY.repliesFailed, retryable: true, items: [] });
+
+    act(() => view.current().actions.onRetryReplies?.(RELEASE));
+    expect(replies()?.status).toBe('loading');
+    await waitFor(() => expect(replies()?.status).toBe('ready'));
+    expect(replies()?.items.length).toBeGreaterThan(0);
+    expect(replies()?.errorText).toBeNull();
+  });
+
+  it('offers no retry for a refused replies read and reports it once', async () => {
+    const view = await renderFeed({ without: ['feed.replies.list'] });
+    await view.settled();
+    const replies = () => view.current().model.cards.find((card) => card.postId === RELEASE)?.replies;
+    act(() => view.current().actions.onToggleReplies?.(RELEASE));
+    await waitFor(() => expect(replies()?.status).toBe('error'));
+    expect(replies()?.retryable).toBe(false);
+    expect(view.effects.notifyUnavailable).toHaveBeenCalledTimes(1);
+    expect(view.effects.notifyUnavailable).toHaveBeenCalledWith('评论', expect.objectContaining({ code: 'METHOD_NOT_FOUND' }));
+  });
 });
 
 describe('unread', () => {
