@@ -1,15 +1,23 @@
 # mobe issuer 实施台账
 
-## 12 月 9 日 GitHub native stack PR 计划（待 pi-mobe-gui 确认流程）
+## 12 月 9 日 GitHub native stack PR 计划（流程已确认）
 
-owner 要求把 mobe 接线改成 GitHub 原生 stacked PR：先定每层任务和内容，再开发；E2E 测试 PR 独立；评审位统一为 `cc-betterauth-review`。下面是暂定 stack，未开始编码。
+owner 要求把 mobe 接线改成 GitHub 原生 stacked PR：先定每层任务和内容，再开发；E2E 测试 PR 独立；评审位统一为 `cc-betterauth-review`。pi-mobe-gui 已确认：native stack 的关联入口是 GitHub 网页的 Create stack，不是 `gh` 子命令；分支和 PR 仍用 `gh` 创建，A/B/C 建完后在网页关联。
 
 | 层 | PR / 分支 / base | 任务 | 内容 | 合入条件 |
 |---|---|---|---|---|
-| A · contract | 新 PR；`docs/user-key-issuer-state-contract`；base `dev` | 只定义消费端契约，解决 #534 的 normative/implementation 混合 | `contract/identity/user-key.md`：issuer state 是登录/identity-refresh 快照，不是运行期第二权威；token 过期 fail closed；quarantine 需人工移除后下次登录恢复；`binding.name == local owner` 与重启语义 | `cc-betterauth-review` 通过；文档/契约 CI；先合 |
-| B · implementation | #534；`feat/mobe-user-key-consumer`；base 层 A | 消费端核心实现 | `IssuerClient`、`IssuerState`、`ensure_login_binding`、`OwnerKeyPort` sources、`Store.mark_bound`、测试、native inventory；不含 contract diff、bridge/composition、E2E | A 合入后 rebase；本地焦点测试/结构门/ruff；architecture-review 绿 |
-| C · bridge/composition | 新 PR；`feat/user-key-issuer-login-bridge`；base 层 B | 把签发接到登录生命周期 | identity-service 的 refresh/access-token 桥（access token 留在 credential service，sign callback 完成 challenge/bind）；daemon login composition；按 A 的快照/刷新语义，不把 state 变成运行期权威 | B 合入后；fake issuer 集成测试；登录不因绑定失败而失败 |
-| D · E2E | 新 PR；`test/user-key-issuer-e2e`；base `dev`（独立，不进入 stack） | 两台真实 daemon 的验收测试 | 设备 A 登录/绑定；设备 B 得到 verified；撤销后 absent；过期/重启/回滚返回 unavailable；两个真实 daemon + staging issuer | C 合入后执行；不修改产品实现；PASS/FAIL/BLOCKED 如实记录 |
+| A · contract | 新 PR；`feat/user-key-contract`；base `dev` | 只定义消费端契约，解决 #534 的 normative/implementation 混合 | `contract/identity/user-key.md`：issuer state 是登录/identity-refresh 快照，不是运行期第二权威；token 过期 fail closed；quarantine 需人工移除后下次登录恢复；`binding.name == local owner` 与重启语义 | Draft → `cc-betterauth-review` 通过 + 同 head CI 绿 → ready → owner 合；先合 |
+| B · implementation | #534；`feat/mobe-user-key-consumer`；base 层 A | 消费端核心实现 | `IssuerClient`、`IssuerState`、`ensure_login_binding`、`OwnerKeyPort` sources、`Store.mark_bound`、测试、native inventory；不含 contract diff、bridge/composition、E2E | A 合入后 rebase；本地焦点测试/结构门/ruff；Draft → 评审 → 同 head CI → ready；architecture-review 绿 |
+| C · bridge/composition | 新 PR；`feat/user-key-login-bridge`；base 层 B | 把签发接到登录生命周期 | identity-service 的 refresh/access-token 桥（access token 留在 credential service，sign callback 完成 challenge/bind）；daemon login composition；按 A 的快照/刷新语义，不把 state 变成运行期权威 | B 合入后；fake issuer 集成测试；Draft → 评审 → 同 head CI → ready；登录不因绑定失败而失败 |
+| D · E2E | 新 PR；`test/user-key-e2e`；base `dev`（独立，不进入 stack） | 两台真实 daemon 的验收测试 | 设备 A 登录/绑定；设备 B 得到 verified；撤销后 absent；过期/重启/回滚返回 unavailable；两个真实 daemon + staging issuer | 与 A/B/C 并行开发；C 合入后执行；不修改产品实现；Draft → `cc-betterauth-review` → 同 head CI → ready；PASS/FAIL/BLOCKED 如实记录 |
+
+流程要点：
+
+- A 从 `dev` 切；B 从 A 分支切；C 从 B 分支切。建完 A/B/C 后在 GitHub 网页用 **Create stack** 关联；底层 A 的 base 是 `dev`，B 的 base 是 A 分支，C 的 base 是 B 分支。
+- 每层先 Draft，评审固定完整 40 位 head SHA；换 head 重审。评审通过且同一 head CI 绿后转 ready，并在 PR 留言“可以合并”（范围、评审 SHA、CI、缺口、未测、base、合并 SHA）。agent 不自行合并，最终由 owner/yaosh 合。
+- #534 原先混有 contract 变更。拆干净的做法：先建 A，把契约提交移到 A；再把 #534 rebase 到 A，去掉 A 已含的契约提交，作为 B，base 改成 A 分支。若历史拆不干净，关掉 #534 并在原 PR 留言指向新的 A/B/C，不在 split-required 的 PR 上继续叠层。
+- D 独立 base `dev`，不塞进 A/B/C stack；它自己走 `cc-betterauth-review`，不修改产品实现。
+- 这次 user-key 线没有 `intg/<line>` 依赖，不为了 stack 改 intg 规则；A→B→C 直接按 native stack 走。
 
 当前状态：
 
