@@ -239,6 +239,7 @@
 | KP-361 | org-cell actor turn 内同步调用边车成员接口（`membership-status`、`invite-create`、`member-revoke` 等），运行时 turn guard 因测试替身看不到 | 发版后修（按 `org.leave` 的两段 turn 改） |
 | KP-362 | 成员离开的本地副本清理有两份持久记录：域侧 `member-leave` journal（`orgfs-pending`）与存储适配器 `orgfs/member-departures/<目录空间>.json`，各自恢复 | 发版后修（收成域侧 journal 驱动、适配器无状态） |
 | KP-363 | `test_owner_only_home_starts_with_its_public_agent_inventory` 偶发找不到 `daemon.ready`：harness 在 `restorePending` 清掉时就返回，早于该事件写入日志 | 发版后修（测试等事件，不立即读） |
+| KP-364 | dev push gate 的运行时 turn guard 偶发报 `org-cell-*` turn 内 `EffectLane.close` 的 `Thread.join`，调用方未定位 | 发版后与 KP-361 同批；先让守卫记新键的调用栈 |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -3119,3 +3120,21 @@
 - 决定：0.5.5.5 发版后修（2026-12-09）。倾向修法：测试改为在有限时间内等 `daemon.ready` 出现在日志里（例如用同文件已导入的 `_blocking_wait_until` 轮询 `_events`），不在 `start_daemon()` 返回后立即读；不改守护进程里「先放行、后记 ready」的顺序。修时用一条先失败再通过的测试钉住：在 `_restore_done.set()` 与记 `daemon.ready` 之间加入延迟时，原写法失败、新写法通过。
 - 依据：上述 CI 作业日志；`restore.py` 与 harness `_ready` 的代码顺序；协调者 2026-12-09 的派单。
 - 负责人：user-cell 线（该测试由 `d4b95805e6` 引入）。
+
+## KP-364 运行时 turn guard 偶发报 `org-cell-*` turn 内 `EffectLane.close`，调用方未定位
+
+- 现象：dev push `2f7a230cb4` 的 gate（run 48197025479，pytest (3) 分片）运行时 turn guard 报新键 `runtime | org-cell-* | src/mobe/core/engine/effects.py | EffectLane.close | Thread.join`（第 340 行）：只在 xdist 的 gw1 进程出现，actor 为 `org-cell-group-acme`，1 次，耗时 1.5 ms，有界等待。该提交已含 `991c696d60`（`org.leave` 的副本清理移出 turn）。
+- 守卫只记等待栈上第一个 `src/` 帧（这里是 `engine/effects.py` 本身），也只记超过 0.5 ms（`THRESHOLD_S`）的等待，所以报告里看不出调用方。这类调用可能经常发生，只在偶尔变慢时才被记到。
+- 本地复查（dev `33f5945251`，org 相关文件与 `2f7a230cb4` 相同；结论均为 PASS/FAIL 实测，原因仍 UNKNOWN）：
+  - 用一个不改被测代码的 pytest 插件包住 `EffectLane.close`，只要当前线程处在 `org-cell-*` turn 内就记下调用栈，不看耗时。跑 `tests/daemon/org` 加该分片其余 50 个 org 相关测试文件，901 passed，turn 内 0 次。
+  - 同样目标把 `gc.set_threshold` 压到 `(50, 1, 1)` 再跑，仍 0 次。没有单独证明 finalizer 因此更频繁执行，所以「`__del__` 回收发生在 turn 内」既未证实也未排除。
+  - 已知答案：同一插件在 `a18f3334cb`（`991c696d60` 之前）上跑 `tests/daemon/org/network/lifecycle/departure/test_self_leave.py`，8 passed，记到 15 次，全在 `org-cell-group-acme`，栈为 `_finish_space_purge` → `_detach_space` → 文档 coordinator `detach_space` → `EffectLane.close`。说明插件能看到这类调用。
+  - 读代码排除：`OrgContextMesh.__del__`（其测试不在该分片）；`org.delete`（turn 内只经 `retire_owner_org_cell` 改 cell 文档，不清理副本）；`FacadeSpaceState._submit_space_state` 及其 owner、effect lane 的创建路径与 `tell` 被拒分支（都不 close）。engine 内只有 `WorkerPoolRecord.stop` / `close_admission`（`src/mobe/core/engine/port/pool.py:198`、`:204`）和各 actor 自己的 `close` 调用 `EffectLane.close`。
+  - 线索：该分片 4 个 worker 中只有 gw1 跑过 `org-cell-group-dept` 的 turn（15 次），即子组织测试在 gw1 上。JUnit 不记 worker，无法按 gw1 的顺序原样重放。
+- 影响：只影响 gate 的 turn guard 结论，偶发红。产品侧若确有 turn 内 close，最长等到该 lane 的 close 超时；未实测（UNKNOWN）。
+- 规避：重跑 gate。
+- 决定：0.5.5.5 发版后处理（2026-12-09）。
+  - 先由 turn guard 负责线给守卫加「新键首次出现时记前 N 个 `src/` 帧」，让 CI 下次命中自带调用栈；先红后绿用上面 `a18f3334cb` 的已知答案。
+  - 拿到调用方后由 org-cell 线修，与 KP-361 同批，补一条钉住「turn 内不 close effect lane」的测试。
+- 依据：上述 gate 运行的 turn guard 报告与 shard-3 的 worker 报告；本地探针实测；协调者 2026-12-09 的决定。
+- 负责人：org-cell 线（修复）；turn guard 负责线（调用栈记录）。
