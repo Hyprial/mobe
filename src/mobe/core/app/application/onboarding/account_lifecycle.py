@@ -337,7 +337,7 @@ class ServingOnboardingGateway:
         logout_artifacts: LogoutArtifactPort | None = None,
         request_stop: Callable[[], None] | None = None,
         provisioner: Any | None = None,
-        user_key: Callable[[Path, Path, str, Any], Any] = ensure_login_user_key,
+        user_key: Callable[[Path, Path, str, Any], Any] | None = None,
     ) -> None:
         if promotion_operation_id is not None and (
             not isinstance(promotion_operation_id, str) or not promotion_operation_id
@@ -357,6 +357,19 @@ class ServingOnboardingGateway:
         self._journal_reader = journal_reader
         self._transport = transport
         self._profile_resolver = profile_resolver
+        if user_key is not None:
+            self._user_key = user_key
+        elif identity_factory is not None and profile_resolver is not None and transport is not None:
+            from mobe.core.app.user_key.issuer.bridge import login_user_key_step
+
+            self._user_key = login_user_key_step(
+                identity_factory=identity_factory,
+                profile_resolver=profile_resolver,
+                transport=transport,
+                lock_held=True,
+            )
+        else:
+            self._user_key = ensure_login_user_key
         self._identity_factory = identity_factory
         self._credential = "unverified"
         self._logout_artifacts: LogoutArtifactPort = (
@@ -384,7 +397,7 @@ class ServingOnboardingGateway:
             device_reader=device_reader,
             journal_reader=journal_reader,
             provisioner=provisioner,
-            user_key=user_key,
+            user_key=self._user_key,
         )
         self._relogin_lock = threading.RLock()
         self._relogin_driver = ServingReloginDriver(
