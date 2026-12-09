@@ -12,6 +12,7 @@ import type { PlatformRowModel, PlatformsActions } from '../platforms-view-model
 import { OperationProgress } from './OperationProgress';
 
 export interface PlatformRowDetailProps {
+  readonly id: string;
   readonly row: PlatformRowModel;
   readonly busy: string | null;
   readonly actions: PlatformsActions;
@@ -33,7 +34,7 @@ function timeLabel(ms: number | null): string {
 }
 
 /** Inline expanded detail for an integration: authorization, runtime, identities, and removal. */
-export function PlatformRowDetail({ row, busy, actions }: PlatformRowDetailProps) {
+export function PlatformRowDetail({ id, row, busy, actions }: PlatformRowDetailProps) {
   const rowBusy = busy !== null || row.syncingIdentities;
   const authorizing = row.operation !== null && active(row.operation);
   const authorizeLabel = row.authorization.state === 'authorized' ? '重新授权' : '授权';
@@ -41,7 +42,7 @@ export function PlatformRowDetail({ row, busy, actions }: PlatformRowDetailProps
   const canRemove = actions.onPreviewRemove !== undefined && actions.onConfirmRemove !== undefined;
 
   return (
-    <div className="platform-row__detail">
+    <div id={id} className="platform-row__detail">
       <dl className="platform-row__facts">
         <div>
           <dt>App ID</dt>

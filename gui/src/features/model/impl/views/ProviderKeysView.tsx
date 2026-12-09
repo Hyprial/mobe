@@ -25,7 +25,7 @@ function ProviderRow({ row, actions }: { readonly row: ProviderRowModel; readonl
     <li className="model-provider">
       <button
         type="button"
-        className="model-provider__head"
+        className="model-provider__head disclosure-trigger"
         aria-expanded={row.expanded}
         aria-controls={panelId}
         onClick={() => actions.onToggle(row.provider)}

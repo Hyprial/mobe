@@ -6,6 +6,7 @@
  * - Uses useShellLayout().compact for single-line row truncation at phone
  *   widths instead of component-local media-query breakpoints.
  */
+import { useId } from 'react';
 import {
   Button,
   Dialog,
@@ -30,6 +31,7 @@ export interface PlatformsViewProps {
 /** Platform integrations list, expandable row details, and add/remove dialogs. */
 export function PlatformsView({ model, actions }: PlatformsViewProps) {
   const { compact } = useShellLayout();
+  const detailIds = useId();
 
   if (model.absent) return null;
 
@@ -44,12 +46,13 @@ export function PlatformsView({ model, actions }: PlatformsViewProps) {
       {model.status === 'empty' && <EmptyState title="暂无平台接入" />}
       {model.status === 'ready' && (
         <ul className="platforms-list" aria-label="平台接入列表">
-          {model.rows.map((row) => (
+          {model.rows.map((row, index) => (
             <li key={`${row.provider}:${row.name}`} className="platform-row">
               <button
                 type="button"
-                className="platform-row__trigger"
+                className="platform-row__trigger disclosure-trigger"
                 aria-expanded={row.expanded}
+                aria-controls={`${detailIds}-${index}`}
                 onClick={() => actions.onToggle(row.name)}
               >
                 <span className="platform-row__main">
@@ -64,7 +67,7 @@ export function PlatformsView({ model, actions }: PlatformsViewProps) {
                 </span>
               </button>
               {row.expanded && (
-                <PlatformRowDetail row={row} busy={model.busy} actions={actions} />
+                <PlatformRowDetail id={`${detailIds}-${index}`} row={row} busy={model.busy} actions={actions} />
               )}
             </li>
           ))}
