@@ -15,6 +15,9 @@
  * chat route, with its new target, so the remembered route and the page agree after the conversation is replaced
  * (M5). A change of session identity keeps the account-bound data and resets the shell state: open popover,
  * object panel, last chat route and the organisation being viewed (m4).
+ * Decision record (GUI rework P1, 2026-12-09, coordinator approval): `open-agent-chat` (开始对话) names its target
+ * as the route's `targetUri`, not as `conversationId`, which is reserved for a conversation (`c.` / `g.` id). The
+ * chat page resolves the target and moves the route to the conversation's document id once one is known.
  * Decision record (WP1 product composition, 2026-11-09): `applyStateSeed`
  * overlays a composition-supplied presentation seed onto the reducer state;
  * only seed keys that are present replace reducer values, so the reducer keeps
@@ -163,6 +166,10 @@ function chatRoute(state: AppState, conversationId: string | undefined): Pick<Ap
   return withRoute(state, { page: 'chat', conversationId }, { lastChat: { page: 'chat', conversationId } });
 }
 
+function targetChatRoute(state: AppState, targetUri: string): Pick<AppState, 'page' | 'route' | 'shell'> {
+  return withRoute(state, { page: 'chat', targetUri }, { lastChat: { page: 'chat', targetUri } });
+}
+
 function contactsRoute(state: AppState, tab: 'detail' | 'create'): Pick<AppState, 'page' | 'route' | 'shell'> {
   return withRoute(state, { page: tab === 'create' ? 'agent-create' : 'contacts' }, { panel: tab === 'create' ? null : state.shell?.panel });
 }
@@ -228,7 +235,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     case 'open-agent-chat':
       return {
         ...state,
-        ...chatRoute(state, action.targetId),
+        ...targetChatRoute(state, action.targetId),
         chatIntentTargetId: action.targetId,
         openedChatTargetIds: [...new Set([...(state.openedChatTargetIds ?? []), action.targetId])],
         activeTargetId: action.targetId,

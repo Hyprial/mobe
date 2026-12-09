@@ -182,12 +182,23 @@ describe('the chat page follows the route', () => {
     expect(onNavigate).toHaveBeenLastCalledWith({ page: 'chat', targetUri: HELPER });
   });
 
-  it('moves a target URI the reducer wrote into conversationId to the document id', async () => {
+  it.each([
+    ['the targetUri 开始对话 writes', { page: 'chat', targetUri: WORKER }],
+    ['a target id the older actions write into conversationId', { page: 'chat', conversationId: WORKER }],
+  ] as const)('moves %s to the document id', async (_label, route) => {
     const { capabilities, calls } = world();
-    const { onNavigate } = chat(capabilities, { page: 'chat', conversationId: WORKER });
+    const { onNavigate } = chat(capabilities, route);
     await waitFor(() => expect(onNavigate).toHaveBeenCalledWith({ page: 'chat', conversationId: DOCUMENT }));
     expect(onNavigate).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(calls.history).toEqual([DOCUMENT]));
+  });
+
+  it('keeps a targetUri route for a target without a conversation', async () => {
+    const { capabilities, calls } = world();
+    const { onNavigate } = chat(capabilities, { page: 'chat', targetUri: HELPER });
+    await screen.findByRole('heading', { name: /helper/ });
+    expect(onNavigate).not.toHaveBeenCalled();
+    expect(calls.history).toEqual([]);
   });
 
   it('closes the open conversation when the route returns to the landing', async () => {

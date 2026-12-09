@@ -96,7 +96,15 @@ describe('the route a target selection writes', () => {
     expect(second.shell?.lastChat).toEqual({ page: 'chat', conversationId: 'b' });
   });
 
-  it.each(['open-chat', 'open-agent-chat', 'open-chat-draft'] as const)('%s names the target it opens', (type) => {
+  it('open-agent-chat names the target as targetUri, not as a conversation id', () => {
+    const first = appReducer(stateWithTargets(), { type: 'select-target', targetId: 'b' });
+    const opened = appReducer(first, { type: 'open-agent-chat', targetId: 'a' });
+    expect(opened.activeTargetId).toBe('a');
+    expect(opened.route).toEqual({ page: 'chat', targetUri: 'a' });
+    expect(opened.shell?.lastChat).toEqual({ page: 'chat', targetUri: 'a' });
+  });
+
+  it.each(['open-chat', 'open-chat-draft'] as const)('%s names the target it opens', (type) => {
     const first = appReducer(stateWithTargets(), { type: 'select-target', targetId: 'b' });
     const draft = type === 'open-chat-draft' ? { draft: '你好' } : {};
     const opened = appReducer(first, { type, targetId: 'a', ...draft } as never);

@@ -69,6 +69,7 @@ describe('fixture reducer', () => {
     });
 
     expect(state.page).toBe('chat');
+    expect(state.route).toEqual({ page: 'chat', targetUri: external });
     expect(state.activeTargetId).toBe(external);
     expect(state.chatIntentTargetId).toBe(external);
     expect(state.lastChatTargetId).toBe(external);
