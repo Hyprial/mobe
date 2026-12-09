@@ -56,7 +56,9 @@ async function fill(user: ReturnType<typeof userEvent.setup>) {
   await screen.findByText('暂无平台接入');
   await user.click(screen.getByRole('button', { name: '添加平台接入' }));
   const dialog = await screen.findByRole('dialog');
-  await user.click(within(dialog).getByLabelText('使用已有应用'));
+  const mode = within(dialog).getByRole('radiogroup', { name: '添加方式' });
+  expect(mode).toHaveAttribute('id', 'platform-add-mode');
+  await user.click(within(mode).getByLabelText('使用已有应用'));
   expect(within(dialog).getByLabelText('使用已有应用')).toBeChecked();
   await user.type(within(dialog).getByLabelText('名称'), input.name);
   await user.type(within(dialog).getByLabelText('App ID'), input.appId);

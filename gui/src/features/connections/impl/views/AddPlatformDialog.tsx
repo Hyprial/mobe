@@ -7,6 +7,8 @@
  *   (`autocomplete=new-password`, `spellcheck=false`); submitting hands
  *   onRegister a take that reads the value and clears the field, so the
  *   secret never enters React state and a failure asks for it again.
+ * - Review 2026-12-09: the mode radios sit in a radiogroup named 添加方式 whose id is the
+ *   field label's target, so the label points at a real element.
  */
 import { useRef, type FormEvent } from 'react';
 import { Button, Dialog, Field, Select } from '../../../../components/primitives';
@@ -88,7 +90,7 @@ export function AddPlatformDialog({ dialog, busy, actions }: AddPlatformDialogPr
 
         {canOnboard && canRegister && (
           <Field label="添加方式" htmlFor="platform-add-mode">
-            <div className="platforms-add-mode">
+            <div id="platform-add-mode" className="platforms-add-mode" role="radiogroup" aria-label="添加方式">
               <label>
                 <input
                   type="radio"
