@@ -7427,6 +7427,19 @@
     }
    },
    {
+    "description": "the authority closes membership requests",
+    "kind": "success",
+    "name": "disabled",
+    "params": {
+     "accept": false,
+     "org": "group-mobe-dev"
+    },
+    "result": {
+     "accept": false,
+     "org": "group-mobe-dev"
+    }
+   },
+   {
     "description": "required input is missing",
     "error": {
      "code": "INVALID_ARGUMENT",

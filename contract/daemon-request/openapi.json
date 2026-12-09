@@ -60082,6 +60082,14 @@
                     "org": "group-mobe-dev"
                   }
                 },
+                "disabled": {
+                  "description": "the authority closes membership requests",
+                  "summary": "disabled",
+                  "value": {
+                    "accept": false,
+                    "org": "group-mobe-dev"
+                  }
+                },
                 "enabled": {
                   "description": "the authority accepts requests",
                   "summary": "enabled",
@@ -60096,6 +60104,10 @@
                 "examples": [
                   {
                     "accept": true,
+                    "org": "group-mobe-dev"
+                  },
+                  {
+                    "accept": false,
                     "org": "group-mobe-dev"
                   },
                   {
@@ -60131,6 +60143,10 @@
                   "examples": [
                     {
                       "accept": true,
+                      "org": "group-mobe-dev"
+                    },
+                    {
+                      "accept": false,
                       "org": "group-mobe-dev"
                     }
                   ],
@@ -60368,6 +60384,19 @@
             },
             "result": {
               "accept": true,
+              "org": "group-mobe-dev"
+            }
+          },
+          {
+            "description": "the authority closes membership requests",
+            "kind": "success",
+            "name": "disabled",
+            "params": {
+              "accept": false,
+              "org": "group-mobe-dev"
+            },
+            "result": {
+              "accept": false,
               "org": "group-mobe-dev"
             }
           },
@@ -135412,6 +135441,19 @@
           },
           "result": {
             "accept": true,
+            "org": "group-mobe-dev"
+          }
+        },
+        {
+          "description": "the authority closes membership requests",
+          "kind": "success",
+          "name": "disabled",
+          "params": {
+            "accept": false,
+            "org": "group-mobe-dev"
+          },
+          "result": {
+            "accept": false,
             "org": "group-mobe-dev"
           }
         },

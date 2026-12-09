@@ -12605,6 +12605,10 @@
             "org": "group-mobe-dev"
           },
           {
+            "accept": false,
+            "org": "group-mobe-dev"
+          },
+          {
             "accept": true,
             "org": "group-mobe-dev"
           }
@@ -12644,6 +12648,19 @@
           },
           "result": {
             "accept": true,
+            "org": "group-mobe-dev"
+          }
+        },
+        {
+          "description": "the authority closes membership requests",
+          "kind": "success",
+          "name": "disabled",
+          "params": {
+            "accept": false,
+            "org": "group-mobe-dev"
+          },
+          "result": {
+            "accept": false,
             "org": "group-mobe-dev"
           }
         },

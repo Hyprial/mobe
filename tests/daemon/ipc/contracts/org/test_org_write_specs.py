@@ -820,6 +820,12 @@ def test_the_openapi_projection_carries_the_lifecycle_examples_and_errors() -> N
         assert any(case["kind"] == "invalid-params" for case in cases)
         assert any(case["kind"] == "domain-error" for case in cases)
 
+    policy_cases = methods["org.request_policy.set"]["x-mobe-examples"]
+    for accept in (True, False):
+        params = {"org": "group-mobe-dev", "accept": accept}
+        assert any(case["kind"] == "success" and case["params"] == params and case["result"] == params
+                   for case in policy_cases)
+
     create_cases = methods["org.create"]["x-mobe-examples"]
     assert any(case.get("result", {}).get("published") is True
                and case.get("result", {}).get("existed") is True

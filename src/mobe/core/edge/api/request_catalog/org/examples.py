@@ -468,6 +468,7 @@ def _mailbox_examples() -> tuple[MethodExampleSet, ...]:
     encoded = base64.urlsafe_b64encode(json.dumps(public, sort_keys=True, separators=(",", ":")).encode()).rstrip(b"=")
     address = {"address": "mobe-org:v1:" + encoded.decode("ascii")}
     enabled = {**organization, "accept": True}
+    disabled = {**organization, "accept": False}
     invalid = MethodExample("missing-fields", "invalid-params", "required input is missing", {},
                             error=MethodExampleError(ipc_errors.INVALID_ARGUMENT, "missing required fields"))
     closed = MethodExampleError(ipc_errors.ORG_REQUESTS_CLOSED, "membership requests are closed")
@@ -479,6 +480,7 @@ def _mailbox_examples() -> tuple[MethodExampleSet, ...]:
         ), empty_not_applicable="an enabled mailbox has a public address"),
         MethodExampleSet("org.request_policy.set", (
             MethodExample("enabled", "success", "the authority accepts requests", enabled, result=enabled),
+            MethodExample("disabled", "success", "the authority closes membership requests", disabled, result=disabled),
             invalid, MethodExample("denied", "domain-error", "the principal lacks invitation permission", enabled,
                                    error=MethodExampleError("ORG_ACTION_NOT_AUTHORIZED", "permission denied")),
         ), empty_not_applicable="setting the policy returns its state"),
