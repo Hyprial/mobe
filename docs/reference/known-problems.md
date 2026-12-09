@@ -266,6 +266,8 @@
 | KP-403 | 无 saga journal 的孤儿未完成删除回执，在 daemon 重启时被 `_expire_previous_generation_lifecycle_state` 经 `rollback_harness_lifecycle` 回滚，已删除的 harness 行重新写回 `desired_state.harnesses` | 暂不修（2026-12-09，发版后与 U0c 设计对齐；设计意图 UNKNOWN） |
 | KP-423 | Windows 上原生壳依赖 Tauri `app.path().home_dir()` 解析用户目录，内部调用 Win32 `SHGetKnownFolderPath(FOLDERID_Profile)` 并忽略 `USERPROFILE`/`HOME`，导致未显式设置 `MOBE_HOME` 时（含 `--app-home` 冒烟）落入真实用户目录 `<真实 profile>\.mobe` | 暂不修 / 待定（2026-12-09，Windows 冒烟已改用显式隔离 `MOBE_HOME` 并在 `smoke_windows_bundle.py` 对 `--app-home` 返回 `BLOCKED preflight`） |
 | KP-406 | `test_serving_encryption_key.py` 的跨进程持锁用例偶发超出 5.0 秒时间预算 | 观察（同 SHA 重跑通过；不放宽阈值，待测试维护者评估等待预算） |
+| KP-401 | `test_close_settles_failed_removal_on_actor_not_calling_thread` 偶发红在 `:744` `read_harness` 仍为 `version=14`：0.2 s `close_runtime` 期限到时存储已写盘，actor 回合 2 尚未更新投影 | 已修复（只改测试；回合 1 提交前超时窗口由 KP-402 修复） |
+| KP-404 | `test_sync_pull_birth_is_one_created_version_with_content` 偶发红在 `:90` `assert imported > 0`（实测 `0 > 0`）：owner 后台拉取先拉走 member 出生记录（探针实测 requester-ahead 与直接后台调度，读码另有 maintain/rerun） | 已修复（只改测试，发版前） |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -3521,3 +3523,24 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定：不放宽 5.0 秒阈值；由测试维护者评估该用例的等待预算（2026-12-10）。
 - 依据：用例在进入 `_identity_lock_held_elsewhere` 之前取 `started`，该上下文用 spawn 方式拉起持锁子进程并等子进程报告已持锁，因此计时区间包含子进程启动与导入的时间，而被测的锁等待只有 `_KEY_LOCK_SECONDS = 0.2`。这是推断，未证实；两次失败日志中的区间数值见上。
 - 负责人：测试维护者。
+
+## KP-401 `test_close_settles_failed_removal_on_actor_not_calling_thread` 偶发投影未清除（0.2 s 期限到时回合 2 尚未更新投影）
+
+- 现象：dev `979f7a44bc` 的 push gate run `48264205421`（pytest(1)，job `148165363188`）中，`tests/daemon/lifecycle/failed/test_lifecycle_failed_remove.py::test_close_settles_failed_removal_on_actor_not_calling_thread` 在第 744 行 `assert rig.actor.read_harness(rig.key) is None` 失败，投影仍为 `HarnessStatusProjection`（`version=14`）；前序断言（`not close_runtime(0.2)`、`fail_harness_removal` 运行在非调用线程、`desired_state.load().harnesses` 为空）均通过。
+- 影响：只影响测试，产品行为不变；偶发挡住 dev push gate。
+- 根因：0.2 s 期限到时，存储已写入，但 actor 回合 2 还没更新投影。`close_runtime(0.2)` 经 `_close_lifecycle_in_actor` 投递 `TerminalizeHarnessLifecycleCommand` 后最多等 0.2 s；actor 回合 1 把 `FAIL_HARNESS_REMOVAL` 提交到 `DesiredStateIoPort` 的 `EffectLane`；`desired-state-io-0` 线程调 `fail_harness_removal` 经 `StatePersistence` 落盘后，还需 `load()` 并经 `EffectLane._deliver` 回投 `EffectCompleted` 到 actor 邮箱，由 actor 回合 2 执行 `_handle_desired_terminalize` → `_finish_failed_removal` → `_records.pop` 与 `_publish()` 才会清掉投影。期限在此区间到期时，`close_runtime(0.2)` 返回 `False`（`self._cell` 仍存活），已入队的完成事件随后仍会由回合 2 处理并将投影清为 `None`。
+- 修复：只改测试。保留 `close_runtime(0.2)`（避免挂起的 `stop()` 使 `_io.close` 在每次正常执行时耗尽放大后的上限），在 `rig.launcher.release.set()` 及 `assert seen` 之前，复用共享常量 `WAIT_TIMEOUT_SECONDS` 做有界 `wait_until(lambda: rig.actor.read_harness(rig.key) is None, timeout=WAIT_TIMEOUT_SECONDS)`；新增确定性回归用例 `test_close_settles_failed_removal_when_projection_lags_deadline`（用 `threading.Event` 卡住持久写盘之后至首次读投影，改前确定性红在与 CI 相同的 `version=14` 断言，改后绿）。
+- 残余窗口：期限在回合 1 提交前到期的情形（B1）由 KP-402 修复。
+- 规避：修复前遇到时重跑失败作业。
+- 依据：上述 gate run 日志；写盘后 `sleep(0.35)` 与 `Event` 门闩探针均复现 `version=14` 失败并在不放行挂起进程、不重调 `close_runtime` 的前提下自动清为 `None`；改前红与改后绿实测输出。
+- 负责人：发布线（release-0555）。
+
+## KP-404 `test_sync_pull_birth_is_one_created_version_with_content` 偶发 `assert 0 > 0`（owner 后台先拉走 member 记录）
+
+- 现象：PR #535 的 CI（run `48287329971`，pytest(3)，job `148245413840`）中，`tests/daemon/orgfs/mesh/replication/content/test_atomic_birth.py::test_sync_pull_birth_is_one_created_version_with_content` 第 90 行 `assert imported > 0` 失败，实际为 `assert 0 > 0`。dev `41e677b1d5` 与 PR #535 头上本地单独串行 ×30 两份均全通过。
+- 影响：只影响测试，产品行为不变；偶发挡住 CI gate。
+- 根因：测试抑制了 member 的实时广播（`broadcast_records = lambda records: 0`），只走 sync pull 路径；但 owner 可能在显式 `owner._meshes[space.space_id].sync_from("node-member")` 之前通过后台路径把 member 的出生记录先拉走，导致随后的显式 `sync_from` 导入 0 条。探针已实测的触发路径：member 向 owner 发起同步请求时，owner 在 `src/mobe/core/edge/adapters/storage/replicated_spaces/sync/pull.py:411`（`orgfs.sync.requester-ahead`）发现请求方领先并调用 `schedule_sync_from(node)`（直接调度 owner `schedule_sync_from` 同样实测 `imported=0`）；读码识别的其余后台路径还包括 maintain 与 rerun（这两条未单独探针实测）。后台拉取走同一条 sync pull 路径，与终结器无关（用例在 `finally` 中显式关闭所有对象）。
+- 规避：修复前遇到时重跑失败作业。
+- 决定：只改测试，发版前，2026-12-09。去掉 `assert imported > 0`，显式拉取与后台先拉走两条路径统一由一次 `_eventually(lambda: _assert_true(owner.facade.read_text(space.space_id, node_ref)[0] == BIRTH_TEXT))` 确认内容收敛（`_eventually` 仅在异常时重试），后续 `_change_sizes` 唯一 `created` 版本、`birth_version` 与后续 `modified` 断言保持不变；新增确定性回归用例 `test_sync_pull_birth_after_background_pull_is_one_created_version_with_content`（先经 `member-pull` 触发 `requester-ahead` 后台拉取并等 owner 读到内容，改前在原断言处确定性红出 `assert 0 > 0`，改后绿且保留 `imported == 0` 与全部版本断言）。
+- 依据：CI run `48287329971`（job `148245413840`）；探针 `test_zz_atomic_probe.py`（无触发 `imported=1`，`member-pull` 与 `owner-background` 均稳定 `imported=0`，dev `41e677b1d5` 与 PR #535 结果相同）；本分支改前红、改后绿与重复验证实测。
+- 负责人：发布线（release-0555）。
