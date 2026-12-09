@@ -32,8 +32,9 @@
 
 - 让 GUI 单元测试和验收测试反映当前契约，能进 CI；
 - 补 ACC 验收矩阵、wheel 冒烟；
-- 审计并删除 owner 批准的 legacy 方法；
-- 在 intg 合入 dev 后跑新 GUI 的主流程，留下 PASS/FAIL/BLOCKED 证据。
+- 审计并删除 owner 批准的 legacy 方法。
+
+新 GUI 主流程证据（GUI09）不在 Allen 的清单里，本线当前不领；若 owner 后续交给本线，再在 intg→dev 后补。
 
 不做：
 
@@ -45,7 +46,7 @@
 
 ## 3. PR 计划
 
-当前可执行 **8–10 个独立 dev PR**；另有 **4 项 blocked**，等 intg 合入 dev 后再开。所有 PR 都从 `dev` 切，不把新 GUI 测试提前做成 intg PR。
+当前可执行 **8–10 个独立 dev PR**。所有 PR 都从 `dev` 切，不把新 GUI 测试提前做成 intg PR。Allen 明确列给本线、但 `dev` 上无法干净执行的两项单独列出，等 Allen 定 base/归属。
 
 ### 3.1 现在可执行（dev）
 
@@ -62,16 +63,30 @@
 
 `GUI06b` 是 1–3 个 PR，取决于审计结果；不预先假设一个 family 一个 PR。其余为 1 个 PR。
 
-### 3.2 BLOCKED，等 intg→dev 或交回重构线
+### 3.2 Allen 明确列给本线，但 dev 上不能干净执行
 
-| 卡 | 原因 | 处理 |
+| 卡 | 事实 | 需要 Allen 定 |
 |---|---|---|
-| GUI03 feed/通知 locator | 测试只存在于新 GUI | 等 intg 合入 dev；不新开 intg PR |
-| GUI04b declared-only 实跑 | 需要新 GUI 页面 | 等 intg 合入 dev |
-| GUI08 org restore | 测试只存在于新 GUI，且可能属 P3 | 等 intg 合入 dev，或交 P3 负责人 |
-| GUI09 主流程真 daemon 证据 | 需要完整新 GUI | 等 intg 合入 dev |
+| GUI03 feed/通知 locator（TST-4） | `dev` 上没有 `gui/tests/acceptance/feed/`，也没有 `gui/src/features/feed/`；这两样只在 intg（P5 #507）。 | 等 intg→dev 再做，还是允许这一项以 intg 为 base，还是归重构线？ |
+| GUI04b declared-only 实跑 | `dev` 上没有 feed/notification/avatar/device 等新页面，也没有对应的页面验收；只有 catalog 级声明。 | 同上；如果只是“声明层核对”，可以在 dev 做，但不是页面实跑。 |
 
-这些不计入当前 PR 数；intg 合入后再按 dev 重新规划。
+这两项按“dev 为 base”无法直接开 PR，因此不放进当前 8–10 个 PR。
+
+### 3.3 不属于本线/未分配
+
+- **GUI08 org restore、GUI09 主流程证据**：不在 Allen 的 2026-12-09 清单里，是之前的推断，已从本计划移除；不领卡、不开 PR。
+- **user cell GUI 页面**：`identity.users.add` + 通讯录入口按 Allen 的留言归 GUI 重构线 P3。当前 intg 的 `features/account/impl/contacts/` 只调用 `identity.users.list`，**没有 `identity.users.add` 入口**；这是 P3 的后续缺口，不是本线任务。
+
+### 3.4 TST-5 GUI unit CI 的真实阻塞
+
+`dev@421bf6c28` 上除 `playwright-cache` 外，实测还有 4 条真实失败：
+
+- `agents-declared-errors` 1 条：`agent.start` 新错误码缺文案（GUI 重构线 P2）。
+- `contract-gap` 2 条：HTTP 方法计数仍是 126/174，实际 127/187；可由本线 GUI01b 修。
+- `contract-mock/serve` 1 条：仍指向已不存在的 `src/mobe/shell/impl/gui/backend/source.py`；可由本线 GUI01b 修。
+- `dev-agent-journey` 1 条：mock start 现在接受无效组合；需要定归属（重构线或本线）。
+
+因此 TST-5 不能只等 #539/#542；要么 Allen 把 `dev-agent-journey` 也交给本线，要么由重构线修 `agent.start` 文案和 mock 行为。
 
 ## 4. Stack 规则
 
@@ -88,13 +103,11 @@
 |---|---|---|
 | GUI01 验收基线 | `424a0e2c-8cac-452c-8960-f749f0456fe9` | doing（#539） |
 | GUI02 1:1 会话 | `604d3f43-358c-49df-a012-80c1e0b38e9b` | doing（#542） |
-| GUI03 feed/通知 | `7a03db7f-0304-492f-b7ec-88f0cd9a551d` | todo，BLOCKED |
-| GUI04 ACC/declared-only | `c21ccbde-b96b-416f-87b9-b03478457956` | todo；04a 可做，04b BLOCKED |
+| GUI03 feed/通知 | `7a03db7f-0304-492f-b7ec-88f0cd9a551d` | maybe，待 Allen 定 base/归属 |
+| GUI04 ACC/declared-only | `c21ccbde-b96b-416f-87b9-b03478457956` | todo；04a 可做，04b 待 Allen 定 |
 | GUI05 wheel 冒烟 | `8c9f42b5-8ee3-4803-b0c2-86d59e11bce4` | todo |
 | GUI06 legacy 方法 | `f0e59e6d-9891-4e41-84cd-f09c0379a42f` | todo |
-| GUI07 GUI unit CI | `4d98e84a-cc8a-4124-b1c2-c9e5f6bf4c04` | todo，等 #539/#542 + P2 文案 |
-| GUI08 org restore | `935a2532-5f5d-4464-bc13-8ce125dddf09` | todo，BLOCKED/可能交 P3 |
-| GUI09 主流程证据 | `975492fd-d75d-4914-a2aa-cec8ec0097c4` | todo，BLOCKED |
+| GUI07 GUI unit CI | `4d98e84a-cc8a-4124-b1c2-c9e5f6bf4c04` | todo；等 #539/#542/GUI01b + P2 文案 + dev-agent-journey 归属 |
 
 ## 6. 当前进度
 
@@ -107,6 +120,6 @@
 ## 7. 完成定义
 
 - 当前 8–10 个 dev PR 全部按流程合并；GUI unit CI 绿。
-- 4 个 BLOCKED 项在 intg→dev 后有明确 PASS/FAIL/BLOCKED 证据。
+- GUI03/GUI04b 在 Allen 定 base/归属后有明确结论；不属于本线的 GUI08/GUI09 不进入本线完成定义。
 - 安装 wheel 的 `mobe gui` 在真实 daemon 上跑通登录、组织、Agent、会话。
 - 每个合并 PR 的 merge SHA、Kanban、WIP doc 已回填。
