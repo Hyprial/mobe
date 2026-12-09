@@ -10,7 +10,7 @@
  * - Unread clears only after the dwell rule (1200 ms fully visible, window focused, no popover open); opening the
  *   page alone clears nothing. A cleared post or related message refreshes the sidebar entry.
  * - Focus: `route.postId` targets one card once per navigation, highlighted for 1.5 s; a post not in the list is
- *   read with `feed.get` and shown first. A gone post says 「原动态不可用。」.
+ *   read with `feed.get` and shown first. A gone post says 「原动态已不存在或你无权查看。」.
  * - Share copies `post.ref` as is. Copied: 「链接已复制。」 beside the button for 2 s. The clipboard refused: the
  *   full-link dialog opens (B08).
  * - Landing: `route.shareLink` is resolved with `feed.ref.resolve { ref }` only, then the route becomes

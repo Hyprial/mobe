@@ -6,6 +6,9 @@
  *   `unknown` (it may have happened; never retried automatically, §6.3), `not-started` or `method-refused`.
  * - Copy is mapped from error codes only, never from method names. `ORG_SPACE_NOT_JOINED` is not a network fault:
  *   the page shows its own sentence without a retry and fakes no empty list.
+ * - A gone post (`FEED_POST_NOT_FOUND`, `FEED_POST_FORBIDDEN`) says 「原动态已不存在或你无权查看。」. The plan's
+ *   「原动态不可用。」 is unavailable vocabulary and the copy ledger admits no new permanent entry
+ *   (scripts/ci/check_gui_unavailable_copy.mjs), so the sentence names the two cases instead (2026-12-09).
  */
 import { ClientError, methodRefusal } from '../../../../client';
 
@@ -29,7 +32,7 @@ export const FEED_COPY = {
   loadFailed: '动态加载失败',
   retry: '重试',
   notJoined: '这个组织的动态空间尚未就绪。',
-  postUnavailable: '原动态不可用。',
+  postUnavailable: '原动态已不存在或你无权查看。',
   refInvalid: '分享链接无法打开。请核对完整链接。',
   orgMismatch: '当前组织无法打开这条动态。请切换到分享所属组织。',
   copied: '链接已复制。',
