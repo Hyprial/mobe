@@ -4,6 +4,19 @@ Through the production lifecycle coordinator: a reconcile restart stops the
 harness without removing its desired-state row, so a start that fails in the
 window, or a daemon killed there, leaves a ``running`` row that boot restore
 relaunches.
+
+Provider retirement (2026-12-09)
+- The agent is bound, and a bound launch validates the managed agent home
+  against its receipt, which records the home's absolute path.  The killed
+  daemon is therefore rebooted at its own state directory: the first app is
+  shut down and the snapshot taken inside the window is put back in place.  A
+  copy booted at another path is refused as ``receipt-mismatch``, which is the
+  product's answer to a moved home, not the restart under test.
+- The first-compose case starts the bound member with seeding disabled, waits
+  until that start has settled, then writes the template rules into the cell
+  member: a bound member always has a composed cell, so the rules arriving for
+  a harness that ran without them stands for the old first composition.  The
+  rebooted app gets the deterministic gateway port the first one had.
 """
 
 from __future__ import annotations
@@ -22,7 +35,6 @@ from mobe.core.runtime.agent.desired_state import DesiredStateStore
 from mobe.core.runtime.harness.actor import HarnessRuntimeActor
 from mobe.core.app.state_db import StateDatabase
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile import (
-    _cell,
     _Launcher,
     _member,
     _rows,
@@ -30,6 +42,8 @@ from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcil
 )
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile_real_manager import (
     _manager_healthy,
+    _seed_template_rules,
+    _shut_down,
     _started_with_template,
     _start_without_cell_policy,
     _template_rules,
@@ -41,6 +55,7 @@ from tests.daemon.application.composition.composition.test_final_composition_lif
     _Transport,
 )
 from tests.daemon.cells.actor.actor_support import wait_until
+from tests.support.model_binding import install_gateway
 from tests.identity.agents.registry.entity.support import (
     _TEST_APPLICATIONS,
     _close_test_applications as _close_test_applications,
@@ -103,9 +118,9 @@ def test_a_first_compose_ensure_whose_starts_fail_keeps_a_restorable_launch_inte
     real_rig: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app, launcher = real_rig
-    _start_without_cell_policy(app, monkeypatch)
+    _start_without_cell_policy(app, launcher, monkeypatch)
     broken = _break(launcher, monkeypatch)
-    cell = _cell(app, "foo")[2]
+    cell = _seed_template_rules(app)
     _keeps_intent_after_failed_restart(app, launcher, broken, cell.cell_id)
 
 
@@ -144,7 +159,10 @@ def test_a_daemon_killed_between_the_stop_and_the_start_restores_the_agent(
                         ignore=shutil.ignore_patterns("*.sock", "*.lock", "*.lease"))
     finally:
         release.set()
-    booted, relauncher, close = _boot(home, monkeypatch)
+    state_dir = _shut_down(app)
+    shutil.rmtree(state_dir)
+    shutil.copytree(home, state_dir)
+    booted, relauncher, close = _boot(state_dir, monkeypatch)
     try:
         _manager_healthy(booted)
         assert [row.status for row in _durable_rows(booted)] == ["running"]
@@ -158,6 +176,7 @@ def test_a_daemon_killed_between_the_stop_and_the_start_restores_the_agent(
 def _boot(home: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Any, _Launcher, Any]:
     monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
     app = application(home)
+    install_gateway(app)
     app._expire_previous_generation_lifecycle_state()
     launcher = _Launcher(app)
     events = CorrelatedDomainEvents()

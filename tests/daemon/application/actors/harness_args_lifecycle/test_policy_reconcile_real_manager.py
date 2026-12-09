@@ -17,6 +17,15 @@ the agent stops and reports both causes; the snapshot never claims the
 previous spec runs.  Coordinator ruling A: a model change whose finalisation fails holds
 the live member, and cancelling it returns the member to its old binding
 without a relaunch.
+
+A harness member starts only with a logical binding (2026-12-09), so the
+invalid-home and readiness tests bind the claude member right after the agent
+is created and before the home is broken; the cell runtime is composed first
+so an agent created through the registry gets the cell the binding needs.
+``_start_without_cell_policy`` binds at creation with seeding disabled and
+waits until that start has settled with no policy; ``_seed_template_rules``
+then writes the template rules into the cell member where the old helper
+composed the cell.
 """
 
 from __future__ import annotations
@@ -39,7 +48,7 @@ from mobe.core.domain.cells.reconcile import (
 )
 from mobe.core.app.composition.cells import agents as cell_agents
 from mobe.core.app.composition.cells import reconcile as effects_module
-from mobe.core.app.composition.cells import close_cell_runtime
+from mobe.core.app.composition.cells import cell_runtime, close_cell_runtime
 from mobe.core.app.composition.events import CorrelatedDomainEvents
 from mobe.core.app.composition.harness_ports import HarnessPortClient
 from mobe.core.runtime.harness.actor import HarnessRuntimeActor
@@ -60,7 +69,7 @@ from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcil
     _set_rules,
     _start,
 )
-from tests.support.model_binding import bind_model, install_gateway
+from tests.support.model_binding import bind_model, create_bound, install_gateway
 from tests.daemon.application.composition.composition.test_final_composition_lifecycle import (
     _Inbox,
     _LocalDelivery,
@@ -111,7 +120,9 @@ def _shut_down(app: Any) -> Path:
 @pytest.mark.parametrize("entry", ["lifecycle.start", "pac"])
 def test_invalid_home_refuses_start_before_the_harness_launches(real_rig: Any, entry: str) -> None:
     app, launcher = real_rig
+    cell_runtime(app)
     agent = app.agents.create("foo")
+    bind_model(app, "foo", harness="claude")
     receipt = app._agent_registry.home_receipt(agent.actor)
     mirror = Path(receipt.path) / "state" / "home-receipt.json"
     saved = mirror.rename(mirror.with_suffix(".saved"))
@@ -146,10 +157,12 @@ def test_readiness_managed_start_repairs_same_identity_before_teleport(
     from mobe.core.engine.teleport.wiring.source import AppSourceHost
 
     app, launcher = real_rig
+    cell_runtime(app)
     if legacy:
         app.agents.create("foo", preferred_harness="claude")
     else:
         app.handle("agent.create", {"name": "foo", "preferredHarness": "claude"})
+    bind_model(app, "foo", harness="claude")
     agent = app.agents.require("foo")
     registry = app._agent_registry
     home = Path(registry.home_receipt(agent.actor).path)
@@ -322,12 +335,25 @@ def test_a_kind_mismatch_stops_nothing_and_a_revert_recovers(real_rig: Any) -> N
     assert len(rows) == 1 and rows[0].running
 
 
-def _start_without_cell_policy(app: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    app.agents.create("foo", preferred_harness="claude")
+def _start_without_cell_policy(app: Any, launcher: _Launcher, monkeypatch: pytest.MonkeyPatch) -> None:
     with monkeypatch.context() as unseeded:
         unseeded.setattr(cell_agents, "SEED_HARNESS", "seeding-disabled")
+        create_bound(app, "foo", harness="claude", cwd=app.test_workspace)
         _start(app)
-    assert getattr(app, "_cell_runtime", None) is None
+    assert launcher.launches and launcher.launches[-1][1] is None
+    cell_id = _cell(app, "foo")[2].cell_id
+    wait_until(
+        lambda: (member := _member(app, cell_id)) is not None
+        and member.running is True
+        and member.last_error is None,
+        timeout=15.0,
+    )
+
+
+def _seed_template_rules(app: Any) -> Any:
+    allow, deny = _template_rules()
+    _set_rules(app, "foo", allow=allow, deny=deny)
+    return _cell(app, "foo")[2]
 
 
 def test_a_refused_first_ensure_relaunches_what_ran_and_an_operator_start_reads_the_rules(
@@ -342,8 +368,8 @@ def test_a_refused_first_ensure_relaunches_what_ran_and_an_operator_start_reads_
         return "0" * 64 if refuse["on"] and kwargs else value
 
     monkeypatch.setattr(base, "policy_digest", digest)
-    _start_without_cell_policy(app, monkeypatch)
-    cell = _cell(app, "foo")[2]
+    _start_without_cell_policy(app, launcher, monkeypatch)
+    cell = _seed_template_rules(app)
     wait_until(
         lambda: (member := _member(app, cell.cell_id)) is not None
         and member.last_error is not None
