@@ -1,0 +1,64 @@
+/**
+ * Decision record (GUI rework P5, 2026-12-09):
+ * - The controller tests drive `useFeedController` over the product's feed adapter connected to the in-browser
+ *   Contract Mock; answers come from the contract's examples only. Where the contract has no example for an
+ *   answer (an unknown write, a group a user left), a test wraps one adapter method and states which.
+ * - The shell's effects are recorded, not performed: navigation, toasts and unavailable notices.
+ */
+import { renderHook, waitFor } from '@testing-library/react';
+import { expect, vi } from 'vitest';
+import { createGroupPostApiFromClient } from '../../../../src/features/chat-channels';
+import { createFeedApiFromClient, type FeedApi } from '../../../../src/features/feed/impl/daemon-api/feed-api';
+import { useFeedController, type FeedControllerInput } from '../../../../src/features/feed/impl/use-feed-controller';
+import type { Selection } from '../../../../contract-mock/index.ts';
+import { connectFeedMock } from '../../../support/feed-contract-mock';
+
+export const RELEASE = 'p.releasesharedaaaaaaaaaaaaa';
+export const DESIGN = 'p.bobdesignaaaaaaaaaaaaaaaaa';
+export const DESIGN_NEXT = 'p.bobdesignnextaaaaaaaaaaaaa';
+export const RELEASE_REF = 'mobe://space-mobe-dev/feed/p.releasesharedaaaaaaaaaaaaa';
+
+export interface FeedSetup {
+  readonly selection?: Selection;
+  readonly without?: readonly string[];
+  readonly wrap?: (api: FeedApi) => FeedApi;
+  readonly withReply?: boolean;
+}
+
+export async function connectFeed(setup: FeedSetup = {}) {
+  const { connection, calls } = await connectFeedMock(setup.selection ?? { scenario: 'success' }, setup.without ?? []);
+  const base = createFeedApiFromClient(connection.client, { access: connection.methodAccess });
+  const feed = setup.wrap ? setup.wrap(base) : base;
+  const reply = setup.withReply ? createGroupPostApiFromClient(connection.client, { access: connection.methodAccess }) : undefined;
+  return { feed, reply, calls };
+}
+
+export function shellEffects() {
+  return {
+    navigate: vi.fn(),
+    toast: vi.fn(),
+    notifyUnavailable: vi.fn(),
+  };
+}
+
+export type HarnessProps = Partial<FeedControllerInput>;
+
+export async function renderFeed(setup: FeedSetup = {}, props: HarnessProps = {}) {
+  const { feed, reply, calls } = await connectFeed(setup);
+  const effects = shellEffects();
+  const initial: FeedControllerInput = {
+    feed,
+    reply,
+    route: {},
+    viewedOrg: null,
+    popoverOpen: false,
+    clipboard: null,
+    ...effects,
+    ...props,
+  };
+  const hook = renderHook((input: FeedControllerInput) => useFeedController(input), { initialProps: initial });
+  const rerender = (change: HarnessProps) => hook.rerender({ ...initial, ...change });
+  const settled = () => waitFor(() => expect(hook.result.current.model.status).not.toBe('loading'));
+  return { hook, rerender, calls, effects, feed, settled, current: () => hook.result.current };
+}
+

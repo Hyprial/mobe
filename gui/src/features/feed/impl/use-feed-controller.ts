@@ -1,0 +1,462 @@
+/**
+ * Decision record (GUI rework P5, 2026-12-09; P5-plan §1.3–§1.8, §2, §3, D02, D13, B05, B08, B09, H07/H09, #37, #40):
+ * - The route is the only filter state. The list is read again when the port, the filter or the viewed
+ *   organisation changes; 「与我有关」 reads `feed.related.list`, every other list `feed.list`.
+ * - `ORG_SPACE_NOT_JOINED` makes the page unavailable with its own sentence and no retry; a refused method is
+ *   reported once through the unavailable notice; any other failure is an error with 「重试」.
+ * - Like and save show the daemon's answer, never a guess: the button is pending until the answer arrives. A refused
+ *   or unknown answer reads the post again (`feed.get`) and says so. Unliking in 「我赞过的」 or unsaving in
+ *   「我的收藏」 removes only that card (B09).
+ * - Unread clears only after the dwell rule (1200 ms fully visible, window focused, no popover open); opening the
+ *   page alone clears nothing. A cleared post or related message refreshes the sidebar entry.
+ * - Focus: `route.postId` targets one card once per navigation, highlighted for 1.5 s; a post not in the list is
+ *   read with `feed.get` and shown first. A gone post says 「原动态不可用。」.
+ * - Share copies `post.ref` as is. Copied: 「链接已复制。」 beside the button for 2 s. The clipboard refused: the
+ *   full-link dialog opens (B08).
+ * - Landing: `route.shareLink` is resolved with `feed.ref.resolve { ref }` only, then the route becomes
+ *   `{ page:'feed', postId }`. A result outside the viewed organisation (when one is viewed) stays on the full list
+ *   with the mismatch toast; the feed never switches organisation.
+ * - Clicking a related row opens its post with the replies open and the reply aimed at that message; it clears
+ *   nothing by itself.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useAvatars, type AvatarPorts } from '../../avatar';
+import type { FeedFilter, GuiRoute } from '../../../state/routes';
+import type { FeedApi } from './daemon-api/feed-api';
+import { FEED_COPY, NOT_JOINED, isPostGone, type FeedReadOutcome, type FeedWriteOutcome } from './daemon-api/feed-outcomes';
+import { feedHeader, feedListOf, feedListParams, feedRoute, routeForList, type FeedList } from './model/feed-filter';
+import { isFeedRef } from './model/feed-ref';
+import { refreshFeedStatus } from './model/feed-store';
+import {
+  feedAvatarKeys,
+  toCardViewModel,
+  toRelatedItem,
+  toReplyItem,
+  type FeedActions,
+  type FeedPost,
+  type FeedRelatedEvent,
+  type FeedStatus,
+  type FeedViewModel,
+} from './model/feed-view-model';
+import { createDwellTracker, type DwellTracker } from './model/read-dwell';
+import { useFeedReply, type FeedReplyPort } from './use-feed-reply';
+
+export const FEED_TARGET_MS = 1500;
+export const FEED_COPIED_MS = 2000;
+
+export interface FeedClipboard {
+  writeText(text: string): Promise<void>;
+}
+
+export interface FeedControllerInput {
+  readonly feed: FeedApi | undefined;
+  readonly avatar?: AvatarPorts;
+  readonly reply?: FeedReplyPort;
+  readonly route: { readonly filter?: FeedFilter; readonly postId?: string; readonly shareLink?: string };
+  readonly viewedOrg: string | null;
+  readonly popoverOpen: boolean;
+  readonly navigate: (route: GuiRoute) => void;
+  readonly toast: (message: string) => void;
+  readonly notifyUnavailable: (subject: string, detail: { readonly source?: string; readonly code?: string }) => void;
+  readonly clipboard?: FeedClipboard | null;
+  readonly now?: () => number;
+}
+
+interface ListState {
+  readonly status: FeedStatus;
+  readonly errorText: string | null;
+  readonly posts: readonly FeedPost[];
+  readonly related: readonly FeedRelatedEvent[];
+  readonly total: number | null;
+  readonly nextCursor: string | null;
+  readonly loadingMore: boolean;
+}
+
+const LOADING: ListState = { status: 'loading', errorText: null, posts: [], related: [], total: null, nextCursor: null, loadingMore: false };
+const NO_PENDING = { like: false, save: false };
+
+function defaultClipboard(): FeedClipboard | null {
+  return typeof navigator !== 'undefined' && navigator.clipboard ? navigator.clipboard : null;
+}
+
+function windowFocused(): boolean {
+  return typeof document === 'undefined' || document.hasFocus();
+}
+
+function filterKey(filter: FeedFilter | undefined): string {
+  if (filter === undefined) return 'all';
+  if (filter.kind === 'tag') return `tag:${filter.tag}`;
+  if (filter.kind === 'conversation') return `conversation:${filter.conversationId}`;
+  return filter.kind;
+}
+
+export function useFeedController(input: FeedControllerInput): { readonly model: FeedViewModel; readonly actions: FeedActions } {
+  const { feed, route, viewedOrg, navigate, toast, notifyUnavailable } = input;
+  const now = input.now ?? Date.now;
+  const clipboard = input.clipboard === undefined ? defaultClipboard() : input.clipboard;
+  const list: FeedList = feedListOf(route.filter);
+  const key = filterKey(route.filter);
+
+  const [state, setState] = useState<ListState>(LOADING);
+  const [reload, setReload] = useState(0);
+  const [pending, setPending] = useState<ReadonlyMap<string, { like: boolean; save: boolean }>>(new Map());
+  const [shareDialog, setShareDialog] = useState<{ postId: string; link: string } | null>(null);
+  const [copiedPostId, setCopiedPostId] = useState<string | null>(null);
+  const [targetedPostId, setTargetedPostId] = useState<string | null>(null);
+  const [focused, setFocused] = useState(windowFocused);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  const setPosts = useCallback((change: (posts: readonly FeedPost[]) => readonly FeedPost[]) => {
+    setState((current) => ({ ...current, posts: change(current.posts) }));
+  }, []);
+
+  const refused = useCallback((subject: string, outcome: { readonly source: string; readonly code: string }) => {
+    notifyUnavailable(subject, { source: outcome.source, code: outcome.code });
+  }, [notifyUnavailable]);
+
+  const failedRead = useCallback(<T,>(outcome: Exclude<FeedReadOutcome<T>, { status: 'ok' }>): Partial<ListState> => {
+    if (outcome.status === 'method-refused') {
+      refused('动态', outcome);
+      return { status: 'unavailable', errorText: null };
+    }
+    if (outcome.code === NOT_JOINED) return { status: 'unavailable', errorText: FEED_COPY.notJoined };
+    return { status: 'error', errorText: FEED_COPY.loadFailed };
+  }, [refused]);
+
+  useEffect(() => {
+    if (!feed) return undefined;
+    let live = true;
+    setState(LOADING);
+    const params = feedListParams(route.filter, viewedOrg);
+    if (params === null) {
+      void feed.related({ limit: 20, ...(viewedOrg === null ? {} : { org: viewedOrg }) }).then((outcome) => {
+        if (!live) return;
+        if (outcome.status !== 'ok') {
+          setState({ ...LOADING, ...failedRead(outcome) });
+          return;
+        }
+        const { items, nextCursor } = outcome.value;
+        setState({ ...LOADING, status: items.length === 0 ? 'empty' : 'ready', related: items, nextCursor });
+      });
+    } else {
+      void feed.list(params).then((outcome) => {
+        if (!live) return;
+        if (outcome.status !== 'ok') {
+          setState({ ...LOADING, ...failedRead(outcome) });
+          return;
+        }
+        const { posts, nextCursor, total } = outcome.value;
+        setState({ ...LOADING, status: posts.length === 0 ? 'empty' : 'ready', posts, nextCursor, total });
+      });
+    }
+    return () => { live = false; };
+  }, [feed, key, viewedOrg, reload, failedRead]);
+
+  const loadMore = useCallback(() => {
+    const current = stateRef.current;
+    if (!feed || current.nextCursor === null || current.loadingMore) return;
+    const cursor = current.nextCursor;
+    setState((s) => ({ ...s, loadingMore: true }));
+    const params = feedListParams(route.filter, viewedOrg, cursor);
+    const done = (change: Partial<ListState>) => {
+      if (mounted.current) setState((s) => ({ ...s, loadingMore: false, ...change }));
+    };
+    if (params === null) {
+      void feed.related({ limit: 20, cursor, ...(viewedOrg === null ? {} : { org: viewedOrg }) }).then((outcome) => {
+        if (outcome.status !== 'ok') return done({});
+        const known = new Set(stateRef.current.related.map((item) => item.eventId));
+        done({ related: [...stateRef.current.related, ...outcome.value.items.filter((item) => !known.has(item.eventId))], nextCursor: outcome.value.nextCursor });
+      });
+      return;
+    }
+    void feed.list(params).then((outcome) => {
+      if (outcome.status !== 'ok') return done({});
+      const known = new Set(stateRef.current.posts.map((post) => post.postId));
+      done({ posts: [...stateRef.current.posts, ...outcome.value.posts.filter((post) => !known.has(post.postId))], nextCursor: outcome.value.nextCursor, total: outcome.value.total });
+    });
+  }, [feed, route.filter, viewedOrg]);
+
+  const reread = useCallback(async (postId: string) => {
+    if (!feed) return;
+    const outcome = await feed.get(postId, viewedOrg);
+    if (!mounted.current) return;
+    if (outcome.status === 'ok') {
+      const fresh = outcome.value.post;
+      setPosts((posts) => posts.map((post) => (post.postId === postId ? fresh : post)));
+    } else if (outcome.status === 'error' && isPostGone(outcome.code)) {
+      setPosts((posts) => posts.filter((post) => post.postId !== postId));
+      toast(FEED_COPY.postUnavailable);
+    }
+  }, [feed, setPosts, toast, viewedOrg]);
+
+  const toggle = useCallback((postId: string, field: 'like' | 'save') => {
+    const post = stateRef.current.posts.find((item) => item.postId === postId);
+    if (!feed || !post || pending.get(postId)?.[field]) return;
+    const mark = (value: boolean) => setPending((current) => {
+      const next = new Map(current);
+      next.set(postId, { ...(current.get(postId) ?? NO_PENDING), [field]: value });
+      return next;
+    });
+    mark(true);
+    const request: Promise<FeedWriteOutcome<{ liked?: boolean; likeCount?: number; saved?: boolean }>> = field === 'like'
+      ? feed.setLiked(postId, !post.liked)
+      : feed.setSaved(postId, !post.saved);
+    void request.then((outcome) => {
+      if (!mounted.current) return;
+      mark(false);
+      if (outcome.status === 'accepted') {
+        const value = outcome.value;
+        const removed = (field === 'like' && list === 'liked' && value.liked === false)
+          || (field === 'save' && list === 'saved' && value.saved === false);
+        setPosts((posts) => (removed
+          ? posts.filter((item) => item.postId !== postId)
+          : posts.map((item) => (item.postId !== postId ? item : field === 'like'
+            ? { ...item, liked: value.liked ?? item.liked, likeCount: value.likeCount ?? item.likeCount }
+            : { ...item, saved: value.saved ?? item.saved }))));
+        if (removed) setState((s) => ({ ...s, total: s.total === null ? null : Math.max(0, s.total - 1) }));
+        return;
+      }
+      if (outcome.status === 'method-refused') {
+        refused(field === 'like' ? '喜欢' : '收藏', outcome);
+        return;
+      }
+      toast(FEED_COPY.writeFailed);
+      void reread(postId);
+    });
+  }, [feed, list, pending, refused, reread, setPosts, toast]);
+
+  const markPostsRead = useCallback((postId: string) => {
+    if (!feed) return;
+    void feed.markRead({ postIds: [postId] }).then((outcome) => {
+      if (!mounted.current || outcome.status !== 'accepted') return;
+      const cleared = new Set(outcome.value.clearedPostIds);
+      setPosts((posts) => posts.map((post) => (cleared.has(post.postId) ? { ...post, unread: false } : post)));
+      void refreshFeedStatus(feed, viewedOrg);
+    });
+  }, [feed, setPosts, viewedOrg]);
+
+  const markRelatedRead = useCallback((eventId: string) => {
+    const event = stateRef.current.related.find((item) => item.eventId === eventId);
+    if (!feed || !event) return;
+    void feed.markRead({ messageIds: [event.messageId] }).then((outcome) => {
+      if (!mounted.current || outcome.status !== 'accepted') return;
+      const cleared = new Set(outcome.value.clearedMessageIds);
+      setState((s) => ({ ...s, related: s.related.map((item) => (cleared.has(item.messageId) ? { ...item, unread: false } : item)) }));
+      void refreshFeedStatus(feed, viewedOrg);
+    });
+  }, [feed, viewedOrg]);
+
+  const markPostsReadRef = useRef(markPostsRead);
+  markPostsReadRef.current = markPostsRead;
+  const markRelatedReadRef = useRef(markRelatedRead);
+  markRelatedReadRef.current = markRelatedRead;
+  const postDwell = useRef<DwellTracker | null>(null);
+  const relatedDwell = useRef<DwellTracker | null>(null);
+  const gateOpen = focused && !input.popoverOpen;
+  useEffect(() => {
+    postDwell.current = createDwellTracker({ onDwell: (id) => markPostsReadRef.current(id), gate: gateOpen });
+    relatedDwell.current = createDwellTracker({ onDwell: (id) => markRelatedReadRef.current(id), gate: gateOpen });
+    return () => {
+      postDwell.current?.dispose();
+      relatedDwell.current?.dispose();
+      postDwell.current = null;
+      relatedDwell.current = null;
+    };
+  }, [key, viewedOrg]);
+  useEffect(() => {
+    postDwell.current?.setGate(gateOpen);
+    relatedDwell.current?.setGate(gateOpen);
+  }, [gateOpen]);
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onFocus = () => setFocused(true);
+    const onBlur = () => setFocused(false);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, []);
+
+  const targetedRoute = useRef<object | null>(null);
+  useEffect(() => {
+    const postId = route.postId;
+    if (!feed || postId === undefined || state.status === 'loading' || targetedRoute.current === route) return;
+    targetedRoute.current = route;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const target = () => {
+      setTargetedPostId(postId);
+      timer = setTimeout(() => { if (mounted.current) setTargetedPostId(null); }, FEED_TARGET_MS);
+    };
+    if (stateRef.current.posts.some((post) => post.postId === postId)) {
+      target();
+    } else {
+      void feed.get(postId, viewedOrg).then((outcome) => {
+        if (!mounted.current) return;
+        if (outcome.status === 'ok') {
+          const post = outcome.value.post;
+          setState((s) => ({
+            ...s,
+            status: 'ready',
+            posts: s.posts.some((item) => item.postId === postId) ? s.posts : [post, ...s.posts],
+          }));
+          target();
+        } else if (outcome.status === 'method-refused') {
+          refused('动态', outcome);
+        } else {
+          toast(isPostGone(outcome.code) ? FEED_COPY.postUnavailable : FEED_COPY.loadFailed);
+        }
+      });
+    }
+    return () => { if (timer !== undefined) clearTimeout(timer); };
+  }, [feed, refused, route, state.status, toast, viewedOrg]);
+
+  const landed = useRef<string | null>(null);
+  useEffect(() => {
+    const ref = route.shareLink;
+    if (!feed || ref === undefined || landed.current === ref) return;
+    landed.current = ref;
+    if (!isFeedRef(ref)) {
+      toast(FEED_COPY.refInvalid);
+      navigate(feedRoute());
+      return;
+    }
+    void feed.resolveRef(ref).then((outcome) => {
+      if (!mounted.current) return;
+      landed.current = null;
+      if (outcome.status === 'ok') {
+        if (viewedOrg !== null && outcome.value.org !== viewedOrg) {
+          toast(FEED_COPY.orgMismatch);
+          navigate(feedRoute());
+          return;
+        }
+        navigate(feedRoute(undefined, outcome.value.postId));
+        return;
+      }
+      if (outcome.status === 'method-refused') refused('动态', outcome);
+      else toast(outcome.code !== null && isPostGone(outcome.code) ? FEED_COPY.postUnavailable : FEED_COPY.refInvalid);
+      navigate(feedRoute());
+    });
+  }, [feed, navigate, refused, route.shareLink, toast, viewedOrg]);
+
+  useEffect(() => {
+    if (copiedPostId === null) return undefined;
+    const timer = setTimeout(() => { if (mounted.current) setCopiedPostId(null); }, FEED_COPIED_MS);
+    return () => clearTimeout(timer);
+  }, [copiedPostId]);
+
+  const reply = useFeedReply({
+    feed,
+    post: input.reply,
+    toast,
+    notifyUnavailable,
+    onSent: (postId) => { void reread(postId); },
+  });
+
+  const avatarKeys = useMemo(
+    () => feedAvatarKeys(state.posts, reply.allReplies, state.related),
+    [state.posts, state.related, reply.allReplies],
+  );
+  const avatars = useAvatars(input.avatar, avatarKeys);
+
+  const postOf = (postId: string) => stateRef.current.posts.find((post) => post.postId === postId);
+
+  const share = useCallback((postId: string) => {
+    const post = stateRef.current.posts.find((item) => item.postId === postId);
+    if (!post) return;
+    const open = () => setShareDialog({ postId, link: post.ref });
+    if (!clipboard) {
+      open();
+      return;
+    }
+    clipboard.writeText(post.ref).then(
+      () => { if (mounted.current) setCopiedPostId(postId); },
+      () => { if (mounted.current) open(); },
+    );
+  }, [clipboard]);
+
+  const copyShareLink = useCallback(() => {
+    const dialog = shareDialog;
+    if (!dialog || !clipboard) return;
+    clipboard.writeText(dialog.link).then(() => {
+      if (!mounted.current) return;
+      setShareDialog(null);
+      setCopiedPostId(dialog.postId);
+    }, () => {});
+  }, [clipboard, shareDialog]);
+
+  const openSource = useCallback((postId: string) => {
+    const post = stateRef.current.posts.find((item) => item.postId === postId);
+    if (!post || !post.source.openable) return;
+    navigate({ page: 'chat', conversationId: post.source.conversationId, focusMessageId: post.source.recapMessageId });
+  }, [navigate]);
+
+  const nowMs = now();
+  const sourceName = route.filter?.kind === 'conversation' && state.posts[0]
+    ? { kind: state.posts[0].source.kind, title: state.posts[0].source.title }
+    : null;
+  const model: FeedViewModel = {
+    status: feed ? state.status : 'unavailable',
+    header: feedHeader(route.filter, state.total, sourceName),
+    cards: list === 'related' ? [] : state.posts.map((post) => toCardViewModel(post, {
+      list,
+      nowMs,
+      avatars,
+      pending: pending.get(post.postId) ?? NO_PENDING,
+      targeted: targetedPostId === post.postId,
+      replies: reply.repliesFor(post, (reply.threads.get(post.postId)?.replies ?? []).map((item) => toReplyItem(item, avatars))),
+    })),
+    related: list === 'related' ? state.related.map((event) => toRelatedItem(event, nowMs, avatars)) : [],
+    focusPostId: route.postId ?? null,
+    hasMore: state.nextCursor !== null,
+    loadingMore: state.loadingMore,
+    shareDialog,
+    copiedPostId,
+    errorText: state.errorText,
+  };
+
+  const actions: FeedActions = feed ? {
+    onSelectList: (next) => navigate(routeForList(next)),
+    onOpenRelated: (eventId) => {
+      const event = stateRef.current.related.find((item) => item.eventId === eventId);
+      if (!event) return;
+      reply.open(event.post.postId, { messageId: event.messageId, author: event.from.displayName });
+      navigate(feedRoute(undefined, event.post.postId));
+    },
+    onRelatedVisible: (eventId, visible) => {
+      const event = stateRef.current.related.find((item) => item.eventId === eventId);
+      if (event?.unread) relatedDwell.current?.visible(eventId, visible);
+    },
+    onTag: (tag) => navigate(feedRoute({ kind: 'tag', tag })),
+    onClearFilter: () => navigate(feedRoute()),
+    onOpenSource: openSource,
+    onOpenPost: (postId) => navigate(feedRoute(undefined, postId)),
+    onOpenParent: (parentPostId) => navigate(feedRoute(undefined, parentPostId)),
+    onToggleLike: (postId) => toggle(postId, 'like'),
+    onToggleSave: (postId) => toggle(postId, 'save'),
+    onShare: share,
+    onCopyShareLink: clipboard ? copyShareLink : undefined,
+    onCloseShare: () => setShareDialog(null),
+    onToggleReplies: reply.toggle,
+    onReplyTo: reply.replyTo,
+    onDraftChange: input.reply ? reply.setDraft : undefined,
+    onSubmitReply: input.reply ? (postId) => {
+      const post = postOf(postId);
+      if (post) reply.submit(post);
+    } : undefined,
+    onCardVisible: (postId, visible) => {
+      if (postOf(postId)?.unread) postDwell.current?.visible(postId, visible);
+    },
+    onLoadMore: loadMore,
+    onRetry: () => setReload((value) => value + 1),
+  } : {};
+
+  return { model, actions };
+}
