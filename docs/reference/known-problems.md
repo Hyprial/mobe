@@ -3493,3 +3493,12 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定：暂不修 / 待定（2026-12-09；不改产品代码，由原生壳线后续评估是否在 Windows 优先读取 `USERPROFILE` 或保留 `FOLDERID_Profile` 并另建隔离入口）。
 - 依据：`tauri-2.12.3/src/path/desktop.rs:151-154` 源码（Windows `home_dir()` 固定解析 `{FOLDERID_Profile}`）、`clients/native/src-tauri/src/main.rs:94-108` 调用路径，以及 GitHub Actions 联合试跑 run `48323493922` 的 `desktop-windows` `smoke_kill` 失败证据（artifact `16299306481` `smoke-kill.json`：`appHome: true`、`launch.url never appeared (app exit None)`、`fallbackKilled: [9528]`）。
 - 负责人：原生壳线。
+
+## KP-424 默认启动下 `/docs` 返回 200 与应用外壳，AGENTS.md 写的是一律 404
+
+- 现象：不带 `--with-dev-tools` 启动 `mobe gui`（含安装态 wheel）时，`GET /docs` 返回 200，正文是应用外壳（单页回退）。`/docs-assets/*`、`dev-tools/*`、`POST /daemon/session/attach` 与 `GET /daemon/openapi.json` 都返回 404。AGENTS.md「环境与命令」一节写这些路径「一律 404」，与实现不一致。2026-12-09 在 `intg/gui-rework` 的收口 wheel smoke 中观察到（内部 wheel `0.5.5.6+ga3ff3d5`，隔离 home）；`src/mobe/gui` 与 dev `072b701a64` 无差异，属于存量行为。
+- 影响：只是文档表述错误。`/docs` 只返回应用外壳，不含 schema、会话值或凭据；API 文档脚本与 openapi 都不可达。按 AGENTS.md 写探针、断言 `/docs` 为 404 的测试或脚本会误报 FAIL。
+- 规避：探针以 `/docs-assets/*` 与 `/daemon/openapi.json` 为 404 判断 API 文档未提供；`/docs` 本身按应用外壳断言，与 `gui/tests/acceptance/support/browser.mjs:272-274` 一致。
+- 决定：不改产品代码（2026-12-10，t1rd）。实现符合 `src/mobe/gui/host/web/devtools.py` 文件头决策记录（2026-11-16）：不带开关时 `/docs` 交给页面源的单页回退。AGENTS.md 的表述后续单独修正。
+- 依据：`src/mobe/gui/host/web/devtools.py:1-5` 决策记录；`gui/tests/acceptance/support/browser.mjs:272-274` 断言；GUI 改版线收口 wheel smoke 记录。
+- 负责人：GUI 改版线（AGENTS.md 表述修正）。
