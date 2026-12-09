@@ -467,6 +467,42 @@ describe('manual model edits', () => {
 });
 
 describe('edit controller edge cases on fake ports', () => {
+  it.each([
+    ['directory display name in edit', 'edit', 'Lark 接管 Agent', 'Lark 接管 Agent'],
+    ['directory display name in create', 'create', 'Lark 接管 Agent', 'Lark 接管 Agent'],
+    ['missing directory row', 'edit', null, '…nopqrstuvwxy'],
+    ['directory actor fallback', 'edit', 'agent:owner:device:legacy-actor', 'a.abcdefghijklmnopqrstuvwxy'],
+    ['short URI without a directory row', 'edit', null, '…o:m:ops', 'agent:o:m:ops'],
+  ] as const)('labels an occupied adapter using its %s', async (_case, kind, displayName, expected, holder?: string) => {
+    const shared = await mockPorts({ scenario: 'success' });
+    const rows = await shared.edit?.list?.();
+    const current = rows?.find((row) => row.displayName === 'worker');
+    if (!current) throw new Error('worker directory row expected');
+    const agentId = 'a.abcdefghijklmnopqrstuvwxy';
+    const uri = `agent:owner:device:${agentId}`;
+    const directory = displayName === null ? [current] : [current, {
+      ...current, agentId, uri, actor: displayName, displayName,
+    }];
+    const list = vi.fn(async () => directory);
+    const adapters = vi.fn(async () => [
+      { adapterId: 'lark-occupied', name: '已占用机器人', agent: holder ?? uri, online: true },
+      { adapterId: 'lark-free', name: '空闲机器人', agent: null, online: true },
+    ]);
+    const mode = kind === 'edit' ? { kind, agentId: 'worker' } : { kind };
+    const { result } = harness({ mode, ports: {
+      list, adapters, create: vi.fn(), cellGet: async () => got(cellAt(4)), cellUpdate: vi.fn(),
+    } });
+    await waitFor(() => expect(result.current.model.status).toBe('ready'));
+    await act(async () => { await adapters.mock.results[0]?.value; });
+    act(() => result.current.actions.onAddAdapter?.());
+    expect(result.current.model.editor).toMatchObject({
+      kind: 'adapter',
+      candidates: [{ adapterId: 'lark-free', name: '空闲机器人' }],
+      occupied: [{ adapterId: 'lark-occupied', name: '已占用机器人', holder: `已绑定给 ${expected}` }],
+    });
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
   it('moves the draft to the new agent and opens its edit page when the cell write after create fails (decision #9)', async () => {
     const ports: AgentEditPorts = {
       create: vi.fn(async () => ({ agentId: 'a.ops', actor: 'ops' })),
