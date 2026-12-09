@@ -1,6 +1,6 @@
 # 从飞书演示消息打开原帖
 
-**预演通过，成片待重录。** 本目录保存第 3 支的新流程。原有 `../share-and-find/`、已录素材及审批保持原样。新流程尚无正式 WebM 或 MP4。
+**66 秒、全屏无声实录。** 本目录保存第 3 支的飞书演示消息流程。无字幕素材为 1920×1080、25 帧/秒，共 1650 帧。原有 `../share-and-find/` 与旧 54 秒片的摘要、脚本和审批保留为历史记录。
 
 ## 体验什么
 
@@ -16,7 +16,17 @@ Alice 从帖子底部第 2 个“分享”复制原帖链接，在“飞书 · �
 
 ```sh
 npm ci
+```
+
+安装脚本使用的 Chromium：
+
+```sh
 npx playwright install chromium
+```
+
+安装素材检查依赖：
+
+```sh
 uv sync --frozen
 ```
 
@@ -28,6 +38,11 @@ uv sync --frozen
 
 ```sh
 npm test
+```
+
+预演完整双角色流程：
+
+```sh
 npm run rehearse -- --prototype ../../../../evidence/user-journey-prototypes-2026-12-08/sha256-0a1603d06717202df45bb41b9e6a8b1ee0be758a92e624dd3e516e7acb09e205.html --out output/rehearsal
 ```
 
@@ -52,20 +67,33 @@ npm run serve -- --prototype ../../../../evidence/user-journey-prototypes-2026-1
 
 服务会输出 Alice 原型页及两个演示私聊地址。完整双角色流程使用上节复跑命令。脚本从原型的实际组织绑定读取当前组织名，核对小周绑定后再进入私聊；不硬编码组织名，不向分享链接添加假身份参数。
 
-## 待重录与导入
+## 重录与导入
 
-计划时长为 66 秒，分镜和字幕见 [SCRIPT.md](SCRIPT.md) 与 [recording-plan.json](recording-plan.json)。这是待拍计划，不是实测成片时间轴。原录制计划继续绑定此前候选摘要；活动预演摘要单独保存，不改写旧准拍或审批。
+2026 年 12 月 9 日实录使用固定原型 `0a1603d06717202df45bb41b9e6a8b1ee0be758a92e624dd3e516e7acb09e205`。当前录制计划已绑定该版本；旧版准拍与审批不改写。分镜见 [SCRIPT.md](SCRIPT.md)，实际事件与字幕帧以本次输出的 `events.json`、`film.json` 为准。
 
-当前不提供准拍命令。正式重录前，协调者须冻结入镜原型、更新录制计划绑定，并取得该版本的独审和明确放行。既有审批继续对应原摘要。
+在本目录重录前，取得对应原型和演示页面的独审记录，以及协调者的明确准拍记录。把准拍记录放到本目录的 `capture-authorization.json`，并在命令中传入独审记录。脚本会核对版本；记录不随公开工程附送。
+
+`<REVIEW_JSON>` 是该版本独审记录的完整路径。`output/take` 使用新的空输出目录：
+
+```sh
+npm run record -- --prototype ../../../../evidence/user-journey-prototypes-2026-12-08/sha256-0a1603d06717202df45bb41b9e6a8b1ee0be758a92e624dd3e516e7acb09e205.html --approval "<REVIEW_JSON>" --out output/take
+```
+
+完成标志：输出目录出现 `share.webm`、`events.json` 和 `capture.json`，事件记录中两次筛选均打开同一原帖。
 
 正式素材生成后，执行构建和检查：
 
 ```sh
 node control.cjs build output/take
+```
+
+检查素材与字幕。字体路径指向本机已有的 Source Han Sans CN 文件：
+
+```sh
 node control.cjs verify output/take ./SourceHanSansCN-Regular.otf
 ```
 
-正式模式必须读取实际独审记录 `phase1-review.json`，并核对原型和演示页面摘要。还须有协调者明确放行后的 `capture-authorization.json`。两份记录不随本目录附送；当前仍未准拍。
+正式模式核对独审和准拍记录的原型、演示页面摘要。历史审批不能用于新版本。
 
 生成后，`share.webm` 为完整 1920×1080 界面、25 帧/秒、无声、无烙入字幕。单条 `film.json` 的 `id` 为 `ShareAndFind`，`asset` 为 `share.webm`。独立字幕区间含起始帧、不含结束帧。
 
@@ -73,7 +101,12 @@ node control.cjs verify output/take ./SourceHanSansCN-Regular.otf
 
 ```sh
 node control.cjs import --film output/take/film.json --project ../../remotion --replace
+```
+
+确认导入预览后，写入新素材和该影片条目：
+
+```sh
 node control.cjs import --film output/take/film.json --project ../../remotion --replace --write
 ```
 
-第一条预览改动。第二条只复制新素材并替换同名 JSON 项，保留其他影片；不修改渲染组件。默认不运行导入，也不覆盖原版素材。PR 集成、合成与最终成片审查由协调者处理。
+写入命令只复制新素材并替换同名 JSON 项，保留其他影片；不修改渲染组件。未运行写入命令时，不改工程素材。PR 集成、合成与最终成片审查由协调者处理。

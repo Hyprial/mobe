@@ -511,17 +511,17 @@
   },
   {
     "id": "ShareAndFind",
-    "title": "分享原帖后从点赞和收藏找回",
+    "title": "从飞书演示消息打开原帖，再从赞藏找回",
     "asset": "share.webm",
     "fps": 25,
     "width": 1920,
     "height": 1080,
-    "durationInFrames": 1350,
+    "durationInFrames": 1650,
     "captions": [
       {
-        "from": 0,
-        "to": 75,
-        "text": "Alice 把这篇动态\n分享给小周。",
+        "from": 11,
+        "to": 111,
+        "text": "Alice 要把这篇动态\n发给小周。",
         "x": 1520,
         "y": 820,
         "width": 380,
@@ -553,9 +553,9 @@
         "originalRasterInclusiveEdges": true
       },
       {
-        "from": 200,
-        "to": 363,
-        "text": "小周打开收到的\n原帖链接。",
+        "from": 243,
+        "to": 368,
+        "text": "在演示私聊里，\n粘贴原帖链接。",
         "x": 1520,
         "y": 820,
         "width": 380,
@@ -587,9 +587,9 @@
         "originalRasterInclusiveEdges": true
       },
       {
-        "from": 425,
-        "to": 600,
-        "text": "小周点赞，\n并收藏这篇动态。",
+        "from": 461,
+        "to": 574,
+        "text": "小周收到 Alice\n分享的原帖。",
         "x": 1520,
         "y": 820,
         "width": 380,
@@ -621,8 +621,76 @@
         "originalRasterInclusiveEdges": true
       },
       {
-        "from": 650,
-        "to": 775,
+        "from": 594,
+        "to": 719,
+        "text": "点击消息里的链接，\n打开同一篇动态。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 30,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 27,
+        "fontDescent": 4,
+        "baselines": [
+          862,
+          907
+        ],
+        "originalRasterInclusiveEdges": true
+      },
+      {
+        "from": 842,
+        "to": 962,
+        "text": "点赞并收藏，\n方便以后找回。",
+        "x": 1520,
+        "y": 820,
+        "width": 380,
+        "height": 120,
+        "fontSize": 30,
+        "fontFamily": "Source Han Sans CN",
+        "fontStyle": "normal",
+        "fontWeight": 400,
+        "color": "#ffffff",
+        "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+        "borderRadius": 16,
+        "paddingLeft": 22,
+        "paddingRight": 22,
+        "paddingTop": 15,
+        "paddingBottom": 15,
+        "lineHeight": 45,
+        "letterSpacing": 0,
+        "textAlign": "left",
+        "whiteSpace": "pre",
+        "textX": 1542,
+        "textY": 835,
+        "textAnchor": "left-ascender",
+        "fontAscent": 27,
+        "fontDescent": 4,
+        "baselines": [
+          862,
+          907
+        ],
+        "originalRasterInclusiveEdges": true
+      },
+      {
+        "from": 962,
+        "to": 1087,
         "text": "刷新后，\n点赞和收藏仍保留。",
         "x": 1520,
         "y": 820,
@@ -655,9 +723,9 @@
         "originalRasterInclusiveEdges": true
       },
       {
-        "from": 825,
-        "to": 1000,
-        "text": "从“我赞过的”\n找回这篇动态。",
+        "from": 1218,
+        "to": 1393,
+        "text": "从“我赞过的”\n打开原帖。",
         "x": 1520,
         "y": 820,
         "width": 380,
@@ -689,9 +757,9 @@
         "originalRasterInclusiveEdges": true
       },
       {
-        "from": 1075,
-        "to": 1275,
-        "text": "“我的收藏”里，\n仍是同一篇动态。",
+        "from": 1493,
+        "to": 1650,
+        "text": "从“我的收藏”\n打开同一篇动态。",
         "x": 1520,
         "y": 820,
         "width": 380,
@@ -727,50 +795,57 @@
       {
         "id": "share-01",
         "from": 0,
-        "to": 75,
-        "title": "Alice 的已发布原帖",
+        "to": 200,
+        "title": "从原帖第2分享真实复制链接",
         "actor": "Alice"
       },
       {
         "id": "share-02",
-        "from": 75,
-        "to": 275,
-        "title": "第 2 个按钮分享完整原帖链接",
+        "from": 200,
+        "to": 450,
+        "title": "粘贴到飞书演示私聊并发送",
         "actor": "Alice"
       },
       {
         "id": "share-03",
-        "from": 275,
-        "to": 425,
-        "title": "小周按真实链接打开同帖",
+        "from": 450,
+        "to": 575,
+        "title": "演示私聊收到Alice的原帖链接",
         "actor": "小周"
       },
       {
         "id": "share-04",
-        "from": 425,
-        "to": 650,
-        "title": "点赞并收藏",
+        "from": 575,
+        "to": 725,
+        "title": "点击消息anchor打开同一原帖",
         "actor": "小周"
       },
       {
         "id": "share-05",
-        "from": 650,
-        "to": 800,
-        "title": "刷新后关系保留",
+        "from": 725,
+        "to": 950,
+        "title": "点赞并收藏",
         "actor": "小周"
       },
       {
         "id": "share-06",
-        "from": 800,
-        "to": 1050,
-        "title": "从我赞过的找回原帖全文",
+        "from": 950,
+        "to": 1100,
+        "title": "刷新后关系保留",
         "actor": "小周"
       },
       {
         "id": "share-07",
-        "from": 1050,
-        "to": 1350,
-        "title": "从我的收藏找回同一原帖全文",
+        "from": 1100,
+        "to": 1375,
+        "title": "我赞过的结果打开原帖",
+        "actor": "小周"
+      },
+      {
+        "id": "share-08",
+        "from": 1375,
+        "to": 1650,
+        "title": "我的收藏结果打开同一原帖",
         "actor": "小周"
       }
     ],
@@ -778,8 +853,8 @@
       {
         "event": "recording.start",
         "actor": "Alice",
-        "t": 0.015408754348754883,
-        "selector": "article[data-post-id=\"p1796715372627\"]",
+        "t": 0.04088401794433594,
+        "selector": "article[data-post-id=\"p1796784714843\"]",
         "box": {
           "x": 742,
           "y": 63,
@@ -790,15 +865,14 @@
           "x": 1110,
           "y": 144.6953125
         },
-        "post_id": "p1796715372627",
-        "source_card_id": "seed:design:11",
-        "frame": 1
+        "post_id": "p1796784714843",
+        "frame": 2
       },
       {
         "event": "post.share_link",
         "actor": "Alice",
-        "t": 3.2847089767456055,
-        "selector": "article[data-post-id=\"p1796715372627\"] button[aria-label=\"分享\"]",
+        "t": 3.288383960723877,
+        "selector": "article[data-post-id=\"p1796784714843\"] button[aria-label=\"分享\"]",
         "box": {
           "x": 843.234375,
           "y": 165.390625,
@@ -809,91 +883,160 @@
           "x": 878.234375,
           "y": 183.390625
         },
-        "end_t": 3.327408790588379,
+        "end_t": 3.3265841007232666,
         "frame": 83
       },
       {
-        "event": "share.link.visible",
+        "event": "clipboard.copy.success",
         "actor": "Alice",
-        "t": 3.3300089836120605,
-        "selector": "textarea[aria-label=\"分享链接\"]",
+        "t": 3.354583978652954,
+        "selector": null,
         "box": {
-          "x": 684,
-          "y": 263.421875,
-          "width": 552,
-          "height": 100
+          "x": 918.4765625,
+          "y": 951.609375,
+          "width": 83.046875,
+          "height": 17
         },
         "position": {
           "x": 960,
-          "y": 313.421875
+          "y": 960.109375
         },
-        "post_id": "p1796715372627",
-        "url": "http://127.0.0.1:57422/mobe.html#mobe-post=eyJ2ZXJzaW9uIjoxLCJvcmdLZXkiOiJIeXByaWFsIiwicG9zdCI6eyJpZCI6InAxNzk2NzE1MzcyNjI3IiwiYnkiOiJmZWVkLWF1dGhvci1hbGljZSIsImNvbnYiOiJkZXNpZ24iLCJtaWQiOjExLCJ0aXRsZSI6IuiuvuiuoeivhOWuoSDCtyBtZW1vcnkg5p625p6EIiwidGFncyI6WyJBZ2VudCDorrDlv4bmnrbmnoQiXSwidGltZSI6IuWImuWImiIsInN1bW1hcnkiOiLnvqTph4zlr7npvZDkuoYgbWVtb3J5IOaetuaehO-8mnBlci1hZ2VudCArIOWFseS6qyBibGFja2JvYXJk77yMQ29kZSDpooTkvLAgMiDlpKnvvIzmmI7ml6nov4fljp_lnovjgIIiLCJsaWtlcyI6MCwicmVwb3N0cyI6MCwicmVwbGllcyI6MH0sInNvdXJjZSI6eyJpZCI6InNlZWQ6ZGVzaWduOjExIiwiZnJvbSI6InJlc2VhcmNoIn0sImVudGl0aWVzIjp7Im1lIjp7Im5hbWUiOiJBbGljZSIsImtpbmQiOiJwZXJzb24iLCJjZWxsIjoiZHJvcGxldC1waW5rIn0sImRlc2lnbiI6eyJuYW1lIjoi6K6-6K6h6K-E5a6h576kIiwia2luZCI6Imdyb3VwIiwiY2VsbCI6Im92YWwtYmx1ZSIsIm1lbWJlcnMiOlsibWUiLCJyZXNlYXJjaCIsImNvZGUiXX0sInJlc2VhcmNoIjp7Im5hbWUiOiJSZXNlYXJjaCIsImtpbmQiOiJhZ2VudCIsImNlbGwiOiJ0cmlhbmdsZS1ibHVlIn0sImNvZGUiOnsibmFtZSI6IkNvZGUiLCJraW5kIjoiYWdlbnQiLCJjZWxsIjoiZHJvcGxldC1wdXJwbGUifSwiZmVlZC1hdXRob3ItYWxpY2UiOnsibmFtZSI6IkFsaWNlIiwia2luZCI6InBlcnNvbiIsImNlbGwiOiJkcm9wbGV0LXBpbmsifX19",
+        "post_id": "p1796784714843",
+        "clipboard_sha256": "208798856c780924cacc267679da09dc15fda790b3f95c161a92b3f5f50e7bab",
+        "clipboard_length": 1110,
+        "method": "native browser clipboard.readText; no replacement",
         "frame": 84
       },
       {
-        "event": "share.link.select",
+        "event": "surface.open_demo_chat",
         "actor": "Alice",
-        "t": 6.285908937454224,
-        "selector": "button:has-text(\"选中完整链接\")",
-        "box": {
-          "x": 794,
-          "y": 384.5625,
-          "width": 132,
-          "height": 44
-        },
-        "position": {
-          "x": 860,
-          "y": 406.5625
-        },
-        "end_t": 6.323208808898926,
-        "frame": 158
-      },
-      {
-        "event": "share.link.copy_shortcut",
-        "actor": "Alice",
-        "t": 6.327108860015869,
-        "selector": null,
-        "box": {
-          "x": 684,
-          "y": 263.421875,
-          "width": 552,
-          "height": 100
-        },
-        "position": {
-          "x": 960,
-          "y": 313.421875
-        },
-        "frame": 159
-      },
-      {
-        "event": "viewer.handoff",
-        "actor": "小周",
-        "t": 11.032109022140503,
+        "t": 8.026884078979492,
         "selector": null,
         "box": null,
         "position": null,
+        "role": "Alice",
+        "surface": "飞书 · 演示会话",
+        "frame": 201
+      },
+      {
+        "event": "chat.composer.focus",
+        "actor": "Alice",
+        "t": 9.303583860397339,
+        "selector": "#composer",
+        "box": {
+          "x": 340,
+          "y": 886.40625,
+          "width": 1180,
+          "height": 110
+        },
+        "position": {
+          "x": 930,
+          "y": 941.40625
+        },
+        "end_t": 9.34148383140564,
+        "frame": 233
+      },
+      {
+        "event": "chat.paste.visible",
+        "actor": "Alice",
+        "t": 9.347983837127686,
+        "selector": "#composer",
+        "box": {
+          "x": 340,
+          "y": 886.40625,
+          "width": 1180,
+          "height": 110
+        },
+        "position": {
+          "x": 930,
+          "y": 941.40625
+        },
+        "post_id": "p1796784714843",
+        "clipboard_sha256": "208798856c780924cacc267679da09dc15fda790b3f95c161a92b3f5f50e7bab",
+        "isTrusted": true,
+        "frame": 234
+      },
+      {
+        "event": "chat.message.send",
+        "actor": "Alice",
+        "t": 13.269883871078491,
+        "selector": "#send",
+        "box": {
+          "x": 1432,
+          "y": 1008.40625,
+          "width": 88,
+          "height": 43.59375
+        },
+        "position": {
+          "x": 1476,
+          "y": 1030.203125
+        },
+        "end_t": 13.307283639907837,
+        "frame": 332
+      },
+      {
+        "event": "chat.message.sent",
+        "actor": "Alice",
+        "t": 13.318483829498291,
+        "selector": ".message[data-message-id=\"chat-c5b92734-e616-475f-b782-9c949bda1f3c\"]",
+        "box": {
+          "x": 348,
+          "y": 236.796875,
+          "width": 1164,
+          "height": 191.171875
+        },
+        "position": {
+          "x": 930,
+          "y": 332.3828125
+        },
+        "post_id": "p1796784714843",
+        "message_id": "chat-c5b92734-e616-475f-b782-9c949bda1f3c",
+        "frame": 333
+      },
+      {
+        "event": "chat.message.received",
+        "actor": "小周",
+        "t": 18.05398392677307,
+        "selector": ".message[data-message-id=\"chat-c5b92734-e616-475f-b782-9c949bda1f3c\"]",
+        "box": {
+          "x": 348,
+          "y": 236.796875,
+          "width": 1164,
+          "height": 191.171875
+        },
+        "position": {
+          "x": 930,
+          "y": 332.3828125
+        },
+        "post_id": "p1796784714843",
+        "message_id": "chat-c5b92734-e616-475f-b782-9c949bda1f3c",
         "from": "Alice",
         "to": "小周",
-        "method": "switch between actual independent browser pages",
-        "frame": 276
+        "frame": 452
       },
       {
-        "event": "share.link.open",
+        "event": "chat.original_link.click",
         "actor": "小周",
-        "t": 12.00830888748169,
-        "selector": null,
-        "box": null,
-        "position": null,
-        "post_id": "p1796715372627",
-        "method": "browser navigation to exact copied URL",
-        "frame": 301
+        "t": 23.290183782577515,
+        "selector": "a.link-card[data-post-id=\"p1796784714843\"]",
+        "box": {
+          "x": 427,
+          "y": 286.1875,
+          "width": 601.96875,
+          "height": 96.59375
+        },
+        "position": {
+          "x": 727.984375,
+          "y": 334.484375
+        },
+        "end_t": 23.345183849334717,
+        "frame": 583
       },
       {
         "event": "share.original.visible",
         "actor": "小周",
-        "t": 12.081508874893188,
-        "selector": "article[data-post-id=\"p1796715372627\"]",
+        "t": 23.39428400993347,
+        "selector": "article[data-post-id=\"p1796784714843\"]",
         "box": {
           "x": 742,
           "y": 63,
@@ -904,21 +1047,17 @@
           "x": 1110,
           "y": 144.6953125
         },
-        "post_id": "p1796715372627",
+        "post_id": "p1796784714843",
         "viewer": "zhou",
-        "frame": 303,
-        "org_role": "same-organization participant",
-        "org_evidence": {
-          "commit": "287127d65a60a592ce0944a58a9f5a83f8bf3db9",
-          "path": "docs/design/user-journey/remotion/src/films.json",
-          "jsonPointer": "/2/steps/7/org"
-        }
+        "org": "Acme",
+        "link_click_trusted": true,
+        "frame": 585
       },
       {
         "event": "post.like",
         "actor": "小周",
-        "t": 18.28740882873535,
-        "selector": "article[data-post-id=\"p1796715372627\"] button[aria-label=\"喜欢\"]",
+        "t": 29.286083698272705,
+        "selector": "article[data-post-id=\"p1796784714843\"] button[aria-label=\"喜欢\"]",
         "box": {
           "x": 915.234375,
           "y": 165.390625,
@@ -929,33 +1068,14 @@
           "x": 940.8515625,
           "y": 183.390625
         },
-        "end_t": 18.32620882987976,
-        "frame": 458
-      },
-      {
-        "event": "post.like.persisted",
-        "actor": "小周",
-        "t": 18.329408884048462,
-        "selector": null,
-        "box": {
-          "x": 742,
-          "y": 63,
-          "width": 736,
-          "height": 163.390625
-        },
-        "position": {
-          "x": 1110,
-          "y": 144.6953125
-        },
-        "post_id": "p1796715372627",
-        "liked": true,
-        "frame": 459
+        "end_t": 29.32318377494812,
+        "frame": 733
       },
       {
         "event": "post.save",
         "actor": "小周",
-        "t": 22.27030897140503,
-        "selector": "article[data-post-id=\"p1796715372627\"] button[aria-label=\"收藏\"]",
+        "t": 33.2846839427948,
+        "selector": "article[data-post-id=\"p1796784714843\"] button[aria-label=\"收藏\"]",
         "box": {
           "x": 968.46875,
           "y": 165.390625,
@@ -966,43 +1086,24 @@
           "x": 990.46875,
           "y": 183.390625
         },
-        "end_t": 22.307708978652954,
-        "frame": 557
-      },
-      {
-        "event": "post.save.persisted",
-        "actor": "小周",
-        "t": 22.31360912322998,
-        "selector": null,
-        "box": {
-          "x": 742,
-          "y": 63,
-          "width": 736,
-          "height": 163.390625
-        },
-        "position": {
-          "x": 1110,
-          "y": 144.6953125
-        },
-        "post_id": "p1796715372627",
-        "saved": true,
-        "frame": 558
+        "end_t": 33.322383880615234,
+        "frame": 833
       },
       {
         "event": "browser.reload",
         "actor": "小周",
-        "t": 26.010708808898926,
+        "t": 38.02808380126953,
         "selector": null,
         "box": null,
         "position": null,
         "method": "browser reload",
-        "frame": 651
+        "frame": 951
       },
       {
         "event": "personal.relations.restored",
         "actor": "小周",
-        "t": 26.074809074401855,
-        "selector": "article[data-post-id=\"p1796715372627\"]",
+        "t": 38.11138391494751,
+        "selector": "article[data-post-id=\"p1796784714843\"]",
         "box": {
           "x": 742,
           "y": 63,
@@ -1013,15 +1114,15 @@
           "x": 1110,
           "y": 144.6953125
         },
-        "post_id": "p1796715372627",
+        "post_id": "p1796784714843",
         "liked": true,
         "saved": true,
-        "frame": 652
+        "frame": 953
       },
       {
         "event": "feed.filter.open",
         "actor": "小周",
-        "t": 32.25950884819031,
+        "t": 44.283583641052246,
         "selector": "summary[aria-label=\"筛选\"]",
         "box": {
           "x": 1400.03125,
@@ -1033,13 +1134,13 @@
           "x": 1435.015625,
           "y": 32
         },
-        "end_t": 32.29590892791748,
-        "frame": 807
+        "end_t": 44.319883823394775,
+        "frame": 1108
       },
       {
         "event": "feed.filter.select",
         "actor": "小周",
-        "t": 34.27580904960632,
+        "t": 46.30038380622864,
         "selector": "button:has-text(\"我赞过的\")",
         "box": {
           "x": 1326,
@@ -1051,14 +1152,14 @@
           "x": 1395,
           "y": 128
         },
-        "end_t": 34.31240892410278,
-        "frame": 857
+        "end_t": 46.337583780288696,
+        "frame": 1158
       },
       {
         "event": "feed.filter.result",
         "actor": "小周",
-        "t": 34.31350898742676,
-        "selector": "article[data-post-id=\"p1796715372627\"]",
+        "t": 46.33838391304016,
+        "selector": "article[data-post-id=\"p1796784714843\"]",
         "box": {
           "x": 742,
           "y": 63,
@@ -1070,14 +1171,14 @@
           "y": 144.6953125
         },
         "filter": "我赞过的",
-        "post_id": "p1796715372627",
-        "frame": 858
+        "post_id": "p1796784714843",
+        "frame": 1159
       },
       {
         "event": "feed.result.open",
         "actor": "小周",
-        "t": 36.2592089176178,
-        "selector": "article[data-post-id=\"p1796715372627\"] p",
+        "t": 48.28288388252258,
+        "selector": "article[data-post-id=\"p1796784714843\"] p",
         "box": {
           "x": 800,
           "y": 109.390625,
@@ -1088,14 +1189,14 @@
           "x": 1135,
           "y": 133.390625
         },
-        "end_t": 36.29690885543823,
-        "frame": 907
+        "end_t": 48.3213837146759,
+        "frame": 1208
       },
       {
         "event": "feed.original.opened",
         "actor": "小周",
-        "t": 36.64870882034302,
-        "selector": "article[data-post-id=\"p1796715372627\"]",
+        "t": 48.33308386802673,
+        "selector": "article[data-post-id=\"p1796784714843\"]",
         "box": {
           "x": 742,
           "y": 63,
@@ -1107,13 +1208,13 @@
           "y": 144.6953125
         },
         "filter": "我赞过的",
-        "post_id": "p1796715372627",
-        "frame": 917
+        "post_id": "p1796784714843",
+        "frame": 1209
       },
       {
         "event": "feed.filter.open",
         "actor": "小周",
-        "t": 42.25930905342102,
+        "t": 55.282984018325806,
         "selector": "summary[aria-label=\"筛选\"]",
         "box": {
           "x": 1400.03125,
@@ -1125,13 +1226,13 @@
           "x": 1435.015625,
           "y": 32
         },
-        "end_t": 42.294508934020996,
-        "frame": 1057
+        "end_t": 55.3193838596344,
+        "frame": 1383
       },
       {
         "event": "feed.filter.select",
         "actor": "小周",
-        "t": 44.2757089138031,
+        "t": 57.28288388252258,
         "selector": "button:has-text(\"我的收藏\")",
         "box": {
           "x": 1326,
@@ -1143,14 +1244,14 @@
           "x": 1395,
           "y": 172
         },
-        "end_t": 44.313108682632446,
-        "frame": 1107
+        "end_t": 57.31978392601013,
+        "frame": 1433
       },
       {
         "event": "feed.filter.result",
         "actor": "小周",
-        "t": 44.316908836364746,
-        "selector": "article[data-post-id=\"p1796715372627\"]",
+        "t": 57.320483922958374,
+        "selector": "article[data-post-id=\"p1796784714843\"]",
         "box": {
           "x": 742,
           "y": 63,
@@ -1162,14 +1263,14 @@
           "y": 144.6953125
         },
         "filter": "我的收藏",
-        "post_id": "p1796715372627",
-        "frame": 1108
+        "post_id": "p1796784714843",
+        "frame": 1434
       },
       {
         "event": "feed.result.open",
         "actor": "小周",
-        "t": 46.259108781814575,
-        "selector": "article[data-post-id=\"p1796715372627\"] p",
+        "t": 59.28268384933472,
+        "selector": "article[data-post-id=\"p1796784714843\"] p",
         "box": {
           "x": 800,
           "y": 109.390625,
@@ -1180,14 +1281,14 @@
           "x": 1135,
           "y": 133.390625
         },
-        "end_t": 46.296408891677856,
-        "frame": 1157
+        "end_t": 59.32088375091553,
+        "frame": 1483
       },
       {
         "event": "feed.original.opened",
         "actor": "小周",
-        "t": 46.64950895309448,
-        "selector": "article[data-post-id=\"p1796715372627\"]",
+        "t": 59.33358383178711,
+        "selector": "article[data-post-id=\"p1796784714843\"]",
         "box": {
           "x": 742,
           "y": 63,
@@ -1199,13 +1300,13 @@
           "y": 144.6953125
         },
         "filter": "我的收藏",
-        "post_id": "p1796715372627",
-        "frame": 1167
+        "post_id": "p1796784714843",
+        "frame": 1484
       },
       {
         "event": "recording.end",
         "actor": "小周",
-        "t": 54.01010870933533,
+        "t": 66.02658367156982,
         "selector": null,
         "box": {
           "x": 742,
@@ -1217,23 +1318,27 @@
           "x": 1110,
           "y": 144.6953125
         },
-        "frame": 1351
+        "frame": 1651
       }
     ],
     "observedIds": {
-      "post_id": "p1796715372627",
+      "organization_name": "Acme",
+      "post_id": "p1796784714843",
       "source_card_id": "seed:design:11",
-      "source_conversation_id": "design"
+      "source_conversation_id": "design",
+      "chat_message_id": "chat-c5b92734-e616-475f-b782-9c949bda1f3c"
     },
     "source": {
-      "prototype": "mobe-原型.html",
-      "prototypeSha256": "f4bd226416beb5734f5dc80e48d9afb0ba1f27ef2b6cfcd306234417928b4702",
-      "recordingScriptSha256": "d9c1e13683ebd17eab5a9ba7520835459f14a0cda61e8fdf18279113fd16d37c",
-      "recordingPlanSha256": "c6fd93387555435b35b5908f29d1b66046ab6bbf0db65fcde0619d46f9d06b77",
+      "prototype": "sha256-0a1603d06717202df45bb41b9e6a8b1ee0be758a92e624dd3e516e7acb09e205.html",
+      "prototypeSha256": "0a1603d06717202df45bb41b9e6a8b1ee0be758a92e624dd3e516e7acb09e205",
+      "recordingScriptSha256": "0ef1fc349b7b188be13bae6f388084b3c7dee74c6e9dcb27c0c6a836b6f60fde",
+      "recordingPlanSha256": "c598e7edd83c8640abab62fa5cbc7190e3e21b77c3f6df71944fd247f8a3883e",
       "pipeline": "real browser PNG screencast, continuous actor segments; fps=25 before encoding; no captions or audio",
-      "roleHandoff": "Actual Alice page → actual Zhou page, with the pending shared-link navigation recorded in Zhou. Captions announce the role handoff before the page switch."
+      "chatDemoSha256": "fca58de6d41d88e267ecb0098c5acf19a676d840a17250b42590e60c54f66583",
+      "clipboardReal": true,
+      "roleHandoff": "Alice really copies the post link, pastes and sends it in a visibly labelled local Feishu demo. Zhou receives the same message and clicks its original href in his own demo page; no goto replaces the anchor click."
     },
-    "assetSha256": "3f90e7622b536e0f814c62e342c35e43a134701b6c7fa4ddefdc75ba72d4ecaf",
+    "assetSha256": "713ac8ac24555248efa5a07fee2b58c9f959bb132931a849d29b632c44e49fa9",
     "styleNotes": [
       "字幕独立存放，不在WebM中烙入。from含、to不含，全部以25帧/秒计。",
       "沿用已验收两片的手工换行、右下角底板和字体；字体文件不随本单条JSON打包。",

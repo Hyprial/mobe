@@ -2964,19 +2964,17 @@ recordings:
       visible: false
     prototype_sha256: f6fd2adfba1a82858bb178757387b43d2aa7a74324abe9215cb4f55c251537b3
   - id: share-and-find
-    next_take:
-      status: 飞书演示对话已预演，待重录
-      protocol: recording/share-via-feishu/README.md
-      scope: 同一台电脑演示分享。真实飞书客户端、原生应用唤起和跨设备访问尚未验证。
+    protocol: recording/share-via-feishu/README.md
+    scope: 同机飞书演示私聊，使用实际剪贴板。
     composition_id: ShareAndFind
     remotion_project: remotion/package.json
     viewer: Alice → 小周
-    file: mobe-分享原帖与找回.mp4
-    duration_s: 54.0
-    sha256: 5aaf92fd49938e6a7268a5c9cb81c1a1f1a4fc7a82f3fdcca77774bf58a5f5b1
-    prototype_sha256: f4bd226416beb5734f5dc80e48d9afb0ba1f27ef2b6cfcd306234417928b4702
+    file: mobe-第3支-飞书分享与找回.mp4
+    duration_s: 66.0
+    sha256: d0de4b8e73f4fae842418d86cbbc382923b8f2f866ddc444a23fefcee93ac6b3
+    prototype_sha256: 0a1603d06717202df45bb41b9e6a8b1ee0be758a92e624dd3e516e7acb09e205
     asset: remotion/public/share.webm
-    asset_sha256: 3f90e7622b536e0f814c62e342c35e43a134701b6c7fa4ddefdc75ba72d4ecaf
+    asset_sha256: 713ac8ac24555248efa5a07fee2b58c9f959bb132931a849d29b632c44e49fa9
     format:
       width: 1920
       height: 1080
@@ -2986,40 +2984,45 @@ recordings:
     - B08
     - B09
     timeline: remotion/src/films.json
-    recording_script: recording/share-and-find/record.cjs
+    recording_script: recording/share-via-feishu/record.cjs
     observed_ids:
-      post_id: p1796715372627
+      post_id: p1796784714843
       source_card_id: seed:design:11
       source_conversation_id: design
+      chat_message_id: chat-c5b92734-e616-475f-b782-9c949bda1f3c
     shots:
     - id: share-01
       start_s: 0.0
-      duration_s: 3.0
-      story: Alice 的已发布原帖
-    - id: share-02
-      start_s: 3.0
       duration_s: 8.0
-      story: 第 2 个按钮分享完整原帖链接
+      story: 从原帖第2分享真实复制链接
+    - id: share-02
+      start_s: 8.0
+      duration_s: 10.0
+      story: 粘贴到飞书演示私聊并发送
     - id: share-03
-      start_s: 11.0
-      duration_s: 6.0
-      story: 小周按真实链接打开同帖
+      start_s: 18.0
+      duration_s: 5.0
+      story: 演示私聊收到Alice的原帖链接
     - id: share-04
-      start_s: 17.0
+      start_s: 23.0
+      duration_s: 6.0
+      story: 点击消息anchor打开同一原帖
+    - id: share-05
+      start_s: 29.0
       duration_s: 9.0
       story: 点赞并收藏
-    - id: share-05
-      start_s: 26.0
+    - id: share-06
+      start_s: 38.0
       duration_s: 6.0
       story: 刷新后关系保留
-    - id: share-06
-      start_s: 32.0
-      duration_s: 10.0
-      story: 从我赞过的找回原帖全文
     - id: share-07
-      start_s: 42.0
-      duration_s: 12.0
-      story: 从我的收藏找回同一原帖全文
+      start_s: 44.0
+      duration_s: 11.0
+      story: 我赞过的结果打开原帖
+    - id: share-08
+      start_s: 55.0
+      duration_s: 11.0
+      story: 我的收藏结果打开同一原帖
   - id: update-conclusion
     composition_id: UpdateConclusion
     remotion_project: remotion/package.json

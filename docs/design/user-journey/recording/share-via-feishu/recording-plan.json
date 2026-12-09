@@ -6,7 +6,7 @@
   "height": 1080,
   "duration_s": 66,
   "focus_mode": "none",
-  "prototype_sha256": "1cdaf3faa9439a08ddb75f2def915714cf4b1fc14a60fda50b10a81e2abad213",
+  "prototype_sha256": "0a1603d06717202df45bb41b9e6a8b1ee0be758a92e624dd3e516e7acb09e205",
   "scenes": [
     {
       "id": "share-01",
@@ -69,42 +69,50 @@
     {
       "from_s": 0,
       "to_s": 4,
-      "text": "Alice 要把这篇动态\n发给小周。"
+      "text": "Alice 要把这篇动态\n发给小周。",
+      "after_event": "recording.start"
     },
     {
       "from_s": 8,
       "to_s": 13,
-      "text": "在演示私聊里，\n粘贴原帖链接。"
+      "text": "在演示私聊里，\n粘贴原帖链接。",
+      "after_event": "chat.paste.visible"
     },
     {
       "from_s": 18,
       "to_s": 22.5,
-      "text": "小周收到 Alice\n分享的原帖。"
+      "text": "小周收到 Alice\n分享的原帖。",
+      "after_event": "chat.message.received"
     },
     {
       "from_s": 23,
       "to_s": 28,
-      "text": "点击消息里的链接，\n打开同一篇动态。"
+      "text": "点击消息里的链接，\n打开同一篇动态。",
+      "after_event": "share.original.visible"
     },
     {
       "from_s": 29,
       "to_s": 36,
-      "text": "点赞并收藏，\n方便以后找回。"
+      "text": "点赞并收藏，\n方便以后找回。",
+      "after_event": "post.save"
     },
     {
       "from_s": 38,
       "to_s": 43,
-      "text": "刷新后，\n点赞和收藏仍保留。"
+      "text": "刷新后，\n点赞和收藏仍保留。",
+      "after_event": "personal.relations.restored"
     },
     {
       "from_s": 46,
       "to_s": 53,
-      "text": "从“我赞过的”\n打开原帖。"
+      "text": "从“我赞过的”\n打开原帖。",
+      "after_event": "feed.original.opened:我赞过的"
     },
     {
       "from_s": 57,
       "to_s": 64,
-      "text": "从“我的收藏”\n打开同一篇动态。"
+      "text": "从“我的收藏”\n打开同一篇动态。",
+      "after_event": "feed.original.opened:我的收藏"
     }
   ],
   "limits": [
